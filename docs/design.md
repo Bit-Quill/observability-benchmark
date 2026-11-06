@@ -11,12 +11,12 @@ both engines would be self-managed on identical hosts.
 | `obench` CLI (Python) | `preflight`, `targets`, `lock`, `data`, `deploy`, `run`, `watch`, `stop`, `report`, `teardown` | operator machine |
 | CDK app (Python) | `ObenchAccount` stack (bucket, budget, AMI pipeline) and `ObenchRun-<id>` stack (VPC, CH hosts, OS-OPT domain, clients, alarms, TTL schedule) | operator machine to CloudFormation |
 | SUT provisioner: CH | EC2 launch template, gp3 volume, bootstrap installs the pinned release assets from S3, verifies SHA-512, writes config, starts `clickhouse-server` under systemd; the unit is ordered after cloud-init without a dependency cycle so it survives reboots | CH hosts |
-| SUT provisioner: OS-OPT | `CfnDomain` with `EngineMode=OPTIMIZED`, `UseCase=OBSERVABILITY` `[PILOT E1]`, VPC options, encryption, access policy for the client role, `AutoSoftwareUpdateEnabled=false`; or an external endpoint (another OS-OPT build, Q-02) | CloudFormation |
+| SUT provisioner: OS-OPT | `CfnDomain` with `EngineMode=OPTIMIZED`, `UseCase=OBSERVABILITY` (the pilot created the domain with the same parameters through `aws opensearch create-domain`, `infra/pilot/provision.sh`; the access policy must be a single-line JSON string), VPC options, encryption at rest, node-to-node encryption, HTTPS enforced, access policy for the client role, `AutoSoftwareUpdateEnabled=false`; then the T0 cluster settings (D-32, D-35), read back by G-14; or an external endpoint (another OS-OPT build, Q-02) | CloudFormation |
 | Conductor | run state machine (section 3), step guards, gates, resume after reboot, STOP file | client A |
 | Driver | serial and open-loop sweeps; backends `ppl`, `opensearch-sql` (SigV4) and `clickhouse-http` (HTTPS, password); answer capture; per-request records; the open-loop scheduler never sleeps longer than 50 ms in one wait | both clients |
-| Loaders | Parquet to `_bulk` NDJSON; Parquet to `INSERT FORMAT Parquet`; memory guard refuses batch and concurrency settings that would exhaust client memory | both clients |
-| Answer checker | renders literals, runs TC-VAL-01, applies equivalence rules | client A |
-| Telemetry | CH and clients: `hostmon` 1 s; OS-OPT: `_nodes/stats` poller 5 s, CloudWatch per-minute pull `[PILOT E8]`; CH `system.query_log`, `system.parts`, `system.metric_log` | clients, CH hosts |
+| Loaders | Parquet to `_bulk` NDJSON in bulks up to 10 MB, retry with backoff on 429/5xx and per-item 429 (pilot `os_load.py`); Parquet file to `INSERT FORMAT Parquet` (pilot `ch-load.sh`); post-load identity check in PPL `eval` + `stats` and ClickHouse SQL (no `_count` on OS-OPT); memory guard refuses batch and concurrency settings that would exhaust client memory | both clients |
+| Answer checker | renders literals, runs TC-VAL-01, matches columns by name (PPL `stats` puts aggregates before group keys), applies equivalence rules, computes the exact references once per load on CH (`quantileExact`, `uniqExact`), checks row counts against the 10,000-row cap and join right sides against `subsearch_maxout` (G-13) | client A |
+| Telemetry | CH and clients: `hostmon` 1 s; CH `system.query_log`, `system.parts`, `system.metric_log`, `system.asynchronous_metrics`. OS-OPT: `_nodes/stats/os,jvm,thread_pool,fs,process,indices,breaker` poller at 1 s (30 of 30 samples succeeded in the pilot), CloudWatch `AWS/ES` pull per minute after each round: 116 per-node metrics (dimension `NodeId`) and the domain-level metrics (E8) | clients, CH hosts |
 | Results archive | run directories synced to S3 after every step, `ARCHIVE-CHECK.json` before teardown | clients |
 | Report builder | final report from archived raw data (HTML, self-contained, `:target` drill-in) | operator machine |
 | Live page | `obench watch` syncs `runs/<id>/` with the operator's credentials and rebuilds a static page served from `file://` or 127.0.0.1 only; CloudWatch dashboard + alarms for at-a-glance status | operator machine |
@@ -93,7 +93,7 @@ stateDiagram-v2
 | deploying | stack complete; OS domain `Processing=false`, green; CH and clients online in SSM |
 | bootstrapping | every host `bootstrap.json` ok; CH version and SHA-512 checked |
 | qualifying | TC-ENV-01..04 (CH), TC-CAL-01 (both) pass |
-| compat | G-01 versions, G-11 GA-only settings, every catalog text parses on its engine (OS `_explain` where available, CH `EXPLAIN`) |
+| compat | G-01 versions, G-11 GA-only settings, G-14 OS-OPT T0 settings, G-15 template re-test, every catalog text parses on its engine (OS `_plugins/_ppl/_explain`, which returns the Calcite plan; CH `EXPLAIN`) |
 | loading | dataset loaded into new index/table names for this round; counts equal manifest |
 | validating | TC-VAL-01, G-03 identity check |
 | measuring | the round's test cases in plan order; every step uploads its run directory |
@@ -107,7 +107,7 @@ parameters; the plan hash is part of `versions.lock.json`.
 | Target | Source | Command |
 |---|---|---|
 | ClickHouse release | GitHub Releases API for `ClickHouse/ClickHouse` (GitHub is allowed; no access to ClickHouse websites), filtered to `-stable` and `-lts` tags, newest first, with asset names and `.sha512` files | `obench targets ch` |
-| OS-OPT engine version | `aws opensearch list-versions`, `get-compatible-versions`, plus a dry-run `CreateDomain` validation for `OPTIMIZED` support in the region `[PILOT E1]` | `obench targets os` |
+| OS-OPT engine version | `aws opensearch list-versions` and `list-instance-type-details` per version (the pilot found OR2 and OM2 from `medium` to `16xlarge` offered for `OpenSearch_3.7` in us-west-2), plus a dry-run `CreateDomain` validation for `OPTIMIZED` support in the region; a version newer than the lock is reported, and the plan moves to it only before the runs start (D-01) | `obench targets os` |
 | External OS endpoint | operator supplies endpoint URL and IAM role (another OS-OPT build, Q-02); the harness records `GET /` | `obench lock --os-endpoint ...` |
 
 `obench lock` writes `versions.lock.json` (section 2 of the test plan). A run with a version other than the pinned
@@ -134,6 +134,7 @@ one is labelled with that version and never pooled with others, because results 
 | Budget | AWS Budget per run with alarm at 50/80/100% of the estimate; at 100% the conductor halts after the current unit |
 | Idle | CH hosts stopped while only OS-OPT is loading (and the reverse is not possible); conductor logs idle time |
 | Archive before teardown | `obench teardown` refuses unless state is `archived` or `--force` with typed confirmation |
+| Teardown order | delete the domain and terminate the hosts together, wait for both, then delete the security groups (the domain's VPC ENIs are released asynchronously), then IAM roles and instance profiles; the bucket is kept (pilot E9) |
 
 ## 7. Run data files
 
@@ -141,7 +142,7 @@ one is labelled with that version and never pooled with others, because results 
 |---|---|
 | `runs/<id>/versions.lock.json` | versions, hashes, plan, catalog, dataset manifest |
 | `runs/<id>/<unit>/manifest.json` | unit, round, system, tier, test case, gates, host ids, timings of steps |
-| `runs/<id>/<unit>/requests.parquet` | one row per request: query id, literal set, start/end ns, status, bytes, rows, server time, errors |
+| `runs/<id>/<unit>/requests.parquet` | one row per request: query id, literal set, start/end ns, status, bytes, rows, errors; CH `query_id` for joining `system.query_log` diagnostics |
 | `runs/<id>/<unit>/answers-*.json`, `validation.json` | answers and comparison per rule |
 | `runs/<id>/<unit>/telemetry/*.parquet` | host and engine telemetry |
 | `runs/<id>/report/` | built report and `summary.md` |
@@ -162,7 +163,9 @@ one is labelled with that version and never pooled with others, because results 
 | SUTs | both engines self-managed on identical EC2 hosts | CH self-managed on EC2; OS-OPT managed domain, addressed as an endpoint |
 | Host pairs | 2 identical pairs, crossover | one SUT per system; clients swap between rounds |
 | Host qualification and moves | both SUTs | CH hosts only; OS-OPT nodes are not visible (verified via `_nodes` facts only) |
-| Cold protocol | `sutctl` restart + page-cache drop on both | CH as before; OS-OPT via domain maintenance actions `[PILOT E5]` |
+| Cold protocol | `sutctl` restart + page-cache drop on both | none: OS-OPT refuses restarts and cache clearing (E5), so no cold temperature on either side; first-run after each fresh load instead (D-19) |
+| Latency source | client round trip, server time as a cross-check | client round trip only: OS-OPT responses carry no server timing (D-21) |
+| Telemetry | host agents on every SUT | host agents on CH only; OS-OPT through `_nodes/stats` (1 s) and CloudWatch per-node metrics |
 | Auth | engines unauthenticated | SigV4 (mandatory on OS-OPT) and password + TLS on CH, for symmetry (D-11) |
 | Datasets | public suites + web-analytics | generated OTel logs and spans only |
 | Report | final report pattern | same pattern, new sections for cost and price-performance |

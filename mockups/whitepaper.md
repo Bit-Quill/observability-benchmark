@@ -32,12 +32,17 @@ publishes everything needed to repeat it.
 | Version | OpenSearch_3.7, engine mode OPTIMIZED, use case OBSERVABILITY; service software version recorded and frozen | v26.10.2.103-stable, commit c6428eb, official arm64 release, unmodified |
 | Data nodes | 3 x or2.4xlarge.search, plus 3 dedicated cluster-manager nodes | 3 x r7g.4xlarge |
 | Storage per node | gp3 1,000 GB, 6,000 IOPS, 500 MiB/s | same |
-| Layout | AWS OpenTelemetry index templates; 3 primary shards, 0 replicas (data persisted to S3 by OR instances) | OpenTelemetry Collector exporter tables; 3 shards behind a Distributed table, no replication |
+| Layout | settings of the AWS OpenTelemetry index templates (sort by service and time, bloom filter on trace id) with underscore field names; 3 primary shards, 0 replicas (data persisted to S3 by OR instances) | OpenTelemetry Collector exporter tables with the same promoted columns; 3 shards behind a Distributed table, no replication |
 | Access | VPC endpoint, HTTPS, IAM (SigV4) | private IP, HTTPS, password |
 | Region | us-west-2, one AZ | same AZ |
 
 What is not equal, and stated with every result: the durability model (S3-backed copy vs one EBS copy), the dedicated
 cluster-manager nodes, managed-service settings that cannot be inspected, network placement, and price.
+
+The AWS templates use the dotted field name `service.name` as an index sort key. On the tested service software
+version, indices created from the templates verbatim lost primary shards during bulk load, so the measured indices use
+the same settings with underscore field names. Each run re-tests the verbatim templates, and the
+paper states the result [SYN].
 
 ## 3. Data
 
@@ -51,8 +56,9 @@ were verified equal on both before any query was timed.
 
 | Item | Rule |
 |---|---|
-| Queries | 36 (SRE, APM, analyst), written in PPL for OpenSearch and SQL for ClickHouse; answers compared under stated rules before timing |
-| Latency | client-measured round trip; 3 warm-up runs, then up to 20 hot runs with changing filter values |
+| Queries | 36 (SRE, APM, analyst), written in PPL for OpenSearch and SQL for ClickHouse; answers compared under stated rules before timing. Every query returns fewer than 1,000 rows, below OpenSearch's 10,000-row result cap |
+| Answer gate | counts, sums, top-N lists and joins exact (ties broken by a key both systems return); averages within 1e-9; percentiles and distinct counts use each system's default approximate function and must lie within 10% (percentiles, groups with at least 1,000 values) or 2% (distinct counts) of an exact reference computed on the same data. The exact functions were not timed |
+| Latency | client-measured round trip, the only timing source both systems share; 3 warm-up runs, then up to 20 hot runs with changing filter values. First-run latency: the first execution with new filter values after each fresh load, no cache clearing on either side |
 | Rounds | 3, each on a fresh load; hierarchical bootstrap 95% CIs; a difference is reported only if its CI excludes 1 and it exceeds max(5%, twice the round-to-round spread) |
 | Throughput | open-loop rate sweeps for three query mixes; maximum rate at p99 <= 1 s (SRE) or <= 2 s (APM, mixed) |
 | Cost | us-west-2 on-demand list prices dated 2026-11-06; data nodes, cluster managers, storage; client hosts excluded |
@@ -106,7 +112,8 @@ The final paper discusses, per persona, which query shapes favoured which system
 - One hardware size, one cluster size (3 nodes), one region and AZ; results may differ at other scales.
 - Generated data; real workloads have other value distributions and attribute sets.
 - The managed service's software version was frozen for the runs; later versions may behave differently.
-- Cold-cache behaviour is reported only where a symmetric procedure was possible on both systems.
+- No cold-start results: the managed service offers no supported way to restart nodes or clear caches, so cold numbers were produced for neither system. First-run latency after a fresh load is reported instead.
+- Percentiles and distinct counts are approximate on both systems; answers were checked against exact values within the stated tolerances.
 - Tuning was time-boxed and limited to documented, generally available settings on both sides.
 
 ## 8. Reproducibility

@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-# Persona: developer / APM (spans, plus logs-to-traces correlation).
-# OS-OPT index pattern otel-v1-apm-span-*; ClickHouse table otel_traces (Distributed over otel_traces_local).
-# Span kind and status are stored with the same string values on both engines (docs/data-generation.md 4.3).
-# Joins on ClickHouse use the shard-local right side because both tables are sharded by TraceId (decision D-16).
-schema: obench-catalog/1
+# Persona: developer / APM (spans, plus logs-to-traces correlation). Field names: docs/data-generation.md section 4.
+# Placeholders: ${os_spans} / ${os_logs} = OS-OPT indices of this load (obench-spans-<load>, obench-logs-<load>);
+# ClickHouse tables otel_spans / otel_logs (Distributed) and otel_spans_local in the load's database.
+# Span kind and status use the same string values on both engines (docs/data-generation.md section 4.3).
+# Joins on ClickHouse use the shard-local right side because both tables are sharded by TraceId (D-16).
+# PPL joins read at most plugins.ppl.join.subsearch_maxout rows from the right side (D-35, gate G-13).
+# Percentiles and distinct counts use each engine's default documented function and are compared with an exact
+# reference (docs/workloads.md section 3, D-25).
+schema: obench-catalog/2
 persona: apm
 signal: spans
 queries:
@@ -13,44 +17,47 @@ queries:
     window: 1h
     selectivity: high (all spans in window)
     params: [window]
+    probe: A1
     ppl: |
-      source=otel-v1-apm-span-*
-      | where startTime >= '${t0}' and startTime < '${t1}'
-      | stats count() as n, percentile(durationInNanos, 50) as p50, percentile(durationInNanos, 95) as p95,
-              percentile(durationInNanos, 99) as p99 by serviceName, name
+      source=${os_spans}
+      | where timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats count() as n, percentile(duration_ns, 50) as p50, percentile(duration_ns, 95) as p95,
+              percentile(duration_ns, 99) as p99 by service_name, span_name
+      | sort service_name, span_name
     opensearch_sql: |
-      SELECT serviceName, name, COUNT(*) AS n, PERCENTILE(durationInNanos, 50) AS p50,
-             PERCENTILE(durationInNanos, 95) AS p95, PERCENTILE(durationInNanos, 99) AS p99
-      FROM `otel-v1-apm-span-*` WHERE startTime >= '${t0}' AND startTime < '${t1}'
-      GROUP BY serviceName, name
+      SELECT service_name, span_name, COUNT(*) AS n, PERCENTILE(duration_ns, 50) AS p50,
+             PERCENTILE(duration_ns, 95) AS p95, PERCENTILE(duration_ns, 99) AS p99
+      FROM `${os_spans}` WHERE timestamp >= '${t0}' AND timestamp < '${t1}'
+      GROUP BY service_name, span_name ORDER BY service_name, span_name
     clickhouse_sql: |
-      SELECT ServiceName, SpanName, count() AS n, quantileTDigest(0.5)(Duration) AS p50,
-             quantileTDigest(0.95)(Duration) AS p95, quantileTDigest(0.99)(Duration) AS p99
-      FROM otel_traces
+      SELECT ServiceName AS service_name, SpanName AS span_name, count() AS n, quantile(0.5)(Duration) AS p50,
+             quantile(0.95)(Duration) AS p95, quantile(0.99)(Duration) AS p99
+      FROM otel_spans
       WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
-      GROUP BY ServiceName, SpanName
-    equivalence: {rule: exact_set_keys, metrics: {n: exact, p50: percentile, p95: percentile, p99: percentile}}
+      GROUP BY service_name, span_name ORDER BY service_name, span_name
+    equivalence: {rule: exact_set_keys, keys: [service_name, span_name], count: n, metrics: {n: exact, p50: percentile, p95: percentile, p99: percentile}}
 
   - id: A2
-    title: RED per service, 5-minute buckets over 24 hours
+    title: RED per service (server spans), 15-minute buckets over 6 hours
     intent: Rate, errors, duration dashboard.
-    window: 24h
+    window: 6h
     selectivity: high
     params: [window]
+    probe: A2 (probe form with 5-minute buckets over 24 hours; the catalog form keeps the result below 1,000 rows)
     ppl: |
-      source=otel-v1-apm-span-*
-      | where startTime >= '${t0}' and startTime < '${t1}' and kind = 'Server'
-      | eval err = if(`status.code` = 'Error', 1, 0)
-      | stats count() as calls, sum(err) as errors, percentile(durationInNanos, 95) as p95
-              by span(startTime, 5m) as bucket, serviceName
-      | sort bucket
+      source=${os_spans}
+      | where span_kind = 'Server' and timestamp >= '${t0}' and timestamp < '${t1}'
+      | eval is_err = if(status_code = 'Error', 1, 0)
+      | stats count() as calls, sum(is_err) as errors, percentile(duration_ns, 95) as p95
+              by span(timestamp, 15m) as bucket, service_name
+      | sort bucket, service_name
     clickhouse_sql: |
-      SELECT toStartOfFiveMinutes(Timestamp) AS bucket, ServiceName, count() AS calls,
-             countIf(StatusCode = 'Error') AS errors, quantileTDigest(0.95)(Duration) AS p95
-      FROM otel_traces
-      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND SpanKind = 'Server'
-      GROUP BY bucket, ServiceName ORDER BY bucket, ServiceName
-    equivalence: {rule: exact_set_keys, metrics: {calls: exact, errors: exact, p95: percentile}}
+      SELECT toStartOfFifteenMinutes(Timestamp) AS bucket, ServiceName AS service_name, count() AS calls,
+             countIf(StatusCode = 'Error') AS errors, quantile(0.95)(Duration) AS p95
+      FROM otel_spans
+      WHERE SpanKind = 'Server' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY bucket, service_name ORDER BY bucket, service_name
+    equivalence: {rule: exact_set_keys, keys: [bucket, service_name], count: calls, metrics: {calls: exact, errors: exact, p95: percentile}}
 
   - id: A3
     title: Trace waterfall
@@ -58,17 +65,19 @@ queries:
     window: 24h
     selectivity: "point lookup (5-200 spans)"
     params: [window, trace_id]
+    probe: A3
     ppl: |
-      source=otel-v1-apm-span-*
-      | where startTime >= '${t0}' and startTime < '${t1}' and traceId = '${trace_id}'
-      | sort startTime, spanId
-      | fields spanId, parentSpanId, serviceName, name, startTime, durationInNanos, `status.code`
+      source=${os_spans}
+      | where timestamp >= '${t0}' and timestamp < '${t1}' and trace_id = '${trace_id}'
+      | sort timestamp, row_id
+      | fields row_id, timestamp, span_id, parent_span_id, service_name, span_name, duration_ns, status_code
     clickhouse_sql: |
-      SELECT SpanId, ParentSpanId, ServiceName, SpanName, Timestamp, Duration, StatusCode
-      FROM otel_traces
+      SELECT RowId AS row_id, Timestamp AS timestamp, SpanId AS span_id, ParentSpanId AS parent_span_id,
+             ServiceName AS service_name, SpanName AS span_name, Duration AS duration_ns, StatusCode AS status_code
+      FROM otel_spans
       WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND TraceId = '${trace_id}'
-      ORDER BY Timestamp, SpanId
-    equivalence: {rule: exact_ordered, key: SpanId}
+      ORDER BY Timestamp, RowId
+    equivalence: {rule: exact_ordered, key: row_id}
 
   - id: A4
     title: Slowest 100 root spans of an endpoint, last 24 hours
@@ -76,17 +85,18 @@ queries:
     window: 24h
     selectivity: low
     params: [window, route]
+    probe: A4 (probe filters on service and span name; same sort and tie key)
     ppl: |
-      source=otel-v1-apm-span-*
-      | where startTime >= '${t0}' and startTime < '${t1}' and parentSpanId = '' and `attributes.http.route` = '${route}'
-      | sort - durationInNanos, - row_id
+      source=${os_spans}
+      | where parent_span_id = '' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
+      | sort - duration_ns, row_id
       | head 100
-      | fields traceId, startTime, durationInNanos, `status.code`, row_id
+      | fields row_id, timestamp, trace_id, duration_ns, status_code
     clickhouse_sql: |
-      SELECT TraceId, Timestamp, Duration, StatusCode, row_id
-      FROM otel_traces
-      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ParentSpanId = '' AND SpanAttributes['http.route'] = '${route}'
-      ORDER BY Duration DESC, row_id DESC LIMIT 100
+      SELECT RowId AS row_id, Timestamp AS timestamp, TraceId AS trace_id, Duration AS duration_ns, StatusCode AS status_code
+      FROM otel_spans
+      WHERE ParentSpanId = '' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      ORDER BY Duration DESC, RowId LIMIT 100
     equivalence: {rule: exact_ordered, key: row_id}
 
   - id: A5
@@ -95,23 +105,25 @@ queries:
     window: 1h
     selectivity: high (self-join of all spans in window)
     params: [window]
+    probe: A5
     ppl: |
-      source=otel-v1-apm-span-*
-      | where startTime >= '${t0}' and startTime < '${t1}'
-      | join left=c right=p ON c.traceId = p.traceId AND c.parentSpanId = p.spanId
-          [ source=otel-v1-apm-span-* | where startTime >= '${t0}' and startTime < '${t1}' ]
-      | where c.serviceName != p.serviceName
-      | stats count() as calls by p.serviceName, c.serviceName
+      source=${os_spans}
+      | where timestamp >= '${t0}' and timestamp < '${t1}'
+      | join left = c right = p ON c.parent_span_id = p.span_id AND c.trace_id = p.trace_id
+          [ source=${os_spans} | where timestamp >= '${t0}' and timestamp < '${t1}' ]
+      | where c.service_name != p.service_name
+      | stats count() as calls by p.service_name, c.service_name
+      | sort p.service_name, c.service_name
     clickhouse_sql: |
-      SELECT p.ServiceName AS parent, c.ServiceName AS child, count() AS calls
-      FROM otel_traces AS c
-      INNER JOIN (SELECT TraceId, SpanId, ServiceName FROM otel_traces_local
+      SELECT p.ServiceName AS `p.service_name`, c.ServiceName AS `c.service_name`, count() AS calls
+      FROM otel_spans AS c
+      INNER JOIN (SELECT TraceId, SpanId, ServiceName FROM otel_spans_local
                   WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}') AS p
-        ON c.TraceId = p.TraceId AND c.ParentSpanId = p.SpanId
+        ON c.ParentSpanId = p.SpanId AND c.TraceId = p.TraceId
       WHERE c.Timestamp >= '${t0}' AND c.Timestamp < '${t1}' AND c.ServiceName != p.ServiceName
-      GROUP BY parent, child
-    equivalence: {rule: exact_set}
-    notes: "PPL join syntax and limits [PILOT E4]; subsearch row limits must not truncate"
+      GROUP BY `p.service_name`, `c.service_name` ORDER BY `p.service_name`, `c.service_name`
+    equivalence: {rule: exact_ordered, keys: [p.service_name, c.service_name]}
+    notes: "the right side holds every span of the window; its row count (measured on CH per literal set) must stay below plugins.ppl.join.subsearch_maxout, otherwise the PPL join silently drops rows (D-35)"
 
   - id: A6
     title: Error rate by service.version for one service, last 24 hours
@@ -119,25 +131,26 @@ queries:
     window: 24h
     selectivity: medium
     params: [window, service]
+    probe: A6 (probe groups all services over 48 hours; same expressions)
     ppl: |
-      source=otel-v1-apm-span-*
-      | where startTime >= '${t0}' and startTime < '${t1}' and serviceName = '${service}'
-      | eval err = if(`status.code` = 'Error', 1, 0)
-      | stats count() as calls, sum(err) as errors by `resource.attributes.service.version`
-      | eval error_rate = errors / calls
+      source=${os_spans}
+      | where service_name = '${service}' and timestamp >= '${t0}' and timestamp < '${t1}'
+      | eval is_err = if(status_code = 'Error', 1, 0)
+      | stats count() as calls, sum(is_err) as errors by service_version
+      | sort service_version
     opensearch_sql: |
-      SELECT `resource.attributes.service.version` AS version, COUNT(*) AS calls,
-             SUM(CASE WHEN `status.code` = 'Error' THEN 1 ELSE 0 END) AS errors
-      FROM `otel-v1-apm-span-*`
-      WHERE startTime >= '${t0}' AND startTime < '${t1}' AND serviceName = '${service}'
-      GROUP BY `resource.attributes.service.version`
+      SELECT service_version, COUNT(*) AS calls,
+             SUM(CASE WHEN status_code = 'Error' THEN 1 ELSE 0 END) AS errors
+      FROM `${os_spans}`
+      WHERE service_name = '${service}' AND timestamp >= '${t0}' AND timestamp < '${t1}'
+      GROUP BY service_version ORDER BY service_version
     clickhouse_sql: |
-      SELECT ResourceAttributes['service.version'] AS version, count() AS calls,
-             countIf(StatusCode = 'Error') AS errors, errors / calls AS error_rate
-      FROM otel_traces
-      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ServiceName = '${service}'
-      GROUP BY version
-    equivalence: {rule: exact_set_keys, metrics: {calls: exact, errors: exact, error_rate: float}}
+      SELECT ServiceVersion AS service_version, count() AS calls,
+             countIf(StatusCode = 'Error') AS errors
+      FROM otel_spans
+      WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY service_version ORDER BY service_version
+    equivalence: {rule: exact_set_keys, keys: [service_version], metrics: {calls: exact, errors: exact}, note: "the rate errors / calls is computed by the client, because ClickHouse `/` always returns a float and PPL integer-division semantics were not probed"}
 
   - id: A7
     title: Error logs joined to root spans of the same trace, by endpoint, last hour
@@ -145,22 +158,26 @@ queries:
     window: 1h
     selectivity: medium
     params: [window]
+    probe: A7 (probe groups by root service and span name; same join form)
     ppl: |
-      source=logs-otel-v1-*
-      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and severityNumber >= 17 and traceId != ''
-      | join left=l right=s ON l.traceId = s.traceId
-          [ source=otel-v1-apm-span-* | where startTime >= '${t0}' and startTime < '${t1}' and parentSpanId = '' ]
-      | stats count() as error_logs, distinct_count(l.traceId) as traces by s.`attributes.http.route`
-      | sort - error_logs
+      source=${os_logs}
+      | where severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}' and trace_id != ''
+      | join left = l right = s ON l.trace_id = s.trace_id
+          [ source=${os_spans} | where parent_span_id = '' and isnotnull(http_route)
+              and timestamp >= '${t0_m5}' and timestamp < '${t1}' ]
+      | stats count() as error_logs, distinct_count(l.trace_id) as traces by s.http_route
+      | sort - error_logs, s.http_route
     clickhouse_sql: |
-      SELECT s.route AS route, count() AS error_logs, uniqExact(l.TraceId) AS traces
+      SELECT s.HttpRoute AS `s.http_route`, count() AS error_logs, uniq(l.TraceId) AS traces
       FROM otel_logs AS l
-      INNER JOIN (SELECT TraceId, SpanAttributes['http.route'] AS route FROM otel_traces_local
-                  WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ParentSpanId = '') AS s
+      INNER JOIN (SELECT TraceId, HttpRoute FROM otel_spans_local
+                  WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL
+                    AND Timestamp >= '${t0_m5}' AND Timestamp < '${t1}') AS s
         ON l.TraceId = s.TraceId
-      WHERE l.TimestampTime >= '${t0}' AND l.TimestampTime < '${t1}' AND l.SeverityNumber >= 17 AND l.TraceId != ''
-      GROUP BY route ORDER BY error_logs DESC
-    equivalence: {rule: exact_set_keys, metrics: {error_logs: exact, traces: distinct_small}}
+      WHERE l.SeverityNumber >= 17 AND l.Timestamp >= '${t0}' AND l.Timestamp < '${t1}' AND l.TraceId != ''
+      GROUP BY `s.http_route` ORDER BY error_logs DESC, `s.http_route`
+    equivalence: {rule: exact_set_keys, keys: [s.http_route], metrics: {error_logs: exact, traces: distinct}}
+    notes: "the right side starts 5 minutes before the log window so traces whose root started earlier are found; right-side row count must stay below plugins.ppl.join.subsearch_maxout (D-35)"
 
   - id: A8
     title: Span count by kind and service, last hour
@@ -168,17 +185,19 @@ queries:
     window: 1h
     selectivity: high
     params: [window]
+    probe: none (not probed; S1 form on the spans index)
     ppl: |
-      source=otel-v1-apm-span-*
-      | where startTime >= '${t0}' and startTime < '${t1}'
-      | stats count() as n by serviceName, kind
+      source=${os_spans}
+      | where timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats count() as n by service_name, span_kind
+      | sort service_name, span_kind
     opensearch_sql: |
-      SELECT serviceName, kind, COUNT(*) AS n FROM `otel-v1-apm-span-*`
-      WHERE startTime >= '${t0}' AND startTime < '${t1}' GROUP BY serviceName, kind
+      SELECT service_name, span_kind, COUNT(*) AS n FROM `${os_spans}`
+      WHERE timestamp >= '${t0}' AND timestamp < '${t1}' GROUP BY service_name, span_kind ORDER BY service_name, span_kind
     clickhouse_sql: |
-      SELECT ServiceName, SpanKind, count() AS n
-      FROM otel_traces WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
-      GROUP BY ServiceName, SpanKind
+      SELECT ServiceName AS service_name, SpanKind AS span_kind, count() AS n
+      FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY service_name, span_kind ORDER BY service_name, span_kind
     equivalence: {rule: exact_set}
 
   - id: A9
@@ -187,17 +206,18 @@ queries:
     window: 6h
     selectivity: low
     params: [window, route, slow_ns]
+    probe: none (not probed; numeric where on a columnar long field, S2 bucket form)
     ppl: |
-      source=otel-v1-apm-span-*
-      | where startTime >= '${t0}' and startTime < '${t1}' and parentSpanId = ''
-          and `attributes.http.route` = '${route}' and durationInNanos > ${slow_ns}
-      | stats count() as slow by span(startTime, 1m) as minute
+      source=${os_spans}
+      | where parent_span_id = '' and http_route = '${route}' and duration_ns > ${slow_ns}
+          and timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats count() as slow by span(timestamp, 1m) as minute
       | sort minute
     clickhouse_sql: |
       SELECT toStartOfMinute(Timestamp) AS minute, count() AS slow
-      FROM otel_traces
-      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ParentSpanId = ''
-        AND SpanAttributes['http.route'] = '${route}' AND Duration > ${slow_ns}
+      FROM otel_spans
+      WHERE ParentSpanId = '' AND HttpRoute = '${route}' AND Duration > ${slow_ns}
+        AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       GROUP BY minute ORDER BY minute
     equivalence: {rule: exact_ordered}
 
@@ -207,18 +227,19 @@ queries:
     window: 24h
     selectivity: medium
     params: [window, service]
+    probe: none (not probed; A1 percentile form with sort and head)
     ppl: |
-      source=otel-v1-apm-span-*
-      | where startTime >= '${t0}' and startTime < '${t1}' and serviceName = '${service}'
-      | stats percentile(durationInNanos, 99) as p99, count() as n by name
-      | sort - p99
+      source=${os_spans}
+      | where service_name = '${service}' and timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats percentile(duration_ns, 99) as p99, count() as n by span_name
+      | sort - p99, span_name
       | head 10
     clickhouse_sql: |
-      SELECT SpanName, quantileTDigest(0.99)(Duration) AS p99, count() AS n
-      FROM otel_traces
-      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ServiceName = '${service}'
-      GROUP BY SpanName ORDER BY p99 DESC LIMIT 10
-    equivalence: {rule: topn_by_approx_metric, metric: p99, tolerance: percentile}
+      SELECT SpanName AS span_name, quantile(0.99)(Duration) AS p99, count() AS n
+      FROM otel_spans
+      WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY span_name ORDER BY p99 DESC, span_name LIMIT 10
+    equivalence: {rule: topn_by_approx_metric, metric: p99, count: n, tolerance: percentile}
 
   - id: A11
     title: Top 10 status messages of error spans of one service, last 24 hours
@@ -226,18 +247,19 @@ queries:
     window: 24h
     selectivity: low
     params: [window, service]
+    probe: none (not probed; S7 form on the spans index)
     ppl: |
-      source=otel-v1-apm-span-*
-      | where startTime >= '${t0}' and startTime < '${t1}' and serviceName = '${service}' and `status.code` = 'Error'
-      | stats count() as n by `status.message`
-      | sort - n
+      source=${os_spans}
+      | where service_name = '${service}' and status_code = 'Error' and timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats count() as n, min(row_id) as first_row by status_message
+      | sort - n, first_row
       | head 10
     clickhouse_sql: |
-      SELECT StatusMessage, count() AS n
-      FROM otel_traces
-      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ServiceName = '${service}' AND StatusCode = 'Error'
-      GROUP BY StatusMessage ORDER BY n DESC LIMIT 10
-    equivalence: {rule: topn_tie_aware, metric: n}
+      SELECT StatusMessage AS status_message, count() AS n, min(RowId) AS first_row
+      FROM otel_spans
+      WHERE ServiceName = '${service}' AND StatusCode = 'Error' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY status_message ORDER BY n DESC, first_row LIMIT 10
+    equivalence: {rule: exact_ordered, key: first_row}
 
   - id: A12
     title: Distinct traces per service, last hour
@@ -245,15 +267,17 @@ queries:
     window: 1h
     selectivity: high
     params: [window]
+    probe: none (not probed; distinct_count form of S8 and L3)
     ppl: |
-      source=otel-v1-apm-span-*
-      | where startTime >= '${t0}' and startTime < '${t1}'
-      | stats distinct_count(traceId) as traces by serviceName
+      source=${os_spans}
+      | where timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats distinct_count(trace_id) as traces by service_name
+      | sort service_name
     opensearch_sql: |
-      SELECT serviceName, COUNT(DISTINCT traceId) AS traces FROM `otel-v1-apm-span-*`
-      WHERE startTime >= '${t0}' AND startTime < '${t1}' GROUP BY serviceName
+      SELECT service_name, COUNT(DISTINCT trace_id) AS traces FROM `${os_spans}`
+      WHERE timestamp >= '${t0}' AND timestamp < '${t1}' GROUP BY service_name ORDER BY service_name
     clickhouse_sql: |
-      SELECT ServiceName, uniq(TraceId) AS traces
-      FROM otel_traces WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
-      GROUP BY ServiceName
-    equivalence: {rule: exact_set_keys, metrics: {traces: distinct_large}}
+      SELECT ServiceName AS service_name, uniq(TraceId) AS traces
+      FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY service_name ORDER BY service_name
+    equivalence: {rule: exact_set_keys, keys: [service_name], metrics: {traces: distinct}}

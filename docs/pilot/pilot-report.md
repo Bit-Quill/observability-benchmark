@@ -111,8 +111,6 @@ The repro data set is `s3://<bucket>/samples/XS-sortbug-repro/` (manifest inside
 
 **Isolation** (`os_sortbug.py`, same mappings and data; each variant loaded once into fresh indices):
 
-| Variant | `index.sort.field` | Result |
-|---|---|---|
 | Variant | `index.sort.field` | Data set | Result |
 |---|---|---|---|
 | AWS template via `_index_template`, run `otel-*-xs` | `service.name` asc + `@timestamp`/`start_time` desc | repro set | red: logs 1 of 3 primaries failed, traces 0 of 3 |
