@@ -9,7 +9,7 @@ change log.
 
 | Phase | Days | Output | Exit criterion |
 |---|---|---|---|
-| P0 Pilot | 1-3 | pilot E1-E9 (functional only), probe-set status per query, XS/S samples | every `[PILOT Ex]` marker answered or listed as open |
+| P0 Pilot (done) | 1-3 | pilot E1-E9 (functional only, [pilot report](pilot/pilot-report.md)), probe-set status per query, XS/S samples | every pilot result applied to the plan or listed as an open question (test plan v0.3) |
 | P1 Setup | 4-6 | harness on tier S, tier M generated with manifest, CDK stacks for the full topology, plan v1.0 | full dry run on tier S passes all gates; plan hash written to `versions.lock.json` |
 | P2 Headline runs (T0) | 7-10 | 3 T0 rounds per system | 3 valid rounds per test case (test-plan section 15) |
 | P3 Tuning and T1 runs | 11-14 | T1 change logs, 2 T1 rounds, re-runs of invalid units | both T1 change logs complete and cross-reviewed before the first T1 round |
@@ -23,8 +23,8 @@ change log.
 |---|---|---|
 | 1-3 | plan draft, mockups, catalog texts | pilot E1-E9, samples |
 | 4 | driver backends `ppl` + `clickhouse-http` | account quotas, CDK stacks on the tier S topology |
-| 5 | answer checker, TC-VAL-01 on S; catalog fixes | generate tier M once, with manifest; smoke deploy, TC-CAL-01 |
-| 6 | full dry run of the headline plan on S; report builder on S data | cost calculator, budgets, TTLs; full-topology deploy test |
+| 5 | answer checker with exact references, TC-VAL-01 on S (not-probed queries first); catalog fixes | `obgen` text pools and `pools.json` (data-generation.md 3.2); generate tier M once, with manifest; smoke deploy, TC-CAL-01 |
+| 6 | full dry run of the headline plan on S; report builder on S data | cost calculator, budgets, TTLs; full-topology deploy test, TC-ING-01 loader sweep, G-15 template re-test |
 | 7 | T0 round 1 (CH load, serial, sweeps) | full deploy, qualification (TC-ENV, TC-CAL), load M |
 | 8 | T0 rounds 1-2, gate review | T0 rounds 1-2, storage and cost tables |
 | 9 | report on T0 round 1 data, reproducibility package skeleton | T0 round 3 (unattended, conductor) |
@@ -66,11 +66,15 @@ change log.
 |---|---|---|---|
 | R1 | OR2 processor generation not r7g-class or not confirmed (Q-01) | M / H | mapping table ready: if OR2 differs, CH moves to the matching EC2 family; if unknown, the report states "assumed" |
 | R2 | OS-OPT service software update during runs | L / H | `AutoSoftwareUpdateEnabled=false`, off-peak window outside runs, G-01 per unit, split runs if an update is forced |
-| R3 | OS-OPT bulk ingest of 2B rows much slower than the 3.7 h estimate | M / M | pilot rate; fallback: rounds 2-3 reuse round 1's load with a stated limitation, or M at 500M + 500M |
-| R4 | Query texts fail or answers differ (PPL limits, joins, percentiles, distinct) | M / M | pilot E4/E7 probe set; pre-registered tolerances; exclusions reported in TC-CAP-01 |
-| R5 | No symmetric cold protocol on the managed side | M / L | first-run temperature as the symmetric measure; cold reported only if feasible |
+| R3 | OS-OPT bulk ingest of 2B rows much slower than the assumed 3.7 h | M / M | the schedule is re-estimated after the first M-tier load (D-36); fallback: rounds 2-3 reuse round 1's load with a stated limitation, or M at 500M + 500M |
+| R4 | Query texts fail or answers differ (PPL limits, joins, percentiles, distinct) | M / M | 21 of 36 catalog queries use forms that matched on tier S (pilot E4); approximate aggregates checked against an exact reference with pre-registered tolerances (D-25); the other 15 are checked first in TC-VAL-01; exclusions reported in TC-CAP-01 |
+| R5 | No cold protocol on the managed side (occurred: pilot E5) | H / L | cold dropped from the scored comparison; first-run after each fresh load is the symmetric non-hot measure (D-19); Q-11 asks for a supported mechanism |
 | R6 | Client saturation (SigV4 signing, NDJSON conversion, network allowance) | M / M | c7g.8xlarge clients, gate G-06, add a third client if needed |
 | R7 | Costs run on (a domain cannot be stopped) | M / M | TTL delete schedule, budgets with halt, daily resource check, teardown after archive |
 | R8 | A different OS-OPT build has to be measured (Q-02) | M / M | the harness targets any endpoint; only the version section of the plan changes |
 | R9 | A non-GA ClickHouse setting enters a configuration | L / H | G-11 checks the `tier` of every non-default setting per unit; every config change reviewed |
 | R10 | 429 or circuit-breaker responses during loads or sweeps | M / M | counted per phase (G-07), backoff with new request ids, step marked invalid above the error threshold |
+| R11 | Index sort on dotted field names fails primaries during load (pilot "Index sort bug") | M / H | T0 uses underscore field names (D-15); every run re-tests the verbatim AWS templates (G-15); Q-12 |
+| R12 | A shard fails during a phase and PPL returns partial results without an error (pilot) | L / H | health checked before and after every phase (G-04, D-37); a failing unit is invalid and re-run |
+| R13 | Silent truncation: 10,000-row result cap and the PPL join right-side cap return no flag | M / H | catalog answers < 1,000 rows; G-13 checks row counts and right-side sizes; D-33, D-35 |
+| R14 | A newer managed OS-OPT version with the Optimized engine appears during P1-P2 | M / M | the deploy step reads `ListVersions`; before the runs the plan moves to it and freezes it; after the first timed unit the version stays frozen (D-01, D-02) |

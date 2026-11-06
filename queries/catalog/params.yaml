@@ -3,7 +3,13 @@
 # Pools are materialised per dataset by obgen into pools.json (deterministic for a seed, see docs/data-generation.md).
 schema: obench-catalog-params/1
 dataset_end: "2026-01-08T00:00:00Z"   # fixed; never now()
-timestamp_format: "YYYY-MM-DD hh:mm:ss"  # UTC, whole seconds; timestamps in data are millisecond precision
+timestamp_format: "YYYY-MM-DD hh:mm:ss"  # UTC, whole seconds; timestamps in data are nanosecond precision
+targets:
+  os_logs: "obench-logs-<load>"      # OS-OPT index names of the current load (new names per load)
+  os_spans: "obench-spans-<load>"
+  clickhouse_database: "obench_<load>" # holds otel_logs, otel_spans (Distributed) and *_local tables
+derived:
+  t0_m5: "t0 - 5m"                    # A7: root spans may start before the log window
 windows:
   # length: window size; offsets: the window end is dataset_end minus one offset, picked by rotation
   15m: {length: 15m, offsets: [0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m]}
@@ -13,16 +19,16 @@ windows:
   7d:  {length: 7d,  offsets: [0d]}
 pools:
   service:     {source: pools.json#services_top,   size: 12, note: "services with >= 1% of records"}
-  term:        {source: pools.json#fulltext_terms, size: 24, note: "planted lowercase [a-z0-9]+ tokens; selectivity classes 0.01%, 0.1%, 1%"}
+  term:        {source: pools.json#fulltext_terms, size: 24, note: "planted [a-z0-9]+ tokens absent from the seed vocabulary; selectivity classes 0.01%, 0.1%, 1%"}
   phrase:      {source: pools.json#phrases,        size: 12, note: "two planted tokens separated by one space; derived params phrase_t1, phrase_t2"}
   trace_id:    {source: pools.json#trace_ids,      size: 64, note: "trace ids with 5-50 log records and 5-200 spans inside the window"}
   pod:         {source: pools.json#pods,           size: 24}
   route:       {source: pools.json#routes,         size: 10, note: "http.route values of root spans"}
   version:     {source: pools.json#versions,       note: "service.version values; incident 'bad release' included"}
-  frag:        {source: pools.json#like_fragments, size: 8,  note: "lowercase substrings for LIKE, no % or _ inside"}
+  frag:        {source: pools.json#like_fragments, size: 8,  note: "lowercase substrings, no % or _ inside; matched case-insensitively on both engines"}
   regex:       {source: pools.json#regexes,        size: 6,  note: "portable subset: literals, [a-z0-9] classes, .*, |; same result in RE2 and Java"}
   slow_ns:     {values: [250000000, 500000000, 1000000000]}
 rotation:
   rule: "iteration i of query q uses pool element (h(q, round) + i) mod size for each param and window offset (i) mod len"
-  first_run: "first-run tests (TC-SER-02) use elements reserved for them and never used in hot iterations of that load"
+  first_run: "first-run tests (TC-SER-02) use elements reserved for them and never used on that load before (not in TC-VAL-01, not in hot iterations)"
   same_sequence_both_engines: true

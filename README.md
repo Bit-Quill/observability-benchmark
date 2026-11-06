@@ -12,7 +12,7 @@ for observability personas (SRE/on-call, developer/APM, analyst/capacity), with 
 | Document | What it holds |
 |---|---|
 | [docs/test-plan.md](docs/test-plan.md) | Scope, systems under test, hardware parity, data, test cases, protocol, statistics, gates, cost model, run matrix, reporting rules |
-| [docs/workloads.md](docs/workloads.md) + [queries/catalog/](queries/catalog/) | Personas, 36 queries in PPL and ClickHouse SQL, equivalence rules, concurrency mixes |
+| [docs/workloads.md](docs/workloads.md) + [queries/catalog/](queries/catalog/) | Personas, 36 queries in PPL and ClickHouse SQL, equivalence rules, concurrency mixes; [queries/probe/](queries/probe/) holds the 21 pilot probes with per-engine status |
 | [docs/data-generation.md](docs/data-generation.md) | Seed capture (OpenTelemetry Demo + Locust), `obgen` amplifier, schemas, tiers, determinism, dumps |
 | [docs/design.md](docs/design.md) | The deployable benchmark system: CLI, CDK stacks, conductor, driver, telemetry, live page, report |
 | [docs/execution-plan.md](docs/execution-plan.md) | Phases, steps and dependencies in relative days, budget, technical risks |
@@ -22,20 +22,21 @@ for observability personas (SRE/on-call, developer/APM, analyst/capacity), with 
 | [mockups/report/index.html](mockups/report/index.html) | Mock final report (synthetic numbers, per-query drill-in) |
 | [mockups/whitepaper.md](mockups/whitepaper.md) | Mock whitepaper / blog-style paper (synthetic numbers) |
 
-`[PILOT Ex]` marks a fact that the pilot experiment Ex (functional validation, branch `pilot/v1`, `docs/pilot/`) will
-confirm or change. The text next to the marker is the current proposal.
+[docs/pilot/pilot-report.md](docs/pilot/pilot-report.md) holds the functional pilot (experiments E1-E9: provisioning,
+schemas, load, probe queries, cache behaviour, data, telemetry, teardown). Its results are applied to the plan
+(test plan v0.3); references such as "E4" point to it. The pilot recorded no performance numbers.
 
 ## Repository layout (target)
 
 | Path | Content |
 |---|---|
-| `docs/` | plan, design, decisions (this branch); `docs/pilot/` pilot report (pilot branch) |
+| `docs/` | plan, design, decisions; `docs/pilot/` pilot report |
 | `queries/catalog/` | query catalog (YAML, one file per persona, plus `mixes.yaml`) |
-| `queries/probe/` | pilot probe set with per-engine status (pilot branch) |
-| `generator/` | `obgen` data amplifier and tests (pilot branch) |
-| `schemas/` | ClickHouse DDL and OpenSearch index templates as validated (pilot branch) |
-| `samples/` | XS sample data and S/M manifests (pilot branch) |
-| `infra/` | CDK app, host bootstrap, domain create/delete (pilot scripts first) |
+| `queries/probe/` | pilot probe set with per-engine status |
+| `generator/` | `obgen` data amplifier and tests |
+| `schemas/` | ClickHouse DDL and OpenSearch index templates as validated |
+| `samples/` | XS sample data and S/M manifests |
+| `infra/` | `infra/pilot/` pilot scripts (provision, capture, load, probes, teardown); CDK app and host bootstrap to follow |
 | `harness/` | `obench` CLI, conductor, driver, loaders, telemetry (to be built, design.md) |
 | `report/` | report builder (to be built; same HTML pattern as the mock report) |
 | `tools/mockup/` | generator of the mock report |

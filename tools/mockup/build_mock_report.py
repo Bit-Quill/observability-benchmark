@@ -29,6 +29,21 @@ ROUNDS, ITERS, BOOT = 3, 20, 300
 NUM = re.compile(r"[$]?[\d.,]+( \[[\d., ]+\])?")
 PRICE = {"os": 5.94, "ch": 3.03}  # $/h SUT estimates from docs/test-plan.md section 12 (list-price estimates, not results)
 SLO = {"M-SRE": 1000, "M-APM": 2000, "M-MIX": 2000}
+# Answer-gate rules and tolerances as specified in docs/workloads.md section 3 (plan values, not results).
+TOL = {"exact": "all values equal", "exact_set": "same multiset of rows", "exact_ordered": "same rows, same order (total order via tie key)",
+       "exact_set_keys": "same group keys; metrics by their own rule", "float": "relative difference <= 1e-9",
+       "percentile": "each engine within 10% of the exact reference (CH quantileExact), groups with n >= 1,000",
+       "distinct": "each engine within 2% of the exact reference (CH uniqExact)",
+       "topn_by_approx_metric": "item sets equal except items within the metric tolerance of the cut-off"}
+
+
+def tolerance(eq):
+    rules = [eq.get("rule", "")] + [v for v in (eq.get("metrics") or {}).values()]
+    seen = []
+    for x in rules:
+        if x and x not in seen:
+            seen.append(x)
+    return "; ".join("%s: %s" % (x, TOL.get(x, "")) for x in seen)
 BASE = {"point": (15, 60), "very": (15, 60), "low": (40, 250), "low-medium": (60, 300), "medium": (120, 700),
         "high": (300, 3000), "full": (600, 5000), "root": (200, 1500), "term": (60, 400), "ERROR+": (150, 800),
         "server": (300, 2500), "all": (600, 5000), "0.01%-0.1%": (60, 400), "0.01%-1%": (60, 400), "0.1%-5%": (300, 2500)}
@@ -297,13 +312,13 @@ def panel(q, e, d, mixes_of):
             '<p class="synth">MOCKUP: every number in this panel is synthetic.</p>'
             '<dl><dt>Persona</dt><dd>%s</dd><dt>Intent</dt><dd>%s</dd><dt>Window</dt><dd>%s, ending at a rotated offset '
             'before 2026-01-08T00:00:00Z</dd><dt>Selectivity</dt><dd>%s</dd><dt>Equivalence</dt><dd><code>%s</code> %s</dd>'
-            '<dt>Mixes</dt><dd>%s</dd><dt>Ratio OS-OPT/CH</dt><dd>%.2f, 95%% CI [%.2f, %.2f]</dd><dt>Reading</dt><dd>%s '
+            '<dt>Answer gate</dt><dd>%s</dd><dt>Mixes</dt><dd>%s</dd><dt>Ratio OS-OPT/CH</dt><dd>%.2f, 95%% CI [%.2f, %.2f]</dd><dt>Reading</dt><dd>%s '
             '(tie threshold %.0f%%)</dd></dl><h4>Hot iterations, round 1 (ms)</h4>'
             '<p><span class="sw os"></span>OS-OPT %s</p><p><span class="sw ch"></span>CH %s</p>'
             '<h4>Per round (ms)</h4>%s%s</section>'
             % (q["id"], q["id"], escape(q["title"]), q["persona"], escape(q.get("intent", "")), q.get("window", ""),
                escape(str(q.get("selectivity", ""))), escape(eq.get("rule", "")), escape(eq.get("note", "")),
-               ", ".join(mixes_of.get(q["id"], [])) or "serial only", e["ratio"], e["lo"], e["hi"], e["verdict"],
+               escape(tolerance(eq)), ", ".join(mixes_of.get(q["id"], [])) or "serial only", e["ratio"], e["lo"], e["hi"], e["verdict"],
                100 * e["thr"], strip(d["os"]["rounds"][0], "os"), strip(d["ch"]["rounds"][0], "ch"),
                table(["system", "round", "hot median", "p90", "p99", "first-run"], rows), texts))
 
@@ -325,7 +340,7 @@ def build(seed):
     bpr = {s: rnd.uniform(20, 120) for s in SYS}
     fresh = {}
     for s in SYS:
-        f50 = rnd.uniform(10.5, 15) if s == "os" else rnd.uniform(0.2, 3)  # OS refresh >= 10 s (documented)
+        f50 = rnd.uniform(10.5, 15) if s == "os" else rnd.uniform(0.2, 3)  # OS default refresh 10 s
         fresh[s] = (f50, f50 * rnd.uniform(1.2, 2.5))
     cnt = {v: sum(1 for q in qs if st[q["id"]]["verdict"].endswith(v)) for v in (NAME["os"], NAME["ch"], "difference")}
 
@@ -352,8 +367,10 @@ def build(seed):
                   "latency. Grey band: tie threshold max(5%, 2 x round spread).</p>" + ratio_chart(qs, st)
                 + "<h3>Table</h3>" + table(["id", "query", "OS-OPT ms", "CH ms", "ratio [CI]", "reading"], trs)))
     fr = [[q["id"], "%.1f" % st[q["id"]]["os"]["first"], "%.1f" % st[q["id"]]["ch"]["first"]] for q in qs[:12]]
-    sec.append(("first", "First-run latency (TC-SER-02)", '<p class="note">Documented caches cleared, unused literals; '
-                'one value per round, median of 3 shown (first 12 queries). Cold restart test (TC-SER-03): pending pilot E5.'
+    sec.append(("first", "First-run latency (TC-SER-02)", '<p class="note">First execution of each query with a literal '
+                'set never used on that load, after each fresh load; no cache-clear command on either side. One value per '
+                'round, median of 3 shown (first 12 queries). Cold latency (TC-SER-03) is not reported: OS-OPT offers no '
+                'supported way to restart nodes or clear caches, so no cold numbers exist for either system.'
                 '</p>' + table(["id", "OS-OPT ms", "CH ms"], fr)))
     sweep_html = '<div class="kpis">'
     for m in mixes:
@@ -370,8 +387,8 @@ def build(seed):
     sec.append(("fresh", "Freshness and queries under ingest (TC-FRS-01, TC-MIX-01)",
                 table(["system", "freshness lag p50 s", "p99 s", "M-SRE p99 under ingest ms"],
                       [[NAME[s], "%.1f" % fresh[s][0], "%.1f" % fresh[s][1], "%.0f" % rnd.uniform(150, 900)] for s in SYS])
-                + '<p class="note">OS-OPT refresh interval on OR instances is at least 10 s by design (documented); '
-                  'reported as is.</p>'))
+                + '<p class="note">OS-OPT runs at the service default refresh interval (10 s); the documented minimum on OR '
+                  'instances is 10 s. Reported as is.</p>'))
     cost_rows = []
     for s in SYS:
         cost_rows.append([NAME[s], "$%.2f" % PRICE["os" if s == "os" else "ch"],
@@ -382,16 +399,35 @@ def build(seed):
         + '<p class="note">Same hardware, different price model: managed-service hourly price (data nodes, dedicated masters, '
           'gp3, managed storage) vs EC2 + gp3. Prices are us-west-2 on-demand estimates from the test plan; clients excluded. '
           'Rates are synthetic.</p>'))
+    rules_used = []
+    for q in qs:
+        for x in [q["equivalence"]["rule"]] + list((q["equivalence"].get("metrics") or {}).values()):
+            if x not in rules_used:
+                rules_used.append(x)
+    sec.append(("answers", "Answer gate (TC-VAL-01, G-02)", '<p class="note">Every query is checked on 3 literal sets per '
+                'load before timing. Percentiles and distinct counts use each engine\'s default function (CH quantile/uniq, '
+                'OS-OPT percentile/distinct_count) and are compared with an exact reference computed once per load (CH '
+                'quantileExact/uniqExact); exact variants are not timed. OS-OPT results are capped at 10,000 rows without a '
+                'flag, so every query returns fewer than 1,000 rows and a 10,000-row answer counts as truncated (G-13).</p>'
+                + table(["rule", "tolerance", "queries"], [[r_, TOL.get(r_, ""), str(sum(
+                    1 for q in qs if r_ == q["equivalence"]["rule"] or r_ in (q["equivalence"].get("metrics") or {}).values()))]
+                    for r_ in rules_used])
+                + table(["outcome (example)", "OS-OPT", "CH"], [["queries within tolerance", "36 of 36", "36 of 36"],
+                         ["worst percentile error vs exact (n >= 1,000)", "3.1% (synthetic)", "0.4% (synthetic)"],
+                         ["worst distinct error vs exact", "0.9% (synthetic)", "0.3% (synthetic)"]])))
     gates = [["G-01 versions", "pass", "pass"], ["G-02 answers", "34 of 36 scored (example)", "34 of 36 scored (example)"],
              ["G-03 row identity", "pass", "pass"], ["G-06 client saturation", "pass", "pass"],
              ["G-07 errors", "pass; 0 x 429", "pass"], ["G-11 GA-only settings", "n/a", "pass"],
+             ["G-13 result size", "pass (max 960 rows, example)", "pass"],
+             ["G-15 AWS template re-test", "result stated in the report (example)", "n/a"],
              ["re-runs", "1 unit re-run after G-04 (example)", "none"]]
     sec.append(("validity", "Validity gates", table(["gate", "OS-OPT", "CH"], gates)))
     env = [["Version", "OpenSearch_3.7, OPTIMIZED / OBSERVABILITY, service software (recorded)",
             "v26.10.2.103-stable, commit c6428eb"],
            ["Data nodes", "3 x or2.4xlarge.search + 3 x m7g.large.search masters", "3 x r7g.4xlarge"],
            ["Storage per node", "gp3 1,000 GB, 6,000 IOPS, 500 MiB/s", "gp3 1,000 GB, 6,000 IOPS, 500 MiB/s"],
-           ["Layout", "3 primaries, 0 replicas, AWS OTel templates", "3 shards, Distributed, OTel exporter layout"],
+           ["Layout", "3 primaries, 0 replicas, AWS OTel template settings with underscore field names",
+            "3 shards, Distributed, OTel exporter layout"],
            ["Clients", "c7g.8xlarge, swapped each round", "c7g.8xlarge"], ["Region / AZ", "us-west-2, one AZ", "same AZ"]]
     sec.append(("env", "Environment", table(["", "OS-OPT", "CH"], env)))
     alist = [['<a href="#q-%s">%s</a>' % (q["id"], q["id"]), q["persona"], escape(q["title"]), q.get("window", ""),
