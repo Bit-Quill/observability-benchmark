@@ -1,8 +1,7 @@
 # Test Plan: OpenSearch Optimized engine vs open-source ClickHouse (observability)
 
-Status: **DRAFT v0.3** (pilot results applied). Decisions are numbered `D-xx` ([decisions.md](decisions.md)); open
-questions are `Q-xx` ([open-questions.md](open-questions.md)); `Ex` refers to experiment Ex of the functional pilot
-([pilot report](pilot/pilot-report.md)).
+Status: **DRAFT v0.3** (pilot results applied). Decisions are numbered `D-xx` ([decisions.md](decisions.md)); `Ex` refers to
+experiment Ex of the functional pilot ([pilot report](pilot/pilot-report.md)).
 
 ## 0. Summary
 
@@ -10,10 +9,10 @@ questions are `Q-xx` ([open-questions.md](open-questions.md)); `Ex` refers to ex
 |---|---|
 | Question | On the same hardware, how do the two systems compare on ingest, storage and query latency/throughput for observability logs and traces, and what does each cost per hour and per unit of work? |
 | Systems | **OS-OPT**: Amazon OpenSearch Service, `OpenSearch_3.7`, engine mode `OPTIMIZED`, use case `OBSERVABILITY` (D-01). **CH**: ClickHouse `v26.10.2.103-stable`, official arm64 release, unmodified (D-03) |
-| Hardware | 3 data nodes each: `or2.4xlarge.search` vs EC2 `r7g.4xlarge` (16 vCPU, 128 GiB), same gp3 per node, one AZ in us-west-2 (D-04, D-05, D-08; Q-01) |
+| Hardware | 3 data nodes each: `or2.4xlarge.search` vs EC2 `r8g.4xlarge` (16 vCPU, 128 GiB), same gp3 per node, one AZ in us-west-2 (D-04, D-05, D-08); OR2 processor class assumed (section 3.1) |
 | Data | Generated only: OpenTelemetry Demo 3.1.0 seed captured under Locust load, amplified by our deterministic generator `obgen`. Headline tier M = 1B log records + 1B spans over a fixed 7-day window (D-13, D-14) |
 | Workload | 36 queries for 3 personas (SRE, APM, analyst), PPL on OS-OPT, ClickHouse SQL on CH, every answer checked before timing against stated rules, approximate aggregates against an exact reference ([workloads.md](workloads.md)) |
-| Tests | ingest, storage, serial latency (hot, first-run; no cold, D-19), open-loop rate sweeps with p99 SLOs, queries under ingest, freshness lag (section 7) |
+| Tests | ingest, storage, serial latency (hot, first-run, and cold after node reboots on a separate cold-test domain, D-19), open-loop rate sweeps with p99 SLOs, queries under ingest, freshness lag (section 7) |
 | Tuning | T0 documented baseline (headline, 3 rounds); T1 equal, time-boxed tuning within GA features (2 rounds) (D-18) |
 | Statistics | 3 independent loads, client round-trip time, hierarchical bootstrap CIs on geomean ratios, explicit tie rule (section 10) |
 | Cost | us-west-2 on-demand list prices (dated); price-performance per mix and per ingest (section 12) |
@@ -33,8 +32,8 @@ price-performance; functional differences found while translating queries (repor
 | Experimental/beta ClickHouse features, any non-GA setting | results must describe supported configurations (checked by gate G-11) |
 | Relevance ranking, highlighting, pagination, PIT, vector, geo, DSL queries | not supported by OS-OPT (AWS docs, 2026-11-06); out of the persona workloads |
 | Metrics signal (OTel metrics) | personas are covered by logs and traces; keeps the matrix small. Optional later |
-| Multi-AZ availability, failover, upgrades | different durability models; not a performance question (Q-04) |
-| Public datasets (ClickBench `hits`, TextBench, big5) | generated data gives both engines identical, reproducible bytes with known selectivity at every tier; public datasets fix scale and schema and are not OTel-shaped (D-13, Q-10) |
+| Multi-AZ availability, failover, upgrades | different durability models; not a performance question |
+| Public datasets (ClickBench `hits`, TextBench, big5) | generated data gives both engines identical, reproducible bytes with known selectivity at every tier; public datasets fix scale and schema and are not OTel-shaped (D-13) |
 | Warm tier (OI2), UltraWarm, cold storage | hot tier only; CH has no equal managed tier |
 | Generalisations about either product | results hold for this workload, hardware and configuration only |
 
@@ -43,11 +42,11 @@ price-performance; functional differences found while translating queries (repor
 | | OS-OPT | CH |
 |---|---|---|
 | Product | Amazon OpenSearch Service, managed domain | open-source ClickHouse on EC2 |
-| Version | `OpenSearch_3.7`, `--engine-mode OPTIMIZED --use-case OBSERVABILITY`: the newest managed version offered in us-west-2, us-east-1, us-east-2, eu-west-1 and ap-southeast-2 on 2026-11-06 (open-source 3.9.0 is not offered with the Optimized engine); the deploy step reads `ListVersions` and moves to a newer managed version, then freezes it, if one appears before the runs (D-01, Q-15) | `v26.10.2.103-stable`, commit `c6428ebcc39fdff48bb0f50e128b2078701901d5`, published 2026-10-24 |
+| Version | `OpenSearch_3.7`, `--engine-mode OPTIMIZED --use-case OBSERVABILITY`: the newest managed version offered in us-west-2, us-east-1, us-east-2, eu-west-1 and ap-southeast-2 on 2026-11-06 (open-source 3.9.0 is not offered with the Optimized engine); the deploy step reads `ListVersions` and moves to a newer managed version, then freezes it, if one appears before the runs (D-01) | `v26.10.2.103-stable`, commit `c6428ebcc39fdff48bb0f50e128b2078701901d5`, published 2026-10-24 |
 | Install | `CreateDomain` via CDK | official arm64 `.tgz` assets from the GitHub release, SHA-512 verified against the release's `.sha512` files, installed unmodified |
 | Recorded | `ServiceSoftwareOptions.CurrentVersion` (pilot: `OpenSearch_3_7_R20261023-P2`), `GET /` (pilot: `3.7.0`, Lucene `10.4.0`, `build_hash: unknown`), `_nodes/os,jvm,process`, `_cluster/settings?include_defaults` | `SELECT version()`, `system.build_options` (commit), asset SHA-512 |
-| Freeze | `AutoSoftwareUpdateEnabled=false` at domain creation (accepted in the pilot, E1); off-peak window outside run hours; before every unit the gate G-01 checks `CurrentVersion` and `UpdateStatus`; a forced service update splits the runs: before and after are never pooled (D-02, Q-05) | the lock file names tag, commit and SHA-512; G-01 checks `version()` |
-| Alternative | another OS-OPT build supplied as an endpoint: the harness addresses OS-OPT only as an HTTPS endpoint + SigV4 identity, so either build works (Q-02) | `v26.8.34.13-lts` if a longer support horizon is preferred (D-03) |
+| Freeze | `AutoSoftwareUpdateEnabled=false` at domain creation (accepted in the pilot, E1); off-peak window outside run hours; before every unit the gate G-01 checks `CurrentVersion` and `UpdateStatus`; a forced service update splits the runs: before and after are never pooled (D-02) | the lock file names tag, commit and SHA-512; G-01 checks `version()` |
+| Alternative | another OS-OPT build supplied as an endpoint: the harness addresses OS-OPT only as an HTTPS endpoint + SigV4 identity, so either build works | `v26.8.34.13-lts` if a longer support horizon is preferred (D-03) |
 
 Every run writes `versions.lock.json` (both versions, service software version, ClickHouse commit, asset hashes,
 dataset manifest hash, catalog hash, plan hash). The report prints it.
@@ -58,17 +57,17 @@ dataset manifest hash, catalog hash, plan hash). The report prints it.
 
 | | OS-OPT | CH | Equal? | How verified |
 |---|---|---|---|---|
-| Data nodes | 3 x `or2.4xlarge.search` | 3 x `r7g.4xlarge` | count, vCPU 16, memory 128 GiB | OS `_nodes/os,jvm` (`allocated_processors`, `mem.total`, heap; the pilot's `or2.xlarge.search` nodes reported 4 processors, 30.7 GB, 8 GB heap) and `_cat/nodes`; CH `lscpu`, `/proc/meminfo`, `DescribeInstanceTypes`. `os.arch`, `os.name` and the JVM version are masked on OS-OPT (E1) |
-| Processor | OR2: assumed Graviton3 (r7g class), not documented | Graviton3 (`r7g` reports Neoverse-V1) | **assumed** | Q-01 (blocking, open). The domain masks the CPU model and architecture (E1); the service documentation does not state it. If OR2 is not Graviton3-class, the CH side moves to the matching EC2 family |
+| Data nodes | 3 x `or2.4xlarge.search` | 3 x `r8g.4xlarge` | count, vCPU 16, memory 128 GiB | OS `_nodes/os,jvm` (`allocated_processors`, `mem.total`, heap; the pilot's `or2.xlarge.search` nodes reported 4 processors, 30.7 GB, 8 GB heap) and `_cat/nodes`; CH `lscpu`, `/proc/meminfo`, `DescribeInstanceTypes`. `os.arch`, `os.name` and the JVM version are masked on OS-OPT (E1) |
+| Processor | OR2: assumed Graviton4 (r8g class), not documented | Graviton4 (`r8g` reports Neoverse-V2) | **assumed** | The domain masks the CPU model and architecture (E1) and the service documentation does not state it; the report says "assumed" until the node type is confirmed. If OR2 is a different class, the CH side moves to the matching EC2 family (D-04) |
 | Block storage per node | gp3 1,000 GB, 6,000 IOPS, 500 MiB/s | gp3 1,000 GB, 6,000 IOPS, 500 MiB/s | yes | domain config / `DescribeVolumes`; CH `fio` (TC-ENV-02) |
 | Durable copy | Parquet + Lucene files persisted to S3 by OR instances; local EBS holds the working copy | single copy on gp3, no replication | **no** | stated in every report; ablation not planned (D-06) |
-| Cluster managers | 3 x `m7g.large.search` dedicated masters (Q-03) | none (no replication, no Keeper) | **no**, counted in cost only | domain config |
+| Cluster managers | 3 x `m7g.large.search` dedicated masters | none (no replication, no Keeper) | **no**, counted in cost only | domain config |
 | Network placement | AWS-managed, inside our VPC subnet | same AZ, **no** cluster placement group (D-09) | as close as we can control | TC-ENV-03 `iperf3` client to CH; OS no-op round trip (TC-CAL-01) |
 | Encryption | at rest (required for OR), node-to-node, HTTPS enforced | EBS encryption, HTTPS (port 8443) | yes | domain config; CH config dump |
 | Client auth | SigV4 (IAM role) | password user over HTTPS | similar cost, measured | TC-CAL-01 no-op round trip on both (D-11) |
 | Clients | 2 x `c7g.8xlarge` (one per SUT, swapped each round), same AZ, never on an SUT | same | yes | client host audit, saturation gate G-06 (D-10) |
 
-**Not equal and stated in the report:** durable storage model (S3-backed vs single EBS copy), dedicated masters,
+**Not equal and stated in the report:** durable storage model (S3-backed vs single EBS copy), dedicated masters, the replica on the cold-test domain (section 8),
 managed-service software and OS settings we cannot see or change, network placement we cannot control on the managed
 side, and price (section 12).
 
@@ -80,6 +79,7 @@ side, and price (section 12).
 | Indices / tables | `obench-logs-<load>` and `obench-spans-<load>`: primary shards = 3 (= data nodes, AWS guidance), replicas 0 (D-06; accepted at creation in E2) | `otel_logs`, `otel_spans` per load database `obench_<load>`; sharding key `cityHash64(TraceId)` (D-16) |
 | Entry point | domain VPC endpoint (AWS balances across nodes) | driver round-robins the 3 nodes |
 | Sort / layout | settings of the AWS OTel templates with underscore field names (D-15): `index.sort` by `service_name` asc, `timestamp` desc; Parquet bloom filter on `trace_id`; attributes as `flat_object`; promoted attribute columns as `keyword` (`low_cardinality` where the template uses it) | OTel exporter layout: `PARTITION BY toDate(Timestamp)`, `ORDER BY (ServiceName, toDateTime(Timestamp), Timestamp)` (logs), `ORDER BY (ServiceName, SpanName, toDateTime(Timestamp))` (spans), `tokenbf_v1` on `Body`, bloom filter on `TraceId`, same promoted columns |
+| Cold-test domain (TC-SER-03 only) | a second domain with the same data nodes, masters, storage, settings and schema, replicas 1, loaded from the same tier M dump; deleted after TC-SER-03 (D-19) | the headline cluster (no change) |
 
 Both sides sort by service then time, so data locality for service- and time-filtered queries is comparable. The
 verbatim AWS templates (sort on the dotted `service.name`) failed primaries during bulk load on the tested build
@@ -141,15 +141,15 @@ doc values), and the `Production` tier of every ClickHouse setting used (E7).
 | TC-CAL-01 | Driver floor | no-op round trip: OS-OPT signed `GET /`, CH `SELECT 1`; 1,000 requests each from both clients | p50, p99; difference reported | all |
 | TC-VAL-01 | Answer equivalence | every catalog query with 3 literal sets on both engines, compared by its rule; percentiles and distinct counts against the exact reference of the load (D-25); row count and join right-side size recorded (G-13) | match / approx / mismatch | S, M |
 | TC-ING-01 | Bulk ingest | load tier M from the same Parquet; loader concurrency and batch size per system from a sweep on the full topology in P1 (rule: max rows/s with zero errors and client CPU < 70%; extend the grid when the best point is at its edge). The pilot ran one setting per side (OS: 10 MB bulks, one process per file; CH: one insert per file), saw no 429 and did not force backpressure (E3), so the sweep is new work | rows/s, MB/s, time to queryable (count equals manifest), time to settled (OS: no merges/refresh backlog; CH: `system.merges` empty), errors and 429s | M |
-| TC-STO-01 | Storage | after settle: OS `_cat/indices` `store.size` per index (one number; no Parquet/Lucene split) and the change of CloudWatch `RemoteStorageUsedSpace` (domain-level) over the load (E2, Q-17); CH `system.parts` compressed/uncompressed bytes | bytes per row, compression ratio vs canonical Parquet and vs raw OTLP JSON | M |
+| TC-STO-01 | Storage | after settle: OS `_cat/indices` `store.size` per index (one number; no Parquet/Lucene split) and the change of CloudWatch `RemoteStorageUsedSpace` (domain-level) over the load (E2); CH `system.parts` compressed/uncompressed bytes | bytes per row, compression ratio vs canonical Parquet and vs raw OTLP JSON | M |
 | TC-SER-01 | Serial hot latency | per query: 3 warm-up (discarded), then hot iterations with rotating literals until 20 iterations or 120 s, minimum 5 | median, p90, p99 per query; geomean | M |
 | TC-SER-02 | First-run latency | after each fresh load and TC-VAL-01, the first execution of each query with a literal set never used on that load; no cache-clear command on either side (D-19) | one value per query per round | M |
-| TC-SER-03 | Cold latency | **not run**: no supported cold mechanism on OS-OPT (E5, D-19, Q-11); no ClickHouse cold numbers either | none | none |
+| TC-SER-03 | Cold latency | runs only if gate G-16 passes in P1. OS-OPT on the cold-test domain (section 3.2), CH on the headline cluster. 12 queries (4 per persona, covering full scans, selective filters, aggregations and a join; fixed in plan v1.0), in an order shuffled per round. Per query: reboot every data node (OS-OPT `StartDomainMaintenance REBOOT_NODE` one node at a time, each until the cluster is green with all shards started; CH EC2 reboot of the 3 nodes, `clickhouse-server` started by systemd), check G-16 uptimes and a no-op round trip, then 1 execution with a literal set reserved for cold, followed by 2 executions (post-cold, informational). 2 rounds | one cold value per query per round; post-cold values | M |
 | TC-CON-01 | Rate sweep, M-SRE | open-loop Poisson arrivals, >= 7 steps from 10% to 150% of the capacity estimate, 60 s warm-up + 180 s per step, knee step repeated 3x | achieved rate, p50/p99, errors; **max rate at p99 <= 1 s** | M |
 | TC-CON-02 | Rate sweep, M-APM | same | **max rate at p99 <= 2 s** | M |
 | TC-CON-03 | Rate sweep, M-MIX (60% SRE, 30% APM, 10% light analyst) | same | **max rate at p99 <= 2 s** | M |
 | TC-MIX-01 | Queries under ingest | steady ingest at 50% of the lower of the two TC-ING-01 rates, same absolute rate both sides, plus M-SRE at 50% of the lower of the two TC-CON-01 knees | query p99 vs TC-CON-01 at that rate; ingest lag; rejected writes | M |
-| TC-FRS-01 | Freshness lag | 1 marker row/s for 10 min while TC-MIX-01 ingest runs; poll each marker until visible; OS-OPT at the default refresh interval of 10 s (D-34) | lag p50/p99 (the documented OR refresh interval is >= 10 s; values below were accepted in E2, Q-13) | M |
+| TC-FRS-01 | Freshness lag | 1 marker row/s for 10 min while TC-MIX-01 ingest runs; poll each marker until visible; OS-OPT at the default refresh interval of 10 s (D-34) | lag p50/p99 (the documented OR refresh interval is >= 10 s; values below were accepted in E2) | M |
 | TC-SCL-01 | Scale step (optional) | tier L, TC-SER-01 + TC-CON-03 only | ratio vs tier M | L |
 | TC-CAP-01 | Capability table | queries or forms one side cannot express: the E4 feature probes (e.g. `lookup` on `flat_object` indices, `timechart` without `@timestamp`, SQL `MINUS`, `FILTER (WHERE ...)`, exact percentile/distinct on OS-OPT), queries excluded by G-13 or D-35, CH features that are not GA | listed, not timed | all |
 
@@ -159,15 +159,17 @@ doc values), and the `Production` tier of every ClickHouse setting used (E7).
 |---|---|---|---|
 | Hot | repeated execution, literals rotated from the query's pool (D-20) | same | headline latency |
 | First-run | after each fresh load (new index names) and TC-VAL-01: one execution per query with a literal set reserved for first-run and never used on that load | same, on the new tables of the load | no cache-clear command on either side; the OS page cache, the OS-OPT block and DataFusion caches and the ClickHouse mark and condition caches hold whatever the load and TC-VAL-01 left |
-| Cold | not run (TC-SER-03) | not run | see below |
+| Cold | first execution after a reboot of every data node of the cold-test domain (TC-SER-03) | first execution after an EC2 reboot of every node | only if G-16 passes; see below |
 
-Why there is no cold temperature: OS-OPT exposes no restart or cache-clear operation. In the pilot (E5)
-`StartDomainMaintenance RESTART_SEARCH_PROCESS` failed validation, `REBOOT_NODE` failed pre-validation and no node
-restarted (cluster green, node uptimes kept growing), and `POST /_cache/clear` returned 401. The block cache
-(`block_cache.foyer.size` 50% of disk) and the DataFusion metadata and statistics caches have no user-facing clear
-operation. ClickHouse can be made cold (restart plus `drop_caches` worked in the pilot), but a one-sided cold number has
-no counterpart, so none is produced (D-19). If a supported mechanism appears (Q-11), cold returns as an additional,
-separately reported temperature.
+Cold protocol: a node reboot is the only restart OS-OPT offers. In the pilot (E5) `StartDomainMaintenance
+RESTART_SEARCH_PROCESS` failed validation and `POST /_cache/clear` returned 401. `REBOOT_NODE` failed pre-validation
+on the 0-replica pilot domain, where every node holds the only copy of its shards. The cold test therefore runs on a
+separate domain with 1 replica, so each node can be rebooted in turn while the index stays available; the headline
+domain keeps 0 replicas for every other test. ClickHouse gets the same treatment: an EC2 reboot of every node. On both
+sides a reboot empties process memory and the OS page cache and keeps the data on disk. Whether the OS-OPT on-disk
+block cache (`block_cache.foyer.size`, 50% of disk) survives a reboot cannot be observed on the domain; the report
+states this. Gate G-16 checks the mechanism in P1 on the tier S topology. If G-16 fails, TC-SER-03 is not run, the
+report says why, and first-run stays the only non-hot measure (D-19).
 
 Result caches: CH query cache stays at its default (off); the query condition cache stays at its default (on,
 `Production` tier) in T0. Each load creates new tables, so no condition-cache entry survives into the next round, and
@@ -222,6 +224,7 @@ the same counters per phase so a cache that answers rotated literals from memory
 | G-13 Result size | OS-OPT row count < 10,000 for every answer (a response at 10,000 rows is truncated); catalog answers < 1,000 rows on CH; for A5 and A7 the right-side row count < `plugins.ppl.join.subsearch_maxout` (D-33, D-35) | `validation.json` |
 | G-14 OS-OPT settings | `analytics.shard_bucket_oversampling_factor` = 0.0 and every other T0 deviation read back from `_cluster/settings` before each unit (D-32) | `compat/g14.json` |
 | G-15 Template re-test | per run, on the build under test: indices from the unmodified AWS OTel templates loaded with the repro data set, flushed, shard states recorded (pilot "Index sort bug"). Reported, not blocking | `compat/template-retest.json` |
+| G-16 Cold state | in P1 on the tier S topology with 1 replica: `REBOOT_NODE` accepted for each data node; every node's JVM uptime (`_nodes/stats/jvm`) restarts; cluster green with all primaries and replicas started before the first cold query; CH `uptime()` restarts and `Cached` in `/proc/meminfo` drops after the reboot; time per reboot cycle recorded. The uptime checks repeat before every TC-SER-03 query | `compat/g16-cold.json`, `cold/cycles.json` |
 
 A unit that fails a gate is kept and marked `invalid` with the gate id; it is excluded from scoring and listed.
 
@@ -233,11 +236,11 @@ List prices, us-west-2, on-demand, recorded with their date in every report. Sou
 
 | Item | OS-OPT $/h | CH $/h | In price-performance? |
 |---|---|---|---|
-| Data nodes | 3 x $1.602 = $4.806 | 3 x $0.8568 = $2.570 (estimate) | yes |
-| Dedicated masters | 3 x m7g.large.search, about $0.14 = $0.42 (estimate) | none | yes (Q-03) |
+| Data nodes | 3 x $1.602 = $4.806 | 3 x $0.9425 = $2.828 (estimate) | yes |
+| Dedicated masters | 3 x m7g.large.search, about $0.14 = $0.42 (estimate) | none | yes |
 | gp3 1,000 GB / 6,000 IOPS / 500 MiB/s per node | 3 x $0.233 = $0.70 ($0.122/GB-mo, $0.008/IOPS-mo, $0.064/MiBps-mo above the baseline) | 3 x $0.152 = $0.46 ($0.08, $0.005, $0.04, estimate) | yes |
 | Managed storage (S3-backed) | $0.024/GB-mo x stored GB (about $0.01/h at 300 GB, estimate) | n/a | yes |
-| **SUT total** | **about $5.94** | **about $3.03** | |
+| **SUT total** | **about $5.94** | **about $3.29** | |
 | Clients 2 x c7g.8xlarge | about $2.32 total (estimate) | shared | no (same for both) |
 | S3 datasets, data transfer in-AZ, CloudWatch | small | small | no |
 
@@ -245,7 +248,7 @@ Metrics: `$/h` per SUT; **queries per dollar at SLO** = max SLO rate (TC-CON) x 
 billion rows** = SUT $/h x load hours / billions of rows; **storage $/month** for the M tier at list prices; serial
 cost per query = hot median x SUT $/s (informational). The report states that the hardware is the same and the hourly
 price is not (managed-service price vs EC2 price). Reserved/Savings Plan prices are out of scope
-(Q-07).
+(D-24).
 
 ## 13. Run matrix and estimates
 
@@ -260,17 +263,19 @@ the data-generation row uses a pilot measurement, of our generator. OS-OPT and C
 | T0 round x 3: load M (OS ~3.7 h at an assumed 150k docs/s; CH ~0.6 h at an assumed 1M rows/s), settle, validate incl. exact references, first-run, serial (~1.2 h), sweeps (~1.5 h), under-ingest + freshness (~0.7 h) | 3 x 7.1 = 21.3 | 3 x 4.0 = 12 | assumption; CH hosts stopped while idle |
 | T1 tuning time box (tier S, then one M check) | 8 | 8 | |
 | T1 round x 2 | 2 x 7.1 = 14.2 | 2 x 4.0 = 8 | |
+| TC-SER-03 cold test (if G-16 passes): deploy the cold-test domain, load M with 1 replica (~4.5 h), 2 rounds x 12 queries x one reboot cycle (OS-OPT ~30 min, CH ~5 min per cycle), delete | 17 (cold-test domain) | 2 | assumption; G-16 measures the cycle time in P1; runs beside T0 round 3 |
 | Report, archive, teardown | 1 | 1 | |
-| **Total deployed hours** | **about 52** | **about 33** | |
+| **Total deployed hours** | **about 52 + 17 (cold-test domain)** | **about 35** | |
 
 | Cost item | $ (estimate) |
 |---|---|
 | OS-OPT SUT 52 h x $5.94 | 309 |
-| CH SUT 33 h x $3.03 | 100 |
-| Clients 2 x 52 h x $1.16 | 121 |
+| OS-OPT cold-test domain 17 h x $5.96 (replica storage included) | 101 |
+| CH SUT 35 h x $3.29 | 115 |
+| Clients (2 x 52 h + 1 x 17 h) x $1.16 | 140 |
 | Data generation, S3, CloudWatch | 25 |
-| Subtotal | 555 |
-| **With 30% contingency** | **about 720** |
+| Subtotal | 690 |
+| **With 30% contingency** | **about 900** |
 
 Final reproduction run (execution plan P4): fresh deploy from the reproducibility package, one T0 round,
 about 9 h and $110; its results must fall inside the T0 CIs or the difference is reported.
@@ -293,7 +298,7 @@ Optional TC-SCL-01 (tier L): about +30 h OS-OPT and +$250.
 | # | Criterion |
 |---|---|
 | 1 | Test plan frozen: its hash is recorded in `versions.lock.json` of every run |
-| 2 | T0: 3 valid rounds per system for TC-ING-01, TC-STO-01, TC-SER-01/02, TC-CON-01..03, TC-MIX-01, TC-FRS-01 (TC-SER-03 is not run, D-19) |
+| 2 | T0: 3 valid rounds per system for TC-ING-01, TC-STO-01, TC-SER-01/02, TC-CON-01..03, TC-MIX-01, TC-FRS-01; TC-SER-03 2 valid rounds if G-16 passed in P1 (D-19) |
 | 3 | T1: 2 valid rounds per system for the same tests |
 | 4 | Every scored query passes G-02 in every round it is scored; exclusions listed |
 | 5 | All gates evaluated and published per unit; no unexplained invalid unit |

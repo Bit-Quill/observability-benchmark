@@ -17,7 +17,6 @@ for observability personas (SRE/on-call, developer/APM, analyst/capacity), with 
 | [docs/design.md](docs/design.md) | The deployable benchmark system: CLI, CDK stacks, conductor, driver, telemetry, live page, report |
 | [docs/execution-plan.md](docs/execution-plan.md) | Phases, steps and dependencies in relative days, budget, technical risks |
 | [docs/decisions.md](docs/decisions.md) | Numbered decisions (D-xx) with alternatives and reasons |
-| [docs/open-questions.md](docs/open-questions.md) | Technical questions (Q-xx) still open and what each affects |
 | [docs/third-party.md](docs/third-party.md), [NOTICE](NOTICE) | Third-party software, versions and licences |
 | [mockups/report/index.html](mockups/report/index.html) | Mock final report (synthetic numbers, per-query drill-in) |
 | [mockups/whitepaper.md](mockups/whitepaper.md) | Mock whitepaper / blog-style paper (synthetic numbers) |

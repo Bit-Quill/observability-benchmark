@@ -133,8 +133,8 @@ the rotation rule, the same sequence on both engines. The SLOs are proposals for
 |---|---|
 | Relevance-ranked search, highlighting, pagination | not supported by OS-OPT |
 | DSL queries | not supported by OS-OPT (PPL and SQL only) |
-| ClickBench queries | web-analytics workload on its own dataset; all data here is generated (D-13, Q-10) |
+| ClickBench queries | web-analytics workload on its own dataset; all data here is generated (D-13) |
 | Metrics (OTel metrics) | not in personas' first-line workflows; optional later |
 | Queries or tables using non-GA ClickHouse features (e.g. a text index if it is not `Production` tier in 26.10) | results must describe supported configurations (G-11); the pilot tables and query settings use only `Production`-tier settings (pilot E7) |
-| Exact percentile and distinct functions as timed queries | no exact variant was found on OS-OPT (pilot E4, Q-18); timing exact functions on one side only would compare different work |
+| Exact percentile and distinct functions as timed queries | no exact variant was found on OS-OPT (pilot E4); timing exact functions on one side only would compare different work |
 | PPL `lookup`, `timechart`, SQL `MINUS`, `FILTER (WHERE ...)` | fail on OS-OPT as tested (pilot E4); listed in TC-CAP-01 |
