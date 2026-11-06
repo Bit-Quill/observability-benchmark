@@ -11,7 +11,7 @@ both engines would be self-managed on identical hosts.
 | `obench` CLI (Python) | `preflight`, `targets`, `lock`, `data`, `deploy`, `run`, `watch`, `stop`, `report`, `teardown` | operator machine |
 | CDK app (Python) | `ObenchAccount` stack (bucket, budget, AMI pipeline) and `ObenchRun-<id>` stack (VPC, CH hosts, OS-OPT domain, clients, alarms, TTL schedule) | operator machine to CloudFormation |
 | SUT provisioner: CH | EC2 launch template, gp3 volume, bootstrap installs the pinned release assets from S3, verifies SHA-512, writes config, starts `clickhouse-server` under systemd; the unit is ordered after cloud-init without a dependency cycle so it survives reboots | CH hosts |
-| SUT provisioner: OS-OPT | `CfnDomain` with `EngineMode=OPTIMIZED`, `UseCase=OBSERVABILITY` (the pilot created the domain with the same parameters through `aws opensearch create-domain`, `infra/pilot/provision.sh`; the access policy must be a single-line JSON string), VPC options, encryption at rest, node-to-node encryption, HTTPS enforced, access policy for the client role, `AutoSoftwareUpdateEnabled=false`; then the T0 cluster settings (D-32, D-35), read back by G-14; or an external endpoint (another OS-OPT build, Q-02) | CloudFormation |
+| SUT provisioner: OS-OPT | `CfnDomain` with `EngineMode=OPTIMIZED`, `UseCase=OBSERVABILITY` (the pilot created the domain with the same parameters through `aws opensearch create-domain`, `infra/pilot/provision.sh`; the access policy must be a single-line JSON string), VPC options, encryption at rest, node-to-node encryption, HTTPS enforced, access policy for the client role, `AutoSoftwareUpdateEnabled=false`; then the T0 cluster settings (D-32, D-35), read back by G-14; or an external endpoint (another OS-OPT build) | CloudFormation |
 | Conductor | run state machine (section 3), step guards, gates, resume after reboot, STOP file | client A |
 | Driver | serial and open-loop sweeps; backends `ppl`, `opensearch-sql` (SigV4) and `clickhouse-http` (HTTPS, password); answer capture; per-request records; the open-loop scheduler never sleeps longer than 50 ms in one wait | both clients |
 | Loaders | Parquet to `_bulk` NDJSON in bulks up to 10 MB, retry with backoff on 429/5xx and per-item 429 (pilot `os_load.py`); Parquet file to `INSERT FORMAT Parquet` (pilot `ch-load.sh`); post-load identity check in PPL `eval` + `stats` and ClickHouse SQL (no `_count` on OS-OPT); memory guard refuses batch and concurrency settings that would exhaust client memory | both clients |
@@ -38,9 +38,9 @@ flowchart LR
       subgraph vpc["VPC, one private subnet per AZ ID in use, no IGW, no NAT during runs"]
         clia["cli-a c7g.8xlarge<br/>conductor, driver, loader"]
         clib["cli-b c7g.8xlarge<br/>driver, loader"]
-        ch1["ch-1 r7g.4xlarge"]
-        ch2["ch-2 r7g.4xlarge"]
-        ch3["ch-3 r7g.4xlarge"]
+        ch1["ch-1 r8g.4xlarge"]
+        ch2["ch-2 r8g.4xlarge"]
+        ch3["ch-3 r8g.4xlarge"]
         dom["OS-OPT domain (VPC endpoint)<br/>3 x or2.4xlarge.search + 3 masters"]
         gw["S3 gateway endpoint"]
         ep["interface endpoints: ssm, ssmmessages,<br/>ec2messages, monitoring, logs, es (control plane)"]
@@ -108,7 +108,7 @@ parameters; the plan hash is part of `versions.lock.json`.
 |---|---|---|
 | ClickHouse release | GitHub Releases API for `ClickHouse/ClickHouse` (GitHub is allowed; no access to ClickHouse websites), filtered to `-stable` and `-lts` tags, newest first, with asset names and `.sha512` files | `obench targets ch` |
 | OS-OPT engine version | `aws opensearch list-versions` and `list-instance-type-details` per version (the pilot found OR2 and OM2 from `medium` to `16xlarge` offered for `OpenSearch_3.7` in us-west-2), plus a dry-run `CreateDomain` validation for `OPTIMIZED` support in the region; a version newer than the lock is reported, and the plan moves to it only before the runs start (D-01) | `obench targets os` |
-| External OS endpoint | operator supplies endpoint URL and IAM role (another OS-OPT build, Q-02); the harness records `GET /` | `obench lock --os-endpoint ...` |
+| External OS endpoint | operator supplies endpoint URL and IAM role (another OS-OPT build); the harness records `GET /` | `obench lock --os-endpoint ...` |
 
 `obench lock` writes `versions.lock.json` (section 2 of the test plan). A run with a version other than the pinned
 one is labelled with that version and never pooled with others, because results from different builds are not comparable.
@@ -153,7 +153,7 @@ one is labelled with that version and never pooled with others, because results 
 |---|---|
 | Unit | catalog rendering, equivalence rules, determinism of literal rotation, cost calculator, gate evaluation, report build on synthetic data (the mockup generator doubles as a fixture) |
 | Dry run | `obench run --dry-run` renders the full plan and every query text without AWS |
-| Smoke | tier S on the smallest topology (3 x `or2.xlarge.search` and 3 x `r7g.xlarge`), all steps, 1 round |
+| Smoke | tier S on the smallest topology (3 x `or2.xlarge.search` and 3 x `r8g.xlarge`), all steps, 1 round |
 | Full | the headline plan |
 
 ## 9. Managed OS-OPT vs a fully self-managed design
@@ -163,7 +163,7 @@ one is labelled with that version and never pooled with others, because results 
 | SUTs | both engines self-managed on identical EC2 hosts | CH self-managed on EC2; OS-OPT managed domain, addressed as an endpoint |
 | Host pairs | 2 identical pairs, crossover | one SUT per system; clients swap between rounds |
 | Host qualification and moves | both SUTs | CH hosts only; OS-OPT nodes are not visible (verified via `_nodes` facts only) |
-| Cold protocol | `sutctl` restart + page-cache drop on both | none: OS-OPT refuses restarts and cache clearing (E5), so no cold temperature on either side; first-run after each fresh load instead (D-19) |
+| Cold protocol | `sutctl` restart + page-cache drop on both | reboot of every data node on both sides: OS-OPT `REBOOT_NODE` node by node on a separate cold-test domain with 1 replica (a second instance of the domain stack), CH EC2 reboot; gate G-16 first (D-19) |
 | Latency source | client round trip, server time as a cross-check | client round trip only: OS-OPT responses carry no server timing (D-21) |
 | Telemetry | host agents on every SUT | host agents on CH only; OS-OPT through `_nodes/stats` (1 s) and CloudWatch per-node metrics |
 | Auth | engines unauthenticated | SigV4 (mandatory on OS-OPT) and password + TLS on CH, for symmetry (D-11) |

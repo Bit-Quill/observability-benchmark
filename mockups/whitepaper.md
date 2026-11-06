@@ -30,7 +30,7 @@ publishes everything needed to repeat it.
 | | Amazon OpenSearch Service, Optimized engine | ClickHouse (open source) |
 |---|---|---|
 | Version | OpenSearch_3.7, engine mode OPTIMIZED, use case OBSERVABILITY; service software version recorded and frozen | v26.10.2.103-stable, commit c6428eb, official arm64 release, unmodified |
-| Data nodes | 3 x or2.4xlarge.search, plus 3 dedicated cluster-manager nodes | 3 x r7g.4xlarge |
+| Data nodes | 3 x or2.4xlarge.search, plus 3 dedicated cluster-manager nodes | 3 x r8g.4xlarge |
 | Storage per node | gp3 1,000 GB, 6,000 IOPS, 500 MiB/s | same |
 | Layout | settings of the AWS OpenTelemetry index templates (sort by service and time, bloom filter on trace id) with underscore field names; 3 primary shards, 0 replicas (data persisted to S3 by OR instances) | OpenTelemetry Collector exporter tables with the same promoted columns; 3 shards behind a Distributed table, no replication |
 | Access | VPC endpoint, HTTPS, IAM (SigV4) | private IP, HTTPS, password |
@@ -93,7 +93,7 @@ Per-query results, texts and per-round numbers are in the report's drill-in pane
 
 | | OpenSearch | ClickHouse |
 |---|---|---|
-| System under test, $/h (on-demand list, us-west-2) | $5.94 (estimate) | $3.03 (estimate) |
+| System under test, $/h (on-demand list, us-west-2) | $5.94 (estimate) | $3.29 (estimate) |
 | M-SRE queries per dollar at SLO | 154,345 [SYN] | 65,477 [SYN] |
 | M-MIX queries per dollar at SLO | 27,050 [SYN] | 71,966 [SYN] |
 | Ingest $ per billion rows | $1.37 [SYN] | $1.12 [SYN] |
@@ -112,7 +112,7 @@ The final paper discusses, per persona, which query shapes favoured which system
 - One hardware size, one cluster size (3 nodes), one region and AZ; results may differ at other scales.
 - Generated data; real workloads have other value distributions and attribute sets.
 - The managed service's software version was frozen for the runs; later versions may behave differently.
-- No cold-start results: the managed service offers no supported way to restart nodes or clear caches, so cold numbers were produced for neither system. First-run latency after a fresh load is reported instead.
+- Cold-start latency is the first execution after a reboot of every data node on both systems; on OpenSearch it runs on a separate domain with 1 replica. Whether the managed service keeps an on-disk cache across a reboot cannot be observed.
 - Percentiles and distinct counts are approximate on both systems; answers were checked against exact values within the stated tolerances.
 - Tuning was time-boxed and limited to documented, generally available settings on both sides.
 

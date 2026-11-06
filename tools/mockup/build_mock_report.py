@@ -27,7 +27,7 @@ SYS = ("os", "ch")
 NAME = {"os": "OS-OPT", "ch": "CH"}
 ROUNDS, ITERS, BOOT = 3, 20, 300
 NUM = re.compile(r"[$]?[\d.,]+( \[[\d., ]+\])?")
-PRICE = {"os": 5.94, "ch": 3.03}  # $/h SUT estimates from docs/test-plan.md section 12 (list-price estimates, not results)
+PRICE = {"os": 5.94, "ch": 3.29}  # $/h SUT estimates from docs/test-plan.md section 12 (list-price estimates, not results)
 SLO = {"M-SRE": 1000, "M-APM": 2000, "M-MIX": 2000}
 # Answer-gate rules and tolerances as specified in docs/workloads.md section 3 (plan values, not results).
 TOL = {"exact": "all values equal", "exact_set": "same multiset of rows", "exact_ordered": "same rows, same order (total order via tie key)",
@@ -353,7 +353,7 @@ def build(seed):
                     ("%s / %s req/s" % (fmt(sw["M-SRE"]["os"]["max"]), fmt(sw["M-SRE"]["ch"]["max"])),
                      "M-SRE max rate at p99 <= 1 s, OS-OPT / CH"),
                     ("$%.2f / $%.2f" % (PRICE["os"], PRICE["ch"]), "SUT $/h, us-west-2 on-demand (estimate)")])
-                + '</div><p class="note">Conditions: 3 data nodes each (or2.4xlarge.search vs r7g.4xlarge), tier M '
+                + '</div><p class="note">Conditions: 3 data nodes each (or2.4xlarge.search vs r8g.4xlarge), tier M '
                   '(1B logs + 1B spans, 7 days), T0 documented baseline, 3 rounds with fresh loads. Results are specific '
                   'to this benchmark and are not generalisations about either product. <b>All numbers on this page are '
                   'synthetic.</b></p>'))
@@ -369,8 +369,8 @@ def build(seed):
     fr = [[q["id"], "%.1f" % st[q["id"]]["os"]["first"], "%.1f" % st[q["id"]]["ch"]["first"]] for q in qs[:12]]
     sec.append(("first", "First-run latency (TC-SER-02)", '<p class="note">First execution of each query with a literal '
                 'set never used on that load, after each fresh load; no cache-clear command on either side. One value per '
-                'round, median of 3 shown (first 12 queries). Cold latency (TC-SER-03) is not reported: OS-OPT offers no '
-                'supported way to restart nodes or clear caches, so no cold numbers exist for either system.'
+                'round, median of 3 shown (first 12 queries). Cold latency (TC-SER-03, first execution after a reboot of every data node) is '
+                'reported in its own table and is not mocked here.'
                 '</p>' + table(["id", "OS-OPT ms", "CH ms"], fr)))
     sweep_html = '<div class="kpis">'
     for m in mixes:
@@ -424,7 +424,7 @@ def build(seed):
     sec.append(("validity", "Validity gates", table(["gate", "OS-OPT", "CH"], gates)))
     env = [["Version", "OpenSearch_3.7, OPTIMIZED / OBSERVABILITY, service software (recorded)",
             "v26.10.2.103-stable, commit c6428eb"],
-           ["Data nodes", "3 x or2.4xlarge.search + 3 x m7g.large.search masters", "3 x r7g.4xlarge"],
+           ["Data nodes", "3 x or2.4xlarge.search + 3 x m7g.large.search masters", "3 x r8g.4xlarge"],
            ["Storage per node", "gp3 1,000 GB, 6,000 IOPS, 500 MiB/s", "gp3 1,000 GB, 6,000 IOPS, 500 MiB/s"],
            ["Layout", "3 primaries, 0 replicas, AWS OTel template settings with underscore field names",
             "3 shards, Distributed, OTel exporter layout"],
