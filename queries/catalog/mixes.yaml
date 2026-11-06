@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+# Concurrency mixes for TC-CON-01..03 and TC-MIX-01. Weights are request shares; arrivals are open-loop Poisson.
+schema: obench-catalog-mixes/1
+mixes:
+  M-SRE:
+    persona: sre
+    slo: {p99_ms: 1000, max_error_rate: 0.001}
+    weights: {S1: 15, S2: 10, S3: 10, S5: 15, S6: 10, S9: 15, S10: 10, S11: 5, S12: 10}
+  M-APM:
+    persona: apm
+    slo: {p99_ms: 2000, max_error_rate: 0.001}
+    weights: {A1: 15, A2: 15, A3: 20, A4: 10, A6: 10, A8: 10, A9: 10, A12: 10}
+  M-MIX:
+    persona: blended dashboard
+    slo: {p99_ms: 2000, max_error_rate: 0.001}
+    weights: {S1: 9, S2: 6, S3: 6, S5: 9, S6: 6, S9: 9, S10: 6, S11: 3, S12: 6,
+              A1: 4.5, A2: 4.5, A3: 6, A4: 3, A6: 3, A8: 3, A9: 3, A12: 3,
+              L4: 5, L12: 5}
+sweep:
+  steps: "10, 25, 40, 55, 70, 85, 100, 120, 150 percent of the capacity estimate (serial-derived: workers / weighted hot median)"
+  warmup_s: 60
+  measure_s: 180
+  knee_repeats: 3
+  timeout_s: 30

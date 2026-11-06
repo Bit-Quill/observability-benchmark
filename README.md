@@ -1,0 +1,55 @@
+# observability-benchmark
+
+A repeatable, reproducible benchmark of **Amazon OpenSearch Service with the Optimized engine for log analytics**
+("OS-OPT") against **open-source ClickHouse** ("CH", latest stable GA release from GitHub) on the same hardware,
+for observability personas (SRE/on-call, developer/APM, analyst/capacity), with data we generate ourselves.
+
+**Status: DRAFT.** Nothing in this repository is a benchmark result. The mock report and mock whitepaper under
+`mockups/` use synthetic numbers only.
+
+## Document map
+
+| Document | What it holds |
+|---|---|
+| [docs/test-plan.md](docs/test-plan.md) | Scope, systems under test, hardware parity, data, test cases, protocol, statistics, gates, cost model, run matrix, reporting rules |
+| [docs/workloads.md](docs/workloads.md) + [queries/catalog/](queries/catalog/) | Personas, 36 queries in PPL and ClickHouse SQL, equivalence rules, concurrency mixes |
+| [docs/data-generation.md](docs/data-generation.md) | Seed capture (OpenTelemetry Demo + Locust), `obgen` amplifier, schemas, tiers, determinism, dumps |
+| [docs/design.md](docs/design.md) | The deployable benchmark system: CLI, CDK stacks, conductor, driver, telemetry, live page, report |
+| [docs/execution-plan.md](docs/execution-plan.md) | Phases, steps and dependencies in relative days, budget, technical risks |
+| [docs/decisions.md](docs/decisions.md) | Numbered decisions (D-xx) with alternatives and reasons |
+| [docs/open-questions.md](docs/open-questions.md) | Technical questions (Q-xx) still open and what each affects |
+| [docs/third-party.md](docs/third-party.md), [NOTICE](NOTICE) | Third-party software, versions and licences |
+| [mockups/report/index.html](mockups/report/index.html) | Mock final report (synthetic numbers, per-query drill-in) |
+| [mockups/whitepaper.md](mockups/whitepaper.md) | Mock whitepaper / blog-style paper (synthetic numbers) |
+
+`[PILOT Ex]` marks a fact that the pilot experiment Ex (functional validation, branch `pilot/v1`, `docs/pilot/`) will
+confirm or change. The text next to the marker is the current proposal.
+
+## Repository layout (target)
+
+| Path | Content |
+|---|---|
+| `docs/` | plan, design, decisions (this branch); `docs/pilot/` pilot report (pilot branch) |
+| `queries/catalog/` | query catalog (YAML, one file per persona, plus `mixes.yaml`) |
+| `queries/probe/` | pilot probe set with per-engine status (pilot branch) |
+| `generator/` | `obgen` data amplifier and tests (pilot branch) |
+| `schemas/` | ClickHouse DDL and OpenSearch index templates as validated (pilot branch) |
+| `samples/` | XS sample data and S/M manifests (pilot branch) |
+| `infra/` | CDK app, host bootstrap, domain create/delete (pilot scripts first) |
+| `harness/` | `obench` CLI, conductor, driver, loaders, telemetry (to be built, design.md) |
+| `report/` | report builder (to be built; same HTML pattern as the mock report) |
+| `tools/mockup/` | generator of the mock report |
+
+## How to reproduce (outline; commands are fixed when the harness lands)
+
+1. `obench preflight --account <id> --region us-west-2` checks quotas, instance offerings, prices and the plan hash.
+2. `obench targets` lists ClickHouse release tags from GitHub and OpenSearch engine versions from `ListVersions`;
+   `obench lock --ch v26.10.2.103-stable --os OpenSearch_3.7` writes `versions.lock.json`.
+3. `obench data --tier M --seed 20261106` generates (or verifies) the dataset in S3 against its SHA-256 manifest.
+4. `obench deploy` creates the run stack (VPC, ClickHouse hosts, OpenSearch domain, clients).
+5. `obench run --plan plans/headline-T0.yaml` runs qualification, answer gate, the test matrix; `obench watch` shows the live page.
+6. `obench report` builds the report from the archived raw results; `obench teardown` deletes the run stack after the archive check.
+
+## Licence
+
+Apache License 2.0, see [LICENSE](LICENSE) and [NOTICE](NOTICE).

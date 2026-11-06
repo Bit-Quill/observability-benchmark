@@ -1,0 +1,259 @@
+# SPDX-License-Identifier: Apache-2.0
+# Persona: developer / APM (spans, plus logs-to-traces correlation).
+# OS-OPT index pattern otel-v1-apm-span-*; ClickHouse table otel_traces (Distributed over otel_traces_local).
+# Span kind and status are stored with the same string values on both engines (docs/data-generation.md 4.3).
+# Joins on ClickHouse use the shard-local right side because both tables are sharded by TraceId (decision D-16).
+schema: obench-catalog/1
+persona: apm
+signal: spans
+queries:
+  - id: A1
+    title: p50/p95/p99 duration by service and span name, last hour
+    intent: Latency overview per operation.
+    window: 1h
+    selectivity: high (all spans in window)
+    params: [window]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}'
+      | stats count() as n, percentile(durationInNanos, 50) as p50, percentile(durationInNanos, 95) as p95,
+              percentile(durationInNanos, 99) as p99 by serviceName, name
+    opensearch_sql: |
+      SELECT serviceName, name, COUNT(*) AS n, PERCENTILE(durationInNanos, 50) AS p50,
+             PERCENTILE(durationInNanos, 95) AS p95, PERCENTILE(durationInNanos, 99) AS p99
+      FROM `otel-v1-apm-span-*` WHERE startTime >= '${t0}' AND startTime < '${t1}'
+      GROUP BY serviceName, name
+    clickhouse_sql: |
+      SELECT ServiceName, SpanName, count() AS n, quantileTDigest(0.5)(Duration) AS p50,
+             quantileTDigest(0.95)(Duration) AS p95, quantileTDigest(0.99)(Duration) AS p99
+      FROM otel_traces
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY ServiceName, SpanName
+    equivalence: {rule: exact_set_keys, metrics: {n: exact, p50: percentile, p95: percentile, p99: percentile}}
+
+  - id: A2
+    title: RED per service, 5-minute buckets over 24 hours
+    intent: Rate, errors, duration dashboard.
+    window: 24h
+    selectivity: high
+    params: [window]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}' and kind = 'Server'
+      | eval err = if(`status.code` = 'Error', 1, 0)
+      | stats count() as calls, sum(err) as errors, percentile(durationInNanos, 95) as p95
+              by span(startTime, 5m) as bucket, serviceName
+      | sort bucket
+    clickhouse_sql: |
+      SELECT toStartOfFiveMinutes(Timestamp) AS bucket, ServiceName, count() AS calls,
+             countIf(StatusCode = 'Error') AS errors, quantileTDigest(0.95)(Duration) AS p95
+      FROM otel_traces
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND SpanKind = 'Server'
+      GROUP BY bucket, ServiceName ORDER BY bucket, ServiceName
+    equivalence: {rule: exact_set_keys, metrics: {calls: exact, errors: exact, p95: percentile}}
+
+  - id: A3
+    title: Trace waterfall
+    intent: Open one trace.
+    window: 24h
+    selectivity: "point lookup (5-200 spans)"
+    params: [window, trace_id]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}' and traceId = '${trace_id}'
+      | sort startTime, spanId
+      | fields spanId, parentSpanId, serviceName, name, startTime, durationInNanos, `status.code`
+    clickhouse_sql: |
+      SELECT SpanId, ParentSpanId, ServiceName, SpanName, Timestamp, Duration, StatusCode
+      FROM otel_traces
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND TraceId = '${trace_id}'
+      ORDER BY Timestamp, SpanId
+    equivalence: {rule: exact_ordered, key: SpanId}
+
+  - id: A4
+    title: Slowest 100 root spans of an endpoint, last 24 hours
+    intent: Find example slow requests.
+    window: 24h
+    selectivity: low
+    params: [window, route]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}' and parentSpanId = '' and `attributes.http.route` = '${route}'
+      | sort - durationInNanos, - row_id
+      | head 100
+      | fields traceId, startTime, durationInNanos, `status.code`, row_id
+    clickhouse_sql: |
+      SELECT TraceId, Timestamp, Duration, StatusCode, row_id
+      FROM otel_traces
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ParentSpanId = '' AND SpanAttributes['http.route'] = '${route}'
+      ORDER BY Duration DESC, row_id DESC LIMIT 100
+    equivalence: {rule: exact_ordered, key: row_id}
+
+  - id: A5
+    title: Service dependency call counts (child to parent join), last hour
+    intent: Service map edges.
+    window: 1h
+    selectivity: high (self-join of all spans in window)
+    params: [window]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}'
+      | join left=c right=p ON c.traceId = p.traceId AND c.parentSpanId = p.spanId
+          [ source=otel-v1-apm-span-* | where startTime >= '${t0}' and startTime < '${t1}' ]
+      | where c.serviceName != p.serviceName
+      | stats count() as calls by p.serviceName, c.serviceName
+    clickhouse_sql: |
+      SELECT p.ServiceName AS parent, c.ServiceName AS child, count() AS calls
+      FROM otel_traces AS c
+      INNER JOIN (SELECT TraceId, SpanId, ServiceName FROM otel_traces_local
+                  WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}') AS p
+        ON c.TraceId = p.TraceId AND c.ParentSpanId = p.SpanId
+      WHERE c.Timestamp >= '${t0}' AND c.Timestamp < '${t1}' AND c.ServiceName != p.ServiceName
+      GROUP BY parent, child
+    equivalence: {rule: exact_set}
+    notes: "PPL join syntax and limits [PILOT E4]; subsearch row limits must not truncate"
+
+  - id: A6
+    title: Error rate by service.version for one service, last 24 hours
+    intent: Did the new release break things (scripted bad release).
+    window: 24h
+    selectivity: medium
+    params: [window, service]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}' and serviceName = '${service}'
+      | eval err = if(`status.code` = 'Error', 1, 0)
+      | stats count() as calls, sum(err) as errors by `resource.attributes.service.version`
+      | eval error_rate = errors / calls
+    opensearch_sql: |
+      SELECT `resource.attributes.service.version` AS version, COUNT(*) AS calls,
+             SUM(CASE WHEN `status.code` = 'Error' THEN 1 ELSE 0 END) AS errors
+      FROM `otel-v1-apm-span-*`
+      WHERE startTime >= '${t0}' AND startTime < '${t1}' AND serviceName = '${service}'
+      GROUP BY `resource.attributes.service.version`
+    clickhouse_sql: |
+      SELECT ResourceAttributes['service.version'] AS version, count() AS calls,
+             countIf(StatusCode = 'Error') AS errors, errors / calls AS error_rate
+      FROM otel_traces
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ServiceName = '${service}'
+      GROUP BY version
+    equivalence: {rule: exact_set_keys, metrics: {calls: exact, errors: exact, error_rate: float}}
+
+  - id: A7
+    title: Error logs joined to root spans of the same trace, by endpoint, last hour
+    intent: Logs-to-traces correlation. Which endpoints have traces with error logs.
+    window: 1h
+    selectivity: medium
+    params: [window]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and severityNumber >= 17 and traceId != ''
+      | join left=l right=s ON l.traceId = s.traceId
+          [ source=otel-v1-apm-span-* | where startTime >= '${t0}' and startTime < '${t1}' and parentSpanId = '' ]
+      | stats count() as error_logs, distinct_count(l.traceId) as traces by s.`attributes.http.route`
+      | sort - error_logs
+    clickhouse_sql: |
+      SELECT s.route AS route, count() AS error_logs, uniqExact(l.TraceId) AS traces
+      FROM otel_logs AS l
+      INNER JOIN (SELECT TraceId, SpanAttributes['http.route'] AS route FROM otel_traces_local
+                  WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ParentSpanId = '') AS s
+        ON l.TraceId = s.TraceId
+      WHERE l.TimestampTime >= '${t0}' AND l.TimestampTime < '${t1}' AND l.SeverityNumber >= 17 AND l.TraceId != ''
+      GROUP BY route ORDER BY error_logs DESC
+    equivalence: {rule: exact_set_keys, metrics: {error_logs: exact, traces: distinct_small}}
+
+  - id: A8
+    title: Span count by kind and service, last hour
+    intent: Traffic composition tile.
+    window: 1h
+    selectivity: high
+    params: [window]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}'
+      | stats count() as n by serviceName, kind
+    opensearch_sql: |
+      SELECT serviceName, kind, COUNT(*) AS n FROM `otel-v1-apm-span-*`
+      WHERE startTime >= '${t0}' AND startTime < '${t1}' GROUP BY serviceName, kind
+    clickhouse_sql: |
+      SELECT ServiceName, SpanKind, count() AS n
+      FROM otel_traces WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY ServiceName, SpanKind
+    equivalence: {rule: exact_set}
+
+  - id: A9
+    title: Slow requests of an endpoint per minute over 6 hours
+    intent: Latency SLO burn chart.
+    window: 6h
+    selectivity: low
+    params: [window, route, slow_ns]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}' and parentSpanId = ''
+          and `attributes.http.route` = '${route}' and durationInNanos > ${slow_ns}
+      | stats count() as slow by span(startTime, 1m) as minute
+      | sort minute
+    clickhouse_sql: |
+      SELECT toStartOfMinute(Timestamp) AS minute, count() AS slow
+      FROM otel_traces
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ParentSpanId = ''
+        AND SpanAttributes['http.route'] = '${route}' AND Duration > ${slow_ns}
+      GROUP BY minute ORDER BY minute
+    equivalence: {rule: exact_ordered}
+
+  - id: A10
+    title: Top 10 span names of one service by p99, last 24 hours
+    intent: Which operations are slowest.
+    window: 24h
+    selectivity: medium
+    params: [window, service]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}' and serviceName = '${service}'
+      | stats percentile(durationInNanos, 99) as p99, count() as n by name
+      | sort - p99
+      | head 10
+    clickhouse_sql: |
+      SELECT SpanName, quantileTDigest(0.99)(Duration) AS p99, count() AS n
+      FROM otel_traces
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ServiceName = '${service}'
+      GROUP BY SpanName ORDER BY p99 DESC LIMIT 10
+    equivalence: {rule: topn_by_approx_metric, metric: p99, tolerance: percentile}
+
+  - id: A11
+    title: Top 10 status messages of error spans of one service, last 24 hours
+    intent: Exception overview.
+    window: 24h
+    selectivity: low
+    params: [window, service]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}' and serviceName = '${service}' and `status.code` = 'Error'
+      | stats count() as n by `status.message`
+      | sort - n
+      | head 10
+    clickhouse_sql: |
+      SELECT StatusMessage, count() AS n
+      FROM otel_traces
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ServiceName = '${service}' AND StatusCode = 'Error'
+      GROUP BY StatusMessage ORDER BY n DESC LIMIT 10
+    equivalence: {rule: topn_tie_aware, metric: n}
+
+  - id: A12
+    title: Distinct traces per service, last hour
+    intent: Request volume in traces, high-cardinality distinct.
+    window: 1h
+    selectivity: high
+    params: [window]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}'
+      | stats distinct_count(traceId) as traces by serviceName
+    opensearch_sql: |
+      SELECT serviceName, COUNT(DISTINCT traceId) AS traces FROM `otel-v1-apm-span-*`
+      WHERE startTime >= '${t0}' AND startTime < '${t1}' GROUP BY serviceName
+    clickhouse_sql: |
+      SELECT ServiceName, uniq(TraceId) AS traces
+      FROM otel_traces WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY ServiceName
+    equivalence: {rule: exact_set_keys, metrics: {traces: distinct_large}}
