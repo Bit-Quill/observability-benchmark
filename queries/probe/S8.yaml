@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+id: S8
+persona: SRE
+title: Distinct pods with WARN+ per service in 24 h
+ppl: |
+  source={OS_LOGS} | where severity_number >= 13 and timestamp >= '{E_24h}' and timestamp < '{E}' | stats distinct_count(k8s_pod_name) as pods by service_name | sort service_name
+opensearch_sql: |
+  SELECT service_name, COUNT(DISTINCT k8s_pod_name) AS pods FROM `{OS_LOGS}` WHERE severity_number >= 13 AND timestamp >= '{E_24h}' AND timestamp < '{E}' GROUP BY service_name ORDER BY service_name
+clickhouse_sql: |
+  SELECT ServiceName AS service_name, uniqExact(K8sPodName) AS pods FROM obench.otel_logs WHERE SeverityNumber >= 13 AND Timestamp >= '{E_24h}' AND Timestamp < '{E}' GROUP BY ServiceName ORDER BY service_name
+equivalence:
+  rule: exact
+  ordered: true
+  caveat: distinct_count exactness on OS-OPT to be confirmed; CH uses uniqExact
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works
+  opensearch_sql: works; equal to ClickHouse on tier S

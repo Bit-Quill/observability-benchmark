@@ -1,0 +1,111 @@
+{
+ "checksums": {
+  "logs": {
+   "count": 101041,
+   "sum_body_chars": 13135914,
+   "sum_rid7919_mod_p": 50514545211,
+   "sum_rid_mod_p": 5104591320
+  },
+  "spans": {
+   "count": 97223,
+   "sum_duration_mod_p": 40029371586,
+   "sum_rid7919_mod_p": 48607204535,
+   "sum_rid_mod_p": 4726107253
+  }
+ },
+ "files": [
+  {
+   "bytes": 6347591,
+   "path": "logs/part-000000.parquet",
+   "row_id_first": 0,
+   "row_id_last": 99999,
+   "rows": 100000,
+   "sha256": "73b416e92d24307487db04a2dd905febe062ec30ee3bc5d10b8d7965964b247a",
+   "signal": "logs"
+  },
+  {
+   "bytes": 63086,
+   "path": "logs/part-000001.parquet",
+   "row_id_first": 100000,
+   "row_id_last": 101040,
+   "rows": 1041,
+   "sha256": "5a439203b816e50a1e198316ffeb158c992a94a574aabde9927ef8970842f2ad",
+   "signal": "logs"
+  },
+  {
+   "bytes": 5504353,
+   "path": "spans/part-000000.parquet",
+   "row_id_first": 0,
+   "row_id_last": 97222,
+   "rows": 97223,
+   "sha256": "11cd562eef207a878f9678120c11c37ba8fa3badcf237d500a554340195e99c6",
+   "signal": "spans"
+  }
+ ],
+ "generator": "obgen",
+ "incidents": [
+  {
+   "error_pct": 40,
+   "from_s": -3000,
+   "id": "INC1-error-burst",
+   "log_body": "charge failed: card processor timeout after 3 retries",
+   "service": "payment",
+   "status_message": "charge failed: card processor timeout",
+   "to_s": -2100
+  },
+  {
+   "from_s": -10800,
+   "id": "INC2-latency-spike",
+   "latency_factor": 6,
+   "service": "product-catalog",
+   "to_s": -9000
+  },
+  {
+   "error_pct": 8,
+   "from_s": -108000,
+   "id": "INC3-bad-release",
+   "log_body": "failed to load cart: redis: connection pool exhausted",
+   "service": "cart",
+   "status_message": "redis: connection pool exhausted",
+   "to_s": -93600,
+   "version": "3.1.0-r2"
+  }
+ ],
+ "pyarrow": "26.0.1",
+ "rows": {
+  "logs": 101041,
+  "logs_linked": 30947,
+  "logs_standalone": 7244,
+  "logs_unsampled_traces": 62850,
+  "spans": 97223,
+  "trace_instances": 15307
+ },
+ "s3_uri": "s3://${OBENCH_BUCKET}/samples/XS/",
+ "seed": 42,
+ "seed_sha256": {
+  "seed_logs.parquet": "fc6bcdfd2f03fbd122c4773efb3b8d1426438182e84cf7eed452b34763df1382",
+  "seed_meta.json": "a8be51218dfe5bfe9240a8b3eebfea0f3cab57a8031d9a4e2fa90e0a9a04ebc2",
+  "seed_resources.json": "7f14a192818c918c3048ea4c066036747c69e290d1cd5a466c74c802a00bf9e9",
+  "seed_spans.parquet": "2d77453e12c8e9c53480d9ae90662719148240dcc21d947e4614a612bd214c15",
+  "seed_stats.json": "eb39191cf3ea7df9a0a4be941dc18026b5eef54e5472be0936dc14e2b6f93449"
+ },
+ "tier": {
+  "chunk_instances": 4096,
+  "days": 7,
+  "end": "2026-01-08T00:00:00Z",
+  "incidents": true,
+  "logs": 100000,
+  "name": "XS",
+  "nodes": 8,
+  "replicas": 4,
+  "rows_per_file": 100000,
+  "spans": 100000,
+  "users": 5000
+ },
+ "version": "0.1.0",
+ "window": {
+  "end": "2026-01-08T00:00:00Z",
+  "end_ns": 1767830400000000000,
+  "start_ns": 1767225600000000000
+ }
+}

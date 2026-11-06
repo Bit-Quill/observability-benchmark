@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+id: A3
+persona: Developer
+title: Trace waterfall by trace_id
+ppl: |
+  source={OS_SPANS} | where trace_id = '{TRACE_ID}' | sort timestamp, row_id | fields row_id, timestamp, span_id, parent_span_id, service_name, span_name, duration_ns, status_code
+opensearch_sql: |
+  SELECT row_id, timestamp, span_id, parent_span_id, service_name, span_name, duration_ns, status_code FROM `{OS_SPANS}` WHERE trace_id = '{TRACE_ID}' ORDER BY timestamp, row_id
+clickhouse_sql: |
+  SELECT RowId AS row_id, Timestamp AS timestamp, SpanId AS span_id, ParentSpanId AS parent_span_id, ServiceName AS service_name, SpanName AS span_name, Duration AS duration_ns, StatusCode AS status_code FROM obench.otel_spans WHERE TraceId = '{TRACE_ID}' ORDER BY Timestamp, RowId
+equivalence:
+  rule: exact
+  ordered: true
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works
+  opensearch_sql: works; equal to ClickHouse on tier S

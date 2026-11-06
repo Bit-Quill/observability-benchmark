@@ -1,0 +1,98 @@
+{
+ "index_patterns": [
+  "otel-logs-*"
+ ],
+ "template": {
+  "settings": {
+   "index.sort.field": [
+    "service.name",
+    "@timestamp"
+   ],
+   "index.sort.order": [
+    "asc",
+    "desc"
+   ],
+   "index.parquet.bloom_filter_enabled.field": [
+    "trace_id"
+   ],
+   "index.parquet.bloom_filter_enabled.value": [
+    true
+   ]
+  },
+  "mappings": {
+   "dynamic": true,
+   "properties": {
+    "@timestamp": {
+     "type": "date_nanos"
+    },
+    "observed_timestamp": {
+     "type": "date_nanos"
+    },
+    "body": {
+     "type": "text"
+    },
+    "severity.text": {
+     "type": "keyword",
+     "low_cardinality": true
+    },
+    "severity.number": {
+     "type": "integer"
+    },
+    "trace_id": {
+     "type": "keyword"
+    },
+    "span_id": {
+     "type": "keyword"
+    },
+    "service.name": {
+     "type": "keyword",
+     "low_cardinality": true
+    },
+    "service.version": {
+     "type": "keyword"
+    },
+    "host.name": {
+     "type": "keyword",
+     "low_cardinality": true
+    },
+    "host.ip": {
+     "type": "ip",
+     "multi_value": true
+    },
+    "k8s.namespace.name": {
+     "type": "keyword",
+     "low_cardinality": true
+    },
+    "k8s.pod.name": {
+     "type": "keyword"
+    },
+    "http.request.method": {
+     "type": "keyword",
+     "low_cardinality": true
+    },
+    "http.response.status_code": {
+     "type": "integer"
+    },
+    "http.route": {
+     "type": "keyword"
+    },
+    "tags": {
+     "type": "keyword",
+     "multi_value": true
+    },
+    "resource.attributes": {
+     "type": "flat_object"
+    },
+    "attributes": {
+     "type": "flat_object"
+    },
+    "scope.name": {
+     "type": "keyword"
+    },
+    "scope.version": {
+     "type": "keyword"
+    }
+   }
+  }
+ }
+}

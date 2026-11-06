@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+id: A6
+persona: Developer
+title: Error rate by service.version (server spans, 48 h)
+ppl: |
+  source={OS_SPANS} | where span_kind = 'Server' and timestamp >= '{E_48h}' and timestamp < '{E}' | eval is_err = if(status_code = 'Error', 1, 0) | stats count() as n, sum(is_err) as errors by service_name, service_version | sort service_name, service_version
+opensearch_sql: |
+  SELECT service_name, service_version, COUNT(*) AS n, SUM(CASE WHEN status_code = 'Error' THEN 1 ELSE 0 END) AS errors FROM `{OS_SPANS}` WHERE span_kind = 'Server' AND timestamp >= '{E_48h}' AND timestamp < '{E}' GROUP BY service_name, service_version ORDER BY service_name, service_version
+clickhouse_sql: |
+  SELECT ServiceName AS service_name, ServiceVersion AS service_version, count() AS n, countIf(StatusCode = 'Error') AS errors FROM obench.otel_spans WHERE SpanKind = 'Server' AND Timestamp >= '{E_48h}' AND Timestamp < '{E}' GROUP BY service_name, service_version ORDER BY service_name, service_version
+equivalence:
+  rule: exact
+  ordered: true
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works
+  opensearch_sql: works; equal to ClickHouse on tier S

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+id: L6
+persona: Analyst
+title: 'Wildcard on body: logs containing ''timeout'' per service (24 h)'
+ppl: |
+  source={OS_LOGS} | where timestamp >= '{E_24h}' and timestamp < '{E}' and like(body, '%timeout%') | stats count() as n by service_name | sort service_name
+clickhouse_sql: |
+  SELECT ServiceName AS service_name, count() AS n FROM obench.otel_logs WHERE Timestamp >= '{E_24h}' AND Timestamp < '{E}' AND Body ILIKE '%timeout%' GROUP BY service_name ORDER BY service_name
+equivalence:
+  rule: exact
+  ordered: true
+  caveat: PPL like() is case-insensitive on OS-OPT 3.7 (pilot), so ClickHouse uses ILIKE
+status:
+  opensearch_ppl: works; PPL like() is case-insensitive, equal to ClickHouse ILIKE
+  clickhouse: works

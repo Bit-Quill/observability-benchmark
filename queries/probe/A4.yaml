@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+id: A4
+persona: Developer
+title: Slowest 100 root spans of an endpoint in 24 h
+params:
+  ROOT_SVC: 'resolved: service of the most frequent root span'
+  ROOT_SPAN: resolved
+ppl: |
+  source={OS_SPANS} | where parent_span_id = '' and service_name = '{ROOT_SVC}' and span_name = '{ROOT_SPAN}' and timestamp >= '{E_24h}' and timestamp < '{E}' | sort - duration_ns, row_id | head 100 | fields row_id, timestamp, trace_id, duration_ns, status_code
+clickhouse_sql: |
+  SELECT RowId AS row_id, Timestamp AS timestamp, TraceId AS trace_id, Duration AS duration_ns, StatusCode AS status_code FROM obench.otel_spans WHERE ParentSpanId = '' AND ServiceName = '{ROOT_SVC}' AND SpanName = '{ROOT_SPAN}' AND Timestamp >= '{E_24h}' AND Timestamp < '{E}' ORDER BY Duration DESC, RowId LIMIT 100
+equivalence:
+  rule: exact
+  ordered: true
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works
