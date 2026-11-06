@@ -1,0 +1,111 @@
+{
+ "settings": {
+  "index.sort.field": [
+   "service_name",
+   "timestamp"
+  ],
+  "index.sort.order": [
+   "asc",
+   "desc"
+  ],
+  "index.parquet.bloom_filter_enabled.field": [
+   "trace_id"
+  ],
+  "index.parquet.bloom_filter_enabled.value": [
+   true
+  ]
+ },
+ "mappings": {
+  "dynamic": "strict",
+  "properties": {
+   "row_id": {
+    "type": "long"
+   },
+   "timestamp": {
+    "type": "date_nanos"
+   },
+   "trace_id": {
+    "type": "keyword"
+   },
+   "span_id": {
+    "type": "keyword"
+   },
+   "parent_span_id": {
+    "type": "keyword"
+   },
+   "trace_state": {
+    "type": "keyword"
+   },
+   "span_name": {
+    "type": "keyword"
+   },
+   "span_kind": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "service_name": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "service_version": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "host_name": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "k8s_pod_name": {
+    "type": "keyword"
+   },
+   "session_id": {
+    "type": "keyword"
+   },
+   "user_id": {
+    "type": "keyword"
+   },
+   "duration_ns": {
+    "type": "long"
+   },
+   "status_code": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "status_message": {
+    "type": "keyword"
+   },
+   "http_route": {
+    "type": "keyword"
+   },
+   "http_status_code": {
+    "type": "integer"
+   },
+   "scope_name": {
+    "type": "keyword"
+   },
+   "scope_version": {
+    "type": "keyword"
+   },
+   "resource_attributes": {
+    "type": "flat_object"
+   },
+   "span_attributes": {
+    "type": "flat_object"
+   },
+   "events": {
+    "type": "nested",
+    "properties": {
+     "time": {
+      "type": "date_nanos"
+     },
+     "name": {
+      "type": "keyword"
+     },
+     "attributes": {
+      "type": "flat_object"
+     }
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+id: L3
+persona: Analyst
+title: Daily distinct users and sessions (high cardinality)
+ppl: |
+  source={OS_SPANS} | where user_id != '' | stats distinct_count(user_id) as users, distinct_count(session_id) as sessions by span(timestamp, 1d) as day | sort day
+clickhouse_sql: |
+  SELECT toStartOfDay(Timestamp) AS day, uniqExact(UserId) AS users, uniqExact(SessionId) AS sessions FROM obench.otel_spans WHERE UserId != '' GROUP BY day ORDER BY day
+equivalence:
+  rule: keyed_tolerance
+  key_columns:
+  - day
+  tolerance:
+    users: 0.02
+    sessions: 0.02
+  caveat: if OS-OPT distinct_count is approximate (HLL), compare against CH uniqExact with the stated relative tolerance;
+    record observed error
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works

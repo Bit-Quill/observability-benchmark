@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+id: L2
+persona: Analyst
+title: Top 20 http routes with count and p99 (7 days)
+ppl: |
+  source={OS_SPANS} | where isnotnull(http_route) | stats count() as n, percentile(duration_ns, 99) as p99 by http_route | sort - n, http_route | head 20
+clickhouse_sql: |
+  SELECT HttpRoute AS http_route, count() AS n, quantileExactInclusive(0.99)(Duration) AS p99 FROM obench.otel_spans WHERE HttpRoute IS NOT NULL GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
+equivalence:
+  rule: keyed_tolerance
+  key_columns:
+  - http_route
+  exact_columns:
+  - n
+  tolerance:
+    p99: 0.05
+  min_n: 1000
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works

@@ -1,0 +1,264 @@
+{
+ "checksums": {
+  "logs": {
+   "count": 9998395,
+   "sum_body_chars": 1295968134,
+   "sum_rid7919_mod_p": 4999205073967,
+   "sum_rid_mod_p": 4998391332555
+  },
+  "spans": {
+   "count": 9981445,
+   "sum_duration_mod_p": 4097681598647,
+   "sum_rid7919_mod_p": 4990723566252,
+   "sum_rid_mod_p": 4981612654680
+  }
+ },
+ "files": [
+  {
+   "bytes": 60488934,
+   "path": "logs/part-000000.parquet",
+   "row_id_first": 0,
+   "row_id_last": 999999,
+   "rows": 1000000,
+   "sha256": "ede526a877289be0f387a5f324e2d726c1e0fb1454eef99fc908828439118aa9",
+   "signal": "logs"
+  },
+  {
+   "bytes": 60262613,
+   "path": "logs/part-000001.parquet",
+   "row_id_first": 1000000,
+   "row_id_last": 1999999,
+   "rows": 1000000,
+   "sha256": "f5fccfe78a0457048b3f54b38474e5632747f8931d17257e3071349fbce85fca",
+   "signal": "logs"
+  },
+  {
+   "bytes": 60200723,
+   "path": "logs/part-000002.parquet",
+   "row_id_first": 2000000,
+   "row_id_last": 2999999,
+   "rows": 1000000,
+   "sha256": "c7cf5f53543776b214b5868893bd9a54edd6201e816f8a84a84b6a508a11ed4e",
+   "signal": "logs"
+  },
+  {
+   "bytes": 60118335,
+   "path": "logs/part-000003.parquet",
+   "row_id_first": 3000000,
+   "row_id_last": 3999999,
+   "rows": 1000000,
+   "sha256": "f5cb2b1780dd62ad271480e0f2a27dacc6ac10b6b248e29576dceffa051b466a",
+   "signal": "logs"
+  },
+  {
+   "bytes": 60119138,
+   "path": "logs/part-000004.parquet",
+   "row_id_first": 4000000,
+   "row_id_last": 4999999,
+   "rows": 1000000,
+   "sha256": "0917383adebc4f9405fca860ca43784e9ef2e9041060b01c3e45f64b1619dd94",
+   "signal": "logs"
+  },
+  {
+   "bytes": 60154645,
+   "path": "logs/part-000005.parquet",
+   "row_id_first": 5000000,
+   "row_id_last": 5999999,
+   "rows": 1000000,
+   "sha256": "5c33242db0c900b12e08da57a2078ac1ba2ff771ee38fe3bf7d8e695bc0a0477",
+   "signal": "logs"
+  },
+  {
+   "bytes": 60104607,
+   "path": "logs/part-000006.parquet",
+   "row_id_first": 6000000,
+   "row_id_last": 6999999,
+   "rows": 1000000,
+   "sha256": "fe8ebbc2505c0653ea3cbf7744f3569d9a73832bf53a10868f82b2ac367e26a3",
+   "signal": "logs"
+  },
+  {
+   "bytes": 60067853,
+   "path": "logs/part-000007.parquet",
+   "row_id_first": 7000000,
+   "row_id_last": 7999999,
+   "rows": 1000000,
+   "sha256": "e39b9475ca4c2d4d59b05b14fc91f54471b91c3227c0a4ffc386d000fcd9708e",
+   "signal": "logs"
+  },
+  {
+   "bytes": 60116382,
+   "path": "logs/part-000008.parquet",
+   "row_id_first": 8000000,
+   "row_id_last": 8999999,
+   "rows": 1000000,
+   "sha256": "411145336ef9717ab82ed4d89181a377bc3eb1d6e2c26bca74462ed420aab204",
+   "signal": "logs"
+  },
+  {
+   "bytes": 45234646,
+   "path": "logs/part-000009.parquet",
+   "row_id_first": 9000000,
+   "row_id_last": 9998394,
+   "rows": 998395,
+   "sha256": "d7c69a58e2fbd236f8c715370bbbf596949b7a873a3d1d6bf0d6175ddcc0664d",
+   "signal": "logs"
+  },
+  {
+   "bytes": 53307841,
+   "path": "spans/part-000000.parquet",
+   "row_id_first": 0,
+   "row_id_last": 999999,
+   "rows": 1000000,
+   "sha256": "9aef415cd3253e8debb1995bbca12def937f82d8be4721751e47c180b77f32e4",
+   "signal": "spans"
+  },
+  {
+   "bytes": 53187341,
+   "path": "spans/part-000001.parquet",
+   "row_id_first": 1000000,
+   "row_id_last": 1999999,
+   "rows": 1000000,
+   "sha256": "865aee82f45b9f18f3ab397b57871f67e03d91d55a98042d7c954d81d7a31e5f",
+   "signal": "spans"
+  },
+  {
+   "bytes": 53243413,
+   "path": "spans/part-000002.parquet",
+   "row_id_first": 2000000,
+   "row_id_last": 2999999,
+   "rows": 1000000,
+   "sha256": "a4e6e52073314b1bd2415307629a815846b550631c033dae186e3b9bb2d79367",
+   "signal": "spans"
+  },
+  {
+   "bytes": 53211723,
+   "path": "spans/part-000003.parquet",
+   "row_id_first": 3000000,
+   "row_id_last": 3999999,
+   "rows": 1000000,
+   "sha256": "25020b6db6ee46eec4fe4aa15fcf28aa0b5949898f326e0132b52b0de0dd35bc",
+   "signal": "spans"
+  },
+  {
+   "bytes": 53261510,
+   "path": "spans/part-000004.parquet",
+   "row_id_first": 4000000,
+   "row_id_last": 4999999,
+   "rows": 1000000,
+   "sha256": "647f53020a61d1a497a4bf8cea406d60b0389190f9a38ff35dd4ed3a6365e509",
+   "signal": "spans"
+  },
+  {
+   "bytes": 53138009,
+   "path": "spans/part-000005.parquet",
+   "row_id_first": 5000000,
+   "row_id_last": 5999999,
+   "rows": 1000000,
+   "sha256": "aa18b6aea3b41afd4e50b5c18bac52cd15b10aa12fc06862a9c7cfc5c1709800",
+   "signal": "spans"
+  },
+  {
+   "bytes": 53131540,
+   "path": "spans/part-000006.parquet",
+   "row_id_first": 6000000,
+   "row_id_last": 6999999,
+   "rows": 1000000,
+   "sha256": "70f9d23f08c25113450153e54f80430c36021a94611c01dba272765384245cd1",
+   "signal": "spans"
+  },
+  {
+   "bytes": 53211179,
+   "path": "spans/part-000007.parquet",
+   "row_id_first": 7000000,
+   "row_id_last": 7999999,
+   "rows": 1000000,
+   "sha256": "ed292459975378498b9b8169c224190556aaa7c5af694d1bfaad0c06d38f2a61",
+   "signal": "spans"
+  },
+  {
+   "bytes": 53213708,
+   "path": "spans/part-000008.parquet",
+   "row_id_first": 8000000,
+   "row_id_last": 8999999,
+   "rows": 1000000,
+   "sha256": "8950d49133585b7975f388ffebb744d23f3b6f32779dd04e407d34050d55bb22",
+   "signal": "spans"
+  },
+  {
+   "bytes": 52312583,
+   "path": "spans/part-000009.parquet",
+   "row_id_first": 9000000,
+   "row_id_last": 9981444,
+   "rows": 981445,
+   "sha256": "1f3a1877739de7827223852f8b17f8779b5dac318771d9009cf253fb59d2fd58",
+   "signal": "spans"
+  }
+ ],
+ "generator": "obgen",
+ "incidents": [
+  {
+   "error_pct": 40,
+   "from_s": -3000,
+   "id": "INC1-error-burst",
+   "log_body": "charge failed: card processor timeout after 3 retries",
+   "service": "payment",
+   "status_message": "charge failed: card processor timeout",
+   "to_s": -2100
+  },
+  {
+   "from_s": -10800,
+   "id": "INC2-latency-spike",
+   "latency_factor": 6,
+   "service": "product-catalog",
+   "to_s": -9000
+  },
+  {
+   "error_pct": 8,
+   "from_s": -108000,
+   "id": "INC3-bad-release",
+   "log_body": "failed to load cart: redis: connection pool exhausted",
+   "service": "cart",
+   "status_message": "redis: connection pool exhausted",
+   "to_s": -93600,
+   "version": "3.1.0-r2"
+  }
+ ],
+ "pyarrow": "26.0.1",
+ "rows": {
+  "logs": 9998395,
+  "logs_linked": 3213407,
+  "logs_standalone": 724430,
+  "logs_unsampled_traces": 6060558,
+  "spans": 9981445,
+  "trace_instances": 1530652
+ },
+ "s3_uri": "s3://${OBENCH_BUCKET}/samples/S/",
+ "seed": 42,
+ "seed_sha256": {
+  "seed_logs.parquet": "fc6bcdfd2f03fbd122c4773efb3b8d1426438182e84cf7eed452b34763df1382",
+  "seed_meta.json": "a8be51218dfe5bfe9240a8b3eebfea0f3cab57a8031d9a4e2fa90e0a9a04ebc2",
+  "seed_resources.json": "7f14a192818c918c3048ea4c066036747c69e290d1cd5a466c74c802a00bf9e9",
+  "seed_spans.parquet": "2d77453e12c8e9c53480d9ae90662719148240dcc21d947e4614a612bd214c15",
+  "seed_stats.json": "eb39191cf3ea7df9a0a4be941dc18026b5eef54e5472be0936dc14e2b6f93449"
+ },
+ "tier": {
+  "chunk_instances": 4096,
+  "days": 7,
+  "end": "2026-01-08T00:00:00Z",
+  "incidents": true,
+  "logs": 10000000,
+  "name": "S",
+  "nodes": 24,
+  "replicas": 8,
+  "rows_per_file": 1000000,
+  "spans": 10000000,
+  "users": 200000
+ },
+ "version": "0.1.0",
+ "window": {
+  "end": "2026-01-08T00:00:00Z",
+  "end_ns": 1767830400000000000,
+  "start_ns": 1767225600000000000
+ }
+}

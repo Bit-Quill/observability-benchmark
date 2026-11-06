@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+id: L5
+persona: Analyst
+title: 'Rare messages: 20 least frequent log bodies over 7 days'
+ppl: |
+  source={OS_LOGS} | stats count() as n by body | sort n, body | head 20
+clickhouse_sql: |
+  SELECT Body AS body, count() AS n FROM obench.otel_logs GROUP BY Body ORDER BY n ASC, body ASC LIMIT 20
+equivalence:
+  rule: exact
+  ordered: true
+notes: high-cardinality group-by on text; checks plugins.query.buckets (10000) behaviour
+status:
+  opensearch_ppl: works; top 20 differs because of ties at the cut-off (needs a deterministic tie-break)
+  clickhouse: works

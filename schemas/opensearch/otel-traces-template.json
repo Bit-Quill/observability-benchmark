@@ -1,0 +1,116 @@
+{
+ "index_patterns": [
+  "otel-traces-*"
+ ],
+ "template": {
+  "settings": {
+   "index.sort.field": [
+    "service.name",
+    "start_time"
+   ],
+   "index.sort.order": [
+    "asc",
+    "desc"
+   ],
+   "index.parquet.bloom_filter_enabled.field": [
+    "trace_id",
+    "duration_nanos"
+   ],
+   "index.parquet.bloom_filter_enabled.value": [
+    true,
+    false
+   ]
+  },
+  "mappings": {
+   "dynamic": true,
+   "properties": {
+    "trace_id": {
+     "type": "keyword"
+    },
+    "span_id": {
+     "type": "keyword"
+    },
+    "parent_span_id": {
+     "type": "keyword"
+    },
+    "trace_state": {
+     "type": "keyword"
+    },
+    "name": {
+     "type": "keyword"
+    },
+    "kind": {
+     "type": "keyword",
+     "low_cardinality": true
+    },
+    "start_time": {
+     "type": "date_nanos"
+    },
+    "end_time": {
+     "type": "date_nanos"
+    },
+    "duration_nanos": {
+     "type": "long"
+    },
+    "status.code": {
+     "type": "keyword",
+     "low_cardinality": true
+    },
+    "status.message": {
+     "type": "keyword"
+    },
+    "service.name": {
+     "type": "keyword",
+     "low_cardinality": true
+    },
+    "service.version": {
+     "type": "keyword"
+    },
+    "host.name": {
+     "type": "keyword",
+     "low_cardinality": true
+    },
+    "resource.attributes": {
+     "type": "flat_object"
+    },
+    "attributes": {
+     "type": "flat_object"
+    },
+    "events": {
+     "type": "nested",
+     "properties": {
+      "time": {
+       "type": "date_nanos"
+      },
+      "name": {
+       "type": "keyword"
+      },
+      "attributes": {
+       "type": "flat_object"
+      },
+      "dropped_attributes_count": {
+       "type": "integer"
+      }
+     }
+    },
+    "links": {
+     "type": "nested",
+     "properties": {
+      "trace_id": {
+       "type": "keyword"
+      },
+      "span_id": {
+       "type": "keyword"
+      },
+      "trace_state": {
+       "type": "keyword"
+      },
+      "attributes": {
+       "type": "flat_object"
+      }
+     }
+    }
+   }
+  }
+ }
+}

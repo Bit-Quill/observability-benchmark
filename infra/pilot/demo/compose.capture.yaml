@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# obench seed capture overlay for opentelemetry-demo 3.1.0 (use after compose.yaml + compose.full.yaml).
+# - mounts the capture directory into the collector and loads our extras config
+# - raises collector and load-generator memory so the capture is not throttled by memory_limiter/OOM
+#   (upstream defaults 400M / 1500M are sized for laptops; recorded as a deviation in docs/pilot)
+services:
+  otel-collector:
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+    environment:
+      - GOMEMLIMIT=3GiB
+    volumes:
+      - ${OBENCH_CAPTURE_DIR}:/capture
+      - ${OBENCH_CAPTURE_CONFIG}:/etc/otelcol-config-extras.yml
+  load-generator:
+    deploy:
+      resources:
+        limits:
+          memory: 6G

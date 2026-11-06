@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+id: A2
+persona: Developer
+title: RED per service (server spans), 5-minute buckets over 24 h
+ppl: |
+  source={OS_SPANS} | where span_kind = 'Server' and timestamp >= '{E_24h}' and timestamp < '{E}' | eval is_err = if(status_code = 'Error', 1, 0) | stats count() as req, sum(is_err) as errors, avg(duration_ns) as avg_ns by span(timestamp, 5m) as bucket, service_name | sort bucket, service_name
+clickhouse_sql: |
+  SELECT toStartOfFiveMinutes(Timestamp) AS bucket, ServiceName AS service_name, count() AS req, countIf(StatusCode = 'Error') AS errors, avg(Duration) AS avg_ns FROM obench.otel_spans WHERE SpanKind = 'Server' AND Timestamp >= '{E_24h}' AND Timestamp < '{E}' GROUP BY bucket, service_name ORDER BY bucket, service_name
+equivalence:
+  rule: keyed_tolerance
+  key_columns:
+  - bucket
+  - service_name
+  exact_columns:
+  - req
+  - errors
+  tolerance:
+    avg_ns: 1.0e-09
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works

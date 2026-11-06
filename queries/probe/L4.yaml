@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+id: L4
+persona: Analyst
+title: Severity distribution per service per day
+ppl: |
+  source={OS_LOGS} | stats count() as n by span(timestamp, 1d) as day, service_name, severity_text | sort day, service_name, severity_text
+clickhouse_sql: |
+  SELECT toStartOfDay(Timestamp) AS day, ServiceName AS service_name, SeverityText AS severity_text, count() AS n FROM obench.otel_logs GROUP BY day, service_name, severity_text ORDER BY day, service_name, severity_text
+equivalence:
+  rule: exact
+  ordered: true
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works

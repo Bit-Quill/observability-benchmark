@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+id: S6
+persona: SRE
+title: All logs of one trace
+params:
+  TRACE_ID: 'resolved: trace of the first payment error span by row_id (INC1)'
+ppl: |
+  source={OS_LOGS} | where trace_id = '{TRACE_ID}' | sort timestamp, row_id | fields row_id, timestamp, service_name, span_id, severity_text, body
+opensearch_sql: |
+  SELECT row_id, timestamp, service_name, span_id, severity_text, body FROM `{OS_LOGS}` WHERE trace_id = '{TRACE_ID}' ORDER BY timestamp, row_id
+clickhouse_sql: |
+  SELECT RowId AS row_id, Timestamp AS timestamp, ServiceName AS service_name, SpanId AS span_id, SeverityText AS severity_text, Body AS body FROM obench.otel_logs WHERE TraceId = '{TRACE_ID}' ORDER BY Timestamp, RowId
+equivalence:
+  rule: exact
+  ordered: true
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works
+  opensearch_sql: works; equal to ClickHouse on tier S

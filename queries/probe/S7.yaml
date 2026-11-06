@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+id: S7
+persona: SRE
+title: Top 10 error messages of a service in 24 h
+params:
+  SVC_ERR: payment
+ppl: |
+  source={OS_LOGS} | where service_name = '{SVC_ERR}' and severity_number >= 17 and timestamp >= '{E_24h}' and timestamp < '{E}' | stats count() as n by body | sort - n, body | head 10
+opensearch_sql: |
+  SELECT body, COUNT(*) AS n FROM `{OS_LOGS}` WHERE service_name = '{SVC_ERR}' AND severity_number >= 17 AND timestamp >= '{E_24h}' AND timestamp < '{E}' GROUP BY body ORDER BY n DESC, body LIMIT 10
+clickhouse_sql: |
+  SELECT Body AS body, count() AS n FROM obench.otel_logs WHERE ServiceName = '{SVC_ERR}' AND SeverityNumber >= 17 AND Timestamp >= '{E_24h}' AND Timestamp < '{E}' GROUP BY Body ORDER BY n DESC, body LIMIT 10
+equivalence:
+  rule: exact
+  ordered: true
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works
+  opensearch_sql: works; equal to ClickHouse on tier S

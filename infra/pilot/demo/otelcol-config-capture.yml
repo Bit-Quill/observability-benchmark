@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# obench seed capture: replaces the demo's empty otelcol-config-extras.yml.
+# Adds collector `file` exporters (OTLP JSON, one ExportRequest per line) for traces, logs and metrics.
+# Arrays replace upstream arrays, so the upstream exporters of the core+full layers are repeated.
+exporters:
+  file/traces:
+    path: /capture/traces.jsonl
+    format: json
+    rotation: {max_megabytes: 256, max_days: 3, max_backups: 10000, localtime: false}
+    flush_interval: 1s
+  file/logs:
+    path: /capture/logs.jsonl
+    format: json
+    rotation: {max_megabytes: 256, max_days: 3, max_backups: 10000, localtime: false}
+    flush_interval: 1s
+  file/metrics:
+    path: /capture/metrics.jsonl
+    format: json
+    rotation: {max_megabytes: 256, max_days: 3, max_backups: 10000, localtime: false}
+    flush_interval: 1s
+
+service:
+  pipelines:
+    traces:
+      exporters: [debug, span_metrics, file/traces]
+    logs:
+      exporters: [debug, file/logs]
+    metrics:
+      exporters: [debug, file/metrics]

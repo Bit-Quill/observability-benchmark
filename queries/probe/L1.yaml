@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+id: L1
+persona: Analyst
+title: Hourly log volume by service over 7 days
+ppl: |
+  source={OS_LOGS} | stats count() as n by span(timestamp, 1h) as hour, service_name | sort hour, service_name
+clickhouse_sql: |
+  SELECT toStartOfHour(Timestamp) AS hour, ServiceName AS service_name, count() AS n FROM obench.otel_logs GROUP BY hour, service_name ORDER BY hour, service_name
+equivalence:
+  rule: exact
+  ordered: true
+notes: ~168 x services rows; exceeds the 200-row default page of some clients, below plugins.query.size_limit
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works

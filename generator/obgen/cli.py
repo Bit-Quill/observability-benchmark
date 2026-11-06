@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+"""obgen command line.
+
+  python -m obgen.cli seed --capture DIR --out SEED_DIR
+  python -m obgen.cli generate --seed-dir SEED_DIR --out OUT --tier S --seed 42 --workers 16
+"""
+import argparse
+import json
+import sys
+
+from .gen import TIERS, generate
+from .seed import build_seed
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="obgen")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("seed", help="normalise an OTLP JSON capture into seed tables")
+    s.add_argument("--capture", required=True)
+    s.add_argument("--out", required=True)
+    s.add_argument("--trim-start-s", type=int, default=120)
+    s.add_argument("--trim-end-s", type=int, default=30)
+    g = sub.add_parser("generate", help="amplify a seed into canonical Parquet")
+    g.add_argument("--seed-dir", required=True)
+    g.add_argument("--out", required=True)
+    g.add_argument("--tier", default="S", choices=sorted(TIERS))
+    g.add_argument("--seed", type=int, default=42)
+    g.add_argument("--workers", type=int, default=1)
+    g.add_argument("--override", action="append", default=[], help="tier field override, e.g. spans=2000000")
+    a = ap.parse_args(argv)
+    if a.cmd == "seed":
+        meta = build_seed(a.capture, a.out, a.trim_start_s, a.trim_end_s)
+        print(json.dumps({k: meta[k] for k in ("units", "seed_spans", "seed_logs_linked", "seed_logs_standalone")}))
+        return 0
+    ov = {}
+    for kv in a.override:
+        k, v = kv.split("=", 1)
+        ov[k] = int(v) if v.lstrip("-").isdigit() else (v == "true" if v in ("true", "false") else v)
+    m, wall = generate(a.seed_dir, a.out, a.tier, a.seed, a.workers, ov)
+    rows = m["rows"]["logs"] + m["rows"]["spans"]
+    print(json.dumps({"rows": m["rows"], "files": len(m["files"]), "wall_s": round(wall, 2), "workers": a.workers,
+                      "rows_per_s": round(rows / wall), "rows_per_s_per_worker": round(rows / wall / a.workers)}))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+id: A1
+persona: Developer
+title: p50/p95/p99 duration by service and span name in 1 h
+ppl: |
+  source={OS_SPANS} | where timestamp >= '{E_1h}' and timestamp < '{E}' | stats count() as n, percentile(duration_ns, 50) as p50, percentile(duration_ns, 95) as p95, percentile(duration_ns, 99) as p99 by service_name, span_name | sort service_name, span_name
+opensearch_sql: |
+  SELECT service_name, span_name, COUNT(*) AS n, PERCENTILE(duration_ns, 50) AS p50, PERCENTILE(duration_ns, 95) AS p95, PERCENTILE(duration_ns, 99) AS p99 FROM `{OS_SPANS}` WHERE timestamp >= '{E_1h}' AND timestamp < '{E}' GROUP BY service_name, span_name ORDER BY service_name, span_name
+clickhouse_sql: |
+  SELECT ServiceName AS service_name, SpanName AS span_name, count() AS n, quantileExactInclusive(0.50)(Duration) AS p50, quantileExactInclusive(0.95)(Duration) AS p95, quantileExactInclusive(0.99)(Duration) AS p99 FROM obench.otel_spans WHERE Timestamp >= '{E_1h}' AND Timestamp < '{E}' GROUP BY service_name, span_name ORDER BY service_name, span_name
+equivalence:
+  rule: keyed_tolerance
+  key_columns:
+  - service_name
+  - span_name
+  exact_columns:
+  - n
+  min_n: 1000
+  tolerance:
+    p50: 0.05
+    p95: 0.05
+    p99: 0.05
+  caveat: 'proposed: |a-b|/max(|b|,1) <= 5% per percentile for groups with n >= 1000; smaller groups compared on n only. Pilot (S tier): OS-OPT percentile() is approximate; for n >= 1000 worst observed rel. error p50 0.8%, p95 1.6%, p99 4.9%; for small groups up to 78%. Plan option: rank-based tolerance against exact quantiles'
+status:
+  opensearch_ppl: works; percentiles approximate, within tolerance only for groups with n >= 1000
+  clickhouse: works
+  opensearch_sql: works; percentiles approximate, within tolerance only for groups with n >= 1000
