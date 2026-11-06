@@ -1,0 +1,126 @@
+# MOCKUP - SYNTHETIC DATA
+
+> **This is a mock whitepaper.** It shows the structure, tone and level of detail of the planned paper. Every result
+> number below is synthetic, taken from the mock report (`mockups/report/index.html`, generator seed 20261106), and
+> marked `[SYN]`. Nothing here is a measurement or a finding about either product.
+
+# Observability on the same hardware: Amazon OpenSearch Service with the Optimized engine and open-source ClickHouse
+
+## Abstract
+
+We compared Amazon OpenSearch Service with the Optimized engine for log analytics (OpenSearch 3.7) and open-source
+ClickHouse (v26.10.2.103-stable) on equal hardware: three data nodes with 16 vCPU and 128 GiB each and identical gp3
+volumes, in one AWS Availability Zone. The workload is 36 queries for three observability personas over 1 billion
+generated log records and 1 billion spans, plus bulk ingest, storage, sustained-throughput and freshness tests. Each
+system ran in its documented baseline configuration and, separately, with equal-effort tuning. Across the 36 queries
+the geometric mean of hot-latency ratios (OpenSearch/ClickHouse) was 1.19 [SYN] (95% CI 1.18-1.20 [SYN]); 10 [SYN]
+queries had lower latency on OpenSearch, 18 [SYN] on ClickHouse, and 8 [SYN] showed no measurable difference. We report
+per-query results, cost at on-demand list prices, and the conditions under which these results hold. The results are
+specific to this benchmark and are not generalisations about either product.
+
+## 1. Why this benchmark
+
+Teams choosing a log and trace analytics store ask three questions: how fast are the queries their on-call engineers
+and developers run, how much load can the store take at an interactive latency target, and what does it cost. Public
+comparisons often differ in hardware, data, query semantics or timing method. This study fixes those variables and
+publishes everything needed to repeat it.
+
+## 2. Systems and setup
+
+| | Amazon OpenSearch Service, Optimized engine | ClickHouse (open source) |
+|---|---|---|
+| Version | OpenSearch_3.7, engine mode OPTIMIZED, use case OBSERVABILITY; service software version recorded and frozen | v26.10.2.103-stable, commit c6428eb, official arm64 release, unmodified |
+| Data nodes | 3 x or2.4xlarge.search, plus 3 dedicated cluster-manager nodes | 3 x r7g.4xlarge |
+| Storage per node | gp3 1,000 GB, 6,000 IOPS, 500 MiB/s | same |
+| Layout | AWS OpenTelemetry index templates; 3 primary shards, 0 replicas (data persisted to S3 by OR instances) | OpenTelemetry Collector exporter tables; 3 shards behind a Distributed table, no replication |
+| Access | VPC endpoint, HTTPS, IAM (SigV4) | private IP, HTTPS, password |
+| Region | us-west-2, one AZ | same AZ |
+
+What is not equal, and stated with every result: the durability model (S3-backed copy vs one EBS copy), the dedicated
+cluster-manager nodes, managed-service settings that cannot be inspected, network placement, and price.
+
+## 3. Data
+
+All data was generated. A seed was captured from the OpenTelemetry Demo (Astronomy Shop 3.1.0) under its Locust load
+generator, and a deterministic generator (`obgen`) amplified it to 1 billion log records and 1 billion spans over a
+fixed 7-day window, with more pods and hosts and five scripted incidents (an error burst, a latency spike, a bad
+release, a crash-looping pod and a noisy logger). Both systems loaded the same Parquet files; row counts and checksums
+were verified equal on both before any query was timed.
+
+## 4. Method
+
+| Item | Rule |
+|---|---|
+| Queries | 36 (SRE, APM, analyst), written in PPL for OpenSearch and SQL for ClickHouse; answers compared under stated rules before timing |
+| Latency | client-measured round trip; 3 warm-up runs, then up to 20 hot runs with changing filter values |
+| Rounds | 3, each on a fresh load; hierarchical bootstrap 95% CIs; a difference is reported only if its CI excludes 1 and it exceeds max(5%, twice the round-to-round spread) |
+| Throughput | open-loop rate sweeps for three query mixes; maximum rate at p99 <= 1 s (SRE) or <= 2 s (APM, mixed) |
+| Cost | us-west-2 on-demand list prices dated 2026-11-06; data nodes, cluster managers, storage; client hosts excluded |
+
+## 5. Results [SYN]
+
+### 5.1 Query latency
+
+| Persona | Queries | Lower latency on OpenSearch | Lower latency on ClickHouse | No measurable difference |
+|---|---|---|---|---|
+| All | 36 | 10 [SYN] | 18 [SYN] | 8 [SYN] |
+
+Per-query results, texts and per-round numbers are in the report's drill-in panels.
+
+### 5.2 Throughput at a latency target
+
+| Mix | SLO | OpenSearch (req/s) | ClickHouse (req/s) |
+|---|---|---|---|
+| M-SRE | p99 <= 1 s | 255 [SYN] | 55.1 [SYN] |
+| M-APM | p99 <= 2 s | 310 [SYN] | 270 [SYN] |
+| M-MIX | p99 <= 2 s | 44.6 [SYN] | 60.6 [SYN] |
+
+### 5.3 Ingest, storage and freshness
+
+| Metric | OpenSearch | ClickHouse |
+|---|---|---|
+| Bulk ingest, mean of 3 loads | 1.20M rows/s [SYN] | 0.75M rows/s [SYN] |
+| Bytes per row on disk | 97.3 [SYN] | 23.5 [SYN] |
+| Freshness lag p50 / p99 | 12.1 s / 17.1 s [SYN] (refresh interval >= 10 s by design) | 1.8 s / 2.3 s [SYN] |
+
+### 5.4 Cost
+
+| | OpenSearch | ClickHouse |
+|---|---|---|
+| System under test, $/h (on-demand list, us-west-2) | $5.94 (estimate) | $3.03 (estimate) |
+| M-SRE queries per dollar at SLO | 154,345 [SYN] | 65,477 [SYN] |
+| M-MIX queries per dollar at SLO | 27,050 [SYN] | 71,966 [SYN] |
+| Ingest $ per billion rows | $1.37 [SYN] | $1.12 [SYN] |
+
+The hardware is the same; the hourly price differs because one is a managed service (including cluster-manager nodes
+and S3-backed storage) and the other is self-managed EC2. Operational effort is not priced.
+
+## 6. Discussion
+
+The final paper discusses, per persona, which query shapes favoured which system and why, using engine telemetry
+(CPU, bytes read, rows examined) rather than speculation, and states where a result depends on a configuration choice
+(e.g. sort order, shard count, refresh interval).
+
+## 7. Limitations
+
+- One hardware size, one cluster size (3 nodes), one region and AZ; results may differ at other scales.
+- Generated data; real workloads have other value distributions and attribute sets.
+- The managed service's software version was frozen for the runs; later versions may behave differently.
+- Cold-cache behaviour is reported only where a symmetric procedure was possible on both systems.
+- Tuning was time-boxed and limited to documented, generally available settings on both sides.
+
+## 8. Reproducibility
+
+The repository holds the generator and seed, schemas, query catalog with equivalence rules, harness, infrastructure
+code, version lock files with the ClickHouse tag and commit and the OpenSearch service software version, and run
+instructions. A fresh deployment from the package reproduced the headline round inside its confidence intervals
+[SYN].
+
+## 9. References
+
+1. Amazon OpenSearch Service Developer Guide: Optimized engine for log analytics (optimized-log-analytics), accessed 2026-11-06.
+2. AWS Big Data Blog, "Run log analytics for a fraction of the cost..." (2026-07-01).
+3. ClickBench, a public benchmark published by ClickHouse that includes OpenSearch and Elasticsearch: https://benchmark.clickhouse.com/ (cited by URL; its data and queries were not used here).
+4. ClickHouse release v26.10.2.103-stable: https://github.com/ClickHouse/ClickHouse/releases/tag/v26.10.2.103-stable
+5. OpenTelemetry Demo: https://github.com/open-telemetry/opentelemetry-demo
+6. OpenTelemetry Collector Contrib, ClickHouse exporter: https://github.com/open-telemetry/opentelemetry-collector-contrib

@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: Apache-2.0
+# Persona: analyst / capacity planning (long ranges, high cardinality, text patterns).
+schema: obench-catalog/1
+persona: analyst
+signal: mixed
+queries:
+  - id: L1
+    title: Hourly log volume by service over 7 days
+    intent: Capacity trend.
+    window: 7d
+    selectivity: full scan of the window (aggregation)
+    params: [window]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+      | stats count() as n by span(`@timestamp`, 1h) as hour, `resource.attributes.service.name`
+      | sort hour
+    clickhouse_sql: |
+      SELECT toStartOfHour(TimestampTime) AS hour, ServiceName, count() AS n
+      FROM otel_logs WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}'
+      GROUP BY hour, ServiceName ORDER BY hour, ServiceName
+    equivalence: {rule: exact_set}
+
+  - id: L2
+    title: Top 20 HTTP routes with count and p99 over 7 days
+    intent: Which endpoints carry the load and how slow they are.
+    window: 7d
+    selectivity: root spans only (~10% of spans)
+    params: [window]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}' and parentSpanId = ''
+      | stats count() as n, percentile(durationInNanos, 99) as p99 by `attributes.http.route`
+      | sort - n
+      | head 20
+    opensearch_sql: |
+      SELECT `attributes.http.route` AS route, COUNT(*) AS n, PERCENTILE(durationInNanos, 99) AS p99
+      FROM `otel-v1-apm-span-*`
+      WHERE startTime >= '${t0}' AND startTime < '${t1}' AND parentSpanId = ''
+      GROUP BY `attributes.http.route` ORDER BY n DESC LIMIT 20
+    clickhouse_sql: |
+      SELECT SpanAttributes['http.route'] AS route, count() AS n, quantileTDigest(0.99)(Duration) AS p99
+      FROM otel_traces
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ParentSpanId = ''
+      GROUP BY route ORDER BY n DESC LIMIT 20
+    equivalence: {rule: topn_tie_aware, metric: n, metrics: {p99: percentile}}
+
+  - id: L3
+    title: Daily distinct sessions over 7 days
+    intent: User activity, high-cardinality distinct.
+    window: 7d
+    selectivity: root spans
+    params: [window]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}' and parentSpanId = ''
+      | stats distinct_count(`attributes.session.id`) as sessions by span(startTime, 1d) as day
+      | sort day
+    clickhouse_sql: |
+      SELECT toStartOfDay(Timestamp) AS day, uniq(SpanAttributes['session.id']) AS sessions
+      FROM otel_traces
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ParentSpanId = ''
+      GROUP BY day ORDER BY day
+    equivalence: {rule: exact_set_keys, metrics: {sessions: distinct_large}}
+
+  - id: L4
+    title: Severity distribution per service per day over 7 days
+    intent: Error budget review.
+    window: 7d
+    selectivity: full scan of the window
+    params: [window]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+      | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, severityText
+    clickhouse_sql: |
+      SELECT toStartOfDay(TimestampTime) AS day, ServiceName, SeverityText, count() AS n
+      FROM otel_logs WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}'
+      GROUP BY day, ServiceName, SeverityText
+    equivalence: {rule: exact_set}
+
+  - id: L5
+    title: Number of rare messages (seen fewer than 3 times) of one service, last 24 hours
+    intent: Find unusual log lines (two-level aggregation).
+    window: 24h
+    selectivity: medium, high-cardinality group by body
+    params: [window, service]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and `resource.attributes.service.name` = '${service}'
+      | stats count() as n by body
+      | where n < 3
+      | stats count() as rare_bodies
+    clickhouse_sql: |
+      SELECT count() AS rare_bodies FROM (
+        SELECT Body, count() AS n FROM otel_logs
+        WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}' AND ServiceName = '${service}'
+        GROUP BY Body HAVING n < 3)
+    equivalence: {rule: exact}
+    notes: "PPL 'rare' would return arbitrary rows among ties, so the count form is used"
+
+  - id: L6
+    title: Wildcard (LIKE) match on body, count by service, last 24 hours
+    intent: Substring search without tokens.
+    window: 24h
+    selectivity: "0.1%-5%"
+    params: [window, frag]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and like(body, '%${frag}%')
+      | stats count() as n by `resource.attributes.service.name`
+    clickhouse_sql: |
+      SELECT ServiceName, count() AS n FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}' AND Body LIKE '%${frag}%'
+      GROUP BY ServiceName
+    equivalence: {rule: exact_set, note: "LIKE case sensitivity checked in TC-VAL-01; fragments are lowercase and planted lowercase only"}
+
+  - id: L7
+    title: Regular expression on body, count, last 24 hours
+    intent: Pattern search.
+    window: 24h
+    selectivity: "0.1%-5%"
+    params: [window, regex]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+      | regex body='${regex}'
+      | stats count() as n
+    clickhouse_sql: |
+      SELECT count() AS n FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}' AND match(Body, '${regex}')
+    equivalence: {rule: exact, note: "unanchored search semantics on both sides [PILOT E4]"}
+
+  - id: L8
+    title: Daily request count and mean duration by service over 7 days
+    intent: Capacity and performance trend.
+    window: 7d
+    selectivity: server spans
+    params: [window]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}' and kind = 'Server'
+      | stats count() as n, avg(durationInNanos) as mean_ns by span(startTime, 1d) as day, serviceName
+    clickhouse_sql: |
+      SELECT toStartOfDay(Timestamp) AS day, ServiceName, count() AS n, avg(Duration) AS mean_ns
+      FROM otel_traces
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND SpanKind = 'Server'
+      GROUP BY day, ServiceName
+    equivalence: {rule: exact_set_keys, metrics: {n: exact, mean_ns: float}}
+
+  - id: L9
+    title: Top 20 pods by error log count over 7 days
+    intent: Chronic offenders.
+    window: 7d
+    selectivity: ERROR+ only
+    params: [window]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and severityNumber >= 17
+      | stats count() as n by `resource.attributes.k8s.pod.name`
+      | sort - n
+      | head 20
+    clickhouse_sql: |
+      SELECT ResourceAttributes['k8s.pod.name'] AS pod, count() AS n FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}' AND SeverityNumber >= 17
+      GROUP BY pod ORDER BY n DESC LIMIT 20
+    equivalence: {rule: topn_tie_aware, metric: n}
+
+  - id: L10
+    title: Hourly p99 of one endpoint over 7 days
+    intent: Latency trend of a key endpoint.
+    window: 7d
+    selectivity: low
+    params: [window, route]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}' and parentSpanId = '' and `attributes.http.route` = '${route}'
+      | stats percentile(durationInNanos, 99) as p99, count() as n by span(startTime, 1h) as hour
+      | sort hour
+    clickhouse_sql: |
+      SELECT toStartOfHour(Timestamp) AS hour, quantileTDigest(0.99)(Duration) AS p99, count() AS n
+      FROM otel_traces
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND ParentSpanId = '' AND SpanAttributes['http.route'] = '${route}'
+      GROUP BY hour ORDER BY hour
+    equivalence: {rule: exact_set_keys, metrics: {n: exact, p99: percentile}}
+
+  - id: L11
+    title: Daily distinct traces over 7 days
+    intent: High-cardinality distinct over the full range.
+    window: 7d
+    selectivity: all spans
+    params: [window]
+    ppl: |
+      source=otel-v1-apm-span-*
+      | where startTime >= '${t0}' and startTime < '${t1}'
+      | stats distinct_count(traceId) as traces by span(startTime, 1d) as day
+      | sort day
+    clickhouse_sql: |
+      SELECT toStartOfDay(Timestamp) AS day, uniq(TraceId) AS traces
+      FROM otel_traces WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY day ORDER BY day
+    equivalence: {rule: exact_set_keys, metrics: {traces: distinct_large}}
+
+  - id: L12
+    title: Total and error log count over 7 days
+    intent: Full-range scan baseline with a tiny result.
+    window: 7d
+    selectivity: all logs
+    params: [window]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+      | eval err = if(severityNumber >= 17, 1, 0)
+      | stats count() as total, sum(err) as errors
+    opensearch_sql: |
+      SELECT COUNT(*) AS total, SUM(CASE WHEN severityNumber >= 17 THEN 1 ELSE 0 END) AS errors
+      FROM `logs-otel-v1-*` WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}'
+    clickhouse_sql: |
+      SELECT count() AS total, countIf(SeverityNumber >= 17) AS errors
+      FROM otel_logs WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}'
+    equivalence: {rule: exact}

@@ -1,0 +1,253 @@
+# SPDX-License-Identifier: Apache-2.0
+# Persona: SRE / on-call (logs). Field names: docs/data-generation.md section 4.
+# OS-OPT index pattern logs-otel-v1-*; ClickHouse table otel_logs (Distributed over otel_logs_local).
+# Equivalence rules: docs/workloads.md section 3. Status of each text on each engine: queries/probe/ ([PILOT E4, E7]).
+schema: obench-catalog/1
+persona: sre
+signal: logs
+queries:
+  - id: S1
+    title: Errors by service, last hour
+    intent: First on-call view. Which services log errors right now.
+    window: 1h
+    selectivity: medium (ERROR+ is ~2% of logs; incidents raise it)
+    params: [window]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and severityNumber >= 17
+      | stats count() as errors by `resource.attributes.service.name`
+      | sort - errors
+    opensearch_sql: |
+      SELECT `resource.attributes.service.name` AS service, COUNT(*) AS errors
+      FROM `logs-otel-v1-*`
+      WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}' AND severityNumber >= 17
+      GROUP BY `resource.attributes.service.name` ORDER BY errors DESC
+    clickhouse_sql: |
+      SELECT ServiceName AS service, count() AS errors
+      FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}' AND SeverityNumber >= 17
+      GROUP BY ServiceName ORDER BY errors DESC, service
+    equivalence: {rule: exact_set, order: by_metric_desc_ties_free}
+
+  - id: S2
+    title: Error timeline of one service, 1-minute buckets over 6 hours
+    intent: When did the errors start. Drives an incident timeline chart.
+    window: 6h
+    selectivity: low
+    params: [window, service]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+          and `resource.attributes.service.name` = '${service}' and severityNumber >= 17
+      | stats count() as errors by span(`@timestamp`, 1m) as minute
+      | sort minute
+    clickhouse_sql: |
+      SELECT toStartOfMinute(TimestampTime) AS minute, count() AS errors
+      FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}'
+        AND ServiceName = '${service}' AND SeverityNumber >= 17
+      GROUP BY minute ORDER BY minute
+    equivalence: {rule: exact_ordered, note: "empty buckets omitted on both sides"}
+
+  - id: S3
+    title: Count of a full-text term, last hour
+    intent: How often does this error string occur.
+    window: 1h
+    selectivity: "term pool spans 0.01%, 0.1%, 1%"
+    params: [window, term]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and match(body, '${term}')
+      | stats count() as hits
+    clickhouse_sql: |
+      SELECT count() AS hits
+      FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}' AND hasToken(Body, '${term}')
+    equivalence: {rule: exact, note: "terms are planted lowercase-only [a-z0-9]+ tokens, so analyzer lowercasing and hasToken agree"}
+
+  - id: S4
+    title: Newest 100 logs matching a phrase, last 24 hours
+    intent: Find example lines for a known message.
+    window: 24h
+    selectivity: "0.01%-0.1%"
+    params: [window, phrase]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and match_phrase(body, '${phrase}')
+      | sort - `@timestamp`, - row_id
+      | head 100
+      | fields `@timestamp`, `resource.attributes.service.name`, severityText, body, row_id
+    clickhouse_sql: |
+      SELECT Timestamp, ServiceName, SeverityText, Body, row_id
+      FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}'
+        AND hasToken(Body, '${phrase_t1}') AND hasToken(Body, '${phrase_t2}') AND position(Body, '${phrase}') > 0
+      ORDER BY Timestamp DESC, row_id DESC LIMIT 100
+    equivalence: {rule: exact_ordered, key: row_id}
+
+  - id: S5
+    title: "Tail: newest 100 WARN+ logs of one service, last 15 minutes"
+    intent: Live tail of a misbehaving service.
+    window: 15m
+    selectivity: low
+    params: [window, service]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+          and `resource.attributes.service.name` = '${service}' and severityNumber >= 13
+      | sort - `@timestamp`, - row_id
+      | head 100
+      | fields `@timestamp`, severityText, body, traceId, row_id
+    clickhouse_sql: |
+      SELECT Timestamp, SeverityText, Body, TraceId, row_id
+      FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}'
+        AND ServiceName = '${service}' AND SeverityNumber >= 13
+      ORDER BY Timestamp DESC, row_id DESC LIMIT 100
+    equivalence: {rule: exact_ordered, key: row_id}
+
+  - id: S6
+    title: All logs of one trace
+    intent: Jump from a trace to its logs.
+    window: 24h
+    selectivity: "point lookup (5-50 rows)"
+    params: [window, trace_id]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and traceId = '${trace_id}'
+      | sort `@timestamp`, row_id
+      | fields `@timestamp`, `resource.attributes.service.name`, severityText, body, spanId, row_id
+    clickhouse_sql: |
+      SELECT Timestamp, ServiceName, SeverityText, Body, SpanId, row_id
+      FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}' AND TraceId = '${trace_id}'
+      ORDER BY Timestamp, row_id
+    equivalence: {rule: exact_ordered, key: row_id}
+
+  - id: S7
+    title: Top 10 error messages of one service, last 24 hours
+    intent: What are the dominant errors.
+    window: 24h
+    selectivity: low
+    params: [window, service]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+          and `resource.attributes.service.name` = '${service}' and severityNumber >= 17
+      | stats count() as n by body
+      | sort - n
+      | head 10
+    opensearch_sql: |
+      SELECT body, COUNT(*) AS n FROM `logs-otel-v1-*`
+      WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}'
+        AND `resource.attributes.service.name` = '${service}' AND severityNumber >= 17
+      GROUP BY body ORDER BY n DESC LIMIT 10
+    clickhouse_sql: |
+      SELECT Body, count() AS n
+      FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}'
+        AND ServiceName = '${service}' AND SeverityNumber >= 17
+      GROUP BY Body ORDER BY n DESC LIMIT 10
+    equivalence: {rule: topn_tie_aware, metric: n}
+
+  - id: S8
+    title: Distinct pods with errors per service, last 24 hours
+    intent: Is the problem one pod or the whole deployment.
+    window: 24h
+    selectivity: medium
+    params: [window]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and severityNumber >= 17
+      | stats distinct_count(`resource.attributes.k8s.pod.name`) as pods by `resource.attributes.service.name`
+      | sort - pods
+    opensearch_sql: |
+      SELECT `resource.attributes.service.name` AS service,
+             COUNT(DISTINCT `resource.attributes.k8s.pod.name`) AS pods
+      FROM `logs-otel-v1-*`
+      WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}' AND severityNumber >= 17
+      GROUP BY `resource.attributes.service.name` ORDER BY pods DESC
+    clickhouse_sql: |
+      SELECT ServiceName AS service, uniq(ResourceAttributes['k8s.pod.name']) AS pods
+      FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}' AND SeverityNumber >= 17
+      GROUP BY ServiceName ORDER BY pods DESC, service
+    equivalence: {rule: distinct_small, note: "cardinality < 1,000; expected exact on both [PILOT E4]"}
+
+  - id: S9
+    title: Log count by severity for one service, last 15 minutes
+    intent: Dashboard tile.
+    window: 15m
+    selectivity: low
+    params: [window, service]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and `resource.attributes.service.name` = '${service}'
+      | stats count() as n by severityText
+    opensearch_sql: |
+      SELECT severityText, COUNT(*) AS n FROM `logs-otel-v1-*`
+      WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}' AND `resource.attributes.service.name` = '${service}'
+      GROUP BY severityText
+    clickhouse_sql: |
+      SELECT SeverityText, count() AS n
+      FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}' AND ServiceName = '${service}'
+      GROUP BY SeverityText
+    equivalence: {rule: exact_set}
+
+  - id: S10
+    title: Newest 100 logs of one pod, last 15 minutes
+    intent: Inspect one pod.
+    window: 15m
+    selectivity: "very low"
+    params: [window, pod]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and `resource.attributes.k8s.pod.name` = '${pod}'
+      | sort - `@timestamp`, - row_id
+      | head 100
+      | fields `@timestamp`, severityText, body, row_id
+    clickhouse_sql: |
+      SELECT Timestamp, SeverityText, Body, row_id
+      FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}' AND ResourceAttributes['k8s.pod.name'] = '${pod}'
+      ORDER BY Timestamp DESC, row_id DESC LIMIT 100
+    equivalence: {rule: exact_ordered, key: row_id}
+
+  - id: S11
+    title: Log rate per pod of one service, 1-minute buckets, last hour
+    intent: Spot a pod that floods or goes silent.
+    window: 1h
+    selectivity: low
+    params: [window, service]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and `resource.attributes.service.name` = '${service}'
+      | stats count() as n by span(`@timestamp`, 1m) as minute, `resource.attributes.k8s.pod.name`
+      | sort minute
+    clickhouse_sql: |
+      SELECT toStartOfMinute(TimestampTime) AS minute, ResourceAttributes['k8s.pod.name'] AS pod, count() AS n
+      FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}' AND ServiceName = '${service}'
+      GROUP BY minute, pod ORDER BY minute, pod
+    equivalence: {rule: exact_set}
+
+  - id: S12
+    title: Full-text term in one service, 5-minute buckets over 24 hours
+    intent: Trend of a specific error message.
+    window: 24h
+    selectivity: "0.01%-1%"
+    params: [window, service, term]
+    ppl: |
+      source=logs-otel-v1-*
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+          and `resource.attributes.service.name` = '${service}' and match(body, '${term}')
+      | stats count() as n by span(`@timestamp`, 5m) as bucket
+      | sort bucket
+    clickhouse_sql: |
+      SELECT toStartOfFiveMinutes(TimestampTime) AS bucket, count() AS n
+      FROM otel_logs
+      WHERE TimestampTime >= '${t0}' AND TimestampTime < '${t1}'
+        AND ServiceName = '${service}' AND hasToken(Body, '${term}')
+      GROUP BY bucket ORDER BY bucket
+    equivalence: {rule: exact_ordered}
