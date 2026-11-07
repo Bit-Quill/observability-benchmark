@@ -77,6 +77,16 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
                   "rejected": rej, "requests": len(mine), "concurrent": True, "conc": conc,
                   "bulk_mb": float(ls.get("bulk_mb", 10)), "clients": res["clients"], "worker_rc": res["rc"],
                   "prebuilt": bool(multi.prebuilt_of(env, ds, system))}
+    # every ambiguous request (no response, 5xx) and how it was resolved (D-69)
+    for w in res["workers"]:
+        for pf in w.get("per_file") or []:
+            if not isinstance(pf, dict) or not pf.get("ambiguous"):
+                continue
+            t = pf.get("target") or next((x for x in targets if nm[key[x]] == pf.get("index")), None)
+            if t in per:
+                per[t].setdefault("ambiguous", []).extend(dict(a, file=pf.get("file")) for a in pf["ambiguous"])
+    for t in targets:
+        per[t]["ambiguous_requests"] = len(per[t].get("ambiguous") or [])
     if system == "os":
         from ..backends.ppl import os_http
         from ..tuning import os_after_load

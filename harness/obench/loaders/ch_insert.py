@@ -58,6 +58,61 @@ def local_ddl(db: str, target: str, env: dict | None = None) -> str:
     return sql.strip().rstrip(";")
 
 
+class AmbiguousInsertError(RuntimeError):
+    """A failed insert whose rows could not be made exactly-once (rows partly present, or no stable reading)."""
+
+
+def file_row_range(path: str) -> tuple:
+    """(first, last) row_id of a canonical Parquet file, from its column statistics (no data read)."""
+    import pyarrow.parquet as pq
+    md = pq.ParquetFile(path).metadata
+    col = md.schema.to_arrow_schema().get_field_index("row_id")
+    lo, hi = None, None
+    for g in range(md.num_row_groups):
+        s = md.row_group(g).column(col).statistics
+        if s is None or not s.has_min_max:
+            t = pq.read_table(path, columns=["row_id"]).column(0)
+            import pyarrow.compute as pc
+            mm = pc.min_max(t)
+            return int(mm["min"].as_py()), int(mm["max"].as_py())
+        lo = s.min if lo is None else min(lo, s.min)
+        hi = s.max if hi is None else max(hi, s.max)
+    return int(lo), int(hi)
+
+
+def resolve_insert(h, db: str, target: str, path: str, rows: int, *, settle_s: float = 60.0, poll_s: float = 30.0,
+                   max_s: float = 900.0, sleep=time.sleep, clock=time.monotonic) -> dict:
+    """After a failed insert of one file: count its rows (by RowId) in the Distributed table until two readings
+    `poll_s` apart agree and `settle_s` has passed. 0 rows: not applied (the caller sends it again); all rows once:
+    applied; anything else (some shards written, duplicates): AmbiguousInsertError, so the load fails at once (D-69)."""
+    lo, hi = file_row_range(path)
+    t = TABLES[target][0]
+    q = f"SELECT count(), uniqExact(RowId) FROM {db}.{t} WHERE RowId >= {lo} AND RowId <= {hi}"
+    t0 = clock()
+    prev, reads = None, 0
+    while True:
+        sleep(poll_s)
+        r = h.query(q, timeout_s=600)
+        got = tuple(int(x) for x in r["rows"][0])
+        reads += 1
+        if prev is not None and got == prev and clock() - t0 >= settle_s:
+            break
+        if clock() - t0 > max_s:
+            raise AmbiguousInsertError("%s.%s: no stable count of rows %d..%d" % (db, t, lo, hi))
+        prev = got
+    n, uniq = got
+    rec = {"rows": [lo, hi], "expected": rows, "present": n, "distinct": uniq, "reads": reads,
+           "waited_s": round(clock() - t0, 1)}
+    if n == 0:
+        rec["outcome"] = "not applied"
+    elif n == uniq == rows:
+        rec["outcome"] = "applied"
+    else:
+        raise AmbiguousInsertError("%s.%s: %d rows (%d distinct) of %d present for rows %d..%d" % (
+            db, t, n, uniq, rows, lo, hi))
+    return rec
+
+
 def insert_settings(env: dict) -> dict:
     from ..tuning import ch_insert_settings
     return {**INSERT_SETTINGS, **ch_insert_settings(env)}
