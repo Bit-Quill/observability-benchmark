@@ -1,0 +1,464 @@
+# SPDX-License-Identifier: Apache-2.0
+"""In-process fake of every contract type, for tests, dry runs and `obench run --env fake`.
+
+The fake never talks to anything. Latencies follow the synthetic model of the mock report (a per-query base drawn
+from its selectivity class, a per-system factor, log-normal noise, slower warm-up/first-run/cold executions and a
+load factor that grows with in-flight requests, so rate sweeps show a knee). Answers are generated per query from its
+equivalence rule so that both systems agree: exact values are equal, approximate metrics (percentiles, distinct
+counts) are within the plan tolerance of the exact reference, and row fetches return valid rows of a shared universe.
+Faults can be injected through env["fake"] (see FAULT KEYS below). Every number the fake produces is synthetic.
+
+query_id convention (set by the core, parsed here): "<unit>:<qid>:<purpose>:<literal_key>:<n>".
+
+FAULT KEYS in env["fake"]: fail: {"<qid>@<system>": "error"|"timeout"|"rejected"}, mismatch: ["<qid>@<system>"],
+explain_fail: ["<qid>@<system>"], qualify_fail: ["TC-ENV-01", "G-16", ...], latency_scale: {"os": 1.0, "ch": 1.0}.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import random
+import re
+import threading
+
+from .. import clock as clockmod
+from .base import Result
+
+BASE = {"point": (15, 60), "very": (15, 60), "low": (40, 250), "low-medium": (60, 300), "medium": (120, 700),
+        "high": (300, 3000), "full": (600, 5000), "root": (200, 1500), "term": (60, 400), "ERROR+": (150, 800),
+        "server": (300, 2500), "all": (600, 5000), "0.01%-0.1%": (60, 400), "0.01%-1%": (60, 400),
+        "0.1%-5%": (300, 2500)}
+_LOCK = threading.Lock()
+_CATALOG = {}
+
+
+def _rng(*parts) -> random.Random:
+    return random.Random(int(hashlib.sha256("|".join(map(str, parts)).encode()).hexdigest()[:16], 16))
+
+
+def _catalog(env):
+    c = env.get("_catalog")
+    if c is not None:
+        return c
+    with _LOCK:
+        if "default" not in _CATALOG:
+            from .. import catalog
+            _CATALOG["default"] = catalog.load(env.get("catalog_dir"))
+        return _CATALOG["default"]
+
+
+def _state(env):
+    st = env.get("_fake_state")
+    if st is None:
+        st = env["_fake_state"] = {}
+    st.setdefault("markers", {})
+    return st
+
+
+def parse_query_id(qid_str: str) -> dict:
+    parts = (qid_str or "").split(":")
+    if len(parts) < 5:
+        return {"unit": "", "qid": parts[0] if parts else "", "purpose": "hot", "lk": "", "n": 0}
+    return {"unit": parts[0], "qid": parts[1], "purpose": parts[2], "lk": parts[3], "n": parts[4]}
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# pools
+def make_pools(params: dict) -> dict:
+    """A synthetic pools document matching params.yaml (sizes + 2 so first-run and cold elements are reserved)."""
+    gens = {
+        "services_top": lambda i: "svc-%02d" % i, "fulltext_terms": lambda i: "obterm%02d" % i,
+        "phrases": lambda i: "obword%02d obtail%02d" % (i, i), "trace_ids": lambda i: hashlib.md5(b"t%d" % i).hexdigest(),
+        "pods": lambda i: "svc-%02d-pod-%02d" % (i % 12, i), "routes": lambda i: "/api/r%02d" % i,
+        "versions": lambda i: "1.%d.0" % i, "like_fragments": lambda i: "frag%02d" % i,
+        "regexes": lambda i: "obterm0[%d-9]" % (i % 9)}
+    doc = {}
+    for name, sp in (params.get("pools") or {}).items():
+        if "source" not in sp:
+            continue
+        key = sp["source"].split("#", 1)[1]
+        n = int(sp.get("size", 6)) + 2
+        g = gens.get(key, lambda i, k=key: "%s-%02d" % (k, i))
+        doc[key] = [{"value": g(i), "rows": 1000 + 37 * i} for i in range(n)]
+    return doc
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# answers
+def _keys(eq):
+    ks = list(eq.get("keys") or [])
+    if eq.get("key") and eq.get("rule") not in ("topn_ties", "sorted_prefix"):
+        ks.append(eq["key"])
+    return ks
+
+
+def _shape(q):
+    """(rule, key columns, metric columns {name: rule}, count column)"""
+    eq = q.equivalence or {}
+    rule = eq.get("rule", "exact")
+    metrics = dict(eq.get("metrics") or {})
+    count = eq.get("count")
+    if rule == "distinct":
+        keys = [eq["key"]] if eq.get("key") else []
+        metrics = metrics or {"dc": "distinct"}
+    elif rule == "topn_by_approx_metric":
+        keys = ["item"]
+        metrics = {eq.get("metric", "p99"): "percentile", (count or "n"): "exact"}
+        count = count or "n"
+    elif rule in ("topn_ties",):
+        keys = ["item"]
+        metrics = {eq.get("key", "cnt"): "exact"}
+    else:
+        keys = _keys(eq)
+    if count and count not in metrics:
+        metrics[count] = "exact"
+    return rule, keys, metrics, count
+
+
+def _universe(q, lk, n_hint=100):
+    """Shared row universe for row-fetch rules: rows (row_id, ts, body, sortkey) that satisfy the query's predicate."""
+    r = _rng(q.id, lk, "universe")
+    m = r.randint(n_hint, n_hint * 2)
+    base = 1767225600000
+    rows = []
+    for k in range(m):
+        rid = r.randint(0, 10**9)
+        rows.append({"row_id": rid, "@timestamp": base + r.randint(0, 900000), "body": "body %08d %s" % (rid, q.id),
+                     "resource.attributes.k8s.pod.name": "pod-%03d" % (k % max(3, m // 3))})
+    return rows
+
+
+def _n_of(q, size_limit):
+    n = (q.equivalence or {}).get("n", 100)
+    return int(size_limit) if isinstance(n, str) else int(n)
+
+
+def answer(q, system, purpose, lk, os_size_limit=10000):
+    """(columns, rows) for one execution of q."""
+    rule, keys, metrics, count = _shape(q)
+    eq = q.equivalence or {}
+    r = _rng(q.id, lk)
+    noise = _rng(q.id, lk, system, purpose)
+    exact_ref = purpose == "ref"
+    if rule in ("any_n", "sorted_prefix"):
+        n = _n_of(q, os_size_limit)
+        uni = _universe(q, lk, min(n, 200))
+        sk = eq.get("key") if rule == "sorted_prefix" else None
+        if sk:
+            uni = sorted(uni, key=lambda x: (-x[sk] if isinstance(x[sk], int) else x[sk], x["row_id"]))
+            rows = uni[:n]
+        else:
+            rows = list(uni)
+            if eq.get("distinct"):
+                seen, dd = set(), []
+                for x in rows:
+                    if x[eq["distinct"]] not in seen:
+                        seen.add(x[eq["distinct"]])
+                        dd.append(x)
+                rows = dd
+            noise.shuffle(rows)
+            rows = rows[:n]
+        cols = ["row_id", "@timestamp", "body", "resource.attributes.k8s.pod.name"]
+        return cols, [[x[c] for c in cols] for x in rows]
+    if rule in ("exact", "float_abs") and not keys:
+        ncol = 1 if rule == "exact" else 5
+        cols = ["value"] if ncol == 1 else ["pct%d" % i for i in range(ncol)]
+        vals = [r.randint(0, 10**6) if rule == "exact" else round(r.uniform(0, 100), 2) for _ in cols]
+        return cols, [vals]
+    n_groups = r.randint(3, 40)
+    if rule == "topn_by_approx_metric" or rule == "topn_ties":
+        n_groups = 10
+    cols = keys + list(metrics)
+    if not cols:
+        cols = ["k", "v"]
+        keys, metrics = ["k"], {"v": "exact"}
+    rows = []
+    for g in range(n_groups):
+        row = []
+        for k in keys:
+            row.append("%s-%03d" % (k.split(".")[-1], g))
+        for mname, mrule in metrics.items():
+            exact = r.uniform(1000, 10**6) if mrule in ("percentile", "float", "distinct") else r.randint(1000, 10**6)
+            if mrule == "percentile" and not exact_ref:
+                exact *= 1 + noise.uniform(-0.03, 0.03)
+            elif mrule == "distinct":
+                exact = round(exact) if exact_ref else round(exact * (1 + noise.uniform(-0.005, 0.005)))
+            row.append(exact)
+        rows.append(row)
+    if rule in ("topn_ties",):
+        rows.sort(key=lambda x: -x[-1])
+    elif rule == "topn_by_approx_metric":
+        rows.sort(key=lambda x: -x[1])
+    return cols, rows
+
+
+def _perturb(cols, rows):
+    if rows:
+        rows = [list(x) for x in rows]
+        v = rows[0][-1]
+        rows[0][-1] = (v + 1) if isinstance(v, (int, float)) else str(v) + "x"
+    return cols, rows
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# backend
+class FakeBackend:
+    def __init__(self, env, system, lang):
+        self.env, self.system, self.lang = env, system, lang
+        self.clock = clockmod.make(env)
+        self.cfg = env.get("fake") or {}
+        self.inflight = 0
+        self._n = 0
+
+    # -- latency model
+    def _base_ms(self, qid):
+        q = _catalog(self.env).queries.get(qid)
+        sel = str(getattr(q, "meta", {}).get("selectivity", "")) if q else ""
+        key = sel.split()[0].strip('"(') if sel else ""
+        lo, hi = BASE.get(key, (100, 800))
+        r = _rng("base", qid)
+        ch = math.exp(r.uniform(math.log(lo), math.log(hi)))
+        os_ = ch * math.exp(r.gauss(0.0, 0.7))
+        scale = float((self.cfg.get("latency_scale") or {}).get(self.system, 1.0))
+        return (os_ if self.system == "os" else ch) * scale
+
+    def _latency_ms(self, qid, purpose, i):
+        r = _rng("lat", self.system, qid, purpose, i, self._n)
+        ms = self._base_ms(qid) * math.exp(r.gauss(0, 0.06))
+        if purpose == "warmup":
+            ms *= 1 + 2.0 * math.exp(-float(i) / 2.0)
+        elif purpose == "first_run":
+            ms *= r.uniform(1.5, 4.0)
+        elif purpose == "cold":
+            ms *= r.uniform(3.0, 6.0) if str(i) == "0" else r.uniform(1.2, 1.8)
+        elif purpose in ("ref", "pred", "count"):
+            ms *= 2.0
+        ms *= 1 + 0.5 * (self.inflight / 12.0) ** 2
+        return ms
+
+    def set_inflight(self, k: int) -> None:   # optional hook used by simulated open-loop drivers
+        self.inflight = k
+
+    def execute(self, text, *, timeout_s, query_id, capture=True):
+        self._n += 1
+        p = parse_query_id(query_id)
+        qid, purpose = p["qid"], p["purpose"]
+        t0 = self.clock.now_ns()
+        lat = self._latency_ms(qid, purpose, p["lk"] if purpose != "cold" else p["n"])
+        fail = (self.cfg.get("fail") or {}).get("%s@%s" % (qid, self.system))
+        status, err, http = "ok", None, 200
+        if fail in ("error", "rejected"):
+            status, err, http = fail, "injected %s" % fail, 400 if fail == "error" else 429
+            lat = min(lat, 5.0)
+        if lat > timeout_s * 1000 or fail == "timeout":
+            status, err, http = "timeout", "client timeout after %.1f s" % timeout_s, None
+            lat = timeout_s * 1000
+        self.clock.sleep(lat / 1000.0)
+        t1 = t0 + int(lat * 1e6)
+        cols, rows = [], []
+        if status == "ok":
+            cols, rows = self._answer(qid, purpose, p["lk"], text)
+        sqid = query_id if self.system == "ch" else None
+        return Result(status=status, t_start_ns=t0, t_end_ns=t1, columns=cols, rows=rows if capture else None,
+                      n_rows=len(rows), n_bytes=len(json.dumps(rows, default=str)) if status == "ok" else 0,
+                      http_status=http, error=err, server_query_id=sqid)
+
+    def _answer(self, qid, purpose, lk, text):
+        cat = _catalog(self.env)
+        if qid == "FRS-MARKER":
+            m = re.search(r"'(obm[0-9a-z_]+)'", text)
+            vis = _state(self.env)["markers"].get(self.system, {}).get(m.group(1) if m else "")
+            return ["n"], [[1 if vis is not None and self.clock.wall_s() >= vis else 0]]
+        q = cat.queries.get(qid)
+        if q is None:
+            return ["value"], [[1]]
+        size_limit = int(self.env.get("os_size_limit", 10000))
+        if purpose == "count":
+            rule = (q.equivalence or {}).get("rule")
+            if rule in ("any_n", "sorted_prefix"):
+                uni = _universe(q, lk, min(_n_of(q, size_limit), 200))
+                if q.equivalence.get("distinct"):
+                    uni = list({x[q.equivalence["distinct"]]: x for x in uni}.values())
+                return ["n"], [[len(uni)]]
+            return ["n"], [[0]]
+        if purpose == "pred":
+            uni = _universe(q, lk, min(_n_of(q, size_limit), 200))
+            cols = ["row_id", "@timestamp", "body", "resource.attributes.k8s.pod.name"]
+            ids = set(int(x) for x in re.findall(r"\b\d{1,15}\b", text.rsplit(" IN ", 1)[-1]))
+            return cols, [[x[c] for c in cols] for x in uni if x["row_id"] in ids or x["@timestamp"] in ids]
+        cols, rows = answer(q, self.system, purpose, lk, size_limit)
+        if "%s@%s" % (qid, self.system) in (self.cfg.get("mismatch") or []) and purpose != "ref":
+            cols, rows = _perturb(cols, rows)
+        return cols, rows
+
+    def noop(self):
+        t0 = self.clock.now_ns()
+        ms = _rng("noop", self.system, self._n).uniform(0.3, 1.2) * (1.6 if self.system == "os" else 1.0)
+        self._n += 1
+        self.clock.sleep(ms / 1000)
+        return Result(status="ok", t_start_ns=t0, t_end_ns=t0 + int(ms * 1e6), columns=[], rows=[], n_rows=0,
+                      n_bytes=0, http_status=200)
+
+    def explain(self, text):
+        t0 = self.clock.now_ns()
+        m = re.search(r"--qid:(\S+)", text)
+        bad = set(self.cfg.get("explain_fail") or [])
+        hit = any(("%s@%s" % (b.split("@")[0], self.system)) == b and b.split("@")[0] in text for b in bad)
+        if m and "%s@%s" % (m.group(1), self.system) in bad:
+            hit = True
+        st = "error" if hit else "ok"
+        return Result(status=st, t_start_ns=t0, t_end_ns=t0 + 2_000_000, columns=["plan"],
+                      rows=[["fake plan"]] if st == "ok" else [], n_rows=1 if st == "ok" else 0, n_bytes=9,
+                      http_status=200 if st == "ok" else 400, error="injected explain failure" if hit else None)
+
+    def independent_ms(self, text, *, timeout_s, query_id):
+        """Optional hook: the same request timed by an independent HTTP client (TC-CAL-01 cross-check)."""
+        res = self.execute(text, timeout_s=timeout_s, query_id=query_id, capture=False)
+        return res.latency_ms * _rng("ind", query_id).uniform(0.99, 1.01)
+
+
+def make(env, system, lang):
+    return FakeBackend(env, system, lang)
+
+
+# ----------------------------------------------------------------------------------------------------------------
+# loaders, telemetry, cold, qualification, storage, streams
+SIGNAL = {"logs": "logs", "qlogs": "logs", "spans": "spans"}
+RATE = {"os": 150_000.0, "ch": 1_000_000.0}
+BYTES_PER_ROW = {"os": {"logs": 55.0, "qlogs": 60.0, "spans": 48.0}, "ch": {"logs": 30.0, "qlogs": 30.0, "spans": 26.0}}
+
+
+class FakeLoader:
+    def __init__(self, env, system):
+        self.env, self.system = env, system
+        self.clock = clockmod.make(env)
+
+    def load(self, env, dataset_manifest, target, files, out_dir):
+        sig = SIGNAL[target]
+        rows = sum(f["rows"] for f in dataset_manifest.get("files", []) if f.get("signal") == sig and
+                   (not files or f["path"] in files or any(x.endswith(f["path"]) for x in files)))
+        rate = RATE[self.system] * _rng("ing", self.system, target, env.get("_round", 1)).uniform(0.95, 1.05)
+        secs = rows / rate
+        self.clock.sleep(secs)
+        _state(env).setdefault("loaded", {})[(self.system, target, env.get("_targets_key", ""))] = (sig, rows)
+        mb = sum(f.get("bytes", 0) for f in dataset_manifest.get("files", []) if f.get("signal") == sig) / 1e6
+        return {"rows": rows, "seconds": secs, "rows_per_s": rate, "mb_per_s": mb / secs if secs else 0.0,
+                "errors": 0, "rejected": 0, "retries": 0, "time_to_queryable_s": secs + 2.0,
+                "time_to_settled_s": secs + (20.0 if self.system == "os" else 8.0), "files": len(files),
+                "synthetic": True}
+
+    def identity(self, env, target):
+        sig = SIGNAL[target]
+        man = env.get("_dataset_manifest") or {}
+        c = dict((man.get("checksums") or {}).get(sig) or {})
+        if "%s@%s" % (target, self.system) in ((env.get("fake") or {}).get("identity_fail") or []):
+            c["count"] = c.get("count", 0) - 1
+        return {"target": target, "signal": sig, **c}
+
+
+class FakeTelemetry:
+    def __init__(self, env, system):
+        self.env, self.system = env, system
+        self.clock = clockmod.make(env)
+        self.t0 = None
+        self.out = None
+
+    def start(self, env, out_dir):
+        self.t0, self.out = self.clock.now_ns(), out_dir
+
+    def stop(self):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        t1 = self.clock.now_ns()
+        n = max(1, int((t1 - self.t0) / 1e9))
+        step = max(1, n // 2000)
+        ts = list(range(self.t0, self.t0 + n * 10**9, step * 10**9))
+        r = _rng("tel", self.system, self.t0)
+        tbl = pa.table({"ts_ns": ts, "host": ["fake-%s-1" % self.system] * len(ts),
+                        "cpu_pct": [r.uniform(10, 60) for _ in ts], "interval_s": [float(step)] * len(ts),
+                        "role": ["sut"] * len(ts)})
+        d = os.path.join(self.out, "telemetry")
+        os.makedirs(d, exist_ok=True)
+        pq.write_table(tbl, os.path.join(d, "host.parquet"))
+        cl = pa.table({"ts_ns": ts, "host": ["fake-client"] * len(ts), "cpu_pct": [r.uniform(5, 30) for _ in ts],
+                       "interval_s": [float(step)] * len(ts), "role": ["client"] * len(ts)})
+        pq.write_table(cl, os.path.join(d, "client.parquet"))
+
+
+class FakeColdCycler:
+    def __init__(self, env):
+        self.env = env
+        self.clock = clockmod.make(env)
+
+    def cycle(self, env, system, out_dir):
+        secs = 1800.0 if system == "os" else 300.0
+        self.clock.sleep(secs)
+        ok = "G-16" not in ((env.get("fake") or {}).get("qualify_fail") or [])
+        return {"system": system, "nodes": 3, "cycle_s": secs, "uptime_reset": ok, "cache_dropped": ok,
+                "health": "green", "synthetic": True}
+
+
+def qualify(env, test_id, system, params, out_dir):
+    bad = set((env.get("fake") or {}).get("qualify_fail") or [])
+    st = "fail" if test_id in bad else "pass"
+    ev = {"status": st, "test": test_id, "system": system, "synthetic": True}
+    if test_id == "G-01":
+        ev.update(versions={"os": "OpenSearch_3.7 (fake)", "ch": "26.10.2.103 (fake)"}, update_pending=False)
+    elif test_id == "G-04":
+        ev.update(health="green", nodes=3, primaries_started=True)
+    elif test_id == "G-08":
+        ev.update(start_times={"node-1": 1, "node-2": 1, "node-3": 1})
+    elif test_id == "G-17":
+        ev.update(invariants={"I-%d" % i: "pass" for i in range(1, 7)})
+    elif test_id.startswith("TC-ENV"):
+        ev.update(nodes=["fake-ch-1", "fake-ch-2", "fake-ch-3"], spread=0.02)
+    return ev
+
+
+def storage(env, system, target):
+    loaded = _state(env).get("loaded", {})
+    rows = 0
+    for (s, t, _k), (_sig, n) in loaded.items():
+        if s == system and t == target:
+            rows = n
+    b = BYTES_PER_ROW[system][target]
+    return {"target": target, "rows": rows, "bytes": int(rows * b), "bytes_per_row": b,
+            "compressed_bytes": int(rows * b), "uncompressed_bytes": int(rows * b * 6), "synthetic": True}
+
+
+class FakeStream:
+    def __init__(self, env, system):
+        self.env, self.system = env, system
+        self.clock = clockmod.make(env)
+        self.rows_per_s = 0
+        self.t0 = None
+
+    def start(self, target, rows_per_s, out_dir):
+        self.rows_per_s, self.t0 = rows_per_s, self.clock.now_ns()
+
+    def marker(self, target, marker_id, ts_iso=None):
+        lag = _rng("lag", self.system, marker_id).uniform(10.0, 15.0) if self.system == "os" else \
+            _rng("lag", self.system, marker_id).uniform(0.3, 2.5)
+        _state(self.env)["markers"].setdefault(self.system, {})[marker_id] = self.clock.wall_s() + lag
+
+    def stop(self):
+        secs = (self.clock.now_ns() - self.t0) / 1e9 if self.t0 else 0.0
+        return {"rows": int(self.rows_per_s * secs), "seconds": secs, "rows_per_s": self.rows_per_s, "rejected": 0,
+                "errors": 0, "lag_s_max": 1.0, "synthetic": True}
+
+
+def fake_env(catalog_dir=None, manifest_path=None) -> dict:
+    """A complete fake env.json (shape of the deploy output, no AWS)."""
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+    man = manifest_path or os.path.join(root, "samples", "S.manifest.json")
+    xs = os.path.join(root, "samples", "xs", "manifest.json")
+    return {"kind": "fake", "clock": "virtual", "run_id": None, "account": "000000000000", "region": "us-west-2",
+            "os_size_limit": 200, "clients": [{"name": "cli-a"}, {"name": "cli-b"}],
+            "datasets": {"S": {"manifest": man, "root": "fake://datasets/S"},
+                         "M": {"manifest": man, "root": "fake://datasets/M"},
+                         "L": {"manifest": man, "root": "fake://datasets/L"},
+                         "XS": {"manifest": xs, "root": "fake://datasets/XS"}},
+            "prices": {"os": 5.94, "ch": 3.29}, "catalog_dir": catalog_dir,
+            "archive": None, "profiles": {"cold": {"profile": "cold"}}, "synthetic": True}
