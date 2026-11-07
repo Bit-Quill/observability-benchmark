@@ -151,7 +151,7 @@ def test_check_invariants_and_pools(ds, seed_dir):
     assert set(r["formats"]) == {"plain", "access", "json-level", "json-LOG_LEVEL"}
     assert set(r["logtype"]) <= {"access", "app", "audit", "system"} and "access" in r["logtype"]
     assert set(r["cluster_region"]) <= {"us-east-1", "us-east-2", "us-west-2", "eu-west-1", "ap-southeast-2"}
-    assert len(r["k8s_namespace_name"]) <= 8
+    assert 5 <= len(r["k8s_namespace_name"]) <= 8
     assert len(r["http_status"]) >= 8 and "" in r["http_status"]
     pools = json.load(open(os.path.join(root, "pools.json")))
     sizes = {"fulltext_terms": 24, "phrases": 12, "like_fragments": 8, "regexes": 6}

@@ -27,14 +27,14 @@ REGIONS = [("us-east-1", 30), ("us-east-2", 20), ("us-west-2", 25), ("eu-west-1"
 NAMESPACE_OF = {
     "frontend-proxy": "shop-edge", "frontend": "shop-edge", "frontend-web": "shop-edge", "image-provider": "shop-edge",
     "product-catalog": "shop-catalog", "recommendation": "shop-catalog", "ad": "shop-catalog",
-    "cart": "shop-orders", "checkout": "shop-orders", "quote": "shop-orders", "shipping": "shop-orders",
+    "cart": "shop-orders", "checkout": "shop-orders", "quote": "shop-fulfillment", "shipping": "shop-fulfillment",
     "payment": "shop-payments", "currency": "shop-payments", "accounting": "shop-payments",
     "fraud-detection": "shop-payments",
     "kafka": "shop-messaging", "email": "shop-messaging",
     "otelcol-contrib": "shop-platform", "flagd": "shop-platform", "telemetry-docs": "shop-platform",
     "load-generator": "shop-loadgen",
 }
-DEFAULT_NAMESPACE = "shop-misc"     # 8th namespace: services not listed above
+DEFAULT_NAMESPACE = "shop-platform"  # services not listed above; 8 namespaces in total
 LOGTYPE_OF = {"accounting": "audit", "fraud-detection": "audit", "email": "audit",
               "kafka": "system", "otelcol-contrib": "system", "flagd": "system", "image-provider": "system"}
 DEFAULT_LOGTYPE = "app"

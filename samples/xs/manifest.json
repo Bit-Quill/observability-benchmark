@@ -1,47 +1,69 @@
 {
  "checksums": {
   "logs": {
-   "count": 101041,
-   "sum_body_chars": 13135914,
-   "sum_rid7919_mod_p": 50514545211,
-   "sum_rid_mod_p": 5104591320
+   "count": 99911,
+   "sum_body_chars": 15700865,
+   "sum_rid7919_mod_p": 49947243322,
+   "sum_rid_mod_p": 4991054005
   },
   "spans": {
    "count": 97223,
-   "sum_duration_mod_p": 40029371586,
+   "sum_duration_mod_p": 40023106628,
    "sum_rid7919_mod_p": 48607204535,
    "sum_rid_mod_p": 4726107253
   }
  },
  "files": [
   {
-   "bytes": 6347591,
+   "bytes": 6791956,
    "path": "logs/part-000000.parquet",
    "row_id_first": 0,
-   "row_id_last": 99999,
-   "rows": 100000,
-   "sha256": "73b416e92d24307487db04a2dd905febe062ec30ee3bc5d10b8d7965964b247a",
-   "signal": "logs"
+   "row_id_last": 99910,
+   "rows": 99911,
+   "sha256": "807cb33ca7cd8d023fb5fe39b7f47e4290999b572a239666ef9a79c7759349bd",
+   "signal": "logs",
+   "ts_first_ns": 1767225602792000000,
+   "ts_last_ns": 1767830381374000000
   },
   {
-   "bytes": 63086,
-   "path": "logs/part-000001.parquet",
-   "row_id_first": 100000,
-   "row_id_last": 101040,
-   "rows": 1041,
-   "sha256": "5a439203b816e50a1e198316ffeb158c992a94a574aabde9927ef8970842f2ad",
-   "signal": "logs"
-  },
-  {
-   "bytes": 5504353,
+   "bytes": 5699945,
    "path": "spans/part-000000.parquet",
    "row_id_first": 0,
    "row_id_last": 97222,
    "rows": 97223,
-   "sha256": "11cd562eef207a878f9678120c11c37ba8fa3badcf237d500a554340195e99c6",
-   "signal": "spans"
+   "sha256": "d1cb78b6001e8cb5f433d11f3861215087e84fe5415d71f150bc186cf10b0a44",
+   "signal": "spans",
+   "ts_first_ns": 1767225641970837841,
+   "ts_last_ns": 1767830385495382879
   }
  ],
+ "formats": {
+  "access_services": {
+   "frontend": 0.3,
+   "frontend-proxy": 1.0
+  },
+  "json_level_services": [
+   "product-catalog",
+   "checkout",
+   "payment"
+  ],
+  "json_loglevel_services": {
+   "ad": "oteldemo.AdService",
+   "recommendation": "recommendation_server"
+  },
+  "rows": {
+   "access": 34057,
+   "json-LOG_LEVEL": 4418,
+   "json-level": 19814,
+   "plain": 41622
+  },
+  "share": {
+   "access": 0.3409,
+   "json-LOG_LEVEL": 0.0442,
+   "json-level": 0.1983,
+   "plain": 0.4166
+  }
+ },
  "generator": "obgen",
  "incidents": [
   {
@@ -57,6 +79,7 @@
    "from_s": -10800,
    "id": "INC2-latency-spike",
    "latency_factor": 6,
+   "note": "ancestors of a stretched span are stretched by the largest child delta",
    "service": "product-catalog",
    "to_s": -9000
   },
@@ -69,18 +92,246 @@
    "status_message": "redis: connection pool exhausted",
    "to_s": -93600,
    "version": "3.1.0-r2"
+  },
+  {
+   "copy_step_ms": 7,
+   "from_s": -5400,
+   "id": "INC4-crash-loop",
+   "log_body": "worker exited with code 137 (OOMKilled), restarting grpc server",
+   "log_rate_factor": 5,
+   "note": "one pod's logs stop for 10 min, then it logs at 5x its rate and gets a new pod name every restart",
+   "replica": 1,
+   "restart_every_s": 120,
+   "service": "recommendation",
+   "silent_from_s": -6000,
+   "to_s": -4200
+  },
+  {
+   "copy_step_ms": 3,
+   "extra_logs_per_log": 4,
+   "from_s": -28800,
+   "id": "INC5-noisy-debug",
+   "log_body": "rate cache lookup missed, fetching from upstream",
+   "note": "debug logging left on: 4 extra DEBUG records per log record",
+   "service": "currency",
+   "to_s": -21600
   }
  ],
- "pyarrow": "26.0.1",
- "rows": {
-  "logs": 101041,
-  "logs_linked": 30947,
-  "logs_standalone": 7244,
-  "logs_unsampled_traces": 62850,
-  "spans": 97223,
-  "trace_instances": 15307
+ "numpy": "2.5.4",
+ "planted": {
+  "frag_rates": [
+   0.001,
+   0.01
+  ],
+  "frags_per_class": 5,
+  "phrase_rates": [
+   0.0001,
+   0.001,
+   0.01
+  ],
+  "phrases_per_class": 6,
+  "regex_families": 2,
+  "regex_literals": 7,
+  "regex_rate_per_option": 0.002,
+  "rows_planted": [
+   5,
+   5,
+   7,
+   7,
+   12,
+   9,
+   10,
+   7,
+   14,
+   10,
+   99,
+   80,
+   106,
+   101,
+   90,
+   96,
+   102,
+   94,
+   90,
+   111,
+   1018,
+   1028,
+   1113,
+   1035,
+   936,
+   991,
+   975,
+   1057,
+   942,
+   947,
+   5,
+   5,
+   17,
+   18,
+   16,
+   16,
+   109,
+   112,
+   94,
+   90,
+   114,
+   102,
+   922,
+   1047,
+   1066,
+   1081,
+   995,
+   1018,
+   101,
+   103,
+   79,
+   103,
+   118,
+   1013,
+   1007,
+   979,
+   1028,
+   1064,
+   186,
+   199,
+   203,
+   240,
+   209,
+   230,
+   195,
+   22,
+   22,
+   17,
+   14,
+   21,
+   33,
+   19,
+   27,
+   24,
+   18,
+   20,
+   20,
+   22,
+   18,
+   27,
+   24,
+   15,
+   32,
+   15,
+   22
+  ],
+  "term_rates": [
+   0.0001,
+   0.001,
+   0.01
+  ],
+  "terms_per_class": 10,
+  "tokens": [
+   "gy8z67gw8",
+   "mq4wpkqp2",
+   "vt9zhm6wr",
+   "rv5n8t6jm",
+   "y4z28t3q3",
+   "zskny42r7",
+   "xjs5mgz8g",
+   "hvx46j8mt",
+   "vx8n9jrq6",
+   "v3jw5qjg9",
+   "xz5psyskx",
+   "sk8mnhzsj",
+   "shyjy2vr5",
+   "jmgwwp7ns",
+   "xqpxy6hw3",
+   "ymswgtmnz",
+   "qq5mzysjp",
+   "n8h3v7mxx",
+   "gntzth2th",
+   "khhrxx96m",
+   "hhxgj45st",
+   "yphzqzrt6",
+   "gwqtv2ym6",
+   "z66w2k7wy",
+   "st579xw7r",
+   "t3hkkgzr2",
+   "jzmmgnnpq",
+   "h842sypgz",
+   "s9wks2jj2",
+   "qxzhjvt2g",
+   "yhpngz9ny hj9trqs3g",
+   "nynkvxjhh v3t5tm59v",
+   "q3686h3kr mzm29hsvw",
+   "jg9rkgsh8 kztssvwyz",
+   "vytz76zxm pypr4hrwh",
+   "gh4js3t94 vq8tsz6y4",
+   "vyrgz9qg2 t5kwpwygp",
+   "yvmjqv2nr xw6sgg3nk",
+   "hnhn7m2wk ykpz7p2tj",
+   "hjhzrr8hn s87vqt6h3",
+   "gqrrz8zp8 vv4pzmh4n",
+   "sr2sgvw96 vrthm6r8s",
+   "q8wvx8hzr q642r5p38",
+   "kjsqmjzy5 gzwn38jz7",
+   "zk64g8rsy s8kvxp9sn",
+   "vznvs4j5y mwxqn6k2s",
+   "yvx2ygy59 k9h7h82tv",
+   "qymp643rq v9tv2vj9z",
+   "tgqghwjt",
+   "v3nq5jym",
+   "hy9gj4qh",
+   "hj8sttqq",
+   "r6px7ksw",
+   "t28s982z",
+   "r3qmh2v2",
+   "gx4hxt3k",
+   "jhs4pmzg",
+   "vp2tr9sk",
+   "jt2txjkhg",
+   "rr74np6js",
+   "y9gxw4hp8",
+   "sxgjsxhj8",
+   "w85v9qhvv",
+   "yqnt7qw8h",
+   "wvvx6mvj3",
+   "j744v0rswm6",
+   "j744v1rswm6",
+   "j744v2rswm6",
+   "j744v3rswm6",
+   "j744v4rswm6",
+   "j744v5rswm6",
+   "j744v6rswm6",
+   "j744v7rswm6",
+   "j744v8rswm6",
+   "j744v9rswm6",
+   "ykjt90tymwk",
+   "ykjt91tymwk",
+   "ykjt92tymwk",
+   "ykjt93tymwk",
+   "ykjt94tymwk",
+   "ykjt95tymwk",
+   "ykjt96tymwk",
+   "ykjt97tymwk",
+   "ykjt98tymwk",
+   "ykjt99tymwk"
+  ]
  },
- "s3_uri": "s3://${OBENCH_BUCKET}/samples/XS/",
+ "pods": {
+  "lifetime": {
+   "lognormal_sigma": 0.6,
+   "median_h": 8.0
+  },
+  "pod_names_total": 3942,
+  "replica_choice": "skewed: replica floor(R*u^2), replica 0 takes 1/sqrt(R) of a service's records",
+  "replicas_per_service": 4
+ },
+ "pyarrow": "26.0.1",
+ "row_order": "ascending timestamp within each file and across the files of a signal; ties by stream, instance, seed row, copy",
+ "rows": {
+  "logs": 99911,
+  "logs_standalone_target": 7244,
+  "spans": 97223,
+  "trace_instances": 15307,
+  "unsampled_trace_instances": 28770
+ },
  "seed": 42,
  "seed_sha256": {
   "seed_logs.parquet": "fc6bcdfd2f03fbd122c4773efb3b8d1426438182e84cf7eed452b34763df1382",
@@ -89,20 +340,156 @@
   "seed_spans.parquet": "2d77453e12c8e9c53480d9ae90662719148240dcc21d947e4614a612bd214c15",
   "seed_stats.json": "eb39191cf3ea7df9a0a4be941dc18026b5eef54e5472be0936dc14e2b6f93449"
  },
+ "slices": {
+  "logs": 16,
+  "spans": 17
+ },
+ "suite_q": {
+  "default_logtype": "app",
+  "default_namespace": "shop-platform",
+  "logtypes": {
+   "accounting": "audit",
+   "email": "audit",
+   "flagd": "system",
+   "fraud-detection": "audit",
+   "image-provider": "system",
+   "kafka": "system",
+   "otelcol-contrib": "system"
+  },
+  "namespaces": {
+   "accounting": "shop-payments",
+   "ad": "shop-catalog",
+   "cart": "shop-orders",
+   "checkout": "shop-orders",
+   "currency": "shop-payments",
+   "email": "shop-messaging",
+   "flagd": "shop-platform",
+   "fraud-detection": "shop-payments",
+   "frontend": "shop-edge",
+   "frontend-proxy": "shop-edge",
+   "frontend-web": "shop-edge",
+   "image-provider": "shop-edge",
+   "kafka": "shop-messaging",
+   "load-generator": "shop-loadgen",
+   "otelcol-contrib": "shop-platform",
+   "payment": "shop-payments",
+   "product-catalog": "shop-catalog",
+   "quote": "shop-fulfillment",
+   "recommendation": "shop-catalog",
+   "shipping": "shop-fulfillment",
+   "telemetry-docs": "shop-platform"
+  },
+  "regions": [
+   [
+    "us-east-1",
+    30
+   ],
+   [
+    "us-east-2",
+    20
+   ],
+   [
+    "us-west-2",
+    25
+   ],
+   [
+    "eu-west-1",
+    15
+   ],
+   [
+    "ap-southeast-2",
+    10
+   ]
+  ],
+  "status_mix": [
+   [
+    201,
+    1.0
+   ],
+   [
+    204,
+    0.8
+   ],
+   [
+    301,
+    0.3
+   ],
+   [
+    302,
+    1.2
+   ],
+   [
+    304,
+    2.0
+   ],
+   [
+    400,
+    1.2
+   ],
+   [
+    401,
+    0.6
+   ],
+   [
+    403,
+    0.4
+   ],
+   [
+    404,
+    2.5
+   ],
+   [
+    408,
+    0.2
+   ],
+   [
+    429,
+    0.3
+   ],
+   [
+    500,
+    0.6
+   ],
+   [
+    502,
+    0.3
+   ],
+   [
+    503,
+    0.4
+   ],
+   [
+    504,
+    0.2
+   ],
+   [
+    0,
+    0.2
+   ]
+  ]
+ },
  "tier": {
-  "chunk_instances": 4096,
   "days": 7,
   "end": "2026-01-08T00:00:00Z",
+  "frontend_access_share": 0.3,
   "incidents": true,
   "logs": 100000,
   "name": "XS",
   "nodes": 8,
+  "pod_life_median_h": 8.0,
+  "pod_life_sigma": 0.6,
   "replicas": 4,
   "rows_per_file": 100000,
+  "slices_per_file": 16,
   "spans": 100000,
+  "status_mix_share": 0.122,
   "users": 5000
  },
- "version": "0.1.0",
+ "timestamps": {
+  "logs": "whole milliseconds (timestamp and observed_timestamp)",
+  "spans": "nanoseconds"
+ },
+ "version": "0.2.0",
  "window": {
   "end": "2026-01-08T00:00:00Z",
   "end_ns": 1767830400000000000,

@@ -1,9 +1,9 @@
 # Data generation
 
 All benchmark data is generated, so both engines load identical, reproducible bytes with known selectivity at every
-tier. Generator: `obgen` ([generator/README.md](../generator/README.md), prototype v0.1.0 used in the pilot). This
-document is the specification the generator and both loaders implement; section 3.1 describes what is built and
-validated, section 3.2 what is added before tier M.
+tier. Generator: `obgen` v0.2.0 ([generator/README.md](../generator/README.md); v0.1.0 was the pilot prototype). This
+document is the specification the generator and both loaders implement; section 3.1 describes the base amplifier,
+section 3.2 the additions of v0.2.0 (all built and checked on tiers XS, S and M), section 3.4 what was measured.
 
 ## 1. Pipeline
 
@@ -66,27 +66,38 @@ Full description: [generator/README.md](../generator/README.md).
 | IDs | keyed hashes: `trace_id = hex(khash(k_hi, i) ‖ khash(k_lo, i))`, `span_id = hex(khash(k_span, i, local))`; parent links resolve inside the instance; keys BLAKE2b-derived from the seed integer, SplitMix64 mixer; root spans have `parent_span_id = ''` |
 | Resources | per service, `replicas` pods over `nodes` hosts (`k8s.pod.name`, `host.name`, `service.version`); seed attribute keys that look like identifiers (distinct/occurrences > 0.3) get per-instance values; `session_id` (4 traces per session) and `user_id` (log-uniform draw from `users`) are promoted columns |
 | Logs | three streams: logs of kept traces; logs of sampled-out traces (same per-trace structure, fresh trace ids, no span rows); standalone seed logs at their seed share |
-| Incidents | INC1 `payment` error burst (E-50 min to E-35 min, 40% of payment spans fail, logs become `ERROR` with a fixed message); INC2 `product-catalog` latency x6 (E-3 h to E-2.5 h); INC3 bad `cart` release `3.1.0-r2` (E-30 h to E-26 h, 8% errors); listed in each manifest |
-| Row identity | `row_id` is the global row position per signal; files hold `rows_per_file` rows and are built from the fixed-size instance chunks that overlap them, each chunk a pure function of its index, so the bytes do not depend on the worker count |
+| Incidents | INC1 `payment` error burst (E-50 min to E-35 min, 40% of payment spans fail, logs become `ERROR` with a fixed message); INC2 `product-catalog` latency x6 (E-3 h to E-2.5 h); INC3 bad `cart` release `3.1.0-r2` (E-30 h to E-26 h, 8% errors); INC4 and INC5 in section 3.2; listed in each manifest |
+| Row identity and order | rows are in ascending timestamp order within each file and across the files of a signal. The time axis is cut into fixed slices (from the diurnal CDF, `slices_per_file` slices per file worth of rows); a slice is a pure function of its bounds: it regenerates every trace instance whose rows can fall inside it, keeps those rows and sorts them by (timestamp, stream, instance, seed row, copy). A counting pass gives the rows per slice, hence each row's global position `row_id`; file `f` holds rows `[f*R, (f+1)*R)`. The bytes do not depend on the worker count |
 | Output | Parquet, zstd level 3, `manifest.json` with per-file rows, `row_id` range, size and SHA-256, the generator and `pyarrow` versions, the seed SHA-256s, the incidents and per-signal checksums (section 6) |
 
-### 3.2 To build before tier M
+### 3.2 Additions in v0.2.0
+
+Status: built; `generator/tests/` covers every row (synthetic capture), and `obgen check` (section 3.3) verifies them on
+every generated tier. Implementation notes are in the last column where the rule needed a concrete choice.
 
 | Item | Why | Rule |
 |---|---|---|
 | Planted text pools | the prototype reuses seed bodies verbatim, so full-text selectivity follows the demo's vocabulary (about 3,100 templates); S3, S4, S12, L6 and L7 need terms with known selectivity | term, phrase, LIKE-fragment and regex pools inserted into body templates at fixed rates (selectivity classes 0.01%, 0.1%, 1%); planted tokens are `[a-z0-9]+`, absent from the seed vocabulary, delimited by spaces or punctuation both tokenizers split on |
 | `pools.json` | the catalog's literal pools (`queries/catalog/params.yaml`) | derived deterministically from the generated data, each element with its measured row count; trace ids with 5-50 logs and 5-200 spans in the window; reserved first-run elements |
-| Incident set for M | queries need something to find in the 1 h-24 h windows the rotation visits | the three pilot incidents plus a crash-looping pod (one `recommendation` pod silent 10 min, then 5x log rate) and a noisy debug logger, placed at offsets the window rotation reaches |
-| Ancestor latency | INC2 stretches the affected spans only | parents of a stretched span are stretched by the same absolute amount, so trace durations stay consistent |
-| Log body formats | the seed's bodies are the demo SDKs' plain messages; suite Q parses key=value access lines and two JSON styles at query time (QA2, QA10, QA11, QB3, QB7-QB11) | each log gets one format by its service and stream: **access** (the proxy and frontend request logs, about 35%): `logtype=ws:access http_status=<code> method=<m> uri="<path?query>" bytes=<n> duration_ms=<n> user_agent="<ua>" true_client_ip=<ip> request_id=<hex>`, rendered from the seed's request spans (method, route, status, duration) with the Locust user agents; **json-level** (about 20%, Go and Node services): `{"level":"<LEVEL>","ts":"<iso>","msg":"<seed message>","trace_id":"<id>"}`; **json-LOG_LEVEL** (about 10%, one Java and one Python service): `{"LOG_LEVEL":"<LEVEL>","message":"<seed message>","logger":"<name>"}`; **plain** (the rest): the seed message with planted tokens. Shares are per tier parameters, recorded in the manifest |
-| Suite Q attributes | the suite Q mapping has `attributes.cluster.region`, `attributes.logtype`, `attributes.http_status` and `resource.attributes.k8s.namespace.name` | each pod belongs to one k8s cluster in one region (5 regions: `us-east-1` 30%, `us-east-2` 20%, `us-west-2` 25%, `eu-west-1` 15%, `ap-southeast-2` 10%); `logtype` is `access` for access lines and `app`, `audit` or `system` otherwise; `http_status` is set only on access logs and equals the code in the body (about 15 values, including `0` for aborted requests at 0.2%); 8 namespaces |
-| Pod churn | the suite's pod name is high-cardinality: distinct pods grow with the window and the volume | pods live for a drawn lifetime (median 8 h, log-normal) and are replaced by a pod with a new name suffix; a crash-looping pod gets a new name on each restart; replicas per service scale with the tier (section 5). Pod log rates are skewed so that some pods pass 1,000 logs per 15 minutes (QB14) |
+| Incident set for M | queries need something to find in the 1 h-24 h windows the rotation visits | the three pilot incidents plus INC4, a crash-looping pod (one `recommendation` pod silent E-100 to E-90 min, then 5x its log rate with `ERROR` crash records and a new pod name every 2 minutes until E-70 min) and INC5, a noisy debug logger (`currency`, E-8 h to E-6 h, 4 extra `DEBUG` records with a varying cache key per record). The extra records are copies of the pod's own records at +7 ms (INC4) or +3 ms (INC5) steps |
+| Ancestor latency | INC2 stretches the affected spans only | parents of a stretched span are stretched by the largest absolute delta among their descendants, so a parent never ends before its child |
+| Log body formats | the seed's bodies are the demo SDKs' plain messages; suite Q parses key=value access lines and two JSON styles at query time (QA2, QA10, QA11, QB3, QB7-QB11) | each log gets one format by its service and stream: **access** (the proxy and frontend request logs, about 35%): `logtype=ws:access http_status=<code> method=<m> uri="<path?query>" bytes=<n> duration_ms=<n> user_agent="<ua>" true_client_ip=<ip> request_id=<hex>`, rendered from the seed's request spans (method, route, status, duration) with the Locust user agents; **json-level** (about 20%, Go and Node services): `{"level":"<LEVEL>","ts":"<iso>","msg":"<seed message>","trace_id":"<id>"}`; **json-LOG_LEVEL** (about 10%, one Java and one Python service): `{"LOG_LEVEL":"<LEVEL>","message":"<seed message>","logger":"<name>"}`; **plain** (the rest): the seed message with planted tokens. Shares are per tier parameters, recorded in the manifest. Built: access = all `frontend-proxy` records plus 30% of `frontend` records (`frontend_access_share`); json-level = `product-catalog`, `checkout`, `payment`; json-LOG_LEVEL = `ad` (Java) and `recommendation` (Python). Seed messages are made ASCII, control characters become spaces, and the token pairs reserved by I-2 and I-3 are rewritten (`logtype` to `log type`, `level ... error` to `lvl ... error`). Method, path, status, bytes and duration come from the seed's envoy line when there is one, else from the root span of the record's trace; 12.2% of access lines get a status drawn from a fixed mix (2xx to 5xx and `0`) |
+| Suite Q attributes | the suite Q mapping has `attributes.cluster.region`, `attributes.logtype`, `attributes.http_status` and `resource.attributes.k8s.namespace.name` | each pod belongs to one k8s cluster in one region (5 regions: `us-east-1` 30%, `us-east-2` 20%, `us-west-2` 25%, `eu-west-1` 15%, `ap-southeast-2` 10%); `logtype` is `access` for access lines and `app`, `audit` or `system` otherwise; `http_status` is set only on access logs and equals the code in the body (about 15 values, including `0` for aborted requests at 0.2%); 8 namespaces, one per service group (`shop-edge`, `shop-catalog`, `shop-orders`, `shop-fulfillment`, `shop-payments`, `shop-messaging`, `shop-platform`, `shop-loadgen`). Region is drawn per pod slot, so record shares differ from the pod shares (they follow the slots' traffic) |
+| Pod churn | the suite's pod name is high-cardinality: distinct pods grow with the window and the volume | pods live for a drawn lifetime (median 8 h, log-normal) and are replaced by a pod with a new name suffix; a crash-looping pod gets a new name on each restart; replicas per service scale with the tier (section 5). Pod log rates are skewed so that some pods pass 1,000 logs per 15 minutes (QB14): a record goes to replica `floor(R*u^2)`, so replica 0 takes `1/sqrt(R)` of its service's records |
 | Log timestamps | the suite Q mapping stores `@timestamp` as `date` (milliseconds); an inclusive window end must select the same rows on every store | log `timestamp` and `observed_timestamp` are whole milliseconds; spans keep nanoseconds (D-29) |
 | Row order | unsorted layouts prune time filters only if rows arrive in time order | rows within a file and files within a signal are in ascending time order (D-42) |
 
 Each addition keeps the determinism property of section 6 and is covered by the tests in `generator/tests/`.
 
 ### 3.3 Invariants checked on the generated data (gate G-17)
+
+`obgen check --dir <dataset> --seed-dir <seed>` re-reads every file and checks the manifest (SHA-256, sizes, row
+counts, contiguous `row_id`, the section 6 checksums), time order across all files, whole-millisecond log timestamps,
+I-1 to I-6 below, and that each planted term, phrase and fragment matches exactly as many rows as the generator planted
+it in. It then writes `pools.json` (every element with its measured row count, `reserved.first_run` and
+`reserved.cold` elements disjoint from the rotation lists) and `check.json`; the exit status is 0 only if every check
+passes. Planted tokens use only non-hex consonants and digits, so they cannot occur inside ids, UUIDs or words, and each
+is checked against the seed corpus before use.
 
 | Id | Invariant | Why |
 |---|---|---|
@@ -99,6 +110,23 @@ Each addition keeps the determinism property of section 6 and is covered by the 
 
 The generator tests assert I-1 to I-6 on tier XS; G-17 re-checks them on every load with exact ClickHouse queries and
 the matching OS-OPT counts.
+
+### 3.4 Measured on the built tiers (seed 42)
+
+| Property | XS | S |
+|---|---|---|
+| logs / spans | 99,911 / 97,223 | 10,009,439 / 9,981,445 |
+| format share access / json-level / json-LOG_LEVEL / plain | 34.1% / 19.8% / 4.4% / 41.7% | 33.8% / 20.0% / 4.5% / 41.6% |
+| distinct pod names (window) / per 15 min (median) | 1,195 / 30 | 2,491 / 138 |
+| pod-windows with > 1,000 logs in 15 min | 0 | 1,125 |
+| invariants I-1 to I-5, out-of-order rows, non-millisecond timestamps | 0 | 0 |
+| planted pattern counts equal to planted rows | all | all |
+| byte identity across worker counts | 1/2/4 workers (tests) | 60 vs 23 workers: all 21 files and the manifest identical |
+
+Tier M figures are in section 5. Two targets are not met as stated: the json-LOG_LEVEL share is about 4.5% (the two
+services it is assigned to emit that share of the seed's records; about 10% was the estimate), and pods per 15-minute
+window follow the replica count (`services x replicas`, about 670 at M) rather than the 2,000-3,000 of the cardinality
+table in section 4.4; the 7-day distinct count (about 15,000 at M) is met.
 
 ## 4. Schema and field mapping
 
@@ -185,13 +213,14 @@ Cardinality targets of the suite's mapped fields, as its source states them, and
 
 | Tier | Logs | Spans | Window | Pods per service / hosts / users | Rows per file | Parquet size | Status |
 |---|---|---|---|---|---|---|---|
-| XS | 101,041 | 97,223 | 7 d | 4 / 8 / 5k | 100k | 11.9 MB | built (pilot); `samples/xs/manifest.json`, data in `s3://<bucket>/samples/XS/` |
-| S | 9,998,395 | 9,981,445 | 7 d | 8 / 24 / 200k | 1M | 1.12 GB, 20 files | built (pilot); `samples/S.manifest.json`, data in `s3://<bucket>/samples/S/` |
+| XS | 99,911 | 97,223 | 7 d | 4 / 8 / 5k | 100k | 12.5 MB, 2 files | built (v0.2.0); `samples/xs/{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/XS/42/` |
+| S | 10,009,439 | 9,981,445 | 7 d | 8 / 24 / 200k | 1M | 1.17 GB, 21 files | built (v0.2.0); `samples/S.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/S/42/` |
 | **M** | **~1.0B** | **~1.0B** | 7 d | 32 / 96 / 5M | 10M | ~110 GB (S scaled 100x) | headline; built once in P1 |
 | L | 10B | 5B | 7 d | proposed: 32 / 200 / 20M | 10M | ~0.8 TB | optional scale step |
 
 All tiers share the window end `2026-01-08T00:00:00Z`. Row counts differ slightly from the targets because traces are
-emitted whole. The pods column gives replicas per service at any moment; with pod churn (section 3.2) the number of
+emitted whole. The pilot's v0.1.0 tiers (`s3://<bucket>/samples/XS/`, `samples/S/`) lack the section 3.2 additions and
+are kept only as pilot evidence. The pods column gives replicas per service at any moment; with pod churn (section 3.2) the number of
 distinct pod names over the window is several times larger. XS and S were built by the prototype and are rebuilt with
 the section 3.2 additions in P1. Tier S has 1,530,652 trace instances; 3.2M of its logs are linked to kept spans, 6.1M belong to
 sampled-out traces and 0.7M are standalone. The repro data set for the template sort failure (XS generated from the
@@ -224,9 +253,14 @@ sampled-out traces and 0.7M are standalone. The repro data set for the template 
 s3://<bucket>/
   seed/<capture-id>/  seed tables + capture manifest (demo version, image digests, Locust parameters, collector config)
   samples/XS/ samples/S/ samples/XS-sortbug-repro/   pilot tiers (Parquet + manifest.json)
-  datasets/obgen-<version>/<tier>/<seed>/{logs,spans}/part-000000.parquet ...
-  datasets/obgen-<version>/<tier>/<seed>/{manifest.json, pools.json}
+  datasets/<tier>/<seed>/{logs,spans}/part-000000.parquet ...
+  datasets/<tier>/<seed>/{manifest.json, pools.json, check.json, gen-report.json, _READY}
 ```
+
+The generator version is in `manifest.json`. `_READY` is written last, after an upload check (every file present with
+the manifest's size); it holds the SHA-256 of `manifest.json`, `pools.json` and `check.json`. Consumers wait for
+`_READY` and compare the manifest hash before loading. `gen-report.json` holds run facts (wall time, workers) that are
+not part of the dataset identity.
 
 The bucket is private, SSE-S3 or SSE-KMS, versioning on, tagged `Project=obench`. The generator and seed manifests make
 the dataset reproducible without the bucket: `obgen generate --seed-dir <seed> --tier M --seed <n>` rebuilds identical

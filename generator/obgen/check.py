@@ -26,7 +26,7 @@ from .gen import MS, NS, P, Plan, Tier, _sha_file
 from .mix import hex128, khash, unit_float
 
 WIN15 = 15 * 60 * NS
-RX_I1 = (r'^logtype=ws:access http_status=(?P<st>[0-9]+) method=[A-Z?]+ uri="[^"]*" bytes=[0-9]+ '
+RX_I1 = (r'^logtype=ws:access http_status=(?P<st>[0-9]+) method=[A-Z?-]+ uri="[^"]*" bytes=[0-9]+ '
          r'duration_ms=-?[0-9]+ user_agent="[^"]*" true_client_ip=[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ '
          r'request_id=[0-9a-f]{16}( [a-z0-9]+)*$')
 RX_I2 = r"(^|[^a-z0-9_])logtype[^a-z0-9_]+ws:access"
@@ -45,8 +45,12 @@ def _vc(arr):
     return {v: int(c) for v, c in zip(vc.field("values").to_pylist(), vc.field("counts").to_pylist())}
 
 
+LOG_COLS = ["row_id", "timestamp", "observed_timestamp", "trace_id", "severity_text", "service_name",
+            "k8s_namespace_name", "k8s_pod_name", "cluster_region", "logtype", "http_status", "body"]
+
+
 def _file_logs(path, patterns, traces):
-    t = pq.read_table(path)
+    t = pq.read_table(path, columns=LOG_COLS)
     n = t.num_rows
     body = t["body"].combine_chunks()
     low = pc.ascii_lower(body)

@@ -2,7 +2,7 @@
 
 `obgen` turns a short capture of the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo)
 (Apache-2.0) into benchmark datasets of any size. The same seed directory, tier and seed integer always give the
-same bytes, whatever the number of workers. Status: pilot prototype (v0.1.0).
+same bytes, whatever the number of workers. Status: v0.2.0 (specification: [docs/data-generation.md](../docs/data-generation.md) section 3).
 
 ## Pipeline
 
@@ -14,7 +14,10 @@ same bytes, whatever the number of workers. Status: pilot prototype (v0.1.0).
    `seed_logs.parquet` (linked to a unit and span, or standalone), `seed_resources.json`, `seed_meta.json`
    (input SHA-256s, high-cardinality attribute keys) and `seed_stats.json` (descriptive statistics).
 3. **Generate** (`obgen generate`): amplify the seed into canonical Parquet (zstd level 3), fixed rows per file,
-   with a `manifest.json` holding per-file SHA-256, row-id ranges and engine-portable checksums.
+   rows in ascending time order, with a `manifest.json` holding per-file SHA-256, row-id ranges and engine-portable
+   checksums.
+4. **Check** (`obgen check`): re-read the dataset, verify the manifest, time order and invariants I-1 to I-6, measure
+   the planted text pools, and write `pools.json` (the query catalog's literal pools) and `check.json`.
 
 ## How amplification works
 
@@ -32,17 +35,20 @@ same bytes, whatever the number of workers. Status: pilot prototype (v0.1.0).
 * **Scripted incidents** (relative to the window end, see `INCIDENTS` in `obgen/gen.py`): INC1 payment error burst
   (E-50 min to E-35 min, 40 % of payment spans fail, logs become `ERROR` with a fixed message), INC2
   product-catalog latency ×6 (E-3 h to E-2.5 h), INC3 bad cart release `3.1.0-r2` (E-30 h to E-26 h, 8 % errors).
-* **Row identity**: `row_id` is the global row position per signal. The row space is cut into files of
-  `rows_per_file` rows; a file is built from the fixed-size instance chunks that overlap it, and a chunk is a pure
-  function of its index. Hence identical bytes for any worker count.
+* **Log bodies** (v0.2.0) come in four formats: key=value access lines, two JSON styles and plain text, with planted
+  terms, phrases, LIKE fragments and regex tokens at fixed rates; logs carry the suite Q columns `cluster_region`,
+  `logtype` and `http_status`, and whole-millisecond timestamps. Pods churn (log-normal lifetimes).
+* **Row identity and order**: `row_id` is the global row position per signal and rows are in timestamp order. The
+  time axis is cut into fixed slices; a slice is a pure function of its bounds, a counting pass fixes each row's
+  position, and a file is assembled from the slices it overlaps. Hence identical bytes for any worker count.
 
 ## Tiers
 
 | Tier | Spans target | Logs target | Rows/file | Pods/service | Hosts | Users | Where |
 |---|---|---|---|---|---|---|---|
-| XS | 100 k | 100 k | 100 k | 4 | 8 | 5 k | `samples/xs/manifest.json`, data in `s3://<bucket>/samples/XS/` |
-| S | 10 M | 10 M | 1 M | 8 | 24 | 200 k | `s3://<bucket>/samples/S/` |
-| M | 1 B | 1 B | 10 M | 32 | 96 | 5 M | not built in the pilot |
+| XS | 100 k | 100 k | 100 k | 4 | 8 | 5 k | `samples/xs/`, data in `s3://<bucket>/datasets/XS/42/` |
+| S | 10 M | 10 M | 1 M | 8 | 24 | 200 k | `samples/S.*.json`, data in `s3://<bucket>/datasets/S/42/` |
+| M | 1 B | 1 B | 10 M | 32 | 96 | 5 M | `s3://<bucket>/datasets/M/42/` |
 
 Actual row counts differ slightly from the targets because traces are emitted whole.
 
@@ -53,7 +59,8 @@ python3 -m venv venv && venv/bin/pip install 'pyarrow>=17' 'numpy>=1.26' pytest
 cd generator
 ../venv/bin/python -m obgen.cli seed --capture <capture dir> --out <seed dir>
 ../venv/bin/python -m obgen.cli generate --seed-dir <seed dir> --out out/S --tier S --seed 42 --workers 16
-../venv/bin/python -m pytest -q          # determinism tests (synthetic capture, runs in seconds)
+../venv/bin/python -m obgen.cli check --seed-dir <seed dir> --dir out/S --workers 16   # writes pools.json
+../venv/bin/python -m pytest -q          # generator tests (synthetic capture, runs in seconds)
 ```
 
 The pilot seed is the 200-user capture (`infra/pilot/demo-capture.sh 200 10 u200`); its seed tables are in
@@ -66,10 +73,8 @@ Byte identity also requires the same `obgen` and `pyarrow` versions (both record
 `sum(duration_ns % 1000003)` (spans) or `sum(char_length(body))` (logs). Each engine computes the same values after
 load (ClickHouse SQL and OpenSearch PPL `eval`/`stats`), which detects lost, duplicated and altered rows.
 
-## Known gaps (prototype)
+## Known gaps
 
 * Span links are not generated; span events are kept from the seed.
-* Log bodies are reused verbatim from the seed (2.6 k body templates in the 50-user capture), so full-text
-  selectivity follows the demo's vocabulary.
-* INC2 stretches the affected spans only, not their ancestors.
 * Seed attributes that carry trace ids (`otelTraceID`, `otelSpanID`) are remapped to unrelated values.
+* Pods per 15-minute window equal `services x replicas`; the window-level pod cardinality grows only with `replicas`.
