@@ -258,7 +258,7 @@ def test_round_job_waits_for_frozen_setting_then_runs(eng):
     assert js["phase"] == "running"
     upd = [c for c in eng.ssh_log if "env-run.json" in c and "loader" in c]
     assert upd and '"os_procs": 96' in upd[-1] and '"ch_procs": 24' in upd[-1] and "concurrent_targets" in upd[-1]
-    assert '"prebuilt": true' in upd[-1] and "datasets/M/42/os-bulk" in upd[-1] and '"d2"' in upd[-1]
+    assert '"prebuilt": true' in upd[-1] and "datasets/v3/M/42/os-bulk" in upd[-1] and '"d2"' in upd[-1]
     assert js["record"]["loader_setting"]["os"]["conc"] == 96 and js["record"]["round_index"] == 2
     run_sh = (eng.home / "stacks" / "rd" / "run-t0-r2.sh").read_text()
     assert "--round-index 2" in run_sh and "plans/headline-T0.yaml" in run_sh

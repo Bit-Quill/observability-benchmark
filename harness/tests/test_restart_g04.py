@@ -95,7 +95,7 @@ def test_round_in_second_account_copies_samples_first(eng):  # noqa: F811
     bgdir = eng.home / "bg"
     sc = [p for p in bgdir.iterdir() if p.name.startswith("samples-")]
     assert sc and any(e["kind"] == "samples_copy" for e in eng.state["events"])
-    ready.add("samples/XS-sortbug-repro/_READY")
+    ready.add("samples/v3/XS-sortbug-repro/_READY")
     eng.step(j)
     eng.step(j)
     assert js["phase"] in ("preparing", "ready")
@@ -110,7 +110,7 @@ def test_samples_copy_command(eng):  # noqa: F811
         call = orig(ak)
 
         def exists(*a, **k):
-            return False if "samples/XS-sortbug-repro/_READY" in a else call(*a, **k)
+            return False if "samples/v3/XS-sortbug-repro/_READY" in a else call(*a, **k)
         exists.must = call.must
         exists.exists = exists
         return exists
@@ -118,8 +118,8 @@ def test_samples_copy_command(eng):  # noqa: F811
     js = {"account": "b", "run": "rd"}
     assert eng.samples_ready(eng.spec.job("t0-r2"), js) is False
     c = seen["cmd"]
-    assert "obench.campaign.dscopy --src s3://d1/samples/XS-sortbug-repro/ --dst s3://d2/samples/XS-sortbug-repro/" in c
-    assert "--src-profile -" in c and "--profile pb" in c and "--pinned 63d257dc" in c
+    assert "obench.campaign.dscopy --src s3://d1/samples/v3/XS-sortbug-repro/ --dst s3://d2/samples/v3/XS-sortbug-repro/" in c
+    assert "--src-profile -" in c and "--profile pb" in c and "--pinned 00000000" in c and "samples/v3/XS-sortbug-repro/" in c
     assert eng.samples_ready(eng.spec.job("t0-r2"), {"account": "a", "run": "rc"}) is True
 
 
@@ -217,3 +217,28 @@ def test_archive_to_a_second_prefix_uploads_everything(tmp_path, monkeypatch):
     r = archive.archive(str(rd), "s3://b/runs/x/aborted-1/c/")
     assert r["ok"] and r["uploaded"] == 2 and "runs/x/aborted-1/c/u/result.json" in store
     assert archive.archive(str(rd), "s3://b/runs/x/aborted-1/c/")["uploaded"] == 0
+
+
+def test_restart_tune_aborts_the_trial_and_starts_over(eng):  # noqa: F811
+    from test_tuning import _run_dir  # noqa: F401
+    eng.state["jobs"]["rehearsal"]["phase"] = "done"
+    eng.state["frozen"]["sweep"] = {"os": {"conc": 96, "bulk_mb": 10}, "ch": {"conc": 12}}
+    eng.state["frozen"]["sweep-pb"] = {"os": {"conc": 144, "bulk_mb": 10, "prebuilt": True}}
+    t = eng.spec.job("tune")
+    js = eng.state["jobs"]["tune"]
+    eng.remote = {"prep.done": "PREP=ok code abc", "tune-preflight.json": "{}"}
+    for _ in range(3):
+        eng.step(t)
+    assert js["phase"] == "trials" and js["current_trial"]["conductor_run"] == "ra-tune-t0"
+    eng.state["signals"]["restart-tune@x"] = eng_mod.iso()
+    eng.step(t)
+    assert js["phase"] == "aborting" and js["restart"]["conductor_run"] == "ra-tune-t0"
+    sh = (eng.home / "stacks" / "ra" / "abort-tune-1.sh").read_text()
+    assert "CR=ra-tune-t0" in sh and "--round 1" in sh
+    eng.remote = {"abort-tune-1.done": "ABORT=ok archived"}
+    eng.step(t)
+    assert js["phase"] == "pending" and js["attempt"] == 2 and not js.get("trials") and not js.get("current_trial")
+    eng.remote = {"prep.done": "PREP=ok code abc", "tune-preflight.json": "{}"}
+    for _ in range(3):
+        eng.step(t)
+    assert js["phase"] == "trials" and js["current_trial"]["conductor_run"] == "ra-tune-t0-a2"

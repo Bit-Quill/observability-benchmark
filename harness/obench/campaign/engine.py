@@ -37,7 +37,7 @@ from pathlib import Path
 from .spec import STACK_KINDS, load_bindings, load_spec
 
 STACK_VCPU = {"headline": 112, "smoke": 16, "dev": 8}
-RESTARTABLE = ("round", "tuned_round", "repro")
+RESTARTABLE = ("round", "tuned_round", "repro", "tune")
 TERMINAL = ("done", "halted", "failed_deploy", "rejected")
 HOME_ACCT_PROFILE = None
 
@@ -415,7 +415,9 @@ class Engine:
         for sig in sorted(self.state["signals"]):
             if not sig.startswith("restart-%s@" % job.id) or sig in rs_done:
                 continue
-            if job.kind not in RESTARTABLE or js["phase"] not in ("halted", "running"):
+            ok_phases = ("halted", "trials", "preflight", "preparing", "pending") if job.kind == "tune" else \
+                ("halted", "running")
+            if job.kind not in RESTARTABLE or js["phase"] not in ok_phases:
                 if js.get("restart_ignored") != sig:
                     js["restart_ignored"] = sig
                     self.event(job.id, "restart_ignored", "%s: %s ignored (kind %s, phase %s; only %s jobs that are "
@@ -505,6 +507,10 @@ class Engine:
         js["run"], js["account"] = run, sb["account"]
         env = self.stack_env(run)
         ph = js["phase"]
+        if ph == "aborting":
+            return self.poll_abort(job, js, env)
+        if ph == "pending" and not self.datasets_ready(job, js):
+            return
         if ph == "pending":
             from .. import tuning
             cands = tuning.load_candidates(str(self.src / job.params.get("candidates", "plans/T1-candidates.yaml")))
@@ -624,7 +630,8 @@ class Engine:
         if k > 0 and all(sl["ids"][s] == self.tune_cands(job, js)["systems"][s][0]["id"] for s in ("os", "ch")):
             js["trials"].append({"slot": k, "ids": sl["ids"], "skipped": "both candidates refused at preflight"})
             return self.next_trial(job, js, env)
-        cr = ("%s-tune-t%d" % (run, k))[:40]
+        n = int(js.get("attempt") or 1)
+        cr = ("%s-tune-t%d" % (run, k))[:36] + ("-a%d" % n if n > 1 else "")
         frozen = self.frozen_for(job) if job.loader_from else None
         loader = self.loader_env(job, frozen)
         trial = {"slot": k, "ids": sl["ids"], "conductor_run": cr, "started": iso()}
@@ -835,17 +842,7 @@ class Engine:
         if ph == "aborting":
             return self.poll_abort(job, js, env)
         if ph == "checking":
-            a = self.acct(js["account"])
-            missing = []
-            for t, pfx in self.spec.doc["dataset"]["tiers"].items():
-                r = self.aws(js["account"]).exists("s3api", "head-object", "--bucket", a["data_bucket"], "--key",
-                                                   pfx.rstrip("/") + "/_READY")
-                if not r:
-                    missing.append(t)
-            if missing:
-                js["note"] = "waiting for dataset %s in %s (_READY)" % (",".join(missing), a["data_bucket"])
-                return
-            if not self.samples_ready(job, js):
+            if not self.datasets_ready(job, js):
                 return
             g = self.guards(js["account"], env, None)
             js["guards"] = g
@@ -1055,6 +1052,20 @@ class Engine:
             self.infra_failure(job, js, "client A unreachable for 30 polls")
             js["unreachable"] = 0
 
+    def datasets_ready(self, job, js) -> bool:
+        """Every tier of the spec has `_READY` in the job's data bucket, and the samples are there."""
+        a = self.acct(js["account"])
+        missing = []
+        for t, pfx in self.spec.doc["dataset"]["tiers"].items():
+            r = self.aws(js["account"]).exists("s3api", "head-object", "--bucket", a["data_bucket"], "--key",
+                                               pfx.rstrip("/") + "/_READY")
+            if not r:
+                missing.append(t)
+        if missing:
+            js["note"] = "waiting for dataset %s in %s (_READY)" % (",".join(missing), a["data_bucket"])
+            return False
+        return self.samples_ready(job, js)
+
     # ------------------------------------------------------------------ samples in each stack's account
     def sample_source(self) -> str:
         k = self.bind.get("dataset_source")
@@ -1108,13 +1119,18 @@ class Engine:
     # ------------------------------------------------------------------ restart a round (operator signal, D-68)
     def begin_restart(self, job, js, sig):
         run = js["run"]
+        if job.kind == "tune":
+            js["conductor_run"] = (js.get("current_trial") or {}).get("conductor_run")
         if not js.get("conductor_run"):
             # no conductor ran in this attempt (it halted before its run started): nothing to stop or archive
             js["retries"] = 0
             js["errors"] = 0
             js.setdefault("restarts_without_run", []).append({"signal": sig, "at": iso(), "from_phase": js["phase"],
                                                               "note": (js.get("history") or [{}])[-1].get("note")})
-            self.set_phase(job.id, "checking", "restart (%s): no conductor ran in this attempt" % sig)
+            if job.kind == "tune":
+                self.reset_tune(js)
+            self.set_phase(job.id, "pending" if job.kind == "tune" else "checking",
+                           "restart (%s): no conductor ran in this attempt" % sig)
             self.event(job.id, "restart", "%s: %s; no conductor ran in attempt %d, checking again" % (
                 run, sig, int(js.get("attempt") or 1)), "warn")
             return
@@ -1150,6 +1166,12 @@ class Engine:
         self.event(job.id, "restart", "%s: restart requested by %s; aborting attempt %s (%s)" % (
             run, sig, cr, reason[:300]), "warn")
 
+    def reset_tune(self, js):
+        """A restarted tune job starts over: preflight and every trial again, on the current data and code."""
+        for k in ("trials", "current_trial", "preflight", "trial", "candidates", "selection", "trial_resumes",
+                  "conductor_run", "conductor", "prep", "prep_result", "guard_alerted", "note"):
+            js.pop(k, None)
+
     def poll_abort(self, job, js, env):
         info = js["restart"]
         r = self.ssh(env, "cat ~/camp/abort-%s-%d.done 2>/dev/null; tail -c 800 ~/camp/abort-%s-%d.log 2>/dev/null" % (
@@ -1167,8 +1189,10 @@ class Engine:
             js["retries"] = 0
             js["errors"] = 0
             # through `checking` again: dataset and samples in the account, guards, then the current code tree
-            self.set_phase(job.id, "checking", "attempt %d: dataset, samples, guards, current code tree" %
-                           js["attempt"])
+            if job.kind == "tune":
+                self.reset_tune(js)
+            self.set_phase(job.id, "pending" if job.kind == "tune" else "checking",
+                           "attempt %d: dataset, samples, guards, current code tree" % js["attempt"])
             self.event(job.id, "restart_prepared", "%s: attempt %s archived to %s and its targets dropped; "
                        "preparing attempt %d" % (js["run"], info["conductor_run"], info["archive"], js["attempt"]))
             return

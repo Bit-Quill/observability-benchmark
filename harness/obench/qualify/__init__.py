@@ -54,7 +54,7 @@ def run(env: dict, test_id: str, system: str, params: dict, out_dir: str) -> dic
         r = compat.g11(env, out_dir)
     elif test_id == "G-15":
         from .template_retest import retest
-        r = retest(env, out_dir, params.get("dataset", "samples/XS-sortbug-repro"))
+        r = retest(env, out_dir, params.get("dataset", "samples/v3/XS-sortbug-repro"))
         return {"status": "pass", "reported_not_blocking": True, **r}
     elif test_id == "G-17":
         from .invariants import run as g17
