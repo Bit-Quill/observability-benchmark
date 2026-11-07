@@ -45,8 +45,14 @@ def os_cycle(env: dict, timeout_node_s: int = 3600) -> dict:
     t_start = time.time()
     before = _os_uptimes(http)
     steps = []
-    for n in nodes:
+    for k, n in enumerate(nodes):
         nid = n["NodeId"]
+        if steps and (steps[-1].get("error") or steps[-1].get("maint_status") != "COMPLETED"):
+            # a failed maintenance blocks further node operations on the domain ("Another operation is in progress
+            # or failed for this domain or node"), so the remaining nodes are recorded as not attempted
+            steps += [{"node_id": x["NodeId"], "not_attempted": "previous node maintenance did not complete"}
+                      for x in nodes[k:]]
+            break
         s = {"node_id": nid, "t_request": time.time()}
         try:
             m = es.start_domain_maintenance(DomainName=dom, Action="REBOOT_NODE", NodeId=nid)
