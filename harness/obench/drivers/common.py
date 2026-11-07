@@ -15,6 +15,7 @@ import heapq
 import math
 import random
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -251,8 +252,6 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
     lock = threading.Lock()
     lateness = []
     inflight = [0, 0]
-    t0 = clock.now_ns() + 50_000_000
-    deadline = t0 + int(duration_s * 1e9)
 
     def job(it, t_sched):
         with lock:
@@ -282,6 +281,13 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
 
     threads = [threading.Thread(target=closed, args=(s,), daemon=True) for s in streams]
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        # start every worker thread before the schedule: the pool creates threads lazily, and creating them inside a
+        # burst of simultaneous sends (dashboard panels) would show up as scheduler lateness
+        warm = [pool.submit(time.sleep, 0.002) for _ in range(min(max(1, workers), max(1, len(items))))]
+        for f in warm:
+            f.result()
+        t0 = clock.now_ns() + 50_000_000
+        deadline = t0 + int(duration_s * 1e9)
         clock.wait_until_ns(t0)
         for th in threads:
             th.start()
