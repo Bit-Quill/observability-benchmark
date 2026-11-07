@@ -77,6 +77,12 @@ class Stream:
         return out
 
     def _loop(self, rows_per_s):
+        try:
+            self._loop_inner(rows_per_s)
+        except Exception as e:  # noqa: BLE001  reported by stop(); the unit fails on it
+            self.stats["error"] = "%s: %s" % (type(e).__name__, str(e)[:500])
+
+    def _loop_inner(self, rows_per_s):
         it = self._rows()
         per = max(1, int(round(rows_per_s * self.batch_s)))
         nxt = time.monotonic()

@@ -152,11 +152,27 @@ def _ingest_target(ctx, p):
     return float(p.get("ingest_fraction", 0.5)) * low, vals
 
 
+def _stream(ctx):
+    """Stream for TC-MIX-01 / TC-FRS-01, replaying the round's own canonical log files (the plan tier's dataset)."""
+    from ..context import dataset, files_for
+    if not ctx.env.get("stream_source_files") and ctx.env.get("kind") != "fake":
+        ctx.env["stream_source_files"] = files_for(dataset(ctx.env, ctx.plan.tier), "logs")[:4]
+    return backends.make_stream(ctx.env, ctx.system)
+
+
+def _stream_failure(ist: dict, rate: float) -> str | None:
+    if ist.get("error"):
+        return "ingest stream failed: " + ist["error"]
+    if rate > 0 and ist.get("seconds", 0) > 5 and not ist.get("rows") and not ist.get("simulated"):
+        return "ingest stream wrote no rows (%s batches, %s errors)" % (ist.get("batches"), ist.get("errors"))
+    return None
+
+
 def run_under_ingest(ctx) -> dict:
     p = ctx.params
     rate, rate_src = _target_rate(ctx, p)
     ing, ing_src = _ingest_target(ctx, p)
-    stream = backends.make_stream(ctx.env, ctx.system)
+    stream = _stream(ctx)
     stream.start("logs", ing, ctx.ad)
     try:
         s = _one_step(ctx, ctx.backend(), _mix(ctx, p["mix"])["weights"], rate, p, ctx.rctx(), "under-ingest")
@@ -168,7 +184,9 @@ def run_under_ingest(ctx) -> dict:
         cand = [x for x in base.get("steps", []) if x.get("offered_rps")]
         if cand:
             ref = min(cand, key=lambda x: abs(x["offered_rps"] - rate))
-    return {"status": "ok", "rate_rps": rate, "rate_inputs": rate_src, "ingest_rows_s": ing, "ingest_inputs": ing_src,
+    bad = None if ctx.env.get("kind") == "fake" else _stream_failure(ist, ing)
+    return {"status": "error" if bad else "ok", "error": bad, "rate_rps": rate, "rate_inputs": rate_src,
+            "ingest_rows_s": ing, "ingest_inputs": ing_src,
             "step": s, "ingest": ist, "reference_step": ref, "step_order": ["under-ingest"],
             "reading": {"best": {"step": "under-ingest"}}}
 
@@ -179,7 +197,7 @@ def run_freshness(ctx) -> dict:
     be = ctx.backend()
     q = ctx.cat.get(ctx.step.queries[0] if ctx.step.queries else "FRS-MARKER")
     rc = ctx.rctx()
-    stream = backends.make_stream(ctx.env, ctx.system)
+    stream = _stream(ctx)
     stream.start("logs", ing, ctx.ad)
     dur, per_s = ctx.scale(p.get("duration_s", 600)), float(p.get("markers_per_s", 1))
     poll, give_up = float(p.get("poll_s", 0.25)), float(p.get("give_up_s", 120))
@@ -215,7 +233,10 @@ def run_freshness(ctx) -> dict:
     finally:
         ist = stream.stop()
     v = list(lags.values())
-    return {"status": "ok", "markers": k, "visible": len(v), "lost": len(lost), "lag_s": stats.summary(v),
+    bad = None if ctx.env.get("kind") == "fake" else (_stream_failure(ist, ing) or
+                                                     (None if v else "no marker became visible"))
+    return {"status": "error" if bad else "ok", "error": bad, "markers": k, "visible": len(v), "lost": len(lost),
+            "lag_s": stats.summary(v),
             "ingest_rows_s": ing, "ingest_inputs": ing_src, "ingest": ist, "poll_s": poll}
 
 
