@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Smoke plan: every test case of the headline plan (except the optional tier L step) on tier S, one round, with short
+# durations. Proves that each step runs end to end on the smallest topology (docs/design.md section 8).
+schema: obench-plan/1
+extends: headline-T0.yaml
+name: smoke-S
+tier: S
+rounds: 1
+drop_tests: [TC-SCL-02]
+defaults:
+  serial: {timeout_s: 60, warmup: 3, min_iter: 3, max_iter: 5, max_s: 30, shuffle: true}
+  sweep: {timeout_s: 30, warmup_s: 10, measure_s: 30, steps_pct: [25, 70, 100, 150], knee_repeats: 1, workers: 64,
+          capacity: {from: TC-SER-01, workers: 16}, max_error_rate: 0.001, lateness_ms: 5}
+  dashboard: {timeout_s: 30, refresh_s: 30, warmup_s: 30, measure_s: 60}
+  alerts: {timeout_s: 30, period_s: 60, warmup_s: 30, measure_s: 60, window: 15m}
+test_overrides:
+  TC-ENV-02: {params: {seconds: 10}}
+  TC-ENV-03: {params: {seconds: 10}}
+  TC-CAL-01: {params: {noops: 200, cross_iters: 20}}
+  TC-SCL-01: {params: {load_tier: XS, max_iter: 3, min_iter: 3, warmup: 1}}
+  TC-VAL-01: {params: {literal_sets: 2}}
+  TC-SER-03: {rounds: [1], queries: [S6, A1, QA1, L1], params: {post_cold: 1}}
+  TC-AA-01: {queries: [S1, A1, L1, QA1]}
+  TC-MIX-01: {params: {warmup_s: 10, measure_s: 30}}
+  TC-FRS-01: {params: {duration_s: 30}}
+  TC-DSH-01: {params: {users: [2, 5, 10], extend_until_fail: false}}
+  TC-ALR-01: {params: {rules: [25, 100]}}
+  TC-WIN-01: {params: {windows: [15m, 1h, 24h], warmup: 1, iters: 3}}
+  TC-ISO-01: {params: {streams: [0, 1], measure_s: 30, warmup_s: 5}}
+  TC-SOAK-01: {params: {duration_s: 120, window_s: 30}}
+  TC-LIM-01: {params: {windows: [1h, 24h]}}
