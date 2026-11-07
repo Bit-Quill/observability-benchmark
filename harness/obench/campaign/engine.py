@@ -168,10 +168,14 @@ class Engine:
         return c
 
     def reserved(self, acct_key: str) -> int:
+        """vCPU of stacks this engine started deploying that the cached instance count may not include yet."""
         n = 0
+        cache_t = (self._quota_cache.get(acct_key) or {}).get("t", 0)
         for jid, js in self.state["jobs"].items():
-            if js.get("account") == acct_key and js["phase"] in ("deploying", "waiting_ready") and \
-                    not js.get("hosts_visible"):
+            if js.get("account") != acct_key or js["phase"] not in ("deploying", "recovering"):
+                continue
+            started = parse_iso((js.get("deploy") or {}).get("started") or iso(0))
+            if not js.get("hosts_visible") or started >= cache_t - 60:
                 n += STACK_VCPU.get(self.spec.doc.get("topology", "headline"), 112)
         return n
 
@@ -504,10 +508,12 @@ class Engine:
                 self.event(job.id, "queued_capacity", "%s queued for capacity for %.1f h" % (run, waited / 3600),
                            "alert")
             return
+        if ph == "recovering":
+            return self.step_recovering(job, js, run, env_p)
         if ph in ("deploying",):
             rc = self.bg_rc(js["deploy"])
             if env_p.exists():
-                js["hosts_visible"] = bool((json.loads(env_p.read_text()).get("resources") or {}).get("instances"))
+                js["hosts_visible"] = bool(json.loads(env_p.read_text()).get("clients"))
             if rc is None:
                 return
             if rc == 0:
@@ -621,7 +627,20 @@ class Engine:
         self.event(job.id, "job_started", "%s: deploying stack %s in account %s" % (job.kind, run, ak))
 
     def infra_failure(self, job, js, why, redeploy=False, reprepare=False):
-        js["failures"] = js.get("failures", []) + [{"t": iso(), "why": why[-800:]}]
+        run = js["run"]
+        env_p = self.stack_env_path(run)
+        capacity = any(x in why for x in ("VcpuLimitExceeded", "InsufficientInstanceCapacity",
+                                          "InstanceLimitExceeded"))
+        js["failures"] = js.get("failures", []) + [{"t": iso(), "why": why[-800:], "capacity": capacity}]
+        if redeploy and capacity:
+            # not the stack's fault: tear down what was created, give the slot back and queue again
+            self.event(job.id, "capacity", "%s: no capacity at deploy (%s); torn down and queued again" % (
+                run, why[-200:]), "warn")
+            js["teardown"] = self.bg("teardown-%s-cap%d" % (run, len(js["failures"])),
+                                     self.teardown_cmd(js["account"], env_p, run))
+            js["after_teardown"] = "queue"
+            self.set_phase(job.id, "recovering", "capacity")
+            return
         if js["retries"] >= int(self.bind.get("infra_retries", 1)):
             self.set_phase(job.id, "halted", "second infrastructure failure: " + why[-300:])
             self.event(job.id, "halted", "%s halted after a second failure: %s" % (js.get("run"), why[-300:]),
@@ -630,19 +649,34 @@ class Engine:
         js["retries"] += 1
         self.event(job.id, "auto_retry", "%s: infrastructure failure, one automatic retry: %s" % (
             js.get("run"), why[-300:]), "warn")
-        run = js["run"]
-        env_p = self.stack_env_path(run)
         if redeploy:
-            if env_p.exists():
-                td = self.bg("teardown-%s-retry" % run, self.teardown_cmd(js["account"], env_p, run))
-                while self.bg_rc(td) is None:
-                    time.sleep(10)
-            self.start_deploy(job, js, js["account"], run, env_p)
+            js["teardown"] = self.bg("teardown-%s-retry" % run, self.teardown_cmd(js["account"], env_p, run))
+            js["after_teardown"] = "deploy"
+            self.set_phase(job.id, "recovering", "teardown before the retry")
         elif reprepare:
             js["prep"] = self.start_prepare(job, js, self.stack_env(run))
             self.set_phase(job.id, "preparing", "retry")
         else:
             self.set_phase(job.id, "checking", "retry")
+
+    def step_recovering(self, job, js, run, env_p):
+        rc = self.bg_rc(js["teardown"])
+        if rc is None:
+            return
+        if rc != 0:
+            self.set_phase(job.id, "halted", "teardown before retry not verified empty")
+            self.event(job.id, "halted", "%s: teardown before the retry failed: %s" % (
+                run, self.bg_tail(js["teardown"], 400)), "alert")
+            return
+        self.mark_stack_down(run)
+        if js.pop("after_teardown", "deploy") == "queue":
+            js["account"] = None
+            js["queued_since"] = iso()
+            js.pop("queue_alerted", None)
+            self._quota_cache.clear()
+            self.set_phase(job.id, "queued", "waiting for capacity")
+        else:
+            self.start_deploy(job, js, js["account"], run, env_p)
 
     def count_unreachable(self, job, js):
         js["unreachable"] = js.get("unreachable", 0) + 1

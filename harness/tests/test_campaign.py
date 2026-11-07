@@ -352,6 +352,24 @@ def test_adopt_stops_at_round_boundary_and_tune_waits(eng):
     assert eng.state["jobs"]["tune"]["phase"] == "done"
 
 
+def test_capacity_failure_requeues_without_spending_the_retry(eng):
+    j = eng.spec.job("t0-r3")
+    eng.cap = {"a": 0, "b": 200}
+    eng.step(j)
+    js = eng.state["jobs"]["t0-r3"]
+    assert js["phase"] == "deploying"
+    (Path(js["deploy"]["dir"]) / "rc").write_text("254")
+    (Path(js["deploy"]["dir"]) / "log").write_text("An error occurred (VcpuLimitExceeded) when calling RunInstances")
+    eng.step(j)
+    assert js["phase"] == "recovering" and js["retries"] == 0
+    eng.cap = {"a": 0, "b": 0}
+    eng.step(j)
+    assert js["phase"] == "queued" and js["account"] is None
+    eng.cap = {"a": 200, "b": 0}
+    eng.step(j)
+    assert js["phase"] == "deploying" and js["account"] == "a"
+
+
 def test_state_survives_restart(eng):
     j = eng.spec.job("t0-r1")
     eng.step(j)
