@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Compatibility gates and the T0 OS-OPT settings.
+
+  configure_os_t0  persistent cluster settings of the T0 baseline (exact distributed top-N)
+  g01              versions as pinned; no OS-OPT service update pending or in progress
+  g11              every non-default ClickHouse setting in use, and every setting the harness sends, is Production tier
+  g14              T0 OS-OPT settings read back
+  os_facts         `GET /`, `_nodes/os,jvm,process`, `_cluster/settings?include_defaults` (recorded per run)
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+T0_OS_SETTINGS = {"analytics.shard_bucket_oversampling_factor": 0.0}
+HARNESS_CH_SETTINGS = ("async_insert", "distributed_foreground_insert", "max_execution_time",
+                       "output_format_json_quote_64bit_integers", "default_format")
+
+
+def _w(out_dir, name, obj):
+    d = Path(out_dir) / "compat"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{name}.json").write_text(json.dumps(obj, indent=1, default=str))
+    return obj
+
+
+def configure_os_t0(env: dict, out_dir: str, extra: dict | None = None) -> dict:
+    from ..backends.ppl import os_http
+    s = {**T0_OS_SETTINGS, **(extra or {})}
+    code, j = os_http(env).json("PUT", "/_cluster/settings", {"persistent": s})
+    return _w(out_dir, "os-t0-settings", {"status": code, "settings": s, "response": j, "ok": code == 200})
+
+
+def g14(env: dict, out_dir: str, expected: dict | None = None) -> dict:
+    from ..backends.ppl import os_http
+    exp = expected or T0_OS_SETTINGS
+    code, j = os_http(env).json("GET", "/_cluster/settings?flat_settings=true&include_defaults=true")
+    got = {}
+    for k in exp:
+        for sec in ("transient", "persistent", "defaults"):
+            if k in (j.get(sec) or {}):
+                got[k] = {"value": j[sec][k], "from": sec}
+                break
+    ok = all(k in got and float(got[k]["value"]) == float(v) for k, v in exp.items())
+    return _w(out_dir, "g14", {"gate": "G-14", "pass": ok, "expected": exp, "got": got})
+
+
+def g01(env: dict, out_dir: str, lock: dict | None = None) -> dict:
+    import boto3
+
+    from ..backends.chhttp import ChHttp
+    from ..backends.ppl import os_http
+    ds = boto3.client("opensearch", region_name=env["region"]).describe_domain(
+        DomainName=env["os"]["domain"])["DomainStatus"]
+    sso = ds.get("ServiceSoftwareOptions", {})
+    code, root = os_http(env).json("GET", "/")
+    h = ChHttp(env)
+    ch = {}
+    for host in h.hosts:
+        r = h.query("SELECT version(), (SELECT value FROM system.build_options WHERE name = 'GIT_HASH')", host=host)
+        ch[host] = {"version": r["rows"][0][0], "git_hash": r["rows"][0][1]}
+    cur = {"os_engine_version": ds.get("EngineVersion"), "os_service_software": sso.get("CurrentVersion"),
+           "os_version_number": (root.get("version") or {}).get("number"),
+           "ch_versions": sorted({v["version"] for v in ch.values()}),
+           "ch_git_hashes": sorted({v["git_hash"] for v in ch.values()})}
+    problems = []
+    if ds.get("Processing"):
+        problems.append("domain processing")
+    if sso.get("UpdateStatus") in ("PENDING_UPDATE", "IN_PROGRESS"):
+        problems.append(f"service update {sso.get('UpdateStatus')}")
+    if len(cur["ch_versions"]) != 1 or cur["ch_versions"][0] != env["ch"]["version"]:
+        problems.append(f"ClickHouse versions {cur['ch_versions']} != {env['ch']['version']}")
+    if lock:
+        for k, v in lock.items():
+            if k in cur and cur[k] != v:
+                problems.append(f"{k}: {cur[k]} != lock {v}")
+    return _w(out_dir, "g01", {"gate": "G-01", "pass": not problems, "problems": problems, "current": cur,
+                               "service_software": sso, "ch_nodes": ch})
+
+
+def g11(env: dict, out_dir: str) -> dict:
+    from ..backends.chhttp import ChHttp
+    h = ChHttp(env)
+    nodes = {}
+    bad = []
+    names_sql = ", ".join(f"'{n}'" for n in HARNESS_CH_SETTINGS)
+    for host in h.hosts:
+        changed = h.query("SELECT name, value, toString(tier) FROM system.settings WHERE changed",
+                          host=host)["rows"]
+        mt = h.query("SELECT name, value, toString(tier) FROM system.merge_tree_settings WHERE changed",
+                     host=host)["rows"]
+        used = h.query(f"SELECT name, value, toString(tier) FROM system.settings WHERE name IN ({names_sql})",
+                       host=host)["rows"]
+        nodes[host] = {"settings_changed": changed, "merge_tree_changed": mt, "harness_settings": used}
+        for name, value, tier in changed + mt + used:
+            if tier != "Production" or name.startswith(("allow_experimental_", "allow_beta_")):
+                bad.append({"host": host, "name": name, "value": value, "tier": tier})
+        found = {r[0] for r in used}
+        nodes[host]["not_settings"] = [n for n in HARNESS_CH_SETTINGS if n not in found]
+    return _w(out_dir, "g11", {"gate": "G-11", "pass": not bad, "violations": bad, "nodes": nodes,
+                               "note": "names in not_settings are HTTP interface parameters, not server settings"})
+
+
+def os_facts(env: dict, out_dir: str) -> dict:
+    from ..backends.ppl import os_http
+    http = os_http(env)
+    out = {}
+    for name, path in (("root", "/"), ("nodes", "/_nodes/os,jvm,process"),
+                       ("settings", "/_cluster/settings?include_defaults=true&flat_settings=true"),
+                       ("cat_nodes", "/_cat/nodes?format=json&h=id,name,node.role,heap.max,ram.max,cpu,uptime")):
+        code, j = http.json("GET", path)
+        out[name] = {"status": code, "body": j}
+    return _w(out_dir, "os-facts", out)

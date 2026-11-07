@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: Apache-2.0
+"""ClickHouse loader: canonical Parquet file -> `INSERT ... SELECT ... FROM input(...) FORMAT Parquet` over HTTPS
+into the Distributed table (foreground distributed insert, synchronous insert), files in manifest order, a few files
+in parallel spread over the nodes. DDL runs on every node: `<db>.<table>_local` MergeTree tables from
+schemas/clickhouse/*.sql plus `<db>.<table>` Distributed over the cluster, sharded by cityHash64(TraceId).
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from ..backends.chhttp import ChHttp
+from ..env import REPO, names
+
+SCHEMA_DIR = REPO / "schemas" / "clickhouse"
+INSERT_SETTINGS = {"async_insert": 0, "distributed_foreground_insert": 1}
+TABLES = {"logs": ("otel_logs", "otel_logs.sql"), "spans": ("otel_spans", "otel_spans.sql")}
+
+LOGS_COLS = [("RowId", "row_id", "UInt64"), ("Timestamp", "timestamp", "DateTime64(9, 'UTC')"),
+             ("ObservedTimestamp", "observed_timestamp", "DateTime64(9, 'UTC')"), ("TraceId", "trace_id", "String"),
+             ("SpanId", "span_id", "String"), ("TraceFlags", "trace_flags", "UInt8"),
+             ("SeverityText", "severity_text", "String"), ("SeverityNumber", "severity_number", "UInt8"),
+             ("ServiceName", "service_name", "String"), ("ServiceVersion", "service_version", "String"),
+             ("HostName", "host_name", "String"), ("K8sNamespaceName", "k8s_namespace_name", "String"),
+             ("K8sPodName", "k8s_pod_name", "String"), ("SessionId", "session_id", "String"),
+             ("UserId", "user_id", "String"), ("Body", "body", "String"), ("ScopeName", "scope_name", "String"),
+             ("ScopeVersion", "scope_version", "String"),
+             ("ResourceAttributes", "resource_attributes", "Map(String, String)"),
+             ("LogAttributes", "log_attributes", "Map(String, String)")]
+LOGS_OPTIONAL = [("ClusterRegion", "cluster_region", "String"), ("LogType", "logtype", "String"),
+                 ("HttpStatus", "http_status", "String")]
+SPANS_COLS = [("RowId", "row_id", "UInt64"), ("Timestamp", "timestamp", "DateTime64(9, 'UTC')"),
+              ("TraceId", "trace_id", "String"), ("SpanId", "span_id", "String"),
+              ("ParentSpanId", "parent_span_id", "String"), ("TraceState", "trace_state", "String"),
+              ("SpanName", "span_name", "String"), ("SpanKind", "span_kind", "String"),
+              ("ServiceName", "service_name", "String"), ("ServiceVersion", "service_version", "String"),
+              ("HostName", "host_name", "String"), ("K8sPodName", "k8s_pod_name", "String"),
+              ("SessionId", "session_id", "String"), ("UserId", "user_id", "String"),
+              ("Duration", "duration_ns", "Int64"), ("StatusCode", "status_code", "String"),
+              ("StatusMessage", "status_message", "String"), ("HttpRoute", "http_route", "Nullable(String)"),
+              ("HttpStatusCode", "http_status_code", "Nullable(Int32)"), ("ScopeName", "scope_name", "String"),
+              ("ScopeVersion", "scope_version", "String"),
+              ("ResourceAttributes", "resource_attributes", "Map(String, String)"),
+              ("SpanAttributes", "span_attributes", "Map(String, String)"),
+              ("Events", "events", "Array(Tuple(time DateTime64(9, 'UTC'), name String, attributes Map(String, String)))")]
+
+
+def local_ddl(db: str, target: str) -> str:
+    table, f = TABLES[target]
+    sql = (SCHEMA_DIR / f).read_text()
+    sql = re.sub(rf"\bobench\.{table}\b", f"{db}.{table}_local", sql)
+    return sql.strip().rstrip(";")
+
+
+def dist_ddl(db: str, target: str, cluster: str) -> str:
+    t = TABLES[target][0]
+    return (f"CREATE TABLE IF NOT EXISTS {db}.{t} AS {db}.{t}_local "
+            f"ENGINE = Distributed({cluster}, {db}, {t}_local, cityHash64(TraceId))")
+
+
+def insert_sql(db: str, target: str, parquet_columns: list) -> str:
+    cols = list(LOGS_COLS if target == "logs" else SPANS_COLS)
+    if target == "logs":
+        cols += [c for c in LOGS_OPTIONAL if c[1] in parquet_columns]
+    struct = ", ".join(f"{src} {typ}" for _, src, typ in cols).replace("'", "''")
+    return (f"INSERT INTO {db}.{TABLES[target][0]} ({', '.join(c for c, _, _ in cols)}) "
+            f"SELECT {', '.join(src for _, src, _ in cols)} FROM input('{struct}') FORMAT Parquet")
+
+
+def identity_sql(db: str, target: str) -> str:
+    t = TABLES[target][0]
+    c = "sum(lengthUTF8(Body))" if target == "logs" else "sum(Duration % 1000003)"
+    return (f"SELECT count() AS n, sum(RowId % 1000003) AS s1, sum((RowId * 7919) % 1000003) AS s2, {c} AS s3 "
+            f"FROM {db}.{t}")
+
+
+class ChLoader:
+    system = "ch"
+
+    def ensure_schema(self, env: dict, target: str) -> dict:
+        h = ChHttp(env)
+        db = names(env)["ch_database"]
+        for host in h.hosts:
+            h.command(f"CREATE DATABASE IF NOT EXISTS {db}", host=host)
+            h.command(local_ddl(db, target), host=host)
+            h.command(dist_ddl(db, target, env["ch"].get("cluster", "obench")), host=host)
+        return {"database": db, "target": target, "hosts": h.hosts}
+
+    def load(self, env: dict, dataset_manifest: dict, target: str, files: list, out_dir: str) -> dict:
+        import pyarrow.parquet as pq
+        self.ensure_schema(env, target)
+        h = ChHttp(env)
+        db = names(env)["ch_database"]
+        procs = int(env.get("loader", {}).get("ch_procs", 3))
+
+        def one(i_f):
+            i, f = i_f
+            host = h.hosts[i % len(h.hosts)]
+            cols = pq.ParquetFile(f).schema_arrow.names
+            sql = insert_sql(db, target, cols)
+            t0 = time.monotonic()
+            with open(f, "rb") as fh:
+                st, c, hdr, _, _, err = h.post(sql, params=INSERT_SETTINGS, host=host, data=fh, timeout_s=1800)
+            rec = {"file": Path(f).name, "host": host, "status": st, "wall_s": round(time.monotonic() - t0, 3),
+                   "summary": (hdr or {}).get("X-ClickHouse-Summary")}
+            if err or st != 200:
+                rec["error"] = err or c[:1500].decode("utf-8", "replace")
+            return rec
+        t0 = time.monotonic()
+        with ThreadPoolExecutor(max_workers=procs) as ex:
+            res = list(ex.map(one, list(enumerate(files))))
+        out = {"system": "ch", "target": target, "database": db, "files": len(files), "procs": procs,
+               "errors": sum(1 for r in res if "error" in r), "wall_s": round(time.monotonic() - t0, 3),
+               "settings": INSERT_SETTINGS, "per_file": res}
+        Path(out_dir).mkdir(parents=True, exist_ok=True)
+        Path(out_dir, f"load-ch-{target}.json").write_text(json.dumps(out, indent=1))
+        return out
+
+    def identity(self, env: dict, target: str) -> dict:
+        h = ChHttp(env)
+        db = names(env)["ch_database"]
+        r = h.query(identity_sql(db, target))
+        n, s1, s2, s3 = r["rows"][0]
+        k3 = "sum_body_chars" if target == "logs" else "sum_duration_mod_p"
+        return {"system": "ch", "target": target, "database": db, "count": int(n), "sum_rid_mod_p": int(s1),
+                "sum_rid7919_mod_p": int(s2), k3: int(s3)}
+
+    def drop(self, env: dict) -> dict:
+        h = ChHttp(env)
+        db = names(env)["ch_database"]
+        for host in h.hosts:
+            h.command(f"DROP DATABASE IF EXISTS {db} SYNC", host=host)
+        return {"database": db, "dropped": True}
