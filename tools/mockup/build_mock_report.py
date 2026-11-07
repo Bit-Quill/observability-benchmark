@@ -28,13 +28,17 @@ NAME = {"os": "OS-OPT", "ch": "CH"}
 ROUNDS, ITERS, BOOT = 3, 20, 300
 NUM = re.compile(r"[$]?[\d.,]+( \[[\d., ]+\])?")
 PRICE = {"os": 5.94, "ch": 3.29}  # $/h SUT estimates from docs/test-plan.md section 12 (list-price estimates, not results)
-SLO = {"M-SRE": 1000, "M-APM": 2000, "M-MIX": 2000}
+SLO = {"M-SRE": 1000, "M-APM": 2000, "M-MIX": 2000, "M-Q": 2000}
 # Answer-gate rules and tolerances as specified in docs/workloads.md section 3 (plan values, not results).
 TOL = {"exact": "all values equal", "exact_set": "same multiset of rows", "exact_ordered": "same rows, same order (total order via tie key)",
        "exact_set_keys": "same group keys; metrics by their own rule", "float": "relative difference <= 1e-9",
        "percentile": "each engine within 10% of the exact reference (CH quantileExact), groups with n >= 1,000",
        "distinct": "each engine within 2% of the exact reference (CH uniqExact)",
-       "topn_by_approx_metric": "item sets equal except items within the metric tolerance of the cut-off"}
+       "topn_by_approx_metric": "item sets equal except items within the metric tolerance of the cut-off",
+       "topn_ties": "rows above the cut-off value equal; rows at the cut-off value from the same tied group",
+       "sorted_prefix": "sort-key sequence equal; tied rows in any order; every row satisfies the predicate",
+       "any_n": "min(n, matches) rows, each satisfying the predicate (checked by row_id)",
+       "float_abs": "absolute difference within the stated tolerance"}
 
 
 def tolerance(eq):
@@ -86,10 +90,12 @@ overflow:auto;z-index:10;background:var(--panel);border-left:2px solid var(--bor
 
 def load_catalog():
     qs = []
-    for f in ("sre-logs.yaml", "apm-spans.yaml", "analyst.yaml"):
+    for f in ("sre-logs.yaml", "apm-spans.yaml", "analyst.yaml", "logs-q.yaml"):
         d = yaml.safe_load(open(os.path.join(ROOT, "queries", "catalog", f)))
         for q in d["queries"]:
-            q["persona"] = d["persona"]
+            for k, v in (d.get("macros") or {}).items():  # suite Q: expand shared ClickHouse fragments for display
+                q["clickhouse_sql"] = q["clickhouse_sql"].replace("${%s}" % k, v)
+            q["persona"] = d["persona"] + (" (suite Q, %s)" % q["group"] if d.get("suite") == "Q" else "")
             qs.append(q)
     mixes = yaml.safe_load(open(os.path.join(ROOT, "queries", "catalog", "mixes.yaml")))["mixes"]
     return qs, mixes

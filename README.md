@@ -11,8 +11,9 @@ for observability personas (SRE/on-call, developer/APM, analyst/capacity), with 
 
 | Document | What it holds |
 |---|---|
+| [docs/test-strategy.md](docs/test-strategy.md) | Questions answered, fairness principles, workload sources, scenarios, known failure modes and controls, test levels, priorities, scoring |
 | [docs/test-plan.md](docs/test-plan.md) | Scope, systems under test, hardware parity, data, test cases, protocol, statistics, gates, cost model, run matrix, reporting rules |
-| [docs/workloads.md](docs/workloads.md) + [queries/catalog/](queries/catalog/) | Personas, 36 queries in PPL and ClickHouse SQL, equivalence rules, concurrency mixes; [queries/probe/](queries/probe/) holds the 21 pilot probes with per-engine status |
+| [docs/workloads.md](docs/workloads.md) + [queries/catalog/](queries/catalog/) | Personas, 63 queries in 4 suites (S, A, L per persona; Q, an OTel logs dashboard and investigation set run as written) in PPL and ClickHouse SQL, equivalence rules, concurrency mixes, dashboards and alert rules; [queries/probe/](queries/probe/) holds the 21 pilot probes with per-engine status |
 | [docs/data-generation.md](docs/data-generation.md) | Seed capture (OpenTelemetry Demo + Locust), `obgen` amplifier, schemas, tiers, determinism, dumps |
 | [docs/design.md](docs/design.md) | The deployable benchmark system: CLI, CDK stacks, conductor, driver, telemetry, live page, report |
 | [docs/execution-plan.md](docs/execution-plan.md) | Phases, steps and dependencies in relative days, budget, technical risks |
@@ -23,14 +24,15 @@ for observability personas (SRE/on-call, developer/APM, analyst/capacity), with 
 
 [docs/pilot/pilot-report.md](docs/pilot/pilot-report.md) holds the functional pilot (experiments E1-E9: provisioning,
 schemas, load, probe queries, cache behaviour, data, telemetry, teardown). Its results are applied to the plan
-(test plan v0.3); references such as "E4" point to it. The pilot recorded no performance numbers.
+(test plan v0.3; v0.4 adds suite Q and the scenario tests, which the pilot did not run); references such as "E4" point to
+it. The pilot recorded no performance numbers.
 
 ## Repository layout (target)
 
 | Path | Content |
 |---|---|
-| `docs/` | plan, design, decisions; `docs/pilot/` pilot report |
-| `queries/catalog/` | query catalog (YAML, one file per persona, plus `mixes.yaml`) |
+| `docs/` | strategy, plan, design, decisions; `docs/pilot/` pilot report |
+| `queries/catalog/` | query catalog (YAML, one file per persona plus `logs-q.yaml` for suite Q, `params.yaml`, `mixes.yaml`) |
 | `queries/probe/` | pilot probe set with per-engine status |
 | `generator/` | `obgen` data amplifier and tests |
 | `schemas/` | ClickHouse DDL and OpenSearch index templates as validated |

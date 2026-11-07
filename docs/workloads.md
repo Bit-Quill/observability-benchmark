@@ -1,8 +1,9 @@
 # Workloads: personas, queries, equivalence rules, mixes
 
-Query texts: [queries/catalog/](../queries/catalog/) (`sre-logs.yaml`, `apm-spans.yaml`, `analyst.yaml`), parameters
-[`params.yaml`](../queries/catalog/params.yaml), mixes [`mixes.yaml`](../queries/catalog/mixes.yaml). Field names are the
-`obench` naming of [data-generation.md](data-generation.md) section 4 (D-15). Each catalog entry names its probe
+Query texts: [queries/catalog/](../queries/catalog/) (`sre-logs.yaml`, `apm-spans.yaml`, `analyst.yaml`, `logs-q.yaml`),
+parameters [`params.yaml`](../queries/catalog/params.yaml), mixes [`mixes.yaml`](../queries/catalog/mixes.yaml). Field
+names of the persona suites are the `obench` naming of [data-generation.md](data-generation.md) section 4 (D-15); suite
+Q uses the field names of its own mapping (section 2.2, D-38). Each catalog entry names its probe
 counterpart in [queries/probe/](../queries/probe/) (21 probes, run on both engines on tier S in the pilot,
 [pilot report](pilot/pilot-report.md) E4) and uses the form that worked there; entries without a probe counterpart are
 marked "not probed" and are the first ones checked in TC-VAL-01.
@@ -11,7 +12,7 @@ marked "not probed" and are the first ones checked in TC-VAL-01.
 
 | Persona | Who | Typical question | Data | Windows | Latency expectation used for SLOs |
 |---|---|---|---|---|---|
-| SRE / on-call | engineer handling an alert | what is failing now, since when, where, show me lines | logs | 15 min - 24 h | interactive: p99 <= 1 s (M-SRE) |
+| SRE / on-call | engineer handling an alert | what is failing now, since when, where, show me lines | logs | 15 min - 24 h | interactive: p99 <= 1 s (M-SRE); suite Q mix p99 <= 2 s (M-Q) |
 | Developer / APM | service owner | which operation is slow, which release broke it, what calls what | spans + logs | 1 h - 24 h | p99 <= 2 s (M-APM) |
 | Analyst / capacity | platform / FinOps | volume and latency trends, high-cardinality counts, text patterns | logs + spans | 24 h - 7 days | serial only (no SLO); a light subset is in M-MIX |
 
@@ -19,7 +20,11 @@ The OpenSearch observability playground example
 `| where severityNumber >= 17 | stats count() as errors by resource.attributes.service.name | sort - errors`
 is query S1; in the catalog it reads `| where severity_number >= 17 | stats count() as errors by service_name | sort - errors, service_name`.
 
-## 2. Query catalog (36 queries)
+Suite Q (section 2.2) belongs to the SRE persona: QA is what dashboards and alert rules run, QB is what an engineer
+runs while investigating. Its M-Q mix mixes dashboards with heavier parsing queries, so it uses the 2 s target agreed
+for mixed workloads.
+
+## 2. Query catalog (36 persona queries + 27 suite Q queries)
 
 Selectivity classes: **point** (< 1k rows match), **low** (< 0.1% of the window), **medium** (0.1-5%), **high** (> 5% or full window).
 Windows end at the fixed dataset end `2026-01-08T00:00:00Z` minus a rotated offset (`params.yaml`).
@@ -83,6 +88,55 @@ Probe ids S1-S8, A1-A7, L1-L6 (the pilot probe set) keep their meaning; where a 
 | Unsupported | SQL `MINUS`, SQL `COUNT(*) FILTER (WHERE ...)`, `timechart` without a field named `@timestamp` | not used; time buckets use `stats ... by span(timestamp, <interval>)` |
 | Result size | every PPL and SQL response is capped at 10,000 rows with no truncation flag (`total` = `size` = 10,000) | every catalog query returns fewer than 1,000 rows on tier M by design; gate G-13 treats a response at the cap as truncated |
 
+### 2.2 Suite Q: OTel logs dashboard and investigation queries (27)
+
+Source: an OTel logs PPL query set, version 1.2, with its index mapping and field cardinalities. The PPL texts run as
+written; the only substitutions are the index name and the two time literals (`logs-q.yaml` header, gate G-18). The
+mapping is used as written plus `row_id` (`schemas/opensearch/obench-qlogs-index.json`). Every query uses a 15-minute
+window ending at a rotated offset; the window is the only literal, so hot iterations rotate the window offset.
+
+| ID | Group | Title | Shape | Rule | Mix | PPL features at risk on OS-OPT |
+|---|---|---|---|---|---|---|
+| QA1 | dashboard | Log count | count | exact | Q, D-OPS, alerts | |
+| QA2 | dashboard | Access-log requests | phrase count | exact | Q, alerts | |
+| QA3 | dashboard | Top 10 services | top-N, low cardinality | topn_ties | Q, D-OPS | |
+| QA4 | dashboard | Top 20 pods | top-N, high cardinality | topn_ties | Q | |
+| QA5 | dashboard | Top 100 (pod, severity) | 2-key top-N | topn_ties | Q | |
+| QA6 | dashboard | Count per minute | time bucket | exact_set | Q, D-OPS | |
+| QA7 | dashboard | Per-minute count by severity | `timechart` | exact_set | Q, D-OPS | `timechart` (limit 10 + OTHER) |
+| QA8 | dashboard | Distinct pods | distinct | distinct | Q | |
+| QA9 | dashboard | Distinct pods per service | grouped distinct | exact_set_keys + distinct | Q | |
+| QA10 | alerting | HTTP status class shares | conditional sums | float_abs | Q, D-OPS, alerts | `table` |
+| QA11 | alerting | Error rate per namespace | phrase in `eval` | exact_set_keys | Q, alerts | `match_phrase` inside `eval` |
+| QA12 | alerting | Severity buckets | nested `IF` | exact_set | Q, D-OPS, alerts | |
+| QB1 | investigation | Newest 50 ERROR logs | sorted rows | sorted_prefix | Q | |
+| QB2 | investigation | Any 10 logs | unsorted head | any_n | Q | |
+| QB3 | investigation | Any 50 access lines | phrase + head | any_n | Q | |
+| QB4 | investigation | Any 100 logs, 3 fields | projection + head | any_n | Q | |
+| QB5 | investigation | Window newest first, to the cap | sort, 10,000 rows | sorted_prefix | | |
+| QB6 | investigation | First 50 ERROR logs by body | sort on text | sorted_prefix | Q | sort on `text` |
+| QB7 | investigation | ERROR logs with first word | `rex` + head | any_n | Q | `rex` |
+| QB8 | investigation | ERROR logs by first word | `rex` + group | exact_set | Q | `rex` |
+| QB9 | investigation | Status per minute, us-east regions | 4 x `rex`, wildcard search | exact_set | Q | `rex`; `search` wildcard |
+| QB10 | investigation | Distinct client IPs, us-east-1 | 4 x `rex` + distinct | distinct | Q | `rex` |
+| QB11 | investigation | Count by JSON LOG_LEVEL | `spath` on every row | exact_set | Q | `spath` |
+| QB12 | investigation | One ERROR log per pod | `dedup` + head | any_n (distinct pod) | Q | |
+| QB13 | investigation | Any 50 distinct bodies | `dedup` on text | any_n (distinct body) | Q | `dedup` on `text` |
+| QB14 | investigation | Busiest pods, sample row | `eventstats` + dedup + top-N | topn_ties | Q | `eventstats` |
+| QB15 | investigation | LIKE '%error%' by service | substring scan | exact_set | Q | |
+
+`timechart`, `table`, `rex`, `spath` and `eventstats` are experimental PPL commands in open-source OpenSearch 3.3-3.7;
+whether OS-OPT runs each of them is checked in E10. The ClickHouse texts are marked `provisional` where the PPL
+semantics (output names, `timechart` shape and its OTHER series, the null group of `spath`, `rex` without a match)
+are fixed only by running the query; E10 fixes them before TC-VAL-01.
+
+Two suite Q forms need care on ClickHouse:
+
+| Form | ClickHouse text | Why |
+|---|---|---|
+| `match_phrase(body, 'logtype=ws:access')`, `match_phrase(body, '"level":"ERROR"')` | `positionCaseInsensitive()` on the literal | the generator writes these token sequences only in that literal form (invariants I-2, I-3), so phrase and substring agree; G-17 checks it on the loaded data |
+| `dedup` + `head`, `eventstats` + `dedup` | `LIMIT 1 BY`; `GROUP BY` with `argMin(tuple(...), RowId)` | one arbitrary row per key is what both texts ask for; `argMin` keeps the row consistent without a window function over every row |
+
 ## 3. Answer-equivalence rules
 
 Applied in TC-VAL-01 with 3 literal sets per query before any timing, and again on every load (gate G-02).
@@ -94,6 +148,10 @@ Applied in TC-VAL-01 with 3 literal sets per query before any timing, and again 
 | exact_ordered | same rows in the same order; ties broken by the stated `key`, which both texts return, so the order is total |
 | exact_set_keys | same set of group keys; each metric by its own rule |
 | topn_by_approx_metric | item sets equal except items whose exact metric is within the metric's tolerance of the cut-off value |
+| topn_ties | for a text without a tie-break: rows ranked strictly above the cut-off value are equal on both engines; rows at the cut-off value come from the same tied group, and the row count is the same |
+| sorted_prefix | for sorted row fetches without a tie-break (QB1, QB5, QB6): the sequence of sort-key values is equal; rows with equal keys may come in any order; the last tied group at the cut-off may hold different rows of that group; every returned row satisfies the predicate |
+| any_n | for unsorted `head` (QB2-QB4, QB7, QB12, QB13): the row count is min(n, number of matching rows); every row exists in the load and satisfies the query's predicate (checked by `row_id`, or by `(@timestamp, body)` when `row_id` is not projected); extracted fields equal their exact value for that row; with `distinct`, the key values are distinct |
+| float_abs | absolute difference <= the stated tolerance (QA10: 0.01, for values rounded to 2 decimals) |
 | float | relative difference <= 1e-9 (summation order); the pilot's `avg` values were equal within it (A2) |
 | percentile | each engine's value is compared with the exact reference of the same group: relative difference <= 10% for groups with n >= 1,000; groups with n < 1,000 are not compared (their `n` still is, exactly) |
 | distinct | each engine's value is compared with the exact reference: relative difference <= 2% |
@@ -122,6 +180,16 @@ the pools.
 | M-SRE | S1 15, S2 10, S3 10, S5 15, S6 10, S9 15, S10 10, S11 5, S12 10 | p99 <= 1 s, errors < 0.1% | TC-CON-01, TC-MIX-01 |
 | M-APM | A1 15, A2 15, A3 20, A4 10, A6 10, A8 10, A9 10, A12 10 | p99 <= 2 s | TC-CON-02 |
 | M-MIX | 60% M-SRE, 30% M-APM, 10% L4 + L12 | p99 <= 2 s | TC-CON-03 |
+| M-Q | 70% QA1-QA12 (equal), 30% QB1-QB15 without QB5 (equal) | p99 <= 2 s | TC-CON-04 |
+
+Dashboards for TC-DSH-01 (all panels of a dashboard are sent at once on each refresh):
+
+| Dashboard | Panels | Target |
+|---|---|---|
+| D-OPS | QA1, QA3, QA6, QA7, QA10, QA12, S1, S2 | dashboard p99 <= 2 s |
+| D-APM | A1, A2, A6, A8, A12 | dashboard p99 <= 2 s |
+
+Alert templates for TC-ALR-01: QA1, QA2, QA10, QA11, QA12 (window only) and S1, S9, A6 (one rule per service).
 
 Arrivals are open-loop Poisson with a seeded generator; each request draws its query by weight and its literals by
 the rotation rule, the same sequence on both engines. The SLOs are proposals for review; they decide only where the

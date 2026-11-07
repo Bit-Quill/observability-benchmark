@@ -1,0 +1,55 @@
+{
+ "settings": {
+  "index.number_of_shards": 3,
+  "index.number_of_replicas": 0
+ },
+ "mappings": {
+  "properties": {
+   "@timestamp": {
+    "type": "date"
+   },
+   "severityText": {
+    "type": "keyword"
+   },
+   "severityNumber": {
+    "type": "integer"
+   },
+   "body": {
+    "type": "text"
+   },
+   "resource": {
+    "properties": {
+     "attributes": {
+      "properties": {
+       "service.name": {
+        "type": "keyword"
+       },
+       "k8s.namespace.name": {
+        "type": "keyword"
+       },
+       "k8s.pod.name": {
+        "type": "keyword"
+       }
+      }
+     }
+    }
+   },
+   "attributes": {
+    "properties": {
+     "cluster.region": {
+      "type": "keyword"
+     },
+     "logtype": {
+      "type": "keyword"
+     },
+     "http_status": {
+      "type": "keyword"
+     }
+    }
+   },
+   "row_id": {
+    "type": "long"
+   }
+  }
+ }
+}

@@ -3,7 +3,8 @@
 -- ClickHouse exporter's otel_logs table as commonly published (Timestamp, TraceId, SpanId, TraceFlags, SeverityText,
 -- SeverityNumber, ServiceName, Body, Resource/Scope/Log attributes as Map, bloom/tokenbf skip indexes), typed for the
 -- obgen canonical Parquet, plus promoted columns shared with the OS-OPT obench-* variant (RowId, ServiceVersion,
--- HostName, K8sNamespaceName, K8sPodName, SessionId, UserId). Only GA features; no settings changed.
+-- HostName, K8sNamespaceName, K8sPodName, SessionId, UserId, and ClusterRegion, LogType, HttpStatus, which suite Q
+-- filters and groups on). Only GA features; no settings changed.
 -- For the 3-shard topology, create this as otel_logs_local on each node plus a Distributed table (see plan).
 CREATE TABLE IF NOT EXISTS obench.otel_logs
 (
@@ -22,6 +23,9 @@ CREATE TABLE IF NOT EXISTS obench.otel_logs
     K8sPodName          LowCardinality(String) CODEC(ZSTD(1)),
     SessionId           String CODEC(ZSTD(1)),
     UserId              String CODEC(ZSTD(1)),
+    ClusterRegion       LowCardinality(String) CODEC(ZSTD(1)),
+    LogType             LowCardinality(String) CODEC(ZSTD(1)),
+    HttpStatus          LowCardinality(String) CODEC(ZSTD(1)),
     Body                String CODEC(ZSTD(1)),
     ScopeName           String CODEC(ZSTD(1)),
     ScopeVersion        LowCardinality(String) CODEC(ZSTD(1)),
