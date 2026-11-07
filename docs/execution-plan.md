@@ -67,9 +67,9 @@ domain and no TC-SER-03 on days 9-10 (D-43).
 | Data generation M | 1 x c7g.8xlarge | ~1 | ~5 |
 | P2 + P3 headline and T1, campaign re-estimate (test-plan section 13) | rehearsal, sweep, 3 T0, 2 T1 stacks; no cold-test domain | ~130 stack-hours | ~2,020 incl. 30% contingency |
 | P4 final run | fresh stack, one round + deploy | ~20 | ~300 incl. 30% contingency |
-| Throughput post-plan (D-71) | the 6 round stacks above, about 4 h each | ~24 stack-hours | ~260 |
+| Throughput post-plan (D-71) | the 6 round stacks above, about 4 h each | ~24 stack-hours | ~360 incl. 30% contingency |
 | S3 storage (datasets, runs) | ~500 GB | month | ~12 |
-| **Total** | | | **~2,700** (plus ~300 if TC-SCL-02 runs) |
+| **Total** | | | **~2,800** (plus ~300 if TC-SCL-02 runs) |
 
 ## 5. Technical risks
 
