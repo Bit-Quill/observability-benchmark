@@ -13,7 +13,7 @@ pins:
   types: {os: or2.xlarge.search, ch: r8g.xlarge, client: c7g.2xlarge}
 dataset:
   tier: S
-  tiers: {S: datasets/S/42}
+  tiers: {S: datasets/S/42, XS: datasets/XS/42}   # TC-SCL-01 in the smoke plan loads tier XS
   manifest_sha256: 5e2f5a4ef35f3f7b81307edfef088c1aa2f893b16f82259f4f56340735f57dc6
 
 jobs:
