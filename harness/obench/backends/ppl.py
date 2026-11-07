@@ -40,8 +40,8 @@ class OsHttp:
         SigV4Auth(self._creds.get_frozen_credentials(), "es", self.region).add_auth(req)
         return dict(req.headers.items())
 
-    def send(self, method: str, path: str, body=None, *, timeout_s: float = 60.0, headers=None, ndjson=False):
-        """-> (http status or None, body bytes, t0_ns, t1_ns, error or None)."""
+    def prepare(self, method: str, path: str, body=None, *, headers=None, ndjson=False):
+        """Encoded and signed request, ready to send (signing is CPU work done before the send clock starts)."""
         url = self.endpoint + path
         if body is None or isinstance(body, bytes):
             data = body
@@ -53,7 +53,10 @@ class OsHttp:
         if headers:
             h.update(headers)
         h = self._sign(method, url, data, h)
-        prep = requests.Request(method, url, data=data, headers=h).prepare()
+        return requests.Request(method, url, data=data, headers=h).prepare()
+
+    def send_prepared(self, prep, *, timeout_s: float = 60.0):
+        """-> (http status or None, body bytes, t0_ns, t1_ns, error or None); the clock covers send and body read."""
         t0 = time.monotonic_ns()
         try:
             r = self.s.send(prep, timeout=timeout_s)
@@ -63,6 +66,11 @@ class OsHttp:
             return None, b"", t0, time.monotonic_ns(), "timeout: " + str(e)[:300]
         except requests.RequestException as e:
             return None, b"", t0, time.monotonic_ns(), "connection: " + str(e)[:500]
+
+    def send(self, method: str, path: str, body=None, *, timeout_s: float = 60.0, headers=None, ndjson=False):
+        """-> (http status or None, body bytes, t0_ns, t1_ns, error or None)."""
+        return self.send_prepared(self.prepare(method, path, body, headers=headers, ndjson=ndjson),
+                                  timeout_s=timeout_s)
 
     def json(self, method: str, path: str, body=None, *, timeout_s: float = 120.0, ndjson=False):
         """Convenience for control calls: -> (status, parsed body or {"_text": ...})."""
@@ -173,6 +181,15 @@ class PplBackend:
         st, c, t0, t1, err = self.http.send("POST", self.path, {"query": text}, timeout_s=timeout_s,
                                             headers={"X-Opaque-Id": query_id})
         return os_result(st, c, err, t0, t1, capture)
+
+    def prepare(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True):
+        """Open-loop drivers: encode and sign now, send later. Returns fire() -> Result (same as execute)."""
+        prep = self.http.prepare("POST", self.path, {"query": text}, headers={"X-Opaque-Id": query_id})
+
+        def fire() -> Result:
+            st, c, t0, t1, err = self.http.send_prepared(prep, timeout_s=timeout_s)
+            return os_result(st, c, err, t0, t1, capture)
+        return fire
 
     def noop(self) -> Result:
         st, c, t0, t1, err = self.http.send("GET", "/", timeout_s=10.0)
