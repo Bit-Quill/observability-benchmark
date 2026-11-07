@@ -43,6 +43,44 @@ SENSITIVE = re.compile(r"(^|_)(ip|ips|public_ip|private_ip|private_dns|host|host
                        r"secret_arn|password|endpoint|role_arn|ca_file|ca_s3|instance_id)$", re.I)
 
 
+# Values that must never leave the controller in a dashboard document: account ids and ARNs, capture-host names and
+# addresses, instance and container ids. A matching string value is replaced before writing; a document that still
+# matches after that is refused (not written at all).
+DENY = [re.compile(x) for x in (r"cloud\.account\.id", r"arn:", r"\bip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}\b",
+                                 r"compute\.internal", r"(?<!\d)\d{12}(?!\d)", r"\bi-[0-9a-f]{8,17}\b",
+                                 r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")]
+CONTAINER_ID = re.compile(r"\b[0-9a-f]{64}\b")
+HASH_KEY = re.compile(r"(hash|sha256|sha|digest)$", re.I)   # 64-hex values under these keys are content hashes
+REDACTED = "[redacted]"
+
+
+def deny_scrub(x, key=""):
+    if isinstance(x, dict):
+        return {k: deny_scrub(v, str(k)) for k, v in x.items() if not any(d.search(str(k)) for d in DENY)}
+    if isinstance(x, list):
+        return [deny_scrub(v, key) for v in x]
+    if isinstance(x, str):
+        if any(d.search(x) for d in DENY) or (CONTAINER_ID.search(x) and not HASH_KEY.search(key)):
+            return REDACTED
+        return x
+    if isinstance(x, int) and not isinstance(x, bool) and len(str(abs(x))) == 12:
+        return REDACTED
+    if isinstance(x, float):   # 4 decimals are enough for the dashboard and keep long digit runs out of the body
+        return REDACTED if len(str(int(abs(x)))) == 12 else round(x, 4)
+    return x
+
+
+def denied(body: str) -> list:
+    """Denylist matches left in a serialized document (content hashes under hash keys excepted)."""
+    hits = [d.pattern for d in DENY if d.search(body)]
+    for m in CONTAINER_ID.finditer(body):
+        pre = body[max(0, m.start() - 40):m.start()]
+        if not re.search(r'(hash|sha256|sha|digest)":"?$', pre, re.I):
+            hits.append("64-hex id")
+            break
+    return hits
+
+
 def iso(t=None):
     return dt.datetime.fromtimestamp(time.time() if t is None else t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -424,8 +462,11 @@ class Publisher:
 
     # ---------------------------------------------------------------- output
     def put(self, name, doc):
-        doc = dict(doc)
+        doc = deny_scrub(json.loads(json.dumps(doc, default=str)))
         body = json.dumps(doc, default=str, separators=(",", ":"), sort_keys=True)
+        hits = denied(body)
+        if hits:
+            raise ValueError("refusing to publish %s: denylist match %s" % (name, hits))
         h = hashlib.sha256(body.encode()).hexdigest()
         (self.out / (name + ".json")).write_text(body)
         if self._hash.get(name) == h:
@@ -468,10 +509,15 @@ class Publisher:
                 self._explain_at = time.time()
             except Exception as e:  # noqa: BLE001
                 errors.append("explain: %s: %s" % (type(e).__name__, str(e)[:200]))
-        changed = [n for n, d in docs + [("events", self.events_doc(st)),
-                                  ("loading", self.loading_doc(st, stacks)), ("resources", self.resources_doc(stacks)),
-                                  ("results", self.results_doc(st)), ("repro", self.repro_doc(st))]
-                   if self.put(n, d)]
+        changed = []
+        for n, d in docs + [("events", self.events_doc(st)), ("loading", self.loading_doc(st, stacks)),
+                            ("resources", self.resources_doc(stacks)), ("results", self.results_doc(st)),
+                            ("repro", self.repro_doc(st))]:
+            try:
+                if self.put(n, d):
+                    changed.append(n)
+            except ValueError as e:
+                errors.append(str(e))
         return {"changed": changed, "errors": errors, "seconds": round(time.time() - t0, 2)}
 
 
