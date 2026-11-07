@@ -180,6 +180,10 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
 
 def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, host_offset=0) -> dict:
     from ..cli import load_env
+    # many processes ask the instance metadata service at once: give boto3 more time and attempts (inherited by the
+    # spawned loader processes)
+    os.environ.setdefault("AWS_METADATA_SERVICE_NUM_ATTEMPTS", "10")
+    os.environ.setdefault("AWS_METADATA_SERVICE_TIMEOUT", "5")
     env = load_env(env_path)
     spec = json.loads(Path(jobs_path).read_text())
     if spec.get("targets"):
