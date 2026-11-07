@@ -107,7 +107,7 @@ window ending at a rotated offset; the window is the only literal, so hot iterat
 | QA8 | dashboard | Distinct pods | distinct | distinct | Q | |
 | QA9 | dashboard | Distinct pods per service | grouped distinct | exact_set_keys + distinct | Q | |
 | QA10 | alerting | HTTP status class shares | conditional sums | float_abs | Q, D-OPS, alerts | `table` |
-| QA11 | alerting | Error rate per namespace | phrase in `eval` | exact_set_keys | Q, alerts | `match_phrase` inside `eval` |
+| QA11 | alerting | Error rate per namespace | phrase in `eval` | exact_set_keys | Q, alerts | `match_phrase` inside `eval`; unsupported on OS-OPT as written (D-47) |
 | QA12 | alerting | Severity buckets | nested `IF` | exact_set | Q, D-OPS, alerts | |
 | QB1 | investigation | Newest 50 ERROR logs | sorted rows | sorted_prefix | Q | |
 | QB2 | investigation | Any 10 logs | unsorted head | any_n | Q | |
@@ -119,7 +119,7 @@ window ending at a rotated offset; the window is the only literal, so hot iterat
 | QB8 | investigation | ERROR logs by first word | `rex` + group | exact_set | Q | `rex` |
 | QB9 | investigation | Status per minute, us-east regions | 4 x `rex`, wildcard search | exact_set | Q | `rex`; `search` wildcard |
 | QB10 | investigation | Distinct client IPs, us-east-1 | 4 x `rex` + distinct | distinct | Q | `rex` |
-| QB11 | investigation | Count by JSON LOG_LEVEL | `spath` on every row | exact_set | Q | `spath` |
+| QB11 | investigation | Count by JSON LOG_LEVEL | `spath` on every row | exact_set | Q | `spath`; unsupported on OS-OPT as written (D-47) |
 | QB12 | investigation | One ERROR log per pod | `dedup` + head | any_n (distinct pod) | Q | |
 | QB13 | investigation | Any 50 distinct bodies | `dedup` on text | any_n (distinct body) | Q | `dedup` on `text` |
 | QB14 | investigation | Busiest pods, sample row | `eventstats` + dedup + top-N | topn_ties | Q | `eventstats` |
@@ -189,7 +189,8 @@ Dashboards for TC-DSH-01 (all panels of a dashboard are sent at once on each ref
 | D-OPS | QA1, QA3, QA6, QA7, QA10, QA12, S1, S2 | dashboard p99 <= 2 s |
 | D-APM | A1, A2, A6, A8, A12 | dashboard p99 <= 2 s |
 
-Alert templates for TC-ALR-01: QA1, QA2, QA10, QA11, QA12 (window only) and S1, S9, A6 (one rule per service).
+Alert templates for TC-ALR-01: QA1, QA2, QA10, QA12 (window only) and S1, S9, A6 (one rule per service). QA11 is
+unsupported on OS-OPT as written and is listed in TC-CAP-01 instead (D-47).
 
 Arrivals are open-loop Poisson with a seeded generator; each request draws its query by weight and its literals by
 the rotation rule, the same sequence on both engines. The SLOs are proposals for review; they decide only where the

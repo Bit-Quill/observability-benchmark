@@ -94,7 +94,7 @@ prevents it here.
 | F1 | The managed nodes' processor is not documented, so "same hardware" may be false | the report labels it "assumed" until confirmed (test plan 3.1, D-04) |
 | F2 | Instances of one type differ by several percent in CPU throughput | CH hosts are qualified and moved (TC-ENV-04); OS-OPT nodes cannot be, which the report states |
 | F3 | Approximate percentiles and distinct counts differ between engines | each compared with an exact reference within a pre-set tolerance (D-25) |
-| F4 | Top-N over shards drops long-tail terms, sometimes without an error | exact mode on OS-OPT (D-32); answers checked on every load (G-02) |
+| F4 | Top-N over shards drops long-tail terms, sometimes without an error | OS-OPT top-N compared with the exact CH answer and its error measured and reported (D-32); answers checked on every load (G-02) |
 | F5 | Ties at a `LIMIT` make two correct answers look different | tie-aware rules (`topn_ties`, `sorted_prefix`, `any_n`, workloads section 3) |
 | F6 | Tokenizers and case rules differ in text search | planted tokens, case-insensitive ClickHouse functions, generator invariants checked on both engines |
 | F7 | A failed shard or tripped breaker returns partial results with success status | cluster health before and after every phase; error counting (G-04, G-07, D-37) |
@@ -118,6 +118,8 @@ prevents it here.
 | F25 | Unequal tuning effort | equal time box, change logs, cross-review (test plan section 6) |
 | F26 | Hidden managed defaults differ from the documentation | defaults read from the domain every unit; deviations listed (G-14) |
 | F27 | Harness defects | unit tests, a checker run on known answers, a dry run, and a driver cross-check against an independent HTTP client (TC-CAL-01) |
+| F28 | The loader, not the engine, limits ingest, so one system's ingest result is understated | full-size loader sweep per system on its own stack, plan rule, grid extended at its edge; the OS-OPT per-bulk wait is measured and reported (TC-ING-01, D-50, D-56) |
+| F29 | Rounds on separate stacks differ by placement, host CPU or service software | same AZ ID and pinned service software checked on every campaign poll; CH hosts qualified per stack; the spread between stacks is reported (D-52, D-54) |
 
 ## 6. Test levels
 
@@ -136,7 +138,7 @@ prevents it here.
 | Priority | Tests |
 |---|---|
 | Must | TC-VAL-01, TC-ING-01, TC-STO-01, TC-SER-01, TC-SER-02 (all four suites), TC-CON-01..03, TC-MIX-01, TC-FRS-01, 3 T0 rounds, cost |
-| Should | TC-SER-03 (cold), TC-CON-04, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SCL-01, TC-AA-01, 2 T1 rounds, the reproduction run |
+| Should | TC-SER-03 (cold; not run on the tested build, D-43), TC-CON-04, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SCL-01, TC-AA-01, 2 T1 rounds, the reproduction run |
 | Could | TC-SOAK-01, TC-LIM-01, TC-SCL-02 (tier L), the OpenSearch SQL variants |
 
 If time or budget runs short, the Could tests go first, then T1 drops to one round, then the Should scenarios run in

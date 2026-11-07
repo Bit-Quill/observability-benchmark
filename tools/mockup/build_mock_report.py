@@ -375,8 +375,8 @@ def build(seed):
     fr = [[q["id"], "%.1f" % st[q["id"]]["os"]["first"], "%.1f" % st[q["id"]]["ch"]["first"]] for q in qs[:12]]
     sec.append(("first", "First-run latency (TC-SER-02)", '<p class="note">First execution of each query with a literal '
                 'set never used on that load, after each fresh load; no cache-clear command on either side. One value per '
-                'round, median of 3 shown (first 12 queries). Cold latency (TC-SER-03, first execution after a reboot of every data node) is '
-                'reported in its own table and is not mocked here.'
+                'round, median of 3 shown (first 12 queries). Cold latency (TC-SER-03) is not measured: on the tested service '
+                'software a rolling reboot of the OpenSearch data nodes stopped after the first node (D-43).'
                 '</p>' + table(["id", "OS-OPT ms", "CH ms"], fr)))
     sweep_html = '<div class="kpis">'
     for m in mixes:

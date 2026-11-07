@@ -15,6 +15,7 @@ queries:
     window: 1h
     selectivity: medium (ERROR+ is ~2% of logs; incidents raise it)
     params: [window]
+    translation: verified
     probe: S1
     ppl: |
       source=${os_logs}
@@ -39,6 +40,7 @@ queries:
     window: 6h
     selectivity: low
     params: [window, service]
+    translation: provisional
     probe: S2
     ppl: |
       source=${os_logs}
@@ -58,6 +60,7 @@ queries:
     window: 1h
     selectivity: "term pool spans 0.01%, 0.1%, 1%"
     params: [window, term]
+    translation: verified
     probe: S3
     ppl: |
       source=${os_logs}
@@ -75,6 +78,7 @@ queries:
     window: 24h
     selectivity: "0.01%-0.1%"
     params: [window, phrase]
+    translation: verified
     probe: S4
     ppl: |
       source=${os_logs}
@@ -95,6 +99,7 @@ queries:
     window: 15m
     selectivity: low
     params: [window, service]
+    translation: provisional
     probe: S5
     ppl: |
       source=${os_logs}
@@ -115,6 +120,7 @@ queries:
     window: 24h
     selectivity: "point lookup (5-50 rows)"
     params: [window, trace_id]
+    translation: verified
     probe: S6
     ppl: |
       source=${os_logs}
@@ -140,6 +146,7 @@ queries:
     window: 24h
     selectivity: low
     params: [window, service]
+    translation: verified
     probe: S7
     ppl: |
       source=${os_logs}
@@ -164,6 +171,7 @@ queries:
     window: 24h
     selectivity: medium
     params: [window]
+    translation: verified
     probe: S8
     ppl: |
       source=${os_logs}
@@ -188,6 +196,7 @@ queries:
     window: 15m
     selectivity: low
     params: [window, service]
+    translation: verified
     probe: none (not probed; checked first in TC-VAL-01)
     ppl: |
       source=${os_logs}
@@ -211,6 +220,7 @@ queries:
     window: 15m
     selectivity: "very low"
     params: [window, pod]
+    translation: provisional
     probe: none (not probed; same form as S5 on a promoted keyword column)
     ppl: |
       source=${os_logs}
@@ -231,6 +241,7 @@ queries:
     window: 1h
     selectivity: low
     params: [window, service]
+    translation: verified
     probe: none (not probed; same form as L1 with a pod key)
     ppl: |
       source=${os_logs}
@@ -250,6 +261,7 @@ queries:
     window: 24h
     selectivity: "0.01%-1%"
     params: [window, service, term]
+    translation: verified
     probe: none (not probed; S3 predicate with the S2 bucket form)
     ppl: |
       source=${os_logs}
