@@ -1,0 +1,44 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Install (or update) the Mission Control publisher on a campaign controller. Runs ON the controller (piped over SSH
+# by deploy/mc-up.sh) as the controller user, with sudo for the systemd unit. It does not touch the engine, its
+# service, its code tree or its venv packages: the publisher is one file under /opt/obench-mc, run by the venv's
+# python with the lowest CPU and IO priority and hard CPU and memory caps.
+#   publisher-install.sh BUCKET BINDINGS PYTHON
+set -euo pipefail
+BUCKET=$1; BINDINGS=$2; PY=$3
+D=/opt/obench-mc
+sudo mkdir -p $D/out
+sudo chown -R "$(id -un)":"$(id -gn)" $D
+install -m 0644 /tmp/obench-mc-publish.py $D/publish.py
+rm -f /tmp/obench-mc-publish.py
+sudo tee /etc/systemd/system/obench-mc-publisher.service > /dev/null <<U
+[Unit]
+Description=obench Mission Control publisher (read-only: engine files and S3 in, dashboard JSON out)
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=$(id -un)
+ExecStart=$PY $D/publish.py --bindings $BINDINGS --bucket $BUCKET --out $D/out --interval 60
+Restart=always
+RestartSec=60
+Nice=19
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle
+CPUQuota=15%
+MemoryMax=300M
+MemoryHigh=250M
+TasksMax=32
+NoNewPrivileges=true
+ProtectSystem=full
+StandardOutput=append:$D/publisher.log
+StandardError=append:$D/publisher.log
+[Install]
+WantedBy=multi-user.target
+U
+sudo systemctl daemon-reload
+sudo systemctl enable obench-mc-publisher.service > /dev/null 2>&1
+sudo systemctl restart obench-mc-publisher.service
+sleep 5
+systemctl is-active obench-mc-publisher.service
+echo PUBLISHER=ok

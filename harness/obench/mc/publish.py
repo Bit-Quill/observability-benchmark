@@ -1,0 +1,458 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Mission Control publisher: precomputed dashboard JSON from the campaign engine's files and the S3 archives.
+
+    python -m obench.mc.publish --bindings B.yaml --bucket MC_BUCKET [--interval 60] [--once] [--out DIR]
+
+Inputs, all read-only:
+- the engine's state and status files under the campaign home (state/campaign-state.json, www/campaign-status.json,
+  stacks/<run>/env.json, stacks/<run>/record-<job>.json, stacks/<run>/sweep/*.json, state/frozen-*.json and any
+  tuning selection records state/{tune,selection}*.json);
+- S3: each stack's host sampler chunks (runs/<run>/hostmon/<host>/), its archived conductor folder
+  (runs/<run>/conductor/<conductor run>/: state.json and per-unit result.json);
+- CloudWatch: the OpenSearch domain's own service metrics (AWS/ES).
+It never opens a connection to the engine process, a system under test, a load client or an engine endpoint, so it
+cannot change what a run measures. The engine does not know it exists; stopping it changes nothing.
+
+Outputs (s3://MC_BUCKET/data/<name>.json, Cache-Control no-store, written only when the content changed):
+campaign, events, loading, resources, results, repro.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import glob
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+import yaml
+
+KEEP_S = 6 * 3600            # series window kept per host and metric
+RESULTS_EVERY_S = 300        # archived result folders change once per unit at most
+HOSTS_EVERY_S = 600          # host list per stack
+SENSITIVE = re.compile(r"(^|_)(ip|ips|public_ip|private_ip|private_dns|host|hosts|ssh|key|intra_key|secret|"
+                       r"secret_arn|password|endpoint|role_arn|ca_file|ca_s3|instance_id)$", re.I)
+
+
+def iso(t=None):
+    return dt.datetime.fromtimestamp(time.time() if t is None else t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def scrub(x):
+    """Drop addresses, host names, keys and credential references from anything shown on the dashboard."""
+    if isinstance(x, dict):
+        return {k: scrub(v) for k, v in x.items() if not SENSITIVE.search(str(k))}
+    if isinstance(x, list):
+        return [scrub(v) for v in x]
+    return x
+
+
+def read_json(p):
+    try:
+        return json.loads(Path(p).read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def unit_parts(key):
+    """'.../r1-TC-SER-01-os/a1/result.json' -> ('r1', 'TC-SER-01', 'os', 'a1')"""
+    m = re.search(r"/(r\d+)-([A-Z]+(?:-[A-Z0-9]+)*?-\d+)-(os|ch|both)/(a\d+)/result\.json$", key)
+    return m.groups() if m else None
+
+
+def serial_summary(res: dict) -> dict:
+    """Per-query p50/p95/p99 (ms) from a serial-test result.json, when present."""
+    out = {}
+    for q, v in (res.get("queries") or {}).items():
+        if not isinstance(v, dict):
+            continue
+        s = v.get("summary") or {}
+        if "p50" in s or "median" in s:
+            out[q] = {"p50": s.get("p50", s.get("median")), "p95": s.get("p95"), "p99": s.get("p99"),
+                      "n": s.get("n"), "errors": v.get("errors", 0)}
+    return out
+
+
+class Publisher:
+    def __init__(self, bindings: str, bucket: str, out: str | None = None, region: str | None = None):
+        self.bind = yaml.safe_load(open(bindings))
+        self.home = Path(self.bind["home"])
+        self.region = region or self.bind.get("region", "us-west-2")
+        self.bucket = bucket
+        self.out = Path(out) if out else self.home / "mc" / "out"
+        self.out.mkdir(parents=True, exist_ok=True)
+        self._sessions, self._hash = {}, {}
+        self.series = {}          # (run, host) -> {"t": [...], metric: [...]}
+        self.domain = {}          # run -> {metric: [[t, v], ...]}
+        self.hosts = {}           # run -> (checked_at, [names])
+        self.last_key = {}        # (run, host) -> newest chunk key read
+        self.results = {}         # run -> {"at": t, "units": {key: {...}}, "etags": {key: etag}, "state": {...}}
+
+    # ---------------------------------------------------------------- AWS (read-only calls only)
+    def session(self, acct_key):
+        if acct_key not in self._sessions:
+            import boto3
+            prof = (self.bind.get("accounts", {}).get(acct_key) or {}).get("profile")
+            self._sessions[acct_key] = boto3.Session(profile_name=prof, region_name=self.region)
+        return self._sessions[acct_key]
+
+    def home_s3(self):
+        acct = (self.bind.get("controller") or {}).get("account") or next(iter(self.bind.get("accounts") or {"a": 0}))
+        return self.session(acct).client("s3")
+
+    # ---------------------------------------------------------------- engine files
+    def engine_files(self):
+        st = read_json(self.home / "state" / "campaign-state.json") or {}
+        status = read_json(self.home / "www" / "campaign-status.json") or {}
+        return st, status
+
+    def stacks_in_use(self, st, status):
+        """run -> {account, env, jobs, down} for every stack the engine knows."""
+        out = {}
+        down = {s["run"]: s.get("down") for s in status.get("stacks", [])}
+        for jid, js in (st.get("jobs") or {}).items():
+            run = js.get("run")
+            if not run:
+                continue
+            env = read_json(self.home / "stacks" / run / "env.json")
+            if not env:
+                continue
+            o = out.setdefault(run, {"account": js.get("account") or env.get("account"), "env": env, "jobs": [],
+                                     "down": down.get(run) or (st.get("stacks", {}).get(run) or {}).get("down")})
+            o["jobs"].append(jid)
+        return out
+
+    # ---------------------------------------------------------------- views
+    def campaign_doc(self, st, status):
+        jobs = []
+        sjobs = {j["id"]: j for j in status.get("jobs", [])}
+        for jid, js in (st.get("jobs") or {}).items():
+            j = dict(sjobs.get(jid) or {"id": jid, "kind": js.get("kind"), "phase": js.get("phase")})
+            run = js.get("run")
+            rec = None
+            if run:
+                rec = read_json(self.home / "stacks" / run / ("record-%s.json" % jid))
+            env = read_json(self.home / "stacks" / run / "env.json") if run else None
+            j.update({
+                "history": js.get("history", [])[-40:], "started": js.get("started"), "ended": js.get("ended"),
+                "code_hash": js.get("code_hash"), "conductor_run": js.get("conductor_run"),
+                "rounds": (js.get("conductor") or {}).get("rounds"),
+                "conductor_state": (js.get("conductor") or {}).get("state"),
+                "steps_done": (js.get("conductor") or {}).get("steps_done"),
+                "steps": (js.get("conductor") or {}).get("steps"),
+                "guards": scrub(js.get("guards")),
+                "az_id": (env or {}).get("az_id") or (rec or {}).get("az_id"),
+                "topology": (env or {}).get("topology"),
+                "types": {"os": ((env or {}).get("os") or {}).get("instance_type"),
+                          "ch": ((env or {}).get("ch") or {}).get("instance_type"),
+                          "client": ((env or {}).get("client_spec") or {}).get("instance_type")} if env else None,
+                "ch_tag": ((env or {}).get("ch") or {}).get("tag"),
+                "loader_setting": scrub((rec or {}).get("loader_setting")),
+                "code_commit": (rec or {}).get("code_commit"),
+                "manifest_sha256": ((rec or {}).get("dataset") or {}).get("manifest_sha256"),
+                "has_record": rec is not None,
+            })
+            jobs.append(j)
+        return scrub({
+            "campaign": status.get("campaign") or st.get("campaign"), "engine_checked": status.get("checked"),
+            "spec_hash": st.get("spec_hash"), "spend_usd": status.get("spend_usd"), "stacks": status.get("stacks", []),
+            "jobs": jobs, "alerts": status.get("alerts", []), "frozen": st.get("frozen", {}),
+            "capacity": status.get("capacity"), "signals": st.get("signals", {}), "created": st.get("created")})
+
+    def events_doc(self, st):
+        return {"events": scrub((st.get("events") or [])[-300:])}
+
+    def repro_doc(self, st):
+        recs = []
+        for p in sorted(glob.glob(str(self.home / "stacks" / "*" / "record-*.json"))):
+            r = read_json(p)
+            if r:
+                recs.append(scrub(r))
+        return {"records": recs}
+
+    # ---------------------------------------------------------------- host sampler series (S3 only)
+    def host_names(self, run, acct, env):
+        c = self.hosts.get(run)
+        if c and time.time() - c[0] < HOSTS_EVERY_S:
+            return c[1]
+        s3 = self.session(acct).client("s3")
+        pre = "runs/%s/hostmon/" % run
+        r = s3.list_objects_v2(Bucket=env["bucket"], Prefix=pre, Delimiter="/")
+        names = sorted(x["Prefix"][len(pre):].rstrip("/") for x in r.get("CommonPrefixes", []))
+        self.hosts[run] = (time.time(), names)
+        return names
+
+    def poll_host(self, run, acct, env, name):
+        s3 = self.session(acct).client("s3")
+        pre = "runs/%s/hostmon/%s/%s-" % (run, name, name)
+        k = (run, name)
+        start = self.last_key.get(k) or "%s%d" % (pre, int(time.time() - 600))
+        keys, tok = [], None
+        while True:
+            kw = {"Bucket": env["bucket"], "Prefix": pre, "StartAfter": start, "MaxKeys": 1000}
+            if tok:
+                kw = {"Bucket": env["bucket"], "Prefix": pre, "ContinuationToken": tok, "MaxKeys": 1000}
+            r = s3.list_objects_v2(**kw)
+            keys += [x["Key"] for x in r.get("Contents", [])]
+            tok = r.get("NextContinuationToken")
+            if not tok:
+                break
+        if not keys:
+            return
+        newest = sorted(keys)[-1]
+        self.last_key[k] = newest
+        body = s3.get_object(Bucket=env["bucket"], Key=newest)["Body"].read().decode()
+        rows = [json.loads(x) for x in body.splitlines() if x.strip()]
+        if not rows:
+            return
+        self.add_point(k, rows)
+
+    def add_point(self, k, rows):
+        def mean(f):
+            v = [f(r) for r in rows]
+            v = [x for x in v if x is not None]
+            return round(sum(v) / len(v), 3) if v else None
+
+        def sumkeys(r, pat):
+            return sum(v for kk, v in r.items() if re.match(pat, kk) and isinstance(v, (int, float)))
+
+        pt = {"t": int(rows[-1].get("t", time.time())),
+              "cpu_pct": mean(lambda r: r.get("cpu_pct")),
+              "iowait_pct": mean(lambda r: r.get("iowait_pct")),
+              "mem_used_pct": mean(lambda r: (100.0 * (1 - r["mem_MemAvailable_kb"] / r["mem_MemTotal_kb"]))
+                                   if r.get("mem_MemTotal_kb") else None),
+              "disk_r_bps": mean(lambda r: sumkeys(r, r"disk_.*_r_bps$")),
+              "disk_w_bps": mean(lambda r: sumkeys(r, r"disk_.*_w_bps$")),
+              "net_rx_bps": mean(lambda r: sumkeys(r, r"net_.*_rx_bps$")),
+              "net_tx_bps": mean(lambda r: sumkeys(r, r"net_.*_tx_bps$"))}
+        s = self.series.setdefault(k, [])
+        if s and s[-1]["t"] >= pt["t"]:
+            return
+        s.append(pt)
+        cut = time.time() - KEEP_S
+        while s and s[0]["t"] < cut:
+            s.pop(0)
+
+    # ---------------------------------------------------------------- OpenSearch domain service metrics
+    METRICS = (("CPUUtilization", "Maximum"), ("JVMMemoryPressure", "Maximum"), ("SearchableDocuments", "Maximum"),
+               ("IndexingRate", "Average"), ("FreeStorageSpace", "Minimum"), ("ThreadpoolWriteQueue", "Maximum"),
+               ("ThreadpoolWriteRejected", "Maximum"))
+
+    def poll_domain(self, run, acct, env):
+        dom = (env.get("os") or {}).get("domain")
+        acct_id = (self.bind.get("accounts", {}).get(acct) or {}).get("account_id")
+        if not dom or not acct_id:
+            return
+        cw = self.session(acct).client("cloudwatch")
+        have = self.domain.setdefault(run, {})
+        end = time.time()
+        last = max([v[-1][0] for v in have.values() if v] or [end - KEEP_S])
+        start = max(end - KEEP_S, last - 300)
+        q = [{"Id": "m%d" % i, "MetricStat": {"Metric": {"Namespace": "AWS/ES", "MetricName": m, "Dimensions": [
+            {"Name": "DomainName", "Value": dom}, {"Name": "ClientId", "Value": str(acct_id)}]},
+            "Period": 60, "Stat": stat}} for i, (m, stat) in enumerate(self.METRICS)]
+        r = cw.get_metric_data(MetricDataQueries=q, StartTime=dt.datetime.fromtimestamp(start, dt.timezone.utc),
+                               EndTime=dt.datetime.fromtimestamp(end, dt.timezone.utc), ScanBy="TimestampAscending")
+        for res in r.get("MetricDataResults", []):
+            m = self.METRICS[int(res["Id"][1:])][0]
+            cur = {p[0]: p[1] for p in have.get(m, [])}
+            for t, v in zip(res.get("Timestamps", []), res.get("Values", [])):
+                cur[int(t.timestamp())] = round(v, 3)
+            have[m] = sorted([t, v] for t, v in cur.items() if t >= end - KEEP_S)
+
+    # ---------------------------------------------------------------- archived results (S3 only)
+    def poll_results(self, run, acct, env, st):
+        c = self.results.setdefault(run, {"at": 0, "units": {}, "etags": {}, "state": None, "crun": {}})
+        if time.time() - c["at"] < RESULTS_EVERY_S:
+            return
+        c["at"] = time.time()
+        s3 = self.session(acct).client("s3")
+        bucket = env.get("data_bucket") or env["bucket"]
+        cruns = {}
+        for jid, js in (st.get("jobs") or {}).items():
+            if js.get("run") != run:
+                continue
+            cr = js.get("conductor_run") or (self.bind.get("stacks", {}).get(js.get("stack")) or {}).get(
+                "conductor_run")
+            if cr:
+                cruns[jid] = cr
+        c["crun"] = cruns
+        for jid, cr in cruns.items():
+            pre = "runs/%s/conductor/%s/" % (run, cr)
+            pg = s3.get_paginator("list_objects_v2")
+            for page in pg.paginate(Bucket=bucket, Prefix=pre):
+                for o in page.get("Contents", []):
+                    key = o["Key"]
+                    if key == pre + "state.json":
+                        if c["etags"].get(key) != o["ETag"]:
+                            c["etags"][key] = o["ETag"]
+                            try:
+                                c["state"] = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+                            except ValueError:
+                                pass
+                        continue
+                    parts = unit_parts(key)
+                    if not parts or c["etags"].get(key) == o["ETag"]:
+                        continue
+                    c["etags"][key] = o["ETag"]
+                    try:
+                        res = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+                    except ValueError:
+                        continue
+                    rnd, test, side, attempt = parts
+                    u = {"job": jid, "round": rnd, "test": test, "side": side, "attempt": attempt,
+                         "status": res.get("status"), "at": o["LastModified"].strftime("%Y-%m-%dT%H:%M:%SZ")}
+                    q = serial_summary(res)
+                    if q:
+                        u["queries"] = q
+                    if test == "TC-VAL-01":
+                        u["validation"] = {k: res.get(k) for k in ("counts", "excluded", "queries")}
+                    if test == "TC-ING-01":
+                        u["ingest"] = {k: res.get(k) for k in ("rows", "rows_per_s", "seconds", "identity",
+                                                               "loader_setting", "status")}
+                        u["ingest"]["targets"] = {t: {x: v.get(x) for x in ("rows", "rows_per_s", "seconds",
+                                                                           "errors", "rejected", "conc")}
+                                                  for t, v in (res.get("targets") or {}).items()}
+                    c["units"][key] = u
+
+    # ---------------------------------------------------------------- documents
+    def loading_doc(self, st, stacks):
+        out = {}
+        for run, s in stacks.items():
+            js = [st["jobs"][j] for j in s["jobs"]]
+            cur = [(j, (st["jobs"][j].get("conductor") or {}).get("current")) for j in s["jobs"]]
+            res = self.results.get(run) or {}
+            ing = [u for u in (res.get("units") or {}).values() if u["test"] == "TC-ING-01"]
+            clients = {h: self.series.get((run, h), []) for (r, h) in list(self.series) if r == run
+                       and h.startswith("cli")}
+            out[run] = {"down": s["down"], "jobs": s["jobs"], "current": cur,
+                        "phases": {j: x.get("phase") for j, x in zip(s["jobs"], js)},
+                        "rows_expected": (s["env"].get("load") or {}).get("rows") if isinstance(
+                            s["env"].get("load"), dict) else None,
+                        "os_docs": (self.domain.get(run) or {}).get("SearchableDocuments", []),
+                        "os_indexing_rate": (self.domain.get(run) or {}).get("IndexingRate", []),
+                        "os_write_queue": (self.domain.get(run) or {}).get("ThreadpoolWriteQueue", []),
+                        "os_write_rejected": (self.domain.get(run) or {}).get("ThreadpoolWriteRejected", []),
+                        "client_cpu": {h: [[p["t"], p["cpu_pct"]] for p in v] for h, v in clients.items()},
+                        "client_net_tx": {h: [[p["t"], p["net_tx_bps"]] for p in v] for h, v in clients.items()},
+                        "ch_disk_w": {h: [[p["t"], p["disk_w_bps"]] for p in v] for (r, h), v in self.series.items()
+                                      if r == run and h.startswith("ch")},
+                        "ingest_units": ing}
+        return {"stacks": out}
+
+    def resources_doc(self, stacks):
+        out = {}
+        for run, s in stacks.items():
+            hosts = {h: v for (r, h), v in self.series.items() if r == run}
+            out[run] = {"down": s["down"], "hosts": hosts, "domain": self.domain.get(run) or {},
+                        "types": {"os": (s["env"].get("os") or {}).get("instance_type"),
+                                  "os_count": (s["env"].get("os") or {}).get("count"),
+                                  "ch": (s["env"].get("ch") or {}).get("instance_type"),
+                                  "ch_count": (s["env"].get("ch") or {}).get("count"),
+                                  "client": (s["env"].get("client_spec") or {}).get("instance_type")}}
+        return {"stacks": out, "window_s": KEEP_S}
+
+    def results_doc(self, st):
+        stacks = {}
+        for run, c in self.results.items():
+            units = sorted(c["units"].values(), key=lambda u: (u["round"], u["test"], u["side"], u["attempt"]))
+            cst = c.get("state") or {}
+            steps = [{k: s.get(k) for k in ("key", "test", "round", "status", "started", "ended", "type")}
+                     for s in cst.get("steps", [])]
+            jobs = {j: (st["jobs"].get(j) or {}).get("phase") for j in c.get("crun", {})}
+            final = bool(jobs) and all(p == "done" for p in jobs.values()) and not cst.get("failed_units")
+            stacks[run] = {"jobs": jobs, "conductor_runs": c.get("crun"), "units": units, "steps": steps,
+                           "conductor_state": cst.get("state"), "interim": not final}
+        sweeps = {}
+        for p in sorted(glob.glob(str(self.home / "stacks" / "*" / "sweep" / "sweep-*.json"))):
+            d = read_json(p)
+            if d:
+                name = Path(p).stem
+                sweeps[name] = {"system": d.get("system"), "rule": d.get("rule"), "grid": d.get("grid"),
+                                "steps": [{k: s.get(k) for k in ("step", "conc", "bulk_mb", "rule_ok", "rows_per_s",
+                                                                  "mb_per_s", "errors", "throttled_429",
+                                                                  "client_cpu_max_avg_pct", "latency_p50_s",
+                                                                  "latency_p99_s", "note")}
+                                          for s in d.get("steps", [])], "best": d.get("best"),
+                                "setting": d.get("setting")}
+        tuning = []
+        for pat in ("tune*.json", "selection*.json", "tuning*.json"):
+            for p in sorted(glob.glob(str(self.home / "state" / pat))):
+                d = read_json(p)
+                if d is not None and len(json.dumps(d)) < 200000:
+                    tuning.append({"file": Path(p).name, "record": scrub(d)})
+        return {"stacks": stacks, "sweeps": sweeps, "frozen": st.get("frozen", {}), "tuning": tuning}
+
+    # ---------------------------------------------------------------- output
+    def put(self, name, doc):
+        doc = dict(doc)
+        body = json.dumps(doc, default=str, separators=(",", ":"), sort_keys=True)
+        h = hashlib.sha256(body.encode()).hexdigest()
+        (self.out / (name + ".json")).write_text(body)
+        if self._hash.get(name) == h:
+            return False
+        self._hash[name] = h
+        if self.bucket:
+            self.home_s3().put_object(Bucket=self.bucket, Key="data/%s.json" % name, Body=body.encode(),
+                                      ContentType="application/json", CacheControl="no-store",
+                                      ServerSideEncryption="AES256")
+        return True
+
+    def cycle(self):
+        t0 = time.time()
+        st, status = self.engine_files()
+        stacks = self.stacks_in_use(st, status)
+        errors = []
+        for run, s in stacks.items():
+            if s["down"]:
+                continue
+            for what, fn in (("hosts", lambda: [self.poll_host(run, s["account"], s["env"], h)
+                                                 for h in self.host_names(run, s["account"], s["env"])]),
+                             ("domain", lambda: self.poll_domain(run, s["account"], s["env"])),
+                             ("results", lambda: self.poll_results(run, s["account"], s["env"], st))):
+                try:
+                    fn()
+                except Exception as e:  # noqa: BLE001  one stack's read error never stops the others
+                    errors.append("%s %s: %s: %s" % (run, what, type(e).__name__, str(e)[:200]))
+        for run, s in stacks.items():
+            if s["down"] and run not in self.results:
+                try:
+                    self.poll_results(run, s["account"], s["env"], st)
+                except Exception as e:  # noqa: BLE001
+                    errors.append("%s results: %s" % (run, type(e).__name__))
+        camp = self.campaign_doc(st, status)
+        camp["publisher"] = {"generated": iso(), "cycle_s": round(time.time() - t0, 2), "errors": errors[-20:]}
+        changed = [n for n, d in (("campaign", camp), ("events", self.events_doc(st)),
+                                  ("loading", self.loading_doc(st, stacks)), ("resources", self.resources_doc(stacks)),
+                                  ("results", self.results_doc(st)), ("repro", self.repro_doc(st)))
+                   if self.put(n, d)]
+        return {"changed": changed, "errors": errors, "seconds": round(time.time() - t0, 2)}
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="obench-mc-publish")
+    ap.add_argument("--bindings", required=True)
+    ap.add_argument("--bucket", default=os.environ.get("MC_BUCKET"))
+    ap.add_argument("--out")
+    ap.add_argument("--interval", type=float, default=60)
+    ap.add_argument("--once", action="store_true")
+    a = ap.parse_args(argv)
+    p = Publisher(a.bindings, a.bucket, a.out)
+    while True:
+        t0 = time.time()
+        try:
+            r = p.cycle()
+            print("%s publish %s" % (iso(), json.dumps(r)), flush=True)
+        except Exception as e:  # noqa: BLE001  keep publishing; the dashboard shows the data age
+            print("%s publish error %s: %s" % (iso(), type(e).__name__, e), flush=True)
+        if a.once:
+            return 0
+        time.sleep(max(5.0, a.interval - (time.time() - t0)))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

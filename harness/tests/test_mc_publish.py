@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Mission Control publisher: reads only the engine's files (no AWS here), scrubs addresses and credentials, and
+writes each document only when it changed."""
+import json
+import time
+
+import yaml
+
+from obench.mc import publish as P
+
+
+def home(tmp_path):
+    h = tmp_path / "home"
+    for d in ("state", "www", "stacks/r1/sweep"):
+        (h / d).mkdir(parents=True)
+    st = {"campaign": "c1", "created": "2026-01-01T00:00:00Z", "spec_hash": "s" * 64,
+          "jobs": {"j1": {"kind": "round", "phase": "running", "run": "r1", "account": "a", "stack": "C",
+                          "code_hash": "h" * 64, "conductor_run": "r1-j1",
+                          "conductor": {"current": "r1-TC-SER-01", "rounds": {"1": [3, 10]}, "state": "running",
+                                        "steps": 5, "steps_done": 2},
+                          "guards": {"ok": True, "problems": [], "public_ip": "198.51.100.9"},
+                          "history": [{"t": "2026-01-01T00:00:00Z", "from": "pending", "to": "running", "note": ""}]},
+                   "j2": {"kind": "tune", "phase": "pending", "history": []}},
+          "events": [{"id": 1, "t": "2026-01-01T00:00:00Z", "job": None, "kind": "x", "text": "t", "level": "info"}],
+          "frozen": {"sweep": {"os": {"conc": 96}}}, "stacks": {}, "signals": {}}
+    (h / "state" / "campaign-state.json").write_text(json.dumps(st))
+    status = {"campaign": "c1", "checked": "2026-01-01T00:01:00Z", "spend_usd": 1.5,
+              "jobs": [{"id": "j1", "phase": "running", "units": 10, "units_done": 3}],
+              "stacks": [{"run": "r1", "down": None}], "alerts": []}
+    (h / "www" / "campaign-status.json").write_text(json.dumps(status))
+    env = {"run_id": "r1", "bucket": "b", "data_bucket": "b", "az_id": "usw2-az2", "topology": "smoke",
+           "os": {"instance_type": "or2.xlarge.search", "domain": "obench-r1", "endpoint": "https://x"},
+           "ch": {"instance_type": "r8g.xlarge", "tag": "v1", "hosts": ["10.0.0.1"], "secret_arn": "arn:x"},
+           "client_spec": {"instance_type": "c7g.2xlarge"},
+           "clients": [{"name": "cli-a", "public_ip": "198.51.100.1"}]}
+    (h / "stacks" / "r1" / "env.json").write_text(json.dumps(env))
+    (h / "stacks" / "r1" / "record-j1.json").write_text(json.dumps(
+        {"job": "j1", "code_commit": "abc", "dataset": {"manifest_sha256": "m" * 64}, "az_id": "usw2-az2",
+         "loader_setting": {"os": {"conc": 96}}}))
+    (h / "stacks" / "r1" / "sweep" / "sweep-os.json").write_text(json.dumps(
+        {"system": "os", "rule": {"errors": 0}, "steps": [{"step": "os-c24", "conc": 24, "rows_per_s": 10.0,
+                                                          "rule_ok": True}]}))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "accounts": {"a": {"account_id": "000000000000", "profile": None}},
+                                 "controller": {"account": "a"}, "stacks": {"C": {"run_id": "r1"}}}))
+    return b, h
+
+
+def test_campaign_doc_and_scrub(tmp_path):
+    b, h = home(tmp_path)
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    st, status = p.engine_files()
+    d = p.campaign_doc(st, status)
+    j = {x["id"]: x for x in d["jobs"]}["j1"]
+    assert j["units"] == 10 and j["az_id"] == "usw2-az2" and j["code_commit"] == "abc"
+    assert j["manifest_sha256"] == "m" * 64 and j["types"]["ch"] == "r8g.xlarge" and j["rounds"] == {"1": [3, 10]}
+    s = json.dumps(d)
+    assert "198.51.100" not in s and "10.0.0.1" not in s and "arn:x" not in s
+
+
+def test_cycle_writes_only_changed_docs(tmp_path, monkeypatch):
+    b, h = home(tmp_path)
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    monkeypatch.setattr(p, "host_names", lambda *a: [])
+    monkeypatch.setattr(p, "poll_domain", lambda *a: None)
+    monkeypatch.setattr(p, "poll_results", lambda *a: None)
+    r1 = p.cycle()
+    assert set(r1["changed"]) >= {"campaign", "events", "loading", "resources", "results", "repro"}
+    assert not r1["errors"]
+    r2 = p.cycle()
+    assert r2["changed"] in ([], ["campaign"])    # at most the publisher timestamp moved
+    res = json.loads((tmp_path / "out" / "results.json").read_text())
+    assert res["sweeps"]["sweep-os"]["steps"][0]["conc"] == 24
+    rep = json.loads((tmp_path / "out" / "repro.json").read_text())
+    assert rep["records"][0]["job"] == "j1"
+    for f in (tmp_path / "out").iterdir():
+        assert "198.51.100" not in f.read_text()
+
+
+def test_one_stack_error_does_not_stop_the_cycle(tmp_path, monkeypatch):
+    b, h = home(tmp_path)
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+
+    def boom(*a):
+        raise RuntimeError("no credentials")
+    monkeypatch.setattr(p, "host_names", boom)
+    monkeypatch.setattr(p, "poll_domain", boom)
+    monkeypatch.setattr(p, "poll_results", boom)
+    r = p.cycle()
+    assert len(r["errors"]) == 3 and "campaign" in r["changed"]
+
+
+def test_unit_parts_and_serial_summary():
+    assert P.unit_parts("runs/r/conductor/c/r1-TC-SER-01-os/a2/result.json") == ("r1", "TC-SER-01", "os", "a2")
+    assert P.unit_parts("runs/r/conductor/c/r3-TC-VAL-01-both/a1/result.json") == ("r3", "TC-VAL-01", "both", "a1")
+    assert P.unit_parts("runs/r/conductor/c/state.json") is None
+    s = P.serial_summary({"queries": {"A1": {"errors": 0, "summary": {"p50": 4.5, "n": 5}}, "X": 3}})
+    assert s == {"A1": {"p50": 4.5, "p95": None, "p99": None, "n": 5, "errors": 0}}
+
+
+def test_host_point_aggregation(tmp_path):
+    b, h = home(tmp_path)
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    rows = [{"t": time.time() - 3 + i, "cpu_pct": 10.0 * i, "mem_MemTotal_kb": 100, "mem_MemAvailable_kb": 25,
+             "disk_nvme0n1_w_bps": 100, "disk_nvme1n1_w_bps": 50, "net_ens5_rx_bps": 7} for i in range(3)]
+    p.add_point(("r1", "ch-1"), rows)
+    pt = p.series[("r1", "ch-1")][-1]
+    assert pt["cpu_pct"] == 10.0 and pt["mem_used_pct"] == 75.0 and pt["disk_w_bps"] == 150 and pt["net_rx_bps"] == 7
+    p.add_point(("r1", "ch-1"), rows)            # same chunk again: not appended twice
+    assert len(p.series[("r1", "ch-1")]) <= 1
