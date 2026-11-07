@@ -59,7 +59,12 @@ def names(env: dict, load: str | None = None) -> dict:
     """Index and database names of one load (a unique name per load: no load can read or drop another's data).
 
     `env["round_targets"][str(env["round"])]` wins when present (the conductor sets `round`); otherwise the names
-    derive from the load id (`env["load"]`, default r1)."""
+    derive from the load id (`env["load"]`, default r1). Inside a conductor run, `env["targets"]` (set per unit by
+    the run core, e.g. a scaling unit's own suffixed names) wins over both."""
+    t = env.get("targets") if load is None else None
+    if t and t.get("os_logs") and t.get("clickhouse_database"):
+        return {"load": env.get("_targets_key") or f"r{env.get('round')}", "os_logs": t["os_logs"],
+                "os_spans": t["os_spans"], "os_qlogs": t["os_qlogs"], "ch_database": t["clickhouse_database"]}
     rt = (env.get("round_targets") or {}).get(str(env.get("round"))) if load is None else None
     if rt:
         return {"load": rt.get("load", f"r{env.get('round')}"), "os_logs": rt["os_logs"], "os_spans": rt["os_spans"],

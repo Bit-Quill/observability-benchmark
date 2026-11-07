@@ -128,7 +128,8 @@ class ChLoader:
         return {"system": "ch", "target": target, "database": db, "count": int(n), "sum_rid_mod_p": int(s1),
                 "sum_rid7919_mod_p": int(s2), k3: int(s3)}
 
-    def drop(self, env: dict) -> dict:
+    def drop(self, env: dict, target: str | None = None) -> dict:
+        """Drop the run's database (all targets at once; a second call for another target is a no-op)."""
         h = ChHttp(env)
         db = names(env)["ch_database"]
         for host in h.hosts:

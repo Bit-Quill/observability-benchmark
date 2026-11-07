@@ -56,6 +56,9 @@ def run(env: dict, test_id: str, system: str, params: dict, out_dir: str) -> dic
         from .template_retest import retest
         r = retest(env, out_dir, params.get("dataset", "samples/XS-sortbug-repro"))
         return {"status": "pass", "reported_not_blocking": True, **r}
+    elif test_id == "G-18":
+        from .g18 import check
+        r = check()
     elif test_id == "G-16":
         from ..cold import EngColdCycler
         c = EngColdCycler()

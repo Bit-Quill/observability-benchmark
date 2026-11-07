@@ -195,6 +195,7 @@ queries:
   - id: QA11
     group: alerting
     title: Error rate per namespace (phrase inside eval)
+    unsupported: {os: "PPL on OS-OPT: match_phrase inside eval/IF is refused (UnsupportedFunctionException: MATCH_PHRASE is not supported as a scalar function); kept as written, listed in TC-CAP-01, not timed on either engine"}
     window: 15m
     selectivity: high
     params: [window]
@@ -368,6 +369,7 @@ queries:
   - id: QB11
     group: investigation
     title: Count by LOG_LEVEL parsed from JSON bodies (spath)
+    unsupported: {os: "PPL on OS-OPT: `spath input=body` without a path adds no LOG_LEVEL field (HTTP 400, field not among the index fields), also on JSON bodies; kept as written, listed in TC-CAP-01, not timed on either engine"}
     window: 15m
     selectivity: high
     params: [window]

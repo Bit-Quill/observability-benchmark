@@ -51,7 +51,7 @@ def test_smoke_unit_contents(smoke_run):
         (q, p["outcome"], p["reasons"]) for q, p in val["summary"].items() if p["outcome"] not in ("match", "approx")]
     assert all(p["scored"] for p in val["summary"].values())      # incl. the cap query QB5 (G-13 exception)
     ser = read_json(os.path.join(rd.attempt_dir("r1-TC-SER-01-os"), "result.json"))
-    assert len(ser["queries"]) == 63 and all(len(v["hot"]) >= 3 for v in ser["queries"].values())
+    assert len(ser["queries"]) == 61 and all(len(v["hot"]) >= 3 for v in ser["queries"].values())
     sw = read_json(os.path.join(rd.attempt_dir("r1-TC-CON-01-ch"), "result.json"))
     assert sw["reading"]["max_rate_at_slo"] > 0 and len(sw["steps"]) == 4
     ing = read_json(os.path.join(rd.attempt_dir("r1-TC-ING-01-os"), "load-check.json"))
@@ -77,7 +77,7 @@ def test_report_built(smoke_run):
     s = open(os.path.join(runs, "smoke1", "report", "summary.md")).read()
     assert "Geomean" in s and "SYNTHETIC" in s
     rj = json.load(open(os.path.join(runs, "smoke1", "report", "report.json")))
-    assert len(rj["per_query"]) == 63 and set(rj["suites"]) == {"S", "A", "L", "Q"}
+    assert len(rj["per_query"]) == 61 and set(rj["suites"]) == {"S", "A", "L", "Q"}
 
 
 def test_rerun_keeps_old_attempt(smoke_run):

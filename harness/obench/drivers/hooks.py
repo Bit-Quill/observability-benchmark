@@ -52,11 +52,25 @@ def run_compat(ctx) -> dict:
                 be = ctx.backend(system, lang)
                 text = render.render(q, system, lang, render.literals(q, ctx.round, 0, "hot", rc))
                 r = be.explain(text)
-                parse["%s/%s" % (qid, lang)] = {"status": r.status, "error": r.error}
+                parse["%s/%s" % (qid, lang)] = {"status": _explain_status(r), "error": r.error}
         write_json(os.path.join(ctx.ad, "compat", "explain.json"), parse)
-    failed = sorted(k for k, v in parse.items() if v["status"] != "ok")
+    failed = sorted(k for k, v in parse.items() if v["status"] not in ("ok", "deferred"))
     return {"status": "blocked" if blocked else "ok", "gates": out, "blocked_by": blocked,
-            "parse_failures": failed, "parsed": len(parse)}
+            "parse_failures": failed, "parsed": len(parse),
+            "deferred": sorted(k for k, v in parse.items() if v["status"] == "deferred")}
+
+
+MISSING_TARGET = ("not found", "UNKNOWN_TABLE", "UNKNOWN_DATABASE", "doesn't exist", "does not exist", "no such index",
+                  "index_not_found")
+
+
+def _explain_status(r) -> str:
+    """A text that cannot be explained because its index/table does not exist yet (compat runs before the load) is
+    'deferred': TC-CAP-01 explains every text again after the load."""
+    if r.status == "ok":
+        return "ok"
+    err = str(r.error or "")
+    return "deferred" if any(m.lower() in err.lower() for m in MISSING_TARGET) else r.status
 
 
 def _plan_has_type(plan, typ) -> bool:

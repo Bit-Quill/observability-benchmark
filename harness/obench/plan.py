@@ -163,7 +163,7 @@ def load(path: str, catalog: Catalog, executors: set | None = None) -> Plan:
         params = dict(defaults.get(typ) or {})
         params.update(t.get("params") or {})
         try:
-            qs = catalog.resolve(t.get("queries"), qsets)
+            qs = catalog.resolve(t.get("queries"), qsets, timed=typ not in ("validate", "capability"))
         except KeyError as e:
             raise PlanError("%s: %s" % (tid, e)) from None
         tests.append(TestSpec(id=tid, type=typ, phase=phase, systems=tsys, rounds=_rounds(t.get("rounds"), n),

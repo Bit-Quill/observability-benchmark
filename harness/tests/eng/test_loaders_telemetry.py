@@ -141,7 +141,7 @@ def test_factories_and_hooks(env):
     assert isinstance(make_cycler(env), EngColdCycler)
     t = make_telemetry(env, "ch")
     assert t.ch_logs and not t.os_stats
-    assert run(env, "G-18", "os", {}, "/tmp")["status"] == "skip"
+    assert run(env, "G-18", "os", {}, "/tmp")["status"] == "pass"     # suite Q texts equal the pinned hashes
     env["round"] = 2
     assert names(env)["os_qlogs"] == "obench-qlogs-r2" and names(env)["ch_database"] == "obench_r2"
     s = make_stream(env, "ch")
