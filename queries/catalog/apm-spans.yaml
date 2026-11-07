@@ -243,7 +243,7 @@ queries:
     window: 24h
     selectivity: medium
     params: [window, service]
-    translation: verified
+    translation: provisional
     probe: none (not probed; A1 percentile form with sort and head)
     ppl: |
       source=${os_spans}
@@ -264,7 +264,7 @@ queries:
     window: 24h
     selectivity: low
     params: [window, service]
-    translation: verified
+    translation: provisional
     probe: none (not probed; S7 form on the spans index)
     ppl: |
       source=${os_spans}
