@@ -36,10 +36,8 @@ POOL_KEYS = ("write", "s3", "transfer", "remote", "refresh", "merge", "flush", "
 # ---------------------------------------------------------------------------------------------- engine samples
 def _os_sample(env) -> dict:
     from .backends.ppl import os_http
-    fp = ("nodes.*.name,nodes.*.os.cpu.percent,nodes.*.thread_pool,nodes.*.indices.indexing.index_total,"
-          "nodes.*.indices.indexing.index_current,nodes.*.indices.merges.current,nodes.*.indices.merges.total_time_in_millis,"
-          "nodes.*.indices.refresh.total")
-    code, j = os_http(env).json("GET", "/_nodes/stats/os,thread_pool,indices?filter_path=" + fp, timeout_s=20)
+    # no filter_path: its commas and asterisks in the query string break the SigV4 signature (HTTP 403)
+    code, j = os_http(env).json("GET", "/_nodes/stats/os,thread_pool,indices", timeout_s=20)
     out = {}
     for nid, n in ((j or {}).get("nodes") or {}).items():
         pools = {k: v for k, v in (n.get("thread_pool") or {}).items()

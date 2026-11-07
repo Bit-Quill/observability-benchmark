@@ -39,6 +39,8 @@ jobs:
       ramp_s: 120
       steady_s: 600
       settle_s: 180
+      max_extend: 5
+      bulk_step: false             # the OS-OPT per-bulk wait is per request, not per byte: 10 MB stays
   # scored T0 rounds, one fresh stack each; deploy, qualification and dataset checks may run during the sweep,
   # the run starts once the sweep has frozen the loader setting
   - {id: t0-r1, kind: round, stack: C, plan: plans/headline-T0.yaml, round: 1, loader_from: sweep, estimate_h: 20}
