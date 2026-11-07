@@ -8,11 +8,11 @@ both engines would be self-managed on identical hosts.
 
 | Component | What it does | Runs on |
 |---|---|---|
-| `obench` CLI (Python) | `preflight`, `targets`, `lock`, `data`, `deploy`, `run`, `watch`, `stop`, `report`, `teardown` | operator machine |
-| CDK app (Python) | `ObenchAccount` stack (bucket, budget, AMI pipeline) and `ObenchRun-<id>` stack (VPC, CH hosts, OS-OPT domain, clients, alarms, TTL schedule) | operator machine to CloudFormation |
+| `obench` CLI (Python) | `deploy`, `status`, `extend`, `teardown`, `verify` (environment, `obench.env`), `run` (with `--only`, `--query`, `--system`, `--round`, `--reuse-load`, `--resume`, `--dry-run`), `rerun <run> <unit>`, `stop`, `watch`, `live`, `report`, `plan` | operator machine (environment), client A (run) |
+| Provisioning (v1) | AWS CLI calls from `obench.env` (D-44): key pair, per-run CA and CH password in Secrets Manager, host and scheduler roles, security groups, the OS-OPT domain, CH hosts and clients, EventBridge Scheduler TTL guards (stop hosts at TTL, delete the domain 12 h later); `teardown` deletes in dependency order and `verify` checks that nothing tagged with the run is left. A CDK app is the planned successor | operator machine |
 | SUT provisioner: CH | EC2 launch template, gp3 volume, bootstrap installs the pinned release assets from S3, verifies SHA-512, writes config, starts `clickhouse-server` under systemd; the unit is ordered after cloud-init without a dependency cycle so it survives reboots | CH hosts |
-| SUT provisioner: OS-OPT | `CfnDomain` with `EngineMode=OPTIMIZED`, `UseCase=OBSERVABILITY` (the pilot created the domain with the same parameters through `aws opensearch create-domain`, `infra/pilot/provision.sh`; the access policy must be a single-line JSON string), VPC options, encryption at rest, node-to-node encryption, HTTPS enforced, access policy for the client role, `AutoSoftwareUpdateEnabled=false`; then the T0 cluster settings (D-32, D-35), read back by G-14; or an external endpoint (another OS-OPT build) | CloudFormation |
-| Conductor | run state machine (section 3), step guards, gates, resume after reboot, STOP file | client A |
+| SUT provisioner: OS-OPT | `CfnDomain` with `EngineMode=OPTIMIZED`, `UseCase=OBSERVABILITY` (the pilot created the domain with the same parameters through `aws opensearch create-domain`, `infra/pilot/provision.sh`; the access policy must be a single-line JSON string), VPC options, encryption at rest, node-to-node encryption, HTTPS enforced, access policy for the client role, `AutoSoftwareUpdateEnabled=false`; service-default cluster settings, recorded by G-14 (D-32, D-35); or an external endpoint (another OS-OPT build) | AWS API |
+| Conductor | run state machine (section 3), step guards, gates, resume after reboot, STOP file; executes the other system's units on the other client (`obench.remote`, D-45) | client A or B |
 | Driver | serial (with recorded warm-up executions), open-loop sweeps, dashboard users (all panels of a dashboard at once on a fixed 30 s schedule), an alert-rule scheduler (one evaluation per rule per period at a fixed phase), closed-loop heavy streams for TC-ISO-01; backends `ppl`, `opensearch-sql` (SigV4) and `clickhouse-http` (HTTPS, password); answer capture; per-request records; the open-loop scheduler never sleeps longer than 50 ms in one wait | both clients |
 | Loaders | Parquet to `_bulk` NDJSON in bulks up to 10 MB, retry with backoff on 429/5xx and per-item 429 (pilot `os_load.py`); logs go to `obench-logs` and, as a second load with the suite Q field names, to `obench-qlogs`; Parquet file to `INSERT FORMAT Parquet` (pilot `ch-load.sh`); files sent in time order (D-42); post-load identity check in PPL `eval` + `stats` and ClickHouse SQL (no `_count` on OS-OPT); memory guard refuses batch and concurrency settings that would exhaust client memory | both clients |
 | Answer checker | renders literals, runs TC-VAL-01, matches columns by name (PPL `stats` puts aggregates before group keys; nested PPL objects are flattened to dotted names), applies equivalence rules including the tie-aware `topn_ties`, `sorted_prefix` and `any_n` (predicate checks by `row_id` against ClickHouse), computes the exact references once per load on CH (`quantileExact`, `uniqExact`), checks the generator invariants (G-17), row counts against the 10,000-row cap and join right sides against `subsearch_maxout` (G-13) | client A |
@@ -92,10 +92,10 @@ stateDiagram-v2
 | preflight | quotas (vCPU, OR instances), instance offerings in the AZ ID, prices, plan hash, harness tests green; nothing created |
 | deploying | stack complete; OS domain `Processing=false`, green; CH and clients online in SSM |
 | bootstrapping | every host `bootstrap.json` ok; CH version and SHA-512 checked |
-| qualifying | TC-ENV-01..04 (CH), TC-CAL-01 (both) pass |
-| compat | G-01 versions, G-11 GA-only settings, G-14 OS-OPT T0 settings, G-15 template re-test, G-18 suite Q source, every catalog text parses on its engine (OS `_plugins/_ppl/_explain`, which returns the Calcite plan; CH `EXPLAIN`) |
+| qualifying | TC-ENV-01..04 (CH) pass |
+| compat | G-01 versions, G-11 GA-only settings, G-14 OS-OPT settings recorded, G-15 template re-test, G-18 suite Q source, every catalog text explained on its engine (OS `_plugins/_ppl/_explain`, which returns the Calcite plan; CH `EXPLAIN`); texts whose index or table does not exist yet are recorded as deferred and explained again in TC-CAP-01 |
 | loading | dataset loaded into new index/table names for this round; counts equal manifest |
-| validating | TC-VAL-01, G-03 identity check |
+| validating | TC-VAL-01, G-03 identity check, TC-CAL-01 (both systems, D-46) |
 | measuring | the round's test cases in plan order; every step uploads its run directory |
 | reporting / archived | report built; `ARCHIVE-CHECK.json` ok (sizes, SHA-256) |
 
@@ -117,11 +117,11 @@ one is labelled with that version and never pooled with others, because results 
 
 | Control | Rule |
 |---|---|
-| Exposure | nothing public: private subnets, no public IPs, no IGW/NAT during runs; OS-OPT domain in VPC only; CH listens on its private IP; security groups allow only client to SUT ports (443, 8443) and CH inter-node (9000/9440 for Distributed) |
+| Exposure | nothing reachable from the internet except SSH on the hosts from the operator's /32 addresses (v1, D-44); OS-OPT domain in VPC only; CH listens on its private IP; security groups allow only client to SUT ports (443, 8443), client to client SSH (remote units, D-45) and CH inter-node (9000 for Distributed) |
 | Auth | OS-OPT: IAM (SigV4) with a resource policy naming only the client role; CH: per-run random password in Secrets Manager, TLS with a per-run CA |
 | Encryption | OS at rest + node-to-node + HTTPS enforced (TLS 1.2+); EBS encrypted; S3 SSE; TLS on CH |
 | IAM | one role per job (clients, CH hosts, conductor, staging), least privilege, scoped to the run's resources and bucket prefixes |
-| Operator access | SSM Session Manager only; no SSH keys on hosts |
+| Operator access | SSH with the run's key pair from the operator's /32 addresses (v1); hosts reach each other with a per-run intra key; SSM Session Manager is the planned replacement |
 | Data | generated data only (data-generation.md); no other data source is staged into a run account |
 | Live view | built locally from S3 with the operator's credentials; nothing listens beyond 127.0.0.1 |
 
@@ -142,11 +142,13 @@ one is labelled with that version and never pooled with others, because results 
 | File | Content |
 |---|---|
 | `runs/<id>/versions.lock.json` | versions, hashes, plan, catalog, dataset manifest |
-| `runs/<id>/<unit>/manifest.json` | unit, round, system, tier, test case, gates, host ids, timings of steps |
-| `runs/<id>/<unit>/requests.parquet` | one row per request: query id, literal set, start/end ns, status, bytes, rows, errors; CH `query_id` for joining `system.query_log` diagnostics |
-| `runs/<id>/<unit>/answers-*.json`, `validation.json` | answers and comparison per rule |
-| `runs/<id>/<unit>/telemetry/*.parquet` | host and engine telemetry |
-| `runs/<id>/report/` | built report and `summary.md` |
+| `runs/<id>/run.json`, `state.json`, `events.jsonl`, `STOP` | run header and selection, conductor state and step list, one event per change, stop request |
+| `runs/<id>/<unit>/manifest.json` | unit, its attempts and the current attempt (units are `r<round>-<test>-<os, ch or both>`; a load added only as a prerequisite is `r<round>-LOAD-<system>`) |
+| `runs/<id>/<unit>/a<k>/` | one attempt (D-48; a rerun adds `a<k+1>` and keeps the earlier ones): `manifest.json` (round, system, client, executing host, targets, timings), `requests.parquet`, `result.json`, `gates.json`, `health-*.json`, `g08-*.json`, `compat/`, `env/`, `telemetry/` |
+| `runs/<id>/<unit>/a<k>/requests.parquet` | one row per request: query id, literal set, scheduled/start/end ns (monotonic clock of the executing client), status, bytes, rows, errors; CH `query_id` for joining `system.query_log` diagnostics |
+| `runs/<id>/<unit>/a<k>/answers-*.jsonl`, `validation.json` | answers and comparison per rule |
+| `runs/<id>/<unit>/a<k>/telemetry/*.parquet` | host and engine telemetry, `coverage.json` |
+| `runs/<id>/live/`, `runs/<id>/report/`, `ARCHIVE-CHECK.json` | live page, built report and `summary.md`, archive check (G-09) |
 
 ## 8. Testing the system
 
