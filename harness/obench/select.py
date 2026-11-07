@@ -9,6 +9,7 @@ from .plan import PHASES, Plan, TestSpec
 
 JOINT_TYPES = {"validate", "capability"}   # executors that compare or list both systems in one unit
 NEEDS_DATA = {"validate", "measure"}
+STACK_TYPES = {"qualify", "calibrate", "compat"}   # run on every fresh stack (--round-index)
 
 
 @dataclass
@@ -19,12 +20,14 @@ class Selection:
     round: int | None = None
     reuse_load: bool = False
     include_optional: bool = False
+    round_index: int | None = None
 
     @classmethod
-    def from_args(cls, only=None, query=None, system=None, round_no=None, reuse_load=False, include_optional=False):
+    def from_args(cls, only=None, query=None, system=None, round_no=None, reuse_load=False, include_optional=False,
+                  round_index=None):
         split = lambda s: [x.strip() for x in (s or "").split(",") if x.strip()]
         return cls(only=split(only), queries=split(query), system=system, round=round_no, reuse_load=reuse_load,
-                   include_optional=include_optional)
+                   include_optional=include_optional, round_index=round_index)
 
 
 @dataclass
@@ -59,13 +62,20 @@ def build_steps(plan: Plan, sel: Selection) -> list:
             raise KeyError("--only %s: not in plan %s" % (tid, plan.name))
     if sel.round is not None and not 1 <= sel.round <= plan.rounds:
         raise KeyError("--round %d outside 1..%d" % (sel.round, plan.rounds))
+    if sel.round_index is not None and not 1 <= sel.round_index <= plan.rounds:
+        raise KeyError("--round-index %d outside 1..%d" % (sel.round_index, plan.rounds))
     steps = []
     for r in range(1, plan.rounds + 1):
         if sel.round is not None and r != sel.round:
             continue
+        if sel.round_index is not None and r != sel.round_index:
+            continue
         for phase in PHASES:
             for t in plan.tests:
-                if t.phase != phase or r not in t.rounds or not t.enabled:
+                # one round on its own fresh stack (--round-index): the round's own tests plus the stack's
+                # qualification, calibration and compat, which every fresh stack needs whatever its round index
+                stack_test = sel.round_index is not None and t.type in STACK_TYPES
+                if t.phase != phase or (r not in t.rounds and not stack_test) or not t.enabled:
                     continue
                 if sel.only and t.id not in sel.only:
                     continue
