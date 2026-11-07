@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# One T1 tuning trial (plans/T1-candidates.yaml, D-62): tier M, one round, the tests the selection rule reads. The
+# candidate's settings come from env `tuning`, written by the campaign `tune` job. A failure of one system's units
+# must not stop the other system's trial, so the run does not halt on failed units.
+schema: obench-plan/1
+extends: headline-T0.yaml
+name: T1-trial
+tuning: T1-trial
+rounds: 1
+halt: {failed_units: 1000}
+keep_tests: [COMPAT, TC-ING-01, TC-STO-01, TC-VAL-01, TC-SER-01]
