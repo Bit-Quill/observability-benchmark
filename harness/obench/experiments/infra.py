@@ -17,7 +17,7 @@ import json
 import time
 from pathlib import Path
 
-from ..env import Aws, load_env, save_env, tag_list, trust
+from ..env import Aws, AwsUnknown, load_env, save_env, tag_list, trust
 
 
 def exp_prefix(env: dict) -> str:
@@ -180,16 +180,29 @@ def cleanup(env_path: str, profile: str | None) -> dict:
         aws("iam", "delete-role", "--role-name", r, check=False)
     t0 = time.time()
     left = list(ex["domains"])
+    unknown = []
+
+    def present(fn, label):
+        # gone only on a not-found answer; an unknown answer keeps the resource listed and is reported
+        try:
+            return fn() is not None
+        except AwsUnknown as e:
+            unknown.append({"check": label, "error": str(e)[:300]})
+            return True
     while left and time.time() - t0 < 3600:
-        left = [d for d in left if aws("opensearch", "describe-domain", "--domain-name", d, check=False)]
+        unknown.clear()
+        left = [d for d in left if present(lambda: aws.exists("opensearch", "describe-domain", "--domain-name", d),
+                                           "domain " + d)]
         if left:
             time.sleep(30)
     out = {"domains_left": left,
-           "roles_left": [r for r in ex["roles"] if aws("iam", "get-role", "--role-name", r, check=False)],
+           "roles_left": [r for r in ex["roles"] if present(lambda: aws.exists("iam", "get-role", "--role-name", r),
+                                                            "role " + r)],
            "host_policies_left": [p for hr, p in ex["host_policies"]
-                                  if aws("iam", "get-role-policy", "--role-name", hr, "--policy-name", p,
-                                         check=False)]}
-    out["empty"] = not (out["domains_left"] or out["roles_left"] or out["host_policies_left"])
+                                  if present(lambda: aws.exists("iam", "get-role-policy", "--role-name", hr,
+                                                                "--policy-name", p), "policy " + p)]}
+    out["unverified"] = list(unknown)
+    out["empty"] = not (out["domains_left"] or out["roles_left"] or out["host_policies_left"] or out["unverified"])
     if out["empty"]:
         env["resources"]["exp"] = {"roles": [], "host_policies": [], "domains": []}
     save_env(env, env_path)
