@@ -17,6 +17,18 @@ from .base import Result
 REJECT_MARKERS = ("circuit_breaking_exception", "rejected_execution_exception", "too_many_requests")
 
 
+def instance_session_creds(tries: int = 10):
+    """The boto3 session's signing identity, retried: with many loader processes starting at once the instance
+    metadata service can answer slowly, and boto3 then returns None instead of raising."""
+    import boto3
+    for i in range(tries):
+        c = boto3.Session().get_credentials()
+        if c is not None:
+            return c
+        time.sleep(min(0.5 * 2 ** i, 8.0))
+    raise RuntimeError("no signing identity after %d attempts (instance metadata service)" % tries)
+
+
 class OsHttp:
     """Keep-alive HTTPS session to one domain endpoint with per-request SigV4 signing (service `es`)."""
 
@@ -34,8 +46,7 @@ class OsHttp:
         from botocore.auth import SigV4Auth
         from botocore.awsrequest import AWSRequest
         if self._creds is None:
-            import boto3
-            self._creds = boto3.Session().get_credentials()
+            self._creds = instance_session_creds()
         req = AWSRequest(method=method, url=url, data=body, headers=headers)
         SigV4Auth(self._creds.get_frozen_credentials(), "es", self.region).add_auth(req)
         return dict(req.headers.items())
