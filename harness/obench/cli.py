@@ -104,6 +104,9 @@ def main(argv=None) -> int:
             sys.stderr.write("obench %s: environment module obench.env is not installed\n" % argv[0])
             return 2
         return int(envmod.cli(argv[0], argv[1:]) or 0)
+    if argv and argv[0] == "experiment":
+        from .experiments import main as experiment_main
+        return int(experiment_main(argv[1:]) or 0)
     ap = argparse.ArgumentParser(prog="obench")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
