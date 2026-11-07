@@ -213,3 +213,28 @@ def test_restart_of_a_job_that_never_ran_a_conductor(eng):  # noqa: F811
     eng.step(j)
     assert js["retries"] == 0 and js["restarts_without_run"][0]["signal"] == "restart-t0-r3@x"
     assert js["phase"] in ("checking", "preparing") and not js.get("aborted")
+
+
+# ------------------------------------------------------------------ D-70: load path per tier
+def test_load_path_prebuilt_for_m_parquet_fallback_for_s():
+    from obench.loaders import multi
+    ls = {"os_procs": 144, "bulk_mb": 10, "prebuilt": True, "ch_procs": 12,
+          "os_parquet": {"os_procs": 96, "bulk_mb": 10, "from": "sweep"}}
+    env = {"loader": ls, "datasets_prebuilt": {"M": {"bucket": "d", "prefix": "datasets/M/42/os-bulk"}}}
+    m = multi.load_path(env, {"tier": "M", "root": "/data/M/"}, "os")
+    assert m["path"] == "prebuilt" and m["conc"] == 144 and m["prebuilt"]["root"] == "/data/M"
+    s = multi.load_path(env, {"tier": "S", "root": "/data/S"}, "os")
+    assert s["path"] == "parquet" and s["conc"] == 96 and s["prebuilt"] is None and s["fallback_from"] == "sweep"
+    assert multi.load_path(env, {"tier": "S", "root": "/data/S"}, "ch")["conc"] == 12
+    no_fb = dict(env, loader={k: v for k, v in ls.items() if k != "os_parquet"})
+    with pytest.raises(RuntimeError, match="no pre-built bulk set"):
+        multi.load_path(no_fb, {"tier": "S", "root": "/data/S"}, "os")
+
+
+def test_engine_writes_parquet_fallback_setting(eng):  # noqa: F811
+    from test_campaign import _to_running
+    _to_running(eng, "t0-r1")
+    upd = [x for x in eng.ssh_log if "env-run.json" in x and "loader" in x][-1]
+    assert '"os_procs": 144' in upd and '"os_parquet": {"os_procs": 96, "bulk_mb": 10.0, "from": "sweep"}' in upd
+    ld = eng.loader_env(eng.spec.job("t0-r1"), {"os": {"conc": 96, "bulk_mb": 10}, "ch": {"conc": 12}})
+    assert "os_parquet" not in ld and ld["os_procs"] == 96

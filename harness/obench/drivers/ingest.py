@@ -47,11 +47,12 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     else:
         for t in targets:
             ChLoader().ensure_schema(env, t)
-    conc = int(ls.get("os_procs" if system == "os" else "ch_procs"))
+    lp = multi.load_path(env, ds, system, ls)        # pre-built or Parquet path and its setting (D-70)
+    conc = lp["conc"]
     files = {t: files_for(ds, SIGNAL[t]) for t in targets}
     t0 = time.time()
-    res = multi.run(env, system, files, conc, out_dir, bulk_mb=float(ls.get("bulk_mb", 10)),
-                    rows_of=multi.rows_by_file(ds), prebuilt=multi.prebuilt_of(env, ds, system))
+    res = multi.run(env, system, files, conc, out_dir, bulk_mb=lp["bulk_mb"],
+                    rows_of=multi.rows_by_file(ds), prebuilt=lp["prebuilt"])
     wall = time.time() - t0
     bad = [w for w in res["workers"] if w.get("error") or w.get("failed")] + \
         [c for c, rc in res["rc"].items() if rc != 0]
@@ -75,8 +76,9 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
             rej = 0
         per[t] = {"system": system, "target": t, "rows": rows, "seconds": round(end - t0, 3), "errors": errs,
                   "rejected": rej, "requests": len(mine), "concurrent": True, "conc": conc,
-                  "bulk_mb": float(ls.get("bulk_mb", 10)), "clients": res["clients"], "worker_rc": res["rc"],
-                  "prebuilt": bool(multi.prebuilt_of(env, ds, system))}
+                  "bulk_mb": lp["bulk_mb"], "clients": res["clients"], "worker_rc": res["rc"],
+                  "prebuilt": lp["path"] == "prebuilt",
+                  "load_path": {k: v for k, v in lp.items() if k != "prebuilt"}}
     # every ambiguous request (no response, 5xx) and how it was resolved (D-69)
     for w in res["workers"]:
         for pf in w.get("per_file") or []:
@@ -94,7 +96,8 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
             os_after_load(env, nm[key[t]])          # T1 load candidates: e.g. refresh_interval back to its default
             os_http(env).json("POST", "/%s/_refresh" % nm[key[t]], timeout_s=600)
     with open(os.path.join(out_dir, "concurrent-load.json"), "w") as f:
-        json.dump({"wall_s": wall, "targets": per, "setting": ls}, f, indent=1, default=str)
+        json.dump({"wall_s": wall, "targets": per, "setting": ls,
+                   "load_path": {k: v for k, v in lp.items() if k != "prebuilt"}}, f, indent=1, default=str)
     per["_wall_s"] = wall
     return per
 

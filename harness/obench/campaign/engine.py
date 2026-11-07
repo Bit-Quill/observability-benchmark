@@ -340,6 +340,29 @@ class Engine:
             out["sources"] = list(job.loader_from)
         return out
 
+    def loader_env(self, job, frozen) -> dict:
+        """env `loader` of a job from its frozen setting. With the pre-built OS-OPT path, `os_parquet` keeps the
+        Parquet path's own frozen setting (the last loader_from sweep whose OS setting is not pre-built) for a tier
+        that has no pre-built set, e.g. the tier S load of TC-SCL-01 (D-70)."""
+        loader = {}
+        for sysname, key in (("os", "os_procs"), ("ch", "ch_procs")):
+            f = (frozen or {}).get(sysname)
+            if f:
+                loader[key] = int(f["conc"])
+                if sysname == "os":
+                    loader["bulk_mb"] = float(f.get("bulk_mb", 10))
+                    if f.get("prebuilt"):
+                        loader["prebuilt"] = True
+        if loader.get("prebuilt"):
+            for src in job.loader_from:
+                f = (self.state["frozen"].get(src) or {}).get("os")
+                if f and not f.get("prebuilt"):
+                    loader["os_parquet"] = {"os_procs": int(f["conc"]), "bulk_mb": float(f.get("bulk_mb", 10)),
+                                            "from": src}
+        if loader:
+            loader["concurrent_targets"] = True
+        return loader
+
     # ------------------------------------------------------------------ the loop
     def run(self, once=False, poll_s=60):
         self.event(None, "engine_start", "engine started (spec %s, commit tree %s)" % (
@@ -603,17 +626,7 @@ class Engine:
             return self.next_trial(job, js, env)
         cr = ("%s-tune-t%d" % (run, k))[:40]
         frozen = self.frozen_for(job) if job.loader_from else None
-        loader = {}
-        for sysname, key in (("os", "os_procs"), ("ch", "ch_procs")):
-            f = (frozen or {}).get(sysname)
-            if f:
-                loader[key] = int(f["conc"])
-                if sysname == "os":
-                    loader["bulk_mb"] = float(f.get("bulk_mb", 10))
-                    if f.get("prebuilt"):
-                        loader["prebuilt"] = True
-        if loader:
-            loader["concurrent_targets"] = True
+        loader = self.loader_env(job, frozen)
         trial = {"slot": k, "ids": sl["ids"], "conductor_run": cr, "started": iso()}
         # every trial loads into the same round-1 names: the load drops the previous trial's (and the rehearsal's)
         # data first, so one copy of tier M is stored at a time
@@ -1260,17 +1273,7 @@ class Engine:
         else:
             cr = self.conductor_run_id(job, run)
             js["conductor_run"] = cr
-            loader = {}
-            for sysname, key in (("os", "os_procs"), ("ch", "ch_procs")):
-                f = (frozen or {}).get(sysname)
-                if f:
-                    loader[key] = int(f["conc"])
-                    if sysname == "os":
-                        loader["bulk_mb"] = float(f.get("bulk_mb", 10))
-                        if f.get("prebuilt"):
-                            loader["prebuilt"] = True
-            if loader:
-                loader["concurrent_targets"] = True
+            loader = self.loader_env(job, frozen)
             extra = {"loader": loader, "datasets_prebuilt": self.prebuilt_binding(js["account"]), "campaign": {"name": self.spec.name, "job": job.id, "kind": job.kind,
                                                     "scored": job.scored, "round_index": job.round,
                                                     "spec_hash": self.spec.hash, "code_hash": js.get("code_hash"),

@@ -245,6 +245,30 @@ def prebuilt_of(env: dict, ds: dict, system: str) -> dict | None:
     return dict(pb, root=ds["root"].rstrip("/"))
 
 
+def load_path(env: dict, ds: dict, system: str, ls: dict | None = None) -> dict:
+    """Which load path and setting a load of dataset `ds` uses (D-70): {path, conc, bulk_mb, prebuilt, tier}.
+    OS-OPT with `loader.prebuilt`: the pre-built path when the tier has a pre-built set; otherwise the Parquet path
+    at `loader.os_parquet` (the Parquet sweep's frozen setting). Without that fallback a missing set is an error."""
+    ls = ls if ls is not None else (env.get("loader") or {})
+    if system != "os":
+        return {"path": "parquet", "conc": int(ls.get("ch_procs")), "bulk_mb": float(ls.get("bulk_mb", 10)),
+                "prebuilt": None, "tier": ds["tier"]}
+    out = {"path": "parquet", "conc": int(ls.get("os_procs")), "bulk_mb": float(ls.get("bulk_mb", 10)),
+           "prebuilt": None, "tier": ds["tier"]}
+    if not ls.get("prebuilt"):
+        return out
+    pb = ((env.get("datasets") or {}).get(ds["tier"]) or {}).get("prebuilt") or \
+        (env.get("datasets_prebuilt") or {}).get(ds["tier"])
+    if pb:
+        return dict(out, path="prebuilt", prebuilt=dict(pb, root=ds["root"].rstrip("/")))
+    fb = ls.get("os_parquet")
+    if not fb:
+        raise RuntimeError("loader.prebuilt is set but the dataset %s has no pre-built bulk set and the loader "
+                           "setting has no Parquet-path setting (os_parquet)" % ds["tier"])
+    return dict(out, conc=int(fb["os_procs"]), bulk_mb=float(fb.get("bulk_mb", 10)), fallback_from=fb.get("from"),
+                reason="no pre-built set for tier %s" % ds["tier"])
+
+
 def rows_by_file(ds: dict) -> dict:
     """{local file path: rows} from a dataset (context.dataset) manifest."""
     root = (ds.get("root") or "").rstrip("/")
