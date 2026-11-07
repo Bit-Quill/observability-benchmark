@@ -104,3 +104,12 @@ def test_strip_limit_and_empty():
     assert strip_limit("SELECT a FROM t WHERE x LIMIT 1 BY Body LIMIT 50") == "SELECT a FROM t WHERE x"
     assert strip_limit("SELECT a FROM t LIMIT 1 BY K8sPodName, Body\nLIMIT 100") == "SELECT a FROM t"
     assert v({"rule": "sorted_prefix", "key": "t"}, ["resource"], [], ["resource.x"], []) == "match"
+
+
+def test_metric_prefix_and_cal_agree():
+    from obench.qualify.cal import agree
+    eq = {"rule": "exact_set_keys", "metrics": {"dc": "distinct"}}
+    cols = ["dc(`pod`)", "svc"]
+    assert v(eq, cols, [[101, "a"]], cols, [[100, "a"]], ref_cols=cols, ref_rows=[[100, "a"]]) == "approx"
+    assert agree([10.0] * 5, [9.0] * 5, [11.0] * 5)[0]
+    assert agree([10.4] * 5, [10.0] * 5)[0] and not agree([20.0] * 5, [10.0] * 5, [11.0] * 5)[0]

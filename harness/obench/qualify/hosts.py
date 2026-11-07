@@ -17,15 +17,36 @@ from pathlib import Path
 
 from ..env import REPO
 
-QUAL = "/opt/obench/src/infra/deploy/host/qual.py"
+QUAL_DIR = "/tmp/obench-qual"
+QUAL = f"{QUAL_DIR}/qual.py"
+HOST_SCRIPTS = ("qual.py", "facts.py")
+_pushed: set = set()
 PARITY_FIELDS = ("instance_type", "cpu_model", "vendor", "nproc", "threads_per_core", "kernel", "ami", "az", "os",
                  "clocksource")
 
 
-def ssh(env: dict, host: str, cmd: str, timeout: int = 900) -> str:
-    args = ["ssh", "-i", env["intra_key"]["file"], "-o", "StrictHostKeyChecking=accept-new",
-            "-o", "UserKnownHostsFile=/opt/obench/keys/known_hosts", "-o", "ConnectTimeout=10",
-            "-o", "BatchMode=yes", f"{env['ssh']['user']}@{host}", cmd]
+def _opts(env):
+    return ["-i", env["intra_key"]["file"], "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "UserKnownHostsFile=/opt/obench/keys/known_hosts", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes"]
+
+
+def push_scripts(env: dict, host: str) -> None:
+    """Copy this client's probe scripts to the host, so every host runs the same probe code as the client."""
+    if host in _pushed:
+        return
+    ssh(env, host, f"mkdir -p {QUAL_DIR}", push=False)
+    src = [str(REPO / "infra" / "deploy" / "host" / f) for f in HOST_SCRIPTS]
+    p = subprocess.run(["scp", "-q", *_opts(env), *src, f"{env['ssh']['user']}@{host}:{QUAL_DIR}/"],
+                       capture_output=True, text=True, timeout=120)
+    if p.returncode != 0:
+        raise RuntimeError(f"copy to {host}: rc={p.returncode} {p.stderr[-800:]}")
+    _pushed.add(host)
+
+
+def ssh(env: dict, host: str, cmd: str, timeout: int = 900, push: bool = True) -> str:
+    if push:
+        push_scripts(env, host)
+    args = ["ssh", *_opts(env), f"{env['ssh']['user']}@{host}", cmd]
     p = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
     if p.returncode != 0:
         raise RuntimeError(f"ssh {host}: rc={p.returncode} {p.stderr[-800:]}")
