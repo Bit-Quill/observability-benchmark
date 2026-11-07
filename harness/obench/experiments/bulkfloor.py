@@ -22,7 +22,8 @@ from pathlib import Path
 from .common import NodeSampler, linfit, pct, save, summarize_nodes
 
 MB = 1024 * 1024
-FILTER = "filter_path=took,errors,items.*.error.type"
+# pre-encoded: the signer and the HTTP layer must see the same query string (`,` and `*` escaped)
+FILTER = "filter_path=took%2Cerrors%2Citems.%2A.error.type"
 
 
 def build_bodies(data_dir: str, out: Path, sizes_mb: list, n_bodies: int = 8, max_docs: int = 400_000) -> dict:

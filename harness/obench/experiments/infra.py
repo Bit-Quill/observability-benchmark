@@ -49,7 +49,8 @@ def host_exp_policy(env: dict) -> dict:
         {"Effect": "Allow", "Action": ["es:ESHttpGet", "es:ESHttpPost", "es:ESHttpPut", "es:ESHttpDelete",
                                        "es:ESHttpHead"], "Resource": [dom, dom + "/*"]},
         {"Effect": "Allow", "Action": ["es:DescribeDomain"], "Resource": dom},
-        {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload"],
+        # ClickHouse BACKUP writes and removes a .lock object in its destination
+        {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"],
          "Resource": f"arn:aws:s3:::{b}/{p}/*"},
         {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": f"arn:aws:s3:::{b}"}]}
 
