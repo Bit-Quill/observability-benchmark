@@ -72,7 +72,7 @@ rehearsal stack after its round 1, and the two T1 rounds run in parallel on two 
 | # | Risk | Likelihood / impact | Mitigation |
 |---|---|---|---|
 | R1 | OR2 processor not Graviton4 (r8g class), or never confirmed | M / H | mapping table ready: if OR2 differs, CH moves to the matching EC2 family; if unknown, the report states "assumed" |
-| R2 | OS-OPT service software update during runs | L / H | `AutoSoftwareUpdateEnabled=false`, off-peak window outside runs, G-01 per unit, split runs if an update is forced |
+| R2 | OS-OPT service software update during runs | L / H | `AutoSoftwareUpdateEnabled=false`; the campaign engine reads ServiceSoftwareOptions on every poll and halts a job's scoring when an update is scheduled inside its window (D-59); G-01 per unit; a rerun of a halted round is a full reload (D-57) |
 | R3 | OS-OPT bulk ingest of 2B rows much slower than the assumed 3.7 h | M / M | the schedule is re-estimated after the first M-tier load (D-36); fallback: rounds 2-3 reuse round 1's load with a stated limitation, or M at 500M + 500M |
 | R4 | Query texts fail or answers differ (PPL limits, joins, percentiles, distinct) | M / M | 21 of 36 catalog queries use forms that matched on tier S (pilot E4); approximate aggregates checked against an exact reference with pre-registered tolerances (D-25); the other 15 are checked first in TC-VAL-01; exclusions reported in TC-CAP-01 |
 | R5 | The reboot-based cold protocol fails G-16, or a reboot cycle takes much longer than 30 min | M / M | if G-16 fails, TC-SER-03 is not run and first-run stays the non-hot measure (D-19); if cycles are slow, the cold query set shrinks and the 2 rounds stay |
