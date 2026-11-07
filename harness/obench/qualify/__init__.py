@@ -56,6 +56,10 @@ def run(env: dict, test_id: str, system: str, params: dict, out_dir: str) -> dic
         from .template_retest import retest
         r = retest(env, out_dir, params.get("dataset", "samples/XS-sortbug-repro"))
         return {"status": "pass", "reported_not_blocking": True, **r}
+    elif test_id == "G-17":
+        from .invariants import run as g17
+        tier = params.get("tier") or "S"
+        r = g17(env, out_dir, ((env.get("datasets") or {}).get(tier) or {}).get("pools"))
     elif test_id == "G-18":
         from .g18 import check
         r = check()

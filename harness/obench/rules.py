@@ -84,6 +84,12 @@ def _canon(v):
 def align(a: dict, b: dict):
     """Rows of b reordered to a's column order. Returns (columns, rows_a, rows_b) or raises ValueError."""
     ca, cb = list(a.get("columns") or []), list(b.get("columns") or [])
+    if set(ca) != set(cb) and (not a.get("rows") or not b.get("rows")):
+        # an empty PPL answer cannot expand object columns into dotted names; with no rows on one side the
+        # column names carry no information, so the rule decides on the row counts
+        if not a.get("rows"):
+            return cb, [], [list(r) for r in (b.get("rows") or [])]
+        return ca, [list(r) for r in (a.get("rows") or [])], []
     if set(ca) != set(cb):
         raise ValueError("columns differ: only os %s, only ch %s" % (sorted(set(ca) - set(cb)), sorted(set(cb) - set(ca))))
     idx = [cb.index(c) for c in ca]
