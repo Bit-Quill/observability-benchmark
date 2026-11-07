@@ -40,7 +40,7 @@ queries:
     window: 6h
     selectivity: low
     params: [window, service]
-    translation: verified
+    translation: provisional
     probe: S2
     ppl: |
       source=${os_logs}
@@ -220,7 +220,7 @@ queries:
     window: 15m
     selectivity: "very low"
     params: [window, pod]
-    translation: verified
+    translation: provisional
     probe: none (not probed; same form as S5 on a promoted keyword column)
     ppl: |
       source=${os_logs}

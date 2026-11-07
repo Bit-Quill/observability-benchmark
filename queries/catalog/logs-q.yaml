@@ -55,7 +55,7 @@ queries:
     window: 15m
     selectivity: high (access logs are about a third of records)
     params: [window]
-    translation: provisional
+    translation: verified
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | where match_phrase(body, 'logtype=ws:access') | stats count() as requests
     clickhouse_sql: |
@@ -127,7 +127,7 @@ queries:
     window: 15m
     selectivity: high
     params: [window]
-    translation: provisional
+    translation: verified
     risk: "timechart (experimental since 3.3): default limit=10 with an OTHER series; zero-filled buckets; output shape fixed in E10"
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | timechart span=1m count() by severityText
@@ -172,7 +172,7 @@ queries:
     window: 15m
     selectivity: high
     params: [window]
-    translation: provisional
+    translation: verified
     risk: "table (experimental since 3.3); like() on a keyword"
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and `attributes.logtype` = "access"
@@ -257,7 +257,7 @@ queries:
     window: 15m
     selectivity: high
     params: [window]
-    translation: provisional
+    translation: verified
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | where match_phrase(body, 'logtype=ws:access') | head 50
     clickhouse_sql: |
@@ -284,7 +284,7 @@ queries:
     window: 15m
     selectivity: high
     params: [window, os_size_limit]
-    translation: verified
+    translation: provisional
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | sort - `@timestamp`
     clickhouse_sql: |
@@ -340,7 +340,7 @@ queries:
     window: 15m
     selectivity: medium
     params: [window]
-    translation: provisional
+    translation: verified
     risk: "search-command wildcard on a keyword; rex; unused rex outputs (uri, useragent)"
     ppl: |
       source = ${os_qlogs} attributes.cluster.region=us-east-* | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | rex field=body "logtype=(?<logtype>[^\s]+)" | rex field=body "http_status=(?<httpstatus>\d+)" | rex field=body "uri=\"(?<uri>[^\"]+)\"" | rex field=body "user_agent=\"(?<useragent>[^\"]+)\"" | where LIKE(logtype, 'ws:access') | stats count() as cnt by httpstatus, span(`@timestamp`, 1m)
@@ -357,7 +357,7 @@ queries:
     window: 15m
     selectivity: medium
     params: [window]
-    translation: provisional
+    translation: verified
     risk: "search-command equality on a keyword; rex"
     ppl: |
       source = ${os_qlogs} attributes.cluster.region='us-east-1' | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | where match_phrase(body, 'logtype=ws:access') | rex field=body "http_status=(?<httpstatus>\d+)" | rex field=body "uri=\"(?<uri>[^\"]+)\"" | rex field=body "user_agent=\"(?<useragent>[^\"]+)\"" | rex field=body "true_client_ip=(?<trueclientip>[^\s]+)" | stats dc(trueclientip) as unique_users
@@ -415,7 +415,7 @@ queries:
     window: 15m
     selectivity: high
     params: [window]
-    translation: provisional
+    translation: verified
     risk: "eventstats (experimental since 3.1) over every row of the window"
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eventstats count() as pod_total by resource.attributes.k8s.pod.name | where pod_total > 1000 | dedup resource.attributes.k8s.pod.name | sort - pod_total | head 20
