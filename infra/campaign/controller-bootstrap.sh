@@ -39,6 +39,8 @@ Environment=PATH=$H/venv/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=$H/venv/bin/python -m obench.cli campaign run --spec $H/src/campaigns/headline-v1.yaml --bindings $H/bindings.yaml
 Restart=on-failure
 RestartSec=30
+# deploys, teardowns and archive copies run as detached children: a restart of the engine must not kill them
+KillMode=process
 StandardOutput=append:$H/logs/engine.log
 StandardError=append:$H/logs/engine.log
 [Install]
