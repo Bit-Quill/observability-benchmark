@@ -41,8 +41,7 @@ it. The pilot recorded no performance numbers.
 | `harness/` | `obench` CLI, conductor, driver, loaders, telemetry (to be built, design.md) |
 | `report/` | report builder (to be built; same HTML pattern as the mock report) |
 | `tools/mockup/` | generator of the mock report |
-| `deploy/` | one-command environment (`up.sh`, `down.sh`) and Mission Control deploy and allowlist scripts |
-| `mission-control/` | Mission Control dashboard app (React, Cloudscape) and its gate checks |
+| `tools/workloads_appendix.py` | generator of the workloads appendix (Appendix A in [docs/workloads.md](docs/workloads.md), Appendices B and C in [docs/workloads-appendix.md](docs/workloads-appendix.md)) from the catalog, plans, schemas and `samples/appendix/`; `--check` fails when they are out of date |
 
 ## Quick start (one command)
 

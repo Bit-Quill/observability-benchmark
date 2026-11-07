@@ -6,7 +6,10 @@ names of the persona suites are the `obench` naming of [data-generation.md](data
 Q uses the field names of its own mapping (section 2.2, D-38). Each catalog entry names its probe
 counterpart in [queries/probe/](../queries/probe/) (21 probes, run on both engines on tier S in the pilot,
 [pilot report](pilot/pilot-report.md) E4) and uses the form that worked there; entries without a probe counterpart are
-marked "not probed" and are the first ones checked in TC-VAL-01.
+marked "not probed" and are the first ones checked in TC-VAL-01. What exactly runs is generated from these files by
+`tools/workloads_appendix.py`: the data in [Appendix A](#appendix-a-data-schemas-one-canonical-row-preview-literal-pools)
+below, every query text (template and rendered) with a short answer preview and every test's requests in
+[workloads-appendix.md](workloads-appendix.md).
 
 ## 1. Personas
 
@@ -107,7 +110,7 @@ window ending at a rotated offset; the window is the only literal, so hot iterat
 | QA8 | dashboard | Distinct pods | distinct | distinct | Q | |
 | QA9 | dashboard | Distinct pods per service | grouped distinct | exact_set_keys + distinct | Q | |
 | QA10 | alerting | HTTP status class shares | conditional sums | float_abs | Q, D-OPS, alerts | `table` |
-| QA11 | alerting | Error rate per namespace | phrase in `eval` | exact_set_keys | Q, alerts | `match_phrase` inside `eval` |
+| QA11 | alerting | Error rate per namespace | phrase in `eval` | exact_set_keys | Q, alerts | `match_phrase` inside `eval`; unsupported on OS-OPT as written (D-47) |
 | QA12 | alerting | Severity buckets | nested `IF` | exact_set | Q, D-OPS, alerts | |
 | QB1 | investigation | Newest 50 ERROR logs | sorted rows | sorted_prefix | Q | |
 | QB2 | investigation | Any 10 logs | unsorted head | any_n | Q | |
@@ -119,7 +122,7 @@ window ending at a rotated offset; the window is the only literal, so hot iterat
 | QB8 | investigation | ERROR logs by first word | `rex` + group | exact_set | Q | `rex` |
 | QB9 | investigation | Status per minute, us-east regions | 4 x `rex`, wildcard search | exact_set | Q | `rex`; `search` wildcard |
 | QB10 | investigation | Distinct client IPs, us-east-1 | 4 x `rex` + distinct | distinct | Q | `rex` |
-| QB11 | investigation | Count by JSON LOG_LEVEL | `spath` on every row | exact_set | Q | `spath` |
+| QB11 | investigation | Count by JSON LOG_LEVEL | `spath` on every row | exact_set | Q | `spath`; unsupported on OS-OPT as written (D-47) |
 | QB12 | investigation | One ERROR log per pod | `dedup` + head | any_n (distinct pod) | Q | |
 | QB13 | investigation | Any 50 distinct bodies | `dedup` on text | any_n (distinct body) | Q | `dedup` on `text` |
 | QB14 | investigation | Busiest pods, sample row | `eventstats` + dedup + top-N | topn_ties | Q | `eventstats` |
@@ -189,11 +192,15 @@ Dashboards for TC-DSH-01 (all panels of a dashboard are sent at once on each ref
 | D-OPS | QA1, QA3, QA6, QA7, QA10, QA12, S1, S2 | dashboard p99 <= 2 s |
 | D-APM | A1, A2, A6, A8, A12 | dashboard p99 <= 2 s |
 
-Alert templates for TC-ALR-01: QA1, QA2, QA10, QA11, QA12 (window only) and S1, S9, A6 (one rule per service).
+Alert templates for TC-ALR-01: QA1, QA2, QA10, QA12 (window only) and S1, S9, A6 (one rule per service). QA11 is
+unsupported on OS-OPT as written and is listed in TC-CAP-01 instead (D-47).
 
 Arrivals are open-loop Poisson with a seeded generator; each request draws its query by weight and its literals by
 the rotation rule, the same sequence on both engines. The SLOs are proposals for review; they decide only where the
 "max rate at SLO" is read, every step is published.
+
+The throughput post-plan (D-71) uses the same mixes and arrival rule. TC-CON-05 sweeps M-MIX while a steady ingest writes scratch targets at 25%, 50% and 75% of the lower TC-ING-01 rate of the round; TC-HOLD-01 holds the knee of M-SRE, M-APM, M-MIX and M-Q (and of M-MIX at the 50% write level) for 20 min; TC-PEAK-01 extends the M-SRE, M-APM, M-MIX and M-Q sweeps past 150% without a latency target. Literals keep rotating by the `sweep` purpose, so the extra minutes do not repeat earlier requests. What each test sends:
+[workloads-appendix.md](workloads-appendix.md#c2-throughput-post-plan-d-71).
 
 ## 5. What is not in the workload, and why
 
@@ -206,3 +213,334 @@ the rotation rule, the same sequence on both engines. The SLOs are proposals for
 | Queries or tables using non-GA ClickHouse features (e.g. a text index if it is not `Production` tier in 26.10) | results must describe supported configurations (G-11); the pilot tables and query settings use only `Production`-tier settings (pilot E7) |
 | Exact percentile and distinct functions as timed queries | no exact variant was found on OS-OPT (pilot E4); timing exact functions on one side only would compare different work |
 | PPL `lookup`, `timechart`, SQL `MINUS`, `FILTER (WHERE ...)` | fail on OS-OPT as tested (pilot E4); listed in TC-CAP-01 |
+
+<!-- BEGIN GENERATED APPENDIX -->
+<!-- Generated by tools/workloads_appendix.py; do not edit. Check: python3 tools/workloads_appendix.py --check -->
+
+## Appendix A. Data: schemas, one canonical row, preview, literal pools
+
+Generated by `tools/workloads_appendix.py` from `schemas/`, `queries/catalog/params.yaml`,
+`samples/M.pools.json` and `samples/appendix/rows-XS.json` (tier XS, seed 42, files checked against
+`samples/xs/manifest.json`). Do not edit by hand: run the tool. The exact query texts and what each test
+sends are in [workloads-appendix.md](workloads-appendix.md) (Appendices B and C), kept in their own file
+because they are longer than the rest of this document.
+
+### A.1 Schemas
+
+One logical row, three physical layouts. The canonical Parquet column (generator output) is the source of
+every value; the OS-OPT documents and the ClickHouse rows are built from it without transformation other
+than names and the timestamp text form (section 4 of [data-generation.md](data-generation.md)).
+
+#### Logs: `obench-logs-index.json` (OS-OPT) and `otel_logs.sql` (ClickHouse)
+
+| Parquet column | Parquet type | OS-OPT field type | ClickHouse column | Meaning |
+|---|---|---|---|---|
+| `row_id` | `uint64` | `long` | `RowId UInt64` | global row position per signal; rows are in timestamp order (identity checks, tie-breaks) |
+| `timestamp` | `timestamp[ns, tz=UTC]` | `date_nanos` | `Timestamp DateTime64(9, 'UTC')` | event time (log) or span start, UTC, inside the fixed 7-day window ending 2026-01-08T00:00:00Z |
+| `observed_timestamp` | `timestamp[ns, tz=UTC]` | `date_nanos` | `ObservedTimestamp DateTime64(9, 'UTC')` | collector observation time of the log record |
+| `trace_id` | `string` | `keyword` | `TraceId String` | keyed-hash trace id; empty for logs without trace context |
+| `span_id` | `string` | `keyword` | `SpanId String` | keyed-hash span id |
+| `trace_flags` | `uint8` | `integer` | `TraceFlags UInt8` | W3C trace flags |
+| `severity_text` | `string` | `keyword (low_cardinality: true)` | `SeverityText LowCardinality(String)` | severity text as the service writes it |
+| `severity_number` | `uint8` | `integer` | `SeverityNumber UInt8` | OTel severity number: WARN 13-16, ERROR 17-20, 0 unset |
+| `service_name` | `string` | `keyword (low_cardinality: true)` | `ServiceName LowCardinality(String)` | service.name resource attribute (promoted) |
+| `service_version` | `string` | `keyword (low_cardinality: true)` | `ServiceVersion LowCardinality(String)` | service.version (promoted; includes the bad-release version) |
+| `host_name` | `string` | `keyword (low_cardinality: true)` | `HostName LowCardinality(String)` | host.name (promoted) |
+| `k8s_namespace_name` | `string` | `keyword (low_cardinality: true)` | `K8sNamespaceName LowCardinality(String)` | k8s.namespace.name (promoted) |
+| `k8s_pod_name` | `string` | `keyword` | `K8sPodName LowCardinality(String)` | k8s.pod.name (promoted; pods churn) |
+| `session_id` | `string` | `keyword` | `SessionId String` | session id (4 traces per session) |
+| `user_id` | `string` | `keyword` | `UserId String` | user id (log-uniform draw from the tier's user population) |
+| `cluster_region` | `string` | `keyword (low_cardinality: true)` | `ClusterRegion LowCardinality(String)` | cluster region (suite Q attribute) |
+| `logtype` | `string` | `keyword (low_cardinality: true)` | `LogType LowCardinality(String)` | log type (suite Q attribute) |
+| `http_status` | `string` | `keyword (low_cardinality: true)` | `HttpStatus LowCardinality(String)` | HTTP status of access-log lines (suite Q attribute) |
+| `body` | `string` | `text` | `Body String` | log body: access line, two JSON styles or plain text, with planted terms |
+| `scope_name` | `string` | `keyword` | `ScopeName String` | instrumentation scope name |
+| `scope_version` | `string` | `keyword` | `ScopeVersion LowCardinality(String)` | instrumentation scope version |
+| `resource_attributes` | `map<string, string ('resource_attributes')>` | `flat_object` | `ResourceAttributes Map(LowCardinality(String), String)` | all resource attributes |
+| `log_attributes` | `map<string, string ('log_attributes')>` | `flat_object` | `LogAttributes Map(LowCardinality(String), String)` | all log record attributes |
+
+- OS-OPT index settings: `index.sort.field` = `["service_name", "timestamp"]`; `index.sort.order` = `["asc", "desc"]`; `index.parquet.bloom_filter_enabled.field` = `["trace_id"]`; `index.parquet.bloom_filter_enabled.value` = `[true]`. At creation the loader adds `index.number_of_shards` = the number of data nodes and `index.number_of_replicas` = the topology's replica count (0 in the headline topology); `dynamic` is `strict`.
+- ClickHouse: `ENGINE = MergeTree`, `PARTITION BY toDate(Timestamp)`, `ORDER BY (ServiceName, toDateTime(Timestamp), Timestamp)`, `SETTINGS index_granularity = 8192`; skip indexes: `idx_trace_id TraceId TYPE bloom_filter(0.001) GRANULARITY 1`; `idx_res_attr_key mapKeys(ResourceAttributes) TYPE bloom_filter(0.01) GRANULARITY 1`; `idx_log_attr_key mapKeys(LogAttributes) TYPE bloom_filter(0.01) GRANULARITY 1`; `idx_body Body TYPE tokenbf_v1(32768, 3, 0) GRANULARITY 8`. Created as `<db>.otel_logs_local` on every node plus a `Distributed` table over it, sharded by `cityHash64(TraceId)`.
+
+#### Spans: `obench-spans-index.json` (OS-OPT) and `otel_spans.sql` (ClickHouse)
+
+| Parquet column | Parquet type | OS-OPT field type | ClickHouse column | Meaning |
+|---|---|---|---|---|
+| `row_id` | `uint64` | `long` | `RowId UInt64` | global row position per signal; rows are in timestamp order (identity checks, tie-breaks) |
+| `timestamp` | `timestamp[ns, tz=UTC]` | `date_nanos` | `Timestamp DateTime64(9, 'UTC')` | event time (log) or span start, UTC, inside the fixed 7-day window ending 2026-01-08T00:00:00Z |
+| `trace_id` | `string` | `keyword` | `TraceId String` | keyed-hash trace id; empty for logs without trace context |
+| `span_id` | `string` | `keyword` | `SpanId String` | keyed-hash span id |
+| `parent_span_id` | `string` | `keyword` | `ParentSpanId String` | parent span id; empty for the root span |
+| `trace_state` | `string` | `keyword` | `TraceState String` | W3C trace state as captured |
+| `span_name` | `string` | `keyword` | `SpanName LowCardinality(String)` | span name |
+| `span_kind` | `string` | `keyword (low_cardinality: true)` | `SpanKind LowCardinality(String)` | Server, Client, Internal, Producer or Consumer |
+| `service_name` | `string` | `keyword (low_cardinality: true)` | `ServiceName LowCardinality(String)` | service.name resource attribute (promoted) |
+| `service_version` | `string` | `keyword (low_cardinality: true)` | `ServiceVersion LowCardinality(String)` | service.version (promoted; includes the bad-release version) |
+| `host_name` | `string` | `keyword (low_cardinality: true)` | `HostName LowCardinality(String)` | host.name (promoted) |
+| `k8s_pod_name` | `string` | `keyword` | `K8sPodName LowCardinality(String)` | k8s.pod.name (promoted; pods churn) |
+| `session_id` | `string` | `keyword` | `SessionId String` | session id (4 traces per session) |
+| `user_id` | `string` | `keyword` | `UserId String` | user id (log-uniform draw from the tier's user population) |
+| `duration_ns` | `int64` | `long` | `Duration Int64` | span duration in nanoseconds |
+| `status_code` | `string` | `keyword (low_cardinality: true)` | `StatusCode LowCardinality(String)` | Ok, Error or Unset |
+| `status_message` | `string` | `keyword` | `StatusMessage String` | span status message |
+| `http_route` | `string` | `keyword` | `HttpRoute LowCardinality(Nullable(String))` | http.route of the span; null when the span has no route |
+| `http_status_code` | `int32` | `integer` | `HttpStatusCode Nullable(Int32)` | HTTP response status code; null when not an HTTP span |
+| `scope_name` | `string` | `keyword` | `ScopeName String` | instrumentation scope name |
+| `scope_version` | `string` | `keyword` | `ScopeVersion LowCardinality(String)` | instrumentation scope version |
+| `resource_attributes` | `map<string, string ('resource_attributes')>` | `flat_object` | `ResourceAttributes Map(LowCardinality(String), String)` | all resource attributes |
+| `span_attributes` | `map<string, string ('span_attributes')>` | `flat_object` | `SpanAttributes Map(LowCardinality(String), String)` | all span attributes |
+| `events` | `list<element: struct<time: timestamp[ns, tz=UTC], name: s...` | `nested {time date_nanos, name keyword, attributes flat_object}` | `Events Array(Tuple(time DateTime64(9, 'UTC'), name String, attributes Map(String, String)))` | span events (time, name, attributes) |
+
+- OS-OPT index settings: `index.sort.field` = `["service_name", "timestamp"]`; `index.sort.order` = `["asc", "desc"]`; `index.parquet.bloom_filter_enabled.field` = `["trace_id"]`; `index.parquet.bloom_filter_enabled.value` = `[true]`. At creation the loader adds `index.number_of_shards` = the number of data nodes and `index.number_of_replicas` = the topology's replica count (0 in the headline topology); `dynamic` is `strict`.
+- ClickHouse: `ENGINE = MergeTree`, `PARTITION BY toDate(Timestamp)`, `ORDER BY (ServiceName, SpanName, toDateTime(Timestamp))`, `SETTINGS index_granularity = 8192`; skip indexes: `idx_trace_id TraceId TYPE bloom_filter(0.001) GRANULARITY 1`; `idx_res_attr_key mapKeys(ResourceAttributes) TYPE bloom_filter(0.01) GRANULARITY 1`; `idx_span_attr_key mapKeys(SpanAttributes) TYPE bloom_filter(0.01) GRANULARITY 1`; `idx_duration Duration TYPE minmax GRANULARITY 1`. Created as `<db>.otel_spans_local` on every node plus a `Distributed` table over it, sharded by `cityHash64(TraceId)`.
+
+#### Suite Q logs: `obench-qlogs-index.json` (OS-OPT only)
+
+The same log rows a second time, with the field names of the suite Q query set's own mapping. ClickHouse serves suite Q from `otel_logs`. Settings: `index.number_of_shards` = `3`; `index.number_of_replicas` = `0`; no index sort.
+
+| Field | Type | Parquet column |
+|---|---|---|
+| `@timestamp` | `date` | `timestamp` |
+| `severityText` | `keyword` | `severity_text` |
+| `severityNumber` | `integer` | `severity_number` |
+| `body` | `text` | `body` |
+| `resource.attributes.service.name` | `keyword` | `service_name` |
+| `resource.attributes.k8s.namespace.name` | `keyword` | `k8s_namespace_name` |
+| `resource.attributes.k8s.pod.name` | `keyword` | `k8s_pod_name` |
+| `attributes.cluster.region` | `keyword` | `cluster_region` |
+| `attributes.logtype` | `keyword` | `logtype` |
+| `attributes.http_status` | `keyword` | `http_status` |
+| `row_id` | `long` | `row_id` |
+
+### A.2 One canonical row per dataset
+
+From `logs/part-000000.parquet` (sha256 `807cb33ca7cd8d02`) and `spans/part-000000.parquet` (sha256 `d1cb78b6001e8cb5`) of tier XS, seed 42, generator obgen 0.2.0. The OS-OPT lines are the bulk lines the loader sends for that row (document built by the loader's own document function); the ClickHouse row is the Parquet row that `INSERT ... FORMAT Parquet` reads, shown as JSON keyed by ClickHouse column. Strings longer than 400 characters would be cut and marked; none is in these rows.
+
+<details>
+<summary><b>logs</b>: canonical row (OS-OPT bulk lines, ClickHouse row)</summary>
+
+Row `row_id = 0`.
+
+OS-OPT `obench-logs-r1`, Parquet path (`POST /_bulk`): action line, then source line
+
+```json
+{"index": {"_index": "obench-logs-r1"}}
+{"row_id":0,"timestamp":"2026-01-01T00:00:02.792000000Z","observed_timestamp":"2026-01-01T00:00:02.792000000Z","trace_id":"0ddf2a58ad3b18c758e49ee226707a4f","span_id":"087836c1a1bc5ee8","trace_flags":0,"severity_text":"","severity_number":0,"service_name":"frontend-proxy","service_version":"3.1.0","host_name":"node-000","k8s_namespace_name":"shop-edge","k8s_pod_name":"frontend-proxy-z47t45pfhv-e07kg","session_id":"a3a4fe3eab36026d","user_id":"u172","cluster_region":"ap-southeast-2","logtype":"access","http_status":"200","body":"logtype=ws:access http_status=200 method=GET uri=\"/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d\" bytes=374 duration_ms=8 user_agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.4609.32 Safari/537.36\" true_client_ip=102.72.224.2 request_id=64672460559d9a13","scope_name":"","scope_version":"","resource_attributes":{"cloud.region":"ap-southeast-2","deployment.environment.name":"bench","host.arch":"arm64","host.name":"node-000","k8s.cluster.name":"shop-ap-southeast-2","k8s.deployment.name":"frontend-proxy","k8s.namespace.name":"shop-edge","k8s.node.name":"node-000","k8s.pod.name":"frontend-proxy-z47t45pfhv-e07kg","os.description":"Linux f62f3f93a75e 7.0.0-1014-aws #14~24.04.1-Ubuntu SMP PREEMPT Fri Sep 18 21:50:22 UTC 2026 aarch64","os.type":"linux","service.criticality":"critical","service.instance.id":"frontend-proxy-z47t45pfhv-e07kg","service.name":"frontend-proxy","service.namespace":"opentelemetry-demo","service.version":"3.1.0","telemetry.sdk.language":"cpp","telemetry.sdk.name":"envoy","telemetry.sdk.version":"b579d07d3ad7ee11d32b105e91a5a39ad24718d7/1.39.1/Clean/RELEASE/BoringSSL"},"log_attributes":{"destination.address":"172.18.0.22","event.name":"proxy.access","server.address":"172.18.0.24:8080","source.address":"172.18.0.23","upstream.cluster":"frontend","upstream.host":"172.18.0.22:8080","user_agent.original":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/149.0.0.0 Safari/537.36","url.full":"http://frontend-proxy:8080/_next/static/chunks/3e712z4qjmeoq.js","url.path":"/_next/static/chunks/3e712z4qjmeoq.js","url.query":"-","url.template":"-"}}
+```
+
+Pre-built path (`POST /obench-logs-r1/_bulk`): the action line is `{"index":{}}`, the source line is the same.
+
+OS-OPT `obench-qlogs-r1`, Parquet path (`POST /_bulk`): action line, then source line
+
+```json
+{"index": {"_index": "obench-qlogs-r1"}}
+{"row_id":0,"@timestamp":"2026-01-01T00:00:02.792Z","severityText":"","severityNumber":0,"body":"logtype=ws:access http_status=200 method=GET uri=\"/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d\" bytes=374 duration_ms=8 user_agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.4609.32 Safari/537.36\" true_client_ip=102.72.224.2 request_id=64672460559d9a13","resource.attributes.service.name":"frontend-proxy","resource.attributes.k8s.namespace.name":"shop-edge","resource.attributes.k8s.pod.name":"frontend-proxy-z47t45pfhv-e07kg","attributes.cluster.region":"ap-southeast-2","attributes.logtype":"access","attributes.http_status":"200"}
+```
+
+Pre-built path (`POST /obench-qlogs-r1/_bulk`): the action line is `{"index":{}}`, the source line is the same.
+
+ClickHouse `obench_r1.otel_logs` (the INSERT reads this row from the Parquet file):
+
+```json
+{
+ "RowId": 0,
+ "Timestamp": "2026-01-01T00:00:02.792000000Z",
+ "ObservedTimestamp": "2026-01-01T00:00:02.792000000Z",
+ "TraceId": "0ddf2a58ad3b18c758e49ee226707a4f",
+ "SpanId": "087836c1a1bc5ee8",
+ "TraceFlags": 0,
+ "SeverityText": "",
+ "SeverityNumber": 0,
+ "ServiceName": "frontend-proxy",
+ "ServiceVersion": "3.1.0",
+ "HostName": "node-000",
+ "K8sNamespaceName": "shop-edge",
+ "K8sPodName": "frontend-proxy-z47t45pfhv-e07kg",
+ "SessionId": "a3a4fe3eab36026d",
+ "UserId": "u172",
+ "Body": "logtype=ws:access http_status=200 method=GET uri=\"/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d\" bytes=374 duration_ms=8 user_agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.4609.32 Safari/537.36\" true_client_ip=102.72.224.2 request_id=64672460559d9a13",
+ "ScopeName": "",
+ "ScopeVersion": "",
+ "ResourceAttributes": {
+  "cloud.region": "ap-southeast-2",
+  "deployment.environment.name": "bench",
+  "host.arch": "arm64",
+  "host.name": "node-000",
+  "k8s.cluster.name": "shop-ap-southeast-2",
+  "k8s.deployment.name": "frontend-proxy",
+  "k8s.namespace.name": "shop-edge",
+  "k8s.node.name": "node-000",
+  "k8s.pod.name": "frontend-proxy-z47t45pfhv-e07kg",
+  "os.description": "Linux f62f3f93a75e 7.0.0-1014-aws #14~24.04.1-Ubuntu SMP PREEMPT Fri Sep 18 21:50:22 UTC 2026 aarch64",
+  "os.type": "linux",
+  "service.criticality": "critical",
+  "service.instance.id": "frontend-proxy-z47t45pfhv-e07kg",
+  "service.name": "frontend-proxy",
+  "service.namespace": "opentelemetry-demo",
+  "service.version": "3.1.0",
+  "telemetry.sdk.language": "cpp",
+  "telemetry.sdk.name": "envoy",
+  "telemetry.sdk.version": "b579d07d3ad7ee11d32b105e91a5a39ad24718d7/1.39.1/Clean/RELEASE/BoringSSL"
+ },
+ "LogAttributes": {
+  "destination.address": "172.18.0.22",
+  "event.name": "proxy.access",
+  "server.address": "172.18.0.24:8080",
+  "source.address": "172.18.0.23",
+  "upstream.cluster": "frontend",
+  "upstream.host": "172.18.0.22:8080",
+  "user_agent.original": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/149.0.0.0 Safari/537.36",
+  "url.full": "http://frontend-proxy:8080/_next/static/chunks/3e712z4qjmeoq.js",
+  "url.path": "/_next/static/chunks/3e712z4qjmeoq.js",
+  "url.query": "-",
+  "url.template": "-"
+ },
+ "ClusterRegion": "ap-southeast-2",
+ "LogType": "access",
+ "HttpStatus": "200"
+}
+```
+
+</details>
+
+<details>
+<summary><b>spans</b>: canonical row (OS-OPT bulk lines, ClickHouse row)</summary>
+
+Row `row_id = 101`.
+
+OS-OPT `obench-spans-r1`, Parquet path (`POST /_bulk`): action line, then source line
+
+```json
+{"index": {"_index": "obench-spans-r1"}}
+{"row_id":101,"timestamp":"2026-01-01T00:24:11.125552814Z","trace_id":"aeee7704c8da1dc7f3ecd31e82218421","span_id":"bf22bcb11e5d6782","parent_span_id":"dc1acb604d391ff2","trace_state":"","span_name":"POST /oteldemo.CartService/GetCart","span_kind":"Server","service_name":"cart","service_version":"3.1.0","host_name":"node-006","k8s_pod_name":"cart-urfu1i16bs-h7iz2","session_id":"c572ec91742069f9","user_id":"u239","duration_ns":329200,"status_code":"Unset","status_message":"","scope_name":"Microsoft.AspNetCore","scope_version":"","resource_attributes":{"cloud.region":"eu-west-1","deployment.environment.name":"bench","host.arch":"arm64","host.name":"node-006","k8s.cluster.name":"shop-eu-west-1","k8s.deployment.name":"cart","k8s.namespace.name":"shop-orders","k8s.node.name":"node-006","k8s.pod.name":"cart-urfu1i16bs-h7iz2","os.description":"Linux f62f3f93a75e 7.0.0-1014-aws #14~24.04.1-Ubuntu SMP PREEMPT Fri Sep 18 21:50:22 UTC 2026 aarch64","os.type":"linux","service.criticality":"high","service.instance.id":"cart-urfu1i16bs-h7iz2","service.name":"cart","service.namespace":"opentelemetry-demo","service.version":"3.1.0","telemetry.sdk.language":"dotnet","telemetry.sdk.name":"opentelemetry","telemetry.sdk.version":"1.18.0"},"span_attributes":{"http.request.method":"POST","server.address":"cart","server.port":"7070","user_agent.original":"grpc-node-js/1.14.4","url.scheme":"http","url.path":"/oteldemo.CartService/GetCart","network.protocol.version":"2","grpc.method":"/oteldemo.CartService/GetCart","user.id":"","demo.cart.items.count":"0","grpc.status_code":"0","http.route":"/oteldemo.CartService/GetCart","http.response.status_code":"200"},"http_route":"/oteldemo.CartService/GetCart","http_status_code":200,"events":[{"time":"2026-01-01T00:24:11.125608914Z","name":"Fetch cart","attributes":{}}]}
+```
+
+Pre-built path (`POST /obench-spans-r1/_bulk`): the action line is `{"index":{}}`, the source line is the same.
+
+ClickHouse `obench_r1.otel_spans` (the INSERT reads this row from the Parquet file):
+
+```json
+{
+ "RowId": 101,
+ "Timestamp": "2026-01-01T00:24:11.125552814Z",
+ "TraceId": "aeee7704c8da1dc7f3ecd31e82218421",
+ "SpanId": "bf22bcb11e5d6782",
+ "ParentSpanId": "dc1acb604d391ff2",
+ "TraceState": "",
+ "SpanName": "POST /oteldemo.CartService/GetCart",
+ "SpanKind": "Server",
+ "ServiceName": "cart",
+ "ServiceVersion": "3.1.0",
+ "HostName": "node-006",
+ "K8sPodName": "cart-urfu1i16bs-h7iz2",
+ "SessionId": "c572ec91742069f9",
+ "UserId": "u239",
+ "Duration": 329200,
+ "StatusCode": "Unset",
+ "StatusMessage": "",
+ "HttpRoute": "/oteldemo.CartService/GetCart",
+ "HttpStatusCode": 200,
+ "ScopeName": "Microsoft.AspNetCore",
+ "ScopeVersion": "",
+ "ResourceAttributes": {
+  "cloud.region": "eu-west-1",
+  "deployment.environment.name": "bench",
+  "host.arch": "arm64",
+  "host.name": "node-006",
+  "k8s.cluster.name": "shop-eu-west-1",
+  "k8s.deployment.name": "cart",
+  "k8s.namespace.name": "shop-orders",
+  "k8s.node.name": "node-006",
+  "k8s.pod.name": "cart-urfu1i16bs-h7iz2",
+  "os.description": "Linux f62f3f93a75e 7.0.0-1014-aws #14~24.04.1-Ubuntu SMP PREEMPT Fri Sep 18 21:50:22 UTC 2026 aarch64",
+  "os.type": "linux",
+  "service.criticality": "high",
+  "service.instance.id": "cart-urfu1i16bs-h7iz2",
+  "service.name": "cart",
+  "service.namespace": "opentelemetry-demo",
+  "service.version": "3.1.0",
+  "telemetry.sdk.language": "dotnet",
+  "telemetry.sdk.name": "opentelemetry",
+  "telemetry.sdk.version": "1.18.0"
+ },
+ "SpanAttributes": {
+  "http.request.method": "POST",
+  "server.address": "cart",
+  "server.port": "7070",
+  "user_agent.original": "grpc-node-js/1.14.4",
+  "url.scheme": "http",
+  "url.path": "/oteldemo.CartService/GetCart",
+  "network.protocol.version": "2",
+  "grpc.method": "/oteldemo.CartService/GetCart",
+  "user.id": "",
+  "demo.cart.items.count": "0",
+  "grpc.status_code": "0",
+  "http.route": "/oteldemo.CartService/GetCart",
+  "http.response.status_code": "200"
+ },
+ "Events": [
+  [
+   "2026-01-01T00:24:11.125608914Z",
+   "Fetch cart",
+   {}
+  ]
+ ]
+}
+```
+
+</details>
+
+### A.3 Preview (5 rows per dataset, columns the queries use)
+
+Logs: the first row of each body format and the first ERROR row of the XS file. Spans: the first spans of the trace of the canonical span. Columns trimmed to those the catalog filters, groups or returns; the maps and the long attributes are left out here (see A.2). Bodies are cut at 120 characters.
+
+Logs (ClickHouse column names; the OS-OPT field of each is in A.1):
+
+| RowId | Timestamp | ServiceName | SeverityText | SeverityNumber | K8sPodName | LogType | HttpStatus | TraceId | Body |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 2026-01-01T00:00:02.792000000Z | frontend-proxy |  | 0 | frontend-proxy-z47t45pfhv-e07kg | access | 200 | 0ddf2a58ad3b18c758e49ee226707a4f | logtype=ws:access http_status=200 method=GET uri="/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d" byt... |
+| 3 | 2026-01-01T00:01:07.737000000Z | quote | INFO | 9 | quote-6yfeafrb4i-afl70 | app |  |  | Calculated quote |
+| 17 | 2026-01-01T00:05:03.998000000Z | product-catalog | INFO | 9 | product-catalog-834lk0q74b-yyf4j | app |  | e377bc7a33edfd9973d4f56896f10035 | {"level":"INFO","ts":"2026-01-01T00:05:03.998Z","msg":"Found 10 products from database","trace_id":"e377bc7a33edfd9973d4... |
+| 18 | 2026-01-01T00:05:03.999000000Z | recommendation | INFO | 9 | recommendation-mxmmzsszmq-i9hr1 | app |  | e377bc7a33edfd9973d4f56896f10035 | {"LOG_LEVEL":"INFO","message":"Receive ListRecommendations for product ids:['0PUK6V6EV0', 'HQTGWGPNH4', '6E92ZMYYFZ', 'L... |
+| 10608 | 2026-01-01T18:04:46.903000000Z | load-generator | ERROR | 17 | load-generator-q5u4fd9dat-os5lj | app |  | 781b4c86718436c05b8d5ba93041025c | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Ad... |
+
+Spans (ClickHouse column names; the OS-OPT field of each is in A.1):
+
+| RowId | Timestamp | TraceId | SpanId | ParentSpanId | SpanName | SpanKind | ServiceName | Duration | StatusCode | HttpRoute | HttpStatusCode |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 93 | 2026-01-01T00:24:11.122552455Z | aeee7704c8da1dc7f3ecd31e82218421 | 32294ca4d93ed910 |  | user_view_cart | Internal | load-generator | 4765570 | Unset | null | null |
+| 94 | 2026-01-01T00:24:11.123199388Z | aeee7704c8da1dc7f3ecd31e82218421 | 87f2e5125157cf62 | 32294ca4d93ed910 | GET | Client | load-generator | 4030041 | Unset | null | 200 |
+| 95 | 2026-01-01T00:24:11.123337714Z | aeee7704c8da1dc7f3ecd31e82218421 | 9307a0f4fdef011d | c5528739b09ea357 | GET /api/cart | Server | frontend | 2379179 | Unset | /api/cart | 200 |
+| 96 | 2026-01-01T00:24:11.123713714Z | aeee7704c8da1dc7f3ecd31e82218421 | aa6c3231ca2ebba2 | 87f2e5125157cf62 | GET | Server | frontend-proxy | 2933000 | Unset | null | 200 |
+| 101 | 2026-01-01T00:24:11.125552814Z | aeee7704c8da1dc7f3ecd31e82218421 | bf22bcb11e5d6782 | dc1acb604d391ff2 | POST /oteldemo.CartService/GetCart | Server | cart | 329200 | Unset | /oteldemo.CartService/GetCart | 200 |
+
+### A.4 Literal pools and how a literal set is chosen
+
+`queries/catalog/params.yaml` names each parameter's pool; `obgen check` materialises the pools per dataset into `pools.json` (tier M: `samples/M.pools.json`), with separate reserved elements for first-run and cold executions. Rule (`rotation.rule`): "iteration i of query q uses pool element (h(q, round) + i) mod size for each param and window offset (i) mod len". `h(q, round)` is the first 15 hex digits of SHA-256 of `"<query id>:<parameter>|<round>"` read as an integer, so each parameter of each query starts at its own element and every round starts elsewhere. Window: offset `i mod len(offsets)` from the list below (reserved purposes count from the end of the list); `t1` = dataset end (2026-01-08T00:00:00Z) minus the offset, `t0` = `t1` minus the window length, `t0_m5` = `t0` minus 5 minutes. The same sequence is used on both engines. first-run tests (TC-SER-02) use elements reserved for them and never used on that load before (not in TC-VAL-01, not in hot iterations)
+
+| Window | Length | Offsets of the window end before the dataset end |
+|---|---|---|
+| `15m` | `15m` | 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m |
+| `1h` | `1h` | 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h |
+| `6h` | `6h` | 0h, 6h, 12h, 18h, 24h, 30h, 36h, 42h |
+| `24h` | `24h` | 0d, 1d, 2d, 3d, 4d, 5d |
+| `7d` | `7d` | 0d |
+
+Tier M pools (`hot` = elements used by validation, warm-up, hot and sweep executions):
+
+| Parameter | Source | hot size | First hot elements | first_run | cold | Note |
+|---|---|---|---|---|---|---|
+| `service` | `pools.json#services_top` | 7 | `frontend-proxy`, `load-generator`, `product-catalog` ... | 1 | 1 | services with >= 1% of records |
+| `term` | `pools.json#fulltext_terms` | 24 | `gy8z67gw8`, `mq4wpkqp2`, `vt9zhm6wr` ... | 3 | 3 | planted [a-z0-9]+ tokens absent from the seed vocabulary; selectivity classes 0.01%, 0.1%, 1% |
+| `phrase` | `pools.json#phrases` | 12 | `yhpngz9ny hj9trqs3g`, `nynkvxjhh v3t5tm59v`, `q3686h3kr mzm29hsvw` ... | 3 | 3 | two planted tokens separated by one space; derived params phrase_t1, phrase_t2 |
+| `trace_id` | `pools.json#trace_ids` | 64 | `3c1a9aac981d9ca1eb4abf42fbc3db71`, `56847831b0d1cf2062569d967065f414`, `92f1633459f2f6a93b472ebba7ae03f9` ... | 4 | 4 | trace ids with 5-50 log records and 5-200 spans inside the window |
+| `pod` | `pools.json#pods` | 24 | `frontend-proxy-z47t45pfhv-uq9pr`, `frontend-proxy-z47t45pfhv-ewgyb`, `frontend-proxy-z47t45pfhv-tg4r6` ... | 1 | 1 |  |
+| `route` | `pools.json#routes` | 2 | `/status`, `/` | 1 | 1 | http.route values of root spans |
+| `version` | `pools.json#versions` | 2 | `3.1.0`, `3.1.0-r2` | 1 | 1 | service.version values; incident 'bad release' included |
+| `frag` | `pools.json#like_fragments` | 8 | `tgqghwjt`, `v3nq5jym`, `hy9gj4qh` ... | 1 | 1 | lowercase substrings, no % or _ inside; matched case-insensitively on both engines |
+| `regex` | `pools.json#regexes` | 6 | `jt2txjkhg`, `rr74np6js\|y9gxw4hp8`, `j744v[0-9]rswm6` ... | 1 | 1 | portable subset: literals, [a-z0-9] classes, .*, \|; same result in RE2 and Java |
+| `slow_ns` | values in params.yaml | 1 | `250000000` | 1 | 1 |  |
+
+Query placeholders also include the load's names: `${os_logs}`, `${os_spans}`, `${os_qlogs}` (OS-OPT index names, `obench-logs-<load>` and so on) and the ClickHouse database of the load, sent as the `database` URL parameter. The rendered texts of Appendix B use the load name `r1`.
+
+<!-- END GENERATED APPENDIX -->

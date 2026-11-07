@@ -329,6 +329,119 @@ def panel(q, e, d, mixes_of):
                table(["system", "round", "hot median", "p90", "p99", "first-run"], rows), texts))
 
 
+# ---------- throughput post-plan (D-71): synthetic model ----------
+TPUT_TESTS = {
+    "TC-CON-05": ("Read sweep under ingest (M-MIX)",
+                  "Maximum M-MIX read rate at p99 <= 2 s while a steady, rate-limited ingest writes scratch targets at "
+                  "25%, 50% and 75% of the lower of the two systems' TC-ING-01 rates of the round (the same absolute "
+                  "rows/s on both). Reads use the TC-CON-03 step rules (>= 7 steps from 10% to 150% of the round's "
+                  "TC-CON-03 knee, 60 s warm-up + 180 s per step, knee repeated 3x). A step counts only if achieved "
+                  "ingest is within 5% of its target, no write fails and query errors stay under 0.1%. TC-CON-03 is "
+                  "the 0% point of the frontier."),
+    "TC-HOLD-01": ("Hold at the knee",
+                   "The knee rate of TC-CON-01..04 (and of TC-CON-05 at the 50% level) held for 20 min, read in four "
+                   "5-min windows. Sustained if every window meets the p99 target with errors under 0.1%; otherwise "
+                   "the rate steps down 10% and is held again, at most twice."),
+    "TC-PEAK-01": ("SLO-free peak",
+                   "The TC-CON-01..04 sweeps continued above 150% of the capacity estimate in +25% steps, same warm-up "
+                   "and step length, until the achieved rate is under 90% of the offered rate for 2 steps in a row, "
+                   "errors pass 1%, p99 passes 10x the target, or 4 extra steps have run. Informational."),
+}
+LEVELS = (0, 25, 50, 75)
+
+
+def tput_model(mixes, sw, ingest, rnd):
+    low = min(statistics.mean(ingest[s]) for s in SYS)
+    front = {}
+    for s in SYS:
+        k0 = sw["M-MIX"][s]["max"]
+        drop = rnd.uniform(0.25, 0.7)
+        front[s] = [(lv, low * lv / 100.0, k0 * max(0.05, 1 - drop * (lv / 75.0) ** 1.3)) for lv in LEVELS]
+    hold, peak = {}, {}
+    for m in mixes:
+        hold[m], peak[m] = {}, {}
+        for s in SYS:
+            k = sw[m][s]["max"]
+            share = rnd.choice((1.0, 1.0, 0.9, 0.81, None))
+            wins = [SLO[m] * rnd.uniform(0.55, 0.95) for _ in range(4)]
+            hold[m][s] = {"knee": k, "share": share, "rate": k * share if share else None, "windows": wins}
+            peak[m][s] = {"rate": k * rnd.uniform(1.1, 1.8), "p99": SLO[m] * rnd.uniform(1.5, 9.5),
+                          "err": rnd.uniform(0, 0.9)}
+    return {"low": low, "front": front, "hold": hold, "peak": peak}
+
+
+def frontier_chart(tp):
+    W, H, x0, y0, w, h = 520, 250, 60, 15, 430, 190
+    xm = tp["low"] * 0.8
+    ym = max(r for s in SYS for (_, _, r) in tp["front"][s]) * 1.15
+    X = lambda v: x0 + w * v / xm
+    Y = lambda v: y0 + h - h * v / ym
+    o = ['<svg viewBox="0 0 %d %d" role="img" aria-label="read rate at SLO vs write rate">' % (W, H)]
+    for f in (0, .25, .5, .75, 1):
+        o.append('<line class="grid" x1="%d" y1="%.1f" x2="%d" y2="%.1f"/><text x="%d" y="%.1f" text-anchor="end">%s</text>'
+                 % (x0, Y(ym * f), x0 + w, Y(ym * f), x0 - 4, Y(ym * f) + 4, fmt(ym * f)))
+    for lv in LEVELS:
+        x = X(tp["low"] * lv / 100.0)
+        o.append('<line class="grid" x1="%.1f" y1="%d" x2="%.1f" y2="%d"/><text x="%.1f" y="%d" text-anchor="middle">'
+                 '%d%%</text>' % (x, y0, x, y0 + h, x, y0 + h + 13, lv))
+    for s in SYS:
+        pts = " ".join("%.1f,%.1f" % (X(wr), Y(r)) for (_, wr, r) in tp["front"][s])
+        o.append('<polyline class="s-%s" fill="none" stroke-width="2" points="%s"/>' % (s, pts))
+        for (lv, wr, r) in tp["front"][s]:
+            o.append('<circle class="f-%s" cx="%.1f" cy="%.1f" r="3.5"><title>%s at %d%% writes (%s rows/s): %s req/s '
+                     'at p99 &lt;= 2 s (synthetic)</title></circle>' % (s, X(wr), Y(r), NAME[s], lv, fmt(wr), fmt(r)))
+    o.append('<text x="%d" y="%d" text-anchor="middle">write level, %% of the lower TC-ING-01 rate (same rows/s on '
+             'both)</text><text x="12" y="%d" transform="rotate(-90 12 %d)" text-anchor="middle">M-MIX req/s at p99 '
+             '&lt;= 2 s</text></svg>' % (x0 + w / 2, H - 2, y0 + h / 2, y0 + h / 2))
+    return "".join(o)
+
+
+def tput_bars(m, tp):
+    W, x0, w = 520, 120, 300
+    rows = []
+    for s in SYS:
+        hd = tp["hold"][m][s]
+        rows += [("%s knee" % NAME[s], s, hd["knee"], 1.0), ("%s sustained" % NAME[s], s, hd["rate"] or 0, .65),
+                 ("%s peak" % NAME[s], s, tp["peak"][m][s]["rate"], .35)]
+    mx = max(v for _, _, v, _ in rows)
+    o = ['<svg viewBox="0 0 %d %d" role="img" aria-label="%s knee, sustained, peak">' % (W, 22 * len(rows) + 6, m)]
+    for i, (label, s, v, op) in enumerate(rows):
+        y = 4 + i * 22
+        bw = w * v / mx if v else 0
+        o.append('<text class="ql" x="4" y="%d">%s</text><rect class="f-%s" style="opacity:%.2f" x="%d" y="%d" '
+                 'width="%.1f" height="14"/><text x="%.1f" y="%d">%s</text>'
+                 % (y + 11, escape(label), s, op, x0, y, bw, x0 + bw + 5, y + 11,
+                    (fmt(v) + " req/s") if v else "not sustained at &gt;= 81%"))
+    return "".join(o) + "</svg>"
+
+
+def tput_panel(tid, tp, mixes):
+    title, what = TPUT_TESTS[tid]
+    if tid == "TC-CON-05":
+        rows = [[NAME[s], "%d%%" % lv, fmt(wr), fmt(r)] for s in SYS for (lv, wr, r) in tp["front"][s]]
+        data = table(["system", "write level", "write rows/s", "M-MIX req/s at SLO"], rows)
+    elif tid == "TC-HOLD-01":
+        rows = []
+        for m in mixes:
+            for s in SYS:
+                hd = tp["hold"][m][s]
+                rows.append([m, NAME[s], fmt(hd["knee"]), fmt(hd["rate"]) if hd["rate"] else "not sustained at >= 81%",
+                             ("%d%%" % round(100 * hd["share"])) if hd["share"] else "-",
+                             " / ".join("%.0f" % v for v in hd["windows"])])
+        data = table(["mix", "system", "knee req/s", "sustained req/s", "share of knee", "p99 per 5-min window ms"], rows)
+    else:
+        rows = [[m, NAME[s], fmt(tp["peak"][m][s]["rate"]), "%.0f" % tp["peak"][m][s]["p99"],
+                 "%.2f%%" % tp["peak"][m][s]["err"]] for m in mixes for s in SYS]
+        data = table(["mix", "system", "peak achieved req/s", "p99 ms", "errors"], rows)
+    return ('<section class="qp" id="t-%s"><a class="close" href="#throughput">close &#x2715;</a><h3>%s: %s</h3>'
+            '<p class="synth">MOCKUP: every number in this panel is synthetic.</p><dl><dt>What it measures</dt>'
+            '<dd>%s</dd><dt>When</dt><dd>after the round\'s own plan, on the same stack and load (second conductor run, '
+            'no reload), in every scored round; the same order on both systems (D-71)</dd><dt>How measured</dt><dd>'
+            'client round trip from the scheduled send time (open-loop); seeded arrivals and rotated literals identical '
+            'on both systems; G-06 client checks on every step</dd></dl><h4>Results (synthetic)</h4>%s</section>'
+            % (tid, tid, escape(title), escape(what), data))
+
+
 def build(seed):
     rnd = random.Random(seed)
     qs, mixes = load_catalog()
@@ -375,8 +488,8 @@ def build(seed):
     fr = [[q["id"], "%.1f" % st[q["id"]]["os"]["first"], "%.1f" % st[q["id"]]["ch"]["first"]] for q in qs[:12]]
     sec.append(("first", "First-run latency (TC-SER-02)", '<p class="note">First execution of each query with a literal '
                 'set never used on that load, after each fresh load; no cache-clear command on either side. One value per '
-                'round, median of 3 shown (first 12 queries). Cold latency (TC-SER-03, first execution after a reboot of every data node) is '
-                'reported in its own table and is not mocked here.'
+                'round, median of 3 shown (first 12 queries). Cold latency (TC-SER-03) is not measured: on the tested service '
+                'software a rolling reboot of the OpenSearch data nodes stopped after the first node (D-43).'
                 '</p>' + table(["id", "OS-OPT ms", "CH ms"], fr)))
     sweep_html = '<div class="kpis">'
     for m in mixes:
@@ -384,6 +497,23 @@ def build(seed):
                        'CH %s req/s</div></div>' % (m, SLO[m], sweep_chart(m, sw[m]), fmt(sw[m]["os"]["max"]),
                                                      fmt(sw[m]["ch"]["max"])))
     sec.append(("sweeps", "Rate sweeps (TC-CON-01..03)", sweep_html + "</div>"))
+    tp = tput_model(list(mixes), sw, ingest, random.Random(seed + 71))
+    links = " ".join('<a href="#t-%s">%s</a>' % (k, k) for k in TPUT_TESTS)
+    tput_html = ('<p class="note">Run after each round\'s other tests, on the same load (D-71). Click a test name for '
+                 'what it measures and its numbers: %s. <span class="sw os"></span>OS-OPT <span class="sw ch"></span>CH.'
+                 '</p><h3>Read rate at the SLO while writes run (<a href="#t-TC-CON-05">TC-CON-05</a>)</h3>%s'
+                 '<p class="note">Write levels 25%%, 50%%, 75%% of the lower of the two TC-ING-01 rates (%s rows/s, '
+                 'synthetic); 0%% is TC-CON-03. Only steps with ingest within 5%% of its target count.</p>'
+                 '<h3>Short-step knee, max sustained rate and SLO-free peak per mix (<a href="#t-TC-HOLD-01">TC-HOLD-01'
+                 '</a>, <a href="#t-TC-PEAK-01">TC-PEAK-01</a>)</h3><div class="kpis">'
+                 % (links, frontier_chart(tp), fmt(tp["low"])))
+    for m in mixes:
+        tput_html += '<div class="kpi"><b>%s</b> (SLO p99 %d ms)<br/>%s</div>' % (m, SLO[m], tput_bars(m, tp))
+    sec.append(("throughput", "Throughput: under ingest, sustained, peak (TC-CON-05, TC-HOLD-01, TC-PEAK-01)",
+                tput_html + '</div><p class="note">Sustained: the highest rate held for 20 min with every 5-min window '
+                            'inside the target (knee, then 90%, then 81%). Peak: the highest achieved rate without a '
+                            'latency target; informational, not used for price-performance. All numbers are synthetic.'
+                            '</p>'))
     sec.append(("ingest", "Ingest (TC-ING-01) and storage (TC-STO-01)",
                 hbars([("%s round %d" % (NAME[s], r + 1), s, ingest[s][r]) for s in SYS for r in range(ROUNDS)], "rows/s")
                 + "<h3>Bytes per row on disk (logs + spans)</h3>"
@@ -443,6 +573,7 @@ def build(seed):
     toc = "".join('<a href="#%s">%s</a>' % (a, escape(t)) for a, t, _ in sec)
     body = "".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in sec)
     panels = "".join(panel(q, st[q["id"]], data[q["id"]], mixes_of) for q in qs)
+    panels += "".join(tput_panel(k, tp, list(mixes)) for k in TPUT_TESTS)
     return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
             'content="width=device-width,initial-scale=1"><title>MOCKUP - observability benchmark report</title>'
             '<style>%s</style></head><body><header class="top" id="top"><h1>OpenSearch Optimized engine vs open-source '

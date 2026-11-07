@@ -176,6 +176,8 @@ buckets, subnets and SSH ranges. A second account is used through a role that tr
 | preparing | code tree (tarball of the engine's checkout) and the dataset on both clients, SHA-256 per file against the manifest, manifest hash against the pinned value, tree hash on both clients |
 | ready / running | waits for the frozen loader setting, writes it and the job record into the run env, starts the conductor (`obench run --round-index N`) or the sweep under nohup; polls state; guards every poll; one automatic `--resume` on a halt that is not a gate decision |
 | archiving / tearing_down | mirrors the stack's archive prefix to the central campaign prefix, then `teardown` and `verify` empty |
+| restart (D-68) | operator signal `restart-<job>@<tag>` on a halted or running round: aborting (STOP, stop the conductor and loaders, archive the attempt under `aborted-<n>/`, drop its load targets on both engines), then checking -> preparing -> ready -> running as conductor run `-a<n+1>` |
+| tune (T1, D-63) | on the rehearsal stack: prepare, preflight of every candidate's settings, one trial run per candidate slot (`plans/T1-trial.yaml`), the rule of `plans/T1-candidates.yaml` applied to the trial measurements, the selection record frozen in the state and archived; tuned rounds load with it (env `tuning`) |
 
 State is one JSON file (local, copied to S3), so a restarted engine continues where it was. The engine writes
 `campaign-status.json` and a live page every poll (job phase, current unit, units done, failures, halts, ETA in UTC
@@ -192,7 +194,7 @@ a rehearsal is shown separately.
 | SUTs | both engines self-managed on identical EC2 hosts | CH self-managed on EC2; OS-OPT managed domain, addressed as an endpoint |
 | Host pairs | 2 identical pairs, crossover | one SUT per system; clients swap between rounds |
 | Host qualification and moves | both SUTs | CH hosts only; OS-OPT nodes are not visible (verified via `_nodes` facts only) |
-| Cold protocol | `sutctl` restart + page-cache drop on both | reboot of every data node on both sides: OS-OPT `REBOOT_NODE` node by node on a separate cold-test domain with 1 replica (a second instance of the domain stack), CH EC2 reboot; gate G-16 first (D-19) |
+| Cold protocol | `sutctl` restart + page-cache drop on both | reboot of every data node on both sides: OS-OPT `REBOOT_NODE` node by node on a separate cold-test domain with 1 replica (a second instance of the domain stack), CH EC2 reboot; gate G-16 first (D-19). Not run on the tested build: G-16 failed (D-43) |
 | Latency source | client round trip, server time as a cross-check | client round trip only: OS-OPT responses carry no server timing (D-21) |
 | Telemetry | host agents on every SUT | host agents on CH only; OS-OPT through `_nodes/stats` (1 s) and CloudWatch per-node metrics |
 | Auth | engines unauthenticated | SigV4 (mandatory on OS-OPT) and password + TLS on CH, for symmetry (D-11) |
