@@ -383,6 +383,8 @@ def _fetched_check(name, cols, rows, fetched):
     """Every returned row exists in the load, satisfies the predicate and carries the same values (extracted fields
     included) as ClickHouse computes for that row."""
     kc = row_key_columns(cols)
+    if not rows:
+        return None, None              # nothing returned (an empty window): no row to check
     if not kc:
         return None, "no row key projected; rows not checked"
     if fetched is None:

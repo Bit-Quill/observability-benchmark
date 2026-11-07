@@ -286,6 +286,14 @@ class Conductor:
         else:
             self.run.clear_stop()
             st["halted"] = None
+            # failed units count from the current attempts: a unit fixed by `obench rerun` no longer counts
+            cur = 0
+            for rec in st["steps"]:
+                for u in rec.get("units", []):
+                    at = self.run.attempts(u)
+                    if at and at[-1].get("status") in ("failed", "invalid"):
+                        cur += 1
+            st["failed_units"] = cur
         self.run.save_state(st)
         by_key = {s.key: s for s in steps}
         for rec in st["steps"]:
@@ -395,6 +403,11 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None) -> dic
     for rec in st.get("steps", []):
         if unit in rec.get("units", []):
             rec.setdefault("reruns", []).append({"unit": unit, "status": r["status"], "at": now_iso()})
+            res = [x for x in (rec.get("units_result") or []) if x.get("unit") != unit] + [r]
+            rec["units_result"] = res
+            sts = {x["status"] for x in res}
+            if len(res) >= len(rec.get("units", [])):
+                rec["status"] = "done" if sts <= {"done"} else ("skipped" if sts <= {"skipped", "done"} else "invalid")
     rd.save_state(st)
     try:
         from .report import build as report_build

@@ -33,7 +33,7 @@ def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = Tru
     env.setdefault("datasets", {})
     for tier, prefix in tiers.items():
         d = Path(dest) / tier
-        r = fetch_dataset(env, prefix, str(d))
+        r = fetch_dataset(env, prefix, str(d), workers=32)
         pools = None
         for cand in (d / "pools.json", d / "meta" / "pools.json"):
             if cand.exists():

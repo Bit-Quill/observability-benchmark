@@ -55,3 +55,11 @@ def test_remote_host_only_for_the_other_client():
     assert remote_host(env, "cli-b") == "b.x"
     assert remote_host(dict(env, remote_units=False), "cli-b") is None
     assert remote_host(dict(env, kind="fake"), "cli-b") is None
+
+
+def test_any_n_empty_answers_match():
+    eq = {"rule": "sorted_prefix", "key": "@timestamp", "n": 50}
+    cols = ["@timestamp", "body", "row_id"]
+    v = rules.compare(eq, {"columns": ["@timestamp", "attributes", "row_id"], "rows": []},
+                      {"columns": cols, "rows": []}, pred={"count": 0, "fetched": {"os": None, "ch": None}})
+    assert v["outcome"] == "match"
