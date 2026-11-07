@@ -26,6 +26,7 @@ jobs:
     stack: A
     plan: plans/headline-T0.yaml
     scored: false
+    estimate_h: 20
     params: {stop_after_round: 1, expected_stops: [r1-TC-STO-01]}
   # TC-ING-01 rule on the full topology: both clients, all targets at once, >= 10 min steady per step
   - id: sweep

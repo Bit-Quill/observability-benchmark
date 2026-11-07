@@ -35,8 +35,23 @@ def job_eta(eng, j, js, now, etas):
     if js["phase"] in ("halted", "rejected", "failed_deploy"):
         return None
     c = js.get("conductor") or {}
-    start_after = max([etas.get(d) or now for d in j.needs + j.run_needs] or [now])
+    deps = j.needs + j.run_needs + ([j.loader_from] if j.loader_from else [])
+    start_after = max([etas.get(d) or now for d in deps] or [now])
     est = j.estimate_h * 3600
+    if j.kind == "adopt" and c.get("rounds"):
+        # the rehearsal ends at its round boundary: extrapolate over the units of the rounds it runs
+        upto = int(j.params.get("stop_after_round") or 99)
+        d = sum(v[0] for k, v in c["rounds"].items() if int(k) <= upto)
+        n = sum(v[1] for k, v in c["rounds"].items() if int(k) <= upto)
+        t0 = _ts(c.get("first_start"))
+        if not n or not t0:
+            return None
+        if d >= n:
+            return now
+        # a full-size load is one unit of many hours: until half the units are done, use the job's estimate
+        if d / n < 0.5:
+            return max(now, t0 + est)
+        return now + max(0.0, (now - t0) / (d / n) - (now - t0))
     if js["phase"] == "running" and c.get("units"):
         frac = c["units_done"] / max(1, c["units"])
         t0 = _ts(js.get("run_started")) or now
