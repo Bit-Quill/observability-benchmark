@@ -120,3 +120,16 @@ def test_restarted_job_shows_only_its_current_conductor_run(tmp_path):
                        "crun": {"j1": "r1-j1-2"}}
     d = p.results_doc(st)
     assert [u["crun"] for u in d["stacks"]["r1"]["units"]] == ["r1-j1-2"]
+
+
+def test_explain_from_the_repository():
+    from pathlib import Path
+    from obench.mc import explain
+    root = Path(__file__).resolve().parents[2]
+    d = explain.build(str(root), ["plans/smoke-S.yaml"])
+    t = d["tests"]["TC-SER-01"]
+    assert t["code"]["path"] == "harness/obench/drivers/serial.py" and t["code"]["line"]
+    assert t["plans"]["smoke-S"]["tier"] == "S"
+    assert "TC-SCL-02" not in d["tests"]
+    assert d["queries"]["S1"]["clickhouse_sql"] and d["queries"]["S1"]["ppl"]
+    assert any(k.startswith("schemas/clickhouse/") for k in d["schemas"])

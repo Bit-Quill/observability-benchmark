@@ -31,6 +31,11 @@ from pathlib import Path
 
 import yaml
 
+try:  # installed as two files next to each other on the controller, or imported as a package in tests
+    from obench.mc import explain as explain_mod
+except ImportError:  # pragma: no cover
+    import explain as explain_mod  # type: ignore
+
 KEEP_S = 6 * 3600            # series window kept per host and metric
 RESULTS_EVERY_S = 300        # archived result folders change once per unit at most
 HOSTS_EVERY_S = 600          # host list per stack
@@ -91,6 +96,25 @@ class Publisher:
         self.hosts = {}           # run -> (checked_at, [names])
         self.last_key = {}        # (run, host) -> newest chunk key read
         self.results = {}         # run -> {"at": t, "units": {key: {...}}, "etags": {key: etag}, "state": {...}}
+        self._explain_at = 0.0
+
+    def spec(self, campaign):
+        """The campaign spec in the engine's code tree whose name matches the engine state (read-only)."""
+        src = Path(self.bind.get("src") or "")
+        for f in sorted(glob.glob(str(src / "campaigns" / "*.yaml"))):
+            try:
+                d = yaml.safe_load(open(f)) or {}
+            except (OSError, yaml.YAMLError):
+                continue
+            if d.get("name") == campaign:
+                return d
+        return {}
+
+    def explain_doc(self, spec):
+        plans = sorted({j.get("plan") for j in spec.get("jobs", []) if j.get("plan")})
+        d = explain_mod.build(self.bind.get("src") or "", plans)
+        d["generated"] = iso()
+        return d
 
     # ---------------------------------------------------------------- AWS (read-only calls only)
     def session(self, acct_key):
@@ -157,6 +181,13 @@ class Publisher:
                 "has_record": rec is not None,
             })
             jobs.append(j)
+        spec = self.spec(status.get("campaign") or st.get("campaign"))
+        sj = {j["id"]: j for j in spec.get("jobs", [])}
+        for j in jobs:
+            s = sj.get(j["id"]) or {}
+            j["estimate_h"] = s.get("estimate_h") or spec.get("estimate_h")
+            j["needs"] = list(s.get("needs") or []) + list(s.get("run_needs") or []) + list(s.get("loader_from") or [])
+            j["plan"] = s.get("plan")
         return scrub({
             "campaign": status.get("campaign") or st.get("campaign"), "engine_checked": status.get("checked"),
             "spec_hash": st.get("spec_hash"), "spend_usd": status.get("spend_usd"), "stacks": status.get("stacks", []),
@@ -364,7 +395,8 @@ class Publisher:
             units = sorted((u for u in c["units"].values() if cur.get(u["job"]) == u.get("crun")),
                            key=lambda u: (u["round"], u["test"], u["side"], u["attempt"]))
             cst = c.get("state") or {}
-            steps = [{k: s.get(k) for k in ("key", "test", "round", "status", "started", "ended", "type")}
+            steps = [{k: s.get(k) for k in ("key", "test", "round", "status", "started", "ended", "type", "phase",
+                                            "units", "units_result", "queries")}
                      for s in cst.get("steps", [])]
             jobs = {j: (st["jobs"].get(j) or {}).get("phase") for j in c.get("crun", {})}
             final = bool(jobs) and all(p == "done" for p in jobs.values()) and not cst.get("failed_units")
@@ -429,9 +461,16 @@ class Publisher:
                     errors.append("%s results: %s" % (run, type(e).__name__))
         camp = self.campaign_doc(st, status)
         camp["publisher"] = {"generated": iso(), "cycle_s": round(time.time() - t0, 2), "errors": errors[-20:]}
-        changed = [n for n, d in (("campaign", camp), ("events", self.events_doc(st)),
+        docs = [("campaign", camp)]
+        if time.time() - self._explain_at > 3600:
+            try:
+                docs.append(("explain", self.explain_doc(self.spec(camp.get("campaign")))))
+                self._explain_at = time.time()
+            except Exception as e:  # noqa: BLE001
+                errors.append("explain: %s: %s" % (type(e).__name__, str(e)[:200]))
+        changed = [n for n, d in docs + [("events", self.events_doc(st)),
                                   ("loading", self.loading_doc(st, stacks)), ("resources", self.resources_doc(stacks)),
-                                  ("results", self.results_doc(st)), ("repro", self.repro_doc(st)))
+                                  ("results", self.results_doc(st)), ("repro", self.repro_doc(st))]
                    if self.put(n, d)]
         return {"changed": changed, "errors": errors, "seconds": round(time.time() - t0, 2)}
 

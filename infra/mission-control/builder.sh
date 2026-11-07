@@ -4,16 +4,19 @@
 # on the operator machine or on the campaign controller.
 #   infra/mission-control/builder.sh up   --name NAME --subnet SUBNET --ssh-cidr CIDR [--ssh-cidr ...] --state DIR --ttl ISO [--profile P] [--region R]
 #   infra/mission-control/builder.sh down --state DIR [--profile P] [--region R]
+# --jump USER@HOST --jump-key K --jump-known-hosts F: reach the build host through an existing host in the same VPC
+# (its private address must be one of the --ssh-cidr entries) when its public address is not reachable directly.
 # up writes DIR/builder.env (instance id, address, key path); down terminates the instance, deletes its key pair and
 # security group and verifies each is gone (a resource counts as gone only on a not-found answer).
 set -euo pipefail
 cmd=${1:?up|down}; shift
-NAME=""; SUBNET=""; CIDRS=(); STATE=""; TTL=""; PROFILE=""; REGION=${AWS_REGION:-us-west-2}; TYPE=c7g.xlarge
+NAME=""; SUBNET=""; CIDRS=(); STATE=""; TTL=""; PROFILE=""; REGION=${AWS_REGION:-us-west-2}; TYPE=c7g.xlarge; JUMP=""; JKEY=""; JKH=""
 while [ $# -gt 0 ]; do
   case $1 in
     --name) NAME=$2; shift 2;; --subnet) SUBNET=$2; shift 2;; --ssh-cidr) CIDRS+=("$2"); shift 2;;
     --state) STATE=$2; shift 2;; --ttl) TTL=$2; shift 2;; --profile) PROFILE=$2; shift 2;;
-    --region) REGION=$2; shift 2;; --type) TYPE=$2; shift 2;; *) echo "unknown $1" >&2; exit 2;;
+    --region) REGION=$2; shift 2;; --type) TYPE=$2; shift 2;; --jump) JUMP=$2; shift 2;; --jump-key) JKEY=$2; shift 2;;
+    --jump-known-hosts) JKH=$2; shift 2;; *) echo "unknown $1" >&2; exit 2;;
   esac
 done
 [ -n "$STATE" ] || { echo "--state is required" >&2; exit 2; }
@@ -37,8 +40,9 @@ if [ "$cmd" = up ]; then
     "${AWS[@]}" ec2 authorize-security-group-ingress --group-id "$SG" --ip-permissions "$PERM" > /dev/null
   fi
   KEY="$STATE/$NAME.pem"
-  if [ ! -s "$KEY" ]; then
+  if [ ! -s "$KEY" ] || ! "${AWS[@]}" ec2 describe-key-pairs --key-names "$NAME" > /dev/null 2>&1; then
     "${AWS[@]}" ec2 delete-key-pair --key-name "$NAME" > /dev/null 2>&1 || true
+    rm -f "$KEY"
     umask 077
     "${AWS[@]}" ec2 create-key-pair --key-name "$NAME" --key-type ed25519 \
       --tag-specifications "ResourceType=key-pair,Tags=[$TAGS]" --query KeyMaterial --output text > "$KEY"
@@ -54,11 +58,22 @@ if [ "$cmd" = up ]; then
       --instance-initiated-shutdown-behavior terminate --query 'Instances[0].InstanceId' --output text)
   fi
   "${AWS[@]}" ec2 wait instance-running --instance-ids "$ID"
-  IP=$("${AWS[@]}" ec2 describe-instances --instance-ids "$ID" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)
-  printf 'ID=%s\nIP=%s\nKEY=%s\nSG=%s\nNAME=%s\n' "$ID" "$IP" "$KEY" "$SG" "$NAME" > "$STATE/builder.env"
+  # an Elastic IP: auto-assigned public addresses are not always reachable from the operator network
+  ALLOC=$("${AWS[@]}" ec2 describe-addresses --filters "Name=tag:Name,Values=$NAME" --query 'Addresses[0].AllocationId' --output text)
+  if [ "$ALLOC" = None ]; then
+    ALLOC=$("${AWS[@]}" ec2 allocate-address --domain vpc --tag-specifications "ResourceType=elastic-ip,Tags=[$TAGS]" --query AllocationId --output text)
+  fi
+  "${AWS[@]}" ec2 associate-address --allocation-id "$ALLOC" --instance-id "$ID" --allow-reassociation > /dev/null
+  IP=$("${AWS[@]}" ec2 describe-addresses --allocation-ids "$ALLOC" --query 'Addresses[0].PublicIp' --output text)
+  PROXY=""
+  if [ -n "$JUMP" ]; then
+    IP=$("${AWS[@]}" ec2 describe-instances --instance-ids "$ID" --query 'Reservations[0].Instances[0].PrivateIpAddress' --output text)
+    PROXY="ssh -F /dev/null -i $JKEY -o UserKnownHostsFile=$JKH -o ConnectTimeout=10 -W %h:%p $JUMP"
+  fi
+  printf 'ID=%s\nIP=%s\nKEY=%s\nSG=%s\nNAME=%s\nALLOC=%s\nPROXY="%s"\n' "$ID" "$IP" "$KEY" "$SG" "$NAME" "$ALLOC" "$PROXY" > "$STATE/builder.env"
   : > "$STATE/known_hosts"
   for i in $(seq 1 30); do
-    if ssh -F /dev/null -i "$KEY" -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts" \
+    if ssh -F /dev/null -i "$KEY" ${PROXY:+-o "ProxyCommand=$PROXY"} -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts" \
         ubuntu@"$IP" 'cloud-init status --wait > /dev/null 2>&1; echo ready' < /dev/null 2>/dev/null | grep -q ready; then
       echo "BUILDER=up $ID"; exit 0
     fi
@@ -73,6 +88,7 @@ if [ "$cmd" = down ]; then
   "${AWS[@]}" ec2 terminate-instances --instance-ids "$ID" > /dev/null 2>&1 || true
   "${AWS[@]}" ec2 wait instance-terminated --instance-ids "$ID"
   "${AWS[@]}" ec2 delete-key-pair --key-name "$NAME" > /dev/null
+  if [ -n "${ALLOC:-}" ]; then "${AWS[@]}" ec2 release-address --allocation-id "$ALLOC" > /dev/null 2>&1 || true; fi
   for i in $(seq 1 20); do
     "${AWS[@]}" ec2 delete-security-group --group-id "$SG" > /dev/null 2>&1 && break
     sleep 10
@@ -84,7 +100,11 @@ if [ "$cmd" = down ]; then
     || echo "$out" | grep -q InvalidGroup.NotFound || { echo "security group $SG: unknown ($out)" >&2; rc=4; }
   out=$("${AWS[@]}" ec2 describe-key-pairs --key-names "$NAME" 2>&1) && { echo "key pair $NAME still exists" >&2; rc=4; } \
     || echo "$out" | grep -q InvalidKeyPair.NotFound || { echo "key pair $NAME: unknown ($out)" >&2; rc=4; }
-  [ $rc = 0 ] && echo "BUILDER=down verified" && rm -f "$STATE/builder.env"
+  if [ -n "${ALLOC:-}" ]; then
+    out=$("${AWS[@]}" ec2 describe-addresses --allocation-ids "$ALLOC" 2>&1) && { echo "address $ALLOC still allocated" >&2; rc=4; } \
+      || echo "$out" | grep -q InvalidAllocationID.NotFound || { echo "address $ALLOC: unknown ($out)" >&2; rc=4; }
+  fi
+  [ $rc = 0 ] && echo "BUILDER=down verified" && rm -f "$STATE/builder.env" "$KEY"
   exit $rc
 fi
 echo "unknown command $cmd" >&2; exit 2

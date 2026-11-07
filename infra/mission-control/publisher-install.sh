@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Install (or update) the Mission Control publisher on a campaign controller. Runs ON the controller (piped over SSH
 # by deploy/mc-up.sh) as the controller user, with sudo for the systemd unit. It does not touch the engine, its
-# service, its code tree or its venv packages: the publisher is one file under /opt/obench-mc, run by the venv's
+# service, its code tree or its venv packages: the publisher is two files under /opt/obench-mc, run by the venv's
 # python with the lowest CPU and IO priority and hard CPU and memory caps.
 #   publisher-install.sh BUCKET BINDINGS PYTHON
 set -euo pipefail
@@ -11,7 +11,8 @@ D=/opt/obench-mc
 sudo mkdir -p $D/out
 sudo chown -R "$(id -un)":"$(id -gn)" $D
 install -m 0644 /tmp/obench-mc-publish.py $D/publish.py
-rm -f /tmp/obench-mc-publish.py
+install -m 0644 /tmp/obench-mc-explain.py $D/explain.py
+rm -f /tmp/obench-mc-publish.py /tmp/obench-mc-explain.py
 sudo tee /etc/systemd/system/obench-mc-publisher.service > /dev/null <<U
 [Unit]
 Description=obench Mission Control publisher (read-only: engine files and S3 in, dashboard JSON out)

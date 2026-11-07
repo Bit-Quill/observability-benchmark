@@ -14,14 +14,15 @@ done
 . "$STATE/builder.env"
 PW_IMAGE=mcr.microsoft.com/playwright:v1.48.2-jammy
 mkdir -p "$OUT"
-SSH=(ssh -F /dev/null -i "$KEY" -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts" ubuntu@"$IP")
-SCP=(scp -F /dev/null -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts")
+SSH=(ssh -F /dev/null -i "$KEY" ${PROXY:+-o "ProxyCommand=$PROXY"} -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts" ubuntu@"$IP")
+SCP=(scp -F /dev/null -i "$KEY" ${PROXY:+-o "ProxyCommand=$PROXY"} -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts")
 tar -czf "$OUT/rc.tgz" -C "$DATA" .
 "${SCP[@]}" "$APP" ubuntu@"$IP":rc-app.tgz
 "${SCP[@]}" "$OUT/rc.tgz" ubuntu@"$IP":rc-data.tgz
 "${SSH[@]}" bash -s -- "$PW_IMAGE" > "$OUT/render.log" 2>&1 <<'R' || { tail -30 "$OUT/render.log"; exit 1; }
 set -euo pipefail
-rm -rf ~/rc && mkdir -p ~/rc/site/api ~/rc/shots && tar -xzf ~/rc-app.tgz -C ~/rc/site && tar -xzf ~/rc-data.tgz -C ~/rc/site/api
+if [ -d ~/rc ]; then mv ~/rc ~/rc.prev.$(date +%s); fi   # a previous run's tree (the build host is temporary)
+mkdir -p ~/rc/site/api ~/rc/shots && tar -xzf ~/rc-app.tgz -C ~/rc/site && tar -xzf ~/rc-data.tgz -C ~/rc/site/api
 for f in ~/rc/site/api/*.json; do mv "$f" "${f%.json}"; done
 cat > ~/rc/serve.py <<'P'
 import http.server, functools
@@ -44,23 +45,40 @@ cat > ~/rc/shot.js <<'J'
 const { chromium } = require("playwright");
 (async () => {
   const b = await chromium.launch();
-  const p = await b.newPage({ viewport: { width: 1500, height: 1100 } });
   const errs = [];
-  p.on("console", (m) => { if (m.type() === "error") errs.push(m.text()); });
-  p.on("pageerror", (e) => errs.push("pageerror " + e.message));
-  for (const v of ["campaign", "job/t0-r1", "loading", "resources", "results", "events", "repro"]) {
-    await p.goto("http://127.0.0.1:8811/#/" + v);
-    await p.waitForTimeout(2500);
-    await p.screenshot({ path: "/shots/" + v.replace("/", "_") + ".png", fullPage: false });
+  const out = {};
+  for (const [w, h] of [[1440, 900], [1920, 1080]]) {
+    const p = await b.newPage({ viewport: { width: w, height: h } });
+    p.on("console", (m) => { if (m.type() === "error") errs.push(m.text()); });
+    p.on("pageerror", (e) => errs.push("pageerror " + e.message));
+    await p.goto("http://127.0.0.1:8811/");
+    await p.waitForTimeout(3000);
+    out["fold_" + w] = await p.evaluate(() => {
+      const m = document.querySelector(".mx");
+      return { matrix_bottom: m ? Math.round(m.getBoundingClientRect().bottom) : null, viewport: window.innerHeight };
+    });
+    await p.screenshot({ path: `/shots/overview-${w}x${h}.png` });
+    if (w === 1440) {
+      for (const [name, selector] of [["unit-running", ".c-running"], ["unit-done", ".c-done"], ["unit-failed", ".c-failed"], ["test", ".mx td.t span"]]) {
+        const el = await p.$(selector);
+        if (!el) { out[name] = "no element " + selector; continue; }
+        await el.click();
+        await p.waitForTimeout(1200);
+        await p.screenshot({ path: `/shots/${name}.png` });
+        out[name] = "ok";
+      }
+    }
+    await p.close();
   }
-  console.log(JSON.stringify({ errors: errs }));
+  console.log(JSON.stringify({ errors: errs, checks: out }));
   await b.close();
 })();
 J
-sudo docker run --rm --network host -v ~/rc:/rc -v ~/rc/shots:/shots -w /rc "$1" sh -c 'cd /rc && npm init -y > /dev/null && npm i -s playwright@1.48.2 > /dev/null 2>&1 && node shot.js'
+sudo docker run --rm --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -v ~/rc:/rc -v ~/rc/shots:/shots -w /rc "$1" sh -c 'cd /rc && npm init -y > /dev/null && npm i -s playwright@1.48.2 > /dev/null 2>&1 && node shot.js'
 pkill -f rc/serve.py || true
 tar -czf ~/rc-shots.tgz -C ~/rc/shots .
 R
 "${SCP[@]}" ubuntu@"$IP":rc-shots.tgz "$OUT/shots.tgz"
 tar -xzf "$OUT/shots.tgz" -C "$OUT"
 grep '"errors"' "$OUT/render.log"
+grep -q '"errors":\[\]' "$OUT/render.log"
