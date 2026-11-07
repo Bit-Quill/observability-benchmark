@@ -18,7 +18,7 @@ numbered `D-xx` ([decisions.md](decisions.md)); `Ex` refers to experiment Ex of 
 | Tuning | T0 documented baseline (headline, 3 rounds); T1 equal-effort tuning within GA features, selected by a fixed rule (2 rounds) (D-18, D-62) |
 | Statistics | 3 independent loads, client round-trip time, hierarchical bootstrap CIs on geomean ratios, an A/A noise floor, explicit tie rule (section 10) |
 | Cost | us-west-2 on-demand list prices (dated); price-performance per mix and per ingest (section 12) |
-| Estimate | about 80 deployed OS-OPT hours plus 20 on the cold-test domain, about **$1,320** AWS for P2-P3 incl. 30% contingency, plus about $155 for the final reproduction run; durations are assumptions, re-estimated after the first M-tier load (section 13, D-36) |
+| Estimate | about 174 stack-hours for P2-P4 (rehearsal, loader sweep, 3 T0 rounds, reproduction round, 2 T1 rounds and the throughput post-plan, D-71), about **$2,680** AWS incl. 30% contingency (section 13); no cold-test domain (D-43); durations are estimates until the loader sweep and the first full-size rounds measure them (D-36) |
 
 ## 1. Scope and non-goals
 
@@ -360,9 +360,9 @@ load time.
 | T1 rounds 1-2, one stack each, in parallel | 2 x ~16 | ~370 |
 | Campaign controller (1 small host, about 4 days) | | ~15 |
 | Data generation, S3 in both accounts, CloudWatch | | ~40 |
-| Throughput post-plan (D-71): about 4 h on each of 6 stacks (3 T0 rounds, reproduction, 2 T1 rounds), systems in parallel; if the computed time exceeds 7 h per round, the 25% level of TC-CON-05 is dropped and the reason recorded | 6 x ~4 | ~260 (at about $10.40 per stack-hour) |
-| Subtotal | ~174 | ~2,045 |
-| **With 30% contingency** | | **about 2,660** |
+| Throughput post-plan (D-71): about 4 h on each of 6 stacks (3 T0 rounds, reproduction, 2 T1 rounds), systems in parallel; if the computed time exceeds 7 h per round, the 25% level of TC-CON-05 is dropped and the reason recorded | 6 x ~4 | ~280 |
+| Subtotal | ~174 | ~2,065 |
+| **With 30% contingency** | | **about 2,680** |
 
 The cold-test domain (about $119) drops out (D-43). What raises the total: the rehearsal round, a deploy and
 qualification per stack instead of one for all rounds, and CH and client hosts running for a whole job. The rounds
