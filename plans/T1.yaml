@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # T1 equal-effort tuning plan: tier M, 2 rounds, the Must tests of the test strategy plus TC-CON-04 and TC-DSH-01
-# (docs/test-plan.md section 6, acceptance criterion 3). Tuned layouts and settings come from the environment
-# (tuning/T1-<system>.md, applied by `obench deploy`); query texts are those of the catalog.
+# (docs/test-plan.md section 6, acceptance criterion 3). Tuned layouts and settings come from env `tuning`: the frozen
+# selection of the campaign `tune` job (plans/T1-candidates.yaml, D-62); query texts are those of the catalog.
 schema: obench-plan/1
 extends: headline-T0.yaml
 name: T1
