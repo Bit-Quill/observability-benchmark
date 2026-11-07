@@ -27,7 +27,8 @@ def run(ctx) -> dict:
         for i in range(int(p.get("literal_sets", 3))):
             lit = render.literals(q, ctx.round, i, "val", rc)
             e, ans = answers.check(q, os_be, ch_be, lit, ctx.unit, i, float(p.get("timeout_s", 120)), size_limit,
-                                   ctx.seq)
+                                   ctx.seq, join_maxout=None if ctx.env.get("kind") == "fake" else
+                                   int(ctx.env.get("os_join_maxout", answers.JOIN_MAXOUT_DEFAULT)))
             if p.get("include_sql_variants", True) and q.text("os", "sql") and ans["os"]["columns"]:
                 sql_be = sql_be or ctx.backend("os", "sql")
                 t = render.render(q, "os", "sql", lit)
@@ -83,7 +84,18 @@ def run_capability(ctx) -> dict:
             val = read_json(ctx.run.p("r%d-TC-VAL-01-both" % r_, "a%d" % a["attempt"], "validation.json"))
             if val:
                 break
+        errs = {}
+        for e in (val or {}).get("entries") or []:
+            for side in ("os", "ch"):
+                st = (e.get(side) or {})
+                if st.get("status") not in (None, "ok") and e["qid"] not in errs:
+                    errs[e["qid"]] = (side, st.get("error") or st.get("status"))
         for qid, s in ((val or {}).get("summary") or {}).items():
+            if s.get("outcome") == "error" and qid in errs:
+                side, why = errs[qid]
+                rows.append({"item": qid, "system": side, "lang": backends.LANG_OF[side], "kind": "execute",
+                             "round": r_, "status": "unsupported", "reason": str(why)[:500]})
+                continue
             if not s.get("scored"):
                 rows.append({"item": qid, "system": "both", "kind": "answer", "round": r_,
                              "status": s["outcome"] if s["g13"] == "pass" else "result size (G-13)",

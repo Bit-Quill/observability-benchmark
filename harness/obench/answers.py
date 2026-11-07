@@ -64,7 +64,10 @@ def _side(res):
             "http_status": res.http_status, "latency_ms": round(res.latency_ms, 3)}
 
 
-def g13(q, eq, os_res, ch_res, size_limit: int) -> dict:
+JOIN_MAXOUT_DEFAULT = 50000
+
+
+def g13(q, eq, os_res, ch_res, size_limit: int, right: dict | None = None) -> dict:
     cap = is_cap_query(eq)
     out = {"os_rows": os_res.n_rows, "ch_rows": ch_res.n_rows, "size_limit": size_limit, "cap_query": cap}
     if cap:
@@ -73,12 +76,19 @@ def g13(q, eq, os_res, ch_res, size_limit: int) -> dict:
     else:
         ok = os_res.n_rows < size_limit and ch_res.n_rows < CH_ROW_LIMIT
         out["reason"] = "" if ok else "answer at or above the row limit (OS-OPT truncates silently at the size limit)"
+    if right is not None:
+        out["join_right"] = right
+        if right.get("rows") is None or right["rows"] >= right["maxout"]:
+            ok = False
+            out["reason"] = ("join right side %s rows >= subsearch_maxout %d (the PPL join would drop rows)"
+                             % (right.get("rows"), right["maxout"])) if right.get("rows") is not None else \
+                "join right-side count failed: %s" % right.get("error")
     out["status"] = "pass" if ok else "fail"
     return out
 
 
 def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_limit: int, seq: list,
-          purpose: str = "val") -> dict:
+          purpose: str = "val", join_maxout: int | None = JOIN_MAXOUT_DEFAULT) -> dict:
     """One literal set of one query on both engines. Returns the validation entry and the captured answers."""
     lk = render.literal_key(lit)
     eq = resolved_eq(q.equivalence, lit)
@@ -118,7 +128,17 @@ def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_
         answers["pred"] = pred
     v = rules.compare(eq, answers["os"], answers["ch"], ref=ref, pred=pred)
     entry.update(outcome=v["outcome"], reason=v["reason"], details=v["details"])
-    entry["g13"] = g13(q, q.equivalence, ro, rc, size_limit)   # unrendered: the cap query names ${os_size_limit}
+    right = None
+    if q.equivalence.get("join_right_count") and join_maxout:
+        # G-13 / D-35: the PPL join reads at most subsearch_maxout right-side rows; count them exactly on CH
+        jr = run(ch_be, render.expand(q.equivalence["join_right_count"], lit, q.macros).strip(), "joinright")
+        try:
+            n = int(rules.norm(jr.rows[0][0])) if jr.ok and jr.rows else None
+        except (TypeError, ValueError):
+            n = None
+        right = {"maxout": int(join_maxout), "rows": n,
+                 "error": None if n is not None else (jr.error or "no count in the answer")}
+    entry["g13"] = g13(q, q.equivalence, ro, rc, size_limit, right)   # unrendered: the cap query names ${os_size_limit}
     return entry, answers
 
 

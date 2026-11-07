@@ -133,7 +133,7 @@ queries:
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | timechart span=1m count() by severityText
     clickhouse_sql: |
       WITH top AS (SELECT SeverityText FROM otel_logs WHERE ${t_ch} GROUP BY SeverityText ORDER BY count() DESC, SeverityText LIMIT 10)
-      SELECT toStartOfMinute(Timestamp) AS `@timestamp`, if(SeverityText IN top, SeverityText, 'OTHER') AS severityText,
+      SELECT toStartOfMinute(Timestamp) AS `@timestamp`, if(SeverityText GLOBAL IN top, SeverityText, 'OTHER') AS severityText,
              count() AS `count()`
       FROM otel_logs WHERE ${t_ch} GROUP BY 1, 2
     equivalence: {rule: exact_set, note: "severity text has more than 10 values in the seed (INFO, info, Information, ...), so the OTHER series is exercised; zero-filled cells compared after E10 fixes the shape"}

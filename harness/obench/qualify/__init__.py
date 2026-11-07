@@ -13,6 +13,21 @@ def _status(ok):
     return "pass" if ok else "fail"
 
 
+def _g01_baseline(out_dir: str, r: dict | None = None):
+    """Versions seen by the first G-01 of the run; every later G-01 compares with them (a change halts the run)."""
+    import json
+    from pathlib import Path
+    p = Path(out_dir).resolve().parent.parent / "compat" / "g01-baseline.json"
+    if r is None:
+        return json.loads(p.read_text()) if p.exists() else None
+    if not p.exists() and r.get("pass"):
+        p.parent.mkdir(parents=True, exist_ok=True)
+        cur = r["current"]
+        p.write_text(json.dumps({k: cur[k] for k in ("os_engine_version", "os_service_software", "ch_versions",
+                                                     "ch_git_hashes")}, indent=1))
+    return None
+
+
 def run(env: dict, test_id: str, system: str, params: dict, out_dir: str) -> dict:
     params = params or {}
     if test_id in ("TC-ENV-01", "TC-ENV-02", "TC-ENV-03", "TC-ENV-04"):
@@ -28,14 +43,15 @@ def run(env: dict, test_id: str, system: str, params: dict, out_dir: str) -> dic
         r = cal01(env, out_dir, n_noop=int(params.get("requests", 1000)), n_cross=int(params.get("cross", 100)),
                   cross=params.get("cross_queries"))
         return {"status": _status(r["pass"]), **r}
+    if test_id in ("G-04", "G-05", "G-08", "G-14"):
+        from .hooks import run_hook
+        return run_hook(env, test_id, system, params, out_dir)
     from . import compat
     if test_id == "G-01":
-        r = compat.g01(env, out_dir, params.get("lock"))
+        r = compat.g01(env, out_dir, params.get("lock") or _g01_baseline(out_dir))
+        _g01_baseline(out_dir, r)
     elif test_id == "G-11":
         r = compat.g11(env, out_dir)
-    elif test_id == "G-14":
-        compat.configure_os_t0(env, out_dir, params.get("extra_settings"))
-        r = compat.g14(env, out_dir, params.get("expected"))
     elif test_id == "G-15":
         from .template_retest import retest
         r = retest(env, out_dir, params.get("dataset", "samples/XS-sortbug-repro"))

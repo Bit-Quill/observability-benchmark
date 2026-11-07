@@ -354,16 +354,22 @@ def run_soak(ctx) -> dict:
     t0 = ctx.clock.now_ns()
     shift = len(ctx.rq.rows)
     run_open_loop(ctx, be, items, float(p.get("timeout_s", 30)), int(p.get("workers", 256)), dur)
-    rows = ctx.rq.rows[shift:]
     nwin = max(1, int(math.ceil(dur / win)))
+    acc = [{"n": 0, "lat": [], "err": 0} for _ in range(nwin)]
+    for r in ctx.rq.iter_from(shift):          # streamed: a long soak's records may be spilled to disk
+        k = int((r["t_sched_ns"] - t0) // int(win * 1e9)) if r["t_sched_ns"] is not None else -1
+        if not 0 <= k < nwin:
+            continue
+        acc[k]["n"] += 1
+        if r["status"] == "ok":
+            acc[k]["lat"].append(r["latency_corr_ms"])
+        else:
+            acc[k]["err"] += 1
     wins = []
-    for k in range(nwin):
-        lo, hi = t0 + int(k * win * 1e9), t0 + int((k + 1) * win * 1e9)
-        rs = [r for r in rows if lo <= r["t_sched_ns"] < hi]
-        lat = [r["latency_corr_ms"] for r in rs if r["status"] == "ok"]
-        s = stats.summary(lat)
-        wins.append({"window": k, "requests": len(rs), "p99_ms": s.get("p99"), "p50_ms": s.get("p50"),
-                     "errors": sum(1 for r in rs if r["status"] != "ok")})
+    for k, a in enumerate(acc):
+        s = stats.summary(a["lat"])
+        wins.append({"window": k, "requests": a["n"], "p99_ms": s.get("p99"), "p50_ms": s.get("p50"),
+                     "errors": a["err"]})
     ys = [w["p99_ms"] for w in wins if w["p99_ms"] is not None]
     slope = float(np.polyfit(range(len(ys)), ys, 1)[0]) if len(ys) > 1 else 0.0
     return {"status": "ok", "rate_rps": rate, "rate_inputs": src, "windows": wins, "p99_trend_ms_per_window": slope,
