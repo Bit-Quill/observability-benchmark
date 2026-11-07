@@ -158,6 +158,7 @@ def _retry(fn, what, tries=8, delay=10, log=print):
 # ------------------------------------------------------------------------------------------------- policies, data
 def host_policy(env: dict) -> dict:
     a, r, run, b = env["account"], env["region"], env["run_id"], env["bucket"]
+    db = env.get("data_bucket") or b
     dom = f"arn:aws:es:{r}:{a}:domain/{env['os']['domain']}"
     return {"Version": "2012-10-17", "Statement": [
         {"Effect": "Allow", "Action": ["es:ESHttpGet", "es:ESHttpPost", "es:ESHttpPut", "es:ESHttpDelete",
@@ -170,6 +171,11 @@ def host_policy(env: dict) -> dict:
         {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"], "Resource": f"arn:aws:s3:::{b}/runs/{run}/*"},
         {"Effect": "Allow", "Action": ["s3:GetObject"],
          "Resource": [f"arn:aws:s3:::{b}/samples/*", f"arn:aws:s3:::{b}/datasets/*"]},
+        # datasets and the run archive may live in a separate data bucket
+        {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": f"arn:aws:s3:::{db}"},
+        {"Effect": "Allow", "Action": ["s3:GetObject"], "Resource": [f"arn:aws:s3:::{db}/datasets/*",
+                                                                   f"arn:aws:s3:::{db}/samples/*"]},
+        {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"], "Resource": f"arn:aws:s3:::{db}/runs/{run}/*"},
         {"Effect": "Allow", "Action": ["secretsmanager:GetSecretValue"], "Resource": env["ch"]["secret_arn"]},
         {"Effect": "Allow", "Action": ["cloudwatch:GetMetricData", "cloudwatch:ListMetrics"], "Resource": "*"},
         {"Effect": "Allow", "Action": ["ec2:RebootInstances"], "Resource": f"arn:aws:ec2:{r}:{a}:instance/*",
@@ -252,6 +258,7 @@ def deploy(a) -> dict:
     if env_path.exists() and not a.dry_run:
         raise SystemExit(f"{env_path} exists: run teardown first or choose another --env")
     ttl = _iso(parse_ttl(a.ttl))
+    data_bucket = getattr(a, "data_bucket", None) or a.bucket
     ident = aws("sts", "get-caller-identity")
     sub = (aws("ec2", "describe-subnets", "--subnet-ids", a.subnet) or {}).get("Subnets", [{}])[0]
     ami = (aws("ssm", "get-parameter", "--name", AMI_PARAM) or {}).get("Parameter", {}).get("Value", "ami-dryrun")
@@ -259,7 +266,7 @@ def deploy(a) -> dict:
     env = {
         "schema": SCHEMA, "run_id": run, "topology": a.topology, "account": ident.get("Account", "000000000000"),
         "region": a.region, "owner": a.owner, "ttl": ttl, "created": _iso(_now()), "bucket": a.bucket,
-        "s3_prefix": f"runs/{run}", "vpc": sub.get("VpcId"), "subnet": a.subnet,
+        "data_bucket": data_bucket, "s3_prefix": f"runs/{run}", "vpc": sub.get("VpcId"), "subnet": a.subnet,
         "az": sub.get("AvailabilityZone"), "az_id": sub.get("AvailabilityZoneId"), "ami": ami, "load": "r1",
         "round_targets": round_targets(),
         "os": {"domain": f"obench-{run}", "engine_version": a.os_version, "engine_mode": "OPTIMIZED",
@@ -275,7 +282,7 @@ def deploy(a) -> dict:
         "ssh": {"user": "ubuntu", "key_name": f"obench-{run}", "key_file": str(Path(a.key_dir) / f"obench-{run}.pem"),
                 "cidrs": a.ssh_cidr},
         "intra_key": {"s3": f"runs/{run}/keys/intra", "file": "/opt/obench/keys/intra"},
-        "archive": {"s3": f"s3://{a.bucket}/runs/{run}/"},
+        "archive": {"s3": f"s3://{data_bucket}/runs/{run}/"},
         "resources": {"roles": [], "instance_profiles": [], "sgs": {}, "instances": [], "schedules": [],
                       "key_pair": None, "secret_arn": None, "domain": None, "s3_sensitive": [f"runs/{run}/tls/",
                                                                                          f"runs/{run}/keys/"]},
@@ -690,6 +697,7 @@ def main(argv=None) -> int:
     d.add_argument("--topology", required=True)
     d.add_argument("--run-id", required=True)
     d.add_argument("--bucket", required=True)
+    d.add_argument("--data-bucket", help="bucket holding datasets/ and the run archive (default: --bucket)")
     d.add_argument("--subnet", required=True)
     d.add_argument("--ssh-cidr", action="append", required=True)
     d.add_argument("--ttl", required=True)
@@ -740,6 +748,11 @@ def main(argv=None) -> int:
         print(json.dumps(r, indent=1))
         return 0 if r["empty"] else 2
     return 0
+
+
+def cli(command: str, argv: list) -> int:
+    """Entry point for `obench deploy|status|extend|teardown|verify|wait|pull ...` (dispatched by obench.cli)."""
+    return main([command, *argv])
 
 
 if __name__ == "__main__":

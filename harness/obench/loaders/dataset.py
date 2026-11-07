@@ -24,16 +24,17 @@ def _sha(p: Path) -> str:
 def fetch_dataset(env: dict, s3_prefix: str, dest: str, workers: int = 8) -> dict:
     import boto3
     s3 = boto3.client("s3", region_name=env["region"])
+    bucket = env.get("data_bucket") or env["bucket"]
     d = Path(dest)
     d.mkdir(parents=True, exist_ok=True)
-    s3.download_file(env["bucket"], f"{s3_prefix.rstrip('/')}/manifest.json", str(d / "manifest.json"))
+    s3.download_file(bucket, f"{s3_prefix.rstrip('/')}/manifest.json", str(d / "manifest.json"))
     man = json.loads((d / "manifest.json").read_text())
 
     def one(f):
         p = d / f["path"]
         p.parent.mkdir(parents=True, exist_ok=True)
         if not (p.exists() and p.stat().st_size == f["bytes"] and _sha(p) == f["sha256"]):
-            s3.download_file(env["bucket"], f"{s3_prefix.rstrip('/')}/{f['path']}", str(p))
+            s3.download_file(bucket, f"{s3_prefix.rstrip('/')}/{f['path']}", str(p))
         ok = _sha(p) == f["sha256"]
         return {"path": f["path"], "ok": ok}
     with ThreadPoolExecutor(max_workers=workers) as ex:
