@@ -12,7 +12,7 @@ import numpy as np
 
 from .rundir import read_json, read_requests
 
-NON_BLOCKING = {"G-15"}
+NON_BLOCKING = {"G-15", "G-16"}   # G-16 decides only whether the cold test (TC-SER-03) runs
 OPEN_LOOP = {"sweep", "under_ingest", "dashboard", "alerts", "isolation", "soak"}
 SERIAL = {"serial", "aa", "first_run", "cold", "window", "scaling"}
 RESTARTS = {"cold"}
@@ -215,6 +215,9 @@ def g10(ad, man, run):
     if not t0 or not t1 or t1 <= t0:
         return g("G-10", "n/a", "unit has no wall-clock window")
     t0, t1 = t0 / 1e9, t1 / 1e9
+    cov = read_json(os.path.join(ad, "telemetry", "coverage.json")) or {}
+    if cov.get("t0") and cov.get("t1"):     # the collectors' own window (hooks run outside it)
+        t0, t1 = float(cov["t0"]), float(cov["t1"])
     if t1 - t0 < G10_MIN_SPAN_S:
         return g("G-10", "n/a", "unit shorter than %.0f s" % G10_MIN_SPAN_S, "telemetry/")
     worst, judged, per = 0.0, 0, {}

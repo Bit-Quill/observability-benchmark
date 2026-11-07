@@ -65,9 +65,34 @@ class Catalog:
         except KeyError:
             raise KeyError("query %r is not in the catalog" % qid) from None
 
-    def resolve(self, spec, query_sets: dict | None = None) -> list:
+    def resolve(self, spec, query_sets: dict | None = None, timed: bool = False) -> list:
         """Expand a query selector: 'all', a suite letter ('suite:Q'), a named set ('set:aa20'), a mix
-        ('mix:M-SRE'), a group ('group:dashboard'), an id, or a list of any of these. Order is preserved, no duplicates."""
+        ('mix:M-SRE'), a group ('group:dashboard'), an id, or a list of any of these. Order is preserved, no duplicates.
+        timed=True drops queries marked `unsupported` (TC-CAP-01) on either engine, so timed tests compare the same
+        query set on both."""
+        out = self._resolve(spec, query_sets)
+        return [q for q in out if not self.unsupported(q)] if timed else out
+
+    def unsupported(self, qid: str) -> dict:
+        """{system: reason} for a query one engine cannot run as written (catalog field `unsupported`)."""
+        return dict((self.queries[qid].meta.get("unsupported") or {})) if qid in self.queries else {}
+
+    def drop_unsupported(self) -> None:
+        """Remove unsupported queries from mixes, dashboards and alert templates (timed scenario inputs)."""
+        bad = {q for q in self.queries if self.unsupported(q)}
+        if not bad:
+            return
+        for m in self.mixes.values():
+            if isinstance(m, dict) and isinstance(m.get("weights"), dict):
+                m["weights"] = {k: v for k, v in m["weights"].items() if k not in bad}
+        for k, v in list(self.dashboards.items()):
+            if isinstance(v, list):
+                self.dashboards[k] = [q for q in v if q not in bad]
+        for k, v in list((self.alerts.get("templates") or {}).items()):
+            if isinstance(v, list):
+                self.alerts["templates"][k] = [q for q in v if q not in bad]
+
+    def _resolve(self, spec, query_sets: dict | None = None) -> list:
         if spec is None:
             return []
         items = spec if isinstance(spec, list) else [spec]
@@ -82,7 +107,7 @@ class Catalog:
                 name = it.split(":", 1)[1]
                 if not query_sets or name not in query_sets:
                     raise KeyError("query set %r is not defined in the plan" % name)
-                ids = self.resolve(query_sets[name], query_sets)
+                ids = self._resolve(query_sets[name], query_sets)
             elif it.startswith("mix:"):
                 ids = list(self.mixes[it.split(":", 1)[1]]["weights"])
             elif it.startswith("group:"):
@@ -141,6 +166,8 @@ def load(catalog_dir: str | None = None) -> Catalog:
                 source_file=base)
     if params is None or mixes_doc is None:
         raise FileNotFoundError("params.yaml and mixes.yaml are required in %s" % d)
-    return Catalog(queries=queries, params=params, mixes=mixes_doc.get("mixes") or {},
-                   dashboards=mixes_doc.get("dashboards") or {}, alerts=mixes_doc.get("alerts") or {},
-                   sweep=mixes_doc.get("sweep") or {}, hash=_hash_files(files), files=files)
+    cat = Catalog(queries=queries, params=params, mixes=mixes_doc.get("mixes") or {},
+                  dashboards=mixes_doc.get("dashboards") or {}, alerts=mixes_doc.get("alerts") or {},
+                  sweep=mixes_doc.get("sweep") or {}, hash=_hash_files(files), files=files)
+    cat.drop_unsupported()
+    return cat

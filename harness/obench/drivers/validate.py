@@ -78,6 +78,11 @@ def run_capability(ctx) -> dict:
                                              timeout_s=60, query_id=ctx.qid_for(qid, "probe", "p"), capture=False)
             rows.append({"item": qid, "title": q.title, "system": s, "lang": lang, "kind": "probe",
                          "status": "supported" if r.ok else "unsupported", "reason": r.error})
+    for qid in ctx.cat.ids():
+        for side, why in ctx.cat.unsupported(qid).items():
+            rows.append({"item": qid, "title": ctx.cat.get(qid).title, "system": side,
+                         "lang": backends.LANG_OF.get(side, side), "kind": "catalog", "status": "unsupported",
+                         "reason": why})
     for r_ in range(1, ctx.round + 1):
         val = None
         for a in reversed(ctx.run.attempts("r%d-TC-VAL-01-both" % r_)):

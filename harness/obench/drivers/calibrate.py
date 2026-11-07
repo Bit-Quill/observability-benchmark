@@ -22,6 +22,23 @@ def run(ctx) -> dict:
     rc = ctx.rctx()
     tol_pct, tol_ms = float(p.get("agree_pct", 5)) / 100.0, float(p.get("agree_ms", 1))
     agree_all = True
+    if not hasattr(be, "independent_ms") and ctx.env.get("kind") != "fake":
+        # real engines: curl before, the driver, curl after on the same endpoint (qualify/cal.py, A/B/A), so a
+        # server drift between the passes is not blamed on the driver
+        from ..qualify import cal
+        texts = []
+        for qid in ctx.step.queries:
+            q = ctx.cat.get(qid)
+            if q.text(be.system, be.lang) is not None:
+                texts.append((qid, render.render(q, be.system, be.lang, render.literals(q, ctx.round, 0, "hot", rc))))
+        r = cal.cal01(ctx.env, ctx.ad, n_noop=0, n_cross=int(p.get("cross_iters", 100)), cross={be.system: texts})
+        for c in r["cross"]:
+            out["cross"][c["query"]] = c
+            agree_all &= bool(c["agree"])
+        out["agree"] = agree_all and bool(r["cross"])
+        out["status"] = "ok" if out["agree"] else "warn"
+        out["method"] = "A/B/A: curl, driver, curl"
+        return out
     for qid in ctx.step.queries:
         q = ctx.cat.get(qid)
         drv, ind = [], []

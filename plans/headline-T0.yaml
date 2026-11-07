@@ -15,11 +15,11 @@ archive: true                   # sync the run directory after every step (env.j
 
 query_sets:
   aa20: [S1, S3, S5, S6, S9, A1, A2, A3, A6, A8, L1, L4, L6, L8, L12, QA1, QA3, QA7, QB1, QB8]   # provisional
-  cold12: [S3, S6, S7, A1, A3, A7, L1, L6, L7, QA1, QB8, QB11]                                   # provisional
+  cold12: [S3, S6, S7, A1, A3, A7, L1, L6, L7, QA1, QB8, QB9]                                    # provisional
   cal_cross: [QA1, S6, A3]
   win8: [QA3, QA8, QB8, QB15, S1, S3, A1, L6]
-  heavy: [L6, L7, QB11]
-  limits: [LIM-TOPTRACE, QB13, QA5, A5, QB11]
+  heavy: [L6, L7, QB10]           # QB11 (spath) is unsupported on OS-OPT; QB10 is the heavy body-parsing case
+  limits: [LIM-TOPTRACE, QB13, QA5, A5, QB10]
 
 extra_queries:
   LIM-TOPTRACE:
@@ -83,7 +83,7 @@ tests:
      params: {tool: iperf3, streams: 8, seconds: 30, max_spread: 0.10}}
   - {id: TC-ENV-04, title: CPU baseline, type: qualify, phase: qualify, systems: [ch], rounds: [1],
      params: {tool: sysbench, threads: [1, 16], max_slowdown: 0.03, max_moves: 3}}
-  - {id: TC-CAL-01, title: Driver floor, type: calibrate, phase: qualify, rounds: [1], queries: set:cal_cross,
+  - {id: TC-CAL-01, title: Driver floor, type: calibrate, phase: validate, rounds: [1], queries: set:cal_cross,
      params: {noops: 1000, cross_iters: 100, agree_pct: 5, agree_ms: 1, timeout_s: 10}}
   # ---------------- compat (every round: versions and settings are re-read before units) ----------------
   - {id: COMPAT, title: Compatibility and version gates, type: compat, phase: compat,
