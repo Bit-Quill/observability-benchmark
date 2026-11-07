@@ -113,20 +113,21 @@ the matching OS-OPT counts.
 
 ### 3.4 Measured on the built tiers (seed 42)
 
-| Property | XS | S |
-|---|---|---|
-| logs / spans | 99,911 / 97,223 | 10,009,439 / 9,981,445 |
-| format share access / json-level / json-LOG_LEVEL / plain | 34.1% / 19.8% / 4.4% / 41.7% | 33.8% / 20.0% / 4.5% / 41.6% |
-| distinct pod names (window) / per 15 min (median) | 1,195 / 30 | 2,491 / 138 |
-| pod-windows with > 1,000 logs in 15 min | 0 | 1,125 |
-| invariants I-1 to I-5, out-of-order rows, non-millisecond timestamps | 0 | 0 |
-| planted pattern counts equal to planted rows | all | all |
-| byte identity across worker counts | 1/2/4 workers (tests) | 60 vs 23 workers: all 21 files and the manifest identical |
+| Property | XS | S | M |
+|---|---|---|---|
+| logs / spans | 99,911 / 97,223 | 10,009,439 / 9,981,445 | 1,001,805,104 / 1,000,042,527 |
+| format share access / json-level / json-LOG_LEVEL / plain | 34.1% / 19.8% / 4.4% / 41.7% | 33.8% / 20.0% / 4.5% / 41.6% | 33.8% / 20.0% / 4.5% / 41.6% |
+| distinct pod names (window) / per 15 min (median) | 1,195 / 30 | 2,491 / 138 | 10,142 / 558 |
+| pod-windows with > 1,000 logs in 15 min | 0 | 1,125 | 154,120 |
+| invariants I-1 to I-5, out-of-order rows, non-millisecond timestamps | 0 | 0 | 0 |
+| planted pattern counts equal to planted rows | all | all | all |
+| byte identity across worker counts | 1/2/4 workers (tests) | 60 vs 23 workers: all 21 files and the manifest identical | not repeated (same code path) |
 
-Tier M figures are in section 5. Two targets are not met as stated: the json-LOG_LEVEL share is about 4.5% (the two
+Two targets are not met as stated: the json-LOG_LEVEL share is about 4.5% (the two
 services it is assigned to emit that share of the seed's records; about 10% was the estimate), and pods per 15-minute
-window follow the replica count (`services x replicas`, about 670 at M) rather than the 2,000-3,000 of the cardinality
-table in section 4.4; the 7-day distinct count (about 15,000 at M) is met.
+window follow the replica count (`services x replicas`; 558 at M, median) rather than the 2,000-3,000 of the
+cardinality table in section 4.4, and the 7-day distinct count at M is 10,142 against about 15,000. Raising `replicas`
+(or shortening `pod_life_median_h`) moves both; neither changes the other properties above.
 
 ## 4. Schema and field mapping
 
@@ -215,7 +216,7 @@ Cardinality targets of the suite's mapped fields, as its source states them, and
 |---|---|---|---|---|---|---|---|
 | XS | 99,911 | 97,223 | 7 d | 4 / 8 / 5k | 100k | 12.5 MB, 2 files | built (v0.2.0); `samples/xs/{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/XS/42/` |
 | S | 10,009,439 | 9,981,445 | 7 d | 8 / 24 / 200k | 1M | 1.17 GB, 21 files | built (v0.2.0); `samples/S.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/S/42/` |
-| **M** | **~1.0B** | **~1.0B** | 7 d | 32 / 96 / 5M | 10M | ~110 GB (S scaled 100x) | headline; built once in P1 |
+| **M** | **1,001,805,104** | **1,000,042,527** | 7 d | 32 / 96 / 5M | 10M | 126.6 GB, 202 files | built (v0.2.0); `samples/M.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/M/42/` |
 | L | 10B | 5B | 7 d | proposed: 32 / 200 / 20M | 10M | ~0.8 TB | optional scale step |
 
 All tiers share the window end `2026-01-08T00:00:00Z`. Row counts differ slightly from the targets because traces are
@@ -271,5 +272,5 @@ files.
 | Tier | Rows | Estimate | Host | $ | Basis |
 |---|---|---|---|---|---|
 | S | 20M | < 1 min | 16-vCPU host | < $0.1 | measured in the pilot: about 0.1M rows/s per worker (E6) |
-| M | 2B | < 1 h incl. upload and checks | 1 x `c7g.8xlarge` | ~$1-2 | pilot rate per worker x 32 workers; file writing scales with workers |
+| M | 2B | 37 min incl. checks and upload (measured: generate 4 min 49 s, check 15.5 min, upload and verify 11 min) | 1 x `r8g.16xlarge` (60 workers; 32 for the check), 900 GB gp3 | ~$2 | measured (v0.2.0) |
 | L | 15B | 2-4 h incl. upload | 1 x `c7g.16xlarge` | ~$10 | same |
