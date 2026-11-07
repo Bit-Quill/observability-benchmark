@@ -79,7 +79,9 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
                   "prebuilt": bool(multi.prebuilt_of(env, ds, system))}
     if system == "os":
         from ..backends.ppl import os_http
+        from ..tuning import os_after_load
         for t in targets:
+            os_after_load(env, nm[key[t]])          # T1 load candidates: e.g. refresh_interval back to its default
             os_http(env).json("POST", "/%s/_refresh" % nm[key[t]], timeout_s=600)
     with open(os.path.join(out_dir, "concurrent-load.json"), "w") as f:
         json.dump({"wall_s": wall, "targets": per, "setting": ls}, f, indent=1, default=str)

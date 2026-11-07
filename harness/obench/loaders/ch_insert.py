@@ -48,11 +48,19 @@ SPANS_COLS = [("RowId", "row_id", "UInt64"), ("Timestamp", "timestamp", "DateTim
               ("Events", "events", "Array(Tuple(time DateTime64(9, 'UTC'), name String, attributes Map(String, String)))")]
 
 
-def local_ddl(db: str, target: str) -> str:
+def local_ddl(db: str, target: str, env: dict | None = None) -> str:
     table, f = TABLES[target]
     sql = (SCHEMA_DIR / f).read_text()
     sql = re.sub(rf"\bobench\.{table}\b", f"{db}.{table}_local", sql)
+    if env and (env.get("tuning") or {}).get("ch"):
+        from ..tuning import ch_apply_ddl
+        sql = ch_apply_ddl(sql, env, target)                       # T1 only: env `tuning`
     return sql.strip().rstrip(";")
+
+
+def insert_settings(env: dict) -> dict:
+    from ..tuning import ch_insert_settings
+    return {**INSERT_SETTINGS, **ch_insert_settings(env)}
 
 
 def dist_ddl(db: str, target: str, cluster: str) -> str:
@@ -85,7 +93,7 @@ class ChLoader:
         db = names(env)["ch_database"]
         for host in h.hosts:
             h.command(f"CREATE DATABASE IF NOT EXISTS {db}", host=host)
-            h.command(local_ddl(db, target), host=host)
+            h.command(local_ddl(db, target, env), host=host)
             h.command(dist_ddl(db, target, env["ch"].get("cluster", "obench")), host=host)
         return {"database": db, "target": target, "hosts": h.hosts}
 
@@ -103,7 +111,7 @@ class ChLoader:
             sql = insert_sql(db, target, cols)
             t0 = time.monotonic()
             with open(f, "rb") as fh:
-                st, c, hdr, _, _, err = h.post(sql, params=INSERT_SETTINGS, host=host, data=fh, timeout_s=1800)
+                st, c, hdr, _, _, err = h.post(sql, params=insert_settings(env), host=host, data=fh, timeout_s=1800)
             rec = {"file": Path(f).name, "host": host, "status": st, "wall_s": round(time.monotonic() - t0, 3),
                    "summary": (hdr or {}).get("X-ClickHouse-Summary")}
             if err or st != 200:
@@ -114,7 +122,7 @@ class ChLoader:
             res = list(ex.map(one, list(enumerate(files))))
         out = {"system": "ch", "target": target, "database": db, "files": len(files), "procs": procs,
                "errors": sum(1 for r in res if "error" in r), "wall_s": round(time.monotonic() - t0, 3),
-               "settings": INSERT_SETTINGS, "per_file": res}
+               "settings": insert_settings(env), "per_file": res}
         Path(out_dir).mkdir(parents=True, exist_ok=True)
         Path(out_dir, f"load-ch-{target}.json").write_text(json.dumps(out, indent=1))
         return out
@@ -133,5 +141,6 @@ class ChLoader:
         h = ChHttp(env)
         db = names(env)["ch_database"]
         for host in h.hosts:
-            h.command(f"DROP DATABASE IF EXISTS {db} SYNC", host=host)
+            # a tier M table can exceed the server's default drop limit; the limit is a Production-tier query setting
+            h.command(f"DROP DATABASE IF EXISTS {db} SYNC", host=host, settings={"max_table_size_to_drop": 0})
         return {"database": db, "dropped": True}

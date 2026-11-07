@@ -138,11 +138,12 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
 
     from ..backends.chhttp import ChHttp
     from ..env import names
-    from .ch_insert import INSERT_SETTINGS, insert_sql
+    from .ch_insert import insert_settings, insert_sql
     h = ChHttp(env)
     db = names(env)["ch_database"]
     lock = threading.Lock()
     prog = open(os.path.join(out, "inserts.jsonl"), "a", buffering=1)
+    ins = insert_settings(env)
 
     def one(k_job):
         k, job = k_job
@@ -154,7 +155,7 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
         sql = insert_sql(db, t, pq.ParquetFile(f).schema_arrow.names)
         t0 = time.time()
         with open(f, "rb") as fh:
-            st, c, hdr, _, _, err = h.post(sql, params=INSERT_SETTINGS, host=host, data=fh, timeout_s=3600)
+            st, c, hdr, _, _, err = h.post(sql, params=ins, host=host, data=fh, timeout_s=3600)
         t1 = time.time()
         summ = {}
         try:

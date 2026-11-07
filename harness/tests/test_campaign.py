@@ -356,7 +356,7 @@ def test_sweep_freezes_setting(eng):
     assert fr["os"]["conc"] == 192 and fr["ch"]["conc"] == 24 and fr["sources"] == ["sweep", "sweep-pb"]
 
 
-def test_adopt_stops_at_round_boundary_and_tune_waits(eng):
+def test_adopt_stops_at_round_boundary_and_tune_starts(eng):
     j = eng.spec.job("rehearsal")
     exp = {"state": "halted", "halted": {"reason": "STOP file", "before": "r1-TC-STO-01"}, "steps": []}
     eng.remote = {"state.json": json.dumps(exp)}
@@ -367,12 +367,8 @@ def test_adopt_stops_at_round_boundary_and_tune_waits(eng):
     eng.step(j)
     assert eng.state["jobs"]["rehearsal"]["phase"] == "done"
     t = eng.spec.job("tune")
-    eng.step(t)
-    assert eng.state["jobs"]["tune"]["phase"] == "waiting_input"
-    eng.state["signals"]["tune-done"] = eng_mod.iso()
-    eng.step(t)
-    eng.step(t)
-    assert eng.state["jobs"]["tune"]["phase"] == "done"
+    eng.step(t)                                   # no operator signal: the tune job prepares the stack by itself
+    assert eng.state["jobs"]["tune"]["phase"] == "preparing"
 
 
 def test_capacity_failure_requeues_without_spending_the_retry(eng):

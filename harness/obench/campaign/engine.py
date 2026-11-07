@@ -7,7 +7,9 @@ Stack job phases (sweep, round, tuned_round, repro, experiment):
     -> running -> archiving -> tearing_down -> done
     halted (needs an operator: second failure, guard violation, G-01 mismatch), failed_deploy
 Adopted stack (adopt): running -> done (the conductor halted at the round boundary it was told to stop at).
-Tune (tune): waiting -> waiting_input (operator signal `tune-done`) -> tearing_down -> done.
+Tune (tune, D-62): pending -> preparing -> preflight -> trials (one conductor run per candidate slot) -> archiving
+    -> tearing_down -> done; the selection by the rule of plans/T1-candidates.yaml is frozen in state `tuned`, and
+    the tuned rounds load with it (env `tuning`). No operator signal.
 
 Failure policy: an infrastructure failure (deploy, readiness, preparation, a conductor halt that is not a gate
 decision, a lost host process) gets one automatic retry or `--resume`; a second failure halts that job only and
@@ -432,34 +434,270 @@ class Engine:
         if st.get("state") in ("archived", "reported"):
             self.set_phase(job.id, "done", "run finished")
 
-    # ------------------------------------------------------------------ tune (operator-driven time box)
+    # ------------------------------------------------------------------ tune (T1 by the fixed rule, D-62)
     def step_tune(self, job, js):
+        """T1 tuning on an existing stack, no operator: prepare -> preflight (are the candidates' settings accepted)
+        -> one trial per candidate slot (plans/T1-trial.yaml; slot 0 = baselines) -> select by the rule of
+        plans/T1-candidates.yaml -> frozen selection record -> archive -> teardown. A failed trial is recorded and
+        its candidates excluded; it gets one automatic resume for an infrastructure stop, never a rerun."""
         if not all(self.done(d) for d in job.needs):
             return
         sb = self.stack_bind(job.stack)
-        if js["phase"] == "pending":
-            js["started"] = iso()
-            self.set_phase(job.id, "waiting_input", "tuning time box on %s; signal %s when done" % (
-                sb["run_id"], job.params.get("signal", "tune-done")))
-            self.event(job.id, "job_started", "tuning time box open on %s (waiting for the operator signal %s)" % (
-                sb["run_id"], job.params.get("signal", "tune-done")))
-        if js["phase"] == "waiting_input" and job.params.get("signal", "tune-done") in self.state["signals"]:
-            if job.teardown:
-                env_p = self.stack_env_path(sb["run_id"])
-                js["teardown"] = self.bg("teardown-" + sb["run_id"], self.teardown_cmd(sb["account"], env_p,
-                                                                                          sb["run_id"]))
-                self.set_phase(job.id, "tearing_down")
-            else:
-                self.set_phase(job.id, "done", "signal received")
-        if js["phase"] == "teardown_unverified":
-            return self.step_unverified(job, js, sb["run_id"], sb["account"])
-        if js["phase"] == "tearing_down":
-            js["account"] = sb["account"]
-            js["run"] = sb["run_id"]
+        run = sb["run_id"]
+        js["run"], js["account"] = run, sb["account"]
+        env = self.stack_env(run)
+        ph = js["phase"]
+        if ph == "pending":
+            from .. import tuning
+            cands = tuning.load_candidates(str(self.src / job.params.get("candidates", "plans/T1-candidates.yaml")))
+            js["candidates"] = {"path": job.params.get("candidates", "plans/T1-candidates.yaml"),
+                                "sha256": cands["sha256"], "slots": cands["slots"]}
+            js["started"] = js.get("started") or iso()
+            js["trials"] = []
+            if run not in self.state["stacks"]:
+                self.record_stack(run, sb["account"])
+            g = self.guards(sb["account"], env, None)
+            js["guards"] = g
+            if not g["ok"]:
+                js["note"] = "guards before tuning: " + "; ".join(g["problems"])
+                if not js.get("guard_alerted"):
+                    js["guard_alerted"] = True
+                    self.event(job.id, "guards", "%s: %s (tuning waits)" % (run, js["note"]), "alert")
+                return
+            js["prep"] = self.start_prepare(job, js, env)
+            self.set_phase(job.id, "preparing", "code + dataset on both clients of %s" % run)
+            self.event(job.id, "job_started", "T1 tuning on %s: %d candidate slots per system, rule %s" % (
+                run, cands["slots"], cands["sha256"][:12]))
+            return
+        if ph == "preparing":
+            r = self.ssh(env, "cat ~/camp/prep.done 2>/dev/null; tail -c 600 ~/camp/prep.log 2>/dev/null")
+            if r.returncode != 0:
+                return self.count_unreachable(job, js)
+            if "PREP=ok" in r.stdout:
+                js["prep_result"] = r.stdout[-600:]
+                self.ssh(env, "rm -f ~/camp/tune-preflight.json; cd ~/obench/harness && nohup /opt/obench/venv/bin/"
+                              "python -m obench.tuning preflight --env ~/run/env-run.json --candidates ../%s --out "
+                              "~/camp/tune-preflight.json > ~/camp/tune-preflight.log 2>&1 < /dev/null &" %
+                         js["candidates"]["path"], timeout=30)
+                self.set_phase(job.id, "preflight", "candidate settings created empty and dropped")
+            elif "PREP=fail" in r.stdout:
+                return self.infra_failure(job, js, "prepare: " + r.stdout[-500:], reprepare=True)
+            return
+        if ph == "checking":          # after 30 unreachable polls: poll the current step again
+            self.set_phase(job.id, "trials" if js.get("current_trial") else "preparing", "host reachable again?")
+            return
+        if ph == "preflight":
+            pf = self.remote_json(env, "~/camp/tune-preflight.json")
+            if pf is None:
+                if now() - parse_iso(js["phase_since"]) < float(job.params.get("preflight_timeout_s", 1800)):
+                    return
+                tail = self.ssh(env, "tail -c 600 ~/camp/tune-preflight.log 2>/dev/null").stdout
+                self.event(job.id, "tune_preflight", "%s: preflight did not finish; candidates go to their trials "
+                           "unchecked: %s" % (run, tail[-300:]), "warn")
+                pf = {}
+            js["preflight"] = pf
+            bad = {k: v.get("error") for k, v in pf.items() if not v.get("ok")}
+            if bad:
+                self.event(job.id, "tune_refused", "candidates refused at preflight (their slots run the baseline): "
+                           + "; ".join("%s: %s" % (k, (e or "")[:200]) for k, e in bad.items()), "warn")
+            js["trial"] = 0
+            self.set_phase(job.id, "trials", "slot 0 of %d" % js["candidates"]["slots"])
+            return self.start_trial(job, js, env)
+        if ph == "trials":
+            return self.poll_trial(job, js, env)
+        if ph == "archiving":
+            rc = self.bg_rc(js["archive"])
+            if rc is None:
+                return
+            if rc != 0:
+                js["archive_retries"] = js.get("archive_retries", 0) + 1
+                if js["archive_retries"] <= 2:
+                    js["archive"] = self.start_archive(job, js, env)
+                    return
+                self.set_phase(job.id, "halted", "archive failed: " + self.bg_tail(js["archive"], 400))
+                self.event(job.id, "halted", "%s: archive mirror failed, stack kept" % run, "alert")
+                return
+            if not job.teardown:
+                js["ended"] = iso()
+                self.set_phase(job.id, "done", "archived; stack kept")
+                return
+            js["teardown"] = self.bg("teardown-" + run, self.teardown_cmd(sb["account"], self.stack_env_path(run),
+                                                                          run))
+            self.set_phase(job.id, "tearing_down")
+            return
+        if ph == "teardown_unverified":
+            return self.step_unverified(job, js, run, sb["account"])
+        if ph == "tearing_down":
             rc = self.bg_rc(js["teardown"])
             if rc is None:
                 return
-            self.teardown_result(job, js, sb["run_id"], rc, "done")
+            self.teardown_result(job, js, run, rc, "done")
+
+    def tune_cands(self, job, js) -> dict:
+        from .. import tuning
+        c = tuning.load_candidates(str(self.src / js["candidates"]["path"]))
+        if c["sha256"] != js["candidates"]["sha256"]:
+            raise RuntimeError("candidates file changed after the tune job started (%s != %s)" % (
+                c["sha256"][:12], js["candidates"]["sha256"][:12]))
+        return c
+
+    def trial_settings(self, job, js, k) -> dict:
+        """Slot k's settings; a candidate refused at preflight is replaced by its system's baseline."""
+        from .. import tuning
+        cands = self.tune_cands(job, js)
+        sl = tuning.slot(cands, k)
+        for s in tuning.SYSTEMS:
+            if not (js.get("preflight") or {}).get(sl["ids"][s], {}).get("ok", True):
+                sl[s] = {}
+                sl["ids"][s] = cands["systems"][s][0]["id"]
+        return sl
+
+    def start_trial(self, job, js, env):
+        k = js["trial"]
+        run = js["run"]
+        if job.loader_from and self.frozen_for(job) is None:
+            js["note"] = "waiting for the loader setting of %s" % ", ".join(job.loader_from)
+            return
+        sl = self.trial_settings(job, js, k)
+        if k > 0 and all(sl["ids"][s] == self.tune_cands(job, js)["systems"][s][0]["id"] for s in ("os", "ch")):
+            js["trials"].append({"slot": k, "ids": sl["ids"], "skipped": "both candidates refused at preflight"})
+            return self.next_trial(job, js, env)
+        cr = ("%s-tune-t%d" % (run, k))[:40]
+        frozen = self.frozen_for(job) if job.loader_from else None
+        loader = {}
+        for sysname, key in (("os", "os_procs"), ("ch", "ch_procs")):
+            f = (frozen or {}).get(sysname)
+            if f:
+                loader[key] = int(f["conc"])
+                if sysname == "os":
+                    loader["bulk_mb"] = float(f.get("bulk_mb", 10))
+                    if f.get("prebuilt"):
+                        loader["prebuilt"] = True
+        if loader:
+            loader["concurrent_targets"] = True
+        trial = {"slot": k, "ids": sl["ids"], "conductor_run": cr, "started": iso()}
+        # every trial loads into the same round-1 names: the load drops the previous trial's (and the rehearsal's)
+        # data first, so one copy of tier M is stored at a time
+        rt = (env.get("round_targets") or {}).get("1") or {
+            "load": "tune", "os_logs": "obench-logs-tune", "os_spans": "obench-spans-tune",
+            "os_qlogs": "obench-qlogs-tune", "clickhouse_database": "obench_tune"}
+        self.write_run_env(env, {"loader": loader, "datasets_prebuilt": self.prebuilt_binding(js["account"]),
+                                 "tuning": {"os": sl["os"], "ch": sl["ch"]}, "round_targets": {"1": rt},
+                                 "campaign": {"name": self.spec.name, "job": job.id, "kind": job.kind,
+                                              "scored": False, "trial": k, "candidates": sl["ids"],
+                                              "spec_hash": self.spec.hash, "code_hash": js.get("code_hash"),
+                                              "loader_from": job.loader_from}})
+        plan = self.tune_cands(job, js)["plan"] or "plans/T1-trial.yaml"
+        body = ("$PY -m obench.cli run --plan ../%s --env ~/run/env-run.json --run-id %s --runs ~/runs "
+                "$RESUME >> ~/runs/%s.log 2>&1" % (plan, cr, cr))
+        name = "tune-t%d" % k
+        sp = self.home / "stacks" / run / ("run-%s.sh" % name)
+        sp.write_text(RUN_WRAPPER.format(body=body, done="~/runs/%s.done" % cr))
+        r = self.scp_to(env, str(sp), "camp/run-%s.sh" % name)
+        if r.returncode != 0:
+            raise RuntimeError("scp trial script: " + r.stderr[-300:])
+        self.launch_script(env, name, "~/runs/%s.done" % cr, resume=False)
+        js["current_trial"] = trial
+        js["trial_resumes"] = 0
+        self.write_record(job, js, env, frozen, extra={"trial": trial, "tuning": {"os": sl["os"], "ch": sl["ch"]}},
+                          name="tune-t%d" % k)
+        self.event(job.id, "trial_started", "T1 slot %d on %s: %s / %s" % (k, run, sl["ids"]["os"],
+                                                                         sl["ids"]["ch"]))
+
+    def launch_script(self, env, name, done, resume: bool):
+        cmd = "mkdir -p ~/runs; rm -f %s; RESUME=%s nohup bash ~/camp/run-%s.sh > /dev/null 2>&1 < /dev/null &" % (
+            done, "--resume" if resume else "", name)
+        r = self.ssh(env, cmd, timeout=30)
+        if r.returncode != 0:
+            raise RuntimeError("launch: " + r.stderr[-300:])
+
+    def poll_trial(self, job, js, env):
+        run = js["run"]
+        if not js.get("current_trial"):
+            return self.start_trial(job, js, env)
+        t = js["current_trial"]
+        cr = t["conductor_run"]
+        js["guards"] = g = self.guards(js["account"], env, None)
+        if not g["ok"] and (g["update_in_window"] or any(p.startswith("G-01") for p in g["problems"])):
+            self.ssh(env, "touch ~/runs/%s/STOP" % cr)
+            self.set_phase(job.id, "halted", "tuning halted: " + "; ".join(g["problems"]))
+            self.event(job.id, "scoring_halted", "%s: %s" % (run, "; ".join(g["problems"])), "alert")
+            return
+        r = self.ssh(env, "cat ~/runs/%s.done 2>/dev/null; echo ---; cat ~/runs/%s/state.json 2>/dev/null; "
+                          "echo ---; pgrep -f 'run-tune-t%d.sh' > /dev/null && echo ALIVE" % (cr, cr, t["slot"]))
+        if r.returncode != 0:
+            return self.count_unreachable(job, js)
+        js["unreachable"] = 0
+        done, sj, alive = (r.stdout.split("---\n") + ["", "", ""])[:3]
+        st = None
+        try:
+            st = json.loads(sj) if sj.strip() else None
+        except ValueError:
+            pass
+        if st:
+            js["conductor"] = summarize_conductor(st)
+        finished = "EXIT=" in done
+        if not finished and "ALIVE" in alive:
+            return
+        if not finished and st is None and now() - parse_iso(t["started"]) < 900:
+            return                     # starting: no state file yet
+        state = (st or {}).get("state")
+        if state not in ("archived", "reported"):
+            gate = state in ("qual_failed", "compat_blocked", "blocked_answers", "preflight_failed")
+            if not gate and js.get("trial_resumes", 0) < int(self.bind.get("auto_resumes", 1)):
+                js["trial_resumes"] = js.get("trial_resumes", 0) + 1
+                self.event(job.id, "auto_resume", "%s slot %d: one automatic resume (state %s, %s)" % (
+                    run, t["slot"], state, (st or {}).get("halted")), "warn")
+                self.launch_script(env, "tune-t%d" % t["slot"], "~/runs/%s.done" % cr, resume=True)
+                return
+            t["failed"] = "conductor ended in %s: %s" % (state, (st or {}).get("halted"))
+            self.event(job.id, "trial_failed", "%s slot %d recorded as failed, its candidates are excluded: %s" % (
+                run, t["slot"], t["failed"]), "warn")
+        m = self.ssh(env, "cd ~/obench/harness && /opt/obench/venv/bin/python -m obench.tuning metrics --run-dir "
+                          "~/runs/%s --out ~/camp/tune-metrics-t%d.json > /dev/null && cat ~/camp/tune-metrics-t%d.json"
+                     % (cr, t["slot"], t["slot"]), timeout=300)
+        try:
+            met = json.loads(m.stdout)
+        except ValueError:
+            met = {}
+            t["metrics_error"] = (m.stderr or m.stdout)[-400:]
+        t.update(ended=iso(), os=met.get("os"), ch=met.get("ch"), state=state)
+        js["trials"].append(t)
+        js.pop("current_trial", None)
+        self.event(job.id, "trial_finished", "%s slot %d ended (%s); valid os=%s ch=%s" % (
+            run, t["slot"], state, (met.get("os") or {}).get("valid"), (met.get("ch") or {}).get("valid")))
+        return self.next_trial(job, js, env)
+
+    def next_trial(self, job, js, env):
+        js["trial"] += 1
+        if js["trial"] < js["candidates"]["slots"]:
+            self.set_phase(job.id, "trials", "slot %d of %d" % (js["trial"], js["candidates"]["slots"]))
+            return self.start_trial(job, js, env)
+        return self.finish_tune(job, js, env)
+
+    def finish_tune(self, job, js, env):
+        from .. import tuning
+        cands = self.tune_cands(job, js)
+        trials = [None] * cands["slots"]
+        for t in js["trials"]:
+            trials[t["slot"]] = t
+        sel = tuning.select(cands, trials, js.get("preflight"))
+        sel.update(job=job.id, stack=js["run"], selected=iso(), code_tree_hash=js.get("code_hash"),
+                   code_commit=self.bind.get("commit") if js.get("code_hash") == treehash(str(self.src))[0] else None,
+                   spec_hash=self.spec.hash, candidates=js["candidates"],
+                   trials=[{k: t.get(k) for k in ("slot", "ids", "conductor_run", "state", "failed", "skipped")}
+                           for t in js["trials"]])
+        self.state.setdefault("tuned", {})[job.id] = sel
+        p = self.home / "stacks" / js["run"] / ("record-%s-selection.json" % job.id)
+        p.write_text(json.dumps(sel, indent=1, default=str))
+        (self.home / "state" / ("tuned-%s.json" % job.id)).write_text(json.dumps(sel, indent=1, default=str))
+        js["selection"] = {s: {k: v.get(k) for k in ("layout", "load", "note")} for s, v in sel["systems"].items()}
+        self.event(job.id, "tuning_selected", "T1 selection frozen: " + "; ".join(
+            "%s layout %s, load %s" % (s, v.get("layout") or "T0", v.get("load") or "T0")
+            for s, v in sel["systems"].items()))
+        js["archive"] = self.start_archive(job, js, env)
+        self.set_phase(job.id, "archiving", "selection frozen")
+        self.save(upload=True)
 
     # ------------------------------------------------------------------ stack jobs
     def deploy_cmd(self, acct_key, run, env_p) -> str:
@@ -866,13 +1104,24 @@ class Engine:
                                                     "scored": job.scored, "round_index": job.round,
                                                     "spec_hash": self.spec.hash, "code_hash": js.get("code_hash"),
                                                     "loader_from": job.loader_from}}
+            rec_extra = None
+            if job.kind == "tuned_round":
+                src = job.params.get("tuning_from") or next((d for d in job.needs if self.spec.job(d).kind == "tune"),
+                                                            None)
+                sel = (self.state.get("tuned") or {}).get(src)
+                if sel is None:
+                    raise RuntimeError("tuned round %s: no frozen T1 selection from %s" % (job.id, src))
+                extra["tuning"] = sel["tuning"]
+                rec_extra = {"tuning": sel["tuning"], "tuning_selection": {
+                    "from": src, "candidates_sha256": sel.get("candidates_sha256"),
+                    "systems": {s: {k: v.get(k) for k in ("layout", "load", "note")} for s, v in sel["systems"].items()}}}
             self.write_run_env(env, extra)
             plan = job.plan
             sel = "--round-index %d" % job.round if job.round else ""
             body = ("$PY -m obench.cli run --plan ../%s %s --env ~/run/env-run.json --run-id %s --runs ~/runs "
                     "$RESUME >> ~/runs/%s.log 2>&1" % (plan, sel, cr, cr))
             script = RUN_WRAPPER.format(body=body, done="~/runs/%s.done" % cr)
-            self.write_record(job, js, env, frozen)
+            self.write_record(job, js, env, frozen, extra=rec_extra)
         sp = self.home / "stacks" / run / ("run-%s.sh" % job.id)
         sp.write_text(script)
         r = self.scp_to(env, str(sp), "camp/run-%s.sh" % job.id)
@@ -896,7 +1145,7 @@ class Engine:
             return "~/camp/sweep.done"
         return "~/runs/%s.done" % self.state["jobs"][job.id]["conductor_run"]
 
-    def write_record(self, job, js, env, frozen):
+    def write_record(self, job, js, env, frozen, extra: dict | None = None, name: str | None = None):
         """The job's reproducibility record, archived with its results (engine commit + tree hash, dataset
         manifest hash, ServiceSoftwareVersion, CH tag, AZ ID, loader setting)."""
         rec = {"campaign": self.spec.name, "spec": os.path.relpath(self.spec.path, self.src), "spec_hash": self.spec.hash,
@@ -906,10 +1155,11 @@ class Engine:
                "dataset": self.spec.doc["dataset"],
                "service_software": (js.get("guards") or {}).get("service_software"),
                "ch_tag": env["ch"].get("tag"), "az_id": env.get("az_id"), "loader_setting": frozen,
-               "conductor_run": js.get("conductor_run"), "written": iso()}
-        p = self.home / "stacks" / env["run_id"] / ("record-%s.json" % job.id)
+               "conductor_run": js.get("conductor_run"), "written": iso(), **(extra or {})}
+        name = name or job.id
+        p = self.home / "stacks" / env["run_id"] / ("record-%s.json" % name)
         p.write_text(json.dumps(rec, indent=1, default=str))
-        self.scp_to(env, str(p), "camp/record-%s.json" % job.id)
+        self.scp_to(env, str(p), "camp/record-%s.json" % name)
         js["record"] = rec
 
     def poll_run(self, job, js, env):
