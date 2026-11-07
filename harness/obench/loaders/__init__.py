@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Loaders for both engines (Loader contract) plus dataset fetch, identity gate, storage, streams and literal pools.
+
+Factories used by the run core: make_loader(env, system), storage(env, system, target), make_stream(env, system).
+Targets are logical names: logs, spans, qlogs (qlogs is OS-OPT only; ClickHouse serves suite Q from otel_logs).
+"""
+from __future__ import annotations
+
+from .ch_insert import ChLoader
+from .dataset import check_identity, fetch_dataset, files_for
+from .os_bulk import OsLoader
+
+__all__ = ["ChLoader", "OsLoader", "check_identity", "fetch_dataset", "files_for", "make_loader", "make_stream",
+           "storage"]
+
+
+def make_loader(env: dict, system: str):
+    if system == "os":
+        return OsLoader()
+    if system == "ch":
+        return ChLoader()
+    raise ValueError(f"no loader for system {system!r}")
+
+
+def make_stream(env: dict, system: str):
+    from .stream import Stream
+    return Stream(env, system)
+
+
+def storage(env: dict, system: str, target: str) -> dict:
+    """TC-STO-01 evidence: bytes and rows of one target after settle."""
+    from ..env import names
+    nm = names(env)
+    if system == "os":
+        from ..backends.ppl import os_http
+        idx = nm[{"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs"}[target]]
+        code, j = os_http(env).json("GET", f"/_cat/indices/{idx}?format=json&bytes=b")
+        row = (j or [{}])[0] if isinstance(j, list) else {}
+        rows = OsLoader().identity(env, target).get("count")
+        return {"bytes": int(row.get("store.size") or 0), "primary_bytes": int(row.get("pri.store.size") or 0),
+                "rows": rows, "index": idx, "cat_indices": row, "note": "store.size is one number per index"}
+    from ..backends.chhttp import ChHttp
+    t = {"logs": "otel_logs_local", "spans": "otel_spans_local", "qlogs": "otel_logs_local"}[target]
+    r = ChHttp(env).query(f"""SELECT sum(rows), sum(bytes_on_disk), sum(data_compressed_bytes),
+        sum(data_uncompressed_bytes), count() FROM clusterAllReplicas({env['ch'].get('cluster', 'obench')}, system.parts)
+        WHERE database = '{nm['ch_database']}' AND table = '{t}' AND active""")
+    rows, disk, comp, unc, parts = r["rows"][0]
+    return {"bytes": int(disk), "rows": int(rows), "compressed_bytes": int(comp), "uncompressed_bytes": int(unc),
+            "parts": int(parts), "table": f"{nm['ch_database']}.{t}"}
