@@ -14,6 +14,7 @@ from __future__ import annotations
 import heapq
 import math
 import random
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -247,21 +248,117 @@ def _simulate(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
     return {"lateness_ms": lateness, "completed": done, "max_inflight": maxin, "simulated": True}
 
 
+PREPARE_LEAD_S = 0.02      # minimum preparation lead: requests are rendered, encoded and signed before their send time
+PREPARE_LEAD_MAX_S = 2.0   # cap on the preparation lead of one request
+MAX_WAITING_THREADS = 4096  # cap on threads holding prepared requests until their send time
+FAST_SWITCH_S = 0.0005     # interpreter switch interval while an open-loop schedule runs
+_switch = {"n": 0, "saved": None, "lock": threading.Lock()}
+
+
+class _FastSwitch:
+    """Lower the interpreter's thread switch interval (default 5 ms) while open-loop schedules run. A worker that
+    wakes at its send time needs the interpreter lock; with the default interval it can wait up to 5 ms behind a
+    thread doing Python work (telemetry parsing, another request's response). Nested and concurrent uses share one
+    saved value."""
+
+    def __enter__(self):
+        with _switch["lock"]:
+            if _switch["n"] == 0:
+                _switch["saved"] = sys.getswitchinterval()
+                sys.setswitchinterval(min(_switch["saved"], FAST_SWITCH_S))
+            _switch["n"] += 1
+        return self
+
+    def __exit__(self, *exc):
+        with _switch["lock"]:
+            _switch["n"] -= 1
+            if _switch["n"] == 0 and _switch["saved"] is not None:
+                sys.setswitchinterval(_switch["saved"])
+                _switch["saved"] = None
+        return False
+
+
+def _prepare(ctx, be, it, timeout_s):
+    """Render, encode and (OS-OPT) sign one scheduled request ahead of its send time. -> fire() -> Result.
+    Backends without `prepare` fall back to execute (the fake backend and any external backend)."""
+    q = ctx.cat.get(it.qid)
+    text = render.render(q, be.system, be.lang, it.lit)
+    qid = ctx.qid_for(it.qid, it.purpose, render.literal_key(it.lit))
+    prep = getattr(be, "prepare", None)
+    if prep is not None:
+        return prep(text, timeout_s=timeout_s, query_id=qid, capture=False)
+    return lambda: be.execute(text, timeout_s=timeout_s, query_id=qid, capture=False)
+
+
+def _peak_in_window(offsets_s: list, window_s: float) -> int:
+    """Largest number of scheduled sends inside any window of window_s (offsets sorted)."""
+    best, j = 0, 0
+    for i, t in enumerate(offsets_s):
+        while offsets_s[j] < t - window_s:
+            j += 1
+        best = max(best, i - j + 1)
+    return best
+
+
+def prepare_leads(offsets_s: list, prep_s: float, base_s: float = PREPARE_LEAD_S, cap_s: float = PREPARE_LEAD_MAX_S,
+                  safety: float = 2.0) -> list:
+    """Per-request preparation lead (seconds before its send time). Requests are prepared one after another by the
+    dispatcher, so every request of a burst must be prepared before the burst's first send: request i gets
+    base + safety * prep_s * (requests from i to the end of its burst). A burst is a run of sends less than
+    base apart. Capped at cap_s (a signed OS-OPT request stays valid for 5 minutes)."""
+    n = len(offsets_s)
+    leads = [0.0] * n
+    remaining = 0
+    for i in range(n - 1, -1, -1):
+        remaining = remaining + 1 if i + 1 < n and offsets_s[i + 1] - offsets_s[i] < base_s else 1
+        leads[i] = min(cap_s, base_s + safety * prep_s * remaining)
+    return leads
+
+
+def _peak_waiting(offsets_s: list, leads: list) -> int:
+    """Most requests prepared but not yet sent at any time (overlap of the intervals [t - lead, t])."""
+    ev = sorted([(t - l, 1) for t, l in zip(offsets_s, leads)] + [(t, -1) for t in offsets_s])
+    cur = best = 0
+    for _, d in ev:
+        cur += d
+        best = max(best, cur)
+    return best
+
+
 def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
+    """Each scheduled request gets its own timer: the dispatcher prepares it (render, encode, sign) ahead of its send
+    time and hands it to a worker thread, which waits until the send time itself and sends at once. Simultaneous
+    requests (all panels of a dashboard refresh, alert rules sharing a phase) therefore start together instead of
+    one after another behind a single dispatcher. The lead per request covers the preparation of the rest of its
+    burst (prepare_leads, from the preparation cost measured before the schedule starts). `workers` still caps the
+    requests in flight; extra threads hold the prepared requests waiting for their send time."""
     clock = ctx.clock
     lock = threading.Lock()
     lateness = []
     inflight = [0, 0]
+    gate = threading.BoundedSemaphore(max(1, workers))     # in-flight cap (sending, not waiting)
+    # preparation cost, measured on the first requests (prepared now and used later, nothing is sent twice)
+    pre = {}
+    t_m = time.perf_counter()
+    for k in range(min(8, len(items))):
+        pre[k] = _prepare(ctx, be, items[k], timeout_s)
+    prep_s = (time.perf_counter() - t_m) / max(1, len(pre))
+    offsets = [it.t for it in items]
+    leads = prepare_leads(offsets, prep_s)
+    waiting = min(MAX_WAITING_THREADS, _peak_waiting(offsets, leads)) if items else 0
 
-    def job(it, t_sched):
+    def job(fire, it, t_sched):
+        clock.wait_until_ns(t_sched)        # this request's own timer; never sleeps longer than 50 ms in one wait
+        gate.acquire()
         with lock:
             inflight[0] += 1
             inflight[1] = max(inflight[1], inflight[0])
         try:
-            res = _send(ctx, be, it, timeout_s)
+            res = fire()
         finally:
             with lock:
                 inflight[0] -= 1
+            gate.release()
         with lock:
             _record(ctx, be, it, res, t_sched)
             lateness.append((res.t_start_ns - t_sched) / 1e6)
@@ -280,10 +377,11 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
             n += 1
 
     threads = [threading.Thread(target=closed, args=(s,), daemon=True) for s in streams]
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        # start every worker thread before the schedule: the pool creates threads lazily, and creating them inside a
-        # burst of simultaneous sends (dashboard panels) would show up as scheduler lateness
-        warm = [pool.submit(time.sleep, 0.002) for _ in range(min(max(1, workers), max(1, len(items))))]
+    nthreads = max(1, workers) + waiting + 4
+    with _FastSwitch(), ThreadPoolExecutor(max_workers=nthreads) as pool:
+        # start the worker threads before the schedule: the pool creates threads lazily, and creating them inside a
+        # burst of simultaneous sends would show up as lateness
+        warm = [pool.submit(time.sleep, 0.002) for _ in range(min(nthreads, max(1, len(items))))]
         for f in warm:
             f.result()
         t0 = clock.now_ns() + 50_000_000
@@ -291,10 +389,12 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
         clock.wait_until_ns(t0)
         for th in threads:
             th.start()
-        for it in items:
+        lead_ns = [int(l * 1e9) for l in leads]
+        for k, it in enumerate(items):
             ts = t0 + int(it.t * 1e9)
-            clock.wait_until_ns(ts)          # never sleeps longer than 50 ms in one wait
-            pool.submit(job, it, ts)
+            if k not in pre:
+                clock.wait_until_ns(ts - lead_ns[k])   # never sleeps longer than 50 ms in one wait
+            pool.submit(job, pre.pop(k, None) or _prepare(ctx, be, it, timeout_s), it, ts)
         clock.wait_until_ns(deadline)
     for th in threads:
         th.join(timeout=max(s.timeout_s for s in streams) + 5 if streams else 1)

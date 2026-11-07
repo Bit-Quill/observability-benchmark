@@ -1,0 +1,191 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Open-loop dispatch: simultaneous requests (dashboard panels, alert rules with the same phase) start on time.
+
+Each test runs the real-clock scheduler (drivers.common._threaded) against a backend whose request preparation is CPU
+work under the interpreter lock (like SigV4 signing), with a background thread doing Python work (like the telemetry
+poller). The G-06 limit is 5 ms of scheduler lateness at p99; these tests hold the dispatcher to it."""
+import json
+import sys
+import threading
+import time
+from types import SimpleNamespace
+
+import numpy as np
+
+from obench.backends.base import Result
+from obench.backends.chhttp import ChBackend
+from obench.backends.ppl import OsHttp, PplBackend
+from obench.clock import RealClock
+from obench.drivers import common
+from obench.drivers.common import Item, _peak_in_window, _peak_waiting, prepare_leads, run_open_loop
+from obench.rundir import Requests
+
+G06_LIMIT_MS = 5.0
+
+
+def _busy(ms):
+    end = time.perf_counter() + ms / 1000.0
+    x = 0
+    while time.perf_counter() < end:
+        x += 1
+    return x
+
+
+class SigningBackend:
+    """prepare() burns CPU like request signing; fire() starts the clock and 'sends' for send_ms."""
+    system, lang = "os", "ppl"
+
+    def __init__(self, prep_ms=2.0, send_ms=20.0, with_prepare=True):
+        self.prep_ms, self.send_ms = prep_ms, send_ms
+        if not with_prepare:
+            self.prepare = None
+
+    def _res(self, t0):
+        time.sleep(self.send_ms / 1000.0)
+        return Result(status="ok", t_start_ns=t0, t_end_ns=time.monotonic_ns(), columns=[], rows=None, n_rows=0,
+                      n_bytes=0, http_status=200, error=None, server_query_id=None)
+
+    def prepare(self, text, *, timeout_s, query_id, capture=True):
+        _busy(self.prep_ms)
+        return lambda: self._res(time.monotonic_ns())
+
+    def execute(self, text, *, timeout_s, query_id, capture=True):
+        _busy(self.prep_ms)                    # the old path: preparation inside the timed send
+        return self._res(time.monotonic_ns())
+
+
+def _ctx():
+    q = SimpleNamespace(id="P", text=lambda s, l: "SELECT 1", macros={})
+    seq = [0]
+
+    def qid_for(qid, purpose, lk, i=None):
+        seq[0] += 1
+        return "%s:%s:%d" % (qid, purpose, seq[0])
+    return SimpleNamespace(clock=RealClock(), cat=SimpleNamespace(get=lambda qid: q), qid_for=qid_for,
+                           rq=Requests("cli-a"))
+
+
+def _lateness(be, items, workers=64, duration=1.0, noise=True):
+    stop = threading.Event()
+
+    def background():          # Python work in another thread, like the 1 s telemetry poller parsing JSON
+        while not stop.is_set():
+            _busy(3)
+            time.sleep(0.001)
+    th = threading.Thread(target=background, daemon=True)
+    if noise:
+        th.start()
+    ctx = _ctx()
+    try:
+        info = run_open_loop(ctx, be, items, 5.0, workers, duration)
+    finally:
+        stop.set()
+    rows = ctx.rq.rows
+    lag = [(r["t_start_ns"] - r["t_sched_ns"]) / 1e6 for r in rows]
+    return lag, info
+
+
+def _panels(n_refresh=4, panels=12, period=0.2):
+    return [Item(t=0.1 + k * period, qid="P", lit={}, purpose="dash", step="u", stream="d.u%d.r%d" % (p, k))
+            for k in range(n_refresh) for p in range(panels)]
+
+
+def test_simultaneous_panels_start_on_time():
+    lag, info = _lateness(SigningBackend(prep_ms=2.0), _panels())
+    assert len(lag) == 48 and info["completed"] == 48
+    assert float(np.percentile(lag, 99)) < G06_LIMIT_MS, sorted(lag)[-5:]
+    assert min(lag) >= 0.0
+
+
+def test_old_dispatch_shape_would_fail_g06():
+    """Sensitivity: when preparation happens inside the timed send (backend without prepare), the 12 simultaneous
+    panels queue behind each other and the last one starts about 12 x 2 ms late."""
+    lag, _ = _lateness(SigningBackend(prep_ms=2.0, with_prepare=False), _panels())
+    assert float(np.percentile(lag, 99)) > 2 * G06_LIMIT_MS
+
+
+def test_alert_rules_with_shared_phase_start_on_time():
+    # 40 rules, 4 phases (10 rules each share a phase), 3 evaluations each
+    items = [Item(t=0.05 + (r % 4) * 0.01 + e * 0.3, qid="P", lit={}, purpose="alert", step="n40",
+                  stream="rule%d" % r) for r in range(40) for e in range(3)]
+    items.sort(key=lambda x: x.t)
+    lag, _ = _lateness(SigningBackend(prep_ms=1.0), items)
+    assert float(np.percentile(lag, 99)) < G06_LIMIT_MS, sorted(lag)[-5:]
+
+
+def test_worker_cap_still_limits_in_flight():
+    items = [Item(t=0.05, qid="P", lit={}, step="s") for _ in range(10)]
+    lag, info = _lateness(SigningBackend(prep_ms=0.1, send_ms=100), items, workers=2, duration=0.8, noise=False)
+    assert info["max_inflight"] == 2
+    assert max(lag) > 300           # the queueing in the client is measured, not hidden
+
+
+def test_switch_interval_restored():
+    before = sys.getswitchinterval()
+    _lateness(SigningBackend(prep_ms=0.1, send_ms=1), _panels(1, 2), noise=False, duration=0.2)
+    assert sys.getswitchinterval() == before
+    with common._FastSwitch():
+        with common._FastSwitch():
+            assert sys.getswitchinterval() <= common.FAST_SWITCH_S
+        assert sys.getswitchinterval() <= common.FAST_SWITCH_S
+    assert sys.getswitchinterval() == before
+
+
+def test_peak_in_window():
+    assert _peak_in_window([0, 0, 0, 0.5, 0.51, 1.0], 0.02) == 3
+    assert _peak_in_window([0.0, 0.1, 0.2], 0.02) == 1
+
+
+def test_prepare_leads_cover_the_burst():
+    offs = [0.0] * 12 + [1.0]
+    leads = prepare_leads(offs, prep_s=0.002)
+    # the first panel of a burst of 12 waits for the 11 after it to be prepared too
+    assert abs(leads[0] - (0.02 + 2 * 0.002 * 12)) < 1e-9 and abs(leads[11] - (0.02 + 2 * 0.002)) < 1e-9
+    assert abs(leads[12] - (0.02 + 2 * 0.002)) < 1e-9
+    assert max(prepare_leads([0.0] * 10000, prep_s=0.01)) == common.PREPARE_LEAD_MAX_S
+    assert _peak_waiting(offs, leads) == 12
+
+
+class _Resp:
+    def __init__(self, status, content, headers=None):
+        self.status_code, self.content, self.headers = status, content, headers or {}
+
+
+class _Session:
+    def __init__(self, resp):
+        self.resp, self.sent = resp, []
+
+    def prepare_request(self, req):
+        return req.prepare()
+
+    def send(self, prep, timeout=None, verify=None):
+        self.sent.append((prep, verify))
+        return self.resp
+
+
+def test_ppl_prepare_signs_before_fire():
+    signed = []
+    s = _Session(_Resp(200, b'{"schema":[{"name":"n"}],"datarows":[[1]]}'))
+    http = OsHttp("vpc-x.us-west-2.es.amazonaws.com", "us-west-2", session=s,
+                  signer=lambda m, u, b, h: signed.append(time.monotonic_ns()) or dict(h))
+    fire = PplBackend({}, http=http).prepare("source=x | stats count() as n", timeout_s=5, query_id="q1")
+    assert len(signed) == 1 and not s.sent              # signed now, nothing sent yet
+    r = fire()
+    assert r.status == "ok" and r.rows == [[1]] and r.n_rows == 1 and r.t_start_ns > signed[0]
+    p = s.sent[0][0]
+    assert json.loads(p.body) == {"query": "source=x | stats count() as n"} and p.headers["X-Opaque-Id"] == "q1"
+
+
+def test_ch_prepare_builds_before_fire(env):
+    env["ch"]["password"] = "pw"
+    b = ChBackend(env)
+    s = _Session(_Resp(200, b'{"meta":[{"name":"x"}],"data":[[1]]}', {"X-ClickHouse-Query-Id": "q9"}))
+    b.http.s = s
+    fire = b.prepare("SELECT 1 AS x", timeout_s=2.5, query_id="q9")
+    assert not s.sent
+    r = fire()
+    assert r.status == "ok" and r.server_query_id == "q9" and r.n_rows == 1
+    prep, verify = s.sent[0]
+    assert "query_id=q9" in prep.url and "max_execution_time=3" in prep.url and "database=obench_r1" in prep.url
+    assert prep.headers["X-ClickHouse-Key"] == "pw" and verify == "/opt/obench/tls/ca.pem"
+    assert prep.body == b"SELECT 1 AS x"

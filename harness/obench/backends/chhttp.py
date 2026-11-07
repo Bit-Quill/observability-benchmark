@@ -68,6 +68,26 @@ class ChHttp:
         except requests.RequestException as e:
             return None, b"", {}, t0, time.monotonic_ns(), "connection: " + str(e)[:500]
 
+    def prepare_post(self, query: str, *, params: dict | None = None, host: str | None = None):
+        """Encoded query request, ready to send (URL, parameters, headers and body built before the send clock)."""
+        host = host or self.next_host()
+        h = {"X-ClickHouse-User": self.user, "X-ClickHouse-Key": self.password, "Accept-Encoding": "identity"}
+        req = requests.Request("POST", f"https://{host}:{self.port}/", params=dict(params or {}),
+                               data=query.encode() if isinstance(query, str) else query, headers=h)
+        return self.s.prepare_request(req)
+
+    def send_prepared(self, prep, *, timeout_s: float = 60.0):
+        """-> (status, content, headers, t0_ns, t1_ns, error); the clock covers send and body read."""
+        t0 = time.monotonic_ns()
+        try:
+            r = self.s.send(prep, timeout=timeout_s, verify=self.verify)
+            content = r.content
+            return r.status_code, content, r.headers, t0, time.monotonic_ns(), None
+        except requests.Timeout as e:
+            return None, b"", {}, t0, time.monotonic_ns(), "timeout: " + str(e)[:300]
+        except requests.RequestException as e:
+            return None, b"", {}, t0, time.monotonic_ns(), "connection: " + str(e)[:500]
+
     def query(self, sql: str, *, host: str | None = None, database: str | None = None, settings: dict | None = None,
               timeout_s: float = 600.0) -> dict:
         """Control/diagnostic query; raises on error. -> {"columns": [...], "rows": [[...]]}."""
@@ -161,6 +181,15 @@ class ChBackend:
     def execute(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True) -> Result:
         st, c, h, t0, t1, err = self.http.post(text, params=self._params(query_id, timeout_s), timeout_s=timeout_s)
         return ch_result(st, c, h, t0, t1, err, capture)
+
+    def prepare(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True):
+        """Open-loop drivers: build the request now, send later. Returns fire() -> Result (same as execute)."""
+        prep = self.http.prepare_post(text, params=self._params(query_id, timeout_s))
+
+        def fire() -> Result:
+            st, c, h, t0, t1, err = self.http.send_prepared(prep, timeout_s=timeout_s)
+            return ch_result(st, c, h, t0, t1, err, capture)
+        return fire
 
     def noop(self) -> Result:
         st, c, h, t0, t1, err = self.http.post("SELECT 1", params=self._params(None, 10), timeout_s=10.0)
