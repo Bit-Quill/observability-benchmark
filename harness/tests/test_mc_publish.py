@@ -108,3 +108,15 @@ def test_host_point_aggregation(tmp_path):
     assert pt["cpu_pct"] == 10.0 and pt["mem_used_pct"] == 75.0 and pt["disk_w_bps"] == 150 and pt["net_rx_bps"] == 7
     p.add_point(("r1", "ch-1"), rows)            # same chunk again: not appended twice
     assert len(p.series[("r1", "ch-1")]) <= 1
+
+
+def test_restarted_job_shows_only_its_current_conductor_run(tmp_path):
+    b, h = home(tmp_path)
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    st, _ = p.engine_files()
+    old = {"job": "j1", "crun": "r1-j1", "round": "r1", "test": "TC-SER-01", "side": "os", "attempt": "a1"}
+    new = dict(old, crun="r1-j1-2")
+    p.results["r1"] = {"at": 0, "units": {"k1": old, "k2": new}, "etags": {}, "state": None,
+                       "crun": {"j1": "r1-j1-2"}}
+    d = p.results_doc(st)
+    assert [u["crun"] for u in d["stacks"]["r1"]["units"]] == ["r1-j1-2"]

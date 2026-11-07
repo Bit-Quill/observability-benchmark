@@ -304,7 +304,7 @@ class Publisher:
                     except ValueError:
                         continue
                     rnd, test, side, attempt = parts
-                    u = {"job": jid, "round": rnd, "test": test, "side": side, "attempt": attempt,
+                    u = {"job": jid, "crun": cr, "round": rnd, "test": test, "side": side, "attempt": attempt,
                          "status": res.get("status"), "at": o["LastModified"].strftime("%Y-%m-%dT%H:%M:%SZ")}
                     q = serial_summary(res)
                     if q:
@@ -359,7 +359,10 @@ class Publisher:
     def results_doc(self, st):
         stacks = {}
         for run, c in self.results.items():
-            units = sorted(c["units"].values(), key=lambda u: (u["round"], u["test"], u["side"], u["attempt"]))
+            # a restarted job gets a new conductor run id: show only the units of each job's current conductor run
+            cur = c.get("crun") or {}
+            units = sorted((u for u in c["units"].values() if cur.get(u["job"]) == u.get("crun")),
+                           key=lambda u: (u["round"], u["test"], u["side"], u["attempt"]))
             cst = c.get("state") or {}
             steps = [{k: s.get(k) for k in ("key", "test", "round", "status", "started", "ended", "type")}
                      for s in cst.get("steps", [])]
