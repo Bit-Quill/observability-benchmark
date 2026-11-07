@@ -163,7 +163,7 @@ queries:
     clickhouse_sql: |
       SELECT uniq(K8sPodName) AS `dc(\`resource.attributes.k8s.pod.name\`)`, ServiceName AS `resource.attributes.service.name`
       FROM otel_logs WHERE ${t_ch} GROUP BY ServiceName
-    equivalence: {rule: exact_set_keys, metrics: {"dc": distinct}}
+    equivalence: {rule: exact_set_keys, metrics: {"dc(`resource.attributes.k8s.pod.name`)": distinct}}
 
   - id: QA10
     group: alerting

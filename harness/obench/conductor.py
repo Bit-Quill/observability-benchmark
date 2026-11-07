@@ -163,7 +163,9 @@ class Conductor:
             for s in systems:
                 for gate in self.hooks.get("before", []):
                     self._hook(gate, s, "before", env, ad, system == "both")
-            for s in systems:
+            # one collector set per unit: a joint unit gets one telemetry for both systems (two would share and
+            # overwrite the same telemetry files)
+            for s in (["both"] if system == "both" else systems):
                 t = backends.make_telemetry(env, s)
                 t.start(env, ad)
                 tels.append(t)

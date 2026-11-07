@@ -24,6 +24,15 @@ def strip_limit(text: str) -> str:
     return LIMIT_TAIL.sub("", text.strip())
 
 
+LIMIT_BY = re.compile(r"\s+LIMIT\s+\d+\s+BY\s+[A-Za-z_][\w.`]*\s*$", re.I)
+
+
+def predicate_text(text: str) -> str:
+    """The query's row predicate: final LIMIT and a trailing LIMIT n BY removed (a dedup picks any one row per key,
+    so the row an engine returned is checked against every row of the predicate, not the one CH picked)."""
+    return LIMIT_BY.sub("", strip_limit(text))
+
+
 def count_text(ch_text: str) -> str:
     return "SELECT count() AS n FROM (%s)" % strip_limit(ch_text)
 
@@ -32,7 +41,7 @@ def fetch_text(ch_text: str, cols: list, rows: list) -> str | None:
     kc = rules.row_key_columns(cols)
     if not kc or not rows:
         return None
-    inner = strip_limit(ch_text)
+    inner = predicate_text(ch_text)
     if kc == ["row_id"]:
         ids = sorted({int(rules.norm(r[cols.index("row_id")])) for r in rows})
         return "SELECT * FROM (%s) WHERE row_id IN (%s)" % (inner, ", ".join(map(str, ids)))

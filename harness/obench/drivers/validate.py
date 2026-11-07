@@ -48,7 +48,7 @@ def run(ctx) -> dict:
     summary = answers.summarize(entries)
     inv = None
     if p.get("invariants", True):
-        inv = backends.run_qualify(ctx.env, "G-17", "ch", {"round": ctx.round}, ctx.ad)
+        inv = backends.run_qualify(ctx.env, "G-17", "ch", {"round": ctx.round, "tier": ctx.plan.tier}, ctx.ad)
     write_json(os.path.join(ctx.ad, "validation.json"), {"entries": entries, "summary": summary, "invariants": inv})
     counts = {}
     for s in summary.values():
