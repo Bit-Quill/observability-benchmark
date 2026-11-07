@@ -763,10 +763,11 @@ class Engine:
             lines = []
             for s in p.get("systems", ["os", "ch"]):
                 lines.append("$PY -m obench.cli ingest-sweep --env ~/run/env-run.json --system {s} --grid {g} "
-                             "--out ~/camp/sweep --ramp-s {r} --steady-s {st} --settle-s {se} >> ~/camp/sweep.log "
-                             "2>&1; echo \"{s}=$?\" >> ~/camp/sweep.rc".format(
+                             "--out ~/camp/sweep --ramp-s {r} --steady-s {st} --settle-s {se} --max-extend {mx}{nb} >> "
+                             "~/camp/sweep.log 2>&1; echo \"{s}=$?\" >> ~/camp/sweep.rc".format(
                                  s=s, g=",".join(str(x) for x in grids[s]), r=p.get("ramp_s", 120),
-                                 st=p.get("steady_s", 600), se=p.get("settle_s", 180)))
+                                 st=p.get("steady_s", 600), se=p.get("settle_s", 180), mx=p.get("max_extend", 5),
+                                 nb="" if p.get("bulk_step", True) else " --no-bulk-step"))
             dbk = self.acct(js["account"])["data_bucket"]
             body = "\n".join(lines) + "\n$PY -m obench.archive ~/camp/sweep s3://%s/runs/%s/sweep/ >> ~/camp/sweep.log 2>&1\n" % (dbk, run)
             script = RUN_WRAPPER.format(body=body, done="~/camp/sweep.done")
