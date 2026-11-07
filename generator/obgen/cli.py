@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """obgen command line.
 
+  python -m obgen.cli scrub-capture --capture RAW_DIR --out DIR   # the capture without capture-host identity
   python -m obgen.cli seed --capture DIR --out SEED_DIR
   python -m obgen.cli generate --seed-dir SEED_DIR --out OUT --tier S --seed 42 --workers 16
   python -m obgen.cli check --seed-dir SEED_DIR --dir OUT --workers 16     # writes pools.json, check.json
@@ -22,6 +23,9 @@ def main(argv=None):
     s.add_argument("--out", required=True)
     s.add_argument("--trim-start-s", type=int, default=120)
     s.add_argument("--trim-end-s", type=int, default=30)
+    x = sub.add_parser("scrub-capture", help="copy a capture without capture-host identity (scrub.py)")
+    x.add_argument("--capture", required=True)
+    x.add_argument("--out", required=True)
     g = sub.add_parser("generate", help="amplify a seed into canonical Parquet")
     g.add_argument("--seed-dir", required=True)
     g.add_argument("--out", required=True)
@@ -38,6 +42,10 @@ def main(argv=None):
         r = check(a.dir, a.seed_dir, a.workers)
         print(json.dumps({k: r[k] for k in ("ok", "problems", "invariants", "format_share", "cardinality", "wall_s")}))
         return 0 if r["ok"] else 1
+    if a.cmd == "scrub-capture":
+        from .scrub import scrub_capture
+        print(json.dumps(scrub_capture(a.capture, a.out)))
+        return 0
     if a.cmd == "seed":
         meta = build_seed(a.capture, a.out, a.trim_start_s, a.trim_end_s)
         print(json.dumps({k: meta[k] for k in ("units", "seed_spans", "seed_logs_linked", "seed_logs_standalone")}))

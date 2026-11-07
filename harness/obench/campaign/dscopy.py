@@ -29,7 +29,8 @@ def _split(u):
     return b, k.rstrip("/") + "/"
 
 
-def copy(src, dst, pinned=None, workers=16, region="us-west-2", profile=None, src_profile=_SAME) -> dict:
+def copy(src, dst, pinned=None, workers=16, region="us-west-2", profile=None, src_profile=_SAME,
+         ready=True) -> dict:
     s3 = boto3.Session(profile_name=profile, region_name=region).client("s3")
     relay = src_profile is not _SAME and src_profile != profile
     s3src = boto3.Session(profile_name=src_profile, region_name=region).client("s3") if relay else s3
@@ -75,7 +76,9 @@ def copy(src, dst, pinned=None, workers=16, region="us-west-2", profile=None, sr
     out = {"src": src, "dst": dst, "files": len(res), "copied": sum(r["copied"] for r in res), "bad": bad,
            "manifest_sha256": msha, "manifest_ok": m_ok, "extra": [e["path"] for e in extra],
            "ok": not bad and m_ok}
-    if out["ok"]:
+    if out["ok"] and not ready:
+        s3.put_object(Bucket=db, Key=dk + "_VERIFIED", Body=json.dumps(out).encode(), ServerSideEncryption="AES256")
+    elif out["ok"]:
         s3.put_object(Bucket=db, Key=dk + "_READY", Body=json.dumps(out).encode(), ServerSideEncryption="AES256")
     return out
 
@@ -87,11 +90,12 @@ def main(argv=None) -> int:
     ap.add_argument("--pinned")
     ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--profile")
+    ap.add_argument("--no-ready", action="store_true", help="write _VERIFIED instead of _READY (marked ready later)")
     ap.add_argument("--src-profile", default=None, help="read the source with this profile ('-' = default "
                     "credentials); without it the copy is server-side with --profile")
     a = ap.parse_args(argv)
     sp = _SAME if a.src_profile is None else (None if a.src_profile == "-" else a.src_profile)
-    r = copy(a.src, a.dst, a.pinned, a.workers, profile=a.profile, src_profile=sp)
+    r = copy(a.src, a.dst, a.pinned, a.workers, profile=a.profile, src_profile=sp, ready=not a.no_ready)
     print(json.dumps(r, indent=1))
     return 0 if r["ok"] else 2
 

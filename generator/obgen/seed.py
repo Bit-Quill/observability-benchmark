@@ -20,6 +20,8 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from .scrub import Scrubber, scan
+
 SPAN_KIND = {0: "Unspecified", 1: "Internal", 2: "Server", 3: "Client", 4: "Producer", 5: "Consumer"}
 STATUS = {0: "Unset", 1: "Ok", 2: "Error"}
 MAPT = pa.map_(pa.string(), pa.string())
@@ -76,6 +78,7 @@ def template(body: str) -> str:
 
 def build_seed(cap_dir, out_dir, trim_start_s=120, trim_end_s=30):
     os.makedirs(out_dir, exist_ok=True)
+    scr = Scrubber()              # every capture string passes the scrubber before it is kept (D-72)
     spans, logs = [], []
     res_by_service = defaultdict(Counter)
     stats = {"bytes": {}, "records": {}}
@@ -87,7 +90,7 @@ def build_seed(cap_dir, out_dir, trim_start_s=120, trim_end_s=30):
             for line in f:
                 req = json.loads(line)
                 for rs in req.get("resourceSpans", []):
-                    ra = _attrs(rs.get("resource", {}).get("attributes"))
+                    ra = scr.attrs(_attrs(rs.get("resource", {}).get("attributes")))
                     rad = dict(ra)
                     svc = rad.get("service.name", "unknown")
                     res_by_service[svc][json.dumps(sorted(ra))] += 1
@@ -103,10 +106,11 @@ def build_seed(cap_dir, out_dir, trim_start_s=120, trim_end_s=30):
                                 "service_name": svc,
                                 "start": int(s["startTimeUnixNano"]), "end": int(s["endTimeUnixNano"]),
                                 "status_code": STATUS.get(int(st.get("code", 0)), "Unset"),
-                                "status_message": st.get("message", "") or "",
+                                "status_message": scr.value(st.get("message", "") or ""),
                                 "scope_name": sc.get("name", ""), "scope_version": sc.get("version", ""),
-                                "attrs": _attrs(s.get("attributes")),
-                                "events": [(int(e.get("timeUnixNano", 0)), e.get("name", ""), _attrs(e.get("attributes")))
+                                "attrs": scr.attrs(_attrs(s.get("attributes"))),
+                                "events": [(int(e.get("timeUnixNano", 0)), e.get("name", ""),
+                                            scr.attrs(_attrs(e.get("attributes"))))
                                            for e in s.get("events", []) or []],
                             })
     for p in _files(cap_dir, "logs"):
@@ -114,7 +118,7 @@ def build_seed(cap_dir, out_dir, trim_start_s=120, trim_end_s=30):
             for line in f:
                 req = json.loads(line)
                 for rl in req.get("resourceLogs", []):
-                    ra = _attrs(rl.get("resource", {}).get("attributes"))
+                    ra = scr.attrs(_attrs(rl.get("resource", {}).get("attributes")))
                     rad = dict(ra)
                     svc = rad.get("service.name", "unknown")
                     res_by_service[svc][json.dumps(sorted(ra))] += 1
@@ -131,9 +135,9 @@ def build_seed(cap_dir, out_dir, trim_start_s=120, trim_end_s=30):
                                 "trace_flags": int(r.get("flags", 0) or 0) & 0xFF,
                                 "severity_text": r.get("severityText", "") or "",
                                 "severity_number": int(r.get("severityNumber", 0) or 0),
-                                "service_name": svc, "body": _anyvalue(r.get("body")),
+                                "service_name": svc, "body": scr.value(_anyvalue(r.get("body"))),
                                 "scope_name": sc.get("name", ""), "scope_version": sc.get("version", ""),
-                                "attrs": _attrs(r.get("attributes")),
+                                "attrs": scr.attrs(_attrs(r.get("attributes"))),
                             })
     for p in _files(cap_dir, "metrics"):
         with open(p) as f:
@@ -225,6 +229,9 @@ def build_seed(cap_dir, out_dir, trim_start_s=120, trim_end_s=30):
 
     # representative resource per service (most frequent attribute set)
     resources = {svc: dict(json.loads(c.most_common(1)[0][0])) for svc, c in sorted(res_by_service.items())}
+    found = identity_findings(resources, spans, logs)
+    if found:
+        raise SystemExit("seed: capture identity left after scrubbing: %s" % found)
     with open(os.path.join(out_dir, "seed_resources.json"), "w") as f:
         json.dump(resources, f, indent=1, sort_keys=True)
 
@@ -267,9 +274,35 @@ def build_seed(cap_dir, out_dir, trim_start_s=120, trim_end_s=30):
     meta = {"window_ns": [lo, hi], "units": len(units), "seed_spans": len(rows["unit"]), "seed_logs_linked": len(linked),
             "seed_logs_standalone": len(standalone), "services": sorted(resources),
             "remap_span_keys": high(span_card), "remap_log_keys": high(log_card),
-            "inputs": {os.path.basename(p): _sha256(p) for s in ("traces", "logs") for p in _files(cap_dir, s)}}
+            "inputs": {os.path.basename(p): _sha256(p) for s in ("traces", "logs") for p in _files(cap_dir, s)},
+            "scrub": {"replaced": dict(sorted(scr.counts.items())), "ipv4_addresses": len(scr.ips),
+                      "identity_findings": 0}}
     with open(os.path.join(out_dir, "seed_meta.json"), "w") as f:
         json.dump(meta, f, indent=1, sort_keys=True)
     with open(os.path.join(out_dir, "seed_stats.json"), "w") as f:
         json.dump(stats, f, indent=1, default=list)
     return meta
+
+
+def identity_findings(resources: dict, spans: list, logs: list) -> dict:
+    """Rule -> count over every string the seed tables keep (`scrub.scan`)."""
+    out = {}
+
+    def add(hits):
+        for h in hits:
+            out[h] = out.get(h, 0) + 1
+    for a in resources.values():
+        for k, v in a.items():
+            add(scan(str(v), resource=True, key=k))
+    for s in spans:
+        add(scan(s["status_message"]))
+        for k, v in s["attrs"]:
+            add(scan(v, key=k))
+        for _t, _n, ea in s["events"]:
+            for k, v in ea:
+                add(scan(v, key=k))
+    for lg in logs:
+        add(scan(lg["body"]))
+        for k, v in lg["attrs"]:
+            add(scan(v, key=k))
+    return out
