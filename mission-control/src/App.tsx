@@ -1,65 +1,113 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState } from "react";
+// Mission Control v2: one dense screen (header strip, Gantt, test x job matrix, event feed) with drill-down in a
+// split panel. Read-only; data from the publisher's precomputed JSON documents.
+import { useEffect, useMemo, useState } from "react";
+import { applyDensity, Density } from "@cloudscape-design/global-styles";
 import AppLayout from "@cloudscape-design/components/app-layout";
-import SideNavigation from "@cloudscape-design/components/side-navigation";
-import HelpPanel from "@cloudscape-design/components/help-panel";
-import TopNavigation from "@cloudscape-design/components/top-navigation";
-import { CampaignView } from "./views/Campaign";
-import { JobView } from "./views/Job";
-import { LoadingView } from "./views/Loading";
-import { ResourcesView } from "./views/Resources";
-import { ResultsView } from "./views/Results";
-import { EventsView } from "./views/Events";
-import { ReproView } from "./views/Repro";
+import SplitPanel from "@cloudscape-design/components/split-panel";
+import Popover from "@cloudscape-design/components/popover";
+import { ago, Doc, num, toDate, useDoc, utc, van } from "./data";
+import { Panel, Sel } from "./views/Panel";
+import { Gantt } from "./views/Gantt";
+import { Matrix } from "./views/Matrix";
 
-const VIEWS: Record<string, { title: string; help: string }> = {
-  campaign: { title: "Campaign", help: "Every job of the campaign with its stack, account, phase and ETA. The timeline shows each job's phases from its history; the blue line is now and the grey tick is the ETA. Spend is deployed hours times on-demand list price for instances and domain nodes (storage and transfer not included). The data comes from the engine's own status file, copied by a publisher that never contacts the engine or the systems under test." },
-  job: { title: "Job", help: "One job: its phase history, current unit, units done per round, per-poll guard results (AZ ID, instance types, ClickHouse tag, OpenSearch service software and pending service updates), the loader setting it runs with and the hashes that make it reproducible." },
-  loading: { title: "Loading", help: "Bulk-load progress per stack. OpenSearch documents and indexing rate come from the domain's own CloudWatch metrics; client CPU, client network and ClickHouse disk writes come from the 1 s host sampler that every host uploads to S3 in 10 s chunks. Rows per second per target are final once the load unit is archived." },
-  resources: { title: "Resources", help: "CPU, memory, disk and network per ClickHouse node and load client (host sampler, one point per minute, the mean of the newest 10 s chunk), and domain-level OpenSearch metrics (CPU maximum, JVM memory pressure, free storage). Managed OpenSearch nodes cannot run a host sampler, so they are shown per domain." },
-  results: { title: "Results preview", help: "Per test and query: p50/p95/p99 per engine and the OpenSearch/ClickHouse ratio, from result files archived so far. Labelled interim until the round's gates pass. Also the loader sweep curves and, when the tuning job writes it, the tuning selection record." },
-  events: { title: "Events and alerts", help: "The engine's event log, newest first. Alerts are events the engine raised as needing attention (halts, failed teardown verification, guard problems)." },
-  repro: { title: "Reproducibility", help: "Each job's record as archived with its results: spec hash, code commit and tree hash, dataset manifest hash, OpenSearch service software, ClickHouse tag, AZ ID and loader setting." },
-};
+applyDensity(Density.Compact);
 
-function route(): { view: string; arg?: string } {
-  const h = window.location.hash.replace(/^#\/?/, "");
-  const [view, arg] = h.split("/");
-  return { view: VIEWS[view] ? view : "campaign", arg: arg ? decodeURIComponent(arg) : undefined };
+function rel(ms: number) {
+  const h = ms / 3600_000;
+  if (Math.abs(h) < 1) return `in ${Math.max(0, Math.round(ms / 60_000))} min`;
+  return h < 48 ? `in ${h.toFixed(h < 10 ? 1 : 0)} h` : `in ${(h / 24).toFixed(1)} days`;
+}
+
+export function progressOf(j: Doc): number {
+  if (j.phase === "done") return 1;
+  if (j.units) return Math.min(1, (j.units_done || 0) / j.units);
+  return 0;
+}
+
+function Strip({ c, now }: { c: Doc | null; now: number }) {
+  if (!c) return <div className="strip">Loading</div>;
+  const jobs: Doc[] = c.jobs || [];
+  const w = jobs.map((j) => ({ id: j.id, w: Number(j.estimate_h) || 1, p: progressOf(j) }));
+  const tw = w.reduce((a, x) => a + x.w, 0) || 1;
+  const pct = (100 * w.reduce((a, x) => a + x.w * x.p, 0)) / tw;
+  const etas = jobs.map((j) => ({ id: j.id, t: toDate(j.eta_utc)?.getTime() })).filter((x) => x.t) as { id: string; t: number }[];
+  const last = etas.sort((a, b) => b.t - a.t)[0];
+  const counts: Record<string, number> = {};
+  for (const j of jobs) {
+    const k = j.phase === "done" ? "done" : j.phase === "pending" ? "pending" : ["halted", "rejected", "failed_deploy", "teardown_unverified"].includes(j.phase) ? "halted" : "running";
+    counts[k] = (counts[k] || 0) + 1;
+  }
+  const rate = (c.stacks || []).filter((s: Doc) => !s.down).reduce((a: number, s: Doc) => a + (s.usd_per_h || 0), 0);
+  const gen = toDate(c.publisher?.generated)?.getTime();
+  const eng = toDate(c.engine_checked)?.getTime();
+  const age = gen ? now - gen : Infinity;
+  const eage = eng ? now - eng : Infinity;
+  const alerts: Doc[] = c.alerts || [];
+  return (
+    <div className="strip">
+      <span><b>{c.campaign}</b></span>
+      <Popover triggerType="text" size="large" header="Overall progress" content={<div className="mono">
+        {"progress = sum(estimate_h x fraction done) / sum(estimate_h)\nfraction done = units done / units (running), 1 (done), 0 (not started)\n\n"}
+        {w.map((x) => `${x.id.padEnd(10)} ${String(x.w).padStart(4)} h  ${(100 * x.p).toFixed(0).padStart(3)}%  share ${(100 * x.w / tw).toFixed(1)}%`).join("\n")}</div>}>
+        <span><span className="k">progress</span><b>{pct.toFixed(1)}%</b></span>
+      </Popover>
+      <Popover triggerType="text" size="large" header="Campaign ETA (input for the final report complete)" content={<div className="mono">
+        {last ? `last job to finish: ${last.id}\n` : ""}{"critical path: the job with the latest ETA and the jobs it waits for\n"}
+        {etas.map((x) => `${x.id.padEnd(10)} ${van(x.t)}`).join("\n")}</div>}>
+        <span title={last ? utc(last.t) : ""}><span className="k">campaign ETA</span><b>{last ? `${van(last.t)}, ${rel(last.t - now)}` : "-"}</b><span className="k"> Vancouver time</span></span>
+      </Popover>
+      <span><span className="k">running</span><b>{counts.running || 0}</b> <span className="k">halted</span><b className={counts.halted ? "bad" : ""}>{counts.halted || 0}</b> <span className="k">done</span><b>{counts.done || 0}</b> <span className="k">pending</span><b>{counts.pending || 0}</b></span>
+      <span title="deployed hours x on-demand list price (instances, domain nodes, controller)"><span className="k">spend</span><b>${num(c.spend_usd, 0)}</b> <span className="k">now</span>${num(rate, 2)}/h</span>
+      <span className={age > 600_000 || eage > 600_000 ? "warn" : ""} title={`publisher ${utc(gen)}; engine ${utc(eng)}`}>
+        <span className="k">updated</span>{gen ? ago(age) : "never"}{eage > 600_000 ? " (engine status stale)" : ""}</span>
+      <Popover triggerType="text" size="large" header="Open alerts (last 20)" content={<div className="ev">{alerts.slice().reverse().map((a, i) => <div key={i} title={a.text}>{van(a.t)} {a.job || "-"}: {a.text}</div>)}{!alerts.length && "none"}</div>}>
+        <span><span className="k">alerts</span><b className={alerts.length ? "warn" : ""}>{alerts.length}</b></span>
+      </Popover>
+    </div>
+  );
 }
 
 export default function App() {
-  const [r, setR] = useState(route());
-  const [tools, setTools] = useState(false);
+  const camp = useDoc("campaign");
+  const results = useDoc("results");
+  const explain = useDoc("explain");
+  const loading = useDoc("loading");
+  const events = useDoc("events");
+  const [sel, setSel] = useState<Sel | null>(null);
+  const [open, setOpen] = useState(false);
+  const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    const f = () => setR(route());
-    window.addEventListener("hashchange", f);
-    return () => window.removeEventListener("hashchange", f);
+    const t = setInterval(() => setNow(Date.now()), 10_000);
+    return () => clearInterval(t);
   }, []);
-  const v = VIEWS[r.view];
-  let content;
-  switch (r.view) {
-    case "job": content = <JobView id={r.arg} />; break;
-    case "loading": content = <LoadingView />; break;
-    case "resources": content = <ResourcesView />; break;
-    case "results": content = <ResultsView />; break;
-    case "events": content = <EventsView />; break;
-    case "repro": content = <ReproView />; break;
-    default: content = <CampaignView />;
-  }
+  const pick = (s: Sel) => { setSel(s); setOpen(true); };
+  const ev: Doc[] = useMemo(() => [...(events.data?.events || [])].reverse().slice(0, 80), [events.data]);
   return (
-    <>
-      <TopNavigation identity={{ href: "#/campaign", title: "obench Mission Control" }}
-        utilities={[{ type: "button", text: "Read-only. Times in Vancouver time (UTC on hover)" }]} />
-      <AppLayout
-        navigation={<SideNavigation activeHref={`#/${r.view}`} header={{ href: "#/campaign", text: "Mission Control" }}
-          items={Object.entries(VIEWS).map(([k, x]) => ({ type: "link" as const, text: x.title, href: `#/${k}` }))} />}
-        tools={<HelpPanel header={<h2>{v.title}</h2>}><p>{v.help}</p></HelpPanel>}
-        toolsOpen={tools}
-        onToolsChange={(e) => setTools(e.detail.open)}
-        content={content}
-        contentType="default"
-      />
-    </>
+    <AppLayout
+      navigationHide
+      toolsHide
+      disableContentPaddings
+      splitPanelOpen={open}
+      onSplitPanelToggle={(e) => setOpen(e.detail.open)}
+      splitPanelPreferences={{ position: "side" }}
+      splitPanel={<SplitPanel header={sel ? sel.title : "Details"} hidePreferencesButton closeBehavior="collapse">
+        <Panel sel={sel} camp={camp.data} results={results.data} explain={explain.data} loading={loading.data} now={now} onPick={pick} />
+      </SplitPanel>}
+      content={
+        <div className="mc">
+          <Strip c={camp.data} now={now} />
+          {camp.error && !camp.data && <div className="bad">campaign data not available: {camp.error}</div>}
+          <div className="sec">Jobs (phases so far, dashed = remaining estimate, blue line = now; click a row)</div>
+          <Gantt jobs={camp.data?.jobs || []} now={now} onPick={pick} />
+          <div className="sec">Tests x jobs (click a cell for the unit, a test name for its explanation)</div>
+          <Matrix camp={camp.data} results={results.data} explain={explain.data} sel={sel} onPick={pick} />
+          <details>
+            <summary className="sec">Events ({ev.length} newest)</summary>
+            <div className="ev">{ev.map((e) => <div key={e.id} title={`${utc(e.t)} ${e.text}`}><span className={e.level === "alert" ? "warn" : "k"}>{van(e.t)}</span> {e.job || "-"} {e.kind}: {e.text}</div>)}</div>
+          </details>
+        </div>
+      }
+    />
   );
 }

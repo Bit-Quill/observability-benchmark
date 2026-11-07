@@ -66,6 +66,7 @@ tar -xzf "$APP" -C "$T"
 SCP=(scp -F /dev/null -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH")
 SSH=(ssh -F /dev/null -i "$KEY" -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH" "$HOST")
 "${SCP[@]}" harness/obench/mc/publish.py "$HOST":/tmp/obench-mc-publish.py
+"${SCP[@]}" harness/obench/mc/explain.py "$HOST":/tmp/obench-mc-explain.py
 "${SSH[@]}" bash -s -- "$BUCKET" "$BR" "$PYR" < infra/mission-control/publisher-install.sh
 sleep 75   # first publisher cycle
 

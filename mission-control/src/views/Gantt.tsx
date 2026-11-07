@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+import { Doc, toDate, utc, van } from "../data";
+import { Sel } from "./Panel";
+
+const fmtAxis = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Vancouver", weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+
+function frac(j: Doc) {
+  if (j.units) return Math.min(1, (j.units_done || 0) / j.units);
+  return null;
+}
+
+export function Gantt({ jobs, now, onPick }: { jobs: Doc[]; now: number; onPick: (s: Sel) => void }) {
+  const t = (v: any) => toDate(v)?.getTime();
+  const starts = jobs.flatMap((j) => (j.history || []).map((h: Doc) => t(h.t)!)).filter(Boolean);
+  const etas = jobs.map((j) => t(j.eta_utc)).filter(Boolean) as number[];
+  const t0 = Math.min(now - 3600_000, ...starts);
+  const t1 = Math.max(now + 3600_000, ...etas) + 0.04 * (Math.max(now, ...etas) - t0);
+  const x = (v: number) => `${(100 * (v - t0)) / (t1 - t0)}%`;
+  const w = (a: number, b: number) => `${Math.max(0.15, (100 * (b - a)) / (t1 - t0))}%`;
+  const latest = jobs.reduce((m: Doc | null, j) => (t(j.eta_utc) && (!m || t(j.eta_utc)! > t(m.eta_utc)!) ? j : m), null);
+  const crit = new Set<string>();
+  const byId = Object.fromEntries(jobs.map((j) => [j.id, j]));
+  const walk = (id: string) => {
+    if (crit.has(id) || !byId[id]) return;
+    crit.add(id);
+    let best: Doc | null = null;
+    for (const d of byId[id].needs || []) if (byId[d] && (!best || (t(byId[d].eta_utc) || 0) > (t(best.eta_utc) || 0))) best = byId[d];
+    if (best) walk(best.id);
+  };
+  if (latest) walk(latest.id);
+  return (
+    <div className="gantt">
+      {jobs.map((j) => {
+        const h: Doc[] = j.history || [];
+        const segs = h.map((e, i) => ({ a: t(e.t)!, b: i + 1 < h.length ? t(h[i + 1].t)! : null, p: e.to }));
+        const cur = segs.length ? segs[segs.length - 1] : null;
+        const eta = t(j.eta_utc);
+        const f = frac(j);
+        const halted = ["halted", "rejected", "failed_deploy", "teardown_unverified"].includes(j.phase);
+        const basis = j.units ? `measured: ${j.units_done || 0} of ${j.units} units done; ETA extrapolated from the elapsed time` : `plan estimate ${j.estimate_h ?? "-"} h, not yet measured`;
+        const tip = `${j.id} (${j.kind}${j.scored === false ? ", not scored" : ""}) on ${j.stack || "-"} / account ${j.account || "-"}\nphase ${j.phase}${j.current ? ", unit " + j.current : ""}\n` +
+          (eta ? `ETA ${van(eta)} Vancouver time (${utc(eta)})\nbasis: ${basis}\n` : "") + (j.needs?.length ? `waits for: ${j.needs.join(", ")}\n` : "") +
+          (halted ? `halted: ${j.note || j.last_error || ""}` : j.note || "");
+        return (
+          <div key={j.id} className={`g-row${crit.has(j.id) ? " g-crit" : ""}`} title={tip}
+            onClick={() => onPick({ kind: "job", job: j.id, title: `Job ${j.id}` })}>
+            <div className="g-lab">{j.id} {j.units ? `${Math.round(100 * (f || 0))}%` : ""}</div>
+            <div className="g-trk">
+              {segs.slice(0, -1).map((s, i) => <div key={i} className={`g-seg ph-${s.p}`} style={{ left: x(s.a), width: w(s.a, s.b!) }} />)}
+              {cur && j.phase !== "done" && j.phase !== "pending" && (
+                <>
+                  <div className={`g-cur ph-${cur.p}`} style={{ left: x(cur.a), width: w(cur.a, now) }} />
+                  {f !== null && <div className={`g-fill ph-${cur.p}`} style={{ left: x(cur.a), width: w(cur.a, cur.a + f * (now - cur.a)) }} />}
+                </>
+              )}
+              {cur && j.phase === "done" && <div className="g-seg ph-done" style={{ left: x(cur.a), width: w(cur.a, cur.a + 120_000) }} />}
+              {eta && !halted && j.phase !== "done" && (
+                <>
+                  <div className="g-est" style={{ left: x(Math.max(now, (eta - (Number(j.estimate_h) || 0) * 3600_000))), width: w(Math.max(now, eta - (Number(j.estimate_h) || 0) * 3600_000), eta) }} />
+                  <div className="g-eta" style={{ left: x(eta) }}>{van(eta)}</div>
+                </>
+              )}
+              {halted && cur && <div className="g-halt" style={{ left: x(cur.a) }} />}
+              <div className="g-now" style={{ left: x(now) }} />
+            </div>
+          </div>
+        );
+      })}
+      <div className="g-axis">{[0, 0.2, 0.4, 0.6, 0.8, 1].map((k) => <span key={k}>{fmtAxis.format(new Date(t0 + k * (t1 - t0)))}</span>)}</div>
+      <div className="legend">
+        <span><span className="c c-done" /> done</span><span><span className="c c-running"><i style={{ height: "60%" }} /></span> current phase (darker = measured progress)</span>
+        <span>dashed = remaining estimate, label = ETA (Vancouver time)</span><span>red tick = halted</span><span><b>bold</b> = critical path</span>
+      </div>
+    </div>
+  );
+}
