@@ -24,7 +24,7 @@ from . import plan as plan_mod
 from . import render
 from .select import Selection, build_steps
 
-ENV_COMMANDS = ("deploy", "status", "extend", "teardown")
+ENV_COMMANDS = ("deploy", "status", "extend", "teardown", "verify", "wait", "pull")
 
 
 def default_runs_dir() -> str:
