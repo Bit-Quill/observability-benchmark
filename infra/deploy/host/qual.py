@@ -30,7 +30,8 @@ def fio(d, secs):
             ("randwrite", "randwrite", "4k")]
     try:
         for name, rw, bs in jobs:
-            j = json.loads(run(["fio", "--name", name, "--filename", path, "--size", "4G", "--rw", rw, "--bs", bs,
+            sudo = [] if os.geteuid() == 0 else ["sudo", "-n"]
+            j = json.loads(run(sudo + ["fio", "--name", name, "--filename", path, "--size", "4G", "--rw", rw, "--bs", bs,
                                 "--direct", "1", "--ioengine", "libaio", "--iodepth", "32", "--numjobs", "1",
                                 "--time_based", "--runtime", str(secs), "--ramp_time", "2", "--group_reporting",
                                 "--output-format", "json"]))
@@ -39,8 +40,7 @@ def fio(d, secs):
             out[name] = {"iops": round(side["iops"], 1), "mib_s": round(side["bw_bytes"] / 2**20, 2),
                          "lat_p99_us": round(side.get("clat_ns", {}).get("percentile", {}).get("99.000000", 0) / 1e3, 1)}
     finally:
-        if os.path.exists(path):
-            os.remove(path)
+        subprocess.run((["sudo", "-n"] if os.geteuid() else []) + ["rm", "-f", path], capture_output=True)
     return out
 
 
