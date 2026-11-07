@@ -135,14 +135,15 @@ def _ensure(env, system, targets):
 
 def run_step(env, system, conc, bulk_mb, out_dir, tier="M", ramp_s=120, steady_s=600, settle_s=180,
              log=print) -> dict:
-    name = "%s-c%d-b%g" % (system, conc, bulk_mb)
+    pb = system == "os" and bool((env.get("loader") or {}).get("prebuilt"))
+    name = "%s-c%d-b%g%s" % (system, conc, bulk_mb, "-pb" if pb else "")
     sd = os.path.join(out_dir, name)
     done = Path(sd, "step.json")
     if done.exists():
         return json.loads(done.read_text())
     os.makedirs(sd, exist_ok=True)
-    tg = targets_for(env, 1, "sw%s%d%s" % (system, conc, "" if bulk_mb == 10 else "b%g" % bulk_mb),
-                     env.get("run_id"))
+    tg = targets_for(env, 1, "sw%s%d%s%s" % (system, conc, "" if bulk_mb == 10 else "b%g" % bulk_mb,
+                                            "pb" if pb else ""), env.get("run_id"))
     env = dict(env, targets=tg)
     ds = dataset(env, tier)
     targets = TARGETS[system]
@@ -155,7 +156,7 @@ def run_step(env, system, conc, bulk_mb, out_dir, tier="M", ramp_s=120, steady_s
     deadline = t0 + ramp_s + steady_s
     log("step %s: start, deadline in %d s" % (name, ramp_s + steady_s))
     res = multi.run(env, system, files, conc, sd, deadline=deadline, bulk_mb=bulk_mb, targets=tg,
-                    rows_of=multi.rows_by_file(ds))
+                    rows_of=multi.rows_by_file(ds), prebuilt=multi.prebuilt_of(env, ds, system))
     t_end = time.time()
     stop.set()
     a, z = t0 + ramp_s, t0 + ramp_s + steady_s
@@ -164,7 +165,7 @@ def run_step(env, system, conc, bulk_mb, out_dir, tier="M", ramp_s=120, steady_s
     dropped = _drop(env, system, targets)
     time.sleep(settle_s)
     rule_ok = summ["errors"] == 0 and summ["client_cpu_max_avg_pct"] < CPU_LIMIT and summ["rows_per_s"] > 0
-    rec = {"step": name, "system": system, "conc": conc, "bulk_mb": bulk_mb, "targets": tg, "t0": t0,
+    rec = {"step": name, "system": system, "conc": conc, "bulk_mb": bulk_mb, "prebuilt": pb, "targets": tg, "t0": t0,
            "steady": [a, z], "ended": t_end, "ramp_s": ramp_s, "steady_s": steady_s, "summary": summ,
            "engine": eng, "worker_rc": res["rc"], "clients": res["clients"], "dropped": dropped,
            "rule_ok": rule_ok, "drain_s": round(t_end - deadline, 1)}
@@ -211,7 +212,7 @@ def sweep(env, system, grid, out_dir, tier="M", ramp_s=120, steady_s=600, settle
     best = best_of(steps)
     setting = None
     if best:
-        setting = {"conc": best["conc"], "bulk_mb": 10, "step": best["step"]}
+        setting = {"conc": best["conc"], "bulk_mb": 10, "step": best["step"], "prebuilt": bool(best.get("prebuilt"))}
         if system == "os" and bulk_step:
             s5 = run_step(env, system, best["conc"], 5, out_dir, tier, ramp_s, steady_s, settle_s, log)
             steps.append(s5)
@@ -229,7 +230,9 @@ def sweep(env, system, grid, out_dir, tier="M", ramp_s=120, steady_s=600, settle
                for s in steps],
            "best": best["step"] if best else None, "setting": setting, "best_at_edge_after_extend": edge,
            "client_cpu_bound": bool(best) and best["summary"]["client_cpu_max_avg_pct"] >= CPU_LIMIT - 10}
-    Path(out_dir, "sweep-%s.json" % system).write_text(json.dumps(out, indent=1, default=str))
+    out["prebuilt"] = system == "os" and bool((env.get("loader") or {}).get("prebuilt"))
+    Path(out_dir, "sweep-%s%s.json" % (system, "-pb" if out["prebuilt"] else "")).write_text(
+        json.dumps(out, indent=1, default=str))
     return out
 
 
@@ -246,8 +249,11 @@ def main(argv=None) -> int:
     ap.add_argument("--settle-s", type=float, default=180)
     ap.add_argument("--max-extend", type=int, default=5)
     ap.add_argument("--no-bulk-step", action="store_true")
+    ap.add_argument("--prebuilt", action="store_true", help="OS-OPT: load the pre-built bulk set of the tier")
     a = ap.parse_args(argv)
     env = load_env(a.env)
+    if a.prebuilt:
+        env["loader"] = dict(env.get("loader") or {}, prebuilt=True)
     grid = [int(x) for x in a.grid.split(",") if x.strip()]
 
     def log(m):

@@ -51,7 +51,7 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     files = {t: files_for(ds, SIGNAL[t]) for t in targets}
     t0 = time.time()
     res = multi.run(env, system, files, conc, out_dir, bulk_mb=float(ls.get("bulk_mb", 10)),
-                    rows_of=multi.rows_by_file(ds))
+                    rows_of=multi.rows_by_file(ds), prebuilt=multi.prebuilt_of(env, ds, system))
     wall = time.time() - t0
     recs = multi._records(out_dir, system)
     from ..env import names
@@ -71,7 +71,8 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
             rej = 0
         per[t] = {"system": system, "target": t, "rows": rows, "seconds": round(end - t0, 3), "errors": errs,
                   "rejected": rej, "requests": len(mine), "concurrent": True, "conc": conc,
-                  "bulk_mb": float(ls.get("bulk_mb", 10)), "clients": res["clients"], "worker_rc": res["rc"]}
+                  "bulk_mb": float(ls.get("bulk_mb", 10)), "clients": res["clients"], "worker_rc": res["rc"],
+                  "prebuilt": bool(multi.prebuilt_of(env, ds, system))}
     if system == "os":
         from ..backends.ppl import os_http
         for t in targets:

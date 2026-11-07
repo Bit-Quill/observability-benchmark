@@ -60,6 +60,10 @@ def _bulk_file(job):
         prog = open(os.path.join(opts["progress"], "bulks-%d.jsonl" % os.getpid()), "a", buffering=1)
     o = OsHttp(endpoint, region)
     action = json.dumps({"index": {"_index": index}}).encode() + b"\n"
+    pre = opts.get("prebuilt")              # {"entry": manifest file entry, "bucket": .., "prefix": ..}
+    bulk_path = "/%s/_bulk" % index if pre else "/_bulk"   # pre-built bodies carry no index name
+    # only what the loader reads back (signed query strings must be percent-encoded)
+    bulk_path += "?filter_path=errors%2Citems.%2A.status%2Citems.%2A.error.type"
     st = {"file": os.path.basename(path), "docs": 0, "bulks": 0, "retries_429": 0, "other_retries": 0,
           "item_retries_429": 0, "item_errors": 0, "error_samples": [], "bulk_bytes_max": 0}
     t0 = time.monotonic()
@@ -69,7 +73,7 @@ def _bulk_file(job):
         delay = 1.0
         for _ in range(40):
             t1 = time.time()
-            code, j = o.json("POST", "/_bulk", body, timeout_s=300, ndjson=True)
+            code, j = o.json("POST", bulk_path, body, timeout_s=300, ndjson=True)
             if prog:
                 codes = [next(iter(it.values())).get("status", 200) for it in (j.get("items") or [])] \
                     if isinstance(j, dict) and j.get("errors") else []
@@ -85,14 +89,20 @@ def _bulk_file(job):
             return code, j
         return code, j
 
-    def flush():
+    def flush(raw=None):
         nonlocal buf, nbytes
-        if not buf:
+        if raw is not None:                 # a pre-built body: split into lines only when items must be re-sent
+            pending, nbytes = None, len(raw)
+        elif not buf:
             return
-        pending = buf
+        else:
+            pending = buf
         st["bulk_bytes_max"] = max(st["bulk_bytes_max"], nbytes)
         for attempt in range(10):
-            code, j = post(b"".join(pending))
+            body = raw if pending is None else b"".join(pending)
+            code, j = post(body)
+            if pending is None and (code == 0 or code >= 300 or j.get("errors")):
+                pending = [x + b"\n" for x in raw.rstrip(b"\n").split(b"\n")]
             st["bulks"] += 1
             if code == 0 or code >= 300:
                 st["item_errors"] += len(pending) // 2
@@ -119,8 +129,23 @@ def _bulk_file(job):
             st["item_errors"] += len(pending) // 2
         buf, nbytes = [], 0
 
-    pf = pq.ParquetFile(path)
     st["partial"] = False
+    if pre:
+        from .prebuilt import iter_bodies
+        for raw, nd in iter_bodies({"region": region}, pre["entry"], pre["bucket"], pre["prefix"]):
+            if deadline and time.time() >= deadline:
+                st["partial"] = True
+                break
+            flush(raw)
+            st["docs"] += nd
+        buf, nbytes = [], 0
+        st["wall_s"] = round(time.monotonic() - t0, 3)
+        st["index"] = index
+        st["prebuilt"] = pre["entry"]["path"]
+        if prog:
+            prog.close()
+        return st
+    pf = pq.ParquetFile(path)
     for batch in pf.iter_batches(batch_size=20000):
         if deadline and time.time() >= deadline:
             st["partial"] = True

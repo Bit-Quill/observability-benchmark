@@ -81,7 +81,19 @@ def cpu_sampler(path: str, stop: threading.Event, every_s: float = 5.0) -> threa
 
 
 # ---------------------------------------------------------------------------------------------- worker
-def _os_worker(env, jobs, conc, out, deadline, bulk_mb):
+def load_prebuilt_manifest(env, pb: dict) -> dict:
+    """{(target, source parquet path relative to the dataset root): manifest entry} of a pre-built bulk set."""
+    import boto3
+    body = boto3.client("s3", region_name=env["region"]).get_object(
+        Bucket=pb["bucket"], Key=pb["prefix"].rstrip("/") + "/manifest.json")["Body"].read()
+    import hashlib
+    if pb.get("sha256") and hashlib.sha256(body).hexdigest() != pb["sha256"]:
+        raise RuntimeError("pre-built manifest sha256 differs from the pinned value")
+    man = json.loads(body)
+    return {(f["target"], f["source"]): f for f in man["files"]}
+
+
+def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
     from multiprocessing import get_context
     from ..backends.ppl import os_http
     from ..env import names
@@ -89,8 +101,15 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb):
     o = os_http(env)
     nm = names(env)
     opts = {"progress": out, "deadline": deadline, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024)}
-    work = [(j[1], j[0] if j[0] == "qlogs" else TARGETS[j[0]][1], nm[TARGETS[j[0]][0]], o.endpoint, env["region"],
-             opts) for j in jobs]
+    entries = load_prebuilt_manifest(env, prebuilt) if prebuilt else None
+    work = []
+    for j in jobs:
+        o_ = dict(opts)
+        if entries is not None:
+            rel = os.path.relpath(j[1], prebuilt["root"])
+            o_["prebuilt"] = {"entry": entries[(j[0], rel)], "bucket": prebuilt["bucket"], "prefix": prebuilt["prefix"]}
+        work.append((j[1], j[0] if j[0] == "qlogs" else TARGETS[j[0]][1], nm[TARGETS[j[0]][0]], o.endpoint,
+                     env["region"], o_))
     res = []
     with get_context("spawn").Pool(max(1, min(conc, len(work) or 1))) as pool:
         for r in pool.imap_unordered(_bulk_file, work, chunksize=1):
@@ -160,7 +179,7 @@ def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, ho
     cpu_sampler(os.path.join(out, "cpu.jsonl"), stop)
     t0 = time.time()
     if system == "os":
-        res = _os_worker(env, jobs, conc, out, deadline, bulk_mb)
+        res = _os_worker(env, jobs, conc, out, deadline, bulk_mb, spec.get("prebuilt"))
     else:
         res = _ch_worker(env, jobs, conc, out, deadline, host_offset)
     stop.set()
@@ -175,6 +194,16 @@ def _remote_cmd(env):
     return ["ssh", *_ssh_opts(env)]
 
 
+def prebuilt_of(env: dict, ds: dict, system: str) -> dict | None:
+    """The pre-built bulk set of a dataset (env datasets.<tier>.prebuilt) when the loader setting asks for it."""
+    if system != "os" or not (env.get("loader") or {}).get("prebuilt"):
+        return None
+    pb = ((env.get("datasets") or {}).get(ds["tier"]) or {}).get("prebuilt")
+    if not pb:
+        raise RuntimeError("loader.prebuilt is set but the dataset %s has no pre-built bulk set" % ds["tier"])
+    return dict(pb, root=ds["root"].rstrip("/"))
+
+
 def rows_by_file(ds: dict) -> dict:
     """{local file path: rows} from a dataset (context.dataset) manifest."""
     root = (ds.get("root") or "").rstrip("/")
@@ -184,7 +213,7 @@ def rows_by_file(ds: dict) -> dict:
 
 def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str, *, deadline: float | None = None,
         bulk_mb: float = 10, clients: list | None = None, targets: dict | None = None,
-        rows_of: dict | None = None) -> dict:
+        rows_of: dict | None = None, prebuilt: dict | None = None) -> dict:
     """Load the files of every target at once from every client. Returns the worker results of all clients.
     `rows_of` ({file: rows} from the manifest) gives a ClickHouse insert its row count."""
     from ..remote import _rsync, local_client
@@ -201,7 +230,7 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
         cdir = os.path.join(out_dir, "client-%s" % (cname or "local"))
         os.makedirs(cdir, exist_ok=True)
         jp = os.path.join(cdir, "jobs.json")
-        Path(jp).write_text(json.dumps({"targets": targets or env.get("targets"), "jobs": js}))
+        Path(jp).write_text(json.dumps({"targets": targets or env.get("targets"), "jobs": js, "prebuilt": prebuilt}))
         args = ["-m", "obench.loaders.multi", "worker", "--env", env["_path"], "--system", system, "--jobs", jp,
                 "--conc", str(c), "--out", cdir, "--bulk-mb", str(bulk_mb), "--host-offset", str(k)]
         if deadline:
