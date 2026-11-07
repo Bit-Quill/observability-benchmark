@@ -518,6 +518,16 @@ class Engine:
                                       redeploy=True)
         env = self.stack_env(run)
         if ph == "checking":
+            a = self.acct(js["account"])
+            missing = []
+            for t, pfx in self.spec.doc["dataset"]["tiers"].items():
+                r = self.aws(js["account"])("s3api", "head-object", "--bucket", a["data_bucket"], "--key",
+                                            pfx.rstrip("/") + "/_READY", check=False)
+                if not r:
+                    missing.append(t)
+            if missing:
+                js["note"] = "waiting for dataset %s in %s (_READY)" % (",".join(missing), a["data_bucket"])
+                return
             g = self.guards(js["account"], env, None)
             js["guards"] = g
             if not g["ok"]:
