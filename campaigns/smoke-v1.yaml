@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Smoke campaign: one round of the smoke plan (every headline test case on tier S, short durations) on the smoke
+# topology. Used to prove deploy/up.sh and deploy/down.sh end to end in a fresh environment.
+schema: obench-campaign/1
+name: smoke-v1
+topology: smoke                    # infra/deploy/topologies.yaml
+region: us-west-2
+estimate_h: 2
+pins:
+  az_id: usw2-az2
+  os_service_software: OpenSearch_3_7_R20261023-P2
+  ch_tag: v26.10.2.103-stable
+  types: {os: or2.xlarge.search, ch: r8g.xlarge, client: c7g.2xlarge}
+dataset:
+  tier: S
+  tiers: {S: datasets/S/42}
+  manifest_sha256: 5e2f5a4ef35f3f7b81307edfef088c1aa2f893b16f82259f4f56340735f57dc6
+
+jobs:
+  - {id: smoke, kind: round, stack: S1, plan: plans/smoke-S.yaml, round: 1, estimate_h: 2}

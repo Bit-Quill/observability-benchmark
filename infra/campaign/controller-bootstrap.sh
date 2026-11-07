@@ -1,9 +1,10 @@
 #!/bin/bash
 # Controller bootstrap (runs on the controller as ubuntu). Installs the AWS CLI, a venv with the harness, systemd units
 # for the engine and the loopback-only status page. Expects /opt/obench-campaign/src (code), bindings.yaml, keys/,
-# stacks/<run>/env.json already copied.
+# stacks/<run>/env.json already copied. SPEC (relative to the code tree) selects the campaign spec the engine runs.
 set -euo pipefail
 H=/opt/obench-campaign
+SPEC=${SPEC:-campaigns/headline-v1.yaml}
 sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-venv python3-pip rsync unzip jq > /dev/null
 if ! command -v aws > /dev/null; then
@@ -26,7 +27,8 @@ for k, a in b["accounts"].items():
                                                         b.get("region", "us-west-2")))
 P
 } > ~/.aws/config
-chmod 600 $H/keys/*.pem
+mkdir -p $H/keys && chmod 700 $H/keys
+find $H/keys -name "*.pem" -exec chmod 600 {} +
 sudo tee /etc/systemd/system/obench-campaign.service > /dev/null <<U
 [Unit]
 Description=obench campaign engine
@@ -36,7 +38,7 @@ Wants=network-online.target
 User=ubuntu
 WorkingDirectory=$H/src/harness
 Environment=PATH=$H/venv/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=$H/venv/bin/python -m obench.cli campaign run --spec $H/src/campaigns/headline-v1.yaml --bindings $H/bindings.yaml
+ExecStart=$H/venv/bin/python -m obench.cli campaign run --spec $H/src/$SPEC --bindings $H/bindings.yaml
 Restart=on-failure
 RestartSec=30
 # deploys, teardowns and archive copies run as detached children: a restart of the engine must not kill them
