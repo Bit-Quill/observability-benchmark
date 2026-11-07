@@ -3,11 +3,13 @@
 
   python -m obgen.cli seed --capture DIR --out SEED_DIR
   python -m obgen.cli generate --seed-dir SEED_DIR --out OUT --tier S --seed 42 --workers 16
+  python -m obgen.cli check --seed-dir SEED_DIR --dir OUT --workers 16     # writes pools.json, check.json
 """
 import argparse
 import json
 import sys
 
+from .check import check
 from .gen import TIERS, generate
 from .seed import build_seed
 
@@ -27,7 +29,15 @@ def main(argv=None):
     g.add_argument("--seed", type=int, default=42)
     g.add_argument("--workers", type=int, default=1)
     g.add_argument("--override", action="append", default=[], help="tier field override, e.g. spans=2000000")
+    c = sub.add_parser("check", help="verify a generated dataset and write pools.json")
+    c.add_argument("--seed-dir", required=True)
+    c.add_argument("--dir", required=True)
+    c.add_argument("--workers", type=int, default=1)
     a = ap.parse_args(argv)
+    if a.cmd == "check":
+        r = check(a.dir, a.seed_dir, a.workers)
+        print(json.dumps({k: r[k] for k in ("ok", "problems", "invariants", "format_share", "cardinality", "wall_s")}))
+        return 0 if r["ok"] else 1
     if a.cmd == "seed":
         meta = build_seed(a.capture, a.out, a.trim_start_s, a.trim_end_s)
         print(json.dumps({k: meta[k] for k in ("units", "seed_spans", "seed_logs_linked", "seed_logs_standalone")}))
