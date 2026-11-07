@@ -19,7 +19,7 @@ dataset:
   tiers: {M: datasets/M/42, S: datasets/S/42}
   manifest_sha256: 5625e29561e5b7d92323fc051888790ef47decdf39c1a491122e33632ccc86be
   prebuilt:                        # OS-OPT bulk bodies built once from tier M (obench.loaders.prebuilt, D-61)
-    M: {prefix: datasets/M/42/os-bulk, manifest_sha256: PENDING}
+    M: {prefix: datasets/M/42/os-bulk, manifest_sha256: b80ba56234a3fd5c741d7378542f0a2dead0d665911c45fa3e3351678b15ee6d}
 
 jobs:
   # full-size rehearsal of round 1 on a stack that was already running the headline plan; not scored
