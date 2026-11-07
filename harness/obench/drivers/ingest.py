@@ -19,12 +19,31 @@ def identity_equal(manifest_checksums: dict, got: dict) -> tuple:
     return (not diff and bool(manifest_checksums)), diff
 
 
+def _normalize_load_stats(st: dict, ident: dict) -> None:
+    """Fill the contract keys (rows, seconds, errors, rejected) from the engine loaders' own statistics."""
+    tot = st.get("totals") or {}
+    st.setdefault("rows", int(tot.get("docs") or ident.get("count") or 0))
+    st.setdefault("seconds", float(st.get("wall_s") or 0.0))
+    if not isinstance(st.get("errors"), (int, float)):
+        st["errors"] = int(tot.get("item_errors") or 0) + (len(st["errors"]) if isinstance(st.get("errors"), list) else 0)
+    st.setdefault("rejected", int(tot.get("retries_429") or 0) + int(tot.get("item_retries_429") or 0))
+    if st["seconds"]:
+        st.setdefault("rows_per_s", st["rows"] / st["seconds"])
+
+
 def load_targets(ctx, tier: str, targets: list, env: dict | None = None) -> dict:
     env = env or ctx.env
     ds = dataset(env, tier)
     env["_dataset_manifest"] = ds["manifest"]
     loader = backends.make_loader(env, ctx.system)
     per, checks = {}, {}
+    dropped = []
+    drop = getattr(loader, "drop", None)
+    if drop and env.get("kind") != "fake":
+        # the targets of a round have fixed names; drop leftovers of an earlier run so the load starts empty
+        dropped = [drop(env, t) for t in targets]
+    else:
+        dropped = []
     for t in targets:
         files = files_for(ds, SIGNAL[t])
         tdir = os.path.join(ctx.ad, "load", t)
@@ -32,12 +51,13 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None) -> dict
         st = loader.load(env, ds["manifest"], t, files, tdir)
         per[t] = st
         ident = loader.identity(env, t)
+        _normalize_load_stats(st, ident)
         ok, diff = identity_equal((ds["manifest"].get("checksums") or {}).get(SIGNAL[t]), ident)
         checks[t] = {"equal": ok, "engine": ident, "diff": diff}
     write_json(os.path.join(ctx.ad, "load-check.json"), {"tier": tier, "manifest": ds.get("manifest_path"),
                                                           "targets": checks})
     return {"tier": tier, "targets": per, "identity": {t: c["equal"] for t, c in checks.items()},
-            "loader": loader}
+            "loader": loader, "dropped_before_load": dropped}
 
 
 def run_ingest(ctx) -> dict:
