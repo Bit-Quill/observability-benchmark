@@ -6,6 +6,7 @@ Client side (run on a client host of the stack; outputs to --out and, with --s3,
   x2-translog     --env E --out O --data-dir D [--no-floor]
   x3-snapshot     --env E --out O --data-dir D --pools P [--restore-env E2]
   x4-ch-backup    --env E --out O --data-dir D
+  (--load ID names the loaded indexes/database, as in `obench.qualify e2e --load`; default r1)
 Operator side (AWS control plane; where `obench deploy` runs):
   setup           --env E [--profile P] [--restore-domain]
   restore-env     --env E [--profile P] --write E2
@@ -34,6 +35,7 @@ def main(argv=None) -> int:
                                  "<name>/ when --env is given; 'none' to skip)")
     ap.add_argument("--data-dir")
     ap.add_argument("--pools")
+    ap.add_argument("--load", help="load id of the loaded indexes and database (default: env.json, else r1)")
     ap.add_argument("--restore-env")
     ap.add_argument("--profile")
     ap.add_argument("--region", default="us-west-2")
@@ -64,6 +66,8 @@ def main(argv=None) -> int:
         return 0
     from ..env import load_env
     env = load_env(a.env)
+    if a.load:
+        env["load"] = a.load
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
@@ -85,10 +89,12 @@ def main(argv=None) -> int:
     elif a.name == "x2-translog":
         from . import translog
         r = translog.run(env, out, data_dir=a.data_dir, floor=not a.no_floor, log=log, **kw)
-        summary = {"async_allowed": r["async_allowed"], "probes": [(p["what"], p["status"]) for p in r["probes"]]}
+        summary = {"async_allowed": r["async_allowed"], "buffer_allowed": r["buffer_allowed"], "probes": [(p["what"], p["status"]) for p in r["probes"]]}
     elif a.name == "x3-snapshot":
         from . import snapshot
         renv = load_env(a.restore_env) if a.restore_env else None
+        if renv and a.load:
+            renv["load"] = a.load
         r = snapshot.run(env, out, data_dir=a.data_dir, pools_path=a.pools, restore_env=renv, log=log)
         summary = {"conclusion": r.get("conclusion"), "pass": r.get("pass")}
     elif a.name == "x4-ch-backup":

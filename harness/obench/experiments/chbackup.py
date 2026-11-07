@@ -6,6 +6,9 @@ own S3 prefix (`BACKUP DATABASE db TO S3(url)`, credentials from the instance ro
 then dropped on every node and restored from those prefixes (`RESTORE DATABASE db FROM S3(url)`), in parallel. The
 G-03 identity (row counts and checksums through the Distributed tables) is compared with the dataset manifest before
 the backup and after the restore. Times are wall times of the statements; sizes come from `system.backups`.
+
+ClickHouse refuses the server's own credentials (the instance profile) in user queries unless the per-query setting
+`s3_allow_server_credentials_in_user_queries` (tier Production) is set, so both statements carry it.
 """
 from __future__ import annotations
 
@@ -17,7 +20,11 @@ from pathlib import Path
 from .common import save
 
 
+S3_SETTINGS = {"s3_allow_server_credentials_in_user_queries": 1}
+
+
 def _sys_backup(h, host, name):
+    name = name.replace("\\", "\\\\").replace("'", "\\'")
     r = h.query("SELECT id, name, status, error, start_time, end_time, num_files, total_size, num_entries, "
                 "uncompressed_size, compressed_size, files_read, bytes_read FROM system.backups "
                 f"WHERE name = '{name}' ORDER BY start_time DESC LIMIT 1", host=host)
@@ -42,7 +49,7 @@ def run(env: dict, out: Path, *, data_dir: str, s3_base: str, log=print) -> dict
     region = env["region"]
     urls = {host: f"https://{bucket}.s3.{region}.amazonaws.com/{prefix.rstrip('/')}/{stamp}/shard-{i + 1}/"
             for i, host in enumerate(h.hosts)}
-    res = {"experiment": "x4", "database": db, "ch_tag": env["ch"].get("tag"), "instance_type": env["ch"]
+    res = {"experiment": "x4", "database": db, "settings": S3_SETTINGS, "ch_tag": env["ch"].get("tag"), "instance_type": env["ch"]
            .get("instance_type"), "shards": len(h.hosts), "s3": {k: v for k, v in urls.items()}, "steps": {}}
     ch = ChLoader()
 
@@ -64,7 +71,8 @@ def run(env: dict, out: Path, *, data_dir: str, s3_base: str, log=print) -> dict
     def backup(host):
         t0 = time.time()
         try:
-            c = h.command(f"BACKUP DATABASE {db} TO S3('{urls[host]}')", host=host, timeout_s=7200)
+            c = h.command(f"BACKUP DATABASE {db} TO S3('{urls[host]}')", host=host, settings=S3_SETTINGS,
+                          timeout_s=7200)
             err = None
         except RuntimeError as e:
             c, err = b"", str(e)[:3000]
@@ -89,7 +97,8 @@ def run(env: dict, out: Path, *, data_dir: str, s3_base: str, log=print) -> dict
     def restore(host):
         t0 = time.time()
         try:
-            c = h.command(f"RESTORE DATABASE {db} FROM S3('{urls[host]}')", host=host, timeout_s=7200)
+            c = h.command(f"RESTORE DATABASE {db} FROM S3('{urls[host]}')", host=host, settings=S3_SETTINGS,
+                          timeout_s=7200)
             err = None
         except RuntimeError as e:
             c, err = b"", str(e)[:3000]
@@ -101,6 +110,10 @@ def run(env: dict, out: Path, *, data_dir: str, s3_base: str, log=print) -> dict
     save(out, "result.json", res)
     ok = not any(v["error"] for v in r.values()) and ident("after")
     res["parts_after"] = {host: _parts(h, host, db) for host in h.hosts}
+    # rows per table and node must match; part counts may differ (restored parts merge again in the background)
+    res["rows_identical"] = all(
+        {t: v["rows"] for t, v in res["parts_before"][host].items()} ==
+        {t: v["rows"] for t, v in res["parts_after"][host].items()} for host in h.hosts)
     res["parts_identical"] = all(
         {t: (v["rows"], v["parts"]) for t, v in res["parts_before"][host].items()} ==
         {t: (v["rows"], v["parts"]) for t, v in res["parts_after"][host].items()} for host in h.hosts)
