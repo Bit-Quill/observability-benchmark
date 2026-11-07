@@ -33,7 +33,9 @@ def _capacity(ctx, p, weights):
         return float(p["capacity_rps"]), "plan capacity_rps"
     cap = p.get("capacity") or {}
     src = cap.get("from", "TC-SER-01")
-    ser = ctx.result_of(src, ctx.system)
+    ser = p.get("_serial_result") or ctx.result_of(src, ctx.system)
+    if p.get("_serial_result"):
+        src = "the serial pass of this unit"
     m = weighted_hot_median_s(ser, weights)
     if not m:
         raise NeedInput("no capacity estimate: %s of round %d on %s has no medians for the mix (run it first or set "
@@ -193,8 +195,8 @@ def run_freshness(ctx) -> dict:
 def _dash_items(ctx, users, p, rc):
     dash = ctx.cat.dashboards
     names = p.get("dashboards") or [k for k in dash if isinstance(dash[k], list)]
-    refresh = ctx.scale(p.get("refresh_s", dash.get("refresh_s", 30)))
-    warm, meas = ctx.scale(p.get("warmup_s", 60)), ctx.scale(p.get("measure_s", 180))
+    refresh = float(p.get("refresh_s", dash.get("refresh_s", 30)))   # a rate, never time-scaled
+    warm, meas = max(ctx.scale(p.get("warmup_s", 60)), refresh), max(ctx.scale(p.get("measure_s", 180)), refresh)
     rng = random.Random(ctx.seed("dash", users))
     items, counters = [], {}
     for u in range(users):
@@ -261,7 +263,7 @@ def _alert_rules(ctx, n, p):
     ps = [q for q in (tmpl.get("per_service") or []) if q in ctx.step.queries or not ctx.step.queries]
     services = ctx.rctx().pools.lists("service")["hot"]
     base = [(q, None) for q in wo] + [(q, s) for q in ps for s in services]
-    period = ctx.scale(p.get("period_s", al.get("period_s", 60)))
+    period = float(p.get("period_s", al.get("period_s", 60)))   # a rate, never time-scaled
     rng = random.Random(ctx.seed("rules", n))
     return [(base[k % len(base)][0], base[k % len(base)][1], rng.uniform(0, period)) for k in range(n)], period
 
@@ -275,7 +277,8 @@ def run_alerts(ctx) -> dict:
     steps, order = [], []
     for n in p.get("rules") or ctx.cat.alerts.get("rules") or [250]:
         rules_, period = _alert_rules(ctx, int(n), p)
-        warm, meas = ctx.scale(p.get("warmup_s", 60)), ctx.scale(p.get("measure_s", 180))
+        warm = max(ctx.scale(p.get("warmup_s", 60)), period)       # every rule evaluates at least once in each
+        meas = max(ctx.scale(p.get("measure_s", 180)), period)
         items = []
         for k, (qid, svc, phase) in enumerate(rules_):
             q = ctx.cat.get(qid)
