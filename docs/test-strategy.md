@@ -94,7 +94,7 @@ prevents it here.
 | F1 | The managed nodes' processor is not documented, so "same hardware" may be false | the report labels it "assumed" until confirmed (test plan 3.1, D-04) |
 | F2 | Instances of one type differ by several percent in CPU throughput | CH hosts are qualified and moved (TC-ENV-04); OS-OPT nodes cannot be, which the report states |
 | F3 | Approximate percentiles and distinct counts differ between engines | each compared with an exact reference within a pre-set tolerance (D-25) |
-| F4 | Top-N over shards drops long-tail terms, sometimes without an error | exact mode on OS-OPT (D-32); answers checked on every load (G-02) |
+| F4 | Top-N over shards drops long-tail terms, sometimes without an error | OS-OPT top-N compared with the exact CH answer and its error measured and reported (D-32); answers checked on every load (G-02) |
 | F5 | Ties at a `LIMIT` make two correct answers look different | tie-aware rules (`topn_ties`, `sorted_prefix`, `any_n`, workloads section 3) |
 | F6 | Tokenizers and case rules differ in text search | planted tokens, case-insensitive ClickHouse functions, generator invariants checked on both engines |
 | F7 | A failed shard or tripped breaker returns partial results with success status | cluster health before and after every phase; error counting (G-04, G-07, D-37) |
