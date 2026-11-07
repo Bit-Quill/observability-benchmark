@@ -50,7 +50,8 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     conc = int(ls.get("os_procs" if system == "os" else "ch_procs"))
     files = {t: files_for(ds, SIGNAL[t]) for t in targets}
     t0 = time.time()
-    res = multi.run(env, system, files, conc, out_dir, bulk_mb=float(ls.get("bulk_mb", 10)))
+    res = multi.run(env, system, files, conc, out_dir, bulk_mb=float(ls.get("bulk_mb", 10)),
+                    rows_of=multi.rows_by_file(ds))
     wall = time.time() - t0
     recs = multi._records(out_dir, system)
     from ..env import names
