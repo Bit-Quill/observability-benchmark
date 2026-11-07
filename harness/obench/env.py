@@ -632,6 +632,20 @@ def teardown(env_path, aws: Aws, force=False, confirm=None) -> dict:
     return v
 
 
+def _secret_live(aws: Aws, arn, wait_s: int = 90) -> bool:
+    """A force-deleted secret stays visible for a short time; poll until DescribeSecret stops finding it."""
+    if not arn:
+        return False
+    end = time.time() + (0 if aws.dry_run else wait_s)
+    while True:
+        d = aws("secretsmanager", "describe-secret", "--secret-id", arn, check=False)
+        if not d or d.get("DeletedDate"):
+            return False
+        if time.time() >= end:
+            return True
+        time.sleep(10)
+
+
 def verify_empty(env: dict, aws: Aws) -> dict:
     run, res = env["run_id"], env["resources"]
     flt = f"Name=tag:Run,Values={run}"
@@ -648,10 +662,7 @@ def verify_empty(env: dict, aws: Aws) -> dict:
         "instance_profiles": [p for p in res["instance_profiles"]
                               if aws("iam", "get-instance-profile", "--instance-profile-name", p, check=False)],
         "schedules": [s for s in res["schedules"] if aws("scheduler", "get-schedule", "--name", s, check=False)],
-        "secret": bool(res.get("secret_arn") and (aws("secretsmanager", "describe-secret", "--secret-id",
-                                                       res["secret_arn"], check=False) or {}).get("ARN")
-                       and not (aws("secretsmanager", "describe-secret", "--secret-id", res["secret_arn"],
-                                    check=False) or {}).get("DeletedDate")),
+        "secret": _secret_live(aws, res.get("secret_arn")),
     }
     out["empty"] = (not out["domain"] and out["instances"] == 0 and out["volumes"] == 0 and
                     out["security_groups"] == 0 and out["key_pairs"] == 0 and not out["roles"] and
