@@ -1086,14 +1086,15 @@ class Engine:
                 "conductor": js.get("conductor"), "requested": iso(),
                 "archive": "s3://%s/runs/%s/aborted-%d/%s/" % (a["data_bucket"], run, n, cr)}
         cli_b = env["clients"][1]["private_dns"] if len(env["clients"]) > 1 else ""
-        script = ABORT_SCRIPT.format(job=job.id, n=n, cr=cr, cli_b=cli_b, round=int(job.round or 1),
+        tb, _h, _n = self.code_tarball()
+        script = ABORT_SCRIPT.format(job=job.id, n=n, cr=cr, cli_b=cli_b, round=int(job.round or 1), tb=tb.name,
                                      wait_s=int(self.bind.get("restart_stop_wait_s", 120)), archive=info["archive"])
         sp = self.home / "stacks" / run / ("abort-%s-%d.sh" % (job.id, n))
         sp.write_text(script)
         rj = self.home / "stacks" / run / ("abort-%s-%d.json" % (job.id, n))
         rj.write_text(json.dumps(info, indent=1, default=str))
         self.ssh(env, "mkdir -p ~/camp && rm -f ~/camp/abort-%s-%d.done" % (job.id, n))
-        for local, remote in ((str(sp), "camp/abort-%s-%d.sh" % (job.id, n)),
+        for local, remote in ((str(tb), "camp/" + tb.name), (str(sp), "camp/abort-%s-%d.sh" % (job.id, n)),
                               (str(rj), "camp/abort-%s-%d.json" % (job.id, n))):
             r = self.scp_to(env, local, remote)
             if r.returncode != 0:
@@ -1534,7 +1535,9 @@ pgrep -f -- "--run-id $CR" && fail "conductor of $CR still running"
 mkdir -p ~/runs/$CR
 cp ~/camp/abort-{job}-{n}.json ~/runs/$CR/ABORTED.json || fail "reason file"
 cp ~/runs/$CR.log ~/runs/$CR/conductor.log 2>/dev/null
-cd ~/obench/harness
+cd ~/camp && rm -rf abort-code-{n} && mkdir abort-code-{n} && tar -xzf ~/camp/{tb} -C abort-code-{n} || fail "untar code"
+cd ~/camp/abort-code-{n}/harness      # the current code tree: the stack may still hold an older one
+rm -f ~/runs/$CR/.archive-state.json
 $PY -m obench.archive ~/runs/$CR {archive} || fail archive
 $PY -m obench.campaign.dropattempt --env ~/run/env-run.json --run-id $CR --round {round} --out ~/runs/$CR.dropped.json || fail "drop targets"
 mv ~/runs/$CR ~/runs/$CR.aborted-{n}

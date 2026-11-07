@@ -139,6 +139,7 @@ def test_restart_running_round_makes_a_new_attempt(eng):  # noqa: F811
     assert "CR=rd-t0-r2" in sh and "s3://d2/runs/rd/aborted-1/rd-t0-r2/" in sh and "--round 2" in sh
     assert subprocess.run(["bash", "-n", "-c", sh]).returncode == 0
     assert 'PAT="[${CR:0:1}]${CR:1}"' in sh and "for p in \\$(pgrep -f -- '$PAT')" in sh
+    assert "tar -xzf ~/camp/code-" in sh and "cd ~/camp/abort-code-1/harness" in sh
     eng.step(j)
     assert js["phase"] == "aborting"                       # not done yet
     eng.remote = {"abort-t0-r2-1.done": "ABORT=ok archived"}
@@ -189,3 +190,30 @@ def test_dropattempt_names():
     assert any(n["os_logs"].endswith("-scl") for n in ns) and len(ns) == 3
     ns = dropattempt.names_of({}, "rd-t0-r2", 1)
     assert ns[0]["os_logs"] == "obench-logs-rdt0r2-r1"
+
+
+# ------------------------------------------------------------------ archive cache is per destination
+def test_archive_to_a_second_prefix_uploads_everything(tmp_path, monkeypatch):
+    import boto3
+
+    from obench import archive
+    store = {}
+
+    class S3:
+        def upload_file(self, p, b, k):
+            store[k] = len(open(p, "rb").read())
+
+        def get_paginator(self, _):
+            class Pg:
+                def paginate(self, Bucket, Prefix):
+                    return [{"Contents": [{"Key": k, "Size": v} for k, v in store.items() if k.startswith(Prefix)]}]
+            return Pg()
+    monkeypatch.setattr(boto3, "client", lambda *a, **k: S3())
+    rd = tmp_path / "run"
+    (rd / "u").mkdir(parents=True)
+    (rd / "u" / "result.json").write_text("{}")
+    (rd / "run.json").write_text("{}")
+    assert archive.archive(str(rd), "s3://b/runs/x/conductor/c/")["ok"]
+    r = archive.archive(str(rd), "s3://b/runs/x/aborted-1/c/")
+    assert r["ok"] and r["uploaded"] == 2 and "runs/x/aborted-1/c/u/result.json" in store
+    assert archive.archive(str(rd), "s3://b/runs/x/aborted-1/c/")["uploaded"] == 0

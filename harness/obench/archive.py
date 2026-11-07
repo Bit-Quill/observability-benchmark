@@ -36,6 +36,11 @@ def archive(run_dir: str, uri: str) -> dict:
         state = json.load(open(sp))
     except (OSError, ValueError):
         state = {}
+    if state.get("_uri") != uri:
+        # the cache says what is already under ONE prefix; archiving the same folder to another prefix (an aborted
+        # attempt, D-68) must upload every file again
+        state = {}
+    state["_uri"] = uri
     files = []
     for root, _d, fs in os.walk(run_dir):
         if "requests.parts" in root:
