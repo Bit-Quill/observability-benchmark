@@ -58,6 +58,8 @@ def job_eta(eng, j, js, now, etas):
         el = now - t0
         rem = (el / frac - el) if frac >= 0.05 else est * (1 - frac)
         return now + max(0.0, rem)
+    if j.kind == "tune" and js.get("started"):
+        return max(now, _ts(js["started"]) + est)      # trials run back to back on one stack: the estimate holds
     if j.kind == "adopt":
         return None
     if js["phase"] in ("waiting_input",):

@@ -32,6 +32,8 @@ def index_body(env: dict, target: str) -> dict:
     body.setdefault("settings", {})
     body["settings"]["index.number_of_shards"] = int(env["os"]["count"])
     body["settings"]["index.number_of_replicas"] = int(env["os"].get("replicas", 0))
+    from ..tuning import os_create_settings
+    body["settings"].update(os_create_settings(env, target))     # T1 only: env `tuning` (empty in T0)
     return body
 
 
@@ -201,6 +203,8 @@ class OsLoader:
         with get_context("spawn").Pool(min(procs, max(1, len(jobs)))) as pool:
             res = pool.map(_bulk_file, jobs, chunksize=1)
         wall = time.monotonic() - t0
+        from ..tuning import os_after_load
+        os_after_load(env, idx, o)
         rc, rj = o.json("POST", f"/{idx}/_refresh", timeout_s=600)
         tot = {k: sum(r[k] for r in res) for k in ("docs", "bulks", "retries_429", "other_retries",
                                                      "item_retries_429", "item_errors")}

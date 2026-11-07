@@ -4,7 +4,7 @@ conductor, freezes the loader setting from a sweep, archives, tears down and rep
 
     obench campaign run    --spec campaigns/headline-v1.yaml --bindings BINDINGS.yaml [--once]
     obench campaign status --bindings BINDINGS.yaml            print campaign-status.json
-    obench campaign signal --bindings BINDINGS.yaml NAME       e.g. tune-done (recorded in the state; read next poll)
+    obench campaign signal --bindings BINDINGS.yaml NAME       e.g. rounds-go (recorded in the state; read next poll)
     obench campaign plan   --spec campaigns/headline-v1.yaml   list jobs, dependencies and stacks
 
 The spec (in the repository) holds jobs, dependencies, topology, plans, round indexes and where each job's loader
