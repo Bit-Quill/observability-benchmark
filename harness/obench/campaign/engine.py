@@ -362,12 +362,17 @@ class Engine:
 
     def step(self, job):
         js = self.state["jobs"][job.id]
-        sig = "reprepare-" + job.id
-        if sig in self.state["signals"] and not js.get("reprepared_" + sig) and js["phase"] == "ready":
-            # operator: install the current code tree on the stack again (after a fix), before its run starts
-            js["reprepared_" + sig] = iso()
-            self.set_phase(job.id, "checking", "re-prepare requested")
-            self.event(job.id, "reprepare", "%s: code and dataset installed again on request" % js.get("run"))
+        # operator: `reprepare-<job>` (or `reprepare-<job>@<tag>` for a later one) installs the current code tree on
+        # a ready stack again, before its run starts
+        done_sigs = js.setdefault("reprepared", [k[len("reprepared_"):] for k in js if k.startswith("reprepared_")])
+        for sig in sorted(self.state["signals"]):
+            if (sig == "reprepare-" + job.id or sig.startswith("reprepare-%s@" % job.id)) and sig not in done_sigs:
+                if js["phase"] != "ready":
+                    break
+                done_sigs.append(sig)
+                self.set_phase(job.id, "checking", "re-prepare requested (%s)" % sig)
+                self.event(job.id, "reprepare", "%s: code and dataset installed again on request" % js.get("run"))
+                break
         if js["phase"] in TERMINAL:
             return
         if job.kind == "adopt":
@@ -875,7 +880,8 @@ class Engine:
         rec = {"campaign": self.spec.name, "spec": os.path.relpath(self.spec.path, self.src), "spec_hash": self.spec.hash,
                "job": job.id, "kind": job.kind, "scored": job.scored, "plan": job.plan, "round_index": job.round,
                "stack": env["run_id"], "account_key": js["account"], "code_tree_hash": js.get("code_hash"),
-               "code_commit": self.bind.get("commit"), "dataset": self.spec.doc["dataset"],
+               "code_commit": self.bind.get("commit") if js.get("code_hash") == treehash(str(self.src))[0] else None,
+               "dataset": self.spec.doc["dataset"],
                "service_software": (js.get("guards") or {}).get("service_software"),
                "ch_tag": env["ch"].get("tag"), "az_id": env.get("az_id"), "loader_setting": frozen,
                "conductor_run": js.get("conductor_run"), "written": iso()}
