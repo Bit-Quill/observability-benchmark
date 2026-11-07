@@ -6082,3 +6082,76 @@ Rule: `{"min_gain": 0.05, "tie_band": 0.01, "ingest_margin": 0.1, "storage_margi
 
 </details>
 
+### C.2 Throughput post-plan (D-71)
+
+Run after the round's own plan, as a second conductor run on the same stack and load (`--reuse-load`, no reload), before archive and teardown, in every scored job: the three T0 rounds, the reproduction round and both T1 rounds (not the T1 trials). The order is the same for both systems. Rates come from the same round: knees from its TC-CON-01..04, write levels from its TC-ING-01. Every read request is a B.0 request with literals rendered by the rotation rule (`sweep` purpose) and the same seeded arrival sequence on both systems; the C.0 checks run around every unit and the request record has the C.1 columns.
+
+**`plans/throughput.yaml` is pending** (not yet in this branch). The conditions below are those of the test plan (section 7, D-71); the plan's parameter values and the exact form of the ingest, scratch-target and disk-headroom requests are added here when the plan file is committed.
+
+<details>
+<summary><b>TC-CON-05</b> Read sweep under ingest, M-MIX</summary>
+
+| Condition | Value |
+|---|---|
+| Write levels | 25%, 50%, 75% of the lower of the two systems' TC-ING-01 scored rows/s in the same round; the same absolute rows/s on both systems; one sweep per level |
+| Ingest | steady and rate-limited (the TC-MIX-01 mechanism), started 120 s before the first step and running through the sweep; into scratch targets with the layout of the scored ones (A.1), never into the scored targets; rows cycled through the tier M files with a row_id offset (OS-OPT pre-built bodies, ClickHouse Parquet); the scratch targets are dropped when the level ends |
+| Reads | mix M-MIX, open-loop Poisson, the TC-CON-03 step rules: at least 7 steps from 10% to 150% of the capacity estimate, 60 s warm-up + 180 s per step, the knee step repeated 3 times |
+| Capacity estimate | this round's TC-CON-03 knee |
+| Step validity | achieved ingest within 5% of its target over the step; 0 rejected or failed writes; query errors < 0.1%; G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%) |
+| Disk | before each level, the disk headroom of both systems from the round's storage telemetry; a level whose writes would leave less than 2x headroom runs fewer steps, and the reason is recorded |
+| Result | max read rate at p99 <= 2 s per write level (TC-CON-03 is the 0% point); ingest lag; rejections; bottleneck class |
+
+Queries (from `queries/catalog/mixes.yaml`; queries one engine cannot run are dropped):
+
+| Mix | p99 target | Queries and weights |
+|---|---|---|
+| `M-MIX` | 2000 ms | S1 9%, S2 6%, S3 6%, S5 9%, S6 6%, S9 9%, S10 6%, S11 3%, S12 6%, A1 4.5%, A2 4.5%, A3 6%, A4 3%, A6 3%, A8 3%, A9 3%, A12 3%, L4 5%, L12 5% |
+
+Write requests: the TC-ING-01 request forms of C.1 (OS-OPT `_bulk`, ClickHouse `INSERT ... FORMAT Parquet` with `async_insert=0` and `distributed_foreground_insert=1`), sent to the level's scratch targets at the level's rows/s. Scratch targets are created like the scored ones (`PUT /<index>` with the A.1 mapping; the A.1 DDL plus the `Distributed` table) and dropped with the loaders' drop requests (`DELETE /<index>`; `DROP DATABASE IF EXISTS <database> SYNC` with `max_table_size_to_drop=0`). Recorded per write request: end time, latency, rows, bytes, HTTP status, rejected and failed items; per step: achieved ingest against its target.
+
+</details>
+
+<details>
+<summary><b>TC-HOLD-01</b> Hold at the knee</summary>
+
+| Condition | Value |
+|---|---|
+| Applies to | TC-CON-01, TC-CON-02, TC-CON-03, TC-CON-04, and TC-CON-05 at the 50% level |
+| Rate | the round's knee of that test (median of the knee repeats), open-loop, same mix (and write level) |
+| Duration | 20 min, read in four 5-min windows |
+| Sustained if | every window meets the p99 target of the mix with errors < 0.1%; for TC-CON-05 also ingest within 5% of its target |
+| Otherwise | step down 10% and hold again, at most twice (90%, then 81% of the knee) |
+| Result | max sustained rate, or "not sustained at >= 81% of the knee" |
+
+Queries (from `queries/catalog/mixes.yaml`; queries one engine cannot run are dropped):
+
+| Mix | p99 target | Queries and weights |
+|---|---|---|
+| `M-SRE` | 1000 ms | S1 15%, S2 10%, S3 10%, S5 15%, S6 10%, S9 15%, S10 10%, S11 5%, S12 10% |
+| `M-APM` | 2000 ms | A1 15%, A2 15%, A3 20%, A4 10%, A6 10%, A8 10%, A9 10%, A12 10% |
+| `M-MIX` | 2000 ms | S1 9%, S2 6%, S3 6%, S5 9%, S6 6%, S9 9%, S10 6%, S11 3%, S12 6%, A1 4.5%, A2 4.5%, A3 6%, A4 3%, A6 3%, A8 3%, A9 3%, A12 3%, L4 5%, L12 5% |
+| `M-Q` | 2000 ms | QA1 5.833%, QA2 5.833%, QA3 5.833%, QA4 5.833%, QA5 5.833%, QA6 5.833%, QA7 5.833%, QA8 5.833%, QA9 5.833%, QA10 5.833%, QA12 5.837%, QB1 2.143%, QB2 2.143%, QB3 2.143%, QB4 2.143%, QB6 2.143%, QB7 2.143%, QB8 2.143%, QB9 2.143%, QB10 2.143%, QB12 2.143%, QB13 2.143%, QB14 2.143%, QB15 2.141% |
+
+</details>
+
+<details>
+<summary><b>TC-PEAK-01</b> SLO-free peak</summary>
+
+| Condition | Value |
+|---|---|
+| Applies to | TC-CON-01, TC-CON-02, TC-CON-03, TC-CON-04 |
+| Steps | after the 150% step, +25% steps of the capacity estimate (175%, 200%, 225%, 250%), with the sweep's warm-up and step length |
+| Stop | achieved rate < 90% of the offered rate for 2 steps in a row, errors > 1%, p99 > 10x the target, or 4 extra steps run |
+| Result | peak achieved rate with its p99 and error rate (informational) |
+
+Queries (from `queries/catalog/mixes.yaml`; queries one engine cannot run are dropped):
+
+| Mix | p99 target | Queries and weights |
+|---|---|---|
+| `M-SRE` | 1000 ms | S1 15%, S2 10%, S3 10%, S5 15%, S6 10%, S9 15%, S10 10%, S11 5%, S12 10% |
+| `M-APM` | 2000 ms | A1 15%, A2 15%, A3 20%, A4 10%, A6 10%, A8 10%, A9 10%, A12 10% |
+| `M-MIX` | 2000 ms | S1 9%, S2 6%, S3 6%, S5 9%, S6 6%, S9 9%, S10 6%, S11 3%, S12 6%, A1 4.5%, A2 4.5%, A3 6%, A4 3%, A6 3%, A8 3%, A9 3%, A12 3%, L4 5%, L12 5% |
+| `M-Q` | 2000 ms | QA1 5.833%, QA2 5.833%, QA3 5.833%, QA4 5.833%, QA5 5.833%, QA6 5.833%, QA7 5.833%, QA8 5.833%, QA9 5.833%, QA10 5.833%, QA12 5.837%, QB1 2.143%, QB2 2.143%, QB3 2.143%, QB4 2.143%, QB6 2.143%, QB7 2.143%, QB8 2.143%, QB9 2.143%, QB10 2.143%, QB12 2.143%, QB13 2.143%, QB14 2.143%, QB15 2.141% |
+
+</details>
+

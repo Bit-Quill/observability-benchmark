@@ -199,6 +199,9 @@ Arrivals are open-loop Poisson with a seeded generator; each request draws its q
 the rotation rule, the same sequence on both engines. The SLOs are proposals for review; they decide only where the
 "max rate at SLO" is read, every step is published.
 
+The throughput post-plan (D-71) uses the same mixes and arrival rule. TC-CON-05 sweeps M-MIX while a steady ingest writes scratch targets at 25%, 50% and 75% of the lower TC-ING-01 rate of the round; TC-HOLD-01 holds the knee of M-SRE, M-APM, M-MIX and M-Q (and of M-MIX at the 50% write level) for 20 min; TC-PEAK-01 extends the M-SRE, M-APM, M-MIX and M-Q sweeps past 150% without a latency target. Literals keep rotating by the `sweep` purpose, so the extra minutes do not repeat earlier requests. What each test sends:
+[workloads-appendix.md](workloads-appendix.md#c2-throughput-post-plan-d-71).
+
 ## 5. What is not in the workload, and why
 
 | Item | Reason |

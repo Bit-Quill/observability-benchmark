@@ -1055,6 +1055,98 @@ def appendix_c(qs, params, mixes, plan_t0, plan_t1, plan_trial, rows):
     return "\n".join(out)
 
 
+# ------------------------------------------------------------------------------------------------- C.2 post-plan
+# The throughput post-plan (D-71, docs/test-plan.md section 7). Until plans/throughput.yaml is committed, the conditions
+# below are the ones the test plan states; when the file exists its tests and parameters are shown as well, and the
+# text marking it pending disappears (so --check fails until the appendix is regenerated).
+TPUT_PLAN = os.path.join(ROOT, "plans", "throughput.yaml")
+TPUT = [
+    ("TC-CON-05", "Read sweep under ingest, M-MIX", [
+        ["Write levels", "25%, 50%, 75% of the lower of the two systems' TC-ING-01 scored rows/s in the same round; the "
+                         "same absolute rows/s on both systems; one sweep per level"],
+        ["Ingest", "steady and rate-limited (the TC-MIX-01 mechanism), started 120 s before the first step and running "
+                   "through the sweep; into scratch targets with the layout of the scored ones (A.1), never into the "
+                   "scored targets; rows cycled through the tier M files with a row_id offset (OS-OPT pre-built bodies, "
+                   "ClickHouse Parquet); the scratch targets are dropped when the level ends"],
+        ["Reads", "mix M-MIX, open-loop Poisson, the TC-CON-03 step rules: at least 7 steps from 10% to 150% of the "
+                  "capacity estimate, 60 s warm-up + 180 s per step, the knee step repeated 3 times"],
+        ["Capacity estimate", "this round's TC-CON-03 knee"],
+        ["Step validity", "achieved ingest within 5% of its target over the step; 0 rejected or failed writes; query "
+                          "errors < 0.1%; G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%)"],
+        ["Disk", "before each level, the disk headroom of both systems from the round's storage telemetry; a level whose "
+                 "writes would leave less than 2x headroom runs fewer steps, and the reason is recorded"],
+        ["Result", "max read rate at p99 <= 2 s per write level (TC-CON-03 is the 0% point); ingest lag; rejections; "
+                   "bottleneck class"]], ["M-MIX"]),
+    ("TC-HOLD-01", "Hold at the knee", [
+        ["Applies to", "TC-CON-01, TC-CON-02, TC-CON-03, TC-CON-04, and TC-CON-05 at the 50% level"],
+        ["Rate", "the round's knee of that test (median of the knee repeats), open-loop, same mix (and write level)"],
+        ["Duration", "20 min, read in four 5-min windows"],
+        ["Sustained if", "every window meets the p99 target of the mix with errors < 0.1%; for TC-CON-05 also ingest "
+                         "within 5% of its target"],
+        ["Otherwise", "step down 10% and hold again, at most twice (90%, then 81% of the knee)"],
+        ["Result", "max sustained rate, or \"not sustained at >= 81% of the knee\""]],
+        ["M-SRE", "M-APM", "M-MIX", "M-Q"]),
+    ("TC-PEAK-01", "SLO-free peak", [
+        ["Applies to", "TC-CON-01, TC-CON-02, TC-CON-03, TC-CON-04"],
+        ["Steps", "after the 150% step, +25% steps of the capacity estimate (175%, 200%, 225%, 250%), with the sweep's "
+                  "warm-up and step length"],
+        ["Stop", "achieved rate < 90% of the offered rate for 2 steps in a row, errors > 1%, p99 > 10x the target, or "
+                 "4 extra steps run"],
+        ["Result", "peak achieved rate with its p99 and error rate (informational)"]],
+        ["M-SRE", "M-APM", "M-MIX", "M-Q"]),
+]
+
+
+def appendix_c_tput(qs, mixes):
+    have = os.path.exists(TPUT_PLAN)
+    tp = load_yaml(TPUT_PLAN) if have else None
+    out = ["### C.2 Throughput post-plan (D-71)", "",
+           "Run after the round's own plan, as a second conductor run on the same stack and load (`--reuse-load`, no "
+           "reload), before archive and teardown, in every scored job: the three T0 rounds, the reproduction round and "
+           "both T1 rounds (not the T1 trials). The order is the same for both systems. Rates come from the same "
+           "round: knees from its TC-CON-01..04, write levels from its TC-ING-01. Every read request is a B.0 request "
+           "with literals rendered by the rotation rule (`sweep` purpose) and the same seeded arrival sequence on both "
+           "systems; the C.0 checks run around every unit and the request record has the C.1 columns.", ""]
+    if have:
+        out += ["Plan file: `plans/throughput.yaml` (name `%s`, schema `%s`)." % (tp.get("name"), tp.get("schema")), ""]
+    else:
+        out += ["**`plans/throughput.yaml` is pending** (not yet in this branch). The conditions below are those of "
+                "the test plan (section 7, D-71); the plan's parameter values and the exact form of the ingest, "
+                "scratch-target and disk-headroom requests are added here when the plan file is committed.", ""]
+    plan_tests = {t["id"]: t for t in (tp or {}).get("tests") or []}
+    for tid, title, rows_, mix_names in TPUT:
+        body = [table(["Condition", "Value"], rows_), ""]
+        mq = []
+        for m in mix_names:
+            w = mixes["mixes"][m]["weights"]
+            mq.append([code(m), "%s ms" % mixes["mixes"][m]["slo"]["p99_ms"],
+                       ", ".join("%s %s%%" % (k, v) for k, v in w.items()
+                                 if not (qs.get(k) or {}).get("unsupported"))])
+        body += ["Queries (from `queries/catalog/mixes.yaml`; queries one engine cannot run are dropped):", "",
+                 table(["Mix", "p99 target", "Queries and weights"], mq), ""]
+        if tid == "TC-CON-05":
+            body += ["Write requests: the TC-ING-01 request forms of C.1 (OS-OPT `_bulk`, ClickHouse "
+                     "`INSERT ... FORMAT Parquet` with `async_insert=0` and `distributed_foreground_insert=1`), sent to "
+                     "the level's scratch targets at the level's rows/s. Scratch targets are created like the scored "
+                     "ones (`PUT /<index>` with the A.1 mapping; the A.1 DDL plus the `Distributed` table) and dropped "
+                     "with the loaders' drop requests (`DELETE /<index>`; `DROP DATABASE IF EXISTS <database> SYNC` "
+                     "with `max_table_size_to_drop=0`). Recorded per write request: end time, latency, rows, bytes, "
+                     "HTTP status, rejected and failed items; per step: achieved ingest against its target.", ""]
+        if tid in plan_tests:
+            t = plan_tests[tid]
+            body += ["From `plans/throughput.yaml`:", "",
+                     table(["Item", "Value"], [["Type", t.get("type", "")],
+                                               ["Parameters", code(json.dumps(t.get("params") or {}))],
+                                               ["Queries", code(json.dumps(t.get("queries")))]]), ""]
+        out.append(details("<b>%s</b> %s" % (tid, title), "\n".join(body)))
+    extra = [t for t in plan_tests.values() if t["id"] not in [x[0] for x in TPUT]]
+    for t in extra:
+        out.append(details("<b>%s</b> %s (plans/throughput.yaml)" % (t["id"], t.get("title", "")),
+                           table(["Item", "Value"], [["Type", t.get("type", "")],
+                                                     ["Parameters", code(json.dumps(t.get("params") or {}))]])))
+    return "\n".join(out)
+
+
 # ------------------------------------------------------------------------------------------------- main
 def build():
     qs, params, mixes = catalog()
@@ -1071,7 +1163,8 @@ def build():
         "Appendices B and C of [workloads.md](workloads.md) (Appendix A, the data, is at the end of that document). "
         "Generated from the catalog, the plans, the schemas and the sample files; every block is collapsed.", "",
         appendix_b(qs, params, pools_doc, mem, ans), "",
-        appendix_c(qs, params, mixes, t0, t1, trial, rows), ""])
+        appendix_c(qs, params, mixes, t0, t1, trial, rows), "",
+        appendix_c_tput(qs, mixes), ""])
     full = re.sub(r"\n{3,}", "\n\n", full)
     wl = read(WORKLOADS)
     if BEGIN in wl:

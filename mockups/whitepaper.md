@@ -62,7 +62,7 @@ were verified equal on both before any query was timed.
 | Answer gate | counts, sums, top-N lists and joins exact (ties broken by a key both systems return, or compared tie-aware where the query text has no tie-break); averages within 1e-9; percentiles and distinct counts use each system's default approximate function and must lie within 10% (percentiles, groups with at least 1,000 values) or 2% (distinct counts) of an exact reference computed on the same data. The exact functions were not timed |
 | Latency | client-measured round trip, the only timing source both systems share; 10 recorded warm-up runs, then up to 20 hot runs with changing filter values or time windows. First-run latency: the first execution with new filter values after each fresh load, no cache clearing on either side |
 | Rounds | 3, each on a fresh load; hierarchical bootstrap 95% CIs; a difference is reported only if its CI excludes 1 and it exceeds max(5%, twice the round-to-round spread, the measured back-to-back drift) |
-| Throughput | open-loop rate sweeps for four query mixes; maximum rate at p99 <= 1 s (SRE) or <= 2 s (APM, mixed, logs query set); dashboards (all panels at once every 30 s) and alert rules (every rule once a minute) at growing counts |
+| Throughput | open-loop rate sweeps for four query mixes; maximum rate at p99 <= 1 s (SRE) or <= 2 s (APM, mixed, logs query set); dashboards (all panels at once every 30 s) and alert rules (every rule once a minute) at growing counts. After each round's other tests, on the same load: the mixed sweep repeated while a steady ingest writes at 25%, 50% and 75% of the lower ingest rate (the same rows per second on both), each mix held for 20 minutes at its maximum rate, and each sweep continued past the latency target to the peak rate |
 | Cost | us-west-2 on-demand list prices dated 2026-11-06; data nodes, cluster managers, storage; client hosts excluded |
 
 ## 5. Results [SYN]
@@ -90,7 +90,32 @@ Per-query results, texts and per-round numbers are in the report's drill-in pane
 | Dashboards (users at dashboard p99 <= 2 s) | | 50 [SYN] | 200 [SYN] |
 | Alert rules (rules/min at p99 <= 2 s, none missed) | | 4,000 [SYN] | 16,000 [SYN] |
 
-### 5.3 Ingest, storage and freshness
+### 5.3 Throughput while writing, sustained and peak [SYN]
+
+Maximum mixed-workload rate at p99 <= 2 s while both systems ingest the same number of rows per second (0% is the
+sweep of 5.2):
+
+| Write rate (share of the lower bulk ingest rate) | OpenSearch (req/s) | ClickHouse (req/s) |
+|---|---|---|
+| 0 (no writes) | 44.6 [SYN] | 60.6 [SYN] |
+| 188k rows/s (25%) [SYN] | 38.7 [SYN] | 54.2 [SYN] |
+| 375k rows/s (50%) [SYN] | 30.0 [SYN] | 44.7 [SYN] |
+| 563k rows/s (75%) [SYN] | 19.8 [SYN] | 33.7 [SYN] |
+
+Short-step maximum (5.2), the highest rate held for 20 minutes with every 5-minute window inside the target, and the
+peak achieved rate without a latency target:
+
+| Mix | OpenSearch: 3-min step / 20-min hold / peak (req/s) | ClickHouse: 3-min step / 20-min hold / peak (req/s) |
+|---|---|---|
+| M-SRE | 255 / 207 / 399 [SYN] | 55.1 / 49.6 / 74.1 [SYN] |
+| M-APM | 310 / 310 / 432 [SYN] | 270 / 270 / 428 [SYN] |
+| M-MIX | 44.6 / 44.6 / 62.8 [SYN] | 60.6 / 60.6 / 103 [SYN] |
+| M-Q | 38.2 / 38.2 / 67.5 [SYN] | 71.4 / 57.8 / 116 [SYN] |
+
+At the peak, p99 was 2.9-15.6 s on OpenSearch and 5.6-17.7 s on ClickHouse, with errors below 1% [SYN]. These tests
+ran after each round's other tests, on the same load, in the same order on both systems.
+
+### 5.4 Ingest, storage and freshness
 
 | Metric | OpenSearch | ClickHouse |
 |---|---|---|
@@ -98,7 +123,7 @@ Per-query results, texts and per-round numbers are in the report's drill-in pane
 | Bytes per row on disk | 97.3 [SYN] | 23.5 [SYN] |
 | Freshness lag p50 / p99 | 12.1 s / 17.1 s [SYN] (refresh interval >= 10 s by design) | 1.8 s / 2.3 s [SYN] |
 
-### 5.4 Cost
+### 5.5 Cost
 
 | | OpenSearch | ClickHouse |
 |---|---|---|
@@ -124,6 +149,7 @@ The final paper discusses, per persona, which query shapes favoured which system
 - Cold-start latency was not measured. On the tested service software, a rolling reboot of the OpenSearch data nodes stopped after the first node, so neither system got a cold test; first-run latency is the only measure that is not hot.
 - Percentiles and distinct counts are approximate on both systems; answers were checked against exact values within the stated tolerances.
 - Tuning was time-boxed and limited to documented, generally available settings on both sides.
+- The throughput-while-writing, 20-minute hold and peak tests ran after each round's other tests, on data that had served those tests; the write levels are shares of the slower system's ingest rate, so the faster system was never tested at its own maximum ingest while serving reads.
 
 ## 8. Reproducibility
 
