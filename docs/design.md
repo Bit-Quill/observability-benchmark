@@ -13,13 +13,13 @@ both engines would be self-managed on identical hosts.
 | SUT provisioner: CH | EC2 launch template, gp3 volume, bootstrap installs the pinned release assets from S3, verifies SHA-512, writes config, starts `clickhouse-server` under systemd; the unit is ordered after cloud-init without a dependency cycle so it survives reboots | CH hosts |
 | SUT provisioner: OS-OPT | `CfnDomain` with `EngineMode=OPTIMIZED`, `UseCase=OBSERVABILITY` (the pilot created the domain with the same parameters through `aws opensearch create-domain`, `infra/pilot/provision.sh`; the access policy must be a single-line JSON string), VPC options, encryption at rest, node-to-node encryption, HTTPS enforced, access policy for the client role, `AutoSoftwareUpdateEnabled=false`; then the T0 cluster settings (D-32, D-35), read back by G-14; or an external endpoint (another OS-OPT build) | CloudFormation |
 | Conductor | run state machine (section 3), step guards, gates, resume after reboot, STOP file | client A |
-| Driver | serial and open-loop sweeps; backends `ppl`, `opensearch-sql` (SigV4) and `clickhouse-http` (HTTPS, password); answer capture; per-request records; the open-loop scheduler never sleeps longer than 50 ms in one wait | both clients |
-| Loaders | Parquet to `_bulk` NDJSON in bulks up to 10 MB, retry with backoff on 429/5xx and per-item 429 (pilot `os_load.py`); Parquet file to `INSERT FORMAT Parquet` (pilot `ch-load.sh`); post-load identity check in PPL `eval` + `stats` and ClickHouse SQL (no `_count` on OS-OPT); memory guard refuses batch and concurrency settings that would exhaust client memory | both clients |
-| Answer checker | renders literals, runs TC-VAL-01, matches columns by name (PPL `stats` puts aggregates before group keys), applies equivalence rules, computes the exact references once per load on CH (`quantileExact`, `uniqExact`), checks row counts against the 10,000-row cap and join right sides against `subsearch_maxout` (G-13) | client A |
+| Driver | serial (with recorded warm-up executions), open-loop sweeps, dashboard users (all panels of a dashboard at once on a fixed 30 s schedule), an alert-rule scheduler (one evaluation per rule per period at a fixed phase), closed-loop heavy streams for TC-ISO-01; backends `ppl`, `opensearch-sql` (SigV4) and `clickhouse-http` (HTTPS, password); answer capture; per-request records; the open-loop scheduler never sleeps longer than 50 ms in one wait | both clients |
+| Loaders | Parquet to `_bulk` NDJSON in bulks up to 10 MB, retry with backoff on 429/5xx and per-item 429 (pilot `os_load.py`); logs go to `obench-logs` and, as a second load with the suite Q field names, to `obench-qlogs`; Parquet file to `INSERT FORMAT Parquet` (pilot `ch-load.sh`); files sent in time order (D-42); post-load identity check in PPL `eval` + `stats` and ClickHouse SQL (no `_count` on OS-OPT); memory guard refuses batch and concurrency settings that would exhaust client memory | both clients |
+| Answer checker | renders literals, runs TC-VAL-01, matches columns by name (PPL `stats` puts aggregates before group keys; nested PPL objects are flattened to dotted names), applies equivalence rules including the tie-aware `topn_ties`, `sorted_prefix` and `any_n` (predicate checks by `row_id` against ClickHouse), computes the exact references once per load on CH (`quantileExact`, `uniqExact`), checks the generator invariants (G-17), row counts against the 10,000-row cap and join right sides against `subsearch_maxout` (G-13) | client A |
 | Telemetry | CH and clients: `hostmon` 1 s; CH `system.query_log`, `system.parts`, `system.metric_log`, `system.asynchronous_metrics`. OS-OPT: `_nodes/stats/os,jvm,thread_pool,fs,process,indices,breaker` poller at 1 s (30 of 30 samples succeeded in the pilot), CloudWatch `AWS/ES` pull per minute after each round: 116 per-node metrics (dimension `NodeId`) and the domain-level metrics (E8) | clients, CH hosts |
 | Results archive | run directories synced to S3 after every step, `ARCHIVE-CHECK.json` before teardown | clients |
 | Report builder | final report from archived raw data (HTML, self-contained, `:target` drill-in) | operator machine |
-| Live page | `obench watch` syncs `runs/<id>/` with the operator's credentials and rebuilds a static page served from `file://` or 127.0.0.1 only; CloudWatch dashboard + alarms for at-a-glance status | operator machine |
+| Live page | `obench watch` syncs `runs/<id>/` with the operator's credentials and rebuilds a static page served from `file://` or 127.0.0.1 only; CloudWatch dashboard + alarms for at-a-glance status. Panels: run state and current step (section 3), gates passed/failed per unit, per-query progress of the serial test with live medians, the running sweep step (offered vs achieved rate, p99 against the target), node CPU/heap/IO of both systems, spend against the budget | operator machine |
 
 ## 2. Architecture
 
@@ -93,7 +93,7 @@ stateDiagram-v2
 | deploying | stack complete; OS domain `Processing=false`, green; CH and clients online in SSM |
 | bootstrapping | every host `bootstrap.json` ok; CH version and SHA-512 checked |
 | qualifying | TC-ENV-01..04 (CH), TC-CAL-01 (both) pass |
-| compat | G-01 versions, G-11 GA-only settings, G-14 OS-OPT T0 settings, G-15 template re-test, every catalog text parses on its engine (OS `_plugins/_ppl/_explain`, which returns the Calcite plan; CH `EXPLAIN`) |
+| compat | G-01 versions, G-11 GA-only settings, G-14 OS-OPT T0 settings, G-15 template re-test, G-18 suite Q source, every catalog text parses on its engine (OS `_plugins/_ppl/_explain`, which returns the Calcite plan; CH `EXPLAIN`) |
 | loading | dataset loaded into new index/table names for this round; counts equal manifest |
 | validating | TC-VAL-01, G-03 identity check |
 | measuring | the round's test cases in plan order; every step uploads its run directory |
@@ -134,6 +134,7 @@ one is labelled with that version and never pooled with others, because results 
 | Budget | AWS Budget per run with alarm at 50/80/100% of the estimate; at 100% the conductor halts after the current unit |
 | Idle | CH hosts stopped while only OS-OPT is loading (and the reverse is not possible); conductor logs idle time |
 | Archive before teardown | `obench teardown` refuses unless state is `archived` or `--force` with typed confirmation |
+| Unattended watch | the conductor writes its state to S3 after every step; a scheduled script on the operator machine reads it and notifies only on a halt, a failed gate, a budget alarm or completion, so a multi-day run needs no one watching it |
 | Teardown order | delete the domain and terminate the hosts together, wait for both, then delete the security groups (the domain's VPC ENIs are released asynchronously), then IAM roles and instance profiles; the bucket is kept (pilot E9) |
 
 ## 7. Run data files
@@ -151,7 +152,7 @@ one is labelled with that version and never pooled with others, because results 
 
 | Level | What |
 |---|---|
-| Unit | catalog rendering, equivalence rules, determinism of literal rotation, cost calculator, gate evaluation, report build on synthetic data (the mockup generator doubles as a fixture) |
+| Unit | catalog rendering, equivalence rules (each rule against hand-made answers that must pass and must fail, including ties and `any_n` predicate failures), determinism of literal rotation, generator invariants I-1..I-6 on tier XS, cost calculator, gate evaluation, report build on synthetic data (the mockup generator doubles as a fixture) |
 | Dry run | `obench run --dry-run` renders the full plan and every query text without AWS |
 | Smoke | tier S on the smallest topology (3 x `or2.xlarge.search` and 3 x `r8g.xlarge`), all steps, 1 round |
 | Full | the headline plan |

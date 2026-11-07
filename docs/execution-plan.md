@@ -10,7 +10,7 @@ change log.
 | Phase | Days | Output | Exit criterion |
 |---|---|---|---|
 | P0 Pilot (done) | 1-3 | pilot E1-E9 (functional only, [pilot report](pilot/pilot-report.md)), probe-set status per query, XS/S samples | every pilot result applied to the plan (test plan v0.3) |
-| P1 Setup | 4-6 | harness on tier S, tier M generated with manifest, CDK stacks for the full topology, plan v1.0 | full dry run on tier S passes all gates; plan hash written to `versions.lock.json` |
+| P1 Setup | 4-6 | generator v0.2 (body formats, pod churn, suite Q attributes, invariants), E10 suite Q and catalog probe on tier S, harness on tier S, tier M generated with manifest, CDK stacks for the full topology, plan v1.0 | every catalog query verified, fixed or moved to TC-CAP-01 in E10; full dry run on tier S passes all gates; plan hash written to `versions.lock.json` |
 | P2 Headline runs (T0) | 7-10 | 3 T0 rounds per system; TC-SER-03 if G-16 passed | 3 valid rounds per test case (test-plan section 15) |
 | P3 Tuning and T1 runs | 11-14 | T1 change logs, 2 T1 rounds, re-runs of invalid units | both T1 change logs complete and cross-reviewed before the first T1 round |
 | P4 Final run | 15 | fresh-deploy reproduction of one T0 round from the reproducibility package | results inside the rounds 1-3 CIs, or the difference reported |
@@ -22,12 +22,12 @@ change log.
 | Day | Track A | Track B |
 |---|---|---|
 | 1-3 | plan draft, mockups, catalog texts | pilot E1-E9, samples |
-| 4 | driver backends `ppl` + `clickhouse-http` | account quotas, CDK stacks on the tier S topology |
-| 5 | answer checker with exact references, TC-VAL-01 on S (not-probed queries first); catalog fixes | `obgen` text pools and `pools.json` (data-generation.md 3.2); generate tier M once, with manifest; smoke deploy, TC-CAL-01 |
+| 4 | driver backends `ppl` + `clickhouse-http`; dashboard and alert schedulers | account quotas, CDK stacks on the tier S topology; `obgen` v0.2: body formats, pod churn, suite Q attributes, millisecond log timestamps, invariants I-1..I-6 with tests; regenerate XS and S |
+| 5 | answer checker with exact references and the tie-aware rules; **E10**: every catalog query (suite Q first) on both engines on tier S, `obench-qlogs` loaded beside `obench-logs`; catalog fixes, provisional ClickHouse texts fixed | `obgen` text pools and `pools.json` (data-generation.md 3.2); generate tier M once, with manifest; smoke deploy, TC-CAL-01 |
 | 6 | full dry run of the headline plan on S; report builder on S data | cost calculator, budgets, TTLs; full-topology deploy test, TC-ING-01 loader sweep, G-15 template re-test |
-| 7 | T0 round 1 (CH load, serial, sweeps) | full deploy, qualification (TC-ENV, TC-CAL), load M |
+| 7 | T0 round 1 (TC-SCL-01 on S, then CH load M, TC-AA-01, serial, sweeps, scenarios) | full deploy, qualification (TC-ENV, TC-CAL), load M (`obench-*` and `obench-qlogs`) |
 | 8 | T0 rounds 1-2, gate review | T0 rounds 1-2, storage and cost tables |
-| 9 | report on T0 round 1 data, reproducibility package skeleton | T0 round 3 (unattended, conductor); deploy the cold-test domain and load M |
+| 9 | report on T0 round 1 data, reproducibility package skeleton | T0 round 3 with TC-SOAK-01 and TC-LIM-01 (unattended, conductor); deploy the cold-test domain and load M |
 | 10 | TC-SER-03 on CH (headline cluster, after T0 round 3) | TC-SER-03 on the cold-test domain, then delete it; re-runs of invalid units |
 | 11 | T1 time box: OS-OPT (1 day) | T1 time box: CH (1 day) |
 | 12 | cross-review of T1 logs; T1 round 1 | T1 round 1 |
@@ -42,7 +42,7 @@ change log.
 | Step | Needs |
 |---|---|
 | Final hardware mapping (P1) | OR2 node type confirmed, or the report states "assumed" |
-| First timed unit (P2) | G-01 (service software pinned), G-02 on S and M, G-03 identity check, TC-ENV and TC-CAL pass |
+| First timed unit (P2) | G-01 (service software pinned), G-02 on S and M, G-03 identity check, G-17 invariants, G-18 suite Q source, E10 complete, TC-ENV and TC-CAL pass |
 | Cold test TC-SER-03 (P2) | G-16 passed in P1; the 12 cold queries fixed in plan v1.0 |
 | Load M in every round | tier M generated once and verified against its SHA-256 manifest |
 | T1 rounds (P3) | T0 rounds complete; both T1 change logs reviewed |
@@ -54,12 +54,12 @@ change log.
 | Phase | Resources | Hours | $ |
 |---|---|---|---|
 | P0 pilot | small domain + 1-2 EC2 | <= 8 | <= 80 (cap) |
-| P1 setup and smoke (tier S topology: 3 x or2.xlarge.search, 3 x r8g.xlarge, 1 client; G-16 on a 1-replica tier S domain) | | ~22 | ~80 |
+| P1 setup and smoke (tier S topology: 3 x or2.xlarge.search, 3 x r8g.xlarge, 1 client; E10; G-16 on a 1-replica tier S domain) | | ~26 | ~100 |
 | Data generation M | 1 x c7g.8xlarge | ~1 | ~5 |
-| P2 + P3 headline and T1 (test-plan section 13) | full topology, plus the cold-test domain | ~69 / ~35 | ~900 incl. 30% contingency |
-| P4 final run | full topology, one round + deploy | ~9 | ~110 |
-| S3 storage (datasets, runs) | ~400 GB | month | ~10 |
-| **Total** | | | **~1,105** (plus ~250 if TC-SCL-01 runs) |
+| P2 + P3 headline and T1 (test-plan section 13) | full topology, plus the cold-test domain | ~80 / ~20 / ~56 | ~1,320 incl. 30% contingency |
+| P4 final run | full topology, one round + deploy | ~15 | ~155 |
+| S3 storage (datasets, runs) | ~500 GB | month | ~12 |
+| **Total** | | | **~1,590** (plus ~300 if TC-SCL-02 runs) |
 
 ## 5. Technical risks
 
@@ -79,3 +79,7 @@ change log.
 | R12 | A shard fails during a phase and PPL returns partial results without an error (pilot) | L / H | health checked before and after every phase (G-04, D-37); a failing unit is invalid and re-run |
 | R13 | Silent truncation: 10,000-row result cap and the PPL join right-side cap return no flag | M / H | catalog answers < 1,000 rows; G-13 checks row counts and right-side sizes; D-33, D-35 |
 | R14 | A newer managed OS-OPT version with the Optimized engine appears during P1-P2 | M / M | the deploy step reads `ListVersions`; before the runs the plan moves to it and freezes it; after the first timed unit the version stays frozen (D-01, D-02) |
+| R15 | Suite Q uses experimental PPL commands (`timechart`, `table`, `rex`, `spath`, `eventstats`) and text-field sort/dedup that OS-OPT may not run | M / M | E10 runs every suite Q query on tier S first; a query that fails after one fix goes to TC-CAP-01 with the error text and stays listed in the suite Q table |
+| R16 | Generated bodies break an invariant (a phrase occurs in another form, an extraction is empty) | M / M | generator tests on XS; G-17 on every load blocks only the queries that rely on the failed invariant |
+| R17 | The second OS-OPT logs load (`obench-qlogs`) takes longer than the assumed ~1.9 h | M / M | measured in round 1 and re-estimated (D-36); fallback: rounds 2-3 keep the round 1 qlogs index with a stated limitation |
+| R18 | The suite Q source changes after the plan is frozen | M / L | the pinned version (1.2) is used; added queries run as an addendum and are reported separately (test strategy section 3) |

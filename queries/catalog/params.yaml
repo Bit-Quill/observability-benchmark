@@ -3,13 +3,15 @@
 # Pools are materialised per dataset by obgen into pools.json (deterministic for a seed, see docs/data-generation.md).
 schema: obench-catalog-params/1
 dataset_end: "2026-01-08T00:00:00Z"   # fixed; never now()
-timestamp_format: "YYYY-MM-DD hh:mm:ss"  # UTC, whole seconds; timestamps in data are nanosecond precision
+timestamp_format: "YYYY-MM-DD hh:mm:ss"  # UTC, whole seconds; spans carry nanosecond timestamps, logs millisecond (D-29)
 targets:
   os_logs: "obench-logs-<load>"      # OS-OPT index names of the current load (new names per load)
   os_spans: "obench-spans-<load>"
+  os_qlogs: "obench-qlogs-<load>"    # suite Q layout (schemas/opensearch/obench-qlogs-index.json)
   clickhouse_database: "obench_<load>" # holds otel_logs, otel_spans (Distributed) and *_local tables
 derived:
   t0_m5: "t0 - 5m"                    # A7: root spans may start before the log window
+  os_size_limit: "plugins.query.size_limit read from the domain before each unit (10000 by default); QB5 only"
 windows:
   # length: window size; offsets: the window end is dataset_end minus one offset, picked by rotation
   15m: {length: 15m, offsets: [0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m]}

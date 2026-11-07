@@ -68,6 +68,18 @@
    "user_id": {
     "type": "keyword"
    },
+   "cluster_region": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "logtype": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "http_status": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
    "body": {
     "type": "text"
    },

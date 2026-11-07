@@ -10,11 +10,13 @@
 
 We compared Amazon OpenSearch Service with the Optimized engine for log analytics (OpenSearch 3.7) and open-source
 ClickHouse (v26.10.2.103-stable) on equal hardware: three data nodes with 16 vCPU and 128 GiB each and identical gp3
-volumes, in one AWS Availability Zone. The workload is 36 queries for three observability personas over 1 billion
-generated log records and 1 billion spans, plus bulk ingest, storage, sustained-throughput and freshness tests. Each
-system ran in its documented baseline configuration and, separately, with equal-effort tuning. Across the 36 queries
-the geometric mean of hot-latency ratios (OpenSearch/ClickHouse) was 1.19 [SYN] (95% CI 1.18-1.20 [SYN]); 10 [SYN]
-queries had lower latency on OpenSearch, 18 [SYN] on ClickHouse, and 8 [SYN] showed no measurable difference. We report
+volumes, in one AWS Availability Zone. The workload is 63 queries over 1 billion generated log records and 1 billion
+spans: 36 for three observability personas and 27 from an independently written OTel logs dashboard and investigation
+query set, run as written. It also covers bulk ingest, storage, sustained throughput, dashboards, alert rules,
+freshness and isolation tests. Each
+system ran in its documented baseline configuration and, separately, with equal-effort tuning. Across the 63 queries
+the geometric mean of hot-latency ratios (OpenSearch/ClickHouse) was 1.19 [SYN] (95% CI 1.18-1.20 [SYN]); 17 [SYN]
+queries had lower latency on OpenSearch, 32 [SYN] on ClickHouse, and 14 [SYN] showed no measurable difference. We report
 per-query results, cost at on-demand list prices, and the conditions under which these results hold. The results are
 specific to this benchmark and are not generalisations about either product.
 
@@ -56,20 +58,24 @@ were verified equal on both before any query was timed.
 
 | Item | Rule |
 |---|---|
-| Queries | 36 (SRE, APM, analyst), written in PPL for OpenSearch and SQL for ClickHouse; answers compared under stated rules before timing. Every query returns fewer than 1,000 rows, below OpenSearch's 10,000-row result cap |
-| Answer gate | counts, sums, top-N lists and joins exact (ties broken by a key both systems return); averages within 1e-9; percentiles and distinct counts use each system's default approximate function and must lie within 10% (percentiles, groups with at least 1,000 values) or 2% (distinct counts) of an exact reference computed on the same data. The exact functions were not timed |
-| Latency | client-measured round trip, the only timing source both systems share; 3 warm-up runs, then up to 20 hot runs with changing filter values. First-run latency: the first execution with new filter values after each fresh load, no cache clearing on either side |
-| Rounds | 3, each on a fresh load; hierarchical bootstrap 95% CIs; a difference is reported only if its CI excludes 1 and it exceeds max(5%, twice the round-to-round spread) |
-| Throughput | open-loop rate sweeps for three query mixes; maximum rate at p99 <= 1 s (SRE) or <= 2 s (APM, mixed) |
+| Queries | 63: 36 for three personas (SRE, APM, analyst) and 27 from an OTel logs query set run as written on its own index mapping; PPL for OpenSearch and SQL for ClickHouse; answers compared under stated rules before timing. Every query except one fetch query returns fewer than 1,000 rows, below OpenSearch's 10,000-row result cap |
+| Answer gate | counts, sums, top-N lists and joins exact (ties broken by a key both systems return, or compared tie-aware where the query text has no tie-break); averages within 1e-9; percentiles and distinct counts use each system's default approximate function and must lie within 10% (percentiles, groups with at least 1,000 values) or 2% (distinct counts) of an exact reference computed on the same data. The exact functions were not timed |
+| Latency | client-measured round trip, the only timing source both systems share; 10 recorded warm-up runs, then up to 20 hot runs with changing filter values or time windows. First-run latency: the first execution with new filter values after each fresh load, no cache clearing on either side |
+| Rounds | 3, each on a fresh load; hierarchical bootstrap 95% CIs; a difference is reported only if its CI excludes 1 and it exceeds max(5%, twice the round-to-round spread, the measured back-to-back drift) |
+| Throughput | open-loop rate sweeps for four query mixes; maximum rate at p99 <= 1 s (SRE) or <= 2 s (APM, mixed, logs query set); dashboards (all panels at once every 30 s) and alert rules (every rule once a minute) at growing counts |
 | Cost | us-west-2 on-demand list prices dated 2026-11-06; data nodes, cluster managers, storage; client hosts excluded |
 
 ## 5. Results [SYN]
 
 ### 5.1 Query latency
 
-| Persona | Queries | Lower latency on OpenSearch | Lower latency on ClickHouse | No measurable difference |
+| Suite | Queries | Lower latency on OpenSearch | Lower latency on ClickHouse | No measurable difference |
 |---|---|---|---|---|
-| All | 36 | 10 [SYN] | 18 [SYN] | 8 [SYN] |
+| SRE (S) | 12 | 3 [SYN] | 6 [SYN] | 3 [SYN] |
+| APM (A) | 12 | 4 [SYN] | 6 [SYN] | 2 [SYN] |
+| Analyst (L) | 12 | 3 [SYN] | 6 [SYN] | 3 [SYN] |
+| Logs query set (Q) | 27 | 7 [SYN] | 14 [SYN] | 6 [SYN] |
+| All | 63 | 17 [SYN] | 32 [SYN] | 14 [SYN] |
 
 Per-query results, texts and per-round numbers are in the report's drill-in panels.
 
@@ -80,6 +86,9 @@ Per-query results, texts and per-round numbers are in the report's drill-in pane
 | M-SRE | p99 <= 1 s | 255 [SYN] | 55.1 [SYN] |
 | M-APM | p99 <= 2 s | 310 [SYN] | 270 [SYN] |
 | M-MIX | p99 <= 2 s | 44.6 [SYN] | 60.6 [SYN] |
+| M-Q | p99 <= 2 s | 38.2 [SYN] | 71.4 [SYN] |
+| Dashboards (users at dashboard p99 <= 2 s) | | 50 [SYN] | 200 [SYN] |
+| Alert rules (rules/min at p99 <= 2 s, none missed) | | 4,000 [SYN] | 16,000 [SYN] |
 
 ### 5.3 Ingest, storage and freshness
 
