@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """campaign-status.json and the live page (one table of jobs and stacks) from the engine state.
 
-ETA per job: a running conductor job extrapolates from the units done so far (elapsed / fraction done), floored at
-the job's estimate for its remaining fraction when fewer than 5% of the units are done; a pending or queued job uses
-its estimate after the jobs it waits for. Times are shown in UTC and in Vancouver time. Spend is deployed hours x
+ETA per job: eta() below (one rule shared with the Mission Control publisher), each with its basis string; the
+campaign ETA is the end of the critical path. Times are shown in UTC and in Vancouver time. Spend is deployed hours x
 list price per stack (instances and domain nodes; storage and transfer not included), plus the controller.
 """
 from __future__ import annotations
@@ -29,43 +28,130 @@ def _fmt(t):
     return u.strftime("%Y-%m-%dT%H:%MZ"), u.astimezone(VAN).strftime("%a %b %-d, %-I:%M %p") + " Vancouver time"
 
 
-def job_eta(eng, j, js, now, etas):
-    if js["phase"] == "done":
-        return _ts(js.get("ended")) or now
-    if js["phase"] in ("halted", "rejected", "failed_deploy"):
+# ---------------------------------------------------------------------------------------------- ETA
+# One ETA rule for the engine status and the dashboard (obench.mc.publish uses this function from its own copy).
+#   running job:  max(run start + estimate_h, measured projection), plus the estimate of later phases (post-plan);
+#                 a measured projection exists only when the current phase has measured progress (a load with its
+#                 rows left and measured rate, or at least half of the units done);
+#   pending, queued or not yet running: chained after the jobs it waits for, plus a deploy lead, plus estimate_h;
+#   the campaign ETA is the latest job ETA, reached through the chain of dependencies (the critical path).
+# Every ETA carries a basis string that says which of these produced it.
+DEPLOY_LEAD_S = 1800.0
+POST_LOAD_SHARE = {"round": 0.55, "repro": 0.55, "tuned_round": 0.5}   # docs/test-plan.md section 13 (assumption)
+POST_PLAN_H = 4.0                                                      # throughput post-plan per round (D-71)
+POST_PLAN_KINDS = ("round", "repro", "tuned_round")
+STOPPED = ("halted", "rejected", "failed_deploy", "teardown_unverified")
+
+
+def _h(sec):
+    return "%.1f h" % (sec / 3600.0)
+
+
+def _count(n):
+    for div, unit in ((1e9, "B"), (1e6, "M"), (1e3, "k")):
+        if abs(n) >= div:
+            return "%.1f%s" % (n / div, unit)
+    return "%d" % n
+
+
+def job_view(j, spec_doc=None) -> dict:
+    """The fields of a spec job the ETA needs, from a spec Job object or a spec job dict."""
+    g = (lambda k, d=None: getattr(j, k, d)) if not isinstance(j, dict) else (lambda k, d=None: j.get(k, d))
+    params = g("params") or {}
+    deps = list(g("needs") or []) + list(g("run_needs") or []) + list(g("loader_from") or []) + \
+        list(params.get("start_after_terminal") or [])
+    kind = g("kind")
+    pp = g("post_plan") or params.get("post_plan") or (spec_doc or {}).get("post_plan")
+    pph = 0.0
+    if pp and kind in POST_PLAN_KINDS:
+        pph = float(pp.get("estimate_h", POST_PLAN_H)) if isinstance(pp, dict) else POST_PLAN_H
+    return {"id": g("id"), "kind": kind, "estimate_h": float(g("estimate_h") or (spec_doc or {}).get("estimate_h") or 16),
+            "deps": deps, "post_plan_h": pph, "stop_after_round": params.get("stop_after_round")}
+
+
+def load_projection(view, now, os_left, os_rate, ch_rows=0, ch_rate=0):
+    """Measured projection of a job whose current unit is the bulk load: OpenSearch rows left at the measured rate,
+    then the ClickHouse load (the load is exclusive, OpenSearch first), then the post-load share of the estimate."""
+    if not os_rate or os_rate <= 0:
         return None
+    t = os_left / os_rate + ((ch_rows / ch_rate) if ch_rate else 0.0)
+    after = POST_LOAD_SHARE.get(view["kind"], 0.5) * view["estimate_h"] * 3600
+    return {"t": now + t + after, "basis": "measured %s rows/s, %s rows left (%s), then %s after the load (plan share)" % (
+        _count(os_rate), _count(os_left), _h(t), _h(after))}
+
+
+def eta(view, js, now, dep_etas, measured=None):
+    """(epoch seconds or None, basis). `dep_etas` maps job id -> (eta, basis) for jobs computed earlier."""
+    ph = js.get("phase")
     c = js.get("conductor") or {}
-    deps = j.needs + j.run_needs + list(j.loader_from)
-    start_after = max([etas.get(d) or now for d in deps] or [now])
-    est = j.estimate_h * 3600
-    if j.kind == "adopt" and c.get("rounds"):
-        # the rehearsal ends at its round boundary: extrapolate over the units of the rounds it runs
-        upto = int(j.params.get("stop_after_round") or 99)
-        d = sum(v[0] for k, v in c["rounds"].items() if int(k) <= upto)
-        n = sum(v[1] for k, v in c["rounds"].items() if int(k) <= upto)
-        t0 = _ts(c.get("first_start"))
-        if not n or not t0:
-            return None
-        if d >= n:
-            return now
-        # a full-size load is one unit of many hours: until half the units are done, use the job's estimate
-        if d / n < 0.5:
-            return max(now, t0 + est)
-        return now + max(0.0, (now - t0) / (d / n) - (now - t0))
-    if js["phase"] == "running" and c.get("units"):
-        frac = c["units_done"] / max(1, c["units"])
-        t0 = _ts(js.get("run_started")) or now
-        el = now - t0
-        rem = (el / frac - el) if frac >= 0.05 else est * (1 - frac)
-        return now + max(0.0, rem)
-    if j.kind == "tune" and js.get("started"):
-        return max(now, _ts(js["started"]) + est)      # trials run back to back on one stack: the estimate holds
-    if j.kind == "adopt":
-        return None
-    if js["phase"] in ("waiting_input",):
-        return None
-    lead = 0.0 if js["phase"] in ("running", "ready") else 1800.0
-    return max(start_after, now) + lead + est
+    est = view["estimate_h"] * 3600
+    post = view["post_plan_h"] * 3600
+    post_txt = (", + %s post-plan" % _h(post)) if post else ""
+    if ph == "done":
+        return _ts(js.get("ended")) or now, "finished"
+    if ph in STOPPED:
+        return None, "%s: no ETA until it is resumed or restarted" % ph
+    if ph == "waiting_input":
+        return None, "waiting for an operator signal"
+    start = _ts(js.get("run_started")) or _ts(js.get("started")) if view["kind"] in ("tune",) else _ts(js.get("run_started"))
+    if view["kind"] == "adopt":
+        start = _ts(c.get("first_start"))
+    if view["kind"] == "tune" and not start:
+        start = _ts((js.get("prep") or {}).get("started"))
+    if start and (ph in ("running", "trials", "archiving") or view["kind"] == "adopt"):
+        base = start + est
+        t, basis = base, "plan estimate from run start (%s + %s)" % (_fmt(start)[0], _h(est))
+        n, d = c.get("units") or 0, c.get("units_done") or 0
+        if view["kind"] == "adopt" and c.get("rounds"):
+            upto = int(view.get("stop_after_round") or 99)
+            d = sum(v[0] for k, v in c["rounds"].items() if int(k) <= upto)
+            n = sum(v[1] for k, v in c["rounds"].items() if int(k) <= upto)
+        if measured and measured.get("t"):
+            if measured["t"] > t:
+                t, basis = measured["t"], measured["basis"]
+            else:
+                basis += "; measured projection is earlier (%s)" % measured["basis"]
+        elif n and d / n >= 0.5 and "ING" not in str(c.get("current") or ""):
+            el = now - start
+            proj = now + max(0.0, el / (d / n) - el)
+            if proj > t:
+                t, basis = proj, "measured: %d of %d units done in %s, extrapolated" % (d, n, _h(el))
+        t = max(t, now)
+        return t + post, basis + post_txt
+    # not running yet: after the jobs it waits for
+    deps = [dep_etas.get(x, (None, ""))[0] for x in view["deps"]]
+    if any(x is None for x in deps) and view["deps"]:
+        blocked = [x for x in view["deps"] if dep_etas.get(x, (None,))[0] is None]
+        return None, "waits for %s, which has no ETA" % ", ".join(blocked)
+    after = max(deps + [now])
+    lead = 0.0 if ph in ("ready",) else (DEPLOY_LEAD_S * 0.5 if ph in ("checking", "preparing") else DEPLOY_LEAD_S)
+    if view["kind"] == "tune":
+        lead = 0.0
+    why = ("after %s" % ", ".join(view["deps"])) if view["deps"] else "from now"
+    return after + lead + est + post, "plan estimate %s: %s lead + %s%s" % (why, _h(lead), _h(est), post_txt)
+
+
+def critical_path(views, etas):
+    """The latest-finishing job and the chain of dependencies that ends in it."""
+    by = {v["id"]: v for v in views}
+    last = max((v["id"] for v in views if etas.get(v["id"], (None,))[0]), key=lambda k: etas[k][0], default=None)
+    path, cur = [], last
+    while cur and cur not in path:
+        path.append(cur)
+        ds = [x for x in by.get(cur, {}).get("deps", []) if etas.get(x, (None,))[0]]
+        cur = max(ds, key=lambda k: etas[k][0]) if ds else None
+    return {"eta": etas[last][0] if last else None, "job": last, "path": list(reversed(path)),
+            "basis": etas[last][1] if last else "no job has an ETA"}
+
+
+def _cp_out(cp):
+    u, v = _fmt(cp["eta"])
+    return dict(cp, eta_utc=u, eta_vancouver=v)
+
+
+def job_eta(eng, j, js, now, etas):
+    """Engine status wrapper of eta(): `etas` maps job id -> (eta, basis)."""
+    return eta(job_view(j, eng.spec.doc), js, now, etas)
 
 
 def build(eng):
@@ -88,21 +174,21 @@ def build(eng):
     etas, jobs = {}, []
     for j in eng.spec.jobs:
         js = st["jobs"][j.id]
-        e = job_eta(eng, j, js, now, etas)
-        etas[j.id] = e
+        e, basis = job_eta(eng, j, js, now, etas)
+        etas[j.id] = (e, basis)
         c = js.get("conductor") or {}
         eu, ev = _fmt(e)
         g = js.get("guards") or {}
         jobs.append({"id": j.id, "kind": j.kind, "scored": j.scored, "stack": js.get("run") or
                      eng.bind["stacks"][j.stack].get("run_id"), "account": js.get("account"),
                      "phase": "held" if js.get("held") else js["phase"], "held": js.get("held"),
-                     "underlying_phase": js["phase"],
+                     "hold_reason": (js.get("held") or {}).get("reason"), "underlying_phase": js["phase"],
                      "since": js.get("phase_since"), "note": js.get("note") or
                      (js["history"][-1]["note"] if js.get("history") else ""),
                      "current": c.get("current"), "units_done": c.get("units_done"), "units": c.get("units"),
                      "failed_units": c.get("failed_units") or [], "halted": c.get("halted"),
                      "retries": js.get("retries", 0), "resumes": js.get("resumes", 0),
-                     "eta_utc": eu, "eta_vancouver": ev, "guards_ok": g.get("ok"), "guard_problems": g.get("problems"),
+                     "eta_utc": eu, "eta_vancouver": ev, "eta_basis": basis, "guards_ok": g.get("ok"), "guard_problems": g.get("problems"),
                      "service_software": (g.get("service_software") or {}).get("CurrentVersion"),
                      "last_error": js.get("last_error"), "queued_since": js.get("queued_since"),
                      "progress": js.get("progress")})
@@ -112,6 +198,7 @@ def build(eng):
         "spend_usd": round(total, 2), "frozen": {k: {s: {x: v.get(x) for x in ("conc", "bulk_mb")}
                                                      for s, v in f.items() if isinstance(v, dict)}
                                                  for k, f in st.get("frozen", {}).items()},
+        "campaign_eta": _cp_out(critical_path([job_view(j, eng.spec.doc) for j in eng.spec.jobs], etas)),
         "capacity": st.get("capacity"), "signals": st.get("signals"), "events": st.get("events", [])[-60:],
         "alerts": alerts, "event_seq": st.get("event_seq", 0)}
     (eng.home / "www" / "campaign-status.json").write_text(json.dumps(out, indent=1, default=str))
