@@ -120,6 +120,9 @@ def main(argv=None) -> int:
         from .report.campaign import build_campaign
         print(build_campaign(ca.campaign, ca.out, ca.rehearsal, ca.name))
         return 0
+    if argv and argv[0] == "experiment":
+        from .experiments import main as experiment_main
+        return int(experiment_main(argv[1:]) or 0)
     ap = argparse.ArgumentParser(prog="obench")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
