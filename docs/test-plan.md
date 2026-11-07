@@ -255,7 +255,7 @@ the same counters per phase so a cache that answers rotated literals from memory
 |---|---|---|
 | G-01 Versions as pinned | engine and service software versions equal `versions.lock.json`; no OS service update pending or in progress (`UpdateStatus`, `Processing=false`) | `compat/g01.json` per unit |
 | G-02 Answers | every scored query `match`/`approx` in TC-VAL-01 of the same load; `approx` means both engines within the tolerance of the exact reference (D-25) | `validation.json` |
-| G-03 Row identity | counts and content checksum per index/table equal the manifest on both engines | `load-check.json` |
+| G-03 Row identity | counts and content checksum per index/table equal the manifest on both engines; a load request with an ambiguous outcome is resolved by a row-id check, never re-sent blindly (D-69) | `load-check.json`, `concurrent-load.json` (`ambiguous`) |
 | G-04 Cluster health | before **and after** every phase (D-37): OS green, every primary `STARTED`, 3 data nodes, no relocating, initializing or unassigned shards; CH all 3 nodes respond, `system.merges` and unfinished mutations empty at phase start (the check waits up to 600 s for them to settle, D-49); after a phase CH must only have every node answering, and running merges or mutations are recorded, not failed (D-68) | `health-*.json` |
 | G-05 Host parity (CH) | TC-ENV-01..04 pass; host audit before each unit equals the qualified audit outside volatile fields (microcode and memory-derived kernel values can differ legitimately) | `env/qualified/` |
 | G-06 Client not saturated | client CPU p95 < 70%, scheduler lag p99 < 5 ms, no client network allowance exceeded | client telemetry |
