@@ -10,7 +10,7 @@ credentials for each account).
 and sts:AssumeRole on the other accounts' campaign roles only), a security group with SSH from the operator source
 ranges only, a key pair and one small Graviton instance with the bindings' Elastic IP. In every other account: a
 role that trusts only the controller role, with the same scoped permissions there. Everything is tagged
-`Project=obench` with a TTL. `down` removes all of it (the Elastic IP is kept unless --release-eip).
+`Project=obench` with a TTL. `down` removes all of it (the Elastic IP is left to whoever allocated it).
 """
 from __future__ import annotations
 
@@ -174,16 +174,70 @@ def up(b, home_profile, other_profiles):
     return out
 
 
+def down(b, home_profile, other_profiles) -> dict:
+    """Remove the controller instance, its security group, key pair, role and instance profile, and the
+    cross-account roles. Idempotent. The Elastic IP is left to whoever allocated it."""
+    region = b.get("region", "us-west-2")
+    cid = b["campaign_id"]
+    ctl_name = CTL % cid
+    hs = boto3.Session(profile_name=home_profile, region_name=region)
+    ec2, iam = hs.client("ec2"), hs.client("iam")
+    out = {}
+    ex = ec2.describe_instances(Filters=[{"Name": "tag:Name", "Values": [ctl_name]},
+                                         {"Name": "instance-state-name",
+                                          "Values": ["pending", "running", "stopping", "stopped"]}])
+    ids = [i["InstanceId"] for r in ex["Reservations"] for i in r["Instances"]]
+    if ids:
+        ec2.terminate_instances(InstanceIds=ids)
+        ec2.get_waiter("instance_terminated").wait(InstanceIds=ids)
+    out["instances_terminated"] = ids
+    for sg in ec2.describe_security_groups(Filters=[{"Name": "group-name", "Values": [ctl_name]}])["SecurityGroups"]:
+        for i in range(30):
+            try:
+                ec2.delete_security_group(GroupId=sg["GroupId"])
+                break
+            except ec2.exceptions.ClientError as e:
+                if "DependencyViolation" not in str(e) or i == 29:
+                    raise
+                time.sleep(10)
+        out["sg_deleted"] = sg["GroupId"]
+    ec2.delete_key_pair(KeyName=ctl_name)
+
+    def drop_role(cl, name):
+        try:
+            for ip in cl.list_instance_profiles_for_role(RoleName=name)["InstanceProfiles"]:
+                cl.remove_role_from_instance_profile(InstanceProfileName=ip["InstanceProfileName"], RoleName=name)
+            for pn in cl.list_role_policies(RoleName=name)["PolicyNames"]:
+                cl.delete_role_policy(RoleName=name, PolicyName=pn)
+            cl.delete_role(RoleName=name)
+            return True
+        except cl.exceptions.NoSuchEntityException:
+            return False
+    out["role_deleted"] = drop_role(iam, ctl_name)
+    try:
+        iam.delete_instance_profile(InstanceProfileName=ctl_name)
+        out["profile_deleted"] = True
+    except iam.exceptions.NoSuchEntityException:
+        out["profile_deleted"] = False
+    home_key = b["controller"]["account"]
+    for k in b["accounts"]:
+        if k != home_key:
+            oiam = boto3.Session(profile_name=other_profiles[k], region_name=region).client("iam")
+            out["xacct_deleted_" + k] = drop_role(oiam, XACCT % cid)
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="obench-campaign-provision")
-    ap.add_argument("cmd", choices=("up",))
+    ap.add_argument("cmd", choices=("up", "down"))
     ap.add_argument("--bindings", required=True)
     ap.add_argument("--home-profile")
     ap.add_argument("--other-profile", action="append", default=[], help="ACCOUNT_KEY=PROFILE")
     a = ap.parse_args(argv)
     b = yaml.safe_load(open(a.bindings))
     others = dict(x.split("=", 1) for x in a.other_profile)
-    print(json.dumps(up(b, a.home_profile, others), indent=1))
+    fn = up if a.cmd == "up" else down
+    print(json.dumps(fn(b, a.home_profile, others), indent=1))
     return 0
 
 
