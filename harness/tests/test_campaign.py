@@ -1,0 +1,364 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Campaign engine, loader sweep rule, multi-client load summary and --round-index selection (no AWS)."""
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+import yaml
+
+from obench.campaign import engine as eng_mod
+from obench.campaign.spec import load_spec
+from obench.loaders import multi
+from obench import sweep
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = ROOT / "campaigns" / "headline-v1.yaml"
+
+
+# ------------------------------------------------------------------ spec and selection
+def test_spec_loads_and_orders():
+    sp = load_spec(str(SPEC))
+    ids = [j.id for j in sp.jobs]
+    assert ids[:2] == ["rehearsal", "sweep"]
+    assert sp.job("t0-r2").round == 2 and sp.job("t0-r2").loader_from == "sweep"
+    assert sp.job("repro").needs == ["t0-r1", "t0-r2", "t0-r3"]
+
+
+def test_spec_cycle_rejected(tmp_path):
+    doc = {"schema": "obench-campaign/1", "name": "x", "jobs": [
+        {"id": "a", "kind": "round", "stack": "A", "needs": ["b"]},
+        {"id": "b", "kind": "round", "stack": "B", "needs": ["a"]}]}
+    p = tmp_path / "c.yaml"
+    p.write_text(yaml.safe_dump(doc))
+    with pytest.raises(ValueError, match="cycle"):
+        load_spec(str(p))
+
+
+def _keys(round_index):
+    from obench.cli import load_plan
+    from obench.select import Selection, build_steps
+    plan, _ = load_plan(str(ROOT / "plans" / "headline-T0.yaml"))
+    return [s.key for s in build_steps(plan, Selection(round_index=round_index))]
+
+
+def test_round_index_selection():
+    r1, r2, r3 = _keys(1), _keys(2), _keys(3)
+    for keys, r in ((r1, 1), (r2, 2), (r3, 3)):
+        assert all(k.startswith("r%d-" % r) for k in keys)
+        for t in ("TC-ENV-01", "TC-ENV-04", "COMPAT", "TC-CAL-01", "TC-ING-01", "TC-SER-01"):
+            assert "r%d-%s" % (r, t) in keys
+    assert "r1-TC-AA-01" in r1 and "r1-TC-SCL-01" in r1
+    assert not any(t in k for k in r2 for t in ("TC-AA-01", "TC-SCL-01", "TC-SOAK-01", "TC-LIM-01"))
+    assert "r3-TC-SOAK-01" in r3 and "r3-TC-LIM-01" in r3 and "r3-TC-CAP-01" in r3
+    assert "r1-TC-SOAK-01" not in r1
+
+
+# ------------------------------------------------------------------ multi-client load
+def test_interleave_deal_split():
+    jobs = multi.interleave({"logs": ["l1", "l2", "l3"], "spans": ["s1"], "qlogs": ["q1", "q2"]})
+    assert jobs[:3] == [("logs", "l1"), ("spans", "s1"), ("qlogs", "q1")]
+    assert len(jobs) == 6
+    a, b = multi.deal(jobs, 2)
+    assert len(a) == 3 and len(b) == 3 and set(a).isdisjoint(b)
+    assert multi.split_conc(25, 2) == [13, 12]
+
+
+def _w(p, recs):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("".join(json.dumps(r) + "\n" for r in recs))
+
+
+def test_summarize_os_window(tmp_path):
+    t0 = 1000.0
+    recs = [{"t": t0 + i, "lat": 0.5, "index": "ix-logs" if i % 2 else "ix-spans", "docs": 100, "bytes": 10000,
+             "code": 200, "items_429": 0, "items_err": 0} for i in range(0, 100)]
+    recs.append({"t": t0 + 50.5, "lat": 1.0, "index": "ix-logs", "docs": 100, "bytes": 10000, "code": 429})
+    recs.append({"t": t0 + 51.5, "lat": 1.0, "index": "ix-logs", "docs": 100, "bytes": 10000, "code": 200,
+                 "items_429": 10, "items_err": 2})
+    _w(tmp_path / "client-cli-a" / "bulks-1.jsonl", recs)
+    _w(tmp_path / "client-cli-a" / "cpu.jsonl", [{"t": t0 + 20 + i, "cpu_pct": 40.0} for i in range(40)])
+    _w(tmp_path / "client-cli-b" / "cpu.jsonl", [{"t": t0 + 20 + i, "cpu_pct": 60.0} for i in range(40)])
+    s = multi.summarize(str(tmp_path), "os", t0 + 20, t0 + 60)
+    assert s["window_s"] == 40
+    # 40 good bulks of 100 docs + one of 88 accepted docs over 40 s
+    assert abs(s["rows_per_s"] - (40 * 100 + 88) / 40) < 1e-6
+    assert s["throttled_429"] == 11 and s["errors"] == 2
+    assert s["client_cpu_max_avg_pct"] == 60.0
+    assert set(s["per_target"]) == {"ix-logs", "ix-spans"}
+
+
+def test_summarize_ch_spreads_insert_rows(tmp_path):
+    _w(tmp_path / "client-cli-b" / "inserts.jsonl", [
+        {"t0": 0.0, "t": 100.0, "lat": 100.0, "target": "logs", "rows": 1000, "bytes": 1000, "status": 200},
+        {"t0": 50.0, "t": 60.0, "lat": 10.0, "target": "spans", "rows": 10, "bytes": 10, "status": 500,
+         "error": "x"}])
+    s = multi.summarize(str(tmp_path), "ch", 25.0, 75.0)
+    assert abs(s["rows_per_s"] - 10.0) < 1e-9      # half the insert's rows inside the window, 50 s
+    assert s["errors"] == 1
+
+
+# ------------------------------------------------------------------ sweep rule
+def _step(conc, rows, ok=True, mb=10, cpu=30.0):
+    return {"step": "os-c%d-b%g" % (conc, mb), "conc": conc, "bulk_mb": mb, "rule_ok": ok,
+            "summary": {"rows_per_s": rows, "client_cpu_max_avg_pct": cpu}}
+
+
+def test_sweep_best_and_extension():
+    st = [_step(24, 70e3), _step(48, 120e3), _step(72, 150e3), _step(96, 170e3)]
+    assert sweep.best_of(st)["conc"] == 96
+    assert sweep.next_point(st, 24, 2) == 144          # best at the top edge: extend by max(grid step, best/2)
+    st.append(_step(144, 160e3))
+    assert sweep.best_of(st)["conc"] == 96 and sweep.next_point(st, 24, 2) is None
+    st2 = [_step(24, 100e3), _step(48, 90e3), _step(72, 80e3)]
+    assert sweep.next_point(st2, 24, 2) == 12           # best at the bottom edge: halve
+    st3 = [_step(24, 100e3, ok=False), _step(48, 200e3, ok=False)]
+    assert sweep.best_of(st3) is None and sweep.next_point(st3, 24, 2) == 12
+    st4 = [_step(24, 70e3), _step(48, 300e3, ok=False)]   # 48 fails the rule (errors or CPU): no extension
+    assert sweep.best_of(st4)["conc"] == 24
+
+
+# ------------------------------------------------------------------ engine with fakes
+class FakeEngine(eng_mod.Engine):
+    def __init__(self, *a, **k):
+        self.cap = {"a": 300, "b": 0}
+        self.remote = {}
+        self.ssh_log = []
+        self.sso = "OpenSearch_3_7_R20261023-P2"
+        self.update = {}
+        super().__init__(*a, **k)
+
+    def capacity(self, acct_key):
+        return {"quota": 512, "used": 0, "free": self.cap.get(acct_key, 0)}
+
+    def bg(self, name, cmd, cwd=None):
+        d = self.home / "bg" / name
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "rc").write_text("0")
+        if "obench.env deploy" in cmd:
+            run = name.split("-")[1]
+            p = self.stack_env_path(run)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(fake_env(run)))
+        return {"name": name, "pid": os.getpid(), "dir": str(d), "started": eng_mod.iso(), "cmd": cmd}
+
+    def aws(self, acct_key):
+        eng = self
+
+        def call(*args, check=True, parse=True):
+            if args[:2] == ("s3api", "head-object"):
+                return {"ok": True}
+            if args[:2] == ("ec2", "describe-instances"):
+                ids = args[3:]
+                return {"Reservations": [{"Instances": [
+                    {"InstanceId": i, "InstanceType": "r8g.4xlarge" if i.startswith("ich") else "c7g.8xlarge",
+                     "Placement": {"AvailabilityZone": "us-west-2a"}, "State": {"Name": "running"}} for i in ids]}]}
+            if args[:2] == ("ec2", "describe-availability-zones"):
+                return {"AvailabilityZones": [{"ZoneName": "us-west-2a", "ZoneId": "usw2-az2"}]}
+            if args[:2] == ("opensearch", "describe-domain"):
+                return {"DomainStatus": {"ServiceSoftwareOptions": {"CurrentVersion": eng.sso, **eng.update},
+                                         "ClusterConfig": {"InstanceType": "or2.4xlarge.search"},
+                                         "VPCOptions": {"AvailabilityZones": ["us-west-2a"]}}}
+            return {}
+        return call
+
+    def ssh(self, env, cmd, timeout=120):
+        self.ssh_log.append(cmd)
+        out = ""
+        for k, v in self.remote.items():
+            if k in cmd:
+                out = v
+                break
+        return subprocess.CompletedProcess([], 0, out, "")
+
+    def scp_to(self, env, local, remote, timeout=600):
+        return subprocess.CompletedProcess([], 0, "", "")
+
+    def scp_from(self, env, remote, local, timeout=600):
+        name = os.path.basename(remote)
+        if name in self.remote:
+            Path(local).write_text(self.remote[name])
+            return subprocess.CompletedProcess([], 0, "", "")
+        return subprocess.CompletedProcess([], 1, "", "missing")
+
+    def publish(self):
+        pass
+
+
+def fake_env(run):
+    return {"run_id": run, "created": eng_mod.iso(), "az_id": "usw2-az2",
+            "prices": {"os_node": 1.602, "os_master": 0.14, "ch_node": 0.9425, "client": 1.156},
+            "os": {"domain": "obench-" + run, "count": 3, "masters": {"count": 3}, "instance_type": "or2.4xlarge.search"},
+            "ch": {"count": 3, "instance_type": "r8g.4xlarge", "tag": "v26.10.2.103-stable",
+                   "hosts": [{"instance_id": "ich%d" % i, "instance_type": "r8g.4xlarge"} for i in range(3)]},
+            "client_spec": {"instance_type": "c7g.8xlarge"},
+            "clients": [{"name": "cli-a", "instance_id": "icl0", "public_ip": "198.51.100.1", "private_dns": "a",
+                         "instance_type": "c7g.8xlarge"},
+                        {"name": "cli-b", "instance_id": "icl1", "public_ip": "198.51.100.2", "private_dns": "b",
+                         "instance_type": "c7g.8xlarge"}],
+            "resources": {"instances": ["ich0", "ich1", "ich2", "icl0", "icl1"]},
+            "ssh": {"user": "ubuntu", "key_file": "x"}}
+
+
+@pytest.fixture
+def eng(tmp_path):
+    home = tmp_path / "home"
+    b = {"campaign_id": "t", "home": str(home), "src": str(ROOT), "key_dir": str(tmp_path / "keys"),
+         "mirror": "s3://m/runs/c/", "ssh_cidrs": ["198.51.100.9/32"],
+         "accounts": {"a": {"account_id": "1", "profile": None, "bucket": "b1", "data_bucket": "d1", "subnet": "s1"},
+                      "b": {"account_id": "2", "profile": "pb", "bucket": "b2", "data_bucket": "d2", "subnet": "s2"}},
+         "stacks": {"A": {"run_id": "ra", "account": "a"}, "B": {"run_id": "rb", "account": "a", "existing": True},
+                    "C": {"run_id": "rc", "prefer": ["b", "a"]}, "D": {"run_id": "rd", "prefer": ["b", "a"]},
+                    "E": {"run_id": "re", "prefer": ["b", "a"]}, "R": {"run_id": "rr"},
+                    "T1a": {"run_id": "rt1"}, "T1b": {"run_id": "rt2"}}}
+    bp = tmp_path / "b.yaml"
+    bp.write_text(yaml.safe_dump(b))
+    for r in ("ra", "rb"):
+        p = home / "stacks" / r / "env.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(fake_env(r)))
+    e = FakeEngine(str(SPEC), str(bp), log=lambda m: None)
+    e._bp = str(bp)
+    return e
+
+
+def test_placement_queues_without_capacity_and_reserves(eng):
+    j = eng.spec.job("t0-r1")
+    eng.cap = {"a": 120, "b": 0}
+    eng.step(j)
+    assert eng.state["jobs"]["t0-r1"]["phase"] == "deploying"
+    js = eng.state["jobs"]["t0-r1"]
+    assert js["account"] == "a"
+    assert eng.reserved("a") == 112          # counted until its instances are visible to describe-instances
+    j2 = eng.spec.job("t0-r2")
+    eng.cap = {"a": 0, "b": 0}
+    eng.step(j2)
+    assert eng.state["jobs"]["t0-r2"]["phase"] == "queued" and "queued_since" in eng.state["jobs"]["t0-r2"]
+
+
+def test_round_job_waits_for_frozen_setting_then_runs(eng):
+    j = eng.spec.job("t0-r2")
+    eng.cap = {"a": 0, "b": 200}
+    eng.remote = {"prep.done": "PREP=ok code abc"}
+    for _ in range(4):
+        eng.step(j)
+    js = eng.state["jobs"]["t0-r2"]
+    assert js["account"] == "b" and js["phase"] == "ready"
+    eng.step(j)
+    assert js["phase"] == "ready" and "waiting for the loader setting" in js.get("note", "")
+    eng.state["frozen"]["sweep"] = {"os": {"conc": 96, "bulk_mb": 10}, "ch": {"conc": 24}}
+    eng.step(j)
+    assert js["phase"] == "running"
+    upd = [c for c in eng.ssh_log if "env-run.json" in c and "loader" in c]
+    assert upd and '"os_procs": 96' in upd[-1] and '"ch_procs": 24' in upd[-1] and "concurrent_targets" in upd[-1]
+    assert js["record"]["loader_setting"]["os"]["conc"] == 96 and js["record"]["round_index"] == 2
+    run_sh = (eng.home / "stacks" / "rd" / "run-t0-r2.sh").read_text()
+    assert "--round-index 2" in run_sh and "plans/headline-T0.yaml" in run_sh
+
+
+def _to_running(eng, jid):
+    j = eng.spec.job(jid)
+    eng.cap = {"a": 300, "b": 300}
+    eng.remote = {"prep.done": "PREP=ok code abc"}
+    eng.state["frozen"]["sweep"] = {"os": {"conc": 96, "bulk_mb": 10}, "ch": {"conc": 24}}
+    for _ in range(6):
+        eng.step(j)
+    assert eng.state["jobs"][jid]["phase"] == "running"
+    return j
+
+
+def test_one_auto_resume_then_halt(eng):
+    j = _to_running(eng, "t0-r1")
+    halted = json.dumps({"state": "halted", "halted": {"reason": "2 failed units"}, "steps": []})
+    eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % halted}
+    eng.step(j)
+    js = eng.state["jobs"]["t0-r1"]
+    assert js["phase"] == "running" and js["resumes"] == 1
+    assert any("RESUME=--resume" in c for c in eng.ssh_log)
+    eng.step(j)
+    assert js["phase"] == "halted"
+    assert any(e["kind"] == "halted" for e in eng.state["events"])
+
+
+def test_gate_halt_is_not_resumed(eng):
+    j = _to_running(eng, "t0-r1")
+    st = json.dumps({"state": "qual_failed", "halted": {"reason": "TC-ENV-04 did not pass"}, "steps": []})
+    eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % st}
+    eng.step(j)
+    assert eng.state["jobs"]["t0-r1"]["phase"] == "halted" and eng.state["jobs"]["t0-r1"]["resumes"] == 0
+
+
+def test_finished_run_archives_and_tears_down(eng):
+    j = _to_running(eng, "t0-r1")
+    st = json.dumps({"state": "archived", "steps": []})
+    eng.remote = {"cat ~/runs/": "EXIT=0\n---\n%s\n---\n" % st}
+    for _ in range(3):
+        eng.step(j)
+    js = eng.state["jobs"]["t0-r1"]
+    assert js["phase"] == "done"
+    assert "rc" in eng.state["stacks"] and eng.state["stacks"]["rc"].get("down")
+
+
+def test_g01_mismatch_rejects_stack(eng):
+    eng.sso = "OpenSearch_3_7_R20261201"
+    j = eng.spec.job("sweep")
+    eng.step(j)        # existing stack -> checking
+    eng.step(j)
+    assert eng.state["jobs"]["sweep"]["phase"] == "rejected"
+    assert any(e["kind"] == "g01_mismatch" for e in eng.state["events"])
+
+
+def test_update_in_window_halts_scoring(eng):
+    j = _to_running(eng, "t0-r1")
+    eng.update = {"UpdateAvailable": True, "NewVersion": "X", "AutomatedUpdateDate": eng_mod.iso(time.time() + 3600)}
+    eng.remote = {"cat ~/runs/": "\n---\n{}\n---\nALIVE"}
+    eng.step(j)
+    js = eng.state["jobs"]["t0-r1"]
+    assert js["phase"] == "halted" and any("STOP" in c for c in eng.ssh_log)
+
+
+def test_sweep_freezes_setting(eng):
+    j = eng.spec.job("sweep")
+    eng.remote = {"prep.done": "PREP=ok code abc"}
+    for _ in range(4):
+        eng.step(j)
+    assert eng.state["jobs"]["sweep"]["phase"] == "running"
+    res = lambda s, c, mb: json.dumps({"system": s, "best": "x", "setting": {"conc": c, "bulk_mb": mb, "step": "x"},
+                                       "rule": {}, "steps": []})
+    eng.remote = {"sweep.done": "EXIT=0", "sweep-os.json": res("os", 120, 10), "sweep-ch.json": res("ch", 24, 10)}
+    eng.step(j)
+    assert eng.state["frozen"]["sweep"]["os"]["conc"] == 120
+    assert any(e["kind"] == "setting_frozen" for e in eng.state["events"])
+
+
+def test_adopt_stops_at_round_boundary_and_tune_waits(eng):
+    j = eng.spec.job("rehearsal")
+    exp = {"state": "halted", "halted": {"reason": "STOP file", "before": "r1-TC-STO-01"}, "steps": []}
+    eng.remote = {"state.json": json.dumps(exp)}
+    eng.step(j)
+    assert eng.state["jobs"]["rehearsal"]["phase"] == "running"
+    end = {"state": "halted", "halted": {"reason": "STOP file", "before": "r2-TC-ENV-01"}, "steps": []}
+    eng.remote = {"state.json": json.dumps(end)}
+    eng.step(j)
+    assert eng.state["jobs"]["rehearsal"]["phase"] == "done"
+    t = eng.spec.job("tune")
+    eng.step(t)
+    assert eng.state["jobs"]["tune"]["phase"] == "waiting_input"
+    eng.state["signals"]["tune-done"] = eng_mod.iso()
+    eng.step(t)
+    eng.step(t)
+    assert eng.state["jobs"]["tune"]["phase"] == "done"
+
+
+def test_state_survives_restart(eng):
+    j = eng.spec.job("t0-r1")
+    eng.step(j)
+    eng.save()
+    e2 = FakeEngine(str(SPEC), eng._bp, log=lambda m: None)
+    assert e2.state["jobs"]["t0-r1"]["phase"] == eng.state["jobs"]["t0-r1"]["phase"]
+    from obench.campaign.status import build
+    out = build(e2)
+    assert {x["id"] for x in out["jobs"]} >= {"rehearsal", "sweep", "t0-r1", "t0-r2", "t0-r3", "repro"}
+    assert (e2.home / "www" / "index.html").exists()

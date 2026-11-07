@@ -555,6 +555,10 @@ class Engine:
         if ph == "ready":
             if not all(self.done(d) for d in job.run_needs):
                 return
+            sig = job.params.get("run_signal") or (self.bind.get("run_signals") or {}).get(job.id)
+            if sig and sig not in self.state["signals"]:
+                js["note"] = "waiting for the operator signal %s" % sig
+                return
             frozen = self.frozen_for(job)
             if frozen is None:
                 js["note"] = "waiting for the loader setting of %s" % job.loader_from
