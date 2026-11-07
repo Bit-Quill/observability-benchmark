@@ -121,7 +121,7 @@ The final paper discusses, per persona, which query shapes favoured which system
 - One hardware size, one cluster size (3 nodes), one region and AZ; results may differ at other scales.
 - Generated data; real workloads have other value distributions and attribute sets.
 - The managed service's software version was frozen for the runs; later versions may behave differently.
-- Cold-start latency is the first execution after a reboot of every data node on both systems; on OpenSearch it runs on a separate domain with 1 replica. Whether the managed service keeps an on-disk cache across a reboot cannot be observed.
+- Cold-start latency was not measured. On the tested service software, a rolling reboot of the OpenSearch data nodes stopped after the first node, so neither system got a cold test; first-run latency is the only measure that is not hot.
 - Percentiles and distinct counts are approximate on both systems; answers were checked against exact values within the stated tolerances.
 - Tuning was time-boxed and limited to documented, generally available settings on both sides.
 

@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: Apache-2.0
+# Headline plan: T0 documented baseline, tier M, 3 rounds (docs/test-plan.md sections 7, 10, 13).
+# Every test case of test-plan section 7 is listed with the parameters of that section. The harness has no built-in
+# test list: this file decides what runs, in which round, on which system and with which parameters.
+# Query sets marked "provisional" are the harness defaults until plan v1.0 fixes them.
+schema: obench-plan/1
+name: headline-T0
+tier: M
+tuning: T0
+rounds: 3
+systems: [os, ch]
+halt: {failed_units: 2}
+parallel_systems: true          # OS-OPT and CH units of one step run at the same time on their own clients
+archive: true                   # sync the run directory after every step (env.json `archive`)
+
+query_sets:
+  aa20: [S1, S3, S5, S6, S9, A1, A2, A3, A6, A8, L1, L4, L6, L8, L12, QA1, QA3, QA7, QB1, QB8]   # provisional
+  cold12: [S3, S6, S7, A1, A3, A7, L1, L6, L7, QA1, QB8, QB9]                                    # provisional
+  cal_cross: [QA1, S6, A3]
+  win8: [QA3, QA8, QB8, QB15, S1, S3, A1, L6]
+  heavy: [L6, L7, QB10]           # QB11 (spath) is unsupported on OS-OPT; QB10 is the heavy body-parsing case
+  limits: [LIM-TOPTRACE, QB13, QA5, A5, QB10]
+
+extra_queries:
+  LIM-TOPTRACE:
+    title: Top 10 trace ids by span count
+    signal: spans
+    window: 1h
+    params: [window]
+    ppl: |
+      source=${os_spans}
+      | where timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats count() as n by trace_id
+      | sort - n, trace_id
+      | head 10
+    clickhouse_sql: |
+      SELECT TraceId AS trace_id, count() AS n FROM otel_spans
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY TraceId ORDER BY n DESC, trace_id LIMIT 10
+    equivalence: {rule: exact_ordered, key: trace_id}
+  FRS-MARKER:
+    title: Freshness marker visible
+    signal: logs
+    window: 7d
+    params: [window]
+    literals: {marker: obm_placeholder}   # the freshness executor supplies one marker id per row
+    ppl: |
+      source=${os_logs} | where match_phrase(body, '${marker}') | stats count() as n
+    clickhouse_sql: |
+      SELECT count() AS n FROM otel_logs WHERE hasToken(Body, '${marker}')
+    equivalence: {rule: exact}
+  CAP-SQL-MINUS:
+    title: OpenSearch SQL MINUS
+    capability_probe: true
+    window: 1h
+    params: [window]
+    opensearch_sql: |
+      SELECT service_name FROM `${os_logs}` WHERE timestamp >= '${t0}' AND timestamp < '${t1}'
+      MINUS SELECT service_name FROM `${os_spans}` WHERE timestamp >= '${t0}' AND timestamp < '${t1}'
+  CAP-SQL-FILTER:
+    title: OpenSearch SQL aggregate FILTER (WHERE ...)
+    capability_probe: true
+    window: 1h
+    params: [window]
+    opensearch_sql: |
+      SELECT service_name, COUNT(*) FILTER (WHERE severity_number >= 17) AS errors FROM `${os_logs}`
+      WHERE timestamp >= '${t0}' AND timestamp < '${t1}' GROUP BY service_name
+
+defaults:                       # per executor type; a test's params override these
+  serial: {timeout_s: 60, warmup: 10, min_iter: 5, max_iter: 20, max_s: 120, shuffle: true}
+  sweep: {timeout_s: 30, warmup_s: 60, measure_s: 180, steps_pct: [10, 25, 40, 55, 70, 85, 100, 120, 150],
+          knee_repeats: 3, workers: 256, capacity: {from: TC-SER-01, workers: 64}, max_error_rate: 0.001,
+          lateness_ms: 5}
+  dashboard: {timeout_s: 30, refresh_s: 30, warmup_s: 60, measure_s: 180}
+  alerts: {timeout_s: 30, period_s: 60, warmup_s: 60, measure_s: 180, window: 15m}
+
+tests:
+  # ---------------- qualification (round 1) ----------------
+  - {id: TC-ENV-01, title: CH host parity, type: qualify, phase: qualify, systems: [ch], rounds: [1]}
+  - {id: TC-ENV-02, title: CH storage baseline, type: qualify, phase: qualify, systems: [ch], rounds: [1],
+     params: {tool: fio, seconds: 60, max_spread: 0.10}}
+  - {id: TC-ENV-03, title: Network baseline, type: qualify, phase: qualify, systems: [ch], rounds: [1],
+     params: {tool: iperf3, streams: 8, seconds: 30, max_spread: 0.10}}
+  - {id: TC-ENV-04, title: CPU baseline, type: qualify, phase: qualify, systems: [ch], rounds: [1],
+     params: {tool: sysbench, threads: [1, 16], max_slowdown: 0.03, max_moves: 3}}
+  - {id: TC-CAL-01, title: Driver floor, type: calibrate, phase: validate, rounds: [1], queries: set:cal_cross,
+     params: {noops: 1000, cross_iters: 100, agree_pct: 5, agree_ms: 1, timeout_s: 10}}
+  # ---------------- compat (every round: versions and settings are re-read before units) ----------------
+  - {id: COMPAT, title: Compatibility and version gates, type: compat, phase: compat,
+     params: {gates: [G-01, G-11, G-14, G-15, G-18], explain_all: true, cold_gate_round: 1}}
+  # ---------------- volume scaling (round 1, before the M load) ----------------
+  - {id: TC-SCL-01, title: Volume scaling S to M, type: scaling, phase: pre_load, rounds: [1], queries: all,
+     params: {load_tier: S, targets_suffix: scl, warmup: 3, min_iter: 5, max_iter: 5, max_s: 120, timeout_s: 60,
+              drop_after: true}}
+  # ---------------- load and storage ----------------
+  - {id: TC-ING-01, title: Bulk ingest, type: ingest, phase: load,
+     params: {targets: {os: [logs, spans, qlogs], ch: [logs, spans]}, scored_targets: [logs, spans],
+              exclusive: true}}   # one system at a time: each load uses both clients (loader setting from the sweep)
+  - {id: TC-STO-01, title: Storage, type: storage, phase: load,
+     params: {targets: {os: [logs, spans, qlogs], ch: [logs, spans]}}}
+  # ---------------- answers ----------------
+  - {id: TC-VAL-01, title: Answer equivalence, type: validate, phase: validate, queries: all,
+     params: {literal_sets: 3, timeout_s: 120, invariants: true}}
+  # ---------------- serial ----------------
+  - {id: TC-SER-02, title: First-run latency, type: first_run, queries: all, params: {timeout_s: 60}}
+  - {id: TC-SER-01, title: Serial hot latency, type: serial, queries: all}
+  - {id: TC-AA-01, title: A/A noise floor, type: aa, rounds: [1], queries: set:aa20, params: {passes: 2}}
+  - {id: TC-SER-03, title: Cold latency, type: cold, rounds: [1, 2], queries: set:cold12,
+     params: {requires_gate: G-16, env_profile: cold, post_cold: 2, timeout_s: 120, shuffle: true}}
+  # ---------------- concurrency ----------------
+  - {id: TC-CON-01, title: Rate sweep M-SRE, type: sweep, queries: mix:M-SRE, params: {mix: M-SRE}}
+  - {id: TC-CON-02, title: Rate sweep M-APM, type: sweep, queries: mix:M-APM, params: {mix: M-APM}}
+  - {id: TC-CON-03, title: Rate sweep M-MIX, type: sweep, queries: mix:M-MIX, params: {mix: M-MIX}}
+  - {id: TC-CON-04, title: Rate sweep M-Q, type: sweep, queries: mix:M-Q, params: {mix: M-Q}}
+  - {id: TC-MIX-01, title: Queries under ingest, type: under_ingest, queries: mix:M-SRE,
+     params: {mix: M-SRE, ingest_from: TC-ING-01, ingest_fraction: 0.5, rate_from: TC-CON-01, rate_fraction: 0.5,
+              warmup_s: 60, measure_s: 300, timeout_s: 30, workers: 256}}
+  - {id: TC-FRS-01, title: Freshness lag, type: freshness, queries: [FRS-MARKER],
+     params: {markers_per_s: 1, duration_s: 600, poll_s: 0.25, give_up_s: 120, ingest_from: TC-ING-01,
+              ingest_fraction: 0.5, timeout_s: 10}}
+  - {id: TC-DSH-01, title: Dashboard refresh, type: dashboard, queries: [QA1, QA3, QA6, QA7, QA10, QA12, S1, S2, A1, A2, A6, A8, A12],
+     params: {dashboards: [D-OPS, D-APM], users: [10, 25, 50, 100, 200, 400], extend_until_fail: true, max_users: 3200, target_p99_ms: 2000}}
+  - {id: TC-ALR-01, title: Alert-rule evaluation, type: alerts,
+     queries: [QA1, QA2, QA10, QA11, QA12, S1, S9, A6],
+     params: {rules: [250, 1000, 4000, 16000], stop_p99_ms: 10000, stop_error_rate: 0.01, target_p99_ms: 2000,
+              workers: 512}}
+  - {id: TC-WIN-01, title: Time-range scaling, type: window, queries: set:win8,
+     params: {windows: [15m, 1h, 6h, 24h, 7d], warmup: 3, iters: 10, timeout_s: 60}}
+  - {id: TC-ISO-01, title: Heavy-query isolation, type: isolation, queries: [mix:M-SRE, set:heavy],
+     params: {mix: M-SRE, rate_from: TC-CON-01, rate_fraction: 0.5, heavy: set:heavy, heavy_window: 24h,
+              streams: [0, 1, 4], measure_s: 180, warmup_s: 30, timeout_s: 30, heavy_timeout_s: 300, workers: 256}}
+  - {id: TC-SOAK-01, title: Soak, type: soak, rounds: [last], queries: mix:M-MIX,
+     params: {mix: M-MIX, rate_from: TC-CON-03, rate_fraction: 0.7, duration_s: 7200, window_s: 600, timeout_s: 30,
+              workers: 256}}
+  - {id: TC-LIM-01, title: Limits, type: limits, rounds: [last], queries: set:limits,
+     params: {windows: [1h, 24h, 7d], timeout_s: 60}}
+  - {id: TC-SCL-02, title: Scale step (tier L), type: scaling, phase: pre_load, rounds: [1], queries: all, optional: true,
+     params: {load_tier: L, targets_suffix: scl2, warmup: 10, min_iter: 5, max_iter: 20, max_s: 120, timeout_s: 60,
+              then_sweep: TC-CON-03, drop_after: true}}
+  - {id: TC-CAP-01, title: Capability table, type: capability, rounds: [last], queries: all,
+     params: {probes: [CAP-SQL-MINUS, CAP-SQL-FILTER], include_sql_variants: true}}

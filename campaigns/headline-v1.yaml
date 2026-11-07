@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# Headline campaign: one rehearsal round on an adopted stack, a full-size TC-ING-01 loader sweep that freezes each
+# engine's loader setting, three scored T0 rounds on three fresh stacks (one round index each), a reproduction round
+# from the repository instructions, the T1 tuning time box and two tuned rounds. Run by `obench campaign run`.
+# Logical stacks (A..T1b) and accounts are mapped to run ids, profiles, buckets and subnets by a bindings file that
+# is not part of the repository.
+schema: obench-campaign/1
+name: headline-v1
+topology: headline                 # infra/deploy/topologies.yaml
+region: us-west-2
+estimate_h: 16
+pins:                              # guards checked on every poll (G-01 and the topology record)
+  az_id: usw2-az2                  # the AZ ID, not the account-specific AZ name
+  os_service_software: OpenSearch_3_7_R20261023-P2
+  ch_tag: v26.10.2.103-stable
+  types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+dataset:
+  tier: M
+  tiers: {M: datasets/M/42, S: datasets/S/42}
+  manifest_sha256: 5625e29561e5b7d92323fc051888790ef47decdf39c1a491122e33632ccc86be
+
+jobs:
+  # full-size rehearsal of round 1 on a stack that was already running the headline plan; not scored
+  - id: rehearsal
+    kind: adopt
+    stack: A
+    plan: plans/headline-T0.yaml
+    scored: false
+    estimate_h: 20
+    params: {stop_after_round: 1, expected_stops: [r1-TC-STO-01]}
+  # TC-ING-01 rule on the full topology: both clients, all targets at once, >= 10 min steady per step
+  - id: sweep
+    kind: sweep
+    stack: B
+    estimate_h: 5
+    params:
+      systems: [os, ch]
+      grid: {os: [24, 48, 72, 96], ch: [6, 12, 24, 48]}
+      ramp_s: 120
+      steady_s: 600
+      settle_s: 180
+      max_extend: 5
+      bulk_step: false             # the OS-OPT per-bulk wait is per request, not per byte: 10 MB stays
+  # scored T0 rounds, one fresh stack each; deploy, qualification and dataset checks may run during the sweep,
+  # the run starts once the sweep has frozen the loader setting
+  - {id: t0-r1, kind: round, stack: C, plan: plans/headline-T0.yaml, round: 1, loader_from: sweep, estimate_h: 20}
+  - {id: t0-r2, kind: round, stack: D, plan: plans/headline-T0.yaml, round: 2, loader_from: sweep, estimate_h: 17}
+  - {id: t0-r3, kind: round, stack: E, plan: plans/headline-T0.yaml, round: 3, loader_from: sweep, estimate_h: 20}
+  # reproduction: a fresh stack driven only by the repository's reproduction instructions, one T0 round
+  - {id: repro, kind: repro, stack: R, plan: plans/headline-T0.yaml, round: 1, loader_from: sweep,
+     needs: [t0-r1, t0-r2, t0-r3], estimate_h: 20}
+  # T1: the tuning time box runs on the rehearsal stack after its round 1; the operator closes it with the signal
+  - {id: tune, kind: tune, stack: A, needs: [rehearsal], params: {signal: tune-done}, estimate_h: 48}
+  - {id: t1-r1, kind: tuned_round, stack: T1a, plan: plans/T1.yaml, round: 1, loader_from: sweep, needs: [tune],
+     estimate_h: 14}
+  - {id: t1-r2, kind: tuned_round, stack: T1b, plan: plans/T1.yaml, round: 2, loader_from: sweep, needs: [tune],
+     estimate_h: 14}

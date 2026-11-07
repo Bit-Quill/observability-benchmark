@@ -17,6 +17,7 @@ queries:
     window: 1h
     selectivity: high (all spans in window)
     params: [window]
+    translation: verified
     probe: A1
     ppl: |
       source=${os_spans}
@@ -43,6 +44,7 @@ queries:
     window: 6h
     selectivity: high
     params: [window]
+    translation: verified
     probe: A2 (probe form with 5-minute buckets over 24 hours; the catalog form keeps the result below 1,000 rows)
     ppl: |
       source=${os_spans}
@@ -65,6 +67,7 @@ queries:
     window: 24h
     selectivity: "point lookup (5-200 spans)"
     params: [window, trace_id]
+    translation: verified
     probe: A3
     ppl: |
       source=${os_spans}
@@ -85,6 +88,7 @@ queries:
     window: 24h
     selectivity: low
     params: [window, route]
+    translation: verified
     probe: A4 (probe filters on service and span name; same sort and tie key)
     ppl: |
       source=${os_spans}
@@ -105,6 +109,7 @@ queries:
     window: 1h
     selectivity: high (self-join of all spans in window)
     params: [window]
+    translation: verified
     probe: A5
     ppl: |
       source=${os_spans}
@@ -122,7 +127,10 @@ queries:
         ON c.ParentSpanId = p.SpanId AND c.TraceId = p.TraceId
       WHERE c.Timestamp >= '${t0}' AND c.Timestamp < '${t1}' AND c.ServiceName != p.ServiceName
       GROUP BY `p.service_name`, `c.service_name` ORDER BY `p.service_name`, `c.service_name`
-    equivalence: {rule: exact_ordered, keys: [p.service_name, c.service_name]}
+    equivalence:
+      rule: exact_ordered
+      keys: [p.service_name, c.service_name]
+      join_right_count: "SELECT count() FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'"
     notes: "the right side holds every span of the window; its row count (measured on CH per literal set) must stay below plugins.ppl.join.subsearch_maxout, otherwise the PPL join silently drops rows (D-35)"
 
   - id: A6
@@ -131,6 +139,7 @@ queries:
     window: 24h
     selectivity: medium
     params: [window, service]
+    translation: verified
     probe: A6 (probe groups all services over 48 hours; same expressions)
     ppl: |
       source=${os_spans}
@@ -158,6 +167,7 @@ queries:
     window: 1h
     selectivity: medium
     params: [window]
+    translation: provisional
     probe: A7 (probe groups by root service and span name; same join form)
     ppl: |
       source=${os_logs}
@@ -176,7 +186,11 @@ queries:
         ON l.TraceId = s.TraceId
       WHERE l.SeverityNumber >= 17 AND l.Timestamp >= '${t0}' AND l.Timestamp < '${t1}' AND l.TraceId != ''
       GROUP BY `s.http_route` ORDER BY error_logs DESC, `s.http_route`
-    equivalence: {rule: exact_set_keys, keys: [s.http_route], metrics: {error_logs: exact, traces: distinct}}
+    equivalence:
+      rule: exact_set_keys
+      keys: [s.http_route]
+      metrics: {error_logs: exact, traces: distinct}
+      join_right_count: "SELECT count() FROM otel_spans WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL AND Timestamp >= '${t0_m5}' AND Timestamp < '${t1}'"
     notes: "the right side starts 5 minutes before the log window so traces whose root started earlier are found; right-side row count must stay below plugins.ppl.join.subsearch_maxout (D-35)"
 
   - id: A8
@@ -185,6 +199,7 @@ queries:
     window: 1h
     selectivity: high
     params: [window]
+    translation: verified
     probe: none (not probed; S1 form on the spans index)
     ppl: |
       source=${os_spans}
@@ -206,6 +221,7 @@ queries:
     window: 6h
     selectivity: low
     params: [window, route, slow_ns]
+    translation: provisional
     probe: none (not probed; numeric where on a columnar long field, S2 bucket form)
     ppl: |
       source=${os_spans}
@@ -227,6 +243,7 @@ queries:
     window: 24h
     selectivity: medium
     params: [window, service]
+    translation: provisional
     probe: none (not probed; A1 percentile form with sort and head)
     ppl: |
       source=${os_spans}
@@ -247,6 +264,7 @@ queries:
     window: 24h
     selectivity: low
     params: [window, service]
+    translation: provisional
     probe: none (not probed; S7 form on the spans index)
     ppl: |
       source=${os_spans}
@@ -267,6 +285,7 @@ queries:
     window: 1h
     selectivity: high
     params: [window]
+    translation: verified
     probe: none (not probed; distinct_count form of S8 and L3)
     ppl: |
       source=${os_spans}
