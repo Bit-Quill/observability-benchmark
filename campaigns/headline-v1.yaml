@@ -32,7 +32,7 @@ jobs:
     plan: plans/headline-T0.yaml
     scored: false
     estimate_h: 20
-    params: {stop_after_round: 1, expected_stops: [r1-TC-STO-01]}
+    params: {stop_after_round: 1, expected_stops: [r1-TC-STO-01], halt_is_final: true}
   # TC-ING-01 rule on the full topology: both clients, all targets at once, >= 10 min steady per step
   - id: sweep
     kind: sweep
@@ -72,9 +72,10 @@ jobs:
      needs: [t0-r1, t0-r2, t0-r3], estimate_h: 20}
   # T1 tuning on the rehearsal stack after its round 1, by the fixed rule of plans/T1-candidates.yaml (D-62): one
   # trial per candidate slot (each a full tier M load at the frozen loader setting plus the answer and serial tests),
-  # selection frozen in the campaign state, read by t1-r1 and t1-r2; no operator signal
+  # selection frozen in the campaign state, read by t1-r1 and t1-r2; it starts once the rehearsal has ended (done or
+  # halted: the rehearsal is not scored and the first trial load replaces its data)
   - {id: tune, kind: tune, stack: A, needs: [rehearsal], loader_from: [sweep, sweep-pb],
-     params: {candidates: plans/T1-candidates.yaml}, estimate_h: 22}
+     params: {candidates: plans/T1-candidates.yaml, start_after_terminal: [rehearsal]}, estimate_h: 22}
   - {id: t1-r1, kind: tuned_round, stack: T1a, plan: plans/T1.yaml, round: 1, loader_from: [sweep, sweep-pb], needs: [tune],
      estimate_h: 14}
   - {id: t1-r2, kind: tuned_round, stack: T1b, plan: plans/T1.yaml, round: 2, loader_from: [sweep, sweep-pb], needs: [tune],
