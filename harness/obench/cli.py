@@ -110,6 +110,16 @@ def main(argv=None) -> int:
         return int(envmod.cli(argv[0], argv[1:]) or 0)
     if argv and argv[0] in MODULE_COMMANDS:
         return int(importlib.import_module(MODULE_COMMANDS[argv[0]]).main(argv[1:]) or 0)
+    if argv and argv[0] == "report" and "--campaign" in argv:
+        cp = argparse.ArgumentParser(prog="obench report --campaign")
+        cp.add_argument("--campaign", nargs="+", required=True, help="scored run directories")
+        cp.add_argument("--rehearsal")
+        cp.add_argument("--name", default="campaign")
+        cp.add_argument("--out", required=True)
+        ca = cp.parse_args(argv[1:])
+        from .report.campaign import build_campaign
+        print(build_campaign(ca.campaign, ca.out, ca.rehearsal, ca.name))
+        return 0
     ap = argparse.ArgumentParser(prog="obench")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
