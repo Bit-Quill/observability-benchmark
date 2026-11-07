@@ -35,7 +35,7 @@ def job_eta(eng, j, js, now, etas):
     if js["phase"] in ("halted", "rejected", "failed_deploy"):
         return None
     c = js.get("conductor") or {}
-    deps = j.needs + j.run_needs + ([j.loader_from] if j.loader_from else [])
+    deps = j.needs + j.run_needs + list(j.loader_from)
     start_after = max([etas.get(d) or now for d in deps] or [now])
     est = j.estimate_h * 3600
     if j.kind == "adopt" and c.get("rounds"):

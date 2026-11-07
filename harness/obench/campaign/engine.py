@@ -321,9 +321,17 @@ class Engine:
         return self.state["jobs"][jid]["phase"] == "done"
 
     def frozen_for(self, job) -> dict | None:
-        if not job.loader_from:
-            return {}
-        return self.state["frozen"].get(job.loader_from)
+        """Loader setting per system from the job's sweeps, later sweeps overriding earlier ones; None until every
+        one of them has frozen its setting."""
+        out = {}
+        for src in job.loader_from:
+            f = self.state["frozen"].get(src)
+            if f is None:
+                return None
+            out.update({k: v for k, v in f.items() if k in ("os", "ch")})
+        if job.loader_from:
+            out["sources"] = list(job.loader_from)
+        return out
 
     # ------------------------------------------------------------------ the loop
     def run(self, once=False, poll_s=60):
@@ -578,7 +586,7 @@ class Engine:
                 return
             frozen = self.frozen_for(job)
             if frozen is None:
-                js["note"] = "waiting for the loader setting of %s" % job.loader_from
+                js["note"] = "waiting for the loader setting of %s" % ", ".join(job.loader_from)
                 return
             return self.start_run(job, js, env, frozen)
         if ph == "running":
@@ -788,6 +796,14 @@ class Engine:
         self.ssh(env, "nohup bash ~/camp/prep.sh > /dev/null 2>&1 < /dev/null &", timeout=30)
         return {"started": iso(), "code_hash": h}
 
+    def prebuilt_binding(self, acct_key) -> dict:
+        """{tier: {bucket, prefix, sha256}} of the pre-built OS-OPT bulk sets in this account's data bucket."""
+        out = {}
+        for tier, pb in (self.spec.doc["dataset"].get("prebuilt") or {}).items():
+            out[tier] = {"bucket": self.acct(acct_key)["data_bucket"], "prefix": pb["prefix"],
+                         "sha256": pb.get("manifest_sha256")}
+        return out
+
     def write_run_env(self, env, extra: dict) -> None:
         """Merge `extra` into ~/run/env-run.json on client A and copy it to client B."""
         cli_b = env["clients"][1]["private_dns"] if len(env["clients"]) > 1 else ""
@@ -818,13 +834,17 @@ class Engine:
             p = job.params
             grids = p.get("grid") or {}
             lines = []
+            pbf = " --prebuilt" if p.get("prebuilt") else ""
             for s in p.get("systems", ["os", "ch"]):
                 lines.append("$PY -m obench.cli ingest-sweep --env ~/run/env-run.json --system {s} --grid {g} "
                              "--out ~/camp/sweep --ramp-s {r} --steady-s {st} --settle-s {se} --max-extend {mx}{nb} >> "
                              "~/camp/sweep.log 2>&1; echo \"{s}=$?\" >> ~/camp/sweep.rc".format(
                                  s=s, g=",".join(str(x) for x in grids[s]), r=p.get("ramp_s", 120),
                                  st=p.get("steady_s", 600), se=p.get("settle_s", 180), mx=p.get("max_extend", 5),
-                                 nb="" if p.get("bulk_step", True) else " --no-bulk-step"))
+                                 nb=("" if p.get("bulk_step", True) else " --no-bulk-step") + (
+                                     pbf if s == "os" else "")))
+            if p.get("prebuilt"):
+                self.write_run_env(env, {"datasets_prebuilt": self.prebuilt_binding(js["account"])})
             dbk = self.acct(js["account"])["data_bucket"]
             body = "\n".join(lines) + "\n$PY -m obench.archive ~/camp/sweep s3://%s/runs/%s/sweep/ >> ~/camp/sweep.log 2>&1\n" % (dbk, run)
             script = RUN_WRAPPER.format(body=body, done="~/camp/sweep.done")
@@ -838,9 +858,11 @@ class Engine:
                     loader[key] = int(f["conc"])
                     if sysname == "os":
                         loader["bulk_mb"] = float(f.get("bulk_mb", 10))
+                        if f.get("prebuilt"):
+                            loader["prebuilt"] = True
             if loader:
                 loader["concurrent_targets"] = True
-            extra = {"loader": loader, "campaign": {"name": self.spec.name, "job": job.id, "kind": job.kind,
+            extra = {"loader": loader, "datasets_prebuilt": self.prebuilt_binding(js["account"]), "campaign": {"name": self.spec.name, "job": job.id, "kind": job.kind,
                                                     "scored": job.scored, "round_index": job.round,
                                                     "spec_hash": self.spec.hash, "code_hash": js.get("code_hash"),
                                                     "loader_from": job.loader_from}}
@@ -955,10 +977,11 @@ class Engine:
         d.mkdir(parents=True, exist_ok=True)
         frozen, ev = {}, {}
         for s in job.params.get("systems", ["os", "ch"]):
-            r = self.scp_from(env, "camp/sweep/sweep-%s.json" % s, str(d / ("sweep-%s.json" % s)))
+            name = "sweep-%s%s.json" % (s, "-pb" if (s == "os" and job.params.get("prebuilt")) else "")
+            r = self.scp_from(env, "camp/sweep/" + name, str(d / name))
             if r.returncode != 0:
                 continue
-            res = json.loads((d / ("sweep-%s.json" % s)).read_text())
+            res = json.loads((d / name).read_text())
             ev[s] = res
             if res.get("setting"):
                 frozen[s] = res["setting"] | {"rule": res["rule"], "client_cpu_bound": res.get("client_cpu_bound"),
@@ -975,8 +998,14 @@ class Engine:
         self.state["frozen"][job.id] = frozen
         (self.home / "state" / ("frozen-%s.json" % job.id)).write_text(json.dumps({"frozen": frozen,
                                                                                     "sweeps": ev}, indent=1))
-        self.event(job.id, "setting_frozen", "loader setting frozen: OS %s procs, %s MB bulks; CH %s inserts" % (
-            frozen["os"]["conc"], frozen["os"]["bulk_mb"], frozen["ch"]["conc"]))
+        txt = []
+        if "os" in frozen:
+            txt.append("OS-OPT %s bulks in flight, %s MB%s" % (frozen["os"]["conc"], frozen["os"]["bulk_mb"],
+                                                              ", pre-built bodies" if frozen["os"].get("prebuilt")
+                                                              else ""))
+        if "ch" in frozen:
+            txt.append("CH %s inserts in flight" % frozen["ch"]["conc"])
+        self.event(job.id, "setting_frozen", "loader setting frozen: " + "; ".join(txt))
         js["archive"] = self.start_archive(job, js, env)
         self.set_phase(job.id, "archiving")
 
