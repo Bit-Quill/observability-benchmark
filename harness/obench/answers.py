@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Answer checker (TC-VAL-01): runs one query with one literal set on both engines, the exact reference and the row
+checks its rule needs, applies the rule and the result-size gate G-13. The helper queries are derived from the
+query's own ClickHouse text, so no rule needs a hand-written check query:
+
+  exact reference   quantile( -> quantileExact(, uniq( -> uniqExact(               (D-25)
+  predicate count   SELECT count() AS n FROM (<text without its final LIMIT>)
+  row fetch         SELECT * FROM (<text without its final LIMIT>) WHERE row_id IN (..)
+                    or WHERE toUnixTimestamp64Milli(`@timestamp`) IN (..) when only (@timestamp, body) is projected
+Only integers taken from the answers are interpolated into these texts.
+"""
+from __future__ import annotations
+
+import re
+
+from . import render, rules
+
+LIMIT_TAIL = re.compile(r"\s+LIMIT\s+\d+\s*;?\s*$", re.I)
+OS_ROW_CAP_DEFAULT = 10000
+CH_ROW_LIMIT = 1000
+
+
+def strip_limit(text: str) -> str:
+    return LIMIT_TAIL.sub("", text.strip())
+
+
+def count_text(ch_text: str) -> str:
+    return "SELECT count() AS n FROM (%s)" % strip_limit(ch_text)
+
+
+def fetch_text(ch_text: str, cols: list, rows: list) -> str | None:
+    kc = rules.row_key_columns(cols)
+    if not kc or not rows:
+        return None
+    inner = strip_limit(ch_text)
+    if kc == ["row_id"]:
+        ids = sorted({int(rules.norm(r[cols.index("row_id")])) for r in rows})
+        return "SELECT * FROM (%s) WHERE row_id IN (%s)" % (inner, ", ".join(map(str, ids)))
+    ms = sorted({int(rules.norm(r[cols.index("@timestamp")])) for r in rows})
+    return "SELECT * FROM (%s) WHERE toUnixTimestamp64Milli(`@timestamp`) IN (%s)" % (inner, ", ".join(map(str, ms)))
+
+
+def query_id(unit: str, qid: str, purpose: str, lk: str, n) -> str:
+    return "%s:%s:%s:%s:%s" % (unit, qid, purpose, lk, n)
+
+
+def resolved_eq(eq: dict, lit: dict) -> dict:
+    out = {}
+    for k, v in (eq or {}).items():
+        out[k] = render.expand(v, lit) if isinstance(v, str) and "${" in v else v
+    return out
+
+
+def is_cap_query(eq: dict) -> bool:
+    return "os_size_limit" in str((eq or {}).get("n", ""))
+
+
+def _ans(res):
+    return {"columns": list(res.columns or []), "rows": list(res.rows or [])}
+
+
+def _side(res):
+    return {"status": res.status, "n_rows": res.n_rows, "n_bytes": res.n_bytes, "error": res.error,
+            "http_status": res.http_status, "latency_ms": round(res.latency_ms, 3)}
+
+
+def g13(q, eq, os_res, ch_res, size_limit: int) -> dict:
+    cap = is_cap_query(eq)
+    out = {"os_rows": os_res.n_rows, "ch_rows": ch_res.n_rows, "size_limit": size_limit, "cap_query": cap}
+    if cap:
+        ok = os_res.n_rows == size_limit and ch_res.n_rows == size_limit
+        out["reason"] = "" if ok else "the cap query must return exactly the size limit on both engines"
+    else:
+        ok = os_res.n_rows < size_limit and ch_res.n_rows < CH_ROW_LIMIT
+        out["reason"] = "" if ok else "answer at or above the row limit (OS-OPT truncates silently at the size limit)"
+    out["status"] = "pass" if ok else "fail"
+    return out
+
+
+def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_limit: int, seq: list,
+          purpose: str = "val") -> dict:
+    """One literal set of one query on both engines. Returns the validation entry and the captured answers."""
+    lk = render.literal_key(lit)
+    eq = resolved_eq(q.equivalence, lit)
+
+    def run(be, text, p):
+        seq[0] += 1
+        return be.execute(text, timeout_s=timeout_s, query_id=query_id(unit, q.id, p, lk, seq[0]), capture=True)
+
+    os_text, ch_text = render.render(q, "os", "ppl", lit), render.render(q, "ch", "chsql", lit)
+    ro, rc = run(os_be, os_text, purpose), run(ch_be, ch_text, purpose)
+    entry = {"qid": q.id, "suite": q.suite, "literal_set": i, "literal_key": lk, "rule": eq.get("rule"),
+             "rules": rules.rules_used(eq), "literals": {k: v for k, v in lit.items() if not k.startswith("os_")},
+             "os": _side(ro), "ch": _side(rc)}
+    answers = {"os": _ans(ro), "ch": _ans(rc)}
+    if not (ro.ok and rc.ok):
+        entry.update(outcome="error", reason="execution failed: os %s, ch %s" % (ro.status, rc.status))
+        return entry, answers
+    ref = None
+    if render.needs_reference(eq):
+        rr = run(ch_be, render.exact_reference(ch_text), "ref")
+        if not rr.ok:
+            entry.update(outcome="error", reason="exact reference failed: %s" % rr.error)
+            return entry, answers
+        ref = _ans(rr)
+        answers["ref"] = ref
+    pred = None
+    if eq.get("rule") in ("any_n", "sorted_prefix"):
+        cr = run(ch_be, count_text(ch_text), "count")
+        pred = {"count": int(rules.norm(cr.rows[0][0])) if cr.ok and cr.rows else None, "fetched": {}}
+        for name, a in (("os", answers["os"]), ("ch", answers["ch"])):
+            t = fetch_text(ch_text, a["columns"], a["rows"])
+            if t is None:
+                pred["fetched"][name] = None if rules.row_key_columns(a["columns"]) else {}
+                continue
+            fr = run(ch_be, t, "pred")
+            pred["fetched"][name] = _ans(fr) if fr.ok else None
+        answers["pred"] = pred
+    v = rules.compare(eq, answers["os"], answers["ch"], ref=ref, pred=pred)
+    entry.update(outcome=v["outcome"], reason=v["reason"], details=v["details"])
+    entry["g13"] = g13(q, eq, ro, rc, size_limit)
+    return entry, answers
+
+
+def summarize(entries: list) -> dict:
+    """Per query: match/approx when every literal set matched; mismatch/error otherwise (G-02)."""
+    per = {}
+    for e in entries:
+        p = per.setdefault(e["qid"], {"qid": e["qid"], "suite": e.get("suite"), "sets": 0, "outcomes": [],
+                                      "reasons": [], "g13": "pass", "worst_rel_err": {"os": 0.0, "ch": 0.0}})
+        p["sets"] += 1
+        p["outcomes"].append(e["outcome"])
+        if e.get("reason"):
+            p["reasons"].append(e["reason"])
+        if (e.get("g13") or {}).get("status") == "fail":
+            p["g13"] = "fail"
+        w = (e.get("details") or {}).get("worst_rel_err")
+        if w:
+            p["worst_rel_err"]["os"] = max(p["worst_rel_err"]["os"], w["os"])
+            p["worst_rel_err"]["ch"] = max(p["worst_rel_err"]["ch"], w["ch"])
+    for p in per.values():
+        o = p["outcomes"]
+        if all(x == "match" for x in o):
+            p["outcome"] = "match"
+        elif all(x in ("match", "approx") for x in o):
+            p["outcome"] = "approx"
+        elif any(x == "error" for x in o) and not any(x == "mismatch" for x in o):
+            p["outcome"] = "error"
+        else:
+            p["outcome"] = "mismatch"
+        p["scored"] = p["outcome"] in ("match", "approx") and p["g13"] == "pass"
+    return per
