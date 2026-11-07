@@ -16,6 +16,7 @@ NON_BLOCKING = {"G-15"}
 OPEN_LOOP = {"sweep", "under_ingest", "dashboard", "alerts", "isolation", "soak"}
 SERIAL = {"serial", "aa", "first_run", "cold", "window", "scaling"}
 RESTARTS = {"cold"}
+G08_TOL_S = 5.0
 TITLES = {"G-01": "Versions as pinned", "G-02": "Answers", "G-03": "Row identity", "G-04": "Cluster health",
           "G-05": "Host parity (CH)", "G-06": "Client not saturated", "G-07": "Errors", "G-08": "No restart",
           "G-09": "Raw data archived", "G-10": "Telemetry present", "G-11": "GA only (CH)",
@@ -74,7 +75,14 @@ def g08(ad, man, run):
     a, b = _docs(ad, "g08-before.json"), _docs(ad, "g08-after.json")
     if not a or not b:
         return None
-    same = [x[0].get("start_times") or {} for x in a] == [x[0].get("start_times") or {} for x in b]
+    def _same(x, y, tol=G08_TOL_S):
+        # start time = now - uptime, read in whole seconds: two reads of one process differ by up to ~1 s
+        if set(x) != set(y):
+            return False
+        return all(abs(float(x[k]) - float(y[k])) <= tol for k in x)
+    sa = [x[0].get("start_times") or {} for x in a]
+    sb = [x[0].get("start_times") or {} for x in b]
+    same = len(sa) == len(sb) and all(_same(x, y) for x, y in zip(sa, sb))
     return g("G-08", "pass" if same else "fail", "" if same else "process start times changed",
              [e for _, e in a + b])
 
@@ -175,24 +183,75 @@ def g09(ad, man, run):
     return g("G-09", "pass" if st.get("ok") else "fail", st.get("detail", ""), "ARCHIVE-CHECK.json")
 
 
+# time series judged by G-10: file prefix -> (time column, unit, group column, tail allowance in s)
+G10_SERIES = {"hostmon": ("t", "s", "host", 22.0), "client": ("t", "s", "host", 22.0), "os_poll": ("t", "s", None, 3.0),
+              "ch_metric_log": ("event_time", "ts", "node", 15.0)}
+G10_MIN_SPAN_S = 30.0
+
+
+def _epoch_s(vals, unit):
+    out = []
+    for v in vals:
+        if v is None:
+            continue
+        if unit == "ts":
+            out.append(v.timestamp() if hasattr(v, "timestamp") else float(v))
+        elif unit == "ns":
+            out.append(v / 1e9)
+        else:
+            out.append(float(v))
+    return out
+
+
 def g10(ad, man, run):
+    """Telemetry present: every time series covers the unit's wall-clock window in 1 s samples with < 1% missing
+    seconds (the last seconds before the unit end may still be in flight: CH log flush, 10 s sampler chunks).
+    Snapshot tables (parts, merges, query_log) have no cadence and are not judged."""
     files = glob.glob(os.path.join(ad, "telemetry", "*.parquet"))
     if not files:
         return None
     import pyarrow.parquet as pq
-    t0, t1 = man.get("wall_start_ns"), man.get("wall_end_ns")   # telemetry ts_ns is epoch (wall) time
-    worst = 0.0
+    t0, t1 = man.get("wall_start_ns"), man.get("wall_end_ns")   # epoch (wall) ns
+    if not t0 or not t1 or t1 <= t0:
+        return g("G-10", "n/a", "unit has no wall-clock window")
+    t0, t1 = t0 / 1e9, t1 / 1e9
+    if t1 - t0 < G10_MIN_SPAN_S:
+        return g("G-10", "n/a", "unit shorter than %.0f s" % G10_MIN_SPAN_S, "telemetry/")
+    worst, judged, per = 0.0, 0, {}
     for p in files:
-        tbl = pq.read_table(p)
-        ts = sorted(tbl.column("ts_ns").to_pylist())
-        iv = tbl.column("interval_s").to_pylist()[0] if "interval_s" in tbl.column_names else 1.0
-        if not ts or not t0 or not t1 or t1 <= t0:
+        base = os.path.basename(p)
+        names = pq.read_schema(p).names
+        spec = next((v for k, v in G10_SERIES.items() if base.startswith(k)), None)
+        if spec is None and "ts_ns" in names:
+            spec = ("ts_ns", "ns", None, 2.0)
+        if spec is None:
             continue
-        span = (t1 - t0) / 1e9
-        expected = max(1.0, span / iv)
-        covered = len([x for x in ts if t0 - 2e9 <= x <= t1 + 2e9])
-        worst = max(worst, max(0.0, 1.0 - covered / expected))
-    return g("G-10", "pass" if worst < 0.01 else "fail", "largest gap share %.2f%%" % (100 * worst), "telemetry/")
+        col, unit, grp, tail = spec
+        if col not in names:
+            continue
+        cols = [col] + ([grp] if grp and grp in names else [])
+        tbl = pq.read_table(p, columns=cols)
+        ts = _epoch_s(tbl.column(col).to_pylist(), unit)
+        groups = tbl.column(grp).to_pylist() if len(cols) > 1 else [None] * len(ts)
+        by = {}
+        for x, k in zip(ts, groups):
+            by.setdefault(k, []).append(x)
+        lo, hi = int(t0) + 3, int(t1 - tail)
+        expected = max(1, hi - lo)
+        for k, xs in by.items():
+            # samples per second of the window (a 1 s sampler drifts, so distinct seconds would under-count)
+            covered = min(expected, len([x for x in xs if lo <= x < hi]))
+            gap = max(0.0, 1.0 - covered / expected)
+            per["%s%s" % (base, ":" + str(k) if k else "")] = round(gap, 4)
+            worst = max(worst, gap)
+            judged += 1
+    if not judged:
+        return g("G-10", "fail", "no telemetry time series in telemetry/", "telemetry/")
+    if worst >= 0.01 and man.get("type") in RESTARTS:   # hosts and nodes are rebooted by design: gaps expected
+        return g("G-10", "warn", "largest gap share %.2f%% (nodes restarted by this test)" % (100 * worst),
+                 "telemetry/", gaps=per)
+    return g("G-10", "pass" if worst < 0.01 else "fail",
+             "largest gap share %.2f%% over %d series" % (100 * worst, judged), "telemetry/", gaps=per)
 
 
 def g12(ad, man, run):

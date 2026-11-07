@@ -50,7 +50,7 @@ def g14(env: dict, out_dir: str, expected: dict | None = None) -> dict:
     return _w(out_dir, "g14", {"gate": "G-14", "pass": ok, "expected": exp, "got": got})
 
 
-def g01(env: dict, out_dir: str, lock: dict | None = None) -> dict:
+def g01(env: dict, out_dir: str, lock: dict | None = None, system: str | None = None) -> dict:
     import boto3
 
     from ..backends.chhttp import ChHttp
@@ -69,9 +69,10 @@ def g01(env: dict, out_dir: str, lock: dict | None = None) -> dict:
            "ch_versions": sorted({v["version"] for v in ch.values()}),
            "ch_git_hashes": sorted({v["git_hash"] for v in ch.values()})}
     problems = []
-    if ds.get("Processing"):
+    os_side = system in (None, "os", "both")    # a CH unit is not affected by OS-OPT domain processing
+    if os_side and ds.get("Processing"):
         problems.append("domain processing")
-    if sso.get("UpdateStatus") in ("PENDING_UPDATE", "IN_PROGRESS"):
+    if os_side and sso.get("UpdateStatus") in ("PENDING_UPDATE", "IN_PROGRESS"):
         problems.append(f"service update {sso.get('UpdateStatus')}")
     if len(cur["ch_versions"]) != 1 or cur["ch_versions"][0] != env["ch"]["version"]:
         problems.append(f"ClickHouse versions {cur['ch_versions']} != {env['ch']['version']}")

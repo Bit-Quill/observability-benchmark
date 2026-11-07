@@ -48,7 +48,7 @@ def run(env: dict, test_id: str, system: str, params: dict, out_dir: str) -> dic
         return run_hook(env, test_id, system, params, out_dir)
     from . import compat
     if test_id == "G-01":
-        r = compat.g01(env, out_dir, params.get("lock") or _g01_baseline(out_dir))
+        r = compat.g01(env, out_dir, params.get("lock") or _g01_baseline(out_dir), system=system)
         _g01_baseline(out_dir, r)
     elif test_id == "G-11":
         r = compat.g11(env, out_dir)

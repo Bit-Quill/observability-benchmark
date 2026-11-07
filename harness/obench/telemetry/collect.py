@@ -165,7 +165,8 @@ class EngTelemetry:
         import boto3
         time.sleep(settle_s)   # the sampler uploads each closed 10 s chunk
         s3 = boto3.client("s3", region_name=self.env["region"])
-        prefix = f"runs/{self.env['run_id']}/hostmon/"
+        # the hosts upload under the deployment's run id; the conductor's lane env carries its own run id
+        prefix = f"runs/{self.env.get('deploy_run_id') or self.env['run_id']}/hostmon/"
         rows, cov = [], {}
         for page in s3.get_paginator("list_objects_v2").paginate(Bucket=self.env["bucket"], Prefix=prefix):
             for o in page.get("Contents", []):
@@ -189,6 +190,11 @@ class EngTelemetry:
             keys = sorted({k for r in rows for k in r})
             t = pa.table({k: [r.get(k) for r in rows] for k in keys})
             pq.write_table(t, self.dir / "hostmon.parquet", compression="zstd")
+            clients = {c.get("name") for c in self.env.get("clients") or [] if isinstance(c, dict)}
+            for name in sorted(clients & set(cov)):        # G-06 reads client*.parquet (cpu_pct per sample)
+                sub = [r for r in rows if r.get("host") == name]
+                pq.write_table(pa.table({k: [r.get(k) for r in sub] for k in keys}),
+                               self.dir / f"client-{name}.parquet", compression="zstd")
         return {"samples": cov, "expected_per_host": int(self.t1 - self.t0)}
 
 
