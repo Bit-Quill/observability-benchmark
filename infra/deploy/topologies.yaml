@@ -59,3 +59,22 @@ headline:
     root_gb: 400
   loader: {os_procs: 24, ch_procs: 6}
   prices: {os_node: 1.602, os_master: 0.14, ch_node: 0.9425, client: 1.156}
+exp:
+  description: small stack for load experiments (bulk latency, translog, snapshot and backup checks) on tier S
+  os:
+    instance_type: or2.xlarge.search
+    count: 3
+    masters: {instance_type: m7g.large.search, count: 3}
+    ebs: {gb: 100, iops: 3000, throughput: 125}
+    replicas: 0
+  ch:
+    instance_type: r8g.large
+    count: 3
+    root_gb: 20
+    data: {gb: 100, iops: 3000, throughput: 125}
+  clients:
+    instance_type: c7g.4xlarge
+    count: 1
+    root_gb: 80
+  loader: {os_procs: 8, ch_procs: 3}
+  prices: {os_node: 0.4005, os_master: 0.14, ch_node: 0.1178, client: 0.578}
