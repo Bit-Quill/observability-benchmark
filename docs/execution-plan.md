@@ -2,8 +2,8 @@
 
 Schedule in relative working days (Day 1..18). Two parallel tracks: **Track A** (harness, driver, ClickHouse side,
 report) and **Track B** (infrastructure, data generation, OS-OPT side, cost). T1 tuning follows the procedure in
-test-plan section 6: each system is tuned by the track that did not build its loader, and the other track reviews the
-change log.
+test-plan section 6: the candidates and the selection rule are committed first, the campaign engine runs the trials
+and applies the rule (D-62, D-63).
 
 ## 1. Phases and exit criteria
 
@@ -12,7 +12,7 @@ change log.
 | P0 Pilot (done) | 1-3 | pilot E1-E9 (functional only, [pilot report](pilot/pilot-report.md)), probe-set status per query, XS/S samples | every pilot result applied to the plan (test plan v0.3) |
 | P1 Setup | 4-6 | generator v0.2 (body formats, pod churn, suite Q attributes, invariants), E10 suite Q and catalog probe on tier S, harness on tier S, tier M generated with manifest, CDK stacks for the full topology, plan v1.0 | every catalog query verified, fixed or moved to TC-CAP-01 in E10; full dry run on tier S passes all gates; plan hash written to `versions.lock.json` |
 | P2 Headline runs (T0) | 7-10 | rehearsal round on the first stack (not scored, D-55); full-size TC-ING-01 loader sweep on its own stack (D-50); 3 T0 rounds in parallel on 3 fresh stacks at the frozen loader setting (D-52), all through the campaign engine (D-53); TC-SER-03 not run, because G-16 failed on the tested build (D-43) | loader setting frozen with its evidence; 3 valid rounds per test case on stacks with the same service software (test-plan section 15) |
-| P3 Tuning and T1 runs | 11-14 | T1 change logs, 2 T1 rounds, re-runs of invalid units | both T1 change logs complete and cross-reviewed before the first T1 round |
+| P3 Tuning and T1 runs | 11-14 | T1 trials, frozen selection record, 2 T1 rounds, re-runs of invalid units | selection record frozen by the rule before the first T1 round |
 | P4 Final run | 15 | fresh-deploy reproduction of one T0 round from the reproducibility package | results inside the rounds 1-3 CIs, or the difference reported |
 | P5 Report | 16-17 | report, reproducibility package, whitepaper draft | every number traces to an archived raw file |
 | P6 Teardown | 18 | archive verified, run stacks deleted | `ARCHIVE-CHECK.json` ok; no tagged resource left running |
@@ -29,9 +29,9 @@ change log.
 | 8 | T0 rounds 1-2, gate review | T0 rounds 1-2, storage and cost tables |
 | 9 | report on T0 round 1 data, reproducibility package skeleton | T0 round 3 with TC-SOAK-01 and TC-LIM-01 (unattended, conductor); deploy the cold-test domain and load M |
 | 10 | TC-SER-03 on CH (headline cluster, after T0 round 3) | TC-SER-03 on the cold-test domain, then delete it; re-runs of invalid units |
-| 11 | T1 time box: OS-OPT (1 day) | T1 time box: CH (1 day) |
-| 12 | cross-review of T1 logs; T1 round 1 | T1 round 1 |
-| 13 | T1 round 2 | re-runs; optional TC-SCL-01 if budget allows |
+| 11 | T1 trials on the rehearsal stack (engine, unattended) | same stack: CH side of each slot |
+| 12 | T1 rounds 1 and 2 in parallel at the frozen selection | T1 rounds 1 and 2 |
+| 13 | re-runs of invalid T1 units | re-runs; optional TC-SCL-01 if budget allows |
 | 14 | tabulation, CIs, gates summary | archive check; prepare final-run deploy |
 | 15 | **final run**: fresh deploy from the package, one T0 round | same, then teardown of the run stack after the archive check |
 | 16-17 | report v1 with final numbers | whitepaper numbers cross-check against the report |
@@ -40,8 +40,9 @@ change log.
 Campaign schedule (supersedes days 6-10 and 15 where they differ): the campaign spec `campaigns/headline-v1.yaml`
 holds the order. The sweep stack runs about 5 h (OS-OPT then CH, 4 or more steps of about 15 min each); the three
 round stacks deploy, verify the dataset and wait for the frozen setting meanwhile, then run their rounds at the same
-time (about 17-20 h each). The reproduction round follows the three rounds on a fresh stack; the T1 time box uses the
-rehearsal stack after its round 1, and the two T1 rounds run in parallel on two fresh stacks. There is no cold-test
+time (about 17-20 h each). The reproduction round follows the three rounds on a fresh stack; the T1 tuning job uses the
+rehearsal stack after its round 1 (4 trial slots back to back, about 22 h, then teardown), and the two T1 rounds run in
+parallel on two fresh stacks once the selection is frozen. There is no cold-test
 domain and no TC-SER-03 on days 9-10 (D-43).
 
 ## 3. Dependencies
@@ -52,7 +53,7 @@ domain and no TC-SER-03 on days 9-10 (D-43).
 | First timed unit (P2) | G-01 (service software pinned), G-02 on S and M, G-03 identity check, G-17 invariants, G-18 suite Q source, E10 complete, TC-ENV and TC-CAL pass |
 | Cold test TC-SER-03 (P2) | G-16 passed in P1 (not met on the tested build, D-43); the 12 cold queries fixed in plan v1.0 |
 | Load M in every round | tier M generated once and verified against its SHA-256 manifest |
-| T1 rounds (P3) | T0 rounds complete; both T1 change logs reviewed |
+| T1 rounds (P3) | T1 selection record frozen by the `tune` job |
 | Final run (P4) | reproducibility package complete (lock file, generator and seed, catalog, harness, instructions) |
 | Teardown (P6) | `ARCHIVE-CHECK.json` ok for every unit |
 
