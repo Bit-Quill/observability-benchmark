@@ -370,6 +370,34 @@ def test_capacity_failure_requeues_without_spending_the_retry(eng):
     assert js["phase"] == "deploying" and js["account"] == "a"
 
 
+def test_report_merge_and_campaign_page(tmp_path):
+    from obench import cli
+    from obench.report.campaign import merge
+    runs = [{"suites": {"S": {"geomean": 0.5}, "A": {"geomean": 2.0}}, "overall": {"geomean": 1.0},
+             "per_query": {"S1": {"ratio": 0.5}}, "ingest": {"os": {"rows_per_s": 100.0}, "ch": {"rows_per_s": 400.0}}},
+            {"suites": {"S": {"geomean": 0.8}, "A": {"geomean": 2.0}}, "overall": {"geomean": 1.0},
+             "per_query": {"S1": {"ratio": 0.8}, "S2": {"ratio": 1.0}},
+             "ingest": {"os": {"rows_per_s": 120.0}, "ch": {"rows_per_s": 380.0}}}]
+    mg = merge(runs)
+    assert abs(mg["suites"]["S"]["geomean"] - (0.5 * 0.8) ** 0.5) < 1e-9
+    assert abs(mg["suites"]["S"]["spread"] - 1.6) < 1e-9 and mg["suites"]["A"]["spread"] == 1.0
+    assert mg["queries"]["S2"]["n"] == 1 and mg["queries"]["S2"]["spread"] is None
+    assert abs(mg["ingest"]["ratio_os_over_ch"] - 110.0 / 390.0) < 1e-9
+    # end to end on two fake one-round runs and a fake rehearsal
+    plan = str(ROOT / "plans" / "smoke-S.yaml")
+    rr = str(tmp_path / "runs")
+    for rid in ("s1", "s2", "reh"):
+        assert cli.main(["run", "--plan", plan, "--env", "fake", "--runs", rr, "--run-id", rid,
+                         "--only", "TC-ING-01,TC-SER-01", "--query", "S1,S3,A1"]) == 0
+    out = tmp_path / "camp"
+    assert cli.main(["report", "--campaign", rr + "/s1", rr + "/s2", "--rehearsal", rr + "/reh", "--out",
+                     str(out)]) == 0
+    page = (out / "index.html").read_text()
+    assert "Rehearsal (not scored)" in page and "Across stacks" in page
+    d = json.loads((out / "campaign-report.json").read_text())
+    assert len(d["runs"]) == 2 and d["rehearsal"]["run_id"] == "reh"
+
+
 def test_state_survives_restart(eng):
     j = eng.spec.job("t0-r1")
     eng.step(j)
