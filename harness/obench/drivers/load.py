@@ -1,0 +1,367 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Open-loop executors: TC-CON-01..04 rate sweeps, TC-MIX-01 queries under ingest, TC-FRS-01 freshness, TC-DSH-01
+dashboards, TC-ALR-01 alert rules, TC-ISO-01 heavy-query isolation, TC-SOAK-01 soak."""
+from __future__ import annotations
+
+import math
+import random
+
+import numpy as np
+
+from .. import backends, render, stats
+from ..render import parse_duration
+from .common import ClosedStream, Item, poisson_items, run_open_loop, step_stats, weighted_hot_median_s
+
+
+class NeedInput(RuntimeError):
+    pass
+
+
+def _mix(ctx, name):
+    try:
+        return ctx.cat.mixes[name]
+    except KeyError:
+        raise NeedInput("mix %s is not in mixes.yaml" % name) from None
+
+
+def _rows(ctx):
+    return ctx.rq.rows
+
+
+def _capacity(ctx, p, weights):
+    if p.get("capacity_rps"):
+        return float(p["capacity_rps"]), "plan capacity_rps"
+    cap = p.get("capacity") or {}
+    src = cap.get("from", "TC-SER-01")
+    ser = ctx.result_of(src, ctx.system)
+    m = weighted_hot_median_s(ser, weights)
+    if not m:
+        raise NeedInput("no capacity estimate: %s of round %d on %s has no medians for the mix (run it first or set "
+                        "capacity_rps)" % (src, ctx.round, ctx.system))
+    w = float(cap.get("workers", 64))
+    return w / m, "%s: %g workers / weighted hot median %.1f ms" % (src, w, m * 1000)
+
+
+def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
+    warm, meas = ctx.scale(p.get("warmup_s", 60)), ctx.scale(p.get("measure_s", 180))
+    items = poisson_items(ctx, weights, rate, meas, warm, rc, step, ctx.seed("arrivals", step, seed_salt))
+    shift = len(ctx.rq.rows)
+    info = run_open_loop(ctx, be, items, float(p.get("timeout_s", 30)), int(p.get("workers", 256)), warm + meas)
+    s = step_stats(ctx.rq.rows[shift:], step, meas)
+    s.update(offered_rps=rate, max_inflight=info["max_inflight"],
+             lag_p99_ms=float(np.percentile(info["lateness_ms"], 99)) if info["lateness_ms"] else 0.0)
+    return s
+
+
+def sweep_core(ctx, be, p, rc, prefix=""):
+    m = _mix(ctx, p["mix"])
+    weights = m["weights"]
+    slo = float((m.get("slo") or {}).get("p99_ms", p.get("slo_p99_ms", 1000)))
+    max_err = float((m.get("slo") or {}).get("max_error_rate", p.get("max_error_rate", 0.001)))
+    est, how = _capacity(ctx, p, weights)
+    steps, order = [], []
+    for pct in p.get("steps_pct") or [10, 25, 40, 55, 70, 85, 100, 120, 150]:
+        name = "%s%d%%" % (prefix, pct)
+        order.append(name)
+        steps.append(_one_step(ctx, be, weights, est * pct / 100.0, p, rc, name))
+    reading = stats.sweep_reading(steps, slo, max_err)
+    best = (reading.get("best") or {}).get("step")
+    reps = int(p.get("knee_repeats", 3))
+    if best and reps > 1:
+        rate = next(s["offered_rps"] for s in steps if s["step"] == best)
+        for k in range(reps - 1):
+            s = _one_step(ctx, be, weights, rate, p, rc, best, seed_salt="repeat%d" % (k + 1))
+            s["repeat"] = k + 1
+            steps.append(s)
+        reading = stats.sweep_reading(steps, slo, max_err)
+    return {"mix": p["mix"], "slo_p99_ms": slo, "capacity_rps": est, "capacity_from": how, "steps": steps,
+            "step_order": order, "reading": reading, "lateness_limit_ms": float(p.get("lateness_ms", 5))}
+
+
+def run_sweep(ctx) -> dict:
+    r = sweep_core(ctx, ctx.backend(), ctx.params, ctx.rctx())
+    r["status"] = "ok"
+    return r
+
+
+def _lower_of(ctx, test_id, key_fn, what):
+    vals = {}
+    for s in ("os", "ch"):
+        r = ctx.result_of(test_id, s)
+        v = key_fn(r) if r else None
+        if v:
+            vals[s] = v
+    if not vals:
+        raise NeedInput("%s needs %s of round %d (%s)" % (ctx.test_id, test_id, ctx.round, what))
+    return min(vals.values()), vals
+
+
+def _knee(r):
+    """Max rate at SLO; when no step met the SLO, the achieved rate of the lowest step (stated in the result)."""
+    v = (r.get("reading") or {}).get("max_rate_at_slo")
+    if v:
+        return v
+    steps = [s for s in r.get("steps", []) if not s.get("repeat")]
+    return steps[0]["achieved_rps"] if steps and steps[0].get("achieved_rps") else None
+
+
+def _ingest_rate(r):
+    return r.get("rows_per_s") or None
+
+
+def _target_rate(ctx, p):
+    if p.get("rate_rps"):
+        return float(p["rate_rps"]), {"plan": p["rate_rps"]}
+    low, vals = _lower_of(ctx, p.get("rate_from", "TC-CON-01"), _knee, "the knee of both systems")
+    return float(p.get("rate_fraction", 0.5)) * low, vals
+
+
+def _ingest_target(ctx, p):
+    if p.get("ingest_rows_s"):
+        return float(p["ingest_rows_s"]), {"plan": p["ingest_rows_s"]}
+    low, vals = _lower_of(ctx, p.get("ingest_from", "TC-ING-01"), _ingest_rate, "the ingest rate of both systems")
+    return float(p.get("ingest_fraction", 0.5)) * low, vals
+
+
+def run_under_ingest(ctx) -> dict:
+    p = ctx.params
+    rate, rate_src = _target_rate(ctx, p)
+    ing, ing_src = _ingest_target(ctx, p)
+    stream = backends.make_stream(ctx.env, ctx.system)
+    stream.start("logs", ing, ctx.ad)
+    try:
+        s = _one_step(ctx, ctx.backend(), _mix(ctx, p["mix"])["weights"], rate, p, ctx.rctx(), "under-ingest")
+    finally:
+        ist = stream.stop()
+    base = ctx.result_of(p.get("rate_from", "TC-CON-01"), ctx.system)
+    ref = None
+    if base:
+        cand = [x for x in base.get("steps", []) if x.get("offered_rps")]
+        if cand:
+            ref = min(cand, key=lambda x: abs(x["offered_rps"] - rate))
+    return {"status": "ok", "rate_rps": rate, "rate_inputs": rate_src, "ingest_rows_s": ing, "ingest_inputs": ing_src,
+            "step": s, "ingest": ist, "reference_step": ref, "step_order": ["under-ingest"],
+            "reading": {"best": {"step": "under-ingest"}}}
+
+
+def run_freshness(ctx) -> dict:
+    p = ctx.params
+    ing, ing_src = _ingest_target(ctx, p)
+    be = ctx.backend()
+    q = ctx.cat.get(ctx.step.queries[0] if ctx.step.queries else "FRS-MARKER")
+    rc = ctx.rctx()
+    stream = backends.make_stream(ctx.env, ctx.system)
+    stream.start("logs", ing, ctx.ad)
+    dur, per_s = ctx.scale(p.get("duration_s", 600)), float(p.get("markers_per_s", 1))
+    poll, give_up = float(p.get("poll_s", 0.25)), float(p.get("give_up_s", 120))
+    clock = ctx.clock
+    t0 = clock.now_ns()
+    pending, lags, lost = {}, {}, []
+    k = 0
+    tag = "obm%s%d" % (ctx.run.id.lower().replace("-", "")[-6:], ctx.round)
+    try:
+        while True:
+            now = clock.now_ns()
+            due = int((now - t0) / 1e9 * per_s) + 1
+            if (now - t0) / 1e9 < dur:
+                while k < due:
+                    mid = "%s%s%05d" % (tag, ctx.system, k)
+                    stream.marker("logs", mid, None)
+                    pending[mid] = clock.wall_s()
+                    k += 1
+            elif not pending:
+                break
+            for mid, ts in list(pending.items()):
+                lit = render.literals(q, ctx.round, 0, "probe", rc, extra={"marker": mid})
+                r = be.execute(render.render(q, be.system, be.lang, lit), timeout_s=float(p.get("timeout_s", 10)),
+                               query_id=ctx.qid_for(q.id, "marker", mid), capture=True)
+                ctx.rq.add(r, qid=q.id, query_id="marker:" + mid, purpose="marker", literal_key=mid)
+                if r.ok and r.rows and int(r.rows[0][0] or 0) > 0:
+                    lags[mid] = clock.wall_s() - ts
+                    del pending[mid]
+                elif clock.wall_s() - ts > give_up:
+                    lost.append(mid)
+                    del pending[mid]
+            clock.sleep(poll)
+    finally:
+        ist = stream.stop()
+    v = list(lags.values())
+    return {"status": "ok", "markers": k, "visible": len(v), "lost": len(lost), "lag_s": stats.summary(v),
+            "ingest_rows_s": ing, "ingest_inputs": ing_src, "ingest": ist, "poll_s": poll}
+
+
+def _dash_items(ctx, users, p, rc):
+    dash = ctx.cat.dashboards
+    names = p.get("dashboards") or [k for k in dash if isinstance(dash[k], list)]
+    refresh = ctx.scale(p.get("refresh_s", dash.get("refresh_s", 30)))
+    warm, meas = ctx.scale(p.get("warmup_s", 60)), ctx.scale(p.get("measure_s", 180))
+    rng = random.Random(ctx.seed("dash", users))
+    items, counters = [], {}
+    for u in range(users):
+        d = names[u % len(names)]
+        t = rng.uniform(0, refresh)
+        k = 0
+        while t < warm + meas:
+            for qid in dash[d]:
+                n = counters.get(qid, 0)
+                counters[qid] = n + 1
+                q = ctx.cat.get(qid)
+                items.append(Item(t=t, qid=qid, lit=render.literals(q, ctx.round, n, "sweep", rc),
+                                  purpose="warmup" if t < warm else "dash", i=n, step="u%d" % users,
+                                  stream="%s.u%d.r%d" % (d, u, k)))
+            t += refresh
+            k += 1
+    return items, warm + meas
+
+
+def _group_completion(rows, step):
+    by = {}
+    for r in rows:
+        if r["step"] != step or r["purpose"] != "dash":
+            continue
+        g = by.setdefault(r["stream"], {"t": r["t_sched_ns"], "end": 0, "ok": True})
+        g["end"] = max(g["end"], r["t_end_ns"])
+        g["ok"] &= r["status"] == "ok"
+    done = [(g["end"] - g["t"]) / 1e6 for g in by.values() if g["ok"]]
+    return done, sum(1 for g in by.values() if not g["ok"]), len(by)
+
+
+def run_dashboard(ctx) -> dict:
+    p = ctx.params
+    be, rc = ctx.backend(), ctx.rctx()
+    target = float(p.get("target_p99_ms", (ctx.cat.dashboards.get("target") or {}).get("dashboard_p99_ms", 2000)))
+    users_list = list(p.get("users") or ctx.cat.dashboards.get("users") or [10])
+    steps, order = [], []
+    k = 0
+    while k < len(users_list):
+        u = int(users_list[k])
+        items, dur = _dash_items(ctx, u, p, rc)
+        shift = len(ctx.rq.rows)
+        info = run_open_loop(ctx, be, items, float(p.get("timeout_s", 30)), int(p.get("workers", 1024)), dur)
+        done, failed, total = _group_completion(ctx.rq.rows[shift:], "u%d" % u)
+        s = stats.summary(done)
+        ok = bool(done) and s["p99"] <= target and failed == 0
+        steps.append({"step": "u%d" % u, "users": u, "refreshes": total, "failed": failed,
+                      "p50_ms": s.get("p50"), "p99_ms": s.get("p99"), "meets_target": ok,
+                      "max_inflight": info["max_inflight"]})
+        order.append("u%d" % u)
+        if k == len(users_list) - 1 and ok and p.get("extend_until_fail") and u * 2 <= int(p.get("max_users", 3200)):
+            users_list.append(u * 2)
+        k += 1
+    passing = [x["users"] for x in steps if x["meets_target"]]
+    best = max(passing) if passing else 0
+    return {"status": "ok", "target_p99_ms": target, "steps": steps, "step_order": order,
+            "max_users_at_target": best, "reading": {"best": {"step": "u%d" % best} if best else None}}
+
+
+def _alert_rules(ctx, n, p):
+    al = ctx.cat.alerts
+    tmpl = al.get("templates") or {}
+    wo = [q for q in (tmpl.get("window_only") or []) if q in ctx.step.queries or not ctx.step.queries]
+    ps = [q for q in (tmpl.get("per_service") or []) if q in ctx.step.queries or not ctx.step.queries]
+    services = ctx.rctx().pools.lists("service")["hot"]
+    base = [(q, None) for q in wo] + [(q, s) for q in ps for s in services]
+    period = ctx.scale(p.get("period_s", al.get("period_s", 60)))
+    rng = random.Random(ctx.seed("rules", n))
+    return [(base[k % len(base)][0], base[k % len(base)][1], rng.uniform(0, period)) for k in range(n)], period
+
+
+def run_alerts(ctx) -> dict:
+    p = ctx.params
+    be, rc = ctx.backend(), ctx.rctx()
+    target = float(p.get("target_p99_ms", (ctx.cat.alerts.get("target") or {}).get("p99_ms", 2000)))
+    win = p.get("window", "15m")
+    end = rc.dataset_end
+    steps, order = [], []
+    for n in p.get("rules") or ctx.cat.alerts.get("rules") or [250]:
+        rules_, period = _alert_rules(ctx, int(n), p)
+        warm, meas = ctx.scale(p.get("warmup_s", 60)), ctx.scale(p.get("measure_s", 180))
+        items = []
+        for k, (qid, svc, phase) in enumerate(rules_):
+            q = ctx.cat.get(qid)
+            j, t = 0, phase
+            while t < warm + meas:
+                t1 = end - 3600 + int(t)        # each evaluation reads the 15 minutes ending at its own time
+                lit = render.literals(q, ctx.round, j, "sweep", rc, window=win, t1_epoch=min(t1, end),
+                                      extra={"service": svc} if svc else None)
+                items.append(Item(t=t, qid=qid, lit=lit, purpose="warmup" if t < warm else "alert", i=j,
+                                  step="n%d" % n, stream="rule%d" % k))
+                t += period
+                j += 1
+        shift = len(ctx.rq.rows)
+        info = run_open_loop(ctx, be, items, float(p.get("timeout_s", 30)), int(p.get("workers", 512)), warm + meas)
+        rows = [r for r in ctx.rq.rows[shift:] if r["purpose"] == "alert"]
+        lat = [r["latency_corr_ms"] for r in rows if r["status"] == "ok"]
+        missed = sum(1 for r in rows if r["status"] != "ok" or r["latency_corr_ms"] > period * 1000)
+        errs = sum(1 for r in rows if r["status"] != "ok")
+        s = stats.summary(lat)
+        er = errs / len(rows) if rows else 0.0
+        ok = bool(lat) and s["p99"] <= target and missed == 0
+        steps.append({"step": "n%d" % n, "rules": int(n), "evaluations": len(rows), "eval_per_s": len(rows) / meas,
+                      "p50_ms": s.get("p50"), "p99_ms": s.get("p99"), "missed": missed, "error_rate": er,
+                      "meets_target": ok, "max_inflight": info["max_inflight"]})
+        order.append("n%d" % n)
+        if (s.get("p99") or 0) > float(p.get("stop_p99_ms", 10000)) or er > float(p.get("stop_error_rate", 0.01)):
+            break
+    passing = [x["rules"] for x in steps if x["meets_target"]]
+    best = max(passing) if passing else 0
+    return {"status": "ok", "target_p99_ms": target, "steps": steps, "step_order": order, "max_rules_at_target": best,
+            "reading": {"best": {"step": "n%d" % best} if best else None}}
+
+
+def run_isolation(ctx) -> dict:
+    p = ctx.params
+    be, rc = ctx.backend(), ctx.rctx()
+    rate, src = _target_rate(ctx, p)
+    weights = _mix(ctx, p["mix"])["weights"]
+    heavy_ids = ctx.cat.resolve(p.get("heavy") or ["L6", "L7", "QB11"], ctx.plan.query_sets)
+    hw = p.get("heavy_window", "24h")
+    cases, order = [], []
+    for n in p.get("streams") or [0, 1, 4]:
+        name = "heavy%d" % n
+        warm, meas = ctx.scale(p.get("warmup_s", 30)), ctx.scale(p.get("measure_s", 180))
+        items = poisson_items(ctx, weights, rate, meas, warm, rc, name, ctx.seed("iso-arrivals"))
+        streams = []
+        for j in range(int(n)):
+            cyc = [(qid, render.literals(ctx.cat.get(qid), ctx.round, j * 100 + k, "hot", rc, window=hw))
+                   for k, qid in enumerate(heavy_ids * 4)]
+            streams.append(ClosedStream(name="heavy-%d" % j, items=cyc, timeout_s=float(p.get("heavy_timeout_s", 300))))
+        shift = len(ctx.rq.rows)
+        run_open_loop(ctx, be, items, float(p.get("timeout_s", 30)), int(p.get("workers", 256)), warm + meas, streams)
+        rows = ctx.rq.rows[shift:]
+        s = step_stats(rows, name, meas)
+        hv = [r for r in rows if r["stream"].startswith("heavy")]
+        s.update(streams=int(n), heavy_completed=sum(1 for r in hv if r["status"] == "ok"),
+                 heavy_errors=sum(1 for r in hv if r["status"] != "ok"))
+        cases.append(s)
+        order.append(name)
+    base = cases[0]["p99_ms"] if cases and cases[0]["streams"] == 0 else None
+    for c in cases:
+        c["p99_vs_alone"] = (c["p99_ms"] / base) if base and c["p99_ms"] == c["p99_ms"] else None
+    return {"status": "ok", "rate_rps": rate, "rate_inputs": src, "cases": cases, "step_order": order,
+            "reading": {"best": {"step": order[0]} if order else None}}
+
+
+def run_soak(ctx) -> dict:
+    p = ctx.params
+    be, rc = ctx.backend(), ctx.rctx()
+    rate, src = _target_rate(ctx, p)
+    dur, win = ctx.scale(p.get("duration_s", 7200)), ctx.scale(p.get("window_s", 600))
+    items = poisson_items(ctx, _mix(ctx, p["mix"])["weights"], rate, dur, 0.0, rc, "soak", ctx.seed("soak"))
+    t0 = ctx.clock.now_ns()
+    shift = len(ctx.rq.rows)
+    run_open_loop(ctx, be, items, float(p.get("timeout_s", 30)), int(p.get("workers", 256)), dur)
+    rows = ctx.rq.rows[shift:]
+    nwin = max(1, int(math.ceil(dur / win)))
+    wins = []
+    for k in range(nwin):
+        lo, hi = t0 + int(k * win * 1e9), t0 + int((k + 1) * win * 1e9)
+        rs = [r for r in rows if lo <= r["t_sched_ns"] < hi]
+        lat = [r["latency_corr_ms"] for r in rs if r["status"] == "ok"]
+        s = stats.summary(lat)
+        wins.append({"window": k, "requests": len(rs), "p99_ms": s.get("p99"), "p50_ms": s.get("p50"),
+                     "errors": sum(1 for r in rs if r["status"] != "ok")})
+    ys = [w["p99_ms"] for w in wins if w["p99_ms"] is not None]
+    slope = float(np.polyfit(range(len(ys)), ys, 1)[0]) if len(ys) > 1 else 0.0
+    return {"status": "ok", "rate_rps": rate, "rate_inputs": src, "windows": wins, "p99_trend_ms_per_window": slope,
+            "errors": sum(w["errors"] for w in wins), "step_order": ["soak"], "reading": {"best": {"step": "soak"}}}

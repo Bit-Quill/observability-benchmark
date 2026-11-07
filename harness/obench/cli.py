@@ -38,6 +38,7 @@ def load_env(spec: str | None) -> dict:
         return fake.fake_env()
     with open(spec, encoding="utf-8") as f:
         env = json.load(f)
+    env["_path"] = os.path.abspath(spec)
     if env.get("kind") == "fake":
         base = fake.fake_env()
         base.update(env)
