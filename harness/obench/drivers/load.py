@@ -67,6 +67,33 @@ def sweep_core(ctx, be, p, rc, prefix=""):
         order.append(name)
         steps.append(_one_step(ctx, be, weights, est * pct / 100.0, p, rc, name))
     reading = stats.sweep_reading(steps, slo, max_err)
+    # the capacity estimate comes from serial medians and can lie far above the engine's concurrency limit; when no
+    # step meets the SLO, add lower steps (half the lowest rate each time) until one does or the floor is reached,
+    # so every sweep finds the rate at which the SLO holds
+    pct = min(p.get("steps_pct") or [10])
+    extra = 0
+    while not reading.get("best") and extra < int(p.get("max_lower_steps", 6)) and \
+            est * pct / 200.0 >= float(p.get("min_rate_rps", 0.5)):
+        pct = pct / 2.0
+        name = "%s%g%%" % (prefix, pct)
+        order.insert(0, name)
+        steps.append(_one_step(ctx, be, weights, est * pct / 100.0, p, rc, name))
+        reading = stats.sweep_reading(steps, slo, max_err)
+        extra += 1
+    if extra and reading.get("best"):
+        # the knee lies between the passing step and the one above it (twice the rate): two bisection steps on a
+        # log scale narrow it to a factor of 2^(1/4)
+        lo, hi = pct, pct * 2.0
+        for _ in range(int(p.get("refine_steps", 2))):
+            mid = (lo * hi) ** 0.5
+            name = "%s%.3g%%" % (prefix, mid)
+            order.append(name)
+            s = _one_step(ctx, be, weights, est * mid / 100.0, p, rc, name)
+            steps.append(s)
+            ok = s["p99_ms"] <= slo and s["error_rate"] < max_err
+            lo, hi = (mid, hi) if ok else (lo, mid)
+        order.sort(key=lambda n: next((x["offered_rps"] for x in steps if x["step"] == n), 0))
+        reading = stats.sweep_reading(steps, slo, max_err)
     best = (reading.get("best") or {}).get("step")
     reps = int(p.get("knee_repeats", 3))
     if best and reps > 1:
@@ -103,7 +130,7 @@ def _knee(r):
     v = (r.get("reading") or {}).get("max_rate_at_slo")
     if v:
         return v
-    steps = [s for s in r.get("steps", []) if not s.get("repeat")]
+    steps = sorted((s for s in r.get("steps", []) if not s.get("repeat")), key=lambda s: s.get("offered_rps") or 0)
     return steps[0]["achieved_rps"] if steps and steps[0].get("achieved_rps") else None
 
 
