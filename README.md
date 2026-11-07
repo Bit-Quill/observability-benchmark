@@ -41,6 +41,36 @@ it. The pilot recorded no performance numbers.
 | `harness/` | `obench` CLI, conductor, driver, loaders, telemetry (to be built, design.md) |
 | `report/` | report builder (to be built; same HTML pattern as the mock report) |
 | `tools/mockup/` | generator of the mock report |
+| `deploy/` | one-command environment (`up.sh`, `down.sh`) and Mission Control deploy and allowlist scripts |
+| `mission-control/` | Mission Control dashboard app (React, Cloudscape) and its gate checks |
+
+## Quick start (one command)
+
+From a clean checkout, with one AWS profile for the target account (us-west-2), the AWS CLI v2, python3, ssh and
+curl:
+
+```
+./deploy/up.sh --profile P --campaign-id <id> --spec campaigns/smoke-v1.yaml --ssh-cidr <your /32> \
+    --dataset-from s3://<bucket>/datasets/S/<seed>/ [--allow-cidr <browser /32>]
+./deploy/down.sh --profile P --campaign-id <id>
+```
+
+`up` checks the account, AZ ID and vCPU quota, creates the data bucket and the controller, copies the dataset
+(every file checked against its manifest), deploys Mission Control (below) and starts the campaign engine on the
+spec. It prints the dashboard URL and the command that reads the dashboard password; scripts never print the
+password. Bindings and keys stay in the operator's state directory (`~/.obench/<id>` by default), never in the
+repository. `down` stops the engine, tears down and verifies every stack the engine deployed, removes everything
+`up` created and fails unless every campaign resource answers not-found. Both commands can be rerun.
+
+### Mission Control
+
+A read-only dashboard of the campaign: jobs on a timeline, per-job phases, guards and hashes, loading, resources,
+interim results, sweeps, tuning records, events and each job's reproducibility record. Access needs both an
+allowlisted source address (`AllowedCidrs`, IPv4 /24 to /32, no default) and HTTP Basic credentials. A publisher
+on the controller writes precomputed JSON to a private bucket; it never contacts the engine, a system under test
+or a load client. `deploy/mc-up.sh` proves the gate denies before it uploads anything (`mission-control/verify.sh`);
+`deploy/mc-allow.sh --cidrs-file F` changes the allowlist and runs the checks again. Template:
+`infra/mission-control/template.yaml`; app: `mission-control/`; decisions D-64 to D-67.
 
 ## How to reproduce
 
