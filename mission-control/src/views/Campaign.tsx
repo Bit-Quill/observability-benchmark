@@ -96,7 +96,7 @@ export function CampaignView() {
             { id: "id", header: "Job", cell: (j: Doc) => <Link href={`#/job/${encodeURIComponent(j.id)}`}>{j.id}</Link> },
             { id: "kind", header: "Kind", cell: (j: Doc) => `${j.kind}${j.scored === false ? " (not scored)" : ""}` },
             { id: "stack", header: "Stack / account", cell: (j: Doc) => `${j.stack || "-"} / ${j.account || "-"}` },
-            { id: "phase", header: "Phase", cell: (j: Doc) => <><Phase p={j.phase} />{j.note ? <Box variant="small">{String(j.note).slice(0, 160)}</Box> : null}</> },
+            { id: "phase", header: "Phase", cell: (j: Doc) => <><Phase p={j.phase} />{j.note ? <Box variant="small" display="block">{String(j.note).slice(0, 160)}</Box> : null}</> },
             { id: "cur", header: "Current unit", cell: (j: Doc) => j.current || "-" },
             { id: "units", header: "Units", cell: (j: Doc) => j.units ? <ProgressBar value={(100 * (j.units_done || 0)) / j.units} additionalInfo={`${j.units_done || 0} of ${j.units}${(j.failed_units || []).length ? `, ${j.failed_units.length} failed` : ""}`} /> : "-" },
             { id: "eta", header: "ETA (Vancouver time)", cell: (j: Doc) => j.eta_utc ? <T v={j.eta_utc} /> : "-" },
