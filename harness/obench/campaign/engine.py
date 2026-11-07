@@ -381,6 +381,8 @@ class Engine:
             self.set_phase(job.id, "running", "adopted %s, stop after round %s" % (run, job.params.get(
                 "stop_after_round")))
             self.event(job.id, "job_started", "adopted running stack %s (rehearsal)" % run)
+        if run not in self.state["stacks"]:
+            self.record_stack(run, sb["account"])
         cr = sb.get("conductor_run", run)
         st = self.remote_json(env, "~/runs/%s/state.json" % cr)
         if st is None:
@@ -514,6 +516,8 @@ class Engine:
             rc = self.bg_rc(js["deploy"])
             if env_p.exists():
                 js["hosts_visible"] = bool(json.loads(env_p.read_text()).get("clients"))
+                if js["hosts_visible"] and run not in self.state["stacks"]:
+                    self.record_stack(run, js["account"])
             if rc is None:
                 return
             if rc == 0:
@@ -956,7 +960,13 @@ def summarize_conductor(st: dict) -> dict:
     steps = st.get("steps", [])
     done = [s for s in steps if s["status"] in ("done", "skipped", "invalid")]
     failed = [u["unit"] for s in steps for u in (s.get("units_result") or []) if u["status"] in ("failed", "invalid")]
-    return {"state": st.get("state"), "current": st.get("current"), "halted": st.get("halted"),
+    rounds = {}
+    for s in steps:
+        r = rounds.setdefault(str(s["round"]), [0, 0])
+        r[1] += len(s.get("units") or [])
+        if s in done:
+            r[0] += len(s.get("units") or [])
+    return {"state": st.get("state"), "current": st.get("current"), "halted": st.get("halted"), "rounds": rounds,
             "steps_done": len(done), "steps": len(steps),
             "units_done": sum(len(s.get("units") or []) for s in done),
             "units": sum(len(s.get("units") or []) for s in steps), "failed_units": failed,
