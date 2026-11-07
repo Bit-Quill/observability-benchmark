@@ -9,7 +9,7 @@ import Popover from "@cloudscape-design/components/popover";
 import { ago, Doc, num, toDate, useDoc, utc, van } from "./data";
 import { Panel, Sel } from "./views/Panel";
 import { Gantt } from "./views/Gantt";
-import { Matrix } from "./views/Matrix";
+import { columns, Matrix } from "./views/Matrix";
 
 applyDensity(Density.Compact);
 
@@ -32,7 +32,8 @@ function Strip({ c, now }: { c: Doc | null; now: number }) {
   const tw = w.reduce((a, x) => a + x.w, 0) || 1;
   const pct = (100 * w.reduce((a, x) => a + x.w * x.p, 0)) / tw;
   const etas = jobs.map((j) => ({ id: j.id, t: toDate(j.eta_utc)?.getTime() })).filter((x) => x.t) as { id: string; t: number }[];
-  const last = etas.sort((a, b) => b.t - a.t)[0];
+  const cp: Doc = c.campaign_eta || {};
+  const cpT = toDate(cp.eta_utc)?.getTime();
   const counts: Record<string, number> = {};
   for (const j of jobs) {
     const k = j.phase === "done" ? "done" : j.phase === "pending" ? "pending" : ["halted", "rejected", "failed_deploy", "teardown_unverified"].includes(j.phase) ? "halted" : "running";
@@ -53,13 +54,13 @@ function Strip({ c, now }: { c: Doc | null; now: number }) {
         <span><span className="k">progress</span><b>{pct.toFixed(1)}%</b></span>
       </Popover>
       <Popover triggerType="text" size="large" header="Campaign ETA (input for the final report complete)" content={<div className="mono">
-        {last ? `last job to finish: ${last.id}\n` : ""}{"critical path: the job with the latest ETA and the jobs it waits for\n"}
+        {`end of the critical path: ${(cp.path || []).join(" -> ") || "-"}\nbasis (${cp.job || "-"}): ${cp.basis || "-"}\n\n`}
         {etas.map((x) => `${x.id.padEnd(10)} ${van(x.t)}`).join("\n")}</div>}>
-        <span title={last ? utc(last.t) : ""}><span className="k">campaign ETA</span><b>{last ? `${van(last.t)}, ${rel(last.t - now)}` : "-"}</b><span className="k"> Vancouver time</span></span>
+        <span title={cpT ? `${utc(cpT)}; ${cp.basis || ""}` : ""}><span className="k">campaign ETA</span><b>{cpT ? `${van(cpT)}, ${rel(cpT - now)}` : "-"}</b><span className="k opt"> Vancouver time</span></span>
       </Popover>
-      <span><span className="k">running</span><b>{counts.running || 0}</b> <span className="k">halted</span><b className={counts.halted ? "bad" : ""}>{counts.halted || 0}</b> <span className="k">done</span><b>{counts.done || 0}</b> <span className="k">pending</span><b>{counts.pending || 0}</b></span>
-      <span title="deployed hours x on-demand list price (instances, domain nodes, controller)"><span className="k">spend</span><b>${num(c.spend_usd, 0)}</b> <span className="k">now</span>${num(rate, 2)}/h</span>
-      <span className={age > 600_000 || eage > 600_000 ? "warn" : ""} title={`publisher ${utc(gen)}; engine ${utc(eng)}`}>
+      <span className="opt"><span className="k">running</span><b>{counts.running || 0}</b> <span className="k">halted</span><b className={counts.halted ? "bad" : ""}>{counts.halted || 0}</b> <span className="k">done</span><b>{counts.done || 0}</b> <span className="k">pending</span><b>{counts.pending || 0}</b></span>
+      <span className="opt" title="deployed hours x on-demand list price (instances, domain nodes, controller)"><span className="k">spend</span><b>${num(c.spend_usd, 0)}</b> <span className="k">now</span>${num(rate, 2)}/h</span>
+      <span className={"opt " + (age > 600_000 || eage > 600_000 ? "warn" : "")} title={`publisher ${utc(gen)}; engine ${utc(eng)}`}>
         <span className="k">updated</span>{gen ? ago(age) : "never"}{eage > 600_000 ? " (engine status stale)" : ""}</span>
       <Popover triggerType="text" size="large" header="Open alerts (last 20)" content={<div className="ev">{alerts.slice().reverse().map((a, i) => <div key={i} title={a.text}>{van(a.t)} {a.job || "-"}: {a.text}</div>)}{!alerts.length && "none"}</div>}>
         <span><span className="k">alerts</span><b className={alerts.length ? "warn" : ""}>{alerts.length}</b></span>
@@ -82,6 +83,7 @@ export default function App() {
     return () => clearInterval(t);
   }, []);
   const pick = (s: Sel) => { setSel(s); setOpen(true); };
+  const cols = useMemo(() => columns(camp.data, results.data), [camp.data, results.data]);
   const ev: Doc[] = useMemo(() => [...(events.data?.events || [])].reverse().slice(0, 80), [events.data]);
   return (
     <AppLayout
@@ -92,7 +94,7 @@ export default function App() {
       onSplitPanelToggle={(e) => setOpen(e.detail.open)}
       splitPanelPreferences={{ position: "side" }}
       splitPanel={<SplitPanel header={sel ? sel.title : "Details"} hidePreferencesButton closeBehavior="collapse">
-        <Panel sel={sel} camp={camp.data} results={results.data} explain={explain.data} loading={loading.data} now={now} onPick={pick} />
+        <Panel sel={sel} cols={cols} camp={camp.data} results={results.data} explain={explain.data} loading={loading.data} now={now} />
       </SplitPanel>}
       content={
         <div className="mc">
@@ -101,7 +103,7 @@ export default function App() {
           <div className="sec">Jobs (phases so far, dashed = remaining estimate, blue line = now; click a row)</div>
           <Gantt jobs={camp.data?.jobs || []} now={now} onPick={pick} />
           <div className="sec">Tests x jobs (click a cell for the unit, a test name for its explanation)</div>
-          <Matrix camp={camp.data} results={results.data} explain={explain.data} sel={sel} onPick={pick} />
+          <Matrix cols={cols} explain={explain.data} sel={sel} onPick={pick} />
           <details>
             <summary className="sec">Events ({ev.length} newest)</summary>
             <div className="ev">{ev.map((e) => <div key={e.id} title={`${utc(e.t)} ${e.text}`}><span className={e.level === "alert" ? "warn" : "k"}>{van(e.t)}</span> {e.job || "-"} {e.kind}: {e.text}</div>)}</div>

@@ -31,10 +31,12 @@ from pathlib import Path
 
 import yaml
 
-try:  # installed as two files next to each other on the controller, or imported as a package in tests
+try:  # installed as files next to each other on the controller, or imported as a package in tests
     from obench.mc import explain as explain_mod
+    from obench.campaign import status as cstatus
 except ImportError:  # pragma: no cover
     import explain as explain_mod  # type: ignore
+    import campaign_status as cstatus  # type: ignore
 
 KEEP_S = 6 * 3600            # series window kept per host and metric
 RESULTS_EVERY_S = 300        # archived result folders change once per unit at most
@@ -121,7 +123,8 @@ def serial_summary(res: dict) -> dict:
 
 
 class Publisher:
-    def __init__(self, bindings: str, bucket: str, out: str | None = None, region: str | None = None):
+    def __init__(self, bindings: str, bucket: str, out: str | None = None, region: str | None = None,
+                 explain_static: str | None = None):
         self.bind = yaml.safe_load(open(bindings))
         self.home = Path(self.bind["home"])
         self.region = region or self.bind.get("region", "us-west-2")
@@ -135,6 +138,8 @@ class Publisher:
         self.last_key = {}        # (run, host) -> newest chunk key read
         self.results = {}         # run -> {"at": t, "units": {key: {...}}, "etags": {key: etag}, "state": {...}}
         self._explain_at = 0.0
+        self.explain_static = explain_static
+        self._totals = {}         # run -> {"os": docs, "ch": rows} of the round's load, from the dataset manifest
 
     def spec(self, campaign):
         """The campaign spec in the engine's code tree whose name matches the engine state (read-only)."""
@@ -151,8 +156,33 @@ class Publisher:
     def explain_doc(self, spec):
         plans = sorted({j.get("plan") for j in spec.get("jobs", []) if j.get("plan")})
         d = explain_mod.build(self.bind.get("src") or "", plans)
+        d["code"] = explain_mod.code_locations(Path(self.bind.get("src") or ""))
+        # the workloads-appendix records (tools/workloads_appendix.py --json, generated from the repository at
+        # deploy time): facts, conditions per plan, exact templates and rendered texts, answer previews
+        static = read_json(self.explain_static) if self.explain_static else None
+        if static:
+            d.update({k: static[k] for k in ("tests", "queries", "common", "test_plan", "envelope",
+                                             "request_record", "preview_label") if k in static})
+            d["source"] = static.get("generator")
+        d["samples"] = {"status": "pending data regeneration",
+                        "note": "Sample rows are shown once the regenerated datasets are published."}
         d["generated"] = iso()
         return d
+
+    @staticmethod
+    def job_cruns(jid, js, bind) -> list:
+        """Conductor runs of a job: (run id, label, extra). A tune job has one per trial slot; every other job its
+        current conductor run (a restarted job's earlier attempts are not shown)."""
+        if js.get("kind") == "tune":
+            out = []
+            for t in list(js.get("trials") or []) + ([js["current_trial"]] if js.get("current_trial") else []):
+                if t.get("conductor_run") and t["conductor_run"] not in [x[0] for x in out]:
+                    out.append((t["conductor_run"], "slot %s" % t.get("slot"),
+                                {"slot": t.get("slot"), "ids": t.get("ids"), "state": t.get("state"),
+                                 "failed": t.get("failed"), "skipped": t.get("skipped")}))
+            return out
+        cr = js.get("conductor_run") or (bind.get("stacks", {}).get(js.get("stack")) or {}).get("conductor_run")
+        return [(cr, "", {})] if cr else []
 
     # ---------------------------------------------------------------- AWS (read-only calls only)
     def session(self, acct_key):
@@ -217,6 +247,10 @@ class Publisher:
                 "code_commit": (rec or {}).get("code_commit"),
                 "manifest_sha256": ((rec or {}).get("dataset") or {}).get("manifest_sha256"),
                 "has_record": rec is not None,
+                "conductor_runs": [x[0] for x in self.job_cruns(jid, js, self.bind)],
+                "trials": [dict(x[2], conductor_run=x[0]) for x in self.job_cruns(jid, js, self.bind)]
+                if js.get("kind") == "tune" else None,
+                "run_started": js.get("run_started"),
             })
             jobs.append(j)
         spec = self.spec(status.get("campaign") or st.get("campaign"))
@@ -226,11 +260,88 @@ class Publisher:
             j["estimate_h"] = s.get("estimate_h") or spec.get("estimate_h")
             j["needs"] = list(s.get("needs") or []) + list(s.get("run_needs") or []) + list(s.get("loader_from") or [])
             j["plan"] = s.get("plan")
+        cp = self.etas(spec, st, jobs)
         return scrub({
             "campaign": status.get("campaign") or st.get("campaign"), "engine_checked": status.get("checked"),
+            "campaign_eta": cp,
             "spec_hash": st.get("spec_hash"), "spend_usd": status.get("spend_usd"), "stacks": status.get("stacks", []),
             "jobs": jobs, "alerts": status.get("alerts", []), "frozen": st.get("frozen", {}),
             "capacity": status.get("capacity"), "signals": st.get("signals", {}), "created": st.get("created")})
+
+    # ---------------------------------------------------------------- ETA (obench.campaign.status.eta)
+    def load_totals(self, run, acct, env, spec):
+        """OpenSearch documents and ClickHouse rows of one round's load, from the tier's dataset manifest in S3."""
+        if run in self._totals:
+            return self._totals[run]
+        ds = spec.get("dataset") or {}
+        pfx = (ds.get("tiers") or {}).get(ds.get("tier"))
+        tot = None
+        if pfx:
+            s3 = self.session(acct).client("s3")
+            m = json.loads(s3.get_object(Bucket=env.get("data_bucket") or env["bucket"],
+                                         Key=pfx.rstrip("/") + "/manifest.json")["Body"].read())
+            r = m.get("rows") or {}
+            # OpenSearch loads logs twice (the logs and qlogs layouts) and spans; ClickHouse logs and spans
+            tot = {"os": 2 * int(r.get("logs", 0)) + int(r.get("spans", 0)),
+                   "ch": int(r.get("logs", 0)) + int(r.get("spans", 0))}
+        self._totals[run] = tot
+        return tot
+
+    def ch_rate(self):
+        """ClickHouse rows/s at the frozen setting, from the sweep record."""
+        for p in sorted(glob.glob(str(self.home / "stacks" / "*" / "sweep" / "sweep-ch.json"))):
+            d = read_json(p) or {}
+            best = (d.get("setting") or {}).get("step") or d.get("best")
+            for x in d.get("steps") or []:
+                if x.get("step") == best and x.get("rows_per_s"):
+                    return float(x["rows_per_s"])
+        return 0.0
+
+    def measured(self, view, js, spec):
+        """Measured projection of a round whose current unit is the bulk load (OpenSearch loads first): the domain's
+        searchable documents against the load's total, at the rate of the last 15 minutes."""
+        c = js.get("conductor") or {}
+        run = js.get("run")
+        if view["kind"] not in cstatus.POST_LOAD_SHARE or "TC-ING-01" not in str(c.get("current") or "") or not run:
+            return None
+        env = read_json(self.home / "stacks" / run / "env.json")
+        docs = [p for p in (self.domain.get(run) or {}).get("SearchableDocuments") or [] if p[1] is not None]
+        if not env or len(docs) < 3:
+            return None
+        tot = self.load_totals(run, js.get("account") or env.get("account"), env, spec)
+        if not tot:
+            return None
+        recent = [p for p in docs if p[0] >= docs[-1][0] - 900]
+        rate = (recent[-1][1] - recent[0][1]) / max(1, recent[-1][0] - recent[0][0]) if len(recent) >= 2 else 0
+        left = max(0.0, tot["os"] - docs[-1][1])
+        if left <= tot["os"] * 0.001:
+            left, rate = 0.0, 1.0
+        return cstatus.load_projection(view, time.time(), left, rate, tot["ch"], self.ch_rate())
+
+    def etas(self, spec, st, jobs):
+        """ETA of every job with its basis, and the campaign ETA on the critical path (one rule with the engine)."""
+        sj = {j["id"]: j for j in spec.get("jobs", [])}
+        order = {k: i for i, k in enumerate(sj)}
+        now, etas, views = time.time(), {}, []
+        jobs.sort(key=lambda x: order.get(x["id"], 999))     # spec order: dependencies come first
+        for j in jobs:
+            v = cstatus.job_view(dict(sj.get(j["id"]) or {"id": j["id"], "kind": j.get("kind")}), spec)
+            views.append(v)
+            js = (st.get("jobs") or {}).get(j["id"]) or {}
+            try:
+                m = self.measured(v, js, spec)
+            except Exception:  # noqa: BLE001  no measured progress: the plan estimate stands
+                m = None
+            t, basis = cstatus.eta(v, js, now, etas, measured=m)
+            etas[j["id"]] = (t, basis)
+            j["eta_utc"] = iso(t) if t else None
+            j["eta_basis"] = basis
+            j.pop("eta_vancouver", None)
+            j["needs"] = v["deps"]
+        cp = cstatus.critical_path(views, etas)
+        cp["eta_utc"] = iso(cp["eta"]) if cp.get("eta") else None
+        cp.pop("eta", None)
+        return cp
 
     def events_doc(self, st):
         return {"events": scrub((st.get("events") or [])[-300:])}
@@ -335,22 +446,24 @@ class Publisher:
 
     # ---------------------------------------------------------------- archived results (S3 only)
     def poll_results(self, run, acct, env, st):
-        c = self.results.setdefault(run, {"at": 0, "units": {}, "etags": {}, "state": None, "crun": {}})
+        c = self.results.setdefault(run, {"at": 0, "units": {}, "etags": {}, "states": {}, "crun": {}, "runs": {}})
         if time.time() - c["at"] < RESULTS_EVERY_S:
             return
         c["at"] = time.time()
         s3 = self.session(acct).client("s3")
         bucket = env.get("data_bucket") or env["bucket"]
-        cruns = {}
+        pairs, runs = [], {}
         for jid, js in (st.get("jobs") or {}).items():
             if js.get("run") != run:
                 continue
-            cr = js.get("conductor_run") or (self.bind.get("stacks", {}).get(js.get("stack")) or {}).get(
-                "conductor_run")
-            if cr:
-                cruns[jid] = cr
-        c["crun"] = cruns
-        for jid, cr in cruns.items():
+            for cr, label, extra in self.job_cruns(jid, js, self.bind):
+                pairs.append((jid, cr))
+                runs[cr] = dict(extra, job=jid, label=label)
+        c["crun"] = {}
+        for jid, cr in pairs:
+            c["crun"].setdefault(jid, []).append(cr)
+        c["runs"] = runs
+        for jid, cr in pairs:
             pre = "runs/%s/conductor/%s/" % (run, cr)
             pg = s3.get_paginator("list_objects_v2")
             for page in pg.paginate(Bucket=bucket, Prefix=pre):
@@ -360,7 +473,7 @@ class Publisher:
                         if c["etags"].get(key) != o["ETag"]:
                             c["etags"][key] = o["ETag"]
                             try:
-                                c["state"] = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+                                c["states"][cr] = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
                             except ValueError:
                                 pass
                         continue
@@ -429,17 +542,20 @@ class Publisher:
         stacks = {}
         for run, c in self.results.items():
             # a restarted job gets a new conductor run id: show only the units of each job's current conductor run
-            cur = c.get("crun") or {}
-            units = sorted((u for u in c["units"].values() if cur.get(u["job"]) == u.get("crun")),
+            cur = {cr for crs in (c.get("crun") or {}).values() for cr in crs}
+            units = sorted((u for u in c["units"].values() if u.get("crun") in cur),
                            key=lambda u: (u["round"], u["test"], u["side"], u["attempt"]))
-            cst = c.get("state") or {}
-            steps = [{k: s.get(k) for k in ("key", "test", "round", "status", "started", "ended", "type", "phase",
-                                            "units", "units_result", "queries")}
-                     for s in cst.get("steps", [])]
+            runs = {}
+            for cr, meta in (c.get("runs") or {}).items():
+                cst = (c.get("states") or {}).get(cr) or {}
+                runs[cr] = dict(meta, conductor_state=cst.get("state"), halted=cst.get("halted"),
+                                steps=[{k: x.get(k) for k in ("key", "test", "round", "status", "started", "ended",
+                                                              "type", "phase", "units", "units_result")}
+                                       for x in cst.get("steps", [])])
             jobs = {j: (st["jobs"].get(j) or {}).get("phase") for j in c.get("crun", {})}
-            final = bool(jobs) and all(p == "done" for p in jobs.values()) and not cst.get("failed_units")
-            stacks[run] = {"jobs": jobs, "conductor_runs": c.get("crun"), "units": units, "steps": steps,
-                           "conductor_state": cst.get("state"), "interim": not final}
+            final = bool(jobs) and all(p == "done" for p in jobs.values())
+            stacks[run] = {"jobs": jobs, "conductor_runs": c.get("crun"), "runs": runs, "units": units,
+                           "interim": not final}
         sweeps = {}
         for p in sorted(glob.glob(str(self.home / "stacks" / "*" / "sweep" / "sweep-*.json"))):
             d = read_json(p)
@@ -526,10 +642,11 @@ def main(argv=None) -> int:
     ap.add_argument("--bindings", required=True)
     ap.add_argument("--bucket", default=os.environ.get("MC_BUCKET"))
     ap.add_argument("--out")
+    ap.add_argument("--explain-static", help="tools/workloads_appendix.py --json output")
     ap.add_argument("--interval", type=float, default=60)
     ap.add_argument("--once", action="store_true")
     a = ap.parse_args(argv)
-    p = Publisher(a.bindings, a.bucket, a.out)
+    p = Publisher(a.bindings, a.bucket, a.out, explain_static=a.explain_static)
     while True:
         t0 = time.time()
         try:

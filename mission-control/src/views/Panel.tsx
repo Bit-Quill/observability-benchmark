@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import CopyToClipboard from "@cloudscape-design/components/copy-to-clipboard";
 import ExpandableSection from "@cloudscape-design/components/expandable-section";
 import { Doc, EXPECTED, num, toDate, utc, van } from "../data";
-import { cellFor, typicalDuration } from "./Matrix";
+import { cellFor, Col, typicalDuration } from "./Matrix";
+import { Fence, Md } from "./Md";
 
-export type Sel = { kind: "unit" | "test" | "job"; job?: string; test?: string; side?: "os" | "ch"; title: string };
+export type Sel = { kind: "unit" | "test" | "job"; job?: string; col?: string; test?: string; side?: "os" | "ch"; title: string };
 
 function T({ v }: { v: any }) {
   return <span title={utc(v)}>{van(v)}</span>;
@@ -23,96 +23,133 @@ function KV({ rows }: { rows: [string, any][] }) {
   return <div className="kv">{rows.filter((r) => r[1] !== undefined && r[1] !== null && r[1] !== "").map(([k, v]) => [<span key={k + "k"}>{k}</span>, <span key={k + "v"}>{v}</span>])}</div>;
 }
 
-function Code({ label, text }: { label: string; text?: string }) {
-  if (!text) return null;
-  return (
-    <div>
-      <span className="k">{label}</span> <CopyToClipboard variant="inline" textToCopy={text} copySuccessText="copied" copyErrorText="copy failed" textToDisplay="copy" />
-      <div className="mono">{text.trim()}</div>
-    </div>
-  );
+function rate(pts: [number, number | null][], win = 900): number | null {
+  const p = pts.filter((x) => x[1] !== null) as [number, number][];
+  if (p.length < 2) return null;
+  const last = p[p.length - 1];
+  const first = p.find((x) => x[0] >= last[0] - win) || p[0];
+  return last[0] > first[0] ? (last[1] - first[1]) / (last[0] - first[0]) : null;
 }
 
-function queryIds(spec: any, explain: Doc, qsets: Doc | undefined): string[] {
-  if (!spec) return [];
-  if (Array.isArray(spec)) return spec;
-  if (spec === "all") return Object.keys(explain.queries || {}).filter((q) => !q.startsWith("LIM-") && !q.startsWith("FRS-"));
-  if (typeof spec === "string" && spec.startsWith("set:")) return qsets?.[spec.slice(4)] || [];
-  return [];
+function conditionText(c: Doc): string {
+  const parts: string[] = [];
+  if (c.tier) parts.push(`tier ${c.tier}`);
+  if (c.systems) parts.push(`on ${(c.systems as string[]).map((s) => (s === "os" ? "OpenSearch" : "ClickHouse")).join(" and ")}`);
+  if (c.rounds) parts.push(Array.isArray(c.rounds) ? `in round${c.rounds.length > 1 ? "s" : ""} ${c.rounds.join(", ")}` : String(c.rounds));
+  if (c.pending) parts.push("plan file pending");
+  if (c.plan === "T1 trial") parts.push("in every tune trial slot, at that slot's candidate settings");
+  return parts.join(", ");
+}
+
+function Query({ q, open }: { q: Doc; open?: boolean }) {
+  return (
+    <ExpandableSection variant="footer" headerText={`${q.id} ${q.title}`} defaultExpanded={open}>
+      <table className="qt md"><tbody>{(q.facts || []).map((f: string[], i: number) => <tr key={i}><td>{f[0]}</td><td><Md text={f[1]} /></td></tr>)}</tbody></table>
+      {q.limits?.length > 0 && <ul className="md-ul">{q.limits.map((x: string, i: number) => <li key={i}><Md text={x} /></li>)}</ul>}
+      <div className="sec">Templates (catalog {q.file})</div>
+      <Fence label="OpenSearch PPL" text={q.template?.ppl || ""} />
+      {q.template?.opensearch_sql && <Fence label="OpenSearch SQL" text={q.template.opensearch_sql} />}
+      <Fence label="ClickHouse SQL" text={q.template?.clickhouse_sql || ""} />
+      <div className="sec">Rendered for round {q.rendered?.round}, literal set {q.rendered?.literal_set}: {Object.entries(q.rendered?.literals || {}).map(([k, v]) => `${k}=${v}`).join(", ")}</div>
+      <Fence label="PPL sent to OpenSearch" text={q.rendered?.ppl || ""} />
+      {q.rendered?.opensearch_sql && <Fence label="OpenSearch SQL sent" text={q.rendered.opensearch_sql} />}
+      <Fence label={`ClickHouse SQL sent (database ${q.rendered?.clickhouse_database || ""})`} text={q.rendered?.clickhouse_sql || ""} />
+      <div className="sec">Response</div>
+      <Md text={q.answer_markdown} />
+    </ExpandableSection>
+  );
 }
 
 function TestPanel({ id, explain, camp }: { id: string; explain: Doc | null; camp: Doc | null }) {
   const t = explain?.tests?.[id];
-  if (!t) return <div>No explanation published yet for {id}.</div>;
+  const tp = explain?.test_plan?.[id];
+  const code = explain?.code?.[t?.type] || null;
   const commit = (camp?.jobs || []).map((j: Doc) => j.code_commit).find(Boolean);
-  const plans: [string, Doc][] = Object.entries(t.plans || {});
-  const qs = plans.length ? queryIds(plans[0][1].queries, explain!, plans[0][1].query_sets) : [];
+  if (!t && !tp) return <div>No explanation published for {id}.</div>;
+  const conds: Doc[] = t?.conditions || [];
+  const qs: string[] = t?.queries || [];
   return (
     <div>
-      <KV rows={[["test", `${t.id} ${t.title || ""}`], ["type / phase", `${t.type} / ${t.phase || "-"}`],
-        ["code", t.code ? `${t.code.path}:${t.code.line} (${t.code.function})${commit ? " at commit " + commit : ""}` : "-"],
+      <KV rows={[["test", `${id} ${t?.title || tp?.test || ""}`],
+        ["what it measures", tp ? <Md text={tp.metrics} /> : undefined],
+        ["procedure", tp ? <Md text={tp.procedure} /> : undefined],
+        ["tier (test plan)", tp?.tier],
+        ["type / phase", t ? `${t.type} / ${t.phase}` : undefined],
+        ["code", code ? `${code.path}:${code.line} (${code.function})${commit ? " at commit " + commit : ""}` : undefined],
         ["expected", id === "TC-SER-03" ? EXPECTED.cold : undefined]]} />
-      {plans.map(([name, p]) => (
-        <ExpandableSection key={name} headerText={`Conditions in ${name} (${p.file})`} defaultExpanded>
-          <KV rows={[["tier", p.tier], ["systems", (p.systems || []).join(", ")], ["rounds", p.rounds ? p.rounds.join(", ") : "every round"],
-            ["queries", typeof p.queries === "string" ? p.queries : (p.queries || []).join(", ")], ["halt rule", p.halt ? JSON.stringify(p.halt) : undefined]]} />
-          <div className="k">parameters (test, then plan defaults for its type)</div>
-          <div className="mono">{JSON.stringify(p.params || {}, null, 1)}{p.defaults ? "\n" + JSON.stringify(p.defaults, null, 1) : ""}</div>
-        </ExpandableSection>
-      ))}
-      <ExpandableSection headerText={`Queries (${qs.length})`} defaultExpanded={qs.length <= 6}>
-        {qs.map((q) => {
-          const d = explain?.queries?.[q];
-          if (!d) return <div key={q}>{q}: not in the catalog</div>;
-          return (
-            <ExpandableSection key={q} headerText={`${q} ${d.title || ""}`} variant="footer">
-              <KV rows={[["intent", d.intent], ["window", d.window], ["selectivity", d.selectivity], ["equivalence", d.equivalence ? JSON.stringify(d.equivalence) : undefined],
-                ["source", d.file], ["expected", q === "QA11" ? EXPECTED.QA11 : q === "QB11" ? EXPECTED.QB11 : undefined]]} />
-              <Code label="OpenSearch PPL" text={d.ppl} />
-              <Code label="OpenSearch SQL" text={d.opensearch_sql} />
-              <Code label="ClickHouse SQL" text={d.clickhouse_sql} />
-            </ExpandableSection>
-          );
-        })}
-        {qs.length > 0 && <div className="k">Literals (${"{t0}"}, ${"{t1}"} and the other ${"{...}"}) are bound per round from queries/catalog/params.yaml relative to the dataset's fixed end time.</div>}
+      <div className="sec">Conditions</div>
+      <ul className="md-ul">{conds.map((c, i) => (
+        <li key={i}><b>{c.plan}</b> ({c.file}): {conditionText(c)}{c.params && Object.keys(c.params).length ? <>; parameters <code className="ic">{JSON.stringify(c.params)}</code></> : ""}</li>
+      ))}</ul>
+      <div className="sec">Requests, checks and pass rule</div>
+      <Md text={t?.markdown} />
+      <ExpandableSection variant="footer" headerText="Checks around every unit (health, restart, row identity)">
+        <Md text={explain?.common?.["C.0"]?.markdown} />
       </ExpandableSection>
-      <ExpandableSection headerText="Example request and response">
-        <div className="k">OpenSearch</div><div className="mono">{JSON.stringify(explain?.request?.os, null, 1)}</div>
-        <div className="k">ClickHouse</div><div className="mono">{JSON.stringify(explain?.request?.ch, null, 1)}</div>
-        <div className="k">response</div><div>{explain?.response_note}</div>
+      <ExpandableSection variant="footer" headerText={`Queries (${qs.length})`} defaultExpanded={qs.length > 0 && qs.length <= 3}>
+        {qs.map((q) => explain?.queries?.[q] ? <Query key={q} q={explain.queries[q]} open={qs.length === 1} /> : <div key={q}>{q}</div>)}
+        {qs.length === 0 && <div className="k">This test sends no catalog query.</div>}
       </ExpandableSection>
-      <ExpandableSection headerText="Index and table schemas">
+      <ExpandableSection variant="footer" headerText="Request envelope and request record">
+        <Md text={explain?.envelope} />
+        <div className="k">Request record columns (requests.parquet, one row per request): {(explain?.request_record || []).join(", ")}</div>
+      </ExpandableSection>
+      <ExpandableSection variant="footer" headerText="Index and table schemas, sample rows">
         {Object.entries(explain?.schemas || {}).map(([k, v]) => <ExpandableSection key={k} headerText={k} variant="footer"><div className="mono">{String(v)}</div></ExpandableSection>)}
-        <div className="k">{explain?.samples?.note}</div>
+        <div className="k">Sample rows: {explain?.samples?.status || "pending data regeneration"}.</div>
       </ExpandableSection>
     </div>
   );
 }
 
-function UnitPanel({ sel, camp, results, loading, now }: { sel: Sel; camp: Doc | null; results: Doc | null; loading: Doc | null; now: number }) {
-  const j: Doc | undefined = (camp?.jobs || []).find((x: Doc) => x.id === sel.job);
-  if (!j) return <div>Job not found.</div>;
-  const c = cellFor(j, results, sel.test!, sel.side!, now);
+function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols: Col[]; camp: Doc | null; results: Doc | null; loading: Doc | null; now: number }) {
+  const col = cols.find((c) => c.key === sel.col);
+  if (!col) return <div>Run not found.</div>;
+  const j = col.job;
+  const c = cellFor(col, cols, sel.test!, sel.side!, now);
   const st = results?.stacks?.[j.stack] || {};
-  const res: Doc[] = (st.units || []).filter((u: Doc) => u.test === sel.test && (u.side === sel.side || u.side === "both"));
-  const other: Doc[] = (st.units || []).filter((u: Doc) => u.test === sel.test && u.side === (sel.side === "os" ? "ch" : "os"));
+  const mine = (st.units || []).filter((u: Doc) => u.crun === col.cr && u.test === sel.test);
+  const res: Doc[] = mine.filter((u: Doc) => u.side === sel.side || u.side === "both");
+  const other: Doc[] = mine.filter((u: Doc) => u.side === (sel.side === "os" ? "ch" : "os"));
   const s0 = c.steps[c.steps.length - 1];
-  const typ = typicalDuration(results, sel.test!);
-  const el = s0?.started ? ((s0.ended ? toDate(s0.ended)!.getTime() : now) - toDate(s0.started)!.getTime()) / 60000 : null;
+  const typ = typicalDuration(cols, sel.test!);
+  // a step that is still running has no start in the archived conductor state yet: it started when the step before it
+  // ended (steps run in order)
+  const idx = s0 ? col.steps.indexOf(s0) : -1;
+  const prevEnd = idx > 0 ? col.steps.slice(0, idx).map((x) => x.ended).filter(Boolean).pop() : null;
+  const startT = s0?.started || (c.status === "running" ? prevEnd || j.run_started : null) || res[0]?.at;
+  const startBasis = !s0?.started && c.status === "running" ? (prevEnd ? " or later (the latest archived end of an earlier step)" : " or later (the job's run start)") : "";
+  const endT = s0?.ended || (c.status !== "running" ? res[res.length - 1]?.at : null);
+  const el = startT ? ((endT ? toDate(endT)!.getTime() : now) - toDate(startT)!.getTime()) / 60000 : null;
   const latest = res[res.length - 1];
   const otherQ = other[other.length - 1]?.queries || {};
   const ld = loading?.stacks?.[j.stack];
+  const docs: [number, number | null][] = ld?.os_docs || [];
+  const r = rate(docs);
+  const isLoad = sel.test === "TC-ING-01";
   return (
     <div>
-      <KV rows={[["status", c.status + (st.interim ? " (interim, not final)" : "")], ["job / stack", `${j.id} / ${j.stack}`],
-        ["started", s0?.started ? <T v={s0.started} /> : "-"], ["ended", s0?.ended ? <T v={s0.ended} /> : (c.status === "running" ? "running" : "-")],
-        ["duration", el !== null ? `${el.toFixed(1)} min${typ ? ` (typical ${(typ / 60000).toFixed(1)} min)` : ""}` : "-"],
-        ["remaining (estimate)", c.status === "running" && typ && el !== null ? `${Math.max(0, typ / 60000 - el).toFixed(1)} min, basis: median of this test elsewhere` : undefined],
-        ["attempts", res.map((u) => `${u.attempt} ${u.status}`).join(", ") || "-"]]} />
-      <div className="k" style={{ marginTop: 4 }}>units and gates</div>
+      <KV rows={[["status", c.status + (st.interim ? " (interim, not final)" : "")], ["run", `${col.label} on ${j.stack}, conductor run ${col.cr}`],
+        ["started", startT ? <><T v={startT} />{startBasis}</> : "not started"], ["ended", endT ? <T v={endT} /> : (c.status === "running" ? "running" : "-")],
+        ["duration", el !== null ? `${el.toFixed(1)} min${typ ? ` (median of this test elsewhere ${(typ / 60000).toFixed(1)} min)` : ""}` : "-"],
+        ["remaining", c.status === "running" && !isLoad && typ && el !== null ? `${Math.max(0, typ / 60000 - el).toFixed(1)} min, basis: median duration of this test on the other runs` : undefined],
+        ["attempts", res.map((u) => `${u.attempt} ${u.status}`).join(", ") || "none archived yet"]]} />
+      {isLoad && c.status === "running" && (
+        <div className="box">
+          <div className="sec">Load in progress (OpenSearch loads first, then ClickHouse)</div>
+          <KV rows={[["OpenSearch documents", `${num(docs.slice(-1)[0]?.[1])} (domain, CloudWatch)`],
+            ["measured rate", r !== null ? `${num(r)} docs/s over the last 15 min` : "not measured yet"],
+            ["job ETA", j.eta_utc ? <T v={j.eta_utc} /> : "-"], ["ETA basis", j.eta_basis]]} />
+          <div><span className="k">documents</span> <Spark pts={docs} /></div>
+          <div><span className="k">indexing rate (per node)</span> <Spark pts={ld?.os_indexing_rate || []} /></div>
+          {Object.entries(ld?.client_cpu || {}).map(([h, v]: [string, any]) => <div key={h}><span className="k">{h} CPU %</span> <Spark pts={v} /> {num(v.slice(-1)[0]?.[1], 1)}</div>)}
+          <div className="k">ClickHouse rows are counted at unit end: the loader writes per-file results then.</div>
+        </div>
+      )}
+      <div className="sec">Units and gates</div>
       {c.units.map((u) => (
         <div key={u.unit} className="mono">{u.unit}: {u.status}{u.gates_failed?.length ? ` | gates failed: ${u.gates_failed.join(", ")}` : " | gates ok"}{u.error ? ` | ${u.error}` : ""}
-          {"\n"}evidence: runs/{j.stack}/conductor/{j.conductor_run || "-"}/{u.unit}/a1/gates.json</div>
+          {"\n"}evidence: runs/{j.stack}/conductor/{col.cr}/{u.unit}/a1/gates.json</div>
       ))}
       {latest?.queries && (
         <table className="qt" style={{ marginTop: 4 }}>
@@ -131,15 +168,7 @@ function UnitPanel({ sel, camp, results, loading, now }: { sel: Sel; camp: Doc |
         </table>
       )}
       {latest?.validation && <div className="mono">answer check: {JSON.stringify(latest.validation.counts)}{"\n"}excluded: {(latest.validation.excluded || []).join(", ")}</div>}
-      {c.status === "running" && sel.test === "TC-ING-01" && ld && (
-        <div style={{ marginTop: 4 }}>
-          <div><span className="k">OpenSearch documents (domain)</span> <Spark pts={ld.os_docs || []} /> {num((ld.os_docs || []).slice(-1)[0]?.[1])}</div>
-          <div><span className="k">indexing rate</span> <Spark pts={ld.os_indexing_rate || []} /> {num((ld.os_indexing_rate || []).slice(-1)[0]?.[1])} docs/s per node</div>
-          {Object.entries(ld.client_cpu || {}).map(([h, v]: [string, any]) => <div key={h}><span className="k">{h} CPU %</span> <Spark pts={v} /> {num(v.slice(-1)[0]?.[1], 1)}</div>)}
-          <div className="k">Per-index rows against total and per-unit request counts are written by the loader at unit end; until then the domain document count above is the live measure.</div>
-        </div>
-      )}
-      {c.status === "running" && !latest && sel.test !== "TC-ING-01" && <div className="k">Interim latencies are not published while a unit runs: the conductor archives a unit's results when it ends.</div>}
+      {c.status === "running" && !isLoad && <div className="k">Interim latencies are published when the unit ends: the conductor archives a unit's results then.</div>}
     </div>
   );
 }
@@ -153,25 +182,27 @@ function JobPanel({ id, camp, loading }: { id: string; camp: Doc | null; loading
     <div>
       <KV rows={[["phase", `${j.phase} since ${van(j.since)}`], ["kind", `${j.kind}${j.scored === false ? " (not scored)" : ""}`], ["stack / account", `${j.stack} / ${j.account || "-"}`],
         ["current unit", j.current], ["units", j.units ? `${j.units_done} of ${j.units}` : undefined], ["failed units", (j.failed_units || []).join(", ") || "none"],
-        ["ETA", j.eta_utc ? <T v={j.eta_utc} /> : undefined], ["ETA basis", j.units ? "measured units done, extrapolated" : `plan estimate ${j.estimate_h ?? "-"} h`],
-        ["waits for", (j.needs || []).join(", ")], ["note", j.note], ["last error", j.last_error],
+        ["run started", j.run_started ? <T v={j.run_started} /> : undefined],
+        ["ETA", j.eta_utc ? <T v={j.eta_utc} /> : "none"], ["ETA basis", j.eta_basis],
+        ["waits for", (j.needs || []).join(", ")], ["trials", (j.trials || []).map((t: Doc) => `slot ${t.slot}: OS ${t.ids?.os} / CH ${t.ids?.ch}${t.state ? " (" + t.state + ")" : ""}`).join("; ")],
+        ["note", j.note], ["last error", j.last_error],
         ["guards", g.ok === undefined ? "-" : g.ok ? "ok" : (g.problems || []).join("; ")], ["service software", g.service_software?.CurrentVersion],
         ["AZ ID", j.az_id], ["ClickHouse tag", j.ch_tag], ["loader", j.loader_setting ? JSON.stringify(j.loader_setting) : undefined],
         ["code commit / tree", `${j.code_commit || "-"} / ${(j.code_hash || "-").slice(0, 16)}`], ["dataset manifest", (j.manifest_sha256 || "").slice(0, 16)]]} />
       {ld && <div style={{ marginTop: 4 }}><span className="k">OpenSearch documents</span> <Spark pts={ld.os_docs || []} /></div>}
-      <div className="k" style={{ marginTop: 4 }}>phase history</div>
+      <div className="sec">Phase history</div>
       <div className="mono">{(j.history || []).slice().reverse().map((h: Doc) => `${van(h.t)}  ${h.from} -> ${h.to}  ${h.note || ""}`).join("\n")}</div>
     </div>
   );
 }
 
-export function Panel({ sel, camp, results, explain, loading, now }: { sel: Sel | null; camp: Doc | null; results: Doc | null; explain: Doc | null; loading: Doc | null; now: number; onPick: (s: Sel) => void }) {
+export function Panel({ sel, cols, camp, results, explain, loading, now }: { sel: Sel | null; cols: Col[]; camp: Doc | null; results: Doc | null; explain: Doc | null; loading: Doc | null; now: number }) {
   if (!sel) return <div>Click a job row, a matrix cell or a test name.</div>;
   if (sel.kind === "test") return <TestPanel id={sel.test!} explain={explain} camp={camp} />;
   if (sel.kind === "job") return <JobPanel id={sel.job!} camp={camp} loading={loading} />;
   return (
     <div>
-      <UnitPanel sel={sel} camp={camp} results={results} loading={loading} now={now} />
+      <UnitPanel sel={sel} cols={cols} camp={camp} results={results} loading={loading} now={now} />
       <ExpandableSection headerText={`About ${sel.test}`} variant="footer"><TestPanel id={sel.test!} explain={explain} camp={camp} /></ExpandableSection>
     </div>
   );
