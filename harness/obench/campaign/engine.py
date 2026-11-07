@@ -450,6 +450,13 @@ class Engine:
                 js["halt_reported"] = h.get("at")
                 self.event(job.id, "conductor_halt", "%s halted: %s (%s)" % (run, h.get("reason"), before or
                                                                              h.get("step")), "alert")
+            if job.params.get("halt_is_final"):
+                # nothing on the host resumes this halt: the adopted job ends here (jobs that only need it to have
+                # ended, e.g. tune with start_after_terminal, can start)
+                js["ended"] = iso()
+                self.set_phase(job.id, "halted", "conductor halted: %s at %s" % (h.get("reason"), before or
+                                                                                h.get("step")))
+                return
         if st.get("state") in ("archived", "reported"):
             self.set_phase(job.id, "done", "run finished")
 
@@ -458,9 +465,18 @@ class Engine:
         """T1 tuning on an existing stack, no operator: prepare -> preflight (are the candidates' settings accepted)
         -> one trial per candidate slot (plans/T1-trial.yaml; slot 0 = baselines) -> select by the rule of
         plans/T1-candidates.yaml -> frozen selection record -> archive -> teardown. A failed trial is recorded and
-        its candidates excluded; it gets one automatic resume for an infrastructure stop, never a rerun."""
-        if not all(self.done(d) for d in job.needs):
-            return
+        its candidates excluded; it gets one automatic resume for an infrastructure stop, never a rerun.
+        `params.start_after_terminal`: dependencies that only have to have ended (done or halted), e.g. an unscored
+        rehearsal whose stack the tune job reloads anyway."""
+        term = set(job.params.get("start_after_terminal") or [])
+        for d in job.needs:
+            ph_d = self.state["jobs"][d]["phase"]
+            if not (ph_d == "done" or (d in term and ph_d in TERMINAL)):
+                return
+        if js["phase"] == "pending" and any(self.state["jobs"][d]["phase"] != "done" for d in job.needs):
+            js["started_after"] = {d: {"phase": self.state["jobs"][d]["phase"],
+                                       "note": (self.state["jobs"][d].get("history") or [{}])[-1].get("note")}
+                                   for d in job.needs}
         sb = self.stack_bind(job.stack)
         run = sb["run_id"]
         js["run"], js["account"] = run, sb["account"]
@@ -576,6 +592,10 @@ class Engine:
         run = js["run"]
         if job.loader_from and self.frozen_for(job) is None:
             js["note"] = "waiting for the loader setting of %s" % ", ".join(job.loader_from)
+            return
+        sig = job.params.get("run_signal") or (self.bind.get("run_signals") or {}).get(job.id)
+        if k == 0 and sig and sig not in self.state["signals"]:
+            js["note"] = "waiting for the operator signal %s before the first trial load" % sig
             return
         sl = self.trial_settings(job, js, k)
         if k > 0 and all(sl["ids"][s] == self.tune_cands(job, js)["systems"][s][0]["id"] for s in ("os", "ch")):
@@ -1075,6 +1095,16 @@ class Engine:
     # ------------------------------------------------------------------ restart a round (operator signal, D-68)
     def begin_restart(self, job, js, sig):
         run = js["run"]
+        if not js.get("conductor_run"):
+            # no conductor ran in this attempt (it halted before its run started): nothing to stop or archive
+            js["retries"] = 0
+            js["errors"] = 0
+            js.setdefault("restarts_without_run", []).append({"signal": sig, "at": iso(), "from_phase": js["phase"],
+                                                              "note": (js.get("history") or [{}])[-1].get("note")})
+            self.set_phase(job.id, "checking", "restart (%s): no conductor ran in this attempt" % sig)
+            self.event(job.id, "restart", "%s: %s; no conductor ran in attempt %d, checking again" % (
+                run, sig, int(js.get("attempt") or 1)), "warn")
+            return
         n = len(js.get("aborted") or []) + 1
         last = (js.get("history") or [{}])[-1]
         reason = "operator signal %s while %s%s" % (sig, js["phase"], (" (%s)" % last.get("note")) if
@@ -1121,6 +1151,7 @@ class Engine:
             for k in ("conductor_run", "conductor", "run_started", "halt_reported", "restart", "unreachable"):
                 js.pop(k, None)
             js["resumes"] = 0
+            js["retries"] = 0
             js["errors"] = 0
             # through `checking` again: dataset and samples in the account, guards, then the current code tree
             self.set_phase(job.id, "checking", "attempt %d: dataset, samples, guards, current code tree" %

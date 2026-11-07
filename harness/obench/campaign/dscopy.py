@@ -10,7 +10,6 @@ With --src-profile different from --profile (two accounts whose buckets do not g
 read with the source credentials and written with the destination credentials (small datasets such as the samples);
 the destination checksum is checked against the manifest the same way.
 """
-_SAME = object()
 from __future__ import annotations
 
 import argparse
@@ -22,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 import boto3
 
 EXTRA = ("manifest.json", "pools.json", "check.json", "gen-report.json")
+_SAME = object()
 
 
 def _split(u):

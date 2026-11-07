@@ -138,10 +138,11 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
 
     from ..backends.chhttp import ChHttp
     from ..env import names
-    from .ch_insert import insert_settings, insert_sql
+    from .ch_insert import AmbiguousInsertError, insert_settings, insert_sql, resolve_insert
     h = ChHttp(env)
     db = names(env)["ch_database"]
     lock = threading.Lock()
+    abort = threading.Event()
     prog = open(os.path.join(out, "inserts.jsonl"), "a", buffering=1)
     ins = insert_settings(env)
 
@@ -151,12 +152,31 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
         manifest_rows = job[2] if len(job) > 2 else None
         if deadline and time.time() >= deadline:
             return {"file": os.path.basename(f), "target": t, "skipped": True}
+        if abort.is_set():
+            return {"file": os.path.basename(f), "target": t, "error": "load aborted: an insert of this client could "
+                    "not be resolved exactly"}
         host = h.hosts[(k + host_offset) % len(h.hosts)]
         sql = insert_sql(db, t, pq.ParquetFile(f).schema_arrow.names)
-        t0 = time.time()
-        with open(f, "rb") as fh:
-            st, c, hdr, _, _, err = h.post(sql, params=ins, host=host, data=fh, timeout_s=3600)
-        t1 = time.time()
+        amb = []
+        for _attempt in range(3):
+            t0 = time.time()
+            with open(f, "rb") as fh:
+                st, c, hdr, _, _, err = h.post(sql, params=ins, host=host, data=fh, timeout_s=3600)
+            t1 = time.time()
+            if not err and st == 200:
+                break
+            # a failed insert may still have written rows on some shards: check before re-sending (D-69)
+            try:
+                r = resolve_insert(h, db, t, f, int(manifest_rows or 0))
+            except AmbiguousInsertError as e:
+                abort.set()
+                return {"file": os.path.basename(f), "target": t, "status": st, "error": "unresolved: %s" % e}
+            r.update(status=st, error=str(err or c[:300].decode("utf-8", "replace"))[:300],
+                     latency_s=round(t1 - t0, 3))
+            amb.append(r)
+            if r["outcome"] == "applied":
+                st, err = 200, None
+                break
         summ = {}
         try:
             summ = json.loads((hdr or {}).get("X-ClickHouse-Summary") or "{}")
@@ -168,6 +188,8 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
                "file": os.path.basename(f), "bytes": os.path.getsize(f), "status": st,
                "rows": int(manifest_rows if manifest_rows is not None else 0),
                "written_rows": int(summ.get("written_rows") or 0)}
+        if amb:
+            rec["ambiguous"] = amb
         if err or st != 200:
             rec["error"] = str(err or c[:1500].decode("utf-8", "replace"))[:1500]
         with lock:
