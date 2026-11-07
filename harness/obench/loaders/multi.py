@@ -89,8 +89,8 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb):
     o = os_http(env)
     nm = names(env)
     opts = {"progress": out, "deadline": deadline, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024)}
-    work = [(f, t if t == "qlogs" else TARGETS[t][1], nm[TARGETS[t][0]], o.endpoint, env["region"], opts)
-            for t, f in jobs]
+    work = [(j[1], j[0] if j[0] == "qlogs" else TARGETS[j[0]][1], nm[TARGETS[j[0]][0]], o.endpoint, env["region"],
+             opts) for j in jobs]
     res = []
     with get_context("spawn").Pool(max(1, min(conc, len(work) or 1))) as pool:
         for r in pool.imap_unordered(_bulk_file, work, chunksize=1):
@@ -115,7 +115,9 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
     prog = open(os.path.join(out, "inserts.jsonl"), "a", buffering=1)
 
     def one(k_job):
-        k, (t, f) = k_job
+        k, job = k_job
+        t, f = job[0], job[1]
+        manifest_rows = job[2] if len(job) > 2 else None
         if deadline and time.time() >= deadline:
             return {"file": os.path.basename(f), "target": t, "skipped": True}
         host = h.hosts[(k + host_offset) % len(h.hosts)]
@@ -129,9 +131,12 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
             summ = json.loads((hdr or {}).get("X-ClickHouse-Summary") or "{}")
         except ValueError:
             pass
+        # rows come from the manifest: X-ClickHouse-Summary written_rows of a Distributed insert also counts the
+        # rows written to the local shard tables, so it overstates the rows of the file
         rec = {"t0": round(t0, 3), "t": round(t1, 3), "lat": round(t1 - t0, 3), "target": t, "host": host,
                "file": os.path.basename(f), "bytes": os.path.getsize(f), "status": st,
-               "rows": int(summ.get("written_rows") or 0)}
+               "rows": int(manifest_rows if manifest_rows is not None else 0),
+               "written_rows": int(summ.get("written_rows") or 0)}
         if err or st != 200:
             rec["error"] = str(err or c[:1500].decode("utf-8", "replace"))[:1500]
         with lock:
@@ -149,7 +154,7 @@ def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, ho
     spec = json.loads(Path(jobs_path).read_text())
     if spec.get("targets"):
         env["targets"] = spec["targets"]
-    jobs = [tuple(j) for j in spec["jobs"]]
+    jobs = [list(j) for j in spec["jobs"]]
     os.makedirs(out, exist_ok=True)
     stop = threading.Event()
     cpu_sampler(os.path.join(out, "cpu.jsonl"), stop)
@@ -170,13 +175,23 @@ def _remote_cmd(env):
     return ["ssh", *_ssh_opts(env)]
 
 
+def rows_by_file(ds: dict) -> dict:
+    """{local file path: rows} from a dataset (context.dataset) manifest."""
+    root = (ds.get("root") or "").rstrip("/")
+    return {((root + "/" + f["path"]) if root else f["path"]): int(f.get("rows") or 0)
+            for f in ds["manifest"].get("files", [])}
+
+
 def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str, *, deadline: float | None = None,
-        bulk_mb: float = 10, clients: list | None = None, targets: dict | None = None) -> dict:
-    """Load the files of every target at once from every client. Returns the worker results of all clients."""
+        bulk_mb: float = 10, clients: list | None = None, targets: dict | None = None,
+        rows_of: dict | None = None) -> dict:
+    """Load the files of every target at once from every client. Returns the worker results of all clients.
+    `rows_of` ({file: rows} from the manifest) gives a ClickHouse insert its row count."""
     from ..remote import _rsync, local_client
     names_ = clients or client_names(env) or [None]
     me = local_client(env)
-    jobs = deal(interleave(per_target_files), len(names_))
+    jobs = [[t, f] + ([rows_of[f]] if rows_of and f in rows_of else []) for t, f in interleave(per_target_files)]
+    jobs = deal(jobs, len(names_))
     concs = split_conc(conc, len(names_))
     code = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     user = (env.get("ssh") or {}).get("user", "ubuntu")

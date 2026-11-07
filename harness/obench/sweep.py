@@ -156,7 +156,8 @@ def run_step(env, system, conc, bulk_mb, out_dir, tier="M", ramp_s=120, steady_s
     t0 = time.time()
     deadline = t0 + ramp_s + steady_s
     log("step %s: start, deadline in %d s" % (name, ramp_s + steady_s))
-    res = multi.run(env, system, files, conc, sd, deadline=deadline, bulk_mb=bulk_mb, targets=tg)
+    res = multi.run(env, system, files, conc, sd, deadline=deadline, bulk_mb=bulk_mb, targets=tg,
+                    rows_of=multi.rows_by_file(ds))
     t_end = time.time()
     stop.set()
     a, z = t0 + ramp_s, t0 + ramp_s + steady_s

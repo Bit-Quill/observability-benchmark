@@ -361,6 +361,12 @@ class Engine:
 
     def step(self, job):
         js = self.state["jobs"][job.id]
+        sig = "reprepare-" + job.id
+        if sig in self.state["signals"] and not js.get("reprepared_" + sig) and js["phase"] == "ready":
+            # operator: install the current code tree on the stack again (after a fix), before its run starts
+            js["reprepared_" + sig] = iso()
+            self.set_phase(job.id, "checking", "re-prepare requested")
+            self.event(job.id, "reprepare", "%s: code and dataset installed again on request" % js.get("run"))
         if js["phase"] in TERMINAL:
             return
         if job.kind == "adopt":
