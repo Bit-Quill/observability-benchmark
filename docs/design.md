@@ -159,7 +159,33 @@ one is labelled with that version and never pooled with others, because results 
 | Smoke | tier S on the smallest topology (3 x `or2.xlarge.search` and 3 x `r8g.xlarge`), all steps, 1 round |
 | Full | the headline plan |
 
-## 9. Managed OS-OPT vs a fully self-managed design
+## 9. Campaign engine (D-53)
+
+`obench campaign run --spec campaigns/headline-v1.yaml --bindings <operator file>` runs on one small controller host
+(instance role, SSH only from the operator ranges, systemd with restart on failure; anything that listens binds
+127.0.0.1). The spec in the repository lists the jobs (`adopt`, `sweep`, `round`, `tune`, `tuned_round`, `repro`,
+`experiment`), their dependencies, topology, plan, round index and the sweep whose frozen loader setting each job
+loads with; the bindings file (not in the repository) maps logical stacks and accounts to run ids, AWS profiles,
+buckets, subnets and SSH ranges. A second account is used through a role that trusts only the controller role.
+
+| Job phase | What the engine does |
+|---|---|
+| pending / queued | waits for its dependencies, then for a free slot: on-demand vCPU quota minus running instances minus stacks it is deploying (a stack needs 112 vCPU plus the domain); a capacity error at deploy tears down and re-queues |
+| deploying | `obench deploy` + `obench wait` as detached processes (an engine restart does not stop them) |
+| checking | dataset `_READY` in the account's data bucket; guards (AZ ID, instance types, CH tag, OS-OPT service software); a G-01 mismatch rejects the stack for scored use |
+| preparing | code tree (tarball of the engine's checkout) and the dataset on both clients, SHA-256 per file against the manifest, manifest hash against the pinned value, tree hash on both clients |
+| ready / running | waits for the frozen loader setting, writes it and the job record into the run env, starts the conductor (`obench run --round-index N`) or the sweep under nohup; polls state; guards every poll; one automatic `--resume` on a halt that is not a gate decision |
+| archiving / tearing_down | mirrors the stack's archive prefix to the central campaign prefix, then `teardown` and `verify` empty |
+
+State is one JSON file (local, copied to S3), so a restarted engine continues where it was. The engine writes
+`campaign-status.json` and a live page every poll (job phase, current unit, units done, failures, halts, ETA in UTC
+and Vancouver time, spend at list price) and copies both to S3 every 5 minutes. Engine events (job started or
+finished, setting frozen, halts, queued for capacity, guard violations) feed an external notifier that reads the
+status file; no part of the campaign needs an operator unless a job halts. `obench report --campaign` builds one
+report from the scored run folders: ratios per stack, the geometric mean across stacks and the between-stack spread;
+a rehearsal is shown separately.
+
+## 10. Managed OS-OPT vs a fully self-managed design
 
 | Area | Both engines self-managed | Here |
 |---|---|---|

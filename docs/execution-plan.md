@@ -11,7 +11,7 @@ change log.
 |---|---|---|---|
 | P0 Pilot (done) | 1-3 | pilot E1-E9 (functional only, [pilot report](pilot/pilot-report.md)), probe-set status per query, XS/S samples | every pilot result applied to the plan (test plan v0.3) |
 | P1 Setup | 4-6 | generator v0.2 (body formats, pod churn, suite Q attributes, invariants), E10 suite Q and catalog probe on tier S, harness on tier S, tier M generated with manifest, CDK stacks for the full topology, plan v1.0 | every catalog query verified, fixed or moved to TC-CAP-01 in E10; full dry run on tier S passes all gates; plan hash written to `versions.lock.json` |
-| P2 Headline runs (T0) | 7-10 | 3 T0 rounds per system; TC-SER-03 if G-16 passed | 3 valid rounds per test case (test-plan section 15) |
+| P2 Headline runs (T0) | 7-10 | rehearsal round on the first stack (not scored, D-55); full-size TC-ING-01 loader sweep on its own stack (D-50); 3 T0 rounds in parallel on 3 fresh stacks at the frozen loader setting (D-52), all through the campaign engine (D-53); TC-SER-03 if G-16 passed | loader setting frozen with its evidence; 3 valid rounds per test case on stacks with the same service software (test-plan section 15) |
 | P3 Tuning and T1 runs | 11-14 | T1 change logs, 2 T1 rounds, re-runs of invalid units | both T1 change logs complete and cross-reviewed before the first T1 round |
 | P4 Final run | 15 | fresh-deploy reproduction of one T0 round from the reproducibility package | results inside the rounds 1-3 CIs, or the difference reported |
 | P5 Report | 16-17 | report, reproducibility package, whitepaper draft | every number traces to an archived raw file |
@@ -36,6 +36,12 @@ change log.
 | 15 | **final run**: fresh deploy from the package, one T0 round | same, then teardown of the run stack after the archive check |
 | 16-17 | report v1 with final numbers | whitepaper numbers cross-check against the report |
 | 18 | archive verification | delete remaining stacks, datasets kept in S3 per retention |
+
+Campaign schedule (supersedes days 6-10 and 15 where they differ): the campaign spec `campaigns/headline-v1.yaml`
+holds the order. The sweep stack runs about 5 h (OS-OPT then CH, 4 or more steps of about 15 min each); the three
+round stacks deploy, verify the dataset and wait for the frozen setting meanwhile, then run their rounds at the same
+time (about 17-20 h each). The reproduction round follows the three rounds on a fresh stack; the T1 time box uses the
+rehearsal stack after its round 1, and the two T1 rounds run in parallel on two fresh stacks.
 
 ## 3. Dependencies
 
