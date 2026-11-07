@@ -24,7 +24,7 @@ This document says what the benchmark must answer, which situations it covers, a
 | P1 | Same hardware where it can be controlled | equal node count, vCPU, memory and volumes; every difference that cannot be removed is listed in the report (test plan 3.1) |
 | P2 | Same bytes | both systems load the same Parquet files in the same order; row identity and checksums are compared after every load (G-03) |
 | P3 | Same question | every query's answers are compared before it is timed; approximate aggregates are compared with an exact reference, never with each other (G-02) |
-| P4 | Documented baseline first | the headline (T0) uses each system's documented configuration; tuning (T1) follows one time-boxed rule for both, with cross-review |
+| P4 | Documented baseline first | the headline (T0) uses each system's documented configuration; tuning (T1) runs the same number of committed candidates per system and picks by one rule fixed in advance (D-62) |
 | P5 | Same measurement | one driver, one client clock, keep-alive connections, uncompressed responses, the same seeded arrival and literal sequence on both systems |
 | P6 | Same cache treatment | hot, first-run and cold are defined once and applied to both (test plan section 8) |
 | P7 | Nothing silent | errors, partial results, truncation and retries are counted; a unit that fails a gate is kept, marked and listed |
@@ -115,7 +115,7 @@ prevents it here.
 | F22 | Non-GA features enter a configuration | `Production`-tier check (G-11); only GA managed features on OS-OPT |
 | F23 | The benchmark authors pick queries that favour one engine | suite Q as written (P9) |
 | F24 | One layout favours one engine's queries | each suite runs on the layout written for it; T1 lets each side change its layout |
-| F25 | Unequal tuning effort | equal time box, change logs, cross-review (test plan section 6) |
+| F25 | Unequal tuning effort | same candidate count and trial plan per system, selection rule committed before any trial, no manual choice (test plan section 6) |
 | F26 | Hidden managed defaults differ from the documentation | defaults read from the domain every unit; deviations listed (G-14) |
 | F27 | Harness defects | unit tests, a checker run on known answers, a dry run, and a driver cross-check against an independent HTTP client (TC-CAL-01) |
 
@@ -128,7 +128,7 @@ prevents it here.
 | L2 Smoke | tier S topology, the whole plan once | harness complete | all gates pass; plan v1.0 frozen |
 | L3 Qualification | full topology | stacks deployed | TC-ENV and TC-CAL pass |
 | L4 Headline (T0) | tier M | L3 passed, G-01..G-16 in place | 3 valid rounds (test plan section 15) |
-| L5 Tuned (T1) | tier M | T1 change logs cross-reviewed | 2 valid rounds |
+| L5 Tuned (T1) | tier M | T1 candidates and rule committed; selection record frozen | 2 valid rounds |
 | L6 Reproduction | fresh deploy from the reproducibility package | L4 done | one T0 round inside the round CIs, or the difference reported |
 
 ## 7. Priorities

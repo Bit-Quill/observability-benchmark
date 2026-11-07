@@ -14,7 +14,7 @@ numbered `D-xx` ([decisions.md](decisions.md)); `Ex` refers to experiment Ex of 
 | Data | Generated only: OpenTelemetry Demo 3.1.0 seed captured under Locust load, amplified by our deterministic generator `obgen` with key=value access-log, JSON and plain-text bodies and pod churn. Headline tier M = 1B log records + 1B spans over a fixed 7-day window (D-13, D-14, D-40) |
 | Workload | 63 queries in 4 suites: S, A, L (36, one per persona: SRE, APM, analyst) and Q (27, an OTel logs dashboard and investigation query set run as written on the layout it specifies, D-38). PPL on OS-OPT, ClickHouse SQL on CH; every answer checked before timing ([workloads.md](workloads.md)) |
 | Tests | ingest, storage, serial latency (hot with a recorded warm-up curve, first-run, cold after node reboots on a separate cold-test domain, D-19), open-loop rate sweeps with p99 targets, dashboards, alert rules, time-range and volume scaling, heavy-query isolation, queries under ingest, freshness, soak, limits (section 7) |
-| Tuning | T0 documented baseline (headline, 3 rounds); T1 equal, time-boxed tuning within GA features (2 rounds) (D-18) |
+| Tuning | T0 documented baseline (headline, 3 rounds); T1 equal-effort tuning within GA features, selected by a fixed rule (2 rounds) (D-18, D-62) |
 | Statistics | 3 independent loads, client round-trip time, hierarchical bootstrap CIs on geomean ratios, an A/A noise floor, explicit tie rule (section 10) |
 | Cost | us-west-2 on-demand list prices (dated); price-performance per mix and per ingest (section 12) |
 | Estimate | about 80 deployed OS-OPT hours plus 20 on the cold-test domain, about **$1,320** AWS for P2-P3 incl. 30% contingency, plus about $155 for the final reproduction run; durations are assumptions, re-estimated after the first M-tier load (section 13, D-36) |
@@ -131,9 +131,27 @@ sets for TC-DSH-01 and TC-ALR-01 (section 7, workloads section 4).
 | **T0 documented baseline** (headline) | settings of the AWS OTel logs/traces templates with underscore field names (D-15); refresh 10 s (default, D-34); 3 primaries, 0 replicas; service defaults, including `analytics.shard_bucket_oversampling_factor` and `plugins.ppl.join.subsearch_maxout`, which the service does not let customers change (D-32, D-35); their effective values are recorded by G-14 | OTel collector ClickHouse exporter DDL (with its skip indexes); server defaults of the release; only settings needed to run (paths, listen address, TLS, users, memory limits as documented defaults) | 3 | yes |
 | **T1 equal-effort tuning** | GA index settings at creation (`index.sort.*`, `index.parquet.*` encoding/compression/bloom filters, also on `obench-qlogs`), field types (`low_cardinality`, keyword vs text, `match_only_text`), shard count, time-based indices behind an index pattern, refresh interval (5 s was accepted in E2), bulk size, client concurrency, fields extracted at ingest into mapped fields (only if the suite Q text still runs unchanged) | GA table and query settings (`ORDER BY`, codecs, skip indexes, `LowCardinality`, `MATERIALIZED` columns for body fields, a text index if it is `Production` tier, insert block size, parallelism settings) with `tier = 'Production'` only | 2 | yes, next to T0 |
 
-T1 rules: one developer per system, same time box (1 working day each, on tier S, confirmed on M), changes only through
-the documented settings above, every change logged with reason and evidence in `tuning/T1-<system>.md`, both logs
-reviewed by the other developer before T1 runs. Query texts stay semantically identical; a query rewrite
+T1 rules (D-62, D-63): no person or model picks the tuned settings. `plans/T1-candidates.yaml` lists, per system, the
+T0 baseline and the same number of candidates (layout candidates change the stored layout; load candidates change only
+how the load runs and end with it), each a documented setting from the table above with its reason, and the selection
+rule; the file is committed before any candidate runs. The campaign `tune` job first creates every candidate's indexes
+and tables empty and drops them (a refused setting is recorded verbatim and that candidate is excluded), then runs one
+trial per slot on one stack (`plans/T1-trial.yaml`: TC-ING-01 at the frozen loader setting, TC-STO-01, TC-VAL-01,
+TC-SER-01, tier M; slot k loads OS-OPT candidate k and CH candidate k, slot 0 the baselines), and applies the rule:
+
+| Rule part | Value |
+|---|---|
+| Objective, layout candidate | geometric mean of the TC-SER-01 hot p50 over the queries whose answers passed TC-VAL-01 in the baseline trial |
+| Objective, load candidate | TC-ING-01 scored rows/s |
+| Hard constraints | every unit of the trial valid (no gate failure); every baseline-scored query still passes TC-VAL-01 and has at least 5 hot samples without errors; stored bytes at most 10% above the baseline; layout: ingest at most 10% below the baseline; load: query objective at most 5% above the baseline |
+| Minimum gain | 5% better than the baseline objective, else the candidate is not selected |
+| Tie-break | gains within 1 point of the best: lower stored bytes, then the order of the file |
+| Result | per system the best layout candidate and the best load candidate, applied together (a load candidate leaves the stored layout and every query-time setting as T0); if none qualifies, the T0 settings are kept and the record says so |
+
+A failed trial is recorded and its candidates are excluded (one automatic resume for an infrastructure stop, never a
+rerun). The frozen selection record (candidate ids, settings, measured objectives and constraints, candidates file
+hash, engine tree hash) is archived with the run, and both T1 rounds load with it. Query texts stay semantically
+identical; a query rewrite
 is allowed only if it applies the same idea on both sides (e.g. a time filter added to both) and is logged. Suite Q PPL
 texts never change, in T1 either; T1 changes only the layout and settings beneath them.
 The pilot lists what each side accepts: OS-OPT index settings and mapping types accepted and rejected with their error
@@ -290,7 +308,7 @@ the data-generation row uses a pilot measurement, of our generator. OS-OPT and C
 | Data generation tier M (once) | 2 (shared) | | 2B rows on 1 c7g.8xlarge: `obgen` produced about 0.1M rows/s per worker in the pilot (E6), so generation takes well under 1 h; the rest is upload, manifest check and pool extraction |
 | T0 round x 3: load M (OS ~3.7 h for `obench-*` at an assumed 150k docs/s plus ~1.9 h for `obench-qlogs`; CH ~0.6 h at an assumed 1M rows/s), settle, validate incl. exact references, first-run, serial for 63 queries with warm-up (~2.2 h), 4 sweeps (~3.2 h: 9 steps of 4 min plus 3 knee repeats each), under-ingest + freshness (~0.7 h), dashboards, alerts, time-range scaling, isolation (~1.5 h) | 3 x 13.2 = 39.6 | 3 x 8.2 = 24.6 | assumption; CH hosts stopped while idle |
 | T0 once-only: TC-AA-01 and TC-SCL-01 in round 1 (~1.1 h), TC-SOAK-01 and TC-LIM-01 in round 3 (~2.5 h) | 3.6 | 3.6 | |
-| T1 tuning time box (tier S, then one M check) | 8 | 8 | |
+| T1 tuning trials: 4 slots on the rehearsal stack, each a tier M load at the frozen setting, TC-STO-01, TC-VAL-01 and TC-SER-01 (assumption: ~5.5 h per slot, D-63) | 22 | 22 (same stack) | |
 | T1 round x 2 (the Must tests of the test strategy plus TC-CON-04 and TC-DSH-01) | 2 x 12.2 = 24.4 | 2 x 7.2 = 14.4 | |
 | TC-SER-03 cold test (if G-16 passes): deploy the cold-test domain, load the three indices of M with 1 replica (~7 h), 2 rounds x 12 queries x one reboot cycle (OS-OPT ~30 min, CH ~5 min per cycle), delete | 20 (cold-test domain) | 2 | assumption; G-16 measures the cycle time in P1; runs beside T0 round 3 |
 | Report, archive, teardown | 1 | 1 | |
