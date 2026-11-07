@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """G-17 data invariants I-1..I-6 (docs/data-generation.md section 3.3) on the loaded ClickHouse data, with exact
-queries over the round's otel_logs table. Token boundaries follow the OpenSearch standard tokenizer, where `_` joins
+queries over the generated rows (row ids below the stream base 10^12) of the round's otel_logs table. Token boundaries follow the OpenSearch standard tokenizer, where `_` joins
 words (`log_level` is one token), so `_` counts as a word character. I-6 compares the per-service share of bodies containing `error` (any case)
 with the share recorded in the dataset's pools.json (`error_share`)."""
 from __future__ import annotations
@@ -13,17 +13,17 @@ CHECKS = {
             "status equals the http_status attribute",
             "SELECT countIf(NOT match(Body, 'logtype=ws:access[^\\\\n]*?http_status=[0-9]+[^\\\\n]*?uri=\"[^\\\\n]*?"
             "user_agent=\"[^\\\\n]*?true_client_ip=')) + countIf(countSubstrings(Body, 'http_status=') != 1) "
-            "+ countIf(extract(Body, 'http_status=([0-9]+)') != HttpStatus) FROM {t} WHERE LogType = 'ws:access'"),
+            "+ countIf(extract(Body, 'http_status=([0-9]+)') != HttpStatus) FROM {t} WHERE LogType = 'ws:access' AND RowId < 1000000000000"),
     "I-2": ("the tokens logtype and ws:access are adjacent only in the literal logtype=ws:access",
             "SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])logtype[^a-z0-9_]+ws[^a-z0-9_]+access([^a-z0-9_]|$)') "
-            "AND position(Body, 'logtype=ws:access') = 0) FROM {t}"),
+            "AND position(Body, 'logtype=ws:access') = 0) FROM {t} WHERE RowId < 1000000000000"),
     "I-3": ("the tokens level and error are adjacent only in the literal \"level\":\"ERROR\"",
             "SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])level[^a-z0-9_]+error([^a-z0-9_]|$)') "
-            "AND position(Body, '\"level\":\"ERROR\"') = 0) FROM {t}"),
+            "AND position(Body, '\"level\":\"ERROR\"') = 0) FROM {t} WHERE RowId < 1000000000000"),
     "I-4": ("every body has a word character; JSON bodies never carry an empty LOG_LEVEL",
             "SELECT countIf(NOT match(Body, '[A-Za-z0-9_]')) + countIf(isValidJSON(Body) AND JSONHas(Body, 'LOG_LEVEL') "
-            "AND JSONExtractString(Body, 'LOG_LEVEL') = '') FROM {t}"),
-    "I-5": ("bodies are ASCII", "SELECT countIf(match(Body, '[^\\\\x00-\\\\x7F]')) FROM {t}"),
+            "AND JSONExtractString(Body, 'LOG_LEVEL') = '') FROM {t} WHERE RowId < 1000000000000"),
+    "I-5": ("bodies are ASCII", "SELECT countIf(match(Body, '[^\\\\x00-\\\\x7F]')) FROM {t} WHERE RowId < 1000000000000"),
 }
 
 
@@ -46,7 +46,7 @@ def run(env: dict, out_dir: str, pools_path: str | None = None) -> dict:
         want = (json.load(open(pools_path)).get("error_share") or {})
     if want:
         rows = h.query(f"SELECT ServiceName, count(), countIf(positionCaseInsensitive(Body, 'error') > 0) FROM {t} "
-                       f"GROUP BY ServiceName", timeout_s=600)["rows"]
+                       f"WHERE RowId < 1000000000000 GROUP BY ServiceName", timeout_s=600)["rows"]
         got = {s: {"rows": int(n), "error_rows": int(e)} for s, n, e in rows}
         diff = {s: {"pools": w, "loaded": got.get(s)} for s, w in want.items()
                 if not got.get(s) or got[s]["rows"] != w["rows"] or got[s]["error_rows"] != w["error_rows"]}

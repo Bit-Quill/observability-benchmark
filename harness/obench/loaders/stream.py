@@ -18,6 +18,16 @@ import time
 from pathlib import Path
 
 ROW_ID_BASE = 10**12
+MARKER_ID_OFFSET = 5 * 10**11
+
+
+def _child(env, system, files, rows_per_s, batch_s, first_id, stop_ev, stats_path):
+    """Sender process: the same loop as the in-process sender, stopped by an mp.Event; stats go to a JSON file."""
+    st = Stream(env, system, source_files=files, batch_s=batch_s)
+    st._next_id = first_id
+    st._stop = stop_ev
+    st._loop(rows_per_s)
+    Path(stats_path).write_text(json.dumps({k: v for k, v in st.stats.items() if k != "markers"}))
 
 
 class Stream:
@@ -108,13 +118,24 @@ class Stream:
         self.target, self.rows_per_s, self.out_dir = target, rows_per_s, out_dir
         self.t0 = time.time()
         if rows_per_s > 0:
-            self._th = threading.Thread(target=self._loop, args=(rows_per_s,), daemon=True)
-            self._th.start()
+            # the sender runs in its own process: building and posting thousands of documents per second in a thread
+            # of the driver process would hold the interpreter lock and delay the query scheduler (G-06)
+            import multiprocessing as mp
+            ctx = mp.get_context("spawn")
+            self._mp_stop = ctx.Event()
+            self._stats_path = str(Path(out_dir) / f".stream-{self.system}-child.json")
+            slim = {k: v for k, v in self.env.items() if not k.startswith("_")}
+            self._proc = ctx.Process(target=_child, args=(slim, self.system, self.source_files, rows_per_s,
+                                                          self.batch_s, self._next_id, self._mp_stop,
+                                                          self._stats_path), daemon=True)
+            self._proc.start()
+        # markers use their own id range so they never collide with the sender's rows
+        self._next_id += MARKER_ID_OFFSET
 
     def marker(self, target: str, marker_id: str, ts: str) -> None:
         self.target = target
         it = self._rows()
-        d = self._next_docs(it, 1, ts)
+        d = self._next_docs(it, 1, ts or _now_iso())
         d[0]["body"] = f"obench-marker {marker_id}"
         t = time.time()
         ok, _ = self._send(d)
@@ -124,6 +145,19 @@ class Stream:
         self._stop.set()
         if getattr(self, "_th", None):
             self._th.join(timeout=30)
+        if getattr(self, "_proc", None):
+            self._mp_stop.set()
+            self._proc.join(timeout=90)
+            try:
+                child = json.loads(Path(self._stats_path).read_text())
+                Path(self._stats_path).unlink()
+            except (OSError, ValueError):
+                child = {"error": "stream process ended without stats (exit code %s)" % self._proc.exitcode}
+            for k in ("batches", "rows", "errors", "rejected", "late_batches"):
+                self.stats[k] += int(child.get(k) or 0)
+            self.stats["batch_ms"] += child.get("batch_ms") or []
+            if child.get("error"):
+                self.stats["error"] = child["error"]
         bm = sorted(self.stats["batch_ms"])
         out = {k: v for k, v in self.stats.items() if k != "batch_ms"}
         out.update({"system": self.system, "target": getattr(self, "target", None), "rows_per_s": getattr(
