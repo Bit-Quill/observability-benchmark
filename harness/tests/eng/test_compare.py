@@ -97,3 +97,10 @@ def test_topn_by_approx_metric():
 
 def test_degenerate():
     assert degenerate([]) and degenerate([[0, ""]]) and not degenerate([[0, 3]])
+
+
+def test_strip_limit_and_empty():
+    from obench.qualify.compare import strip_limit
+    assert strip_limit("SELECT a FROM t WHERE x LIMIT 1 BY Body LIMIT 50") == "SELECT a FROM t WHERE x"
+    assert strip_limit("SELECT a FROM t LIMIT 1 BY K8sPodName, Body\nLIMIT 100") == "SELECT a FROM t"
+    assert v({"rule": "sorted_prefix", "key": "t"}, ["resource"], [], ["resource.x"], []) == "match"

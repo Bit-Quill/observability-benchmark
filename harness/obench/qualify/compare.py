@@ -163,7 +163,9 @@ def keyed_compare(cols, a, b, ref, keys, metrics, count_col=None):
 
 
 def strip_limit(sql: str) -> str:
-    return re.sub(r"\s+LIMIT\s+\d+\s*$", "", sql.strip(), flags=re.I)
+    """Predicate-only form of a row fetch: drop `LIMIT n BY ...` and the final `LIMIT n`."""
+    sql = re.sub(r"\s+LIMIT\s+\d+\s+BY\s+[\w`.]+(\s*,\s*[\w`.]+)*", "", sql.strip(), flags=re.I)
+    return re.sub(r"\s+LIMIT\s+\d+\s*$", "", sql, flags=re.I)
 
 
 def compare(eq: dict, os_cols, os_rows, ch_cols, ch_rows, *, ref_cols=None, ref_rows=None, ch_exec=None,
@@ -172,6 +174,8 @@ def compare(eq: dict, os_cols, os_rows, ch_cols, ch_rows, *, ref_cols=None, ref_
     rule = (eq or {}).get("rule") or ""
     if not rule:
         return "unchecked", "no rule"
+    if not os_rows and not ch_rows:
+        return "match", "both empty"
     a0, why = align(os_cols, norm_rows(os_rows, ms), ch_cols)
     if a0 is None:
         return "mismatch", why
