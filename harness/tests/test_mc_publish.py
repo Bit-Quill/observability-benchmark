@@ -133,3 +133,14 @@ def test_explain_from_the_repository():
     assert "TC-SCL-02" not in d["tests"]
     assert d["queries"]["S1"]["clickhouse_sql"] and d["queries"]["S1"]["ppl"]
     assert any(k.startswith("schemas/clickhouse/") for k in d["schemas"])
+
+
+def test_denylist_redacts_and_refuses():
+    d = P.deny_scrub({"text": "s3://obench-data-123456789012/x", "a": "arn:aws:iam::1:role/x", "h": "ip-10-0-0-1",
+                      "n": 123456789012, "ok": 1001805104, "i": "i-0744d2fc5db57258d", "cloud.account.id": "x",
+                      "code_hash": "a" * 64, "os.description": "container " + "b" * 64, "addr": "10.0.0.5"})
+    assert d["text"] == d["a"] == d["h"] == d["n"] == d["i"] == d["os.description"] == d["addr"] == P.REDACTED
+    assert d["ok"] == 1001805104 and d["code_hash"] == "a" * 64 and "cloud.account.id" not in d
+    assert P.deny_scrub({"ch_tag": "v26.10.2.103-stable"})["ch_tag"] == "v26.10.2.103-stable"
+    assert P.deny_scrub({"f": 0.123456789012345})["f"] == 0.1235
+    assert P.denied('{"x":"arn:aws:s3:::b"}') and not P.denied('{"code_hash":"%s"}' % ("a" * 64))

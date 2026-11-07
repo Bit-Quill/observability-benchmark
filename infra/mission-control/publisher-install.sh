@@ -10,6 +10,10 @@ BUCKET=$1; BINDINGS=$2; PY=$3
 D=/opt/obench-mc
 sudo mkdir -p $D/out
 sudo chown -R "$(id -un)":"$(id -gn)" $D
+sudo systemctl stop obench-mc-publisher.service 2>/dev/null || true
+find $D/out -maxdepth 1 -name '*.json' -delete   # the restarted publisher rebuilds every document
+# nothing an earlier publisher wrote survives a redeploy: the new one (with the current denylist) rebuilds it all
+aws s3 rm "s3://$BUCKET/data/" --recursive --only-show-errors
 install -m 0644 /tmp/obench-mc-publish.py $D/publish.py
 install -m 0644 /tmp/obench-mc-explain.py $D/explain.py
 rm -f /tmp/obench-mc-publish.py /tmp/obench-mc-explain.py
