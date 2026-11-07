@@ -164,11 +164,17 @@ def run_step(env, system, conc, bulk_mb, out_dir, tier="M", ramp_s=120, steady_s
     eng = engine_summary(os.path.join(sd, "engine.jsonl"), system, a, z)
     dropped = _drop(env, system, targets)
     time.sleep(settle_s)
-    rule_ok = summ["errors"] == 0 and summ["client_cpu_max_avg_pct"] < CPU_LIMIT and summ["rows_per_s"] > 0
+    # a client whose loader failed (a process died, e.g. killed for memory) fails the step whatever its numbers
+    clients_ok = all(rc == 0 for rc in res["rc"].values()) and all(
+        not w.get("error") and not w.get("failed") for w in res["workers"])
+    rule_ok = (summ["errors"] == 0 and summ["client_cpu_max_avg_pct"] < CPU_LIMIT and summ["rows_per_s"] > 0
+               and clients_ok)
     rec = {"step": name, "system": system, "conc": conc, "bulk_mb": bulk_mb, "prebuilt": pb, "targets": tg, "t0": t0,
            "steady": [a, z], "ended": t_end, "ramp_s": ramp_s, "steady_s": steady_s, "summary": summ,
            "engine": eng, "worker_rc": res["rc"], "clients": res["clients"], "dropped": dropped,
-           "rule_ok": rule_ok, "drain_s": round(t_end - deadline, 1)}
+           "rule_ok": rule_ok, "clients_ok": clients_ok, "drain_s": round(t_end - deadline, 1),
+           "worker_failures": [w.get("error") or w.get("failed") for w in res["workers"]
+                               if w.get("error") or w.get("failed")]}
     done.write_text(json.dumps(rec, indent=1, default=str))
     log("step %s: %.0f rows/s, errors %d, 429 %d, client cpu %.1f%%" % (
         name, summ["rows_per_s"], summ["errors"], summ["throttled_429"], summ["client_cpu_max_avg_pct"]))

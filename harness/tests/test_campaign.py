@@ -23,7 +23,7 @@ def test_spec_loads_and_orders():
     sp = load_spec(str(SPEC))
     ids = [j.id for j in sp.jobs]
     assert ids[:2] == ["rehearsal", "sweep"]
-    assert sp.job("t0-r2").round == 2 and sp.job("t0-r2").loader_from == "sweep"
+    assert sp.job("t0-r2").round == 2 and sp.job("t0-r2").loader_from == ["sweep", "sweep-pb"]
     assert sp.job("repro").needs == ["t0-r1", "t0-r2", "t0-r3"]
 
 
@@ -252,9 +252,13 @@ def test_round_job_waits_for_frozen_setting_then_runs(eng):
     assert js["phase"] == "ready" and "waiting for the loader setting" in js.get("note", "")
     eng.state["frozen"]["sweep"] = {"os": {"conc": 96, "bulk_mb": 10}, "ch": {"conc": 24}}
     eng.step(j)
+    assert js["phase"] == "ready"                     # sweep-pb not frozen yet
+    eng.state["frozen"]["sweep-pb"] = {"os": {"conc": 96, "bulk_mb": 10, "prebuilt": True}}
+    eng.step(j)
     assert js["phase"] == "running"
     upd = [c for c in eng.ssh_log if "env-run.json" in c and "loader" in c]
     assert upd and '"os_procs": 96' in upd[-1] and '"ch_procs": 24' in upd[-1] and "concurrent_targets" in upd[-1]
+    assert '"prebuilt": true' in upd[-1] and "datasets/M/42/os-bulk" in upd[-1] and '"d2"' in upd[-1]
     assert js["record"]["loader_setting"]["os"]["conc"] == 96 and js["record"]["round_index"] == 2
     run_sh = (eng.home / "stacks" / "rd" / "run-t0-r2.sh").read_text()
     assert "--round-index 2" in run_sh and "plans/headline-T0.yaml" in run_sh
@@ -265,6 +269,7 @@ def _to_running(eng, jid):
     eng.cap = {"a": 300, "b": 300}
     eng.remote = {"prep.done": "PREP=ok code abc"}
     eng.state["frozen"]["sweep"] = {"os": {"conc": 96, "bulk_mb": 10}, "ch": {"conc": 24}}
+    eng.state["frozen"]["sweep-pb"] = {"os": {"conc": 144, "bulk_mb": 10, "prebuilt": True}}
     for _ in range(6):
         eng.step(j)
     assert eng.state["jobs"][jid]["phase"] == "running"
@@ -333,6 +338,22 @@ def test_sweep_freezes_setting(eng):
     eng.step(j)
     assert eng.state["frozen"]["sweep"]["os"]["conc"] == 120
     assert any(e["kind"] == "setting_frozen" for e in eng.state["events"])
+    eng.step(j)                                   # archive done; the stack is kept for sweep-pb
+    assert eng.state["jobs"]["sweep"]["phase"] == "done" and not eng.state["stacks"].get("rb", {}).get("down")
+    pbj = eng.spec.job("sweep-pb")
+    eng.remote = {"prep.done": "PREP=ok code abc"}
+    for _ in range(4):
+        eng.step(pbj)
+    assert eng.state["jobs"]["sweep-pb"]["phase"] == "running"
+    sh = (eng.home / "stacks" / "rb" / "run-sweep-pb.sh").read_text()
+    assert "--system os" in sh and "--prebuilt" in sh and "--system ch" not in sh and "--grid 96,144,192" in sh
+    pres = json.dumps({"system": "os", "best": "y", "setting": {"conc": 192, "bulk_mb": 10, "step": "y",
+                                                                "prebuilt": True}, "rule": {}, "steps": []})
+    eng.remote = {"sweep.done": "EXIT=0", "sweep-os-pb.json": pres}
+    eng.step(pbj)
+    assert eng.state["frozen"]["sweep-pb"]["os"]["prebuilt"] is True
+    fr = eng.frozen_for(eng.spec.job("t0-r1"))
+    assert fr["os"]["conc"] == 192 and fr["ch"]["conc"] == 24 and fr["sources"] == ["sweep", "sweep-pb"]
 
 
 def test_adopt_stops_at_round_boundary_and_tune_waits(eng):

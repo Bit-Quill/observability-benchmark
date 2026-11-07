@@ -53,6 +53,10 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     res = multi.run(env, system, files, conc, out_dir, bulk_mb=float(ls.get("bulk_mb", 10)),
                     rows_of=multi.rows_by_file(ds), prebuilt=multi.prebuilt_of(env, ds, system))
     wall = time.time() - t0
+    bad = [w for w in res["workers"] if w.get("error") or w.get("failed")] + \
+        [c for c, rc in res["rc"].items() if rc != 0]
+    if bad:
+        raise RuntimeError("concurrent load: a client loader failed: %s" % json.dumps(bad, default=str)[:800])
     recs = multi._records(out_dir, system)
     from ..env import names
     nm = names(env)

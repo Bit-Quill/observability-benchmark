@@ -110,13 +110,24 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
             o_["prebuilt"] = {"entry": entries[(j[0], rel)], "bucket": prebuilt["bucket"], "prefix": prebuilt["prefix"]}
         work.append((j[1], j[0] if j[0] == "qlogs" else TARGETS[j[0]][1], nm[TARGETS[j[0]][0]], o.endpoint,
                      env["region"], o_))
+    # ProcessPoolExecutor, not multiprocessing.Pool: a loader process that dies (e.g. killed for memory) breaks the
+    # executor and is reported, where Pool silently loses the task and waits for it forever
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from concurrent.futures.process import BrokenProcessPool
     res = []
-    with get_context("spawn").Pool(max(1, min(conc, len(work) or 1))) as pool:
-        for r in pool.imap_unordered(_bulk_file, work, chunksize=1):
-            res.append(r)
-            if deadline and time.time() >= deadline + 60:
-                pool.terminate()          # running files stop themselves at the deadline; this is a backstop
+    ex = ProcessPoolExecutor(max_workers=max(1, min(conc, len(work) or 1)), mp_context=get_context("spawn"))
+    futs = [ex.submit(_bulk_file, w) for w in work]
+    try:
+        for f in as_completed(futs):
+            try:
+                res.append(f.result())
+            except BrokenProcessPool as e:
+                res.append({"error": "loader process died: %s" % e, "worker_died": True})
                 break
+            except Exception as e:  # noqa: BLE001
+                res.append({"error": "%s: %s" % (type(e).__name__, e)})
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
     return res
 
 
@@ -183,7 +194,9 @@ def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, ho
     else:
         res = _ch_worker(env, jobs, conc, out, deadline, host_offset)
     stop.set()
-    summ = {"system": system, "conc": conc, "files": len(jobs), "t0": t0, "t1": time.time(), "per_file": res}
+    failed = [r for r in res if isinstance(r, dict) and r.get("error")]
+    summ = {"system": system, "conc": conc, "files": len(jobs), "t0": t0, "t1": time.time(), "per_file": res,
+            "failed": len(failed), "worker_died": any(r.get("worker_died") for r in failed)}
     Path(out, "worker.json").write_text(json.dumps(summ, indent=1, default=str))
     return summ
 
@@ -198,7 +211,8 @@ def prebuilt_of(env: dict, ds: dict, system: str) -> dict | None:
     """The pre-built bulk set of a dataset (env datasets.<tier>.prebuilt) when the loader setting asks for it."""
     if system != "os" or not (env.get("loader") or {}).get("prebuilt"):
         return None
-    pb = ((env.get("datasets") or {}).get(ds["tier"]) or {}).get("prebuilt")
+    pb = ((env.get("datasets") or {}).get(ds["tier"]) or {}).get("prebuilt") or \
+        (env.get("datasets_prebuilt") or {}).get(ds["tier"])
     if not pb:
         raise RuntimeError("loader.prebuilt is set but the dataset %s has no pre-built bulk set" % ds["tier"])
     return dict(pb, root=ds["root"].rstrip("/"))
@@ -356,8 +370,8 @@ def main(argv=None) -> int:
     w.add_argument("--host-offset", type=int, default=0)
     a = ap.parse_args(argv)
     r = worker(a.env, a.system, a.jobs, a.conc, a.out, a.deadline, a.bulk_mb, a.host_offset)
-    print(json.dumps({"files": r["files"], "conc": r["conc"]}))
-    return 0
+    print(json.dumps({"files": r["files"], "conc": r["conc"], "failed": r["failed"]}))
+    return 1 if r["failed"] else 0
 
 
 if __name__ == "__main__":
