@@ -292,6 +292,8 @@ class Conductor:
         self.run.save_state(st)
         if report:
             from .report import build as report_build
+            st["state"] = "reported"          # the report states the run as complete; archiving follows
+            self.run.save_state(st)
             try:
                 st["report"] = report_build.build(self.run.path)
             except Exception as e:  # noqa: BLE001

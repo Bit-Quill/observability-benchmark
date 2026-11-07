@@ -118,7 +118,7 @@ def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_
         answers["pred"] = pred
     v = rules.compare(eq, answers["os"], answers["ch"], ref=ref, pred=pred)
     entry.update(outcome=v["outcome"], reason=v["reason"], details=v["details"])
-    entry["g13"] = g13(q, eq, ro, rc, size_limit)
+    entry["g13"] = g13(q, q.equivalence, ro, rc, size_limit)   # unrendered: the cap query names ${os_size_limit}
     return entry, answers
 
 
