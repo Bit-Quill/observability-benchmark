@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Mission Control template and its inline Lambda code: the gate fails closed, the allowlist pattern refuses open or
+wide ranges, the bucket is private, and the web function serves only app/ and data/ objects read-only."""
+import base64
+import re
+import sys
+import types
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+TPL = ROOT / "infra" / "mission-control" / "template.yaml"
+
+
+class CfnLoader(yaml.SafeLoader):
+    pass
+
+
+def _any(loader, suffix, node):
+    if isinstance(node, yaml.ScalarNode):
+        return {suffix: loader.construct_scalar(node)}
+    if isinstance(node, yaml.SequenceNode):
+        return {suffix: loader.construct_sequence(node, deep=True)}
+    return {suffix: loader.construct_mapping(node, deep=True)}
+
+
+CfnLoader.add_multi_constructor("!", _any)
+T = yaml.load(TPL.read_text(), Loader=CfnLoader)
+
+
+def load_fn(name, fake_boto3):
+    code = T["Resources"][name]["Properties"]["Code"]["ZipFile"]
+    mod = types.ModuleType("index_" + name)
+    old = sys.modules.get("boto3")
+    sys.modules["boto3"] = fake_boto3
+    try:
+        exec(compile(code, name, "exec"), mod.__dict__)
+    finally:
+        if old is not None:
+            sys.modules["boto3"] = old
+    return mod
+
+
+class FakeSM:
+    def __init__(self, value="x" * 40, fail=False):
+        self.value, self.fail, self.calls = value, fail, 0
+
+    def get_secret_value(self, SecretId):
+        self.calls += 1
+        if self.fail:
+            raise RuntimeError("AccessDenied")
+        return {"SecretString": self.value}
+
+
+def auth_mod(monkeypatch, sm):
+    fb = types.SimpleNamespace(client=lambda name: sm)
+    m = load_fn("AuthFunction", fb)
+    monkeypatch.setenv("SECRET_ARN", "arn:secret")
+    monkeypatch.setenv("BASIC_USER", "obench")
+    return m
+
+
+def ev(header=None):
+    h = {"Authorization": header} if header is not None else {}
+    return {"headers": h, "methodArn": "arn:aws:execute-api:us-west-2:123:abc/mc/GET/api/x",
+            "requestContext": {"identity": {"sourceIp": "192.0.2.1"}}, "path": "/api/x"}
+
+
+def basic(u, p):
+    return "Basic " + base64.b64encode(("%s:%s" % (u, p)).encode()).decode()
+
+
+@pytest.mark.parametrize("hdr", [None, "", "Bearer x", "Basic !!!", basic("obench", "wrong"), basic("other", "x" * 40),
+                                 "Basic " + base64.b64encode(b"obench").decode(), basic("obench", "x" * 39)])
+def test_auth_denies(monkeypatch, hdr):
+    m = auth_mod(monkeypatch, FakeSM())
+    with pytest.raises(Exception, match="Unauthorized"):
+        m.handler(ev(hdr), None)
+
+
+def test_auth_fails_closed_on_secret_error(monkeypatch):
+    m = auth_mod(monkeypatch, FakeSM(fail=True))
+    with pytest.raises(Exception, match="Unauthorized"):
+        m.handler(ev(basic("obench", "x" * 40)), None)
+
+
+def test_auth_fails_closed_on_short_secret(monkeypatch):
+    m = auth_mod(monkeypatch, FakeSM(value="short"))
+    with pytest.raises(Exception, match="Unauthorized"):
+        m.handler(ev(basic("obench", "short")), None)
+
+
+def test_auth_allows_and_scopes_to_the_api_stage(monkeypatch):
+    m = auth_mod(monkeypatch, FakeSM())
+    r = m.handler(ev(basic("obench", "x" * 40)), None)
+    st = r["policyDocument"]["Statement"][0]
+    assert st["Effect"] == "Allow" and st["Resource"] == "arn:aws:execute-api:us-west-2:123:abc/mc/*/*"
+
+
+class FakeS3:
+    class exceptions:
+        class NoSuchKey(Exception):
+            pass
+
+    def __init__(self, objs):
+        self.objs, self.keys = objs, []
+
+    def get_object(self, Bucket, Key):
+        self.keys.append(Key)
+        if Key not in self.objs:
+            raise self.exceptions.NoSuchKey()
+        return {"Body": types.SimpleNamespace(read=lambda: self.objs[Key])}
+
+
+def web(monkeypatch, objs):
+    s3 = FakeS3(objs)
+    m = load_fn("WebFunction", types.SimpleNamespace(client=lambda name: s3))
+    monkeypatch.setenv("BUCKET", "b")
+    return m, s3
+
+
+def req(path, method="GET", full=None):
+    return {"path": path, "httpMethod": method, "requestContext": {"path": full or "/mc" + path}}
+
+
+def test_web_serves_app_and_api(monkeypatch):
+    m, s3 = web(monkeypatch, {"app/index.html": b"<html>", "data/campaign.json": b"{}", "app/assets/a.js": b"x"})
+    r = m.handler(req("/"), None)
+    assert r["statusCode"] == 200 and r["headers"]["Cache-Control"] == "no-store"
+    assert "default-src 'self'" in r["headers"]["Content-Security-Policy"]
+    assert r["headers"]["Strict-Transport-Security"].startswith("max-age=")
+    assert r["headers"]["X-Content-Type-Options"] == "nosniff"
+    r = m.handler(req("/api/campaign"), None)
+    assert r["statusCode"] == 200 and r["headers"]["Content-Type"].startswith("application/json")
+    assert r["headers"]["Cache-Control"] == "no-store"
+    r = m.handler(req("/assets/a.js"), None)
+    assert r["statusCode"] == 200 and base64.b64decode(r["body"]) == b"x"
+    assert s3.keys == ["app/index.html", "data/campaign.json", "app/assets/a.js"]
+
+
+@pytest.mark.parametrize("path", ["/../data/x.json", "/api/../../x", "/api/a.b", "/missing.js", "/a b"])
+def test_web_refuses_other_keys(monkeypatch, path):
+    m, s3 = web(monkeypatch, {"app/index.html": b"x"})
+    assert m.handler(req(path), None)["statusCode"] == 404
+    assert all(k.startswith(("app/", "data/")) for k in s3.keys)
+
+
+def test_web_is_read_only_and_redirects_the_stage_root(monkeypatch):
+    m, _ = web(monkeypatch, {})
+    assert m.handler(req("/", "POST"), None)["statusCode"] == 405
+    r = m.handler(req("/", full="/mc"), None)
+    assert r["statusCode"] == 301 and r["headers"]["Location"] == "/mc/"
+
+
+def test_inline_code_fits_the_zipfile_limit():
+    for n in ("AuthFunction", "WebFunction"):
+        assert len(T["Resources"][n]["Properties"]["Code"]["ZipFile"]) < 4096
+
+
+@pytest.mark.parametrize("v,ok", [("192.0.2.10/32", True), ("192.0.2.0/24,198.51.100.7/32", True),
+                                  ("0.0.0.0/0", False), ("::/0", False), ("10.0.0.0/16", False), ("", False),
+                                  ("0.0.0.0/24", False), ("192.0.2.10", False), ("192.0.2.10/32,", False),
+                                  ("2001:db8::/64", False), ("300.1.1.1/32", False)])
+def test_allowlist_pattern(v, ok):
+    pat = T["Parameters"]["AllowedCidrs"]["AllowedPattern"]
+    assert bool(re.fullmatch(pat, v)) is ok
+    assert "Default" not in T["Parameters"]["AllowedCidrs"]
+
+
+def test_bucket_private_and_tls_only():
+    b = T["Resources"]["Bucket"]["Properties"]
+    assert all(b["PublicAccessBlockConfiguration"].values()) and len(b["PublicAccessBlockConfiguration"]) == 4
+    for st in T["Resources"]["BucketPolicy"]["Properties"]["PolicyDocument"]["Statement"]:
+        assert st["Effect"] == "Deny"
+
+
+def test_api_policy_is_ip_conditioned_and_gateway_responses():
+    pol = T["Resources"]["Api"]["Properties"]["Policy"]["Statement"]
+    assert {s["Effect"] for s in pol} == {"Allow", "Deny"}
+    assert all("Condition" in s for s in pol)
+    assert T["Resources"]["Api"]["Properties"]["EndpointConfiguration"]["Types"] == ["REGIONAL"]
+    u = T["Resources"]["Unauthorized"]["Properties"]
+    assert u["StatusCode"] == "401" and "Basic" in u["ResponseParameters"]["gatewayresponse.header.WWW-Authenticate"]
+    assert T["Resources"]["AccessDenied"]["Properties"]["StatusCode"] == "403"
+    for k in ("RootGet", "ProxyGet"):
+        p = T["Resources"][k]["Properties"]
+        assert p["AuthorizationType"] == "CUSTOM" and p["HttpMethod"] == "GET"

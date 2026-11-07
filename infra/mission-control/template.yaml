@@ -1,0 +1,422 @@
+# SPDX-License-Identifier: Apache-2.0
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  obench Mission Control: a read-only campaign dashboard. Private S3 bucket (app + precomputed JSON written by the
+  controller's publisher), a REGIONAL REST API whose resource policy admits only AllowedCidrs, a Lambda REQUEST
+  authorizer that verifies HTTP Basic credentials against a generated Secrets Manager secret, and a Lambda that
+  serves the bucket's objects read-only. One stack per campaign. Deploy with deploy/mc-up.sh (gate checks first).
+
+Parameters:
+  CampaignId:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9-]{1,20}$"
+    Description: short campaign id (lowercase), used in resource names
+  AllowedCidrs:
+    Type: String
+    # comma-separated IPv4 CIDRs, prefix /24../32 only, first octet 1-255: 0.0.0.0/0, ::/0 and wide ranges are refused
+    AllowedPattern: "^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[1-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}/(2[4-9]|3[0-2]))(,(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[1-9])(\\.(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}/(2[4-9]|3[0-2]))*$"
+    ConstraintDescription: comma-separated IPv4 CIDRs with prefixes /24 to /32 (no 0.0.0.0/0, no IPv6)
+  BasicAuthUser:
+    Type: String
+    Default: obench
+    AllowedPattern: "^[a-z][a-z0-9_-]{2,31}$"
+  Ttl:
+    Type: String
+    Description: TTL tag (ISO time) for every resource
+  RateLimit:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    MaxValue: 50
+    Description: steady requests per second for the whole stage
+
+Rules:
+  NoOpenAllowlist:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref AllowedCidrs, ""]]
+        AssertDescription: AllowedCidrs is required
+      - Assert: !Not [!Equals [!Ref AllowedCidrs, "0.0.0.0/0"]]
+        AssertDescription: 0.0.0.0/0 is refused
+
+Resources:
+  Bucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "obench-mc-${CampaignId}-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: TTL, Value: !Ref Ttl}
+        - {Key: Run, Value: !Sub "${CampaignId}mc"}
+
+  BucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref Bucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: {AWS: "*"}
+            Action: "s3:*"
+            Resource: [!GetAtt Bucket.Arn, !Sub "${Bucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+
+  Secret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub "obench-mc-${CampaignId}-basic"
+      Description: HTTP Basic password for Mission Control (read it with the command in the stack output)
+      GenerateSecretString:
+        PasswordLength: 40
+        ExcludePunctuation: true
+        IncludeSpace: false
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: TTL, Value: !Ref Ttl}
+
+  AuthRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "obench-mc-${CampaignId}-auth"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}]
+      Policies:
+        - PolicyName: read-secret-and-log
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: !Ref Secret}
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "${AuthLogs.Arn}:*"
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: TTL, Value: !Ref Ttl}
+
+  WebRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "obench-mc-${CampaignId}-web"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}]
+      Policies:
+        - PolicyName: read-bucket-and-log
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: "s3:GetObject", Resource: [!Sub "${Bucket.Arn}/app/*", !Sub "${Bucket.Arn}/data/*"]}
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "${WebLogs.Arn}:*"
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: TTL, Value: !Ref Ttl}
+
+  AuthLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/obench-mc-${CampaignId}-auth"
+      RetentionInDays: 30
+  WebLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/obench-mc-${CampaignId}-web"
+      RetentionInDays: 30
+
+  AuthFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "obench-mc-${CampaignId}-auth"
+      Runtime: python3.12
+      Architectures: [arm64]
+      Handler: index.handler
+      Role: !GetAtt AuthRole.Arn
+      Timeout: 5
+      MemorySize: 128
+      Environment:
+        Variables:
+          SECRET_ARN: !Ref Secret
+          BASIC_USER: !Ref BasicAuthUser
+      Code:
+        ZipFile: |
+          # HTTP Basic verifier for API Gateway (REQUEST authorizer). Fails closed: any missing header, malformed
+          # value, wrong user or password, or error reading the secret raises "Unauthorized" (HTTP 401).
+          import base64, hmac, json, os, time
+          import boto3
+          _sm = boto3.client("secretsmanager")
+          _cache = {"v": None, "t": 0.0}
+
+          def _secret():
+              if _cache["v"] is None or time.time() - _cache["t"] > 300:
+                  v = _sm.get_secret_value(SecretId=os.environ["SECRET_ARN"])["SecretString"]
+                  if not v or len(v) < 32:
+                      raise ValueError("secret too short")
+                  _cache.update(v=v, t=time.time())
+              return _cache["v"]
+
+          def _check(header):
+              if not header or not header.startswith("Basic "):
+                  return False
+              try:
+                  raw = base64.b64decode(header[6:].strip(), validate=True).decode("utf-8")
+              except Exception:
+                  return False
+              user, sep, pw = raw.partition(":")
+              if not sep:
+                  return False
+              want_user = os.environ.get("BASIC_USER") or ""
+              ok_user = hmac.compare_digest(user.encode(), want_user.encode())
+              ok_pw = hmac.compare_digest(pw.encode(), _secret().encode())
+              return bool(want_user) and ok_user and ok_pw
+
+          def handler(event, context):
+              headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+              src = ((event.get("requestContext") or {}).get("identity") or {}).get("sourceIp")
+              try:
+                  ok = _check(headers.get("authorization"))
+              except Exception as e:
+                  print(json.dumps({"auth": "error", "src": src, "err": type(e).__name__}))
+                  raise Exception("Unauthorized")
+              print(json.dumps({"auth": "ok" if ok else "denied", "src": src, "path": event.get("path")}))
+              if not ok:
+                  raise Exception("Unauthorized")
+              arn = event["methodArn"].split("/")
+              res = "/".join(arn[:2]) + "/*/*"
+              return {"principalId": os.environ["BASIC_USER"], "policyDocument": {"Version": "2012-10-17",
+                      "Statement": [{"Action": "execute-api:Invoke", "Effect": "Allow", "Resource": res}]}}
+
+  WebFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "obench-mc-${CampaignId}-web"
+      Runtime: python3.12
+      Architectures: [arm64]
+      Handler: index.handler
+      Role: !GetAtt WebRole.Arn
+      Timeout: 10
+      MemorySize: 256
+      Environment:
+        Variables:
+          BUCKET: !Ref Bucket
+      Code:
+        ZipFile: |
+          # Serves app/<path> and /api/<name> (data/<name>.json) from the dashboard bucket. Read-only, GET only.
+          import base64, json, mimetypes, os, re
+          import boto3
+          _s3 = boto3.client("s3")
+          SEC = {"Content-Security-Policy": "default-src 'self'; img-src 'self' data:; font-src 'self' data:; "
+                 "style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+                 "frame-ancestors 'none'; form-action 'none'",
+                 "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+                 "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"}
+          SAFE = re.compile(r"^[A-Za-z0-9._/-]{1,200}$")
+
+          def _resp(code, body=b"", ctype="text/plain; charset=utf-8", cache="no-store", extra=None):
+              h = dict(SEC, **{"Content-Type": ctype, "Cache-Control": cache}, **(extra or {}))
+              return {"statusCode": code, "headers": h, "isBase64Encoded": True,
+                      "body": base64.b64encode(body).decode()}
+
+          def handler(event, context):
+              path = event.get("path") or "/"
+              ctx = event.get("requestContext") or {}
+              print(json.dumps({"src": (ctx.get("identity") or {}).get("sourceIp"), "path": path,
+                                "method": event.get("httpMethod")}))
+              if event.get("httpMethod") != "GET":
+                  return _resp(405, b"read-only")
+              full = ctx.get("path") or path
+              if path == "/" and not full.endswith("/"):
+                  return _resp(301, b"", extra={"Location": full + "/"})
+              if path.startswith("/api/"):
+                  name = path[5:]
+                  if not re.match(r"^[a-z0-9_-]{1,40}$", name):
+                      return _resp(404, b"not found")
+                  key, ctype = "data/%s.json" % name, "application/json"
+                  cache = "no-store"
+              else:
+                  rel = path.lstrip("/") or "index.html"
+                  if not SAFE.match(rel) or ".." in rel:
+                      return _resp(404, b"not found")
+                  key = "app/" + rel
+                  ctype = mimetypes.guess_type(rel)[0] or "application/octet-stream"
+                  cache = "no-store" if rel == "index.html" else "private, max-age=300"
+              try:
+                  body = _s3.get_object(Bucket=os.environ["BUCKET"], Key=key)["Body"].read()
+              except _s3.exceptions.NoSuchKey:
+                  return _resp(404, b"not found")
+              except Exception as e:
+                  if "AccessDenied" in str(e) or "NoSuchKey" in str(e):
+                      return _resp(404, b"not found")
+                  raise
+              if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+                  ctype += "; charset=utf-8" if "charset" not in ctype else ""
+              return _resp(200, body, ctype, cache)
+
+  Api:
+    Type: AWS::ApiGateway::RestApi
+    Properties:
+      Name: !Sub "obench-mc-${CampaignId}"
+      Description: obench Mission Control (IP allowlist + HTTP Basic)
+      EndpointConfiguration: {Types: [REGIONAL]}
+      BinaryMediaTypes: ["*/*"]
+      DisableExecuteApiEndpoint: false
+      Policy:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: "execute-api:Invoke"
+            Resource: "execute-api:/*"
+            Condition: {IpAddress: {"aws:SourceIp": !Split [",", !Ref AllowedCidrs]}}
+          - Effect: Deny
+            Principal: "*"
+            Action: "execute-api:Invoke"
+            Resource: "execute-api:/*"
+            Condition: {NotIpAddress: {"aws:SourceIp": !Split [",", !Ref AllowedCidrs]}}
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: TTL, Value: !Ref Ttl}
+
+  Authorizer:
+    Type: AWS::ApiGateway::Authorizer
+    Properties:
+      Name: basic
+      RestApiId: !Ref Api
+      Type: REQUEST
+      IdentitySource: method.request.header.Authorization
+      AuthorizerResultTtlInSeconds: 60
+      AuthorizerUri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${AuthFunction.Arn}/invocations"
+
+  AuthPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref AuthFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/authorizers/${Authorizer}"
+
+  WebPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref WebFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/*"
+
+  Unauthorized:
+    Type: AWS::ApiGateway::GatewayResponse
+    Properties:
+      RestApiId: !Ref Api
+      ResponseType: UNAUTHORIZED
+      StatusCode: "401"
+      ResponseParameters:
+        gatewayresponse.header.WWW-Authenticate: "'Basic realm=\"obench\", charset=\"UTF-8\"'"
+        gatewayresponse.header.X-Obench-Gate: "'basic-auth'"
+        gatewayresponse.header.Cache-Control: "'no-store'"
+      ResponseTemplates:
+        application/json: '{"message":"authentication required"}'
+  # an explicit deny of the resource policy is answered before the authorizer runs, with API Gateway's own message;
+  # this response covers the other access-denied cases
+  AccessDenied:
+    Type: AWS::ApiGateway::GatewayResponse
+    Properties:
+      RestApiId: !Ref Api
+      ResponseType: ACCESS_DENIED
+      StatusCode: "403"
+      ResponseParameters:
+        gatewayresponse.header.X-Obench-Gate: "'ip-allowlist'"
+        gatewayresponse.header.Cache-Control: "'no-store'"
+      ResponseTemplates:
+        application/json: '{"message":"source address not allowed"}'
+  AuthFailure:
+    Type: AWS::ApiGateway::GatewayResponse
+    Properties:
+      RestApiId: !Ref Api
+      ResponseType: AUTHORIZER_FAILURE
+      StatusCode: "401"
+      ResponseParameters:
+        gatewayresponse.header.WWW-Authenticate: "'Basic realm=\"obench\", charset=\"UTF-8\"'"
+        gatewayresponse.header.X-Obench-Gate: "'basic-auth'"
+      ResponseTemplates:
+        application/json: '{"message":"authentication required"}'
+
+  ProxyResource:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      RestApiId: !Ref Api
+      ParentId: !GetAtt Api.RootResourceId
+      PathPart: "{proxy+}"
+  RootGet:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref Api
+      ResourceId: !GetAtt Api.RootResourceId
+      HttpMethod: GET
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref Authorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WebFunction.Arn}/invocations"
+  ProxyGet:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref Api
+      ResourceId: !Ref ProxyResource
+      HttpMethod: GET
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref Authorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WebFunction.Arn}/invocations"
+
+  Deployment:
+    Type: AWS::ApiGateway::Deployment
+    DependsOn: [RootGet, ProxyGet, Unauthorized, AccessDenied, AuthFailure]
+    Properties:
+      RestApiId: !Ref Api
+      Description: initial deployment (deploy/mc-up.sh redeploys after every stack update so policy changes apply)
+
+  Stage:
+    Type: AWS::ApiGateway::Stage
+    Properties:
+      RestApiId: !Ref Api
+      DeploymentId: !Ref Deployment
+      StageName: mc
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          ThrottlingRateLimit: !Ref RateLimit
+          ThrottlingBurstLimit: 20
+          MetricsEnabled: true
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: TTL, Value: !Ref Ttl}
+
+Outputs:
+  Url:
+    Value: !Sub "https://${Api}.execute-api.${AWS::Region}.amazonaws.com/mc/"
+  ApiId:
+    Value: !Ref Api
+  Bucket:
+    Value: !Ref Bucket
+  SecretId:
+    Value: !Sub "obench-mc-${CampaignId}-basic"
+  User:
+    Value: !Ref BasicAuthUser
+  PasswordCommand:
+    Description: run this yourself to read the password (it is never printed by the scripts)
+    Value: !Sub "aws secretsmanager get-secret-value --region ${AWS::Region} --secret-id obench-mc-${CampaignId}-basic --query SecretString --output text"
