@@ -140,8 +140,10 @@ class ChBackend:
     system = "ch"
     lang = "chsql"
 
-    def __init__(self, env: dict, http: ChHttp | None = None, database: str | None = None):
+    def __init__(self, env: dict, http: ChHttp | None = None, database: str | None = None, pin_host: str | None = None):
         self.http = http or ChHttp(env)
+        if pin_host:
+            self.http.hosts = [pin_host]
         if database is None:
             from ..env import names
             database = names(env)["ch_database"]

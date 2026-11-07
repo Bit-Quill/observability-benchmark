@@ -124,6 +124,14 @@ def _metric_ok(kind, v, refv, n=None):
     return e <= TOL.get(kind, 1e-9), e
 
 
+def resolve_col(cols, name):
+    """Index of a column by exact name, else by a unique `name(` prefix (rules name PPL aggregates by function)."""
+    if name in cols:
+        return cols.index(name)
+    hits = [i for i, c in enumerate(cols) if c.startswith(name + "(")]
+    return hits[0] if len(hits) == 1 else None
+
+
 def keyed_compare(cols, a, b, ref, keys, metrics, count_col=None):
     """exact_set_keys: equal key sets; each metric by its rule (approximate ones against the reference)."""
     ki = [cols.index(k) for k in keys]
@@ -141,9 +149,9 @@ def keyed_compare(cols, a, b, ref, keys, metrics, count_col=None):
         rb = ib[k]
         rr = ir.get(k) if ir is not None else None
         for m, kind in metrics.items():
-            if m not in cols:
+            j = resolve_col(cols, m)
+            if j is None:
                 return "mismatch", f"metric column {m} missing"
-            j = cols.index(m)
             n = (rr or rb)[ci] if ci is not None else None
             if kind in ("percentile", "distinct"):
                 approx = True
@@ -210,7 +218,10 @@ def compare(eq: dict, os_cols, os_rows, ch_cols, ch_rows, *, ref_cols=None, ref_
         ok, d = multiset_eq(a, b, rtol=0.0, atol=float(eq.get("tolerance", 0.01)))
         return ("match" if ok else "mismatch"), d
     if rule == "exact_set_keys":
-        metrics = dict(eq.get("metrics") or {})
+        metrics = {}
+        for m, kind in (eq.get("metrics") or {}).items():
+            j = resolve_col(cols, m)
+            metrics[cols[j] if j is not None else m] = kind
         keys = eq.get("keys") or [c for c in cols if c not in metrics]
         for c in cols:
             if c not in keys and c not in metrics:

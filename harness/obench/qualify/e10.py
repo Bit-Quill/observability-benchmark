@@ -122,13 +122,20 @@ def run_e10(env: dict, pools: dict, out_dir: str, *, only=None, timeout_s: float
         for q in queries:
             if only and q["id"] not in only:
                 continue
-            vals = {**literals(params, pools, q), **{k: v for k, v in nm.items() if k != "load"}}
+            # literal set 0, or the first of sets 0..2 whose ClickHouse answer is informative (a parameterised query
+            # whose first literals select nothing would only show that both engines return nothing)
+            n_sets = 3 if [p for p in (q.get("params") or []) if p != "window"] else 1
+            for i in range(n_sets):
+                vals = {**literals(params, pools, q, i), **{k: v for k, v in nm.items() if k != "load"}}
+                ch_text = render(q["clickhouse_sql"], q["macros"], vals)
+                ch_r = backends["ch"].execute(ch_text, timeout_s=timeout_s,
+                                              query_id=f"e10-{q['id']}-{i}-{int(time.time())}")
+                if ch_r.status != "ok" or not degenerate(ch_r.rows):
+                    break
             eq = render_eq(q.get("equivalence") or {}, vals)
-            item = {"id": q["id"], "suite": q["suite"], "rule": eq.get("rule"),
+            item = {"id": q["id"], "suite": q["suite"], "rule": eq.get("rule"), "literal_set": i,
                     "literals": {k: vals[k] for k in vals if k in (q.get("params") or []) or k in ("t0", "t1")}}
-            ch_text = render(q["clickhouse_sql"], q["macros"], vals)
             ch_ex = backends["ch"].explain(ch_text)
-            ch_r = backends["ch"].execute(ch_text, timeout_s=timeout_s, query_id=f"e10-{q['id']}-{int(time.time())}")
             fch.write(json.dumps(_rec(q, "ch", "chsql", ch_text, ch_ex, ch_r), default=str) + "\n")
             item["ch"] = {"status": ch_r.status, "n_rows": ch_r.n_rows, "error": (ch_r.error or "")[:500] or None,
                           "explain": ch_ex.status}

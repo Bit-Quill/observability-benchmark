@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """TC-CAL-01 driver floor: no-op round trips on both engines (OS-OPT signed `GET /`, ClickHouse `SELECT 1`), and a
-cross-check of the driver clock against curl (`time_total`) for a few queries on reused connections. The two agree
-when their medians differ by at most max(5%, 1 ms).
+cross-check of the driver clock against curl (`time_total`) for a few queries on reused connections.
+
+The cross-check runs curl, then the driver, then curl again on the same endpoint (one ClickHouse node for both), so
+a server drift between passes shows in the two curl passes instead of being blamed on the driver. The driver agrees
+when its median lies between the two curl medians or within max(5%, 1 ms) of the nearer one.
 """
 from __future__ import annotations
 
@@ -88,9 +91,14 @@ def curl_ch(env, chhttp, host, sql, database, n):
         os.unlink(bf.name)
 
 
-def agree(a, b):
-    ma, mb = statistics.median(a), statistics.median(b)
-    return abs(ma - mb) <= max(0.05 * max(ma, mb), 1.0), round(ma, 3), round(mb, 3)
+def agree(d, c1, c2=None):
+    md = statistics.median(d)
+    cs = [statistics.median(c1)] + ([statistics.median(c2)] if c2 else [])
+    lo, hi = min(cs), max(cs)
+    if lo <= md <= hi:
+        return True, round(md, 3), [round(x, 3) for x in cs]
+    near = lo if md < lo else hi
+    return abs(md - near) <= max(0.05 * max(md, near), 1.0), round(md, 3), [round(x, 3) for x in cs]
 
 
 def cal01(env: dict, out_dir: str, *, n_noop: int = 1000, n_cross: int = 100, cross: dict | None = None) -> dict:
@@ -103,21 +111,24 @@ def cal01(env: dict, out_dir: str, *, n_noop: int = 1000, n_cross: int = 100, cr
         ms, err = _driver(b, lambda i, b=b: b.noop(), n_noop)
         out["noop"][name] = {**summarize(ms), "errors": err}
     for qid, text in (cross or {}).get("os", []):
+        body = json.dumps({"query": text}).encode()
+        c1 = curl_os(env, osb.http, osb.path, body, n_cross)
         dms, err = _driver(osb, lambda i: osb.execute(text, timeout_s=60, query_id=f"cal-{qid}-{i}", capture=False),
                            n_cross)
-        cms = curl_os(env, osb.http, osb.path, json.dumps({"query": text}).encode(), n_cross)
-        ok, md, mc = agree(dms, cms) if dms and cms else (False, None, None)
-        out["cross"].append({"system": "os", "query": qid, "driver": summarize(dms), "curl": summarize(cms),
-                             "errors": err, "agree": ok})
+        c2 = curl_os(env, osb.http, osb.path, body, n_cross)
+        ok = agree(dms, c1, c2)[0] if dms and c1 and c2 else False
+        out["cross"].append({"system": "os", "query": qid, "driver": summarize(dms), "curl_before": summarize(c1),
+                             "curl_after": summarize(c2), "errors": err, "agree": ok})
     for qid, sql in (cross or {}).get("ch", []):
         host = chb.http.hosts[0]
-        dms, err = _driver(chb, lambda i: chb.execute(sql, timeout_s=60, query_id=f"cal-{qid}-{i}", capture=False),
-                           n_cross)
-        cms = curl_ch(env, chb.http, host, sql, chb.database, n_cross)
-        ok, md, mc = agree(dms, cms) if dms and cms else (False, None, None)
-        out["cross"].append({"system": "ch", "query": qid, "driver": summarize(dms), "curl": summarize(cms),
-                             "errors": err, "agree": ok,
-                             "note": "driver round-robins the nodes; curl uses the first node"})
+        pinned = ChBackend(env, database=chb.database, pin_host=host)
+        c1 = curl_ch(env, chb.http, host, sql, chb.database, n_cross)
+        dms, err = _driver(pinned, lambda i: pinned.execute(sql, timeout_s=60, query_id=f"cal-{qid}-{i}",
+                                                            capture=False), n_cross)
+        c2 = curl_ch(env, chb.http, host, sql, chb.database, n_cross)
+        ok = agree(dms, c1, c2)[0] if dms and c1 and c2 else False
+        out["cross"].append({"system": "ch", "query": qid, "host": host, "driver": summarize(dms),
+                             "curl_before": summarize(c1), "curl_after": summarize(c2), "errors": err, "agree": ok})
     out["pass"] = all(c["agree"] for c in out["cross"]) and all(v.get("errors") == 0 for v in out["noop"].values())
     d = Path(out_dir) / "env"
     d.mkdir(parents=True, exist_ok=True)
