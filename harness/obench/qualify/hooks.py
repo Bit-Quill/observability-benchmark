@@ -85,13 +85,13 @@ def start_times(env: dict, system: str) -> dict:
             if "data" not in (n.get("roles") or ["data"]):
                 continue
             start = (int(jv.get("timestamp", 0)) - int(jv.get("uptime_in_millis", 0))) // 1000
-            out[n.get("name", nid)] = start // 10 * 10
+            out[n.get("name", nid)] = start
     else:
         from ..backends.chhttp import ChHttp
         c = ChHttp(env)
         for host in c.hosts:
             r = c.query("SELECT toUnixTimestamp(now()) - uptime()", host=host)
-            out[host] = int(r["rows"][0][0]) // 10 * 10
+            out[host] = int(r["rows"][0][0])
     return out
 
 

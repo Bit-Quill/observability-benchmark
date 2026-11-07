@@ -29,6 +29,7 @@ def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = Tru
     from .loaders.dataset import fetch_dataset
     env = json.loads(Path(env_path).read_text())
     env["kind"] = "aws"
+    env["deploy_run_id"] = env["run_id"]      # the conductor replaces run_id with its own run id per lane
     env.setdefault("datasets", {})
     for tier, prefix in tiers.items():
         d = Path(dest) / tier

@@ -222,7 +222,7 @@ def test_gates_serial_and_hooks(tmp_path):
     write_json(os.path.join(ad, "health-after.json"), {"status": "fail"})
     write_json(os.path.join(ad, "compat", "g01.json"), {"status": "pass"})
     write_json(os.path.join(ad, "g08-before.json"), {"start_times": {"n1": 1}})
-    write_json(os.path.join(ad, "g08-after.json"), {"start_times": {"n1": 2}})
+    write_json(os.path.join(ad, "g08-after.json"), {"start_times": {"n1": 100}})   # restarted (beyond the 5 s read jitter)
     res = {r["gate"]: r for r in gates.evaluate(ad, {"type": "serial"})}
     assert res["G-07"]["status"] == "pass"          # warm-up errors are not scored
     assert res["G-04"]["status"] == "fail" and res["G-08"]["status"] == "fail" and res["G-01"]["status"] == "pass"
