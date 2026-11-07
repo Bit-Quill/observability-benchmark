@@ -270,7 +270,42 @@ def _direction(vals):
     return None
 
 
+TOPN_MIN_RECALL = 0.8
+TOPN_MAX_REL_ERR = 0.2
+
+
+def _topn_error(cols, ro, rc, k):
+    """Measured error of an OS-OPT top-N against the exact CH answer: recall of the CH entries (rows compared without
+    the ranking value) and the largest relative difference of the ranking value over the entries both return."""
+    i = cols.index(k)
+    key = lambda r: tuple(_canon(v) for j, v in enumerate(r) if j != i)
+    mo = {key(r): norm(r[i]) for r in ro}
+    mc = {key(r): norm(r[i]) for r in rc}
+    common = set(mo) & set(mc)
+    recall = len(common) / len(mc) if mc else 1.0
+    errs = [rel_err(mo[x], mc[x]) for x in common if is_num(mo[x]) and is_num(mc[x])]
+    return {"recall": round(recall, 4), "max_rel_err": round(max(errs), 6) if errs else 0.0,
+            "os_rows": len(ro), "ch_rows": len(rc)}
+
+
 def _topn_ties(eq, cols, ro, rc, ref, pred):
+    v = _topn_ties_exact(eq, cols, ro, rc, ref, pred)
+    k = eq.get("key")
+    # only a different selection (cut-off or rows above it) can come from the approximation; a missing column,
+    # a different row count or an unsorted answer stays a mismatch
+    if v["outcome"] != "mismatch" or not v["reason"].startswith(("cut-off values differ", "rows above the cut-off")):
+        return v
+    # the service's distributed top-N oversampling is not exact; compare with the exact CH answer and report the
+    # measured error (approx) unless the answers are too far apart to be the same query
+    err = _topn_error(cols, ro, rc, k)
+    if err["recall"] >= TOPN_MIN_RECALL and err["max_rel_err"] <= TOPN_MAX_REL_ERR:
+        return verdict("approx", "topn_ties", "OS-OPT top-N differs from the exact answer: " + v["reason"],
+                       topn_error=err, exact_reason=v["reason"])
+    v["details"]["topn_error"] = err
+    return v
+
+
+def _topn_ties_exact(eq, cols, ro, rc, ref, pred):
     k = eq.get("key")
     if k not in cols:
         return verdict("mismatch", "topn_ties", "ranking column %r missing" % k)

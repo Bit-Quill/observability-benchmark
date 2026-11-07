@@ -15,6 +15,7 @@ Every attempt is kept: a rerun creates a<k+1> and the unit manifest points at it
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import time
@@ -137,28 +138,98 @@ class RunDir:
         return self.unit_manifest(unit)["attempts"]
 
 
-class Requests:
-    """Collects per-request records of one attempt and writes requests.parquet."""
+class _RowsView:
+    """Read view over the spilled parts and the in-memory tail of a Requests (len, slices, iteration)."""
 
-    def __init__(self, client: str | None = None):
-        self.rows = []
+    def __init__(self, rq):
+        self.rq = rq
+
+    def __len__(self):
+        return self.rq.n_rows
+
+    def __iter__(self):
+        return self.rq.iter_from(0)
+
+    def __getitem__(self, k):
+        if isinstance(k, slice):
+            start, stop, step = k.indices(len(self))
+            out = list(itertools.islice(self.rq.iter_from(start), max(0, stop - start)))
+            return out[::step] if step != 1 else out
+        n = len(self)
+        k = k + n if k < 0 else k
+        if not 0 <= k < n:
+            raise IndexError(k)
+        return next(self.rq.iter_from(k))
+
+
+class Requests:
+    """Collects per-request records of one attempt and writes requests.parquet. With `spill_dir`, every
+    `spill_rows` records are written to a part file and dropped from memory (long soaks stay bounded); readers see
+    one sequence through `rows` (len, slices, iteration) or stream with `iter_from`."""
+
+    def __init__(self, client: str | None = None, spill_dir: str | None = None, spill_rows: int = 100_000):
+        self._mem = []
+        self._parts = []              # (path, n_rows)
+        self._spilled = 0
         self.client = client
+        self.spill_dir = spill_dir
+        self.spill_rows = int(spill_rows)
+
+    @property
+    def n_rows(self) -> int:
+        return self._spilled + len(self._mem)
+
+    @property
+    def rows(self):
+        return _RowsView(self) if self._parts else self._mem
 
     def add(self, res, *, qid: str, query_id: str, purpose: str, i: int = 0, literal_key: str = "",
             step: str = "", stream: str = "", t_sched_ns: int | None = None):
         corr = (res.t_end_ns - t_sched_ns) / 1e6 if t_sched_ns is not None else None
-        self.rows.append({
+        self._mem.append({
             "query_id": query_id, "qid": qid, "purpose": purpose, "iter": int(i), "literal_key": literal_key,
             "step": step, "stream": stream, "t_sched_ns": t_sched_ns, "t_start_ns": int(res.t_start_ns),
             "t_end_ns": int(res.t_end_ns), "latency_ms": (res.t_end_ns - res.t_start_ns) / 1e6,
             "latency_corr_ms": corr, "status": res.status, "http_status": res.http_status, "n_rows": int(res.n_rows),
             "n_bytes": int(res.n_bytes), "error": (res.error or None) and str(res.error)[:500],
             "server_query_id": res.server_query_id, "client": self.client})
+        if self.spill_dir and len(self._mem) >= self.spill_rows:
+            self._spill()
+
+    def _spill(self):
+        os.makedirs(self.spill_dir, exist_ok=True)
+        path = os.path.join(self.spill_dir, "part-%05d.parquet" % len(self._parts))
+        pq.write_table(pa.Table.from_pylist(self._mem, schema=REQ_SCHEMA), path, compression="zstd")
+        self._parts.append((path, len(self._mem)))
+        self._spilled += len(self._mem)
+        self._mem = []
+
+    def iter_from(self, start: int = 0):
+        base = 0
+        for path, n in list(self._parts):
+            if start < base + n:
+                rows = pq.read_table(path).to_pylist()
+                yield from rows[max(0, start - base):]
+            base += n
+        mem = self._mem
+        yield from mem[max(0, start - base):]
 
     def write(self, path: str) -> str:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        tbl = pa.Table.from_pylist(self.rows, schema=REQ_SCHEMA)
-        pq.write_table(tbl, path, compression="zstd")
+        if not self._parts:
+            pq.write_table(pa.Table.from_pylist(self._mem, schema=REQ_SCHEMA), path, compression="zstd")
+            return path
+        with pq.ParquetWriter(path, REQ_SCHEMA, compression="zstd") as w:
+            for p, _n in self._parts:
+                w.write_table(pq.read_table(p, schema=REQ_SCHEMA))
+            if self._mem:
+                w.write_table(pa.Table.from_pylist(self._mem, schema=REQ_SCHEMA))
+        for p, _n in self._parts:
+            os.remove(p)
+        try:
+            os.rmdir(self.spill_dir)
+        except OSError:
+            pass
         return path
 
 

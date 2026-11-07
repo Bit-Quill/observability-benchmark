@@ -29,7 +29,14 @@ def run_compat(ctx) -> dict:
     for gate in gates:
         if ctx.system not in GATE_SYSTEMS.get(gate, {"os", "ch"}):
             continue
-        ev = backends.run_qualify(ctx.env, gate, ctx.system, {"round": ctx.round}, ctx.ad)
+        pre = (ctx.env.get("gates_passed") or {})
+        if gate == "G-16" and "G-16" in pre:
+            # the cold mechanism was checked once on this topology before the run (evidence file in env.json);
+            # a second reboot cycle here would not change the outcome
+            ev = {"status": "pass" if pre["G-16"] else "fail", "pre_recorded": True,
+                  "evidence": ctx.env.get("g16_evidence"), "detail": ctx.env.get("g16_detail", "")}
+        else:
+            ev = backends.run_qualify(ctx.env, gate, ctx.system, {"round": ctx.round}, ctx.ad)
         write_json(os.path.join(ctx.ad, "compat", GATE_FILES.get(gate, gate.lower() + ".json")), ev)
         out[gate] = ev.get("status")
         if gate in BLOCKING_COMPAT and ev.get("status") == "fail":

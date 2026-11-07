@@ -19,7 +19,7 @@ import threading
 import time
 import traceback
 
-from . import backends, clock as clockmod, gates as gates_mod
+from . import backends, clock as clockmod, gates as gates_mod, remote
 from .context import dataset, targets_for
 from .drivers import get as get_executor
 from .drivers.common import UnitCtx
@@ -153,8 +153,11 @@ class Conductor:
                "t_start_ns": clk.now_ns(), "wall_start_ns": int(clk.wall_s() * 1e9), "started": now_iso()}
         write_json(os.path.join(ad, "manifest.json"), man)
         self.run.event("unit_start", unit=unit, attempt_dir=ad)
-        rq = Requests(client)
+        rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
+                      spill_rows=int(self.env.get("spill_rows", 100_000)))
         result, status, err = {}, "done", None
+        host = remote.remote_host(self.env, client) if system != "both" else None
+        remote_n = 0
         tels = []
         try:
             for s in systems:
@@ -164,9 +167,16 @@ class Conductor:
                 t = backends.make_telemetry(env, s)
                 t.start(env, ad)
                 tels.append(t)
-            ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system, unit=unit,
-                          ad=ad, clock=clk, rq=rq, client=client)
-            result = get_executor(step.test.type)(ctx) or {}
+            if host:
+                out = remote.exec_unit(self.env, host, self.run.root, self.run.id, step.key, unit, system, ad)
+                result, remote_n = out.get("result") or {}, int(out.get("requests") or 0)
+                man["executed_on"] = host
+                if out.get("failed"):
+                    status, err = "failed", result.get("error")
+            else:
+                ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system,
+                              unit=unit, ad=ad, clock=clk, rq=rq, client=client)
+                result = get_executor(step.test.type)(ctx) or {}
         except Exception as e:  # noqa: BLE001  a failed unit is recorded, never fatal to the conductor
             status, err = "failed", "%s: %s" % (type(e).__name__, e)
             result = {"status": "error", "error": err, "traceback": traceback.format_exc()[-4000:]}
@@ -182,9 +192,10 @@ class Conductor:
                         self._hook(gate, s, "after", env, ad, system == "both")
                     except Exception as e:  # noqa: BLE001
                         result.setdefault("hook_errors", []).append("%s: %s" % (gate, e))
-            rq.write(os.path.join(ad, "requests.parquet"))
+            if not host or not os.path.exists(os.path.join(ad, "requests.parquet")):
+                rq.write(os.path.join(ad, "requests.parquet"))
             man.update(t_end_ns=clk.now_ns(), wall_end_ns=int(clk.wall_s() * 1e9), ended=now_iso(),
-                       requests=len(rq.rows))
+                       requests=remote_n if host else rq.n_rows)
             write_json(os.path.join(ad, "manifest.json"), man)
             write_json(os.path.join(ad, "result.json"), result)
         gl = gates_mod.evaluate(ad, man, self.run.state())
@@ -199,6 +210,25 @@ class Conductor:
         self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs)
         self.run.event("unit_end", unit=unit, status=status, gates_failed=blocking)
         return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err}
+
+    def execute_here(self, step, system: str, unit: str, ad: str) -> dict:
+        """Executor part of a unit, run on this host for a conductor on another host (obench.remote)."""
+        env = self.lane_env(system, step.round)
+        client = client_for(self.env, step.round, system)
+        rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
+                      spill_rows=int(self.env.get("spill_rows", 100_000)))
+        failed = False
+        try:
+            ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system, unit=unit,
+                          ad=ad, clock=env["_clock"], rq=rq, client=client)
+            result = get_executor(step.test.type)(ctx) or {}
+        except Exception as e:  # noqa: BLE001
+            failed = True
+            result = {"status": "error", "error": "%s: %s" % (type(e).__name__, e),
+                      "traceback": traceback.format_exc()[-4000:]}
+        rq.write(os.path.join(ad, "requests.parquet"))
+        write_json(os.path.join(ad, "result.json"), result)
+        return {"result": result, "requests": rq.n_rows, "failed": failed}
 
     def run_step(self, step) -> list:
         if step.joint:

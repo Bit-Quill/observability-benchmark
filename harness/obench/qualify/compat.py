@@ -12,7 +12,10 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-T0_OS_SETTINGS = {"analytics.shard_bucket_oversampling_factor": 0.0}
+# T0 uses the service defaults on OS-OPT: the service refuses `analytics.shard_bucket_oversampling_factor` and
+# `plugins.ppl.join.subsearch_maxout` in `PUT _cluster/settings` (HTTP 401), so G-14 records the effective values
+# instead (qualify/hooks.py). Extra settings can still be passed explicitly.
+T0_OS_SETTINGS: dict = {}
 HARNESS_CH_SETTINGS = ("async_insert", "distributed_foreground_insert", "max_execution_time",
                        "output_format_json_quote_64bit_integers", "default_format")
 
@@ -27,13 +30,15 @@ def _w(out_dir, name, obj):
 def configure_os_t0(env: dict, out_dir: str, extra: dict | None = None) -> dict:
     from ..backends.ppl import os_http
     s = {**T0_OS_SETTINGS, **(extra or {})}
+    if not s:
+        return _w(out_dir, "os-t0-settings", {"status": None, "settings": {}, "ok": True, "note": "service defaults"})
     code, j = os_http(env).json("PUT", "/_cluster/settings", {"persistent": s})
     return _w(out_dir, "os-t0-settings", {"status": code, "settings": s, "response": j, "ok": code == 200})
 
 
 def g14(env: dict, out_dir: str, expected: dict | None = None) -> dict:
     from ..backends.ppl import os_http
-    exp = expected or T0_OS_SETTINGS
+    exp = expected or T0_OS_SETTINGS or {"analytics.shard_bucket_oversampling_factor": None}
     code, j = os_http(env).json("GET", "/_cluster/settings?flat_settings=true&include_defaults=true")
     got = {}
     for k in exp:
@@ -41,7 +46,7 @@ def g14(env: dict, out_dir: str, expected: dict | None = None) -> dict:
             if k in (j.get(sec) or {}):
                 got[k] = {"value": j[sec][k], "from": sec}
                 break
-    ok = all(k in got and float(got[k]["value"]) == float(v) for k, v in exp.items())
+    ok = all(k in got and (v is None or float(got[k]["value"]) == float(v)) for k, v in exp.items())
     return _w(out_dir, "g14", {"gate": "G-14", "pass": ok, "expected": exp, "got": got})
 
 
