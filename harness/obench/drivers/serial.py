@@ -178,6 +178,7 @@ def run_scaling(ctx) -> dict:
     if p.get("then_sweep"):
         from .load import sweep_core
         sp = dict(ctx.plan.test(p["then_sweep"]).params)
+        sp["_serial_result"] = {"queries": q}   # capacity from this tier's own serial medians
         res["sweep"] = sweep_core(ctx, be, sp, rc, prefix="tier-%s-" % tier)
     if p.get("drop_after"):
         drop = getattr(loader, "drop", None)
