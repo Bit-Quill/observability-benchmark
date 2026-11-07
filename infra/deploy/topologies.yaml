@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: Apache-2.0
+# Deployable topologies. `obench deploy --topology <name>` reads one entry. Instance types, counts and per-node gp3
+# storage are the same on both sides wherever the managed service allows it. Prices are us-west-2 on-demand list
+# prices (USD/h) used only for the running spend estimate in `obench status`; gp3 is charged separately (small here).
+dev:
+  description: smallest topology that still allows node reboots with 1 replica (cold-cycle and end-to-end checks)
+  os:
+    instance_type: or2.large.search
+    count: 3
+    masters: null
+    ebs: {gb: 60, iops: 3000, throughput: 125}
+    replicas: 1
+  ch:
+    instance_type: r8g.large
+    count: 3
+    root_gb: 20
+    data: {gb: 60, iops: 3000, throughput: 125}
+  clients:
+    instance_type: c7g.2xlarge
+    count: 1
+    root_gb: 60
+  loader: {os_procs: 6, ch_procs: 3}
+  prices: {os_node: 0.2003, ch_node: 0.1178, client: 0.289}
+smoke:
+  description: tier S smoke on the smallest headline-shaped topology
+  os:
+    instance_type: or2.xlarge.search
+    count: 3
+    masters: {instance_type: m7g.large.search, count: 3}
+    ebs: {gb: 100, iops: 3000, throughput: 125}
+    replicas: 0
+  ch:
+    instance_type: r8g.xlarge
+    count: 3
+    root_gb: 20
+    data: {gb: 100, iops: 3000, throughput: 125}
+  clients:
+    instance_type: c7g.2xlarge
+    count: 2
+    root_gb: 80
+  loader: {os_procs: 6, ch_procs: 3}
+  prices: {os_node: 0.4005, os_master: 0.14, ch_node: 0.2356, client: 0.289}
+headline:
+  description: headline topology (test plan section 3.2)
+  os:
+    instance_type: or2.4xlarge.search
+    count: 3
+    masters: {instance_type: m7g.large.search, count: 3}
+    ebs: {gb: 1000, iops: 6000, throughput: 500}
+    replicas: 0
+  ch:
+    instance_type: r8g.4xlarge
+    count: 3
+    root_gb: 30
+    data: {gb: 1000, iops: 6000, throughput: 500}
+  clients:
+    instance_type: c7g.8xlarge
+    count: 2
+    root_gb: 400
+  loader: {os_procs: 24, ch_procs: 6}
+  prices: {os_node: 1.602, os_master: 0.14, ch_node: 0.9425, client: 1.156}
