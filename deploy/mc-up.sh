@@ -67,6 +67,10 @@ SCP=(scp -F /dev/null -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnown
 SSH=(ssh -F /dev/null -i "$KEY" -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH" "$HOST")
 "${SCP[@]}" harness/obench/mc/publish.py "$HOST":/tmp/obench-mc-publish.py
 "${SCP[@]}" harness/obench/mc/explain.py "$HOST":/tmp/obench-mc-explain.py
+"${SCP[@]}" harness/obench/campaign/status.py "$HOST":/tmp/obench-mc-campaign_status.py
+# explanations from the repository (the workloads-appendix generator; it refuses environment identifiers)
+python3 tools/workloads_appendix.py --json "$T/explain-static.json" > /dev/null
+"${SCP[@]}" "$T/explain-static.json" "$HOST":/tmp/obench-mc-explain-static.json
 "${SSH[@]}" bash -s -- "$BUCKET" "$BR" "$PYR" < infra/mission-control/publisher-install.sh
 sleep 75   # first publisher cycle
 

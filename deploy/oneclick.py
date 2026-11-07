@@ -193,14 +193,21 @@ class Env:
         log("[4/7] dataset copy with the manifest check")
         ds = spec["dataset"]
         for t, pfx in ds["tiers"].items():
-            src = self.a.dataset_from.rstrip("/") + "/"
+            # every tier from its own prefix under the dataset root (same relative layout as the spec's tiers)
+            src = "%s/%s/" % (self.a.dataset_root.rstrip("/"), pfx.strip("/"))
             pinned = ds["manifest_sha256"] if t == ds["tier"] else ""
             self.ssh(ip, "cd %s/src/harness && %s/venv/bin/python -m obench.campaign.dscopy --src %s --dst s3://%s/%s/ %s"
                      " > %s/logs/dscopy-%s.log 2>&1; rc=$?; tail -3 %s/logs/dscopy-%s.log; exit $rc" % (
                          HOME, HOME, shlex.quote(src), base["DataBucket"], pfx.strip("/"),
                          ("--pinned " + pinned) if pinned else "", HOME, t, HOME, t))
+        for name, smp in (ds.get("samples") or {}).items():     # small datasets the plans read (e.g. COMPAT G-15)
+            src = "%s/%s/" % (self.a.dataset_root.rstrip("/"), smp["prefix"].strip("/"))
+            self.ssh(ip, "cd %s/src/harness && %s/venv/bin/python -m obench.campaign.dscopy --src %s --dst s3://%s/%s/ "
+                         "--pinned %s > %s/logs/dscopy-%s.log 2>&1; rc=$?; tail -3 %s/logs/dscopy-%s.log; exit $rc" % (
+                             HOME, HOME, shlex.quote(src), base["DataBucket"], smp["prefix"].strip("/"),
+                             smp["manifest_sha256"], HOME, name, HOME, name))
         log("[5/7] Mission Control")
-        app = self.a.app or self.build_app(subnet, cidrs)
+        app = self.a.app or self.build_app(subnet, cidrs, ip, out["instance"])
         allow = sorted(set([ip + "/32"] + list(self.a.allow_cidr)))
         mc = ["bash", str(ROOT / "deploy" / "mc-up.sh"), "--campaign-id", self.cid, "--ttl", self.a.ttl, "--app", app,
               "--ssh-key", str(self.key), "--ssh-host", "ubuntu@" + ip, "--known-hosts", str(self.state / "known_hosts"),
@@ -219,11 +226,17 @@ class Env:
         print("Password: run %s%s" % (mco["PasswordCommand"], (" --profile " + self.a.profile) if self.a.profile else ""))
         print("Engine status without the dashboard: ssh -i %s ubuntu@%s cat %s/www/campaign-status.json" % (self.key, ip, HOME))
 
-    def build_app(self, subnet, cidrs):
+    def build_app(self, subnet, cidrs, ctl_ip, ctl_instance):
+        """Build the app on a temporary build host, reached through the controller (same VPC): a new host's public
+        address is not always reachable from the operator network, the controller's Elastic IP is."""
         bstate = self.state / "builder"
         name = "obench-%s-mcbuild" % self.cid
+        priv = self.sess.client("ec2").describe_instances(InstanceIds=[ctl_instance])["Reservations"][0][
+            "Instances"][0]["PrivateIpAddress"]
         cmd = ["bash", str(ROOT / "infra" / "mission-control" / "builder.sh"), "up", "--name", name, "--subnet", subnet,
-               "--state", str(bstate), "--ttl", self.a.ttl, "--region", self.region]
+               "--state", str(bstate), "--ttl", self.a.ttl, "--region", self.region, "--ssh-cidr", priv + "/32",
+               "--jump", "ubuntu@" + ctl_ip, "--jump-key", str(self.key),
+               "--jump-known-hosts", str(self.state / "known_hosts")]
         for c in cidrs:
             cmd += ["--ssh-cidr", c]
         if self.a.profile:
@@ -376,7 +389,8 @@ def main(argv=None) -> int:
     ap.add_argument("--state", help="operator state directory (bindings, keys); default ~/.obench/<campaign-id>")
     ap.add_argument("--ssh-cidr", action="append", default=[], help="operator SSH source range (repeatable)")
     ap.add_argument("--allow-cidr", action="append", default=[], help="extra dashboard allowlist entry (repeatable)")
-    ap.add_argument("--dataset-from", help="s3://bucket/prefix/ of a generated dataset to copy (manifest-checked)")
+    ap.add_argument("--dataset-root", help="s3://bucket/ (or s3://bucket/prefix/) holding the spec's dataset tiers at "
+                    "their spec paths, e.g. datasets/S/42/; every tier is copied with the manifest check")
     ap.add_argument("--app", help="pre-built app archive; default: build it on a temporary build host")
     ap.add_argument("--ttl", default=(dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ"))
     ap.add_argument("--owner", default=os.environ.get("USER", "obench"))
@@ -388,8 +402,8 @@ def main(argv=None) -> int:
     if a.cmd == "up":
         if not a.ssh_cidr:
             raise SystemExit("--ssh-cidr is required (the operator's SSH source range)")
-        if not a.dataset_from:
-            raise SystemExit("--dataset-from is required")
+        if not a.dataset_root:
+            raise SystemExit("--dataset-root is required")
         e.up()
         return 0
     if a.cmd == "verify-empty":

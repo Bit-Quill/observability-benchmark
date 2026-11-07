@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # One command from a clean checkout to a running campaign with its dashboard (see deploy/oneclick.py for the steps).
 #   deploy/up.sh --profile P --campaign-id ID --spec campaigns/smoke-v1.yaml --ssh-cidr X/32 \
-#       --dataset-from s3://BUCKET/datasets/S/42/ [--allow-cidr Y/32 ...] [--state DIR] [--ttl ISO]
+#       --dataset-root s3://BUCKET/ [--allow-cidr Y/32 ...] [--state DIR] [--ttl ISO]
 # Needs: aws CLI v2, python3 (3.9+), ssh, curl, git. Python packages go into a venv in the state directory.
 set -euo pipefail
 cd "$(dirname "$0")/.."

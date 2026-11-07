@@ -16,7 +16,9 @@ find $D/out -maxdepth 1 -name '*.json' -delete   # the restarted publisher rebui
 aws s3 rm "s3://$BUCKET/data/" --recursive --only-show-errors
 install -m 0644 /tmp/obench-mc-publish.py $D/publish.py
 install -m 0644 /tmp/obench-mc-explain.py $D/explain.py
-rm -f /tmp/obench-mc-publish.py /tmp/obench-mc-explain.py
+install -m 0644 /tmp/obench-mc-campaign_status.py $D/campaign_status.py
+install -m 0644 /tmp/obench-mc-explain-static.json $D/explain-static.json
+rm -f /tmp/obench-mc-publish.py /tmp/obench-mc-explain.py /tmp/obench-mc-campaign_status.py /tmp/obench-mc-explain-static.json
 sudo tee /etc/systemd/system/obench-mc-publisher.service > /dev/null <<U
 [Unit]
 Description=obench Mission Control publisher (read-only: engine files and S3 in, dashboard JSON out)
@@ -24,7 +26,7 @@ After=network-online.target
 Wants=network-online.target
 [Service]
 User=$(id -un)
-ExecStart=$PY $D/publish.py --bindings $BINDINGS --bucket $BUCKET --out $D/out --interval 60
+ExecStart=$PY $D/publish.py --bindings $BINDINGS --bucket $BUCKET --out $D/out --interval 60 --explain-static $D/explain-static.json
 Restart=always
 RestartSec=60
 Nice=19

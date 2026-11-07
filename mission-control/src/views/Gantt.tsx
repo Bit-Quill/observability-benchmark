@@ -14,7 +14,7 @@ export function Gantt({ jobs, now, onPick }: { jobs: Doc[]; now: number; onPick:
   const starts = jobs.flatMap((j) => (j.history || []).map((h: Doc) => t(h.t)!)).filter(Boolean);
   const etas = jobs.map((j) => t(j.eta_utc)).filter(Boolean) as number[];
   const t0 = Math.min(now - 3600_000, ...starts);
-  const t1 = Math.max(now + 3600_000, ...etas) + 0.04 * (Math.max(now, ...etas) - t0);
+  const t1 = Math.max(now + 3600_000, ...etas);
   const x = (v: number) => `${(100 * (v - t0)) / (t1 - t0)}%`;
   const w = (a: number, b: number) => `${Math.max(0.15, (100 * (b - a)) / (t1 - t0))}%`;
   const latest = jobs.reduce((m: Doc | null, j) => (t(j.eta_utc) && (!m || t(j.eta_utc)! > t(m.eta_utc)!) ? j : m), null);
@@ -37,9 +37,9 @@ export function Gantt({ jobs, now, onPick }: { jobs: Doc[]; now: number; onPick:
         const eta = t(j.eta_utc);
         const f = frac(j);
         const halted = ["halted", "rejected", "failed_deploy", "teardown_unverified"].includes(j.phase);
-        const basis = j.units ? `measured: ${j.units_done || 0} of ${j.units} units done; ETA extrapolated from the elapsed time` : `plan estimate ${j.estimate_h ?? "-"} h, not yet measured`;
+        const basis = j.eta_basis || (j.units ? `measured: ${j.units_done || 0} of ${j.units} units done` : `plan estimate ${j.estimate_h ?? "-"} h`);
         const tip = `${j.id} (${j.kind}${j.scored === false ? ", not scored" : ""}) on ${j.stack || "-"} / account ${j.account || "-"}\nphase ${j.phase}${j.current ? ", unit " + j.current : ""}\n` +
-          (eta ? `ETA ${van(eta)} Vancouver time (${utc(eta)})\nbasis: ${basis}\n` : "") + (j.needs?.length ? `waits for: ${j.needs.join(", ")}\n` : "") +
+          (eta ? `ETA ${van(eta)} Vancouver time (${utc(eta)})\nbasis: ${basis}\n` : `no ETA: ${basis}\n`) + (j.needs?.length ? `waits for: ${j.needs.join(", ")}\n` : "") +
           (halted ? `halted: ${j.note || j.last_error || ""}` : j.note || "");
         return (
           <div key={j.id} className={`g-row${crit.has(j.id) ? " g-crit" : ""}`} title={tip}

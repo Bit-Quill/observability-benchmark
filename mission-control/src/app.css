@@ -11,7 +11,7 @@ body { font-variant-numeric: tabular-nums; }
 .g-row { display: flex; align-items: center; height: 17px; cursor: pointer; }
 .g-row:hover { background: #f2f8fd; }
 .g-lab { width: 150px; flex: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.g-trk { position: relative; flex: 1; height: 11px; background: #f4f4f4; }
+.g-trk { position: relative; flex: 1; height: 11px; background: #f4f4f4; margin-right: 128px; }   /* right gutter: ETA labels */
 .g-seg { position: absolute; top: 0; height: 11px; min-width: 1px; }
 .g-cur { position: absolute; top: 0; height: 11px; opacity: 0.45; }
 .g-fill { position: absolute; top: 0; height: 11px; }
@@ -19,7 +19,19 @@ body { font-variant-numeric: tabular-nums; }
 .g-eta { position: absolute; top: -1px; font-size: 10px; color: #414d5c; white-space: nowrap; padding-left: 3px; }
 .g-now { position: absolute; top: 0; bottom: 0; width: 1px; background: #0972d3; z-index: 2; }
 .g-halt { position: absolute; top: -2px; width: 3px; height: 15px; background: #d91515; z-index: 3; }
-.g-axis { display: flex; justify-content: space-between; margin-left: 150px; font-size: 10px; color: #5f6b7a; }
+.g-axis { display: flex; justify-content: space-between; margin-left: 150px; margin-right: 128px; font-size: 10px; color: #5f6b7a; }
+.mc { container-type: inline-size; }
+.strip { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+@container (max-width: 1100px) { .strip .opt { display: none; } }
+.mx th.gh { border-bottom: 1px solid #d1d5db; }
+.mx th.sub { font-weight: 400; color: #5f6b7a; font-size: 10px; }
+.ic { font-family: Monaco, Menlo, Consolas, monospace; font-size: 11px; background: #f4f4f4; padding: 0 2px; }
+.fence { margin: 2px 0 4px; border-left: 2px solid #d1d5db; padding-left: 6px; }
+.fence-h { display: flex; justify-content: space-between; align-items: center; }
+.md-p { margin: 2px 0; }
+.md-ul { margin: 2px 0; padding-left: 16px; }
+.md td, .md th, table.md td, table.md th, table.md td:first-child { text-align: left; vertical-align: top; }
+.box { border: 1px solid #d1d5db; padding: 4px 6px; margin: 4px 0; }
 .g-crit .g-lab { font-weight: 700; }
 .ph-done { background: #037f0c; }
 .ph-running, .ph-archiving { background: #0972d3; }

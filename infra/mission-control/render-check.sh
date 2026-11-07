@@ -59,13 +59,19 @@ const { chromium } = require("playwright");
     });
     await p.screenshot({ path: `/shots/overview-${w}x${h}.png` });
     if (w === 1440) {
-      for (const [name, selector] of [["unit-running", ".c-running"], ["unit-done", ".c-done"], ["unit-failed", ".c-failed"], ["test", ".mx td.t span"]]) {
+      const row = (t) => `//table[contains(@class,'mx')]//tr[td[1]/span[1][normalize-space()='${t}']]`;
+      for (const [name, selector] of [
+          ["unit-running-ing01", `xpath=${row("TC-ING-01")}//span[contains(@class,'c-running')]`],
+          ["unit-done", `xpath=//table[contains(@class,'mx')]//span[contains(@class,'c-done')]`],
+          ["unit-failed", `xpath=//table[contains(@class,'mx')]//span[contains(@class,'c-failed')]`],
+          ["explain-TC-ING-01", `xpath=${row("TC-ING-01")}/td[1]/span[1]`],
+          ["explain-TC-SER-01", `xpath=${row("TC-SER-01")}/td[1]/span[1]`]]) {
         const el = await p.$(selector);
         if (!el) { out[name] = "no element " + selector; continue; }
         await el.click();
         await p.waitForTimeout(1200);
         await p.screenshot({ path: `/shots/${name}.png` });
-        out[name] = "ok";
+        out[name] = "ok, header height " + await p.evaluate(() => Math.round(document.querySelector(".strip").getBoundingClientRect().height)) + " px";
       }
     }
     await p.close();

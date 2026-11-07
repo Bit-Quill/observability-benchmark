@@ -50,7 +50,7 @@ curl:
 
 ```
 ./deploy/up.sh --profile P --campaign-id <id> --spec campaigns/smoke-v1.yaml --ssh-cidr <your /32> \
-    --dataset-from s3://<bucket>/datasets/S/<seed>/ [--allow-cidr <browser /32>]
+    --dataset-root s3://<bucket>/ [--allow-cidr <browser /32>]
 ./deploy/down.sh --profile P --campaign-id <id>
 ```
 
