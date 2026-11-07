@@ -13,8 +13,10 @@
 # (backticks where needed), so the checker matches columns by name. PPL returns object fields as nested objects; the
 # checker flattens them to dotted names. Timestamps are compared as epoch milliseconds.
 #
-# translation: verified = the query uses only PPL commands and functions that ran on OS-OPT in the pilot (E4);
-# provisional = it uses a command or form not run there, and the ClickHouse text follows the documented PPL semantics.
+# translation (set by `python -m obench.qualify mark-catalog` from an all-queries run, in every catalog file):
+# verified = on tier S the PPL text ran on OS-OPT and the ClickHouse answer matched it under the query's equivalence
+# rule with an informative answer (not empty or all zero); provisional = not shown yet (an error on either engine, an
+# unsupported PPL form, a mismatch, or only empty answers on the current data).
 # Every suite Q query, verified or not, runs first in experiment E10 (tier S, both engines) before TC-VAL-01. `risk` names a PPL feature that
 # may be unsupported on OS-OPT; a query that fails on OS-OPT after one translation fix goes to TC-CAP-01.
 schema: obench-catalog/2
@@ -53,7 +55,7 @@ queries:
     window: 15m
     selectivity: high (access logs are about a third of records)
     params: [window]
-    translation: verified
+    translation: provisional
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | where match_phrase(body, 'logtype=ws:access') | stats count() as requests
     clickhouse_sql: |
@@ -82,7 +84,7 @@ queries:
     window: 15m
     selectivity: high
     params: [window]
-    translation: provisional
+    translation: verified
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats count() as cnt by resource.attributes.k8s.pod.name | sort - cnt | head 20
     clickhouse_sql: |
@@ -96,7 +98,7 @@ queries:
     window: 15m
     selectivity: high
     params: [window]
-    translation: provisional
+    translation: verified
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats count() as cnt by resource.attributes.k8s.pod.name, severityText | sort - cnt | head 100
     clickhouse_sql: |
@@ -212,7 +214,7 @@ queries:
     window: 15m
     selectivity: high
     params: [window]
-    translation: provisional
+    translation: verified
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eval sev_bucket = IF(severityNumber >= 17, 'error', IF(severityNumber >= 13, 'warn', 'info')) | stats count() as cnt by sev_bucket
     clickhouse_sql: |
@@ -254,7 +256,7 @@ queries:
     window: 15m
     selectivity: high
     params: [window]
-    translation: verified
+    translation: provisional
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | where match_phrase(body, 'logtype=ws:access') | head 50
     clickhouse_sql: |
@@ -281,7 +283,7 @@ queries:
     window: 15m
     selectivity: high
     params: [window, os_size_limit]
-    translation: provisional
+    translation: verified
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | sort - `@timestamp`
     clickhouse_sql: |
@@ -294,7 +296,7 @@ queries:
     window: 15m
     selectivity: low
     params: [window]
-    translation: provisional
+    translation: verified
     risk: "sort on a text field"
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | where severityText = 'ERROR' | sort body | head 50
@@ -308,7 +310,7 @@ queries:
     window: 15m
     selectivity: low
     params: [window]
-    translation: provisional
+    translation: verified
     risk: "rex (experimental since 3.3)"
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severityText = 'ERROR' | rex field=body '(?<w>\w+)' | head 100
@@ -322,7 +324,7 @@ queries:
     window: 15m
     selectivity: low
     params: [window]
-    translation: provisional
+    translation: verified
     risk: "rex"
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severityText = 'ERROR' | rex field=body '(?<w>\w+)' | stats count() by w
@@ -384,7 +386,7 @@ queries:
     window: 15m
     selectivity: low
     params: [window]
-    translation: provisional
+    translation: verified
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severityText = 'ERROR' | dedup `resource.attributes.k8s.pod.name` | head 100
     clickhouse_sql: |
@@ -397,7 +399,7 @@ queries:
     window: 15m
     selectivity: high
     params: [window]
-    translation: provisional
+    translation: verified
     risk: "dedup on a text field"
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | dedup body | head 50

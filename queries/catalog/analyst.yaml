@@ -11,6 +11,7 @@ queries:
     window: 7d
     selectivity: full scan of the window (aggregation)
     params: [window]
+    translation: verified
     probe: L1 (probe uses 1-hour buckets; 6-hour buckets keep the result below 1,000 rows)
     ppl: |
       source=${os_logs}
@@ -29,6 +30,7 @@ queries:
     window: 7d
     selectivity: root spans only (~10% of spans)
     params: [window]
+    translation: verified
     probe: L2
     ppl: |
       source=${os_spans}
@@ -54,6 +56,7 @@ queries:
     window: 7d
     selectivity: root spans
     params: [window]
+    translation: verified
     probe: L3 (probe counts users and sessions over all spans)
     ppl: |
       source=${os_spans}
@@ -73,6 +76,7 @@ queries:
     window: 7d
     selectivity: full scan of the window
     params: [window]
+    translation: verified
     probe: L4 (probe groups on severity_text; the catalog groups on the severity class because severity_text is inconsistent across SDKs)
     ppl: |
       source=${os_logs}
@@ -93,6 +97,7 @@ queries:
     window: 24h
     selectivity: medium, high-cardinality group by body
     params: [window, service]
+    translation: verified
     probe: L5 (probe returns the 20 least frequent bodies; ties at the cut-off made the row sets differ, so the catalog uses the count form, which has no cut-off)
     ppl: |
       source=${os_logs}
@@ -113,6 +118,7 @@ queries:
     window: 24h
     selectivity: "0.1%-5%"
     params: [window, frag]
+    translation: verified
     probe: L6
     ppl: |
       source=${os_logs}
@@ -131,6 +137,7 @@ queries:
     window: 24h
     selectivity: "0.1%-5%"
     params: [window, regex]
+    translation: verified
     probe: none (the PPL regex command works on OS-OPT; its match semantics were not compared with ClickHouse in the pilot)
     ppl: |
       source=${os_logs}
@@ -148,6 +155,7 @@ queries:
     window: 7d
     selectivity: server spans
     params: [window]
+    translation: verified
     probe: none (not probed; avg is used in probe A2 and was equal within 1e-9)
     ppl: |
       source=${os_spans}
@@ -167,6 +175,7 @@ queries:
     window: 7d
     selectivity: ERROR+ only
     params: [window]
+    translation: verified
     probe: none (not probed; S1 form with a pod key and head)
     ppl: |
       source=${os_logs}
@@ -186,6 +195,7 @@ queries:
     window: 7d
     selectivity: low
     params: [window, route]
+    translation: verified
     probe: none (not probed; A1 percentile form with the L1 bucket form)
     ppl: |
       source=${os_spans}
@@ -205,6 +215,7 @@ queries:
     window: 7d
     selectivity: all spans
     params: [window]
+    translation: verified
     probe: none (not probed; L3 form on trace_id)
     ppl: |
       source=${os_spans}
@@ -223,6 +234,7 @@ queries:
     window: 7d
     selectivity: all logs
     params: [window]
+    translation: verified
     probe: none (not probed; the eval/stats form of the load check, which was equal on tier S)
     ppl: |
       source=${os_logs}
