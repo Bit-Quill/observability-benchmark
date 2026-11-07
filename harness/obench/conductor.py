@@ -236,7 +236,7 @@ class Conductor:
         if step.joint:
             return [self.run_unit(step, "both", step.units()[0])]
         pairs = list(zip(step.systems, step.units()))
-        if self.plan.doc.get("parallel_systems") and len(pairs) > 1:
+        if self.plan.doc.get("parallel_systems") and len(pairs) > 1 and not step.test.params.get("exclusive"):
             out = [None] * len(pairs)
 
             def go(k, s, u):

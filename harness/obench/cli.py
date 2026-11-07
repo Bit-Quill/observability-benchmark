@@ -10,6 +10,8 @@
     obench watch <run-id> [--runs DIR] [--s3 URI] [--interval S] [--timeout S]
     obench plan <plan> [--only ..] [--query ..] [--system ..] [--round ..]   list the steps a run would execute
     obench deploy|status|extend|teardown ...                    environment commands (obench.env)
+    obench ingest-sweep --env E --system os|ch --grid ..        TC-ING-01 loader sweep (obench.sweep)
+    obench campaign run|status|page|freeze|signal ...           campaign engine (obench.campaign)
 """
 from __future__ import annotations
 
@@ -25,6 +27,7 @@ from . import render
 from .select import Selection, build_steps
 
 ENV_COMMANDS = ("deploy", "status", "extend", "teardown", "verify", "wait", "pull")
+MODULE_COMMANDS = {"ingest-sweep": "obench.sweep", "campaign": "obench.campaign.cli"}
 
 
 def default_runs_dir() -> str:
@@ -59,7 +62,8 @@ def load_plan(path: str, cat=None):
 def _sel(a) -> Selection:
     return Selection.from_args(only=a.only, query=a.query, system=a.system, round_no=a.round,
                                reuse_load=getattr(a, "reuse_load", False),
-                               include_optional=getattr(a, "include_optional", False))
+                               include_optional=getattr(a, "include_optional", False),
+                               round_index=getattr(a, "round_index", None))
 
 
 def dry_run(plan, cat, sel, env, out_dir=None, stream=sys.stdout) -> dict:
@@ -104,6 +108,8 @@ def main(argv=None) -> int:
             sys.stderr.write("obench %s: environment module obench.env is not installed\n" % argv[0])
             return 2
         return int(envmod.cli(argv[0], argv[1:]) or 0)
+    if argv and argv[0] in MODULE_COMMANDS:
+        return int(importlib.import_module(MODULE_COMMANDS[argv[0]]).main(argv[1:]) or 0)
     ap = argparse.ArgumentParser(prog="obench")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -112,6 +118,7 @@ def main(argv=None) -> int:
         p.add_argument("--query")
         p.add_argument("--system", choices=("os", "ch"))
         p.add_argument("--round", type=int)
+        p.add_argument("--round-index", type=int, help="run round N alone on a fresh stack (with its qualification)")
 
     p = sub.add_parser("run")
     p.add_argument("--plan", required=True)

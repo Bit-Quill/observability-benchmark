@@ -1,0 +1,320 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Multi-client, multi-target bulk load: the TC-ING-01 load at a frozen loader setting and each step of the loader
+sweep (obench.sweep).
+
+All targets of a system load at the same time: the files of every target are interleaved (logs, spans, qlogs, logs,
+...) and dealt round robin to the clients, and each client runs `conc / clients` loaders over its share. OS-OPT: one
+loader process per file at a time, `_bulk` requests up to `bulk_mb` MB, so `conc` is the number of bulk requests in
+flight. ClickHouse: one `INSERT ... FORMAT Parquet` per file, so `conc` is the number of inserts in flight; inserts
+are spread over the nodes. The other client is driven over SSH with the run's intra key (as obench.remote); both
+clients hold the dataset and the code at the same paths.
+
+Every client writes per-request records (`bulks-*.jsonl` / `inserts.jsonl`) and a 5 s CPU sample of its own host
+(`cpu.jsonl`) into its output directory, which the coordinator copies back. `summarize` turns the records into
+rows/s and MB/s (aggregate and per target) over a steady window, request latency percentiles, 429s, item errors and
+client CPU.
+
+    python -m obench.loaders.multi worker --env ENV --system os|ch --jobs JOBS.json --conc N --out DIR
+                                          [--deadline EPOCH] [--bulk-mb 10] [--host-offset K]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+SIGNAL = {"logs": "logs", "qlogs": "logs", "spans": "spans"}
+WORKER_PY = "/opt/obench/venv/bin/python"
+
+
+# ---------------------------------------------------------------------------------------------- planning
+def interleave(per_target: dict) -> list:
+    """[(target, file)] taking one file of each target in turn, so every target loads from the start."""
+    lists = {t: list(fs) for t, fs in per_target.items()}
+    out = []
+    for k in range(max([len(v) for v in lists.values()] or [0])):
+        for t, fs in lists.items():
+            if k < len(fs):
+                out.append((t, fs[k]))
+    return out
+
+
+def deal(jobs: list, n: int) -> list:
+    return [jobs[i::n] for i in range(n)]
+
+
+def split_conc(conc: int, n: int) -> list:
+    base, extra = divmod(int(conc), n)
+    return [base + (1 if i < extra else 0) for i in range(n)]
+
+
+def client_names(env: dict) -> list:
+    return [c["name"] for c in env.get("clients") or [] if isinstance(c, dict) and c.get("name")]
+
+
+# ---------------------------------------------------------------------------------------------- CPU sampler
+def _cpu_times():
+    with open("/proc/stat") as f:
+        v = [int(x) for x in f.readline().split()[1:]]
+    idle = v[3] + (v[4] if len(v) > 4 else 0)
+    return sum(v), idle
+
+
+def cpu_sampler(path: str, stop: threading.Event, every_s: float = 5.0) -> threading.Thread:
+    def run():
+        with open(path, "a", buffering=1) as f:
+            tot0, idle0 = _cpu_times()
+            while not stop.wait(every_s):
+                tot, idle = _cpu_times()
+                dt = tot - tot0
+                if dt > 0:
+                    f.write(json.dumps({"t": round(time.time(), 3),
+                                        "cpu_pct": round(100.0 * (1 - (idle - idle0) / dt), 2)}) + "\n")
+                tot0, idle0 = tot, idle
+    th = threading.Thread(target=run, daemon=True)
+    th.start()
+    return th
+
+
+# ---------------------------------------------------------------------------------------------- worker
+def _os_worker(env, jobs, conc, out, deadline, bulk_mb):
+    from multiprocessing import get_context
+    from ..backends.ppl import os_http
+    from ..env import names
+    from .os_bulk import TARGETS, _bulk_file
+    o = os_http(env)
+    nm = names(env)
+    opts = {"progress": out, "deadline": deadline, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024)}
+    work = [(f, t if t == "qlogs" else TARGETS[t][1], nm[TARGETS[t][0]], o.endpoint, env["region"], opts)
+            for t, f in jobs]
+    res = []
+    with get_context("spawn").Pool(max(1, min(conc, len(work) or 1))) as pool:
+        for r in pool.imap_unordered(_bulk_file, work, chunksize=1):
+            res.append(r)
+            if deadline and time.time() >= deadline + 60:
+                pool.terminate()          # running files stop themselves at the deadline; this is a backstop
+                break
+    return res
+
+
+def _ch_worker(env, jobs, conc, out, deadline, host_offset):
+    from concurrent.futures import ThreadPoolExecutor
+
+    import pyarrow.parquet as pq
+
+    from ..backends.chhttp import ChHttp
+    from ..env import names
+    from .ch_insert import INSERT_SETTINGS, insert_sql
+    h = ChHttp(env)
+    db = names(env)["ch_database"]
+    lock = threading.Lock()
+    prog = open(os.path.join(out, "inserts.jsonl"), "a", buffering=1)
+
+    def one(k_job):
+        k, (t, f) = k_job
+        if deadline and time.time() >= deadline:
+            return {"file": os.path.basename(f), "target": t, "skipped": True}
+        host = h.hosts[(k + host_offset) % len(h.hosts)]
+        sql = insert_sql(db, t, pq.ParquetFile(f).schema_arrow.names)
+        t0 = time.time()
+        with open(f, "rb") as fh:
+            st, c, hdr, _, _, err = h.post(sql, params=INSERT_SETTINGS, host=host, data=fh, timeout_s=3600)
+        t1 = time.time()
+        summ = {}
+        try:
+            summ = json.loads((hdr or {}).get("X-ClickHouse-Summary") or "{}")
+        except ValueError:
+            pass
+        rec = {"t0": round(t0, 3), "t": round(t1, 3), "lat": round(t1 - t0, 3), "target": t, "host": host,
+               "file": os.path.basename(f), "bytes": os.path.getsize(f), "status": st,
+               "rows": int(summ.get("written_rows") or 0)}
+        if err or st != 200:
+            rec["error"] = str(err or c[:1500].decode("utf-8", "replace"))[:1500]
+        with lock:
+            prog.write(json.dumps(rec) + "\n")
+        return rec
+    with ThreadPoolExecutor(max_workers=max(1, conc)) as ex:
+        res = list(ex.map(one, list(enumerate(jobs))))
+    prog.close()
+    return res
+
+
+def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, host_offset=0) -> dict:
+    from ..cli import load_env
+    env = load_env(env_path)
+    spec = json.loads(Path(jobs_path).read_text())
+    if spec.get("targets"):
+        env["targets"] = spec["targets"]
+    jobs = [tuple(j) for j in spec["jobs"]]
+    os.makedirs(out, exist_ok=True)
+    stop = threading.Event()
+    cpu_sampler(os.path.join(out, "cpu.jsonl"), stop)
+    t0 = time.time()
+    if system == "os":
+        res = _os_worker(env, jobs, conc, out, deadline, bulk_mb)
+    else:
+        res = _ch_worker(env, jobs, conc, out, deadline, host_offset)
+    stop.set()
+    summ = {"system": system, "conc": conc, "files": len(jobs), "t0": t0, "t1": time.time(), "per_file": res}
+    Path(out, "worker.json").write_text(json.dumps(summ, indent=1, default=str))
+    return summ
+
+
+# ---------------------------------------------------------------------------------------------- coordinator
+def _remote_cmd(env):
+    from ..remote import _ssh_opts
+    return ["ssh", *_ssh_opts(env)]
+
+
+def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str, *, deadline: float | None = None,
+        bulk_mb: float = 10, clients: list | None = None, targets: dict | None = None) -> dict:
+    """Load the files of every target at once from every client. Returns the worker results of all clients."""
+    from ..remote import _rsync, local_client
+    names_ = clients or client_names(env) or [None]
+    me = local_client(env)
+    jobs = deal(interleave(per_target_files), len(names_))
+    concs = split_conc(conc, len(names_))
+    code = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    user = (env.get("ssh") or {}).get("user", "ubuntu")
+    procs = []
+    os.makedirs(out_dir, exist_ok=True)
+    for k, (cname, js, c) in enumerate(zip(names_, jobs, concs)):
+        cdir = os.path.join(out_dir, "client-%s" % (cname or "local"))
+        os.makedirs(cdir, exist_ok=True)
+        jp = os.path.join(cdir, "jobs.json")
+        Path(jp).write_text(json.dumps({"targets": targets or env.get("targets"), "jobs": js}))
+        args = ["-m", "obench.loaders.multi", "worker", "--env", env["_path"], "--system", system, "--jobs", jp,
+                "--conc", str(c), "--out", cdir, "--bulk-mb", str(bulk_mb), "--host-offset", str(k)]
+        if deadline:
+            args += ["--deadline", str(deadline)]
+        host = None
+        if cname and me and cname != me:
+            host = next((x.get("private_dns") for x in env["clients"] if x.get("name") == cname), None)
+        if host:
+            subprocess.run([*_remote_cmd(env), f"{user}@{host}", "mkdir -p " + cdir], check=True, timeout=120,
+                           capture_output=True)
+            _rsync(env, cdir + "/", f"{user}@{host}:{cdir}/")
+            cmd = "cd %s && %s %s > %s/worker.log 2>&1" % (code, WORKER_PY, " ".join(args), cdir)
+            p = subprocess.Popen([*_remote_cmd(env), f"{user}@{host}", cmd])
+        else:
+            py = WORKER_PY if os.path.exists(WORKER_PY) else "python3"
+            p = subprocess.Popen([py, *args], cwd=code, stdout=open(os.path.join(cdir, "worker.log"), "w"),
+                                 stderr=subprocess.STDOUT)
+        procs.append((cname, host, p, cdir))
+    rcs, outs = {}, []
+    for cname, host, p, cdir in procs:
+        rcs[cname or "local"] = p.wait()
+        if host:
+            _rsync(env, f"{user}@{host}:{cdir}/", cdir + "/")
+        wj = Path(cdir, "worker.json")
+        outs.append(json.loads(wj.read_text()) if wj.exists()
+                    else {"error": "worker on %s wrote no result (rc=%s)" % (cname, rcs[cname or "local"])})
+    return {"system": system, "conc": conc, "clients": [n or "local" for n in names_], "rc": rcs, "workers": outs,
+            "out_dir": out_dir}
+
+
+# ---------------------------------------------------------------------------------------------- summary
+def _records(out_dir: str, system: str) -> list:
+    recs = []
+    for p in Path(out_dir).glob("client-*/" + ("bulks-*.jsonl" if system == "os" else "inserts.jsonl")):
+        for line in p.read_text().splitlines():
+            if line.strip():
+                recs.append(json.loads(line))
+    return recs
+
+
+def _cpu(out_dir: str) -> dict:
+    out = {}
+    for p in Path(out_dir).glob("client-*/cpu.jsonl"):
+        out[p.parent.name[len("client-"):]] = [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
+    return out
+
+
+def _pct(vals, q):
+    if not vals:
+        return None
+    v = sorted(vals)
+    return v[min(len(v) - 1, int(round(q / 100.0 * (len(v) - 1))))]
+
+
+def first_last(out_dir: str, system: str) -> tuple:
+    recs = _records(out_dir, system)
+    if not recs:
+        return None, None
+    return min(r.get("t0", r["t"] - r["lat"]) for r in recs), max(r["t"] for r in recs)
+
+
+def summarize(out_dir: str, system: str, t_from: float, t_to: float) -> dict:
+    """Throughput, latency, errors and client CPU of the requests inside [t_from, t_to]. OS bulks count at their end
+    time; a ClickHouse insert's rows are spread evenly over its duration (one insert of a file takes tens of
+    seconds)."""
+    recs = _records(out_dir, system)
+    win = max(1e-9, t_to - t_from)
+    per = {}
+    lat, n429, nerr, total_rows, total_bytes = [], 0, 0, 0.0, 0.0
+    for r in recs:
+        if system == "os":
+            if not (t_from <= r["t"] < t_to):
+                continue
+            key = r.get("index")
+            ok = r.get("code") == 200
+            rows = (r["docs"] - r.get("items_429", 0) - r.get("items_err", 0)) if ok else 0
+            b = r["bytes"] * (rows / r["docs"]) if r["docs"] else 0
+            n429 += (1 if r.get("code") == 429 else 0) + r.get("items_429", 0)
+            nerr += r.get("items_err", 0) + (0 if ok or r.get("code") == 429 else 1)
+            lat.append(r["lat"])
+        else:
+            a, z = r.get("t0", r["t"] - r["lat"]), r["t"]
+            ov = max(0.0, min(z, t_to) - max(a, t_from))
+            if ov <= 0:
+                continue
+            frac = ov / max(1e-9, z - a)
+            key = r["target"]
+            good = r.get("status") == 200 and not r.get("error")
+            rows = r.get("rows", 0) * frac if good else 0
+            b = r["bytes"] * frac if good else 0
+            if not good and t_from <= z < t_to:
+                nerr += 1
+            if t_from <= z < t_to:
+                lat.append(r["lat"])
+        p = per.setdefault(key, {"rows": 0.0, "bytes": 0.0})
+        p["rows"] += rows
+        p["bytes"] += b
+        total_rows += rows
+        total_bytes += b
+    cpu = {c: [x["cpu_pct"] for x in v if t_from <= x["t"] < t_to] for c, v in _cpu(out_dir).items()}
+    cpu_avg = {c: (sum(v) / len(v) if v else None) for c, v in cpu.items()}
+    return {"window_s": round(win, 1), "rows_per_s": total_rows / win, "mb_per_s": total_bytes / win / 1e6,
+            "per_target": {k: {"rows_per_s": v["rows"] / win, "mb_per_s": v["bytes"] / win / 1e6}
+                           for k, v in sorted(per.items())},
+            "requests": len(lat), "latency_s": {"p50": _pct(lat, 50), "p90": _pct(lat, 90), "p99": _pct(lat, 99),
+                                                "max": max(lat) if lat else None},
+            "throttled_429": n429, "errors": nerr, "client_cpu_avg_pct": cpu_avg,
+            "client_cpu_max_avg_pct": max([v for v in cpu_avg.values() if v is not None] or [0.0]),
+            "client_cpu_p90_pct": {c: _pct(v, 90) for c, v in cpu.items()}}
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="obench-multi-load")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    w = sub.add_parser("worker")
+    w.add_argument("--env", required=True)
+    w.add_argument("--system", choices=("os", "ch"), required=True)
+    w.add_argument("--jobs", required=True)
+    w.add_argument("--conc", type=int, required=True)
+    w.add_argument("--out", required=True)
+    w.add_argument("--deadline", type=float)
+    w.add_argument("--bulk-mb", type=float, default=10)
+    w.add_argument("--host-offset", type=int, default=0)
+    a = ap.parse_args(argv)
+    r = worker(a.env, a.system, a.jobs, a.conc, a.out, a.deadline, a.bulk_mb, a.host_offset)
+    print(json.dumps({"files": r["files"], "conc": r["conc"]}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

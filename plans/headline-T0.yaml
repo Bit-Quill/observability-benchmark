@@ -94,7 +94,8 @@ tests:
               drop_after: true}}
   # ---------------- load and storage ----------------
   - {id: TC-ING-01, title: Bulk ingest, type: ingest, phase: load,
-     params: {targets: {os: [logs, spans, qlogs], ch: [logs, spans]}, scored_targets: [logs, spans]}}
+     params: {targets: {os: [logs, spans, qlogs], ch: [logs, spans]}, scored_targets: [logs, spans],
+              exclusive: true}}   # one system at a time: each load uses both clients (loader setting from the sweep)
   - {id: TC-STO-01, title: Storage, type: storage, phase: load,
      params: {targets: {os: [logs, spans, qlogs], ch: [logs, spans]}}}
   # ---------------- answers ----------------

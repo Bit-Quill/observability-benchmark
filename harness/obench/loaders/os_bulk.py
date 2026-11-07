@@ -47,7 +47,17 @@ def _identity_dict(target, n, s1, s2, s3):
 
 
 def _bulk_file(job):
-    path, shape, index, endpoint, region = job
+    """Load one Parquet file. job = (path, shape, index, endpoint, region[, opts]); opts (optional): `progress`
+    (directory: one JSON line per bulk request with its end time, latency, docs, bytes and status), `deadline`
+    (epoch seconds: stop before the next bulk once passed; the file is then reported as partial) and `bulk_bytes`."""
+    path, shape, index, endpoint, region = job[:5]
+    opts = job[5] if len(job) > 5 else {}
+    limit = int(opts.get("bulk_bytes") or BULK_BYTES)
+    deadline = opts.get("deadline")
+    prog = None
+    if opts.get("progress"):
+        os.makedirs(opts["progress"], exist_ok=True)
+        prog = open(os.path.join(opts["progress"], "bulks-%d.jsonl" % os.getpid()), "a", buffering=1)
     o = OsHttp(endpoint, region)
     action = json.dumps({"index": {"_index": index}}).encode() + b"\n"
     st = {"file": os.path.basename(path), "docs": 0, "bulks": 0, "retries_429": 0, "other_retries": 0,
@@ -58,7 +68,15 @@ def _bulk_file(job):
     def post(body):
         delay = 1.0
         for _ in range(40):
+            t1 = time.time()
             code, j = o.json("POST", "/_bulk", body, timeout_s=300, ndjson=True)
+            if prog:
+                codes = [next(iter(it.values())).get("status", 200) for it in (j.get("items") or [])] \
+                    if isinstance(j, dict) and j.get("errors") else []
+                prog.write(json.dumps({"t": round(time.time(), 3), "lat": round(time.time() - t1, 4), "index": index,
+                                       "docs": body.count(b"\n") // 2, "bytes": len(body), "code": code,
+                                       "items_429": sum(1 for c in codes if c == 429),
+                                       "items_err": sum(1 for c in codes if c >= 300 and c != 429)}) + "\n")
             if code == 429 or code in (0, 502, 503, 504):
                 st["retries_429" if code == 429 else "other_retries"] += 1
                 time.sleep(delay)
@@ -102,16 +120,31 @@ def _bulk_file(job):
         buf, nbytes = [], 0
 
     pf = pq.ParquetFile(path)
+    st["partial"] = False
     for batch in pf.iter_batches(batch_size=20000):
+        if deadline and time.time() >= deadline:
+            st["partial"] = True
+            break
         for doc in docs(batch, shape):
             line = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
-            if buf and nbytes + len(line) + len(action) > BULK_BYTES:
+            if buf and nbytes + len(line) + len(action) > limit:
                 flush()
+                if deadline and time.time() >= deadline:
+                    st["partial"] = True
+                    break
             buf += [action, line]
             nbytes += len(action) + len(line)
             st["docs"] += 1
+        if st["partial"]:
+            break
+    if st["partial"]:
+        st["docs"] -= len(buf) // 2          # the unsent tail of a stopped file is not loaded
+        buf, nbytes = [], 0
     flush()
     st["wall_s"] = round(time.monotonic() - t0, 3)
+    st["index"] = index
+    if prog:
+        prog.close()
     return st
 
 

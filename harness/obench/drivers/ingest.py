@@ -31,6 +31,56 @@ def _normalize_load_stats(st: dict, ident: dict) -> None:
         st.setdefault("rows_per_s", st["rows"] / st["seconds"])
 
 
+def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: str, ls: dict) -> dict:
+    """All targets at once from every client at the frozen loader setting (env `loader`: os_procs / ch_procs =
+    requests in flight in total, bulk_mb); per target: rows, seconds from the load start to its last request,
+    errors and 429s, from the per-request records."""
+    import json
+    import time
+
+    from ..loaders import multi
+    from ..loaders.ch_insert import ChLoader
+    from ..loaders.os_bulk import OsLoader
+    if system == "os":
+        for t in targets:
+            OsLoader().ensure_index(env, t)
+    else:
+        for t in targets:
+            ChLoader().ensure_schema(env, t)
+    conc = int(ls.get("os_procs" if system == "os" else "ch_procs"))
+    files = {t: files_for(ds, SIGNAL[t]) for t in targets}
+    t0 = time.time()
+    res = multi.run(env, system, files, conc, out_dir, bulk_mb=float(ls.get("bulk_mb", 10)))
+    wall = time.time() - t0
+    recs = multi._records(out_dir, system)
+    from ..env import names
+    nm = names(env)
+    key = {"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs"}
+    per = {}
+    for t in targets:
+        mine = [r for r in recs if (r.get("index") == nm[key[t]] if system == "os" else r.get("target") == t)]
+        end = max([r["t"] for r in mine] or [t0])
+        if system == "os":
+            rows = sum(r["docs"] - r.get("items_429", 0) - r.get("items_err", 0) for r in mine if r.get("code") == 200)
+            errs = sum(r.get("items_err", 0) + (0 if r.get("code") in (200, 429) else 1) for r in mine)
+            rej = sum((1 if r.get("code") == 429 else 0) + r.get("items_429", 0) for r in mine)
+        else:
+            rows = sum(r.get("rows", 0) for r in mine if r.get("status") == 200 and not r.get("error"))
+            errs = sum(1 for r in mine if r.get("status") != 200 or r.get("error"))
+            rej = 0
+        per[t] = {"system": system, "target": t, "rows": rows, "seconds": round(end - t0, 3), "errors": errs,
+                  "rejected": rej, "requests": len(mine), "concurrent": True, "conc": conc,
+                  "bulk_mb": float(ls.get("bulk_mb", 10)), "clients": res["clients"], "worker_rc": res["rc"]}
+    if system == "os":
+        from ..backends.ppl import os_http
+        for t in targets:
+            os_http(env).json("POST", "/%s/_refresh" % nm[key[t]], timeout_s=600)
+    with open(os.path.join(out_dir, "concurrent-load.json"), "w") as f:
+        json.dump({"wall_s": wall, "targets": per, "setting": ls}, f, indent=1, default=str)
+    per["_wall_s"] = wall
+    return per
+
+
 def load_targets(ctx, tier: str, targets: list, env: dict | None = None) -> dict:
     env = env or ctx.env
     ds = dataset(env, tier)
@@ -44,12 +94,19 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None) -> dict
         dropped = [drop(env, t) for t in targets]
     else:
         dropped = []
+    ls = env.get("loader") or {}
+    if ls.get("concurrent_targets") and env.get("kind") != "fake":
+        per = _load_concurrent(env, ctx.system, ds, targets, os.path.join(ctx.ad, "load"), ls)
+    wall = per.pop("_wall_s", None)
     for t in targets:
-        files = files_for(ds, SIGNAL[t])
-        tdir = os.path.join(ctx.ad, "load", t)
-        os.makedirs(tdir, exist_ok=True)
-        st = loader.load(env, ds["manifest"], t, files, tdir)
-        per[t] = st
+        if t in per:
+            st = per[t]
+        else:
+            files = files_for(ds, SIGNAL[t])
+            tdir = os.path.join(ctx.ad, "load", t)
+            os.makedirs(tdir, exist_ok=True)
+            st = loader.load(env, ds["manifest"], t, files, tdir)
+            per[t] = st
         ident = loader.identity(env, t)
         _normalize_load_stats(st, ident)
         ok, diff = identity_equal((ds["manifest"].get("checksums") or {}).get(SIGNAL[t]), ident)
@@ -57,7 +114,7 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None) -> dict
     write_json(os.path.join(ctx.ad, "load-check.json"), {"tier": tier, "manifest": ds.get("manifest_path"),
                                                           "targets": checks})
     return {"tier": tier, "targets": per, "identity": {t: c["equal"] for t, c in checks.items()},
-            "loader": loader, "dropped_before_load": dropped}
+            "loader": loader, "dropped_before_load": dropped, "concurrent_wall_s": wall}
 
 
 def run_ingest(ctx) -> dict:
@@ -68,7 +125,15 @@ def run_ingest(ctx) -> dict:
     r.pop("loader")
     scored = [t for t in (p.get("scored_targets") or ["logs", "spans"]) if t in r["targets"]]
     rows = sum(r["targets"][t]["rows"] for t in scored)
-    secs = sum(r["targets"][t]["seconds"] for t in scored)
+    if r.get("concurrent_wall_s") is not None:
+        # all targets load at once: the scored rate is the scored rows over the time until the last scored
+        # target finished; the rate over every target (OS-OPT also loads qlogs) is reported beside it
+        secs = max(r["targets"][t]["seconds"] for t in scored) if scored else 0.0
+        all_rows = sum(v["rows"] for v in r["targets"].values())
+        r["all_targets_rows_per_s"] = all_rows / r["concurrent_wall_s"] if r["concurrent_wall_s"] else 0.0
+        r["loader_setting"] = dict(ctx.env.get("loader") or {})
+    else:
+        secs = sum(r["targets"][t]["seconds"] for t in scored)
     r.update(scored_targets=scored, rows=rows, seconds=secs, rows_per_s=rows / secs if secs else 0.0,
              prereq=ctx.step.prereq, status="ok" if all(r["identity"].values()) else "fail")
     return r
