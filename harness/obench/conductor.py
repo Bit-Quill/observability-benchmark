@@ -1,0 +1,370 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Conductor: the run state machine of docs/design.md section 3 over the steps of a plan.
+
+States: preflight -> qualifying -> compat -> loading -> validating -> measuring (-> loading for the next round)
+-> reporting -> archived (or reported when no archive is configured). Stops: qual_failed, compat_blocked,
+blocked_answers, halted (STOP file, two failed units, a failed G-01 = version or service update). `--resume`
+continues a halted run from its first unfinished step; a stopped step's units are run again as new attempts.
+
+Every unit: new attempt directory, hooks before (G-01, G-14, G-04, G-08, G-05 as configured), telemetry, executor,
+hooks after (G-04, G-08), requests.parquet, result.json, gates.json. Every step: archive hook when configured."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shlex
+import subprocess
+import threading
+import time
+import traceback
+
+from . import backends, clock as clockmod, gates as gates_mod
+from .context import dataset, targets_for
+from .drivers import get as get_executor
+from .drivers.common import UnitCtx
+from .rundir import RunDir, Requests, now_iso, read_json, write_json
+from .select import Selection, build_steps, client_for
+
+STATE_OF_PHASE = {"qualify": "qualifying", "compat": "compat", "pre_load": "loading", "load": "loading",
+                  "validate": "validating", "measure": "measuring"}
+DEFAULT_HOOKS = {"before": ["G-01", "G-14", "G-04", "G-08", "G-05"], "after": ["G-04", "G-08"]}
+HOOK_SYSTEMS = {"G-14": {"os"}, "G-05": {"ch"}}
+HOOK_FILES = {"G-01": "compat/g01.json", "G-14": "compat/g14.json", "G-05": "env/g05.json",
+              "G-04": "health-%s.json", "G-08": "g08-%s.json"}
+SECRET_WORDS = ("secret", "password", "token", "credential", "private_key")
+TERMINAL_OK = ("archived", "reported")
+
+
+def new_run_id() -> str:
+    return "obr-%s-%s" % (time.strftime("%Y%m%d-%H%M%S", time.gmtime()), os.urandom(2).hex())
+
+
+def redact(obj):
+    if isinstance(obj, dict):
+        return {k: ("<redacted>" if any(w in k.lower() for w in SECRET_WORDS) else redact(v))
+                for k, v in obj.items() if not k.startswith("_")}
+    if isinstance(obj, list):
+        return [redact(x) for x in obj]
+    return obj
+
+
+def _sha(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+class Conductor:
+    def __init__(self, plan, cat, env, run: RunDir, sel: Selection):
+        self.plan, self.cat, self.env, self.run, self.sel = plan, cat, env, run, sel
+        self.env.setdefault("_fake_state", {})
+        self.env["_catalog"] = cat
+        self.clocks = {}
+        self.lock = threading.Lock()
+        self.hooks = dict(DEFAULT_HOOKS, **(plan.doc.get("unit_hooks") or {}))
+
+    # ---------------------------------------------------------------- setup
+    def clock(self, lane):
+        if lane not in self.clocks:
+            self.clocks[lane] = clockmod.make(dict(self.env, _clock=None))
+        return self.clocks[lane]
+
+    def lane_env(self, system: str, round_no: int) -> dict:
+        e = dict(self.env)
+        e["_clock"] = self.clock(system)
+        e["_round"] = round_no
+        e["targets"] = targets_for(self.env, round_no, None, self.run.id)
+        e["_targets_key"] = ""
+        e["run_id"] = self.run.id
+        e["round"] = round_no
+        e["system"] = system
+        return e
+
+    def write_header(self, steps):
+        lock = {"plan": {"name": self.plan.name, "path": self.plan.path, "hash": self.plan.hash,
+                         "tier": self.plan.tier, "tuning": self.plan.tuning},
+                "catalog": {"hash": self.cat.hash, "files": [os.path.basename(f) for f in self.cat.files]},
+                "versions": self.env.get("versions") or {}, "datasets": {}}
+        tiers = {self.plan.tier} | {t.params.get("load_tier") for t in self.plan.tests if t.params.get("load_tier")}
+        for tier in sorted(x for x in tiers if x):
+            try:
+                ds = dataset(self.env, tier)
+                lock["datasets"][tier] = {"manifest": ds.get("manifest_path"),
+                                          "sha256": _sha(ds["manifest_path"]) if ds.get("manifest_path") and
+                                          os.path.exists(ds["manifest_path"]) else None}
+            except KeyError:
+                lock["datasets"][tier] = None
+        write_json(self.run.p("versions.lock.json"), lock)
+        write_json(self.run.p("run.json"), {
+            "run_id": self.run.id, "created": now_iso(), "plan": self.plan.path, "plan_name": self.plan.name,
+            "selection": self.sel.__dict__, "env_kind": self.env.get("kind", "aws"),
+            "env_path": self.env.get("_path"), "synthetic": bool(self.env.get("synthetic")),
+            "prices": self.env.get("prices"), "archive_enabled": bool((self.env.get("archive") or {}).get("command"))})
+        write_json(self.run.p("env.redacted.json"), redact(self.env))
+
+    def init_state(self, steps):
+        return {"run_id": self.run.id, "state": "preflight", "plan": self.plan.name, "failed_units": 0,
+                "halted": None, "archive": {}, "archive_enabled": bool((self.env.get("archive") or {}).get("command")),
+                "steps": [{"key": s.key, "test": s.test.id, "type": s.test.type, "phase": s.test.phase,
+                           "round": s.round, "systems": s.systems, "units": s.units(), "queries": len(s.queries),
+                           "prereq": s.prereq, "status": "pending"} for s in steps]}
+
+    def preflight(self, steps):
+        problems = []
+        for s in steps:
+            try:
+                get_executor(s.test.type)
+            except Exception as e:  # noqa: BLE001
+                problems.append("%s: executor %s: %s" % (s.key, s.test.type, e))
+        try:
+            dataset(self.env, self.plan.tier)
+        except Exception as e:  # noqa: BLE001
+            problems.append("dataset for tier %s: %s" % (self.plan.tier, e))
+        g12 = gates_mod.g12(self.run.path, {}, {})
+        if g12["status"] == "fail":
+            problems.append(g12["detail"])
+        return problems
+
+    # ---------------------------------------------------------------- units
+    def _hook(self, gate, system, phase, env, ad, joint=False):
+        if system not in HOOK_SYSTEMS.get(gate, {"os", "ch"}):
+            return
+        if gate in ("G-01", "G-14", "G-05") and phase == "after":
+            return
+        ev = backends.run_qualify(env, gate, system, {"phase": phase}, ad)
+        name = HOOK_FILES[gate] % phase if "%s" in HOOK_FILES[gate] else HOOK_FILES[gate]
+        if joint:   # a joint unit holds the evidence of both systems: health-before-os.json, ...
+            name = name.replace(".json", "-%s.json" % system)
+        write_json(os.path.join(ad, name), ev)
+
+    def run_unit(self, step, system: str, unit: str) -> dict:
+        env = self.lane_env("both" if system == "both" else system, step.round)
+        client = client_for(self.env, step.round, system) if system != "both" else None
+        ad = self.run.new_attempt(unit, {"test": step.test.id, "round": step.round, "system": system,
+                                         "client": client, "prereq": step.prereq})
+        clk = env["_clock"]
+        systems = ["os", "ch"] if system == "both" else [system]
+        man = {"unit": unit, "test": step.test.id, "type": step.test.type, "phase": step.test.phase,
+               "round": step.round, "system": system, "client": client, "step": step.key, "prereq": step.prereq,
+               "queries": step.queries, "params": step.test.params, "targets": env["targets"],
+               "t_start_ns": clk.now_ns(), "wall_start_ns": int(clk.wall_s() * 1e9), "started": now_iso()}
+        write_json(os.path.join(ad, "manifest.json"), man)
+        self.run.event("unit_start", unit=unit, attempt_dir=ad)
+        rq = Requests(client)
+        result, status, err = {}, "done", None
+        tels = []
+        try:
+            for s in systems:
+                for gate in self.hooks.get("before", []):
+                    self._hook(gate, s, "before", env, ad, system == "both")
+            for s in systems:
+                t = backends.make_telemetry(env, s)
+                t.start(env, ad)
+                tels.append(t)
+            ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system, unit=unit,
+                          ad=ad, clock=clk, rq=rq, client=client)
+            result = get_executor(step.test.type)(ctx) or {}
+        except Exception as e:  # noqa: BLE001  a failed unit is recorded, never fatal to the conductor
+            status, err = "failed", "%s: %s" % (type(e).__name__, e)
+            result = {"status": "error", "error": err, "traceback": traceback.format_exc()[-4000:]}
+        finally:
+            for t in tels:
+                try:
+                    t.stop()
+                except Exception as e:  # noqa: BLE001
+                    result.setdefault("telemetry_errors", []).append(str(e))
+            for s in systems:
+                for gate in self.hooks.get("after", []):
+                    try:
+                        self._hook(gate, s, "after", env, ad, system == "both")
+                    except Exception as e:  # noqa: BLE001
+                        result.setdefault("hook_errors", []).append("%s: %s" % (gate, e))
+            rq.write(os.path.join(ad, "requests.parquet"))
+            man.update(t_end_ns=clk.now_ns(), wall_end_ns=int(clk.wall_s() * 1e9), ended=now_iso(),
+                       requests=len(rq.rows))
+            write_json(os.path.join(ad, "manifest.json"), man)
+            write_json(os.path.join(ad, "result.json"), result)
+        gl = gates_mod.evaluate(ad, man, self.run.state())
+        write_json(os.path.join(ad, "gates.json"), gl)
+        blocking = gates_mod.blocking_failures(gl)
+        rs = result.get("status")
+        if status == "done":
+            if rs == "skipped":
+                status = "skipped"
+            elif rs in ("error", "fail", "blocked") or blocking:
+                status = "invalid"
+        self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs)
+        self.run.event("unit_end", unit=unit, status=status, gates_failed=blocking)
+        return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err}
+
+    def run_step(self, step) -> list:
+        if step.joint:
+            return [self.run_unit(step, "both", step.units()[0])]
+        pairs = list(zip(step.systems, step.units()))
+        if self.plan.doc.get("parallel_systems") and len(pairs) > 1:
+            out = [None] * len(pairs)
+
+            def go(k, s, u):
+                out[k] = self.run_unit(step, s, u)
+            ths = [threading.Thread(target=go, args=(k, s, u)) for k, (s, u) in enumerate(pairs)]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join()
+            return out
+        return [self.run_unit(step, s, u) for s, u in pairs]
+
+    # ---------------------------------------------------------------- archive
+    def archive(self, st, key):
+        arch = self.env.get("archive") or {}
+        cmd = arch.get("command")
+        if not cmd:
+            return
+        files = []
+        for root, _d, fs in os.walk(self.run.path):
+            for f in fs:
+                p = os.path.join(root, f)
+                if f.endswith(".tmp") or f == "ARCHIVE-CHECK.json":
+                    continue
+                files.append({"path": os.path.relpath(p, self.run.path), "bytes": os.path.getsize(p), "sha256": _sha(p)})
+        argv = [a.format(run_dir=self.run.path, run_id=self.run.id) for a in shlex.split(cmd)]
+        try:
+            pr = subprocess.run(argv, capture_output=True, text=True, timeout=float(arch.get("timeout_s", 900)))
+            ok, detail = pr.returncode == 0, (pr.stderr or pr.stdout)[-500:]
+        except Exception as e:  # noqa: BLE001
+            ok, detail = False, str(e)
+        st["archive"][key] = {"ok": ok, "detail": detail, "files": len(files), "at": now_iso()}
+        write_json(self.run.p("ARCHIVE-CHECK.json"), {"ok": ok, "step": key, "files": files, "command": argv[0],
+                                                      "detail": detail, "at": now_iso()})
+
+    # ---------------------------------------------------------------- main loop
+    def execute(self, steps, resume=False, report=True) -> dict:
+        st = self.run.state() if resume else {}
+        if not st:
+            self.write_header(steps)
+            st = self.init_state(steps)
+            problems = self.preflight(steps)
+            if problems:
+                st.update(state="preflight_failed", halted={"reason": "; ".join(problems)})
+                self.run.save_state(st)
+                return st
+        else:
+            self.run.clear_stop()
+            st["halted"] = None
+        self.run.save_state(st)
+        by_key = {s.key: s for s in steps}
+        for rec in st["steps"]:
+            if rec["status"] in ("done", "skipped", "invalid"):
+                continue
+            step = by_key.get(rec["key"])
+            if step is None:
+                rec["status"] = "missing"
+                continue
+            if self.run.stop_requested():
+                st.update(state="halted", halted={"reason": "STOP file", "before": rec["key"], "at": now_iso()})
+                self.run.save_state(st)
+                return st
+            st["state"] = STATE_OF_PHASE.get(step.test.phase, "measuring")
+            st["current"] = rec["key"]
+            rec.update(status="running", started=now_iso())
+            self.run.save_state(st)
+            self.run.event("step_start", step=rec["key"], state=st["state"])
+            res = self.run_step(step)
+            rec.update(units_result=res, ended=now_iso())
+            statuses = {r["status"] for r in res}
+            rec["status"] = "done" if statuses <= {"done"} else ("skipped" if statuses <= {"skipped", "done"}
+                                                                  else "invalid")
+            bad = [r for r in res if r["status"] in ("failed", "invalid")]
+            st["failed_units"] += len(bad)
+            self.archive(st, rec["key"])
+            self.run.save_state(st)
+            halt = self._halt_reason(step, res, st)
+            if halt:
+                st.update(state=halt[0], halted={"reason": halt[1], "step": rec["key"], "at": now_iso()})
+                self.run.save_state(st)
+                self.run.event("halt", state=halt[0], reason=halt[1])
+                return st
+        st["state"] = "reporting"
+        st.pop("current", None)
+        self.run.save_state(st)
+        if report:
+            from .report import build as report_build
+            try:
+                st["report"] = report_build.build(self.run.path)
+            except Exception as e:  # noqa: BLE001
+                st["report_error"] = "%s: %s" % (type(e).__name__, e)
+                st["report_traceback"] = traceback.format_exc()[-3000:]
+        self.archive(st, "final")
+        fin = st["archive"].get("final")
+        st["state"] = "archived" if fin and fin.get("ok") else "reported"
+        self.run.save_state(st)
+        self.run.event("finished", state=st["state"])
+        return st
+
+    def _halt_reason(self, step, res, st):
+        failed_gates = {g for r in res for g in (r.get("gates_failed") or [])}
+        if step.test.type == "qualify" and any(r["status"] in ("invalid", "failed") for r in res):
+            return "qual_failed", "%s did not pass" % step.test.id
+        if step.test.type == "compat" and any(r.get("result_status") == "blocked" for r in res):
+            return "compat_blocked", "a blocking compat gate failed (G-01 or G-11)"
+        if step.test.type == "ingest" and ("G-03" in failed_gates or any(r.get("result_status") == "fail" for r in res)):
+            return "blocked_answers", "row identity (G-03) failed after the load"
+        if "G-01" in failed_gates:
+            return "halted", "engine or service software version changed (G-01)"
+        if st["failed_units"] >= self.plan.halt_failed_units:
+            return "halted", "%d failed units" % st["failed_units"]
+        return None
+
+
+def run(plan, cat, env, sel: Selection, runs_dir: str, run_id: str | None = None, resume: bool = False,
+        report: bool = True) -> dict:
+    run_id = run_id or env.get("run_id") or new_run_id()
+    rd = RunDir(runs_dir, run_id)
+    if rd.exists() and not resume:
+        raise FileExistsError("run %s exists; use --resume or a new --run-id" % run_id)
+    os.makedirs(rd.path, exist_ok=True)
+    if resume and rd.exists():
+        info = read_json(rd.p("run.json"), {})
+        sel = Selection(**info.get("selection", sel.__dict__))
+    c = Conductor(plan, cat, env, rd, sel)
+    st = c.execute(build_steps(plan, sel), resume=resume and rd.exists(), report=report)
+    return {"run_id": run_id, "state": st["state"], "path": rd.path, "halted": st.get("halted")}
+
+
+def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None) -> dict:
+    """New attempt of one unit (the old attempt stays); gates are re-evaluated and the report rebuilt."""
+    from . import catalog as catalog_mod, plan as plan_mod
+    from .cli import executor_types, load_env
+    rd = RunDir(runs_dir, run_id)
+    info = read_json(rd.p("run.json"))
+    if not info:
+        raise FileNotFoundError("run %s not found under %s" % (run_id, runs_dir))
+    cat = catalog_mod.load()
+    plan = plan_mod.load(info["plan"], cat, executor_types())
+    if env is None:
+        env = load_env(info.get("env_path")) if info.get("env_path") else load_env("fake")
+    sel = Selection(**info.get("selection", {}))
+    sel.reuse_load = True
+    target = None
+    for s in build_steps(plan, Selection(**dict(info.get("selection", {}), reuse_load=False))):
+        if unit in s.units():
+            target = s
+    if target is None:
+        raise KeyError("unit %s is not part of run %s" % (unit, run_id))
+    c = Conductor(plan, cat, env, rd, sel)
+    system = unit.rsplit("-", 1)[1]
+    r = c.run_unit(target, system, unit)
+    st = rd.state()
+    for rec in st.get("steps", []):
+        if unit in rec.get("units", []):
+            rec.setdefault("reruns", []).append({"unit": unit, "status": r["status"], "at": now_iso()})
+    rd.save_state(st)
+    try:
+        from .report import build as report_build
+        report_build.build(rd.path)
+    except Exception as e:  # noqa: BLE001
+        r["report_error"] = str(e)
+    return r

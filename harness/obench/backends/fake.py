@@ -170,6 +170,8 @@ def answer(q, system, purpose, lk, os_size_limit=10000):
     n_groups = r.randint(3, 40)
     if rule == "topn_by_approx_metric" or rule == "topn_ties":
         n_groups = 10
+    if not keys:    # an aggregate without group keys returns one row
+        n_groups = 1
     cols = keys + list(metrics)
     if not cols:
         cols = ["k", "v"]
@@ -232,10 +234,11 @@ class FakeBackend:
         elif purpose == "first_run":
             ms *= r.uniform(1.5, 4.0)
         elif purpose == "cold":
-            ms *= r.uniform(3.0, 6.0) if str(i) == "0" else r.uniform(1.2, 1.8)
+            ms *= r.uniform(3.0, 6.0) if i == 0 else r.uniform(1.2, 1.8)
         elif purpose in ("ref", "pred", "count"):
             ms *= 2.0
-        ms *= 1 + 0.5 * (self.inflight / 12.0) ** 2
+        knee = float((self.cfg.get("concurrency_knee") or {}).get(self.system, 24 if self.system == "os" else 40))
+        ms *= 1 + 0.3 * (self.inflight / knee) ** 2
         return ms
 
     def set_inflight(self, k: int) -> None:   # optional hook used by simulated open-loop drivers
@@ -246,7 +249,8 @@ class FakeBackend:
         p = parse_query_id(query_id)
         qid, purpose = p["qid"], p["purpose"]
         t0 = self.clock.now_ns()
-        lat = self._latency_ms(qid, purpose, p["lk"] if purpose != "cold" else p["n"])
+        idx = str(p["n"]).split("-")[0]
+        lat = self._latency_ms(qid, purpose, int(idx) if idx.isdigit() else 0)
         fail = (self.cfg.get("fail") or {}).get("%s@%s" % (qid, self.system))
         status, err, http = "ok", None, 200
         if fail in ("error", "rejected"):
@@ -366,13 +370,13 @@ class FakeTelemetry:
         self.out = None
 
     def start(self, env, out_dir):
-        self.t0, self.out = self.clock.now_ns(), out_dir
+        self.t0, self.out = int(self.clock.wall_s() * 1e9), out_dir
 
     def stop(self):
         import pyarrow as pa
         import pyarrow.parquet as pq
-        t1 = self.clock.now_ns()
-        n = max(1, int((t1 - self.t0) / 1e9))
+        t1 = int(self.clock.wall_s() * 1e9)
+        n = max(1, int((t1 - self.t0) / 1e9) + 1)
         step = max(1, n // 2000)
         ts = list(range(self.t0, self.t0 + n * 10**9, step * 10**9))
         r = _rng("tel", self.system, self.t0)
@@ -423,6 +427,9 @@ def storage(env, system, target):
     for (s, t, _k), (_sig, n) in loaded.items():
         if s == system and t == target:
             rows = n
+    if not rows:  # storage read without a load in this process (e.g. a rerun): rows from the manifest
+        man = env.get("_dataset_manifest") or {}
+        rows = int(((man.get("checksums") or {}).get(SIGNAL[target]) or {}).get("count", 0))
     b = BYTES_PER_ROW[system][target]
     return {"target": target, "rows": rows, "bytes": int(rows * b), "bytes_per_row": b,
             "compressed_bytes": int(rows * b), "uncompressed_bytes": int(rows * b * 6), "synthetic": True}
