@@ -162,6 +162,8 @@ class FakeEngine(eng_mod.Engine):
                                          "ClusterConfig": {"InstanceType": "or2.4xlarge.search"},
                                          "VPCOptions": {"AvailabilityZones": ["us-west-2a"]}}}
             return {}
+        call.must = call
+        call.exists = call
         return call
 
     def ssh(self, env, cmd, timeout=120):
@@ -396,6 +398,49 @@ def test_report_merge_and_campaign_page(tmp_path):
     assert "Rehearsal (not scored)" in page and "Across stacks" in page
     d = json.loads((out / "campaign-report.json").read_text())
     assert len(d["runs"]) == 2 and d["rehearsal"]["run_id"] == "reh"
+
+
+def test_teardown_unverified_then_verified(eng):
+    j = _to_running(eng, "t0-r1")
+    eng.remote = {"cat ~/runs/": "EXIT=0\n---\n%s\n---\n" % json.dumps({"state": "archived", "steps": []})}
+    eng.step(j)                                  # -> archiving (fake archive rc 0)
+    real_bg = eng.bg
+    rcs = {"teardown": "4", "verify": "4"}
+
+    def bg(name, cmd, cwd=None):
+        rec = real_bg(name, cmd, cwd)
+        kind = "teardown" if name.startswith("teardown") else ("verify" if name.startswith("verify") else None)
+        if kind:
+            (Path(rec["dir"]) / "rc").write_text(rcs[kind])
+            (Path(rec["dir"]) / "log").write_text("ExpiredToken: the security token included in the request is expired")
+        return rec
+    eng.bg = bg
+    eng.step(j)                                  # archiving done -> tearing_down
+    eng.step(j)                                  # teardown + verify rc 4
+    js = eng.state["jobs"]["t0-r1"]
+    assert js["phase"] == "teardown_unverified"
+    assert "rc" not in eng.state["stacks"] or not eng.state["stacks"]["rc"].get("down")
+    assert any(e["kind"] == "teardown_unverified" and e["level"] == "alert" for e in eng.state["events"])
+    eng.bind["reverify_s"] = 0
+    eng.step(j)                                  # starts a re-verify (rc 4 again)
+    eng.step(j)
+    assert js["phase"] == "teardown_unverified" and js["verify_attempts"] == 1
+    rcs["verify"] = "0"
+    eng.step(j)                                  # new re-verify, rc 0
+    eng.step(j)
+    assert js["phase"] == "done" and eng.state["stacks"]["rc"].get("down")
+
+
+def test_capacity_unknown_places_nothing(eng):
+    from obench.env import AwsUnknown
+    j = eng.spec.job("t0-r1")
+
+    def boom(acct_key):
+        raise AwsUnknown("aws ec2 describe-instances: ExpiredToken")
+    eng.capacity = boom
+    with pytest.raises(AwsUnknown):
+        eng.step(j)
+    assert eng.state["jobs"]["t0-r1"]["phase"] == "pending"
 
 
 def test_state_survives_restart(eng):

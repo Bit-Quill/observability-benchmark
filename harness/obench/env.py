@@ -121,6 +121,22 @@ class AwsError(RuntimeError):
         self.stderr = stderr
 
 
+class AwsUnknown(RuntimeError):
+    """A describe call failed for a reason other than "not found" (expired or missing credentials, throttling,
+    network): the resource's existence is unknown and must never be read as "gone"."""
+
+
+# error codes that mean the named resource does not exist (any other error leaves its existence unknown)
+NOT_FOUND = ("ResourceNotFoundException", "InvalidInstanceID.NotFound", "InvalidGroup.NotFound",
+             "InvalidGroupId.NotFound", "InvalidKeyPair.NotFound", "InvalidVolume.NotFound", "NoSuchEntity",
+             "NoSuchBucket", "NoSuchKey", "InvalidAllocationID.NotFound", "InvalidPlacementGroup.Unknown",
+             "InvalidNetworkInterfaceID.NotFound", "(404)")
+
+
+def is_not_found(stderr: str) -> bool:
+    return any(c in (stderr or "") for c in NOT_FOUND)
+
+
 class Aws:
     """Thin AWS CLI runner (JSON output). `dry_run` records commands without running them."""
 
@@ -147,6 +163,57 @@ class Aws:
             except ValueError:
                 return out
         return out
+
+    # retries of a call whose existence check failed for an unknown reason; each call is a new CLI process, so an
+    # expired assumed-role session is re-assumed (credential_source / role_arn profiles) on the next attempt
+    unknown_tries = 5
+    unknown_delay_s = 20.0
+
+    def _raw(self, args):
+        cmd = ["aws"] + (["--profile", self.profile] if self.profile else []) + \
+              ["--region", self.region, "--output", "json", *[str(a) for a in args]]
+        self.calls.append([str(a) for a in args])
+        if self.dry_run:
+            return 0, "{}", ""
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        return p.returncode, p.stdout, p.stderr
+
+    def exists(self, *args):
+        """Describe one named resource: its description when it exists, None only on a not-found error. Any other
+        failure is retried; if it persists, AwsUnknown is raised (never read as "gone")."""
+        last = ""
+        for i in range(self.unknown_tries):
+            rc, out, err = self._raw(args)
+            if rc == 0:
+                try:
+                    return json.loads(out) if out.strip() else {}
+                except ValueError:
+                    return out
+            if is_not_found(err):
+                return None
+            last = err
+            self.log(f"existence of {' '.join(map(str, args[:3]))} unknown ({i + 1}/{self.unknown_tries}): "
+                     f"{err.strip()[:200]}")
+            if i < self.unknown_tries - 1 and not self.dry_run:
+                time.sleep(self.unknown_delay_s)
+        raise AwsUnknown(f"aws {' '.join(map(str, args[:3]))}: {last.strip()[:500]}")
+
+    def must(self, *args):
+        """A list/describe call whose result must be real (an empty list is "none", a failure is not): retried,
+        then AwsUnknown."""
+        last = ""
+        for i in range(self.unknown_tries):
+            rc, out, err = self._raw(args)
+            if rc == 0:
+                try:
+                    return json.loads(out) if out.strip() else {}
+                except ValueError:
+                    return out
+            last = err
+            self.log(f"{' '.join(map(str, args[:3]))} failed ({i + 1}/{self.unknown_tries}): {err.strip()[:200]}")
+            if i < self.unknown_tries - 1 and not self.dry_run:
+                time.sleep(self.unknown_delay_s)
+        raise AwsUnknown(f"aws {' '.join(map(str, args[:3]))}: {last.strip()[:500]}")
 
 
 def _retry(fn, what, tries=8, delay=10, log=print):
@@ -602,9 +669,15 @@ def teardown(env_path, aws: Aws, force=False, confirm=None) -> dict:
         aws("ec2", "terminate-instances", "--instance-ids", *res["instances"], check=False)
         aws("ec2", "wait", "instance-terminated", "--instance-ids", *res["instances"], check=False, parse=False)
     if res.get("domain"):
-        while aws("opensearch", "describe-domain", "--domain-name", res["domain"], check=False):
+        # only a not-found answer ends the wait; an unknown answer (expired credentials, throttling) keeps waiting
+        while True:
+            try:
+                if aws.exists("opensearch", "describe-domain", "--domain-name", res["domain"]) is None:
+                    break
+            except AwsUnknown as e:
+                log(f"domain state unknown, still waiting: {e}")
             if time.time() - t0 > 3600:
-                log("domain still present after 60 min")
+                log("domain still present (or unknown) after 60 min")
                 break
             time.sleep(30)
     log(f"domain and hosts gone after {round(time.time() - t0)} s")
@@ -616,8 +689,11 @@ def teardown(env_path, aws: Aws, force=False, confirm=None) -> dict:
         for i in range(60):
             if aws("ec2", "delete-security-group", "--group-id", g, check=False, parse=False) is not None:
                 break
-            if not aws("ec2", "describe-security-groups", "--group-ids", g, check=False):
-                break
+            try:
+                if aws.exists("ec2", "describe-security-groups", "--group-ids", g) is None:
+                    break
+            except AwsUnknown as e:
+                log(f"security group {g} state unknown: {e}")
             time.sleep(15)
     if res.get("key_pair"):
         aws("ec2", "delete-key-pair", "--key-name", res["key_pair"], check=False)
@@ -638,20 +714,22 @@ def teardown(env_path, aws: Aws, force=False, confirm=None) -> dict:
     for prefix in res.get("s3_sensitive", []):
         aws("s3", "rm", f"s3://{env['bucket']}/{prefix}", "--recursive", "--quiet", check=False, parse=False)
     v = verify_empty(env, aws)
-    env["state"] = "torn_down" if v["empty"] else "teardown_incomplete"
+    env["state"] = "torn_down" if v["empty"] else ("teardown_unverified" if v.get("unverified")
+                                                   else "teardown_incomplete")
     env["teardown"] = v
     save_env(env, env_path)
     return v
 
 
 def _secret_live(aws: Aws, arn, wait_s: int = 90) -> bool:
-    """A force-deleted secret stays visible for a short time; poll until DescribeSecret stops finding it."""
+    """A force-deleted secret stays visible for a short time; poll until DescribeSecret stops finding it (or shows
+    it deleted). An unknown answer raises AwsUnknown."""
     if not arn:
         return False
     end = time.time() + (0 if aws.dry_run else wait_s)
     while True:
-        d = aws("secretsmanager", "describe-secret", "--secret-id", arn, check=False)
-        if not d or d.get("DeletedDate"):
+        d = aws.exists("secretsmanager", "describe-secret", "--secret-id", arn)
+        if d is None or (isinstance(d, dict) and d.get("DeletedDate")):
             return False
         if time.time() >= end:
             return True
@@ -659,24 +737,38 @@ def _secret_live(aws: Aws, arn, wait_s: int = 90) -> bool:
 
 
 def verify_empty(env: dict, aws: Aws) -> dict:
+    """Every resource of the run is gone. A resource counts as gone only on a not-found answer (or an empty list
+    from a successful call); a check that fails for another reason after retries is listed in `unverified`, and
+    `empty` is then False."""
     run, res = env["run_id"], env["resources"]
     flt = f"Name=tag:Run,Values={run}"
     live = "Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down"
-    out = {
-        "domain": bool(aws("opensearch", "describe-domain", "--domain-name", env["os"]["domain"], check=False)),
-        "instances": len([i for r in (aws("ec2", "describe-instances", "--filters", flt, live) or {})
-                         .get("Reservations", []) for i in r["Instances"]]),
-        "volumes": len((aws("ec2", "describe-volumes", "--filters", flt) or {}).get("Volumes", [])),
-        "security_groups": len((aws("ec2", "describe-security-groups", "--filters", flt) or {})
-                               .get("SecurityGroups", [])),
-        "key_pairs": len((aws("ec2", "describe-key-pairs", "--filters", flt) or {}).get("KeyPairs", [])),
-        "roles": [r for r in res["roles"] if aws("iam", "get-role", "--role-name", r, check=False)],
-        "instance_profiles": [p for p in res["instance_profiles"]
-                              if aws("iam", "get-instance-profile", "--instance-profile-name", p, check=False)],
-        "schedules": [s for s in res["schedules"] if aws("scheduler", "get-schedule", "--name", s, check=False)],
-        "secret": _secret_live(aws, res.get("secret_arn")),
-    }
-    out["empty"] = (not out["domain"] and out["instances"] == 0 and out["volumes"] == 0 and
+    out, unverified = {}, []
+
+    def check(key, fn, unknown_value):
+        try:
+            out[key] = fn()
+        except AwsUnknown as e:
+            out[key] = unknown_value
+            unverified.append({"check": key, "error": str(e)[:300]})
+
+    check("domain", lambda: aws.exists("opensearch", "describe-domain", "--domain-name", env["os"]["domain"])
+          is not None, True)
+    check("instances", lambda: len([i for r in aws.must("ec2", "describe-instances", "--filters", flt, live)
+                                    .get("Reservations", []) for i in r["Instances"]]), -1)
+    check("volumes", lambda: len(aws.must("ec2", "describe-volumes", "--filters", flt).get("Volumes", [])), -1)
+    check("security_groups", lambda: len(aws.must("ec2", "describe-security-groups", "--filters", flt)
+                                         .get("SecurityGroups", [])), -1)
+    check("key_pairs", lambda: len(aws.must("ec2", "describe-key-pairs", "--filters", flt).get("KeyPairs", [])), -1)
+    check("roles", lambda: [r for r in res["roles"] if aws.exists("iam", "get-role", "--role-name", r) is not None],
+          ["?"])
+    check("instance_profiles", lambda: [p for p in res["instance_profiles"] if aws.exists(
+        "iam", "get-instance-profile", "--instance-profile-name", p) is not None], ["?"])
+    check("schedules", lambda: [x for x in res["schedules"] if aws.exists("scheduler", "get-schedule", "--name", x)
+                                is not None], ["?"])
+    check("secret", lambda: _secret_live(aws, res.get("secret_arn")), True)
+    out["unverified"] = unverified
+    out["empty"] = (not unverified and not out["domain"] and out["instances"] == 0 and out["volumes"] == 0 and
                     out["security_groups"] == 0 and out["key_pairs"] == 0 and not out["roles"] and
                     not out["instance_profiles"] and not out["schedules"] and not out["secret"])
     out["checked"] = _iso(_now())
@@ -747,11 +839,11 @@ def main(argv=None) -> int:
     elif a.cmd == "teardown":
         r = teardown(a.env, aws, a.force, a.confirm)
         print(json.dumps(r, indent=1))
-        return 0 if r["empty"] else 2
+        return 0 if r["empty"] else (4 if r.get("unverified") else 2)
     elif a.cmd == "verify":
         r = verify_empty(load_env(a.env), aws)
         print(json.dumps(r, indent=1))
-        return 0 if r["empty"] else 2
+        return 0 if r["empty"] else (4 if r.get("unverified") else 2)
     return 0
 
 

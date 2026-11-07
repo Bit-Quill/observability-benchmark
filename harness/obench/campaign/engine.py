@@ -150,11 +150,10 @@ class Engine:
         if c and now() - c["t"] < 300:
             return c
         aws = self.aws(acct_key)
-        q = aws("service-quotas", "get-service-quota", "--service-code", "ec2", "--quota-code", "L-1216C47A",
-                check=False) or {}
+        # a failed call must not look like free capacity: AwsUnknown propagates and nothing is placed this poll
+        q = aws.must("service-quotas", "get-service-quota", "--service-code", "ec2", "--quota-code", "L-1216C47A")
         quota = float((q.get("Quota") or {}).get("Value") or 0)
-        d = aws("ec2", "describe-instances", "--filters", "Name=instance-state-name,Values=running,pending",
-                check=False) or {}
+        d = aws.must("ec2", "describe-instances", "--filters", "Name=instance-state-name,Values=running,pending")
         used = 0
         for r in d.get("Reservations", []):
             for i in r["Instances"]:
@@ -249,7 +248,7 @@ class Engine:
     # ------------------------------------------------------------------ guards
     def az_ids(self, acct_key: str) -> dict:
         if acct_key not in self._az_cache:
-            d = self.aws(acct_key)("ec2", "describe-availability-zones") or {}
+            d = self.aws(acct_key).must("ec2", "describe-availability-zones")
             self._az_cache[acct_key] = {z["ZoneName"]: z["ZoneId"] for z in d.get("AvailabilityZones", [])}
         return self._az_cache[acct_key]
 
@@ -257,7 +256,9 @@ class Engine:
         exp = self.spec.doc.get("pins") or {}
         aws = self.aws(acct_key)
         problems, warn = [], []
-        d = aws("ec2", "describe-instances", "--instance-ids", *env["resources"]["instances"], check=False) or {}
+        # failed describe calls raise (AwsUnknown) instead of reading as "no instances": a guard never decides on an
+        # unknown answer; the engine records the error and polls again
+        d = aws.must("ec2", "describe-instances", "--instance-ids", *env["resources"]["instances"])
         insts = [i for r in d.get("Reservations", []) for i in r["Instances"]]
         azmap = self.az_ids(acct_key)
         want_types = {h["instance_id"]: h.get("instance_type") for h in env["ch"]["hosts"] + env["clients"]}
@@ -278,7 +279,7 @@ class Engine:
         for k, t in spec_types.items():
             if exp.get("types", {}).get(k) and t != exp["types"][k]:
                 problems.append("%s type %s, not %s" % (k, t, exp["types"][k]))
-        dd = aws("opensearch", "describe-domain", "--domain-name", env["os"]["domain"], check=False) or {}
+        dd = aws.must("opensearch", "describe-domain", "--domain-name", env["os"]["domain"])
         ds = dd.get("DomainStatus") or {}
         sso = ds.get("ServiceSoftwareOptions") or {}
         cc = ds.get("ClusterConfig") or {}
@@ -437,20 +438,15 @@ class Engine:
                 self.set_phase(job.id, "tearing_down")
             else:
                 self.set_phase(job.id, "done", "signal received")
+        if js["phase"] == "teardown_unverified":
+            return self.step_unverified(job, js, sb["run_id"], sb["account"])
         if js["phase"] == "tearing_down":
+            js["account"] = sb["account"]
+            js["run"] = sb["run_id"]
             rc = self.bg_rc(js["teardown"])
             if rc is None:
                 return
-            if rc == 0:
-                js["ended"] = iso()
-                self.mark_stack_down(sb["run_id"])
-                self.set_phase(job.id, "done", "tuning done; stack torn down and verified empty")
-                self.event(job.id, "job_finished", "tuning closed, %s torn down" % sb["run_id"])
-            else:
-                self.set_phase(job.id, "halted", "teardown rc=%s" % rc)
-                self.event(job.id, "halted", "teardown of %s failed: %s" % (sb["run_id"],
-                                                                            self.bg_tail(js["teardown"], 400)),
-                           "alert")
+            self.teardown_result(job, js, sb["run_id"], rc, "done")
 
     # ------------------------------------------------------------------ stack jobs
     def deploy_cmd(self, acct_key, run, env_p) -> str:
@@ -537,8 +533,8 @@ class Engine:
             a = self.acct(js["account"])
             missing = []
             for t, pfx in self.spec.doc["dataset"]["tiers"].items():
-                r = self.aws(js["account"])("s3api", "head-object", "--bucket", a["data_bucket"], "--key",
-                                            pfx.rstrip("/") + "/_READY", check=False)
+                r = self.aws(js["account"]).exists("s3api", "head-object", "--bucket", a["data_bucket"], "--key",
+                                                   pfx.rstrip("/") + "/_READY")
                 if not r:
                     missing.append(t)
             if missing:
@@ -606,16 +602,9 @@ class Engine:
             rc = self.bg_rc(js["teardown"])
             if rc is None:
                 return
-            if rc == 0:
-                js["ended"] = iso()
-                self.mark_stack_down(run)
-                self.set_phase(job.id, "done", "archived, torn down, verified empty")
-                self.event(job.id, "job_finished", "%s %s finished; stack torn down and verified empty" % (
-                    job.kind, run))
-            else:
-                self.set_phase(job.id, "halted", "teardown/verify rc=%s" % rc)
-                self.event(job.id, "halted", "teardown of %s not verified empty: %s" % (
-                    run, self.bg_tail(js["teardown"], 400)), "alert")
+            self.teardown_result(job, js, run, rc, "done")
+        if ph == "teardown_unverified":
+            return self.step_unverified(job, js, run, js["account"])
 
     def record_stack(self, run, acct_key):
         env = json.loads(self.stack_env_path(run).read_text())
@@ -669,15 +658,78 @@ class Engine:
         else:
             self.set_phase(job.id, "checking", "retry")
 
+    # ------------------------------------------------------------------ teardown verification
+    VERIFY_UNKNOWN_RC = 4      # `obench verify`: a check failed for a reason other than not-found
+
+    def verify_cmd(self, acct_key, env_p) -> str:
+        a = self.acct(acct_key)
+        prof = ("--profile %s" % a["profile"]) if a.get("profile") else ""
+        return "%s -m obench.env verify --env %s %s" % (self.py(), env_p, prof)
+
+    def teardown_result(self, job, js, run, rc, cont):
+        """rc of teardown + verify. 0: gone, continue with `cont`; 4: existence unknown (credentials, throttling):
+        `teardown_unverified`, re-verified every `reverify_s` until it is known; else: resources left, halted."""
+        if rc == 0:
+            return self.after_teardown(job, js, run, cont)
+        if rc == self.VERIFY_UNKNOWN_RC:
+            js["after_verify"] = cont
+            js["unverified_since"] = iso()
+            js["verify"] = None
+            self.set_phase(job.id, "teardown_unverified", "could not verify the stack is gone")
+            self.event(job.id, "teardown_unverified", "%s: teardown ran but the resources could not be verified "
+                       "gone (describe calls failed: %s); re-verifying" % (run, self.bg_tail(js["teardown"], 300)),
+                       "alert")
+            return
+        self.set_phase(job.id, "halted", "teardown/verify rc=%s" % rc)
+        self.event(job.id, "halted", "teardown of %s not verified empty: %s" % (
+            run, self.bg_tail(js["teardown"], 400)), "alert")
+
+    def step_unverified(self, job, js, run, acct_key):
+        v = js.get("verify")
+        if v:
+            rc = self.bg_rc(v)
+            if rc is None:
+                return
+            js["verify"] = None
+            js["verify_attempts"] = js.get("verify_attempts", 0) + 1
+            if rc == 0:
+                self.event(job.id, "teardown_verified", "%s verified gone after %d re-checks" % (
+                    run, js["verify_attempts"]))
+                return self.after_teardown(job, js, run, js.pop("after_verify", "done"))
+            if rc != self.VERIFY_UNKNOWN_RC:
+                self.set_phase(job.id, "halted", "re-verify found resources left (rc=%s)" % rc)
+                self.event(job.id, "halted", "%s: resources left after teardown: %s" % (run, self.bg_tail(v, 400)),
+                           "alert")
+                return
+            js["last_verify"] = iso()
+        last = js.get("last_verify") or js.get("unverified_since")
+        if now() - parse_iso(last) >= float(self.bind.get("reverify_s", 900)):
+            js["verify"] = self.bg("verify-%s-%d" % (run, js.get("verify_attempts", 0)),
+                                   self.verify_cmd(acct_key, self.stack_env_path(run)))
+
+    def after_teardown(self, job, js, run, cont):
+        self.mark_stack_down(run)
+        if cont == "done":
+            js["ended"] = iso()
+            self.set_phase(job.id, "done", "torn down and verified empty")
+            self.event(job.id, "job_finished", "%s %s finished; stack %s torn down and verified empty" % (
+                job.kind, job.id, run))
+            return
+        if cont == "queue":
+            js["account"] = None
+            js["queued_since"] = iso()
+            js.pop("queue_alerted", None)
+            self._quota_cache.clear()
+            self.set_phase(job.id, "queued", "waiting for capacity")
+            return
+        self.start_deploy(job, js, js["account"], run, self.stack_env_path(run))
+
     def step_recovering(self, job, js, run, env_p):
         rc = self.bg_rc(js["teardown"])
         if rc is None:
             return
         if rc != 0:
-            self.set_phase(job.id, "halted", "teardown before retry not verified empty")
-            self.event(job.id, "halted", "%s: teardown before the retry failed: %s" % (
-                run, self.bg_tail(js["teardown"], 400)), "alert")
-            return
+            return self.teardown_result(job, js, run, rc, js.pop("after_teardown", "deploy"))
         self.mark_stack_down(run)
         if js.pop("after_teardown", "deploy") == "queue":
             js["account"] = None
