@@ -539,3 +539,16 @@ def test_no_unit_data_waits_180_s_after_a_quick_group_starts():
     assert Publisher.missing_units(Publisher.__new__(Publisher), camp, {}) == []
     camp["jobs"][0]["parts"][0]["started"] = piso(time.time() - 600)
     assert Publisher.missing_units(Publisher.__new__(Publisher), camp, {}) == ["quick"]
+
+
+def test_truth_check_gives_a_phase_change_one_publish_cycle():
+    import time as _t
+    import obench.mc.truthcheck as T
+    now = _t.time()
+    iso = lambda t: _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(t))   # noqa: E731
+    shown = {"campaign": "quick-fresh", "jobs": [{"id": "quick", "phase": "reporting", "parts": []}]}
+    state = {"jobs": {"quick": {"phase": "tearing_down", "phase_since": iso(now - 40),
+                                "run_started": iso(now - 3300)}}}
+    assert T.compare(shown, {}, state, None, now=now) == []
+    state["jobs"]["quick"]["phase_since"] = iso(now - 600)
+    assert T.compare(shown, {}, state, None, now=now) == ["quick: phase shown reporting, engine tearing_down"]
