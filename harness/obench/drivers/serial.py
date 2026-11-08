@@ -1,0 +1,186 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Serial executors: TC-SER-01 hot, TC-AA-01 A/A, TC-SER-02 first-run, TC-SER-03 cold, TC-WIN-01 time ranges,
+TC-LIM-01 limits, TC-SCL-01/02 volume scaling."""
+from __future__ import annotations
+
+import json
+import os
+import re
+
+from .. import backends, render, stats
+from ..rundir import write_json
+from .common import execute_one, ordered, serial_pass
+from .ingest import DEFAULT_TARGETS, load_targets
+
+MEM = re.compile(r"memory|breaker|circuit|heap|OOM|MEMORY_LIMIT", re.I)
+
+
+def run_serial(ctx) -> dict:
+    return {"status": "ok", "queries": serial_pass(ctx, ctx.backend(), ctx.step.queries, ctx.params)}
+
+
+def run_aa(ctx) -> dict:
+    be = ctx.backend()
+    passes = [serial_pass(ctx, be, ctx.step.queries, ctx.params, step="pass%d" % (k + 1))
+              for k in range(int(ctx.params.get("passes", 2)))]
+    d = stats.aa_drift({q: v.get("hot", []) for q, v in passes[0].items()},
+                       {q: v.get("hot", []) for q, v in passes[1].items()})
+    return {"status": "ok", "passes": passes, "drift": d["per_query"], "drift_p90": d["p90"]}
+
+
+def run_first(ctx) -> dict:
+    be, rc, tmo = ctx.backend(), ctx.rctx(), float(ctx.params.get("timeout_s", 60))
+    out = {}
+    for qid in ordered(ctx, ctx.step.queries, True, "first"):
+        q = ctx.cat.get(qid)
+        r = execute_one(ctx, be, q, render.literals(q, ctx.round, 0, "first_run", rc), "first_run", 0, tmo)
+        out[qid] = {"ms": r.latency_ms if r.ok else None, "status": r.status, "error": r.error}
+    return {"status": "ok", "queries": out}
+
+
+def _gate_passed(ctx, gate: str) -> tuple:
+    rnd = int(next((t.params.get("cold_gate_round", 1) for t in ctx.plan.tests if t.type == "compat"), 1))
+    for r in sorted({rnd, ctx.round}):
+        unit = "r%d-COMPAT-%s" % (r, ctx.system)
+        for a in reversed(ctx.run.attempts(unit)):
+            p = ctx.run.p(unit, "a%d" % a["attempt"], "compat", "g16-cold.json")
+            if os.path.exists(p):
+                with open(p) as f:
+                    st = json.load(f).get("status")
+                return st == "pass", "%s in %s: %s" % (gate, unit, st)
+    if (ctx.env.get("gates_passed") or {}).get(gate):
+        return True, "%s recorded as passed in env.json" % gate
+    return False, "%s has no passing evidence in this run" % gate
+
+
+def run_cold(ctx) -> dict:
+    p = ctx.params
+    gate = p.get("requires_gate")
+    if gate:
+        ok, why = _gate_passed(ctx, gate)
+        if not ok:
+            return {"status": "skipped", "reason": why}
+    env = ctx.env
+    prof = (env.get("profiles") or {}).get(p.get("env_profile") or "")
+    if prof:
+        env = dict(env, **prof)
+    be = ctx.backend(env=env)
+    cyc = backends.make_cold_cycler(env)
+    rc = ctx.rctx()
+    tmo = float(p.get("timeout_s", 120))
+    out, cycles = {}, []
+    for k, qid in enumerate(ordered(ctx, ctx.step.queries, bool(p.get("shuffle", True)), "cold")):
+        q = ctx.cat.get(qid)
+        c = cyc.cycle(env, ctx.system, ctx.ad)
+        c["query"] = qid
+        cycles.append(c)
+        if not c.get("uptime_reset", False):
+            out[qid] = {"ms": None, "status": "invalid", "reason": "node uptimes did not restart (G-16)"}
+            continue
+        nop = be.noop()
+        lit = render.literals(q, ctx.round, k, "cold", rc)
+        vals = []
+        for j in range(1 + int(p.get("post_cold", 2))):
+            r = execute_one(ctx, be, q, lit, "cold" if j == 0 else "post_cold", j, tmo, n=j)
+            vals.append(r.latency_ms if r.ok else None)
+        out[qid] = {"ms": vals[0], "post_cold": vals[1:], "status": "ok" if vals[0] is not None else "error",
+                    "noop_ok": nop.ok}
+    write_json(os.path.join(ctx.ad, "cold", "cycles.json"), cycles)
+    ok = all(c.get("uptime_reset") for c in cycles)
+    return {"status": "ok" if ok else "invalid", "queries": out, "cycles": len(cycles),
+            "cycle_s": stats.summary([c.get("cycle_s", 0) for c in cycles])}
+
+
+def run_window(ctx) -> dict:
+    p = ctx.params
+    be, rc = ctx.backend(), ctx.rctx()
+    cap = int(ctx.env.get("os_size_limit", 10000)) if ctx.system == "os" else 1000
+    tmo = float(p.get("timeout_s", 60))
+    out = {}
+    for qid in ctx.step.queries:
+        q = ctx.cat.get(qid)
+        out[qid] = {}
+        for w in p.get("windows") or ["15m", "1h", "6h", "24h", "7d"]:
+            cell = {"warmup": [], "hot": []}
+            skip = None
+            for i in range(int(p.get("warmup", 3))):
+                r = execute_one(ctx, be, q, render.literals(q, ctx.round, i, "hot", rc, window=w), "warmup", i, tmo,
+                                step=w)
+                cell["warmup"].append(r.latency_ms if r.ok else None)
+                if r.ok and r.n_rows >= cap:
+                    skip = "answer reaches the result cap (%d rows)" % r.n_rows
+                    break
+            if not skip:
+                for i in range(int(p.get("iters", 10))):
+                    r = execute_one(ctx, be, q, render.literals(q, ctx.round, 100 + i, "hot", rc, window=w), "hot",
+                                    100 + i, tmo, step=w)
+                    if r.ok:
+                        cell["hot"].append(r.latency_ms)
+            cell["skipped"] = skip
+            cell["summary"] = stats.summary(cell["hot"])
+            out[qid][w] = cell
+        base = (out[qid].get((p.get("windows") or ["15m"])[0]) or {}).get("summary", {}).get("median")
+        for w, cell in out[qid].items():
+            m = cell["summary"].get("median")
+            cell["ratio_to_first"] = (m / base) if (m and base) else None
+    return {"status": "ok", "queries": out}
+
+
+def run_limits(ctx) -> dict:
+    p = ctx.params
+    be, rc = ctx.backend(), ctx.rctx()
+    cap = int(ctx.env.get("os_size_limit", 10000))
+    tmo = float(p.get("timeout_s", 60))
+    out = []
+    for qid in ctx.step.queries:
+        q = ctx.cat.get(qid)
+        for w in p.get("windows") or ["1h", "24h", "7d"]:
+            before = backends.run_qualify(ctx.env, "G-04", ctx.system, {"phase": "probe-before"}, ctx.ad)
+            lit = render.literals(q, ctx.round, 0, "probe", rc, window=w)
+            r = execute_one(ctx, be, q, lit, "limit", 0, tmo, capture=True, step=w)
+            after = backends.run_qualify(ctx.env, "G-04", ctx.system, {"phase": "probe-after"}, ctx.ad)
+            if r.status == "timeout":
+                outcome = "timeout"
+            elif r.status == "rejected" or (r.error and MEM.search(r.error)):
+                outcome = "memory or breaker error"
+            elif r.status != "ok":
+                outcome = "error"
+            elif ctx.system == "os" and r.n_rows >= cap:
+                outcome = "result cap"
+            else:
+                outcome = "completed"
+            if before.get("status") != after.get("status"):
+                outcome += "; node health change"
+            out.append({"qid": qid, "window": w, "outcome": outcome, "n_rows": r.n_rows, "error": r.error,
+                        "literal_key": render.literal_key(lit)})
+            with open(os.path.join(ctx.ad, "answers-limits.jsonl"), "a") as f:
+                f.write(json.dumps({"qid": qid, "window": w, "columns": r.columns, "rows": r.rows or []},
+                                   default=str) + "\n")
+    return {"status": "ok", "probes": out}
+
+
+def run_scaling(ctx) -> dict:
+    """Load another tier under its own names, run the serial test on it (5 hot iterations by default), optionally a
+    sweep, then drop it if the loader supports dropping."""
+    p = ctx.params
+    tier, suffix = p.get("load_tier", "S"), p.get("targets_suffix", "scl")
+    env = dict(ctx.env)
+    from ..context import targets_for
+    env["targets"] = targets_for(env, ctx.round, suffix, ctx.run.id)
+    env["_targets_key"] = suffix
+    ld = load_targets(ctx, tier, DEFAULT_TARGETS[ctx.system], env=env)
+    loader = ld.pop("loader")
+    be = ctx.backend(env=env)
+    rc = ctx.rctx(suffix=suffix, tier=tier)
+    q = serial_pass(ctx, be, ctx.step.queries, p, rc=rc, step="tier-" + tier)
+    res = {"status": "ok" if all(ld["identity"].values()) else "fail", "tier": tier, "targets": env["targets"],
+           "load": ld, "queries": q}
+    if p.get("then_sweep"):
+        from .load import sweep_core
+        sp = dict(ctx.plan.test(p["then_sweep"]).params)
+        sp["_serial_result"] = {"queries": q}   # capacity from this tier's own serial medians
+        res["sweep"] = sweep_core(ctx, be, sp, rc, prefix="tier-%s-" % tier)
+    if p.get("drop_after"):
+        drop = getattr(loader, "drop", None)
+        res["dropped"] = [drop(env, t) for t in DEFAULT_TARGETS[ctx.system]] if drop else "loader has no drop()"
+    return res

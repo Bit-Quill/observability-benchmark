@@ -1,0 +1,219 @@
+# SPDX-License-Identifier: Apache-2.0
+"""`obench` command line.
+
+    obench run --plan P --env fake|env.json [--only TC-..,..] [--query ID,..] [--system os|ch] [--round N]
+               [--reuse-load] [--run-id ID] [--runs DIR] [--dry-run [--out DIR]] [--resume] [--include-optional]
+    obench rerun <run-id> <unit> [--env ..] [--runs DIR]       new attempt of one unit; the old attempt is kept
+    obench stop <run-id> [--runs DIR]                           STOP file: halt before the next unit
+    obench report <run-id> [--runs DIR] [--out DIR]             final report + summary.md
+    obench live <run-id> [--runs DIR]                           rebuild the live page once
+    obench watch <run-id> [--runs DIR] [--s3 URI] [--interval S] [--timeout S]
+    obench plan <plan> [--only ..] [--query ..] [--system ..] [--round ..]   list the steps a run would execute
+    obench deploy|status|extend|teardown ...                    environment commands (obench.env)
+    obench ingest-sweep --env E --system os|ch --grid ..        TC-ING-01 loader sweep (obench.sweep)
+    obench campaign run|status|page|freeze|signal ...           campaign engine (obench.campaign)
+"""
+from __future__ import annotations
+
+import argparse
+import importlib
+import json
+import os
+import sys
+
+from . import catalog as catalog_mod
+from . import plan as plan_mod
+from . import render
+from .select import Selection, build_steps
+
+ENV_COMMANDS = ("deploy", "status", "extend", "teardown", "verify", "wait", "pull")
+MODULE_COMMANDS = {"ingest-sweep": "obench.sweep", "campaign": "obench.campaign.cli"}
+
+
+def default_runs_dir() -> str:
+    # raw run data never lives in the repository (gate G-12)
+    return os.environ.get("OBENCH_RUNS") or os.path.join(os.path.expanduser("~"), "obench-runs")
+
+
+def load_env(spec: str | None) -> dict:
+    from .backends import fake
+    if spec in (None, "fake"):
+        return fake.fake_env()
+    with open(spec, encoding="utf-8") as f:
+        env = json.load(f)
+    env["_path"] = os.path.abspath(spec)
+    if env.get("kind") == "fake":
+        base = fake.fake_env()
+        base.update(env)
+        env = base
+    return env
+
+
+def executor_types() -> set:
+    from .drivers import EXECUTORS
+    return set(EXECUTORS)
+
+
+def load_plan(path: str, cat=None):
+    cat = cat or catalog_mod.load()
+    return plan_mod.load(path, cat, executor_types()), cat
+
+
+def _sel(a) -> Selection:
+    return Selection.from_args(only=a.only, query=a.query, system=a.system, round_no=a.round,
+                               reuse_load=getattr(a, "reuse_load", False),
+                               include_optional=getattr(a, "include_optional", False),
+                               round_index=getattr(a, "round_index", None), tier=getattr(a, "tier", None))
+
+
+def dry_run(plan, cat, sel, env, out_dir=None, stream=sys.stdout) -> dict:
+    """Render every step and every query text of the selection (both engines, every language) without AWS."""
+    from .context import render_context
+    steps = build_steps(plan, sel)
+    lines = ["plan %s (%s, tier %s, tuning %s, %d rounds, hash %s)" % (plan.name, plan.path, plan.tier, plan.tuning,
+                                                                       plan.rounds, plan.hash[:12])]
+    texts = {}
+    for st in steps:
+        lines.append("  %-22s %-12s %-9s units=%s queries=%d%s" % (
+            st.key, st.test.type, st.test.phase, ",".join(st.units()), len(st.queries), " (prerequisite)" if st.prereq else ""))
+        for qid in st.queries:
+            q = cat.get(qid)
+            ctx = render_context(env, plan, cat, st.round)
+            for (system, lang) in q.texts:
+                if system not in st.systems and not st.joint:
+                    continue
+                for purpose in ("hot", "first_run", "cold"):
+                    lit = render.literals(q, st.round, 0, purpose, ctx)
+                    key = "r%d.%s.%s.%s.%s" % (st.round, qid, system, lang, purpose)
+                    if key not in texts:
+                        texts[key] = render.render(q, system, lang, lit)
+    lines.append("%d steps, %d rendered texts" % (len(steps), len(texts)))
+    stream.write("\n".join(lines) + "\n")
+    if out_dir:
+        os.makedirs(os.path.join(out_dir, "queries"), exist_ok=True)
+        with open(os.path.join(out_dir, "plan.txt"), "w") as f:
+            f.write("\n".join(lines) + "\n")
+        for k, t in texts.items():
+            with open(os.path.join(out_dir, "queries", k + ".txt"), "w") as f:
+                f.write(t + "\n")
+    return {"steps": steps, "texts": texts}
+
+
+def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in ENV_COMMANDS:
+        try:
+            envmod = importlib.import_module("obench.env")
+        except ImportError:
+            sys.stderr.write("obench %s: environment module obench.env is not installed\n" % argv[0])
+            return 2
+        return int(envmod.cli(argv[0], argv[1:]) or 0)
+    if argv and argv[0] in MODULE_COMMANDS:
+        return int(importlib.import_module(MODULE_COMMANDS[argv[0]]).main(argv[1:]) or 0)
+    if argv and argv[0] == "report" and "--campaign" in argv:
+        cp = argparse.ArgumentParser(prog="obench report --campaign")
+        cp.add_argument("--campaign", nargs="+", required=True, help="scored run directories")
+        cp.add_argument("--rehearsal")
+        cp.add_argument("--name", default="campaign")
+        cp.add_argument("--out", required=True)
+        ca = cp.parse_args(argv[1:])
+        from .report.campaign import build_campaign
+        print(build_campaign(ca.campaign, ca.out, ca.rehearsal, ca.name))
+        return 0
+    if argv and argv[0] == "experiment":
+        from .experiments import main as experiment_main
+        return int(experiment_main(argv[1:]) or 0)
+    ap = argparse.ArgumentParser(prog="obench")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def filters(p):
+        p.add_argument("--only")
+        p.add_argument("--query")
+        p.add_argument("--system", choices=("os", "ch"))
+        p.add_argument("--round", type=int)
+        p.add_argument("--round-index", type=int, help="run round N alone on a fresh stack (with its qualification)")
+        p.add_argument("--tier", help="dataset tier (XS, S, M, L), overriding the plan's tier")
+
+    p = sub.add_parser("run")
+    p.add_argument("--plan", required=True)
+    p.add_argument("--env", default=None)
+    filters(p)
+    p.add_argument("--reuse-load", action="store_true")
+    p.add_argument("--results-from", help="run id whose unit results this run reads (a post-plan, D-71)")
+    p.add_argument("--include-optional", action="store_true")
+    p.add_argument("--run-id")
+    p.add_argument("--runs", default=None)
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--out")
+    p.add_argument("--resume", action="store_true")
+    p.add_argument("--no-report", action="store_true")
+    p = sub.add_parser("rerun")
+    p.add_argument("run_id")
+    p.add_argument("unit")
+    p.add_argument("--env", default=None)
+    p.add_argument("--runs", default=None)
+    for name in ("stop", "report", "live"):
+        p = sub.add_parser(name)
+        p.add_argument("run_id")
+        p.add_argument("--runs", default=None)
+        if name == "report":
+            p.add_argument("--out")
+    p = sub.add_parser("watch")
+    p.add_argument("run_id")
+    p.add_argument("--runs", default=None)
+    p.add_argument("--s3")
+    p.add_argument("--interval", type=float, default=60.0)
+    p.add_argument("--timeout", type=float, default=0.0)
+    p.add_argument("--once", action="store_true")
+    p = sub.add_parser("plan")
+    p.add_argument("plan")
+    filters(p)
+    p.add_argument("--reuse-load", action="store_true")
+    p.add_argument("--include-optional", action="store_true")
+    a = ap.parse_args(argv)
+    runs = getattr(a, "runs", None) or default_runs_dir()
+
+    if a.cmd == "plan":
+        plan, cat = load_plan(a.plan)
+        for st in build_steps(plan, _sel(a)):
+            print("%-22s %-12s %-9s %s" % (st.key, st.test.type, st.test.phase, " ".join(st.units())))
+        return 0
+    if a.cmd == "run":
+        plan, cat = load_plan(a.plan)
+        env = load_env(a.env)
+        if getattr(a, "results_from", None):
+            env["results_from"] = os.path.join(runs, a.results_from)
+        if a.dry_run:
+            dry_run(plan, cat, _sel(a), env, a.out)
+            return 0
+        from . import conductor
+        res = conductor.run(plan, cat, env, _sel(a), runs_dir=runs, run_id=a.run_id, resume=a.resume,
+                            report=not a.no_report)
+        print(json.dumps({"run_id": res["run_id"], "state": res["state"], "path": res["path"]}))
+        return 0 if res["state"] in ("archived", "reported", "done") else 3
+    if a.cmd == "rerun":
+        from . import conductor
+        res = conductor.rerun(runs, a.run_id, a.unit, env=load_env(a.env) if a.env else None)
+        print(json.dumps(res))
+        return 0 if res.get("status") == "done" else 3
+    if a.cmd == "stop":
+        from .rundir import RunDir
+        RunDir(runs, a.run_id).request_stop("obench stop")
+        return 0
+    if a.cmd == "report":
+        from .report import build as report_build
+        out = report_build.build(os.path.join(runs, a.run_id), a.out)
+        print(out)
+        return 0
+    if a.cmd == "live":
+        from .live import page
+        print(page.build(os.path.join(runs, a.run_id)))
+        return 0
+    if a.cmd == "watch":
+        from . import watch
+        return watch.main(os.path.join(runs, a.run_id), s3=a.s3, interval=a.interval, timeout=a.timeout, once=a.once)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

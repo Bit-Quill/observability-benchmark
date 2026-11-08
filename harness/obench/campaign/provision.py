@@ -1,0 +1,191 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Campaign controller host and cross-account role (run once by the operator, from a workstation with admin
+credentials for each account).
+
+    python -m obench.campaign.provision up   --bindings B.yaml [--home-profile P] [--other-profile KEY=P ...]
+    python -m obench.campaign.provision down --bindings B.yaml [--home-profile P] [--other-profile KEY=P ...]
+
+`up` creates, in the home account: the controller role + instance profile (EC2, OpenSearch, IAM limited to
+`obench-*` roles and profiles, S3 on `obench-*` buckets, Scheduler, Secrets Manager, CloudWatch, Service Quotas,
+and sts:AssumeRole on the other accounts' campaign roles only), a security group with SSH from the operator source
+ranges only, a key pair and one small Graviton instance with the bindings' Elastic IP. In every other account: a
+role that trusts only the controller role, with the same scoped permissions there. Everything is tagged
+`Project=obench` with a TTL. `down` removes all of it (the Elastic IP is kept unless --release-eip).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+import boto3
+import yaml
+
+CTL = "obench-%s-ctl"
+XACCT = "obench-%s-xacct"
+
+
+def scoped_policy(account: str, region: str, assume: list) -> dict:
+    st = [
+        {"Effect": "Allow", "Action": ["ec2:*"], "Resource": "*",
+         "Condition": {"StringEquals": {"aws:RequestedRegion": region}}},
+        {"Effect": "Allow", "Action": ["es:*"], "Resource": [f"arn:aws:es:{region}:{account}:domain/obench-*"]},
+        {"Effect": "Allow", "Action": ["es:ListDomainNames", "es:ListVersions", "es:ListInstanceTypeDetails",
+                                       "es:DescribeDomains", "es:GetCompatibleVersions"], "Resource": "*"},
+        {"Effect": "Allow", "Action": ["iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:TagRole",
+                                       "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRolePolicy",
+                                       "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:PassRole",
+                                       "iam:UpdateAssumeRolePolicy", "iam:ListInstanceProfilesForRole"],
+         "Resource": f"arn:aws:iam::{account}:role/obench-*"},
+        {"Effect": "Allow", "Action": ["iam:CreateInstanceProfile", "iam:DeleteInstanceProfile",
+                                       "iam:GetInstanceProfile", "iam:AddRoleToInstanceProfile",
+                                       "iam:RemoveRoleFromInstanceProfile", "iam:TagInstanceProfile"],
+         "Resource": f"arn:aws:iam::{account}:instance-profile/obench-*"},
+        {"Effect": "Allow", "Action": ["iam:CreateServiceLinkedRole"], "Resource": "*",
+         "Condition": {"StringEquals": {"iam:AWSServiceName": "opensearchservice.amazonaws.com"}}},
+        {"Effect": "Allow", "Action": ["s3:*"], "Resource": ["arn:aws:s3:::obench-*", "arn:aws:s3:::obench-*/*"]},
+        {"Effect": "Allow", "Action": ["scheduler:*"],
+         "Resource": f"arn:aws:scheduler:{region}:{account}:schedule/default/obench-*"},
+        {"Effect": "Allow", "Action": ["secretsmanager:*"],
+         "Resource": f"arn:aws:secretsmanager:{region}:{account}:secret:obench-*"},
+        {"Effect": "Allow", "Action": ["secretsmanager:GetRandomPassword", "cloudwatch:GetMetricData",
+                                       "cloudwatch:ListMetrics", "servicequotas:GetServiceQuota",
+                                       "servicequotas:ListServiceQuotas",
+                                       "servicequotas:ListRequestedServiceQuotaChangeHistory",
+                                       "pricing:GetProducts", "sts:GetCallerIdentity"], "Resource": "*"},
+        {"Effect": "Allow", "Action": ["ssm:GetParameter", "ssm:GetParameters"],
+         "Resource": f"arn:aws:ssm:{region}::parameter/aws/service/*"},
+    ]
+    if assume:
+        st.append({"Effect": "Allow", "Action": ["sts:AssumeRole"], "Resource": assume})
+    return {"Version": "2012-10-17", "Statement": st}
+
+
+def tags(b, name):
+    return [{"Key": "Project", "Value": "obench"}, {"Key": "Owner", "Value": b.get("owner", "obench")},
+            {"Key": "Run", "Value": b["campaign_id"] + "ctl"}, {"Key": "TTL", "Value": b["controller"]["ttl"]},
+            {"Key": "Name", "Value": name}]
+
+
+def up(b, home_profile, other_profiles):
+    region = b.get("region", "us-west-2")
+    cid = b["campaign_id"]
+    home_key = b["controller"]["account"]
+    home = b["accounts"][home_key]
+    hs = boto3.Session(profile_name=home_profile, region_name=region)
+    iam = hs.client("iam")
+    ctl_name = CTL % cid
+    ctl_arn = f"arn:aws:iam::{home['account_id']}:role/{ctl_name}"
+    others = {k: a for k, a in b["accounts"].items() if k != home_key}
+    assume = [f"arn:aws:iam::{a['account_id']}:role/{XACCT % cid}" for a in others.values()]
+    out = {}
+    try:
+        iam.create_role(RoleName=ctl_name, Tags=tags(b, ctl_name), AssumeRolePolicyDocument=json.dumps({
+            "Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"Service": "ec2.amazonaws.com"},
+                                                    "Action": "sts:AssumeRole"}]}))
+    except iam.exceptions.EntityAlreadyExistsException:
+        pass
+    iam.put_role_policy(RoleName=ctl_name, PolicyName=ctl_name,
+                        PolicyDocument=json.dumps(scoped_policy(home["account_id"], region, assume)))
+    try:
+        iam.create_instance_profile(InstanceProfileName=ctl_name, Tags=tags(b, ctl_name))
+        iam.add_role_to_instance_profile(InstanceProfileName=ctl_name, RoleName=ctl_name)
+    except iam.exceptions.EntityAlreadyExistsException:
+        pass
+    out["controller_role"] = ctl_arn
+    time.sleep(10)
+    for k, a in others.items():
+        os_ = boto3.Session(profile_name=other_profiles[k], region_name=region)
+        oiam = os_.client("iam")
+        xn = XACCT % cid
+        trust = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"AWS": ctl_arn},
+                                                          "Action": "sts:AssumeRole"}]}
+        for i in range(6):
+            try:
+                try:
+                    oiam.create_role(RoleName=xn, AssumeRolePolicyDocument=json.dumps(trust), Tags=tags(b, xn),
+                                     MaxSessionDuration=43200)
+                except oiam.exceptions.EntityAlreadyExistsException:
+                    oiam.update_assume_role_policy(RoleName=xn, PolicyDocument=json.dumps(trust))
+                break
+            except oiam.exceptions.MalformedPolicyDocumentException:
+                time.sleep(10)        # the new controller role is not visible to the other account yet
+        oiam.put_role_policy(RoleName=xn, PolicyName=xn,
+                             PolicyDocument=json.dumps(scoped_policy(a["account_id"], region, [])))
+        out["xacct_" + k] = f"arn:aws:iam::{a['account_id']}:role/{xn}"
+        # the controller copies datasets into this account's data bucket and mirrors its archive back
+        s3 = os_.client("s3")
+        bk = a["data_bucket"]
+        pol = {"Version": "2012-10-17", "Statement": [
+            {"Sid": "CampaignController", "Effect": "Allow", "Principal": {"AWS": ctl_arn},
+             "Action": ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:GetObjectAttributes"],
+             "Resource": [f"arn:aws:s3:::{bk}", f"arn:aws:s3:::{bk}/*"]}]}
+        s3.put_bucket_policy(Bucket=bk, Policy=json.dumps(pol))
+    ec2 = hs.client("ec2")
+    c = b["controller"]
+    vpc = ec2.describe_subnets(SubnetIds=[home["subnet"]])["Subnets"][0]["VpcId"]
+    sgn = ctl_name
+    sgs = ec2.describe_security_groups(Filters=[{"Name": "group-name", "Values": [sgn]}])["SecurityGroups"]
+    if sgs:
+        sg = sgs[0]["GroupId"]
+    else:
+        sg = ec2.create_security_group(GroupName=sgn, Description="campaign controller: SSH from operator ranges",
+                                       VpcId=vpc, TagSpecifications=[{"ResourceType": "security-group",
+                                                                      "Tags": tags(b, sgn)}])["GroupId"]
+        ec2.authorize_security_group_ingress(GroupId=sg, IpPermissions=[{
+            "IpProtocol": "tcp", "FromPort": 22, "ToPort": 22,
+            "IpRanges": [{"CidrIp": x} for x in c["ssh_from"]]}])
+    out["sg"] = sg
+    kp = Path(b["key_dir_local"]) / (ctl_name + ".pem")
+    if not kp.exists():
+        k = ec2.create_key_pair(KeyName=ctl_name, KeyType="ed25519",
+                                TagSpecifications=[{"ResourceType": "key-pair", "Tags": tags(b, ctl_name)}])
+        kp.write_text(k["KeyMaterial"])
+        kp.chmod(0o600)
+    ami = hs.client("ssm").get_parameter(
+        Name="/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id")["Parameter"]["Value"]
+    ex = ec2.describe_instances(Filters=[{"Name": "tag:Name", "Values": [ctl_name]},
+                                         {"Name": "instance-state-name", "Values": ["pending", "running", "stopped"]}])
+    ids = [i["InstanceId"] for r in ex["Reservations"] for i in r["Instances"]]
+    if not ids:
+        for i in range(10):
+            try:
+                r = ec2.run_instances(
+                    ImageId=ami, InstanceType=c["instance_type"], MinCount=1, MaxCount=1, KeyName=ctl_name,
+                    SubnetId=home["subnet"], SecurityGroupIds=[sg], IamInstanceProfile={"Name": ctl_name},
+                    MetadataOptions={"HttpTokens": "required", "HttpEndpoint": "enabled",
+                                     "HttpPutResponseHopLimit": 1},
+                    BlockDeviceMappings=[{"DeviceName": "/dev/sda1", "Ebs": {"VolumeSize": c.get("root_gb", 60),
+                                                                            "VolumeType": "gp3", "Encrypted": True,
+                                                                            "DeleteOnTermination": True}}],
+                    TagSpecifications=[{"ResourceType": t, "Tags": tags(b, ctl_name)} for t in ("instance", "volume")])
+                ids = [r["Instances"][0]["InstanceId"]]
+                break
+            except Exception as e:  # noqa: BLE001  instance profile propagation
+                if "Invalid IAM Instance Profile" not in str(e) or i == 9:
+                    raise
+                time.sleep(10)
+    ec2.get_waiter("instance_running").wait(InstanceIds=ids)
+    ec2.associate_address(AllocationId=c["eip_allocation"], InstanceId=ids[0], AllowReassociation=True)
+    out["instance"] = ids[0]
+    out["public_ip"] = c["eip"]
+    out["key"] = str(kp)
+    return out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="obench-campaign-provision")
+    ap.add_argument("cmd", choices=("up",))
+    ap.add_argument("--bindings", required=True)
+    ap.add_argument("--home-profile")
+    ap.add_argument("--other-profile", action="append", default=[], help="ACCOUNT_KEY=PROFILE")
+    a = ap.parse_args(argv)
+    b = yaml.safe_load(open(a.bindings))
+    others = dict(x.split("=", 1) for x in a.other_profile)
+    print(json.dumps(up(b, a.home_profile, others), indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

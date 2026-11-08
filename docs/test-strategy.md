@@ -128,6 +128,7 @@ prevents it here.
 | F31 | Writes during the throughput tests fill a disk and the system fails for a reason outside the test | scratch targets dropped at the end of each level; disk headroom checked before each level and the level shortened below 2x headroom, with the reason recorded (D-71) |
 | F32 | A 3-minute step overstates the rate a system can hold | the knee is held for 20 min in 5-min windows with up to two 10% step-downs (TC-HOLD-01) |
 | F33 | Tests that run after the round's plan see a different state (aged caches, merged parts) | same order on both systems; the report states that the post-plan ran after the other tests on the same load; scored tests are unaffected because the post-plan writes only scratch targets (D-71) |
+| F34 | A harness fault found only in a full-size round | quick mode: every test case on tiers XS and S, about a minute each, with per-test budgets, before full-size work (D-73) |
 
 ## 6. Test levels
 

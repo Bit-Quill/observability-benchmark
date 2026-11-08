@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Executor registry: plan test `type` -> executor function `run(ctx) -> dict` (imported on first use).
+
+Each executor runs one unit (one test case, one round, one system, or both systems for joint types) through the
+contract in obench.backends and returns the unit result written to result.json."""
+from __future__ import annotations
+
+import importlib
+
+EXECUTORS = {
+    "qualify": "obench.drivers.hooks:run_qualify",
+    "compat": "obench.drivers.hooks:run_compat",
+    "calibrate": "obench.drivers.calibrate:run",
+    "ingest": "obench.drivers.ingest:run_ingest",
+    "storage": "obench.drivers.ingest:run_storage",
+    "validate": "obench.drivers.validate:run",
+    "serial": "obench.drivers.serial:run_serial",
+    "aa": "obench.drivers.serial:run_aa",
+    "first_run": "obench.drivers.serial:run_first",
+    "cold": "obench.drivers.serial:run_cold",
+    "window": "obench.drivers.serial:run_window",
+    "limits": "obench.drivers.serial:run_limits",
+    "scaling": "obench.drivers.serial:run_scaling",
+    "sweep": "obench.drivers.load:run_sweep",
+    "under_ingest": "obench.drivers.load:run_under_ingest",
+    "freshness": "obench.drivers.load:run_freshness",
+    "dashboard": "obench.drivers.load:run_dashboard",
+    "alerts": "obench.drivers.load:run_alerts",
+    "isolation": "obench.drivers.load:run_isolation",
+    "soak": "obench.drivers.load:run_soak",
+    "capability": "obench.drivers.validate:run_capability",
+    "saturation_probe": "obench.drivers.throughput:run_probe",
+    "sweep_ingest": "obench.drivers.throughput:run_sweep_ingest",
+    "hold": "obench.drivers.throughput:run_hold",
+    "peak": "obench.drivers.throughput:run_peak",
+}
+
+
+def get(typ: str):
+    mod, fn = EXECUTORS[typ].split(":")
+    return getattr(importlib.import_module(mod), fn)

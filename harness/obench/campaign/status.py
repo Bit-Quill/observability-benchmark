@@ -1,0 +1,405 @@
+# SPDX-License-Identifier: Apache-2.0
+"""campaign-status.json and the live page (one table of jobs and stacks) from the engine state.
+
+ETA per job: eta() below (one rule shared with the Mission Control publisher), each with its basis string; the
+campaign ETA is the end of the critical path. Times are shown in UTC and in Vancouver time. Spend is deployed hours x
+list price per stack (instances and domain nodes; storage and transfer not included), plus the controller.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import html
+import json
+from zoneinfo import ZoneInfo
+
+VAN = ZoneInfo("America/Vancouver")
+
+
+def _ts(s):
+    if not s:
+        return None
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+
+
+def _fmt(t):
+    if not t:
+        return None, None
+    u = dt.datetime.fromtimestamp(t, dt.timezone.utc)
+    return u.strftime("%Y-%m-%dT%H:%MZ"), u.astimezone(VAN).strftime("%a %b %-d, %-I:%M %p") + " Vancouver time"
+
+
+# ---------------------------------------------------------------------------------------------- ETA
+# One ETA rule for the engine status and the dashboard (obench.mc.publish uses this function from its own copy).
+#   running job:  max(run start + estimate_h, measured projection), plus the estimate of later phases (post-plan);
+#                 a measured projection exists only when the current phase has measured progress (a load with its
+#                 rows left and measured rate, or at least half of the units done);
+#   pending, queued or not yet running: chained after the jobs it waits for, plus a deploy lead, plus estimate_h;
+#   the campaign ETA is the latest job ETA, reached through the chain of dependencies (the critical path).
+# Every ETA carries a basis string that says which of these produced it.
+DEPLOY_LEAD_S = 1800.0
+POST_LOAD_SHARE = {"round": 0.55, "repro": 0.55, "tuned_round": 0.5}   # docs/test-plan.md section 13 (assumption)
+POST_PLAN_H = 4.0                                                      # throughput post-plan per round (D-71)
+POST_PLAN_KINDS = ("round", "repro", "tuned_round")
+STOPPED = ("halted", "rejected", "failed_deploy", "teardown_unverified")
+
+
+def _h(sec):
+    return "%.1f h" % (sec / 3600.0)
+
+
+def _count(n):
+    for div, unit in ((1e9, "B"), (1e6, "M"), (1e3, "k")):
+        if abs(n) >= div:
+            return "%.1f%s" % (n / div, unit)
+    return "%d" % n
+
+
+def job_view(j, spec_doc=None) -> dict:
+    """The fields of a spec job the ETA needs, from a spec Job object or a spec job dict."""
+    g = (lambda k, d=None: getattr(j, k, d)) if not isinstance(j, dict) else (lambda k, d=None: j.get(k, d))
+    params = g("params") or {}
+    deps = list(g("needs") or []) + list(g("run_needs") or []) + list(g("loader_from") or []) + \
+        list(params.get("start_after_terminal") or [])
+    kind = g("kind")
+    pp = g("post_plan") or params.get("post_plan") or (spec_doc or {}).get("post_plan")
+    pph = 0.0
+    if pp and kind in POST_PLAN_KINDS:
+        pph = float(pp.get("estimate_h", POST_PLAN_H)) if isinstance(pp, dict) else POST_PLAN_H
+    return {"id": g("id"), "kind": kind, "estimate_h": float(g("estimate_h") or (spec_doc or {}).get("estimate_h") or 16),
+            "deps": deps, "post_plan_h": pph, "stop_after_round": params.get("stop_after_round")}
+
+
+def load_projection(view, now, os_left, os_rate, ch_rows=0, ch_rate=0):
+    """Measured projection of a job whose current unit is the bulk load: OpenSearch rows left at the measured rate,
+    then the ClickHouse load (the load is exclusive, OpenSearch first), then the post-load share of the estimate."""
+    if not os_rate or os_rate <= 0:
+        return None
+    t = os_left / os_rate + ((ch_rows / ch_rate) if ch_rate else 0.0)
+    after = POST_LOAD_SHARE.get(view["kind"], 0.5) * view["estimate_h"] * 3600
+    return {"t": now + t + after, "basis": "measured %s rows/s, %s rows left (%s), then %s after the load (plan share)" % (
+        _count(os_rate), _count(os_left), _h(t), _h(after))}
+
+
+def eta(view, js, now, dep_etas, measured=None):
+    """(epoch seconds or None, basis). `dep_etas` maps job id -> (eta, basis) for jobs computed earlier."""
+    ph = js.get("phase")
+    c = js.get("conductor") or {}
+    est = view["estimate_h"] * 3600
+    post = view["post_plan_h"] * 3600
+    post_txt = (", + %s post-plan" % _h(post)) if post else ""
+    if ph == "done":
+        return _ts(js.get("ended")) or now, "finished"
+    if ph in STOPPED:
+        return None, "%s: no ETA until it is resumed or restarted" % ph
+    if ph == "waiting_input":
+        return None, "waiting for an operator signal"
+    start = _ts(js.get("run_started")) or _ts(js.get("started")) if view["kind"] in ("tune",) else _ts(js.get("run_started"))
+    if view["kind"] == "adopt":
+        start = _ts(c.get("first_start"))
+    if view["kind"] == "tune" and not start:
+        start = _ts((js.get("prep") or {}).get("started"))
+    if start and (ph in ("running", "trials", "archiving") or view["kind"] == "adopt"):
+        base = start + est
+        t, basis = base, "plan estimate from run start (%s + %s)" % (_fmt(start)[0], _h(est))
+        n, d = c.get("units") or 0, c.get("units_done") or 0
+        if view["kind"] == "adopt" and c.get("rounds"):
+            upto = int(view.get("stop_after_round") or 99)
+            d = sum(v[0] for k, v in c["rounds"].items() if int(k) <= upto)
+            n = sum(v[1] for k, v in c["rounds"].items() if int(k) <= upto)
+        if measured and measured.get("t"):
+            if measured["t"] > t:
+                t, basis = measured["t"], measured["basis"]
+            else:
+                basis += "; measured projection is earlier (%s)" % measured["basis"]
+        elif n and d / n >= 0.5 and "ING" not in str(c.get("current") or ""):
+            el = now - start
+            proj = now + max(0.0, el / (d / n) - el)
+            if proj > t:
+                t, basis = proj, "measured: %d of %d units done in %s, extrapolated" % (d, n, _h(el))
+        t = max(t, now)
+        return t + post, basis + post_txt
+    # not running yet: after the jobs it waits for
+    deps = [dep_etas.get(x, (None, ""))[0] for x in view["deps"]]
+    if any(x is None for x in deps) and view["deps"]:
+        blocked = [x for x in view["deps"] if dep_etas.get(x, (None,))[0] is None]
+        return None, "waits for %s, which has no ETA" % ", ".join(blocked)
+    after = max(deps + [now])
+    lead = 0.0 if ph in ("ready",) else (DEPLOY_LEAD_S * 0.5 if ph in ("checking", "preparing") else DEPLOY_LEAD_S)
+    if view["kind"] == "tune":
+        lead = 0.0
+    why = ("after %s" % ", ".join(view["deps"])) if view["deps"] else "from now"
+    return after + lead + est + post, "plan estimate %s: %s lead + %s%s" % (why, _h(lead), _h(est), post_txt)
+
+
+def critical_path(views, etas):
+    """The latest-finishing job and the chain of dependencies that ends in it."""
+    by = {v["id"]: v for v in views}
+    last = max((v["id"] for v in views if etas.get(v["id"], (None,))[0]), key=lambda k: etas[k][0], default=None)
+    path, cur = [], last
+    while cur and cur not in path:
+        path.append(cur)
+        ds = [x for x in by.get(cur, {}).get("deps", []) if etas.get(x, (None,))[0]]
+        cur = max(ds, key=lambda k: etas[k][0]) if ds else None
+    return {"eta": etas[last][0] if last else None, "job": last, "path": list(reversed(path)),
+            "basis": etas[last][1] if last else "no job has an ETA"}
+
+
+# ---------------------------------------------------------------------------------------------- unit status
+# The status derivation rules (one function for the engine status, the dashboard and the status script):
+# - a unit's final status comes from its last unit_end event (done, invalid, failed), never from step records;
+# - a unit is `running` only when the conductor is alive, its heartbeat is newer than 2 poll intervals, and the unit
+#   has a unit_start with no unit_end;
+# - when the run halted or ended, every unit that did not finish is `stopped`, with the reason;
+# - when liveness is unknown or older than 2 poll intervals, an unfinished started unit is `unknown` since the last
+#   heartbeat, never the last known value;
+# - a unit with no unit_start is `pending` while the run is live, `stopped` once it ended.
+FINAL = ("done", "invalid", "failed", "skipped")
+
+
+def unit_states(units, events, conductor, now, poll_s=60.0):
+    """`units`: ordered unit ids of the run's plan; `events`: the conductor's event records (dicts with kind, unit,
+    ts, status, gates_failed, reason); `conductor`: {alive: bool|None, heartbeat_at: iso|None, ended: bool,
+    reason: str|None}. Returns {unit: {status, since, reason, started_at, ended_at, gates_failed}}."""
+    start, end, halt = {}, {}, None
+    for e in events or []:
+        k = e.get("kind")
+        if k == "unit_start" and e.get("unit"):
+            start[e["unit"]] = e.get("ts")
+            end.pop(e["unit"], None)          # a new attempt starts over
+        elif k == "unit_end" and e.get("unit"):
+            end[e["unit"]] = e
+        elif k == "halt":
+            halt = e.get("reason") or "halted"
+    c = conductor or {}
+    hb = _ts(c.get("heartbeat_at"))
+    fresh = bool(c.get("alive")) and hb is not None and now - hb <= 2 * poll_s
+    ended = bool(c.get("ended"))
+    reason = c.get("reason") or (("conductor halted: %s" % halt) if halt else "the run ended")
+    out = {}
+    for u in list(units) + [x for x in start if x not in units]:
+        e = end.get(u)
+        if e and e.get("status") in FINAL:
+            out[u] = {"status": e["status"], "since": e.get("ts"), "started_at": start.get(u), "ended_at": e.get("ts"),
+                      "gates_failed": e.get("gates_failed") or [], "reason": e.get("error")}
+        elif u in start:
+            if fresh and not ended:
+                out[u] = {"status": "running", "since": start[u], "started_at": start[u]}
+            elif ended:
+                out[u] = {"status": "stopped", "since": c.get("ended_at") or c.get("heartbeat_at"),
+                          "started_at": start[u], "reason": reason}
+            else:
+                out[u] = {"status": "unknown", "since": c.get("heartbeat_at"), "started_at": start[u],
+                          "reason": "no current heartbeat from the conductor"}
+        else:
+            out[u] = ({"status": "stopped", "since": c.get("ended_at") or c.get("heartbeat_at"), "reason": reason}
+                      if ended else {"status": "pending"})
+    return out
+
+
+def conductor_view(job_status: dict, now: float, poll_s=60.0) -> dict:
+    """Liveness of a job's conductor from the engine status: the engine's own `conductor` field when present
+    (heartbeat from progress.json), else the engine poll itself (a job the engine saw running at `observed_at`)."""
+    c = dict(job_status.get("conductor") or {}) if isinstance(job_status.get("conductor"), dict) else {}
+    ph = job_status.get("phase")
+    obs = job_status.get("observed_at") or job_status.get("checked")
+    if "alive" not in c:
+        c["alive"] = ph in ("running", "trials") if obs else None
+        c["heartbeat_at"] = obs
+        c["basis"] = "engine poll"
+    else:
+        c["basis"] = "conductor heartbeat"
+    c["ended"] = ph in STOPPED or ph in ("done", "archiving", "tearing_down", "held") or bool(job_status.get("halted"))
+    if c["ended"]:
+        c["reason"] = job_status.get("note") or ph
+        c["ended_at"] = job_status.get("since")
+    return c
+
+
+def _cp_out(cp):
+    u, v = _fmt(cp["eta"])
+    return dict(cp, eta_utc=u, eta_vancouver=v)
+
+
+def _part_units(x) -> list:
+    """Unit rows of one quick group: the shared status rule (unit_states, from unit_start/unit_end events) joined
+    with the unit manifests (test, side, attempt)."""
+    us = x.get("units_status") or {}
+    meta = {u.get("unit"): u for u in x.get("units") or []}
+    rows = []
+    for unit in list(meta) + [u for u in us if u not in meta]:
+        m, v = meta.get(unit) or {}, us.get(unit) or {}
+        rows.append({"unit": unit, "test": m.get("test") or unit.split("-", 1)[1].rsplit("-", 1)[0],
+                     "side": m.get("system") or unit.rsplit("-", 1)[1], "status": v.get("status") or m.get("status"),
+                     "attempt": m.get("attempts"), "started": v.get("started_at") or m.get("started"),
+                     "ended": v.get("ended_at") or m.get("ended"), "duration_s": m.get("duration_s"),
+                     "gates_failed": v.get("gates_failed") or m.get("gates_failed") or [],
+                     "reason": v.get("reason") or m.get("error"), "since": v.get("since")})
+    return rows
+
+
+FINISHED = ("done", "invalid", "failed", "skipped")
+
+
+def _part_view(cr, x) -> dict:
+    rows = _part_units(x)
+    c = dict(x.get("conductor") or {})
+    cond = {"alive": c.get("alive"), "heartbeat_at": c.get("heartbeat_at"), "state": x.get("run_state")}
+    t0 = _ts(x.get("started"))
+    if x.get("ended"):
+        eta, basis = x["ended"], "ended"
+    elif t0 and x.get("budget_s"):
+        eta = _fmt(t0 + float(x["budget_s"]))[0]
+        basis = "group budget %ss from its start (upper bound)" % int(float(x["budget_s"]))
+    else:
+        eta, basis = None, "not started"
+    return {"id": x.get("id"), "tier": x.get("tier"), "stack": x.get("stack"), "run": x.get("stack_run"),
+            "account": x.get("account"), "conductor_run": cr, "state": x.get("state"), "tests": x.get("tests"),
+            "budget_s": x.get("budget_s"), "started": x.get("started"), "ended": x.get("ended"), "exit": x.get("exit"),
+            "conductor": cond, "observed_at": x.get("observed_at"), "progress": x.get("progress"),
+            "units_status": rows, "units": len(rows), "units_done": sum(1 for r in rows if r["status"] in FINISHED),
+            "current": [r["unit"] for r in rows if r["status"] == "running"], "eta_at": eta, "eta_basis": basis,
+            "report_s3": x.get("report_s3")}
+
+
+def _report_view(r):
+    """The report preparation step (contract): {state: waiting|building|ready|failed, step:
+    merging|rendering|uploading, started, ended, error, budget_s, files: [{tier, path, s3, bytes, sha256}]}. `ready`
+    means built and uploaded; only the publisher marks a report published."""
+    if not r:
+        return None
+    return {"state": r.get("state"), "step": r.get("step"), "started": r.get("started"), "ended": r.get("ended"),
+            "error": r.get("error"), "budget_s": r.get("budget_s"), "run": r.get("run"),
+            "files": [{k: f.get(k) for k in ("tier", "path", "s3", "bytes", "sha256", "run_copy")}
+                      for f in r.get("files") or []]}
+
+
+def _quick_fields(js) -> dict:
+    """Quick job fields of the engine/dashboard contract (BRIEF-quick 3.3): `parts` (one per test group, with its
+    conductor liveness, progress.json, unit rows, ETA and report link), job totals, `reports`, `previous_runs` and
+    `leases`."""
+    parts = [_part_view(cr, x) for cr, x in sorted((js.get("parts") or {}).items(),
+                                                   key=lambda kv: kv[1].get("n", 0))]
+    live = [p for p in parts if p["state"] == "running"]
+    by_tier = {}
+    for p in parts:
+        t = by_tier.setdefault(p["tier"], [0, 0])
+        t[0] += p["units_done"]
+        t[1] += p["units"]
+    rows = [dict(r, tier=p["tier"], stack=p["stack"], conductor_run=p["conductor_run"], part=p["id"])
+            for p in parts for r in p["units_status"]]
+    etas = [p["eta_at"] for p in parts if p["eta_at"] and p["eta_basis"] != "ended"]
+    prev = []
+    for k, r in enumerate(js.get("previous_runs") or []):
+        prev.append({"run": k + 1, "started": r.get("started"), "ended": r.get("ended"),
+                     "reports": r.get("reports"), "report": _report_view(r.get("report")),
+                     "parts": list((r.get("parts") or {}).values())})
+    return {"parts": parts, "partitions": parts, "queue": [q.get("id") for q in js.get("queue") or []],
+            "units": len(rows), "units_done": sum(1 for r in rows if r["status"] in FINISHED),
+            "current": ", ".join(u for p in live for u in p["current"]) or None,
+            "units_status": rows, "progress": (live[0]["progress"] if live else None),
+            "eta_at": max(etas) if etas else (js.get("ended")), "eta_basis":
+                ("latest group budget end (upper bound)" if etas else ("ended" if js.get("ended") else None)),
+            "previous_runs": prev,
+            "report": _report_view(js.get("report")),
+            "leases": {k: {"run": v.get("run"), "state": v.get("state"), "since": v.get("leased_since"),
+                           "account": v.get("account"), "note": v.get("note"), "last_error": v.get("last_error"),
+                           "datascan": v.get("datascan")}
+                       for k, v in (js.get("stacks") or {}).items()},
+            "quick_progress": ", ".join("units %d/%d, %s" % (v[0], v[1], t) for t, v in sorted(by_tier.items())),
+            "observed_at": max([p["observed_at"] for p in live if p.get("observed_at")] or [None],
+                               key=lambda x: x or ""),
+            "conductor": {"alive": any(p["conductor"].get("alive") for p in live) if live else False,
+                          "heartbeat_at": max([p["conductor"].get("heartbeat_at") or "" for p in live] or [""]) or None}}
+
+
+def job_eta(eng, j, js, now, etas):
+    """Engine status wrapper of eta(): `etas` maps job id -> (eta, basis)."""
+    return eta(job_view(j, eng.spec.doc), js, now, etas)
+
+
+def build(eng):
+    import time
+    now = time.time()
+    st = eng.state
+    stacks, total = [], 0.0
+    for run, s in sorted(st.get("stacks", {}).items()):
+        t0 = _ts(s.get("created"))
+        t1 = _ts(s.get("down")) or now
+        h = (t1 - t0) / 3600 if t0 else 0
+        usd = h * (s.get("usd_per_h") or 0)
+        total += usd
+        stacks.append({"run": run, "account": s.get("account"), "up_h": round(h, 2), "usd_per_h": s.get("usd_per_h"),
+                       "spend_usd": round(usd, 2), "down": s.get("down"), "service_software": s.get("service_software")})
+    ctl = eng.bind.get("controller") or {}
+    if ctl.get("created"):
+        usd = (now - _ts(ctl["created"])) / 3600 * float(ctl.get("usd_per_h", 0.1445))
+        total += usd
+    etas, jobs = {}, []
+    for j in eng.spec.jobs:
+        js = st["jobs"][j.id]
+        e, basis = job_eta(eng, j, js, now, etas)
+        etas[j.id] = (e, basis)
+        c = js.get("conductor") or {}
+        eu, ev = _fmt(e)
+        g = js.get("guards") or {}
+        jobs.append({"id": j.id, "kind": j.kind, "scored": j.scored, "stack": js.get("run") or
+                     eng.bind["stacks"][j.stack].get("run_id"), "account": js.get("account"),
+                     "phase": "held" if js.get("held") else js["phase"], "held": js.get("held"),
+                     "hold_reason": (js.get("held") or {}).get("reason"), "underlying_phase": js["phase"],
+                     "since": js.get("phase_since"), "note": js.get("note") or
+                     (js["history"][-1]["note"] if js.get("history") else ""),
+                     "current": c.get("current"), "units_done": c.get("units_done"), "units": c.get("units"),
+                     "failed_units": c.get("failed_units") or [], "halted": c.get("halted"),
+                     "retries": js.get("retries", 0), "resumes": js.get("resumes", 0),
+                     "eta_utc": eu, "eta_vancouver": ev, "eta_basis": basis, "guards_ok": g.get("ok"), "guard_problems": g.get("problems"),
+                     "service_software": (g.get("service_software") or {}).get("CurrentVersion"),
+                     "last_error": js.get("last_error"), "queued_since": js.get("queued_since"),
+                     "progress": js.get("progress"),
+                     **{k: js[k] for k in ("observed_at", "units_status", "reports", "quotas", "started", "ended")
+                        if k in js}})
+        if j.kind == "quick":
+            jobs[-1].update(_quick_fields(js))
+    alerts = [e for e in st.get("events", []) if e["level"] in ("alert",)][-20:]
+    out = {"campaign": st["campaign"], "checked": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"), "spec_hash": st.get("spec_hash"), "jobs": jobs, "stacks": stacks,
+        "spend_usd": round(total, 2), "frozen": {k: {s: {x: v.get(x) for x in ("conc", "bulk_mb")}
+                                                     for s, v in f.items() if isinstance(v, dict)}
+                                                 for k, f in st.get("frozen", {}).items()},
+        "campaign_eta": _cp_out(critical_path([job_view(j, eng.spec.doc) for j in eng.spec.jobs], etas)),
+        "capacity": st.get("capacity"), "signals": st.get("signals"), "events": st.get("events", [])[-60:],
+        "alerts": alerts, "event_seq": st.get("event_seq", 0)}
+    (eng.home / "www" / "campaign-status.json").write_text(json.dumps(out, indent=1, default=str))
+    (eng.home / "www" / "index.html").write_text(page(out))
+    return out
+
+
+def page(d) -> str:
+    e = html.escape
+    rows = []
+    for j in d["jobs"]:
+        prog = ("%s/%s" % (j["units_done"], j["units"])) if j.get("units") else ""
+        cls = {"done": "ok", "running": "run", "halted": "bad", "rejected": "bad"}.get(j["phase"], "")
+        rows.append("<tr class='%s'><td>%s</td><td>%s%s</td><td>%s</td><td>%s</td><td><b>%s</b><br><small>%s</small>"
+                    "</td><td>%s</td><td>%s</td><td>%s</td><td>%s<br><small>%s</small></td><td>%s</td></tr>" % (
+                        cls, e(j["id"]), e(j["kind"]), "" if j["scored"] else " (not scored)", e(str(j["stack"])),
+                        e(str(j["account"])), e(j["phase"]), e(str(j["note"] or ""))[:200],
+                        e(str(j["current"] or "")), prog, e(", ".join(j["failed_units"]) or "-"),
+                        e(str(j["eta_utc"] or "-")), e(str(j["eta_vancouver"] or "")),
+                        e("; ".join(j["guard_problems"] or []) or ("ok" if j["guards_ok"] else "-"))))
+    st_rows = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>$%s</td><td>%s</td></tr>" % (
+        e(s["run"]), e(str(s["account"])), s["up_h"], s["usd_per_h"], s["spend_usd"], e(str(s["down"] or "up")))
+        for s in d["stacks"])
+    ev = "".join("<li>%s <b>%s</b> %s: %s</li>" % (e(x["t"]), e(x["level"]), e(str(x["job"])), e(x["text"]))
+                 for x in reversed(d["events"][-30:]))
+    fr = e(json.dumps(d["frozen"]))
+    van = dt.datetime.now(VAN).strftime("%a %b %-d, %-I:%M %p")
+    return """<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="60">
+<title>campaign %s</title><style>body{font:13px system-ui,sans-serif;margin:16px}table{border-collapse:collapse}
+td,th{border:1px solid #ccc;padding:3px 6px;vertical-align:top}tr.ok{background:#eef8ee}tr.run{background:#eef3fb}
+tr.bad{background:#fbeeee}small{color:#555}</style></head><body>
+<h2>Campaign %s</h2><p>checked %s (%s Vancouver time); spend so far $%s at list price; frozen loader setting %s</p>
+<table><tr><th>job</th><th>kind</th><th>stack</th><th>acct</th><th>phase</th><th>current unit</th><th>units</th>
+<th>failed</th><th>ETA</th><th>guards</th></tr>%s</table>
+<h3>Stacks</h3><table><tr><th>stack</th><th>acct</th><th>up h</th><th>$/h</th><th>spend</th><th>down</th></tr>%s</table>
+<h3>Events</h3><ul>%s</ul></body></html>""" % (e(d["campaign"]), e(d["campaign"]), e(d["checked"]), van,
+                                               d["spend_usd"], fr, "".join(rows), st_rows, ev)
