@@ -72,6 +72,20 @@ def exec_unit(env: dict, host: str, runs_root: str, run_id: str, step_key: str, 
     code = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     cmd = (f"cd {code} && {REMOTE_PY} -m obench.remote --env {env['_path']} --runs {runs_root} --run-id {run_id} "
            f"--step {step_key} --unit {unit} --system {system} --attempt-dir {ad}")
+    rf = env.get("results_from")
+    if rf and os.path.isdir(rf):
+        # a post-plan unit (D-71) reads the round's results: copy that run's unit manifests and results (not its
+        # request records or telemetry) to the other client, and name it there
+        subprocess.run(["ssh", *_ssh_opts(env), f"{user}@{host}", "mkdir -p " + rf], check=True, capture_output=True,
+                       timeout=120)
+        e = "ssh " + " ".join(_ssh_opts(env))
+        p = subprocess.run(["rsync", "-a", "--include", "*/", "--include", "manifest.json", "--include", "result.json",
+                            "--include", "state.json", "--exclude", "*", "-e", e, rf.rstrip("/") + "/",
+                            f"{user}@{host}:{rf.rstrip('/')}/"], capture_output=True, text=True, timeout=900)
+        if p.returncode != 0:
+            raise RuntimeError("rsync results_from %s: %s" % (rf, p.stderr[-500:]))
+        cmd += f" --results-from {rf}"
+
     p = subprocess.run(["ssh", *_ssh_opts(env), f"{user}@{host}", cmd], capture_output=True, text=True,
                        timeout=timeout_s)
     _rsync(env, f"{user}@{host}:{ad}/", ad + "/")
@@ -91,6 +105,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="obench-remote")
     for k in ("--env", "--runs", "--run-id", "--step", "--unit", "--system", "--attempt-dir"):
         ap.add_argument(k, required=True)
+    ap.add_argument("--results-from")
     a = ap.parse_args(argv)
     from . import catalog as catalog_mod
     from . import plan as plan_mod
@@ -106,6 +121,8 @@ def main(argv=None) -> int:
         plan.tier = info["selection"]["tier"]
     env = load_env(a.env)
     env["remote_units"] = False                       # never chain to a third host
+    if a.results_from:
+        env["results_from"] = a.results_from
     sel = info.get("selection", {})
     step = None
     for reuse in (sel.get("reuse_load", False), not sel.get("reuse_load", False)):
