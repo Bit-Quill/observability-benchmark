@@ -48,11 +48,74 @@ SPANS_COLS = [("RowId", "row_id", "UInt64"), ("Timestamp", "timestamp", "DateTim
               ("Events", "events", "Array(Tuple(time DateTime64(9, 'UTC'), name String, attributes Map(String, String)))")]
 
 
-def local_ddl(db: str, target: str) -> str:
+def local_ddl(db: str, target: str, env: dict | None = None) -> str:
     table, f = TABLES[target]
     sql = (SCHEMA_DIR / f).read_text()
     sql = re.sub(rf"\bobench\.{table}\b", f"{db}.{table}_local", sql)
+    if env and (env.get("tuning") or {}).get("ch"):
+        from ..tuning import ch_apply_ddl
+        sql = ch_apply_ddl(sql, env, target)                       # T1 only: env `tuning`
     return sql.strip().rstrip(";")
+
+
+class AmbiguousInsertError(RuntimeError):
+    """A failed insert whose rows could not be made exactly-once (rows partly present, or no stable reading)."""
+
+
+def file_row_range(path: str) -> tuple:
+    """(first, last) row_id of a canonical Parquet file, from its column statistics (no data read)."""
+    import pyarrow.parquet as pq
+    md = pq.ParquetFile(path).metadata
+    col = md.schema.to_arrow_schema().get_field_index("row_id")
+    lo, hi = None, None
+    for g in range(md.num_row_groups):
+        s = md.row_group(g).column(col).statistics
+        if s is None or not s.has_min_max:
+            t = pq.read_table(path, columns=["row_id"]).column(0)
+            import pyarrow.compute as pc
+            mm = pc.min_max(t)
+            return int(mm["min"].as_py()), int(mm["max"].as_py())
+        lo = s.min if lo is None else min(lo, s.min)
+        hi = s.max if hi is None else max(hi, s.max)
+    return int(lo), int(hi)
+
+
+def resolve_insert(h, db: str, target: str, path: str, rows: int, *, settle_s: float = 60.0, poll_s: float = 30.0,
+                   max_s: float = 900.0, sleep=time.sleep, clock=time.monotonic) -> dict:
+    """After a failed insert of one file: count its rows (by RowId) in the Distributed table until two readings
+    `poll_s` apart agree and `settle_s` has passed. 0 rows: not applied (the caller sends it again); all rows once:
+    applied; anything else (some shards written, duplicates): AmbiguousInsertError, so the load fails at once (D-69)."""
+    lo, hi = file_row_range(path)
+    t = TABLES[target][0]
+    q = f"SELECT count(), uniqExact(RowId) FROM {db}.{t} WHERE RowId >= {lo} AND RowId <= {hi}"
+    t0 = clock()
+    prev, reads = None, 0
+    while True:
+        sleep(poll_s)
+        r = h.query(q, timeout_s=600)
+        got = tuple(int(x) for x in r["rows"][0])
+        reads += 1
+        if prev is not None and got == prev and clock() - t0 >= settle_s:
+            break
+        if clock() - t0 > max_s:
+            raise AmbiguousInsertError("%s.%s: no stable count of rows %d..%d" % (db, t, lo, hi))
+        prev = got
+    n, uniq = got
+    rec = {"rows": [lo, hi], "expected": rows, "present": n, "distinct": uniq, "reads": reads,
+           "waited_s": round(clock() - t0, 1)}
+    if n == 0:
+        rec["outcome"] = "not applied"
+    elif n == uniq == rows:
+        rec["outcome"] = "applied"
+    else:
+        raise AmbiguousInsertError("%s.%s: %d rows (%d distinct) of %d present for rows %d..%d" % (
+            db, t, n, uniq, rows, lo, hi))
+    return rec
+
+
+def insert_settings(env: dict) -> dict:
+    from ..tuning import ch_insert_settings
+    return {**INSERT_SETTINGS, **ch_insert_settings(env)}
 
 
 def dist_ddl(db: str, target: str, cluster: str) -> str:
@@ -85,7 +148,7 @@ class ChLoader:
         db = names(env)["ch_database"]
         for host in h.hosts:
             h.command(f"CREATE DATABASE IF NOT EXISTS {db}", host=host)
-            h.command(local_ddl(db, target), host=host)
+            h.command(local_ddl(db, target, env), host=host)
             h.command(dist_ddl(db, target, env["ch"].get("cluster", "obench")), host=host)
         return {"database": db, "target": target, "hosts": h.hosts}
 
@@ -103,7 +166,7 @@ class ChLoader:
             sql = insert_sql(db, target, cols)
             t0 = time.monotonic()
             with open(f, "rb") as fh:
-                st, c, hdr, _, _, err = h.post(sql, params=INSERT_SETTINGS, host=host, data=fh, timeout_s=1800)
+                st, c, hdr, _, _, err = h.post(sql, params=insert_settings(env), host=host, data=fh, timeout_s=1800)
             rec = {"file": Path(f).name, "host": host, "status": st, "wall_s": round(time.monotonic() - t0, 3),
                    "summary": (hdr or {}).get("X-ClickHouse-Summary")}
             if err or st != 200:
@@ -114,7 +177,7 @@ class ChLoader:
             res = list(ex.map(one, list(enumerate(files))))
         out = {"system": "ch", "target": target, "database": db, "files": len(files), "procs": procs,
                "errors": sum(1 for r in res if "error" in r), "wall_s": round(time.monotonic() - t0, 3),
-               "settings": INSERT_SETTINGS, "per_file": res}
+               "settings": insert_settings(env), "per_file": res}
         Path(out_dir).mkdir(parents=True, exist_ok=True)
         Path(out_dir, f"load-ch-{target}.json").write_text(json.dumps(out, indent=1))
         return out
@@ -133,5 +196,6 @@ class ChLoader:
         h = ChHttp(env)
         db = names(env)["ch_database"]
         for host in h.hosts:
-            h.command(f"DROP DATABASE IF EXISTS {db} SYNC", host=host)
+            # a tier M table can exceed the server's default drop limit; the limit is a Production-tier query setting
+            h.command(f"DROP DATABASE IF EXISTS {db} SYNC", host=host, settings={"max_table_size_to_drop": 0})
         return {"database": db, "dropped": True}

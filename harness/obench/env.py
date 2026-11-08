@@ -42,6 +42,22 @@ SCHEMA = "obench-env/1"
 
 
 # ----------------------------------------------------------------------------------------------- env.json helpers
+def env_accounts(env: dict) -> list:
+    """The account ids an env names (its own and any in `accounts`/`account_id`), for obench.redact."""
+    out = []
+    if not isinstance(env, dict):
+        return out
+    for k in ("account", "account_id"):
+        v = str(env.get(k) or "")
+        if len(v) == 12 and v.isdigit() and v != "000000000000":
+            out.append(v)
+    for v in (env.get("accounts") or {}).values() if isinstance(env.get("accounts"), dict) else ():
+        v = str((v or {}).get("id") if isinstance(v, dict) else v)
+        if len(v) == 12 and v.isdigit():
+            out.append(v)
+    return sorted(set(out))
+
+
 def load_env(path) -> dict:
     with open(path) as f:
         return json.load(f)
@@ -602,6 +618,21 @@ def status(env: dict, aws: Aws) -> dict:
     return out
 
 
+def purge_sensitive(env: dict, aws: Aws) -> dict:
+    """Delete every version and delete marker under the run's key prefixes (`resources.s3_sensitive`: the intra-run
+    SSH key and the TLS files the hosts fetch at bootstrap). {prefix: versions deleted}."""
+    out = {}
+    for prefix in (env.get("resources") or {}).get("s3_sensitive", []):
+        d = aws("s3api", "list-object-versions", "--bucket", env["bucket"], "--prefix", prefix) or {}
+        objs = [{"Key": v["Key"], "VersionId": v["VersionId"]} for k in ("Versions", "DeleteMarkers")
+                for v in (d.get(k) or []) if v.get("Key", "").startswith(prefix)]
+        for i in range(0, len(objs), 1000):
+            aws("s3api", "delete-objects", "--bucket", env["bucket"], "--delete",
+                json.dumps({"Objects": objs[i:i + 1000], "Quiet": True}))
+        out[prefix] = len(objs)
+    return out
+
+
 def wait_ready(env_path, aws: Aws, timeout_s=3600) -> dict:
     env = load_env(env_path)
     t_end = time.time() + timeout_s
@@ -624,6 +655,10 @@ def wait_ready(env_path, aws: Aws, timeout_s=3600) -> dict:
             aws("s3", "cp", str(tmp / "env.json"), f"s3://{env['bucket']}/runs/{env['run_id']}/env.json", parse=False)
             shutil.rmtree(tmp, ignore_errors=True)
         if dom_ok and boot_ok:
+            # every host has fetched its keys and certificates: no key material stays in S3
+            st["purged_sensitive"] = purge_sensitive(env, aws)
+            env["resources"]["s3_sensitive_purged"] = _iso(_now())
+            save_env(env, env_path)
             return st
         if time.time() > t_end:
             raise SystemExit("timeout waiting for the environment")
@@ -711,8 +746,10 @@ def teardown(env_path, aws: Aws, force=False, confirm=None) -> dict:
     for r in res["roles"]:
         aws("iam", "delete-role-policy", "--role-name", r, "--policy-name", r, check=False)
         aws("iam", "delete-role", "--role-name", r, check=False)
-    for prefix in res.get("s3_sensitive", []):
-        aws("s3", "rm", f"s3://{env['bucket']}/{prefix}", "--recursive", "--quiet", check=False, parse=False)
+    try:
+        purge_sensitive(env, aws)
+    except Exception as e:  # noqa: BLE001  verify_empty below is the check
+        print("purge of the key prefixes: %s" % e, file=sys.stderr)
     v = verify_empty(env, aws)
     env["state"] = "torn_down" if v["empty"] else ("teardown_unverified" if v.get("unverified")
                                                    else "teardown_incomplete")

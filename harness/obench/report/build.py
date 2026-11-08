@@ -62,6 +62,15 @@ METHOD = {
                "the headline tier.",
     "capability": "Query forms one engine cannot parse or answer, feature probes, and queries excluded by the "
                   "answer gate; listed, not timed.",
+    "saturation_probe": "One light query per engine, open-loop, the rate doubled every short step (several driver "
+                        "processes on both clients as the rate needs) until the system, not the client, stops it.",
+    "sweep_ingest": "M-MIX read sweep under steady rate-limited ingest into scratch targets at fixed shares of the "
+                    "lower TC-ING-01 rate; a step counts only with ingest within 5% of its target and no failed or "
+                    "rejected write.",
+    "hold": "The knee of each source sweep held open-loop in fixed windows; 10% lower and held again, at most twice, "
+            "when a window misses the p99 target or the error limit.",
+    "peak": "Each source sweep continued above 150% of its capacity estimate in +25% steps until the achieved rate "
+            "falls under 90% of the offered rate twice, errors pass 1%, p99 passes 10x the target, or 4 steps ran.",
 }
 
 
@@ -73,6 +82,10 @@ def _med(v):
 def _boot():
     return int(os.environ.get("OBENCH_BOOT", "10000"))
 
+
+
+QUICK_STAMP = ('<p class="note" style="font-weight:bold;border:2px solid #b00;padding:6px">QUICK MODE: functional '
+               'check, not for comparison</p>')
 
 class Report:
     def __init__(self, m: RunModel):
@@ -201,7 +214,7 @@ class Report:
     def sweeps(self):
         m = self.m
         html_, kpis = "", {}
-        for tid in [t for t in m.tests() if t.startswith("TC-CON")]:
+        for tid in [t for t in m.tests() if t.startswith("TC-CON") and t != "TC-CON-05"]:
             for r in m.rounds(tid):
                 series, read, slo = {}, {}, None
                 for s in SYS:
@@ -213,9 +226,11 @@ class Report:
                     read[s] = (res.get("reading") or {}).get("max_rate_at_slo")
                     kpis.setdefault(tid, {})[s] = read[s]
                 mix = (m.test_params(tid) or {}).get("mix", "")
+                labs = {s: escape(((m.result(tid, s, r) or {}).get("saturation") or {}).get("label") or "") for s in SYS}
                 html_ += ('<div class="kpi"><b>%s %s</b> round %d (SLO p99 %s ms)<br/>%s<div class="l">max rate at SLO: '
-                          'OS-OPT %s, CH %s req/s</div></div>' % (tid, mix, r, fmt(slo, 0), line_chart(series, slo, "achieved rate (req/s, log)"),
-                                                                  fmt(read.get("os")), fmt(read.get("ch"))))
+                          'OS-OPT %s, CH %s req/s<br/>OS-OPT %s; CH %s</div></div>' % (
+                              tid, mix, r, fmt(slo, 0), line_chart(series, slo, "achieved rate (req/s, log)"),
+                              fmt(read.get("os")), fmt(read.get("ch")), labs["os"] or "n/a", labs["ch"] or "n/a"))
         self.data["sweeps"] = kpis
         if html_:
             self.add("sweeps", "Rate sweeps (TC-CON-01..04)", '<div class="kpis">%s</div>' % html_)
@@ -392,9 +407,11 @@ class Report:
             gl = m.gates(u)
             fails = [x["gate"] for x in gl if x["status"] == "fail"]
             warns = [x["gate"] for x in gl if x["status"] == "warn"]
-            if fails:
-                bad.append(u)
-            rows.append(['<a href="#t-%s">%s</a>' % (d["manifest"].get("test", ""), u), status_span(d["status"]),
+            if d["status"] == "invalid" or any(x["status"] == "fail" and x.get("blocking", True) for x in gl):
+                bad.append(u)       # a non-blocking failure (G-15, G-16) is shown, but the unit stays valid
+            org = (m.origins.get(u) or {}).get("stack")
+            rows.append(['<a href="#t-%s">%s</a>' % (d["manifest"].get("test", ""), u)
+                         + (' <span class="note">(%s)</span>' % escape(org) if org else ""), status_span(d["status"]),
                          len(d["attempts"]), ", ".join(x["gate"] for x in gl if x["status"] == "pass"),
                          '<span class="fail">%s</span>' % ", ".join(fails), '<span class="warn">%s</span>' % ", ".join(warns)])
         self.data["invalid_units"] = bad
@@ -411,6 +428,103 @@ class Report:
                  'used for the numbers above.</p>' + table(["unit", "attempt", "status", "started", "ended",
                                                             "gates failed", ""], rr)) if rr else
                  '<p class="note">No unit was rerun.</p>')
+
+    def origins(self):
+        """A merged report (obench.report.merge): which stack, conductor run and group ran each unit."""
+        o = self.m.origins
+        if not o:
+            return
+        g = self.m.merged.get("groups") or []
+        rows = [[escape(str(x.get(k) or "")) for k in ("id", "stack", "conductor_run", "started", "ended", "exit")]
+                + [len(x.get("units") or [])] for x in g]
+        ur = []
+        for u in sorted(o):
+            x = o[u]
+            ur.append(['<a href="#t-%s">%s</a>' % (escape(x.get("test") or ""), u), status_span(x.get("status") or ""),
+                       escape(str(x.get("stack") or "")), escape(str(x.get("conductor_run") or "")),
+                       escape(str(x.get("group") or "")),
+                       escape(", ".join("%s on %s (%s)" % (a.get("group"), a.get("stack"), a.get("status"))
+                                        for a in x.get("also") or []))])
+        self.add("origins", "Where each unit ran", '<p class="note">This report merges %d conductor runs of tier %s. '
+                 'A test that another group also ran (to read its results) is shown from the group listed here; the '
+                 'other copies are named.</p>' % (len(g), escape(str(self.m.merged.get("tier") or "")))
+                 + table(["group", "stack", "conductor run", "started", "ended", "exit", "units"], rows)
+                 + table(["unit", "status", "stack", "conductor run", "group", "also ran in"], ur))
+
+    def throughput(self):
+        """D-71 throughput tests and D-75 saturation evidence: every knee, held rate and peak with the reason its
+        sweep stopped; a reading the system did not stop is labelled and not scored."""
+        m = self.m
+        sat = lambda d: escape(((d or {}).get("saturation") or {}).get("label") or "n/a")   # noqa: E731
+        rows = []
+        for tid in [t for t in m.tests() if t.startswith("TC-CON-0") and t != "TC-CON-05"]:
+            for r in m.rounds(tid):
+                for sy in SYS:
+                    res = m.result(tid, sy, r) or {}
+                    if res.get("steps"):
+                        rows.append([tid, NAME[sy], r, fmt((res.get("reading") or {}).get("max_rate_at_slo")),
+                                     escape(str(res.get("stop_reason") or "")), sat(res)])
+        body = ""
+        if rows:
+            body += "<h3>Sweeps: knee and why the sweep stopped</h3>" + table(
+                ["test", "system", "round", "knee req/s", "stop reason", "saturation"], rows)
+        pr = []
+        for r in m.rounds("SAT-PROBE"):
+            for sy in SYS:
+                res = m.result("SAT-PROBE", sy, r) or {}
+                for x in res.get("steps") or []:
+                    pr.append([NAME[sy], r, x["step"], fmt(x.get("offered_rps")), fmt(x.get("achieved_rps")),
+                               fmt(x.get("p99_ms")), fmt(x.get("lag_p99_ms"), 2), x.get("procs", 1),
+                               fmt(x.get("sys_cpu_pct")), fmt(x.get("client_cpu_pct"))])
+                if res:
+                    pr.append([NAME[sy], r, "<b>limit</b>", "", "", "", "", "", "", sat(res)])
+        if pr:
+            body += "<h3>Saturation probe (SAT-PROBE)</h3>" + table(
+                ["system", "round", "step", "offered", "achieved", "p99 ms", "lag p99 ms", "processes", "system CPU %",
+                 "client CPU %"], pr)
+        fr = []
+        for r in m.rounds("TC-CON-05"):
+            for sy in SYS:
+                res = m.result("TC-CON-05", sy, r) or {}
+                for lv, v in sorted((res.get("levels") or {}).items(), key=lambda kv: float(kv[0])):
+                    sh = v.get("ingest_shortfall") or {}
+                    fr.append([NAME[sy], r, "%s%%" % lv, fmt(v.get("ingest_rows_s")),
+                               fmt((v.get("reading") or {}).get("max_rate_at_slo")),
+                               escape(", ".join(v.get("invalid_steps") or [])), escape(sh.get("cause") or ""),
+                               sat(v)])
+        if fr:
+            body += "<h3>Read rate under ingest (TC-CON-05)</h3>" + table(
+                ["system", "round", "write level", "ingest rows/s", "max read rate at SLO", "invalid steps",
+                 "ingest shortfall", "saturation"], fr)
+        ho = []
+        for r in m.rounds("TC-HOLD-01"):
+            for sy in SYS:
+                for src, v in ((m.result("TC-HOLD-01", sy, r) or {}).get("holds") or {}).items():
+                    ho.append([NAME[sy], r, src, fmt(v.get("knee_rps")), fmt(v.get("sustained_rps")),
+                               escape(v.get("label") or v.get("skipped") or ""), sat(v)])
+        if ho:
+            body += "<h3>Hold at the knee (TC-HOLD-01)</h3>" + table(
+                ["system", "round", "source", "knee req/s", "sustained req/s", "result", "saturation"], ho)
+        pk = []
+        for r in m.rounds("TC-PEAK-01"):
+            for sy in SYS:
+                for src, v in ((m.result("TC-PEAK-01", sy, r) or {}).get("peaks") or {}).items():
+                    p = v.get("peak") or {}
+                    pk.append([NAME[sy], r, src, fmt(p.get("achieved_rps")), fmt(p.get("p99_ms")),
+                               fmt(p.get("error_rate"), 4), escape(v.get("stop") or v.get("skipped") or ""), sat(v)])
+        if pk:
+            body += "<h3>SLO-free peak (TC-PEAK-01)</h3>" + table(
+                ["system", "round", "source", "peak req/s", "p99 ms", "error rate", "stopped by", "saturation"], pk)
+        if body and str(m.lock.get("plan", {}).get("tuning", "")).startswith("quick"):
+            from ..campaign.quick import QUICK_NOTES
+            body = "".join('<p class="note"><b>Quick mode:</b> %s</p>' % escape(n) for n in QUICK_NOTES) + body
+        if body:
+            self.add("throughput", "Throughput and saturation (TC-CON-05, TC-HOLD-01, TC-PEAK-01, SAT-PROBE)",
+                     '<p class="note">A knee, held rate or peak counts only if the step above it broke the SLO or '
+                     'the error limit, or reached a system limit (CPU >= 85%, search thread pool rejections, disk '
+                     'utilisation >= 90%), with the client healthy at that step; otherwise it is labelled "not '
+                     'saturated" and not scored (D-75). The throughput tests ran after the round\'s other tests, on the '
+                     'same load (D-71).</p>' + body)
 
     def env_cost(self):
         m = self.m
@@ -532,6 +646,8 @@ class Report:
                   len(d.get("invalid_units", [])), d.get("reruns", 0)))]
         body = '<div class="kpis">' + "".join('<div class="kpi"><div class="v">%s</div><div class="l">%s</div></div>'
                                               % kv for kv in kp) + "</div>"
+        if str(m.lock.get("plan", {}).get("tuning", "")).startswith("quick"):
+            body = QUICK_STAMP + body
         body += ('<p class="note">Plan %s, tier %s, tuning %s. Results are specific to this benchmark, its data, '
                  'hardware and configuration.%s</p>' % (escape(m.lock.get("plan", {}).get("name", "")),
                                                         escape(str(m.lock.get("plan", {}).get("tier", ""))),
@@ -540,6 +656,8 @@ class Report:
         self.sections.insert(0, ("summary", "Summary", body))
         self.summary_lines = [
             "# Run %s: summary" % m.id, "",
+        ] + (["**QUICK MODE: functional check, not for comparison**", ""] if str(
+            m.lock.get("plan", {}).get("tuning", "")).startswith("quick") else []) + [
             "- State: %s" % m.state.get("state"),
             "- Plan: %s (tier %s, %s)%s" % (m.lock.get("plan", {}).get("name"), m.lock.get("plan", {}).get("tier"),
                                             m.lock.get("plan", {}).get("tuning"), "; SYNTHETIC (fake backend)" if m.synthetic else ""),
@@ -563,6 +681,8 @@ class Report:
         body = "".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in self.sections)
         banner = ('<div class="banner">SYNTHETIC DATA: this run used the fake backend. No number on this page is a '
                   'measurement.</div>' if self.m.synthetic else "")
+        if str(self.m.lock.get("plan", {}).get("tuning", "")).startswith("quick"):
+            banner += '<div class="banner">QUICK MODE: functional check, not for comparison</div>'
         return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
                 'content="width=device-width,initial-scale=1"><title>observability benchmark report %s</title>'
                 '<style>%s</style></head><body class="%s"><header class="top" id="top"><h1>OpenSearch Optimized engine '
@@ -573,8 +693,23 @@ class Report:
                     body, "".join(self.panels)))
 
 
-def build(run_path: str, out_dir: str | None = None) -> str:
+def _known_accounts(m: RunModel, extra=()) -> list:
+    from ..env import env_accounts
+    from ..rundir import read_json as rj
+    known = set(extra or ())
+    known.update(env_accounts(m.env))
+    ep = m.run.get("env_path")
+    if ep and os.path.exists(ep):
+        known.update(env_accounts(rj(ep, {}) or {}))
+    return sorted(known)
+
+
+def build(run_path: str, out_dir: str | None = None, known_accounts=()) -> str:
+    """Write report/index.html, summary.md and report.json. Every output goes through obench.redact.scrub: no
+    account id (ARN, cluster name, bucket suffix, or an id the env names) is left in any of them."""
+    from ..redact import scrub, scrub_str
     m = RunModel(run_path)
+    known = _known_accounts(m, known_accounts)
     r = Report(m)
     r.serial()
     r.first_cold()
@@ -583,23 +718,26 @@ def build(run_path: str, out_dir: str | None = None) -> str:
     r.ingest_storage()
     r.fresh_mix()
     r.window_iso_soak_lim_scl()
+    r.throughput()
     r.answers()
     r.gates_reruns()
     r.env_cost()
     r.methods()
     r.query_panels()
     r.appendix()
+    r.origins()
     r.summary()
     out = out_dir or os.path.join(m.path, "report")
     os.makedirs(out, exist_ok=True)
     p = os.path.join(out, "index.html")
     with open(p, "w", encoding="utf-8") as f:
-        f.write(r.render())
+        f.write(scrub_str(r.render(), known))
     with open(os.path.join(out, "summary.md"), "w", encoding="utf-8") as f:
-        f.write("\n".join(r.summary_lines) + "\n")
+        f.write(scrub_str("\n".join(r.summary_lines) + "\n", known))
     cmp_ = {q: {k: v for k, v in e.items() if not k.startswith("_")} for q, e in r.data.get("cmp", {}).items()}
-    write_json(os.path.join(out, "report.json"), {"run_id": m.id, "per_query": cmp_, "suites": r.data.get("suites"),
+    write_json(os.path.join(out, "report.json"), scrub({"run_id": m.id, "per_query": cmp_, "suites": r.data.get("suites"),
                                                   "overall": r.data.get("overall"), "sweeps": r.data.get("sweeps"),
                                                   "invalid_units": r.data.get("invalid_units"),
-                                                  "synthetic": m.synthetic})
+                                                  "synthetic": m.synthetic,
+                                                  "origins": m.origins or None}, known))
     return p

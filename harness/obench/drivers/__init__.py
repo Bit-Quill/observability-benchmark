@@ -29,6 +29,10 @@ EXECUTORS = {
     "isolation": "obench.drivers.load:run_isolation",
     "soak": "obench.drivers.load:run_soak",
     "capability": "obench.drivers.validate:run_capability",
+    "saturation_probe": "obench.drivers.throughput:run_probe",
+    "sweep_ingest": "obench.drivers.throughput:run_sweep_ingest",
+    "hold": "obench.drivers.throughput:run_hold",
+    "peak": "obench.drivers.throughput:run_peak",
 }
 
 

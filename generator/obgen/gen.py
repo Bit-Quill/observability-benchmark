@@ -59,6 +59,25 @@ SPANS_SCHEMA = pa.schema([
     ("resource_attributes", MAPT), ("span_attributes", MAPT), ("events", pa.list_(EVENT_OUT))])
 
 
+# resource attributes copied from the seed capture describe the capture host, not the generated fleet
+CAPTURE_HOST_PREFIXES = ("container.", "process.pid", "process.creation.", "host.", "os.", "service.instance")
+KEEP_FROM_CAPTURE = ("host.arch", "os.type")
+PLACEHOLDERS = {"cloud.account.id": "000000000000",          # already set by `obgen seed` (scrub.py); kept as a guard
+                "os.description": "Linux"}
+
+
+def sanitize_resource(res: dict) -> dict:
+    """A seed service's resource attributes without capture-host identity: host, container, process start and
+    instance keys are dropped (the generator sets its own host, pod and instance), the account id and the OS
+    description are replaced by fixed placeholders."""
+    out = {}
+    for k, v in res.items():
+        if k.startswith(CAPTURE_HOST_PREFIXES) and k not in KEEP_FROM_CAPTURE and k not in PLACEHOLDERS:
+            continue
+        out[k] = PLACEHOLDERS.get(k, v)
+    return out
+
+
 @dataclass
 class Tier:
     name: str
@@ -400,11 +419,7 @@ class Plan:
                 if reg_u < acc:
                     reg = name
                     break
-            base = dict(S.resources.get(svc, {"service.name": svc}))
-            for k in [k for k in base if k.startswith(("container.", "process.pid", "host.", "os.", "service.instance"))]:
-                if k in ("host.arch", "os.type", "os.description"):
-                    continue
-                del base[k]
+            base = sanitize_resource(S.resources.get(svc, {"service.name": svc}))
             for g in range(gen_count[slot]):
                 node = int(khash(self.k["node"], np.array([slot]), np.array([g]))[0] % np.uint64(T.nodes))
                 sfx = _b36(hashlib.blake2b(f"{self.seed}:pod:{slot}:{g}".encode(), digest_size=8).digest(), 5)
@@ -417,6 +432,8 @@ class Plan:
                               "k8s.namespace.name": F.NAMESPACE_OF.get(svc, F.DEFAULT_NAMESPACE), "k8s.pod.name": p,
                               "k8s.deployment.name": svc, "service.instance.id": p, "cloud.region": reg,
                               "k8s.cluster.name": f"shop-{reg}", "deployment.environment.name": "bench"})
+                    if "cloud.availability_zone" in a:      # consistent with the generated region
+                        a["cloud.availability_zone"] = f"{reg}a"
                     for k in sorted(a):
                         keys_l.append(k)
                         vals_l.append(str(a[k]))

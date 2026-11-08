@@ -1,16 +1,19 @@
 # Data generation
 
 All benchmark data is generated, so both engines load identical, reproducible bytes with known selectivity at every
-tier. Generator: `obgen` v0.2.0 ([generator/README.md](../generator/README.md); v0.1.0 was the pilot prototype). This
+tier. Generator: `obgen` v0.3.0 ([generator/README.md](../generator/README.md); v0.1.0 was the pilot prototype). This
 document is the specification the generator and both loaders implement; section 3.1 describes the base amplifier,
-section 3.2 the additions of v0.2.0 (all built and checked on tiers XS, S and M), section 3.4 what was measured.
+section 3.2 the additions of v0.2.0, section 3.4 what was measured, and section 3.5 how v0.3.0 removes every value
+that describes the capture host (all built and checked on tiers XS, S and M).
 
 ## 1. Pipeline
 
 ```mermaid
 flowchart LR
   demo["OpenTelemetry Demo 3.1.0<br/>+ Locust, fixed users"] --> col["Collector file exporter<br/>OTLP JSON (logs, traces)"]
-  col --> seed[("capture (kept as captured)")]
+  col --> raw[("capture")]
+  raw --> scr["obgen scrub-capture<br/>no capture-host identity"]
+  scr --> seed[("scrubbed capture")]
   seed --> norm["obgen seed<br/>normalised seed tables"]
   norm --> gen["obgen generate<br/>seed tables + tier + seed integer"]
   gen --> pq[("Parquet zstd, fixed rows/file<br/>manifest.json SHA-256 + checksums")]
@@ -26,7 +29,7 @@ flowchart LR
 | Host | 1 x `r7g.4xlarge` arm64, Ubuntu 24.04 |
 | Changes to upstream | collector memory limit 4 GiB and load generator 6 GiB (upstream 400 MB / 1500 MB) so the capture is not throttled; the collector overlay adds `file` exporters (OTLP JSON) for traces, logs and metrics (metrics unused) |
 | Load | the demo's Locust load generator, headless, HTTP:browser user weight 9:1; captures at 50 and 200 users, 10 min each (`infra/pilot/demo-capture.sh`) |
-| Seed used | the 200-user capture (`u200`); its seed tables are in `s3://<bucket>/seed/u200/`, and their SHA-256s are in every manifest (`seed_sha256`) |
+| Seed used | the 200-user capture (`u200`), scrubbed (section 3.5); its seed tables are committed in `generator/seed/v3/u200/` (also `s3://<bucket>/seed/v3/u200/`), and their SHA-256s are in every manifest (`seed_sha256`) |
 
 What the captures contain:
 
@@ -107,9 +110,10 @@ is checked against the seed corpus before use.
 | I-4 | every body contains at least one `[A-Za-z0-9_]` character; JSON bodies never carry an empty `LOG_LEVEL` | QB7, QB8, QB11: no null or empty extraction outside the documented null group |
 | I-5 | bodies are ASCII | QB6 and QB13 compare bodies byte by byte |
 | I-6 | the substring `error` (any case) appears in a known share of bodies per service, recorded in `pools.json` | QB15 selectivity |
+| I-7 | no capture identity (section 3.5) in resource, log and span attributes, span events, bodies or status messages | test data describes the generated fleet only |
 
 The generator tests assert I-1 to I-6 on tier XS; G-17 re-checks them on every load with exact ClickHouse queries and
-the matching OS-OPT counts.
+the matching OS-OPT counts, and I-7 with the RE2 form of the section 3.5 rules on the ClickHouse tables.
 
 ### 3.4 Measured on the built tiers (seed 42)
 
@@ -128,6 +132,55 @@ services it is assigned to emit that share of the seed's records; about 10% was 
 window follow the replica count (`services x replicas`; 558 at M, median) rather than the 2,000-3,000 of the
 cardinality table in section 4.4, and the 7-day distinct count at M is 10,142 against about 15,000. Raising `replicas`
 (or shortening `pod_life_median_h`) moves both; neither changes the other properties above.
+
+v0.3.0 (section 3.5) changes only scrubbed values. Its tiers have the same row counts, file count, format shares, pod
+counts and invariant results as v0.2.0; for the same row ids the rows are equal except for the scrubbed values
+(checked on the rows of `samples/appendix/rows-XS.json`).
+
+### 3.5 Capture-host identity (v0.3.0)
+
+The capture runs the demo on one cloud host, so its resource attributes, some log and span attributes and some log
+bodies describe that host: its account, instance, host name, containers, kernel build and the container network. None
+of it may reach the seed tables or anything built from them. `obgen scrub-capture` writes a copy of the capture with
+every OTLP key-value pair, body, array item and status message passed through one deterministic scrubber
+(`generator/obgen/scrub.py`); `obgen seed` passes every string through the same scrubber again (it is idempotent), so
+a capture scrubbed or not gives seed tables without these values. Host-side files of the capture (process lists,
+container statistics, collector logs) are not copied.
+
+| Key (any attribute map) | Replacement |
+|---|---|
+| `cloud.account.id` | `000000000000` |
+| `host.id` | `i-00000000000000000` |
+| `host.name` | `capture-host` |
+| `host.image.id` | `ami-00000000000000000` |
+| `os.description` | `Linux` |
+| `container.id` | 64 zeros |
+| `k8s.node.name` | `capture-node` |
+| `k8s.node.uid` | `00000000-0000-0000-0000-000000000000` |
+
+An integer value of one of these keys becomes the string placeholder. Every other string value keeps its shape:
+
+| Value | Rule |
+|---|---|
+| private IPv4 address (10/8, 172.16/12, 192.168/16), also with a port or inside a longer string | `192.0.2.<last octet>` (the TEST-NET-1 documentation range); when another address already took that last octet, `192.0.2.<1 + BLAKE2b(address) mod 254>`. The same address always maps to the same value within a capture |
+| cloud host name `ip-a-b-c-d` | `capture-host-<last octet of the mapped address>` |
+| version 1 UUID | the node field (the MAC address of the generating host) becomes `0e5c` + 8 hex digits of BLAKE2b(node); a UUID that already has the `0e5c` prefix is left alone; other UUID versions are unchanged |
+
+The generator then sets its own fleet: a seed service's resource attributes lose every `host.*`, `container.*`,
+`process.pid`, `process.creation.*`, `os.*` and `service.instance.*` key except `host.arch` and `os.type`, and get
+generated `host.name`, `k8s.pod.name`, `service.instance.id` and `service.version` values (section 3.1).
+
+**Identity checks.** One rule set (`scrub.scan`; RE2 form `scrub.RE2` for vectorised checks) finds an ARN, a cloud
+host name, a `compute.internal` / `ec2.internal` name, an instance id other than the zero id, a private IPv4 address
+(the synthetic `true_client_ip=` field of access lines excepted), a `cloud.account.id` other than the placeholder and
+any 12-digit number in a resource attribute value. It runs at every stage:
+
+| Stage | What is checked | On a finding |
+|---|---|---|
+| `obgen scrub-capture` | every string of the scrubbed capture | fails; nothing is written as done |
+| `obgen seed` | every string the seed tables keep (resources, span, log and event attributes, bodies, status messages); the result is recorded in `seed_meta.json` (`scrub.identity_findings`) | fails |
+| `obgen check` | every generated file: the attribute maps (unique values per 65,536-row batch), every body and status message, and `cloud.account.id` | the file is listed in `problems`; exit status 1 |
+| load (G-17 I-7) | the loaded ClickHouse tables, with the RE2 rules in `match` | the invariant fails |
 
 ## 4. Schema and field mapping
 
@@ -214,18 +267,17 @@ Cardinality targets of the suite's mapped fields, as its source states them, and
 
 | Tier | Logs | Spans | Window | Pods per service / hosts / users | Rows per file | Parquet size | Status |
 |---|---|---|---|---|---|---|---|
-| XS | 99,911 | 97,223 | 7 d | 4 / 8 / 5k | 100k | 12.5 MB, 2 files | built (v0.2.0); `samples/xs/{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/XS/42/` |
-| S | 10,009,439 | 9,981,445 | 7 d | 8 / 24 / 200k | 1M | 1.17 GB, 21 files | built (v0.2.0); `samples/S.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/S/42/` |
-| **M** | **1,001,805,104** | **1,000,042,527** | 7 d | 32 / 96 / 5M | 10M | 126.6 GB, 202 files | built (v0.2.0); `samples/M.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/M/42/` |
+| XS | 99,911 | 97,223 | 7 d | 4 / 8 / 5k | 100k | 12.5 MB, 2 files | built (v0.3.0); `samples/xs/{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/XS/42/` |
+| S | 10,009,439 | 9,981,445 | 7 d | 8 / 24 / 200k | 1M | 1.17 GB, 21 files | built (v0.3.0); `samples/S.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/S/42/` |
+| **M** | **1,001,805,104** | **1,000,042,527** | 7 d | 32 / 96 / 5M | 10M | 126.6 GB, 202 files | built (v0.3.0); `samples/M.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/M/42/` |
 | L | 10B | 5B | 7 d | proposed: 32 / 200 / 20M | 10M | ~0.8 TB | optional scale step |
 
 All tiers share the window end `2026-01-08T00:00:00Z`. Row counts differ slightly from the targets because traces are
-emitted whole. The pilot's v0.1.0 tiers (`s3://<bucket>/samples/XS/`, `samples/S/`) lack the section 3.2 additions and
-are kept only as pilot evidence. The pods column gives replicas per service at any moment; with pod churn (section 3.2) the number of
-distinct pod names over the window is several times larger. XS and S were built by the prototype and are rebuilt with
-the section 3.2 additions in P1. Tier S has 1,530,652 trace instances; 3.2M of its logs are linked to kept spans, 6.1M belong to
+emitted whole. Earlier builds (the pilot's v0.1.0 tiers and the v0.2.0 tiers) still carried capture-host values and
+were deleted, every object version included, when v0.3.0 replaced them. The pods column gives replicas per service at any moment; with pod churn (section 3.2) the number of
+distinct pod names over the window is several times larger. Tier S has 1,530,652 trace instances; 3.2M of its logs are linked to kept spans, 6.1M belong to
 sampled-out traces and 0.7M are standalone. The repro data set for the template sort failure (XS generated from the
-50-user seed) is kept in `s3://<bucket>/samples/XS-sortbug-repro/` for G-15.
+50-user seed, `generator/seed/v3/u50/`) is kept in `s3://<bucket>/samples/v3/XS-sortbug-repro/` for G-15.
 
 ## 6. Determinism and verification
 
@@ -252,25 +304,55 @@ sampled-out traces and 0.7M are standalone. The repro data set for the template 
 
 ```
 s3://<bucket>/
-  seed/<capture-id>/  seed tables + capture manifest (demo version, image digests, Locust parameters, collector config)
-  samples/XS/ samples/S/ samples/XS-sortbug-repro/   pilot tiers (Parquet + manifest.json)
-  datasets/<tier>/<seed>/{logs,spans}/part-000000.parquet ...
-  datasets/<tier>/<seed>/{manifest.json, pools.json, check.json, gen-report.json, _READY}
+  capture/v3/capture-<capture-id>.tar.zst   scrubbed capture (section 3.5)
+  seed/v3/<capture-id>/  seed tables (the same files as generator/seed/v3/<capture-id>/)
+  samples/v3/XS-sortbug-repro/   the G-15 sample (tier XS from the 50-user seed)
+  datasets/v3/<tier>/<seed>/{logs,spans}/part-000000.parquet ...
+  datasets/v3/<tier>/<seed>/{manifest.json, pools.json, check.json, gen-report.json, _VERIFIED, _READY}
 ```
 
-The generator version is in `manifest.json`. `_READY` is written last, after an upload check (every file present with
-the manifest's size); it holds the SHA-256 of `manifest.json`, `pools.json` and `check.json`. Consumers wait for
-`_READY` and compare the manifest hash before loading. `gen-report.json` holds run facts (wall time, workers) that are
+The generator version is in `manifest.json`. `_VERIFIED` is written after an upload check (every file present with
+the manifest's size) and holds the SHA-256 of `manifest.json`; `_READY` is written when a campaign spec pins that
+manifest hash. Consumers wait for `_READY` and compare the manifest hash before loading. `gen-report.json` holds run facts (wall time, workers) that are
 not part of the dataset identity.
 
 The bucket is private, SSE-S3 or SSE-KMS, versioning on, tagged `Project=obench`. The generator and seed manifests make
-the dataset reproducible without the bucket: `obgen generate --seed-dir <seed> --tier M --seed <n>` rebuilds identical
-files.
+the dataset reproducible without the bucket: `obgen generate --seed-dir generator/seed/v3/u200 --tier M --seed 42`
+rebuilds identical files (section 10).
 
 ## 9. Time and cost to generate
 
-| Tier | Rows | Estimate | Host | $ | Basis |
-|---|---|---|---|---|---|
-| S | 20M | < 1 min | 16-vCPU host | < $0.1 | measured in the pilot: about 0.1M rows/s per worker (E6) |
-| M | 2B | 37 min incl. checks and upload (measured: generate 4 min 49 s, check 15.5 min, upload and verify 11 min) | 1 x `r8g.16xlarge` (60 workers; 32 for the check), 900 GB gp3 | ~$2 | measured (v0.2.0) |
-| L | 15B | 2-4 h incl. upload | 1 x `c7g.16xlarge` | ~$10 | same |
+Measured with v0.3.0 on one `r8g.24xlarge` (96 vCPU, 768 GiB, gp3 root volume), 90 generator workers; the check runs
+at most as many workers as fit in 90% of the available memory at 20 GiB each (33 on this host).
+
+| Step | XS | S | M |
+|---|---|---|---|
+| scrub both captures and build both seeds (incl. their upload) | 3 min 25 s, once for all tiers | | |
+| `obgen generate` | 10 s | 16 s | 4 min 5 s |
+| `obgen check` | 7 s | 31 s | 17 min 26 s |
+| upload and verify | under 10 s | under 10 s | 10 min 30 s |
+
+At the on-demand price of the host ($5.66/h in us-west-2) the whole regeneration (both seeds, XS, S, M and the G-15
+sample, without the pre-built OS-OPT bodies) takes about 40 minutes and costs about $4. Tier L (15B rows) is estimated at 2-4 h on the same host.
+
+## 10. Regenerating in a fresh account
+
+The scrubbed seed tables are committed (`generator/seed/v3/u200/` for tiers XS, S and M, `generator/seed/v3/u50/`
+for the G-15 sample, with `SHA256SUMS`), so no bucket of ours is needed:
+
+```bash
+# from a checkout, on any host with Python 3.10+ (tier M needs about 140 GB of disk and a 64+ vCPU host)
+python3 -m venv venv && venv/bin/pip install 'pyarrow==26.0.1' numpy
+cd generator && (cd seed/v3/u200 && sha256sum -c SHA256SUMS)
+../venv/bin/python -m obgen.cli generate --seed-dir seed/v3/u200 --out ../out/S --tier S --seed 42 --workers 16
+../venv/bin/python -m obgen.cli check --seed-dir seed/v3/u200 --dir ../out/S --workers 16
+sha256sum ../out/S/manifest.json      # equals the hash of samples/S.manifest.json
+```
+
+Byte identity needs the `pyarrow` version recorded in the manifest (`pyarrow`, 26.0.1). To build every
+tier into a bucket of the new account on a temporary builder host: `tools/regen/builder.py up` (a key pair, a security
+group, a role limited to the named buckets and one instance, all tagged; pass `--ssh-from <your address>/32` when it
+does not run on an EC2 host in that account), copy the checkout to the host, run
+`tools/regen/boot.sh` and then `SEED=repo PREBUILT=0 bash tools/regen/regen.sh <data bucket> <seed bucket> <workers>`,
+and finish with `tools/regen/builder.py down`, which fails unless every resource is verified gone. With `SEED=repo`
+the script starts from the committed seed tables instead of a stored capture.

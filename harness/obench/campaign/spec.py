@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 import yaml
 
-KINDS = ("adopt", "sweep", "round", "tune", "tuned_round", "repro", "experiment")
+KINDS = ("adopt", "sweep", "round", "tune", "tuned_round", "repro", "experiment", "quick")
 STACK_KINDS = ("sweep", "round", "tuned_round", "repro", "experiment")
 
 
@@ -26,6 +26,7 @@ class Job:
     params: dict = field(default_factory=dict)
     teardown: bool = True
     estimate_h: float = 16.0
+    post_plan: str | None = None      # a second conductor run on the same load after the job's plan (D-71)
 
 
 @dataclass
@@ -61,6 +62,17 @@ def load_spec(path: str) -> Spec:
                         loader_from=_as_list(j.get("loader_from")), scored=bool(j.get("scored", True)),
                         params=dict(j.get("params") or {}), teardown=bool(j.get("teardown", True)),
                         estimate_h=float(j.get("estimate_h", doc.get("estimate_h", 16)))))
+    # post_plan: {plan, kinds, estimate_h}: every job of those kinds runs the plan after its own (D-71); a job's
+    # `post_plan: null` opts out, its own `post_plan: <path>` overrides
+    pp = doc.get("post_plan") or {}
+    raw_jobs = {j["id"]: j for j in doc.get("jobs") or []}
+    for j in jobs:
+        own = raw_jobs[j.id].get("post_plan", "inherit")
+        if own == "inherit":
+            own = pp.get("plan") if pp and j.kind in (pp.get("kinds") or ["round", "repro", "tuned_round"]) else None
+        if own:
+            j.post_plan = own
+            j.estimate_h += float(pp.get("estimate_h", 4))
     ids = [j.id for j in jobs]
     if len(set(ids)) != len(ids):
         raise ValueError("duplicate job ids")

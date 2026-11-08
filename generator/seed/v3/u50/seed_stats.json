@@ -1,0 +1,1854 @@
+{
+ "bytes": {
+  "traces": 399517306,
+  "logs": 122575531,
+  "metrics": 34090898
+ },
+ "records": {
+  "spans": 394197,
+  "logs": 121018,
+  "metric_points_approx": 85453
+ },
+ "capture_window_s": 673.817855216,
+ "steady_window_s": 523.817855216,
+ "rates_per_s_steady": {
+  "spans": 651.4325477876095,
+  "logs": 198.22157447684586
+ },
+ "bytes_per_record_otlp_json": {
+  "spans": 1013.4965664375934,
+  "logs": 1012.8702424432729
+ },
+ "services": {
+  "spans": [
+   [
+    "frontend-proxy",
+    105120
+   ],
+   [
+    "frontend",
+    95708
+   ],
+   [
+    "flagd",
+    52365
+   ],
+   [
+    "frontend-web",
+    38177
+   ],
+   [
+    "product-catalog",
+    37642
+   ],
+   [
+    "cart",
+    15180
+   ],
+   [
+    "image-provider",
+    12972
+   ],
+   [
+    "load-generator",
+    11619
+   ],
+   [
+    "recommendation",
+    8336
+   ],
+   [
+    "checkout",
+    3898
+   ],
+   [
+    "currency",
+    3516
+   ],
+   [
+    "ad",
+    2637
+   ],
+   [
+    "quote",
+    2055
+   ],
+   [
+    "shipping",
+    1658
+   ],
+   [
+    "email",
+    1152
+   ],
+   [
+    "accounting",
+    869
+   ],
+   [
+    "payment",
+    582
+   ],
+   [
+    "fraud-detection",
+    579
+   ],
+   [
+    "telemetry-docs",
+    132
+   ]
+  ],
+  "logs": [
+   [
+    "frontend-proxy",
+    52688
+   ],
+   [
+    "product-catalog",
+    18823
+   ],
+   [
+    "frontend",
+    13366
+   ],
+   [
+    "load-generator",
+    10994
+   ],
+   [
+    "cart",
+    5886
+   ],
+   [
+    "recommendation",
+    5559
+   ],
+   [
+    "currency",
+    3518
+   ],
+   [
+    "otelcol-contrib",
+    2172
+   ],
+   [
+    "checkout",
+    1746
+   ],
+   [
+    "shipping",
+    1721
+   ],
+   [
+    "ad",
+    1282
+   ],
+   [
+    "kafka",
+    1129
+   ],
+   [
+    "quote",
+    685
+   ],
+   [
+    "payment",
+    577
+   ],
+   [
+    "accounting",
+    295
+   ],
+   [
+    "fraud-detection",
+    289
+   ],
+   [
+    "email",
+    288
+   ]
+  ]
+ },
+ "severity": [
+  [
+   "0",
+   45739
+  ],
+  [
+   "INFO",
+   39026
+  ],
+  [
+   "info",
+   13768
+  ],
+  [
+   "Information",
+   5296
+  ],
+  [
+   "error",
+   3
+  ]
+ ],
+ "body_templates": 2583,
+ "top_body_templates": [
+  [
+   "Product Found",
+   13212
+  ],
+  [
+   "API request completed",
+   11343
+  ],
+  [
+   "GetCartAsync called with userId={userId}",
+   3731
+  ],
+  [
+   "Found <n> products from database",
+   3113
+  ],
+  [
+   "conversion successful",
+   2335
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /images/opentelemetry-demo-logo.png HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTML, like Gecko) Headl",
+   1628
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /icons/Chevron.svg HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTML, like Gecko) HeadlessChrome/<n>.<n>",
+   1527
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /icons/CartIcon.svg?w=<n>&q=<n> HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTML, like Gecko) HeadlessC",
+   1372
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /images/products/RoofBinoculars.jpg HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTML, like Gecko) Headl",
+   1246
+  ],
+  [
+   "AddItemAsync called with userId={userId}, productId={productId}, quantity={quantity}",
+   1083
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /api/cart?sessionId=<uuid>&currencyCode=USD HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTML, like Geck",
+   1025
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /_next/static/chunks/<n>wl<n>nqxe<n>_t.js HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTML, like Gecko)",
+   1009
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /_next/static/chunks/<n>e<n>z<n>qjmeoq.js HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTML, like Gecko)",
+   1009
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /images/products/EclipsmartTravelRefractorTelescope.jpg HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTM",
+   905
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /images/products/SolarSystemColorImager.jpg HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTML, like Geck",
+   891
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /images/products/OpticalTubeAssembly.jpg HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTML, like Gecko) ",
+   890
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /images/products/TheCometBook.jpg HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTML, like Gecko) Headles",
+   890
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /images/products/StarsenseExplorer.jpg HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTML, like Gecko) He",
+   879
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /images/products/RedFlashlight.jpg HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTML, like Gecko) Headle",
+   875
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /images/products/SolarFilter.jpg HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTML, like Gecko) Headless",
+   874
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /images/products/NationalParkFoundationExplorascope.jpg HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTM",
+   864
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"GET /images/products/LensCleaningKit.jpg HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"Mozilla/<n> (X<n>; Linux x<n>_<n>) AppleWebKit/<n> (KHTML, like Gecko) Head",
+   857
+  ],
+  [
+   "Targeted ad request received for [binoculars]",
+   752
+  ],
+  [
+   "User viewing cart",
+   746
+  ],
+  [
+   "[<n>-<n>-<n>T<n>:<n>:<n>Z] \"POST /api/cart HTTP/<n>\" <n> - via_upstream - \"-\" <n> <n> <n> <n> \"-\" \"python-requests/<n>.<n>\" \"<uuid>\" \"frontend-proxy:<n>\" \"<n>.<n>:<n>\" frontend <n>.<n>:<n> <n>.<n>:<n>",
+   736
+  ]
+ ],
+ "span_names": 133,
+ "top_span_names": [
+  [
+   "frontend-proxy:GET",
+   49447
+  ],
+  [
+   "frontend-proxy:router frontend egress",
+   38223
+  ],
+  [
+   "flagd:resolveBoolean",
+   30558
+  ],
+  [
+   "frontend:GET",
+   24144
+  ],
+  [
+   "product-catalog:astronomy-db",
+   18821
+  ],
+  [
+   "frontend-web:resourceFetch",
+   17732
+  ],
+  [
+   "frontend-web:GET",
+   17246
+  ],
+  [
+   "flagd:flagd.evaluation.v2.Service/ResolveBoolean",
+   15279
+  ],
+  [
+   "product-catalog:oteldemo.ProductCatalogService/GetProduct",
+   15249
+  ],
+  [
+   "frontend:oteldemo.ProductCatalogService/GetProduct",
+   14740
+  ],
+  [
+   "frontend-proxy:router image-provider egress",
+   12773
+  ],
+  [
+   "image-provider:GET",
+   12773
+  ],
+  [
+   "cart:valkey-cart:6379",
+   8685
+  ],
+  [
+   "frontend:GET /api/recommendations",
+   5556
+  ],
+  [
+   "frontend:GET /api/cart",
+   5554
+  ],
+  [
+   "frontend:GET /api/products/[productId]/index",
+   5444
+  ],
+  [
+   "cart:POST /oteldemo.CartService/GetCart",
+   4326
+  ],
+  [
+   "frontend:oteldemo.CartService/GetCart",
+   4038
+  ],
+  [
+   "frontend:executing api route (pages) /api/cart",
+   4038
+  ],
+  [
+   "load-generator:GET",
+   3882
+  ],
+  [
+   "product-catalog:oteldemo.ProductCatalogService/ListProducts",
+   3572
+  ],
+  [
+   "frontend-proxy:POST",
+   3113
+  ],
+  [
+   "recommendation:oteldemo.ProductCatalogService/ListProducts",
+   2778
+  ],
+  [
+   "recommendation:oteldemo.RecommendationService/ListRecommendations",
+   2778
+  ],
+  [
+   "recommendation:get_product_list",
+   2778
+  ],
+  [
+   "frontend:executing api route (pages) /api/recommendations",
+   2778
+  ],
+  [
+   "frontend:oteldemo.RecommendationService/ListRecommendations",
+   2778
+  ],
+  [
+   "currency:oteldemo.CurrencyService/Convert",
+   2734
+  ],
+  [
+   "frontend:executing api route (pages) /api/products/[productId]/index",
+   2722
+  ],
+  [
+   "frontend:GET /api/data",
+   2558
+  ],
+  [
+   "frontend:POST /api/cart",
+   2522
+  ],
+  [
+   "load-generator:POST",
+   2332
+  ],
+  [
+   "frontend:oteldemo.CurrencyService/Convert",
+   1937
+  ],
+  [
+   "frontend:GET /api/products/index",
+   1588
+  ],
+  [
+   "frontend-proxy:router flagservice egress",
+   1564
+  ],
+  [
+   "frontend:GET /api/currency",
+   1564
+  ],
+  [
+   "flagd:resolveAll",
+   1564
+  ],
+  [
+   "load-generator:user_browse_product",
+   1460
+  ],
+  [
+   "ad:oteldemo.AdService/GetAds",
+   1279
+  ],
+  [
+   "frontend:executing api route (pages) /api/data",
+   1279
+  ]
+ ],
+ "span_kinds": [
+  [
+   "Server",
+   187671
+  ],
+  [
+   "Client",
+   139706
+  ],
+  [
+   "Internal",
+   65667
+  ],
+  [
+   "Consumer",
+   865
+  ],
+  [
+   "Producer",
+   288
+  ]
+ ],
+ "status": [
+  [
+   "Unset",
+   390264
+  ],
+  [
+   "Ok",
+   3516
+  ],
+  [
+   "Error",
+   417
+  ]
+ ],
+ "traces_total": 71102,
+ "traces_kept": 61609,
+ "spans_per_trace_hist": [
+  [
+   1,
+   1978
+  ],
+  [
+   2,
+   578
+  ],
+  [
+   3,
+   38318
+  ],
+  [
+   4,
+   8404
+  ],
+  [
+   5,
+   651
+  ],
+  [
+   6,
+   732
+  ],
+  [
+   7,
+   65
+  ],
+  [
+   8,
+   873
+  ],
+  [
+   9,
+   3298
+  ],
+  [
+   10,
+   1632
+  ],
+  [
+   12,
+   346
+  ],
+  [
+   13,
+   367
+  ],
+  [
+   14,
+   754
+  ],
+  [
+   16,
+   8
+  ],
+  [
+   23,
+   58
+  ],
+  [
+   24,
+   2257
+  ],
+  [
+   25,
+   659
+  ],
+  [
+   26,
+   1
+  ],
+  [
+   27,
+   22
+  ],
+  [
+   28,
+   30
+  ],
+  [
+   29,
+   1
+  ],
+  [
+   30,
+   2
+  ],
+  [
+   31,
+   2
+  ],
+  [
+   32,
+   331
+  ],
+  [
+   60,
+   1
+  ],
+  [
+   73,
+   126
+  ],
+  [
+   97,
+   5
+  ],
+  [
+   105,
+   35
+  ],
+  [
+   121,
+   1
+  ],
+  [
+   129,
+   10
+  ],
+  [
+   137,
+   30
+  ],
+  [
+   145,
+   1
+  ],
+  [
+   153,
+   5
+  ],
+  [
+   161,
+   12
+  ],
+  [
+   169,
+   16
+  ]
+ ],
+ "trace_depth_hist": [
+  [
+   1,
+   1978
+  ],
+  [
+   2,
+   1496
+  ],
+  [
+   3,
+   38079
+  ],
+  [
+   4,
+   8403
+  ],
+  [
+   5,
+   1338
+  ],
+  [
+   6,
+   45
+  ],
+  [
+   7,
+   204
+  ],
+  [
+   8,
+   734
+  ],
+  [
+   9,
+   3990
+  ],
+  [
+   10,
+   2338
+  ],
+  [
+   11,
+   30
+  ],
+  [
+   12,
+   2348
+  ],
+  [
+   13,
+   385
+  ],
+  [
+   16,
+   241
+  ]
+ ],
+ "logs_linked": 100653,
+ "logs_standalone": 3179,
+ "span_attr_keys": {
+  "canceled": {
+   "occurrences": 782,
+   "distinct": 1
+  },
+  "client.address": {
+   "occurrences": 39965,
+   "distinct": 4
+  },
+  "code.file.path": {
+   "occurrences": 1370,
+   "distinct": 2
+  },
+  "code.function": {
+   "occurrences": 1221,
+   "distinct": 1
+  },
+  "code.function.name": {
+   "occurrences": 1370,
+   "distinct": 2
+  },
+  "code.line.number": {
+   "occurrences": 1370,
+   "distinct": 2
+  },
+  "code.namespace": {
+   "occurrences": 1221,
+   "distinct": 1
+  },
+  "component": {
+   "occurrences": 105120,
+   "distinct": 1
+  },
+  "db.namespace": {
+   "occurrences": 290,
+   "distinct": 1
+  },
+  "db.npgsql.connection_id": {
+   "occurrences": 290,
+   "distinct": 2
+  },
+  "db.npgsql.data_source": {
+   "occurrences": 290,
+   "distinct": 1
+  },
+  "db.query.text": {
+   "occurrences": 19109,
+   "distinct": 6
+  },
+  "db.redis.database_index": {
+   "occurrences": 8685,
+   "distinct": 1
+  },
+  "db.statement": {
+   "occurrences": 8685,
+   "distinct": 3353
+  },
+  "db.system": {
+   "occurrences": 8685,
+   "distinct": 1
+  },
+  "db.system.name": {
+   "occurrences": 19111,
+   "distinct": 1
+  },
+  "demo.ad.category": {
+   "occurrences": 1706,
+   "distinct": 7
+  },
+  "demo.ad.context_keys": {
+   "occurrences": 1279,
+   "distinct": 7
+  },
+  "demo.ad.context_keys.count": {
+   "occurrences": 1279,
+   "distinct": 2
+  },
+  "demo.ad.count": {
+   "occurrences": 2630,
+   "distinct": 4
+  },
+  "demo.ad.request_type": {
+   "occurrences": 1279,
+   "distinct": 2
+  },
+  "demo.ad.response_type": {
+   "occurrences": 1279,
+   "distinct": 2
+  },
+  "demo.cart.items.count": {
+   "occurrences": 4751,
+   "distinct": 28
+  },
+  "demo.exchange.from": {
+   "occurrences": 2734,
+   "distinct": 1
+  },
+  "demo.exchange.to": {
+   "occurrences": 2734,
+   "distinct": 3
+  },
+  "demo.feature_flag.recommendation_cache": {
+   "occurrences": 2778,
+   "distinct": 1
+  },
+  "demo.order.amount": {
+   "occurrences": 288,
+   "distinct": 207
+  },
+  "demo.order.id": {
+   "occurrences": 864,
+   "distinct": 288
+  },
+  "demo.order.items.count": {
+   "occurrences": 576,
+   "distinct": 4
+  },
+  "demo.payment.amount": {
+   "occurrences": 288,
+   "distinct": 207
+  },
+  "demo.payment.card_type": {
+   "occurrences": 288,
+   "distinct": 1
+  },
+  "demo.payment.card_valid": {
+   "occurrences": 288,
+   "distinct": 1
+  },
+  "demo.payment.charged": {
+   "occurrences": 288,
+   "distinct": 1
+  },
+  "demo.product.count": {
+   "occurrences": 6350,
+   "distinct": 1
+  },
+  "demo.product.filtered.count": {
+   "occurrences": 2778,
+   "distinct": 2
+  },
+  "demo.product.filtered.list": {
+   "occurrences": 2778,
+   "distinct": 2626
+  },
+  "demo.product.id": {
+   "occurrences": 19268,
+   "distinct": 10
+  },
+  "demo.product.name": {
+   "occurrences": 15249,
+   "distinct": 10
+  },
+  "demo.product.quantity": {
+   "occurrences": 2126,
+   "distinct": 6
+  },
+  "demo.product.recommended.count": {
+   "occurrences": 2778,
+   "distinct": 1
+  },
+  "demo.shipping.amount": {
+   "occurrences": 576,
+   "distinct": 40
+  },
+  "demo.shipping.cost.total": {
+   "occurrences": 685,
+   "distinct": 26
+  },
+  "demo.shipping.quote.cost.total": {
+   "occurrences": 685,
+   "distinct": 26
+  },
+  "demo.shipping.quote.items_count": {
+   "occurrences": 685,
+   "distinct": 26
+  },
+  "demo.shipping.tracking.id": {
+   "occurrences": 288,
+   "distinct": 288
+  },
+  "demo.synthetic_request": {
+   "occurrences": 17690,
+   "distinct": 1
+  },
+  "demo.user_context.loyalty_level": {
+   "occurrences": 288,
+   "distinct": 4
+  },
+  "demo.user_context.selected_currency": {
+   "occurrences": 288,
+   "distinct": 2
+  },
+  "downstream_cluster": {
+   "occurrences": 52560,
+   "distinct": 1
+  },
+  "enduser.id": {
+   "occurrences": 38971,
+   "distinct": 782
+  },
+  "event_type": {
+   "occurrences": 1191,
+   "distinct": 1
+  },
+  "exemplar": {
+   "occurrences": 319,
+   "distinct": 1
+  },
+  "feature_flag.count": {
+   "occurrences": 782,
+   "distinct": 1
+  },
+  "feature_flag.key": {
+   "occurrences": 15900,
+   "distinct": 14
+  },
+  "feature_flag.provider.name": {
+   "occurrences": 15896,
+   "distinct": 1
+  },
+  "feature_flag.provider_name": {
+   "occurrences": 4,
+   "distinct": 1
+  },
+  "feature_flag.result.variant": {
+   "occurrences": 15896,
+   "distinct": 1
+  },
+  "feature_flag.source": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "gen_ai.input.messages": {
+   "occurrences": 409,
+   "distinct": 3
+  },
+  "grpc.error_message": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "grpc.error_name": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "grpc.method": {
+   "occurrences": 5875,
+   "distinct": 3
+  },
+  "grpc.status_code": {
+   "occurrences": 5875,
+   "distinct": 1
+  },
+  "guid:x-request-id": {
+   "occurrences": 52560,
+   "distinct": 52560
+  },
+  "http.flavor": {
+   "occurrences": 13104,
+   "distinct": 1
+  },
+  "http.method": {
+   "occurrences": 85956,
+   "distinct": 2
+  },
+  "http.protocol": {
+   "occurrences": 105120,
+   "distinct": 1
+  },
+  "http.request.body.size": {
+   "occurrences": 2428,
+   "distinct": 58
+  },
+  "http.request.method": {
+   "occurrences": 66759,
+   "distinct": 2
+  },
+  "http.request.method_original": {
+   "occurrences": 397,
+   "distinct": 1
+  },
+  "http.request_content_length": {
+   "occurrences": 13104,
+   "distinct": 1
+  },
+  "http.response.body.size": {
+   "occurrences": 1455,
+   "distinct": 2
+  },
+  "http.response.status_code": {
+   "occurrences": 66759,
+   "distinct": 3
+  },
+  "http.response_content_length": {
+   "occurrences": 31618,
+   "distinct": 72
+  },
+  "http.response_content_length_uncompressed": {
+   "occurrences": 13667,
+   "distinct": 40
+  },
+  "http.route": {
+   "occurrences": 36176,
+   "distinct": 18
+  },
+  "http.scheme": {
+   "occurrences": 13104,
+   "distinct": 1
+  },
+  "http.status_code": {
+   "occurrences": 151183,
+   "distinct": 2
+  },
+  "http.target": {
+   "occurrences": 27182,
+   "distinct": 3948
+  },
+  "http.url": {
+   "occurrences": 58774,
+   "distinct": 3986
+  },
+  "http.user_agent": {
+   "occurrences": 13104,
+   "distinct": 3
+  },
+  "kafka.record.queue_time_ms": {
+   "occurrences": 288,
+   "distinct": 9
+  },
+  "messaging.batch.message_count": {
+   "occurrences": 288,
+   "distinct": 1
+  },
+  "messaging.client_id": {
+   "occurrences": 865,
+   "distinct": 2
+  },
+  "messaging.destination.name": {
+   "occurrences": 1153,
+   "distinct": 1
+  },
+  "messaging.destination.partition.id": {
+   "occurrences": 288,
+   "distinct": 1
+  },
+  "messaging.kafka.consumer.group": {
+   "occurrences": 865,
+   "distinct": 2
+  },
+  "messaging.kafka.destination.partition": {
+   "occurrences": 577,
+   "distinct": 1
+  },
+  "messaging.kafka.message.offset": {
+   "occurrences": 865,
+   "distinct": 289
+  },
+  "messaging.kafka.producer.duration_ms": {
+   "occurrences": 288,
+   "distinct": 2
+  },
+  "messaging.kafka.producer.success": {
+   "occurrences": 288,
+   "distinct": 1
+  },
+  "messaging.message.body.size": {
+   "occurrences": 288,
+   "distinct": 81
+  },
+  "messaging.operation": {
+   "occurrences": 1153,
+   "distinct": 3
+  },
+  "messaging.system": {
+   "occurrences": 1153,
+   "distinct": 1
+  },
+  "net.host.ip": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "net.host.name": {
+   "occurrences": 13104,
+   "distinct": 1
+  },
+  "net.host.port": {
+   "occurrences": 13105,
+   "distinct": 3
+  },
+  "net.peer.ip": {
+   "occurrences": 2779,
+   "distinct": 2
+  },
+  "net.peer.name": {
+   "occurrences": 4,
+   "distinct": 2
+  },
+  "net.peer.port": {
+   "occurrences": 2782,
+   "distinct": 2
+  },
+  "net.sock.peer.addr": {
+   "occurrences": 13104,
+   "distinct": 3
+  },
+  "net.sock.peer.port": {
+   "occurrences": 13104,
+   "distinct": 328
+  },
+  "net.transport": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "network.local.address": {
+   "occurrences": 18,
+   "distinct": 1
+  },
+  "network.local.port": {
+   "occurrences": 18,
+   "distinct": 18
+  },
+  "network.peer.address": {
+   "occurrences": 40692,
+   "distinct": 11
+  },
+  "network.peer.port": {
+   "occurrences": 40674,
+   "distinct": 684
+  },
+  "network.protocol.version": {
+   "occurrences": 47699,
+   "distinct": 2
+  },
+  "network.transport": {
+   "occurrences": 306,
+   "distinct": 1
+  },
+  "network.type": {
+   "occurrences": 1285,
+   "distinct": 1
+  },
+  "next.route": {
+   "occurrences": 16078,
+   "distinct": 10
+  },
+  "next.rsc": {
+   "occurrences": 14078,
+   "distinct": 1
+  },
+  "next.span_category": {
+   "occurrences": 29156,
+   "distinct": 1
+  },
+  "next.span_name": {
+   "occurrences": 29156,
+   "distinct": 22
+  },
+  "next.span_type": {
+   "occurrences": 29156,
+   "distinct": 4
+  },
+  "node_id": {
+   "occurrences": 52560,
+   "distinct": 1
+  },
+  "original_span_name": {
+   "occurrences": 148272,
+   "distinct": 36
+  },
+  "peer.address": {
+   "occurrences": 105120,
+   "distinct": 5
+  },
+  "peer.ipv4": {
+   "occurrences": 20,
+   "distinct": 9
+  },
+  "peer.service": {
+   "occurrences": 288,
+   "distinct": 1
+  },
+  "request_size": {
+   "occurrences": 52560,
+   "distinct": 14
+  },
+  "response_flags": {
+   "occurrences": 105120,
+   "distinct": 2
+  },
+  "response_size": {
+   "occurrences": 52560,
+   "distinct": 724
+  },
+  "rpc.grpc.status_code": {
+   "occurrences": 35681,
+   "distinct": 2
+  },
+  "rpc.method": {
+   "occurrences": 77604,
+   "distinct": 25
+  },
+  "rpc.response.status_code": {
+   "occurrences": 25105,
+   "distinct": 1
+  },
+  "rpc.service": {
+   "occurrences": 52499,
+   "distinct": 9
+  },
+  "rpc.system": {
+   "occurrences": 52499,
+   "distinct": 2
+  },
+  "rpc.system.name": {
+   "occurrences": 25105,
+   "distinct": 1
+  },
+  "rpc.user_agent": {
+   "occurrences": 2778,
+   "distinct": 1
+  },
+  "server.address": {
+   "occurrences": 145344,
+   "distinct": 21
+  },
+  "server.port": {
+   "occurrences": 125945,
+   "distinct": 14
+  },
+  "session.id": {
+   "occurrences": 39456,
+   "distinct": 827
+  },
+  "sinatra.template_name": {
+   "occurrences": 576,
+   "distinct": 2
+  },
+  "target_element": {
+   "occurrences": 1191,
+   "distinct": 2
+  },
+  "target_xpath": {
+   "occurrences": 1191,
+   "distinct": 3
+  },
+  "thread.id": {
+   "occurrences": 3216,
+   "distinct": 9
+  },
+  "thread.name": {
+   "occurrences": 3216,
+   "distinct": 8
+  },
+  "upstream_address": {
+   "occurrences": 52560,
+   "distinct": 3
+  },
+  "upstream_cluster": {
+   "occurrences": 105120,
+   "distinct": 3
+  },
+  "upstream_cluster.name": {
+   "occurrences": 105120,
+   "distinct": 3
+  },
+  "url.full": {
+   "occurrences": 41118,
+   "distinct": 3928
+  },
+  "url.path": {
+   "occurrences": 47210,
+   "distinct": 56
+  },
+  "url.query": {
+   "occurrences": 11127,
+   "distinct": 3919
+  },
+  "url.scheme": {
+   "occurrences": 47210,
+   "distinct": 1
+  },
+  "user.id": {
+   "occurrences": 7317,
+   "distinct": 1375
+  },
+  "user_agent": {
+   "occurrences": 52560,
+   "distinct": 3
+  },
+  "user_agent.original": {
+   "occurrences": 54206,
+   "distinct": 7
+  },
+  "user_agent.synthetic.type": {
+   "occurrences": 576,
+   "distinct": 1
+  },
+  "zone": {
+   "occurrences": 52560,
+   "distinct": 1
+  }
+ },
+ "log_attr_keys": {
+  "@OrderResult": {
+   "occurrences": 288,
+   "distinct": 288
+  },
+  "ContentRoot": {
+   "occurrences": 2,
+   "distinct": 2
+  },
+  "EnvName": {
+   "occurrences": 2,
+   "distinct": 1
+  },
+  "NumCPU": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "State": {
+   "occurrences": 2,
+   "distinct": 2
+  },
+  "Version": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "addr": {
+   "occurrences": 14,
+   "distinct": 2
+  },
+  "address": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "amount": {
+   "occurrences": 288,
+   "distinct": 207
+  },
+  "broker": {
+   "occurrences": 13,
+   "distinct": 2
+  },
+  "cardType": {
+   "occurrences": 288,
+   "distinct": 1
+  },
+  "cents": {
+   "occurrences": 685,
+   "distinct": 26
+  },
+  "check_interval": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "code.file.path": {
+   "occurrences": 8326,
+   "distinct": 19
+  },
+  "code.function.name": {
+   "occurrences": 8326,
+   "distinct": 40
+  },
+  "code.line.number": {
+   "occurrences": 8326,
+   "distinct": 45
+  },
+  "context": {
+   "occurrences": 685,
+   "distinct": 26
+  },
+  "context.total": {
+   "occurrences": 685,
+   "distinct": 26
+  },
+  "currency.from": {
+   "occurrences": 2734,
+   "distinct": 1
+  },
+  "currency.to": {
+   "occurrences": 2734,
+   "distinct": 3
+  },
+  "data points": {
+   "occurrences": 479,
+   "distinct": 61
+  },
+  "demo.order.amount": {
+   "occurrences": 288,
+   "distinct": 207
+  },
+  "demo.order.id": {
+   "occurrences": 864,
+   "distinct": 288
+  },
+  "demo.order.items.count": {
+   "occurrences": 288,
+   "distinct": 4
+  },
+  "demo.product.id": {
+   "occurrences": 15249,
+   "distinct": 10
+  },
+  "demo.product.name": {
+   "occurrences": 15249,
+   "distinct": 10
+  },
+  "demo.shipping.amount": {
+   "occurrences": 288,
+   "distinct": 40
+  },
+  "demo.shipping.tracking.id": {
+   "occurrences": 288,
+   "distinct": 288
+  },
+  "destination.address": {
+   "occurrences": 52688,
+   "distinct": 4
+  },
+  "dollars": {
+   "occurrences": 685,
+   "distinct": 26
+  },
+  "endpoint": {
+   "occurrences": 2,
+   "distinct": 2
+  },
+  "err": {
+   "occurrences": 13,
+   "distinct": 2
+  },
+  "event.name": {
+   "occurrences": 52688,
+   "distinct": 1
+  },
+  "exception.message": {
+   "occurrences": 14,
+   "distinct": 12
+  },
+  "exception.stacktrace": {
+   "occurrences": 14,
+   "distinct": 6
+  },
+  "exception.type": {
+   "occurrences": 14,
+   "distinct": 5
+  },
+  "feature_flag_key": {
+   "occurrences": 38,
+   "distinct": 1
+  },
+  "feature_flag_provider_name": {
+   "occurrences": 38,
+   "distinct": 1
+  },
+  "feature_flag_variant": {
+   "occurrences": 38,
+   "distinct": 1
+  },
+  "http": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "http.request.method": {
+   "occurrences": 13078,
+   "distinct": 2
+  },
+  "http.response.status_code": {
+   "occurrences": 13078,
+   "distinct": 1
+  },
+  "https": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "lastFourDigits": {
+   "occurrences": 288,
+   "distinct": 9
+  },
+  "limit_mib": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "limit_percentage": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "log records": {
+   "occurrences": 784,
+   "distinct": 39
+  },
+  "loyalty_level": {
+   "occurrences": 288,
+   "distinct": 4
+  },
+  "metrics": {
+   "occurrences": 479,
+   "distinct": 49
+  },
+  "name": {
+   "occurrences": 2,
+   "distinct": 2
+  },
+  "otelServiceName": {
+   "occurrences": 16553,
+   "distinct": 2
+  },
+  "otelSpanID": {
+   "occurrences": 16553,
+   "distinct": 8138
+  },
+  "otelTraceID": {
+   "occurrences": 16553,
+   "distinct": 7145
+  },
+  "otelTraceSampled": {
+   "occurrences": 16553,
+   "distinct": 2
+  },
+  "productId": {
+   "occurrences": 1261,
+   "distinct": 10
+  },
+  "products": {
+   "occurrences": 3572,
+   "distinct": 1
+  },
+  "quantity": {
+   "occurrences": 1261,
+   "distinct": 6
+  },
+  "quote_service_addr": {
+   "occurrences": 685,
+   "distinct": 1
+  },
+  "reason": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "resource": {
+   "occurrences": 4,
+   "distinct": 1
+  },
+  "resource logs": {
+   "occurrences": 784,
+   "distinct": 1
+  },
+  "resource metrics": {
+   "occurrences": 479,
+   "distinct": 18
+  },
+  "resource spans": {
+   "occurrences": 859,
+   "distinct": 1
+  },
+  "scraper": {
+   "occurrences": 10,
+   "distinct": 4
+  },
+  "server.address": {
+   "occurrences": 52689,
+   "distinct": 3
+  },
+  "servers": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "service.name": {
+   "occurrences": 577,
+   "distinct": 1
+  },
+  "source.address": {
+   "occurrences": 52688,
+   "distinct": 3
+  },
+  "spans": {
+   "occurrences": 859,
+   "distinct": 91
+  },
+  "spike_limit_mib": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "spike_limit_percentage": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "total_memory_mib": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "tracking_id": {
+   "occurrences": 288,
+   "distinct": 288
+  },
+  "transactionId": {
+   "occurrences": 288,
+   "distinct": 288
+  },
+  "transaction_id": {
+   "occurrences": 288,
+   "distinct": 288
+  },
+  "upstream.cluster": {
+   "occurrences": 52688,
+   "distinct": 4
+  },
+  "upstream.host": {
+   "occurrences": 52688,
+   "distinct": 4
+  },
+  "url.full": {
+   "occurrences": 52688,
+   "distinct": 3985
+  },
+  "url.path": {
+   "occurrences": 65766,
+   "distinct": 3989
+  },
+  "url.query": {
+   "occurrences": 52688,
+   "distinct": 1
+  },
+  "url.template": {
+   "occurrences": 52688,
+   "distinct": 1
+  },
+  "urls": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "userId": {
+   "occurrences": 5875,
+   "distinct": 1375
+  },
+  "user_agent.original": {
+   "occurrences": 52688,
+   "distinct": 4
+  },
+  "user_currency": {
+   "occurrences": 288,
+   "distinct": 2
+  },
+  "user_id": {
+   "occurrences": 288,
+   "distinct": 288
+  },
+  "values": {
+   "occurrences": 2,
+   "distinct": 2
+  }
+ },
+ "resource_attr_keys": {
+  "browser.language": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "cloud.account.id": {
+   "occurrences": 2,
+   "distinct": 1
+  },
+  "cloud.availability_zone": {
+   "occurrences": 2,
+   "distinct": 1
+  },
+  "cloud.platform": {
+   "occurrences": 2,
+   "distinct": 1
+  },
+  "cloud.provider": {
+   "occurrences": 2,
+   "distinct": 1
+  },
+  "cloud.region": {
+   "occurrences": 2,
+   "distinct": 1
+  },
+  "cluster_name": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "container.id": {
+   "occurrences": 9,
+   "distinct": 1
+  },
+  "host.arch": {
+   "occurrences": 25,
+   "distinct": 1
+  },
+  "host.cpu.cache.l2.size": {
+   "occurrences": 25,
+   "distinct": 1
+  },
+  "host.cpu.family": {
+   "occurrences": 25,
+   "distinct": 1
+  },
+  "host.cpu.model.id": {
+   "occurrences": 25,
+   "distinct": 1
+  },
+  "host.cpu.model.name": {
+   "occurrences": 25,
+   "distinct": 1
+  },
+  "host.cpu.stepping": {
+   "occurrences": 25,
+   "distinct": 1
+  },
+  "host.cpu.vendor.id": {
+   "occurrences": 25,
+   "distinct": 1
+  },
+  "host.id": {
+   "occurrences": 2,
+   "distinct": 1
+  },
+  "host.name": {
+   "occurrences": 25,
+   "distinct": 1
+  },
+  "host.type": {
+   "occurrences": 2,
+   "distinct": 1
+  },
+  "log_name": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "node_name": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "os.build_id": {
+   "occurrences": 2,
+   "distinct": 1
+  },
+  "os.description": {
+   "occurrences": 25,
+   "distinct": 1
+  },
+  "os.name": {
+   "occurrences": 3,
+   "distinct": 2
+  },
+  "os.type": {
+   "occurrences": 25,
+   "distinct": 1
+  },
+  "os.version": {
+   "occurrences": 8,
+   "distinct": 3
+  },
+  "process.args_count": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "process.command": {
+   "occurrences": 4,
+   "distinct": 4
+  },
+  "process.command_args": {
+   "occurrences": 5,
+   "distinct": 5
+  },
+  "process.command_line": {
+   "occurrences": 2,
+   "distinct": 2
+  },
+  "process.creation.time": {
+   "occurrences": 2,
+   "distinct": 1
+  },
+  "process.executable.name": {
+   "occurrences": 3,
+   "distinct": 2
+  },
+  "process.executable.path": {
+   "occurrences": 7,
+   "distinct": 5
+  },
+  "process.owner": {
+   "occurrences": 6,
+   "distinct": 3
+  },
+  "process.pid": {
+   "occurrences": 11,
+   "distinct": 1
+  },
+  "process.runtime.description": {
+   "occurrences": 10,
+   "distinct": 8
+  },
+  "process.runtime.name": {
+   "occurrences": 11,
+   "distinct": 7
+  },
+  "process.runtime.version": {
+   "occurrences": 12,
+   "distinct": 11
+  },
+  "service.criticality": {
+   "occurrences": 20,
+   "distinct": 4
+  },
+  "service.instance.id": {
+   "occurrences": 10,
+   "distinct": 9
+  },
+  "service.name": {
+   "occurrences": 25,
+   "distinct": 21
+  },
+  "service.namespace": {
+   "occurrences": 21,
+   "distinct": 1
+  },
+  "service.version": {
+   "occurrences": 21,
+   "distinct": 2
+  },
+  "telemetry.auto.version": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "telemetry.distro.name": {
+   "occurrences": 6,
+   "distinct": 3
+  },
+  "telemetry.distro.version": {
+   "occurrences": 6,
+   "distinct": 3
+  },
+  "telemetry.sdk.language": {
+   "occurrences": 20,
+   "distinct": 9
+  },
+  "telemetry.sdk.name": {
+   "occurrences": 20,
+   "distinct": 2
+  },
+  "telemetry.sdk.version": {
+   "occurrences": 20,
+   "distinct": 13
+  },
+  "user_agent.original": {
+   "occurrences": 1,
+   "distinct": 1
+  },
+  "zone_name": {
+   "occurrences": 1,
+   "distinct": 1
+  }
+ }
+}

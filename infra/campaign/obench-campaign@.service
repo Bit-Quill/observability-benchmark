@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# One campaign engine per campaign (D-73): /opt/obench-campaign/instances/<campaign>/instance.env sets SPEC, BINDINGS
+# and POLL_S. Install: sudo cp obench-campaign@.service /etc/systemd/system/ && sudo systemctl daemon-reload &&
+# sudo systemctl enable --now obench-campaign@<campaign>
+[Unit]
+Description=obench campaign engine (%i)
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=ubuntu
+EnvironmentFile=/opt/obench-campaign/instances/%i/instance.env
+WorkingDirectory=/opt/obench-campaign/src/harness
+Environment=PATH=/opt/obench-campaign/venv/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/obench-campaign/venv/bin/python -m obench.cli campaign run --spec ${SPEC} --bindings ${BINDINGS} --poll-s ${POLL_S}
+Restart=on-failure
+RestartSec=30
+KillMode=process
+StandardOutput=append:/opt/obench-campaign/instances/%i/engine.log
+StandardError=append:/opt/obench-campaign/instances/%i/engine.log
+[Install]
+WantedBy=multi-user.target

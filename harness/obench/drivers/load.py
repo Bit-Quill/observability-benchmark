@@ -45,13 +45,26 @@ def _capacity(ctx, p, weights):
 
 
 def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
+    from .olproc import procs_for, run_open_loop_mp
     warm, meas = ctx.scale(p.get("warmup_s", 60)), ctx.scale(p.get("measure_s", 180))
     items = poisson_items(ctx, weights, rate, meas, warm, rc, step, ctx.seed("arrivals", step, seed_salt))
     shift = len(ctx.rq.rows)
-    info = run_open_loop(ctx, be, items, float(p.get("timeout_s", 30)), int(p.get("workers", 256)), warm + meas)
-    s = step_stats(ctx.rq.rows[shift:], step, meas)
-    s.update(offered_rps=rate, max_inflight=info["max_inflight"],
-             lag_p99_ms=float(np.percentile(info["lateness_ms"], 99)) if info["lateness_ms"] else 0.0)
+    n = procs_for(rate, p)
+    info = run_open_loop_mp(ctx, be, items, float(p.get("timeout_s", 30)), int(p.get("workers", 256)), warm + meas, n)
+    rows = ctx.rq.rows[shift:]
+    s = step_stats(rows, step, meas)
+    meas_rows = [r for r in rows if r["step"] == step and r["purpose"] != "warmup" and r["t_sched_ns"] is not None]
+    lag = [(r["t_start_ns"] - r["t_sched_ns"]) / 1e6 for r in meas_rows]
+    off = ctx.clock.now_ns() / 1e9 - ctx.clock.wall_s()           # monotonic -> wall seconds
+    # lag_p99_ms: the client's own scheduling lag (timer wake-up minus send time); queue_lag_p99_ms adds the wait
+    # for a free in-flight slot, which grows when the system answers slowly (backpressure, not a client limit)
+    sl = info.get("sched_lag_ms")
+    s.update(offered_rps=rate, max_inflight=info["max_inflight"], inflight_cap=info.get("inflight_cap"),
+             procs=info.get("procs", 1), clients=info.get("clients"),
+             lag_p99_ms=float(np.percentile(sl, 99)) if sl else (float(np.percentile(lag, 99)) if lag else 0.0),
+             queue_lag_p99_ms=float(np.percentile(lag, 99)) if lag else 0.0,
+             t0_wall=(min(r["t_sched_ns"] for r in meas_rows) / 1e9 - off) if meas_rows else None,
+             t1_wall=(max(r["t_end_ns"] for r in meas_rows) / 1e9 - off) if meas_rows else None)
     return s
 
 
