@@ -13,8 +13,11 @@ pins:
   types: {os: or2.xlarge.search, ch: r8g.xlarge, client: c7g.2xlarge}
 dataset:
   tier: S
-  tiers: {S: datasets/S/42, XS: datasets/XS/42}   # TC-SCL-01 in the smoke plan loads tier XS
-  manifest_sha256: 5e2f5a4ef35f3f7b81307edfef088c1aa2f893b16f82259f4f56340735f57dc6
+  tiers: {S: datasets/v3/S/42, XS: datasets/v3/XS/42}   # TC-SCL-01 in the smoke plan loads tier XS
+  manifest_sha256: 9fd4e319d41d6100320ef8e6aaf7e209d5483d2dfc3f0afe00a655859f5840ea
+  samples:                         # the COMPAT G-15 template re-test reads samples/XS-sortbug-repro
+    XS-sortbug-repro: {prefix: samples/XS-sortbug-repro, source: datasets/v3/XS/42,
+                       manifest_sha256: 3fd4e840d914c39f9caf5d0a1273b0b6d063bf1e887bdf774166436e22226aeb}
 
 jobs:
   - {id: smoke, kind: round, stack: S1, plan: plans/smoke-S.yaml, round: 1, estimate_h: 2}

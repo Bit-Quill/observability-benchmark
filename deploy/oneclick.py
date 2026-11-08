@@ -201,7 +201,8 @@ class Env:
                          HOME, HOME, shlex.quote(src), base["DataBucket"], pfx.strip("/"),
                          ("--pinned " + pinned) if pinned else "", HOME, t, HOME, t))
         for name, smp in (ds.get("samples") or {}).items():     # small datasets the plans read (e.g. COMPAT G-15)
-            src = "%s/%s/" % (self.a.dataset_root.rstrip("/"), smp["prefix"].strip("/"))
+            # `source` (optional) is where the sample is read from when it differs from where the plans read it
+            src = "%s/%s/" % (self.a.dataset_root.rstrip("/"), (smp.get("source") or smp["prefix"]).strip("/"))
             self.ssh(ip, "cd %s/src/harness && %s/venv/bin/python -m obench.campaign.dscopy --src %s --dst s3://%s/%s/ "
                          "--pinned %s > %s/logs/dscopy-%s.log 2>&1; rc=$?; tail -3 %s/logs/dscopy-%s.log; exit $rc" % (
                              HOME, HOME, shlex.quote(src), base["DataBucket"], smp["prefix"].strip("/"),
