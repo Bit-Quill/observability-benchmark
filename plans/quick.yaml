@@ -4,8 +4,8 @@
 # `budget_s` is each test's time budget (one value, or one per tier); a unit that runs longer than `budget_factor` x
 # its budget fails and the run continues. Each budget is at least 1.2 x the longest unit of that test (any system,
 # either tier) in quick runs 13-23 of 2026-11-08, rounded up to 5 s; budgets that already had that margin are kept.
-# A unit's time includes the G-04 settle wait before it (ClickHouse background merges after earlier inserts, up to
-# about 25 s in those runs), which is why the short tests have the widest margins.
+# A unit's time includes the G-04 settle wait before it (ClickHouse background merges after earlier inserts), which
+# is why the short tests have the widest margins.
 # Gates that need full-size data are reported as not applicable (quick_na below).
 schema: obench-plan/1
 extends: smoke-S.yaml

@@ -101,9 +101,10 @@ def test_c_cap_not_full_is_unchanged(tmp_path):
 
 
 def test_d_replay_fresh_stack_tc_con_02_os(tmp_path):
-    """The recorded evidence of an XS TC-CON-02-os unit on a freshly deployed stack: the 150% step reached its in-flight cap (256 of 256),
-    p99 1,842 ms against the 2,000 ms SLO, request lag p99 431 ms (the slot wait), driver lag p99 0.68 ms, client
-    CPU about 5%, search queue 216, domain CPU 93%. G-06 failed it before D-76; now it passes and is saturated."""
+    """The shape of the evidence of an XS TC-CON-02-os unit on a freshly deployed stack: the top step reached its
+    in-flight cap with p99 under the SLO, a request lag far over the lateness limit (the slot wait), a driver lag well
+    under it, an idle client, and a busy system with a deep search queue. G-06 failed such a step before D-76; now it
+    passes and the reading is saturated."""
     ad = str(tmp_path)
     lo = [{"step": "%d%%" % p, "inflight_cap": 256, "max_inflight": m, "inflight_cap_full": False, "lag_p99_ms": 0.4}
           for p, m in ((25, 12), (100, 70))]
