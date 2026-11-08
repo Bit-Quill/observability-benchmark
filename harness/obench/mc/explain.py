@@ -112,6 +112,111 @@ def build(src: str, plans: list) -> dict:
     for f in sorted(glob.glob(str(s / "schemas" / "*" / "*"))):
         schemas["schemas/%s/%s" % (Path(f).parent.name, Path(f).name)] = _read(Path(f))
     return {"tests": tests(s, plans), "queries": queries(s, pd), "schemas": schemas, "request": REQUEST,
-            "response_note": RESPONSE_NOTE, "samples": {
+            "response_note": RESPONSE_NOTE, "campaign_plans": campaign_plans(s, plans), "samples": {
                 "note": "Sample rows are not precomputed yet; the dataset manifest and the generator spec describe "
                         "every field (docs/data-generation.md section 4)."}}
+
+
+SERIAL_LIKE = {"first_run": "serial", "aa": "serial", "cold": "serial", "window": "serial", "limits": "serial",
+               "scaling": "serial"}
+D47 = "unsupported on OS-OPT as written (D-47): kept in TC-VAL-01 and listed in TC-CAP-01, not timed on either engine"
+
+
+def catalog_ids(src: Path) -> tuple:
+    """(ids in catalog order: files sorted by name, queries in file order; {id: {system: reason}} unsupported)."""
+    ids, uns = [], {}
+    for f in sorted(glob.glob(str(src / "queries" / "catalog" / "*.yaml"))):
+        if Path(f).name in ("params.yaml", "mixes.yaml"):
+            continue
+        d = yaml.safe_load(open(f)) or {}
+        for q in d.get("queries") or []:
+            if isinstance(q, dict) and q.get("id"):
+                ids.append(q["id"])
+                if q.get("unsupported"):
+                    uns[q["id"]] = q["unsupported"]
+    return ids, uns
+
+
+def resolve(spec, ids, plan_doc, mixes) -> list:
+    """A plan `queries` selector as catalog ids (all, suite:<x>, set:<name>, mix:<name>, explicit ids)."""
+    out = []
+    for it in (spec if isinstance(spec, list) else [spec] if spec else []):
+        it = str(it)
+        if it == "all":
+            got = list(ids)
+        elif it.startswith("suite:"):
+            got = [k for k in ids if k[0] == it.split(":", 1)[1]]
+        elif it.startswith("set:"):
+            got = resolve((plan_doc.get("query_sets") or {}).get(it.split(":", 1)[1]), ids, plan_doc, mixes)
+        elif it.startswith("mix:"):
+            got = list(((mixes.get("mixes") or {}).get(it.split(":", 1)[1]) or {}).get("weights") or {})
+        else:
+            got = [it]
+        out += [x for x in got if x not in out]
+    return out
+
+
+def campaign_plans(src: Path, plans: list) -> list:
+    """The selected campaign's plans as the engine resolves them (the engine's own plan reader when it is
+    importable, else this module's chain): per test the merged parameters, the plan defaults of its type, rounds,
+    systems, and its queries before and after the exclusion of queries one engine cannot run as written."""
+    try:
+        from obench.plan import read_doc        # the engine's code tree (read-only)
+    except Exception:  # noqa: BLE001
+        read_doc = None
+    ids, uns = catalog_ids(src)
+    try:
+        mixes = yaml.safe_load(open(src / "queries" / "catalog" / "mixes.yaml")) or {}
+    except OSError:
+        mixes = {}
+    out = []
+    for rel in plans:
+        p = src / rel
+        if not p.exists():
+            continue
+        try:
+            doc = read_doc(str(p)) if read_doc else None
+        except Exception:  # noqa: BLE001
+            doc = None
+        if doc is None:
+            chain = plan_chain(src, rel)
+            if not chain:
+                continue
+            doc = dict(chain[-1])
+            for d in reversed(chain[:-1]):
+                doc.update({k: v for k, v in d.items() if k not in ("tests", "test_overrides", "extends")})
+            over = {}
+            for d in reversed(chain):
+                for tid, ov in (d.get("test_overrides") or {}).items():
+                    o = over.setdefault(tid, {})
+                    o.update({k: v for k, v in ov.items() if k != "params"})
+                    o.setdefault("params", {}).update(ov.get("params") or {})
+            drop = set().union(*[set(d.get("drop_tests") or []) for d in chain])
+            tl = []
+            for t in chain[-1].get("tests") or []:
+                if t["id"] in drop:
+                    continue
+                t = dict(t)
+                o = over.get(t["id"]) or {}
+                t.update({k: v for k, v in o.items() if k != "params"})
+                t["params"] = dict(t.get("params") or {}, **(o.get("params") or {}))
+                tl.append(t)
+            doc["tests"] = tl
+        defaults = doc.get("defaults") or {}
+        tests_out = {}
+        for t in doc.get("tests") or []:
+            typ = t.get("type")
+            planned = resolve(t.get("queries"), ids, doc, mixes)
+            timed = typ not in ("validate", "capability")
+            excl = {q: D47 for q in planned if q in uns} if timed else {}
+            tests_out[t["id"]] = {
+                "title": t.get("title"), "type": typ, "phase": t.get("phase"), "rounds": t.get("rounds"),
+                "systems": t.get("systems") or doc.get("systems"), "selector": t.get("queries"),
+                "params": t.get("params") or {}, "defaults": defaults.get(typ) or defaults.get(SERIAL_LIKE.get(typ, "")),
+                "queries_planned": planned, "queries_run": [q for q in planned if q not in excl], "excluded": excl,
+                "quick_na": (doc.get("quick_na") or {}).get(t["id"])}
+        out.append({"name": doc.get("name"), "file": rel, "tier": doc.get("tier"), "tuning": doc.get("tuning"),
+                    "rounds": doc.get("rounds"), "budget_factor": doc.get("budget_factor"),
+                    "quick_na": doc.get("quick_na"), "tests": tests_out,
+                    "source": "engine plan reader" if read_doc else "explain chain"})
+    return out

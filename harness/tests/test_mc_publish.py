@@ -154,3 +154,44 @@ def test_denylist_redacts_and_refuses():
     assert P.deny_scrub({"ch_tag": "v26.10.2.103-stable"})["ch_tag"] == "v26.10.2.103-stable"
     assert P.deny_scrub({"f": 0.123456789012345})["f"] == 0.1235
     assert P.denied('{"x":"arn:aws:s3:::b"}') and not P.denied('{"code_hash":"%s"}' % ("a" * 64))
+
+
+def test_campaign_plan_comes_first_with_query_coverage(tmp_path):
+    """The explanation of a test names the selected campaign's plan (merged parameters, per-tier values, plan
+    defaults) and the queries it runs: planned by the selector, minus the queries one engine cannot run as written."""
+    from pathlib import Path
+    from obench.mc import explain
+    root = Path(__file__).resolve().parents[2]
+    q = tmp_path / "quick.yaml"
+    q.write_text(yaml.safe_dump({
+        "schema": "obench-plan/1", "extends": str(root / "plans" / "smoke-S.yaml"), "name": "quick", "tier": "XS",
+        "rounds": 1, "budget_factor": 3, "quick_na": {"TC-SER-03": "needs G-16"},
+        "defaults": {"serial": {"warmup": 1, "min_iter": 2, "max_iter": 2}},
+        "test_overrides": {"TC-SER-01": {"params": {"budget_s": {"XS": 40, "S": 60}}}}}))
+    cp = explain.campaign_plans(root, [str(q)])[0]
+    t = cp["tests"]["TC-SER-01"]
+    assert cp["name"] == "quick" and cp["tier"] == "XS" and cp["budget_factor"] == 3
+    assert t["params"]["budget_s"] == {"XS": 40, "S": 60} and t["defaults"]["max_iter"] == 2
+    assert set(t["excluded"]) == {"QA11", "QB11"} and "D-47" in t["excluded"]["QA11"]
+    assert len(t["queries_run"]) == len(t["queries_planned"]) - 2 and "QA11" not in t["queries_run"]
+    v = cp["tests"].get("TC-VAL-01")
+    assert v is None or not v["excluded"]                  # validation keeps every query
+    assert cp["tests"]["TC-SER-03"]["quick_na"] == "needs G-16"
+
+
+def test_only_stacks_with_live_work_are_polled_and_unchanged_docs_skip_the_scrub(tmp_path, monkeypatch):
+    b, h = home(tmp_path)
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    st, status = p.engine_files()
+    assert p.active_runs(st, status) == {"r1"}
+    st["jobs"]["j1"]["phase"] = "checking"
+    assert p.active_runs(st, status) == set()
+    st["jobs"]["q"] = {"kind": "quick", "phase": "running", "run": "r1",
+                       "parts": [{"conductor_run": "q-xs", "run": "r1", "state": "running"},
+                                 {"conductor_run": "q-s", "run": "r9", "state": "done"}]}
+    assert p.active_runs(st, status) == {"r1"}
+    calls = []
+    real = P.denied
+    monkeypatch.setattr(P, "denied", lambda s: calls.append(1) or real(s))
+    assert p.put("x", {"a": 1}) is True and p.put("x", {"a": 1}) is False and len(calls) == 1
+    assert p.put("x", {"a": 2}) is True and len(calls) == 2
