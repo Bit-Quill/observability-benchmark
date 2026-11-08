@@ -144,6 +144,77 @@ def critical_path(views, etas):
             "basis": etas[last][1] if last else "no job has an ETA"}
 
 
+# ---------------------------------------------------------------------------------------------- unit status
+# The status derivation rules (one function for the engine status, the dashboard and the status script):
+# - a unit's final status comes from its last unit_end event (done, invalid, failed), never from step records;
+# - a unit is `running` only when the conductor is alive, its heartbeat is newer than 2 poll intervals, and the unit
+#   has a unit_start with no unit_end;
+# - when the run halted or ended, every unit that did not finish is `stopped`, with the reason;
+# - when liveness is unknown or older than 2 poll intervals, an unfinished started unit is `unknown` since the last
+#   heartbeat, never the last known value;
+# - a unit with no unit_start is `pending` while the run is live, `stopped` once it ended.
+FINAL = ("done", "invalid", "failed", "skipped")
+
+
+def unit_states(units, events, conductor, now, poll_s=60.0):
+    """`units`: ordered unit ids of the run's plan; `events`: the conductor's event records (dicts with kind, unit,
+    ts, status, gates_failed, reason); `conductor`: {alive: bool|None, heartbeat_at: iso|None, ended: bool,
+    reason: str|None}. Returns {unit: {status, since, reason, started_at, ended_at, gates_failed}}."""
+    start, end, halt = {}, {}, None
+    for e in events or []:
+        k = e.get("kind")
+        if k == "unit_start" and e.get("unit"):
+            start[e["unit"]] = e.get("ts")
+            end.pop(e["unit"], None)          # a new attempt starts over
+        elif k == "unit_end" and e.get("unit"):
+            end[e["unit"]] = e
+        elif k == "halt":
+            halt = e.get("reason") or "halted"
+    c = conductor or {}
+    hb = _ts(c.get("heartbeat_at"))
+    fresh = bool(c.get("alive")) and hb is not None and now - hb <= 2 * poll_s
+    ended = bool(c.get("ended"))
+    reason = c.get("reason") or (("conductor halted: %s" % halt) if halt else "the run ended")
+    out = {}
+    for u in list(units) + [x for x in start if x not in units]:
+        e = end.get(u)
+        if e and e.get("status") in FINAL:
+            out[u] = {"status": e["status"], "since": e.get("ts"), "started_at": start.get(u), "ended_at": e.get("ts"),
+                      "gates_failed": e.get("gates_failed") or [], "reason": e.get("error")}
+        elif u in start:
+            if fresh and not ended:
+                out[u] = {"status": "running", "since": start[u], "started_at": start[u]}
+            elif ended:
+                out[u] = {"status": "stopped", "since": c.get("ended_at") or c.get("heartbeat_at"),
+                          "started_at": start[u], "reason": reason}
+            else:
+                out[u] = {"status": "unknown", "since": c.get("heartbeat_at"), "started_at": start[u],
+                          "reason": "no current heartbeat from the conductor"}
+        else:
+            out[u] = ({"status": "stopped", "since": c.get("ended_at") or c.get("heartbeat_at"), "reason": reason}
+                      if ended else {"status": "pending"})
+    return out
+
+
+def conductor_view(job_status: dict, now: float, poll_s=60.0) -> dict:
+    """Liveness of a job's conductor from the engine status: the engine's own `conductor` field when present
+    (heartbeat from progress.json), else the engine poll itself (a job the engine saw running at `observed_at`)."""
+    c = dict(job_status.get("conductor") or {}) if isinstance(job_status.get("conductor"), dict) else {}
+    ph = job_status.get("phase")
+    obs = job_status.get("observed_at") or job_status.get("checked")
+    if "alive" not in c:
+        c["alive"] = ph in ("running", "trials") if obs else None
+        c["heartbeat_at"] = obs
+        c["basis"] = "engine poll"
+    else:
+        c["basis"] = "conductor heartbeat"
+    c["ended"] = ph in STOPPED or ph in ("done", "archiving", "tearing_down", "held") or bool(job_status.get("halted"))
+    if c["ended"]:
+        c["reason"] = job_status.get("note") or ph
+        c["ended_at"] = job_status.get("since")
+    return c
+
+
 def _cp_out(cp):
     u, v = _fmt(cp["eta"])
     return dict(cp, eta_utc=u, eta_vancouver=v)
