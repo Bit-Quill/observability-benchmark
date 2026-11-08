@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Throughput post-plan (D-71): run after each scored round's own plan, as a second conductor run on the same stack
+# and load (`obench run --plan plans/throughput.yaml --round-index N --reuse-load --results-from <round run>`), before
+# archive and teardown. Every unit takes its rates from its own round: the knees of TC-CON-01..04, the ingest rate
+# of TC-ING-01 (the tuned rounds use their own results). Open-loop steps run in as many driver processes, on both
+# clients, as their rate needs; each knee, held rate and peak carries its saturation evidence (D-75).
+schema: obench-plan/1
+extends: headline-T0.yaml
+name: throughput
+keep_tests: [SAT-PROBE]
+tests:
+  - {id: TC-CON-05, title: Read sweep under ingest M-MIX, type: sweep_ingest, queries: mix:M-MIX,
+     params: {mix: M-MIX, levels: [25, 50, 75], ingest_from: TC-ING-01, capacity_from: TC-CON-03,
+              steps_pct: [10, 25, 40, 55, 70, 85, 100, 120, 150], warmup_s: 60, measure_s: 180, knee_repeats: 3,
+              lead_s: 120, ingest_tolerance: 0.05, timeout_s: 30, workers: 256, lateness_ms: 5}}
+  - {id: TC-HOLD-01, title: Hold at the knee, type: hold,
+     queries: [mix:M-SRE, mix:M-APM, mix:M-MIX, mix:M-Q],
+     params: {of: [TC-CON-01, TC-CON-02, TC-CON-03, TC-CON-04, TC-CON-05@50], rate_from: TC-CON-01,
+              hold_s: 1200, window_s: 300, warmup_s: 60, step_downs: 2, lead_s: 120, timeout_s: 30, workers: 256,
+              lateness_ms: 5}}
+  - {id: TC-PEAK-01, title: SLO-free peak, type: peak, queries: [mix:M-SRE, mix:M-APM, mix:M-MIX, mix:M-Q],
+     params: {of: [TC-CON-01, TC-CON-02, TC-CON-03, TC-CON-04], rate_from: TC-CON-01, from_pct: 150, step_pct: 25,
+              max_steps: 4, warmup_s: 60, measure_s: 180, timeout_s: 30, workers: 1024, lateness_ms: 5}}

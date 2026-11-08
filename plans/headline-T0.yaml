@@ -108,6 +108,11 @@ tests:
   - {id: TC-SER-03, title: Cold latency, type: cold, rounds: [1, 2], queries: set:cold12,
      params: {requires_gate: G-16, env_profile: cold, post_cold: 2, timeout_s: 120, shuffle: true}}
   # ---------------- concurrency ----------------
+  # D-75: before the sweeps, one light query per engine at doubling rates (several driver processes on both clients
+  # as the rate needs) until the system, not the client, stops it; the report states the limit it found
+  - {id: SAT-PROBE, title: Saturation probe, type: saturation_probe, queries: [S1],
+     params: {query: S1, start_rps: 50, factor: 2, steps: 7, warmup_s: 5, measure_s: 10, slo_p99_ms: 1000,
+              max_error_rate: 0.01, timeout_s: 15, workers: 1024, lateness_ms: 5}}
   - {id: TC-CON-01, title: Rate sweep M-SRE, type: sweep, queries: mix:M-SRE, params: {mix: M-SRE}}
   - {id: TC-CON-02, title: Rate sweep M-APM, type: sweep, queries: mix:M-APM, params: {mix: M-APM}}
   - {id: TC-CON-03, title: Rate sweep M-MIX, type: sweep, queries: mix:M-MIX, params: {mix: M-MIX}}
