@@ -91,6 +91,16 @@ const { chromium } = require("playwright");
             svg: document.querySelectorAll("svg").length, details: document.querySelectorAll("details").length,
             links: [...document.querySelectorAll("a[href]")].slice(0, 3).map((a) => a.getAttribute("href")),
             quick: document.body.innerText.includes("QUICK MODE") }));
+          // drill-in: the report opens a query explanation panel through a #q-<id> link (CSS :target)
+          const ql = await fr.$("a[href^='#q-']");
+          if (ql) {
+            const id = (await ql.getAttribute("href")).slice(1);
+            await ql.click();
+            await p.waitForTimeout(800);
+            inner.drillIn = await fr.evaluate((i) => { const e = document.getElementById(i); return e ? getComputedStyle(e).display : "missing"; }, id);
+            inner.drillId = id;
+            await p.screenshot({ path: "/shots/report-drill-in.png" });
+          }
           // a group report when the tier index lists groups
           const g = await fr.$("a[href$='/index.html']");
           if (g) { await g.click(); await p.waitForTimeout(2000); }
