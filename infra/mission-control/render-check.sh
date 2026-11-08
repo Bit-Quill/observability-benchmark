@@ -70,13 +70,16 @@ const { chromium } = require("playwright");
           ["unit-done", `xpath=//table[contains(@class,'mx')]//span[contains(@class,'c-done')]`],
           ["unit-failed", `xpath=//table[contains(@class,'mx')]//span[contains(@class,'c-failed')]`],
           ["explain-TC-ING-01", `xpath=${row("TC-ING-01")}/td[1]/span[1]`],
-          ["explain-TC-SER-01", `xpath=${row("TC-SER-01")}/td[1]/span[1]`]]) {
+          ["explain-TC-SER-01", `xpath=${row("TC-SER-01")}/td[1]/span[1]`],
+          ["unit-TC-SER-01", `xpath=${row("TC-SER-01")}//span[contains(@class,'c-done')]`]]) {
         const el = await p.$(selector);
         if (!el) { out[name] = "no element " + selector; continue; }
         await el.click();
         await p.waitForTimeout(1200);
         await p.screenshot({ path: `/shots/${name}.png` });
         out[name] = "ok, header height " + await p.evaluate(() => Math.round(document.querySelector(".strip").getBoundingClientRect().height)) + " px";
+        out[name + " queries"] = await p.evaluate(() => (document.body.innerText.match(/(Queries: |queries: )[^\n]*/g) || []).slice(0, 2).join(" | ").slice(0, 300));
+        out[name + " campaign plan"] = await p.evaluate(() => (document.body.innerText.match(/Conditions in campaign[^\n]*\n[^\n]*\n[^\n]*/) || [""])[0].slice(0, 300));
       }
       // the report view: the full run report in its sandboxed frame; open a drill-in inside the frame
       const tg = await p.$("xpath=//span[contains(@class,'vtoggle')]/button[normalize-space()='Report']");

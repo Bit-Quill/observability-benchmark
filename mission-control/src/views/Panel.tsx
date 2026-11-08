@@ -133,7 +133,6 @@ function TestPanel({ id, explain, camp, ran }: { id: string; explain: Doc | null
     <div>
       <KV rows={[["test", `${id} ${t?.title || tp?.test || ""}`],
         ["what it measures", tp ? <Md text={tp.metrics} /> : undefined],
-        ["procedure (full plan)", tp ? <Md text={tp.procedure} /> : undefined],
         ["type / phase", t ? `${t.type} / ${t.phase}` : cpt ? `${cpt.type} / ${cpt.phase || "-"}` : undefined],
         ["code", code ? `${code.path}:${code.line} (${code.function})${commit ? " at commit " + commit : ""}` : undefined],
         ["expected", id === "TC-SER-03" ? EXPECTED.cold : undefined]]} />
@@ -150,6 +149,7 @@ function TestPanel({ id, explain, camp, ran }: { id: string; explain: Doc | null
       <div className="sec">Queries: {cov.text}{ran ? " (this unit's result)" : ""}</div>
       {cov.lines.length > 0 && <ul className="md-ul">{cov.lines.map((l) => <li key={l}>{l}</li>)}</ul>}
       <ExpandableSection variant="footer" headerText={`In the full plan (T0, T1, trials, post-plan)`}>
+        {tp ? <><div className="sec">Procedure in the full plan</div><Md text={tp.procedure} /></> : null}
         <ul className="md-ul">{conds.map((c, i) => (
           <li key={i}><b>{c.plan}</b> ({c.file}): {conditionText(c)}{c.params && Object.keys(c.params).length ? <>; parameters <code className="ic">{JSON.stringify(c.params)}</code></> : ""}</li>
         ))}</ul>
