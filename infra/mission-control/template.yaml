@@ -247,16 +247,24 @@ Resources:
               full = ctx.get("path") or path
               if path == "/" and not full.endswith("/"):
                   return _resp(301, b"", extra={"Location": full + "/"})
-              mr = re.match(r"^/reports/([a-z0-9][a-z0-9-]{0,39})/([A-Za-z0-9._-]{1,80}\.html)$", path)
+              mr = re.match(r"^/reports/([a-z0-9][a-z0-9-]{0,39})/((?:run-[0-9T]{15}Z?/[A-Z]{1,2}/(?:[a-z0-9-]{1,20}/)?)?"
+                            r"[A-Za-z0-9._-]{1,80}\.(html|json|md))$", path)
               if mr:
-                  # merged run reports the publisher wrote (denylist applied); sandboxed, no scripts
+                  # published run reports (redacted by the publisher). Their own CSP: inline scripts and styles run
+                  # only inside an opaque-origin sandbox, framed by this app only, nothing else is fetched.
                   try:
                       body = _s3.get_object(Bucket=os.environ["BUCKET"],
-                                            Key="data/%s/reports/%s" % mr.groups())["Body"].read()
+                                            Key="data/%s/reports/%s" % (mr.group(1), mr.group(2)))["Body"].read()
                   except Exception:
                       return _resp(404, b"not found")
-                  return _resp(200, body, "text/html; charset=utf-8", "no-store", extra={
-                      "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"})
+                  ct = {"html": "text/html; charset=utf-8", "json": "application/json",
+                        "md": "text/plain; charset=utf-8"}[mr.group(3)]
+                  ex = {"Content-Security-Policy": "sandbox allow-scripts allow-popups allow-downloads; default-src 'none'; "
+                        "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'",
+                        "X-Frame-Options": "SAMEORIGIN"}
+                  if (event.get("queryStringParameters") or {}).get("download") == "1":
+                      ex["Content-Disposition"] = "attachment; filename=\"%s\"" % mr.group(2).replace("/", "_")
+                  return _resp(200, body, ct, "no-store", extra=ex)
               if path.startswith("/api/"):
                   name = path[5:]
                   # /api/<doc> or /api/<campaign>/<doc>

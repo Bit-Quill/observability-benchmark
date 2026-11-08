@@ -18,6 +18,7 @@ import base64
 import calendar
 import json
 import os
+import re
 import ssl
 import sys
 import time
@@ -50,9 +51,25 @@ def fetch(url, user, pw):
         return json.loads(r.read())
 
 
-def compare(shown: dict, status: dict, state: dict) -> list:
+def compare(shown: dict, status: dict, state: dict, fetch_text=None) -> list:
     """Differences between the dashboard's campaign document and the engine's own files."""
     out = []
+    rs = shown.get("report_status") or {}
+    if rs.get("state") == "failed":
+        out.append("report failed for %s: %s" % (rs.get("run"), rs.get("error")))
+    if rs.get("state") == "ready" and fetch_text is not None:
+        for tier, t in (rs.get("tiers") or {}).items():
+            body = fetch_text("reports/%s/%s" % (shown.get("campaign"), str(t.get("index", "")).replace("reports/", "", 1)))
+            if not body:
+                out.append("report %s %s marked ready but does not load through the gate" % (rs.get("run"), tier))
+                continue
+            if str(shown.get("campaign", "")).startswith("quick") and "QUICK MODE" not in body:
+                # the per-tier index lists the groups; the stamp is in each group's full report
+                grp = re.search(r'href="([a-z0-9-]{1,20})/index\.html"', body)
+                sub = fetch_text("reports/%s/%s" % (shown.get("campaign"), str(t["index"]).replace("reports/", "", 1)
+                                                    .replace("index.html", grp.group(1) + "/index.html"))) if grp else ""
+                if "QUICK MODE" not in (sub or ""):
+                    out.append("report %s %s has no QUICK MODE stamp" % (rs.get("run"), tier))
     for jid in shown.get("no_unit_data") or []:
         out.append("NO UNIT DATA for %s: the dashboard has no unit for a job that is running or done" % jid)
     sj = {j["id"]: j for j in status.get("jobs") or []}
@@ -88,6 +105,18 @@ def compare(shown: dict, status: dict, state: dict) -> list:
     return out
 
 
+def fetch_text_fn(url, user, pw):
+    def get(path):
+        req = urllib.request.Request(url + path, headers={
+            "Authorization": "Basic " + base64.b64encode(("%s:%s" % (user, pw)).encode()).decode()})
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=ssl.create_default_context()) as r:
+                return r.read().decode("utf-8", "replace") if r.status == 200 else ""
+        except Exception:  # noqa: BLE001  a report that does not load is a failed check
+            return ""
+    return get
+
+
 def check(bindings, url, sid, region, out, user="obench", pw=None):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -105,7 +134,7 @@ def check(bindings, url, sid, region, out, user="obench", pw=None):
             rec.update(ok=False, problems=["dashboard not readable: %s" % type(e).__name__])
             shown = None
         if shown is not None:
-            diffs = compare(shown, status, state)
+            diffs = compare(shown, status, state, fetch_text_fn(url, user, pw))
             prev = read_json(out / ("%s.json" % c["id"])) or {}
             age = time.time() - calendar.timegm(time.strptime(shown.get("publisher", {}).get("generated", iso()),
                                                               "%Y-%m-%dT%H:%M:%SZ"))
@@ -113,7 +142,7 @@ def check(bindings, url, sid, region, out, user="obench", pw=None):
             # a difference seen for the first time, within one engine poll interval of a fresh publish, can be the
             # normal publisher lag; seen again (or after a failed check) it is a mismatch
             # missing unit data is never publisher lag: it is a mismatch at once
-            hard = [x for x in diffs if x.startswith("NO UNIT DATA")]
+            hard = [x for x in diffs if x.startswith(("NO UNIT DATA", "report "))]
             if diffs and not hard and age < poll and not prev.get("pending") and prev.get("ok") is not False:
                 rec.update(ok=True, pending=diffs, note="difference within one poll interval; checked again")
             else:

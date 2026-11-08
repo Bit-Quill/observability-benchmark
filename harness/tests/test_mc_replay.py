@@ -290,3 +290,119 @@ def test_engine_status_parts_win_and_previous_runs_newest_first(tmp_path):
         assert j["parts_source"] == "engine status"
     ends = [r["ended"] for r in j["previous_runs"] or []]
     assert ends == sorted(ends, reverse=True)
+
+
+class FakeS3R:
+    def __init__(self, objs):
+        self.objs, self.puts = objs, {}
+
+    def list_objects_v2(self, Bucket, Prefix, **kw):
+        return {"Contents": [{"Key": k, "Size": len(v)} for (b, k), v in self.objs.items()
+                             if b == Bucket and k.startswith(Prefix)]}
+
+    def get_object(self, Bucket, Key):
+        return {"Body": type("B", (), {"read": lambda s, *a: self.objs[(Bucket, Key)]})()}
+
+
+def test_full_reports_copied_redacted_indexed_newest_first(tmp_path):
+    b, h, fx = quick_home(tmp_path, strip_status_parts=True)
+    st = json.loads((h / "state" / "campaign-state.json").read_text())
+    job = st["jobs"]["quick"]
+    job["phase"], job["run_started"] = "done", "2026-11-08T03:17:36Z"
+    for p in job["parts"].values():
+        p["state"] = "ended"
+        p["report_s3"] = "s3://obench-data-000000000000/runs/%s/conductor/%s/report/index.html" % (
+            p.get("stack_run") or "x", p["conductor_run"])
+    (h / "state" / "campaign-state.json").write_text(json.dumps(st))
+    objs = {}
+    for p in list(job["parts"].values()) + [q for r in job["previous_runs"] for q in r["parts"].values()]:
+        bk, _, k = p["report_s3"][5:].partition("/")
+        pre = k.rsplit("/", 1)[0] + "/"
+        objs[(bk, pre + "index.html")] = ("<html>s3://obench-data-123456789012/x arn:aws:s3:::b "
+                                          "tree hash %s</html>" % ("a" * 64)).encode()
+        objs[(bk, pre + "report.json")] = b"{}"
+        objs[(bk, pre + "evil.js")] = b"alert(1)"
+    fake = FakeS3R(objs)
+    pub = P.Publisher(str(b), None, str(tmp_path / "out"))
+    pub.session = lambda acct: type("S", (), {"client": lambda s, name: fake})()
+    stt, status = pub.engine_files()
+    camp = {}
+    errs = pub.publish_full_reports(camp, stt, status)
+    assert not errs, errs
+    runs = camp["report_runs"]
+    assert [r["started"] for r in runs] == sorted([r["started"] for r in runs], reverse=True)
+    assert len(runs) <= P.Publisher.REPORT_KEEP and runs[0]["run"] == "run-20261108T031736"
+    t = next(iter(runs[0]["tiers"].values()))
+    idx = (tmp_path / "out" / t["index"]).read_text()
+    assert "<a href=" in idx and not t["merged"]
+    g = t["groups"][0]
+    body = (tmp_path / "out" / g["path"]).read_text()
+    assert "123456789012" not in body and "arn:" not in body and "a" * 64 in body
+    assert not list((tmp_path / "out").rglob("evil.js"))
+
+
+def report_state(tmp_path, ended_n, ago_s, archived=True, published=True, engine=None):
+    b, h, fx = quick_home(tmp_path)
+    st = json.loads((h / "state" / "campaign-state.json").read_text())
+    job = st["jobs"]["quick"]
+    job["run_started"] = "2026-11-08T03:17:36Z"
+    if engine is not None:
+        job["report"] = engine
+    for i, p in enumerate(sorted(job["parts"])):
+        part = job["parts"][p]
+        if i < ended_n:
+            part["state"], part["ended"] = "ended", iso(NOW - ago_s)
+            part["report_s3"] = "s3://b/runs/x/conductor/%s/report/index.html" % part["conductor_run"]
+        else:
+            part["state"], part["ended"] = "running", None
+        if not archived:
+            part.pop("report_s3", None)
+    pub = P.Publisher(str(b), None, str(tmp_path / "out"))
+    listing = []
+    if published:
+        tiers = {}
+        for p in job["parts"].values():
+            t = tiers.setdefault(p["tier"], {"index": "reports/run-20261108T031736/%s/index.html" % p["tier"],
+                                             "groups": [], "merged": False})
+            t["groups"].append({"id": p["id"]})
+        listing = [{"run": "run-20261108T031736", "started": job["run_started"], "tiers": tiers}]
+    return pub.report_status(st, {"jobs": []}, listing)
+
+
+def test_report_waiting_for_groups(tmp_path):
+    r = report_state(tmp_path, 1, 10)
+    assert r["state"] == "waiting for groups" and r["groups_done"] == 1 and r["groups"] == 2
+
+
+def test_report_building_derived_and_from_engine(tmp_path):
+    assert report_state(tmp_path, 2, 30, archived=False, published=False)["state"] == "building"
+    r = report_state(tmp_path / "e", 2, 30, published=False, engine={"state": "building", "step": "rendering"})
+    assert r["state"] == "building" and r["step"] == "rendering" and r["source"] == "engine"
+
+
+def test_report_publishing_then_ready(tmp_path):
+    assert report_state(tmp_path, 2, 30, published=False)["state"] == "publishing"
+    r = report_state(tmp_path / "r", 2, 30)
+    assert r["state"] == "ready" and set(r["tiers"]) >= {"XS"} or set(r["tiers"]) >= {"S"}
+
+
+def test_report_failed_on_engine_error_or_budget(tmp_path):
+    r = report_state(tmp_path, 2, 30, published=False, engine={"state": "failed", "error": "render crashed"})
+    assert r["state"] == "failed" and r["error"] == "render crashed"
+    r = report_state(tmp_path / "b", 2, P.Publisher.REPORT_BUDGET_S + 60, published=False)
+    assert r["state"] == "failed" and "budget" in r["error"]
+
+
+def test_truth_check_reads_a_ready_report_through_the_gate(tmp_path):
+    from obench.mc import truthcheck as T
+    shown = {"campaign": "quick-v1", "jobs": [], "report_status": {
+        "state": "ready", "run": "run-20261108T031736",
+        "tiers": {"S": {"index": "reports/run-20261108T031736/S/index.html"}}}}
+    pages = {"reports/quick-v1/run-20261108T031736/S/index.html": '<a href="s-g0/index.html">s-g0</a>',
+             "reports/quick-v1/run-20261108T031736/S/s-g0/index.html": "<p>QUICK MODE: functional check</p>"}
+    assert T.compare(shown, {}, {}, lambda p: pages.get(p, "")) == []
+    pages["reports/quick-v1/run-20261108T031736/S/s-g0/index.html"] = "<p>no stamp</p>"
+    assert "no QUICK MODE stamp" in T.compare(shown, {}, {}, lambda p: pages.get(p, ""))[0]
+    assert "does not load" in T.compare(shown, {}, {}, lambda p: "")[0]
+    shown["report_status"] = {"state": "failed", "run": "r", "error": "x"}
+    assert T.compare(shown, {}, {}, lambda p: "")[0].startswith("report failed")

@@ -112,7 +112,8 @@ def unit_parts(key):
 def serial_summary(res: dict) -> dict:
     """Per-query p50/p95/p99 (ms) from a serial-test result.json, when present."""
     out = {}
-    for q, v in (res.get("queries") or {}).items():
+    qs = res.get("queries") if isinstance(res, dict) else None
+    for q, v in (qs.items() if isinstance(qs, dict) else []):
         if not isinstance(v, dict):
             continue
         s = v.get("summary") or {}
@@ -328,6 +329,199 @@ class Publisher:
                                               CacheControl="no-store", ServerSideEncryption="AES256")
                 self._hash["report:" + f] = h
         return errs
+
+    # ---------------------------------------------------------------- full run reports (report/ folder per group)
+    REPORT_KEEP = 5
+    REPORT_FILES = re.compile(r"^[A-Za-z0-9._-]{1,80}\.(html|json|md)$")
+    HASH_CTX = re.compile(r"(sha-?256|hash|manifest|tree|digest|commit)[^<]{0,60}$", re.I)
+
+    def redact_report(self, txt):
+        """Denylisted values replaced in a report: account ids, ARNs, host names and addresses, instance ids; a
+        64-hex value is kept only when the text just before it names it a hash (sha256, tree, manifest...)."""
+        for d in DENY:
+            txt = d.sub(REDACTED, txt)
+        out, last = [], 0
+        for m in CONTAINER_ID.finditer(txt):
+            keep = self.HASH_CTX.search(txt[max(0, m.start() - 80):m.start()])
+            out.append(txt[last:m.start()] + (m.group(0) if keep else REDACTED))
+            last = m.end()
+        return "".join(out) + txt[last:]
+
+    def account_of_bucket(self, bucket):
+        for k, a in (self.bind.get("accounts") or {}).items():
+            if bucket in (a.get("data_bucket"), a.get("bucket")):
+                return k
+        return None
+
+    def report_runs(self, js, sjob):
+        """Finished runs of a partitioned job, newest first: {run, started, ended, parts:[{id, tier, stack,
+        report_s3, exit, state}]}. The current run counts once its parts have archived reports."""
+        runs = []
+        cur = [p for p in ((sjob or {}).get("parts") or list((js.get("parts") or {}).values())) if isinstance(p, dict)]
+        if cur and js.get("run_started"):
+            runs.append({"started": js["run_started"], "ended": js.get("ended") if js.get("phase") == "done" else None,
+                         "parts": cur, "current": True})
+        for r in (sjob or {}).get("previous_runs") or js.get("previous_runs") or []:
+            ps = r.get("parts") or {}
+            runs.append({"started": r.get("started"), "ended": r.get("ended"),
+                         "parts": list(ps.values()) if isinstance(ps, dict) else ps})
+        out = []
+        for r in runs:
+            if not r.get("started"):
+                continue
+            r["run"] = "run-" + re.sub(r"[-:]", "", r["started"])[:15]
+            r["parts"] = [{k: p.get(k) for k in ("id", "tier", "stack", "report_s3", "exit", "state", "ended")}
+                          for p in r["parts"] if p.get("report_s3") and p.get("state") in ("ended", "done")]
+            if r["parts"]:
+                out.append(r)
+        out.sort(key=lambda r: r["started"], reverse=True)
+        return out[:self.REPORT_KEEP]
+
+    def put_report_file(self, key, body, ctype):
+        (self.out / key).parent.mkdir(parents=True, exist_ok=True)
+        (self.out / key).write_bytes(body)
+        if self.bucket:
+            self.home_s3().put_object(Bucket=self.bucket, Key=self.prefix + key, Body=body, ContentType=ctype,
+                                      CacheControl="no-store", ServerSideEncryption="AES256")
+
+    def group_index(self, run, tier, groups):
+        rows = "".join("<li><a href=\"%s/index.html\">%s</a> on stack %s (%s)</li>" % (
+            g["id"], g["id"], g["stack"], g.get("exit") or g.get("state") or "-") for g in groups)
+        return ("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>%s %s</title><style>body{font:13px "
+                "system-ui,sans-serif;margin:16px}</style></head><body><h3>%s, tier %s</h3><p>The merged report for "
+                "this tier is not available; the full report of each test group:</p><ul>%s</ul></body></html>" % (
+                    run, tier, run, tier, rows)).encode()
+
+    def publish_full_reports(self, camp, st, status):
+        """Copy the full report/ folder of every finished group of the newest runs (redacted), write a per-tier
+        index (the engine's merged report when it exists, else a list of the groups), drop runs past the newest 5,
+        and list what exists in camp["report_runs"]."""
+        errs, listing = [], []
+        sjobs = {j["id"]: j for j in (status or {}).get("jobs") or []}
+        for jid, js in (st.get("jobs") or {}).items():
+            runs = self.report_runs(js, sjobs.get(jid))
+            for r in runs:
+                tiers = {}
+                for p in r["parts"]:
+                    gid = re.sub(r"[^a-z0-9-]", "", str(p.get("id") or "").lower())[:20] or "g"
+                    tier = str(p.get("tier") or "-")
+                    base = "reports/%s/%s/%s/" % (r["run"], tier, gid)
+                    done_key = "rep:" + base
+                    if not self._hash.get(done_key):
+                        try:
+                            b, _, k = p["report_s3"][5:].partition("/")
+                            pre = k.rsplit("/", 1)[0] + "/"
+                            s3 = self.session(self.account_of_bucket(b) or "a").client("s3")
+                            n = 0
+                            for o in s3.list_objects_v2(Bucket=b, Prefix=pre).get("Contents", []):
+                                name = o["Key"][len(pre):]
+                                if not self.REPORT_FILES.match(name) or o["Size"] > 5_000_000:
+                                    continue
+                                txt = self.redact_report(s3.get_object(Bucket=b, Key=o["Key"])["Body"].read()
+                                                         .decode("utf-8", "replace"))
+                                if denied(txt) and not all(h == "64-hex id" for h in denied(txt)):
+                                    errs.append("report %s%s refused by the denylist" % (base, name))
+                                    continue
+                                ct = {"html": "text/html; charset=utf-8", "json": "application/json",
+                                      "md": "text/markdown; charset=utf-8"}[name.rsplit(".", 1)[1]]
+                                self.put_report_file(base + name, txt.encode(), ct)
+                                n += 1
+                            if n:
+                                self._hash[done_key] = "1"
+                        except Exception as e:  # noqa: BLE001  one report's read error never stops the others
+                            errs.append("report %s: %s: %s" % (base, type(e).__name__, str(e)[:120]))
+                    if self._hash.get(done_key):
+                        tiers.setdefault(tier, {"groups": []})["groups"].append(
+                            {"id": gid, "stack": p.get("stack"), "exit": p.get("exit"), "path": base + "index.html"})
+                for tier, t in tiers.items():
+                    key = "reports/%s/%s/index.html" % (r["run"], tier)
+                    merged = self.status_path.parent / ("quick-%s" % tier) / "index.html"
+                    use_merged = r.get("current") and merged.exists()
+                    body = (self.redact_report(merged.read_text()).encode() if use_merged
+                            else self.group_index(r["run"], tier, t["groups"]))
+                    h = hashlib.sha256(body).hexdigest()
+                    if self._hash.get("idx:" + key) != h:
+                        self.put_report_file(key, body, "text/html; charset=utf-8")
+                        self._hash["idx:" + key] = h
+                    t.update(index=key, merged=bool(use_merged))
+                if tiers:
+                    listing.append({"job": jid, "run": r["run"], "started": r["started"], "ended": r.get("ended"),
+                                    "current": bool(r.get("current")), "tiers": tiers})
+        listing.sort(key=lambda x: x["started"], reverse=True)
+        keep = {x["run"] for x in listing}
+        # retention: drop published runs that are no longer among the newest
+        if self.bucket:
+            try:
+                s3 = self.home_s3()
+                pre = self.prefix + "reports/"
+                for cp in s3.list_objects_v2(Bucket=self.bucket, Prefix=pre, Delimiter="/").get("CommonPrefixes", []):
+                    name = cp["Prefix"][len(pre):].rstrip("/")
+                    if name.startswith("run-") and name not in keep:
+                        objs = [{"Key": o["Key"]} for o in s3.list_objects_v2(Bucket=self.bucket,
+                                                                               Prefix=cp["Prefix"]).get("Contents", [])]
+                        if objs:
+                            s3.delete_objects(Bucket=self.bucket, Delete={"Objects": objs[:1000], "Quiet": True})
+                        for k in [k for k in self._hash if name in k]:
+                            self._hash.pop(k)
+            except Exception as e:  # noqa: BLE001
+                errs.append("report retention: %s" % type(e).__name__)
+        camp["report_runs"] = listing
+        camp["report_status"] = self.report_status(st, status, listing)
+        rs = camp["report_status"]
+        if rs and rs.get("state") == "failed":
+            camp.setdefault("alerts", []).append({"t": iso(), "job": rs["job"], "kind": "report_failed", "level": "alert",
+                                                  "text": "report failed for %s: %s" % (rs["run"], rs.get("error"))})
+        return errs
+
+    REPORT_BUDGET_S = 900      # from the last group's end to a published report
+
+    def report_status(self, st, status, listing):
+        """The report step of the newest run of a partitioned job: waiting for groups (N/M), building (engine step,
+        or derived: groups ended, files not yet archived), publishing (archived, not yet published here), ready
+        (every finished group's report and each tier index published), failed (engine error, or past the budget)."""
+        sjobs = {j["id"]: j for j in (status or {}).get("jobs") or []}
+        now = time.time()
+        for jid, js in (st.get("jobs") or {}).items():
+            sj = sjobs.get(jid) or {}
+            parts = sj.get("parts") or js.get("parts")
+            parts = list(parts.values()) if isinstance(parts, dict) else parts
+            if not parts or not js.get("run_started"):
+                continue
+            run = "run-" + re.sub(r"[-:]", "", js["run_started"])[:15]
+            ended = [p for p in parts if p.get("state") in ("ended", "done") or p.get("ended")]
+            out = {"job": jid, "run": run, "groups_done": len(ended), "groups": len(parts), "tiers": {}}
+            eng = sj.get("report") or js.get("report") or {}
+            if len(ended) < len(parts):
+                if not ended:
+                    return dict(out, state="tests running")
+                return dict(out, state="waiting for groups",
+                            text="waiting for groups (%d/%d finished)" % (len(ended), len(parts)))
+            last = max(cstatus._ts(p.get("ended")) or 0 for p in ended)
+            out["since"] = iso(last) if last else None
+            pub = next((x for x in listing if x["run"] == run), None)
+            want = {p.get("tier") for p in parts}
+            published = {t: v for t, v in ((pub or {}).get("tiers") or {}).items()}
+            if eng.get("state") in ("failed", "error") or eng.get("error"):
+                return dict(out, state="failed", error=eng.get("error") or eng.get("state"), step=eng.get("step"))
+            if pub and set(published) >= want and all(
+                    len(v["groups"]) == sum(1 for p in parts if p.get("tier") == t) for t, v in published.items()):
+                out["tiers"] = {t: {"index": v["index"], "merged": v.get("merged")} for t, v in published.items()}
+                return dict(out, state="ready", ready_at=iso(), text="ready")
+            archived = all(p.get("report_s3") for p in parts)
+            el = now - last if last else 0
+            if el > self.REPORT_BUDGET_S:
+                return dict(out, state="failed", elapsed_s=round(el),
+                            error="no published report %d s after the last group ended (budget %d s)" % (
+                                el, self.REPORT_BUDGET_S))
+            if eng.get("state") in ("building", "merging", "rendering", "uploading"):
+                return dict(out, state="building", step=eng.get("step") or eng.get("state"), elapsed_s=round(el),
+                            source="engine")
+            if not archived or eng.get("state") == "pending":
+                return dict(out, state="building", elapsed_s=round(el), step=None,
+                            source="derived: groups ended, reports not yet archived")
+            return dict(out, state="publishing", elapsed_s=round(el), source="publisher",
+                        text="publishing to the dashboard")
+        return None
 
     # ---------------------------------------------------------------- AWS (read-only calls only)
     def session(self, acct_key):
@@ -851,6 +1045,7 @@ class Publisher:
         # visible warning (and a truth-check mismatch), never an empty matrix
         camp["no_unit_data"] = self.missing_units(camp, results)
         errors += self.publish_reports(camp)
+        errors += self.publish_full_reports(camp, st, status)
         camp["publisher"] = {"generated": iso(), "cycle_s": round(time.time() - t0, 2), "errors": errors[-20:]}
         docs = [("campaign", camp)]
         if time.time() - self._explain_at > 3600:
