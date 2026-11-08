@@ -126,7 +126,9 @@ def req(path, method="GET", full=None):
 
 
 def test_web_serves_app_and_api(monkeypatch):
-    m, s3 = web(monkeypatch, {"app/index.html": b"<html>", "data/campaign.json": b"{}", "app/assets/a.js": b"x"})
+    m, s3 = web(monkeypatch, {"app/index.html": b"<html>", "data/campaign.json": b"{}", "app/assets/a.js": b"x",
+                              "data/quick-v1/campaign.json": b"{}"})
+    assert m.handler(req("/api/quick-v1/campaign"), None)["statusCode"] == 200
     r = m.handler(req("/"), None)
     assert r["statusCode"] == 200 and r["headers"]["Cache-Control"] == "no-store"
     assert "default-src 'self'" in r["headers"]["Content-Security-Policy"]
@@ -137,10 +139,11 @@ def test_web_serves_app_and_api(monkeypatch):
     assert r["headers"]["Cache-Control"] == "no-store"
     r = m.handler(req("/assets/a.js"), None)
     assert r["statusCode"] == 200 and base64.b64decode(r["body"]) == b"x"
-    assert s3.keys == ["app/index.html", "data/campaign.json", "app/assets/a.js"]
+    assert s3.keys == ["data/quick-v1/campaign.json", "app/index.html", "data/campaign.json", "app/assets/a.js"]
 
 
-@pytest.mark.parametrize("path", ["/../data/x.json", "/api/../../x", "/api/a.b", "/missing.js", "/a b"])
+@pytest.mark.parametrize("path", ["/../data/x.json", "/api/../../x", "/api/a.b", "/missing.js", "/a b", "/api/a/b/c",
+                                  "/api/../x/y", "/api/A/x"])
 def test_web_refuses_other_keys(monkeypatch, path):
     m, s3 = web(monkeypatch, {"app/index.html": b"x"})
     assert m.handler(req(path), None)["statusCode"] == 404

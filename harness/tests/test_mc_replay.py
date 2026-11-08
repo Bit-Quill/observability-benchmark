@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Replay tests for the dashboard status: real event sequences of earlier runs and the situations that made the
+dashboard show something other than what was happening. Each test asserts the published JSON (the publisher and the
+shared obench.campaign.status.unit_states rule)."""
+import json
+import time
+
+import yaml
+
+from obench.campaign import status as S
+from obench.mc import publish as P
+
+NOW = time.time()
+
+
+def iso(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+# the rehearsal hl1107a, from its archived events.jsonl: the load ended invalid on both systems, the conductor
+# halted, TC-STO-01 then ran to completion (an expected stop), its step record stayed "running", the job halted
+REHEARSAL_EVENTS = [
+    {"kind": "unit_start", "unit": "r1-TC-SCL-01-os", "ts": "2026-11-07T09:39:47Z"},
+    {"kind": "unit_end", "unit": "r1-TC-SCL-01-os", "status": "done", "gates_failed": [], "ts": "2026-11-07T09:54:46Z"},
+    {"kind": "step_start", "step": "r1-TC-ING-01", "ts": "2026-11-07T09:54:54Z"},
+    {"kind": "unit_start", "unit": "r1-TC-ING-01-os", "ts": "2026-11-07T09:54:54Z"},
+    {"kind": "unit_start", "unit": "r1-TC-ING-01-ch", "ts": "2026-11-07T09:54:54Z"},
+    {"kind": "unit_end", "unit": "r1-TC-ING-01-ch", "status": "invalid", "gates_failed": ["G-04"],
+     "ts": "2026-11-07T10:15:14Z"},
+    {"kind": "unit_end", "unit": "r1-TC-ING-01-os", "status": "invalid", "gates_failed": ["G-03"],
+     "ts": "2026-11-07T21:36:44Z"},
+    {"kind": "halt", "reason": "row identity (G-03) failed after the load", "ts": "2026-11-07T21:36:45Z"},
+    {"kind": "step_start", "step": "r1-TC-STO-01", "ts": "2026-11-07T21:37:03Z"},
+    {"kind": "unit_start", "unit": "r1-TC-STO-01-os", "ts": "2026-11-07T21:37:03Z"},
+    {"kind": "unit_start", "unit": "r1-TC-STO-01-ch", "ts": "2026-11-07T21:37:03Z"},
+    {"kind": "unit_end", "unit": "r1-TC-STO-01-ch", "status": "done", "gates_failed": [], "ts": "2026-11-07T21:37:26Z"},
+    {"kind": "unit_end", "unit": "r1-TC-STO-01-os", "status": "done", "gates_failed": [], "ts": "2026-11-07T21:38:32Z"},
+]
+REHEARSAL_UNITS = ["r1-TC-SCL-01-os", "r1-TC-SCL-01-ch", "r1-TC-ING-01-os", "r1-TC-ING-01-ch", "r1-TC-STO-01-os",
+                   "r1-TC-STO-01-ch", "r1-TC-CAL-01-os", "r1-TC-CAL-01-ch", "r1-TC-VAL-01-both"]
+
+
+def test_halted_rehearsal_sto_done_rest_stopped():
+    job = {"phase": "halted", "note": "conductor halted: 2 failed units at r1-TC-STO-01", "since": "2026-11-07T21:40:00Z",
+           "observed_at": iso(NOW)}
+    cond = S.conductor_view(job, NOW)
+    u = S.unit_states(REHEARSAL_UNITS, REHEARSAL_EVENTS, cond, NOW)
+    assert u["r1-TC-STO-01-os"]["status"] == u["r1-TC-STO-01-ch"]["status"] == "done"
+    assert u["r1-TC-ING-01-os"]["status"] == "invalid" and u["r1-TC-ING-01-os"]["gates_failed"] == ["G-03"]
+    assert u["r1-TC-SCL-01-os"]["status"] == "done"
+    for k in ("r1-TC-SCL-01-ch", "r1-TC-CAL-01-os", "r1-TC-CAL-01-ch", "r1-TC-VAL-01-both"):
+        assert u[k]["status"] == "stopped" and "halted" in u[k]["reason"]
+    assert not any(x["status"] in ("running", "pending") for x in u.values())
+
+
+def test_running_needs_a_live_fresh_conductor():
+    ev = [{"kind": "unit_start", "unit": "r1-TC-ING-01-os", "ts": iso(NOW - 600)}]
+    live = S.conductor_view({"phase": "running", "observed_at": iso(NOW - 30)}, NOW)
+    assert S.unit_states(["r1-TC-ING-01-os"], ev, live, NOW)["r1-TC-ING-01-os"]["status"] == "running"
+    # stale status file: the engine has not observed the stack for 10 min
+    stale = S.conductor_view({"phase": "running", "observed_at": iso(NOW - 600)}, NOW)
+    u = S.unit_states(["r1-TC-ING-01-os", "r1-TC-STO-01-os"], ev, stale, NOW)
+    assert u["r1-TC-ING-01-os"]["status"] == "unknown" and u["r1-TC-ING-01-os"]["since"] == iso(NOW - 600)
+    assert u["r1-TC-STO-01-os"]["status"] == "pending"
+    # unreachable host: the engine's own conductor field says not alive
+    dead = S.conductor_view({"phase": "running", "conductor": {"alive": False, "heartbeat_at": iso(NOW - 400)}}, NOW)
+    assert S.unit_states(["r1-TC-ING-01-os"], ev, dead, NOW)["r1-TC-ING-01-os"]["status"] == "unknown"
+    # a progress heartbeat from the conductor is the stronger source
+    hb = S.conductor_view({"phase": "running", "conductor": {"alive": True, "heartbeat_at": iso(NOW - 15)}}, NOW)
+    assert hb["basis"] == "conductor heartbeat"
+    assert S.unit_states(["r1-TC-ING-01-os"], ev, hb, NOW)["r1-TC-ING-01-os"]["status"] == "running"
+
+
+def test_restarted_attempt_starts_over_and_held_job_is_not_running():
+    ev = [{"kind": "unit_start", "unit": "u", "ts": "2026-11-07T10:00:00Z"},
+          {"kind": "unit_end", "unit": "u", "status": "invalid", "ts": "2026-11-07T10:05:00Z"},
+          {"kind": "unit_start", "unit": "u", "ts": "2026-11-07T11:00:00Z"}]
+    live = S.conductor_view({"phase": "running", "observed_at": iso(NOW)}, NOW)
+    assert S.unit_states(["u"], ev, live, NOW)["u"]["status"] == "running"
+    held = S.conductor_view({"phase": "held", "note": "M work held: XS/S quick-mode phase", "observed_at": iso(NOW)},
+                            NOW)
+    u = S.unit_states(["u", "v"], ev, held, NOW)
+    assert u["u"]["status"] == "stopped" and u["v"]["status"] == "stopped"
+    assert u["v"]["reason"] == "M work held: XS/S quick-mode phase"
+
+
+def campaign_home(tmp_path, cid, jobs, status_jobs, checked):
+    h = tmp_path / cid
+    (h / "state").mkdir(parents=True)
+    (h / "www").mkdir()
+    (h / "state" / "campaign-state.json").write_text(json.dumps(
+        {"campaign": cid, "jobs": jobs, "events": [], "frozen": {}, "stacks": {}, "signals": {}}))
+    (h / "www" / "campaign-status.json").write_text(json.dumps(
+        {"campaign": cid, "checked": checked, "jobs": status_jobs, "stacks": [], "alerts": []}))
+    return h
+
+
+def test_two_campaigns_registry_leases_held_partitions(tmp_path):
+    root = campaign_home(tmp_path, "headline-v1",
+                         {"t0-r1": {"kind": "round", "phase": "held", "note": "M work held: XS/S quick-mode phase",
+                                    "run": "hv1c", "history": []}},
+                         [{"id": "t0-r1", "phase": "held", "note": "M work held: XS/S quick-mode phase"}], iso(NOW - 20))
+    q = campaign_home(tmp_path, "quick-v1",
+                      {"quick-xs": {"kind": "round", "phase": "running", "history": [],
+                                    "partitions": [{"tier": "XS", "stack": "A", "run": "hl1107a",
+                                                    "conductor_run": "hl1107a-q1-xs-p1", "state": "running"},
+                                                   {"tier": "S", "stack": "C", "run": "hv1c",
+                                                    "conductor_run": "hv1c-q1-s-p1", "state": "running"}]}},
+                      [{"id": "quick-xs", "phase": "running", "observed_at": iso(NOW - 10)}], iso(NOW - 10))
+    (root / "campaigns.json").write_text(json.dumps({"campaigns": [
+        {"id": "headline-v1", "home": str(root), "active": True, "last_poll_at": iso(NOW - 20)},
+        {"id": "quick-v1", "home": str(q), "active": True, "last_poll_at": iso(NOW - 10)}],
+        "leases": [{"stack": "hv1c", "leased_to": "quick-v1", "since": iso(NOW - 900)}]}))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(root), "accounts": {"a": {"account_id": "000000000000"}},
+                                 "controller": {"account": "a"}, "stacks": {}}))
+    mp = P.MultiPublisher(str(b), None, str(tmp_path / "out"))
+    for p in list(mp.pubs.values()):
+        p.host_names = lambda *a: []
+    r = mp.cycle()
+    assert set(r["campaigns"]) == {"headline-v1", "quick-v1"}
+    idx = json.loads((tmp_path / "out" / "campaigns.json").read_text())
+    assert idx["default"] == "quick-v1" and idx["leases"][0]["leased_to"] == "quick-v1"
+    hc = json.loads((tmp_path / "out" / "headline-v1" / "campaign.json").read_text())
+    j = hc["jobs"][0]
+    assert j["phase"] == "held" and j["hold_reason"] == "M work held: XS/S quick-mode phase"
+    qc = json.loads((tmp_path / "out" / "quick-v1" / "campaign.json").read_text())
+    parts = qc["jobs"][0]["partitions"]
+    assert [p["label"] for p in parts] == ["XS@A", "S@C"] and parts[1]["stack_run"] == "hv1c"
+
+
+def test_engine_restart_mid_poll_and_missing_files(tmp_path):
+    h = campaign_home(tmp_path, "c1", {}, [], iso(NOW))
+    (h / "www" / "campaign-status.json").write_text('{"campaign": "c1", "jobs": [')    # half-written
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "accounts": {"a": {"account_id": "000000000000"}},
+                                 "controller": {"account": "a"}, "stacks": {}}))
+    mp = P.MultiPublisher(str(b), None, str(tmp_path / "out"))
+    r = mp.cycle()
+    assert "c1" in r["campaigns"] and not r["campaigns"]["c1"].get("errors")
+    d = json.loads((tmp_path / "out" / "c1" / "campaign.json").read_text())
+    assert d["jobs"] == [] or isinstance(d["jobs"], list)
+
+
+def test_engine_unit_records_complete_a_stale_archive():
+    """The archive of the halted rehearsal ends before TC-STO-01 ran; the engine's per-unit records (contract 3.3)
+    carry its unit_end, and the same rule then shows it done and the rest stopped."""
+    archived = [e for e in REHEARSAL_EVENTS if e["ts"] <= "2026-11-07T21:36:45Z"]
+    engine_units = {"r1-TC-STO-01-os": {"status": "done", "started_at": "2026-11-07T21:37:03Z",
+                                        "ended_at": "2026-11-07T21:38:32Z"},
+                    "r1-TC-STO-01-ch": {"status": "done", "started_at": "2026-11-07T21:37:03Z",
+                                        "ended_at": "2026-11-07T21:37:26Z"}}
+    evs = list(archived)
+    for u, x in engine_units.items():
+        evs += [{"kind": "unit_start", "unit": u, "ts": x["started_at"]},
+                {"kind": "unit_end", "unit": u, "status": x["status"], "ts": x["ended_at"]}]
+    cond = S.conductor_view({"phase": "halted", "note": "conductor halted", "observed_at": iso(NOW)}, NOW)
+    u = S.unit_states(REHEARSAL_UNITS, evs, cond, NOW)
+    assert u["r1-TC-STO-01-os"]["status"] == "done" and u["r1-TC-CAL-01-os"]["status"] == "stopped"
+    only_archive = S.unit_states(REHEARSAL_UNITS, archived, cond, NOW)
+    assert only_archive["r1-TC-STO-01-os"]["status"] == "stopped"     # never shown as running or pending

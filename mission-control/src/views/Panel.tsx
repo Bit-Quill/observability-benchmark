@@ -117,9 +117,11 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
   // ended (steps run in order)
   const idx = s0 ? col.steps.indexOf(s0) : -1;
   const prevEnd = idx > 0 ? col.steps.slice(0, idx).map((x) => x.ended).filter(Boolean).pop() : null;
-  const startT = s0?.started || (c.status === "running" ? prevEnd || j.run_started : null) || res[0]?.at;
-  const startBasis = !s0?.started && c.status === "running" ? (prevEnd ? " or later (the latest archived end of an earlier step)" : " or later (the job's run start)") : "";
-  const endT = s0?.ended || (c.status !== "running" ? res[res.length - 1]?.at : null);
+  const uS = c.units.map((u) => u.started_at).filter(Boolean).sort()[0];
+  const uE = c.units.length && c.units.every((u) => u.ended_at) ? c.units.map((u) => u.ended_at).sort().pop() : null;
+  const startT = uS || s0?.started || (c.status === "running" ? prevEnd || j.run_started : null) || res[0]?.at;
+  const startBasis = !uS && !s0?.started && c.status === "running" ? (prevEnd ? " or later (the latest archived end of an earlier step)" : " or later (the job's run start)") : "";
+  const endT = uE || s0?.ended || (["done", "failed"].includes(c.status) ? res[res.length - 1]?.at : null);
   const el = startT ? ((endT ? toDate(endT)!.getTime() : now) - toDate(startT)!.getTime()) / 60000 : null;
   const latest = res[res.length - 1];
   const otherQ = other[other.length - 1]?.queries || {};
@@ -148,7 +150,7 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
       )}
       <div className="sec">Units and gates</div>
       {c.units.map((u) => (
-        <div key={u.unit} className="mono">{u.unit}: {u.status}{u.gates_failed?.length ? ` | gates failed: ${u.gates_failed.join(", ")}` : " | gates ok"}{u.error ? ` | ${u.error}` : ""}
+        <div key={u.unit} className="mono">{u.unit}: {u.status}{u.since && ["stopped", "unknown"].includes(u.status) ? ` since ${van(u.since)}` : ""}{u.gates_failed?.length ? ` | gates failed: ${u.gates_failed.join(", ")}` : u.status === "done" ? " | gates ok" : ""}{u.error ? ` | ${u.error}` : ""}
           {"\n"}evidence: runs/{j.stack}/conductor/{col.cr}/{u.unit}/a1/gates.json</div>
       ))}
       {latest?.queries && (
@@ -184,7 +186,12 @@ function JobPanel({ id, camp, loading }: { id: string; camp: Doc | null; loading
         ["current unit", j.current], ["units", j.units ? `${j.units_done} of ${j.units}` : undefined], ["failed units", (j.failed_units || []).join(", ") || "none"],
         ["run started", j.run_started ? <T v={j.run_started} /> : undefined],
         ["ETA", j.eta_utc ? <T v={j.eta_utc} /> : "none"], ["ETA basis", j.eta_basis],
-        ["waits for", (j.needs || []).join(", ")], ["trials", (j.trials || []).map((t: Doc) => `slot ${t.slot}: OS ${t.ids?.os} / CH ${t.ids?.ch}${t.state ? " (" + t.state + ")" : ""}`).join("; ")],
+        ["waits for", (j.needs || []).join(", ")], ["held", j.hold_reason || undefined],
+        ["partitions", (j.partitions || []).map((p: Doc) => `${p.label} (${p.state || "-"})`).join("; ") || undefined],
+        ["reports", j.reports ? Object.entries(j.reports).map(([t, u]) => `${t}: ${u}`).join("; ") : undefined],
+        ["conductor", j.conductor_live ? `${j.conductor_live.alive ? "alive" : j.conductor_live.ended ? "ended" : "unknown"} (${j.conductor_live.basis}, ${van(j.conductor_live.heartbeat_at)})` : undefined],
+        ["observed", j.observed_at ? <T v={j.observed_at} /> : undefined],
+        ["trials", (j.trials || []).map((t: Doc) => `slot ${t.slot}: OS ${t.ids?.os} / CH ${t.ids?.ch}${t.state ? " (" + t.state + ")" : ""}`).join("; ")],
         ["note", j.note], ["last error", j.last_error],
         ["guards", g.ok === undefined ? "-" : g.ok ? "ok" : (g.problems || []).join("; ")], ["service software", g.service_software?.CurrentVersion],
         ["AZ ID", j.az_id], ["ClickHouse tag", j.ch_tag], ["loader", j.loader_setting ? JSON.stringify(j.loader_setting) : undefined],

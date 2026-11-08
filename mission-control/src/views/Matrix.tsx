@@ -51,14 +51,13 @@ export function typicalDuration(cols: Col[], test: string): number | null {
 export function cellFor(col: Col, cols: Col[], test: string, side: "os" | "ch", now: number): Cell {
   const steps = col.steps.filter((s) => s.test === test);
   const units: Doc[] = [];
-  const current = col.job.current;
+  const us: Doc = col.run?.unit_status || {};
   for (const s of steps) {
-    const ur: Doc[] = s.units_result || [];
     for (const u of s.units || []) {
       if (!(u.endsWith("-" + side) || u.endsWith("-both"))) continue;
-      const r = ur.find((x) => x.unit === u);
-      const st = r?.status || (s.status === "running" || current === s.key ? "running" : s.status || "pending");
-      units.push({ unit: u, step: s, status: st, gates_failed: r?.gates_failed, error: r?.error, result_status: r?.result_status });
+      const r: Doc = us[u] || { status: "pending" };     // obench.campaign.status.unit_states, computed by the publisher
+      units.push({ unit: u, step: s, status: r.status, gates_failed: r.gates_failed, error: r.reason, since: r.since,
+        started_at: r.started_at, ended_at: r.ended_at });
     }
   }
   if (!steps.length || !units.length) {
@@ -69,19 +68,24 @@ export function cellFor(col: Col, cols: Col[], test: string, side: "os" | "ch", 
   let status = "pending";
   if (st.some((x) => x === "failed" || x === "invalid")) status = "failed";
   else if (st.some((x) => x === "running")) status = "running";
+  else if (st.some((x) => x === "unknown")) status = "unknown";
   else if (st.every((x) => x === "done")) status = "done";
   else if (st.every((x) => x === "skipped")) status = "skipped";
+  else if (st.some((x) => x === "stopped")) status = "stopped";
   let fill: number | undefined;
-  const run = steps.find((s) => s.status === "running" || current === s.key);
-  if (status === "running" && run?.started) {
+  const ru = units.find((u) => u.status === "running");
+  if (status === "running" && ru?.started_at) {
     const typ = typicalDuration(cols, test);
-    if (typ) fill = Math.min(0.95, (now - toDate(run.started)!.getTime()) / typ);
+    if (typ) fill = Math.min(0.95, (now - toDate(ru.started_at)!.getTime()) / typ);
   }
-  const s0 = steps[steps.length - 1];
-  const dur = s0.started && s0.ended ? (toDate(s0.ended)!.getTime() - toDate(s0.started)!.getTime()) / 60000 : null;
-  const tip = `${col.label} ${test} ${side.toUpperCase()}: ${status}\n` + units.map((u) => `${u.unit}: ${u.status}${u.gates_failed?.length ? " gates " + u.gates_failed.join(",") : ""}${u.error ? " " + String(u.error).slice(0, 120) : ""}`).join("\n") +
-    `\nstarted ${van(s0.started)}${s0.ended ? ", ended " + van(s0.ended) : ""}${dur !== null ? `, ${dur.toFixed(1)} min` : ""}` +
+  const s0 = units[units.length - 1];
+  const t0 = units.map((u) => u.started_at).filter(Boolean).sort()[0];
+  const t1 = units.every((u) => u.ended_at) ? units.map((u) => u.ended_at).sort().pop() : null;
+  const dur = t0 && t1 ? (toDate(t1)!.getTime() - toDate(t0)!.getTime()) / 60000 : null;
+  const tip = `${col.label} ${test} ${side.toUpperCase()}: ${status}\n` + units.map((u) => `${u.unit}: ${u.status}${u.gates_failed?.length ? " gates " + u.gates_failed.join(",") : ""}${u.error ? " (" + String(u.error).slice(0, 120) + ")" : ""}${u.since && ["stopped", "unknown"].includes(u.status) ? " since " + van(u.since) : ""}`).join("\n") +
+    (t0 ? `\nstarted ${van(t0)}${t1 ? ", ended " + van(t1) : ""}${dur !== null ? `, ${dur.toFixed(1)} min` : ""}` : "") +
     (fill !== undefined ? `\nprogress ~${Math.round(fill * 100)}% (elapsed vs the median duration of this test elsewhere)` : "") + (SKIP_REASON[test] && status === "skipped" ? "\n" + SKIP_REASON[test] : "");
+  void s0;
   return { status, steps, units, fill, tip };
 }
 
@@ -115,7 +119,7 @@ export function Matrix({ cols, explain, sel, onPick }: { cols: Col[]; explain: D
                     <span className={`c c-${c.status}${isSel ? " c-sel" : ""}`} title={c.tip}
                       onClick={() => onPick({ kind: "unit", job: col.job.id, col: col.key, test: t, side, title: `${t} ${side.toUpperCase()} on ${col.label}` })}>
                       {c.status === "running" && <i style={{ height: `${Math.round(100 * (c.fill ?? 0.5))}%` }} />}
-                      {c.status === "failed" ? "x" : c.status === "skipped" ? "-" : ""}
+                      {c.status === "failed" ? "x" : c.status === "skipped" ? "-" : c.status === "stopped" ? "s" : c.status === "unknown" ? "?" : ""}
                     </span>
                   </td>
                 );
@@ -127,7 +131,8 @@ export function Matrix({ cols, explain, sel, onPick }: { cols: Col[]; explain: D
       <div className="legend">
         <span><span className="c c-done" /> done</span><span><span className="c c-running"><i style={{ height: "40%" }} /></span> running (fill = elapsed vs typical)</span>
         <span><span className="c c-pending" /> pending</span><span><span className="c c-failed">x</span> failed or invalid (gate on hover)</span>
-        <span><span className="c c-skipped">-</span> skipped or expected not run (reason on hover)</span><span><span className="c c-na" style={{ border: "1px dotted #b6bec9" }} /> not in this run</span>
+        <span><span className="c c-skipped">-</span> skipped or expected not run (reason on hover)</span><span><span className="c c-stopped">s</span> stopped: the run ended or halted first</span>
+        <span><span className="c c-unknown">?</span> unknown: no current heartbeat</span><span><span className="c c-na" style={{ border: "1px dotted #b6bec9" }} /> not in this run</span>
         <span>s0..s3 = tune trial slots (candidate pair on hover)</span>
       </div>
     </div>

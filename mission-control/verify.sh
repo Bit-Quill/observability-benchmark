@@ -7,7 +7,7 @@
 #   on the allowlisted host (over SSH): no credentials -> 401 with WWW-Authenticate: Basic; wrong password -> 401;
 #   here (an address outside the allowlist): no credentials -> 403 from the resource policy (its explicit-deny
 #   message identifies it); correct credentials -> the same 403.
-# allow (after the upload): on the allowlisted host, correct credentials -> 200 on / and on /api/campaign.
+# allow (after the upload): on the allowlisted host, correct credentials -> 200 on / and on /api/campaigns (the campaign list).
 # The password is read in-process from Secrets Manager and handed to curl on stdin; it is never printed or put on a
 # command line.
 set -uo pipefail
@@ -33,12 +33,12 @@ PHASE=$1; URL=$2; SID=$3; REGION=$4; U=$5
 code() { sed -n 's#^HTTP/[0-9.]* \([0-9]*\).*#\1#p' "$1" | tail -1; }
 h=$(mktemp); trap 'rm -f "$h"' EXIT
 if [ "$PHASE" = deny ]; then
-  curl -s -m 20 -o /dev/null -D "$h" "${URL}api/campaign"
+  curl -s -m 20 -o /dev/null -D "$h" "${URL}api/campaigns"
   echo "nocreds $(code "$h") $(grep -ci '^www-authenticate: basic' "$h")"
-  printf 'user = "%s:%s"\n' "$U" "wrong-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" | curl -s -m 20 -K - -o /dev/null -D "$h" "${URL}api/campaign"
+  printf 'user = "%s:%s"\n' "$U" "wrong-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" | curl -s -m 20 -K - -o /dev/null -D "$h" "${URL}api/campaigns"
   echo "wrong $(code "$h") $(grep -ci '^www-authenticate: basic' "$h")"
 else
-  for p in "" "api/campaign"; do
+  for p in "" "api/campaigns"; do
     printf 'user = "%s:%s"\n' "$U" "$(aws secretsmanager get-secret-value --region "$REGION" --secret-id "$SID" --query SecretString --output text)" \
       | curl -s -m 30 -K - -o /dev/null -D "$h" "${URL}${p}"
     echo "ok:/${p} $(code "$h") $(grep -ci '^content-security-policy:' "$h")"
@@ -60,11 +60,11 @@ if [ "$PHASE" = deny ]; then
   AWS=(aws --region "$REGION"); [ -n "$PROFILE" ] && AWS+=(--profile "$PROFILE")
   h=$(mktemp); trap 'rm -f "$h"' EXIT
   # the resource policy is evaluated before the authorizer; its denial is identified by its own message
-  c=$(curl -s -m 20 -o "$h" -w '%{http_code}' "${URL}api/campaign")
+  c=$(curl -s -m 20 -o "$h" -w '%{http_code}' "${URL}api/campaigns")
   g=$(grep -c 'explicit deny in a resource-based policy' "$h")
   check "not allowlisted, no credentials -> 403 from the allowlist" 403 "$c" "$([ "$g" -ge 1 ] && echo 1 || echo 0)"
   c=$(printf 'user = "%s:%s"\n' "$USER_" "$("${AWS[@]}" secretsmanager get-secret-value --secret-id "$SID" --query SecretString --output text)" \
-      | curl -s -m 20 -K - -o "$h" -w '%{http_code}' "${URL}api/campaign")
+      | curl -s -m 20 -K - -o "$h" -w '%{http_code}' "${URL}api/campaigns")
   g=$(grep -c 'explicit deny in a resource-based policy' "$h")
   check "not allowlisted, correct credentials -> 403 from the allowlist" 403 "$c" "$([ "$g" -ge 1 ] && echo 1 || echo 0)"
 fi

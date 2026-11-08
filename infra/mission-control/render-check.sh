@@ -23,7 +23,7 @@ tar -czf "$OUT/rc.tgz" -C "$DATA" .
 set -euo pipefail
 if [ -d ~/rc ]; then mv ~/rc ~/rc.prev.$(date +%s); fi   # a previous run's tree (the build host is temporary)
 mkdir -p ~/rc/site/api ~/rc/shots && tar -xzf ~/rc-app.tgz -C ~/rc/site && tar -xzf ~/rc-data.tgz -C ~/rc/site/api
-for f in ~/rc/site/api/*.json; do mv "$f" "${f%.json}"; done
+find ~/rc/site/api -name '*.json' | while read -r f; do mv "$f" "${f%.json}"; done
 cat > ~/rc/serve.py <<'P'
 import http.server, functools
 CSP = ("default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self'; script-src 'self'; "

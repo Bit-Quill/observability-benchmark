@@ -30,7 +30,17 @@ export function Gantt({ jobs, now, onPick }: { jobs: Doc[]; now: number; onPick:
   if (latest) walk(latest.id);
   return (
     <div className="gantt">
-      {jobs.map((j) => {
+      {jobs.flatMap((j): Doc[] => [j, ...((j.partitions || []) as Doc[]).map((p): Doc => ({ ...j, _part: p }))]).map((j: Doc) => {
+        if (j._part) {
+          const p: Doc = j._part;
+          return (
+            <div key={j.id + p.conductor_run} className="g-row" title={`${j.id} partition ${p.label}: ${p.state || "-"}, conductor run ${p.conductor_run}`}
+              onClick={() => onPick({ kind: "job", job: j.id, title: `Job ${j.id}` })}>
+              <div className="g-lab">&nbsp;&nbsp;{p.label} <span className="k">{p.state || ""}</span></div>
+              <div className="g-trk"><div className="g-now" style={{ left: x(now) }} /></div>
+            </div>
+          );
+        }
         const h: Doc[] = j.history || [];
         const segs = h.map((e, i) => ({ a: t(e.t)!, b: i + 1 < h.length ? t(h[i + 1].t)! : null, p: e.to }));
         const cur = segs.length ? segs[segs.length - 1] : null;
@@ -44,7 +54,7 @@ export function Gantt({ jobs, now, onPick }: { jobs: Doc[]; now: number; onPick:
         return (
           <div key={j.id} className={`g-row${crit.has(j.id) ? " g-crit" : ""}`} title={tip}
             onClick={() => onPick({ kind: "job", job: j.id, title: `Job ${j.id}` })}>
-            <div className="g-lab">{j.id} {j.units ? `${Math.round(100 * (f || 0))}%` : ""}</div>
+            <div className="g-lab">{j.id} {j.units ? `${Math.round(100 * (f || 0))}%` : ""}{j.phase === "held" ? <span className="warn"> held</span> : ""}</div>
             <div className="g-trk">
               {segs.slice(0, -1).map((s, i) => <div key={i} className={`g-seg ph-${s.p}`} style={{ left: x(s.a), width: w(s.a, s.b!) }} />)}
               {cur && j.phase !== "done" && j.phase !== "pending" && (

@@ -3,17 +3,35 @@
 // api/ (written by the controller's publisher); it has no write path of any kind.
 import { useEffect, useState } from "react";
 
-export const POLL_MS = 45_000;
+export const POLL_MS = 30_000;
+
+// The campaign the dashboard shows: `#c=<id>` in the URL, else the publisher's default (most recently active).
+export function campaignFromUrl(): string | null {
+  const m = window.location.hash.match(/[#&]c=([a-z0-9-]{1,40})/);
+  return m ? m[1] : null;
+}
+export function setCampaignInUrl(id: string) {
+  window.location.hash = `c=${id}`;
+}
+
+// Stale when older than 2 poll intervals of the engine (default 60 s).
+export function staleSince(at: string | null | undefined, pollS: number | undefined, now: number): string | null {
+  const t = toDate(at)?.getTime();
+  if (!t) return "never";
+  return now - t > 2 * 1000 * (pollS || 60) ? at! : null;
+}
 const VAN = "America/Vancouver";
 
 export type Doc = Record<string, any>;
 
-export function useDoc(name: string): { data: Doc | null; error: string | null; fetchedAt: number | null } {
+export function useDoc(name: string | null): { data: Doc | null; error: string | null; fetchedAt: number | null } {
   const [data, setData] = useState<Doc | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
   useEffect(() => {
     let live = true;
+    setData(null);
+    if (!name) return () => { live = false; };
     const load = () =>
       fetch(`api/${name}`, { cache: "no-store", credentials: "same-origin" })
         .then((r) => {
@@ -98,7 +116,11 @@ export function phaseStatus(p: string | undefined): PhaseKind {
     case "queued":
     case "waiting_input":
     case "recovering":
+    case "held":
+    case "unknown":
       return "warning";
+    case "stopped":
+      return "stopped";
     case "running":
     case "archiving":
     case "tearing_down":
