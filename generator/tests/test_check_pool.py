@@ -18,7 +18,7 @@ def _logs_file(path, n, bad_row=None):
     body = ["line %d" % i for i in range(n)]
     if bad_row is not None:
         res[bad_row] = [("service.name", "frontend"), ("net.peer", "10.1.2.3")]
-        body[bad_row] = "peer i-0" + "2ccb6e89e147967e"
+        body[bad_row] = "peer i-0" + "123456789abcdef0"
     t = pa.table({"resource_attributes": pa.array(res, MAP), "log_attributes": pa.array(attrs, MAP),
                   "body": pa.array(body)})
     pq.write_table(t, path, row_group_size=4)
