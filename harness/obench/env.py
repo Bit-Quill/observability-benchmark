@@ -42,6 +42,22 @@ SCHEMA = "obench-env/1"
 
 
 # ----------------------------------------------------------------------------------------------- env.json helpers
+def env_accounts(env: dict) -> list:
+    """The account ids an env names (its own and any in `accounts`/`account_id`), for obench.redact."""
+    out = []
+    if not isinstance(env, dict):
+        return out
+    for k in ("account", "account_id"):
+        v = str(env.get(k) or "")
+        if len(v) == 12 and v.isdigit() and v != "000000000000":
+            out.append(v)
+    for v in (env.get("accounts") or {}).values() if isinstance(env.get("accounts"), dict) else ():
+        v = str((v or {}).get("id") if isinstance(v, dict) else v)
+        if len(v) == 12 and v.isdigit():
+            out.append(v)
+    return sorted(set(out))
+
+
 def load_env(path) -> dict:
     with open(path) as f:
         return json.load(f)

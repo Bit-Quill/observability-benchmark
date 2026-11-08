@@ -41,11 +41,18 @@ def new_run_id() -> str:
 
 
 def redact(obj):
+    """Secrets out (by key name) and account ids out (obench.redact) of the env written as env.redacted.json."""
+    from .redact import scrub
+    from .env import env_accounts
+    return scrub(_redact_secrets(obj), env_accounts(obj) if isinstance(obj, dict) else ())
+
+
+def _redact_secrets(obj):
     if isinstance(obj, dict):
-        return {k: ("<redacted>" if any(w in k.lower() for w in SECRET_WORDS) else redact(v))
+        return {k: ("<redacted>" if any(w in k.lower() for w in SECRET_WORDS) else _redact_secrets(v))
                 for k, v in obj.items() if not k.startswith("_")}
     if isinstance(obj, list):
-        return [redact(x) for x in obj]
+        return [_redact_secrets(x) for x in obj]
     return obj
 
 
