@@ -196,6 +196,13 @@ class Requests:
         if self.spill_dir and len(self._mem) >= self.spill_rows:
             self._spill()
 
+    def extend(self, rows: list) -> None:
+        """Append records made elsewhere (another driver process, obench.drivers.olproc), same schema."""
+        for r in rows:
+            self._mem.append({k: r.get(k) for k in REQ_SCHEMA.names})
+            if self.spill_dir and len(self._mem) >= self.spill_rows:
+                self._spill()
+
     def _spill(self):
         os.makedirs(self.spill_dir, exist_ok=True)
         path = os.path.join(self.spill_dir, "part-%05d.parquet" % len(self._parts))

@@ -1469,10 +1469,40 @@ class Engine:
                 return self.conductor_stopped(job, js, env, st, "conductor process gone without a done file")
             return
         if st and st.get("state") in ("archived", "reported"):
+            if job.post_plan and not js.get("post"):
+                return self.start_post_plan(job, js, env)
+            if js.get("post"):
+                js["post"].update(ended=iso(), state=st.get("state"))
+                self.event(job.id, "post_plan_finished", "%s: post-plan %s %s" % (
+                    js["run"], js["post"]["run"], st.get("state")))
             js["archive"] = self.start_archive(job, js, env)
             self.set_phase(job.id, "archiving", "conductor %s" % st.get("state"))
             return
         return self.conductor_stopped(job, js, env, st or {}, "conductor ended: %s" % done.strip())
+
+    def start_post_plan(self, job, js, env):
+        """The job's plan has finished: run its post-plan (D-71) as a second conductor run on the same stack and
+        load (`--reuse-load`, the round's results through `--results-from`), then archive and tear down as usual.
+        The job stays `running`; the conductor fields now follow the post-plan run."""
+        main = js["conductor_run"]
+        cr = "%s-tp" % main
+        sel = "--round-index %d" % job.round if job.round else ""
+        body = ("$PY -m obench.cli run --plan ../%s %s --reuse-load --results-from %s --env ~/run/env-run.json "
+                "--run-id %s --runs ~/runs $RESUME >> ~/runs/%s.log 2>&1" % (job.post_plan, sel, main, cr, cr))
+        script = RUN_WRAPPER.format(body=body, done="~/runs/%s.done" % cr)
+        sp = self.home / "stacks" / js["run"] / ("run-%s.sh" % job.id)
+        sp.write_text(script)
+        r = self.scp_to(env, str(sp), "camp/run-%s.sh" % job.id)
+        if r.returncode != 0:
+            raise RuntimeError("scp post-plan script: " + r.stderr[-300:])
+        js["post"] = {"plan": job.post_plan, "run": cr, "after": main, "started": iso()}
+        js["main_conductor_run"] = main
+        js["main_conductor"] = js.get("conductor")
+        js["conductor_run"] = cr
+        js["resumes"] = 0
+        self.launch(env, job, resume=False)
+        self.event(job.id, "post_plan_started", "%s: %s finished; post-plan %s started as %s" % (
+            js["run"], main, job.post_plan, cr))
 
     def conductor_stopped(self, job, js, env, st, why):
         h = st.get("halted") or {}

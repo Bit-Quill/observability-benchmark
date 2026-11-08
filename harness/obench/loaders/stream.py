@@ -36,7 +36,7 @@ class Stream:
         self.source_files = source_files or env.get("stream_source_files") or []
         self._stop = threading.Event()
         self.stats = {"batches": 0, "rows": 0, "errors": 0, "rejected": 0, "late_batches": 0, "markers": [],
-                      "batch_ms": []}
+                      "batch_ms": [], "log": []}
         self._next_id = int(env.get("stream_row_id_base", ROW_ID_BASE))
 
     # ---- row source
@@ -103,6 +103,8 @@ class Stream:
             self.stats["rows"] += per if ok else 0
             self.stats["errors"] += 0 if ok else 1
             self.stats["rejected"] += 1 if rej else 0
+            # per batch: wall time at its end, rows written, error, rejected (TC-CON-05 judges each step by it)
+            self.stats["log"].append((round(time.time(), 3), per if ok else 0, 0 if ok else 1, 1 if rej else 0))
             nxt += self.batch_s
             lag = time.monotonic() - nxt
             if lag > self.batch_s:
@@ -156,6 +158,7 @@ class Stream:
             for k in ("batches", "rows", "errors", "rejected", "late_batches"):
                 self.stats[k] += int(child.get(k) or 0)
             self.stats["batch_ms"] += child.get("batch_ms") or []
+            self.stats["log"] += child.get("log") or []
             if child.get("error"):
                 self.stats["error"] = child["error"]
         bm = sorted(self.stats["batch_ms"])

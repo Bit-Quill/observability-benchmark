@@ -13,7 +13,8 @@ import numpy as np
 from .rundir import read_json, read_requests
 
 NON_BLOCKING = {"G-15", "G-16"}   # G-16 decides only whether the cold test (TC-SER-03) runs
-OPEN_LOOP = {"sweep", "under_ingest", "dashboard", "alerts", "isolation", "soak"}
+OPEN_LOOP = {"sweep", "under_ingest", "dashboard", "alerts", "isolation", "soak", "saturation_probe", "sweep_ingest",
+             "hold", "peak"}
 SERIAL = {"serial", "aa", "first_run", "cold", "window", "scaling"}
 RESTARTS = {"cold"}
 G08_TOL_S = 5.0

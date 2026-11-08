@@ -301,9 +301,16 @@ def test_finished_run_archives_and_tears_down(eng):
     j = _to_running(eng, "t0-r1")
     st = json.dumps({"state": "archived", "steps": []})
     eng.remote = {"cat ~/runs/": "EXIT=0\n---\n%s\n---\n" % st}
+    eng.step(j)
+    js = eng.state["jobs"]["t0-r1"]
+    # D-71: the round's plan ended, so the post-plan runs next on the same stack and load
+    assert js["phase"] == "running" and js["post"]["run"] == js["main_conductor_run"] + "-tp"
+    sh = (eng.home / "stacks" / js["run"] / "run-t0-r1.sh").read_text()
+    assert "--plan ../plans/throughput.yaml --round-index 1 --reuse-load --results-from %s" % js["post"]["after"] in sh
+    assert js["conductor_run"] == js["post"]["run"]
     for _ in range(3):
         eng.step(j)
-    js = eng.state["jobs"]["t0-r1"]
+    assert js["post"].get("ended") and any(e["kind"] == "post_plan_finished" for e in eng.state["events"])
     assert js["phase"] == "done"
     assert "rc" in eng.state["stacks"] and eng.state["stacks"]["rc"].get("down")
 
@@ -419,6 +426,7 @@ def test_report_merge_and_campaign_page(tmp_path):
 
 def test_teardown_unverified_then_verified(eng):
     j = _to_running(eng, "t0-r1")
+    j.post_plan = None                               # the post-plan path is tested in test_finished_run_...
     eng.remote = {"cat ~/runs/": "EXIT=0\n---\n%s\n---\n" % json.dumps({"state": "archived", "steps": []})}
     eng.step(j)                                  # -> archiving (fake archive rc 0)
     real_bg = eng.bg

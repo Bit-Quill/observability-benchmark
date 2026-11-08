@@ -139,6 +139,7 @@ def main(argv=None) -> int:
     p.add_argument("--env", default=None)
     filters(p)
     p.add_argument("--reuse-load", action="store_true")
+    p.add_argument("--results-from", help="run id whose unit results this run reads (a post-plan, D-71)")
     p.add_argument("--include-optional", action="store_true")
     p.add_argument("--run-id")
     p.add_argument("--runs", default=None)
@@ -180,6 +181,8 @@ def main(argv=None) -> int:
     if a.cmd == "run":
         plan, cat = load_plan(a.plan)
         env = load_env(a.env)
+        if getattr(a, "results_from", None):
+            env["results_from"] = os.path.join(runs, a.results_from)
         if a.dry_run:
             dry_run(plan, cat, _sel(a), env, a.out)
             return 0

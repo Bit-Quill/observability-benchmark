@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import heapq
 import math
+import os
 import random
 import sys
 import threading
@@ -76,6 +77,13 @@ class UnitCtx:
         for a in reversed(self.run.attempts(unit)):
             if a.get("status") in ("done", "invalid"):
                 return read_json(self.run.p(unit, "a%d" % a["attempt"], "result.json"))
+        rf = self.env.get("results_from")       # a post-plan reads the round's own results (D-71)
+        if rf and os.path.isdir(rf):
+            from ..rundir import RunDir
+            rd = RunDir(os.path.dirname(rf.rstrip("/")), os.path.basename(rf.rstrip("/")))
+            for a in reversed(rd.attempts(unit)):
+                if a.get("status") in ("done", "invalid"):
+                    return read_json(rd.p(unit, "a%d" % a["attempt"], "result.json"))
         return None
 
     def seed(self, *parts) -> int:
@@ -330,7 +338,7 @@ def _peak_waiting(offsets_s: list, leads: list) -> int:
     return best
 
 
-def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
+def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, t0_ns=None):
     """Each scheduled request gets its own timer: the dispatcher prepares it (render, encode, sign) ahead of its send
     time and hands it to a worker thread, which waits until the send time itself and sends at once. Simultaneous
     requests (all panels of a dashboard refresh, alert rules sharing a phase) therefore start together instead of
@@ -389,8 +397,10 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
         warm = [pool.submit(time.sleep, 0.002) for _ in range(min(nthreads, max(1, len(items))))]
         for f in warm:
             f.result()
-        t0 = clock.now_ns() + 50_000_000
+        # t0_ns: a start time agreed with other driver processes (obench.drivers.olproc)
+        t0 = int(t0_ns) if t0_ns is not None else clock.now_ns() + 50_000_000
         deadline = t0 + int(duration_s * 1e9)
+        start_late_ms = max(0.0, (clock.now_ns() - t0) / 1e6)
         clock.wait_until_ns(t0)
         for th in threads:
             th.start()
@@ -403,7 +413,8 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
         clock.wait_until_ns(deadline)
     for th in threads:
         th.join(timeout=max(s.timeout_s for s in streams) + 5 if streams else 1)
-    return {"lateness_ms": lateness, "completed": len(lateness), "max_inflight": inflight[1], "simulated": False}
+    return {"lateness_ms": lateness, "completed": len(lateness), "max_inflight": inflight[1], "simulated": False,
+            "start_late_ms": start_late_ms}
 
 
 def step_stats(rows: list, step: str, measure_s: float) -> dict:
