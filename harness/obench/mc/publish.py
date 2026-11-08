@@ -714,6 +714,23 @@ class Publisher:
         cp.pop("eta", None)
         return cp
 
+    def audit_doc(self):
+        """The engine's append-only command audit log (www/audit.json, newest last), newest first, at most 200."""
+        a = read_json(self.status_path.parent / "audit.json")
+        rows = []
+        for r in a if isinstance(a, list) else []:
+            c = r.get("command") or {}
+            if isinstance(c.get("raw"), str):            # rejected before parsing: the raw text, parsed if possible
+                try:
+                    c = dict(json.loads(c["raw"]), raw=True)
+                except ValueError:
+                    c = {"raw": True}
+            rows.append({"applied_at": r.get("applied_at"), "result": r.get("result"), "reason": r.get("reason"),
+                         "source": (r.get("source") or "").split(":")[0], "action": c.get("action"),
+                         "target": c.get("target"), "params": c.get("params"), "nonce": c.get("nonce"),
+                         "requested_at": c.get("requested_at"), "requested_by_ip": c.get("requested_by_ip")})
+        return {"generated": iso(), "entries": list(reversed(rows))[:200]}
+
     def events_doc(self, st):
         return {"events": scrub((st.get("events") or [])[-300:])}
 
@@ -1055,7 +1072,8 @@ class Publisher:
             except Exception as e:  # noqa: BLE001
                 errors.append("explain: %s: %s" % (type(e).__name__, str(e)[:200]))
         changed = []
-        for n, d in docs + [("events", self.events_doc(st)), ("loading", self.loading_doc(st, stacks)),
+        for n, d in docs + [("events", self.events_doc(st)), ("audit", self.audit_doc()),
+                            ("loading", self.loading_doc(st, stacks)),
                             ("resources", self.resources_doc(stacks)), ("results", results),
                             ("repro", self.repro_doc(st))]:
             try:

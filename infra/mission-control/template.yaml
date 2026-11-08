@@ -531,14 +531,16 @@ Resources:
           CONTROLS: !If [Controls, "1", "0"]
       Code:
         ZipFile: |
-          # GET /api/session: a CSRF token bound to the caller's address, valid 10 min. POST /api/commands: one
-          # allowlisted command, written to commands/<campaign>/ for the engine to validate and apply. Refused unless
-          # the stack enables controls (CONTROLS=1; the role then also has the only write: commands/*).
+          # GET /api/session: CSRF token (caller address, 10 min). POST /api/commands: {campaign, action, target,
+          # params} queued under commands/<campaign>/ with the engine reader's keys only. Needs CONTROLS=1.
           import base64, hashlib, hmac, json, os, re, time, uuid
           import boto3
           _s3, _sm, _k = boto3.client("s3"), boto3.client("secretsmanager"), {}
           ACT = {"start-campaign", "hold", "release", "stop", "restart", "run-test", "lease", "unlease", "teardown"}
-          ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,80}$")
+          ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$")
+          PK = {"start-campaign": set(), "hold": {"reason"}, "release": set(), "stop": set(), "restart": set(),
+                "run-test": {"tier", "only", "query", "reuse_load"}, "lease": set(), "unlease": set(),
+                "teardown": {"confirm"}}
 
           def _r(code, body):
               return {"statusCode": code, "headers": {"Content-Type": "application/json", "Cache-Control": "no-store",
@@ -581,17 +583,19 @@ Resources:
                   return _r(400, {"error": "invalid JSON"})
               c, a, tg, p = b.get("campaign"), b.get("action"), b.get("target"), b.get("params") or {}
               if a not in ACT or not isinstance(p, dict) or not re.match(r"^[a-z0-9][a-z0-9-]{0,39}$", str(c)) \
-                      or not ID.match(str(tg)):
-                  return _r(400, {"error": "action not on the allowlist, or invalid campaign or target"})
+                      or not ID.match(str(tg)) or set(p) - PK[a]:
+                  return _r(400, {"error": "action not on the allowlist, unknown params, or invalid campaign or target"})
               if a == "teardown" and p.get("confirm") != tg:
                   return _r(400, {"error": "teardown needs the job id typed again in params.confirm"})
+              if len(json.dumps(p)) > 1500:
+                  return _r(400, {"error": "params too large"})
               now = int(time.time() * 1000)
               pre = "commands/%s/" % c
               lst = _s3.list_objects_v2(Bucket=os.environ["BUCKET"], Prefix=pre, StartAfter=pre + str(now - 60000))
               if lst.get("KeyCount", 0) >= 10:
                   return _r(429, {"error": "rate limit: 10 commands a minute"})
               n = uuid.uuid4().hex
-              cmd = {"action": a, "target": tg, "params": p, "campaign": c, "nonce": n, "requested_by_ip": ip,
+              cmd = {"action": a, "target": tg, "params": p, "nonce": n, "requested_by_ip": ip,
                      "requested_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
               key = "%s%d-%s.json" % (pre, now, n)
               _s3.put_object(Bucket=os.environ["BUCKET"], Key=key, Body=json.dumps(cmd).encode(),

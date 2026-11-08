@@ -19,6 +19,31 @@ install -m 0644 /tmp/obench-mc-explain.py $D/explain.py
 install -m 0644 /tmp/obench-mc-campaign_status.py $D/campaign_status.py
 install -m 0644 /tmp/obench-mc-explain-static.json $D/explain-static.json
 install -m 0644 /tmp/obench-mc-truthcheck.py $D/truthcheck.py
+install -m 0644 /tmp/obench-mc-tunnel_server.py $D/tunnel_server.py
+mkdir -p $D/app.new && tar -xzf /tmp/obench-mc-app.tgz -C $D/app.new && rm -f /tmp/obench-mc-app.tgz
+if [ -d $D/app ]; then mv $D/app $D/app.old.$(date +%s); fi
+mv $D/app.new $D/app
+find $D -maxdepth 1 -name 'app.old.*' -mmin +1 -exec rm -r {} + 2>/dev/null || true
+rm -f /tmp/obench-mc-tunnel_server.py
+# tunnel mode: the same app on 127.0.0.1:8766 only, commands into each campaign's local inbox (reach it with ssh -L)
+sudo tee /etc/systemd/system/obench-mc-tunnel.service > /dev/null <<U
+[Unit]
+Description=obench Mission Control, tunnel mode (loopback only; commands to the local inbox)
+After=network-online.target
+[Service]
+User=$(id -un)
+ExecStart=$PY $D/tunnel_server.py --app $D/app --data $D/out --bindings $BINDINGS --port 8766
+Restart=always
+RestartSec=10
+Nice=19
+CPUQuota=10%
+MemoryMax=150M
+NoNewPrivileges=true
+StandardOutput=append:$D/tunnel.log
+StandardError=append:$D/tunnel.log
+[Install]
+WantedBy=multi-user.target
+U
 mkdir -p $D/truth
 rm -f /tmp/obench-mc-publish.py /tmp/obench-mc-explain.py /tmp/obench-mc-campaign_status.py /tmp/obench-mc-explain-static.json /tmp/obench-mc-truthcheck.py
 if [ -n "$URL" ]; then
@@ -77,6 +102,8 @@ U
 sudo systemctl daemon-reload
 sudo systemctl enable obench-mc-publisher.service > /dev/null 2>&1
 sudo systemctl restart obench-mc-publisher.service
+sudo systemctl enable obench-mc-tunnel.service > /dev/null 2>&1
+sudo systemctl restart obench-mc-tunnel.service
 if [ -n "$URL" ]; then sudo systemctl enable --now obench-mc-truth.timer > /dev/null 2>&1; fi
 sleep 5
 systemctl is-active obench-mc-publisher.service
