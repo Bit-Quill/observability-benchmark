@@ -22,9 +22,11 @@ export function partSteps(p: Doc): Doc[] {
   return order.filter((t) => by[t]).map((t) => ({ key: t, test: t, units: by[t] }));
 }
 
-export function columns(camp: Doc | null, results: Doc | null, runSel = 0): Col[] {
+// history: false = the current work; true = jobs under History / superseded (a held job whose run had halted)
+export function columns(camp: Doc | null, results: Doc | null, runSel = 0, history = false): Col[] {
   const out: Col[] = [];
   for (const j of (camp?.jobs || []) as Doc[]) {
+    if (!!j.history_label !== history) continue;
     const parts: Doc[] | null = runSel > 0 && j.previous_runs?.[runSel - 1] ? j.previous_runs[runSel - 1].parts : j.parts;
     if (parts && parts.length) {
       for (const p of parts) {
@@ -82,6 +84,10 @@ export function cellFor(col: Col, cols: Col[], test: string, side: "os" | "ch", 
         started_at: r.started_at, ended_at: r.ended_at });
     }
   }
+  const pt: string[] | undefined = col.job.plan_tests;
+  if (!steps.length && pt && !pt.includes(test)) {
+    return { status: "np", steps, units, tip: `${test}: not in plan ${col.job.plan_name || ""}${col.job.plan_decision ? " (" + col.job.plan_decision + ")" : ""}` };
+  }
   if (!steps.length || !units.length) {
     const skipped = SKIP_REASON[test];
     return { status: steps.length ? "na" : (skipped && col.job.phase === "done" ? "skipped" : "none"), steps, units, tip: skipped || "not part of this run's plan or round" };
@@ -104,7 +110,7 @@ export function cellFor(col: Col, cols: Col[], test: string, side: "os" | "ch", 
   const t0 = units.map((u) => u.started_at).filter(Boolean).sort()[0];
   const t1 = units.every((u) => u.ended_at) ? units.map((u) => u.ended_at).sort().pop() : null;
   const dur = t0 && t1 ? (toDate(t1)!.getTime() - toDate(t0)!.getTime()) / 60000 : null;
-  const tip = `${col.label} ${test} ${side.toUpperCase()}: ${status}\n` + units.map((u) => `${u.unit}: ${u.status}${u.gates_failed?.length ? " gates " + u.gates_failed.join(",") : ""}${u.error ? " (" + String(u.error).slice(0, 120) + ")" : ""}${u.since && ["stopped", "unknown"].includes(u.status) ? " since " + van(u.since) : ""}`).join("\n") +
+  const tip = `${col.label} ${test} ${side.toUpperCase()}: ${status}\n` + units.map((u) => `${u.unit}: ${u.status}${u.gates_failed?.length ? " gates " + u.gates_failed.join(",") : ""}${u.error && u.error !== "None" ? " (" + String(u.error).slice(0, 160) + ")" : ""}${u.since && ["stopped", "unknown"].includes(u.status) ? " since " + van(u.since) : ""}`).join("\n") +
     (t0 ? `\nstarted ${van(t0)}${t1 ? ", ended " + van(t1) : ""}${dur !== null ? `, ${dur.toFixed(1)} min` : ""}` : "") +
     (fill !== undefined ? `\nprogress ~${Math.round(fill * 100)}% (elapsed vs the median duration of this test elsewhere)` : "") + (SKIP_REASON[test] && status === "skipped" ? "\n" + SKIP_REASON[test] : "");
   void s0;
@@ -140,6 +146,7 @@ export function Matrix({ cols, explain, results, sel, onPick }: { cols: Col[]; e
                   const cv = coverage(cpt, ran);
                   c.tip += `\nqueries: ${cv.text}${ran ? "" : " (planned)"}${cv.lines.length ? "\n  " + cv.lines.join("\n  ") : ""}`;
                 }
+                if (c.status === "np") return <td key={col.key + side}><span className="c c-np" title={c.tip}>np</span></td>;
                 if (c.status === "none" || c.status === "na") return <td key={col.key + side}><span className="c c-na" title={c.tip} /></td>;
                 const isSel = sel?.kind === "unit" && sel.col === col.key && sel.test === t && sel.side === side;
                 return (
@@ -161,6 +168,7 @@ export function Matrix({ cols, explain, results, sel, onPick }: { cols: Col[]; e
         <span><span className="c c-pending" /> pending</span><span><span className="c c-failed">x</span> failed or invalid (gate on hover)</span>
         <span><span className="c c-skipped">-</span> skipped or expected not run (reason on hover)</span><span><span className="c c-stopped">s</span> stopped: the run ended or halted first</span>
         <span><span className="c c-unknown">?</span> unknown: no current heartbeat</span><span><span className="c c-na" style={{ border: "1px dotted #b6bec9" }} /> not in this run</span>
+        <span><span className="c c-np">np</span> not in the job's plan (the decision on hover, e.g. D-78)</span>
         <span>s0..s3 = tune trial slots (candidate pair on hover)</span>
       </div>
     </div>

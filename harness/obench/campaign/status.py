@@ -97,6 +97,9 @@ def eta(view, js, now, dep_etas, measured=None):
         return None, "%s: no ETA until it is resumed or restarted" % ph
     if ph == "waiting_input":
         return None, "waiting for an operator signal"
+    held = js.get("held")
+    if isinstance(held, dict) and ph not in ("running", "trials", "archiving", "reporting"):
+        return None, "held since %s (%s): no ETA until it is released" % (held.get("since") or "-", held.get("reason") or "-")
     start = _ts(js.get("run_started")) or _ts(js.get("started")) if view["kind"] in ("tune",) else _ts(js.get("run_started"))
     if view["kind"] == "adopt":
         start = _ts(c.get("first_start"))
@@ -165,6 +168,31 @@ def critical_path(views, etas):
 # - a unit with no unit_start is `pending` while the run is live, `stopped` once it ended.
 FINAL = ("done", "invalid", "failed", "skipped")
 
+# gate titles (obench.gates.TITLES; a copy because this file also runs on its own next to the publisher, and a test
+# keeps the two equal)
+GATE_TITLES = {"G-01": "Versions as pinned", "G-02": "Answers", "G-03": "Row identity", "G-04": "Cluster health",
+               "G-05": "Host parity (CH)", "G-06": "Client not saturated", "G-07": "Errors", "G-08": "No restart",
+               "G-09": "Raw data archived", "G-10": "Telemetry present", "G-11": "GA only (CH)",
+               "G-12": "Raw data outside git", "G-13": "Result size", "G-14": "OS-OPT settings",
+               "G-15": "Template re-test", "G-16": "Cold state", "G-17": "Data invariants", "G-18": "Suite Q source"}
+_EMPTY = (None, "", "None", "null", "none")
+
+
+def failure_reason(status, error=None, gates_failed=None, detail=None) -> str:
+    """The reason shown for a failed or invalid unit: the conductor's error text, else the gates that failed (with
+    their titles), plus any detail from the unit's result. Never empty and never the text "None"."""
+    err = None if error in _EMPTY else str(error)
+    gates = [x for x in (gates_failed or []) if x]
+    out = []
+    if gates:
+        out.append("gate %s failed" % ", ".join("%s (%s)" % (x, GATE_TITLES[x]) if x in GATE_TITLES else x
+                                               for x in gates))
+    if err:
+        out.append(err)
+    if detail and detail not in _EMPTY:
+        out.append(str(detail))
+    return "; ".join(out) or "%s: the conductor recorded no error text and no failed gate" % (status or "failed")
+
 
 def unit_states(units, events, conductor, now, poll_s=60.0):
     """`units`: ordered unit ids of the run's plan; `events`: the conductor's event records (dicts with kind, unit,
@@ -190,7 +218,9 @@ def unit_states(units, events, conductor, now, poll_s=60.0):
         e = end.get(u)
         if e and e.get("status") in FINAL:
             out[u] = {"status": e["status"], "since": e.get("ts"), "started_at": start.get(u), "ended_at": e.get("ts"),
-                      "gates_failed": e.get("gates_failed") or [], "reason": e.get("error")}
+                      "gates_failed": e.get("gates_failed") or [],
+                      "reason": failure_reason(e["status"], e.get("error"), e.get("gates_failed"))
+                      if e["status"] in ("failed", "invalid") else (None if e.get("error") in _EMPTY else e["error"])}
         elif u in start:
             if fresh and not ended:
                 out[u] = {"status": "running", "since": start[u], "started_at": start[u]}

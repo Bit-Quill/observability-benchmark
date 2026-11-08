@@ -39,7 +39,7 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
   const cpT = toDate(cp.eta_utc)?.getTime();
   const counts: Record<string, number> = {};
   for (const j of jobs) {
-    const k = j.phase === "done" ? "done" : j.phase === "pending" ? "pending" : ["halted", "rejected", "failed_deploy", "teardown_unverified"].includes(j.phase) ? "halted" : "running";
+    const k = j.history_label ? "history" : j.phase === "done" ? "done" : j.phase === "pending" ? "pending" : j.phase === "held" ? "held" : ["halted", "rejected", "failed_deploy", "teardown_unverified"].includes(j.phase) ? "halted" : "running";
     counts[k] = (counts[k] || 0) + 1;
   }
   const rate = (c.stacks || []).filter((s: Doc) => !s.down).reduce((a: number, s: Doc) => a + (s.usd_per_h || 0), 0);
@@ -66,7 +66,8 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
         {etas.map((x) => `${x.id.padEnd(10)} ${van(x.t)}`).join("\n")}</div>}>
         <span title={cpT ? `${utc(cpT)}; ${cp.basis || ""}` : ""}><span className="k">campaign ETA</span><b>{cpT ? `${van(cpT)}, ${rel(cpT - now)}` : "-"}</b><span className="k opt"> Vancouver time</span></span>
       </Popover>
-      <span className="opt"><span className="k">running</span><b>{counts.running || 0}</b> <span className="k">halted</span><b className={counts.halted ? "bad" : ""}>{counts.halted || 0}</b> <span className="k">done</span><b>{counts.done || 0}</b> <span className="k">pending</span><b>{counts.pending || 0}</b></span>
+      <span className="opt"><span className="k">running</span><b>{counts.running || 0}</b> <span className="k">halted</span><b className={counts.halted ? "bad" : ""}>{counts.halted || 0}</b> <span className="k">done</span><b>{counts.done || 0}</b> <span className="k">pending</span><b>{counts.pending || 0}</b> <span className="k">held</span><b>{counts.held || 0}</b>
+        <span className="k" title="failed or invalid units of the current attempts; History / superseded is not counted"> failed units</span><b className={c.failed_current ? "bad" : ""}>{c.failed_current ?? 0}</b></span>
       <span className="opt" title="deployed hours x on-demand list price (instances, domain nodes, controller)"><span className="k">spend</span><b>${num(c.spend_usd, 0)}</b> <span className="k">now</span>${num(rate, 2)}/h</span>
       <span className={"opt " + (age > 600_000 || eage > 600_000 ? "warn" : "")} title={`publisher ${utc(gen)}; engine ${utc(eng)}`}>
         <span className="k">updated</span>{gen ? ago(age) : "never"}{eage > 600_000 ? " (engine status stale)" : ""}</span>
@@ -110,6 +111,10 @@ function Running({ jobs, now, pollS, onPick }: { jobs: Doc[]; now: number; pollS
         return (
           <div key={key} className={"run-line" + (st ? " stale" : "")} onClick={() => onPick({ kind: "job", job: j.id, title: `Job ${j.id}` })}>
             <b>{label}</b> <span>{p?.unit || unit || "-"}</span>
+            <span className="run-meta" title={j.eta_basis || ""}>{[j.plan_name, j.attempt ? `attempt ${j.attempt}` : null, j.run_started ? `started ${van(j.run_started)}` : null,
+              j.code_hash ? `tree ${String(j.code_hash).slice(0, 8)}` : null, j.units ? `units ${j.units_done || 0}/${j.units}` : null,
+              j.eta_utc ? `ETA ${van(j.eta_utc)} (${j.eta_basis || "-"})` : null].filter(Boolean).join(" · ")}</span>
+            {j.latest_failure && <span className="bad" title={j.latest_failure.why}>latest failure {van(j.latest_failure.t)} (attempt {j.latest_failure.attempt ?? "-"}): {String(j.latest_failure.why).slice(0, 80)}</span>}
             {(p?.units_running?.length || 0) > 1 && <span className="k">{p!.units_running.length} units running</span>}
             {p?.phase_detail && <span className="k">{p.phase_detail}</span>}
             {eta ? <span title={p?.eta_basis || ""}><span className="k">unit ends</span>{van(eta)}, {rel(eta - now)}</span> : null}
@@ -189,6 +194,23 @@ function Runs({ c, runSel, setRunSel, onReport }: { c: Doc | null; runSel: numbe
   );
 }
 
+// Earlier attempts, held jobs whose run had halted (the rehearsal) and their units: dated and labelled, collapsed,
+// never counted as current failures.
+function History({ camp, cols, explain, results, sel, onPick }: { camp: Doc | null; cols: ReturnType<typeof columns>; explain: Doc | null; results: Doc | null; sel: Sel | null; onPick: (s: Sel) => void }) {
+  const jobs: Doc[] = camp?.jobs || [];
+  const halted = jobs.filter((j) => j.history_label);
+  const sup = jobs.flatMap((j) => ((j.superseded_attempts || []) as Doc[]).map((a) => ({ j, a })));
+  if (!halted.length && !sup.length) return null;
+  return (
+    <details className="hist">
+      <summary className="sec">History / superseded ({halted.length} halted job{halted.length === 1 ? "" : "s"}, {sup.length} superseded attempt{sup.length === 1 ? "" : "s"}; not current, not counted)</summary>
+      {halted.map((j) => <div key={j.id}><b>{j.id}</b> <span className="k">halted</span>{van(j.history_label.at)}: {j.history_label.why}{j.hold_reason ? `; held since ${van(j.held_since)}: ${j.hold_reason}` : ""}{j.plan ? ` (plan ${j.plan_name || j.plan})` : ""}</div>)}
+      {sup.map(({ j, a }) => <div key={j.id + a.conductor_run + a.attempt}><b>{j.id}</b> <span className="k">superseded</span>attempt {a.attempt} ({a.conductor_run || "-"}), ended {van(a.ended)}{a.state ? `, ${a.state}` : ""}: {a.why}</div>)}
+      {cols.length > 0 && <Matrix cols={cols} explain={explain} results={results} sel={sel} onPick={onPick} />}
+    </details>
+  );
+}
+
 function Leases({ index, ctl }: { index: Doc | null; ctl: ReturnType<typeof useControls> }) {
   const ls: Doc[] = index?.leases || [];
   if (!ls.length) return null;
@@ -227,6 +249,7 @@ export default function App() {
   const ctl = useControls(cid);
   const [rep, setRep] = useState<RepSel | null>(null);
   const cols = useMemo(() => columns(camp.data, results.data, runSel), [camp.data, results.data, runSel]);
+  const histCols = useMemo(() => columns(camp.data, results.data, 0, true), [camp.data, results.data]);
   const running = useMemo(() => {
     // every unit of both systems (OpenSearch, ClickHouse and joint units), over all parts of the run
     let n = 0, d = 0;
@@ -282,6 +305,7 @@ export default function App() {
           {view === "report" ? <ReportView c={camp.data} cid={cid} sel={rep || defaultRep(camp.data)} setSel={setRep} />
             : view === "audit" ? <AuditView audit={audit.data} />
             : <Matrix cols={cols} explain={explain.data} results={results.data} sel={sel} onPick={pick} />}
+          {view === "matrix" && <History camp={camp.data} cols={histCols} explain={explain.data} results={results.data} sel={sel} onPick={pick} />}
           <details>
             <summary className="sec">Events ({ev.length} newest)</summary>
             <div className="ev">{ev.map((e) => <div key={e.id} title={`${utc(e.t)} ${e.text}`}><span className={e.level === "alert" ? "warn" : "k"}>{van(e.t)}</span> {e.job || "-"} {e.kind}: {e.text}</div>)}</div>

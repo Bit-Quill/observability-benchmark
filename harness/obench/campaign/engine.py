@@ -500,6 +500,9 @@ class Engine:
         if lease:
             js["note"] = "stack %s leased to %s since %s" % (lease["stack"], lease["leased_to"], lease["since"])
             return
+        n = str(js.get("note") or "")
+        if n.startswith("stack ") and " leased to " in n:
+            js["note"] = ""                       # the lease ended: its note is not the job's state any more
         if js["phase"] in TERMINAL:
             return
         if job.kind == "adopt":
