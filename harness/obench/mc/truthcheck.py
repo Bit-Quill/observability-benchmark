@@ -51,6 +51,7 @@ def fetch(url, user, pw):
         return json.loads(r.read())
 
 
+NOT_FOUND_GRACE_S = 180    # data/ is rebuilt by the first publish after a Mission Control deploy (about 60-75 s)
 NEW_PART_GRACE_S = 180     # a group started this recently may not be published yet (engine poll + publisher cycle)
 
 
@@ -153,8 +154,18 @@ def check(bindings, url, sid, region, out, user="obench", pw=None):
                 time.sleep(5)
                 shown = fetch("%sapi/%s/campaign" % (url, c["id"]), user, pw)
         except Exception as e:  # noqa: BLE001  an unreachable dashboard is a failed check, not a pass
-            rec.update(ok=False, problems=["dashboard not readable: %s %s" % (type(e).__name__,
-                                                                             getattr(e, "code", "") or "")])
+            problem = "dashboard not readable: %s %s" % (type(e).__name__, getattr(e, "code", "") or "")
+            prev = read_json(out / ("%s.json" % c["id"])) or {}
+            since = prev.get("not_found_since") or rec["checked_at"]
+            nf_age = _age_s(since, time.time())
+            if getattr(e, "code", None) == 404 and nf_age is not None and nf_age < NOT_FOUND_GRACE_S:
+                # every Mission Control deploy clears data/ and restarts the publisher (publisher-install.sh), so
+                # the API answers 404 until the first publish; only a 404 that lasts is a dashboard outage
+                rec.update(ok=True, pending=[problem], not_found_since=since,
+                           note="404 for %ds, within the %ds grace after a deploy; checked again"
+                                % (round(nf_age), NOT_FOUND_GRACE_S))
+            else:
+                rec.update(ok=False, problems=[problem])
             shown = None
         if shown is not None:
             diffs = compare(shown, status, state, fetch_text_fn(url, user, pw))
