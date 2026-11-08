@@ -165,6 +165,32 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
     return rec
 
 
+def peak_verdict(sw: dict, reading_step: str | None, lateness_ms: float) -> dict | None:
+    """An SLO-free peak reads the highest achieved rate, which is usually the step the ramp stopped on, so there is no
+    step above it. The ramp stopped on a system criterion at that step (errors, p99 > 10x the target, achieved < 90%
+    of offered, every in-flight slot taken), and that step is the saturation evidence, with a healthy client: scheduler
+    lag p99 under the lateness limit unless every slot was taken (D-76), client CPU under the limit."""
+    rp = sw.get("ramp") or {}
+    if rp.get("stop") != "saturated":
+        return None
+    st = next((s for s in sw.get("steps") or [] if s.get("step") == reading_step), None)
+    last = (sw.get("steps") or [None])[-1]
+    if st is None or last is None or st.get("step") != last.get("step"):
+        return None
+    cap = _cap_full(st)
+    reason = ", ".join(rp.get("reasons") or []) or str(sw.get("stop"))
+    rec = {"reading_step": reading_step, "step_above": None, "stop_reason": reason, "peak_stop_step": st["step"],
+           "step_above_inflight_cap_hit": cap}
+    if cap:
+        rec["backpressure"] = _bp(st)
+    if ((st.get("lag_p99_ms") or 0) >= lateness_ms and not cap) or \
+            (st.get("client_cpu_pct") or 0) >= CLIENT_CPU_LIMIT:
+        rec.update(saturated=False, label="not saturated: client limit")
+    else:
+        rec.update(saturated=True, label="saturated: %s (at the peak step)" % reason)
+    return rec
+
+
 def _sweeps(result: dict):
     """(container, slo, max_err) for every sweep-shaped part of a result."""
     if result.get("steps") and isinstance(result.get("steps"), list):
@@ -195,6 +221,8 @@ def annotate(ad: str, system: str, result: dict) -> dict:
         if not sat["saturated"] and sat.get("step_above") is None and isinstance(inh, dict) and inh.get("saturated"):
             # a hold sustained at the knee itself: the knee's own evidence (the sweep's step above it) applies
             sat = dict(inh, label=inh.get("label", "") + " (from the source sweep)", inherited=True)
+        if not sat["saturated"] and sat.get("step_above") is None and isinstance(sw.get("peak"), dict):
+            sat = peak_verdict(sw, rs, lim) or sat
         sw["saturation"] = sat
         sw.setdefault("reading", {})["scored"] = bool(sat["saturated"])
         sw["stop_reason"] = sat.get("stop_reason")

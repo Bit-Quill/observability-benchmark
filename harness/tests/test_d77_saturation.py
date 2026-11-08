@@ -134,3 +134,38 @@ def test_m_core_q_plan_scope():
     assert t["SAT-PROBE"].params["query"] == "QA1" and t["TC-CON-04"].params["mix"] == "M-Q"
     assert len(t["TC-SER-01"].queries) >= 25 and all(q.startswith("Q") for q in t["TC-SER-01"].queries)
     assert t["TC-HOLD-01"].params["of"] == ["TC-CON-04"] and t["TC-PEAK-01"].params["of"] == ["TC-CON-04"]
+
+
+def _peak_result(last):
+    """A TC-PEAK-01 part as run_peak writes it: the planned +25% steps, then x1.5 steps up to the one the ramp
+    stopped on, which is also the highest achieved rate (the peak), so no step lies above it."""
+    steps = [_step("TC-CON-04-175%", 350, 29.8), _step("TC-CON-04-200%", 400, 29.0),
+             _step("TC-CON-04-x1", 600, 32.8), _step("TC-CON-04-x2", 900, 35.4), last]
+    return {"peaks": {"TC-CON-04": {"steps": steps, "slo_p99_ms": 1000, "max_error_rate": 0.01, "capacity_rps": 200,
+                                    "stop": "p99 > 10x the target",
+                                    "ramp": {"stop": "saturated", "reasons": ["p99 > 10x the target"]},
+                                    "peak": {"step": last["step"]}, "reading": {"best": {"step": last["step"]}},
+                                    "saturation_reading_step": last["step"]}},
+            "lateness_limit_ms": 5.0}
+
+
+def test_a_peak_that_stopped_on_its_top_step_is_saturated_there(tmp_path):
+    """Replay of the tier S TC-PEAK-01 on ClickHouse (quick run on the D-77 code): the top step 2,025 req/s had
+    p99 10,632 ms and every in-flight slot taken, the ramp stopped there, and it is also the peak. Before, the
+    verdict read `not saturated: no step above the reading`; the step the ramp stopped on is the evidence."""
+    from obench.saturation import annotate
+    top = _step("TC-CON-04-x3", 2025, 10632.0, lag=1026.8, cap=True, ach=2018.5)
+    r = annotate(str(tmp_path), "ch", _peak_result(top))
+    sat = r["peaks"]["TC-CON-04"]["saturation"]
+    assert sat["saturated"] and sat["label"].startswith("saturated: p99 > 10x the target")
+    assert sat["peak_stop_step"] == "TC-CON-04-x3" and sat["backpressure"]["step"] == "TC-CON-04-x3"
+    assert d77_failures("peak", r) == []
+
+
+def test_a_peak_stopped_with_a_lagging_client_and_free_slots_is_a_client_limit(tmp_path):
+    from obench.saturation import annotate
+    top = _step("TC-CON-04-x3", 2025, 10632.0, lag=40.0, cap=False)
+    r = annotate(str(tmp_path), "ch", _peak_result(top))
+    sat = r["peaks"]["TC-CON-04"]["saturation"]
+    assert not sat["saturated"] and sat["label"] == "not saturated: client limit"
+    assert d77_failures("peak", r)
