@@ -167,9 +167,18 @@ def _up_controller(b, hs, home, ctl_name, out):
             "IpRanges": [{"CidrIp": x} for x in c["ssh_from"]]}])
     out["sg"] = sg
     kp = Path(b["key_dir_local"]) / (ctl_name + ".pem")
-    if not kp.exists():
+    try:
+        have = bool(ec2.describe_key_pairs(KeyNames=[ctl_name])["KeyPairs"])
+    except ec2.exceptions.ClientError as e:
+        if "InvalidKeyPair.NotFound" not in str(e):
+            raise
+        have = False
+    if not kp.exists() or not have:          # a key file left from an earlier environment of the same name
+        if have:
+            ec2.delete_key_pair(KeyName=ctl_name)
         k = ec2.create_key_pair(KeyName=ctl_name, KeyType="ed25519",
                                 TagSpecifications=[{"ResourceType": "key-pair", "Tags": tags(b, ctl_name)}])
+        kp.parent.mkdir(parents=True, exist_ok=True)
         kp.write_text(k["KeyMaterial"])
         kp.chmod(0o600)
     ami = hs.client("ssm").get_parameter(
