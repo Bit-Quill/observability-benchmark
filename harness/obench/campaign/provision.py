@@ -158,6 +158,13 @@ def _up_controller(b, hs, home, ctl_name, out):
     sgs = ec2.describe_security_groups(Filters=[{"Name": "group-name", "Values": [sgn]}])["SecurityGroups"]
     if sgs:
         sg = sgs[0]["GroupId"]
+        # reconcile: the operator ranges of this run are allowed (a rerun with another --ssh-cidr adds it)
+        have = {r["CidrIp"] for p in sgs[0].get("IpPermissions", []) if p.get("FromPort") == 22
+                for r in p.get("IpRanges", [])}
+        miss = [x for x in c["ssh_from"] if x not in have]
+        if miss:
+            ec2.authorize_security_group_ingress(GroupId=sg, IpPermissions=[{
+                "IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": x} for x in miss]}])
     else:
         sg = ec2.create_security_group(GroupName=sgn, Description="campaign controller: SSH from operator ranges",
                                        VpcId=vpc, TagSpecifications=[{"ResourceType": "security-group",
