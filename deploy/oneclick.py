@@ -213,14 +213,18 @@ class Env:
         mc = ["bash", str(ROOT / "deploy" / "mc-up.sh"), "--campaign-id", self.cid, "--ttl", self.a.ttl, "--app", app,
               "--ssh-key", str(self.key), "--ssh-host", "ubuntu@" + ip, "--known-hosts", str(self.state / "known_hosts"),
               "--bindings-remote", HOME + "/bindings.yaml", "--python-remote", HOME + "/venv/bin/python",
-              "--region", self.region, "--state", str(self.state)]
+              "--region", self.region, "--state", str(self.state), "--controls", self.a.controls]
         for c in allow:
             mc += ["--allow-cidr", c]
         if self.a.profile:
             mc += ["--profile", self.a.profile]
         run(mc)
-        log("[6/7] start the campaign engine (%s)" % self.a.spec)
-        self.ssh(ip, "sudo systemctl enable --now obench-campaign.service && sleep 20 && systemctl is-active obench-campaign.service")
+        if self.a.no_start:
+            log("[6/7] engine not started (--no-start)")
+        else:
+            log("[6/7] start the campaign engine (%s)" % self.a.spec)
+            self.ssh(ip, "sudo systemctl enable --now obench-campaign.service && sleep 20 && systemctl is-active "
+                         "obench-campaign.service")
         mco = self.stack_outputs("obench-mc-%s" % self.cid)
         log("[7/7] UP=ok")
         print("Dashboard: %s (user %s)" % (mco["Url"], mco["User"]))
@@ -252,8 +256,8 @@ class Env:
         return str(self.state / "build" / "app-dist.tgz")
 
     # ------------------------------------------------------------ down
-    def empty_bucket(self, name):
-        s3 = self.sess.client("s3")
+    def empty_bucket(self, name, s3=None):
+        s3 = s3 or self.sess.client("s3")
         try:
             for page in s3.get_paginator("list_objects_v2").paginate(Bucket=name):
                 objs = [{"Key": o["Key"]} for o in page.get("Contents", [])]
@@ -305,8 +309,22 @@ class Env:
         except sm.exceptions.ResourceNotFoundException:
             pass
         log("[3/5] controller")
+        others = dict(x.split("=", 1) for x in self.a.account_profile)
         if b:
-            log(json.dumps(provision.down(b, self.a.profile, {})))
+            for k in b.get("accounts") or {}:
+                if k != (b.get("controller") or {}).get("account", "a") and k not in others:
+                    raise SystemExit("account %s was added: pass --account-profile %s=<profile> so it is removed too"
+                                     % (k, k))
+            log(json.dumps(provision.down(b, self.a.profile, others)))
+            for k, prof in others.items():
+                bk = (b["accounts"].get(k) or {}).get("data_bucket")
+                if bk:
+                    s3o = boto3.Session(profile_name=prof, region_name=self.region).client("s3")
+                    self.empty_bucket(bk, s3o)
+                    try:
+                        s3o.delete_bucket(Bucket=bk)
+                    except s3o.exceptions.NoSuchBucket:
+                        pass
         log("[4/5] base stack")
         try:
             self.empty_bucket(self.stack_outputs("obench-%s-base" % self.cid)["DataBucket"])
@@ -315,14 +333,78 @@ class Env:
         self.delete_stack("obench-%s-base" % self.cid)
         log("[5/5] verify empty")
         rc = self.verify_empty()
+        for k, prof in others.items():
+            rc = max(rc, self.verify_empty(boto3.Session(profile_name=prof, region_name=self.region), "-" + k))
         if rc == 0:
             log("DOWN=ok verified empty")
         return rc
 
-    def verify_empty(self) -> int:
-        """Every campaign resource must answer not-found (an empty list counts as not-found; an error is unknown)."""
+    # ------------------------------------------------------------ account-add
+    def account_add(self, key, prof) -> int:
+        """Add an extra account to a running campaign environment: a private data bucket there, a role the
+        controller role alone may assume (scoped like the controller's own), the controller's permission to assume
+        it, and the account in the bindings (pushed to the controller with an AWS CLI profile for it)."""
+        if not re.match(r"^[a-z][a-z0-9]{0,7}$", key) or key == "a":
+            raise SystemExit("account key must be a short lowercase name other than 'a'")
+        b = yaml.safe_load(open(self.bpath))
+        osess = boto3.Session(profile_name=prof, region_name=self.region)
+        acct = osess.client("sts").get_caller_identity()["Account"]
+        cid = self.cid
+        ctl_arn = "arn:aws:iam::%s:role/%s" % (self.account, provision.CTL % cid)
+        bk = "obench-data-%s-%s" % (cid, acct)
+        s3o = osess.client("s3")
+        log("[1/4] data bucket %s in the added account" % bk)
+        try:
+            s3o.create_bucket(Bucket=bk, CreateBucketConfiguration={"LocationConstraint": self.region})
+        except (s3o.exceptions.BucketAlreadyOwnedByYou,):
+            pass
+        s3o.put_public_access_block(Bucket=bk, PublicAccessBlockConfiguration={
+            "BlockPublicAcls": True, "IgnorePublicAcls": True, "BlockPublicPolicy": True, "RestrictPublicBuckets": True})
+        s3o.put_bucket_encryption(Bucket=bk, ServerSideEncryptionConfiguration={
+            "Rules": [{"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]})
+        s3o.put_bucket_tagging(Bucket=bk, Tagging={"TagSet": [{"Key": "Project", "Value": "obench"},
+                                                              {"Key": "TTL", "Value": self.a.ttl},
+                                                              {"Key": "Run", "Value": cid}]})
+        log("[2/4] role %s trusted by the controller role only" % (provision.XACCT % cid))
+        b["accounts"][key] = {"account_id": acct, "profile": "acct-" + key, "bucket": bk, "data_bucket": bk,
+                              "subnet": self.subnet_in(osess), "reserve_vcpu": 0}
+        tmp = dict(b, accounts={k: v for k, v in b["accounts"].items() if k in ("a", key)})
+        provision.up_other(tmp, self.a.profile, key, prof)          # role, its policy and the bucket policy
+        s3o.put_bucket_policy(Bucket=bk, Policy=json.dumps({"Version": "2012-10-17", "Statement": [
+            {"Sid": "TlsOnly", "Effect": "Deny", "Principal": {"AWS": "*"}, "Action": "s3:*",
+             "Resource": ["arn:aws:s3:::%s" % bk, "arn:aws:s3:::%s/*" % bk],
+             "Condition": {"Bool": {"aws:SecureTransport": "false"}}},
+            {"Sid": "CampaignController", "Effect": "Allow", "Principal": {"AWS": ctl_arn},
+             "Action": ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:GetObjectAttributes"],
+             "Resource": ["arn:aws:s3:::%s" % bk, "arn:aws:s3:::%s/*" % bk]}]}))
+        log("[3/4] the controller may assume the added account's role")
+        provision.refresh_controller_policy(b, self.a.profile)
+        self.bpath.write_text(yaml.safe_dump(b, sort_keys=False))
+        ip = self.stack_outputs("obench-%s-base" % cid)["ControllerIp"]
+        log("[4/4] bindings and AWS profile on the controller")
+        self.scp(ip, self.bpath, HOME + "/bindings.yaml")
+        self.ssh(ip, "grep -q '^\\[profile acct-%s\\]' ~/.aws/config || printf '[profile acct-%s]\\nrole_arn = "
+                     "arn:aws:iam::%s:role/%s\\ncredential_source = Ec2InstanceMetadata\\nregion = %s\\n' >> ~/.aws/config"
+                 % (key, key, acct, provision.XACCT % cid, self.region))
+        self.ssh(ip, "for i in 1 2 3 4 5 6; do aws sts get-caller-identity --profile acct-%s --query Account --output "
+                     "text > /dev/null 2>&1 && echo ASSUME=ok && exit 0; sleep 10; done; echo ASSUME=fail; exit 1" % key)
+        log("ACCOUNT-ADD=ok %s" % key)
+        return 0
+
+    def subnet_in(self, sess):
+        s = sess.client("ec2").describe_subnets(Filters=[{"Name": "availability-zone-id", "Values": [self.a.az_id]},
+                                                         {"Name": "default-for-az", "Values": ["true"]}])["Subnets"]
+        if not s:
+            raise SystemExit("the added account has no default subnet in %s" % self.a.az_id)
+        return s[0]["SubnetId"]
+
+    def verify_empty(self, sess=None, suffix="") -> int:
+        """Every campaign resource must answer not-found (an empty list counts as not-found; an error is unknown).
+        `sess` checks an added account (the same names, scoped by the campaign id)."""
         cid = self.cid
         left, unknown = [], []
+        sess = sess or self.sess
+        acct_id = sess.client("sts").get_caller_identity()["Account"]
 
         def chk(what, fn):
             try:
@@ -332,7 +414,7 @@ class Env:
             except Exception as e:  # noqa: BLE001
                 unknown.append("%s: %s" % (what, type(e).__name__))
 
-        ec2 = self.sess.client("ec2")
+        ec2 = sess.client("ec2")
         chk("instances", lambda: [i["InstanceId"] for r in ec2.describe_instances(Filters=[
             {"Name": "tag:Run", "Values": [cid + "*"]},
             {"Name": "instance-state-name", "Values": ["pending", "running", "stopping", "stopped", "shutting-down"]}])
@@ -345,42 +427,42 @@ class Env:
             {"Name": "tag:Run", "Values": [cid]}])["Addresses"]])
         chk("volumes", lambda: [v["VolumeId"] for v in ec2.describe_volumes(Filters=[
             {"Name": "tag:Run", "Values": [cid + "*"]}])["Volumes"]])
-        iam = self.sess.client("iam")
+        iam = sess.client("iam")
         chk("iam roles", lambda: [r["RoleName"] for p in iam.get_paginator("list_roles").paginate()
                                   for r in p["Roles"] if r["RoleName"].startswith(("obench-%s" % cid, "obench-mc-%s-" % cid))])
         chk("instance profiles", lambda: [r["InstanceProfileName"] for p in iam.get_paginator(
             "list_instance_profiles").paginate() for r in p["InstanceProfiles"]
             if r["InstanceProfileName"].startswith("obench-%s" % cid)])
-        s3 = self.sess.client("s3")
+        s3 = sess.client("s3")
         chk("buckets", lambda: [x["Name"] for x in s3.list_buckets()["Buckets"]
-                                if x["Name"] in ("obench-data-%s-%s" % (cid, self.account), "obench-mc-%s-%s" % (cid, self.account))
+                                if x["Name"] in ("obench-data-%s-%s" % (cid, acct_id), "obench-mc-%s-%s" % (cid, acct_id))
                                 or x["Name"].startswith("obench-%s" % cid)])
-        cf = self.sess.client("cloudformation")
+        cf = sess.client("cloudformation")
         chk("stacks", lambda: [s["StackName"] for p in cf.get_paginator("list_stacks").paginate()
                                for s in p["StackSummaries"] if s["StackStatus"] != "DELETE_COMPLETE"
                                and s["StackName"] in ("obench-%s-base" % cid, "obench-mc-%s" % cid)])
-        es = self.sess.client("opensearch")
+        es = sess.client("opensearch")
         chk("opensearch domains", lambda: [d["DomainName"] for d in es.list_domain_names()["DomainNames"]
                                            if d["DomainName"].startswith("obench-%s" % cid)])
-        sm = self.sess.client("secretsmanager")
+        sm = sess.client("secretsmanager")
         chk("secrets", lambda: [s["Name"] for p in sm.get_paginator("list_secrets").paginate(
             IncludePlannedDeletion=True) for s in p["SecretList"] if s["Name"].startswith(
             ("obench-%s" % cid, "obench-mc-%s-" % cid))])
-        lg = self.sess.client("logs")
+        lg = sess.client("logs")
         chk("log groups", lambda: [g["logGroupName"] for g in lg.describe_log_groups(
             logGroupNamePrefix="/aws/lambda/obench-mc-%s-" % cid)["logGroups"]])
-        apigw = self.sess.client("apigateway")
+        apigw = sess.client("apigateway")
         chk("rest apis", lambda: [x["name"] for x in apigw.get_rest_apis(limit=500)["items"]
                                   if x["name"] == "obench-mc-%s" % cid])
         rep = {"left": left, "unknown": unknown}
-        (self.state / "verify-empty.json").write_text(json.dumps(rep, indent=1))
+        (self.state / ("verify-empty%s.json" % suffix)).write_text(json.dumps(rep, indent=1))
         print(json.dumps(rep, indent=1))
         return 0 if not left and not unknown else 4
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="oneclick")
-    ap.add_argument("cmd", choices=("up", "down", "verify-empty"))
+    ap.add_argument("cmd", choices=("up", "down", "verify-empty", "account-add"))
     ap.add_argument("--campaign-id", required=True)
     ap.add_argument("--spec", default="campaigns/smoke-v1.yaml", help="campaign spec, relative to the repository")
     ap.add_argument("--profile")
@@ -397,9 +479,18 @@ def main(argv=None) -> int:
     ap.add_argument("--owner", default=os.environ.get("USER", "obench"))
     ap.add_argument("--controller-type", default="c7g.large")
     ap.add_argument("--keep-free-vcpu", type=int, default=0, help="vCPU the preflight must leave free for other work")
+    ap.add_argument("--no-start", action="store_true", help="stop after Mission Control is live (no engine start)")
+    ap.add_argument("--controls", choices=("true", "false"), default="false", help="Mission Control run controls")
+    ap.add_argument("--account-profile", action="append", default=[],
+                    help="KEY=PROFILE of an extra account (account-add: the one to add; down: every added one)")
     a = ap.parse_args(argv)
     a.state = a.state or os.path.expanduser("~/.obench/" + a.campaign_id)
     e = Env(a)
+    if a.cmd == "account-add":
+        if len(a.account_profile) != 1:
+            raise SystemExit("account-add needs exactly one --account-profile KEY=PROFILE")
+        k, _, prof = a.account_profile[0].partition("=")
+        return e.account_add(k, prof)
     if a.cmd == "up":
         if not a.ssh_cidr:
             raise SystemExit("--ssh-cidr is required (the operator's SSH source range)")

@@ -95,8 +95,34 @@ def up(b, home_profile, other_profiles):
         pass
     out["controller_role"] = ctl_arn
     time.sleep(10)
-    for k, a in others.items():
-        os_ = boto3.Session(profile_name=other_profiles[k], region_name=region)
+    for k in others:
+        out["xacct_" + k] = up_other(b, home_profile, k, other_profiles[k])
+    return _up_controller(b, hs, home, ctl_name, out)
+
+
+def refresh_controller_policy(b, home_profile) -> None:
+    """The controller role's policy again, with sts:AssumeRole on the campaign role of every account in the bindings
+    (used after an account is added)."""
+    region = b.get("region", "us-west-2")
+    cid = b["campaign_id"]
+    home = b["accounts"][b["controller"]["account"]]
+    assume = [f"arn:aws:iam::{a['account_id']}:role/{XACCT % cid}" for k, a in b["accounts"].items()
+              if k != b["controller"]["account"]]
+    boto3.Session(profile_name=home_profile, region_name=region).client("iam").put_role_policy(
+        RoleName=CTL % cid, PolicyName=CTL % cid,
+        PolicyDocument=json.dumps(scoped_policy(home["account_id"], region, assume)))
+
+
+def up_other(b, home_profile, k, other_profile) -> str:
+    """In account `k`: a role that trusts only the controller role, with the scoped policy, and the controller's
+    access to that account's data bucket. Returns the role ARN."""
+    region = b.get("region", "us-west-2")
+    cid = b["campaign_id"]
+    home = b["accounts"][b["controller"]["account"]]
+    a = b["accounts"][k]
+    ctl_arn = f"arn:aws:iam::{home['account_id']}:role/{CTL % cid}"
+    if True:
+        os_ = boto3.Session(profile_name=other_profile, region_name=region)
         oiam = os_.client("iam")
         xn = XACCT % cid
         trust = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"AWS": ctl_arn},
@@ -113,7 +139,6 @@ def up(b, home_profile, other_profiles):
                 time.sleep(10)        # the new controller role is not visible to the other account yet
         oiam.put_role_policy(RoleName=xn, PolicyName=xn,
                              PolicyDocument=json.dumps(scoped_policy(a["account_id"], region, [])))
-        out["xacct_" + k] = f"arn:aws:iam::{a['account_id']}:role/{xn}"
         # the controller copies datasets into this account's data bucket and mirrors its archive back
         s3 = os_.client("s3")
         bk = a["data_bucket"]
@@ -122,6 +147,10 @@ def up(b, home_profile, other_profiles):
              "Action": ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:GetObjectAttributes"],
              "Resource": [f"arn:aws:s3:::{bk}", f"arn:aws:s3:::{bk}/*"]}]}
         s3.put_bucket_policy(Bucket=bk, Policy=json.dumps(pol))
+    return f"arn:aws:iam::{a['account_id']}:role/{xn}"
+
+
+def _up_controller(b, hs, home, ctl_name, out):
     ec2 = hs.client("ec2")
     c = b["controller"]
     vpc = ec2.describe_subnets(SubnetIds=[home["subnet"]])["Subnets"][0]["VpcId"]
