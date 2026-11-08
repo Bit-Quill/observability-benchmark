@@ -76,12 +76,13 @@ jobs:
   # the run starts once the sweep has frozen the loader setting. D-78: the rounds run the reduced M-core plan (suite Q
   # and its throughput tests, plans/m-core-q.yaml, no post-plan); the full scope is plan plans/headline-T0.yaml with
   # the post-plan, estimate 20/17/20 h. tune, repro and the T1 rounds are held and not run in this campaign.
-  - {id: t0-r1, kind: round, stack: C, plan: plans/m-core-q.yaml, round: 1, loader_from: [sweep, sweep-pb], estimate_h: 7,
-     post_plan: null}
-  - {id: t0-r2, kind: round, stack: D, plan: plans/m-core-q.yaml, round: 2, loader_from: [sweep, sweep-pb], estimate_h: 7,
-     post_plan: null}
-  - {id: t0-r3, kind: round, stack: E, plan: plans/m-core-q.yaml, round: 3, loader_from: [sweep, sweep-pb], estimate_h: 7,
-     post_plan: null}
+  # D-79: the three stacks stay after their rounds (teardown: false) for the knee-search reruns on the loaded data.
+  - {id: t0-r1, kind: round, stack: C, plan: plans/m-core-q.yaml, round: 1, loader_from: [sweep, sweep-pb],
+     estimate_h: 7, post_plan: null, teardown: false}
+  - {id: t0-r2, kind: round, stack: D, plan: plans/m-core-q.yaml, round: 2, loader_from: [sweep, sweep-pb],
+     estimate_h: 7, post_plan: null, teardown: false}
+  - {id: t0-r3, kind: round, stack: E, plan: plans/m-core-q.yaml, round: 3, loader_from: [sweep, sweep-pb],
+     estimate_h: 7, post_plan: null, teardown: false}
   # reproduction: a fresh stack driven only by the repository's reproduction instructions, one T0 round
   - {id: repro, kind: repro, stack: R, plan: plans/headline-T0.yaml, round: 1, loader_from: [sweep, sweep-pb],
      needs: [t0-r1, t0-r2, t0-r3], estimate_h: 20}

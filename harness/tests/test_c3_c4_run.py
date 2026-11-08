@@ -54,7 +54,9 @@ def test_smoke_unit_contents(smoke_run):
     ser = read_json(os.path.join(rd.attempt_dir("r1-TC-SER-01-os"), "result.json"))
     assert len(ser["queries"]) == 61 and all(len(v["hot"]) >= 3 for v in ser["queries"].values())
     sw = read_json(os.path.join(rd.attempt_dir("r1-TC-CON-01-ch"), "result.json"))
-    assert sw["reading"]["max_rate_at_slo"] > 0 and len(sw["steps"]) == 4
+    sr = sw["search"]                   # D-79: the planned climb, then bisection between the last good and first bad step
+    assert sw["reading"]["max_rate_at_slo"] > 0 and len(sw["steps"]) == len(sr["climb"]) + len(sr["down"]) + len(
+        sr["bisect"]) + len(sw["ramp"]["extra_steps"]) and set(sr["climb"]) <= {"25%", "70%", "100%", "150%"}
     ing = read_json(os.path.join(rd.attempt_dir("r1-TC-ING-01-os"), "load-check.json"))
     assert set(ing["targets"]) == {"logs", "spans", "qlogs"} and all(c["equal"] for c in ing["targets"].values())
     frs = read_json(os.path.join(rd.attempt_dir("r1-TC-FRS-01-os"), "result.json"))

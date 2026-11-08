@@ -27,7 +27,7 @@ defaults:
   serial: {timeout_s: 30, warmup: 1, min_iter: 2, max_iter: 2, max_s: 20, shuffle: true}
   sweep: {timeout_s: 15, warmup_s: 5, measure_s: 15, steps_pct: [25, 100, 150], knee_repeats: 1, workers: 256,
           capacity_rps: 200, max_error_rate: 0.001, lateness_ms: 5, max_lower_steps: 1,
-          refine_steps: 0}
+          refine_steps: 0, fail_without_knee: false}
   dashboard: {timeout_s: 20, refresh_s: 10, warmup_s: 5, measure_s: 20}
   alerts: {timeout_s: 20, period_s: 30, warmup_s: 5, measure_s: 20, window: 15m}
 test_overrides:

@@ -194,6 +194,33 @@ def test_ppl_request_waiting_over_5_min_is_signed_fresh():
     assert fire().status == "ok" and s.sent[1][0].headers["X-Amz-Date"] == "302"   # every send signs anew
 
 
+def test_real_sigv4_date_is_the_fire_time(monkeypatch):
+    """The real botocore SigV4 path: X-Amz-Date is taken when fire() runs, 301 s after prepare()."""
+    pytest = __import__("pytest")
+    auth = pytest.importorskip("botocore.auth")
+    from botocore.credentials import Credentials
+    import datetime as _dt
+    t = [_dt.datetime(2026, 11, 8, 21, 0, 0)]
+
+    class _DT(_dt.datetime):
+        @classmethod
+        def utcnow(cls):
+            return t[0]
+
+        @classmethod
+        def now(cls, tz=None):
+            return t[0].replace(tzinfo=tz) if tz else t[0]
+    monkeypatch.setattr(auth.datetime, "datetime", _DT)
+    s = _Session(_Resp(200, b'{"schema":[{"name":"n"}],"datarows":[[1]]}'))
+    http = OsHttp("vpc-x.us-west-2.es.amazonaws.com", "us-west-2", session=s, credentials=Credentials("AKIDTEST",
+                                                                                                         "secret"))
+    fire = PplBackend({}, http=http).prepare("source=x | stats count() as n", timeout_s=5, query_id="q1")
+    t[0] = t[0] + _dt.timedelta(seconds=301)
+    assert fire().status == "ok"
+    h = s.sent[0][0].headers
+    assert h["X-Amz-Date"] == "20261108T210501Z" and "AKIDTEST/20261108/us-west-2/es/aws4_request" in h["Authorization"]
+
+
 def test_open_loop_signs_after_the_slot_is_taken():
     """Through the open-loop driver: with one in-flight slot and a 300 ms answer, the second request (scheduled
     together with the first) waits for the slot and is signed only after the first answer returned."""

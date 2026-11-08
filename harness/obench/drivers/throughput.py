@@ -329,6 +329,28 @@ def run_hold(ctx) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------ TC-PEAK-01
+def _peak_start(r: dict, p: dict) -> tuple:
+    """D-79: the peak starts at the source sweep's first saturated step (the lowest-rate step with a system
+    saturation reason), not at a share of the capacity estimate, which can lie far above the system's limit.
+    -> (rate, how). Without a saturated step: `from_pct` of the estimate (plan setting; default the highest step)."""
+    sr = r.get("search") or {}
+    if sr.get("first_saturated_rps"):
+        return float(sr["first_saturated_rps"]), "first saturated step %s of the source sweep" % (
+            sr.get("first_saturated_step"))
+    slo = float(r.get("slo_p99_ms") or p.get("slo_p99_ms", 1000))
+    me = float(r.get("max_error_rate") or p.get("max_error_rate", 0.001))
+    base = sorted((s for s in r.get("steps") or [] if not s.get("repeat")), key=lambda s: s.get("offered_rps") or 0)
+    from .load import step_saturation
+    sat = next((s for s in base if step_saturation(s, slo, me, float(p.get("lateness_ms", 5)))[0]), None)
+    if sat is not None:
+        return float(sat["offered_rps"]), "first saturated step %s of the source sweep" % sat["step"]
+    if p.get("from_pct") and r.get("capacity_rps"):
+        return float(r["capacity_rps"]) * float(p["from_pct"]) / 100.0, "%g%% of the capacity estimate" % float(
+            p["from_pct"])
+    top = base[-1] if base else None
+    return float(top["offered_rps"]) if top else float(r["capacity_rps"]), "the highest step (no saturated step)"
+
+
 def run_peak(ctx) -> dict:
     p = ctx.params
     be, rc = ctx.backend(), ctx.rctx()
@@ -339,9 +361,10 @@ def run_peak(ctx) -> dict:
             peaks[tid] = {"skipped": "no %s result with a capacity estimate on %s" % (tid, ctx.system)}
             continue
         slo, max_err, weights = _slo(ctx, p, r.get("mix"))
-        est = float(r["capacity_rps"])
+        start, start_from = _peak_start(r, p)
+        est = start                         # the steps below are percent of the start rate
         steps, behind = [], 0
-        pct = float(p.get("from_pct", 150))
+        pct = 100.0 - float(p.get("step_pct", 25))     # the first step runs at the start rate itself
         stop = "4 extra steps"
         from .load import RAMP_FACTOR, RAMP_MAX_S, RAMP_MAX_STEPS
         from .olproc import MAX_PROCS, PER_PROC_RPS
@@ -397,7 +420,9 @@ def run_peak(ctx) -> dict:
                 break
         pk = max(steps, key=lambda s: s["achieved_rps"])
         src_best = max((s["achieved_rps"] for s in r.get("steps") or []), default=0.0)
-        peaks[tid] = {"mix": r.get("mix"), "slo_p99_ms": 10 * slo, "max_error_rate": 0.01, "capacity_rps": est,
+        peaks[tid] = {"mix": r.get("mix"), "slo_p99_ms": 10 * slo, "max_error_rate": 0.01,
+                      "capacity_rps": float(r["capacity_rps"]), "start_rps": start, "start_from": start_from,
+                      "counts": "OK responses only (achieved_rps = OK responses / measure window)",
                       "steps": steps, "step_order": [s["step"] for s in steps], "stop": stop,
                       "ramp": {"extra_steps": [{"step": x["step"], "offered_rps": x["offered_rps"]} for x in steps
                                                if x.get("ramp")], "stop": "saturated" if saturated else stop,

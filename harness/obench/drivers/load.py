@@ -176,65 +176,162 @@ def knee_reading(steps: list, slo_ms: float, max_err: float, lateness_ms: float 
     return stats.sweep_reading(ok, slo_ms, max_err)
 
 
+# ------------------------------------------------------------------------------------------------ D-79 knee search
+DEFAULT_STEPS_PCT = [10, 25, 40, 55, 70, 85, 100, 120, 150]
+DOWN_FACTOR = 0.5            # a step down halves the rate
+DOWN_MAX_STEPS = 6           # FAIL after this many steps down without a step that meets every limit
+DOWN_MIN_RPS = 1.0           # ... or when the next step down would offer less than this
+CLIMB_STOP_SATURATED = 2     # the climb stops after this many saturated steps in a row
+BISECT_WITHIN = 0.10         # bisection ends when the last good and first bad rates are within 10%
+BISECT_MAX_STEPS = 3
+
+
+def _fmt_pct(pct: float) -> str:
+    return ("%d" % pct) if float(pct).is_integer() else ("%.3g" % pct)
+
+
+def knee_search(ctx, p, run_step, est: float, slo_ms: float, max_err: float, prefix: str = "") -> tuple:
+    """D-79 two-sided knee search over a sweep's planned steps (percent of the capacity estimate `est`).
+    A step is good when it shows no system saturation reason (step_saturation: SLO, errors, throughput,
+    backpressure); otherwise it is saturated.
+    1. Climb the planned steps in rate order. When the lowest planned step is saturated, stop at once (it is the
+       first saturated step); else stop after `stop_after_saturated` saturated steps in a row.
+    2. Down: when no step is good, halve the rate until a step is good. FAIL after `max_lower_steps` steps down, or
+       when the next step would offer under `min_rate_rps` (0 steps down: no step down and no FAIL; plans that are not
+       scored, quick and smoke, set `fail_without_knee: false` and keep the unit without a knee).
+    3. No saturated step after the climb: the D-77 ramp (x1.5 steps) continues until the system saturates.
+    4. Bisect (geometric) between the last good step and the first saturated step above it, until the two rates are
+       within `bisect_within` or after `refine_steps` bisection steps.
+    -> (steps, order, ramp record, search record). search["fail"] is set when no knee was found."""
+    lat = float(p.get("lateness_ms", 5))
+    pcts = sorted(float(x) for x in (p.get("steps_pct") or DEFAULT_STEPS_PCT))
+    max_down = int(p.get("max_lower_steps", DOWN_MAX_STEPS))
+    min_rps = float(p.get("min_rate_rps", DOWN_MIN_RPS))
+    n_stop = int(p.get("stop_after_saturated", CLIMB_STOP_SATURATED))
+    within = float(p.get("bisect_within", BISECT_WITHIN))
+    max_bis = int(p.get("refine_steps", BISECT_MAX_STEPS))
+    steps, order = [], []
+    rec = {"capacity_rps": est, "climb": [], "down": [], "bisect": [], "climb_stop": None, "down_stop": None,
+           "bisect_stop": None, "fail": None}
+
+    def bad(s):
+        return step_saturation(s, slo_ms, max_err, lat)[0]
+
+    def run(pct, kind):
+        name = "%s%s%%" % (prefix, _fmt_pct(pct))
+        s = run_step(est * pct / 100.0, name)
+        s.update(search=kind, pct_of_estimate=pct)
+        steps.append(s)
+        order.append(name)
+        rec[kind].append(name)
+        return s
+
+    def base():
+        return sorted((x for x in steps if not x.get("repeat")), key=lambda x: x.get("offered_rps") or 0)
+
+    # 1. climb
+    run_of_bad = 0
+    for i, pct in enumerate(pcts):
+        why = bad(run(pct, "climb"))
+        run_of_bad = run_of_bad + 1 if why else 0
+        if why and i == 0:
+            rec["climb_stop"] = "the lowest planned step is saturated (%s)" % ",".join(why)
+            break
+        if run_of_bad >= n_stop:
+            rec["climb_stop"] = "%d saturated steps in a row" % run_of_bad
+            break
+    else:
+        rec["climb_stop"] = "every planned step ran"
+
+    # 2. down
+    if not any(not bad(x) for x in steps):
+        pct = pcts[0]
+        while True:
+            if max_down <= 0:
+                rec["down_stop"] = "steps down off"
+                break
+            if len(rec["down"]) >= max_down:
+                rec["down_stop"] = "no step met every limit after %d steps down (lowest %.2f req/s)" % (
+                    len(rec["down"]), est * pct / 100.0)
+                break
+            if est * pct * DOWN_FACTOR / 100.0 < min_rps:
+                rec["down_stop"] = ("no step met every limit down to %.2f req/s (the next step down would offer "
+                                    "under %g req/s)" % (est * pct / 100.0, min_rps))
+                break
+            pct *= DOWN_FACTOR
+            if not bad(run(pct, "down")):
+                rec["down_stop"] = "good step found"
+                break
+        if rec["down_stop"].startswith("no step met") and p.get("fail_without_knee", True):
+            rec["fail"] = rec["down_stop"]
+
+    # 3. ramp up while nothing saturated (D-77)
+    first_bad = next((x for x in base() if bad(x)), None)
+    if first_bad is None:
+        rp = ramp(ctx, p, steps, order, run_step, slo_ms, max_err, prefix=prefix)
+        first_bad = next((x for x in base() if bad(x)), None)
+    else:
+        rp = {"extra_steps": [], "stop": "saturated", "saturated_at": first_bad["step"], "reasons": bad(first_bad),
+              "by": "knee search (D-79)"}
+
+    # 4. bisect between the last good step and the first saturated step above it
+    if first_bad is not None and not rec["fail"]:
+        good = [x for x in base() if not bad(x) and (x.get("offered_rps") or 0) < first_bad["offered_rps"]]
+        if good:
+            lo, hi = float(good[-1]["offered_rps"]), float(first_bad["offered_rps"])
+            while True:
+                if hi <= lo * (1.0 + within):
+                    rec["bisect_stop"] = "within %g%%" % (100 * within)
+                    break
+                if len(rec["bisect"]) >= max_bis:
+                    rec["bisect_stop"] = "%d bisection steps" % len(rec["bisect"])
+                    break
+                mid = (lo * hi) ** 0.5
+                if bad(run(100.0 * mid / est, "bisect")):
+                    hi = mid
+                else:
+                    lo = mid
+            rec.update(last_good_rps=lo, first_bad_rps=hi)
+    first_sat = next((x for x in base() if bad(x)), None)
+    rec["first_saturated_step"] = first_sat["step"] if first_sat else None
+    rec["first_saturated_rps"] = first_sat["offered_rps"] if first_sat else None
+    if first_sat is not None and rp.get("stop") == "saturated":
+        rp.update(saturated_at=first_sat["step"], reasons=bad(first_sat))
+    order.sort(key=lambda n: next((x["offered_rps"] for x in steps if x["step"] == n), 0))
+    return steps, order, rp, rec
+
+
 def sweep_core(ctx, be, p, rc, prefix=""):
     m = _mix(ctx, p["mix"])
     weights = m["weights"]
     slo = float((m.get("slo") or {}).get("p99_ms", p.get("slo_p99_ms", 1000)))
     max_err = float((m.get("slo") or {}).get("max_error_rate", p.get("max_error_rate", 0.001)))
     est, how = _capacity(ctx, p, weights)
-    steps, order = [], []
-    for pct in p.get("steps_pct") or [10, 25, 40, 55, 70, 85, 100, 120, 150]:
-        name = "%s%d%%" % (prefix, pct)
-        order.append(name)
-        steps.append(_one_step(ctx, be, weights, est * pct / 100.0, p, rc, name))
-    reading = stats.sweep_reading(steps, slo, max_err)
-    # the capacity estimate comes from serial medians and can lie far above the engine's concurrency limit; when no
-    # step meets the SLO, add lower steps (half the lowest rate each time) until one does or the floor is reached,
-    # so every sweep finds the rate at which the SLO holds
-    pct = min(p.get("steps_pct") or [10])
-    extra = 0
-    while not reading.get("best") and extra < int(p.get("max_lower_steps", 6)) and \
-            est * pct / 200.0 >= float(p.get("min_rate_rps", 0.5)):
-        pct = pct / 2.0
-        name = "%s%g%%" % (prefix, pct)
-        order.insert(0, name)
-        steps.append(_one_step(ctx, be, weights, est * pct / 100.0, p, rc, name))
-        reading = stats.sweep_reading(steps, slo, max_err)
-        extra += 1
-    if extra and reading.get("best"):
-        # the knee lies between the passing step and the one above it (twice the rate): two bisection steps on a
-        # log scale narrow it to a factor of 2^(1/4)
-        lo, hi = pct, pct * 2.0
-        for _ in range(int(p.get("refine_steps", 2))):
-            mid = (lo * hi) ** 0.5
-            name = "%s%.3g%%" % (prefix, mid)
-            order.append(name)
-            s = _one_step(ctx, be, weights, est * mid / 100.0, p, rc, name)
-            steps.append(s)
-            ok = s["p99_ms"] <= slo and s["error_rate"] < max_err
-            lo, hi = (mid, hi) if ok else (lo, mid)
-        order.sort(key=lambda n: next((x["offered_rps"] for x in steps if x["step"] == n), 0))
-        reading = stats.sweep_reading(steps, slo, max_err)
-    rp = ramp(ctx, p, steps, order, lambda rate, name: _one_step(ctx, be, weights, rate, p, rc, name), slo, max_err,
-              prefix=prefix)
+    steps, order, rp, search = knee_search(
+        ctx, p, lambda rate, name: _one_step(ctx, be, weights, rate, p, rc, name), est, slo, max_err, prefix=prefix)
     reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
     best = (reading.get("best") or {}).get("step")
     reps = int(p.get("knee_repeats", 3))
-    if best and reps > 1:
+    if best and reps > 1 and not search["fail"]:
         rate = next(s["offered_rps"] for s in steps if s["step"] == best)
         for k in range(reps - 1):
             s = _one_step(ctx, be, weights, rate, p, rc, best, seed_salt="repeat%d" % (k + 1))
             s["repeat"] = k + 1
             steps.append(s)
         reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
-    return {"mix": p["mix"], "slo_p99_ms": slo, "capacity_rps": est, "capacity_from": how, "steps": steps,
-            "step_order": order, "reading": reading, "lateness_limit_ms": float(p.get("lateness_ms", 5)),
-            "max_error_rate": max_err, "ramp": rp}
+    out = {"mix": p["mix"], "slo_p99_ms": slo, "capacity_rps": est, "capacity_from": how, "steps": steps,
+           "step_order": order, "reading": reading, "lateness_limit_ms": float(p.get("lateness_ms", 5)),
+           "max_error_rate": max_err, "ramp": rp, "search": search}
+    if search["fail"]:
+        out["fail"] = "D-79 knee search: " + search["fail"]
+    return out
 
 
 def run_sweep(ctx) -> dict:
     r = sweep_core(ctx, ctx.backend(), ctx.params, ctx.rctx())
-    r["status"] = "ok"
+    r["status"] = "fail" if r.get("fail") else "ok"
+    if r.get("fail"):
+        r["error"] = r["fail"]
     return r
 
 
