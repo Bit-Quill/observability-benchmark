@@ -119,7 +119,7 @@ def test_samples_copy_command(eng):  # noqa: F811
     assert eng.samples_ready(eng.spec.job("t0-r2"), js) is False
     c = seen["cmd"]
     assert "obench.campaign.dscopy --src s3://d1/samples/v3/XS-sortbug-repro/ --dst s3://d2/samples/v3/XS-sortbug-repro/" in c
-    assert "--src-profile -" in c and "--profile pb" in c and "--pinned 00000000" in c and "samples/v3/XS-sortbug-repro/" in c
+    assert "--src-profile -" in c and "--profile pb" in c and "--pinned a71a12b5141e" in c and "samples/v3/XS-sortbug-repro/" in c
     assert eng.samples_ready(eng.spec.job("t0-r2"), {"account": "a", "run": "rc"}) is True
 
 

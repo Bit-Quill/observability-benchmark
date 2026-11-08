@@ -398,7 +398,9 @@ class Report:
             warns = [x["gate"] for x in gl if x["status"] == "warn"]
             if fails:
                 bad.append(u)
-            rows.append(['<a href="#t-%s">%s</a>' % (d["manifest"].get("test", ""), u), status_span(d["status"]),
+            org = (m.origins.get(u) or {}).get("stack")
+            rows.append(['<a href="#t-%s">%s</a>' % (d["manifest"].get("test", ""), u)
+                         + (' <span class="note">(%s)</span>' % escape(org) if org else ""), status_span(d["status"]),
                          len(d["attempts"]), ", ".join(x["gate"] for x in gl if x["status"] == "pass"),
                          '<span class="fail">%s</span>' % ", ".join(fails), '<span class="warn">%s</span>' % ", ".join(warns)])
         self.data["invalid_units"] = bad
@@ -415,6 +417,28 @@ class Report:
                  'used for the numbers above.</p>' + table(["unit", "attempt", "status", "started", "ended",
                                                             "gates failed", ""], rr)) if rr else
                  '<p class="note">No unit was rerun.</p>')
+
+    def origins(self):
+        """A merged report (obench.report.merge): which stack, conductor run and group ran each unit."""
+        o = self.m.origins
+        if not o:
+            return
+        g = self.m.merged.get("groups") or []
+        rows = [[escape(str(x.get(k) or "")) for k in ("id", "stack", "conductor_run", "started", "ended", "exit")]
+                + [len(x.get("units") or [])] for x in g]
+        ur = []
+        for u in sorted(o):
+            x = o[u]
+            ur.append(['<a href="#t-%s">%s</a>' % (escape(x.get("test") or ""), u), status_span(x.get("status") or ""),
+                       escape(str(x.get("stack") or "")), escape(str(x.get("conductor_run") or "")),
+                       escape(str(x.get("group") or "")),
+                       escape(", ".join("%s on %s (%s)" % (a.get("group"), a.get("stack"), a.get("status"))
+                                        for a in x.get("also") or []))])
+        self.add("origins", "Where each unit ran", '<p class="note">This report merges %d conductor runs of tier %s. '
+                 'A test that another group also ran (to read its results) is shown from the group listed here; the '
+                 'other copies are named.</p>' % (len(g), escape(str(self.m.merged.get("tier") or "")))
+                 + table(["group", "stack", "conductor run", "started", "ended", "exit", "units"], rows)
+                 + table(["unit", "status", "stack", "conductor run", "group", "also ran in"], ur))
 
     def env_cost(self):
         m = self.m
@@ -583,8 +607,23 @@ class Report:
                     body, "".join(self.panels)))
 
 
-def build(run_path: str, out_dir: str | None = None) -> str:
+def _known_accounts(m: RunModel, extra=()) -> list:
+    from ..env import env_accounts
+    from ..rundir import read_json as rj
+    known = set(extra or ())
+    known.update(env_accounts(m.env))
+    ep = m.run.get("env_path")
+    if ep and os.path.exists(ep):
+        known.update(env_accounts(rj(ep, {}) or {}))
+    return sorted(known)
+
+
+def build(run_path: str, out_dir: str | None = None, known_accounts=()) -> str:
+    """Write report/index.html, summary.md and report.json. Every output goes through obench.redact.scrub: no
+    account id (ARN, cluster name, bucket suffix, or an id the env names) is left in any of them."""
+    from ..redact import scrub, scrub_str
     m = RunModel(run_path)
+    known = _known_accounts(m, known_accounts)
     r = Report(m)
     r.serial()
     r.first_cold()
@@ -599,17 +638,19 @@ def build(run_path: str, out_dir: str | None = None) -> str:
     r.methods()
     r.query_panels()
     r.appendix()
+    r.origins()
     r.summary()
     out = out_dir or os.path.join(m.path, "report")
     os.makedirs(out, exist_ok=True)
     p = os.path.join(out, "index.html")
     with open(p, "w", encoding="utf-8") as f:
-        f.write(r.render())
+        f.write(scrub_str(r.render(), known))
     with open(os.path.join(out, "summary.md"), "w", encoding="utf-8") as f:
-        f.write("\n".join(r.summary_lines) + "\n")
+        f.write(scrub_str("\n".join(r.summary_lines) + "\n", known))
     cmp_ = {q: {k: v for k, v in e.items() if not k.startswith("_")} for q, e in r.data.get("cmp", {}).items()}
-    write_json(os.path.join(out, "report.json"), {"run_id": m.id, "per_query": cmp_, "suites": r.data.get("suites"),
+    write_json(os.path.join(out, "report.json"), scrub({"run_id": m.id, "per_query": cmp_, "suites": r.data.get("suites"),
                                                   "overall": r.data.get("overall"), "sweeps": r.data.get("sweeps"),
                                                   "invalid_units": r.data.get("invalid_units"),
-                                                  "synthetic": m.synthetic})
+                                                  "synthetic": m.synthetic,
+                                                  "origins": m.origins or None}, known))
     return p

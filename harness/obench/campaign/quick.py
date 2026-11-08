@@ -21,9 +21,11 @@ from __future__ import annotations
 
 import json
 import shlex
+import sys
 import time
 
 from . import registry
+from ..redact import scrub
 
 PY = "/opt/obench/venv/bin/python"
 STACK_TYPES = ("qualify", "calibrate", "compat")
@@ -168,8 +170,13 @@ def step_quick(eng, job, js):
             registry.unlease(eng, sb["run_id"])
             st["state"] = "unleased"
             eng.event(job.id, "unlease", "stack %s (%s) returned" % (lg, sb["run_id"]))
+    if js["phase"] == "reporting":
+        return step_report(eng, job, js)
     if js["phase"] != "running":
         return
+    if not js.get("report") or js["report"].get("state") in ("ready", "failed"):
+        js["report"] = {"state": "waiting", "step": None, "started": None, "ended": None, "error": None,
+                        "budget_s": report_budget(p), "files": []}
     for lg, st in js["stacks"].items():
         if st["state"] in ("unleased", "failed"):
             continue
@@ -302,51 +309,171 @@ def finish(eng, job, js, plan):
         for u in units:
             rep["counts"][u["status"]] = rep["counts"].get(u["status"], 0) + 1
         d = eng.home / "www"
+        rep = scrub(rep, eng_accounts(eng))
         (d / ("quick-%s.json" % tier)).write_text(json.dumps(rep, indent=1, default=str))
-        (d / ("quick-%s.html" % tier)).write_text(_html(rep))
-        reports[tier] = {"json": "quick-%s.json" % tier, "html": "quick-%s.html" % tier, "counts": rep["counts"],
-                         "wall_s": rep["wall_s"], "runs": [x["report_s3"] for x in parts]}
+        old = d / ("quick-%s.html" % tier)          # the old status table: never shown in place of the report
+        if old.exists():
+            old.unlink()
+        reports[tier] = {"json": "quick-%s.json" % tier, "html": None, "counts": rep["counts"],
+                         "wall_s": rep["wall_s"], "runs": [x["report_s3"] for x in rep["partitions"]]}
     js["reports"] = reports
     js["ended"] = _iso()
-    eng.set_phase(job.id, "done", "quick run finished")
     eng.event(job.id, "job_finished", "quick run finished: " + "; ".join(
         "%s %s in %ds" % (t, r["counts"], r["wall_s"]) for t, r in reports.items()))
-    eng.save(upload=True)
     st3 = eng.bind.get("status_s3")
     if st3:
         import subprocess
         for t in reports:
-            for f in ("quick-%s.json" % t, "quick-%s.html" % t):
-                subprocess.run(["aws", "s3", "cp", str(eng.home / "www" / f), st3 + f, "--only-show-errors",
-                                "--sse", "AES256"], capture_output=True, timeout=120)
+            f = "quick-%s.json" % t
+            subprocess.run(["aws", "s3", "cp", str(eng.home / "www" / f), st3 + f, "--only-show-errors",
+                            "--sse", "AES256"], capture_output=True, timeout=120)
+            subprocess.run(["aws", "s3", "rm", st3 + "quick-%s.html" % t, "--only-show-errors"],
+                           capture_output=True, timeout=120)
+    start_report(eng, job, js, plan)
+    eng.save(upload=True)
 
 
-def _html(rep) -> str:
-    from html import escape as e
-    rows = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-        e(str(u.get("test"))), e(str(u.get("system"))), e(str(u.get("status"))), e(str(u.get("duration_s"))),
-        e(str(u.get("stack"))), e(", ".join(u.get("gates_failed") or [])), e(str(u.get("error") or "")))
-        for u in rep["units"])
-    na = "".join("<li>%s: %s</li>" % (e(k), e(str(v))) for k, v in rep["not_applicable"].items())
-    parts = "".join("<li>%s on %s: %s (%s)</li>" % (e(x["id"]), e(x["stack"]), e(str(x["exit"])), e(str(x["report_s3"])))
-                    for x in rep["partitions"])
-    return ("<!DOCTYPE html><html><head><meta charset='utf-8'><title>quick %s</title></head><body>"
-            "<p style='font-weight:bold;border:2px solid #b00;padding:6px'>%s</p><h1>Quick run, tier %s</h1>"
-            "<p>%s to %s, wall %ss; counts %s</p><h2>Groups</h2><ul>%s</ul><h2>Not applicable</h2><ul>%s</ul>"
-            "<table border=1 cellpadding=3><tr><th>test</th><th>system</th><th>status</th><th>s</th><th>stack</th>"
-            "<th>gates failed</th><th>error</th></tr>%s</table></body></html>" % (
-                e(rep["tier"]), e(rep["stamp"]), e(rep["tier"]), e(rep["started"]), e(rep["ended"]), rep["wall_s"],
-                e(json.dumps(rep["counts"])), parts, na, rows))
+# ------------------------------------------------------------------ the merged full report (tracked step)
+REPORT_BUDGET_S = 900
+
+
+def report_budget(p) -> int:
+    return int((p or {}).get("report_budget_s") or REPORT_BUDGET_S)
+
+
+def eng_accounts(eng) -> list:
+    out = []
+    for a in (eng.bind.get("accounts") or {}).values():
+        v = str((a or {}).get("account_id") or (a or {}).get("id") or "")
+        if len(v) == 12 and v.isdigit():
+            out.append(v)
+    for b in (eng.bind.get("stacks") or {}).values():
+        v = str((b or {}).get("account_id") or "")
+        if len(v) == 12 and v.isdigit():
+            out.append(v)
+    import re
+    for a in (eng.bind.get("accounts") or {}).values():
+        for k in ("bucket", "data_bucket", "role_arn", "role"):
+            m = re.search(r"(?<![0-9])([0-9]{12})(?![0-9])", str((a or {}).get(k) or ""))
+            if m:
+                out.append(m.group(1))
+    return sorted(set(out))
+
+
+def run_label(js) -> str:
+    return "run-%d" % (len(js.get("previous_runs") or []) + 1)
+
+
+def start_report(eng, job, js, plan):
+    """Write the task file and start obench.campaign.quickreport detached; the job is `reporting` until the
+    report is ready or failed."""
+    label = run_label(js)
+    work = eng.home / "quick-report" / label
+    if work.exists():
+        import shutil
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    tiers = {}
+    for x in sorted(js["parts"].values(), key=lambda x: x["n"]):
+        if x.get("state") != "ended":
+            continue
+        env = eng.stack_env(x["stack_run"])
+        g = {"id": x["id"], "stack": x["stack"], "conductor_run": x["conductor_run"], "started": x.get("started"),
+             "ended": x.get("ended"), "exit": x.get("exit")}
+        if env is not None:
+            g.update(ssh_args=eng.ssh_args(env), host=eng.host_a(env))
+        tiers.setdefault(x["tier"], []).append(g)
+    task = {"www": str(eng.home / "www"), "work": str(work), "run_label": label, "known": eng_accounts(eng),
+            "plan": str(eng.src / job.plan), "plan_order": [t.id for t in plan.tests],
+            "status_s3": eng.bind.get("status_s3"), "keep": int(job.params.get("report_keep", 5)), "tiers": tiers}
+    (work / "task.json").write_text(json.dumps(task, indent=1))
+    cmd = ["nice", "-n", "10", eng.bind.get("python") or sys.executable, "-m", "obench.campaign.quickreport",
+           str(work / "task.json")]
+    launch = getattr(eng, "launch_report", None) or _launch_report
+    pid = launch(cmd, str(eng.src / "harness"), str(work / "build.log"))
+    js["report"] = {"state": "building", "step": "merging", "started": _iso(), "ended": None, "error": None,
+                    "budget_s": report_budget(job.params), "files": [], "run": label, "pid": pid,
+                    "work": str(work)}
+    eng.set_phase(job.id, "reporting", "building the merged report (%s)" % label)
+    eng.event(job.id, "report_started", "merged report %s: %d tier(s), budget %ds" % (
+        label, len(tiers), js["report"]["budget_s"]))
+
+
+def _launch_report(cmd, cwd, log_path) -> int:
+    import subprocess
+    with open(log_path, "w") as log:
+        pr = subprocess.Popen(cmd, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                              start_new_session=True)
+    return pr.pid
+
+
+def _pid_alive(pid) -> bool:
+    import os
+    try:
+        os.kill(int(pid), 0)
+    except (OSError, TypeError, ValueError):
+        return False
+    try:
+        with open("/proc/%d/stat" % int(pid)) as f:
+            return f.read().split()[2] != "Z"
+    except OSError:
+        return True
+
+
+def step_report(eng, job, js):
+    rp = js.get("report") or {}
+    prog = {}
+    try:
+        with open(str(rp.get("work")) + "/progress.json") as f:
+            prog = json.load(f)
+    except (OSError, ValueError, TypeError):
+        pass
+    for k in ("step", "files", "error"):
+        if prog.get(k) is not None:
+            rp[k] = prog[k]
+    state = prog.get("state") or "building"
+    if state == "building":
+        over = time.time() - _parse(rp["started"]) > float(rp.get("budget_s") or REPORT_BUDGET_S)
+        dead = not _pid_alive(rp.get("pid"))
+        if over or dead:
+            if over and not dead:
+                import os
+                import signal
+                try:
+                    os.killpg(int(rp["pid"]), signal.SIGTERM)
+                except (OSError, TypeError, ValueError):
+                    pass
+            state = "failed"
+            rp["error"] = ("over its budget of %ss in step %s" % (rp.get("budget_s"), rp.get("step")) if over else
+                           "the report builder exited without a result in step %s" % rp.get("step"))
+    if state == "building":
+        js["report"] = rp
+        return
+    rp.update(state=state, ended=prog.get("ended") or _iso())
+    rp.pop("pid", None)
+    js["report"] = rp
+    if state == "ready":
+        for t, r in (js.get("reports") or {}).items():
+            r["html"] = "quick-%s/index.html" % t
+            r["run_copy"] = "runs/%s/quick-%s/index.html" % (rp.get("run"), t)
+        eng.set_phase(job.id, "done", "quick run finished; merged report ready")
+        eng.event(job.id, "report_ready", "merged report %s: %s" % (rp.get("run"), ", ".join(
+            "%s %d bytes" % (f["path"], f["bytes"]) for f in rp.get("files") or [] if f["path"].endswith(".html"))))
+    else:
+        eng.set_phase(job.id, "done", "quick run finished; merged report FAILED")
+        eng.event(job.id, "report_failed", "merged report %s failed in step %s: %s" % (
+            rp.get("run"), rp.get("step"), rp.get("error")), "alert")
+    eng.save(upload=True)
 
 
 def reset(eng, job, js) -> int:
     """A new quick run of a finished job (`start-campaign`): the last run's groups and reports move to `previous_runs`."""
     js.setdefault("previous_runs", []).append({"started": js.get("started"), "ended": js.get("ended"),
-                                         "reports": js.get("reports"),
+                                         "reports": js.get("reports"), "report": js.get("report"),
                                          "parts": {k: {x: v.get(x) for x in ("id", "tier", "stack", "state", "exit",
                                                                              "report_s3")}
                                                    for k, v in (js.get("parts") or {}).items()}})
-    for k in ("parts", "queue", "reports", "ended", "started", "run_started"):
+    for k in ("parts", "queue", "reports", "report", "ended", "started", "run_started"):
         js.pop(k, None)
     for st in (js.get("stacks") or {}).values():
         if st.get("state") in ("idle", "failed"):
