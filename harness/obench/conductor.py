@@ -19,7 +19,7 @@ import threading
 import time
 import traceback
 
-from . import backends, clock as clockmod, gates as gates_mod, remote
+from . import backends, clock as clockmod, gates as gates_mod, remote, saturation
 from .context import dataset, targets_for
 from .drivers import get as get_executor
 from .drivers.common import UnitCtx
@@ -229,6 +229,11 @@ class Conductor:
                         result.setdefault("hook_errors", []).append("%s: %s" % (gate, e))
             if not host or not os.path.exists(os.path.join(ad, "requests.parquet")):
                 rq.write(os.path.join(ad, "requests.parquet"))
+            if step.test.type in saturation.SAT_TYPES and isinstance(result, dict) and system in ("os", "ch"):
+                try:
+                    result = saturation.annotate(ad, system, result)        # D-75, after the unit's telemetry
+                except Exception as e:  # noqa: BLE001  evidence is added when it can be; the unit stands
+                    result["saturation_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
             man.update(t_end_ns=clk.now_ns(), wall_end_ns=int(clk.wall_s() * 1e9), ended=now_iso(),
                        requests=remote_n if host else rq.n_rows)
             write_json(os.path.join(ad, "manifest.json"), man)
