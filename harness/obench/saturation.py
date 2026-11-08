@@ -123,8 +123,8 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
     if above.get("offered_rps") and (above.get("achieved_rps") or 0) < 0.9 * above["offered_rps"]:
         why.append("throughput")
     # every in-flight slot taken: requests waited for a slot (and timers for a thread) because answers were slow, so
-    # the lag is the system's backpressure, not a client limit (quick run 11: OS-OPT at 1,600 req/s, p99 19.8 s,
-    # search queue 926, client CPU 4%)
+    # the lag is the system's backpressure, not a client limit (a slow system with a full search queue and an idle
+    # client looks like this)
     cap_hit = bool(above.get("inflight_cap")) and (above.get("max_inflight") or 0) >= above["inflight_cap"]
     client_bad = ((above.get("lag_p99_ms") or 0) >= lateness_ms and not cap_hit) or \
         (above.get("client_cpu_pct") or 0) >= CLIENT_CPU_LIMIT
