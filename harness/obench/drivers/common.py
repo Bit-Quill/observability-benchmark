@@ -348,6 +348,7 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
     clock = ctx.clock
     lock = threading.Lock()
     lateness = []
+    sched = []                         # the timer's own lag: wake-up minus send time, before any in-flight slot wait
     inflight = [0, 0]
     gate = threading.BoundedSemaphore(max(1, workers))     # in-flight cap (sending, not waiting)
     # preparation cost, measured on the first requests (prepared now and used later, nothing is sent twice)
@@ -362,6 +363,7 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
 
     def job(fire, it, t_sched):
         clock.wait_until_ns(t_sched)        # this request's own timer; never sleeps longer than 50 ms in one wait
+        woke = clock.now_ns()
         gate.acquire()
         with lock:
             inflight[0] += 1
@@ -375,6 +377,7 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
         with lock:
             _record(ctx, be, it, res, t_sched)
             lateness.append((res.t_start_ns - t_sched) / 1e6)
+            sched.append((woke - t_sched) / 1e6)
         if on_done:
             on_done(it, res, t_sched)
 
@@ -414,7 +417,7 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
     for th in threads:
         th.join(timeout=max(s.timeout_s for s in streams) + 5 if streams else 1)
     return {"lateness_ms": lateness, "completed": len(lateness), "max_inflight": inflight[1], "simulated": False,
-            "start_late_ms": start_late_ms}
+            "start_late_ms": start_late_ms, "sched_lag_ms": sched, "inflight_cap": max(1, workers)}
 
 
 def step_stats(rows: list, step: str, measure_s: float) -> dict:
