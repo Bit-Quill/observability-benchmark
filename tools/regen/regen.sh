@@ -2,6 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Regenerate every dataset from the stored captures on a data builder host (tools/regen/builder.py, D-72).
 #   regen.sh DATA_BUCKET PILOT_BUCKET WORKERS
+# Environment (all optional):
+#   PREBUILT=0   skip step 4 (the pre-built bodies are rebuilt when they are needed);
+#   REUSE=1      keep the stored seed tables and the generated tiers already in ~/regen (a dataset is reused only if
+#                its manifest.json and gen-report.json exist) and start at the first missing step: a rerun after a
+#                failed check does not repeat the capture, the seed or the generation.
 # Expects the repository tree in ~/obench. Steps, each logged to ~/regen/regen.log:
 #   1. scrub the captures (obgen scrub-capture) and store the scrubbed captures under capture/v3/;
 #   2. seed tables from the scrubbed captures (u200: tiers XS, S, M; u50: the G-15 sample) under seed/v3/;
@@ -12,6 +17,7 @@
 # Done file ~/regen/regen.done: EXIT=0 or EXIT=<step>.
 set -uo pipefail
 B=$1; PB=$2; W=$3
+PREBUILT=${PREBUILT:-1}; REUSE=${REUSE:-0}
 R=~/regen; mkdir -p $R; L=$R/regen.log; D=$R/regen.done; rm -f $D
 PY=~/venv/bin/python
 fail() { echo "EXIT=$1" > $D; echo "FAILED $1 $(date -u +%FT%TZ)" >> $L; exit 1; }
@@ -43,6 +49,7 @@ upload_ds() {   # upload_ds LOCAL_DIR S3_URI
 echo "start $(date -u +%FT%TZ) workers $W"
 cd ~/obench/generator || fail cd
 for c in u200 u50; do
+  if [ "$REUSE" = 1 ] && [ -f $R/seed/$c/seed_meta.json ]; then echo "seed $c reused"; continue; fi
   mkdir -p $R/raw/$c $R/cap/$c
   aws s3 cp --only-show-errors s3://$PB/capture/capture-$c.tar.zst $R/raw/ || fail fetch-$c
   zstd -dc $R/raw/capture-$c.tar.zst | tar -x -C $R/raw/ || fail untar-$c
@@ -55,8 +62,14 @@ for c in u200 u50; do
 done
 for T in XS S M; do
   echo "$(date -u +%FT%TZ) generate $T"
-  $PY -m obgen.cli generate --seed-dir $R/seed/u200 --out $R/out/$T --tier $T --seed 42 --workers $W || fail gen-$T
+  if [ "$REUSE" = 1 ] && [ -f $R/out/$T/manifest.json ] && [ -f $R/out/$T/gen-report.json ]; then
+    echo "$T generated data reused"
+  else
+    $PY -m obgen.cli generate --seed-dir $R/seed/u200 --out $R/out/$T --tier $T --seed 42 --workers $W || fail gen-$T
+  fi
+  echo "$(date -u +%FT%TZ) check $T"
   $PY -m obgen.cli check --seed-dir $R/seed/u200 --dir $R/out/$T --workers $W > $R/check-$T.json || fail check-$T
+  echo "$(date -u +%FT%TZ) check $T done: $(cat $R/check-$T.json | cut -c1-300)"
   upload_ds $R/out/$T s3://$B/datasets/v3/$T/42/ || fail upload-$T
   echo "$T manifest $(cat $R/out/$T/.manifest.sha256)"
 done
@@ -64,6 +77,7 @@ echo "$(date -u +%FT%TZ) G-15 sample"
 $PY -m obgen.cli generate --seed-dir $R/seed/u50 --out $R/out/XSR --tier XS --seed 42 --workers 4 || fail gen-XSR
 $PY -m obgen.cli check --seed-dir $R/seed/u50 --dir $R/out/XSR --workers 4 > $R/check-XSR.json || fail check-XSR
 upload_ds $R/out/XSR s3://$B/samples/v3/XS-sortbug-repro/ || fail upload-XSR
+if [ "$PREBUILT" = 1 ]; then
 echo "$(date -u +%FT%TZ) pre-built bulk bodies of M"
 printf '{"kind":"aws","region":"us-west-2","datasets":{"M":{"manifest":"%s","root":"%s"}}}\n' \
   "$R/out/M/manifest.json" "$R/out/M" > $R/env-pb.json
@@ -89,6 +103,7 @@ P
 sha256sum $R/pb/manifest.json | cut -d' ' -f1 > $R/pb/.manifest.sha256
 printf '{"manifest_sha256":"%s","verified_utc":"%s"}\n' "$(cat $R/pb/.manifest.sha256)" "$(date -u +%FT%TZ)" > $R/pb/_VERIFIED
 aws s3 cp --only-show-errors --sse AES256 $R/pb/_VERIFIED s3://$B/datasets/v3/M/42/os-bulk/_VERIFIED || fail pb-verified
+fi
 $PY - $R > $R/regen-summary.json <<'P'
 import json, os, sys, hashlib
 r = sys.argv[1]
@@ -99,7 +114,8 @@ for t, d in (("XS", "out/XS"), ("S", "out/S"), ("M", "out/M"), ("XS-sortbug-repr
     out["datasets"][t] = {"manifest_sha256": sha(os.path.join(r, d, "manifest.json")),
                           "pools_sha256": sha(os.path.join(r, d, "pools.json")), "rows": m["rows"],
                           "generator_version": m.get("version")}
-out["prebuilt_M"] = {"manifest_sha256": sha(os.path.join(r, "pb", "manifest.json"))}
+if os.path.exists(os.path.join(r, "pb", "manifest.json")):
+    out["prebuilt_M"] = {"manifest_sha256": sha(os.path.join(r, "pb", "manifest.json"))}
 for c in ("u200", "u50"):
     out["seeds"][c] = {f: sha(os.path.join(r, "seed", c, f)) for f in sorted(os.listdir(os.path.join(r, "seed", c)))}
 print(json.dumps(out, indent=1))
