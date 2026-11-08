@@ -26,6 +26,7 @@ if [ -d ~/rc ]; then mv ~/rc ~/rc.prev.$(date +%s); fi   # a previous run's tree
 mkdir -p ~/rc/site/api ~/rc/shots && tar -xzf ~/rc-app.tgz -C ~/rc/site && tar -xzf ~/rc-data.tgz -C ~/rc/site/api
 find ~/rc/site/api -mindepth 2 -maxdepth 2 -type d -name reports | while read -r d; do c=$(basename "$(dirname "$d")"); mkdir -p ~/rc/site/reports; mv "$d" ~/rc/site/reports/"$c"; done
 find ~/rc/site/api -name '*.json' | while read -r f; do mv "$f" "${f%.json}"; done
+echo '{"token": "render-check", "controls": true, "mode": "render check (no commands are sent)"}' > ~/rc/site/api/session
 cat > ~/rc/serve.py <<'P'
 import http.server, functools
 CSP = ("default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self'; script-src 'self'; "
@@ -106,6 +107,8 @@ const { chromium } = require("playwright");
         await p.waitForTimeout(800);
         await p.screenshot({ path: "/shots/report-view.png" });
         out["report-view"] = inner;
+        const cb = await p.$("xpath=//span[contains(@class,'vtoggle')]/button[normalize-space()='Commands']");
+        if (cb) { await cb.click(); await p.waitForTimeout(1200); await p.screenshot({ path: "/shots/commands-view.png" }); out["commands-view"] = "ok"; }
       } else out["report-view"] = "no Report toggle";
     }
     await p.close();

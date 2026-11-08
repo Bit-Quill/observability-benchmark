@@ -358,12 +358,15 @@ class Publisher:
         report_s3, exit, state}]}. The current run counts once its parts have archived reports."""
         runs = []
         cur = [p for p in ((sjob or {}).get("parts") or list((js.get("parts") or {}).values())) if isinstance(p, dict)]
+        prev = (sjob or {}).get("previous_runs") or js.get("previous_runs") or []
+        nums = [r.get("run") for r in prev if isinstance(r.get("run"), int)]
         if cur and js.get("run_started"):
             runs.append({"started": js["run_started"], "ended": js.get("ended") if js.get("phase") == "done" else None,
-                         "parts": cur, "current": True})
-        for r in (sjob or {}).get("previous_runs") or js.get("previous_runs") or []:
+                         "parts": cur, "current": True, "n": ((sjob or {}).get("report") or {}).get("run")
+                         or ((max(nums) + 1) if nums else None)})
+        for r in prev:
             ps = r.get("parts") or {}
-            runs.append({"started": r.get("started"), "ended": r.get("ended"),
+            runs.append({"started": r.get("started"), "ended": r.get("ended"), "n": r.get("run"),
                          "parts": list(ps.values()) if isinstance(ps, dict) else ps})
         out = []
         for r in runs:
@@ -435,17 +438,34 @@ class Publisher:
                             {"id": gid, "stack": p.get("stack"), "exit": p.get("exit"), "path": base + "index.html"})
                 for tier, t in tiers.items():
                     key = "reports/%s/%s/index.html" % (r["run"], tier)
-                    merged = self.status_path.parent / ("quick-%s" % tier) / "index.html"
-                    use_merged = r.get("current") and merged.exists()
-                    body = (self.redact_report(merged.read_text()).encode() if use_merged
+                    # the engine's merged full report of this run (runs/run-<n>/quick-<tier>/), or of the current
+                    # run once the engine has finished it (quick-<tier>/)
+                    mdir = self.status_path.parent / "runs" / ("run-%s" % r.get("n")) / ("quick-%s" % tier)
+                    if not (mdir / "index.html").exists() and r.get("current") and r.get("ended"):
+                        mdir = self.status_path.parent / ("quick-%s" % tier)
+                    use_merged = r.get("n") is not None and (mdir / "index.html").exists()
+                    if use_merged:
+                        for f in sorted(mdir.iterdir()):
+                            if f.name != "index.html" and self.REPORT_FILES.match(f.name) and f.stat().st_size < 5e6:
+                                k2 = "reports/%s/%s/%s" % (r["run"], tier, f.name)
+                                b2 = self.redact_report(f.read_text()).encode()
+                                if self._hash.get("idx:" + k2) != hashlib.sha256(b2).hexdigest():
+                                    self.put_report_file(k2, b2, "application/json" if f.suffix == ".json"
+                                                         else "text/markdown; charset=utf-8")
+                                    self._hash["idx:" + k2] = hashlib.sha256(b2).hexdigest()
+                    body = (self.redact_report((mdir / "index.html").read_text()).encode() if use_merged
                             else self.group_index(r["run"], tier, t["groups"]))
+                    if use_merged and denied(body.decode()) and not all(h == "64-hex id" for h in denied(body.decode())):
+                        errs.append("merged report %s refused by the denylist" % key)
+                        body, use_merged = self.group_index(r["run"], tier, t["groups"]), False
                     h = hashlib.sha256(body).hexdigest()
                     if self._hash.get("idx:" + key) != h:
                         self.put_report_file(key, body, "text/html; charset=utf-8")
                         self._hash["idx:" + key] = h
                     t.update(index=key, merged=bool(use_merged))
                 if tiers:
-                    listing.append({"job": jid, "run": r["run"], "started": r["started"], "ended": r.get("ended"),
+                    listing.append({"job": jid, "run": r["run"], "n": r.get("n"), "started": r["started"],
+                                    "ended": r.get("ended"),
                                     "current": bool(r.get("current")), "tiers": tiers})
         listing.sort(key=lambda x: x["started"], reverse=True)
         keep = {x["run"] for x in listing}
