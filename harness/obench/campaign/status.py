@@ -66,7 +66,8 @@ def job_view(j, spec_doc=None) -> dict:
     if pp and kind in POST_PLAN_KINDS:
         pph = float(pp.get("estimate_h", POST_PLAN_H)) if isinstance(pp, dict) else POST_PLAN_H
     return {"id": g("id"), "kind": kind, "estimate_h": float(g("estimate_h") or (spec_doc or {}).get("estimate_h") or 16),
-            "deps": deps, "post_plan_h": pph, "stop_after_round": params.get("stop_after_round")}
+            "deps": deps, "post_plan_h": pph, "stop_after_round": params.get("stop_after_round"),
+            "after_terminal": list(params.get("start_after_terminal") or [])}
 
 
 def load_projection(view, now, os_left, os_rate, ch_rows=0, ch_rate=0):
@@ -118,10 +119,16 @@ def eta(view, js, now, dep_etas, measured=None):
                 t, basis = proj, "measured: %d of %d units done in %s, extrapolated" % (d, n, _h(el))
         t = max(t, now)
         return t + post, basis + post_txt
-    # not running yet: after the jobs it waits for
-    deps = [dep_etas.get(x, (None, ""))[0] for x in view["deps"]]
+    # not running yet: after the jobs it waits for. A dependency named in start_after_terminal is met by any end of
+    # that job, so one that has stopped (halted, ...) counts as ended now rather than as a job without an ETA.
+    def dep_t(x):
+        t, b = dep_etas.get(x, (None, ""))
+        if t is None and x in (view.get("after_terminal") or []) and str(b).split(":")[0] in STOPPED:
+            return now
+        return t
+    deps = [dep_t(x) for x in view["deps"]]
     if any(x is None for x in deps) and view["deps"]:
-        blocked = [x for x in view["deps"] if dep_etas.get(x, (None,))[0] is None]
+        blocked = [x for x in view["deps"] if dep_t(x) is None]
         return None, "waits for %s, which has no ETA" % ", ".join(blocked)
     after = max(deps + [now])
     lead = 0.0 if ph in ("ready",) else (DEPLOY_LEAD_S * 0.5 if ph in ("checking", "preparing") else DEPLOY_LEAD_S)

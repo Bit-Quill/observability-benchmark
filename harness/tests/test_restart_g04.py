@@ -263,3 +263,4 @@ def test_hold_and_release(eng):  # noqa: F811
     eng.state["signals"]["release-t0-r2@q"] = eng_mod.iso()
     eng.step(j)
     assert "held" not in js and js["phase"] == "deploying"
+    assert not str(js.get("note") or "").startswith("held: ")       # the hold's note goes with the hold
