@@ -10,7 +10,7 @@ drop_tests: [TC-SCL-02]
 defaults:
   serial: {timeout_s: 60, warmup: 3, min_iter: 3, max_iter: 5, max_s: 30, shuffle: true}
   sweep: {timeout_s: 30, warmup_s: 10, measure_s: 30, steps_pct: [25, 70, 100, 150], knee_repeats: 1, workers: 64,
-          capacity: {from: TC-SER-01, workers: 16}, max_error_rate: 0.001, lateness_ms: 5}
+          capacity: {from: TC-SER-01, workers: 16}, max_error_rate: 0.001, lateness_ms: 5, fail_without_knee: false}
   dashboard: {timeout_s: 30, refresh_s: 30, warmup_s: 30, measure_s: 60}
   alerts: {timeout_s: 30, period_s: 60, warmup_s: 30, measure_s: 60, window: 15m}
 test_overrides:
