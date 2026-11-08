@@ -4,15 +4,37 @@ import { Sel } from "./Panel";
 
 export type Cell = { status: string; steps: Doc[]; units: Doc[]; fill?: number; tip: string };
 // One matrix column pair (OS, CH): a job's conductor run. A tune job has one per trial slot.
-export type Col = { key: string; job: Doc; cr: string; label: string; title: string; steps: Doc[]; run: Doc };
+export type Col = { key: string; job: Doc; cr: string; label: string; title: string; steps: Doc[]; run: Doc; part?: Doc; sub?: string };
 
 const SKIP_REASON: Record<string, string> = {
   "TC-SER-03": "Expected not run: the cold-cache test needs node reboots (gate G-16), which the managed OpenSearch topology does not allow.",
 };
 
-export function columns(camp: Doc | null, results: Doc | null): Col[] {
+export function partSteps(p: Doc): Doc[] {
+  // one step per test, in the part's test order, holding the part's unit ids of that test
+  const by: Record<string, string[]> = {};
+  const order: string[] = [...(p.tests || [])];
+  for (const [u, s] of Object.entries((p.unit_status || {}) as Doc)) {
+    const t = s.test || u;
+    (by[t] = by[t] || []).push(u);
+    if (!order.includes(t)) order.push(t);
+  }
+  return order.filter((t) => by[t]).map((t) => ({ key: t, test: t, units: by[t] }));
+}
+
+export function columns(camp: Doc | null, results: Doc | null, runSel = 0): Col[] {
   const out: Col[] = [];
   for (const j of (camp?.jobs || []) as Doc[]) {
+    const parts: Doc[] | null = runSel > 0 && j.previous_runs?.[runSel - 1] ? j.previous_runs[runSel - 1].parts : j.parts;
+    if (parts && parts.length) {
+      for (const p of parts) {
+        out.push({ key: `${j.id}:${p.conductor_run}`, job: j, cr: p.conductor_run, part: p, sub: p.label, steps: partSteps(p),
+          run: { unit_status: p.unit_status, tier: p.tier, conductor: p.conductor },
+          label: `${j.id} ${p.label}`,
+          title: `${j.id} part ${p.id} (${p.label}), conductor run ${p.conductor_run}: ${p.state || "-"}${p.exit ? ", " + p.exit : ""}; ${p.units_done}/${p.units_total} units` });
+      }
+      continue;
+    }
     const runs: Doc = results?.stacks?.[j.stack]?.runs || {};
     const crs: string[] = (j.conductor_runs || []).filter((cr: string) => runs[cr]);
     if (!crs.length) {
@@ -103,7 +125,7 @@ export function Matrix({ cols, explain, sel, onPick }: { cols: Col[]; explain: D
       <table className="mx">
         <thead>
           <tr><th className="t" rowSpan={3}>test</th>{groups.map((g) => <th key={g.job} colSpan={2 * g.n} className="gh">{g.job}</th>)}</tr>
-          <tr>{cols.map((c) => <th key={c.key} colSpan={2} title={c.title} className="sub">{c.run?.slot !== undefined && c.run?.slot !== null ? `s${c.run.slot}` : ""}</th>)}</tr>
+          <tr>{cols.map((c) => <th key={c.key} colSpan={2} title={c.title} className="sub">{c.sub ? c.sub : c.run?.slot !== undefined && c.run?.slot !== null ? `s${c.run.slot}` : ""}</th>)}</tr>
           <tr>{cols.map((c) => [<th key={c.key + "o"}>OS</th>, <th key={c.key + "c"}>CH</th>])}</tr>
         </thead>
         <tbody>

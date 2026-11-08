@@ -19,7 +19,7 @@ SCP=(scp -F /dev/null -i "$KEY" ${PROXY:+-o "ProxyCommand=$PROXY"} -o StrictHost
 tar -czf "$OUT/rc.tgz" -C "$DATA" .
 "${SCP[@]}" "$APP" ubuntu@"$IP":rc-app.tgz
 "${SCP[@]}" "$OUT/rc.tgz" ubuntu@"$IP":rc-data.tgz
-"${SSH[@]}" bash -s -- "$PW_IMAGE" > "$OUT/render.log" 2>&1 <<'R' || { tail -30 "$OUT/render.log"; exit 1; }
+"${SSH[@]}" bash -s -- "$PW_IMAGE" "${RC_HASH:-}" > "$OUT/render.log" 2>&1 <<'R' || { tail -30 "$OUT/render.log"; exit 1; }
 set -euo pipefail
 if [ -d ~/rc ]; then mv ~/rc ~/rc.prev.$(date +%s); fi   # a previous run's tree (the build host is temporary)
 mkdir -p ~/rc/site/api ~/rc/shots && tar -xzf ~/rc-app.tgz -C ~/rc/site && tar -xzf ~/rc-data.tgz -C ~/rc/site/api
@@ -51,7 +51,7 @@ const { chromium } = require("playwright");
     const p = await b.newPage({ viewport: { width: w, height: h } });
     p.on("console", (m) => { if (m.type() === "error") errs.push(m.text()); });
     p.on("pageerror", (e) => errs.push("pageerror " + e.message));
-    await p.goto("http://127.0.0.1:8811/");
+    await p.goto("http://127.0.0.1:8811/" + (process.env.RC_HASH || ""));
     await p.waitForTimeout(3000);
     out["fold_" + w] = await p.evaluate(() => {
       const m = document.querySelector(".mx");
@@ -80,7 +80,7 @@ const { chromium } = require("playwright");
   await b.close();
 })();
 J
-sudo docker run --rm --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -v ~/rc:/rc -v ~/rc/shots:/shots -w /rc "$1" sh -c 'cd /rc && npm init -y > /dev/null && npm i -s playwright@1.48.2 > /dev/null 2>&1 && node shot.js'
+sudo docker run --rm --network host -u "$(id -u):$(id -g)" -e HOME=/tmp -e RC_HASH="${2:-}" -v ~/rc:/rc -v ~/rc/shots:/shots -w /rc "$1" sh -c 'cd /rc && npm init -y > /dev/null && npm i -s playwright@1.48.2 > /dev/null 2>&1 && node shot.js'
 pkill -f rc/serve.py || true
 tar -czf ~/rc-shots.tgz -C ~/rc/shots .
 R

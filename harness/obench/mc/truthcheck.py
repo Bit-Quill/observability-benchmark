@@ -53,14 +53,32 @@ def fetch(url, user, pw):
 def compare(shown: dict, status: dict, state: dict) -> list:
     """Differences between the dashboard's campaign document and the engine's own files."""
     out = []
+    for jid in shown.get("no_unit_data") or []:
+        out.append("NO UNIT DATA for %s: the dashboard has no unit for a job that is running or done" % jid)
     sj = {j["id"]: j for j in status.get("jobs") or []}
     for j in shown.get("jobs") or []:
         eng = (state.get("jobs") or {}).get(j["id"]) or {}
         es = sj.get(j["id"]) or {}
-        if eng.get("phase") and j.get("phase") != eng.get("phase"):
-            out.append("%s: phase shown %s, engine %s" % (j["id"], j.get("phase"), eng.get("phase")))
+        eparts = es.get("parts") or eng.get("parts")
+        eparts = list(eparts.values()) if isinstance(eparts, dict) else (eparts or [])
+        if eparts:
+            shown_parts = {p.get("conductor_run"): p for p in j.get("parts") or []}
+            for p in eparts:
+                sp = shown_parts.get(p.get("conductor_run"))
+                if sp is None:
+                    out.append("%s: part %s not shown" % (j["id"], p.get("conductor_run")))
+                    continue
+                units = p.get("units") or []
+                if isinstance(units, list) and units:
+                    done = sum(1 for u in units if u.get("status") in ("done", "invalid", "failed", "skipped"))
+                    if sp.get("units_done") != done or sp.get("units_total") != len(units):
+                        out.append("%s %s: units shown %s/%s, engine %s/%s" % (
+                            j["id"], sp.get("label"), sp.get("units_done"), sp.get("units_total"), done, len(units)))
+        ephase = es.get("phase") or eng.get("phase")       # the engine's own status (held shows there) first
+        if ephase and j.get("phase") != ephase:
+            out.append("%s: phase shown %s, engine %s" % (j["id"], j.get("phase"), ephase))
             continue
-        if eng.get("phase") in ("running", "trials"):
+        if eng.get("phase") in ("running", "trials") and not eparts:
             c = eng.get("conductor") or {}
             if (j.get("current") or None) != (c.get("current") or es.get("current") or None):
                 out.append("%s: current unit shown %s, engine %s" % (j["id"], j.get("current"), c.get("current")))
@@ -92,7 +110,11 @@ def check(bindings, url, sid, region, out, user="obench", pw=None):
             age = time.time() - calendar.timegm(time.strptime(shown.get("publisher", {}).get("generated", iso()),
                                                               "%Y-%m-%dT%H:%M:%SZ"))
             # a difference within one engine poll interval of a fresh publish can be the normal publisher lag
-            if diffs and age < poll and not prev.get("pending"):
+            # a difference seen for the first time, within one engine poll interval of a fresh publish, can be the
+            # normal publisher lag; seen again (or after a failed check) it is a mismatch
+            # missing unit data is never publisher lag: it is a mismatch at once
+            hard = [x for x in diffs if x.startswith("NO UNIT DATA")]
+            if diffs and not hard and age < poll and not prev.get("pending") and prev.get("ok") is not False:
                 rec.update(ok=True, pending=diffs, note="difference within one poll interval; checked again")
             else:
                 rec.update(ok=not diffs, problems=diffs, publisher_age_s=round(age))

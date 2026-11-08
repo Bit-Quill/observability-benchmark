@@ -247,6 +247,16 @@ Resources:
               full = ctx.get("path") or path
               if path == "/" and not full.endswith("/"):
                   return _resp(301, b"", extra={"Location": full + "/"})
+              mr = re.match(r"^/reports/([a-z0-9][a-z0-9-]{0,39})/([A-Za-z0-9._-]{1,80}\.html)$", path)
+              if mr:
+                  # merged run reports the publisher wrote (denylist applied); sandboxed, no scripts
+                  try:
+                      body = _s3.get_object(Bucket=os.environ["BUCKET"],
+                                            Key="data/%s/reports/%s" % mr.groups())["Body"].read()
+                  except Exception:
+                      return _resp(404, b"not found")
+                  return _resp(200, body, "text/html; charset=utf-8", "no-store", extra={
+                      "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"})
               if path.startswith("/api/"):
                   name = path[5:]
                   # /api/<doc> or /api/<campaign>/<doc>

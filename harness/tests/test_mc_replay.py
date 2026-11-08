@@ -3,6 +3,7 @@
 dashboard show something other than what was happening. Each test asserts the published JSON (the publisher and the
 shared obench.campaign.status.unit_states rule)."""
 import json
+from pathlib import Path
 import time
 
 import yaml
@@ -125,7 +126,7 @@ def test_two_campaigns_registry_leases_held_partitions(tmp_path):
     j = hc["jobs"][0]
     assert j["phase"] == "held" and j["hold_reason"] == "M work held: XS/S quick-mode phase"
     qc = json.loads((tmp_path / "out" / "quick-v1" / "campaign.json").read_text())
-    parts = qc["jobs"][0]["partitions"]
+    parts = qc["jobs"][0]["parts"]
     assert [p["label"] for p in parts] == ["XS@A", "S@C"] and parts[1]["stack_run"] == "hv1c"
 
 
@@ -183,3 +184,109 @@ def test_truth_check_compares_shown_with_engine(tmp_path, monkeypatch):
     monkeypatch.setattr(T, "fetch", down)
     r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth"), pw="x" * 40)
     assert r["c1"]["ok"] is False
+
+
+def quick_home(tmp_path, strip_parts=False, strip_status_parts=True):
+    """The real quick-v1 engine state and status (a live run of 4 partitions, two kept, account ids zeroed)."""
+    fx = json.loads((Path(__file__).parent / "fixtures" / "quick-v1-state.json").read_text())
+    st, status = fx["state"], fx["status"]
+    if strip_status_parts:
+        for j in status["jobs"]:
+            j.pop("parts", None)
+            j["units"] = j["units_status"] = j["progress"] = None
+    if strip_parts:
+        st["jobs"]["quick"].pop("parts", None)
+    h = tmp_path / "quick-v1"
+    (h / "state").mkdir(parents=True)
+    (h / "www").mkdir()
+    (h / "state" / "campaign-state.json").write_text(json.dumps(st))
+    (h / "www" / "campaign-status.json").write_text(json.dumps(status))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "accounts": {"a": {"account_id": "000000000000"}},
+                                 "controller": {"account": "a"}, "stacks": {}}))
+    return b, h, fx
+
+
+def quick_publish(tmp_path, b):
+    mp = P.MultiPublisher(str(b), None, str(tmp_path / "out"))
+    mp.cycle()
+    p = mp.pubs["quick-v1"]
+    p.host_names = lambda *a: []
+    p.poll_domain = lambda *a: None
+    p.poll_results = lambda *a: None
+    mp.cycle()
+    return json.loads((tmp_path / "out" / "quick-v1" / "campaign.json").read_text())
+
+
+def test_quick_parts_from_engine_state_while_status_fields_are_pending(tmp_path):
+    b, h, fx = quick_home(tmp_path)
+    d = quick_publish(tmp_path, b)
+    j = d["jobs"][0]
+    eparts = fx["state"]["jobs"]["quick"]["parts"]
+    assert j["parts_source"] == "engine state (engine fields pending)"
+    assert {p["conductor_run"] for p in j["parts"]} == set(eparts)
+    for p in j["parts"]:
+        e = eparts[p["conductor_run"]]
+        assert p["units_total"] == len(e["units"]) and p["label"] == "%s@%s" % (e["tier"], e["stack"])
+        assert p["progress"] == e["progress"]
+    assert j["units"] == sum(p["units_total"] for p in j["parts"]) and d["no_unit_data"] == []
+
+
+def test_quick_running_units_follow_the_part_conductor(tmp_path):
+    b, h, fx = quick_home(tmp_path)
+    st = json.loads((h / "state" / "campaign-state.json").read_text())
+    parts = st["jobs"]["quick"]["parts"]
+    k = sorted(parts)[0]
+    parts[k]["conductor"] = {"alive": True, "heartbeat_at": iso(NOW - 10)}
+    parts[k]["state"], parts[k]["ended"] = "running", None
+    parts[k]["units"][-1].update(status="running", started=iso(NOW - 30), ended=None)
+    k2 = sorted(parts)[1]
+    parts[k2]["conductor"] = {"alive": True, "heartbeat_at": iso(NOW - 900)}        # stale heartbeat
+    parts[k2]["state"], parts[k2]["ended"] = "running", None
+    parts[k2]["units"][-1].update(status="running", started=iso(NOW - 950), ended=None)
+    (h / "state" / "campaign-state.json").write_text(json.dumps(st))
+    d = quick_publish(tmp_path, b)
+    ps = {p["conductor_run"]: p for p in d["jobs"][0]["parts"]}
+    u1 = parts[k]["units"][-1]["unit"]
+    assert ps[k]["unit_status"][u1]["status"] == "running" and u1 in ps[k]["running"]
+    u2 = parts[k2]["units"][-1]["unit"]
+    assert ps[k2]["unit_status"][u2]["status"] == "unknown"
+
+
+def test_no_unit_data_is_a_visible_warning_and_a_truth_mismatch(tmp_path, monkeypatch):
+    from obench.mc import truthcheck as T
+    b, h, fx = quick_home(tmp_path, strip_parts=True)
+    st = json.loads((h / "state" / "campaign-state.json").read_text())
+    st["jobs"]["quick"]["phase"] = "running"
+    (h / "state" / "campaign-state.json").write_text(json.dumps(st))
+    status = json.loads((h / "www" / "campaign-status.json").read_text())
+    status["jobs"][0]["phase"] = "running"
+    (h / "www" / "campaign-status.json").write_text(json.dumps(status))
+    d = quick_publish(tmp_path, b)
+    assert d["no_unit_data"] == ["quick"]
+    monkeypatch.setattr(T, "fetch", lambda url, u, p: d)
+    r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth"), pw="x" * 40)
+    assert r["quick-v1"]["ok"] is False and "NO UNIT DATA for quick" in r["quick-v1"]["problems"][0]
+
+
+def test_truth_check_compares_part_units_with_the_engine(tmp_path, monkeypatch):
+    from obench.mc import truthcheck as T
+    b, h, fx = quick_home(tmp_path)
+    d = quick_publish(tmp_path, b)
+    monkeypatch.setattr(T, "fetch", lambda url, u, p: d)
+    r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth"), pw="x" * 40)
+    assert r["quick-v1"]["ok"] is True, r
+    d["jobs"][0]["parts"][0]["units_done"] = -1
+    d["publisher"]["generated"] = iso(NOW - 600)          # past the publisher-lag grace
+    r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth2"), pw="x" * 40)
+    assert r["quick-v1"]["ok"] is False
+
+
+def test_engine_status_parts_win_and_previous_runs_newest_first(tmp_path):
+    b, h, fx = quick_home(tmp_path, strip_status_parts=False)
+    d = quick_publish(tmp_path, b)
+    j = d["jobs"][0]
+    if fx["status"]["jobs"][0].get("parts"):
+        assert j["parts_source"] == "engine status"
+    ends = [r["ended"] for r in j["previous_runs"] or []]
+    assert ends == sorted(ends, reverse=True)
