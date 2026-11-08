@@ -265,3 +265,24 @@ def test_commands_iam_only_when_enabled():
     assert cond, "the write policy must be conditional on ControlsEnabled"
     web = json.dumps(T["Resources"]["WebRole"]["Properties"]["Policies"])
     assert "PutObject" not in web
+
+
+def test_web_serves_reports_with_their_own_sandbox_csp(monkeypatch):
+    m, s3 = web(monkeypatch, {"data/quick-v1/reports/run-20261108T031736/S/index.html": b"<html>r</html>",
+                              "data/quick-v1/reports/run-20261108T031736/S/s-g0/report.json": b"{}"})
+    r = m.handler(req("/reports/quick-v1/run-20261108T031736/S/index.html"), None)
+    assert r["statusCode"] == 200
+    csp = r["headers"]["Content-Security-Policy"]
+    assert csp.startswith("sandbox allow-scripts") and "allow-same-origin" not in csp and "frame-ancestors 'self'" in csp
+    assert "connect-src" not in csp and "default-src 'none'" in csp and r["headers"]["X-Frame-Options"] == "SAMEORIGIN"
+    e = req("/reports/quick-v1/run-20261108T031736/S/s-g0/report.json")
+    e["queryStringParameters"] = {"download": "1"}
+    r = m.handler(e, None)
+    assert r["statusCode"] == 200 and "attachment" in r["headers"]["Content-Disposition"]
+    for bad in ("/reports/quick-v1/../x.html", "/reports/quick-v1/run-1/S/a/b/c.html", "/reports/Q/x.html",
+                "/reports/quick-v1/run-20261108T031736/S/index.js"):
+        assert m.handler(req(bad), None)["statusCode"] == 404
+    # the app keeps its strict CSP and refuses to be framed
+    m2, _ = web(monkeypatch, {"app/index.html": b"x"})
+    h = m2.handler(req("/"), None)["headers"]
+    assert "frame-ancestors 'none'" in h["Content-Security-Policy"] and h["X-Frame-Options"] == "DENY"

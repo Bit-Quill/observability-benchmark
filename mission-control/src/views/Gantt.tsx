@@ -9,7 +9,9 @@ function frac(j: Doc) {
   return null;
 }
 
-export function Gantt({ jobs, now, onPick }: { jobs: Doc[]; now: number; onPick: (s: Sel) => void }) {
+export function Gantt({ jobs, now, onPick, onReport, reportable, reportStatus }: {
+  jobs: Doc[]; now: number; onPick: (s: Sel) => void; onReport?: (j: Doc, p: Doc) => void;
+  reportable?: (j: Doc, p: Doc) => boolean; reportStatus?: Doc | null }) {
   const t = (v: any) => toDate(v)?.getTime();
   const starts = jobs.flatMap((j) => [...(j.history || []).map((h: Doc) => t(h.t)!), ...((j.parts || []) as Doc[]).map((p) => t(p.started))]).filter(Boolean) as number[];
   const etas = jobs.flatMap((j) => [t(j.eta_utc), ...((j.parts || []) as Doc[]).map((p) => t(p.eta_at))]).filter(Boolean) as number[];
@@ -42,7 +44,8 @@ export function Gantt({ jobs, now, onPick }: { jobs: Doc[]; now: number; onPick:
           return (
             <div key={j.id + p.conductor_run} className="g-row" title={`${j.id} part ${p.label}: ${p.state || "-"}${p.exit ? " " + p.exit : ""}, ${p.units_done}/${p.units_total} units${p.current ? ", running " + p.current : ""}\n${eta ? "ETA " + van(eta) + " Vancouver time; basis: " + (p.eta_basis || "-") : "basis: " + (p.eta_basis || "-")}\nconductor run ${p.conductor_run}`}
               onClick={() => onPick({ kind: "job", job: j.id, title: `Job ${j.id}` })}>
-              <div className="g-lab">&nbsp;&nbsp;{p.label} {Math.round(100 * frac)}%</div>
+              <div className="g-lab">&nbsp;&nbsp;{p.label} {Math.round(100 * frac)}%
+                {reportable && onReport && reportable(j, p) && <a href="#" onClick={(e) => { e.preventDefault(); e.stopPropagation(); onReport(j, p); }}> Report</a>}</div>
               <div className="g-trk">
                 {a && b && <div className={`g-seg ${cls}`} style={{ left: x(a), width: w(a, b), opacity: ended ? 1 : 0.45 }} />}
                 {a && !ended && <div className="g-fill ph-running" style={{ left: x(a), width: w(a, a + frac * (now - a)) }} />}
@@ -65,7 +68,9 @@ export function Gantt({ jobs, now, onPick }: { jobs: Doc[]; now: number; onPick:
         return (
           <div key={j.id} className={`g-row${crit.has(j.id) ? " g-crit" : ""}`} title={tip}
             onClick={() => onPick({ kind: "job", job: j.id, title: `Job ${j.id}` })}>
-            <div className="g-lab">{j.id} {j.units ? `${Math.round(100 * (f || 0))}%` : ""}{j.phase === "held" ? <span className="warn"> held</span> : ""}</div>
+            <div className="g-lab">{j.id} {j.units ? `${Math.round(100 * (f || 0))}%` : ""}{j.phase === "held" ? <span className="warn"> held</span> : ""}
+              {reportStatus && reportStatus.job === j.id && reportStatus.state !== "tests running" &&
+                <span className={reportStatus.state === "failed" ? "bad" : reportStatus.state === "ready" ? "" : "warn"} title={reportStatus.error || reportStatus.source || ""}> report {reportStatus.state}</span>}</div>
             <div className="g-trk">
               {segs.slice(0, -1).map((s, i) => <div key={i} className={`g-seg ph-${s.p}`} style={{ left: x(s.a), width: w(s.a, s.b!) }} />)}
               {cur && j.phase !== "done" && j.phase !== "pending" && (

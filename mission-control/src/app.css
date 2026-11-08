@@ -42,6 +42,18 @@ body { font-variant-numeric: tabular-nums; }
 .health .bad { background: #fff0f0; border: 1px solid #d91515; padding: 0 4px; }
 .runsel { display: flex; gap: 8px; align-items: center; font-size: 12px; padding: 2px 0; }
 .runsel select { font-size: 12px; }
+.repview { display: flex; flex-direction: column; }
+.rep-bar { display: flex; gap: 8px; align-items: center; font-size: 12px; padding: 3px 0; flex-wrap: wrap; }
+.rep-bar a.on { font-weight: 700; text-decoration: none; color: #000; }
+.rep-bar .grow { flex: 1; }
+.rep-frame { width: 100%; height: calc(100vh - 210px); min-height: 480px; border: 1px solid #d1d5db; background: #fff; }
+.vtoggle { display: inline-flex; gap: 0; margin-left: 10px; }
+.vtoggle button { font-size: 11px; padding: 0 8px; border: 1px solid #b6bec9; background: #fff; cursor: pointer; }
+.vtoggle button.on { background: #0972d3; color: #fff; border-color: #0972d3; }
+.g-rep { position: absolute; right: -124px; top: -2px; font-size: 10px; }
+.rphase { display: flex; gap: 8px; align-items: center; font-size: 12px; padding: 2px 0; }
+.rp-failed { background: #fff0f0; }
+.rp-ready .rp-link { font-weight: 700; font-size: 13px; }
 .tgt { display: flex; gap: 6px; align-items: center; font-size: 11px; }
 .bar { display: inline-block; width: 120px; height: 6px; background: #e9ebed; position: relative; }
 .bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #0972d3; }

@@ -10,6 +10,7 @@ import { ago, campaignFromUrl, Doc, num, setCampaignInUrl, staleSince, toDate, u
 import { Panel, Sel } from "./views/Panel";
 import { Gantt } from "./views/Gantt";
 import { columns, Matrix } from "./views/Matrix";
+import { defaultRep, ReportView, RepSel } from "./views/Report";
 
 applyDensity(Density.Compact);
 
@@ -122,6 +123,28 @@ function Running({ jobs, now, pollS, onPick }: { jobs: Doc[]; now: number; pollS
   );
 }
 
+// The report step of the newest run: waiting for groups, building, publishing, ready (then the link), or failed.
+// A run counts as complete only when its report is published.
+function ReportPhase({ c, now, onOpen }: { c: Doc | null; now: number; onOpen: (tier: string) => void }) {
+  const r: Doc | null = c?.report_status || null;
+  if (!r || r.state === "tests running") return null;
+  const el = r.since ? Math.round((now - (toDate(r.since)?.getTime() || now)) / 1000) : null;
+  return (
+    <div className={"rphase rp-" + r.state.replace(/ /g, "-")}>
+      <span className="k">report</span>
+      {r.state === "waiting for groups" && <b>waiting for groups ({r.groups_done}/{r.groups} finished)</b>}
+      {r.state === "building" && <b title={r.source || ""}>building{r.step ? `: ${r.step}` : ""}{el !== null ? `, ${el} s since the last group ended` : ""}</b>}
+      {r.state === "publishing" && <b>publishing to the dashboard{el !== null ? ` (${el} s)` : ""}</b>}
+      {r.state === "failed" && <b className="bad">report failed: {r.error}</b>}
+      {r.state === "ready" && <>
+        <b>ready</b>
+        {Object.keys(r.tiers || {}).sort().map((t) => <a key={t} className="rp-link" href="#" onClick={(e) => { e.preventDefault(); onOpen(t); }}>View final report ({t})</a>)}
+        <span className="k">run complete</span>
+      </>}
+    </div>
+  );
+}
+
 // Data-health warnings: a job that is running or done with no unit data, and parts read from the engine state
 // because the engine status does not carry them yet.
 function Health({ c }: { c: Doc | null }) {
@@ -138,11 +161,14 @@ function Health({ c }: { c: Doc | null }) {
 }
 
 // Merged per-tier reports and the run selector (current run, then previous runs newest first) of partitioned jobs.
-function Runs({ c, runSel, setRunSel, cid }: { c: Doc | null; runSel: number; setRunSel: (n: number) => void; cid: string | null }) {
+function Runs({ c, runSel, setRunSel, onReport }: { c: Doc | null; runSel: number; setRunSel: (n: number) => void; onReport: (run: string | null) => void }) {
   const j: Doc | undefined = (c?.jobs || []).find((x: Doc) => x.parts?.length || x.previous_runs?.length);
   if (!j) return null;
   const prev: Doc[] = j.previous_runs || [];
   const reps = Object.entries((j.reports || {}) as Doc);
+  const runId = (started: string | null | undefined) => (started ? "run-" + started.replace(/[-:]/g, "").slice(0, 15) : null);
+  const selStarted = runSel > 0 ? prev[runSel - 1]?.started : j.run_started;
+  const has = (c?.report_runs || []).some((r: Doc) => r.run === runId(selStarted));
   return (
     <div className="runsel">
       <span className="k">run</span>
@@ -150,10 +176,9 @@ function Runs({ c, runSel, setRunSel, cid }: { c: Doc | null; runSel: number; se
         <option value={0}>current ({j.phase}{j.run_started ? ", started " + van(j.run_started) : ""})</option>
         {prev.map((r, i) => <option key={i} value={i + 1}>previous, ended {van(r.ended)}</option>)}
       </select>
-      {reps.length > 0 && <span className="k">merged reports</span>}
-      {reps.map(([tier, r]: [string, any]) => r.file
-        ? <a key={tier} href={`reports/${cid}/${r.file}`} target="_blank" rel="noreferrer" title={`${JSON.stringify(r.counts || {})}, wall ${r.wall_s ?? "-"} s, ${r.runs} partition reports`}>{tier}</a>
-        : <span key={tier} className="k" title="report not published">{tier}</span>)}
+      {has ? <a href="#" onClick={(e) => { e.preventDefault(); onReport(runId(selStarted)); }}>Report</a>
+        : <span className="k" title="the full report is published when the run's groups have archived it">report not yet published</span>}
+      {reps.length > 0 && <span className="k" title="test counts of the run's tiers">{reps.map(([tier, r]: [string, any]) => `${tier}: ${Object.entries(r.counts || {}).map(([k, v]) => `${v} ${k}`).join(", ")}`).join("; ")}</span>}
     </div>
   );
 }
@@ -191,16 +216,19 @@ export default function App() {
   }, []);
   const pick = (s: Sel) => { setSel(s); setOpen(true); };
   const [runSel, setRunSel] = useState(0);
+  const [view, setView] = useState<"matrix" | "report">(/[#&]view=report/.test(window.location.hash) ? "report" : "matrix");
+  const [rep, setRep] = useState<RepSel | null>(null);
   const cols = useMemo(() => columns(camp.data, results.data, runSel), [camp.data, results.data, runSel]);
   const running = useMemo(() => {
-    let n = 0, d = 0, tier = "";
-    for (const c of cols) for (const [u, s] of Object.entries((c.run?.unit_status || {}) as Doc)) {
-      if (u.endsWith("-ch") || u.endsWith("-both")) continue;
+    // every unit of both systems (OpenSearch, ClickHouse and joint units), over all parts of the run
+    let n = 0, d = 0;
+    const tiers = new Set<string>();
+    for (const c of cols) for (const s of Object.values((c.run?.unit_status || {}) as Doc)) {
       n++;
       if (["done", "invalid", "failed", "skipped", "stopped"].includes(s.status)) d++;
-      if (s.status === "running" && c.run?.tier) tier = c.run.tier;
+      if (s.status === "running" && c.run?.tier) tiers.add(c.run.tier);
     }
-    return n ? `test ${d}/${n}${tier ? ", " + tier : ""}` : "";
+    return n ? `units ${d}/${n} (OS + CH)${tiers.size ? ", running " + [...tiers].sort().join("+") : ""}` : "";
   }, [cols]);
   const ev: Doc[] = useMemo(() => [...(events.data?.events || [])].reverse().slice(0, 80), [events.data]);
   return (
@@ -218,14 +246,27 @@ export default function App() {
         <div className="mc">
           <Strip c={camp.data} now={now} index={index.data} cid={cid} running={(cid || "").startsWith("quick") ? running : ""} />
           <Health c={camp.data} />
+          <ReportPhase c={camp.data} now={now} onOpen={(tier) => { const rs: Doc = camp.data?.report_status || {}; setRep({ run: rs.run, tier, group: null }); setView("report"); }} />
           <Running jobs={camp.data?.jobs || []} now={now} pollS={camp.data?.poll_s} onPick={pick} />
-          <Runs c={camp.data} runSel={runSel} setRunSel={setRunSel} cid={cid} />
+          <Runs c={camp.data} runSel={runSel} setRunSel={setRunSel} onReport={(run) => { const d = defaultRep(camp.data); if (d) { setRep({ ...d, run: run || d.run }); setView("report"); } }} />
           <Leases index={index.data} />
           {camp.error && !camp.data && <div className="bad">campaign data not available: {camp.error}</div>}
           <div className="sec">Jobs (phases so far, dashed = remaining estimate, blue line = now; click a row)</div>
-          <Gantt jobs={camp.data?.jobs || []} now={now} onPick={pick} />
-          <div className="sec">Tests x jobs (click a cell for the unit, a test name for its explanation)</div>
-          <Matrix cols={cols} explain={explain.data} sel={sel} onPick={pick} />
+          <Gantt jobs={camp.data?.jobs || []} now={now} onPick={pick}
+            onReport={(j, p) => { const run = "run-" + String(j.run_started || "").replace(/[-:]/g, "").slice(0, 15);
+              setRep({ run, tier: p.tier, group: String(p.id).toLowerCase() }); setView("report"); }}
+            reportable={(j, p) => { const run = "run-" + String(j.run_started || "").replace(/[-:]/g, "").slice(0, 15);
+              return !!p.conductor?.ended && (camp.data?.report_runs || []).some((r: Doc) => r.run === run && r.tiers?.[p.tier]); }}
+            reportStatus={camp.data?.report_status} />
+          <div className="sec">
+            {view === "report" ? "Run report (sandboxed: its scripts cannot reach the dashboard)" : "Tests x jobs (click a cell for the unit, a test name for its explanation)"}
+            <span className="vtoggle">
+              <button className={view === "matrix" ? "on" : ""} onClick={() => setView("matrix")}>Matrix</button>
+              <button className={view === "report" ? "on" : ""} onClick={() => { if (!rep) setRep(defaultRep(camp.data)); setView("report"); }}>Report</button>
+            </span>
+          </div>
+          {view === "report" ? <ReportView c={camp.data} cid={cid} sel={rep || defaultRep(camp.data)} setSel={setRep} />
+            : <Matrix cols={cols} explain={explain.data} sel={sel} onPick={pick} />}
           <details>
             <summary className="sec">Events ({ev.length} newest)</summary>
             <div className="ev">{ev.map((e) => <div key={e.id} title={`${utc(e.t)} ${e.text}`}><span className={e.level === "alert" ? "warn" : "k"}>{van(e.t)}</span> {e.job || "-"} {e.kind}: {e.text}</div>)}</div>
