@@ -3,16 +3,16 @@
   "tier": "XS",
   "seed": 42,
   "generator": "obgen",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "files": {
    "logs": {
     "path": "logs/part-000000.parquet",
-    "sha256": "807cb33ca7cd8d023fb5fe39b7f47e4290999b572a239666ef9a79c7759349bd",
+    "sha256": "1a8df920abc35809eb52a7cd04f180c7365bb20d4d2f1e2a2e6994f83e0e1db6",
     "rows": 99911
    },
    "spans": {
     "path": "spans/part-000000.parquet",
-    "sha256": "d1cb78b6001e8cb5f433d11f3861215087e84fe5415d71f150bc186cf10b0a44",
+    "sha256": "cf18204530834c41b2f9893345e647efeb47270b34a3785d17ea805fe1d912b1",
     "rows": 97223
    }
   }
@@ -146,7 +146,7 @@
      "k8s.namespace.name": "shop-edge",
      "k8s.node.name": "node-000",
      "k8s.pod.name": "frontend-proxy-z47t45pfhv-e07kg",
-     "os.description": "Linux f62f3f93a75e 7.0.0-1014-aws #14~24.04.1-Ubuntu SMP PREEMPT Fri Sep 18 21:50:22 UTC 2026 aarch64",
+     "os.description": "Linux",
      "os.type": "linux",
      "service.criticality": "critical",
      "service.instance.id": "frontend-proxy-z47t45pfhv-e07kg",
@@ -158,12 +158,12 @@
      "telemetry.sdk.version": "b579d07d3ad7ee11d32b105e91a5a39ad24718d7/1.39.1/Clean/RELEASE/BoringSSL"
     },
     "log_attributes": {
-     "destination.address": "172.18.0.22",
+     "destination.address": "192.0.2.22",
      "event.name": "proxy.access",
-     "server.address": "172.18.0.24:8080",
-     "source.address": "172.18.0.23",
+     "server.address": "192.0.2.24:8080",
+     "source.address": "192.0.2.23",
      "upstream.cluster": "frontend",
-     "upstream.host": "172.18.0.22:8080",
+     "upstream.host": "192.0.2.22:8080",
      "user_agent.original": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/149.0.0.0 Safari/537.36",
      "url.full": "http://frontend-proxy:8080/_next/static/chunks/3e712z4qjmeoq.js",
      "url.path": "/_next/static/chunks/3e712z4qjmeoq.js",
@@ -214,7 +214,7 @@
     "k8s.namespace.name": "shop-edge",
     "k8s.node.name": "node-000",
     "k8s.pod.name": "frontend-proxy-z47t45pfhv-e07kg",
-    "os.description": "Linux f62f3f93a75e 7.0.0-1014-aws #14~24.04.1-Ubuntu SMP PREEMPT Fri Sep 18 21:50:22 UTC 2026 aarch64",
+    "os.description": "Linux",
     "os.type": "linux",
     "service.criticality": "critical",
     "service.instance.id": "frontend-proxy-z47t45pfhv-e07kg",
@@ -226,12 +226,12 @@
     "telemetry.sdk.version": "b579d07d3ad7ee11d32b105e91a5a39ad24718d7/1.39.1/Clean/RELEASE/BoringSSL"
    },
    "LogAttributes": {
-    "destination.address": "172.18.0.22",
+    "destination.address": "192.0.2.22",
     "event.name": "proxy.access",
-    "server.address": "172.18.0.24:8080",
-    "source.address": "172.18.0.23",
+    "server.address": "192.0.2.24:8080",
+    "source.address": "192.0.2.23",
     "upstream.cluster": "frontend",
-    "upstream.host": "172.18.0.22:8080",
+    "upstream.host": "192.0.2.22:8080",
     "user_agent.original": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/149.0.0.0 Safari/537.36",
     "url.full": "http://frontend-proxy:8080/_next/static/chunks/3e712z4qjmeoq.js",
     "url.path": "/_next/static/chunks/3e712z4qjmeoq.js",
@@ -615,7 +615,7 @@
      "k8s.namespace.name": "shop-orders",
      "k8s.node.name": "node-006",
      "k8s.pod.name": "cart-urfu1i16bs-h7iz2",
-     "os.description": "Linux f62f3f93a75e 7.0.0-1014-aws #14~24.04.1-Ubuntu SMP PREEMPT Fri Sep 18 21:50:22 UTC 2026 aarch64",
+     "os.description": "Linux",
      "os.type": "linux",
      "service.criticality": "high",
      "service.instance.id": "cart-urfu1i16bs-h7iz2",
@@ -684,7 +684,7 @@
     "k8s.namespace.name": "shop-orders",
     "k8s.node.name": "node-006",
     "k8s.pod.name": "cart-urfu1i16bs-h7iz2",
-    "os.description": "Linux f62f3f93a75e 7.0.0-1014-aws #14~24.04.1-Ubuntu SMP PREEMPT Fri Sep 18 21:50:22 UTC 2026 aarch64",
+    "os.description": "Linux",
     "os.type": "linux",
     "service.criticality": "high",
     "service.instance.id": "cart-urfu1i16bs-h7iz2",
