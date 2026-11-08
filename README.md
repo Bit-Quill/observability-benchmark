@@ -43,6 +43,53 @@ it. The pilot recorded no performance numbers.
 | `tools/mockup/` | generator of the mock report |
 | `tools/workloads_appendix.py` | generator of the workloads appendix (Appendix A in [docs/workloads.md](docs/workloads.md), Appendices B and C in [docs/workloads-appendix.md](docs/workloads-appendix.md)) from the catalog, plans, schemas and `samples/appendix/`; `--check` fails when they are out of date |
 
+## Quick start (three commands)
+
+Prerequisites, checked by `up` before it creates anything:
+
+- An administrator AWS profile for the home account in us-west-2 (and one for each extra account), the AWS CLI v2,
+  python3 3.9+, git, ssh and curl. `up` installs its Python packages into a venv in the state directory.
+- On-demand standard vCPU quota (`L-1216C47A`) for the controller (2 vCPU), a temporary build host (4 vCPU, unless
+  `--app` gives a pre-built dashboard) and the campaign's stacks: 36 vCPU per smoke stack, 112 vCPU per headline
+  stack, plus the OpenSearch domain of each stack. `--keep-free-vcpu N` refuses to start when less than N would be
+  left for other work.
+- A default subnet in the AZ ID of the spec (`usw2-az2`), a dataset bucket that holds the spec's tiers under their
+  spec paths, and your SSH source address (/32).
+- When new public addresses are not reachable from your network, set `OBENCH_SSH_PROXY` to an SSH ProxyCommand
+  through a host that can reach them, and add that host's address with `--ssh-cidr`.
+
+```
+./deploy/up.sh --profile P --campaign-id <id> --spec campaigns/<spec>.yaml --ssh-cidr <your /32> \
+    --dataset-root s3://<bucket>/ [--allow-cidr <browser /32>] [--controls true] [--no-start]
+./deploy/account-add.sh --profile P --campaign-id <id> --account-profile b=<profile of the extra account>
+./deploy/down.sh --profile P --campaign-id <id> [--account-profile b=<profile>]
+```
+
+`up` checks the prerequisites, creates the data bucket and the controller, copies the dataset (every file checked
+against its manifest), deploys Mission Control (below) and starts the campaign engine on the spec. It prints the
+dashboard URL and the command that reads the dashboard password; scripts never print the password. Bindings and
+keys stay in the operator's state directory (`~/.obench/<id>` by default), never in the repository.
+`account-add` adds an extra account: a private data bucket there and a role that only the controller's role may
+assume. `down` stops the engine, tears down and verifies every stack the engine deployed, removes everything `up`
+and `account-add` created, and fails unless every campaign resource in every account answers not-found. All three
+can be rerun. After `up`, runs are started, held, stopped and rerun from Mission Control.
+
+### Mission Control
+
+A dashboard of every campaign on the controller: a header with progress, the campaign ETA and its basis, the
+report step and data freshness; a timeline per job and per stack partition; a test x run matrix with a drill-down
+panel per unit and per test (what it measures, its conditions, the exact requests and queries, schemas and answer
+previews); the full run reports in a sandboxed frame; events and the command audit log. Access needs both an
+allowlisted source address (`AllowedCidrs`, IPv4 /24 to /32, no default) and HTTP Basic credentials. A publisher on
+the controller writes precomputed JSON to a private bucket; it never contacts the engine, a system under test or a
+load client, and a timer checks every 2 minutes that what the dashboard shows matches the engine's files.
+`deploy/mc-up.sh` proves the gate denies before it uploads anything (`mission-control/verify.sh`);
+`deploy/mc-allow.sh --cidrs-file F` changes the allowlist and runs the checks again. Run controls are on only with
+`--controls true` (`ControlsEnabled`); `mission-control/verify-controls.sh` checks the commands endpoint.
+`deploy/mc.sh` opens the same dashboard through an SSH tunnel to the controller's loopback, where its controls write
+to the engine's local inbox. Template: `infra/mission-control/template.yaml`; app: `mission-control/`; decisions
+D-64 to D-67 and D-74.
+
 ## How to reproduce
 
 Requirements: AWS credentials for the target account (us-west-2), Python 3.12, the AWS CLI, and on-demand vCPU

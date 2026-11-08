@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  obench campaign base: the campaign's private data and archive bucket and the controller's Elastic IP. One stack
+  per campaign, created by deploy/up.sh and deleted by deploy/down.sh (which empties the bucket first).
+
+Parameters:
+  CampaignId:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9-]{1,20}$"
+  Ttl:
+    Type: String
+
+Resources:
+  DataBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "obench-data-${CampaignId}-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: TTL, Value: !Ref Ttl}
+        - {Key: Run, Value: !Ref CampaignId}
+
+  DataBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DataBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: {AWS: "*"}
+            Action: "s3:*"
+            Resource: [!GetAtt DataBucket.Arn, !Sub "${DataBucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+
+  ControllerIp:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: TTL, Value: !Ref Ttl}
+        - {Key: Run, Value: !Ref CampaignId}
+        - {Key: Name, Value: !Sub "obench-${CampaignId}-ctl"}
+
+Outputs:
+  DataBucket:
+    Value: !Ref DataBucket
+  ControllerIp:
+    Value: !Ref ControllerIp
+  ControllerIpAllocation:
+    Value: !GetAtt ControllerIp.AllocationId

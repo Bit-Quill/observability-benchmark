@@ -1,0 +1,511 @@
+# SPDX-License-Identifier: Apache-2.0
+"""One-command campaign environment: `deploy/up.sh` and `deploy/down.sh` call this module.
+
+up:   preflight (identity, region, AZ ID, subnet, vCPU quota) -> base stack (data bucket + controller Elastic IP)
+      -> bindings file (written to the operator's state directory, never to the repository) -> controller role,
+      security group, key and instance (obench.campaign.provision) -> code, bindings and bootstrap on the controller
+      -> dataset copy with the per-file manifest check (obench.campaign.dscopy, run on the controller) -> Mission
+      Control (deploy/mc-up.sh, gate checks before any upload) -> engine started from the campaign spec in the
+      repository -> URL and the password command printed.
+down: engine and publisher stopped -> every stack the engine deployed torn down and verified -> Mission Control,
+      controller, base stack removed -> verify-empty: every resource named for the campaign must answer not-found.
+Both are idempotent: a rerun continues from what exists.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import ipaddress
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path
+
+import boto3
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "harness"))
+from obench.campaign import provision  # noqa: E402
+
+HOME = "/opt/obench-campaign"
+
+
+def log(m):
+    print("%s %s" % (dt.datetime.now(dt.timezone.utc).strftime("%H:%M:%SZ"), m), flush=True)
+
+
+def run(cmd, **kw):
+    log("$ " + " ".join(shlex.quote(c) for c in cmd))
+    return subprocess.run(cmd, check=True, **kw)
+
+
+class Env:
+    def __init__(self, a):
+        self.a = a
+        self.cid = a.campaign_id
+        self.region = a.region
+        self.sess = boto3.Session(profile_name=a.profile, region_name=a.region)
+        self.state = Path(a.state).expanduser()
+        self.state.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.state, 0o700)
+        self.account = self.sess.client("sts").get_caller_identity()["Account"]
+        self.bpath = self.state / "bindings.yaml"
+        self.key = self.state / "keys" / ("obench-%s-ctl.pem" % self.cid)
+
+    def cli(self):
+        return ["--region", self.region] + (["--profile", self.a.profile] if self.a.profile else [])
+
+    # ------------------------------------------------------------ preflight
+    def preflight(self, topology):
+        for tool in ("aws", "ssh", "scp", "tar", "curl"):
+            if subprocess.run(["which", tool], capture_output=True).returncode:
+                raise SystemExit("missing tool: " + tool)
+        ec2 = self.sess.client("ec2")
+        az = {z["ZoneId"]: z["ZoneName"] for z in ec2.describe_availability_zones()["AvailabilityZones"]}
+        if self.a.az_id not in az:
+            raise SystemExit("AZ ID %s not in %s" % (self.a.az_id, self.region))
+        if self.a.subnet:
+            subnet = self.a.subnet
+        else:
+            s = ec2.describe_subnets(Filters=[{"Name": "availability-zone-id", "Values": [self.a.az_id]},
+                                              {"Name": "default-for-az", "Values": ["true"]}])["Subnets"]
+            if not s:
+                raise SystemExit("no default subnet in %s; pass --subnet" % self.a.az_id)
+            subnet = s[0]["SubnetId"]
+        topo = yaml.safe_load(open(ROOT / "infra" / "deploy" / "topologies.yaml"))[topology]
+        vcpu = {"large": 2, "xlarge": 4, "2xlarge": 8, "4xlarge": 16, "8xlarge": 32}
+        need = sum(vcpu[t["instance_type"].split(".")[1]] * t["count"] for t in (topo["ch"], topo["clients"])) + 8
+        q = self.sess.client("service-quotas").get_service_quota(ServiceCode="ec2", QuotaCode="L-1216C47A")
+        used = 0
+        for r in ec2.get_paginator("describe_instances").paginate(Filters=[
+                {"Name": "instance-state-name", "Values": ["pending", "running"]}]):
+            for res in r["Reservations"]:
+                for i in res["Instances"]:
+                    used += i["CpuOptions"]["CoreCount"] * i["CpuOptions"].get("ThreadsPerCore", 1)
+        free = q["Quota"]["Value"] - used
+        log("preflight: account ok, AZ %s = %s, subnet %s, vCPU need %d, free %d" % (
+            self.a.az_id, az[self.a.az_id], subnet, need, free))
+        if free < need + self.a.keep_free_vcpu:
+            raise SystemExit("not enough on-demand vCPU: need %d + keep %d free, have %d" % (
+                need, self.a.keep_free_vcpu, free))
+        return subnet
+
+    # ------------------------------------------------------------ CloudFormation helpers
+    def stack_outputs(self, name):
+        cf = self.sess.client("cloudformation")
+        s = cf.describe_stacks(StackName=name)["Stacks"][0]
+        return {o["OutputKey"]: o["OutputValue"] for o in s.get("Outputs", [])}
+
+    def deploy_stack(self, name, template, params):
+        run(["aws", "cloudformation", "deploy", "--stack-name", name, "--template-file", str(template),
+             "--no-fail-on-empty-changeset", "--parameter-overrides"] + ["%s=%s" % kv for kv in params.items()] +
+            ["--tags", "Project=obench", "TTL=" + self.a.ttl, "Run=" + self.cid] + self.cli(),
+            stdout=subprocess.DEVNULL)
+        return self.stack_outputs(name)
+
+    # ------------------------------------------------------------ SSH to the controller
+    def ssh_base(self, ip):
+        # OBENCH_SSH_PROXY: an SSH ProxyCommand (for example through a host in the same VPC) when the controller's
+        # public address is not reachable from the operator's network
+        px = ["-o", "ProxyCommand=%s" % os.environ["OBENCH_SSH_PROXY"]] if os.environ.get("OBENCH_SSH_PROXY") else []
+        return ["-F", "/dev/null", "-i", str(self.key), "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30",
+                "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=%s" % (self.state / "known_hosts")] + px
+
+    def ssh(self, ip, cmd, stdin=None, check=True, timeout=3600):
+        log("ssh controller: " + cmd[:160])
+        return subprocess.run(["ssh"] + self.ssh_base(ip) + ["ubuntu@" + ip, cmd], input=stdin, text=True,
+                              check=check, timeout=timeout)
+
+    def scp(self, ip, src, dst):
+        run(["scp"] + self.ssh_base(ip) + [str(src), "ubuntu@%s:%s" % (ip, dst)])
+
+    def wait_ssh(self, ip):
+        for _ in range(60):
+            r = subprocess.run(["ssh"] + self.ssh_base(ip) + ["ubuntu@" + ip, "cloud-init status --wait >/dev/null 2>&1; echo ready"],
+                               capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            if "ready" in r.stdout:
+                return
+            time.sleep(10)
+        raise SystemExit("controller not reachable over SSH")
+
+    # ------------------------------------------------------------ up
+    def bindings(self, base, subnet, ssh_cidrs):
+        ip = base["ControllerIp"]
+        return {
+            "campaign_id": self.cid, "owner": self.a.owner, "region": self.region, "home": HOME,
+            "src": HOME + "/src", "python": HOME + "/venv/bin/python", "key_dir": HOME + "/keys",
+            "key_dir_local": str(self.state / "keys"),
+            "mirror": "s3://%s/runs/%s/" % (base["DataBucket"], self.cid),
+            "status_s3": "s3://%s/runs/%s/status/" % (base["DataBucket"], self.cid),
+            "ttl": self.a.ttl, "infra_retries": 1, "auto_resumes": 1,
+            "ssh_cidrs": sorted(set(ssh_cidrs + [ip + "/32"])),
+            "controller": {"account": "a", "instance_type": self.a.controller_type, "usd_per_h": 0.1445,
+                           "root_gb": 60, "ttl": self.a.ttl, "eip": ip,
+                           "eip_allocation": base["ControllerIpAllocation"], "ssh_from": ssh_cidrs,
+                           "created": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
+            "accounts": {"a": {"account_id": self.account, "profile": None, "bucket": base["DataBucket"],
+                               "data_bucket": base["DataBucket"], "subnet": subnet, "reserve_vcpu": 4}},
+            "stacks": {s: {"run_id": "%s%s" % (self.cid, s.lower()), "prefer": ["a"]} for s in self.stack_names()},
+        }
+
+    def stack_names(self):
+        spec = yaml.safe_load(open(ROOT / self.a.spec))
+        return sorted({j["stack"] for j in spec["jobs"]})
+
+    def up(self):
+        spec = yaml.safe_load(open(ROOT / self.a.spec))
+        cidrs = []
+        for c in self.a.ssh_cidr:
+            n = ipaddress.ip_network(c, strict=True)
+            if n.version != 4 or n.prefixlen < 24:
+                raise SystemExit("refusing SSH CIDR %s (IPv4 /24 or narrower)" % c)
+            cidrs.append(str(n))
+        subnet = self.preflight(spec.get("topology", "headline"))
+        log("[1/7] base stack (data bucket, controller address)")
+        base = self.deploy_stack("obench-%s-base" % self.cid, ROOT / "infra" / "campaign" / "base.yaml",
+                                 {"CampaignId": self.cid, "Ttl": self.a.ttl})
+        b = self.bindings(base, subnet, cidrs)
+        if self.bpath.exists():          # keep the first creation time across reruns
+            b["controller"]["created"] = yaml.safe_load(open(self.bpath))["controller"].get("created")
+        (self.state / "keys").mkdir(exist_ok=True)
+        self.bpath.write_text(yaml.safe_dump(b, sort_keys=False))
+        os.chmod(self.bpath, 0o600)
+        ip = base["ControllerIp"]
+        log("[2/7] controller (role, security group, key, instance)")
+        out = provision.up(b, self.a.profile, {})
+        log("controller %s at %s" % (out["instance"], ip))
+        self.wait_ssh(ip)
+        log("[3/7] code, bindings and bootstrap")
+        tgz = self.state / "src.tgz"
+        files = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z"], capture_output=True, check=True).stdout
+        with tarfile.open(tgz, "w:gz") as tf:
+            for f in files.decode().split("\0"):
+                if f and (ROOT / f).is_file():
+                    tf.add(ROOT / f, arcname=f)
+        self.ssh(ip, "sudo mkdir -p %s && sudo chown ubuntu:ubuntu %s && mkdir -p %s/src %s/keys" % (HOME, HOME, HOME, HOME))
+        self.scp(ip, tgz, HOME + "/src.tgz")
+        self.scp(ip, self.bpath, HOME + "/bindings.yaml")
+        self.ssh(ip, "cd %s && rm -rf src && mkdir src && tar -xzf src.tgz -C src && chmod 600 bindings.yaml && "
+                     "SPEC=%s bash src/infra/campaign/controller-bootstrap.sh > bootstrap.log 2>&1; tail -1 bootstrap.log"
+                 % (HOME, shlex.quote(self.a.spec)))
+        log("[4/7] dataset copy with the manifest check")
+        ds = spec["dataset"]
+        for t, pfx in ds["tiers"].items():
+            # every tier from its own prefix under the dataset root (same relative layout as the spec's tiers)
+            src = "%s/%s/" % (self.a.dataset_root.rstrip("/"), pfx.strip("/"))
+            pinned = ds["manifest_sha256"] if t == ds["tier"] else ""
+            self.ssh(ip, "cd %s/src/harness && %s/venv/bin/python -m obench.campaign.dscopy --src %s --dst s3://%s/%s/ %s"
+                     " > %s/logs/dscopy-%s.log 2>&1; rc=$?; tail -3 %s/logs/dscopy-%s.log; exit $rc" % (
+                         HOME, HOME, shlex.quote(src), base["DataBucket"], pfx.strip("/"),
+                         ("--pinned " + pinned) if pinned else "", HOME, t, HOME, t))
+        for name, smp in (ds.get("samples") or {}).items():     # small datasets the plans read (e.g. COMPAT G-15)
+            # `source` (optional) is where the sample is read from when it differs from where the plans read it
+            src = "%s/%s/" % (self.a.dataset_root.rstrip("/"), (smp.get("source") or smp["prefix"]).strip("/"))
+            self.ssh(ip, "cd %s/src/harness && %s/venv/bin/python -m obench.campaign.dscopy --src %s --dst s3://%s/%s/ "
+                         "--pinned %s > %s/logs/dscopy-%s.log 2>&1; rc=$?; tail -3 %s/logs/dscopy-%s.log; exit $rc" % (
+                             HOME, HOME, shlex.quote(src), base["DataBucket"], smp["prefix"].strip("/"),
+                             smp["manifest_sha256"], HOME, name, HOME, name))
+        log("[5/7] Mission Control")
+        app = self.a.app or self.build_app(subnet, cidrs, ip, out["instance"])
+        allow = sorted(set([ip + "/32"] + list(self.a.allow_cidr)))
+        mc = ["bash", str(ROOT / "deploy" / "mc-up.sh"), "--campaign-id", self.cid, "--ttl", self.a.ttl, "--app", app,
+              "--ssh-key", str(self.key), "--ssh-host", "ubuntu@" + ip, "--known-hosts", str(self.state / "known_hosts"),
+              "--bindings-remote", HOME + "/bindings.yaml", "--python-remote", HOME + "/venv/bin/python",
+              "--region", self.region, "--state", str(self.state), "--controls", self.a.controls]
+        for c in allow:
+            mc += ["--allow-cidr", c]
+        if self.a.profile:
+            mc += ["--profile", self.a.profile]
+        run(mc)
+        if self.a.no_start:
+            log("[6/7] engine not started (--no-start)")
+        else:
+            log("[6/7] start the campaign engine (%s)" % self.a.spec)
+            self.ssh(ip, "sudo systemctl enable --now obench-campaign.service && sleep 20 && systemctl is-active "
+                         "obench-campaign.service")
+        mco = self.stack_outputs("obench-mc-%s" % self.cid)
+        log("[7/7] UP=ok")
+        print("Dashboard: %s (user %s)" % (mco["Url"], mco["User"]))
+        print("Password: run %s%s" % (mco["PasswordCommand"], (" --profile " + self.a.profile) if self.a.profile else ""))
+        print("Engine status without the dashboard: ssh -i %s ubuntu@%s cat %s/www/campaign-status.json" % (self.key, ip, HOME))
+
+    def build_app(self, subnet, cidrs, ctl_ip, ctl_instance):
+        """Build the app on a temporary build host, reached through the controller (same VPC): a new host's public
+        address is not always reachable from the operator network, the controller's Elastic IP is."""
+        bstate = self.state / "builder"
+        name = "obench-%s-mcbuild" % self.cid
+        priv = self.sess.client("ec2").describe_instances(InstanceIds=[ctl_instance])["Reservations"][0][
+            "Instances"][0]["PrivateIpAddress"]
+        cmd = ["bash", str(ROOT / "infra" / "mission-control" / "builder.sh"), "up", "--name", name, "--subnet", subnet,
+               "--state", str(bstate), "--ttl", self.a.ttl, "--region", self.region, "--ssh-cidr", priv + "/32",
+               "--jump", "ubuntu@" + ctl_ip, "--jump-key", str(self.key),
+               "--jump-known-hosts", str(self.state / "known_hosts")]
+        for c in cidrs:
+            cmd += ["--ssh-cidr", c]
+        if self.a.profile:
+            cmd += ["--profile", self.a.profile]
+        run(cmd)
+        try:
+            run(["bash", str(ROOT / "infra" / "mission-control" / "build.sh"), "--state", str(bstate), "--out",
+                 str(self.state / "build")])
+        finally:
+            run(["bash", str(ROOT / "infra" / "mission-control" / "builder.sh"), "down", "--state", str(bstate),
+                 "--region", self.region] + (["--profile", self.a.profile] if self.a.profile else []))
+        return str(self.state / "build" / "app-dist.tgz")
+
+    # ------------------------------------------------------------ down
+    def empty_bucket(self, name, s3=None):
+        s3 = s3 or self.sess.client("s3")
+        try:
+            for page in s3.get_paginator("list_objects_v2").paginate(Bucket=name):
+                objs = [{"Key": o["Key"]} for o in page.get("Contents", [])]
+                for i in range(0, len(objs), 1000):
+                    s3.delete_objects(Bucket=name, Delete={"Objects": objs[i:i + 1000], "Quiet": True})
+        except s3.exceptions.NoSuchBucket:
+            pass
+
+    def delete_stack(self, name):
+        cf = self.sess.client("cloudformation")
+        try:
+            cf.describe_stacks(StackName=name)
+        except cf.exceptions.ClientError as e:
+            if "does not exist" in str(e):
+                return
+            raise
+        cf.delete_stack(StackName=name)
+        cf.get_waiter("stack_delete_complete").wait(StackName=name, WaiterConfig={"Delay": 15, "MaxAttempts": 120})
+
+    def down(self):
+        b = yaml.safe_load(open(self.bpath)) if self.bpath.exists() else None
+        ip = None
+        try:
+            ip = self.stack_outputs("obench-%s-base" % self.cid)["ControllerIp"]
+        except Exception:  # noqa: BLE001
+            pass
+        if ip and self.key.exists():
+            log("[1/5] stop the engine and the publisher; tear down every stack the engine deployed")
+            r = self.ssh(ip, "true", check=False, timeout=60)
+            if r.returncode == 0:
+                self.ssh(ip, "sudo systemctl disable --now obench-campaign.service obench-mc-publisher.service "
+                             "obench-campaign-page.service 2>/dev/null; true")
+                rc = self.ssh(ip, "cd %s/src/harness && rc=0; for e in %s/stacks/*/env.json; do [ -f \"$e\" ] || continue; "
+                                  "r=$(basename $(dirname $e)); %s/venv/bin/python -m obench.env teardown --env $e --force --confirm $r; "
+                                  "%s/venv/bin/python -m obench.env verify --env $e || rc=4; done; exit $rc"
+                              % (HOME, HOME, HOME, HOME), check=False, timeout=5400).returncode
+                if rc != 0:
+                    raise SystemExit("stack teardown not verified (rc=%d); controller kept for inspection" % rc)
+        log("[2/5] Mission Control")
+        try:
+            mco = self.stack_outputs("obench-mc-%s" % self.cid)
+            self.empty_bucket(mco["Bucket"])
+        except Exception:  # noqa: BLE001
+            mco = None
+        self.delete_stack("obench-mc-%s" % self.cid)
+        sm = self.sess.client("secretsmanager")
+        try:
+            sm.delete_secret(SecretId="obench-mc-%s-basic" % self.cid, ForceDeleteWithoutRecovery=True)
+        except sm.exceptions.ResourceNotFoundException:
+            pass
+        log("[3/5] controller")
+        others = dict(x.split("=", 1) for x in self.a.account_profile)
+        if b:
+            for k in b.get("accounts") or {}:
+                if k != (b.get("controller") or {}).get("account", "a") and k not in others:
+                    raise SystemExit("account %s was added: pass --account-profile %s=<profile> so it is removed too"
+                                     % (k, k))
+            log(json.dumps(provision.down(b, self.a.profile, others)))
+            for k, prof in others.items():
+                bk = (b["accounts"].get(k) or {}).get("data_bucket")
+                if bk:
+                    s3o = boto3.Session(profile_name=prof, region_name=self.region).client("s3")
+                    self.empty_bucket(bk, s3o)
+                    try:
+                        s3o.delete_bucket(Bucket=bk)
+                    except s3o.exceptions.NoSuchBucket:
+                        pass
+        log("[4/5] base stack")
+        try:
+            self.empty_bucket(self.stack_outputs("obench-%s-base" % self.cid)["DataBucket"])
+        except Exception:  # noqa: BLE001
+            pass
+        self.delete_stack("obench-%s-base" % self.cid)
+        log("[5/5] verify empty")
+        rc = self.verify_empty()
+        for k, prof in others.items():
+            rc = max(rc, self.verify_empty(boto3.Session(profile_name=prof, region_name=self.region), "-" + k))
+        if rc == 0:
+            log("DOWN=ok verified empty")
+        return rc
+
+    # ------------------------------------------------------------ account-add
+    def account_add(self, key, prof) -> int:
+        """Add an extra account to a running campaign environment: a private data bucket there, a role the
+        controller role alone may assume (scoped like the controller's own), the controller's permission to assume
+        it, and the account in the bindings (pushed to the controller with an AWS CLI profile for it)."""
+        if not re.match(r"^[a-z][a-z0-9]{0,7}$", key) or key == "a":
+            raise SystemExit("account key must be a short lowercase name other than 'a'")
+        b = yaml.safe_load(open(self.bpath))
+        osess = boto3.Session(profile_name=prof, region_name=self.region)
+        acct = osess.client("sts").get_caller_identity()["Account"]
+        cid = self.cid
+        ctl_arn = "arn:aws:iam::%s:role/%s" % (self.account, provision.CTL % cid)
+        bk = "obench-data-%s-%s" % (cid, acct)
+        s3o = osess.client("s3")
+        log("[1/4] data bucket %s in the added account" % bk)
+        try:
+            s3o.create_bucket(Bucket=bk, CreateBucketConfiguration={"LocationConstraint": self.region})
+        except (s3o.exceptions.BucketAlreadyOwnedByYou,):
+            pass
+        s3o.put_public_access_block(Bucket=bk, PublicAccessBlockConfiguration={
+            "BlockPublicAcls": True, "IgnorePublicAcls": True, "BlockPublicPolicy": True, "RestrictPublicBuckets": True})
+        s3o.put_bucket_encryption(Bucket=bk, ServerSideEncryptionConfiguration={
+            "Rules": [{"ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"}}]})
+        s3o.put_bucket_tagging(Bucket=bk, Tagging={"TagSet": [{"Key": "Project", "Value": "obench"},
+                                                              {"Key": "TTL", "Value": self.a.ttl},
+                                                              {"Key": "Run", "Value": cid}]})
+        log("[2/4] role %s trusted by the controller role only" % (provision.XACCT % cid))
+        b["accounts"][key] = {"account_id": acct, "profile": "acct-" + key, "bucket": bk, "data_bucket": bk,
+                              "subnet": self.subnet_in(osess), "reserve_vcpu": 0}
+        tmp = dict(b, accounts={k: v for k, v in b["accounts"].items() if k in ("a", key)})
+        provision.up_other(tmp, self.a.profile, key, prof)          # role, its policy and the bucket policy
+        s3o.put_bucket_policy(Bucket=bk, Policy=json.dumps({"Version": "2012-10-17", "Statement": [
+            {"Sid": "TlsOnly", "Effect": "Deny", "Principal": {"AWS": "*"}, "Action": "s3:*",
+             "Resource": ["arn:aws:s3:::%s" % bk, "arn:aws:s3:::%s/*" % bk],
+             "Condition": {"Bool": {"aws:SecureTransport": "false"}}},
+            {"Sid": "CampaignController", "Effect": "Allow", "Principal": {"AWS": ctl_arn},
+             "Action": ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:GetObjectAttributes"],
+             "Resource": ["arn:aws:s3:::%s" % bk, "arn:aws:s3:::%s/*" % bk]}]}))
+        log("[3/4] the controller may assume the added account's role")
+        provision.refresh_controller_policy(b, self.a.profile)
+        self.bpath.write_text(yaml.safe_dump(b, sort_keys=False))
+        ip = self.stack_outputs("obench-%s-base" % cid)["ControllerIp"]
+        log("[4/4] bindings and AWS profile on the controller")
+        self.scp(ip, self.bpath, HOME + "/bindings.yaml")
+        self.ssh(ip, "grep -q '^\\[profile acct-%s\\]' ~/.aws/config || printf '[profile acct-%s]\\nrole_arn = "
+                     "arn:aws:iam::%s:role/%s\\ncredential_source = Ec2InstanceMetadata\\nregion = %s\\n' >> ~/.aws/config"
+                 % (key, key, acct, provision.XACCT % cid, self.region))
+        self.ssh(ip, "for i in 1 2 3 4 5 6; do aws sts get-caller-identity --profile acct-%s --query Account --output "
+                     "text > /dev/null 2>&1 && echo ASSUME=ok && exit 0; sleep 10; done; echo ASSUME=fail; exit 1" % key)
+        log("ACCOUNT-ADD=ok %s" % key)
+        return 0
+
+    def subnet_in(self, sess):
+        s = sess.client("ec2").describe_subnets(Filters=[{"Name": "availability-zone-id", "Values": [self.a.az_id]},
+                                                         {"Name": "default-for-az", "Values": ["true"]}])["Subnets"]
+        if not s:
+            raise SystemExit("the added account has no default subnet in %s" % self.a.az_id)
+        return s[0]["SubnetId"]
+
+    def verify_empty(self, sess=None, suffix="") -> int:
+        """Every campaign resource must answer not-found (an empty list counts as not-found; an error is unknown).
+        `sess` checks an added account (the same names, scoped by the campaign id)."""
+        cid = self.cid
+        left, unknown = [], []
+        sess = sess or self.sess
+        acct_id = sess.client("sts").get_caller_identity()["Account"]
+
+        def chk(what, fn):
+            try:
+                v = fn()
+                if v:
+                    left.append("%s: %s" % (what, v))
+            except Exception as e:  # noqa: BLE001
+                unknown.append("%s: %s" % (what, type(e).__name__))
+
+        ec2 = sess.client("ec2")
+        chk("instances", lambda: [i["InstanceId"] for r in ec2.describe_instances(Filters=[
+            {"Name": "tag:Run", "Values": [cid + "*"]},
+            {"Name": "instance-state-name", "Values": ["pending", "running", "stopping", "stopped", "shutting-down"]}])
+            ["Reservations"] for i in r["Instances"]])
+        chk("security groups", lambda: [g["GroupName"] for g in ec2.describe_security_groups(Filters=[
+            {"Name": "group-name", "Values": ["obench-%s*" % cid]}])["SecurityGroups"]])
+        chk("key pairs", lambda: [k["KeyName"] for k in ec2.describe_key_pairs(Filters=[
+            {"Name": "key-name", "Values": ["obench-%s*" % cid]}])["KeyPairs"]])
+        chk("elastic ips", lambda: [a["PublicIp"] for a in ec2.describe_addresses(Filters=[
+            {"Name": "tag:Run", "Values": [cid]}])["Addresses"]])
+        chk("volumes", lambda: [v["VolumeId"] for v in ec2.describe_volumes(Filters=[
+            {"Name": "tag:Run", "Values": [cid + "*"]}])["Volumes"]])
+        iam = sess.client("iam")
+        chk("iam roles", lambda: [r["RoleName"] for p in iam.get_paginator("list_roles").paginate()
+                                  for r in p["Roles"] if r["RoleName"].startswith(("obench-%s" % cid, "obench-mc-%s-" % cid))])
+        chk("instance profiles", lambda: [r["InstanceProfileName"] for p in iam.get_paginator(
+            "list_instance_profiles").paginate() for r in p["InstanceProfiles"]
+            if r["InstanceProfileName"].startswith("obench-%s" % cid)])
+        s3 = sess.client("s3")
+        chk("buckets", lambda: [x["Name"] for x in s3.list_buckets()["Buckets"]
+                                if x["Name"] in ("obench-data-%s-%s" % (cid, acct_id), "obench-mc-%s-%s" % (cid, acct_id))
+                                or x["Name"].startswith("obench-%s" % cid)])
+        cf = sess.client("cloudformation")
+        chk("stacks", lambda: [s["StackName"] for p in cf.get_paginator("list_stacks").paginate()
+                               for s in p["StackSummaries"] if s["StackStatus"] != "DELETE_COMPLETE"
+                               and s["StackName"] in ("obench-%s-base" % cid, "obench-mc-%s" % cid)])
+        es = sess.client("opensearch")
+        chk("opensearch domains", lambda: [d["DomainName"] for d in es.list_domain_names()["DomainNames"]
+                                           if d["DomainName"].startswith("obench-%s" % cid)])
+        sm = sess.client("secretsmanager")
+        chk("secrets", lambda: [s["Name"] for p in sm.get_paginator("list_secrets").paginate(
+            IncludePlannedDeletion=True) for s in p["SecretList"] if s["Name"].startswith(
+            ("obench-%s" % cid, "obench-mc-%s-" % cid))])
+        lg = sess.client("logs")
+        chk("log groups", lambda: [g["logGroupName"] for g in lg.describe_log_groups(
+            logGroupNamePrefix="/aws/lambda/obench-mc-%s-" % cid)["logGroups"]])
+        apigw = sess.client("apigateway")
+        chk("rest apis", lambda: [x["name"] for x in apigw.get_rest_apis(limit=500)["items"]
+                                  if x["name"] == "obench-mc-%s" % cid])
+        rep = {"left": left, "unknown": unknown}
+        (self.state / ("verify-empty%s.json" % suffix)).write_text(json.dumps(rep, indent=1))
+        print(json.dumps(rep, indent=1))
+        return 0 if not left and not unknown else 4
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="oneclick")
+    ap.add_argument("cmd", choices=("up", "down", "verify-empty", "account-add"))
+    ap.add_argument("--campaign-id", required=True)
+    ap.add_argument("--spec", default="campaigns/smoke-v1.yaml", help="campaign spec, relative to the repository")
+    ap.add_argument("--profile")
+    ap.add_argument("--region", default="us-west-2")
+    ap.add_argument("--az-id", default="usw2-az2")
+    ap.add_argument("--subnet")
+    ap.add_argument("--state", help="operator state directory (bindings, keys); default ~/.obench/<campaign-id>")
+    ap.add_argument("--ssh-cidr", action="append", default=[], help="operator SSH source range (repeatable)")
+    ap.add_argument("--allow-cidr", action="append", default=[], help="extra dashboard allowlist entry (repeatable)")
+    ap.add_argument("--dataset-root", help="s3://bucket/ (or s3://bucket/prefix/) holding the spec's dataset tiers at "
+                    "their spec paths, e.g. datasets/S/42/; every tier is copied with the manifest check")
+    ap.add_argument("--app", help="pre-built app archive; default: build it on a temporary build host")
+    ap.add_argument("--ttl", default=(dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    ap.add_argument("--owner", default=os.environ.get("USER", "obench"))
+    ap.add_argument("--controller-type", default="c7g.large")
+    ap.add_argument("--keep-free-vcpu", type=int, default=0, help="vCPU the preflight must leave free for other work")
+    ap.add_argument("--no-start", action="store_true", help="stop after Mission Control is live (no engine start)")
+    ap.add_argument("--controls", choices=("true", "false"), default="false", help="Mission Control run controls")
+    ap.add_argument("--account-profile", action="append", default=[],
+                    help="KEY=PROFILE of an extra account (account-add: the one to add; down: every added one)")
+    a = ap.parse_args(argv)
+    a.state = a.state or os.path.expanduser("~/.obench/" + a.campaign_id)
+    e = Env(a)
+    if a.cmd == "account-add":
+        if len(a.account_profile) != 1:
+            raise SystemExit("account-add needs exactly one --account-profile KEY=PROFILE")
+        k, _, prof = a.account_profile[0].partition("=")
+        return e.account_add(k, prof)
+    if a.cmd == "up":
+        if not a.ssh_cidr:
+            raise SystemExit("--ssh-cidr is required (the operator's SSH source range)")
+        if not a.dataset_root:
+            raise SystemExit("--dataset-root is required")
+        e.up()
+        return 0
+    if a.cmd == "verify-empty":
+        return e.verify_empty()
+    return e.down()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

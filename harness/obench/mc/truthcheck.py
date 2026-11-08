@@ -1,0 +1,174 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Mission Control truth check (no LLM): every 2 minutes, compare what the dashboard serves with a direct read of the
+engine's own files.
+
+    python3 truthcheck.py --bindings B.yaml --url URL --secret-id ID --region R --out DIR
+
+For every campaign of the registry it fetches api/<campaign>/campaign through the gate (allowlisted controller
+address + HTTP Basic, the password read in-process and never printed), reads the engine's state and status files
+directly, and checks each job: the displayed phase equals the engine's, a running job's current unit equals the
+engine's, and its units done equal the engine's. A difference that persists past one poll interval of the engine
+(the dashboard may lag by up to one publisher cycle) is a mismatch. The result goes to DIR/<campaign>.json, which
+the publisher publishes; a mismatch is also appended to DIR/alerts.jsonl.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+import calendar
+import json
+import os
+import re
+import ssl
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+import yaml
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+try:
+    from obench.mc.publish import read_registry, read_json  # noqa: E402
+except ImportError:  # installed next to publish.py on the controller
+    from publish import read_registry, read_json  # type: ignore  # noqa: E402
+
+
+def iso(t=None):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if t is None else t))
+
+
+def secret(sid, region):
+    import boto3
+    return boto3.client("secretsmanager", region_name=region).get_secret_value(SecretId=sid)["SecretString"]
+
+
+def fetch(url, user, pw):
+    req = urllib.request.Request(url, headers={
+        "Authorization": "Basic " + base64.b64encode(("%s:%s" % (user, pw)).encode()).decode()})
+    with urllib.request.urlopen(req, timeout=30, context=ssl.create_default_context()) as r:
+        return json.loads(r.read())
+
+
+def compare(shown: dict, status: dict, state: dict, fetch_text=None) -> list:
+    """Differences between the dashboard's campaign document and the engine's own files."""
+    out = []
+    rs = shown.get("report_status") or {}
+    if rs.get("state") == "failed":
+        out.append("report failed for %s: %s" % (rs.get("run"), rs.get("error")))
+    if rs.get("state") == "ready" and fetch_text is not None:
+        for tier, t in (rs.get("tiers") or {}).items():
+            body = fetch_text("reports/%s/%s" % (shown.get("campaign"), str(t.get("index", "")).replace("reports/", "", 1)))
+            if not body:
+                out.append("report %s %s marked ready but does not load through the gate" % (rs.get("run"), tier))
+                continue
+            if str(shown.get("campaign", "")).startswith("quick") and "QUICK MODE" not in body:
+                # the per-tier index lists the groups; the stamp is in each group's full report
+                grp = re.search(r'href="([a-z0-9-]{1,20})/index\.html"', body)
+                sub = fetch_text("reports/%s/%s" % (shown.get("campaign"), str(t["index"]).replace("reports/", "", 1)
+                                                    .replace("index.html", grp.group(1) + "/index.html"))) if grp else ""
+                if "QUICK MODE" not in (sub or ""):
+                    out.append("report %s %s has no QUICK MODE stamp" % (rs.get("run"), tier))
+    for jid in shown.get("no_unit_data") or []:
+        out.append("NO UNIT DATA for %s: the dashboard has no unit for a job that is running or done" % jid)
+    sj = {j["id"]: j for j in status.get("jobs") or []}
+    for j in shown.get("jobs") or []:
+        eng = (state.get("jobs") or {}).get(j["id"]) or {}
+        es = sj.get(j["id"]) or {}
+        eparts = es.get("parts") or eng.get("parts")
+        eparts = list(eparts.values()) if isinstance(eparts, dict) else (eparts or [])
+        if eparts:
+            shown_parts = {p.get("conductor_run"): p for p in j.get("parts") or []}
+            for p in eparts:
+                sp = shown_parts.get(p.get("conductor_run"))
+                if sp is None:
+                    out.append("%s: part %s not shown" % (j["id"], p.get("conductor_run")))
+                    continue
+                units = p.get("units") or []
+                if isinstance(units, list) and units:
+                    done = sum(1 for u in units if u.get("status") in ("done", "invalid", "failed", "skipped"))
+                    if sp.get("units_done") != done or sp.get("units_total") != len(units):
+                        out.append("%s %s: units shown %s/%s, engine %s/%s" % (
+                            j["id"], sp.get("label"), sp.get("units_done"), sp.get("units_total"), done, len(units)))
+        ephase = es.get("phase") or eng.get("phase")       # the engine's own status (held shows there) first
+        if ephase and j.get("phase") != ephase:
+            out.append("%s: phase shown %s, engine %s" % (j["id"], j.get("phase"), ephase))
+            continue
+        if eng.get("phase") in ("running", "trials") and not eparts:
+            c = eng.get("conductor") or {}
+            if (j.get("current") or None) != (c.get("current") or es.get("current") or None):
+                out.append("%s: current unit shown %s, engine %s" % (j["id"], j.get("current"), c.get("current")))
+            if j.get("units_done") is not None and c.get("units_done") is not None and \
+                    j["units_done"] != c["units_done"]:
+                out.append("%s: units done shown %s, engine %s" % (j["id"], j["units_done"], c["units_done"]))
+    return out
+
+
+def fetch_text_fn(url, user, pw):
+    def get(path):
+        req = urllib.request.Request(url + path, headers={
+            "Authorization": "Basic " + base64.b64encode(("%s:%s" % (user, pw)).encode()).decode()})
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=ssl.create_default_context()) as r:
+                return r.read().decode("utf-8", "replace") if r.status == 200 else ""
+        except Exception:  # noqa: BLE001  a report that does not load is a failed check
+            return ""
+    return get
+
+
+def check(bindings, url, sid, region, out, user="obench", pw=None):
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    pw = pw if pw is not None else secret(sid, region)
+    res = {}
+    for c in read_registry(bindings)["campaigns"]:
+        home = Path(c.get("home"))
+        state = read_json(c.get("state_path") or home / "state" / "campaign-state.json") or {}
+        status = read_json(c.get("status_path") or home / "www" / "campaign-status.json") or {}
+        poll = float(c.get("poll_s") or 60)
+        rec = {"campaign": c["id"], "checked_at": iso()}
+        try:
+            shown = fetch("%sapi/%s/campaign" % (url, c["id"]), user, pw)
+        except Exception as e:  # noqa: BLE001  an unreachable dashboard is a failed check, not a pass
+            rec.update(ok=False, problems=["dashboard not readable: %s" % type(e).__name__])
+            shown = None
+        if shown is not None:
+            diffs = compare(shown, status, state, fetch_text_fn(url, user, pw))
+            prev = read_json(out / ("%s.json" % c["id"])) or {}
+            age = time.time() - calendar.timegm(time.strptime(shown.get("publisher", {}).get("generated", iso()),
+                                                              "%Y-%m-%dT%H:%M:%SZ"))
+            # a difference within one engine poll interval of a fresh publish can be the normal publisher lag
+            # a difference seen for the first time, within one engine poll interval of a fresh publish, can be the
+            # normal publisher lag; seen again (or after a failed check) it is a mismatch
+            # missing unit data is never publisher lag: it is a mismatch at once
+            hard = [x for x in diffs if x.startswith(("NO UNIT DATA", "report "))]
+            if diffs and not hard and age < poll and not prev.get("pending") and prev.get("ok") is not False:
+                rec.update(ok=True, pending=diffs, note="difference within one poll interval; checked again")
+            else:
+                rec.update(ok=not diffs, problems=diffs, publisher_age_s=round(age))
+        (out / ("%s.json.tmp" % c["id"])).write_text(json.dumps(rec))
+        os.replace(out / ("%s.json.tmp" % c["id"]), out / ("%s.json" % c["id"]))
+        if not rec["ok"]:
+            with open(out / "alerts.jsonl", "a") as f:
+                f.write(json.dumps({"t": iso(), "job": None, "kind": "truth_mismatch", "level": "alert",
+                                    "campaign": c["id"], "text": "; ".join(rec.get("problems") or [])}) + "\n")
+        res[c["id"]] = rec
+    return res
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--bindings", required=True)
+    ap.add_argument("--url", required=True)
+    ap.add_argument("--secret-id", required=True)
+    ap.add_argument("--region", default="us-west-2")
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args(argv)
+    r = check(a.bindings, a.url, a.secret_id, a.region, a.out)
+    print(json.dumps({k: {"ok": v["ok"], "problems": v.get("problems")} for k, v in r.items()}))
+    return 0 if all(v["ok"] for v in r.values()) else 3
+
+
+if __name__ == "__main__":
+    sys.exit(main())
