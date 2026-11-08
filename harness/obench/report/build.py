@@ -62,6 +62,15 @@ METHOD = {
                "the headline tier.",
     "capability": "Query forms one engine cannot parse or answer, feature probes, and queries excluded by the "
                   "answer gate; listed, not timed.",
+    "saturation_probe": "One light query per engine, open-loop, the rate doubled every short step (several driver "
+                        "processes on both clients as the rate needs) until the system, not the client, stops it.",
+    "sweep_ingest": "M-MIX read sweep under steady rate-limited ingest into scratch targets at fixed shares of the "
+                    "lower TC-ING-01 rate; a step counts only with ingest within 5% of its target and no failed or "
+                    "rejected write.",
+    "hold": "The knee of each source sweep held open-loop in fixed windows; 10% lower and held again, at most twice, "
+            "when a window misses the p99 target or the error limit.",
+    "peak": "Each source sweep continued above 150% of its capacity estimate in +25% steps until the achieved rate "
+            "falls under 90% of the offered rate twice, errors pass 1%, p99 passes 10x the target, or 4 steps ran.",
 }
 
 
@@ -205,7 +214,7 @@ class Report:
     def sweeps(self):
         m = self.m
         html_, kpis = "", {}
-        for tid in [t for t in m.tests() if t.startswith("TC-CON")]:
+        for tid in [t for t in m.tests() if t.startswith("TC-CON") and t != "TC-CON-05"]:
             for r in m.rounds(tid):
                 series, read, slo = {}, {}, None
                 for s in SYS:
@@ -217,9 +226,11 @@ class Report:
                     read[s] = (res.get("reading") or {}).get("max_rate_at_slo")
                     kpis.setdefault(tid, {})[s] = read[s]
                 mix = (m.test_params(tid) or {}).get("mix", "")
+                labs = {s: escape(((m.result(tid, s, r) or {}).get("saturation") or {}).get("label") or "") for s in SYS}
                 html_ += ('<div class="kpi"><b>%s %s</b> round %d (SLO p99 %s ms)<br/>%s<div class="l">max rate at SLO: '
-                          'OS-OPT %s, CH %s req/s</div></div>' % (tid, mix, r, fmt(slo, 0), line_chart(series, slo, "achieved rate (req/s, log)"),
-                                                                  fmt(read.get("os")), fmt(read.get("ch"))))
+                          'OS-OPT %s, CH %s req/s<br/>OS-OPT %s; CH %s</div></div>' % (
+                              tid, mix, r, fmt(slo, 0), line_chart(series, slo, "achieved rate (req/s, log)"),
+                              fmt(read.get("os")), fmt(read.get("ch")), labs["os"] or "n/a", labs["ch"] or "n/a"))
         self.data["sweeps"] = kpis
         if html_:
             self.add("sweeps", "Rate sweeps (TC-CON-01..04)", '<div class="kpis">%s</div>' % html_)
@@ -440,6 +451,76 @@ class Report:
                  + table(["group", "stack", "conductor run", "started", "ended", "exit", "units"], rows)
                  + table(["unit", "status", "stack", "conductor run", "group", "also ran in"], ur))
 
+    def throughput(self):
+        """D-71 throughput tests and D-75 saturation evidence: every knee, held rate and peak with the reason its
+        sweep stopped; a reading the system did not stop is labelled and not scored."""
+        m = self.m
+        sat = lambda d: escape(((d or {}).get("saturation") or {}).get("label") or "n/a")   # noqa: E731
+        rows = []
+        for tid in [t for t in m.tests() if t.startswith("TC-CON-0") and t != "TC-CON-05"]:
+            for r in m.rounds(tid):
+                for sy in SYS:
+                    res = m.result(tid, sy, r) or {}
+                    if res.get("steps"):
+                        rows.append([tid, NAME[sy], r, fmt((res.get("reading") or {}).get("max_rate_at_slo")),
+                                     escape(str(res.get("stop_reason") or "")), sat(res)])
+        body = ""
+        if rows:
+            body += "<h3>Sweeps: knee and why the sweep stopped</h3>" + table(
+                ["test", "system", "round", "knee req/s", "stop reason", "saturation"], rows)
+        pr = []
+        for r in m.rounds("SAT-PROBE"):
+            for sy in SYS:
+                res = m.result("SAT-PROBE", sy, r) or {}
+                for x in res.get("steps") or []:
+                    pr.append([NAME[sy], r, x["step"], fmt(x.get("offered_rps")), fmt(x.get("achieved_rps")),
+                               fmt(x.get("p99_ms")), fmt(x.get("lag_p99_ms"), 2), x.get("procs", 1),
+                               fmt(x.get("sys_cpu_pct")), fmt(x.get("client_cpu_pct"))])
+                if res:
+                    pr.append([NAME[sy], r, "<b>limit</b>", "", "", "", "", "", "", sat(res)])
+        if pr:
+            body += "<h3>Saturation probe (SAT-PROBE)</h3>" + table(
+                ["system", "round", "step", "offered", "achieved", "p99 ms", "lag p99 ms", "processes", "system CPU %",
+                 "client CPU %"], pr)
+        fr = []
+        for r in m.rounds("TC-CON-05"):
+            for sy in SYS:
+                res = m.result("TC-CON-05", sy, r) or {}
+                for lv, v in sorted((res.get("levels") or {}).items(), key=lambda kv: float(kv[0])):
+                    fr.append([NAME[sy], r, "%s%%" % lv, fmt(v.get("ingest_rows_s")),
+                               fmt((v.get("reading") or {}).get("max_rate_at_slo")),
+                               escape(", ".join(v.get("invalid_steps") or [])), sat(v)])
+        if fr:
+            body += "<h3>Read rate under ingest (TC-CON-05)</h3>" + table(
+                ["system", "round", "write level", "ingest rows/s", "max read rate at SLO", "invalid steps",
+                 "saturation"], fr)
+        ho = []
+        for r in m.rounds("TC-HOLD-01"):
+            for sy in SYS:
+                for src, v in ((m.result("TC-HOLD-01", sy, r) or {}).get("holds") or {}).items():
+                    ho.append([NAME[sy], r, src, fmt(v.get("knee_rps")), fmt(v.get("sustained_rps")),
+                               escape(v.get("label") or v.get("skipped") or ""), sat(v)])
+        if ho:
+            body += "<h3>Hold at the knee (TC-HOLD-01)</h3>" + table(
+                ["system", "round", "source", "knee req/s", "sustained req/s", "result", "saturation"], ho)
+        pk = []
+        for r in m.rounds("TC-PEAK-01"):
+            for sy in SYS:
+                for src, v in ((m.result("TC-PEAK-01", sy, r) or {}).get("peaks") or {}).items():
+                    p = v.get("peak") or {}
+                    pk.append([NAME[sy], r, src, fmt(p.get("achieved_rps")), fmt(p.get("p99_ms")),
+                               fmt(p.get("error_rate"), 4), escape(v.get("stop") or v.get("skipped") or ""), sat(v)])
+        if pk:
+            body += "<h3>SLO-free peak (TC-PEAK-01)</h3>" + table(
+                ["system", "round", "source", "peak req/s", "p99 ms", "error rate", "stopped by", "saturation"], pk)
+        if body:
+            self.add("throughput", "Throughput and saturation (TC-CON-05, TC-HOLD-01, TC-PEAK-01, SAT-PROBE)",
+                     '<p class="note">A knee, held rate or peak counts only if the step above it broke the SLO or '
+                     'the error limit, or reached a system limit (CPU >= 85%, search thread pool rejections, disk '
+                     'utilisation >= 90%), with the client healthy at that step; otherwise it is labelled "not '
+                     'saturated" and not scored (D-75). The throughput tests ran after the round\'s other tests, on the '
+                     'same load (D-71).</p>' + body)
+
     def env_cost(self):
         m = self.m
         lock = m.lock
@@ -632,6 +713,7 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=()) -> str:
     r.ingest_storage()
     r.fresh_mix()
     r.window_iso_soak_lim_scl()
+    r.throughput()
     r.answers()
     r.gates_reruns()
     r.env_cost()
