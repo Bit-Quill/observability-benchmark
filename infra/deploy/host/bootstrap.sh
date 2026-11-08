@@ -78,12 +78,21 @@ if [ "$ROLE" = ch ]; then
   ARCH=$(dpkg --print-architecture)
   mkdir -p /opt/obench/ch
   cd /opt/obench/ch
-  base="https://github.com/ClickHouse/ClickHouse/releases/download/${TAG}"
+  # The GitHub release first; ClickHouse's own package repository (the same release files and .sha512 files) when
+  # GitHub's release downloads fail (they answered 504 to every request from this region for a period on
+  # 2026-11-08 while the rest of GitHub was up). The source used is recorded in $B/ch-source.txt.
+  gh="https://github.com/ClickHouse/ClickHouse/releases/download/${TAG}"
+  pk="https://packages.clickhouse.com/tgz/${TAG##*-}"
   : > "$B/sha512.txt"
   for p in clickhouse-common-static clickhouse-server clickhouse-client; do
     f="${p}-${V}-${ARCH}.tgz"
-    curl -fsSL --retry 5 -o "$f" "$base/$f"
-    curl -fsSL --retry 5 -o "$f.sha512" "$base/$f.sha512"
+    ok=""
+    for base in "$gh" "$pk"; do
+      if curl -fsSL --retry 5 -o "$f.sha512" "$base/$f.sha512" && curl -fsSL --retry 5 -o "$f" "$base/$f"; then
+        echo "$f $base" >> "$B/ch-source.txt"; ok=1; break
+      fi
+    done
+    [ -n "$ok" ]
     sha512sum -c "$f.sha512" >> "$B/sha512.txt"
     tar -xzf "$f"
   done
