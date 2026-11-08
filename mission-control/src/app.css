@@ -38,6 +38,13 @@ body { font-variant-numeric: tabular-nums; }
 .run-line .k { margin-right: 3px; }
 .stale { opacity: 0.55; }
 .leases span { margin-right: 12px; }
+.health { display: flex; gap: 14px; padding: 2px 0; font-size: 12px; }
+.health .bad { background: #fff0f0; border: 1px solid #d91515; padding: 0 4px; }
+.runsel { display: flex; gap: 8px; align-items: center; font-size: 12px; padding: 2px 0; }
+.runsel select { font-size: 12px; }
+.tgt { display: flex; gap: 6px; align-items: center; font-size: 11px; }
+.bar { display: inline-block; width: 120px; height: 6px; background: #e9ebed; position: relative; }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; background: #0972d3; }
 .ph-held { background: #d3a10d; }
 .ph-stopped { background: #5f6b7a; }
 .c-stopped { background: #e9ebed; border-color: #5f6b7a; color: #414d5c; }

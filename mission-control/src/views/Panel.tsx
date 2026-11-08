@@ -23,6 +23,37 @@ function KV({ rows }: { rows: [string, any][] }) {
   return <div className="kv">{rows.filter((r) => r[1] !== undefined && r[1] !== null && r[1] !== "").map(([k, v]) => [<span key={k + "k"}>{k}</span>, <span key={k + "v"}>{v}</span>])}</div>;
 }
 
+// The running part's progress file (contract 3.2): what the conductor is doing now, as of when it wrote it.
+function PartProgress({ p, now }: { p: Doc; now: number }) {
+  const g: Doc = p.progress || {};
+  const c: Doc = g.counters || {};
+  const as = g.written_at || p.observed_at;
+  const stale = as && now - (toDate(as)?.getTime() || 0) > 120_000;
+  const el = g.unit_started_at ? Math.round((now - toDate(g.unit_started_at)!.getTime()) / 1000) : null;
+  const tg: Doc[] = g.targets || [];
+  return (
+    <div className={"box" + (stale ? " stale" : "")}>
+      <div className="sec">In progress on {p.label} <span className={stale ? "warn" : "k"} title={utc(as)}>{stale ? `stale since ${van(as)}` : `as of ${van(as)}`}</span></div>
+      <KV rows={[["unit", g.unit || p.current], ["phase", g.phase_detail], ["units running", (g.units_running || []).join(", ") || undefined],
+        ["part", `${p.units_done}/${p.units_total} units done`],
+        ["unit ends", g.eta_unit_at ? <span title={g.eta_basis || ""}><T v={g.eta_unit_at} /> ({g.eta_basis || "basis not given"})</span> : "no estimate in the progress file"],
+        ["elapsed", el !== null ? `${el} s${g.budget_s ? ` of a ${g.budget_s} s budget${el > g.budget_s ? " (over budget; failed at 3x)" : ""}` : ""}` : undefined],
+        ["part ends", p.eta_at ? <span title={p.eta_basis || ""}><T v={p.eta_at} /> ({p.eta_basis || "-"})</span> : undefined],
+        ["rows", c.rows_total ? `${num(c.rows_done)} / ${num(c.rows_total)} at ${num(c.rows_per_s_60s)} rows/s` : undefined],
+        ["requests", c.requests_planned ? `${num(c.requests_done)} / ${num(c.requests_planned)}` : (c.requests_done != null ? num(c.requests_done) : undefined)],
+        ["p50 / p95 / p99 (interim, 60 s)", c.p50_ms_60s != null ? `${num(c.p50_ms_60s, 1)} / ${num(c.p95_ms_60s, 1)} / ${num(c.p99_ms_60s, 1)} ms` : undefined],
+        ["errors / retries / ambiguous", [c.errors, c.retries, c.ambiguous].some((x) => x != null) ? `${c.errors ?? "-"} / ${c.retries ?? "-"} / ${c.ambiguous ?? "-"}` : undefined],
+        ["client CPU / lag p99", c.client_cpu_pct != null || c.lag_p99_ms != null ? `${num(c.client_cpu_pct, 0)}% / ${num(c.lag_p99_ms, 1)} ms` : undefined]]} />
+      {tg.map((t) => (
+        <div key={t.name} className="tgt"><span className="k">{t.name}</span>
+          <span className="bar"><i style={{ width: `${t.rows_total ? Math.min(100, (100 * t.rows_done) / t.rows_total) : 0}%` }} /></span>
+          {num(t.rows_done)} / {num(t.rows_total)} at {num(t.rows_per_s_60s)}/s</div>
+      ))}
+      {!g.unit && !g.phase_detail && <div className="k">The progress file has no unit detail yet (fields are null, never guessed).</div>}
+    </div>
+  );
+}
+
 function rate(pts: [number, number | null][], win = 900): number | null {
   const p = pts.filter((x) => x[1] !== null) as [number, number][];
   if (p.length < 2) return null;
@@ -107,7 +138,8 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
   if (!col) return <div>Run not found.</div>;
   const j = col.job;
   const c = cellFor(col, cols, sel.test!, sel.side!, now);
-  const st = results?.stacks?.[j.stack] || {};
+  const stackRun = col.part?.stack_run || j.stack;
+  const st = results?.stacks?.[stackRun] || {};
   const mine = (st.units || []).filter((u: Doc) => u.crun === col.cr && u.test === sel.test);
   const res: Doc[] = mine.filter((u: Doc) => u.side === sel.side || u.side === "both");
   const other: Doc[] = mine.filter((u: Doc) => u.side === (sel.side === "os" ? "ch" : "os"));
@@ -125,7 +157,7 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
   const el = startT ? ((endT ? toDate(endT)!.getTime() : now) - toDate(startT)!.getTime()) / 60000 : null;
   const latest = res[res.length - 1];
   const otherQ = other[other.length - 1]?.queries || {};
-  const ld = loading?.stacks?.[j.stack];
+  const ld = loading?.stacks?.[stackRun];
   const docs: [number, number | null][] = ld?.os_docs || [];
   const r = rate(docs);
   const isLoad = sel.test === "TC-ING-01";
@@ -136,7 +168,8 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
         ["duration", el !== null ? `${el.toFixed(1)} min${typ ? ` (median of this test elsewhere ${(typ / 60000).toFixed(1)} min)` : ""}` : "-"],
         ["remaining", c.status === "running" && !isLoad && typ && el !== null ? `${Math.max(0, typ / 60000 - el).toFixed(1)} min, basis: median duration of this test on the other runs` : undefined],
         ["attempts", res.map((u) => `${u.attempt} ${u.status}`).join(", ") || "none archived yet"]]} />
-      {isLoad && c.status === "running" && (
+      {col.part && c.status === "running" && <PartProgress p={col.part} now={now} />}
+      {isLoad && c.status === "running" && !col.part && (
         <div className="box">
           <div className="sec">Load in progress (OpenSearch loads first, then ClickHouse)</div>
           <KV rows={[["OpenSearch documents", `${num(docs.slice(-1)[0]?.[1])} (domain, CloudWatch)`],

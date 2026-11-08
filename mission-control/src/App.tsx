@@ -83,23 +83,31 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
 // One line per running unit (contract progress.json via the engine status): projected end with its basis, elapsed
 // against budget, phase detail, rows and requests, interim latencies, errors, client CPU and lag, as of a time.
 function Running({ jobs, now, pollS, onPick }: { jobs: Doc[]; now: number; pollS?: number; onPick: (s: Sel) => void }) {
-  const rows = jobs.filter((j) => ["running", "trials"].includes(j.phase));
+  // one line per running conductor: a job without parts, or each running part of a partitioned job
+  const rows: { j: Doc; key: string; label: string; p: Doc | null; unit: string | null; as: string | null }[] = [];
+  for (const j of jobs) {
+    if (j.parts?.length) {
+      for (const p of j.parts as Doc[]) if (!p.conductor?.ended && (p.started || p.running?.length))
+        rows.push({ j, key: j.id + p.conductor_run, label: `${j.id} ${p.label}`, p: p.progress || null, unit: p.current, as: p.progress?.written_at || p.observed_at });
+    } else if (["running", "trials"].includes(j.phase)) {
+      rows.push({ j, key: j.id, label: j.id, p: j.progress_live, unit: j.current, as: j.progress_live?.written_at || j.observed_at });
+    }
+  }
   if (!rows.length) return null;
   return (
     <div className="runs">
-      {rows.map((j) => {
-        const p: Doc | null = j.progress_live;
+      {rows.map(({ j, key, label, p, unit, as }) => {
         const c: Doc = p?.counters || {};
-        const as = p?.written_at || j.observed_at;
         const st = staleSince(as, pollS, now);
         const eta = toDate(p?.eta_unit_at)?.getTime();
         const el = p?.unit_started_at ? (now - toDate(p.unit_started_at)!.getTime()) / 1000 : null;
         return (
-          <div key={j.id} className={"run-line" + (st ? " stale" : "")} onClick={() => onPick({ kind: "job", job: j.id, title: `Job ${j.id}` })}>
-            <b>{j.id}</b> <span>{p?.unit || j.current || "-"}</span>
+          <div key={key} className={"run-line" + (st ? " stale" : "")} onClick={() => onPick({ kind: "job", job: j.id, title: `Job ${j.id}` })}>
+            <b>{label}</b> <span>{p?.unit || unit || "-"}</span>
+            {(p?.units_running?.length || 0) > 1 && <span className="k">{p!.units_running.length} units running</span>}
             {p?.phase_detail && <span className="k">{p.phase_detail}</span>}
             {eta ? <span title={p?.eta_basis || ""}><span className="k">unit ends</span>{van(eta)}, {rel(eta - now)}</span> : null}
-            {el !== null && <span><span className="k">elapsed</span>{Math.round(el)} s{p?.budget_s ? ` / budget ${p.budget_s} s` : ""}</span>}
+            {el !== null && <span className={p?.budget_s && el > p.budget_s ? "warn" : ""} title={p?.budget_s && el > p.budget_s ? "over its budget; a unit is failed at 3x its budget" : ""}><span className="k">elapsed</span>{Math.round(el)} s{p?.budget_s ? ` / budget ${p.budget_s} s` : ""}{p?.budget_s && el > p.budget_s ? " (over budget)" : ""}</span>}
             {c.rows_total ? <span><span className="k">rows</span>{num(c.rows_done)}/{num(c.rows_total)} at {num(c.rows_per_s_60s)}/s</span> : null}
             {c.requests_planned ? <span><span className="k">requests</span>{num(c.requests_done)}/{num(c.requests_planned)}</span> : null}
             {c.p50_ms_60s !== undefined && c.p50_ms_60s !== null ? <span title="interim, last 60 s"><span className="k">p50/p95/p99 (interim)</span>{num(c.p50_ms_60s, 1)}/{num(c.p95_ms_60s, 1)}/{num(c.p99_ms_60s, 1)} ms</span> : null}
@@ -110,6 +118,42 @@ function Running({ jobs, now, pollS, onPick }: { jobs: Doc[]; now: number; pollS
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// Data-health warnings: a job that is running or done with no unit data, and parts read from the engine state
+// because the engine status does not carry them yet.
+function Health({ c }: { c: Doc | null }) {
+  if (!c) return null;
+  const miss: string[] = c.no_unit_data || [];
+  const pend = (c.jobs || []).filter((j: Doc) => (j.parts_source || "").includes("pending")).map((j: Doc) => j.id);
+  if (!miss.length && !pend.length) return null;
+  return (
+    <div className="health">
+      {miss.map((m) => <span key={m} className="bad">NO UNIT DATA for {m}</span>)}
+      {pend.length > 0 && <span className="warn" title="the parts are read from the engine's state file, read-only, until the engine status carries them">engine fields pending ({pend.join(", ")})</span>}
+    </div>
+  );
+}
+
+// Merged per-tier reports and the run selector (current run, then previous runs newest first) of partitioned jobs.
+function Runs({ c, runSel, setRunSel, cid }: { c: Doc | null; runSel: number; setRunSel: (n: number) => void; cid: string | null }) {
+  const j: Doc | undefined = (c?.jobs || []).find((x: Doc) => x.parts?.length || x.previous_runs?.length);
+  if (!j) return null;
+  const prev: Doc[] = j.previous_runs || [];
+  const reps = Object.entries((j.reports || {}) as Doc);
+  return (
+    <div className="runsel">
+      <span className="k">run</span>
+      <select value={runSel} onChange={(e) => setRunSel(Number(e.target.value))}>
+        <option value={0}>current ({j.phase}{j.run_started ? ", started " + van(j.run_started) : ""})</option>
+        {prev.map((r, i) => <option key={i} value={i + 1}>previous, ended {van(r.ended)}</option>)}
+      </select>
+      {reps.length > 0 && <span className="k">merged reports</span>}
+      {reps.map(([tier, r]: [string, any]) => r.file
+        ? <a key={tier} href={`reports/${cid}/${r.file}`} target="_blank" rel="noreferrer" title={`${JSON.stringify(r.counts || {})}, wall ${r.wall_s ?? "-"} s, ${r.runs} partition reports`}>{tier}</a>
+        : <span key={tier} className="k" title="report not published">{tier}</span>)}
     </div>
   );
 }
@@ -146,7 +190,8 @@ export default function App() {
     return () => clearInterval(t);
   }, []);
   const pick = (s: Sel) => { setSel(s); setOpen(true); };
-  const cols = useMemo(() => columns(camp.data, results.data), [camp.data, results.data]);
+  const [runSel, setRunSel] = useState(0);
+  const cols = useMemo(() => columns(camp.data, results.data, runSel), [camp.data, results.data, runSel]);
   const running = useMemo(() => {
     let n = 0, d = 0, tier = "";
     for (const c of cols) for (const [u, s] of Object.entries((c.run?.unit_status || {}) as Doc)) {
@@ -172,7 +217,9 @@ export default function App() {
       content={
         <div className="mc">
           <Strip c={camp.data} now={now} index={index.data} cid={cid} running={(cid || "").startsWith("quick") ? running : ""} />
+          <Health c={camp.data} />
           <Running jobs={camp.data?.jobs || []} now={now} pollS={camp.data?.poll_s} onPick={pick} />
+          <Runs c={camp.data} runSel={runSel} setRunSel={setRunSel} cid={cid} />
           <Leases index={index.data} />
           {camp.error && !camp.data && <div className="bad">campaign data not available: {camp.error}</div>}
           <div className="sec">Jobs (phases so far, dashed = remaining estimate, blue line = now; click a row)</div>

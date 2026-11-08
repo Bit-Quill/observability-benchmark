@@ -186,7 +186,9 @@ class Publisher:
         """Conductor runs of a job: (run id, label, extra). A tune job has one per trial slot, a partitioned quick
         job one per partition (stack and tier); every other job its current conductor run (a restarted job's
         earlier attempts are not shown). extra["stack_run"] names the stack a run is on when it is not the job's."""
-        parts = js.get("partitions") or js.get("runs_by_partition")
+        parts = js.get("parts") or js.get("partitions") or js.get("runs_by_partition")
+        if isinstance(parts, dict):
+            parts = list(parts.values())
         if isinstance(parts, list) and parts:
             out = []
             for p in parts:
@@ -194,8 +196,8 @@ class Publisher:
                 if cr:
                     out.append((cr, "%s@%s" % (p.get("tier") or "-", p.get("stack") or p.get("run") or "-"),
                                 {"tier": p.get("tier"), "stack_run": p.get("run") or p.get("stack_run"),
-                                 "stack": p.get("stack"), "state": p.get("state"), "units": p.get("units"),
-                                 "current": p.get("state") not in ("done", "halted", "failed", "stopped")}))
+                                 "stack": p.get("stack"), "state": p.get("state"),
+                                 "current": p.get("state") not in ("done", "ended", "halted", "failed", "stopped")}))
             return out
         if js.get("kind") == "tune":
             out = []
@@ -209,6 +211,123 @@ class Publisher:
             return out
         cr = js.get("conductor_run") or (bind.get("stacks", {}).get(js.get("stack")) or {}).get("conductor_run")
         return [(cr, "", {})] if cr else []
+
+    # ---------------------------------------------------------------- parts (quick jobs: one run per tier and stack)
+    UNIT_KINDS = ("round", "repro", "tuned_round", "quick", "adopt", "tune")
+
+    def part_view(self, p, now):
+        """One part, normalized: its units with their status decided by the shared rule from the part's own
+        conductor liveness (a unit is running only while that conductor is alive with a fresh heartbeat)."""
+        units = p.get("units")
+        if not isinstance(units, list) or not units:
+            us = p.get("units_status")
+            units = ([dict(v, unit=k) for k, v in us.items()] if isinstance(us, dict) else
+                     us if isinstance(us, list) else [])
+        units = [u for u in units if isinstance(u, dict) and u.get("unit")]
+        c = dict(p.get("conductor") or {})
+        if "alive" not in c:
+            c["alive"] = None
+        c.setdefault("heartbeat_at", (p.get("progress") or {}).get("written_at") or p.get("observed_at"))
+        if p.get("state") in ("ended", "done", "halted", "failed", "stopped") or p.get("ended") or c.get("ended"):
+            c["ended"] = True
+            c.setdefault("ended_at", p.get("ended"))
+            c["reason"] = c.get("reason") or (("halted: %s" % p["halted"]) if p.get("halted") else
+                                              "the part ended (%s)" % (p.get("exit") or p.get("state") or "-"))
+        evs = []
+        for u in units:
+            st, en = u.get("started") or u.get("started_at"), u.get("ended") or u.get("ended_at")
+            if st:
+                evs.append({"kind": "unit_start", "unit": u["unit"], "ts": st})
+            if u.get("status") in cstatus.FINAL:
+                evs.append({"kind": "unit_end", "unit": u["unit"], "status": u["status"], "ts": en,
+                            "gates_failed": u.get("gates_failed"), "error": u.get("error")})
+        ust = cstatus.unit_states([u["unit"] for u in units], evs, c, now, self.poll_s)
+        meta = {u["unit"]: u for u in units}
+        for k, v in ust.items():
+            m = meta.get(k) or {}
+            v.update({"test": m.get("test") or re.sub(r"^r\d+-|-(os|ch|both)$", "", k), "system": m.get("system"),
+                      "duration_s": m.get("duration_s"), "attempts": m.get("attempts"), "step": m.get("step")})
+        done = sum(1 for v in ust.values() if v["status"] in cstatus.FINAL)
+        running = [k for k, v in ust.items() if v["status"] == "running"]
+        st = cstatus._ts(p.get("started"))
+        eta = p.get("eta_at")
+        basis = p.get("eta_basis")
+        if not eta and st and p.get("budget_s") and not c.get("ended"):
+            eta, basis = iso(max(now, st + float(p["budget_s"]))), "part budget from its start (%d s)" % p["budget_s"]
+        return {k: p.get(k) for k in ("id", "tier", "stack", "account", "conductor_run", "budget_s", "started",
+                                       "ended", "exit", "state", "observed_at", "progress", "tests", "halted")} | {
+            "stack_run": p.get("stack_run") or p.get("run"), "conductor": c, "unit_status": ust,
+            "units_total": len(ust), "units_done": done, "running": running,
+            "current": (p.get("progress") or {}).get("unit") or (running[0] if running else p.get("current")),
+            "eta_at": eta if not c.get("ended") else None, "eta_basis": basis if not c.get("ended") else "finished",
+            "report_archived": bool(p.get("report_s3") or p.get("report")),
+            "label": "%s@%s" % (p.get("tier") or "-", p.get("stack") or p.get("stack_run") or "-")}
+
+    def quick_parts(self, js, sjob, now):
+        """(parts, source) of a partitioned job: the engine status's `parts` when it has them, else the engine
+        state's (read-only; the header says the engine fields are pending)."""
+        for src, parts in (("engine status", (sjob or {}).get("parts")),
+                           ("engine state (engine fields pending)", js.get("parts") or js.get("partitions"))):
+            if isinstance(parts, dict):
+                parts = list(parts.values())
+            if isinstance(parts, list) and parts:
+                return [self.part_view(p, now) for p in parts if isinstance(p, dict)], src
+        return None, None
+
+    def previous_runs(self, js, sjob, now):
+        prev = (sjob or {}).get("previous_runs") or js.get("previous_runs") or []
+        out = []
+        for r in prev if isinstance(prev, list) else []:
+            parts = r.get("parts") or {}
+            parts = list(parts.values()) if isinstance(parts, dict) else parts
+            out.append({"ended": r.get("ended"), "started": r.get("started"),
+                        "parts": [self.part_view(p, now) for p in parts if isinstance(p, dict)]})
+        return sorted(out, key=lambda r: r.get("ended") or "", reverse=True)
+
+    def reports_of(self, js, sjob):
+        """Merged per-tier reports the engine wrote into the campaign's www directory; published as
+        data/<campaign>/reports/<file> and served at reports/<campaign>/<file>."""
+        rep = (sjob or {}).get("reports") or js.get("reports") or {}
+        out = {}
+        for tier, r in (rep.items() if isinstance(rep, dict) else []):
+            if not isinstance(r, dict):
+                continue
+            f = r.get("html")
+            ok = bool(f and re.match(r"^[A-Za-z0-9._-]{1,80}\.html$", f) and (self.status_path.parent / f).exists())
+            out[tier] = {"counts": r.get("counts"), "wall_s": r.get("wall_s"), "file": f if ok else None,
+                         "runs": len(r.get("runs") or [])}
+        return out
+
+    def publish_reports(self, camp):
+        """Upload each linked report once per change, with every denylisted value replaced first; a report that
+        still matches the denylist is not published."""
+        errs = []
+        for j in camp.get("jobs") or []:
+            for tier, r in (j.get("reports") or {}).items():
+                f = (r or {}).get("file")
+                if not f:
+                    continue
+                try:
+                    txt = (self.status_path.parent / f).read_text()
+                except OSError as e:
+                    errs.append("report %s: %s" % (f, type(e).__name__))
+                    continue
+                for d in DENY:
+                    txt = d.sub(REDACTED, txt)
+                txt = CONTAINER_ID.sub(REDACTED, txt)
+                if denied(txt):
+                    errs.append("report %s refused by the denylist" % f)
+                    r["file"] = None
+                    continue
+                h = hashlib.sha256(txt.encode()).hexdigest()
+                (self.out / "reports").mkdir(parents=True, exist_ok=True)
+                (self.out / "reports" / f).write_text(txt)
+                if self._hash.get("report:" + f) != h and self.bucket:
+                    self.home_s3().put_object(Bucket=self.bucket, Key="%sreports/%s" % (self.prefix, f),
+                                              Body=txt.encode(), ContentType="text/html; charset=utf-8",
+                                              CacheControl="no-store", ServerSideEncryption="AES256")
+                self._hash["report:" + f] = h
+        return errs
 
     # ---------------------------------------------------------------- AWS (read-only calls only)
     def session(self, acct_key):
@@ -288,7 +407,6 @@ class Publisher:
                 "partitions": [dict(x[2], conductor_run=x[0], label=x[1]) for x in self.job_cruns(jid, js, self.bind)]
                 if (js.get("partitions") or js.get("runs_by_partition")) else None,
                 "tiers": js.get("tiers") or ([js["tier"]] if js.get("tier") else None),
-                "reports": js.get("reports") or (sjobs.get(jid) or {}).get("reports"),
                 "hold_reason": js.get("hold_reason") or ((js.get("note") or "") if js.get("phase") == "held" else None),
                 "observed_at": (sjobs.get(jid) or {}).get("observed_at") or status.get("checked")
                 or status.get("generated_at"),
@@ -298,6 +416,16 @@ class Publisher:
                 "progress_live": (sjobs.get(jid) or {}).get("progress") if isinstance(
                     (sjobs.get(jid) or {}).get("progress"), dict) else None,
             })
+            j.pop("partitions", None)
+            parts, psrc = self.quick_parts(js, sjobs.get(jid), time.time())
+            if parts is not None:
+                j.update({"parts": parts, "parts_source": psrc,
+                          "units": sum(p["units_total"] for p in parts),
+                          "units_done": sum(p["units_done"] for p in parts),
+                          "current": ", ".join("%s %s" % (p["label"], p["current"]) for p in parts
+                                               if p["current"] and not p["conductor"].get("ended")) or None})
+            j["previous_runs"] = self.previous_runs(js, sjobs.get(jid), time.time()) or None
+            j["reports"] = self.reports_of(js, sjobs.get(jid)) or None
             jobs.append(j)
         spec = self.spec(status.get("campaign") or st.get("campaign"))
         sj = {j["id"]: j for j in spec.get("jobs", [])}
@@ -679,6 +807,22 @@ class Publisher:
                                       ServerSideEncryption="AES256")
         return True
 
+    def missing_units(self, camp, results):
+        """Jobs that run units (rounds, quick runs, the rehearsal, tuning), are running or done, and for which no
+        source gave the dashboard a single unit."""
+        have = {}
+        for s in (results.get("stacks") or {}).values():
+            for meta in (s.get("runs") or {}).values():
+                have[meta.get("job")] = have.get(meta.get("job"), 0) + len(meta.get("unit_status") or {})
+        out = []
+        for j in camp.get("jobs") or []:
+            if j.get("kind") not in self.UNIT_KINDS or j.get("phase") not in ("running", "trials", "done"):
+                continue
+            n = have.get(j["id"], 0) + sum(p.get("units_total") or 0 for p in j.get("parts") or [])
+            if not n:
+                out.append(j["id"])
+        return out
+
     def cycle(self):
         t0 = time.time()
         st, status = self.engine_files()
@@ -702,6 +846,11 @@ class Publisher:
                 except Exception as e:  # noqa: BLE001
                     errors.append("%s results: %s" % (run, type(e).__name__))
         camp = self.campaign_doc(st, status)
+        results = self.results_doc(st, status)
+        # every job that ran units must show them: a job that is running or done with no unit data anywhere is a
+        # visible warning (and a truth-check mismatch), never an empty matrix
+        camp["no_unit_data"] = self.missing_units(camp, results)
+        errors += self.publish_reports(camp)
         camp["publisher"] = {"generated": iso(), "cycle_s": round(time.time() - t0, 2), "errors": errors[-20:]}
         docs = [("campaign", camp)]
         if time.time() - self._explain_at > 3600:
@@ -712,7 +861,7 @@ class Publisher:
                 errors.append("explain: %s: %s" % (type(e).__name__, str(e)[:200]))
         changed = []
         for n, d in docs + [("events", self.events_doc(st)), ("loading", self.loading_doc(st, stacks)),
-                            ("resources", self.resources_doc(stacks)), ("results", self.results_doc(st, status)),
+                            ("resources", self.resources_doc(stacks)), ("results", results),
                             ("repro", self.repro_doc(st))]:
             try:
                 if self.put(n, d):

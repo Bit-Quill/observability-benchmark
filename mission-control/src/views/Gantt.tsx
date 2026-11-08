@@ -11,8 +11,8 @@ function frac(j: Doc) {
 
 export function Gantt({ jobs, now, onPick }: { jobs: Doc[]; now: number; onPick: (s: Sel) => void }) {
   const t = (v: any) => toDate(v)?.getTime();
-  const starts = jobs.flatMap((j) => (j.history || []).map((h: Doc) => t(h.t)!)).filter(Boolean);
-  const etas = jobs.map((j) => t(j.eta_utc)).filter(Boolean) as number[];
+  const starts = jobs.flatMap((j) => [...(j.history || []).map((h: Doc) => t(h.t)!), ...((j.parts || []) as Doc[]).map((p) => t(p.started))]).filter(Boolean) as number[];
+  const etas = jobs.flatMap((j) => [t(j.eta_utc), ...((j.parts || []) as Doc[]).map((p) => t(p.eta_at))]).filter(Boolean) as number[];
   const t0 = Math.min(now - 3600_000, ...starts);
   const t1 = Math.max(now + 3600_000, ...etas);
   const x = (v: number) => `${(100 * (v - t0)) / (t1 - t0)}%`;
@@ -30,14 +30,25 @@ export function Gantt({ jobs, now, onPick }: { jobs: Doc[]; now: number; onPick:
   if (latest) walk(latest.id);
   return (
     <div className="gantt">
-      {jobs.flatMap((j): Doc[] => [j, ...((j.partitions || []) as Doc[]).map((p): Doc => ({ ...j, _part: p }))]).map((j: Doc) => {
+      {jobs.flatMap((j): Doc[] => [j, ...((j.parts || []) as Doc[]).map((p): Doc => ({ ...j, _part: p }))]).map((j: Doc) => {
         if (j._part) {
           const p: Doc = j._part;
+          const a = t(p.started);
+          const ended = !!p.conductor?.ended;
+          const b = t(p.ended) || (ended ? null : now);
+          const eta = t(p.eta_at);
+          const cls = ended ? (p.halted || (p.exit && p.exit !== "EXIT=0") ? "ph-halted" : "ph-done") : "ph-running";
+          const frac = p.units_total ? p.units_done / p.units_total : 0;
           return (
-            <div key={j.id + p.conductor_run} className="g-row" title={`${j.id} partition ${p.label}: ${p.state || "-"}, conductor run ${p.conductor_run}`}
+            <div key={j.id + p.conductor_run} className="g-row" title={`${j.id} part ${p.label}: ${p.state || "-"}${p.exit ? " " + p.exit : ""}, ${p.units_done}/${p.units_total} units${p.current ? ", running " + p.current : ""}\n${eta ? "ETA " + van(eta) + " Vancouver time; basis: " + (p.eta_basis || "-") : "basis: " + (p.eta_basis || "-")}\nconductor run ${p.conductor_run}`}
               onClick={() => onPick({ kind: "job", job: j.id, title: `Job ${j.id}` })}>
-              <div className="g-lab">&nbsp;&nbsp;{p.label} <span className="k">{p.state || ""}</span></div>
-              <div className="g-trk"><div className="g-now" style={{ left: x(now) }} /></div>
+              <div className="g-lab">&nbsp;&nbsp;{p.label} {Math.round(100 * frac)}%</div>
+              <div className="g-trk">
+                {a && b && <div className={`g-seg ${cls}`} style={{ left: x(a), width: w(a, b), opacity: ended ? 1 : 0.45 }} />}
+                {a && !ended && <div className="g-fill ph-running" style={{ left: x(a), width: w(a, a + frac * (now - a)) }} />}
+                {eta && !ended && eta > now && <><div className="g-est" style={{ left: x(now), width: w(now, eta) }} /><div className="g-eta" style={{ left: x(eta) }}>{van(eta)}</div></>}
+                <div className="g-now" style={{ left: x(now) }} />
+              </div>
             </div>
           );
         }
