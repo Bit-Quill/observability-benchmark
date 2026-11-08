@@ -461,3 +461,16 @@ def test_registry_poll_time_does_not_rebuild_the_publisher(tmp_path):
     mp.cycle()
     assert mp.pubs["c1"] is first and first.entry["last_poll_at"] == iso(NOW)
     assert P.run_number("run-8") == 8 and P.run_number(7) == 7 and P.run_number(None) is None
+
+
+def test_truth_check_gives_a_new_group_one_publish_cycle():
+    import time as _t
+    import obench.mc.truthcheck as T
+    now = _t.time()
+    iso = lambda t: _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(t))   # noqa: E731
+    shown = {"campaign": "quick-v1", "jobs": [{"id": "quick", "phase": "running", "parts": []}]}
+    status = {"jobs": [{"id": "quick", "phase": "running",
+                        "parts": [{"conductor_run": "q-new", "started": iso(now - 30)},
+                                  {"conductor_run": "q-old", "started": iso(now - 600)}]}]}
+    d = T.compare(shown, status, {}, None, now=now)
+    assert d == ["quick: part q-old not shown"]
