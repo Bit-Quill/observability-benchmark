@@ -242,3 +242,24 @@ def test_restart_tune_aborts_the_trial_and_starts_over(eng):  # noqa: F811
     for _ in range(3):
         eng.step(t)
     assert js["phase"] == "trials" and js["current_trial"]["conductor_run"] == "ra-tune-t0-a2"
+
+
+def test_hold_and_release(eng):  # noqa: F811
+    import time as _t
+    j = eng.spec.job("t0-r2")
+    js = eng.state["jobs"]["t0-r2"]
+    d = eng.home / "signals"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "hold-all@q").write_text("M work held: XS/S quick-mode phase")
+    eng.state["signals"]["hold-all@q"] = eng_mod.iso()
+    eng.cap = {"a": 0, "b": 200}
+    eng.step(j)
+    assert js["phase"] == "pending" and js["held"]["reason"] == "M work held: XS/S quick-mode phase"
+    from obench.campaign.status import build
+    out = build(eng)
+    row = next(x for x in out["jobs"] if x["id"] == "t0-r2")
+    assert row["phase"] == "held" and row["underlying_phase"] == "pending"
+    _t.sleep(1.1)
+    eng.state["signals"]["release-t0-r2@q"] = eng_mod.iso()
+    eng.step(j)
+    assert "held" not in js and js["phase"] == "deploying"
