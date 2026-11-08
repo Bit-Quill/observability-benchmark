@@ -56,9 +56,13 @@ def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
     meas_rows = [r for r in rows if r["step"] == step and r["purpose"] != "warmup" and r["t_sched_ns"] is not None]
     lag = [(r["t_start_ns"] - r["t_sched_ns"]) / 1e6 for r in meas_rows]
     off = ctx.clock.now_ns() / 1e9 - ctx.clock.wall_s()           # monotonic -> wall seconds
-    s.update(offered_rps=rate, max_inflight=info["max_inflight"], procs=info.get("procs", 1),
-             clients=info.get("clients"),
-             lag_p99_ms=float(np.percentile(lag, 99)) if lag else 0.0,
+    # lag_p99_ms: the client's own scheduling lag (timer wake-up minus send time); queue_lag_p99_ms adds the wait
+    # for a free in-flight slot, which grows when the system answers slowly (backpressure, not a client limit)
+    sl = info.get("sched_lag_ms")
+    s.update(offered_rps=rate, max_inflight=info["max_inflight"], inflight_cap=info.get("inflight_cap"),
+             procs=info.get("procs", 1), clients=info.get("clients"),
+             lag_p99_ms=float(np.percentile(sl, 99)) if sl else (float(np.percentile(lag, 99)) if lag else 0.0),
+             queue_lag_p99_ms=float(np.percentile(lag, 99)) if lag else 0.0,
              t0_wall=(min(r["t_sched_ns"] for r in meas_rows) / 1e9 - off) if meas_rows else None,
              t1_wall=(max(r["t_end_ns"] for r in meas_rows) / 1e9 - off) if meas_rows else None)
     return s

@@ -111,8 +111,10 @@ def test_exact_reference():
 def test_headline_plan_covers_section7(cat):
     p = load("headline-T0.yaml", cat)
     ids = section7_ids()
-    assert len(ids) == 27
-    assert set(ids) <= {t.id for t in p.tests}
+    assert len(ids) == 30
+    post = {t.id for t in load("throughput.yaml", cat).tests}     # D-71: run after the round's plan
+    assert {"TC-CON-05", "TC-HOLD-01", "TC-PEAK-01"} <= post
+    assert set(ids) <= {t.id for t in p.tests} | post
     assert p.rounds == 3 and p.tier == "M" and p.tuning == "T0"
     assert p.test("TC-SCL-02").optional
     assert p.test("TC-SOAK-01").rounds == [3] and p.test("TC-AA-01").rounds == [1]
@@ -123,7 +125,7 @@ def test_headline_plan_covers_section7(cat):
 
 def test_smoke_and_t1_plans(cat):
     s = load("smoke-S.yaml", cat)
-    ids = set(section7_ids())
+    ids = set(section7_ids()) - {"TC-CON-05", "TC-HOLD-01", "TC-PEAK-01"}      # the D-71 post-plan
     assert ids - {t.id for t in s.tests} == {"TC-SCL-02"}
     assert s.rounds == 1 and s.tier == "S"
     assert all(t.rounds == [1] for t in s.tests)
