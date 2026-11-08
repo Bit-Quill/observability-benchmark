@@ -51,8 +51,7 @@ class OsHttp:
         SigV4Auth(self._creds.get_frozen_credentials(), "es", self.region).add_auth(req)
         return dict(req.headers.items())
 
-    def prepare(self, method: str, path: str, body=None, *, headers=None, ndjson=False):
-        """Encoded and signed request, ready to send (signing is CPU work done before the send clock starts)."""
+    def _encode(self, method: str, path: str, body=None, *, headers=None, ndjson=False) -> tuple:
         url = self.endpoint + path
         if body is None or isinstance(body, bytes):
             data = body
@@ -63,8 +62,24 @@ class OsHttp:
         h = {"Content-Type": "application/x-ndjson" if ndjson else "application/json", "Accept-Encoding": "identity"}
         if headers:
             h.update(headers)
+        return url, data, h
+
+    def prepare(self, method: str, path: str, body=None, *, headers=None, ndjson=False):
+        """Encoded and signed request, ready to send now (signing is CPU work done before the send clock starts)."""
+        url, data, h = self._encode(method, path, body, headers=headers, ndjson=ndjson)
         h = self._sign(method, url, data, h)
         return requests.Request(method, url, data=data, headers=h).prepare()
+
+    def prepare_late(self, method: str, path: str, body=None, *, headers=None, ndjson=False):
+        """D-79: encode now, sign later. -> build() -> signed PreparedRequest. The open-loop driver calls build() after
+        the request holds its in-flight slot, right before the send clock starts: a SigV4 signature is valid for
+        5 minutes, and a request that waits longer than that for a slot (system backpressure) would otherwise be
+        rejected with HTTP 403 "Signature expired"."""
+        url, data, h = self._encode(method, path, body, headers=headers, ndjson=ndjson)
+
+        def build():
+            return requests.Request(method, url, data=data, headers=self._sign(method, url, data, dict(h))).prepare()
+        return build
 
     def send_prepared(self, prep, *, timeout_s: float = 60.0):
         """-> (http status or None, body bytes, t0_ns, t1_ns, error or None); the clock covers send and body read."""
@@ -194,11 +209,13 @@ class PplBackend:
         return os_result(st, c, err, t0, t1, capture)
 
     def prepare(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True):
-        """Open-loop drivers: encode and sign now, send later. Returns fire() -> Result (same as execute)."""
-        prep = self.http.prepare("POST", self.path, {"query": text}, headers={"X-Opaque-Id": query_id})
+        """Open-loop drivers: encode now; sign and send later. Returns fire() -> Result (same as execute). fire() signs
+        first and then starts the send clock (D-79): the driver calls it once the request holds its in-flight slot,
+        so the signature is fresh however long the request waited for the slot, and signing is not timed."""
+        build = self.http.prepare_late("POST", self.path, {"query": text}, headers={"X-Opaque-Id": query_id})
 
         def fire() -> Result:
-            st, c, t0, t1, err = self.http.send_prepared(prep, timeout_s=timeout_s)
+            st, c, t0, t1, err = self.http.send_prepared(build(), timeout_s=timeout_s)
             return os_result(st, c, err, t0, t1, capture)
         return fire
 

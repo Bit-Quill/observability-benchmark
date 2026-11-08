@@ -163,17 +163,58 @@ class _Session:
         return self.resp
 
 
-def test_ppl_prepare_signs_before_fire():
+def test_ppl_prepare_signs_at_fire():
+    """D-79: prepare() only encodes; fire() signs and then starts the send clock (signing is not timed)."""
     signed = []
     s = _Session(_Resp(200, b'{"schema":[{"name":"n"}],"datarows":[[1]]}'))
     http = OsHttp("vpc-x.us-west-2.es.amazonaws.com", "us-west-2", session=s,
-                  signer=lambda m, u, b, h: signed.append(time.monotonic_ns()) or dict(h))
+                  signer=lambda m, u, b, h: signed.append(time.monotonic_ns()) or dict(h, Authorization="sig"))
     fire = PplBackend({}, http=http).prepare("source=x | stats count() as n", timeout_s=5, query_id="q1")
-    assert len(signed) == 1 and not s.sent              # signed now, nothing sent yet
+    assert not signed and not s.sent                    # encoded only: nothing signed, nothing sent
     r = fire()
+    assert len(signed) == 1
     assert r.status == "ok" and r.rows == [[1]] and r.n_rows == 1 and r.t_start_ns > signed[0]
     p = s.sent[0][0]
     assert json.loads(p.body) == {"query": "source=x | stats count() as n"} and p.headers["X-Opaque-Id"] == "q1"
+    assert p.headers["Authorization"] == "sig"
+
+
+def test_ppl_request_waiting_over_5_min_is_signed_fresh():
+    """D-79 (r1-TC-CON-04-os, 403 Signature expired): a request prepared at t=0 that gets its in-flight slot after
+    301 s is signed at 301 s, not at 0 s. The signer stamps the signature with its own clock, like SigV4's X-Amz-Date."""
+    now = [0.0]
+    s = _Session(_Resp(200, b'{"schema":[{"name":"n"}],"datarows":[[1]]}'))
+    http = OsHttp("vpc-x.us-west-2.es.amazonaws.com", "us-west-2", session=s,
+                  signer=lambda m, u, b, h: dict(h, **{"X-Amz-Date": "%.0f" % now[0]}))
+    fire = PplBackend({}, http=http).prepare("source=x | stats count() as n", timeout_s=5, query_id="q1")
+    now[0] = 301.0                                      # the wait for a free in-flight slot (backpressure)
+    assert fire().status == "ok"
+    assert s.sent[0][0].headers["X-Amz-Date"] == "301"  # signed after the wait: still valid on arrival
+    now[0] = 302.0
+    assert fire().status == "ok" and s.sent[1][0].headers["X-Amz-Date"] == "302"   # every send signs anew
+
+
+def test_open_loop_signs_after_the_slot_is_taken():
+    """Through the open-loop driver: with one in-flight slot and a 300 ms answer, the second request (scheduled
+    together with the first) waits for the slot and is signed only after the first answer returned."""
+    signed, ends = [], []
+
+    class _Slow(_Session):
+        def send(self, prep, timeout=None, verify=None):
+            time.sleep(0.3)
+            ends.append(time.monotonic_ns())
+            return super().send(prep, timeout, verify)
+    s = _Slow(_Resp(200, b'{"schema":[{"name":"n"}],"datarows":[[1]]}'))
+    http = OsHttp("vpc-x.us-west-2.es.amazonaws.com", "us-west-2", session=s,
+                  signer=lambda m, u, b, h: signed.append(time.monotonic_ns()) or dict(h))
+    be = PplBackend({}, http=http)
+    be.system, be.lang = "os", "ppl"
+    items = [Item(t=0.05, qid="P", lit={}, step="s") for _ in range(2)]
+    ctx = _ctx()
+    info = run_open_loop(ctx, be, items, 5.0, 1, 0.8)
+    assert info["completed"] == 2 and info["max_inflight"] == 1
+    assert len(signed) == 2 and signed[1] >= ends[0]   # the waiting request was signed after the slot freed
+    assert max(info["slot_wait_ms"]) > 250             # and it did wait for the slot
 
 
 def test_ch_prepare_builds_before_fire(env):
