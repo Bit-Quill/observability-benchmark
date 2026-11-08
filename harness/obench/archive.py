@@ -6,7 +6,8 @@
 Uploads every file whose size or SHA-256 differs from the copy recorded in the previous archive pass (state in
 RUN_DIR/.archive-state.json), then lists the prefix and checks that every local file is present with its size.
 Exit 0 when every file is archived, 1 otherwise. Temporary files (*.tmp) and the spill parts of a unit that is still
-running are skipped.
+running are skipped. Key material (SSH and TLS keys and certificates, `is_key_material`) is never uploaded; the
+result lists what was left out.
 """
 from __future__ import annotations
 
@@ -15,6 +16,21 @@ import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
+
+
+KEY_EXT = (".pem", ".key", ".crt", ".csr", ".srl", ".p12", ".pfx", ".jks", ".ppk")
+KEY_DIRS = ("keys", "tls", ".ssh")
+
+
+def is_key_material(rel: str) -> bool:
+    """SSH or TLS key material by path: never archived, and purged from the buckets (tools/purge_keys.py)."""
+    parts = [x for x in rel.replace("\\", "/").split("/") if x]
+    if not parts:
+        return False
+    name = parts[-1].lower()
+    return (name.endswith(KEY_EXT) or "key" in name or name.startswith(("id_rsa", "id_ed25519", "id_ecdsa"))
+            or name in ("intra", "intra.pub", "known_hosts", "authorized_keys")
+            or any(d in KEY_DIRS for d in parts[:-1]))
 
 
 def _sha(p):
@@ -41,7 +57,7 @@ def archive(run_dir: str, uri: str) -> dict:
         # attempt, D-68) must upload every file again
         state = {}
     state["_uri"] = uri
-    files = []
+    files, excluded = [], []
     for root, _d, fs in os.walk(run_dir):
         if "requests.parts" in root:
             continue
@@ -49,7 +65,11 @@ def archive(run_dir: str, uri: str) -> dict:
             if f.endswith(".tmp") or f == ".archive-state.json":
                 continue
             p = os.path.join(root, f)
-            files.append((os.path.relpath(p, run_dir), p))
+            rel = os.path.relpath(p, run_dir)
+            if is_key_material(rel):
+                excluded.append(rel)
+                continue
+            files.append((rel, p))
 
     def one(item):
         rel, p = item
@@ -75,7 +95,7 @@ def archive(run_dir: str, uri: str) -> dict:
         json.dump(state, f)
     os.replace(sp + ".tmp", sp)
     return {"files": len(res), "uploaded": sum(1 for r in res if r[2]), "missing": missing[:20],
-            "ok": not missing, "uri": uri}
+            "ok": not missing, "uri": uri, "excluded_key_material": excluded[:50]}
 
 
 def main(argv=None) -> int:
