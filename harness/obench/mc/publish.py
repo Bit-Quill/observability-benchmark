@@ -831,6 +831,7 @@ class Publisher:
             except Exception:  # noqa: BLE001  no measured progress: the plan estimate stands
                 m = None
             t, basis = cstatus.eta(v, js, now, etas, measured=m)
+            j["current_detail"] = m.get("basis") if m else None
             etas[j["id"]] = (t, basis)
             j["eta_utc"] = iso(t) if t else None
             j["eta_basis"] = basis
@@ -1106,6 +1107,16 @@ class Publisher:
                     if x.get("status") in cstatus.FINAL:
                         evs.append({"kind": "unit_end", "unit": x["unit"], "status": x["status"],
                                     "ts": x.get("ended_at"), "gates_failed": x.get("gates_failed")})
+                # the engine's current step (its conductor's own `current`) is running now even before the conductor
+                # archives a unit_start: its units start at the step's start, so the matrix never shows them pending
+                ecur = ((st["jobs"].get(meta["job"]) or {}).get("conductor") or {}).get("current")
+                started = {e.get("unit") for e in evs if e.get("kind") in ("unit_start", "unit_end")}
+                for x in cst.get("steps", []) if ecur and meta.get("current") is not False else []:
+                    if x.get("key") == ecur:
+                        for u in x.get("units") or []:
+                            if u not in started:
+                                evs.append({"kind": "unit_start", "unit": u, "ts": x.get("started") or
+                                            js.get("observed_at")})
                 ust = cstatus.unit_states(plan_units, evs, cond, now, self.poll_s)
                 arch = {"r%s-%s-%s" % (str(u["round"]).lstrip("r"), u["test"], u["side"]): u
                         for u in c["units"].values() if u.get("crun") == cr}

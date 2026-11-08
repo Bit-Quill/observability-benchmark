@@ -665,3 +665,24 @@ def test_no_unit_data_waits_two_results_polls_after_a_round_starts():
     camp = {"jobs": [{"id": "t0-r3", "kind": "round", "phase": "running", "run_started": iso(NOW - 120)},
                      {"id": "t0-r1", "kind": "round", "phase": "running", "run_started": iso(NOW - 3600)}]}
     assert pub.missing_units(camp, {"stacks": {}}) == ["t0-r1"]
+
+
+def test_the_engines_current_step_runs_before_its_first_archived_unit_start(tmp_path):
+    """t0-r1 at 20:45Z: the engine's conductor is in r1-TC-ING-01 (the load), the archive has the step but no
+    unit_start yet; the matrix showed the load pending."""
+    b = mcore_home(tmp_path)
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    p.results = {"hv1c": {"at": NOW, "crun": {"t0-r1": ["hv1c-t0-r1-a5"]}, "runs": {"hv1c-t0-r1-a5": {"job": "t0-r1"}},
+                          "states": {"hv1c-t0-r1-a5": {"steps": [
+                              {"key": "r1-TC-ENV-02", "units": ["r1-TC-ENV-02-ch"]},
+                              {"key": "r1-TC-ING-01", "units": ["r1-TC-ING-01-os", "r1-TC-ING-01-ch"],
+                               "started": iso(NOW - 600)}]}},
+                          "events": {"hv1c-t0-r1-a5": [
+                              {"kind": "unit_start", "unit": "r1-TC-ENV-02-ch", "ts": iso(NOW - 900)},
+                              {"kind": "unit_end", "unit": "r1-TC-ENV-02-ch", "status": "done", "ts": iso(NOW - 700)}]},
+                          "units": {}}}
+    st = json.loads((tmp_path / "headline-v1" / "state" / "campaign-state.json").read_text())
+    status = {"jobs": [{"id": "t0-r1", "phase": "running", "observed_at": iso(NOW - 20)}], "checked": iso(NOW - 20)}
+    u = p.results_doc(st, status)["stacks"]["hv1c"]["runs"]["hv1c-t0-r1-a5"]["unit_status"]
+    assert u["r1-TC-ING-01-os"]["status"] == u["r1-TC-ING-01-ch"]["status"] == "running"
+    assert u["r1-TC-ENV-02-ch"]["status"] == "done"
