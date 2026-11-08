@@ -444,3 +444,20 @@ def test_merged_report_of_a_run_is_the_tier_index(tmp_path):
     body = (tmp_path / "out" / r0["tiers"][tier]["index"]).read_text()
     assert "merged" in body and "123456789012" not in body
     assert (tmp_path / "out" / r0["tiers"][tier]["index"].replace("index.html", "report.json")).exists()
+
+
+def test_registry_poll_time_does_not_rebuild_the_publisher(tmp_path):
+    h = campaign_home(tmp_path, "c1", {}, [], iso(NOW))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "accounts": {"a": {"account_id": "000000000000"}},
+                                 "controller": {"account": "a"}, "stacks": {}}))
+    reg = {"campaigns": [{"id": "c1", "home": str(h), "active": True, "last_poll_at": iso(NOW - 30)}], "leases": []}
+    (h / "campaigns.json").write_text(json.dumps(reg))
+    mp = P.MultiPublisher(str(b), None, str(tmp_path / "out"))
+    mp.cycle()
+    first = mp.pubs["c1"]
+    reg["campaigns"][0]["last_poll_at"] = iso(NOW)
+    (h / "campaigns.json").write_text(json.dumps(reg))
+    mp.cycle()
+    assert mp.pubs["c1"] is first and first.entry["last_poll_at"] == iso(NOW)
+    assert P.run_number("run-8") == 8 and P.run_number(7) == 7 and P.run_number(None) is None

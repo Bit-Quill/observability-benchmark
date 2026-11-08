@@ -96,6 +96,14 @@ def scrub(x):
     return x
 
 
+def run_number(v):
+    """The engine names runs 7 or "run-7"."""
+    if isinstance(v, int):
+        return v
+    m = re.match(r"^(?:run-)?(\d+)$", str(v or ""))
+    return int(m.group(1)) if m else None
+
+
 def read_json(p):
     try:
         return json.loads(Path(p).read_text())
@@ -359,14 +367,14 @@ class Publisher:
         runs = []
         cur = [p for p in ((sjob or {}).get("parts") or list((js.get("parts") or {}).values())) if isinstance(p, dict)]
         prev = (sjob or {}).get("previous_runs") or js.get("previous_runs") or []
-        nums = [r.get("run") for r in prev if isinstance(r.get("run"), int)]
+        nums = [run_number(r.get("run")) for r in prev if run_number(r.get("run"))]
         if cur and js.get("run_started"):
             runs.append({"started": js["run_started"], "ended": js.get("ended") if js.get("phase") == "done" else None,
-                         "parts": cur, "current": True, "n": ((sjob or {}).get("report") or {}).get("run")
+                         "parts": cur, "current": True, "n": run_number(((sjob or {}).get("report") or {}).get("run"))
                          or ((max(nums) + 1) if nums else None)})
         for r in prev:
             ps = r.get("parts") or {}
-            runs.append({"started": r.get("started"), "ended": r.get("ended"), "n": r.get("run"),
+            runs.append({"started": r.get("started"), "ended": r.get("ended"), "n": run_number(r.get("run")),
                          "parts": list(ps.values()) if isinstance(ps, dict) else ps})
         out = []
         for r in runs:
@@ -1143,13 +1151,17 @@ class MultiPublisher:
         res, rows = {}, []
         for c in reg["campaigns"]:
             p = self.pubs.get(c["id"])
-            if p is None or p.entry != c:
+            stable = {k: v for k, v in c.items() if k not in ("last_poll_at", "active")}
+            if p is not None and p.entry_key == stable:
+                p.entry = c                       # only the poll time or the active flag moved
+            if p is None or p.entry_key != stable:
                 old = p
                 p = Publisher(self.bindings, self.bucket, str(self.out / c["id"]), explain_static=self.explain_static,
                               entry=c, prefix="data/%s/" % c["id"])
                 if old is not None:          # keep the series and caches across registry updates
-                    for k in ("series", "domain", "hosts", "last_key", "results", "_totals", "_hash"):
+                    for k in ("series", "domain", "hosts", "last_key", "results", "_totals", "_hash", "_explain_at"):
                         setattr(p, k, getattr(old, k))
+                p.entry_key = stable
                 self.pubs[c["id"]] = p
             p.truth_path = self.out.parent / "truth" / ("%s.json" % c["id"])
             try:
