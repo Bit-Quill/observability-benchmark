@@ -660,6 +660,8 @@ class Publisher:
             j["previous_runs"] = self.previous_runs(js, sjobs.get(jid), time.time()) or None
             j["reports"] = self.reports_of(js, sjobs.get(jid)) or None
             j["quick_notes"] = (sjobs.get(jid) or {}).get("quick_notes") or None    # expected quick-mode readings
+            j["stack_states"] = {k: {"state": v.get("state")} for k, v in ((sjobs.get(jid) or {}).get("leases")
+                                                                         or {}).items()} or None
             jobs.append(j)
         spec = self.spec(status.get("campaign") or st.get("campaign"))
         sj = {j["id"]: j for j in spec.get("jobs", [])}
@@ -1078,6 +1080,10 @@ class Publisher:
         for j in camp.get("jobs") or []:
             if j.get("kind") not in self.UNIT_KINDS or j.get("phase") not in ("running", "trials", "done"):
                 continue
+            ls = [v.get("state") for v in (j.get("stack_states") or {}).values()]
+            if j.get("kind") == "quick" and not (j.get("parts") or []) and ls and \
+                    all(x in ("undeployed", "deploying", "new", "preparing") for x in ls):
+                continue                  # its own stacks are still being deployed or prepared: no group has started
             n = have.get(j["id"], 0) + sum(p.get("units_total") or 0 for p in j.get("parts") or [])
             if not n:
                 out.append(j["id"])

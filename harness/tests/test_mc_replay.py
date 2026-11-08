@@ -474,3 +474,12 @@ def test_truth_check_gives_a_new_group_one_publish_cycle():
                                   {"conductor_run": "q-old", "started": iso(now - 600)}]}]}
     d = T.compare(shown, status, {}, None, now=now)
     assert d == ["quick: part q-old not shown"]
+
+
+def test_no_unit_data_waits_while_a_quick_job_deploys_its_own_stacks():
+    from obench.mc.publish import Publisher
+    camp = {"jobs": [{"id": "quick", "kind": "quick", "phase": "running", "parts": [],
+                      "stack_states": {"Q1": {"state": "deploying"}, "Q2": {"state": "preparing"}}}]}
+    assert Publisher.missing_units(Publisher.__new__(Publisher), camp, {}) == []
+    camp["jobs"][0]["stack_states"]["Q1"]["state"] = "idle"
+    assert Publisher.missing_units(Publisher.__new__(Publisher), camp, {}) == ["quick"]
