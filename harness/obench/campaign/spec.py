@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 import yaml
 
-KINDS = ("adopt", "sweep", "round", "tune", "tuned_round", "repro", "experiment")
+KINDS = ("adopt", "sweep", "round", "tune", "tuned_round", "repro", "experiment", "quick")
 STACK_KINDS = ("sweep", "round", "tuned_round", "repro", "experiment")
 
 

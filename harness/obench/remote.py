@@ -102,6 +102,8 @@ def main(argv=None) -> int:
     info = read_json(rd.p("run.json"))
     cat = catalog_mod.load()
     plan = plan_mod.load(info["plan"], cat, executor_types())
+    if (info.get("selection") or {}).get("tier"):
+        plan.tier = info["selection"]["tier"]
     env = load_env(a.env)
     env["remote_units"] = False                       # never chain to a third host
     sel = info.get("selection", {})

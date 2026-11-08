@@ -65,6 +65,7 @@ class Conductor:
         self.clocks = {}
         self.lock = threading.Lock()
         self.hooks = dict(DEFAULT_HOOKS, **(plan.doc.get("unit_hooks") or {}))
+        self.running = {}                    # unit -> {started, budget_s, step}: read by the progress writer
 
     # ---------------------------------------------------------------- setup
     def clock(self, lane):
@@ -83,6 +84,16 @@ class Conductor:
         e["system"] = system
         return e
 
+    def unit_budget(self, step):
+        """(budget_s, hard limit) of a unit: the test's `budget_s` times the plan's `budget_factor` (quick mode);
+        (None, None) when either is unset."""
+        b = step.test.params.get("budget_s")
+        f = self.plan.doc.get("budget_factor")
+        if not b or not f:
+            return (float(b) if b else None), None
+        scale = float(self.env.get("time_scale", 1.0))
+        return float(b) * scale, float(b) * float(f) * scale
+
     def write_header(self, steps):
         lock = {"plan": {"name": self.plan.name, "path": self.plan.path, "hash": self.plan.hash,
                          "tier": self.plan.tier, "tuning": self.plan.tuning},
@@ -94,7 +105,8 @@ class Conductor:
                 ds = dataset(self.env, tier)
                 lock["datasets"][tier] = {"manifest": ds.get("manifest_path"),
                                           "sha256": _sha(ds["manifest_path"]) if ds.get("manifest_path") and
-                                          os.path.exists(ds["manifest_path"]) else None}
+                                          os.path.exists(ds["manifest_path"]) else None,
+                                          "generator_version": (ds.get("manifest") or {}).get("version")}
             except KeyError:
                 lock["datasets"][tier] = None
         write_json(self.run.p("versions.lock.json"), lock)
@@ -145,6 +157,10 @@ class Conductor:
         client = client_for(self.env, step.round, system) if system != "both" else None
         ad = self.run.new_attempt(unit, {"test": step.test.id, "round": step.round, "system": system,
                                          "client": client, "prereq": step.prereq})
+        budget, limit = self.unit_budget(step)
+        with self.lock:
+            self.running[unit] = {"started": now_iso(), "t0": time.time(), "budget_s": budget, "step": step.key,
+                                  "rq": None}
         clk = env["_clock"]
         systems = ["os", "ch"] if system == "both" else [system]
         man = {"unit": unit, "test": step.test.id, "type": step.test.type, "phase": step.test.phase,
@@ -170,7 +186,9 @@ class Conductor:
                 t.start(env, ad)
                 tels.append(t)
             if host:
-                out = remote.exec_unit(self.env, host, self.run.root, self.run.id, step.key, unit, system, ad)
+                out = bounded(lambda: remote.exec_unit(self.env, host, self.run.root, self.run.id, step.key, unit,
+                                                       system, ad, timeout_s=(limit + 60) if limit else 6 * 3600),
+                              limit, budget)
                 result, remote_n = out.get("result") or {}, int(out.get("requests") or 0)
                 man["executed_on"] = host
                 if out.get("failed"):
@@ -178,7 +196,9 @@ class Conductor:
             else:
                 ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system,
                               unit=unit, ad=ad, clock=clk, rq=rq, client=client)
-                result = get_executor(step.test.type)(ctx) or {}
+                with self.lock:
+                    self.running[unit]["rq"] = rq
+                result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget)
         except Exception as e:  # noqa: BLE001  a failed unit is recorded, never fatal to the conductor
             status, err = "failed", "%s: %s" % (type(e).__name__, e)
             result = {"status": "error", "error": err, "traceback": traceback.format_exc()[-4000:]}
@@ -210,6 +230,8 @@ class Conductor:
             elif rs in ("error", "fail", "blocked") or blocking:
                 status = "invalid"
         self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs)
+        with self.lock:
+            self.running.pop(unit, None)
         self.run.event("unit_end", unit=unit, status=status, gates_failed=blocking)
         return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err}
 
@@ -361,6 +383,94 @@ class Conductor:
         return None
 
 
+class UnitOverBudget(RuntimeError):
+    pass
+
+
+def bounded(fn, limit, budget=None):
+    """fn() with a hard time limit: past `limit` seconds the unit fails (UnitOverBudget) and the conductor moves on;
+    the abandoned worker thread is a daemon and its results are discarded."""
+    if not limit:
+        return fn()
+    box = {}
+
+    def go():
+        try:
+            box["r"] = fn()
+        except BaseException as e:  # noqa: BLE001
+            box["e"] = e
+    t = threading.Thread(target=go, daemon=True, name="unit")
+    t.start()
+    t.join(limit)
+    if t.is_alive():
+        raise UnitOverBudget("unit exceeded %.0f s (budget %.0f s x factor): stopped" % (limit, budget or 0))
+    if "e" in box:
+        raise box["e"]
+    return box.get("r")
+
+
+class ProgressWriter:
+    """progress.json of a run (the engine/dashboard contract): written atomically every `every_s` seconds by a
+    low-priority daemon thread that only reads the conductor's unit table and the request counters, never on a
+    request or timer path. Unknown values are null."""
+
+    def __init__(self, cond, every_s: float = 10.0):
+        self.c, self.every = cond, every_s
+        self.ev = threading.Event()
+        self.th = threading.Thread(target=self.loop, daemon=True, name="progress")
+
+    def start(self):
+        self.th.start()
+
+    def stop(self):
+        self.ev.set()
+        self.th.join(timeout=5)
+        self.write()
+
+    def loop(self):
+        try:
+            os.nice(5)        # Linux: lowers this thread only (nice is per task)
+        except OSError:
+            pass
+        while not self.ev.wait(self.every):
+            try:
+                self.write()
+            except Exception:  # noqa: BLE001  progress is best effort, never fatal
+                pass
+
+    def doc(self) -> dict:
+        st = read_json(self.c.run.p("state.json"), {}) or {}
+        with self.c.lock:
+            run = {u: dict(v) for u, v in self.c.running.items()}
+        unit = sorted(run, key=lambda u: run[u]["t0"])[0] if run else None
+        cur = run.get(unit) or {}
+        rq = cur.get("rq")
+        rows = rq.rows if rq is not None else None
+        req = None
+        if rows is not None:
+            try:
+                req = len(rows)
+            except Exception:  # noqa: BLE001
+                req = None
+        eta = None
+        if cur.get("budget_s"):
+            eta = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cur["t0"] + cur["budget_s"]))
+        return {"schema": "obench-progress/1", "run": self.c.run.id, "written_at": now_iso(),
+                "conductor_pid": os.getpid(), "state": st.get("state"), "step": st.get("current"), "unit": unit,
+                "units_running": sorted(run), "unit_started_at": cur.get("started"), "phase_detail": None,
+                "counters": {"rows_done": None, "rows_total": None, "rows_per_s_60s": None, "requests_done": req,
+                             "requests_planned": None, "errors": None, "retries": None, "ambiguous": None,
+                             "p50_ms_60s": None, "p95_ms_60s": None, "p99_ms_60s": None, "client_cpu_pct": None,
+                             "lag_p99_ms": None},
+                "targets": [], "budget_s": cur.get("budget_s"), "eta_unit_at": eta,
+                "eta_basis": "unit budget from its start" if eta else None, "interim": True}
+
+    def write(self):
+        if not os.path.isdir(self.c.run.path):
+            return
+        write_json(self.c.run.p("progress.json"), self.doc())
+
+
 def run(plan, cat, env, sel: Selection, runs_dir: str, run_id: str | None = None, resume: bool = False,
         report: bool = True) -> dict:
     run_id = run_id or env.get("run_id") or new_run_id()
@@ -371,8 +481,15 @@ def run(plan, cat, env, sel: Selection, runs_dir: str, run_id: str | None = None
     if resume and rd.exists():
         info = read_json(rd.p("run.json"), {})
         sel = Selection(**info.get("selection", sel.__dict__))
+    if sel.tier:
+        plan.tier = sel.tier
     c = Conductor(plan, cat, env, rd, sel)
-    st = c.execute(build_steps(plan, sel), resume=resume and rd.exists(), report=report)
+    pw = ProgressWriter(c)
+    pw.start()
+    try:
+        st = c.execute(build_steps(plan, sel), resume=resume and rd.exists(), report=report)
+    finally:
+        pw.stop()
     return {"run_id": run_id, "state": st["state"], "path": rd.path, "halted": st.get("halted")}
 
 
@@ -390,6 +507,8 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None) -> dic
         env = load_env(info.get("env_path")) if info.get("env_path") else load_env("fake")
     sel = Selection(**info.get("selection", {}))
     sel.reuse_load = True
+    if sel.tier:
+        plan.tier = sel.tier
     target = None
     for s in build_steps(plan, Selection(**dict(info.get("selection", {}), reuse_load=False))):
         if unit in s.units():

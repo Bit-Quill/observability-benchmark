@@ -74,6 +74,10 @@ def _boot():
     return int(os.environ.get("OBENCH_BOOT", "10000"))
 
 
+
+QUICK_STAMP = ('<p class="note" style="font-weight:bold;border:2px solid #b00;padding:6px">QUICK MODE: functional '
+               'check, not for comparison</p>')
+
 class Report:
     def __init__(self, m: RunModel):
         self.m = m
@@ -532,6 +536,8 @@ class Report:
                   len(d.get("invalid_units", [])), d.get("reruns", 0)))]
         body = '<div class="kpis">' + "".join('<div class="kpi"><div class="v">%s</div><div class="l">%s</div></div>'
                                               % kv for kv in kp) + "</div>"
+        if str(m.lock.get("plan", {}).get("tuning", "")).startswith("quick"):
+            body = QUICK_STAMP + body
         body += ('<p class="note">Plan %s, tier %s, tuning %s. Results are specific to this benchmark, its data, '
                  'hardware and configuration.%s</p>' % (escape(m.lock.get("plan", {}).get("name", "")),
                                                         escape(str(m.lock.get("plan", {}).get("tier", ""))),
@@ -540,6 +546,8 @@ class Report:
         self.sections.insert(0, ("summary", "Summary", body))
         self.summary_lines = [
             "# Run %s: summary" % m.id, "",
+        ] + (["**QUICK MODE: functional check, not for comparison**", ""] if str(
+            m.lock.get("plan", {}).get("tuning", "")).startswith("quick") else []) + [
             "- State: %s" % m.state.get("state"),
             "- Plan: %s (tier %s, %s)%s" % (m.lock.get("plan", {}).get("name"), m.lock.get("plan", {}).get("tier"),
                                             m.lock.get("plan", {}).get("tuning"), "; SYNTHETIC (fake backend)" if m.synthetic else ""),
@@ -563,6 +571,8 @@ class Report:
         body = "".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in self.sections)
         banner = ('<div class="banner">SYNTHETIC DATA: this run used the fake backend. No number on this page is a '
                   'measurement.</div>' if self.m.synthetic else "")
+        if str(self.m.lock.get("plan", {}).get("tuning", "")).startswith("quick"):
+            banner += '<div class="banner">QUICK MODE: functional check, not for comparison</div>'
         return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
                 'content="width=device-width,initial-scale=1"><title>observability benchmark report %s</title>'
                 '<style>%s</style></head><body class="%s"><header class="top" id="top"><h1>OpenSearch Optimized engine '

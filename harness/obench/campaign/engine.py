@@ -148,6 +148,15 @@ class Engine:
     def stack_env(self, run: str) -> dict | None:
         p = self.stack_env_path(run)
         if not p.exists():
+            for sb in self.bind["stacks"].values():          # a leased stack: its owner's env, copied once
+                if sb.get("run_id") == run and sb.get("env_from") and Path(sb["env_from"]).exists():
+                    import shutil
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy(sb["env_from"], p)
+                    kh = Path(sb["env_from"]).parent / "known_hosts"
+                    if kh.exists():
+                        shutil.copy(kh, p.parent / "known_hosts")
+        if not p.exists():
             return None
         e = json.loads(p.read_text())
         e["ssh"]["key_file"] = str(Path(self.bind["key_dir"]) / ("obench-%s.pem" % e["run_id"]))
@@ -396,10 +405,34 @@ class Engine:
             from .status import build as build_status
             build_status(self)
             self.save()
-            if once or all(self.state["jobs"][j.id]["phase"] in TERMINAL for j in self.spec.jobs):
+            try:
+                from . import registry
+                registry.upsert(self)
+            except Exception as e:  # noqa: BLE001  the registry is for the dashboard; never stops the engine
+                self.log("registry: %s" % e)
+            try:
+                from . import commands
+                commands.poll(self)
+            except Exception as e:  # noqa: BLE001
+                self.log("commands: %s" % e)
+            persistent = bool(self.bind.get("persistent"))
+            if once or (not persistent and all(self.state["jobs"][j.id]["phase"] in TERMINAL
+                                               for j in self.spec.jobs)):
                 self.save(upload=True)
                 return
             time.sleep(max(5.0, poll_s - (now() - t0)))
+
+    def leased_away(self, job) -> dict | None:
+        """The registry lease of this job's stack to another campaign (the owner does nothing on it meanwhile)."""
+        run = (self.bind["stacks"].get(job.stack) or {}).get("run_id")
+        try:
+            from . import registry
+            for le in registry.read(self).get("leases") or []:
+                if le.get("stack") == run and le.get("leased_to") != self.spec.name:
+                    return le
+        except Exception:  # noqa: BLE001
+            return None
+        return None
 
     def hold_of(self, jid: str) -> dict | None:
         """Operator hold: the newest of the signals hold-<job>@<tag> / hold-all@<tag> and release-<job>@<tag> /
@@ -455,6 +488,13 @@ class Engine:
                 return
         elif js.pop("held", None):
             self.event(job.id, "released", "%s released" % job.id)
+        if job.kind == "quick":
+            from .quick import step_quick
+            return step_quick(self, job, js)
+        lease = self.leased_away(job)
+        if lease:
+            js["note"] = "stack %s leased to %s since %s" % (lease["stack"], lease["leased_to"], lease["since"])
+            return
         if js["phase"] in TERMINAL:
             return
         if job.kind == "adopt":
@@ -1086,7 +1126,8 @@ class Engine:
         missing = []
         for t, pfx in self.spec.doc["dataset"]["tiers"].items():
             r = self.aws(js["account"]).exists("s3api", "head-object", "--bucket", a["data_bucket"], "--key",
-                                               pfx.rstrip("/") + "/_READY")
+                                               pfx.rstrip("/") + "/" + self.spec.doc["dataset"].get(
+                                                   "ready_marker", "_READY"))
             if not r:
                 missing.append(t)
         if missing:
@@ -1255,8 +1296,9 @@ class Engine:
         a = self.acct(js["account"])
         tiers = " ".join("--tier %s=%s" % (t, p) for t, p in ds["tiers"].items())
         cli_b = env["clients"][1]["private_dns"] if len(env["clients"]) > 1 else ""
+        pins = dict(ds.get("pins") or {ds["tier"]: ds["manifest_sha256"]})
         script = PREP_SCRIPT.format(run=env["run_id"], bucket=a["bucket"], tiers=tiers, hash=h,
-                                    pinned=ds["manifest_sha256"], tier=ds["tier"], cli_b=cli_b,
+                                    pins=" ".join("%s=%s" % kv for kv in sorted(pins.items())), cli_b=cli_b,
                                     tb=tb.name)
         sp = self.home / "stacks" / env["run_id"] / "prep.sh"
         sp.write_text(script)
@@ -1511,7 +1553,7 @@ class Engine:
         st = self.bind.get("status_s3")
         if not st:
             return
-        for f in ("campaign-status.json", "index.html"):
+        for f in ("campaign-status.json", "index.html", "audit.json"):
             p = self.home / "www" / f
             if p.exists():
                 subprocess.run(["aws", "s3", "cp", str(p), st + f, "--only-show-errors", "--sse", "AES256"],
@@ -1566,8 +1608,10 @@ sudo mkdir -p /opt/obench/data && sudo chown ubuntu:ubuntu /opt/obench/data
 t0=$(date +%s)
 $PY -m obench.prepare --env ~/run/env.json --out ~/run/env-run.json --dest /opt/obench/data {tiers} || fail "dataset fetch/verify"
 echo "fetch seconds=$(( $(date +%s) - t0 ))"
-M=$(sha256sum /opt/obench/data/{tier}/manifest.json | cut -d' ' -f1)
-[ "$M" = "{pinned}" ] || fail "manifest sha256 $M != pinned"
+for TP in {pins}; do
+  M=$(sha256sum /opt/obench/data/${{TP%%=*}}/manifest.json | cut -d' ' -f1)
+  [ "$M" = "${{TP#*=}}" ] || fail "manifest sha256 of ${{TP%%=*}} $M != pinned"
+done
 $PY - <<'P'
 import json, os
 p = os.path.expanduser("~/run/env-run.json")
@@ -1583,8 +1627,10 @@ if [ -n "$B" ]; then
   rsync -a -e "ssh $O" /opt/obench/data/ ubuntu@$B:/opt/obench/data/ || fail push-data
   HB=$(ssh $O ubuntu@$B "python3 /home/ubuntu/obench/tools/treehash.py /home/ubuntu/obench" | cut -d' ' -f1)
   [ "$HB" = "{hash}" ] || fail "tree hash cli-b $HB != {hash}"
-  MB=$(ssh $O ubuntu@$B "sha256sum /opt/obench/data/{tier}/manifest.json" | cut -d' ' -f1)
-  [ "$MB" = "{pinned}" ] || fail "cli-b manifest $MB"
+  for TP in {pins}; do
+    MB=$(ssh $O ubuntu@$B "sha256sum /opt/obench/data/${{TP%%=*}}/manifest.json" | cut -d' ' -f1)
+    [ "$MB" = "${{TP#*=}}" ] || fail "cli-b manifest of ${{TP%%=*}} $MB"
+  done
 fi
 echo "PREP=ok code $HA" > ~/camp/prep.done
 }} >> ~/camp/prep.log 2>&1

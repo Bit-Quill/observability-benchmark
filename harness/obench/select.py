@@ -21,13 +21,14 @@ class Selection:
     reuse_load: bool = False
     include_optional: bool = False
     round_index: int | None = None
+    tier: str | None = None                  # dataset tier override (--tier); recorded in run.json
 
     @classmethod
     def from_args(cls, only=None, query=None, system=None, round_no=None, reuse_load=False, include_optional=False,
-                  round_index=None):
+                  round_index=None, tier=None):
         split = lambda s: [x.strip() for x in (s or "").split(",") if x.strip()]
         return cls(only=split(only), queries=split(query), system=system, round=round_no, reuse_load=reuse_load,
-                   include_optional=include_optional, round_index=round_index)
+                   include_optional=include_optional, round_index=round_index, tier=tier)
 
 
 @dataclass
