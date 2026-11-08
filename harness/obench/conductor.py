@@ -25,6 +25,7 @@ from .drivers import get as get_executor
 from .drivers.common import UnitCtx
 from .rundir import RunDir, Requests, now_iso, read_json, write_json
 from .select import Selection, build_steps, client_for
+from .unitlive import LiveWriter, UnitLive
 
 STATE_OF_PHASE = {"qualify": "qualifying", "compat": "compat", "pre_load": "loading", "load": "loading",
                   "validate": "validating", "measure": "measuring"}
@@ -180,8 +181,11 @@ class Conductor:
         self.run.event("unit_start", unit=unit, attempt_dir=ad)
         rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
                       spill_rows=int(self.env.get("spill_rows", 100_000)))
+        live = UnitLive(rq, clk, ad)
         result, status, err = {}, "done", None
         host = remote.remote_host(self.env, client) if system != "both" else None
+        with self.lock:
+            self.running[unit].update(live=live, remote_host=host, ad=ad)
         remote_n = 0
         tels = []
         try:
@@ -204,7 +208,7 @@ class Conductor:
                     status, err = "failed", result.get("error")
             else:
                 ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system,
-                              unit=unit, ad=ad, clock=clk, rq=rq, client=client)
+                              unit=unit, ad=ad, clock=clk, rq=rq, client=client, live=live)
                 with self.lock:
                     self.running[unit]["rq"] = rq
                 result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget)
@@ -251,10 +255,12 @@ class Conductor:
         rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
                       spill_rows=int(self.env.get("spill_rows", 100_000)))
         failed = False
+        live = UnitLive(rq, env["_clock"], ad)
         try:
             ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system, unit=unit,
-                          ad=ad, clock=env["_clock"], rq=rq, client=client)
-            result = get_executor(step.test.type)(ctx) or {}
+                          ad=ad, clock=env["_clock"], rq=rq, client=client, live=live)
+            with LiveWriter(live, os.path.join(ad, "live.json")):      # read by the conductor's progress writer
+                result = get_executor(step.test.type)(ctx) or {}
         except Exception as e:  # noqa: BLE001
             failed = True
             result = {"status": "error", "error": "%s: %s" % (type(e).__name__, e),
@@ -453,26 +459,40 @@ class ProgressWriter:
             run = {u: dict(v) for u, v in self.c.running.items()}
         unit = sorted(run, key=lambda u: run[u]["t0"])[0] if run else None
         cur = run.get(unit) or {}
-        rq = cur.get("rq")
-        rows = rq.rows if rq is not None else None
-        req = None
-        if rows is not None:
-            try:
-                req = len(rows)
-            except Exception:  # noqa: BLE001
-                req = None
+        counters = self.counters(cur)
         eta = None
         if cur.get("budget_s"):
             eta = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cur["t0"] + cur["budget_s"]))
         return {"schema": "obench-progress/1", "run": self.c.run.id, "written_at": now_iso(),
                 "conductor_pid": os.getpid(), "state": st.get("state"), "step": st.get("current"), "unit": unit,
                 "units_running": sorted(run), "unit_started_at": cur.get("started"), "phase_detail": None,
-                "counters": {"rows_done": None, "rows_total": None, "rows_per_s_60s": None, "requests_done": req,
-                             "requests_planned": None, "errors": None, "retries": None, "ambiguous": None,
-                             "p50_ms_60s": None, "p95_ms_60s": None, "p99_ms_60s": None, "client_cpu_pct": None,
-                             "lag_p99_ms": None},
+                "counters": counters, "counters_source": cur.get("_source"),
                 "targets": [], "budget_s": cur.get("budget_s"), "eta_unit_at": eta,
                 "eta_basis": "unit budget from its start" if eta else None, "interim": True}
+
+    def counters(self, cur: dict) -> dict:
+        """The running unit's live counters: its UnitLive here, or the live.json its executor writes on the other
+        client (one ssh read per write)."""
+        from .unitlive import empty
+        host, ad = cur.get("remote_host"), cur.get("ad")
+        if host and ad:
+            cur["_source"] = "remote %s" % host
+            try:
+                user = (self.c.env.get("ssh") or {}).get("user", "ubuntu")
+                r = subprocess.run(["ssh", *remote._ssh_opts(self.c.env), "%s@%s" % (user, host),
+                                    "cat %s/live.json" % shlex.quote(ad)], capture_output=True, text=True, timeout=8)
+                d = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else {}
+                return {k: d.get(k) for k in empty()}
+            except Exception:  # noqa: BLE001
+                return empty()
+        lv = cur.get("live")
+        if lv is None:
+            return empty()
+        cur["_source"] = "local"
+        try:
+            return lv.snapshot()
+        except Exception:  # noqa: BLE001  progress is best effort
+            return empty()
 
     def write(self):
         if not os.path.isdir(self.c.run.path):
