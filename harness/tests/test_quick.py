@@ -208,3 +208,20 @@ def test_progress_doc_has_contract_fields(tmp_path):
         assert k in d
     assert d["schema"] == "obench-progress/1" and d["unit"] == "r1-TC-SER-01-os" and d["eta_unit_at"]
     assert d["counters"]["rows_done"] is None
+
+
+def test_start_campaign_starts_a_new_run_after_done(qeng):
+    j = qeng.spec.job("quick")
+    js = qeng.state["jobs"]["quick"]
+    qeng.remote = {"prep.done": "PREP=ok code abc"}
+    qeng.step(j)
+    qeng.set_phase("quick", "done", "x")
+    js["parts"] = {"c1": {"id": "xs-g0", "n": 1}}
+    js["seq"] = 4
+    assert commands.handle(qeng, _cmd("start-campaign", "quick-v1"), "local") == "applied"
+    assert js["phase"] == "pending" and len(js["previous_runs"]) == 1 and not js.get("parts")
+    qeng.step(j)
+    assert js["phase"] == "running"
+    q = quick.partitions(_plan(), ["XS", "S"], 2, qualify_once=True)
+    s_tests = set().union(*[set(g["tests"]) for g in q if g["tier"] == "S"])
+    assert "TC-ENV-01" not in s_tests and "COMPAT" in s_tests

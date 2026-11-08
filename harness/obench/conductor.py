@@ -88,6 +88,8 @@ class Conductor:
         """(budget_s, hard limit) of a unit: the test's `budget_s` times the plan's `budget_factor` (quick mode);
         (None, None) when either is unset."""
         b = step.test.params.get("budget_s")
+        if isinstance(b, dict):                     # per tier: {XS: 60, S: 420}
+            b = b.get(self.plan.tier) or max(b.values())
         f = self.plan.doc.get("budget_factor")
         if not b or not f:
             return (float(b) if b else None), None
