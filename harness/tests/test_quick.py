@@ -268,3 +268,20 @@ def test_start_campaign_starts_a_new_run_after_done(qeng):
     q = quick.partitions(_plan(), ["XS", "S"], 2, qualify_once=True)
     s_tests = set().union(*[set(g["tests"]) for g in q if g["tier"] == "S"])
     assert "TC-ENV-01" not in s_tests and "COMPAT" in s_tests
+
+
+def test_datascan_after_prep_alerts_on_old_data(qeng):
+    j = qeng.spec.job("quick")
+    js = qeng.state["jobs"]["quick"]
+    scan = {"at": "t", "os": {"obench-logs-r1": {"docs": 5, "known_hits": 5}}, "ch": {}, "old": ["obench-logs-r1"],
+            "errors": []}
+    qeng.remote = {"prep.done": "PREP=ok code abc", "obench.campaign.datascan": json.dumps(scan)}
+    for _ in range(3):
+        qeng.step(j)
+    st = js["stacks"]["A"]
+    assert st["datascan"]["old"] == ["obench-logs-r1"] and st["datascan"]["os_indexes"] == 1
+    ev = [e for e in qeng.state["events"] if e["kind"] == "old_data"]
+    assert ev and ev[0]["level"] == "alert" and "obench-logs-r1" in ev[0]["text"]
+    kf = qeng.home / "stacks" / "ra" / "known-accounts.txt"
+    assert oct(kf.stat().st_mode & 0o777) == "0o600"
+    assert not any("known-accounts" in c and "--known-file" not in c and "rm -f" not in c for c in qeng.ssh_log)
