@@ -61,6 +61,29 @@ def _copy_tree(src: str, dst: str, known) -> None:
                 shutil.copy2(s, d)
 
 
+def _reannotate(unit_dir: str) -> None:
+    """The saturation evidence (D-75) evaluated again with this tree's rule, as the renderer evaluates the gates
+    again: the copy in the merged report follows the current rule; the unit's own result.json is unchanged."""
+    from .. import saturation
+    um = read_json(os.path.join(unit_dir, "manifest.json"), {}) or {}
+    cur = um.get("current") or len(um.get("attempts") or [])
+    ad = os.path.join(unit_dir, "a%d" % cur) if cur else None
+    if not ad or not os.path.isdir(ad):
+        return
+    man = read_json(os.path.join(ad, "manifest.json"), {}) or {}
+    if man.get("type") not in saturation.SAT_TYPES or man.get("system") not in ("os", "ch"):
+        return
+    res = read_json(os.path.join(ad, "result.json"))
+    if not isinstance(res, dict):
+        return
+    try:
+        res = saturation.annotate(ad, man["system"], res)
+        res["saturation_rule"] = "re-evaluated at merge"
+        write_json(os.path.join(ad, "result.json"), res)
+    except Exception:  # noqa: BLE001  the unit's own evidence stays
+        pass
+
+
 def merge(out: str, tier: str, groups: list, plan_path: str | None = None, plan_order: list | None = None,
           known=()) -> dict:
     """groups: [{id, stack, conductor_run, run_dir, started?, ended?, exit?}] in priority order."""
@@ -106,6 +129,7 @@ def merge(out: str, tier: str, groups: list, plan_path: str | None = None, plan_
                     origins[u].setdefault("also", []).append(rec)
     for u, s in src_of.items():
         _copy_tree(os.path.join(s["run_dir"], u), os.path.join(out, u), known)
+        _reannotate(os.path.join(out, u))
     # run-level evidence directories (compat/ baselines, env/ audit): the first group's copy of each
     for g in groups:
         for n in sorted(os.listdir(g["run_dir"])):

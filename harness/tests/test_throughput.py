@@ -71,6 +71,13 @@ def test_saturation_verdict():
     assert v["label"] == "not saturated: client limit"
     v = verdict([_st("a", 100, 200), _st("b", 200, 300, ach=150)], "a", 1000, 0.001, 5)
     assert v["saturated"] and v["stop_reason"] == "throughput"
+    # quick run 11, OS-OPT probe: every in-flight slot taken and the search queue full; the lag is backpressure
+    hi = dict(_st("p5", 1600, 19820, lag=7588, cpu=72.9, ccpu=4.4), max_inflight=1034, inflight_cap=1034,
+              os_search_queue_max=926, os_search_rejected=0)
+    v = verdict([_st("p4", 800, 169, cpu=75.9), hi], "p4", 1000, 0.01, 5)
+    assert v["saturated"] and v["stop_reason"] == "slo,thread_pool" and v["step_above_inflight_cap_hit"]
+    v = verdict([_st("p4", 800, 169), dict(hi, max_inflight=500)], "p4", 1000, 0.01, 5)
+    assert v["label"] == "not saturated: client limit"
 
 
 @pytest.fixture(scope="module")
