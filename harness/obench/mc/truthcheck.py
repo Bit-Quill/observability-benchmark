@@ -129,9 +129,14 @@ def check(bindings, url, sid, region, out, user="obench", pw=None):
         poll = float(c.get("poll_s") or 60)
         rec = {"campaign": c["id"], "checked_at": iso()}
         try:
-            shown = fetch("%sapi/%s/campaign" % (url, c["id"]), user, pw)
+            try:
+                shown = fetch("%sapi/%s/campaign" % (url, c["id"]), user, pw)
+            except Exception:  # noqa: BLE001  one retry: a single edge error is not a dashboard outage
+                time.sleep(5)
+                shown = fetch("%sapi/%s/campaign" % (url, c["id"]), user, pw)
         except Exception as e:  # noqa: BLE001  an unreachable dashboard is a failed check, not a pass
-            rec.update(ok=False, problems=["dashboard not readable: %s" % type(e).__name__])
+            rec.update(ok=False, problems=["dashboard not readable: %s %s" % (type(e).__name__,
+                                                                             getattr(e, "code", "") or "")])
             shown = None
         if shown is not None:
             diffs = compare(shown, status, state, fetch_text_fn(url, user, pw))
