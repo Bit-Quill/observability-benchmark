@@ -57,6 +57,18 @@ def test_pending_chains_after_dependencies_and_halted_has_none():
     assert t is None and "no ETA" in basis
 
 
+def test_start_after_terminal_dependency_that_stopped_is_met():
+    """A tune job that starts once the rehearsal has ended: a halted rehearsal is an end, not a missing ETA."""
+    reh = view(id="rehearsal")
+    tune = S.job_view({"id": "tune", "kind": "tune", "estimate_h": 22, "needs": ["rehearsal"],
+                       "params": {"start_after_terminal": ["rehearsal"]}})
+    etas = {"rehearsal": S.eta(reh, {"phase": "halted"}, NOW, {})}
+    t, basis = S.eta(tune, {"phase": "preparing"}, NOW, etas)
+    assert t == NOW + 22 * H and "after rehearsal" in basis
+    other = S.job_view({"id": "x", "kind": "round", "estimate_h": 20, "needs": ["rehearsal"]})
+    assert S.eta(other, {"phase": "pending"}, NOW, etas)[0] is None     # a plain dependency still blocks
+
+
 def test_critical_path():
     vs = [view(id="a"), S.job_view({"id": "b", "kind": "repro", "estimate_h": 5, "needs": ["a"]}), view(id="c")]
     etas = {"a": (NOW + 10 * H, "x"), "b": (NOW + 16 * H, "y"), "c": (NOW + 12 * H, "z")}

@@ -490,6 +490,8 @@ class Engine:
                 js["note"] = "held: %s" % h["reason"]
                 return
         elif js.pop("held", None):
+            if str(js.get("note") or "").startswith("held: "):
+                js["note"] = ""                   # the hold's note is not the job's state any more
             self.event(job.id, "released", "%s released" % job.id)
         if job.kind == "quick":
             from .quick import step_quick
