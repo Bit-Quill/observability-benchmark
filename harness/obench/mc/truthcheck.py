@@ -111,6 +111,9 @@ def compare(shown: dict, status: dict, state: dict, fetch_text=None, now=None) -
         if ephase and j.get("phase") != ephase and started is not None and started < NEW_PART_GRACE_S and \
                 ephase in ("running", "pending"):
             continue                  # a run started since the last publish (quick start-campaign): not a mismatch yet
+        changed = _age_s(eng.get("phase_since") or es.get("phase_since"), now)
+        if ephase and j.get("phase") != ephase and changed is not None and changed < NEW_PART_GRACE_S:
+            continue                  # the engine changed phase since the last publish (qf5: reporting -> tearing_down)
         if ephase and j.get("phase") != ephase:
             out.append("%s: phase shown %s, engine %s" % (j["id"], j.get("phase"), ephase))
             continue
