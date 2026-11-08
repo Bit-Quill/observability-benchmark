@@ -51,8 +51,19 @@ def fetch(url, user, pw):
         return json.loads(r.read())
 
 
-def compare(shown: dict, status: dict, state: dict, fetch_text=None) -> list:
+NEW_PART_GRACE_S = 180     # a group started this recently may not be published yet (engine poll + publisher cycle)
+
+
+def _age_s(ts, now):
+    try:
+        return now - calendar.timegm(time.strptime(str(ts)[:19], "%Y-%m-%dT%H:%M:%S"))
+    except (TypeError, ValueError):
+        return None
+
+
+def compare(shown: dict, status: dict, state: dict, fetch_text=None, now=None) -> list:
     """Differences between the dashboard's campaign document and the engine's own files."""
+    now = time.time() if now is None else now
     out = []
     rs = shown.get("report_status") or {}
     if rs.get("state") == "failed":
@@ -83,6 +94,9 @@ def compare(shown: dict, status: dict, state: dict, fetch_text=None) -> list:
             for p in eparts:
                 sp = shown_parts.get(p.get("conductor_run"))
                 if sp is None:
+                    age = _age_s(p.get("started"), now)
+                    if age is not None and age < NEW_PART_GRACE_S:
+                        continue          # started since the last publish: not a mismatch yet (quick run starts)
                     out.append("%s: part %s not shown" % (j["id"], p.get("conductor_run")))
                     continue
                 units = p.get("units") or []
