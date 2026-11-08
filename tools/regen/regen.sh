@@ -6,7 +6,9 @@
 #   PREBUILT=0   skip step 4 (the pre-built bodies are rebuilt when they are needed);
 #   REUSE=1      keep the stored seed tables and the generated tiers already in ~/regen (a dataset is reused only if
 #                its manifest.json and gen-report.json exist) and start at the first missing step: a rerun after a
-#                failed check does not repeat the capture, the seed or the generation.
+#                failed check does not repeat the capture, the seed or the generation;
+#   SEED=repo    start from the committed seed tables (generator/seed/v3/<capture>/, checked against their SHA256SUMS)
+#                instead of the stored captures: steps 1-2 are skipped and nothing is read from PILOT_BUCKET.
 # Expects the repository tree in ~/obench. Steps, each logged to ~/regen/regen.log:
 #   1. scrub the captures (obgen scrub-capture) and store the scrubbed captures under capture/v3/;
 #   2. seed tables from the scrubbed captures (u200: tiers XS, S, M; u50: the G-15 sample) under seed/v3/;
@@ -17,7 +19,7 @@
 # Done file ~/regen/regen.done: EXIT=0 or EXIT=<step>.
 set -uo pipefail
 B=$1; PB=$2; W=$3
-PREBUILT=${PREBUILT:-1}; REUSE=${REUSE:-0}
+PREBUILT=${PREBUILT:-1}; REUSE=${REUSE:-0}; SEED=${SEED:-capture}
 R=~/regen; mkdir -p $R; L=$R/regen.log; D=$R/regen.done; rm -f $D
 PY=~/venv/bin/python
 fail() { echo "EXIT=$1" > $D; echo "FAILED $1 $(date -u +%FT%TZ)" >> $L; exit 1; }
@@ -49,6 +51,11 @@ upload_ds() {   # upload_ds LOCAL_DIR S3_URI
 echo "start $(date -u +%FT%TZ) workers $W"
 cd ~/obench/generator || fail cd
 for c in u200 u50; do
+  if [ "$SEED" = repo ]; then
+    (cd ~/obench/generator/seed/v3/$c && sha256sum -c --quiet SHA256SUMS) || fail seed-sums-$c
+    mkdir -p $R/seed/$c && cp ~/obench/generator/seed/v3/$c/seed_* $R/seed/$c/ || fail seed-copy-$c
+    echo "seed $c from the repository"; continue
+  fi
   if [ "$REUSE" = 1 ] && [ -f $R/seed/$c/seed_meta.json ]; then echo "seed $c reused"; continue; fi
   mkdir -p $R/raw/$c $R/cap/$c
   aws s3 cp --only-show-errors s3://$PB/capture/capture-$c.tar.zst $R/raw/ || fail fetch-$c
