@@ -54,3 +54,16 @@ test_overrides:
   TC-SOAK-01: {params: {duration_s: 60, window_s: 20, budget_s: 90}}
   TC-LIM-01: {params: {windows: [1h], budget_s: 25}}
   TC-CAP-01: {params: {budget_s: 25}}
+  SAT-PROBE: {params: {start_rps: 50, steps: 6, warmup_s: 3, measure_s: 8, budget_s: 150, quick_tiers: [S]}}
+# D-71 throughput tests, shortened: one write level, one source sweep each, short holds and two peak steps
+tests:
+  - {id: TC-CON-05, title: Read sweep under ingest M-MIX, type: sweep_ingest, queries: mix:M-MIX,
+     params: {mix: M-MIX, levels: [50], ingest_from: TC-ING-01, capacity_from: TC-CON-03, steps_pct: [25, 100, 150],
+              warmup_s: 5, measure_s: 15, knee_repeats: 1, lead_s: 10, ingest_tolerance: 0.05, timeout_s: 15,
+              workers: 256, lateness_ms: 5, budget_s: 120}}
+  - {id: TC-HOLD-01, title: Hold at the knee, type: hold, queries: [mix:M-SRE],
+     params: {of: [TC-CON-01], rate_from: TC-CON-01, hold_s: 40, window_s: 20, warmup_s: 5, step_downs: 1,
+              timeout_s: 15, workers: 256, lateness_ms: 5, budget_s: 120}}
+  - {id: TC-PEAK-01, title: SLO-free peak, type: peak, queries: [mix:M-SRE],
+     params: {of: [TC-CON-01], rate_from: TC-CON-01, from_pct: 150, step_pct: 25, max_steps: 2, warmup_s: 5,
+              measure_s: 15, timeout_s: 15, workers: 1024, lateness_ms: 5, budget_s: 80}}

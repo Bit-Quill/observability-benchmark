@@ -30,6 +30,10 @@ dataset:
     XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro,    # G-15 template re-test (COMPAT)
                        manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
 
+# D-71: every round, the reproduction round and both tuned rounds run the throughput plan after their own plan, on the
+# same stack and load, before archive and teardown; about 4 h per round (added to each job's estimate)
+post_plan: {plan: plans/throughput.yaml, kinds: [round, repro, tuned_round], estimate_h: 4}
+
 jobs:
   # full-size rehearsal of round 1 on a stack that was already running the headline plan; not scored
   - id: rehearsal
