@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Quick mode (D-73): every test case of the headline plan, one round, about a minute per test, on any tier given with
 # `--tier` (XS or S). A functional check of the whole framework, never a comparison: every report page says so.
-# `budget_s` is each test's time budget; a unit that runs longer than `budget_factor` x its budget fails and the run
-# continues. Gates that need full-size data are reported as not applicable (quick_na below).
+# `budget_s` is each test's time budget (one value, or one per tier); a unit that runs longer than `budget_factor` x
+# its budget fails and the run continues. The budgets are the durations measured in the first quick run, rounded up.
+# Gates that need full-size data are reported as not applicable (quick_na below).
 schema: obench-plan/1
 extends: smoke-S.yaml
 name: quick
@@ -17,36 +18,36 @@ quick_na:
   TC-SCL-02: tier L step, optional
 defaults:
   serial: {timeout_s: 30, warmup: 1, min_iter: 2, max_iter: 2, max_s: 20, shuffle: true}
-  sweep: {timeout_s: 15, warmup_s: 5, measure_s: 15, steps_pct: [25, 100, 150], knee_repeats: 1, workers: 64,
+  sweep: {timeout_s: 15, warmup_s: 5, measure_s: 15, steps_pct: [25, 100, 150], knee_repeats: 1, workers: 256,
           capacity: {from: TC-SER-01, workers: 16}, max_error_rate: 0.001, lateness_ms: 5, max_lower_steps: 1,
           refine_steps: 0}
   dashboard: {timeout_s: 20, refresh_s: 10, warmup_s: 5, measure_s: 20}
   alerts: {timeout_s: 20, period_s: 30, warmup_s: 5, measure_s: 20, window: 15m}
 test_overrides:
   TC-ENV-01: {params: {budget_s: 30}}
-  TC-ENV-02: {params: {seconds: 5, budget_s: 40}}
+  TC-ENV-02: {params: {seconds: 5, budget_s: 60}}
   TC-ENV-03: {params: {seconds: 5, budget_s: 40}}
-  TC-ENV-04: {params: {max_moves: 0, budget_s: 60}}
-  TC-CAL-01: {params: {noops: 100, cross_iters: 10, budget_s: 60}}
-  COMPAT: {params: {g15_dataset: datasets/v3/XS/42, budget_s: 120}}
-  TC-SCL-01: {params: {load_tier: S, max_iter: 1, min_iter: 1, warmup: 0, budget_s: 300, quick_tiers: [XS]}}
-  TC-ING-01: {params: {budget_s: 300}}
-  TC-STO-01: {params: {budget_s: 30}}
-  TC-VAL-01: {params: {literal_sets: 1, budget_s: 180}}
-  TC-SER-02: {params: {budget_s: 120}}
-  TC-SER-01: {params: {budget_s: 120}}
-  TC-AA-01: {params: {budget_s: 60}}
+  TC-ENV-04: {params: {max_moves: 0, budget_s: 90}}
+  TC-CAL-01: {params: {noops: 100, cross_iters: 10, budget_s: 30}}
+  COMPAT: {params: {g15_dataset: datasets/v3/XS/42, budget_s: 100}}
+  TC-SCL-01: {params: {load_tier: S, max_iter: 1, min_iter: 1, warmup: 0, budget_s: 400, quick_tiers: [XS]}}
+  TC-ING-01: {params: {budget_s: {XS: 60, S: 420}}}
+  TC-STO-01: {params: {budget_s: 20}}
+  TC-VAL-01: {params: {literal_sets: 1, budget_s: 40}}
+  TC-SER-02: {params: {budget_s: 30}}
+  TC-SER-01: {params: {budget_s: 40}}
+  TC-AA-01: {params: {budget_s: 30}}
   TC-SER-03: {params: {budget_s: 30}}
-  TC-CON-01: {params: {budget_s: 120}}
-  TC-CON-02: {params: {budget_s: 120}}
-  TC-CON-03: {params: {budget_s: 120}}
-  TC-CON-04: {params: {budget_s: 120}}
+  TC-CON-01: {params: {budget_s: 140}}
+  TC-CON-02: {params: {budget_s: 150}}
+  TC-CON-03: {params: {budget_s: 140}}
+  TC-CON-04: {params: {budget_s: 130}}
   TC-MIX-01: {params: {warmup_s: 5, measure_s: 20, budget_s: 60}}
-  TC-FRS-01: {params: {duration_s: 20, give_up_s: 60, budget_s: 120}}
-  TC-DSH-01: {params: {users: [2, 5], extend_until_fail: false, budget_s: 120}}
-  TC-ALR-01: {params: {rules: [25, 100], budget_s: 120}}
-  TC-WIN-01: {params: {windows: [15m, 1h], warmup: 0, iters: 1, budget_s: 60}}
-  TC-ISO-01: {params: {streams: [0, 1], measure_s: 15, warmup_s: 5, budget_s: 90}}
-  TC-SOAK-01: {params: {duration_s: 60, window_s: 20, budget_s: 120}}
-  TC-LIM-01: {params: {windows: [1h], budget_s: 60}}
-  TC-CAP-01: {params: {budget_s: 120}}
+  TC-FRS-01: {params: {duration_s: 20, give_up_s: 60, budget_s: 50}}
+  TC-DSH-01: {params: {users: [2, 5], extend_until_fail: false, budget_s: 90}}
+  TC-ALR-01: {params: {rules: [25, 100], budget_s: 150}}
+  TC-WIN-01: {params: {windows: [15m, 1h], warmup: 0, iters: 1, budget_s: 20}}
+  TC-ISO-01: {params: {streams: [0, 1], measure_s: 15, warmup_s: 5, budget_s: 65}}
+  TC-SOAK-01: {params: {duration_s: 60, window_s: 20, budget_s: 90}}
+  TC-LIM-01: {params: {windows: [1h], budget_s: 25}}
+  TC-CAP-01: {params: {budget_s: 25}}
