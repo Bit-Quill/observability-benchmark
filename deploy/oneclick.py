@@ -156,7 +156,10 @@ class Env:
 
     def stack_names(self):
         spec = yaml.safe_load(open(ROOT / self.a.spec))
-        return sorted({j["stack"] for j in spec["jobs"]})
+        # a quick job's own stacks (params.stacks with params.deploy) are stacks of the campaign too
+        return sorted({j["stack"] for j in spec["jobs"]} |
+                      {s for j in spec["jobs"] if (j.get("params") or {}).get("deploy")
+                       for s in (j.get("params") or {}).get("stacks") or []})
 
     def up(self):
         spec = yaml.safe_load(open(ROOT / self.a.spec))
