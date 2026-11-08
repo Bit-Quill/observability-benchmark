@@ -2,6 +2,7 @@
 """Quick mode (D-73): tier override, partitions, the quick job on leased stacks, registry and leases, the command
 queue, unit budgets and progress.json."""
 import json
+import os
 import time
 from pathlib import Path
 
@@ -36,7 +37,8 @@ def test_partitions_closed_packed_and_interleaved():
     q = quick.partitions(p, ["XS", "S"], 2)
     assert [x["tier"] for x in q][:2] == ["XS", "S"]
     deps = quick.deps_of(p)
-    assert "TC-SER-01" in deps["TC-CON-02"] and {"TC-ING-01", "TC-CON-01"} <= deps["TC-MIX-01"]
+    assert not deps["TC-CON-02"]           # quick sweeps use a fixed capacity (aa75683), no TC-SER-01 read
+    assert {"TC-ING-01", "TC-CON-01"} <= deps["TC-MIX-01"]
     for tier in ("XS", "S"):
         groups = [x for x in q if x["tier"] == tier]
         assert len(groups) == 2
@@ -70,6 +72,8 @@ def qeng(tmp_path):
     bp = tmp_path / "qb.yaml"
     bp.write_text(yaml.safe_dump(b))
     e = FakeEngine(str(QSPEC), str(bp), log=lambda m: None)
+    e.launched = []
+    e.launch_report = lambda cmd, cwd, log: (e.launched.append(cmd), os.getpid())[1]
     return e
 
 
@@ -110,15 +114,29 @@ def test_quick_job_leases_runs_groups_and_merges_reports(qeng):
                 qeng.remote = {"quicksum ~/runs/%s" % cr: _done_summary(cr, js["parts"][cr]["tests"]),
                                "prep.done": "PREP=ok code abc"}
                 qeng.step(j)
-        if js["phase"] == "done":
+        if js["phase"] == "reporting":
             break
-    assert js["phase"] == "done" and set(js["reports"]) == {"XS", "S"}
+    # the merged full report is a tracked step: building -> ready, and only then is the job done
+    assert js["phase"] == "reporting" and js["report"]["state"] == "building" and qeng.launched
+    assert "obench.campaign.quickreport" in " ".join(qeng.launched[0])
+    task = json.loads((Path(js["report"]["work"]) / "task.json").read_text())
+    assert set(task["tiers"]) == {"XS", "S"} and task["run_label"] == "run-1"
+    assert not (qeng.home / "www" / "quick-S.html").exists()          # no status table in place of the report
+    from obench.campaign.status import build
+    assert build(qeng)["jobs"][0]["report"]["state"] == "building"
+    files = [{"tier": "S", "path": "quick-S/index.html", "s3": None, "bytes": 5, "sha256": "0" * 64}]
+    (Path(js["report"]["work"]) / "progress.json").write_text(json.dumps(
+        {"state": "ready", "step": "uploading", "ended": "2026-11-08T04:00:00Z", "files": files}))
+    qeng.step(j)
+    assert js["phase"] == "done" and js["report"]["state"] == "ready" and js["report"]["files"] == files
+    assert js["reports"]["S"]["html"] == "quick-S/index.html"
+    assert set(js["reports"]) == {"XS", "S"}
     rep = json.loads((qeng.home / "www" / "quick-S.json").read_text())
     assert rep["stamp"].startswith("QUICK MODE") and {p["stack"] for p in rep["partitions"]} <= {"A", "C"}
     assert all(u["stack"] in ("A", "C") for u in rep["units"])
-    from obench.campaign.status import build
     out = build(qeng)
     row = out["jobs"][0]
+    assert row["report"]["state"] == "ready" and row["report"]["files"][0]["sha256"] == "0" * 64
     assert row["partitions"] and row["reports"]["XS"]["counts"] and row["leases"]["A"]["state"] == "idle"
     p0 = row["parts"][0]
     for k in ("id", "tier", "stack", "account", "conductor_run", "budget_s", "started", "ended", "exit", "conductor",
@@ -127,6 +145,21 @@ def test_quick_job_leases_runs_groups_and_merges_reports(qeng):
         assert k in p0, k
     assert p0["units_status"][0]["side"] == "os" and p0["units_status"][0]["status"] == "done"
     assert row["units"] == row["units_done"] > 0 and row["units_status"][0]["stack"] in ("A", "C")
+
+
+def test_report_over_budget_fails_with_an_alert(qeng):
+    j = qeng.spec.job("quick")
+    js = qeng.state["jobs"]["quick"]
+    qeng.step(j)
+    js["parts"] = {}
+    from obench.cli import load_plan
+    quick.start_report(qeng, j, js, load_plan(str(ROOT / "plans" / "quick.yaml"))[0])
+    assert js["phase"] == "reporting" and js["report"]["budget_s"] == quick.REPORT_BUDGET_S
+    js["report"]["started"] = "2026-01-01T00:00:00Z"
+    qeng.step(j)
+    assert js["phase"] == "done" and js["report"]["state"] == "failed" and "budget" in js["report"]["error"]
+    ev = [e for e in qeng.state["events"] if e["kind"] == "report_failed"]
+    assert ev and ev[-1]["level"] == "alert"
 
 
 def test_owner_engine_skips_leased_stack(eng, tmp_path):  # noqa: F811
@@ -171,7 +204,7 @@ def test_commands_validate_apply_and_audit(qeng):
     assert commands.handle(qeng, _cmd("run-test", "quick", {"tier": "XS", "only": ["TC-MIX-01"]}), "s3") == \
         "applied"
     part = qeng.state["jobs"]["quick"]["queue"][0]
-    assert {"TC-MIX-01", "TC-ING-01", "TC-CON-01", "TC-SER-01"} <= set(part["tests"])
+    assert {"TC-MIX-01", "TC-ING-01", "TC-CON-01"} <= set(part["tests"])    # CON-01 at a fixed capacity
     assert commands.handle(qeng, _cmd("run-test", "quick", {"tier": "M", "only": ["TC-MIX-01"]}), "s3") == \
         "rejected"
     assert commands.handle(qeng, _cmd("run-test", "quick", {"tier": "XS", "only": ["$(id)"]}), "s3") == "rejected"

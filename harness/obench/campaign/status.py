@@ -261,6 +261,18 @@ def _part_view(cr, x) -> dict:
             "report_s3": x.get("report_s3")}
 
 
+def _report_view(r):
+    """The report preparation step (contract): {state: waiting|building|ready|failed, step:
+    merging|rendering|uploading, started, ended, error, budget_s, files: [{tier, path, s3, bytes, sha256}]}. `ready`
+    means built and uploaded; only the publisher marks a report published."""
+    if not r:
+        return None
+    return {"state": r.get("state"), "step": r.get("step"), "started": r.get("started"), "ended": r.get("ended"),
+            "error": r.get("error"), "budget_s": r.get("budget_s"), "run": r.get("run"),
+            "files": [{k: f.get(k) for k in ("tier", "path", "s3", "bytes", "sha256", "run_copy")}
+                      for f in r.get("files") or []]}
+
+
 def _quick_fields(js) -> dict:
     """Quick job fields of the engine/dashboard contract (BRIEF-quick 3.3): `parts` (one per test group, with its
     conductor liveness, progress.json, unit rows, ETA and report link), job totals, `reports`, `previous_runs` and
@@ -279,7 +291,8 @@ def _quick_fields(js) -> dict:
     prev = []
     for k, r in enumerate(js.get("previous_runs") or []):
         prev.append({"run": k + 1, "started": r.get("started"), "ended": r.get("ended"),
-                     "reports": r.get("reports"), "parts": list((r.get("parts") or {}).values())})
+                     "reports": r.get("reports"), "report": _report_view(r.get("report")),
+                     "parts": list((r.get("parts") or {}).values())})
     return {"parts": parts, "partitions": parts, "queue": [q.get("id") for q in js.get("queue") or []],
             "units": len(rows), "units_done": sum(1 for r in rows if r["status"] in FINISHED),
             "current": ", ".join(u for p in live for u in p["current"]) or None,
@@ -287,6 +300,7 @@ def _quick_fields(js) -> dict:
             "eta_at": max(etas) if etas else (js.get("ended")), "eta_basis":
                 ("latest group budget end (upper bound)" if etas else ("ended" if js.get("ended") else None)),
             "previous_runs": prev,
+            "report": _report_view(js.get("report")),
             "leases": {k: {"run": v.get("run"), "state": v.get("state"), "since": v.get("leased_since"),
                            "account": v.get("account"), "note": v.get("note"), "last_error": v.get("last_error")}
                        for k, v in (js.get("stacks") or {}).items()},

@@ -29,6 +29,8 @@ class RunModel:
                 self.plan = plan_mod.load(self.run["plan"], self.cat, executor_types())
             except Exception:  # noqa: BLE001  the report still builds from the run files alone
                 self.plan = None
+        self.merged = read_json(self.rd.p("merged.json"), {}) or {}     # obench.report.merge
+        self.origins = self.merged.get("origins") or {}
         self.units = {}
         for u in self.rd.units():
             um = self.rd.unit_manifest(u)
