@@ -552,3 +552,116 @@ def test_truth_check_gives_a_phase_change_one_publish_cycle():
     assert T.compare(shown, {}, state, None, now=now) == []
     state["jobs"]["quick"]["phase_since"] = iso(now - 600)
     assert T.compare(shown, {}, state, None, now=now) == ["quick: phase shown reporting, engine tearing_down"]
+
+
+# ---------------------------------------------------------------- the headline view says what runs or fails now
+def mcore_home(tmp_path):
+    """headline-v1 at 2026-11-08 20:25Z, reduced: the halted rehearsal held under D-78 next to a live M-core round
+    whose earlier attempt (and its 2026-11-07 dscopy failure) was superseded."""
+    src = tmp_path / "src"
+    (src / "campaigns").mkdir(parents=True)
+    (src / "plans").mkdir()
+    (src / "plans" / "m-core-q.yaml").write_text(
+        "# SPDX-License-Identifier: Apache-2.0\n# M-core, suite Q (D-78): the reduced tier M round.\n"
+        "schema: obench-plan/1\nextends: headline-T0.yaml\nname: m-core-q\nkeep_tests: [TC-ENV-02, TC-ING-01]\n"
+        "tests:\n  - {id: TC-HOLD-01, type: hold}\n")
+    (src / "campaigns" / "h.yaml").write_text(yaml.safe_dump({"name": "headline-v1", "jobs": [
+        {"id": "rehearsal", "kind": "round", "plan": "plans/headline-T0.yaml", "estimate_h": 20},
+        {"id": "t0-r1", "kind": "round", "plan": "plans/m-core-q.yaml", "estimate_h": 7}]}))
+    held = {"reason": "M-core (D-78): only the 3 scored rounds run", "signal": "hold-rehearsal@mcore",
+            "since": "2026-11-08T18:45:39Z"}
+    jobs = {"rehearsal": {"kind": "round", "phase": "halted", "run": "hl1107a", "history": [], "held": held,
+                          "conductor": {"state": "halted", "current": "r1-TC-STO-01", "units": 112, "units_done": 12,
+                                        "halted": {"at": "2026-11-07T21:38:33Z", "reason": "2 failed units",
+                                                   "step": "r1-TC-STO-01"}}},
+            "t0-r1": {"kind": "round", "phase": "running", "run": "hv1c", "history": [], "attempt": 5,
+                      "run_started": iso(NOW - 3600), "conductor_run": "hv1c-t0-r1-a5",
+                      "conductor": {"current": "r1-TC-ING-01", "units": 25, "units_done": 8, "state": "running"},
+                      "failures": [{"t": "2026-11-07T21:50:26Z", "why": "sample copy rc=1: SyntaxError: from __future__"}],
+                      "aborted": [{"conductor_run": "hv1c-t0-r1", "ended": "2026-11-07T21:48:25Z", "from_phase": "halted",
+                                   "conductor": {"state": "qual_failed",
+                                                 "halted": {"reason": "TC-ENV-03 did not pass"}}}]}}
+    sjobs = [{"id": "rehearsal", "phase": "held", "underlying_phase": "halted", "held": held},
+             {"id": "t0-r1", "phase": "running", "observed_at": iso(NOW - 20), "current": "r1-TC-ING-01",
+              "units": 25, "units_done": 8}]
+    h = campaign_home(tmp_path, "headline-v1", jobs, sjobs, iso(NOW - 20))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "src": str(src), "accounts": {"a": {"account_id": "000000000000"}},
+                                 "controller": {"account": "a"}, "stacks": {}}))
+    return b
+
+
+def test_rehearsal_history_next_to_live_rounds(tmp_path):
+    b = mcore_home(tmp_path)
+    P.MultiPublisher(str(b), None, str(tmp_path / "out")).cycle()
+    c = json.loads((tmp_path / "out" / "headline-v1" / "campaign.json").read_text())
+    j = {x["id"]: x for x in c["jobs"]}
+    r = j["rehearsal"]
+    assert r["history_label"]["label"] == "halted" and r["history_label"]["at"] == "2026-11-07T21:38:33Z"
+    assert r["hold_reason"].startswith("M-core (D-78)") and r["held_since"] == "2026-11-08T18:45:39Z"
+    assert r["eta_utc"] is None and r["eta_basis"].startswith("halted")
+    t = j["t0-r1"]
+    assert t["history_label"] is None and t["plan_name"] == "m-core-q" and t["plan_decision"] == "D-78"
+    assert t["plan_tests"] == ["TC-ENV-02", "TC-ING-01", "TC-HOLD-01"] and t["attempt"] == 5
+    assert t["eta_utc"] and "run start" in t["eta_basis"]
+    # the rehearsal's invalid load units are history: the header counts the current attempts only
+    results = {"stacks": {"hl1107a": {"runs": {"hl1107a": {"job": "rehearsal", "unit_status": {
+        "r1-TC-ING-01-os": {"status": "invalid"}, "r1-TC-ING-01-ch": {"status": "invalid"}}}}},
+        "hv1c": {"runs": {"hv1c-t0-r1-a5": {"job": "t0-r1", "unit_status": {"r1-TC-ENV-02-os": {"status": "done"}}}}}}}
+    assert P.Publisher.failed_current(c, results) == 0
+    # a current round that halts stays current: its failure is the news
+    assert P.Publisher.history_label({"phase": "halted", "conductor": {"halted": {"at": "x", "reason": "y"}}}, {}) is None
+
+
+def test_held_job_has_no_eta_and_the_campaign_eta_follows_the_live_rounds():
+    v = S.job_view({"id": "tune", "kind": "tune", "estimate_h": 22})
+    t, basis = S.eta(v, {"phase": "pending", "held": {"since": "2026-11-08T18:45:39Z", "reason": "D-78"}}, NOW, {})
+    assert t is None and basis.startswith("held since 2026-11-08T18:45:39Z (D-78)")
+
+
+def test_an_empty_reason_is_never_shown(tmp_path):
+    ev = [{"kind": "unit_start", "unit": "r1-TC-ING-01-os", "ts": "2026-11-07T09:54:54Z"},
+          {"kind": "unit_end", "unit": "r1-TC-ING-01-os", "status": "invalid", "error": "None", "gates_failed": [],
+           "ts": "2026-11-07T21:36:44Z"}]
+    cond = S.conductor_view({"phase": "halted", "observed_at": iso(NOW)}, NOW)
+    r = S.unit_states(["r1-TC-ING-01-os"], ev, cond, NOW)["r1-TC-ING-01-os"]["reason"]
+    assert r and "None" not in r and "no error text" in r
+    assert S.failure_reason("invalid", "None", ["G-03"]) == "gate G-03 (Row identity) failed"
+    # the publisher fills the reason from the unit's archived result (the rehearsal's load, 2026-11-07)
+    b = mcore_home(tmp_path)
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    ev[1]["gates_failed"] = ["G-03"]
+    p.results = {"hl1107a": {"at": NOW, "crun": {"rehearsal": ["hl1107a"]}, "runs": {"hl1107a": {"job": "rehearsal"}},
+                             "states": {"hl1107a": {"steps": [{"units": ["r1-TC-ING-01-os"]}]}},
+                             "events": {"hl1107a": ev},
+                             "units": {"k": {"crun": "hl1107a", "round": "r1", "test": "TC-ING-01", "side": "os",
+                                             "attempt": "a1", "status": "fail",
+                                             "detail": "row identity failed on logs"}}}}
+    st = json.loads((tmp_path / "headline-v1" / "state" / "campaign-state.json").read_text())
+    u = p.results_doc(st, {})["stacks"]["hl1107a"]["runs"]["hl1107a"]["unit_status"]["r1-TC-ING-01-os"]
+    assert u["status"] == "invalid" and u["reason"] == "gate G-03 (Row identity) failed; row identity failed on logs"
+
+
+def test_a_superseded_attempt_is_history_not_a_current_failure(tmp_path):
+    b = mcore_home(tmp_path)
+    P.MultiPublisher(str(b), None, str(tmp_path / "out")).cycle()
+    c = json.loads((tmp_path / "out" / "headline-v1" / "campaign.json").read_text())
+    t = {x["id"]: x for x in c["jobs"]}["t0-r1"]
+    assert t["latest_failure"] is None and t["failures_current"] == 0 and t["failures_superseded"] == 1
+    a = t["superseded_attempts"][0]
+    assert a["label"] == "superseded" and a["ended"] == "2026-11-07T21:48:25Z" and a["why"] == "TC-ENV-03 did not pass"
+    js = {"run_started": iso(NOW - 60), "attempt": 6, "failures": [{"t": iso(NOW - 30), "why": "prep failed"}]}
+    lf = P.Publisher.failures_view(js)["latest_failure"]
+    assert lf["attempt"] == 6 and lf["why"] == "prep failed"
+
+
+def test_gate_titles_match_the_gate_catalog():
+    from obench.gates import TITLES
+    assert S.GATE_TITLES == TITLES
+
+
+def test_no_unit_data_waits_two_results_polls_after_a_round_starts():
+    pub = P.Publisher.__new__(P.Publisher)
+    camp = {"jobs": [{"id": "t0-r3", "kind": "round", "phase": "running", "run_started": iso(NOW - 120)},
+                     {"id": "t0-r1", "kind": "round", "phase": "running", "run_started": iso(NOW - 3600)}]}
+    assert pub.missing_units(camp, {"stacks": {}}) == ["t0-r1"]

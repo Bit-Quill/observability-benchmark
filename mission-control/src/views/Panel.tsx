@@ -259,11 +259,17 @@ function JobPanel({ id, camp, loading }: { id: string; camp: Doc | null; loading
   const ld = loading?.stacks?.[j.stack];
   return (
     <div>
-      <KV rows={[["phase", `${j.phase} since ${van(j.since)}`], ["kind", `${j.kind}${j.scored === false ? " (not scored)" : ""}`], ["stack / account", `${j.stack} / ${j.account || "-"}`],
+      <KV rows={[["phase", `${j.phase} since ${van(j.since)}`],
+        ["plan", j.plan_name ? `${j.plan_name}${j.plan_decision ? " (" + j.plan_decision + ")" : ""}` : j.plan],
+        ["attempt", j.attempt ? `${j.attempt}${j.run_started ? ", started " + van(j.run_started) : ""}` : undefined],
+        ["code tree", j.code_hash ? String(j.code_hash).slice(0, 12) : undefined],
+        ["latest failure", j.latest_failure ? `${van(j.latest_failure.t)} (attempt ${j.latest_failure.attempt ?? "-"}): ${j.latest_failure.why}` : "none in this attempt"],
+        ["superseded", (j.failures_superseded || j.superseded_attempts?.length) ? `${(j.superseded_attempts || []).length} earlier attempt(s), ${j.failures_superseded || 0} failure(s) of earlier attempts (History / superseded)` : undefined],
+        ["history", j.history_label ? `${j.history_label.label} ${van(j.history_label.at)}: ${j.history_label.why}` : undefined], ["kind", `${j.kind}${j.scored === false ? " (not scored)" : ""}`], ["stack / account", `${j.stack} / ${j.account || "-"}`],
         ["current unit", j.current], ["units", j.units ? `${j.units_done} of ${j.units}` : undefined], ["failed units", (j.failed_units || []).join(", ") || "none"],
         ["run started", j.run_started ? <T v={j.run_started} /> : undefined],
         ["ETA", j.eta_utc ? <T v={j.eta_utc} /> : "none"], ["ETA basis", j.eta_basis],
-        ["waits for", (j.needs || []).join(", ")], ["held", j.hold_reason || undefined],
+        ["waits for", (j.needs || []).join(", ")], ["held", j.hold_reason ? `${j.hold_reason}${j.held_since ? " (since " + van(j.held_since) + ")" : ""}` : undefined],
         ["partitions", (j.partitions || []).map((p: Doc) => `${p.label} (${p.state || "-"})`).join("; ") || undefined],
         ["reports", j.reports ? Object.entries(j.reports).map(([t, u]) => `${t}: ${u}`).join("; ") : undefined],
         ["conductor", j.conductor_live ? `${j.conductor_live.alive ? "alive" : j.conductor_live.ended ? "ended" : "unknown"} (${j.conductor_live.basis}, ${van(j.conductor_live.heartbeat_at)})` : undefined],

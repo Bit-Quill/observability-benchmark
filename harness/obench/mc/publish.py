@@ -41,6 +41,8 @@ except ImportError:  # pragma: no cover
 KEEP_S = 6 * 3600            # series window kept per host and metric
 RESULTS_EVERY_S = 300        # archived result folders change once per unit at most
 HOSTS_EVERY_S = 600          # host list per stack
+NEW_RUN_GRACE_S = 2 * RESULTS_EVERY_S   # a round's first archived units reach S3 within two results polls
+HISTORY_PHASES = ("halted", "rejected", "failed_deploy")
 SENSITIVE = re.compile(r"(^|_)(ip|ips|public_ip|private_ip|private_dns|host|hosts|ssh|key|intra_key|secret|"
                        r"secret_arn|password|endpoint|role_arn|ca_file|ca_s3|instance_id)$", re.I)
 
@@ -81,6 +83,11 @@ def denied(body: str) -> list:
             hits.append("64-hex id")
             break
     return hits
+
+
+def failure_text(x):
+    """A reason as text, or None for an empty value (None, "", "None")."""
+    return None if x in (None, "", "None", "null") else str(x)
 
 
 def iso(t=None):
@@ -173,6 +180,7 @@ class Publisher:
         self._explain_at = 0.0
         self.explain_static = explain_static
         self._totals = {}         # run -> {"os": docs, "ch": rows} of the round's load, from the dataset manifest
+        self._plans = {}          # plan file -> plan_view()
 
     def spec(self, campaign):
         """The campaign spec in the engine's code tree whose name matches the engine state (read-only)."""
@@ -620,8 +628,11 @@ class Publisher:
     def campaign_doc(self, st, status):
         jobs = []
         sjobs = {j["id"]: j for j in status.get("jobs", [])}
+        sj_spec = {j["id"]: j for j in self.spec(status.get("campaign") or st.get("campaign")).get("jobs", [])}
         for jid, js in (st.get("jobs") or {}).items():
             j = dict(sjobs.get(jid) or {"id": jid, "kind": js.get("kind"), "phase": js.get("phase")})
+            held = (sjobs.get(jid) or {}).get("held") or js.get("held") or {}
+            held = held if isinstance(held, dict) else {}
             run = js.get("run")
             rec = None
             if run:
@@ -652,7 +663,12 @@ class Publisher:
                 "partitions": [dict(x[2], conductor_run=x[0], label=x[1]) for x in self.job_cruns(jid, js, self.bind)]
                 if (js.get("partitions") or js.get("runs_by_partition")) else None,
                 "tiers": js.get("tiers") or ([js["tier"]] if js.get("tier") else None),
-                "hold_reason": js.get("hold_reason") or ((js.get("note") or "") if js.get("phase") == "held" else None),
+                "hold_reason": held.get("reason") or js.get("hold_reason") or
+                ((js.get("note") or "") if js.get("phase") == "held" else None),
+                "held_since": held.get("since"),
+                "attempt": js.get("attempt"),
+                **self.failures_view(js),
+                **self.plan_view(sj_spec.get(jid) or {}),
                 "observed_at": (sjobs.get(jid) or {}).get("observed_at") or status.get("checked")
                 or status.get("generated_at"),
                 "conductor_live": cstatus.conductor_view(dict(sjobs.get(jid) or {}, phase=js.get("phase"),
@@ -674,6 +690,7 @@ class Publisher:
             j["quick_notes"] = (sjobs.get(jid) or {}).get("quick_notes") or None    # expected quick-mode readings
             j["stack_states"] = {k: {"state": v.get("state")} for k, v in ((sjobs.get(jid) or {}).get("leases")
                                                                          or {}).items()} or None
+            j["history_label"] = self.history_label(js, j)
             jobs.append(j)
         spec = self.spec(status.get("campaign") or st.get("campaign"))
         sj = {j["id"]: j for j in spec.get("jobs", [])}
@@ -692,6 +709,62 @@ class Publisher:
             "spec_hash": st.get("spec_hash"), "spend_usd": status.get("spend_usd"), "stacks": status.get("stacks", []),
             "jobs": jobs, "alerts": status.get("alerts", []), "frozen": st.get("frozen", {}),
             "capacity": status.get("capacity"), "signals": st.get("signals", {}), "created": st.get("created")})
+
+    @staticmethod
+    def failures_view(js) -> dict:
+        """The job's engine failures split by attempt: those since the current attempt started are current (the
+        newest is shown with its time and attempt); older ones belong to superseded attempts and are only counted."""
+        start = js.get("run_started") or js.get("phase_since") or ""
+        fs = [f for f in js.get("failures") or [] if isinstance(f, dict)]
+        cur = [f for f in fs if str(f.get("t") or "") >= start] if js.get("run_started") else []
+        att = js.get("attempt")
+        last = cur[-1] if cur else None
+        return {"latest_failure": {"t": last.get("t"), "why": str(last.get("why") or "")[-300:], "attempt": att}
+                if last else None,
+                "failures_current": len(cur), "failures_superseded": len(fs) - len(cur),
+                "superseded_attempts": [{"attempt": i + 1, "conductor_run": a.get("conductor_run"),
+                                         "ended": a.get("ended"), "label": "superseded",
+                                         "state": (a.get("conductor") or {}).get("state") or a.get("from_phase"),
+                                         "why": ((a.get("conductor") or {}).get("halted") or {}).get("reason")
+                                         or a.get("reason") or "restarted on newer code or plan"}
+                                        for i, a in enumerate(js.get("aborted") or []) if isinstance(a, dict)]}
+
+    @staticmethod
+    def history_label(js, j) -> dict | None:
+        """A held job whose run had halted (the operator kept it from continuing, e.g. the rehearsal under D-78) is
+        history: shown under History / superseded with its date, never as a current failure. A current job that
+        halts stays current: its failure is the news."""
+        c = js.get("conductor") or {}
+        halted = c.get("halted") if isinstance(c.get("halted"), dict) else None
+        held = js.get("held") or j.get("held_since")
+        if held and (js.get("phase") in HISTORY_PHASES or halted):
+            return {"label": "halted", "at": (halted or {}).get("at") or js.get("phase_since"),
+                    "why": failure_text((halted or {}).get("reason")) or j.get("note") or js.get("phase")}
+        return None
+
+    def plan_view(self, sjob) -> dict:
+        """Plan name, the tests it runs (when the plan lists them) and the decision that scoped it, for the
+        matrix's "not in plan" cells."""
+        f = sjob.get("plan")
+        if not f:
+            return {}
+        if f in self._plans:
+            return self._plans[f]
+        out = {"plan_name": Path(f).stem}
+        try:
+            txt = (Path(self.bind.get("src") or "") / f).read_text()
+            d = yaml.safe_load(txt) or {}
+            out["plan_name"] = d.get("name") or out["plan_name"]
+            if d.get("keep_tests") is not None:
+                out["plan_tests"] = list(d["keep_tests"]) + [t["id"] for t in d.get("tests") or [] if t.get("id")]
+            head = "\n".join(x for x in txt.splitlines()[:6] if x.startswith("#"))
+            m = re.search(r"\((D-\d+)\)", head)
+            if m:
+                out["plan_decision"] = m.group(1)
+        except (OSError, yaml.YAMLError, TypeError, KeyError):
+            pass
+        self._plans[f] = out
+        return out
 
     # ---------------------------------------------------------------- ETA (obench.campaign.status.eta)
     def load_totals(self, run, acct, env, spec):
@@ -942,6 +1015,11 @@ class Publisher:
                     rnd, test, side, attempt = parts
                     u = {"job": jid, "crun": cr, "round": rnd, "test": test, "side": side, "attempt": attempt,
                          "status": res.get("status"), "at": o["LastModified"].strftime("%Y-%m-%dT%H:%M:%SZ")}
+                    if failure_text(res.get("error")):
+                        u["error"] = str(res["error"])[:300]
+                    idn = res.get("identity") if isinstance(res, dict) else None
+                    if isinstance(idn, dict) and not all(idn.values()):
+                        u["detail"] = "row identity failed on %s" % ", ".join(sorted(k for k, v in idn.items() if not v))
                     q = serial_summary(res)
                     if q:
                         u["queries"] = q
@@ -1029,6 +1107,14 @@ class Publisher:
                         evs.append({"kind": "unit_end", "unit": x["unit"], "status": x["status"],
                                     "ts": x.get("ended_at"), "gates_failed": x.get("gates_failed")})
                 ust = cstatus.unit_states(plan_units, evs, cond, now, self.poll_s)
+                arch = {"r%s-%s-%s" % (str(u["round"]).lstrip("r"), u["test"], u["side"]): u
+                        for u in c["units"].values() if u.get("crun") == cr}
+                for k, v in ust.items():
+                    if v.get("status") in ("failed", "invalid"):
+                        a = arch.get(k) or {}
+                        v["reason"] = cstatus.failure_reason(v["status"], a.get("error"), v.get("gates_failed"),
+                                                             a.get("detail")) \
+                            if (a.get("error") or a.get("detail") or not failure_text(v.get("reason"))) else v["reason"]
                 runs[cr] = dict(meta, conductor_state=cst.get("state"), halted=cst.get("halted"), conductor=cond,
                                 unit_status=ust,
                                 steps=[{k: x.get(k) for k in ("key", "test", "round", "status", "started", "ended",
@@ -1100,9 +1186,28 @@ class Publisher:
             if j.get("kind") == "quick" and starts and all(a is not None and a < NEW_GROUP_GRACE_S for a in starts):
                 continue                  # every group started in the last 180 s: its first unit is not published yet
             n = have.get(j["id"], 0) + sum(p.get("units_total") or 0 for p in j.get("parts") or [])
+            a = _age_s(j.get("run_started"))
+            if not n and j.get("phase") == "running" and a is not None and a < NEW_RUN_GRACE_S:
+                continue                  # a round started in the last two results polls: no unit archived yet
             if not n:
                 out.append(j["id"])
         return out
+
+    @staticmethod
+    def failed_current(camp, results) -> int:
+        """Failed or invalid units of the current attempts only: jobs under History / superseded do not count."""
+        hist = {j["id"] for j in camp.get("jobs") or [] if j.get("history_label")}
+        n = 0
+        for s in (results.get("stacks") or {}).values():
+            for meta in (s.get("runs") or {}).values():
+                if meta.get("job") in hist or meta.get("current") is False:
+                    continue
+                n += sum(1 for v in (meta.get("unit_status") or {}).values() if v.get("status") in ("failed", "invalid"))
+        for j in camp.get("jobs") or []:
+            if j["id"] not in hist:
+                n += sum(1 for p in j.get("parts") or [] for v in (p.get("unit_status") or {}).values()
+                         if v.get("status") in ("failed", "invalid"))
+        return n
 
     LIVE_PHASES = ("deploying", "preflight", "preparing", "running", "trials", "recovering", "reporting", "archiving",
                    "aborting", "tearing_down")
@@ -1137,6 +1242,11 @@ class Publisher:
                                             for h in self.host_names(run, s["account"], s["env"])]),
                          ("domain", lambda: self.poll_domain(run, s["account"], s["env"]))]
             c = self.results.get(run) or {}
+            known = {cr for crs in (c.get("crun") or {}).values() for cr in crs}
+            now_crs = {x[0] for jid in s["jobs"] for x in self.job_cruns(jid, st["jobs"][jid], self.bind)
+                       if (x[2].get("stack_run") or st["jobs"][jid].get("run")) == run}
+            if c and now_crs - known:
+                c["at"] = 0               # a new conductor run on this stack: read its archive now, not in 5 min
             if run in active or time.time() - c.get("at", 0) > 6 * RESULTS_EVERY_S:
                 work.append(("results", lambda: self.poll_results(run, s["account"], s["env"], st)))
             for what, fn in work:
@@ -1155,6 +1265,7 @@ class Publisher:
         # every job that ran units must show them: a job that is running or done with no unit data anywhere is a
         # visible warning (and a truth-check mismatch), never an empty matrix
         camp["no_unit_data"] = self.missing_units(camp, results)
+        camp["failed_current"] = self.failed_current(camp, results)
         errors += self.publish_reports(camp)
         errors += self.publish_full_reports(camp, st, status)
         camp["publisher"] = {"generated": iso(), "cycle_s": round(time.time() - t0, 2), "errors": errors[-20:]}
