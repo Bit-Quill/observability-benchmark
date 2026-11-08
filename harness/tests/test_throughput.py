@@ -111,6 +111,10 @@ def test_throughput_units_run_with_evidence(quick_runs):
     rd = RunDir(runs, "q1")
     gates = {g["gate"] for g in read_json(os.path.join(rd.attempt_dir("r1-TC-HOLD-01-ch"), "gates.json"))}
     assert "G-06" in gates
+    html = open(os.path.join(runs, "q1", "report", "index.html")).read()
+    for a in ('id="throughput"', "Saturation probe (SAT-PROBE)", "Read rate under ingest (TC-CON-05)",
+              "Hold at the knee (TC-HOLD-01)", "SLO-free peak (TC-PEAK-01)", "why the sweep stopped"):
+        assert a in html, a
 
 
 def test_post_plan_run_reads_the_round_results(quick_runs):
