@@ -7,7 +7,7 @@
   "seed": 42,
   "tier": "XS",
   "trace_ids_window": "the 24 h ending at the dataset end; trace_ids_by_window_offset gives pools for the 24 h windows ending 0d..5d before the end",
-  "version": "0.2.0"
+  "version": "0.3.0"
  },
  "error_share": {
   "accounting": {
