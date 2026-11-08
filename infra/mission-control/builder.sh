@@ -72,7 +72,7 @@ if [ "$cmd" = up ]; then
   fi
   printf 'ID=%s\nIP=%s\nKEY=%s\nSG=%s\nNAME=%s\nALLOC=%s\nPROXY="%s"\n' "$ID" "$IP" "$KEY" "$SG" "$NAME" "$ALLOC" "$PROXY" > "$STATE/builder.env"
   : > "$STATE/known_hosts"
-  for i in $(seq 1 30); do
+  for _ in $(seq 1 30); do
     if ssh -F /dev/null -i "$KEY" ${PROXY:+-o "ProxyCommand=$PROXY"} -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts" \
         ubuntu@"$IP" 'cloud-init status --wait > /dev/null 2>&1; echo ready' < /dev/null 2>/dev/null | grep -q ready; then
       echo "BUILDER=up $ID"; exit 0
@@ -89,7 +89,7 @@ if [ "$cmd" = down ]; then
   "${AWS[@]}" ec2 wait instance-terminated --instance-ids "$ID"
   "${AWS[@]}" ec2 delete-key-pair --key-name "$NAME" > /dev/null
   if [ -n "${ALLOC:-}" ]; then "${AWS[@]}" ec2 release-address --allocation-id "$ALLOC" > /dev/null 2>&1 || true; fi
-  for i in $(seq 1 20); do
+  for _ in $(seq 1 20); do
     "${AWS[@]}" ec2 delete-security-group --group-id "$SG" > /dev/null 2>&1 && break
     sleep 10
   done

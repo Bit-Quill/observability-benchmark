@@ -21,7 +21,7 @@ install -m 0644 /tmp/obench-mc-explain-static.json $D/explain-static.json
 install -m 0644 /tmp/obench-mc-truthcheck.py $D/truthcheck.py
 install -m 0644 /tmp/obench-mc-tunnel_server.py $D/tunnel_server.py
 mkdir -p $D/app.new && tar -xzf /tmp/obench-mc-app.tgz -C $D/app.new && rm -f /tmp/obench-mc-app.tgz
-if [ -d $D/app ]; then mv $D/app $D/app.old.$(date +%s); fi
+if [ -d "$D/app" ]; then mv "$D/app" "$D/app.old.$(date +%s)"; fi
 mv $D/app.new $D/app
 find $D -maxdepth 1 -name 'app.old.*' -mmin +1 -exec rm -r {} + 2>/dev/null || true
 rm -f /tmp/obench-mc-tunnel_server.py
