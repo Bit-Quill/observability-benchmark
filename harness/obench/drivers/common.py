@@ -39,6 +39,7 @@ class UnitCtx:
     rq: Requests
     client: str | None = None
     seq: list = field(default_factory=lambda: [0])
+    live: object = None               # obench.unitlive.UnitLive of the unit (progress.json counters), or None
     _backends: dict = field(default_factory=dict)
 
     @property
@@ -109,6 +110,8 @@ def serial_pass(ctx: UnitCtx, be, qids: list, p: dict, rc=None, step: str = "", 
     max_s, at least min_iter (TC-SER-01)."""
     rc = rc or ctx.rctx()
     warm, mn, mx = int(p.get("warmup", 10)), int(p.get("min_iter", 5)), int(p.get("max_iter", 20))
+    if getattr(ctx, "live", None) is not None:          # an upper bound: hot iterations stop early at max_s
+        ctx.live.add_planned(len(qids) * (warm + mx))
     max_ns = int(ctx.scale(p.get("max_s", 120)) * 1e9)
     tmo = float(p.get("timeout_s", 60))
     out = {}
@@ -190,6 +193,8 @@ def run_open_loop(ctx: UnitCtx, be, items: list, timeout_s: float, workers: int,
                   streams: list | None = None, on_done=None) -> dict:
     """Run a schedule; returns {"lateness_ms": [...], "completed": n, "max_inflight": k}."""
     items = sorted(items, key=lambda x: x.t)
+    if getattr(ctx, "live", None) is not None:
+        ctx.live.add_planned(len(items))
     if ctx.clock.virtual:
         return _simulate(ctx, be, items, timeout_s, workers, duration_s, streams or [], on_done)
     return _threaded(ctx, be, items, timeout_s, workers, duration_s, streams or [], on_done)

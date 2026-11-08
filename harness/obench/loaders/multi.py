@@ -29,6 +29,7 @@ from pathlib import Path
 
 SIGNAL = {"logs": "logs", "qlogs": "logs", "spans": "spans"}
 WORKER_PY = "/opt/obench/venv/bin/python"
+LIVE_COPY_S = 20.0
 
 
 # ---------------------------------------------------------------------------------------------- planning
@@ -314,9 +315,28 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
             p = subprocess.Popen([py, *args], cwd=code, stdout=open(os.path.join(cdir, "worker.log"), "w"),
                                  stderr=subprocess.STDOUT)
         procs.append((cname, host, p, cdir))
+    # the other client's request records are copied in every LIVE_COPY_S during the load, so progress.json
+    # (obench.unitlive) counts both clients while it runs; the copy after the load is the authoritative one
+    stop_copy = threading.Event()
+
+    def copy_live():
+        while not stop_copy.wait(LIVE_COPY_S):
+            for cname, host, p, cdir in procs:
+                if host and p.poll() is None:
+                    try:
+                        _rsync(env, f"{user}@{host}:{cdir}/", cdir + "/", timeout=60)
+                    except Exception:  # noqa: BLE001  best effort; the final copy below must succeed
+                        pass
+    th = threading.Thread(target=copy_live, daemon=True, name="load-live-copy")
+    if any(h for _, h, _, _ in procs):
+        th.start()
     rcs, outs = {}, []
     for cname, host, p, cdir in procs:
         rcs[cname or "local"] = p.wait()
+    stop_copy.set()
+    if th.is_alive():
+        th.join(timeout=90)
+    for cname, host, p, cdir in procs:
         if host:
             _rsync(env, f"{user}@{host}:{cdir}/", cdir + "/")
         wj = Path(cdir, "worker.json")

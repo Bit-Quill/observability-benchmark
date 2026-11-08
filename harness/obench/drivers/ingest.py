@@ -116,6 +116,11 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None) -> dict
     else:
         dropped = []
     ls = env.get("loader") or {}
+    if getattr(ctx, "live", None) is not None:
+        from ..context import files_for as _ff
+        from ..loaders.multi import rows_by_file
+        rb = rows_by_file(ds)
+        ctx.live.load(sum(rb.get(f, 0) for t in targets for f in _ff(ds, SIGNAL[t])), os.path.join(ctx.ad, "load"))
     if ls.get("concurrent_targets") and env.get("kind") != "fake":
         per = _load_concurrent(env, ctx.system, ds, targets, os.path.join(ctx.ad, "load"), ls)
     wall = per.pop("_wall_s", None)
