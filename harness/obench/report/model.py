@@ -60,7 +60,8 @@ class RunModel:
 
     def result(self, test: str, system: str, round_no: int) -> dict | None:
         u = self.unit(test, system, round_no)
-        if not u or u["status"] not in ("done", "invalid", "skipped"):
+        if not u or (u["status"] not in ("done", "invalid", "skipped") and
+                     not ((u.get("result") or {}).get("d77") or {}).get("failed")):
             return None
         return u["result"]
 

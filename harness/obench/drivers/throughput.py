@@ -21,7 +21,7 @@ import math
 import numpy as np
 
 from .. import backends, stats
-from .load import NeedInput, _knee, _lower_of, _mix, _one_step, _stream, sweep_core
+from .load import NeedInput, _knee, _lower_of, _mix, _one_step, _stream, knee_reading, ramp, sweep_core
 
 
 def _slo(ctx, p, mix):
@@ -62,9 +62,12 @@ def run_probe(ctx) -> dict:
         if s["p99_ms"] > 10 * slo or s["error_rate"] > 0.05 or s["lag_p99_ms"] >= float(p.get("lateness_ms", 5)) * 4:
             break
         rate *= float(p.get("factor", 2.0))
-    reading = stats.sweep_reading(steps, slo, max_err)
+    order = [s["step"] for s in steps]
+    rp = ramp(ctx, p, steps, order, lambda r_, name: _one_step(ctx, be, {qid: 1.0}, r_, p, rc, name), slo, max_err,
+              prefix="probe-")
+    reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
     return {"status": "ok", "query": qid, "slo_p99_ms": slo, "max_error_rate": max_err, "steps": steps,
-            "step_order": [s["step"] for s in steps], "reading": reading,
+            "step_order": order, "reading": reading, "ramp": rp,
             "lateness_limit_ms": float(p.get("lateness_ms", 5)),
             "procs_per_step": {s["step"]: s.get("procs", 1) for s in steps}}
 
@@ -200,7 +203,8 @@ def run_sweep_ingest(ctx) -> dict:
             elif w["errors"] or w["rejected"]:
                 s["invalid"] = "%d failed and %d rejected writes" % (w["errors"], w["rejected"])
         valid = [s for s in sw["steps"] if not s.get("invalid")]
-        sw["reading"] = stats.sweep_reading(valid, slo, max_err) if valid else {"max_rate_at_slo": 0.0, "best": None}
+        sw["reading"] = knee_reading(sw["steps"], slo, max_err, float(p.get("lateness_ms", 5))) if valid else \
+            {"max_rate_at_slo": 0.0, "best": None}
         inv = [s["step"] for s in sw["steps"] if s.get("invalid")]
         sw["ingest_shortfall"] = shortfall_cause(ist, inv)
         sw.update(level_pct=lvl, ingest_rows_s=rate, ingest=({k: v for k, v in ist.items() if k != "log"}),
@@ -339,24 +343,65 @@ def run_peak(ctx) -> dict:
         steps, behind = [], 0
         pct = float(p.get("from_pct", 150))
         stop = "4 extra steps"
-        for k in range(int(p.get("max_steps", 4))):
-            pct += float(p.get("step_pct", 25))
-            s = _one_step(ctx, be, weights, est * pct / 100.0, p, rc, "%s-%g%%" % (tid, pct))
+        from .load import RAMP_FACTOR, RAMP_MAX_S, RAMP_MAX_STEPS
+        from .olproc import MAX_PROCS, PER_PROC_RPS
+        planned, extra = int(p.get("max_steps", 4)), 0
+        rate_cap = float(p.get("ramp_max_rps") or float(p.get("max_procs", MAX_PROCS)) *
+                         float(p.get("per_proc_rps", PER_PROC_RPS)))
+        t_start = ctx.clock.now_ns()
+        rate = est * pct / 100.0
+        saturated = False
+        lat = float(p.get("lateness_ms", 5))
+        k = 0
+        while True:
+            # D-77: the planned +25% steps, then x1.5 steps until a stop criterion (the system saturated)
+            if k < planned:
+                pct += float(p.get("step_pct", 25))
+                rate, name = est * pct / 100.0, "%s-%g%%" % (tid, pct)
+            else:
+                if p.get("ramp") is False:
+                    stop = "%d steps (ramp off)" % planned
+                    break
+                if extra >= int(p.get("ramp_max_steps", RAMP_MAX_STEPS)):
+                    stop = "step cap (%d extra steps)" % extra
+                    break
+                if (ctx.clock.now_ns() - t_start) / 1e9 >= float(p.get("ramp_max_s", RAMP_MAX_S)):
+                    stop = "time cap"
+                    break
+                rate = rate * float(p.get("ramp_factor", RAMP_FACTOR))
+                if rate > rate_cap:
+                    stop = "rate cap (%.0f req/s)" % rate_cap
+                    break
+                extra += 1
+                name = "%s-x%d" % (tid, extra)
+            s = _one_step(ctx, be, weights, rate, p, rc, name)
+            if k >= planned:
+                s["ramp"] = extra
             steps.append(s)
+            k += 1
             behind = behind + 1 if s["achieved_rps"] < 0.9 * s["offered_rps"] else 0
             if behind >= 2:
-                stop = "achieved < 90% of offered for 2 steps"
+                stop, saturated = "achieved < 90% of offered for 2 steps", True
                 break
             if s["error_rate"] > 0.01:
-                stop = "errors > 1%"
+                stop, saturated = "errors > 1%", True
                 break
             if s["p99_ms"] > 10 * slo:
-                stop = "p99 > 10x the target"
+                stop, saturated = "p99 > 10x the target", True
+                break
+            if s.get("inflight_cap_full"):
+                stop, saturated = "every in-flight slot taken (backpressure)", True
+                break
+            if (s.get("lag_p99_ms") or 0) >= lat:
+                stop = "client limit (scheduling lag p99 %.1f ms)" % s["lag_p99_ms"]
                 break
         pk = max(steps, key=lambda s: s["achieved_rps"])
         src_best = max((s["achieved_rps"] for s in r.get("steps") or []), default=0.0)
         peaks[tid] = {"mix": r.get("mix"), "slo_p99_ms": 10 * slo, "max_error_rate": 0.01, "capacity_rps": est,
                       "steps": steps, "step_order": [s["step"] for s in steps], "stop": stop,
+                      "ramp": {"extra_steps": [{"step": x["step"], "offered_rps": x["offered_rps"]} for x in steps
+                                               if x.get("ramp")], "stop": "saturated" if saturated else stop,
+                               "reasons": [stop] if saturated else []},
                       "peak": {"step": pk["step"], "achieved_rps": pk["achieved_rps"], "p99_ms": pk["p99_ms"],
                                "error_rate": pk["error_rate"]},
                       "peak_incl_sweep_rps": max(src_best, pk["achieved_rps"]),

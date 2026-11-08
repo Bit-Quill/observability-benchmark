@@ -20,8 +20,9 @@ quick_na:
   TC-SER-03: cold test needs G-16 (node reboots), not run on leased stacks
   TC-SCL-02: tier L step, optional
 # Sweeps use a fixed capacity of 200 req/s (steps 50, 200 and 300 req/s): at XS and S the serial medians are a few ms,
-# so a capacity estimated from them puts the top steps far above what a functional check needs; SAT-PROBE (tier S)
-# shows where each system saturates.
+# so a capacity estimated from them puts the top steps far above what a functional check needs. D-77: every sweep,
+# the probe and the peak then ramp x1.5 a step until the system saturates (the budgets of those tests allow up to 12
+# extra 20 s steps), as in the full plans.
 defaults:
   serial: {timeout_s: 30, warmup: 1, min_iter: 2, max_iter: 2, max_s: 20, shuffle: true}
   sweep: {timeout_s: 15, warmup_s: 5, measure_s: 15, steps_pct: [25, 100, 150], knee_repeats: 1, workers: 256,
@@ -44,10 +45,10 @@ test_overrides:
   TC-SER-01: {params: {budget_s: 40}}
   TC-AA-01: {params: {budget_s: 40}}
   TC-SER-03: {params: {budget_s: 30}}
-  TC-CON-01: {params: {budget_s: 140}}
-  TC-CON-02: {params: {budget_s: 150}}
-  TC-CON-03: {params: {budget_s: 140}}
-  TC-CON-04: {params: {budget_s: 130}}
+  TC-CON-01: {params: {budget_s: 330}}
+  TC-CON-02: {params: {budget_s: 330}}
+  TC-CON-03: {params: {budget_s: 330}}
+  TC-CON-04: {params: {budget_s: 330}}
   TC-MIX-01: {params: {warmup_s: 5, measure_s: 20, budget_s: 80}}
   TC-FRS-01: {params: {duration_s: 20, give_up_s: 60, budget_s: 70}}
   TC-DSH-01: {params: {users: [2, 5], extend_until_fail: false, budget_s: 115}}
@@ -57,7 +58,7 @@ test_overrides:
   TC-SOAK-01: {params: {duration_s: 60, window_s: 20, budget_s: 110}}
   TC-LIM-01: {params: {windows: [1h], budget_s: 60}}
   TC-CAP-01: {params: {budget_s: 35}}
-  SAT-PROBE: {params: {start_rps: 50, steps: 6, warmup_s: 3, measure_s: 8, budget_s: 160, quick_tiers: [S]}}
+  SAT-PROBE: {params: {start_rps: 50, steps: 6, warmup_s: 3, measure_s: 8, budget_s: 300, quick_tiers: [S]}}
 # D-71 throughput tests, shortened: one write level, one source sweep each, short holds and two peak steps
 tests:
   - {id: TC-CON-05, title: Read sweep under ingest M-MIX, type: sweep_ingest, queries: mix:M-MIX,
@@ -65,10 +66,10 @@ tests:
      # rows with a granularity of about 1/15 (7%); the 180 s steps of the full plan keep the 5% rule
      params: {mix: M-MIX, levels: [50], ingest_from: TC-ING-01, capacity_from: TC-CON-03, steps_pct: [25, 100, 150],
               warmup_s: 5, measure_s: 15, knee_repeats: 1, lead_s: 10, ingest_tolerance: 0.12, timeout_s: 15,
-              workers: 256, lateness_ms: 5, budget_s: 140}}
+              workers: 256, lateness_ms: 5, budget_s: 380}}
   - {id: TC-HOLD-01, title: Hold at the knee, type: hold, queries: [mix:M-SRE],
      params: {of: [TC-CON-01], rate_from: TC-CON-01, hold_s: 40, window_s: 20, warmup_s: 5, step_downs: 1,
               timeout_s: 15, workers: 256, lateness_ms: 5, budget_s: 120}}
   - {id: TC-PEAK-01, title: SLO-free peak, type: peak, queries: [mix:M-SRE],
      params: {of: [TC-CON-01], rate_from: TC-CON-01, from_pct: 150, step_pct: 25, max_steps: 2, warmup_s: 5,
-              measure_s: 15, timeout_s: 15, workers: 1024, lateness_ms: 5, budget_s: 100}}
+              measure_s: 15, timeout_s: 15, workers: 1024, lateness_ms: 5, budget_s: 330}}

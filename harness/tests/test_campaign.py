@@ -15,7 +15,27 @@ from obench.loaders import multi
 from obench import sweep
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = ROOT / "campaigns" / "headline-v1.yaml"
+SPEC_LIVE = ROOT / "campaigns" / "headline-v1.yaml"
+
+
+def _full_scope_spec() -> Path:
+    """The headline spec with the T0 rounds at their full scope (headline-T0 plus the post-plan): the engine tests
+    exercise every phase; the live spec runs the reduced M-core plan (D-78), checked in test_d77_saturation."""
+    import re
+    import tempfile
+    txt = SPEC_LIVE.read_text()
+    for r, est in (("1", 20), ("2", 17), ("3", 20)):
+        txt = re.sub(r"(id: t0-r%s, kind: round, stack: [CDE], )plan: plans/m-core-q.yaml(, round: %s, loader_from: "
+                     r"\[sweep, sweep-pb\], )estimate_h: 7,\n\s+post_plan: null\}" % (r, r),
+                     r"\1plan: plans/headline-T0.yaml\2estimate_h: %d}" % est, txt)
+    assert "plan: plans/m-core-q" not in txt
+    d = Path(tempfile.mkdtemp(prefix="obench-spec-")) / "campaigns"
+    d.mkdir()
+    (d / "headline-v1.yaml").write_text(txt)
+    return d / "headline-v1.yaml"
+
+
+SPEC = _full_scope_spec()
 
 
 # ------------------------------------------------------------------ spec and selection

@@ -10,7 +10,7 @@ unit's telemetry is collected, `annotate` adds to every step of every sweep in t
   ClickHouse data device;
 and to every sweep a `saturation` record:
 - the step above the reading (the knee for a sweep and a probe, the last held rate for a hold, the peak) must break
-  the SLO, exceed the error limit, or reach a system resource limit (CPU >= 85%, search thread pool rejections or
+  the SLO, exceed the error limit, or reach a system resource limit (CPU >= 90%, search thread pool rejections or
   a full queue, disk utilisation >= 90%, or backpressure: every in-flight slot taken), with the client healthy at
   that step (scheduler lag p99 under the lateness limit, client CPU < 70%);
 - D-76: a reading step whose own in-flight cap was full, with a healthy client, is `saturated: backpressure`;
@@ -22,7 +22,7 @@ from __future__ import annotations
 import math
 import os
 
-CPU_LIMIT = 85.0
+CPU_LIMIT = 90.0                # D-77 (85% in D-75)
 CLIENT_CPU_LIMIT = 70.0
 DISK_UTIL_LIMIT = 90.0
 SEARCH_QUEUE_LIMIT = 100        # OS-OPT search thread pool queue: requests waiting for a search thread
@@ -202,3 +202,56 @@ def annotate(ad: str, system: str, result: dict) -> dict:
 
 
 SAT_TYPES = {"sweep", "sweep_ingest", "hold", "peak", "saturation_probe"}
+
+
+def _parts(result: dict) -> list:
+    """(name, part) of every sweep-shaped part: the result itself, or its levels, holds, peaks."""
+    out = []
+    if isinstance(result.get("steps"), list) and result.get("steps"):
+        out.append(("", result))
+    for k in ("levels", "holds", "peaks"):
+        v = result.get(k)
+        if isinstance(v, dict):
+            out += [("%s %s" % (k[:-1], n), x) for n, x in v.items() if isinstance(x, dict)]
+    return out
+
+
+def d77_failures(test_type: str, result: dict) -> list:
+    """D-77: every throughput test ramps until each system saturates; a part that did not saturate the system fails
+    the unit. Returns the failure reasons (empty: the unit passes this rule).
+    - sweep, saturation_probe, sweep_ingest (each level): the saturation verdict must be `saturated`;
+    - peak: the ramp must have ended on a system criterion (and the client was not the limit);
+    - hold: holds at a knee and inherits it: the source sweep's verdict must be `saturated`."""
+    if test_type not in SAT_TYPES or not isinstance(result, dict):
+        return []
+    out = []
+    parts = _parts(result)
+    if not parts:
+        return ["no sweep in the result"]
+    for name, v in parts:
+        tag = (name + ": ") if name else ""
+        if test_type == "hold":
+            if v.get("skipped"):
+                out.append(tag + "no knee to hold (%s)" % v["skipped"])
+                continue
+            inh = v.get("saturation_inherit") or {}
+            if not inh.get("saturated"):
+                out.append(tag + "the source knee did not saturate the system (%s)" % (inh.get("label") or "no verdict"))
+            continue
+        if v.get("skipped"):
+            out.append(tag + str(v["skipped"]))
+            continue
+        rp = v.get("ramp") or {}
+        sat = v.get("saturation") or {}
+        if test_type == "peak":
+            if rp.get("stop") != "saturated":
+                out.append(tag + "not saturated: %s" % (v.get("stop") or rp.get("stop")))
+            elif "client limit" in str(sat.get("label")):
+                out.append(tag + sat["label"])
+            continue
+        if not sat.get("saturated"):
+            why = sat.get("label") or "no saturation verdict"
+            if rp.get("stop") and rp.get("stop") != "saturated":
+                why += "; ramp stopped: %s" % rp["stop"]
+            out.append(tag + why)
+    return out
