@@ -128,6 +128,7 @@ prevents it here.
 | F31 | Writes during the throughput tests fill a disk and the system fails for a reason outside the test | scratch targets dropped at the end of each level; disk headroom checked before each level and the level shortened below 2x headroom, with the reason recorded (D-71) |
 | F32 | A 3-minute step overstates the rate a system can hold | the knee is held for 20 min in 5-min windows with up to two 10% step-downs (TC-HOLD-01) |
 | F33 | Tests that run after the round's plan see a different state (aged caches, merged parts) | same order on both systems; the report states that the post-plan ran after the other tests on the same load; scored tests are unaffected because the post-plan writes only scratch targets (D-71) |
+| F34 | The live view shows a unit as running, or a run as complete, when it is not (a step record left `running` after a halt, a stale status file, a report that never published) | one status rule for every display: final status from `unit_end` events, running only with a live and fresh conductor heartbeat, stopped after a halt, unknown when liveness is stale; data older than 2 poll intervals is greyed; a run is complete only when its report loads through the gate; a timer compares the dashboard with the engine's files every 2 minutes (D-74) |
 
 ## 6. Test levels
 
