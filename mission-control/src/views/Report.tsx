@@ -26,7 +26,7 @@ export function ReportView({ c, cid, sel, setSel }: { c: Doc | null; cid: string
       <div className="rep-bar">
         <span className="k">run</span>
         <select value={r.run} onChange={(e) => setSel({ run: e.target.value, tier, group: null })}>
-          {runs.map((x) => <option key={x.run} value={x.run}>{van(x.started)}{x.current ? " (latest)" : ""}{x.ended ? "" : " (running)"}</option>)}
+          {runs.map((x) => <option key={x.run} value={x.run}>{x.n ? `run ${x.n}, ` : ""}{van(x.started)}{x.current ? " (latest)" : ""}{x.ended ? "" : " (running)"}</option>)}
         </select>
         <span className="k">tier</span>
         <select value={tier} onChange={(e) => setSel({ run: r.run, tier: e.target.value, group: null })}>

@@ -406,3 +406,41 @@ def test_truth_check_reads_a_ready_report_through_the_gate(tmp_path):
     assert "does not load" in T.compare(shown, {}, {}, lambda p: "")[0]
     shown["report_status"] = {"state": "failed", "run": "r", "error": "x"}
     assert T.compare(shown, {}, {}, lambda p: "")[0].startswith("report failed")
+
+
+def test_merged_report_of_a_run_is_the_tier_index(tmp_path):
+    b, h, fx = quick_home(tmp_path, strip_status_parts=True)
+    st = json.loads((h / "state" / "campaign-state.json").read_text())
+    job = st["jobs"]["quick"]
+    job["phase"], job["run_started"], job["ended"] = "done", "2026-11-08T03:17:36Z", "2026-11-08T03:35:36Z"
+    for p in job["parts"].values():
+        p["state"] = "ended"
+        p["report_s3"] = "s3://obench-data-000000000000/runs/x/conductor/%s/report/index.html" % p["conductor_run"]
+    job["previous_runs"] = [dict(r, run=i + 1) for i, r in enumerate(job["previous_runs"])]
+    (h / "state" / "campaign-state.json").write_text(json.dumps(st))
+    status = json.loads((h / "www" / "campaign-status.json").read_text())
+    for j in status["jobs"]:
+        j.pop("previous_runs", None)
+        j.pop("report", None)
+    (h / "www" / "campaign-status.json").write_text(json.dumps(status))
+    n = len(job["previous_runs"]) + 1
+    tier = next(iter(job["parts"].values()))["tier"]
+    md = h / "www" / "runs" / ("run-%d" % n) / ("quick-%s" % tier)
+    md.mkdir(parents=True)
+    (md / "index.html").write_text("<h1>merged</h1><p>QUICK MODE: functional check</p> s3://obench-data-123456789012/x")
+    (md / "report.json").write_text("{}")
+    objs = {}
+    for p in list(job["parts"].values()) + [q for r in job["previous_runs"] for q in r["parts"].values()]:
+        bk, _, k = p["report_s3"][5:].partition("/")
+        objs[(bk, k.rsplit("/", 1)[0] + "/index.html")] = b"<p>group</p>"
+    fake = FakeS3R(objs)
+    pub = P.Publisher(str(b), None, str(tmp_path / "out"))
+    pub.session = lambda acct: type("S", (), {"client": lambda s, name: fake})()
+    stt, status = pub.engine_files()
+    camp = {}
+    assert not pub.publish_full_reports(camp, stt, status)
+    r0 = camp["report_runs"][0]
+    assert r0["n"] == n and r0["tiers"][tier]["merged"] is True
+    body = (tmp_path / "out" / r0["tiers"][tier]["index"]).read_text()
+    assert "merged" in body and "123456789012" not in body
+    assert (tmp_path / "out" / r0["tiers"][tier]["index"].replace("index.html", "report.json")).exists()
