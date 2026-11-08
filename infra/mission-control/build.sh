@@ -19,7 +19,7 @@ PY_IMAGE=python:3.12.7-slim-bookworm@sha256:60d9996b6a8a3689d36db740b49f4327be3b
 SSH=(ssh -F /dev/null -i "$KEY" ${PROXY:+-o "ProxyCommand=$PROXY"} -o ConnectTimeout=10 -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts" ubuntu@"$IP")
 SCP=(scp -F /dev/null -i "$KEY" ${PROXY:+-o "ProxyCommand=$PROXY"} -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts")
 tar -czf "$OUT/src.tgz" --exclude node_modules --exclude dist mission-control infra/mission-control harness/obench/__init__.py harness/obench/mc harness/obench/campaign harness/obench/drivers plans queries schemas \
-  harness/tests/test_mc_publish.py harness/tests/test_mc_lambdas.py harness/tests/test_campaign_eta.py harness/pyproject.toml
+  harness/tests/test_mc_publish.py harness/tests/test_mc_lambdas.py harness/tests/test_campaign_eta.py harness/tests/test_mc_replay.py harness/pyproject.toml
 "${SCP[@]}" "$OUT/src.tgz" ubuntu@"$IP":src.tgz
 "${SSH[@]}" bash -s -- "$NODE_IMAGE" "$PY_IMAGE" "$LOCK" > "$OUT/build.log" 2>&1 <<'R' || { tail -40 "$OUT/build.log"; exit 1; }
 set -euo pipefail
@@ -45,7 +45,7 @@ echo "BUILD=ok"
 $D -v ~/b:/w -w /w "$PY_IMAGE" sh -c 'pip install -q --no-cache-dir cfn-lint==1.20.0 > /dev/null && PATH=/tmp/.local/bin:$PATH cfn-lint infra/mission-control/template.yaml'
 echo "CFNLINT=ok"
 $D -v ~/b:/w -w /w/harness "$PY_IMAGE" sh -c 'pip install -q --no-cache-dir pytest==8.3.4 PyYAML==6.0.2 boto3==1.35.99 > /dev/null && \
-  python -m pytest -q -p no:cacheprovider tests/test_mc_publish.py tests/test_mc_lambdas.py tests/test_campaign_eta.py'
+  python -m pytest -q -p no:cacheprovider tests/test_mc_publish.py tests/test_mc_lambdas.py tests/test_campaign_eta.py tests/test_mc_replay.py'
 echo "TESTS=ok"
 tar -czf ~/app-dist.tgz -C ~/b/mission-control/dist .
 R

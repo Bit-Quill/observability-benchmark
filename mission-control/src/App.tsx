@@ -6,7 +6,7 @@ import { applyDensity, Density } from "@cloudscape-design/global-styles";
 import AppLayout from "@cloudscape-design/components/app-layout";
 import SplitPanel from "@cloudscape-design/components/split-panel";
 import Popover from "@cloudscape-design/components/popover";
-import { ago, Doc, num, toDate, useDoc, utc, van } from "./data";
+import { ago, campaignFromUrl, Doc, num, setCampaignInUrl, staleSince, toDate, useDoc, utc, van } from "./data";
 import { Panel, Sel } from "./views/Panel";
 import { Gantt } from "./views/Gantt";
 import { columns, Matrix } from "./views/Matrix";
@@ -25,8 +25,8 @@ export function progressOf(j: Doc): number {
   return 0;
 }
 
-function Strip({ c, now }: { c: Doc | null; now: number }) {
-  if (!c) return <div className="strip">Loading</div>;
+function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; index: Doc | null; cid: string | null; running: string }) {
+  if (!c) return <div className="strip">Loading{cid ? " " + cid : ""}</div>;
   const jobs: Doc[] = c.jobs || [];
   const w = jobs.map((j) => ({ id: j.id, w: Number(j.estimate_h) || 1, p: progressOf(j) }));
   const tw = w.reduce((a, x) => a + x.w, 0) || 1;
@@ -47,7 +47,12 @@ function Strip({ c, now }: { c: Doc | null; now: number }) {
   const alerts: Doc[] = c.alerts || [];
   return (
     <div className="strip">
-      <span><b>{c.campaign}</b></span>
+      {(index?.campaigns || []).length > 1 ? (
+        <select className="csel" value={cid || ""} onChange={(e) => setCampaignInUrl(e.target.value)} title="campaign (kept in the URL)">
+          {(index!.campaigns as Doc[]).map((x) => <option key={x.id} value={x.id}>{x.id}{x.running ? ` (${x.running} running)` : ""}</option>)}
+        </select>
+      ) : <span><b>{c.campaign}</b></span>}
+      {running && <span><span className="k">quick</span><b>{running}</b></span>}
       <Popover triggerType="text" size="large" header="Overall progress" content={<div className="mono">
         {"progress = sum(estimate_h x fraction done) / sum(estimate_h)\nfraction done = units done / units (running), 1 (done), 0 (not started)\n\n"}
         {w.map((x) => `${x.id.padEnd(10)} ${String(x.w).padStart(4)} h  ${(100 * x.p).toFixed(0).padStart(3)}%  share ${(100 * x.w / tw).toFixed(1)}%`).join("\n")}</div>}>
@@ -69,12 +74,64 @@ function Strip({ c, now }: { c: Doc | null; now: number }) {
   );
 }
 
+// One line per running unit (contract progress.json via the engine status): projected end with its basis, elapsed
+// against budget, phase detail, rows and requests, interim latencies, errors, client CPU and lag, as of a time.
+function Running({ jobs, now, pollS, onPick }: { jobs: Doc[]; now: number; pollS?: number; onPick: (s: Sel) => void }) {
+  const rows = jobs.filter((j) => ["running", "trials"].includes(j.phase));
+  if (!rows.length) return null;
+  return (
+    <div className="runs">
+      {rows.map((j) => {
+        const p: Doc | null = j.progress_live;
+        const c: Doc = p?.counters || {};
+        const as = p?.written_at || j.observed_at;
+        const st = staleSince(as, pollS, now);
+        const eta = toDate(p?.eta_unit_at)?.getTime();
+        const el = p?.unit_started_at ? (now - toDate(p.unit_started_at)!.getTime()) / 1000 : null;
+        return (
+          <div key={j.id} className={"run-line" + (st ? " stale" : "")} onClick={() => onPick({ kind: "job", job: j.id, title: `Job ${j.id}` })}>
+            <b>{j.id}</b> <span>{p?.unit || j.current || "-"}</span>
+            {p?.phase_detail && <span className="k">{p.phase_detail}</span>}
+            {eta ? <span title={p?.eta_basis || ""}><span className="k">unit ends</span>{van(eta)}, {rel(eta - now)}</span> : null}
+            {el !== null && <span><span className="k">elapsed</span>{Math.round(el)} s{p?.budget_s ? ` / budget ${p.budget_s} s` : ""}</span>}
+            {c.rows_total ? <span><span className="k">rows</span>{num(c.rows_done)}/{num(c.rows_total)} at {num(c.rows_per_s_60s)}/s</span> : null}
+            {c.requests_planned ? <span><span className="k">requests</span>{num(c.requests_done)}/{num(c.requests_planned)}</span> : null}
+            {c.p50_ms_60s !== undefined && c.p50_ms_60s !== null ? <span title="interim, last 60 s"><span className="k">p50/p95/p99 (interim)</span>{num(c.p50_ms_60s, 1)}/{num(c.p95_ms_60s, 1)}/{num(c.p99_ms_60s, 1)} ms</span> : null}
+            {p && <span><span className="k">err/retry/ambig</span>{c.errors ?? "-"}/{c.retries ?? "-"}/{c.ambiguous ?? "-"}</span>}
+            {p && <span><span className="k">client CPU</span>{num(c.client_cpu_pct, 0)}% <span className="k">lag p99</span>{num(c.lag_p99_ms, 1)} ms</span>}
+            {!p && <span className="k">no progress file yet (engine without progress.json)</span>}
+            <span className={st ? "warn" : "k"} title={utc(as)}>{st ? `stale since ${van(st)}` : `as of ${van(as)}`}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Leases({ index }: { index: Doc | null }) {
+  const ls: Doc[] = index?.leases || [];
+  if (!ls.length) return null;
+  return <div className="k leases">stack leases: {ls.map((l, i) => <span key={i} title={utc(l.since)}>{l.stack} held by <b>{l.leased_to}</b> since {van(l.since)}</span>)}</div>;
+}
+
 export default function App() {
-  const camp = useDoc("campaign");
-  const results = useDoc("results");
-  const explain = useDoc("explain");
-  const loading = useDoc("loading");
-  const events = useDoc("events");
+  const index = useDoc("campaigns");
+  const [urlC, setUrlC] = useState<string | null>(campaignFromUrl());
+  useEffect(() => {
+    const f = () => setUrlC(campaignFromUrl());
+    window.addEventListener("hashchange", f);
+    return () => window.removeEventListener("hashchange", f);
+  }, []);
+  const cid = urlC || index.data?.default || null;
+  // wait for the campaign list (or its failure) before fetching: every document lives under its campaign
+  const ready = !!cid || !!index.error;
+  const pre = cid ? `${cid}/` : "";
+  const nm = (n: string) => (ready ? pre + n : null);
+  const camp = useDoc(nm("campaign"));
+  const results = useDoc(nm("results"));
+  const explain = useDoc(nm("explain"));
+  const loading = useDoc(nm("loading"));
+  const events = useDoc(nm("events"));
   const [sel, setSel] = useState<Sel | null>(null);
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -84,6 +141,16 @@ export default function App() {
   }, []);
   const pick = (s: Sel) => { setSel(s); setOpen(true); };
   const cols = useMemo(() => columns(camp.data, results.data), [camp.data, results.data]);
+  const running = useMemo(() => {
+    let n = 0, d = 0, tier = "";
+    for (const c of cols) for (const [u, s] of Object.entries((c.run?.unit_status || {}) as Doc)) {
+      if (u.endsWith("-ch") || u.endsWith("-both")) continue;
+      n++;
+      if (["done", "invalid", "failed", "skipped", "stopped"].includes(s.status)) d++;
+      if (s.status === "running" && c.run?.tier) tier = c.run.tier;
+    }
+    return n ? `test ${d}/${n}${tier ? ", " + tier : ""}` : "";
+  }, [cols]);
   const ev: Doc[] = useMemo(() => [...(events.data?.events || [])].reverse().slice(0, 80), [events.data]);
   return (
     <AppLayout
@@ -98,7 +165,9 @@ export default function App() {
       </SplitPanel>}
       content={
         <div className="mc">
-          <Strip c={camp.data} now={now} />
+          <Strip c={camp.data} now={now} index={index.data} cid={cid} running={(cid || "").startsWith("quick") ? running : ""} />
+          <Running jobs={camp.data?.jobs || []} now={now} pollS={camp.data?.poll_s} onPick={pick} />
+          <Leases index={index.data} />
           {camp.error && !camp.data && <div className="bad">campaign data not available: {camp.error}</div>}
           <div className="sec">Jobs (phases so far, dashed = remaining estimate, blue line = now; click a row)</div>
           <Gantt jobs={camp.data?.jobs || []} now={now} onPick={pick} />

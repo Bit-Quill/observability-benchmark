@@ -124,9 +124,21 @@ def serial_summary(res: dict) -> dict:
 
 class Publisher:
     def __init__(self, bindings: str, bucket: str, out: str | None = None, region: str | None = None,
-                 explain_static: str | None = None):
+                 explain_static: str | None = None, entry: dict | None = None, prefix: str = "data/"):
         self.bind = yaml.safe_load(open(bindings))
-        self.home = Path(self.bind["home"])
+        if entry and entry.get("home") and Path(entry["home"], "bindings.yaml").exists() and \
+                Path(entry["home"]).resolve() != Path(self.bind["home"]).resolve():
+            # a campaign with its own bindings: keep the account profiles of the controller's bindings
+            own = yaml.safe_load(open(Path(entry["home"], "bindings.yaml"))) or {}
+            accts = dict(self.bind.get("accounts") or {}, **(own.get("accounts") or {}))
+            self.bind = dict(self.bind, **own, accounts=accts)
+        self.entry = entry or {}
+        self.prefix = prefix
+        self.home = Path(self.entry.get("home") or self.bind["home"])
+        self.state_path = Path(self.entry.get("state_path") or self.home / "state" / "campaign-state.json")
+        self.status_path = Path(self.entry.get("status_path") or self.home / "www" / "campaign-status.json")
+        self.root_home = yaml.safe_load(open(bindings))["home"]
+        self.poll_s = float(self.entry.get("poll_s") or 60)
         self.region = region or self.bind.get("region", "us-west-2")
         self.bucket = bucket
         self.out = Path(out) if out else self.home / "mc" / "out"
@@ -171,15 +183,29 @@ class Publisher:
 
     @staticmethod
     def job_cruns(jid, js, bind) -> list:
-        """Conductor runs of a job: (run id, label, extra). A tune job has one per trial slot; every other job its
-        current conductor run (a restarted job's earlier attempts are not shown)."""
+        """Conductor runs of a job: (run id, label, extra). A tune job has one per trial slot, a partitioned quick
+        job one per partition (stack and tier); every other job its current conductor run (a restarted job's
+        earlier attempts are not shown). extra["stack_run"] names the stack a run is on when it is not the job's."""
+        parts = js.get("partitions") or js.get("runs_by_partition")
+        if isinstance(parts, list) and parts:
+            out = []
+            for p in parts:
+                cr = p.get("conductor_run")
+                if cr:
+                    out.append((cr, "%s@%s" % (p.get("tier") or "-", p.get("stack") or p.get("run") or "-"),
+                                {"tier": p.get("tier"), "stack_run": p.get("run") or p.get("stack_run"),
+                                 "stack": p.get("stack"), "state": p.get("state"), "units": p.get("units"),
+                                 "current": p.get("state") not in ("done", "halted", "failed", "stopped")}))
+            return out
         if js.get("kind") == "tune":
             out = []
+            cur = (js.get("current_trial") or {}).get("conductor_run")
             for t in list(js.get("trials") or []) + ([js["current_trial"]] if js.get("current_trial") else []):
                 if t.get("conductor_run") and t["conductor_run"] not in [x[0] for x in out]:
                     out.append((t["conductor_run"], "slot %s" % t.get("slot"),
                                 {"slot": t.get("slot"), "ids": t.get("ids"), "state": t.get("state"),
-                                 "failed": t.get("failed"), "skipped": t.get("skipped")}))
+                                 "failed": t.get("failed"), "skipped": t.get("skipped"),
+                                 "current": t["conductor_run"] == cur}))
             return out
         cr = js.get("conductor_run") or (bind.get("stacks", {}).get(js.get("stack")) or {}).get("conductor_run")
         return [(cr, "", {})] if cr else []
@@ -198,24 +224,32 @@ class Publisher:
 
     # ---------------------------------------------------------------- engine files
     def engine_files(self):
-        st = read_json(self.home / "state" / "campaign-state.json") or {}
-        status = read_json(self.home / "www" / "campaign-status.json") or {}
+        st = read_json(self.state_path) or {}
+        status = read_json(self.status_path) or {}
         return st, status
 
+    def env_of(self, run):
+        """A stack's env.json: in this campaign's home, else in the controller home (a leased stack)."""
+        for h in (self.home, Path(self.root_home)):
+            e = read_json(h / "stacks" / run / "env.json")
+            if e:
+                return e
+        return None
+
     def stacks_in_use(self, st, status):
-        """run -> {account, env, jobs, down} for every stack the engine knows."""
+        """run -> {account, env, jobs, down} for every stack the engine knows, partitions on leased stacks too."""
         out = {}
         down = {s["run"]: s.get("down") for s in status.get("stacks", [])}
         for jid, js in (st.get("jobs") or {}).items():
-            run = js.get("run")
-            if not run:
-                continue
-            env = read_json(self.home / "stacks" / run / "env.json")
-            if not env:
-                continue
-            o = out.setdefault(run, {"account": js.get("account") or env.get("account"), "env": env, "jobs": [],
-                                     "down": down.get(run) or (st.get("stacks", {}).get(run) or {}).get("down")})
-            o["jobs"].append(jid)
+            runs = [js.get("run")] + [x[2].get("stack_run") for x in self.job_cruns(jid, js, self.bind)]
+            for run in [r for r in dict.fromkeys(runs) if r]:
+                env = self.env_of(run)
+                if not env:
+                    continue
+                o = out.setdefault(run, {"account": js.get("account") or env.get("account"), "env": env, "jobs": [],
+                                         "down": down.get(run) or (st.get("stacks", {}).get(run) or {}).get("down")})
+                if jid not in o["jobs"]:
+                    o["jobs"].append(jid)
         return out
 
     # ---------------------------------------------------------------- views
@@ -228,7 +262,7 @@ class Publisher:
             rec = None
             if run:
                 rec = read_json(self.home / "stacks" / run / ("record-%s.json" % jid))
-            env = read_json(self.home / "stacks" / run / "env.json") if run else None
+            env = self.env_of(run) if run else None
             j.update({
                 "history": js.get("history", [])[-40:], "started": js.get("started"), "ended": js.get("ended"),
                 "code_hash": js.get("code_hash"), "conductor_run": js.get("conductor_run"),
@@ -251,6 +285,18 @@ class Publisher:
                 "trials": [dict(x[2], conductor_run=x[0]) for x in self.job_cruns(jid, js, self.bind)]
                 if js.get("kind") == "tune" else None,
                 "run_started": js.get("run_started"),
+                "partitions": [dict(x[2], conductor_run=x[0], label=x[1]) for x in self.job_cruns(jid, js, self.bind)]
+                if (js.get("partitions") or js.get("runs_by_partition")) else None,
+                "tiers": js.get("tiers") or ([js["tier"]] if js.get("tier") else None),
+                "reports": js.get("reports") or (sjobs.get(jid) or {}).get("reports"),
+                "hold_reason": js.get("hold_reason") or ((js.get("note") or "") if js.get("phase") == "held" else None),
+                "observed_at": (sjobs.get(jid) or {}).get("observed_at") or status.get("checked")
+                or status.get("generated_at"),
+                "conductor_live": cstatus.conductor_view(dict(sjobs.get(jid) or {}, phase=js.get("phase"),
+                                                              observed_at=(sjobs.get(jid) or {}).get("observed_at")
+                                                              or status.get("checked")), time.time(), self.poll_s),
+                "progress_live": (sjobs.get(jid) or {}).get("progress") if isinstance(
+                    (sjobs.get(jid) or {}).get("progress"), dict) else None,
             })
             jobs.append(j)
         spec = self.spec(status.get("campaign") or st.get("campaign"))
@@ -263,7 +309,8 @@ class Publisher:
         cp = self.etas(spec, st, jobs)
         return scrub({
             "campaign": status.get("campaign") or st.get("campaign"), "engine_checked": status.get("checked"),
-            "campaign_eta": cp,
+            "campaign_eta": cp, "poll_s": self.poll_s,
+            "generated_at": status.get("generated_at") or status.get("checked"),
             "spec_hash": st.get("spec_hash"), "spend_usd": status.get("spend_usd"), "stacks": status.get("stacks", []),
             "jobs": jobs, "alerts": status.get("alerts", []), "frozen": st.get("frozen", {}),
             "capacity": status.get("capacity"), "signals": st.get("signals", {}), "created": st.get("created")})
@@ -304,7 +351,7 @@ class Publisher:
         run = js.get("run")
         if view["kind"] not in cstatus.POST_LOAD_SHARE or "TC-ING-01" not in str(c.get("current") or "") or not run:
             return None
-        env = read_json(self.home / "stacks" / run / "env.json")
+        env = self.env_of(run)
         docs = [p for p in (self.domain.get(run) or {}).get("SearchableDocuments") or [] if p[1] is not None]
         if not env or len(docs) < 3:
             return None
@@ -454,9 +501,9 @@ class Publisher:
         bucket = env.get("data_bucket") or env["bucket"]
         pairs, runs = [], {}
         for jid, js in (st.get("jobs") or {}).items():
-            if js.get("run") != run:
-                continue
             for cr, label, extra in self.job_cruns(jid, js, self.bind):
+                if (extra.get("stack_run") or js.get("run")) != run:
+                    continue
                 pairs.append((jid, cr))
                 runs[cr] = dict(extra, job=jid, label=label)
         c["crun"] = {}
@@ -469,6 +516,18 @@ class Publisher:
             for page in pg.paginate(Bucket=bucket, Prefix=pre):
                 for o in page.get("Contents", []):
                     key = o["Key"]
+                    if key == pre + "events.jsonl":
+                        if c["etags"].get(key) != o["ETag"]:
+                            c["etags"][key] = o["ETag"]
+                            body = s3.get_object(Bucket=bucket, Key=key)["Body"].read().decode("utf-8", "replace")
+                            evs = []
+                            for ln in body.splitlines():
+                                try:
+                                    evs.append(json.loads(ln))
+                                except ValueError:
+                                    pass
+                            c.setdefault("events", {})[cr] = evs
+                        continue
                     if key == pre + "state.json":
                         if c["etags"].get(key) != o["ETag"]:
                             c["etags"][key] = o["ETag"]
@@ -538,7 +597,7 @@ class Publisher:
                                   "client": (s["env"].get("client_spec") or {}).get("instance_type")}}
         return {"stacks": out, "window_s": KEEP_S}
 
-    def results_doc(self, st):
+    def results_doc(self, st, status=None):
         stacks = {}
         for run, c in self.results.items():
             # a restarted job gets a new conductor run id: show only the units of each job's current conductor run
@@ -546,11 +605,35 @@ class Publisher:
             units = sorted((u for u in c["units"].values() if u.get("crun") in cur),
                            key=lambda u: (u["round"], u["test"], u["side"], u["attempt"]))
             runs = {}
+            sjobs = {j["id"]: j for j in (status or {}).get("jobs", [])}
+            now = time.time()
             for cr, meta in (c.get("runs") or {}).items():
                 cst = (c.get("states") or {}).get(cr) or {}
-                runs[cr] = dict(meta, conductor_state=cst.get("state"), halted=cst.get("halted"),
+                js = dict(sjobs.get(meta["job"]) or {}, **{"phase": (st["jobs"].get(meta["job"]) or {}).get("phase")})
+                js.setdefault("observed_at", (status or {}).get("checked") or (status or {}).get("generated_at"))
+                cond = cstatus.conductor_view(js, now, self.poll_s)
+                if meta.get("current") is False:     # an earlier tune trial or partition: that run has ended
+                    cond.update(alive=False, ended=True, reason=meta.get("state") or "the trial ended")
+                plan_units = [u for x in cst.get("steps", []) for u in (x.get("units") or [])]
+                evs = list((c.get("events") or {}).get(cr) or [])
+                # the engine's own per-unit records (contract 3.3, read from the conductor's unit_end events at each
+                # poll) are newer than the archive: add them as events so the same rule decides
+                eu = (sjobs.get(meta["job"]) or {}).get("units_status") or (sjobs.get(meta["job"]) or {}).get("unit_status")
+                if isinstance(eu, dict):
+                    eu = [dict(v, unit=k) for k, v in eu.items() if isinstance(v, dict)]
+                for x in eu if isinstance(eu, list) else []:
+                    if x.get("conductor_run") not in (None, cr) or not x.get("unit"):
+                        continue
+                    if x.get("started_at"):
+                        evs.append({"kind": "unit_start", "unit": x["unit"], "ts": x["started_at"]})
+                    if x.get("status") in cstatus.FINAL:
+                        evs.append({"kind": "unit_end", "unit": x["unit"], "status": x["status"],
+                                    "ts": x.get("ended_at"), "gates_failed": x.get("gates_failed")})
+                ust = cstatus.unit_states(plan_units, evs, cond, now, self.poll_s)
+                runs[cr] = dict(meta, conductor_state=cst.get("state"), halted=cst.get("halted"), conductor=cond,
+                                unit_status=ust,
                                 steps=[{k: x.get(k) for k in ("key", "test", "round", "status", "started", "ended",
-                                                              "type", "phase", "units", "units_result")}
+                                                              "type", "phase", "units")}
                                        for x in cst.get("steps", [])])
             jobs = {j: (st["jobs"].get(j) or {}).get("phase") for j in c.get("crun", {})}
             final = bool(jobs) and all(p == "done" for p in jobs.values())
@@ -589,7 +672,7 @@ class Publisher:
             return False
         self._hash[name] = h
         if self.bucket:
-            self.home_s3().put_object(Bucket=self.bucket, Key="data/%s.json" % name, Body=body.encode(),
+            self.home_s3().put_object(Bucket=self.bucket, Key="%s%s.json" % (self.prefix, name), Body=body.encode(),
                                       ContentType="application/json", CacheControl="no-store",
                                       ServerSideEncryption="AES256")
         return True
@@ -627,7 +710,7 @@ class Publisher:
                 errors.append("explain: %s: %s" % (type(e).__name__, str(e)[:200]))
         changed = []
         for n, d in docs + [("events", self.events_doc(st)), ("loading", self.loading_doc(st, stacks)),
-                            ("resources", self.resources_doc(stacks)), ("results", self.results_doc(st)),
+                            ("resources", self.resources_doc(stacks)), ("results", self.results_doc(st, status)),
                             ("repro", self.repro_doc(st))]:
             try:
                 if self.put(n, d):
@@ -635,6 +718,70 @@ class Publisher:
             except ValueError as e:
                 errors.append(str(e))
         return {"changed": changed, "errors": errors, "seconds": round(time.time() - t0, 2)}
+
+
+def read_registry(primary_bindings: str) -> dict:
+    """Campaigns and stack leases. The registry (campaigns.json in the controller's campaign home) is a list of
+    entries {id, home, status_path, state_path, engine_unit, started_at, last_poll_at, active}, or an object with
+    `campaigns` and `leases` ([{stack, leased_to, since}]). Without a registry: the one campaign of the bindings."""
+    b = yaml.safe_load(open(primary_bindings))
+    reg = read_json(Path(b["home"]) / "campaigns.json")
+    if isinstance(reg, list):
+        camps, leases = reg, []
+    elif isinstance(reg, dict):
+        camps, leases = reg.get("campaigns") or [], reg.get("leases") or []
+    else:
+        camps, leases = [], []
+    if not camps:
+        st = read_json(Path(b["home"]) / "state" / "campaign-state.json") or {}
+        camps = [{"id": st.get("campaign") or b.get("campaign_id") or "campaign", "home": b["home"], "active": True,
+                  "source": "bindings (no registry yet)"}]
+    out = []
+    for c in camps:
+        if c.get("id") and re.match(r"^[a-z0-9][a-z0-9-]{0,39}$", str(c["id"])):
+            out.append(c)
+    return {"campaigns": out, "leases": leases, "registry": reg is not None}
+
+
+class MultiPublisher:
+    """One Publisher per registered campaign, each writing data/<campaign>/<doc>.json, plus data/campaigns.json:
+    the campaign list (the default is the most recently active one) and the stack leases."""
+
+    def __init__(self, bindings, bucket, out, explain_static=None):
+        self.bindings, self.bucket, self.explain_static = bindings, bucket, explain_static
+        self.out = Path(out) if out else Path(yaml.safe_load(open(bindings))["home"]) / "mc" / "out"
+        self.pubs = {}
+        self.index = Publisher(bindings, bucket, str(self.out), explain_static=None, prefix="data/")
+
+    def cycle(self):
+        t0 = time.time()
+        reg = read_registry(self.bindings)
+        res, rows = {}, []
+        for c in reg["campaigns"]:
+            p = self.pubs.get(c["id"])
+            if p is None or p.entry != c:
+                old = p
+                p = Publisher(self.bindings, self.bucket, str(self.out / c["id"]), explain_static=self.explain_static,
+                              entry=c, prefix="data/%s/" % c["id"])
+                if old is not None:          # keep the series and caches across registry updates
+                    for k in ("series", "domain", "hosts", "last_key", "results", "_totals", "_hash"):
+                        setattr(p, k, getattr(old, k))
+                self.pubs[c["id"]] = p
+            try:
+                res[c["id"]] = p.cycle()
+            except Exception as e:  # noqa: BLE001  one campaign's error never stops the others
+                res[c["id"]] = {"errors": ["%s: %s" % (type(e).__name__, str(e)[:200])]}
+            st = read_json(p.status_path) or {}
+            rows.append({"id": c["id"], "active": c.get("active", True), "engine_unit": c.get("engine_unit"),
+                         "started_at": c.get("started_at"), "last_poll_at": c.get("last_poll_at") or st.get("checked"),
+                         "engine_checked": st.get("checked") or st.get("generated_at"),
+                         "jobs": len(st.get("jobs") or []),
+                         "running": sum(1 for j in st.get("jobs") or [] if j.get("phase") in ("running", "trials"))})
+        live = [r for r in rows if r["active"]] or rows
+        default = max(live, key=lambda r: (r["running"] > 0, r["last_poll_at"] or ""))["id"] if live else None
+        self.index.put("campaigns", {"generated": iso(), "campaigns": rows, "default": default,
+                                     "leases": reg["leases"], "registry": reg["registry"]})
+        return {"campaigns": res, "seconds": round(time.time() - t0, 2)}
 
 
 def main(argv=None) -> int:
@@ -646,7 +793,7 @@ def main(argv=None) -> int:
     ap.add_argument("--interval", type=float, default=60)
     ap.add_argument("--once", action="store_true")
     a = ap.parse_args(argv)
-    p = Publisher(a.bindings, a.bucket, a.out, explain_static=a.explain_static)
+    p = MultiPublisher(a.bindings, a.bucket, a.out, explain_static=a.explain_static)
     while True:
         t0 = time.time()
         try:
