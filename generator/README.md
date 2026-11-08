@@ -2,21 +2,25 @@
 
 `obgen` turns a short capture of the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo)
 (Apache-2.0) into benchmark datasets of any size. The same seed directory, tier and seed integer always give the
-same bytes, whatever the number of workers. Status: v0.2.0 (specification: [docs/data-generation.md](../docs/data-generation.md) section 3).
+same bytes, whatever the number of workers. Status: v0.3.0 (specification: [docs/data-generation.md](../docs/data-generation.md) section 3).
 
 ## Pipeline
 
 1. **Capture** (`infra/pilot/demo-capture.sh`): run the demo with its Locust load generator at a fixed user count
    and write OTLP JSON with the collector `file` exporter.
-2. **Seed** (`obgen seed`): parse the capture, drop the first 120 s and last 30 s, keep complete traces only
+2. **Scrub** (`obgen scrub-capture`): copy the capture with every value that describes the capture host (account,
+   instance, host name, containers, kernel build, private addresses) replaced by a fixed placeholder or a value of the
+   same shape (docs/data-generation.md section 3.5); the copy is what is stored and seeded from.
+3. **Seed** (`obgen seed`): parse the capture, drop the first 120 s and last 30 s, keep complete traces only
    (exactly one root span), and write normalised seed tables:
    `seed_spans.parquet` (one row per span, grouped by trace = *unit*, offsets relative to the trace start),
    `seed_logs.parquet` (linked to a unit and span, or standalone), `seed_resources.json`, `seed_meta.json`
    (input SHA-256s, high-cardinality attribute keys) and `seed_stats.json` (descriptive statistics).
-3. **Generate** (`obgen generate`): amplify the seed into canonical Parquet (zstd level 3), fixed rows per file,
+4. **Generate** (`obgen generate`): amplify the seed into canonical Parquet (zstd level 3), fixed rows per file,
    rows in ascending time order, with a `manifest.json` holding per-file SHA-256, row-id ranges and engine-portable
    checksums.
-4. **Check** (`obgen check`): re-read the dataset, verify the manifest, time order and invariants I-1 to I-6, measure
+5. **Check** (`obgen check`): re-read the dataset, verify the manifest, time order, invariants I-1 to I-6 and the
+   identity rules (I-7), measure
    the planted text pools, and write `pools.json` (the query catalog's literal pools) and `check.json`.
 
 ## How amplification works
@@ -46,25 +50,28 @@ same bytes, whatever the number of workers. Status: v0.2.0 (specification: [docs
 
 | Tier | Spans target | Logs target | Rows/file | Pods/service | Hosts | Users | Where |
 |---|---|---|---|---|---|---|---|
-| XS | 100 k | 100 k | 100 k | 4 | 8 | 5 k | `samples/xs/`, data in `s3://<bucket>/datasets/XS/42/` |
-| S | 10 M | 10 M | 1 M | 8 | 24 | 200 k | `samples/S.*.json`, data in `s3://<bucket>/datasets/S/42/` |
-| M | 1 B | 1 B | 10 M | 32 | 96 | 5 M | `s3://<bucket>/datasets/M/42/` |
+| XS | 100 k | 100 k | 100 k | 4 | 8 | 5 k | `samples/xs/`, data in `s3://<bucket>/datasets/v3/XS/42/` |
+| S | 10 M | 10 M | 1 M | 8 | 24 | 200 k | `samples/S.*.json`, data in `s3://<bucket>/datasets/v3/S/42/` |
+| M | 1 B | 1 B | 10 M | 32 | 96 | 5 M | `samples/M.*.json`, data in `s3://<bucket>/datasets/v3/M/42/` |
 
 Actual row counts differ slightly from the targets because traces are emitted whole.
 
 ## Reproduce
 
 ```bash
-python3 -m venv venv && venv/bin/pip install 'pyarrow>=17' 'numpy>=1.26' pytest
+python3 -m venv venv && venv/bin/pip install 'pyarrow==26.0.1' numpy pytest
 cd generator
-../venv/bin/python -m obgen.cli seed --capture <capture dir> --out <seed dir>
-../venv/bin/python -m obgen.cli generate --seed-dir <seed dir> --out out/S --tier S --seed 42 --workers 16
-../venv/bin/python -m obgen.cli check --seed-dir <seed dir> --dir out/S --workers 16   # writes pools.json
+# the committed seed (seed/v3/u200), or one built from a capture:
+#   ../venv/bin/python -m obgen.cli scrub-capture --capture <capture dir> --out <scrubbed dir>
+#   ../venv/bin/python -m obgen.cli seed --capture <scrubbed dir> --out <seed dir>
+../venv/bin/python -m obgen.cli generate --seed-dir seed/v3/u200 --out out/S --tier S --seed 42 --workers 16
+../venv/bin/python -m obgen.cli check --seed-dir seed/v3/u200 --dir out/S --workers 16   # writes pools.json
 ../venv/bin/python -m pytest -q          # generator tests (synthetic capture, runs in seconds)
 ```
 
-The pilot seed is the 200-user capture (`infra/pilot/demo-capture.sh 200 10 u200`); its seed tables are in
-`s3://<bucket>/seed/u200/` and their SHA-256s are in every manifest (`seed_sha256`).
+The seed is the 200-user capture (`infra/pilot/demo-capture.sh 200 10 u200`), scrubbed; its seed tables are committed
+in `seed/v3/u200/` (with `SHA256SUMS`; `seed/v3/u50/` is the 50-user capture of the G-15 sample) and their SHA-256s
+are in every manifest (`seed_sha256`).
 Byte identity also requires the same `obgen` and `pyarrow` versions (both recorded in the manifest).
 
 ## Checksums
