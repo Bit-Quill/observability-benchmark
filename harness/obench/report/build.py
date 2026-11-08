@@ -17,6 +17,28 @@ from ..rundir import write_json
 from .html import CSS, NAME, SYS, bar_chart, fmt, hbars, line_chart, ratio_chart, status_span, strip, table
 from .model import RunModel
 
+G06_TEXT = ("G-06 (client not saturated) checks every open-loop step up to the reading: the lag p99 of the requests "
+            "(send time minus scheduled time) must stay under the lateness limit and the client CPU p95 under 70%. "
+            "Steps above the reading only warn. Backpressure rule (D-76): when every in-flight slot of a step was "
+            "taken, requests waited for a free slot because the system answered slowly; that wait is the system "
+            "pushing back, not the client falling behind. On such a step G-06 judges the driver's own scheduling lag "
+            "(timer wake-up minus scheduled time) and the client CPU, and the slot wait (p50/p95/p99, share of "
+            "requests that waited, the cap) is kept as saturation evidence: `backpressure` is a system-limit reason "
+            "in the saturation verdict. The latency of every step is still measured from the scheduled time, so the "
+            "slot wait stays in the reported p99. G-06 still fails when the driver's own lag or the client CPU is "
+            "over its limit, cap full or not.")
+
+
+def bp_note(sat: dict | None) -> str:
+    """The D-76 note of a saturation record: where the in-flight cap was full."""
+    b = (sat or {}).get("backpressure")
+    if not b:
+        return ""
+    return "cap full: system backpressure at %s (cap %s, slot wait p99 %s ms, %s%% waited, client lag p99 %s ms)" % (
+        b.get("step"), b.get("inflight_cap"), fmt(b.get("slot_wait_p99_ms")), fmt(b.get("slot_waited_pct"), 1),
+        fmt(b.get("lag_p99_ms"), 2))
+
+
 METHOD = {
     "qualify": "Host and network qualification hook run on the ClickHouse hosts and clients; pass/fail with the "
                "evidence file.",
@@ -226,7 +248,10 @@ class Report:
                     read[s] = (res.get("reading") or {}).get("max_rate_at_slo")
                     kpis.setdefault(tid, {})[s] = read[s]
                 mix = (m.test_params(tid) or {}).get("mix", "")
-                labs = {s: escape(((m.result(tid, s, r) or {}).get("saturation") or {}).get("label") or "") for s in SYS}
+                labs = {}
+                for s in SYS:
+                    rec = (m.result(tid, s, r) or {}).get("saturation") or {}
+                    labs[s] = escape("; ".join(x for x in (rec.get("label") or "", bp_note(rec)) if x))
                 html_ += ('<div class="kpi"><b>%s %s</b> round %d (SLO p99 %s ms)<br/>%s<div class="l">max rate at SLO: '
                           'OS-OPT %s, CH %s req/s<br/>OS-OPT %s; CH %s</div></div>' % (
                               tid, mix, r, fmt(slo, 0), line_chart(series, slo, "achieved rate (req/s, log)"),
@@ -416,7 +441,7 @@ class Report:
                          '<span class="fail">%s</span>' % ", ".join(fails), '<span class="warn">%s</span>' % ", ".join(warns)])
         self.data["invalid_units"] = bad
         self.add("validity", "Validity gates", '<p class="note">A unit that fails a blocking gate is marked invalid, '
-                 'kept and excluded from scoring.</p>' + table(["unit", "status", "attempts", "pass", "fail", "warn"], rows))
+                 'kept and excluded from scoring.</p><p class="note" id="g06">%s</p>' % escape(G06_TEXT) + table(["unit", "status", "attempts", "pass", "fail", "warn"], rows))
         rr = []
         for u, d in sorted(m.units.items()):
             if len(d["attempts"]) > 1:
@@ -455,7 +480,10 @@ class Report:
         """D-71 throughput tests and D-75 saturation evidence: every knee, held rate and peak with the reason its
         sweep stopped; a reading the system did not stop is labelled and not scored."""
         m = self.m
-        sat = lambda d: escape(((d or {}).get("saturation") or {}).get("label") or "n/a")   # noqa: E731
+        def sat(d):
+            rec = (d or {}).get("saturation") or {}
+            bp = bp_note(rec)
+            return escape(rec.get("label") or "n/a") + ((" <span class=\"note\">(%s)</span>" % escape(bp)) if bp else "")
         rows = []
         for tid in [t for t in m.tests() if t.startswith("TC-CON-0") and t != "TC-CON-05"]:
             for r in m.rounds(tid):
@@ -560,15 +588,22 @@ class Report:
                 tid, tid, escape(m.test_title(tid)), escape(METHOD.get(typ, "")),
                 escape(json.dumps(m.test_params(tid), sort_keys=True, default=str))))
             self.panels.append(self._test_panel(tid, typ))
-        self.add("method", "How this was measured", "".join(out))
+        self.add("method", "How this was measured", "<h3>Validity gate G-06 and the backpressure rule</h3><p>%s</p>"
+                 % escape(G06_TEXT) + "".join(out))
 
     def _test_panel(self, tid, typ):
         m = self.m
-        rows = []
+        rows, bp = [], []
         for u, d in sorted(m.units.items()):
             if d["manifest"].get("test") != tid:
                 continue
             gl = m.gates(u)
+            g6 = next((x for x in gl if x["gate"] == "G-06"), None) or {}
+            for st, b in sorted(((g6.get("values") or {}).get("backpressure") or {}).items()):
+                bp.append([u, escape(st), escape(b.get("note") or ""), b.get("inflight_cap"), b.get("max_inflight"),
+                           fmt(b.get("slot_wait_p50_ms")), fmt(b.get("slot_wait_p95_ms")), fmt(b.get("slot_wait_p99_ms")),
+                           fmt(b.get("slot_waited_pct"), 1), fmt(b.get("driver_lag_p99_ms"), 2),
+                           fmt(b.get("request_lag_p99_ms")), status_span(g6.get("status") or "")])
             rows.append([u, status_span(d["status"]), len(d["attempts"]),
                          " ".join('%s %s' % (x["gate"], status_span(x["status"])) for x in gl),
                          escape(str((d["result"] or {}).get("error") or (d["result"] or {}).get("reason") or ""))[:200]])
@@ -576,7 +611,13 @@ class Report:
                 '<p>%s</p><pre>%s</pre>%s</section>' % (
                     tid, tid, escape(m.test_title(tid)), escape(METHOD.get(typ, "")),
                     escape(json.dumps(m.test_params(tid), sort_keys=True, default=str)),
-                    table(["unit", "status", "attempts", "gates", "note"], rows)))
+                    table(["unit", "status", "attempts", "gates", "note"], rows)
+                    + (('<h4>Steps with the in-flight cap full (G-06, D-76)</h4><p class="note">The client lag G-06 '
+                        'judged on these steps is the driver\'s own scheduling lag; the slot wait is system '
+                        'backpressure, kept as saturation evidence.</p>' + table(
+                            ["unit", "step", "rule", "cap", "max in flight", "slot wait p50 ms", "slot wait p95 ms",
+                             "slot wait p99 ms", "% waited", "client lag p99 ms (judged)",
+                             "request lag p99 ms (incl. slot wait)", "G-06"], bp)) if bp else "")))
 
     def query_panels(self):
         cmp_, hot, med = self.data.get("cmp", {}), self.data.get("hot", {}), self.data.get("med", {})
