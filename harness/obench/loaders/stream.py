@@ -19,6 +19,9 @@ from pathlib import Path
 
 ROW_ID_BASE = 10**12
 MARKER_ID_OFFSET = 5 * 10**11
+PROC_ID_SPAN = 10**10           # each sender process writes its own row-id range below the marker range
+PER_PROC_ROWS_S = 4000.0        # one sender builds and posts about 6-8k rows/s (quick run 9); stay well under it
+MAX_PROCS = 24
 
 
 def _child(env, system, files, rows_per_s, batch_s, first_id, stop_ev, stats_path):
@@ -119,18 +122,26 @@ class Stream:
             raise ValueError("streams write the logs target only")
         self.target, self.rows_per_s, self.out_dir = target, rows_per_s, out_dir
         self.t0 = time.time()
+        self._procs = []
         if rows_per_s > 0:
-            # the sender runs in its own process: building and posting thousands of documents per second in a thread
-            # of the driver process would hold the interpreter lock and delay the query scheduler (G-06)
+            # the senders run in their own processes: building and posting thousands of documents per second in a
+            # thread of the driver process would hold the interpreter lock and delay the query scheduler (G-06). One
+            # sender reaches about 6-8k rows/s, so a higher rate is split over several, each with its own row ids
+            import math
             import multiprocessing as mp
             ctx = mp.get_context("spawn")
+            n = int(self.env.get("stream_procs") or min(MAX_PROCS, max(1, math.ceil(
+                rows_per_s / float(self.env.get("stream_per_proc_rows_s", PER_PROC_ROWS_S))))))
+            self.procs = n
             self._mp_stop = ctx.Event()
-            self._stats_path = str(Path(out_dir) / f".stream-{self.system}-child.json")
             slim = {k: v for k, v in self.env.items() if not k.startswith("_")}
-            self._proc = ctx.Process(target=_child, args=(slim, self.system, self.source_files, rows_per_s,
-                                                          self.batch_s, self._next_id, self._mp_stop,
-                                                          self._stats_path), daemon=True)
-            self._proc.start()
+            for k in range(n):
+                sp = str(Path(out_dir) / f".stream-{self.system}-child{k}.json")
+                pr = ctx.Process(target=_child, args=(slim, self.system, self.source_files, rows_per_s / n,
+                                                      self.batch_s, self._next_id + k * PROC_ID_SPAN, self._mp_stop,
+                                                      sp), daemon=True)
+                pr.start()
+                self._procs.append((pr, sp))
         # markers use their own id range so they never collide with the sender's rows
         self._next_id += MARKER_ID_OFFSET
 
@@ -147,20 +158,23 @@ class Stream:
         self._stop.set()
         if getattr(self, "_th", None):
             self._th.join(timeout=30)
-        if getattr(self, "_proc", None):
+        if getattr(self, "_procs", None):
             self._mp_stop.set()
-            self._proc.join(timeout=90)
-            try:
-                child = json.loads(Path(self._stats_path).read_text())
-                Path(self._stats_path).unlink()
-            except (OSError, ValueError):
-                child = {"error": "stream process ended without stats (exit code %s)" % self._proc.exitcode}
-            for k in ("batches", "rows", "errors", "rejected", "late_batches"):
-                self.stats[k] += int(child.get(k) or 0)
-            self.stats["batch_ms"] += child.get("batch_ms") or []
-            self.stats["log"] += child.get("log") or []
-            if child.get("error"):
-                self.stats["error"] = child["error"]
+            for pr, sp in self._procs:
+                pr.join(timeout=90)
+                try:
+                    child = json.loads(Path(sp).read_text())
+                    Path(sp).unlink()
+                except (OSError, ValueError):
+                    child = {"error": "stream process ended without stats (exit code %s)" % pr.exitcode}
+                for k in ("batches", "rows", "errors", "rejected", "late_batches"):
+                    self.stats[k] += int(child.get(k) or 0)
+                self.stats["batch_ms"] += child.get("batch_ms") or []
+                self.stats["log"] += child.get("log") or []
+                if child.get("error"):
+                    self.stats["error"] = child["error"]
+            self.stats["log"].sort()
+            self.stats["procs"] = len(self._procs)
         bm = sorted(self.stats["batch_ms"])
         out = {k: v for k, v in self.stats.items() if k != "batch_ms"}
         out.update({"system": self.system, "target": getattr(self, "target", None), "rows_per_s": getattr(
