@@ -94,7 +94,9 @@ def build(eng):
         eu, ev = _fmt(e)
         g = js.get("guards") or {}
         jobs.append({"id": j.id, "kind": j.kind, "scored": j.scored, "stack": js.get("run") or
-                     eng.bind["stacks"][j.stack].get("run_id"), "account": js.get("account"), "phase": js["phase"],
+                     eng.bind["stacks"][j.stack].get("run_id"), "account": js.get("account"),
+                     "phase": "held" if js.get("held") else js["phase"], "held": js.get("held"),
+                     "underlying_phase": js["phase"],
                      "since": js.get("phase_since"), "note": js.get("note") or
                      (js["history"][-1]["note"] if js.get("history") else ""),
                      "current": c.get("current"), "units_done": c.get("units_done"), "units": c.get("units"),

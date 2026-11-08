@@ -22,6 +22,7 @@ def main(argv=None) -> int:
     g = sub.add_parser("signal")
     g.add_argument("--bindings", required=True)
     g.add_argument("name")
+    g.add_argument("--reason", default="", help="text stored with the signal (shown for hold-<job>@<tag>)")
     p = sub.add_parser("plan")
     p.add_argument("--spec", required=True)
     a = ap.parse_args(argv)
@@ -47,7 +48,7 @@ def main(argv=None) -> int:
     if a.cmd == "signal":
         d = home / "signals"
         d.mkdir(parents=True, exist_ok=True)
-        (d / a.name).write_text("")
+        (d / a.name).write_text(a.reason)
         print(json.dumps({"signal": a.name, "path": str(d / a.name)}))
         return 0
     return 2

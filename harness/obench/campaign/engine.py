@@ -38,6 +38,9 @@ from .spec import STACK_KINDS, load_bindings, load_spec
 
 STACK_VCPU = {"headline": 112, "smoke": 16, "dev": 8}
 RESTARTABLE = ("round", "tuned_round", "repro", "tune")
+# phases in which a held job is still stepped: something of it is in flight (a conductor run, an archive, a teardown)
+HOLD_PASSES = ("running", "trials", "archiving", "tearing_down", "teardown_unverified", "aborting", "deploying",
+               "recovering")
 TERMINAL = ("done", "halted", "failed_deploy", "rejected")
 HOME_ACCT_PROFILE = None
 
@@ -398,6 +401,21 @@ class Engine:
                 return
             time.sleep(max(5.0, poll_s - (now() - t0)))
 
+    def hold_of(self, jid: str) -> dict | None:
+        """Operator hold: the newest of the signals hold-<job>@<tag> / hold-all@<tag> and release-<job>@<tag> /
+        release-all@<tag> decides. A held job is not stepped unless a process of it is in flight (HOLD_PASSES)."""
+        last = None
+        for name, t in self.state["signals"].items():
+            for kind in ("hold", "release"):
+                if name.startswith("%s-%s@" % (kind, jid)) or name.startswith("%s-all@" % kind):
+                    if last is None or (t, name) > (last[0], last[1]):
+                        last = (t, name, kind)
+        if not last or last[2] != "hold":
+            return None
+        p = self.home / "signals" / last[1]
+        reason = (p.read_text().strip() if p.exists() else "") or "held by the operator"
+        return {"signal": last[1], "since": last[0], "reason": reason}
+
     def step(self, job):
         js = self.state["jobs"][job.id]
         # operator: `reprepare-<job>` (or `reprepare-<job>@<tag>` for a later one) installs the current code tree on
@@ -427,6 +445,16 @@ class Engine:
             self.begin_restart(job, js, sig)      # raises before any state change if the host is not reachable
             rs_done.append(sig)
             break
+        h = self.hold_of(job.id)
+        if h:
+            if js.get("held") != h:
+                js["held"] = h
+                self.event(job.id, "held", "%s held: %s" % (job.id, h["reason"]))
+            if js["phase"] not in HOLD_PASSES:
+                js["note"] = "held: %s" % h["reason"]
+                return
+        elif js.pop("held", None):
+            self.event(job.id, "released", "%s released" % job.id)
         if js["phase"] in TERMINAL:
             return
         if job.kind == "adopt":
