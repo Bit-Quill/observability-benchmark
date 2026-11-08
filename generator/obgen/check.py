@@ -6,6 +6,8 @@ Re-reads every file of a generated dataset and verifies, per file and across fil
   * row order: timestamps never decrease within a file or from one file to the next;
   * whole-millisecond log timestamps;
   * invariants I-1..I-6 of docs/data-generation.md section 3.3;
+  * no capture identity (scrub.py rules: account id, instance id, cloud host names, private addresses, 12-digit
+    numbers in resource attributes) in bodies or attributes;
   * every planted pattern's measured row count equals the number of rows the generator planted it in (terms,
     phrases and fragments), so their selectivity is known exactly.
 Then writes `pools.json` (the literal pools of queries/catalog/params.yaml, every element with its measured row count,
@@ -24,6 +26,7 @@ import pyarrow.parquet as pq
 
 from .gen import MS, NS, P, Plan, Tier, _sha_file
 from .mix import hex128, khash, unit_float
+from .scrub import arrow_findings
 
 WIN15 = 15 * 60 * NS
 RX_I1 = (r'^logtype=ws:access http_status=(?P<st>[0-9]+) method=[A-Z?-]+ uri="[^"]*" bytes=[0-9]+ '
@@ -137,6 +140,34 @@ def _init(ctx):
     _CTX.update(ctx)
 
 
+def _map_values(col):
+    import pyarrow as pa_
+    a = col.combine_chunks() if hasattr(col, "combine_chunks") else col
+    if pa_.types.is_list(a.type):                 # span events: list<struct<..., attributes: map>>
+        a = pc.list_flatten(a).field("attributes")
+    return pc.unique(pa_.concat_arrays([a.keys, a.items]))
+
+
+def _identity(path, signal) -> dict:
+    """Findings per column: unique values of the attribute maps and every body (D-72)."""
+    cols = ["resource_attributes"] + (["log_attributes", "body"] if signal == "logs" else
+                                      ["span_attributes", "events", "status_message"])
+    t = pq.read_table(path, columns=cols)
+    out = {}
+    for c in cols:
+        if c in ("body", "status_message"):
+            n = arrow_findings(t[c].combine_chunks())
+        else:
+            n = arrow_findings(_map_values(t[c]), resource=(c == "resource_attributes"))
+        if n:
+            out[c] = n
+    acct = pc.map_lookup(t["resource_attributes"].combine_chunks(), "cloud.account.id", "first")
+    bad = pc.sum(pc.cast(pc.and_(pc.is_valid(acct), pc.not_equal(acct, "000000000000")), "int64")).as_py()
+    if bad:
+        out["cloud.account.id"] = int(bad)
+    return out
+
+
 def _job(job):
     path, f = job
     full = os.path.join(_CTX["root"], f["path"])
@@ -146,7 +177,8 @@ def _job(job):
         st = _file_logs(full, _CTX["patterns"], _CTX["traces"])
     else:
         st = _file_spans(full, _CTX["traces"])
-    st.update({"path": f["path"], "sha_ok": sha == f["sha256"], "size_ok": size == f["bytes"]})
+    st.update({"path": f["path"], "sha_ok": sha == f["sha256"], "size_ok": size == f["bytes"],
+               "identity": _identity(full, f["signal"])})
     return st
 
 
@@ -221,6 +253,8 @@ def check(root, seed_dir, workers=1):
             r = by[f["path"]]
             if not (r["sha_ok"] and r["size_ok"]):
                 problems.append(f"{f['path']}: sha256/size differ from the manifest")
+            if r.get("identity"):
+                problems.append(f"{f['path']}: capture identity found {r['identity']}")
             if r["rows"] != f["rows"] or r["row_id_min"] != f["row_id_first"] or r["row_id_max"] != f["row_id_last"] \
                     or not r["row_id_contiguous"] or f["row_id_first"] != nxt:
                 problems.append(f"{f['path']}: row ids not contiguous or not as in the manifest")
