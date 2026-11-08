@@ -28,4 +28,5 @@ jobs:
       tiers: [XS, S]
       stacks: [A, C, D, E]
       groups_per_tier: 2
+      qualify_once: true          # TC-ENV-* once per run (first tier); COMPAT and TC-CAL-01 in every tier
       loader: {os_procs: 96, ch_procs: 12, bulk_mb: 10}   # the Parquet path's frozen setting (D-70)
