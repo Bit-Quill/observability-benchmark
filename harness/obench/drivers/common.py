@@ -267,7 +267,7 @@ def _simulate(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
             "sched_lag_ms": sched, "slot_wait_ms": slot, "inflight_cap": max(1, workers)}
 
 
-PREPARE_LEAD_S = 0.02      # minimum preparation lead: requests are rendered, encoded and signed before their send time
+PREPARE_LEAD_S = 0.02      # minimum preparation lead: requests are rendered and encoded before their send time
 PREPARE_LEAD_MAX_S = 2.0   # cap on the preparation lead of one request
 MAX_WAITING_THREADS = 4096  # cap on threads holding prepared requests until their send time
 FAST_SWITCH_S = 0.0005     # interpreter switch interval while an open-loop schedule runs
@@ -298,7 +298,8 @@ class _FastSwitch:
 
 
 def _prepare(ctx, be, it, timeout_s):
-    """Render, encode and (OS-OPT) sign one scheduled request ahead of its send time. -> fire() -> Result.
+    """Render and encode one scheduled request ahead of its send time. -> fire() -> Result. OS-OPT requests are
+    signed inside fire(), after the in-flight slot is taken and before the send clock starts (D-79).
     Backends without `prepare` fall back to execute (the fake backend and any external backend)."""
     q = ctx.cat.get(it.qid)
     text = render.render(q, be.system, be.lang, it.lit)
@@ -324,7 +325,7 @@ def prepare_leads(offsets_s: list, prep_s: float, base_s: float = PREPARE_LEAD_S
     """Per-request preparation lead (seconds before its send time). Requests are prepared one after another by the
     dispatcher, so every request of a burst must be prepared before the burst's first send: request i gets
     base + safety * prep_s * (requests from i to the end of its burst). A burst is a run of sends less than
-    base apart. Capped at cap_s (a signed OS-OPT request stays valid for 5 minutes)."""
+    base apart. Capped at cap_s."""
     n = len(offsets_s)
     leads = [0.0] * n
     remaining = 0
