@@ -207,6 +207,7 @@ def _step_stack(eng, job, js, lg, st, p):
         if "PREP=ok" in r.stdout:
             st["state"] = "idle"
             st["prepared"] = _iso()
+            datascan(eng, job, lg, st, env)
         elif "PREP=fail" in r.stdout:
             st["state"] = "failed"
             st["last_error"] = r.stdout[-400:]
@@ -219,6 +220,33 @@ def _step_stack(eng, job, js, lg, st, p):
         return _launch(eng, job, js, lg, st, env, part, p)
     if st["state"] == "running":
         return _poll(eng, job, js, lg, st, env)
+
+
+def datascan(eng, job, lg, st, env):
+    """Scan the OS indexes and CH tables loaded on the stack for capture-host identity (obench.campaign.datascan,
+    D-72); a target holding old data raises an alert. The known account ids travel in a file, never on a command
+    line."""
+    import os
+    kf = eng.home / "stacks" / st["run"] / "known-accounts.txt"
+    kf.parent.mkdir(parents=True, exist_ok=True)
+    kf.write_text("\n".join(eng_accounts(eng)) + "\n")
+    os.chmod(kf, 0o600)
+    try:
+        r = eng.scp_to(env, str(kf), "camp/known-accounts.txt")
+        if r.returncode != 0:
+            raise RuntimeError("scp: " + r.stderr[-200:])
+        r = eng.ssh(env, "cd ~/obench/harness && %s -m obench.campaign.datascan --env ~/run/env-run.json "
+                         "--known-file ~/camp/known-accounts.txt; rm -f ~/camp/known-accounts.txt" % PY, timeout=300)
+        v = json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception as e:  # noqa: BLE001  the scan never stops the quick run
+        st["datascan"] = {"at": _iso(), "error": "%s: %s" % (type(e).__name__, str(e)[:200])}
+        return
+    st["datascan"] = {"at": v.get("at"), "old": v.get("old") or [], "errors": v.get("errors") or [],
+                      "os_indexes": len([k for k in v.get("os") or {} if not k.startswith("_")]),
+                      "ch_tables": len([k for k in v.get("ch") or {} if not k.startswith("_")])}
+    if v.get("old"):
+        eng.event(job.id, "old_data", "%s (%s): targets with capture-host identity: %s" % (
+            lg, st["run"], ", ".join(v["old"])), "alert")
 
 
 def _launch(eng, job, js, lg, st, env, part, p):

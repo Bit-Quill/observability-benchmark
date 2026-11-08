@@ -302,7 +302,8 @@ def _quick_fields(js) -> dict:
             "previous_runs": prev,
             "report": _report_view(js.get("report")),
             "leases": {k: {"run": v.get("run"), "state": v.get("state"), "since": v.get("leased_since"),
-                           "account": v.get("account"), "note": v.get("note"), "last_error": v.get("last_error")}
+                           "account": v.get("account"), "note": v.get("note"), "last_error": v.get("last_error"),
+                           "datascan": v.get("datascan")}
                        for k, v in (js.get("stacks") or {}).items()},
             "quick_progress": ", ".join("units %d/%d, %s" % (v[0], v[1], t) for t, v in sorted(by_tier.items())),
             "observed_at": max([p["observed_at"] for p in live if p.get("observed_at")] or [None],
