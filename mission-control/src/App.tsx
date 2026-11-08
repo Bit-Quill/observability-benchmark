@@ -278,7 +278,7 @@ export default function App() {
           </div>
           {view === "report" ? <ReportView c={camp.data} cid={cid} sel={rep || defaultRep(camp.data)} setSel={setRep} />
             : view === "audit" ? <AuditView audit={audit.data} />
-            : <Matrix cols={cols} explain={explain.data} sel={sel} onPick={pick} />}
+            : <Matrix cols={cols} explain={explain.data} results={results.data} sel={sel} onPick={pick} />}
           <details>
             <summary className="sec">Events ({ev.length} newest)</summary>
             <div className="ev">{ev.map((e) => <div key={e.id} title={`${utc(e.t)} ${e.text}`}><span className={e.level === "alert" ? "warn" : "k"}>{van(e.t)}</span> {e.job || "-"} {e.kind}: {e.text}</div>)}</div>

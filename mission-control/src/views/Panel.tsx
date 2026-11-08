@@ -91,33 +91,75 @@ function Query({ q, open }: { q: Doc; open?: boolean }) {
   );
 }
 
-function TestPanel({ id, explain, camp }: { id: string; explain: Doc | null; camp: Doc | null }) {
+// Parameters of a test in one tier: a value given per tier ({XS: 60, S: 420}) shows that tier's value.
+function tierParams(p: Doc, tier: string): Doc {
+  const o: Doc = {};
+  for (const [k, v] of Object.entries(p || {})) o[k] = v && typeof v === "object" && !Array.isArray(v) && tier in (v as Doc) ? (v as Doc)[tier] : v;
+  return o;
+}
+
+// The queries a test runs in the selected campaign: planned by its selector, minus those one engine cannot run as
+// written; with a unit, what that unit's result actually has.
+export function coverage(cpt: Doc | null, ran: string[] | null): { text: string; lines: string[] } {
+  if (!cpt || !(cpt.queries_planned || []).length) return { text: ran?.length ? `${ran.length} queries in the result` : "no catalog query", lines: [] };
+  const planned: string[] = cpt.queries_planned;
+  const excl: Doc = cpt.excluded || {};
+  const lines: string[] = Object.entries(excl).map(([q, r]) => `${q}: ${r}`);
+  if (ran) {
+    const set = new Set(ran);
+    const missing = (cpt.queries_run as string[]).filter((q) => !set.has(q));
+    for (const q of missing) lines.push(`${q}: planned but not in this unit's result`);
+    return { text: `${planned.filter((q) => set.has(q)).length} of ${planned.length} run`, lines };
+  }
+  return { text: `${cpt.queries_run.length} of ${planned.length} run`, lines };
+}
+
+export function campaignTest(explain: Doc | null, id: string): { plan: Doc; test: Doc }[] {
+  return ((explain?.campaign_plans || []) as Doc[]).filter((p) => p.tests?.[id]).map((p) => ({ plan: p, test: p.tests[id] }));
+}
+
+function TestPanel({ id, explain, camp, ran }: { id: string; explain: Doc | null; camp: Doc | null; ran?: string[] | null }) {
   const t = explain?.tests?.[id];
   const tp = explain?.test_plan?.[id];
   const code = explain?.code?.[t?.type] || null;
   const commit = (camp?.jobs || []).map((j: Doc) => j.code_commit).find(Boolean);
   if (!t && !tp) return <div>No explanation published for {id}.</div>;
   const conds: Doc[] = t?.conditions || [];
-  const qs: string[] = t?.queries || [];
+  const mine = campaignTest(explain, id);
+  const cpt = mine[0]?.test || null;
+  const cov = coverage(cpt, ran ?? null);
+  const qs: string[] = cpt ? (ran ? (cpt.queries_planned as string[]).filter((q) => ran.includes(q)) : cpt.queries_run) : (t?.queries || []);
   return (
     <div>
       <KV rows={[["test", `${id} ${t?.title || tp?.test || ""}`],
         ["what it measures", tp ? <Md text={tp.metrics} /> : undefined],
-        ["procedure", tp ? <Md text={tp.procedure} /> : undefined],
-        ["tier (test plan)", tp?.tier],
-        ["type / phase", t ? `${t.type} / ${t.phase}` : undefined],
+        ["type / phase", t ? `${t.type} / ${t.phase}` : cpt ? `${cpt.type} / ${cpt.phase || "-"}` : undefined],
         ["code", code ? `${code.path}:${code.line} (${code.function})${commit ? " at commit " + commit : ""}` : undefined],
         ["expected", id === "TC-SER-03" ? EXPECTED.cold : undefined]]} />
-      <div className="sec">Conditions</div>
-      <ul className="md-ul">{conds.map((c, i) => (
-        <li key={i}><b>{c.plan}</b> ({c.file}): {conditionText(c)}{c.params && Object.keys(c.params).length ? <>; parameters <code className="ic">{JSON.stringify(c.params)}</code></> : ""}</li>
-      ))}</ul>
-      <div className="sec">Requests, checks and pass rule</div>
-      <Md text={t?.markdown} />
+      <div className="sec">Conditions in campaign {explain?.campaign || ""}</div>
+      {mine.length ? <ul className="md-ul">{mine.map(({ plan, test }) => (
+        <li key={plan.file}><b>{plan.name}</b> ({plan.file}){plan.tuning ? `, tuning ${plan.tuning}` : ""}{plan.rounds ? `, ${plan.rounds} round${plan.rounds > 1 ? "s" : ""}` : ""}
+          {test.quick_na ? <div className="warn">not applicable here: {test.quick_na}</div> : null}
+          {(plan.tiers?.length ? plan.tiers : [plan.tier]).map((tier: string) => (
+            <div key={tier}>tier <b>{tier}</b>: parameters <code className="ic">{JSON.stringify(tierParams(test.params, tier))}</code>
+              {test.defaults ? <> plan defaults for {test.type} <code className="ic">{JSON.stringify(test.defaults)}</code></> : null}</div>))}
+          {plan.budget_factor ? <div className="k">a unit that runs longer than {plan.budget_factor} x its budget_s fails and the run continues</div> : null}
+        </li>))}</ul>
+        : <div className="k">This test is not in the campaign's plans.</div>}
+      <div className="sec">Queries: {cov.text}{ran ? " (this unit's result)" : ""}</div>
+      {cov.lines.length > 0 && <ul className="md-ul">{cov.lines.map((l) => <li key={l}>{l}</li>)}</ul>}
+      <ExpandableSection variant="footer" headerText={`In the full plan (T0, T1, trials, post-plan)`}>
+        {tp ? <><div className="sec">Procedure in the full plan</div><Md text={tp.procedure} /></> : null}
+        <ul className="md-ul">{conds.map((c, i) => (
+          <li key={i}><b>{c.plan}</b> ({c.file}): {conditionText(c)}{c.params && Object.keys(c.params).length ? <>; parameters <code className="ic">{JSON.stringify(c.params)}</code></> : ""}</li>
+        ))}</ul>
+        <div className="sec">Requests, checks and pass rule</div>
+        <Md text={t?.markdown} />
+      </ExpandableSection>
       <ExpandableSection variant="footer" headerText="Checks around every unit (health, restart, row identity)">
         <Md text={explain?.common?.["C.0"]?.markdown} />
       </ExpandableSection>
-      <ExpandableSection variant="footer" headerText={`Queries (${qs.length})`} defaultExpanded={qs.length > 0 && qs.length <= 3}>
+      <ExpandableSection variant="footer" headerText={`Query texts (${qs.length})`} defaultExpanded={qs.length > 0 && qs.length <= 3}>
         {qs.map((q) => explain?.queries?.[q] ? <Query key={q} q={explain.queries[q]} open={qs.length === 1} /> : <div key={q}>{q}</div>)}
         {qs.length === 0 && <div className="k">This test sends no catalog query.</div>}
       </ExpandableSection>
@@ -236,14 +278,24 @@ function JobPanel({ id, camp, loading }: { id: string; camp: Doc | null; loading
   );
 }
 
+export function unitRan(results: Doc | null, col: Col | undefined, test: string, side: string): string[] | null {
+  if (!col) return null;
+  const st = results?.stacks?.[col.part?.stack_run || col.job.stack] || {};
+  const u = ((st.units || []) as Doc[]).filter((x) => x.crun === col.cr && x.test === test && (x.side === side || x.side === "both") && x.query_ids);
+  return u.length ? (u[u.length - 1].query_ids as string[]) : null;
+}
+
 export function Panel({ sel, cols, camp, results, explain, loading, now }: { sel: Sel | null; cols: Col[]; camp: Doc | null; results: Doc | null; explain: Doc | null; loading: Doc | null; now: number }) {
   if (!sel) return <div>Click a job row, a matrix cell or a test name.</div>;
   if (sel.kind === "test") return <TestPanel id={sel.test!} explain={explain} camp={camp} />;
   if (sel.kind === "job") return <JobPanel id={sel.job!} camp={camp} loading={loading} />;
+  const ran = unitRan(results, cols.find((c) => c.key === sel.col), sel.test!, sel.side!);
+  const cov = coverage(campaignTest(explain, sel.test!)[0]?.test || null, ran);
   return (
     <div>
       <UnitPanel sel={sel} cols={cols} camp={camp} results={results} loading={loading} now={now} />
-      <ExpandableSection headerText={`About ${sel.test}`} variant="footer"><TestPanel id={sel.test!} explain={explain} camp={camp} /></ExpandableSection>
+      <div className="k">queries: {cov.text}{ran ? " (from this unit's result)" : " (planned; the unit's result is not archived yet)"}{cov.lines.length ? "; " + cov.lines.join("; ") : ""}</div>
+      <ExpandableSection headerText={`About ${sel.test}`} variant="footer"><TestPanel id={sel.test!} explain={explain} camp={camp} ran={ran} /></ExpandableSection>
     </div>
   );
 }

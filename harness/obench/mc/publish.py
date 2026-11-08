@@ -181,10 +181,21 @@ class Publisher:
         # the workloads-appendix records (tools/workloads_appendix.py --json, generated from the repository at
         # deploy time): facts, conditions per plan, exact templates and rendered texts, answer previews
         static = read_json(self.explain_static) if self.explain_static else None
+        cplans = d.get("campaign_plans") or []
+        jt = {}
+        for j in spec.get("jobs") or []:
+            if j.get("plan"):
+                jt.setdefault(j["plan"], set()).update((j.get("params") or {}).get("tiers") or [])
+        order = ["XS", "S", "M", "L"]
+        for cp in cplans:
+            cp["tiers"] = sorted(jt.get(cp["file"]) or ([cp["tier"]] if cp.get("tier") else []),
+                                 key=lambda t: order.index(t) if t in order else 9)
         if static:
             d.update({k: static[k] for k in ("tests", "queries", "common", "test_plan", "envelope",
                                              "request_record", "preview_label") if k in static})
             d["source"] = static.get("generator")
+        d["campaign_plans"] = cplans
+        d["campaign"] = spec.get("name")
         d["samples"] = {"status": "pending data regeneration",
                         "note": "Sample rows are shown once the regenerated datasets are published."}
         d["generated"] = iso()
@@ -920,6 +931,9 @@ class Publisher:
                     q = serial_summary(res)
                     if q:
                         u["queries"] = q
+                    rq = res.get("queries") if isinstance(res, dict) else None
+                    if isinstance(rq, dict):
+                        u["query_ids"] = sorted(rq)          # every query the unit's result has, timed or not
                     if test == "TC-VAL-01":
                         u["validation"] = {k: res.get(k) for k in ("counts", "excluded", "queries")}
                     if test == "TC-ING-01":
@@ -960,6 +974,7 @@ class Publisher:
         for run, s in stacks.items():
             hosts = {h: v for (r, h), v in self.series.items() if r == run}
             out[run] = {"down": s["down"], "hosts": hosts, "domain": self.domain.get(run) or {},
+                        "polled": run in getattr(self, "_active", set()),
                         "types": {"os": (s["env"].get("os") or {}).get("instance_type"),
                                   "os_count": (s["env"].get("os") or {}).get("count"),
                                   "ch": (s["env"].get("ch") or {}).get("instance_type"),
@@ -1031,11 +1046,16 @@ class Publisher:
 
     # ---------------------------------------------------------------- output
     def put(self, name, doc):
-        doc = deny_scrub(json.loads(json.dumps(doc, default=str)))
+        raw = json.dumps(doc, default=str, separators=(",", ":"), sort_keys=True)
+        rh = hashlib.sha256(raw.encode()).hexdigest()
+        if self._hash.get("raw:" + name) == rh and (self.out / (name + ".json")).exists():
+            return False                  # nothing changed since the last write: no redaction pass, no upload
+        doc = deny_scrub(json.loads(raw))
         body = json.dumps(doc, default=str, separators=(",", ":"), sort_keys=True)
         hits = denied(body)
         if hits:
             raise ValueError("refusing to publish %s: denylist match %s" % (name, hits))
+        self._hash["raw:" + name] = rh
         h = hashlib.sha256(body.encode()).hexdigest()
         (self.out / (name + ".json")).write_text(body)
         if self._hash.get(name) == h:
@@ -1063,18 +1083,42 @@ class Publisher:
                 out.append(j["id"])
         return out
 
+    LIVE_PHASES = ("deploying", "preflight", "preparing", "running", "trials", "recovering", "reporting", "archiving",
+                   "aborting", "tearing_down")
+
+    def active_runs(self, st, status):
+        """Stacks where work runs now: a job in a live phase (its own stack, or the stacks of its parts that have
+        not ended). Host and domain series are published only for these."""
+        act = set()
+        for jid, js in (st.get("jobs") or {}).items():
+            if js.get("phase") not in self.LIVE_PHASES:
+                continue
+            cr = self.job_cruns(jid, js, self.bind)
+            parts = [x for x in cr if x[2].get("stack_run")]
+            if parts:
+                act.update(x[2]["stack_run"] for x in parts if x[2].get("current"))
+            elif js.get("run"):
+                act.add(js["run"])
+        return act
+
     def cycle(self):
         t0 = time.time()
         st, status = self.engine_files()
         stacks = self.stacks_in_use(st, status)
         errors = []
+        active = self._active = self.active_runs(st, status)
         for run, s in stacks.items():
             if s["down"]:
                 continue
-            for what, fn in (("hosts", lambda: [self.poll_host(run, s["account"], s["env"], h)
-                                                 for h in self.host_names(run, s["account"], s["env"])]),
-                             ("domain", lambda: self.poll_domain(run, s["account"], s["env"])),
-                             ("results", lambda: self.poll_results(run, s["account"], s["env"], st))):
+            work = []
+            if run in active:             # host and domain series only while a unit runs there
+                work += [("hosts", lambda: [self.poll_host(run, s["account"], s["env"], h)
+                                            for h in self.host_names(run, s["account"], s["env"])]),
+                         ("domain", lambda: self.poll_domain(run, s["account"], s["env"]))]
+            c = self.results.get(run) or {}
+            if run in active or time.time() - c.get("at", 0) > 6 * RESULTS_EVERY_S:
+                work.append(("results", lambda: self.poll_results(run, s["account"], s["env"], st)))
+            for what, fn in work:
                 try:
                     fn()
                 except Exception as e:  # noqa: BLE001  one stack's read error never stops the others
