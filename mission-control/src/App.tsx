@@ -103,7 +103,10 @@ function Running({ jobs, now, pollS, onPick }: { jobs: Doc[]; now: number; pollS
         const c: Doc = p?.counters || {};
         const st = staleSince(as, pollS, now);
         const eta = toDate(p?.eta_unit_at)?.getTime();
-        const el = p?.unit_started_at ? (now - toDate(p.unit_started_at)!.getTime()) / 1000 : null;
+        // stale progress: elapsed counts to the progress file's last write, not to now (a unit that ended since
+        // then would otherwise show as running and over its budget)
+        const asT = toDate(as)?.getTime();
+        const el = p?.unit_started_at ? (((st && asT) ? asT : now) - toDate(p.unit_started_at)!.getTime()) / 1000 : null;
         return (
           <div key={key} className={"run-line" + (st ? " stale" : "")} onClick={() => onPick({ kind: "job", job: j.id, title: `Job ${j.id}` })}>
             <b>{label}</b> <span>{p?.unit || unit || "-"}</span>

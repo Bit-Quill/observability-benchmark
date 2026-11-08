@@ -29,7 +29,9 @@ function PartProgress({ p, now }: { p: Doc; now: number }) {
   const c: Doc = g.counters || {};
   const as = g.written_at || p.observed_at;
   const stale = as && now - (toDate(as)?.getTime() || 0) > 120_000;
-  const el = g.unit_started_at ? Math.round((now - toDate(g.unit_started_at)!.getTime()) / 1000) : null;
+  // a stale progress file says nothing about the time since it was written: elapsed counts to its last write
+  const asT = toDate(as)?.getTime();
+  const el = g.unit_started_at ? Math.round(((stale && asT ? asT : now) - toDate(g.unit_started_at)!.getTime()) / 1000) : null;
   const tg: Doc[] = g.targets || [];
   return (
     <div className={"box" + (stale ? " stale" : "")}>
@@ -37,7 +39,7 @@ function PartProgress({ p, now }: { p: Doc; now: number }) {
       <KV rows={[["unit", g.unit || p.current], ["phase", g.phase_detail], ["units running", (g.units_running || []).join(", ") || undefined],
         ["part", `${p.units_done}/${p.units_total} units done`],
         ["unit ends", g.eta_unit_at ? <span title={g.eta_basis || ""}><T v={g.eta_unit_at} /> ({g.eta_basis || "basis not given"})</span> : "no estimate in the progress file"],
-        ["elapsed", el !== null ? `${el} s${g.budget_s ? ` of a ${g.budget_s} s budget${el > g.budget_s ? " (over budget; failed at 3x)" : ""}` : ""}` : undefined],
+        ["elapsed", el !== null ? `${el} s${stale ? " at its last progress write" : ""}${g.budget_s ? ` of a ${g.budget_s} s budget${el > g.budget_s ? " (over budget; failed at 3x)" : ""}` : ""}` : undefined],
         ["part ends", p.eta_at ? <span title={p.eta_basis || ""}><T v={p.eta_at} /> ({p.eta_basis || "-"})</span> : undefined],
         ["rows", c.rows_total ? `${num(c.rows_done)} / ${num(c.rows_total)} at ${num(c.rows_per_s_60s)} rows/s` : undefined],
         ["requests", c.requests_planned ? `${num(c.requests_done)} / ${num(c.requests_planned)}` : (c.requests_done != null ? num(c.requests_done) : undefined)],

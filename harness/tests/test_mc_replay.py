@@ -495,3 +495,36 @@ def test_truth_check_gives_a_new_run_one_publish_cycle():
     assert T.compare(shown, {}, state, None, now=now) == []
     state["jobs"]["quick"]["run_started"] = iso(now - 900)
     assert T.compare(shown, {}, state, None, now=now) == ["quick: phase shown done, engine running"]
+
+
+def test_truth_check_gives_a_404_after_a_deploy_180_s(tmp_path, monkeypatch):
+    """A Mission Control deploy clears data/ and restarts the publisher; the API answers 404 until the first
+    publish. A 404 is pending for 180 s from the first one, then an alert; a non-404 error is an alert at once."""
+    import urllib.error
+    from obench.mc import truthcheck as T
+    h = campaign_home(tmp_path, "c1", {"j1": {"kind": "round", "phase": "running"}},
+                      [{"id": "j1", "phase": "running"}], iso(NOW))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "accounts": {}, "stacks": {}}))
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(T.time, "time", lambda: clock[0])
+    monkeypatch.setattr(T.time, "sleep", lambda s: None)
+    monkeypatch.setattr(T, "iso", lambda t=None: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(clock[0])))
+
+    def nf(*a):
+        raise urllib.error.HTTPError("https://x/mc/api/c1/campaign", 404, "Not Found", {}, None)
+    monkeypatch.setattr(T, "fetch", nf)
+    out = str(tmp_path / "truth")
+    for _ in range(2):                                   # first 404 and one check 120 s later: pending
+        r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", out, pw="x" * 40)
+        assert r["c1"]["ok"] is True and r["c1"]["pending"]
+        clock[0] += 120
+    r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", out, pw="x" * 40)   # 240 s of 404: an alert
+    assert r["c1"]["ok"] is False and "404" in r["c1"]["problems"][0]
+    assert "404" in (tmp_path / "truth" / "alerts.jsonl").read_text()
+
+    def down(*a):
+        raise OSError("unreachable")
+    monkeypatch.setattr(T, "fetch", down)
+    r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth2"), pw="x" * 40)
+    assert r["c1"]["ok"] is False

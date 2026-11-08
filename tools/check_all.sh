@@ -7,6 +7,9 @@
 #   CFN_LINT    cfn-lint                                                                          default: cfn-lint
 #   SHELLCHECK  shellcheck                                                                        default: shellcheck
 #   NPM         npm (Node 20+) for the Mission Control app                                       default: npm
+# Also on PATH: git; aws (AWS CLI v2; some tests run it with fake credentials and no network); ssh-keygen (OpenSSH,
+# for the key-material tests). The user running the checks needs a passwd entry (getpwuid of its uid; ssh-keygen
+# and some tests look up the home directory), which matters in a container started with `-u <uid>`.
 # Checks: harness tests (includes the Mission Control publisher, replay and Lambda tests), generator tests,
 # tools/regen tests, tools/workloads_appendix.py --check, the Mission Control app (npm ci, typecheck, build),
 # cfn-lint on the CloudFormation templates, shellcheck on the deploy/, infra/, tools/ and mission-control/ scripts.
