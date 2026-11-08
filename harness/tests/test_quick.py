@@ -120,6 +120,13 @@ def test_quick_job_leases_runs_groups_and_merges_reports(qeng):
     out = build(qeng)
     row = out["jobs"][0]
     assert row["partitions"] and row["reports"]["XS"]["counts"] and row["leases"]["A"]["state"] == "idle"
+    p0 = row["parts"][0]
+    for k in ("id", "tier", "stack", "account", "conductor_run", "budget_s", "started", "ended", "exit", "conductor",
+              "observed_at", "progress", "units_status", "units", "units_done", "current", "eta_at", "eta_basis",
+              "report_s3"):
+        assert k in p0, k
+    assert p0["units_status"][0]["side"] == "os" and p0["units_status"][0]["status"] == "done"
+    assert row["units"] == row["units_done"] > 0 and row["units_status"][0]["stack"] in ("A", "C")
 
 
 def test_owner_engine_skips_leased_stack(eng, tmp_path):  # noqa: F811

@@ -220,34 +220,81 @@ def _cp_out(cp):
     return dict(cp, eta_utc=u, eta_vancouver=v)
 
 
+def _part_units(x) -> list:
+    """Unit rows of one quick group: the shared status rule (unit_states, from unit_start/unit_end events) joined
+    with the unit manifests (test, side, attempt)."""
+    us = x.get("units_status") or {}
+    meta = {u.get("unit"): u for u in x.get("units") or []}
+    rows = []
+    for unit in list(meta) + [u for u in us if u not in meta]:
+        m, v = meta.get(unit) or {}, us.get(unit) or {}
+        rows.append({"unit": unit, "test": m.get("test") or unit.split("-", 1)[1].rsplit("-", 1)[0],
+                     "side": m.get("system") or unit.rsplit("-", 1)[1], "status": v.get("status") or m.get("status"),
+                     "attempt": m.get("attempts"), "started": v.get("started_at") or m.get("started"),
+                     "ended": v.get("ended_at") or m.get("ended"), "duration_s": m.get("duration_s"),
+                     "gates_failed": v.get("gates_failed") or m.get("gates_failed") or [],
+                     "reason": v.get("reason") or m.get("error"), "since": v.get("since")})
+    return rows
+
+
+FINISHED = ("done", "invalid", "failed", "skipped")
+
+
+def _part_view(cr, x) -> dict:
+    rows = _part_units(x)
+    c = dict(x.get("conductor") or {})
+    cond = {"alive": c.get("alive"), "heartbeat_at": c.get("heartbeat_at"), "state": x.get("run_state")}
+    t0 = _ts(x.get("started"))
+    if x.get("ended"):
+        eta, basis = x["ended"], "ended"
+    elif t0 and x.get("budget_s"):
+        eta = _fmt(t0 + float(x["budget_s"]))[0]
+        basis = "group budget %ss from its start (upper bound)" % int(float(x["budget_s"]))
+    else:
+        eta, basis = None, "not started"
+    return {"id": x.get("id"), "tier": x.get("tier"), "stack": x.get("stack"), "run": x.get("stack_run"),
+            "account": x.get("account"), "conductor_run": cr, "state": x.get("state"), "tests": x.get("tests"),
+            "budget_s": x.get("budget_s"), "started": x.get("started"), "ended": x.get("ended"), "exit": x.get("exit"),
+            "conductor": cond, "observed_at": x.get("observed_at"), "progress": x.get("progress"),
+            "units_status": rows, "units": len(rows), "units_done": sum(1 for r in rows if r["status"] in FINISHED),
+            "current": [r["unit"] for r in rows if r["status"] == "running"], "eta_at": eta, "eta_basis": basis,
+            "report_s3": x.get("report_s3")}
+
+
 def _quick_fields(js) -> dict:
-    """Quick job fields of the contract: partitions, leases, the live view of each running group, and the test
-    progress line ("test 17/41, XS")."""
-    parts = []
-    for cr, x in sorted((js.get("parts") or {}).items(), key=lambda kv: kv[1].get("n", 0)):
-        us = x.get("units_status") or {}
-        fin = sum(1 for v in us.values() if v.get("status") in ("done", "invalid", "failed", "skipped"))
-        parts.append({"id": x.get("id"), "tier": x.get("tier"), "stack": x.get("stack"), "run": x.get("stack_run"),
-                      "conductor_run": cr, "state": x.get("state"), "started": x.get("started"),
-                      "ended": x.get("ended"), "budget_s": x.get("budget_s"), "tests": x.get("tests"),
-                      "observed_at": x.get("observed_at"), "conductor": x.get("conductor"),
-                      "progress": x.get("progress"), "units_status": us, "units_finished": fin, "units": len(us),
-                      "report_link": x.get("report_s3"), "exit": x.get("exit")})
+    """Quick job fields of the engine/dashboard contract (BRIEF-quick 3.3): `parts` (one per test group, with its
+    conductor liveness, progress.json, unit rows, ETA and report link), job totals, `reports`, `previous_runs` and
+    `leases`."""
+    parts = [_part_view(cr, x) for cr, x in sorted((js.get("parts") or {}).items(),
+                                                   key=lambda kv: kv[1].get("n", 0))]
+    live = [p for p in parts if p["state"] == "running"]
     by_tier = {}
     for p in parts:
         t = by_tier.setdefault(p["tier"], [0, 0])
-        t[0] += p["units_finished"]
+        t[0] += p["units_done"]
         t[1] += p["units"]
-    live = [p for p in parts if p["state"] == "running"]
-    return {"partitions": parts, "queue": [q.get("id") for q in js.get("queue") or []],
+    rows = [dict(r, tier=p["tier"], stack=p["stack"], conductor_run=p["conductor_run"], part=p["id"])
+            for p in parts for r in p["units_status"]]
+    etas = [p["eta_at"] for p in parts if p["eta_at"] and p["eta_basis"] != "ended"]
+    prev = []
+    for k, r in enumerate(js.get("previous_runs") or []):
+        prev.append({"run": k + 1, "started": r.get("started"), "ended": r.get("ended"),
+                     "reports": r.get("reports"), "parts": list((r.get("parts") or {}).values())})
+    return {"parts": parts, "partitions": parts, "queue": [q.get("id") for q in js.get("queue") or []],
+            "units": len(rows), "units_done": sum(1 for r in rows if r["status"] in FINISHED),
+            "current": ", ".join(u for p in live for u in p["current"]) or None,
+            "units_status": rows, "progress": (live[0]["progress"] if live else None),
+            "eta_at": max(etas) if etas else (js.get("ended")), "eta_basis":
+                ("latest group budget end (upper bound)" if etas else ("ended" if js.get("ended") else None)),
+            "previous_runs": prev,
             "leases": {k: {"run": v.get("run"), "state": v.get("state"), "since": v.get("leased_since"),
                            "account": v.get("account"), "note": v.get("note"), "last_error": v.get("last_error")}
                        for k, v in (js.get("stacks") or {}).items()},
             "quick_progress": ", ".join("units %d/%d, %s" % (v[0], v[1], t) for t, v in sorted(by_tier.items())),
-            "observed_at": max([p["observed_at"] for p in live if p.get("observed_at")] or [None], key=lambda x: x or ""),
-            "conductor": {"alive": any((p.get("conductor") or {}).get("alive") for p in live) if live else False,
-                          "heartbeat_at": max([((p.get("progress") or {}).get("written_at") or "") for p in live] or
-                                              [""]) or None}}
+            "observed_at": max([p["observed_at"] for p in live if p.get("observed_at")] or [None],
+                               key=lambda x: x or ""),
+            "conductor": {"alive": any(p["conductor"].get("alive") for p in live) if live else False,
+                          "heartbeat_at": max([p["conductor"].get("heartbeat_at") or "" for p in live] or [""]) or None}}
 
 
 def job_eta(eng, j, js, now, etas):
@@ -294,8 +341,9 @@ def build(eng):
                      "last_error": js.get("last_error"), "queued_since": js.get("queued_since"),
                      "progress": js.get("progress"),
                      **{k: js[k] for k in ("observed_at", "units_status", "reports", "quotas", "started", "ended")
-                        if k in js},
-                     **(_quick_fields(js) if j.kind == "quick" else {})})
+                        if k in js}})
+        if j.kind == "quick":
+            jobs[-1].update(_quick_fields(js))
     alerts = [e for e in st.get("events", []) if e["level"] in ("alert",)][-20:]
     out = {"campaign": st["campaign"], "checked": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%SZ"), "spec_hash": st.get("spec_hash"), "jobs": jobs, "stacks": stacks,
