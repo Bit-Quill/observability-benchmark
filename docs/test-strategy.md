@@ -16,6 +16,7 @@ This document says what the benchmark must answer, which situations it covers, a
 | Q7 | How does latency grow with the time range and with data volume? | TC-WIN-01, TC-SCL-01, TC-SCL-02 | latency ratio per step |
 | Q8 | What happens when a query exceeds a limit, and what can each system not express? | TC-LIM-01, TC-CAP-01 | outcome class per query; capability table |
 | Q9 | What does each system cost for the same work? | section 12 | $/h; queries per dollar at the target; ingest $ per billion rows |
+| Q10 | What is each system's maximum sustained throughput, reads only and reads while writes run, and where does it saturate? | TC-CON-05, TC-HOLD-01, TC-PEAK-01 (after the round's plan, D-71) | max read rate at the p99 target per write level; max sustained rate over 20 min; peak achieved rate |
 
 ## 2. Fairness principles
 
@@ -58,6 +59,9 @@ as an addendum, reported separately.
 | The time picker widens from 15 minutes to 7 days | TC-WIN-01 | QA, QB, S, A | yes |
 | Dashboards and a heavy ad-hoc query share the cluster | TC-ISO-01 | S, L, QB | yes |
 | Data arrives continuously while people query it | TC-MIX-01, TC-FRS-01 | S | yes |
+| Dashboards and searches at full load while the pipeline keeps writing | TC-CON-05 | mix M-MIX | yes |
+| A busy hour at the rate a short test called safe | TC-HOLD-01 | mixes M-SRE, M-APM, M-MIX, M-Q | yes |
+| Traffic beyond any latency target | TC-PEAK-01 | mixes M-SRE, M-APM, M-MIX, M-Q | informational |
 | A backfill or bulk load | TC-ING-01 | logs, spans | yes |
 | The first queries after a restart or a fresh load | TC-SER-03, TC-SER-02 | 12 cold queries; all | yes |
 | A cluster that has been serving for hours | TC-SOAK-01 | mix M-MIX | informational |
@@ -119,6 +123,10 @@ prevents it here.
 | F26 | A harness fault found only in a full-size round | quick mode: every test case on tiers XS and S, about a minute each, with per-test budgets, before full-size work (D-73) |
 | F26 | Hidden managed defaults differ from the documentation | defaults read from the domain every unit; deviations listed (G-14) |
 | F27 | Harness defects | unit tests, a checker run on known answers, a dry run, and a driver cross-check against an independent HTTP client (TC-CAL-01) |
+| F30 | The ingest falls behind during a read sweep, so a system is measured at a lower write rate than the other | ingest is rate-limited to the same absolute rows/s on both; a TC-CON-05 step counts only if achieved ingest is within 5% of its target with no failed or rejected writes; ingest lag reported (D-71) |
+| F31 | Writes during the throughput tests fill a disk and the system fails for a reason outside the test | scratch targets dropped at the end of each level; disk headroom checked before each level and the level shortened below 2x headroom, with the reason recorded (D-71) |
+| F32 | A 3-minute step overstates the rate a system can hold | the knee is held for 20 min in 5-min windows with up to two 10% step-downs (TC-HOLD-01) |
+| F33 | Tests that run after the round's plan see a different state (aged caches, merged parts) | same order on both systems; the report states that the post-plan ran after the other tests on the same load; scored tests are unaffected because the post-plan writes only scratch targets (D-71) |
 
 ## 6. Test levels
 
@@ -137,7 +145,7 @@ prevents it here.
 | Priority | Tests |
 |---|---|
 | Must | TC-VAL-01, TC-ING-01, TC-STO-01, TC-SER-01, TC-SER-02 (all four suites), TC-CON-01..03, TC-MIX-01, TC-FRS-01, 3 T0 rounds, cost |
-| Should | TC-SER-03 (cold), TC-CON-04, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SCL-01, TC-AA-01, 2 T1 rounds, the reproduction run |
+| Should | TC-SER-03 (cold; not run on the tested build, D-43), TC-CON-04, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SCL-01, TC-AA-01, TC-CON-05, TC-HOLD-01, TC-PEAK-01, 2 T1 rounds, the reproduction run |
 | Could | TC-SOAK-01, TC-LIM-01, TC-SCL-02 (tier L), the OpenSearch SQL variants |
 
 If time or budget runs short, the Could tests go first, then T1 drops to one round, then the Should scenarios run in
@@ -149,5 +157,5 @@ T0 round 1 only. Must tests and the answer gate are never cut.
 |---|---|
 | Suite scores | geometric mean of per-query OS/CH hot-median ratios, per suite (S, A, L, Q) and over all scored queries; per-query tables always beside them |
 | Excluded | queries that fail the answer gate or are listed in TC-CAP-01; listed with the reason |
-| Concurrency | max rate at the p99 target per mix; dashboards and alert rules served per system |
-| Informational | warm-up curves, TC-SOAK-01, TC-LIM-01, TC-CAP-01, SQL variants, explain plans, bottleneck classes |
+| Concurrency | max rate at the p99 target per mix; dashboards and alert rules served per system; max read rate at the target per write level (TC-CON-05) and the max sustained rate (TC-HOLD-01) beside the short-step knee |
+| Informational | the SLO-free peak (TC-PEAK-01), warm-up curves, TC-SOAK-01, TC-LIM-01, TC-CAP-01, SQL variants, explain plans, bottleneck classes |

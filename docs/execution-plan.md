@@ -11,8 +11,8 @@ and applies the rule (D-62, D-63).
 |---|---|---|---|
 | P0 Pilot (done) | 1-3 | pilot E1-E9 (functional only, [pilot report](pilot/pilot-report.md)), probe-set status per query, XS/S samples | every pilot result applied to the plan (test plan v0.3) |
 | P1 Setup | 4-6 | generator v0.2 (body formats, pod churn, suite Q attributes, invariants), E10 suite Q and catalog probe on tier S, harness on tier S, tier M generated with manifest, CDK stacks for the full topology, plan v1.0 | every catalog query verified, fixed or moved to TC-CAP-01 in E10; full dry run on tier S passes all gates; plan hash written to `versions.lock.json` |
-| P2 Headline runs (T0) | 7-10 | rehearsal round on the first stack (not scored, D-55); full-size TC-ING-01 loader sweep on its own stack (D-50); 3 T0 rounds in parallel on 3 fresh stacks at the frozen loader setting (D-52), all through the campaign engine (D-53); TC-SER-03 if G-16 passed | loader setting frozen with its evidence; 3 valid rounds per test case on stacks with the same service software (test-plan section 15) |
-| P3 Tuning and T1 runs | 11-14 | T1 trials, frozen selection record, 2 T1 rounds, re-runs of invalid units | selection record frozen by the rule before the first T1 round |
+| P2 Headline runs (T0) | 7-10 | rehearsal round on the first stack (not scored, D-55); full-size TC-ING-01 loader sweep on its own stack (D-50); 3 T0 rounds in parallel on 3 fresh stacks at the frozen loader setting (D-52), all through the campaign engine (D-53), each followed on its own stack by the throughput post-plan (D-71); TC-SER-03 not run, because G-16 failed on the tested build (D-43) | loader setting frozen with its evidence; 3 valid rounds per test case on stacks with the same service software (test-plan section 15) |
+| P3 Tuning and T1 runs | 11-14 | T1 trials, frozen selection record, 2 T1 rounds each followed by the throughput post-plan (D-71), re-runs of invalid units | selection record frozen by the rule before the first T1 round |
 | P4 Final run | 15 | fresh-deploy reproduction of one T0 round from the reproducibility package | results inside the rounds 1-3 CIs, or the difference reported |
 | P5 Report | 16-17 | report, reproducibility package, whitepaper draft | every number traces to an archived raw file |
 | P6 Teardown | 18 | archive verified, run stacks deleted | `ARCHIVE-CHECK.json` ok; no tagged resource left running |
@@ -42,7 +42,7 @@ holds the order. The sweep stack runs about 5 h (OS-OPT then CH, 4 or more steps
 round stacks deploy, verify the dataset and wait for the frozen setting meanwhile, then run their rounds at the same
 time (about 17-20 h each). The reproduction round follows the three rounds on a fresh stack; the T1 tuning job uses the
 rehearsal stack after its round 1 (4 trial slots back to back, about 22 h, then teardown), and the two T1 rounds run in
-parallel on two fresh stacks once the selection is frozen.
+parallel on two fresh stacks once the selection is frozen. Every round job (the three T0 rounds, the reproduction round and both T1 rounds) runs the throughput post-plan `plans/throughput.yaml` on the same stack and load after its own plan, about 4 h with both systems in parallel, before archive and teardown; each job's ETA includes it (D-71). The T1 trials do not run it. There is no cold-test
 
 Quick mode (D-73) runs before and between full-size work: `campaigns/quick-v1.yaml` runs every test case on tiers XS
 and S at the same time on the stacks that are already up (leased from the headline campaign while its jobs are
@@ -57,6 +57,7 @@ held), in about 20 minutes, so each harness change is checked end to end before 
 | Cold test TC-SER-03 (P2) | G-16 passed in P1; the 12 cold queries fixed in plan v1.0 |
 | Load M in every round | tier M generated once and verified against its SHA-256 manifest |
 | T1 rounds (P3) | T1 selection record frozen by the `tune` job |
+| Throughput post-plan of a job (D-71) | the job's own plan finished; that round's TC-ING-01 and TC-CON-01..04 results valid; disk headroom read before each TC-CON-05 level |
 | Final run (P4) | reproducibility package complete (lock file, generator and seed, catalog, harness, instructions) |
 | Teardown (P6) | `ARCHIVE-CHECK.json` ok for every unit |
 
@@ -69,6 +70,7 @@ held), in about 20 minutes, so each harness change is checked end to end before 
 | Data generation M | 1 x c7g.8xlarge | ~1 | ~5 |
 | P2 + P3 headline and T1 (test-plan section 13) | full topology, plus the cold-test domain | ~80 / ~20 / ~56 | ~1,320 incl. 30% contingency |
 | P4 final run | full topology, one round + deploy | ~15 | ~155 |
+| Throughput post-plan (D-71) | the 6 round stacks above, about 4 h each | ~24 stack-hours | ~360 incl. 30% contingency |
 | S3 storage (datasets, runs) | ~500 GB | month | ~12 |
 | **Total** | | | **~1,590** (plus ~300 if TC-SCL-02 runs) |
 
