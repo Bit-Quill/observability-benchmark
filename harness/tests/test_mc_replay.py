@@ -528,3 +528,14 @@ def test_truth_check_gives_a_404_after_a_deploy_180_s(tmp_path, monkeypatch):
     monkeypatch.setattr(T, "fetch", down)
     r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth2"), pw="x" * 40)
     assert r["c1"]["ok"] is False
+
+
+def test_no_unit_data_waits_180_s_after_a_quick_group_starts():
+    """quick-fresh (qf5): the alert came 13 s after the first group started, before its first unit was published."""
+    from obench.mc.publish import Publisher, iso as piso
+    camp = {"jobs": [{"id": "quick", "kind": "quick", "phase": "running",
+                      "parts": [{"id": "xs-g0", "started": piso(time.time() - 13), "units_total": 0}],
+                      "stack_states": {"Q1": {"state": "running"}, "Q2": {"state": "running"}}}]}
+    assert Publisher.missing_units(Publisher.__new__(Publisher), camp, {}) == []
+    camp["jobs"][0]["parts"][0]["started"] = piso(time.time() - 600)
+    assert Publisher.missing_units(Publisher.__new__(Publisher), camp, {}) == ["quick"]

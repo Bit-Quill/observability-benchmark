@@ -87,6 +87,18 @@ def iso(t=None):
     return dt.datetime.fromtimestamp(time.time() if t is None else t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+NEW_GROUP_GRACE_S = 180    # a group's first unit reaches the dashboard within one engine poll plus one publish
+
+
+def _age_s(ts):
+    """Seconds since an ISO UTC time, or None when it is not one."""
+    try:
+        return time.time() - dt.datetime.strptime(str(ts)[:19], "%Y-%m-%dT%H:%M:%S").replace(
+            tzinfo=dt.timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
 def scrub(x):
     """Drop addresses, host names, keys and credential references from anything shown on the dashboard."""
     if isinstance(x, dict):
@@ -1084,6 +1096,9 @@ class Publisher:
             if j.get("kind") == "quick" and not (j.get("parts") or []) and ls and \
                     all(x in ("undeployed", "deploying", "new", "preparing") for x in ls):
                 continue                  # its own stacks are still being deployed or prepared: no group has started
+            starts = [_age_s(p.get("started")) for p in j.get("parts") or []]
+            if j.get("kind") == "quick" and starts and all(a is not None and a < NEW_GROUP_GRACE_S for a in starts):
+                continue                  # every group started in the last 180 s: its first unit is not published yet
             n = have.get(j["id"], 0) + sum(p.get("units_total") or 0 for p in j.get("parts") or [])
             if not n:
                 out.append(j["id"])
