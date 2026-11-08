@@ -24,6 +24,7 @@ import os
 CPU_LIMIT = 85.0
 CLIENT_CPU_LIMIT = 70.0
 DISK_UTIL_LIMIT = 90.0
+SEARCH_QUEUE_LIMIT = 100        # OS-OPT search thread pool queue: requests waiting for a search thread
 
 
 def _mean(v):
@@ -115,16 +116,21 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
         why.append("errors")
     if (above.get("sys_cpu_pct") or 0) >= CPU_LIMIT:
         why.append("cpu")
-    if (above.get("os_search_rejected") or 0) > 0:
+    if (above.get("os_search_rejected") or 0) > 0 or (above.get("os_search_queue_max") or 0) >= SEARCH_QUEUE_LIMIT:
         why.append("thread_pool")
     if (above.get("disk_util_max_pct") or 0) >= DISK_UTIL_LIMIT:
         why.append("disk")
     if above.get("offered_rps") and (above.get("achieved_rps") or 0) < 0.9 * above["offered_rps"]:
         why.append("throughput")
-    client_bad = (above.get("lag_p99_ms") or 0) >= lateness_ms or (above.get("client_cpu_pct") or 0) >= CLIENT_CPU_LIMIT
+    # every in-flight slot taken: requests waited for a slot (and timers for a thread) because answers were slow, so
+    # the lag is the system's backpressure, not a client limit (quick run 11: OS-OPT at 1,600 req/s, p99 19.8 s,
+    # search queue 926, client CPU 4%)
+    cap_hit = bool(above.get("inflight_cap")) and (above.get("max_inflight") or 0) >= above["inflight_cap"]
+    client_bad = ((above.get("lag_p99_ms") or 0) >= lateness_ms and not cap_hit) or \
+        (above.get("client_cpu_pct") or 0) >= CLIENT_CPU_LIMIT
     rec = {"reading_step": reading_step, "step_above": above["step"], "stop_reason": ",".join(why) or "none",
            "step_above_lag_p99_ms": above.get("lag_p99_ms"), "step_above_sys_cpu_pct": above.get("sys_cpu_pct"),
-           "step_above_client_cpu_pct": above.get("client_cpu_pct")}
+           "step_above_client_cpu_pct": above.get("client_cpu_pct"), "step_above_inflight_cap_hit": cap_hit}
     if client_bad:
         rec.update(saturated=False, label="not saturated: client limit")
     elif why:
