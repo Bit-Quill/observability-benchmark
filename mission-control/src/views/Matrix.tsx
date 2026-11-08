@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Doc, toDate, van } from "../data";
-import { Sel } from "./Panel";
+import { campaignTest, coverage, Sel, unitRan } from "./Panel";
 
 export type Cell = { status: string; steps: Doc[]; units: Doc[]; fill?: number; tip: string };
 // One matrix column pair (OS, CH): a job's conductor run. A tune job has one per trial slot.
@@ -111,7 +111,7 @@ export function cellFor(col: Col, cols: Col[], test: string, side: "os" | "ch", 
   return { status, steps, units, fill, tip };
 }
 
-export function Matrix({ cols, explain, sel, onPick }: { cols: Col[]; explain: Doc | null; sel: Sel | null; onPick: (s: Sel) => void }) {
+export function Matrix({ cols, explain, results, sel, onPick }: { cols: Col[]; explain: Doc | null; results: Doc | null; sel: Sel | null; onPick: (s: Sel) => void }) {
   const tests = testOrder(cols, explain);
   const now = Date.now();
   const title = (id: string) => explain?.tests?.[id]?.title || "";
@@ -134,6 +134,12 @@ export function Matrix({ cols, explain, sel, onPick }: { cols: Col[]; explain: D
               <td className="t"><span title={title(t)} onClick={() => onPick({ kind: "test", test: t, title: `${t} ${title(t)}` })}>{t}</span> <span className="k" style={{ cursor: "default", color: "#5f6b7a" }}>{title(t).slice(0, 26)}</span></td>
               {cols.map((col) => (["os", "ch"] as const).map((side) => {
                 const c = cellFor(col, cols, t, side, now);
+                const cpt = campaignTest(explain, t)[0]?.test || null;
+                if (cpt && (cpt.queries_planned || []).length && c.status !== "none" && c.status !== "na") {
+                  const ran = unitRan(results, col, t, side);
+                  const cv = coverage(cpt, ran);
+                  c.tip += `\nqueries: ${cv.text}${ran ? "" : " (planned)"}${cv.lines.length ? "\n  " + cv.lines.join("\n  ") : ""}`;
+                }
                 if (c.status === "none" || c.status === "na") return <td key={col.key + side}><span className="c c-na" title={c.tip} /></td>;
                 const isSel = sel?.kind === "unit" && sel.col === col.key && sel.test === t && sel.side === side;
                 return (
