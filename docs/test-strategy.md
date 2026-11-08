@@ -116,6 +116,7 @@ prevents it here.
 | F23 | The benchmark authors pick queries that favour one engine | suite Q as written (P9) |
 | F24 | One layout favours one engine's queries | each suite runs on the layout written for it; T1 lets each side change its layout |
 | F25 | Unequal tuning effort | same candidate count and trial plan per system, selection rule committed before any trial, no manual choice (test plan section 6) |
+| F26 | A harness fault found only in a full-size round | quick mode: every test case on tiers XS and S, about a minute each, with per-test budgets, before full-size work (D-73) |
 | F26 | Hidden managed defaults differ from the documentation | defaults read from the domain every unit; deviations listed (G-14) |
 | F27 | Harness defects | unit tests, a checker run on known answers, a dry run, and a driver cross-check against an independent HTTP client (TC-CAL-01) |
 
