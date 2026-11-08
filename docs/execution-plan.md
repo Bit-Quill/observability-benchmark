@@ -44,6 +44,10 @@ time (about 17-20 h each). The reproduction round follows the three rounds on a 
 rehearsal stack after its round 1 (4 trial slots back to back, about 22 h, then teardown), and the two T1 rounds run in
 parallel on two fresh stacks once the selection is frozen.
 
+Quick mode (D-73) runs before and between full-size work: `campaigns/quick-v1.yaml` runs every test case on tiers XS
+and S at the same time on the stacks that are already up (leased from the headline campaign while its jobs are
+held), in about 20 minutes, so each harness change is checked end to end before a full-size round uses it.
+
 ## 3. Dependencies
 
 | Step | Needs |

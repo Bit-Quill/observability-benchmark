@@ -124,6 +124,15 @@ tier M except QB5, which by design returns the engine's 10,000-row cap (D-33, D-
 values and window offsets from seeded pools (D-20). Concurrency mixes: M-SRE, M-APM, M-MIX, M-Q; dashboard and alert
 sets for TC-DSH-01 and TC-ALR-01 (section 7, workloads section 4).
 
+### 5.1 Quick mode (D-73)
+`plans/quick.yaml` runs every test case of the headline plan once on tier XS or S (`obench run --tier`), about a
+minute per test: serial passes of 1 warm-up and 2 hot iterations, sweeps of 3 steps of 15 s, 60 s soak, 2 dashboard
+and alert steps, 2 windows. Each test has a time budget; a unit that runs past 3 x its budget fails and the run goes
+on. It is a functional check of the whole framework: the report and every page say "QUICK MODE: functional check,
+not for comparison", no number from it is compared or published, and gates that need full-size data (the cold test
+G-16, the template re-test sample) are listed as not applicable. `campaigns/quick-v1.yaml` runs XS and S at the same
+time over the stacks it leases, with tests split into budget-packed groups.
+
 ## 6. Tuning tiers (same standard on both sides)
 
 | Tier | OS-OPT | CH | Rounds | Published |
