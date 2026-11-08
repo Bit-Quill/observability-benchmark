@@ -57,3 +57,32 @@ def test_parquet_text_walks_nested_columns_with_ns_timestamps():
     text = pv._parquet_text(buf.getvalue())
     assert N in text and "cloud.account.id" in text and "e" in text
     assert pv._classify('"cluster_name": "%s:obench-x", "account": "%s"' % (N, N), [N])["reference"] == 2
+
+
+def test_keys_raw_capture_only_with_the_flag(tmp_path):
+    kf = tmp_path / "keys"
+    for keys, extra in ((["capture/capture-u200.tar.zst"], []),
+                        (["capture/v3/capture-u200.tar.zst"], ["--allow-raw-capture"]),
+                        (["datasets/v3/M/42/manifest.json"], ["--allow-raw-capture"])):
+        kf.write_text("\n".join(keys))
+        with pytest.raises(SystemExit):
+            pv.main(["keys", "--target", "bkt", "--keys-file", str(kf)] + extra)
+
+
+def test_paths_deletes_and_refuses(tmp_path, capsys):
+    d = tmp_path / "raw" / "u200"
+    d.mkdir(parents=True)
+    (d / "logs.jsonl").write_text("x" * 10)
+    f = tmp_path / "capture-u200.tar.zst"
+    f.write_bytes(b"y" * 5)
+    pv.main(["paths", "--path", str(tmp_path / "raw"), "--path", str(f)])
+    assert d.exists() and f.exists()
+    capsys.readouterr()
+    pv.main(["paths", "--path", str(tmp_path / "raw"), "--path", str(f), "--delete"])
+    out = json.loads(capsys.readouterr().out)
+    assert out["bytes"] == 15 and out["left"] == 0 and not f.exists()
+    v3 = tmp_path / "v3"
+    v3.mkdir()
+    for bad in ("/", str(v3), str(tmp_path / "missing")):
+        with pytest.raises(SystemExit):
+            pv.main(["paths", "--path", bad])
