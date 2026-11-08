@@ -20,8 +20,10 @@ from pathlib import Path
 ROW_ID_BASE = 10**12
 MARKER_ID_OFFSET = 5 * 10**11
 PROC_ID_SPAN = 10**10           # each sender process writes its own row-id range below the marker range
-PER_PROC_ROWS_S = 4000.0        # one sender builds and posts about 6-8k rows/s (quick run 9); stay well under it
-MAX_PROCS = 24
+# rows/s one sender keeps up with: a sender posts its batch and waits for the answer, so OS-OPT `_bulk` (0.9 s for 3.7k
+# docs at S, quick run 11) limits it more than ClickHouse JSONEachRow (0.12 s)
+PER_PROC_ROWS_S = {"os": 2000.0, "ch": 4000.0}
+MAX_PROCS = 48
 
 
 def _child(env, system, files, rows_per_s, batch_s, first_id, stop_ev, stats_path):
@@ -130,8 +132,8 @@ class Stream:
             import math
             import multiprocessing as mp
             ctx = mp.get_context("spawn")
-            n = int(self.env.get("stream_procs") or min(MAX_PROCS, max(1, math.ceil(
-                rows_per_s / float(self.env.get("stream_per_proc_rows_s", PER_PROC_ROWS_S))))))
+            per = float(self.env.get("stream_per_proc_rows_s") or PER_PROC_ROWS_S.get(self.system, 2000.0))
+            n = int(self.env.get("stream_procs") or min(MAX_PROCS, max(1, math.ceil(rows_per_s / per))))
             self.procs = n
             self._mp_stop = ctx.Event()
             slim = {k: v for k, v in self.env.items() if not k.startswith("_")}
