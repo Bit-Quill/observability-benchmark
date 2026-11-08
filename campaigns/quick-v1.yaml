@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Apache-2.0
+# Quick campaign (D-73): plans/quick.yaml on tiers XS and S at the same time, over leased stacks, about 20 minutes.
+# The bindings name the stacks (leased from another campaign, never deployed or torn down here) and the accounts.
+# A functional check of the framework, not a comparison.
+schema: obench-campaign/1
+name: quick-v1
+topology: smoke
+region: us-west-2
+estimate_h: 0.5
+pins: {az_id: usw2-az2}
+dataset:
+  tier: S
+  tiers: {XS: datasets/v3/XS/42, S: datasets/v3/S/42}
+  ready_marker: _VERIFIED          # the v3 tiers are verified per file; `_READY` is the headline campaign's gate
+  pins:
+    XS: 3fd4e840d914c39f9caf5d0a1273b0b6d063bf1e887bdf774166436e22226aeb
+    S: 9fd4e319d41d6100320ef8e6aaf7e209d5483d2dfc3f0afe00a655859f5840ea
+  manifest_sha256: 9fd4e319d41d6100320ef8e6aaf7e209d5483d2dfc3f0afe00a655859f5840ea
+jobs:
+  - id: quick
+    kind: quick
+    stack: A
+    plan: plans/quick.yaml
+    scored: false
+    teardown: false
+    estimate_h: 0.5
+    params:
+      tiers: [XS, S]
+      stacks: [A, C, D, E]
+      groups_per_tier: 2
+      loader: {os_procs: 96, ch_procs: 12, bulk_mb: 10}   # the Parquet path's frozen setting (D-70)
