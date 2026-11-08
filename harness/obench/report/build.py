@@ -17,6 +17,32 @@ from ..rundir import write_json
 from .html import CSS, NAME, SYS, bar_chart, fmt, hbars, line_chart, ratio_chart, status_span, strip, table
 from .model import RunModel
 
+D77_TEXT = ("Every throughput test (SAT-PROBE, TC-CON-01..05, TC-PEAK-01) ramps until each system saturates (D-77): "
+            "after the planned steps, while the highest step is not saturated, a step at 1.5 x its rate is added with "
+            "the same warm-up and measure window. Saturated means the SLO or the error limit is broken, under 90% of the "
+            "offered rate is achieved, every in-flight slot is taken (backpressure), the OS-OPT search thread pool "
+            "rejects or queues 100 or more, or the busiest node reaches 90% CPU. The knee is the best step meeting the "
+            "SLO below the step that saturated, confirmed with the knee repeats. Driver processes are added at about "
+            "one per 150 req/s over both clients. A unit FAILS when the client becomes the limit first (scheduling lag "
+            "p99 >= 5 ms with slots free, or client CPU >= 70%), when the ramp reaches its cap (12 extra steps, 90 "
+            "minutes, or the rate the driver processes can offer), or when the verdict is anything but saturated. "
+            "TC-HOLD-01 holds at a knee and fails when that knee failed. A failed unit keeps its measurements and is "
+            "listed with its reason; it is not scored.")
+
+
+def ramp_rows(tid, sy, part, v) -> list:
+    """Drill-in rows of one sweep part: the extra steps of the D-77 ramp and the step that saturated."""
+    rp = v.get("ramp") or {}
+    sat = v.get("saturation") or {}
+    extra = ", ".join("%s %s req/s" % (x["step"], fmt(x.get("offered_rps"))) for x in rp.get("extra_steps") or [])
+    at = rp.get("saturated_at") or sat.get("step_above") or ((v.get("reading") or {}).get("saturating_step"))
+    d77 = "FAIL" if not sat.get("saturated") and tid != "TC-PEAK-01" else ("FAIL" if tid == "TC-PEAK-01" and
+                                                                          rp.get("stop") != "saturated" else "pass")
+    return [tid, NAME.get(sy, sy), escape(part or "-"), escape(extra or "none"), escape(str(rp.get("stop") or "")),
+            escape(str(at or "-")), escape(",".join(rp.get("reasons") or []) or str(sat.get("stop_reason") or "")),
+            escape(sat.get("label") or ""), status_span("pass" if d77 == "pass" else "fail")]
+
+
 G06_TEXT = ("G-06 (client not saturated) checks every open-loop step up to the reading: the lag p99 of the requests "
             "(send time minus scheduled time) must stay under the lateness limit and the client CPU p95 under 70%. "
             "Steps above the reading only warn. Backpressure rule (D-76): when every in-flight slot of a step was "
@@ -441,7 +467,8 @@ class Report:
                          '<span class="fail">%s</span>' % ", ".join(fails), '<span class="warn">%s</span>' % ", ".join(warns)])
         self.data["invalid_units"] = bad
         self.add("validity", "Validity gates", '<p class="note">A unit that fails a blocking gate is marked invalid, '
-                 'kept and excluded from scoring.</p><p class="note" id="g06">%s</p>' % escape(G06_TEXT) + table(["unit", "status", "attempts", "pass", "fail", "warn"], rows))
+                 'kept and excluded from scoring.</p><p class="note" id="g06">%s</p><p class="note" id="d77">%s</p>'
+                 % (escape(G06_TEXT), escape(D77_TEXT)) + table(["unit", "status", "attempts", "pass", "fail", "warn"], rows))
         rr = []
         for u, d in sorted(m.units.items()):
             if len(d["attempts"]) > 1:
@@ -589,14 +616,24 @@ class Report:
                 escape(json.dumps(m.test_params(tid), sort_keys=True, default=str))))
             self.panels.append(self._test_panel(tid, typ))
         self.add("method", "How this was measured", "<h3>Validity gate G-06 and the backpressure rule</h3><p>%s</p>"
-                 % escape(G06_TEXT) + "".join(out))
+                 "<h3>Throughput tests ramp until saturation (D-77)</h3><p>%s</p>"
+                 % (escape(G06_TEXT), escape(D77_TEXT)) + "".join(out))
 
     def _test_panel(self, tid, typ):
         m = self.m
-        rows, bp = [], []
+        rows, bp, rr = [], [], []
         for u, d in sorted(m.units.items()):
             if d["manifest"].get("test") != tid:
                 continue
+            res = d["result"] or {}
+            sy = d["manifest"].get("system")
+            if typ in ("sweep", "saturation_probe", "sweep_ingest", "peak"):
+                if isinstance(res.get("steps"), list) and res.get("steps"):
+                    rr.append(ramp_rows(tid, sy, "", res))
+                for k in ("levels", "peaks"):
+                    for n, v in sorted((res.get(k) or {}).items()):
+                        if isinstance(v, dict) and v.get("steps"):
+                            rr.append(ramp_rows(tid, sy, "%s %s" % (k[:-1], n), v))
             gl = m.gates(u)
             g6 = next((x for x in gl if x["gate"] == "G-06"), None) or {}
             for st, b in sorted(((g6.get("values") or {}).get("backpressure") or {}).items()):
@@ -606,12 +643,17 @@ class Report:
                            fmt(b.get("request_lag_p99_ms")), status_span(g6.get("status") or "")])
             rows.append([u, status_span(d["status"]), len(d["attempts"]),
                          " ".join('%s %s' % (x["gate"], status_span(x["status"])) for x in gl),
-                         escape(str((d["result"] or {}).get("error") or (d["result"] or {}).get("reason") or ""))[:200]])
+                         escape(str(("D-77 FAIL: " + "; ".join(((d["result"] or {}).get("d77") or {}).get("reasons") or []))
+                                    if ((d["result"] or {}).get("d77") or {}).get("failed") else
+                                    (d["result"] or {}).get("error") or (d["result"] or {}).get("reason") or ""))[:300]])
         return ('<section class="qp" id="t-%s"><a class="close" href="#validity">close &#x2715;</a><h3>%s: %s</h3>'
                 '<p>%s</p><pre>%s</pre>%s</section>' % (
                     tid, tid, escape(m.test_title(tid)), escape(METHOD.get(typ, "")),
                     escape(json.dumps(m.test_params(tid), sort_keys=True, default=str)),
                     table(["unit", "status", "attempts", "gates", "note"], rows)
+                    + (('<h4>Ramp until saturation (D-77)</h4>' + table(
+                        ["test", "system", "part", "extra steps", "ramp stop", "saturated at", "reasons", "verdict",
+                         "D-77"], rr)) if rr else "")
                     + (('<h4>Steps with the in-flight cap full (G-06, D-76)</h4><p class="note">The client lag G-06 '
                         'judged on these steps is the driver\'s own scheduling lag; the slot wait is system '
                         'backpressure, kept as saturation evidence.</p>' + table(
@@ -717,6 +759,24 @@ class Report:
         if m.state.get("halted"):
             self.summary_lines.append("- Halted: %s" % m.state["halted"].get("reason"))
 
+    def scope_note(self) -> str:
+        """D-78: a reduced tier M plan (m-core) states which tests of the full plan ran at M and which did not."""
+        name = str((self.m.lock.get("plan") or {}).get("name") or "")
+        if not name.startswith("m-core"):
+            return ""
+        try:
+            from .. import catalog
+            from ..plan import read_doc
+            full = [t["id"] for f in ("headline-T0.yaml", "throughput.yaml")
+                    for t in read_doc(os.path.join(catalog.REPO_ROOT, "plans", f)).get("tests") or []
+                    if not t.get("optional")]
+        except Exception:  # noqa: BLE001  the note is still useful without the full list
+            full = []
+        ran = list(self.m.tests())
+        missing = [t for t in dict.fromkeys(full) if t not in ran]
+        return ("REDUCED M SCOPE (D-78, plan %s): tests run at tier M: %s. Tests of the full plan not run at tier M: %s."
+                % (name, ", ".join(ran), ", ".join(missing) or "none"))
+
     def render(self) -> str:
         toc = "".join('<a href="#%s">%s</a>' % (a, escape(t)) for a, t, _ in self.sections)
         body = "".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in self.sections)
@@ -724,6 +784,9 @@ class Report:
                   'measurement.</div>' if self.m.synthetic else "")
         if str(self.m.lock.get("plan", {}).get("tuning", "")).startswith("quick"):
             banner += '<div class="banner">QUICK MODE: functional check, not for comparison</div>'
+        sc = self.scope_note()
+        if sc:
+            banner += '<div class="banner">%s</div>' % escape(sc)
         return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
                 'content="width=device-width,initial-scale=1"><title>observability benchmark report %s</title>'
                 '<style>%s</style></head><body class="%s"><header class="top" id="top"><h1>OpenSearch Optimized engine '

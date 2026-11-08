@@ -29,7 +29,7 @@ import time
 from .common import Item, run_open_loop
 
 PER_PROC_RPS = 150.0
-MAX_PROCS = 16
+MAX_PROCS = 48                  # D-77: 24 per client of a stack (c7g.8xlarge, 32 vCPU each)
 START_MARGIN_S = 4.0
 PY = "/opt/obench/venv/bin/python"
 

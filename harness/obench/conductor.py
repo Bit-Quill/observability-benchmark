@@ -242,16 +242,25 @@ class Conductor:
         write_json(os.path.join(ad, "gates.json"), gl)
         blocking = gates_mod.blocking_failures(gl)
         rs = result.get("status")
+        sat_fail = []
         if status == "done":
             if rs == "skipped":
                 status = "skipped"
             elif rs in ("error", "fail", "blocked") or blocking:
                 status = "invalid"
-        self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs)
+        if status in ("done", "invalid") and system in ("os", "ch") and self.plan.doc.get("require_saturation", True):
+            sat_fail = saturation.d77_failures(step.test.type, result)     # D-77: not saturated = FAIL
+            if sat_fail:
+                status, err = "failed", "D-77 not saturated: " + "; ".join(sat_fail)[:1500]
+                result["d77"] = {"failed": True, "reasons": sat_fail}
+                write_json(os.path.join(ad, "result.json"), result)
+        self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs,
+                                **({"saturation_failed": True} if sat_fail else {}))
         with self.lock:
             self.running.pop(unit, None)
         self.run.event("unit_end", unit=unit, status=status, gates_failed=blocking)
-        return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err}
+        return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err,
+                "saturation_failed": bool(sat_fail)}
 
     def execute_here(self, step, system: str, unit: str, ad: str) -> dict:
         """Executor part of a unit, run on this host for a conductor on another host (obench.remote)."""
@@ -333,7 +342,7 @@ class Conductor:
             for rec in st["steps"]:
                 for u in rec.get("units", []):
                     at = self.run.attempts(u)
-                    if at and at[-1].get("status") in ("failed", "invalid"):
+                    if at and at[-1].get("status") in ("failed", "invalid") and not at[-1].get("saturation_failed"):
                         cur += 1
             st["failed_units"] = cur
         self.run.save_state(st)
@@ -359,7 +368,9 @@ class Conductor:
             statuses = {r["status"] for r in res}
             rec["status"] = "done" if statuses <= {"done"} else ("skipped" if statuses <= {"skipped", "done"}
                                                                   else "invalid")
-            bad = [r for r in res if r["status"] in ("failed", "invalid")]
+            # a D-77 failure (a throughput test that did not saturate the system) is a result of the test, recorded
+            # and reported; it does not count toward the halt rule, which stops a run for infrastructure faults
+            bad = [r for r in res if r["status"] in ("failed", "invalid") and not r.get("saturation_failed")]
             st["failed_units"] += len(bad)
             self.archive(st, rec["key"])
             self.run.save_state(st)

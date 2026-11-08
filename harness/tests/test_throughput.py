@@ -34,7 +34,7 @@ def test_shortfall_cause():
 
 
 def test_procs_for_and_split():
-    assert procs_for(100, {}) == 1 and procs_for(151, {}) == 2 and procs_for(10000, {}) == 16
+    assert procs_for(100, {}) == 1 and procs_for(151, {}) == 2 and procs_for(10000, {}) == 48
     assert procs_for(900, {"procs": 3}) == 3 and procs_for(900, {"per_proc_rps": 300, "max_procs": 2}) == 2
     items = list(range(10))
     assert split(items, 3) == [[0, 3, 6, 9], [1, 4, 7], [2, 5, 8]]
@@ -164,9 +164,11 @@ def test_spec_post_plan_applies_to_scored_round_kinds():
     from obench.campaign.spec import load_spec
     sp = load_spec(os.path.join(catalog.REPO_ROOT, "campaigns", "headline-v1.yaml"))
     by = {j.id: j for j in sp.jobs}
-    for jid in ("t0-r1", "t0-r2", "t0-r3", "repro", "t1-r1", "t1-r2"):
+    for jid in ("repro", "t1-r1", "t1-r2"):
         assert by[jid].post_plan == "plans/throughput.yaml", jid
-    for jid in ("rehearsal", "sweep", "tune"):
+    # D-78: the T0 rounds run the reduced M-core plan, which holds its throughput tests itself (no post-plan)
+    for jid in ("rehearsal", "sweep", "tune", "t0-r1", "t0-r2", "t0-r3"):
         assert by[jid].post_plan is None, jid
-    assert by["t0-r2"].estimate_h == 17 + 4
+    assert by["t0-r2"].plan == "plans/m-core-q.yaml" and by["t0-r2"].estimate_h == 7
+    assert by["t1-r1"].estimate_h == 14 + 4
     assert json.dumps(sp.doc["post_plan"])

@@ -61,7 +61,10 @@ def job_view(j, spec_doc=None) -> dict:
     deps = list(g("needs") or []) + list(g("run_needs") or []) + list(g("loader_from") or []) + \
         list(params.get("start_after_terminal") or [])
     kind = g("kind")
-    pp = g("post_plan") or params.get("post_plan") or (spec_doc or {}).get("post_plan")
+    opted_out = isinstance(j, dict) and "post_plan" in j and j["post_plan"] is None    # a job's `post_plan: null`
+    pp = None if opted_out else (g("post_plan") or params.get("post_plan") or (spec_doc or {}).get("post_plan"))
+    if not isinstance(j, dict) and spec_doc and getattr(j, "post_plan", "x") is None:
+        pp = None                                   # a spec Job whose post-plan was resolved to none
     pph = 0.0
     if pp and kind in POST_PLAN_KINDS:
         pph = float(pp.get("estimate_h", POST_PLAN_H)) if isinstance(pp, dict) else POST_PLAN_H

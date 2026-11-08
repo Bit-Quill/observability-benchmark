@@ -84,6 +84,98 @@ def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
     return s
 
 
+# ------------------------------------------------------------------------------------------------ D-77 ramp
+RAMP_FACTOR = 1.5
+RAMP_MAX_STEPS = 12
+RAMP_MAX_S = 5400.0
+
+
+def step_saturation(s: dict, slo_ms: float, max_err: float, lateness_ms: float) -> tuple:
+    """(system reasons, client limit) of one step, from what the step itself measured: the SLO broken, the error
+    limit reached, under 90% of the offered rate achieved, or every in-flight slot taken (backpressure, D-76). The
+    client is the limit when its own scheduling lag p99 reaches the lateness limit while slots were free. Node CPU,
+    thread pool and disk come from the unit's telemetry afterwards (obench.saturation)."""
+    why = []
+    p99 = s.get("p99_ms")
+    if p99 is None or (isinstance(p99, float) and p99 != p99) or p99 > slo_ms:
+        why.append("slo")
+    if (s.get("error_rate") or 0) >= max_err:
+        why.append("errors")
+    if s.get("offered_rps") and (s.get("achieved_rps") or 0) < 0.9 * s["offered_rps"]:
+        why.append("throughput")
+    cap = bool(s.get("inflight_cap_full"))
+    if cap:
+        why.append("backpressure")
+    client = (s.get("lag_p99_ms") or 0) >= lateness_ms and not cap
+    return why, client
+
+
+def ramp(ctx, p, steps: list, order: list, run_step, slo_ms: float, max_err: float, prefix: str = "") -> dict:
+    """D-77 open-ended ramp: while the highest step is not saturated, add a step at RAMP_FACTOR x its rate (same
+    warm-up and measure window) until the system saturates. Stops without saturation when the client is the limit,
+    after `ramp_max_steps` extra steps or `ramp_max_s` seconds, or at the rate the stack's driver processes can
+    offer (`max_procs` x `per_proc_rps`). `run_step(rate, name)` runs one step and returns its record."""
+    from .olproc import MAX_PROCS, PER_PROC_RPS
+    lat = float(p.get("lateness_ms", 5))
+    factor = float(p.get("ramp_factor", RAMP_FACTOR))
+    max_steps = int(p.get("ramp_max_steps", RAMP_MAX_STEPS))
+    max_s = float(p.get("ramp_max_s", RAMP_MAX_S))
+    rate_cap = float(p.get("ramp_max_rps") or (float(p.get("max_procs", MAX_PROCS)) *
+                                                float(p.get("per_proc_rps", PER_PROC_RPS))))
+    rec = {"extra_steps": [], "factor": factor, "max_steps": max_steps, "max_s": max_s, "max_rps": rate_cap}
+    if p.get("ramp") is False:
+        rec["stop"] = "ramp off"
+        return rec
+    t0 = ctx.clock.now_ns()
+    while True:
+        top = max((x for x in steps if not x.get("repeat") and not x.get("invalid")),
+                  key=lambda x: x.get("offered_rps") or 0, default=None)
+        if top is None:
+            rec["stop"] = "no step"
+            break
+        why, client = step_saturation(top, slo_ms, max_err, lat)
+        if why:
+            rec.update(stop="saturated", saturated_at=top["step"], reasons=why)
+            break
+        if client:
+            rec.update(stop="client limit", at=top["step"], lag_p99_ms=top.get("lag_p99_ms"))
+            break
+        if len(rec["extra_steps"]) >= max_steps:
+            rec["stop"] = "step cap (%d extra steps)" % max_steps
+            break
+        if (ctx.clock.now_ns() - t0) / 1e9 >= max_s:
+            rec["stop"] = "time cap (%.0f s)" % max_s
+            break
+        rate = float(top["offered_rps"]) * factor
+        if rate > rate_cap:
+            rec["stop"] = "rate cap (%.0f req/s from %s driver processes)" % (rate_cap, p.get("max_procs", MAX_PROCS))
+            break
+        name = "%sx%d" % (prefix, len(rec["extra_steps"]) + 1)
+        s = run_step(rate, name)
+        s["ramp"] = len(rec["extra_steps"]) + 1
+        steps.append(s)
+        order.append(name)
+        rec["extra_steps"].append({"step": name, "offered_rps": rate})
+    rec["extra_s"] = round((ctx.clock.now_ns() - t0) / 1e9, 1)
+    return rec
+
+
+def knee_reading(steps: list, slo_ms: float, max_err: float, lateness_ms: float = 5.0) -> dict:
+    """D-77 knee: the best step meeting the SLO below the lowest step at which the system saturated (that step
+    included when it is the SLO or error limit itself, which sweep_reading excludes anyway). Steps marked invalid
+    (TC-CON-05 ingest off target) are left out."""
+    ok = [x for x in steps if not x.get("invalid")]
+    base = sorted((x for x in ok if not x.get("repeat")), key=lambda x: x.get("offered_rps") or 0)
+    limit = next((x for x in base if step_saturation(x, slo_ms, max_err, lateness_ms)[0]), None)
+    if limit is not None:
+        names = {x["step"] for x in base if (x.get("offered_rps") or 0) < (limit.get("offered_rps") or 0)}
+        r = stats.sweep_reading([x for x in ok if x["step"] in names] or [], slo_ms, max_err) if names else \
+            {"max_rate_at_slo": 0.0, "best": None, "first_failing_step": limit["step"]}
+        r["saturating_step"] = limit["step"]
+        return r
+    return stats.sweep_reading(ok, slo_ms, max_err)
+
+
 def sweep_core(ctx, be, p, rc, prefix=""):
     m = _mix(ctx, p["mix"])
     weights = m["weights"]
@@ -123,6 +215,9 @@ def sweep_core(ctx, be, p, rc, prefix=""):
             lo, hi = (mid, hi) if ok else (lo, mid)
         order.sort(key=lambda n: next((x["offered_rps"] for x in steps if x["step"] == n), 0))
         reading = stats.sweep_reading(steps, slo, max_err)
+    rp = ramp(ctx, p, steps, order, lambda rate, name: _one_step(ctx, be, weights, rate, p, rc, name), slo, max_err,
+              prefix=prefix)
+    reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
     best = (reading.get("best") or {}).get("step")
     reps = int(p.get("knee_repeats", 3))
     if best and reps > 1:
@@ -131,9 +226,10 @@ def sweep_core(ctx, be, p, rc, prefix=""):
             s = _one_step(ctx, be, weights, rate, p, rc, best, seed_salt="repeat%d" % (k + 1))
             s["repeat"] = k + 1
             steps.append(s)
-        reading = stats.sweep_reading(steps, slo, max_err)
+        reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
     return {"mix": p["mix"], "slo_p99_ms": slo, "capacity_rps": est, "capacity_from": how, "steps": steps,
-            "step_order": order, "reading": reading, "lateness_limit_ms": float(p.get("lateness_ms", 5))}
+            "step_order": order, "reading": reading, "lateness_limit_ms": float(p.get("lateness_ms", 5)),
+            "max_error_rate": max_err, "ramp": rp}
 
 
 def run_sweep(ctx) -> dict:

@@ -75,14 +75,15 @@ class UnitCtx:
     def result_of(self, test_id: str, system: str, round_no: int | None = None) -> dict | None:
         unit = "r%d-%s-%s" % (round_no or self.round, test_id, system)
         for a in reversed(self.run.attempts(unit)):
-            if a.get("status") in ("done", "invalid"):
+            # a D-77 failure keeps its measurements: dependants read them (a hold on that knee then fails too)
+            if a.get("status") in ("done", "invalid") or a.get("saturation_failed"):
                 return read_json(self.run.p(unit, "a%d" % a["attempt"], "result.json"))
         rf = self.env.get("results_from")       # a post-plan reads the round's own results (D-71)
         if rf and os.path.isdir(rf):
             from ..rundir import RunDir
             rd = RunDir(os.path.dirname(rf.rstrip("/")), os.path.basename(rf.rstrip("/")))
             for a in reversed(rd.attempts(unit)):
-                if a.get("status") in ("done", "invalid"):
+                if a.get("status") in ("done", "invalid") or a.get("saturation_failed"):
                     return read_json(rd.p(unit, "a%d" % a["attempt"], "result.json"))
         return None
 
@@ -230,6 +231,7 @@ def _simulate(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
         events.append((t0, 1, -(j + 1), (s, 0)))
     heapq.heapify(events)
     lateness, done, maxin = [], 0, 0
+    sched, slot = [], []                   # the simulated timer wakes on time; any delay is the wait for a worker
     while events:
         t_ev, kind, k, payload = heapq.heappop(events)
         while busy and busy[0] <= t_ev:
@@ -254,11 +256,15 @@ def _simulate(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
         heapq.heappush(busy, res.t_end_ns)
         maxin = max(maxin, len(busy))
         lateness.append((res.t_start_ns - t_ev) / 1e6)
+        if kind == 0:
+            sched.append(0.0)
+            slot.append(max(0.0, (start - t_ev) / 1e6))
         done += 1
         if kind == 1:
             heapq.heappush(events, (res.t_end_ns, 1, k, (s, n + 1)))
     clock.set_ns(max([clock.now_ns(), deadline] + busy))
-    return {"lateness_ms": lateness, "completed": done, "max_inflight": maxin, "simulated": True}
+    return {"lateness_ms": lateness, "completed": done, "max_inflight": maxin, "simulated": True,
+            "sched_lag_ms": sched, "slot_wait_ms": slot, "inflight_cap": max(1, workers)}
 
 
 PREPARE_LEAD_S = 0.02      # minimum preparation lead: requests are rendered, encoded and signed before their send time
