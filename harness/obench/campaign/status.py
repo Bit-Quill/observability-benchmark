@@ -273,6 +273,11 @@ def _report_view(r):
                       for f in r.get("files") or []]}
 
 
+def _quick_notes() -> list:
+    from .quick import QUICK_NOTES
+    return list(QUICK_NOTES)
+
+
 def _quick_fields(js) -> dict:
     """Quick job fields of the engine/dashboard contract (BRIEF-quick 3.3): `parts` (one per test group, with its
     conductor liveness, progress.json, unit rows, ETA and report link), job totals, `reports`, `previous_runs` and
@@ -301,6 +306,7 @@ def _quick_fields(js) -> dict:
                 ("latest group budget end (upper bound)" if etas else ("ended" if js.get("ended") else None)),
             "previous_runs": prev,
             "report": _report_view(js.get("report")),
+            "quick_notes": _quick_notes(),
             "leases": {k: {"run": v.get("run"), "state": v.get("state"), "since": v.get("leased_since"),
                            "account": v.get("account"), "note": v.get("note"), "last_error": v.get("last_error"),
                            "datascan": v.get("datascan")}

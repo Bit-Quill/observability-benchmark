@@ -487,13 +487,15 @@ class Report:
             for sy in SYS:
                 res = m.result("TC-CON-05", sy, r) or {}
                 for lv, v in sorted((res.get("levels") or {}).items(), key=lambda kv: float(kv[0])):
+                    sh = v.get("ingest_shortfall") or {}
                     fr.append([NAME[sy], r, "%s%%" % lv, fmt(v.get("ingest_rows_s")),
                                fmt((v.get("reading") or {}).get("max_rate_at_slo")),
-                               escape(", ".join(v.get("invalid_steps") or [])), sat(v)])
+                               escape(", ".join(v.get("invalid_steps") or [])), escape(sh.get("cause") or ""),
+                               sat(v)])
         if fr:
             body += "<h3>Read rate under ingest (TC-CON-05)</h3>" + table(
                 ["system", "round", "write level", "ingest rows/s", "max read rate at SLO", "invalid steps",
-                 "saturation"], fr)
+                 "ingest shortfall", "saturation"], fr)
         ho = []
         for r in m.rounds("TC-HOLD-01"):
             for sy in SYS:
@@ -513,6 +515,9 @@ class Report:
         if pk:
             body += "<h3>SLO-free peak (TC-PEAK-01)</h3>" + table(
                 ["system", "round", "source", "peak req/s", "p99 ms", "error rate", "stopped by", "saturation"], pk)
+        if body and str(m.lock.get("plan", {}).get("tuning", "")).startswith("quick"):
+            from ..campaign.quick import QUICK_NOTES
+            body = "".join('<p class="note"><b>Quick mode:</b> %s</p>' % escape(n) for n in QUICK_NOTES) + body
         if body:
             self.add("throughput", "Throughput and saturation (TC-CON-05, TC-HOLD-01, TC-PEAK-01, SAT-PROBE)",
                      '<p class="note">A knee, held rate or peak counts only if the step above it broke the SLO or '

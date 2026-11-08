@@ -87,6 +87,32 @@ def _ingest_in(log, t0, t1):
             "rows_per_s": sum(x[1] for x in w) / max(1e-9, t1 - t0) if w else 0.0}
 
 
+SENDER_CPU_LIMIT = 70.0
+
+
+def shortfall_cause(ist: dict, invalid: list) -> dict | None:
+    """Why a level's ingest missed its target, from the senders' own evidence (D-75): a sender that had to wait for a
+    free in-flight slot sent on time but the server answered slower than the target rate (the system's limit, failure
+    mode F30, a result); a sender over the CPU limit, or late without waiting for a slot, is the harness's limit."""
+    if not invalid or not ist or ist.get("synthetic"):
+        return None
+    ev = {k: ist.get(k) for k in ("procs", "inflight_per_sender", "slot_waits", "slot_wait_ms_max", "late_batches",
+                                  "sender_cpu_pct_mean", "batch_ms_p50", "batch_ms_p99", "took_ms_p50", "took_ms_p99",
+                                  "build_ms_p99", "errors", "rejected")}
+    cpu = ist.get("sender_cpu_pct_mean") or 0.0
+    if ist.get("errors") or ist.get("rejected"):
+        cause = "system: failed or rejected writes"
+    elif cpu >= SENDER_CPU_LIMIT:
+        cause = "harness: sender CPU %.0f%% >= %.0f%%" % (cpu, SENDER_CPU_LIMIT)
+    elif (ist.get("slot_waits") or 0) > 0:
+        cause = "system: every in-flight bulk slot was busy (the server answered slower than the target rate)"
+    elif ist.get("late_batches"):
+        cause = "harness: senders late without waiting for the server"
+    else:
+        cause = "unclassified"
+    return {"cause": cause, "by_rule": cause.startswith("system"), "evidence": ev}
+
+
 def _headroom(ctx, env, rows_s, seconds) -> dict:
     """Free disk of the system vs the bytes a level writes (bytes per row from TC-STO-01, else 500)."""
     sto = ctx.result_of("TC-STO-01", ctx.system) or {}
@@ -175,6 +201,8 @@ def run_sweep_ingest(ctx) -> dict:
                 s["invalid"] = "%d failed and %d rejected writes" % (w["errors"], w["rejected"])
         valid = [s for s in sw["steps"] if not s.get("invalid")]
         sw["reading"] = stats.sweep_reading(valid, slo, max_err) if valid else {"max_rate_at_slo": 0.0, "best": None}
+        inv = [s["step"] for s in sw["steps"] if s.get("invalid")]
+        sw["ingest_shortfall"] = shortfall_cause(ist, inv)
         sw.update(level_pct=lvl, ingest_rows_s=rate, ingest=({k: v for k, v in ist.items() if k != "log"}),
                   scratch=env2["targets"], dropped=dropped, headroom=hr, max_error_rate=max_err,
                   invalid_steps=[s["step"] for s in sw["steps"] if s.get("invalid")])
