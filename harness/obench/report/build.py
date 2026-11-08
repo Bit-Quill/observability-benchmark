@@ -483,7 +483,7 @@ class Report:
         def sat(d):
             rec = (d or {}).get("saturation") or {}
             bp = bp_note(rec)
-            return escape(rec.get("label") or "n/a") + ((" <span class=\"note\">(%s)</span>" % escape(bp)) if bp else "")
+            return escape(rec.get("label") or "n/a") + (("; <span class=\"note\">%s</span>" % escape(bp)) if bp else "")
         rows = []
         for tid in [t for t in m.tests() if t.startswith("TC-CON-0") and t != "TC-CON-05"]:
             for r in m.rounds(tid):

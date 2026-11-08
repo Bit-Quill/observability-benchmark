@@ -150,5 +150,6 @@ def test_report_shows_the_g06_rule_and_backpressure_steps(bp_run, tmp_path):
     assert "Validity gate G-06 and the backpressure rule" in html and "Backpressure rule (D-76)" in html
     assert "Steps with the in-flight cap full (G-06, D-76)" in html
     assert html.count("cap full: system backpressure") >= 2       # drill-in rows and the saturation reason
+    assert "ms))" not in html and "; <span class=\"note\">cap full: system backpressure at " in html
     res = json.loads((Path(md) / "r1-TC-CON-01-os" / "a1" / "result.json").read_text())
     assert "backpressure" in res["saturation"]["label"]
