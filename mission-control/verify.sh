@@ -46,7 +46,7 @@ else
 fi
 R
 )
-SSH=(ssh -F /dev/null -i "$KEY" -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH" "$HOST")
+SSH=(ssh -F /dev/null -i "$KEY" ${OBENCH_SSH_PROXY:+-o "ProxyCommand=$OBENCH_SSH_PROXY"} -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH" "$HOST")
 out=$("${SSH[@]}" bash -s -- "$PHASE" "$URL" "$SID" "$REGION" "$USER_" <<< "$REMOTE") || { echo "FAIL remote checks did not run"; exit 1; }
 while read -r name c hdr; do
   case $name in

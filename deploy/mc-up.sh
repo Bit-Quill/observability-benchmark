@@ -65,8 +65,8 @@ T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 tar -xzf "$APP" -C "$T"
 [ -f "$T/index.html" ] || { echo "app archive has no index.html" >&2; exit 1; }
 "${AWS[@]}" s3 sync "$T/" "s3://$BUCKET/app/" --delete --sse AES256 --only-show-errors
-SCP=(scp -F /dev/null -i "$KEY" -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH")
-SSH=(ssh -F /dev/null -i "$KEY" -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH" "$HOST")
+SCP=(scp -F /dev/null -i "$KEY" ${OBENCH_SSH_PROXY:+-o "ProxyCommand=$OBENCH_SSH_PROXY"} -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH")
+SSH=(ssh -F /dev/null -i "$KEY" ${OBENCH_SSH_PROXY:+-o "ProxyCommand=$OBENCH_SSH_PROXY"} -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH" "$HOST")
 "${SCP[@]}" harness/obench/mc/publish.py "$HOST":/tmp/obench-mc-publish.py
 "${SCP[@]}" harness/obench/mc/explain.py "$HOST":/tmp/obench-mc-explain.py
 "${SCP[@]}" harness/obench/mc/truthcheck.py "$HOST":/tmp/obench-mc-truthcheck.py
