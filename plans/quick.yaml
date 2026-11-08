@@ -16,10 +16,12 @@ quick_na:
   G-15: the regenerated template re-test sample is not available yet; COMPAT reads the v3 XS tier instead
   TC-SER-03: cold test needs G-16 (node reboots), not run on leased stacks
   TC-SCL-02: tier L step, optional
+# Sweep capacity estimate from 8 workers: at XS and S the serial medians are small, and a 16-worker estimate put the
+# top steps at 600-700 req/s, above what one driver process schedules within the 5 ms lateness limit of G-06.
 defaults:
   serial: {timeout_s: 30, warmup: 1, min_iter: 2, max_iter: 2, max_s: 20, shuffle: true}
   sweep: {timeout_s: 15, warmup_s: 5, measure_s: 15, steps_pct: [25, 100, 150], knee_repeats: 1, workers: 256,
-          capacity: {from: TC-SER-01, workers: 16}, max_error_rate: 0.001, lateness_ms: 5, max_lower_steps: 1,
+          capacity: {from: TC-SER-01, workers: 8}, max_error_rate: 0.001, lateness_ms: 5, max_lower_steps: 1,
           refine_steps: 0}
   dashboard: {timeout_s: 20, refresh_s: 10, warmup_s: 5, measure_s: 20}
   alerts: {timeout_s: 20, period_s: 30, warmup_s: 5, measure_s: 20, window: 15m}
