@@ -7,9 +7,10 @@ Re-reads every file of a generated dataset and verifies, per file and across fil
   * whole-millisecond log timestamps;
   * invariants I-1..I-6 of docs/data-generation.md section 3.3;
   * no capture identity (scrub.py rules: account id, instance id, cloud host names, private addresses, 12-digit
-    numbers in resource attributes) in bodies or attributes;
+    numbers in resource attributes) in bodies or attributes, read one record batch at a time;
   * every planted pattern's measured row count equals the number of rows the generator planted it in (terms,
     phrases and fragments), so their selectivity is known exactly.
+Files are checked in parallel processes, capped by the available memory; a worker that dies fails the check.
 Then writes `pools.json` (the literal pools of queries/catalog/params.yaml, every element with its measured row count,
 reserved first-run and cold elements) and `check.json` (all results). Exit status 0 only if every check passes.
 """
@@ -148,24 +149,82 @@ def _map_values(col):
     return pc.unique(pa_.concat_arrays([a.keys, a.items]))
 
 
-def _identity(path, signal) -> dict:
-    """Findings per column: unique values of the attribute maps and every body (D-72)."""
+IDENTITY_BATCH_ROWS = 65536
+WORKER_MEM_GIB = 20          # peak resident memory of one check worker on a 10M-row M file, with headroom
+
+
+def _identity(path, signal, batch_rows=IDENTITY_BATCH_ROWS) -> dict:
+    """Findings per column: values of the attribute maps (unique within a batch) and every body (D-72).
+
+    Reads the file one record batch at a time, so memory stays bounded by the batch size. Flattening whole map
+    columns per file held about 250M strings for a 10M-row file (about 16 GB per worker) and got workers killed
+    for memory."""
     cols = ["resource_attributes"] + (["log_attributes", "body"] if signal == "logs" else
                                       ["span_attributes", "events", "status_message"])
-    t = pq.read_table(path, columns=cols)
-    out = {}
-    for c in cols:
-        if c in ("body", "status_message"):
-            n = arrow_findings(t[c].combine_chunks())
-        else:
-            n = arrow_findings(_map_values(t[c]), resource=(c == "resource_attributes"))
-        if n:
-            out[c] = n
-    acct = pc.map_lookup(t["resource_attributes"].combine_chunks(), "cloud.account.id", "first")
-    bad = pc.sum(pc.cast(pc.and_(pc.is_valid(acct), pc.not_equal(acct, "000000000000")), "int64")).as_py()
-    if bad:
-        out["cloud.account.id"] = int(bad)
-    return out
+    out = Counter()
+    for b in pq.ParquetFile(path).iter_batches(batch_size=batch_rows, columns=cols):
+        for c in cols:
+            a = b.column(c)
+            if c in ("body", "status_message"):
+                n = arrow_findings(a)
+            else:
+                n = arrow_findings(_map_values(a), resource=(c == "resource_attributes"))
+            if n:
+                out[c] += n
+        acct = pc.map_lookup(b.column("resource_attributes"), "cloud.account.id", "first")
+        bad = pc.sum(pc.cast(pc.and_(pc.is_valid(acct), pc.not_equal(acct, "000000000000")), "int64")).as_py()
+        if bad:
+            out["cloud.account.id"] += int(bad)
+    return dict(out)
+
+
+def mem_cap(workers, per_worker_gib=WORKER_MEM_GIB, meminfo="/proc/meminfo") -> int:
+    """`workers` capped so that every worker fits in 90% of the available memory (at least 1)."""
+    try:
+        with open(meminfo) as fh:
+            kb = next(int(ln.split()[1]) for ln in fh if ln.startswith("MemAvailable:"))
+    except (OSError, StopIteration, ValueError):
+        return max(1, workers)
+    return max(1, min(workers, int(kb * 0.9 / (per_worker_gib * 1024 * 1024))))
+
+
+class CheckPoolError(RuntimeError):
+    """A check worker died (for example killed for memory) or no file finished within the timeout."""
+
+
+def run_pool(fn, jobs, workers, ctx, timeout_s):
+    """`fn` over `jobs` in `workers` spawned processes, results in job order.
+
+    ProcessPoolExecutor, not multiprocessing.Pool: a worker that dies breaks the executor and is reported, where
+    Pool loses the task and waits for it forever. `timeout_s` bounds the wait for the next finished file."""
+    from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+    from concurrent.futures.process import BrokenProcessPool
+    ex = ProcessPoolExecutor(max_workers=workers, mp_context=get_context("spawn"), initializer=_init,
+                             initargs=(ctx,))
+    futs = {ex.submit(fn, j): i for i, j in enumerate(jobs)}
+    res = [None] * len(jobs)
+    pending = set(futs)
+    ok = False
+    try:
+        while pending:
+            done, pending = wait(pending, timeout=timeout_s, return_when=FIRST_COMPLETED)
+            if not done:
+                raise CheckPoolError("no check worker finished a file in %d s (%d files left)" %
+                                     (timeout_s, len(pending)))
+            for f in done:
+                try:
+                    res[futs[f]] = f.result()
+                except BrokenProcessPool as e:
+                    raise CheckPoolError("a check worker died (killed for memory?): %s" % e) from e
+        ok = True
+    finally:
+        procs = list((getattr(ex, "_processes", None) or {}).values())
+        ex.shutdown(wait=ok, cancel_futures=True)
+        if not ok:
+            for p in procs:
+                if p.is_alive():
+                    p.terminate()
+    return res
 
 
 def _job(job):
@@ -218,7 +277,7 @@ def trace_pool(plan: Plan, lo_ns, hi_ns, n, salt):
     return out
 
 
-def check(root, seed_dir, workers=1):
+def check(root, seed_dir, workers=1, file_timeout_s=3600):
     t0 = time.time()
     with open(os.path.join(root, "manifest.json")) as fh:
         man = json.load(fh)
@@ -232,12 +291,12 @@ def check(root, seed_dir, workers=1):
     traces = sorted({x["value"] for v in tp.values() for x in v})
     ctx = {"root": root, "patterns": patterns, "traces": traces, "start_ns": plan.start_ns}
     jobs = [(root, f) for f in man["files"]]
+    workers = mem_cap(workers)
     if workers <= 1:
         _init(ctx)
         res = [_job(j) for j in jobs]
     else:
-        with get_context("spawn").Pool(workers, initializer=_init, initargs=(ctx,)) as pool:
-            res = pool.map(_job, jobs, chunksize=1)
+        res = run_pool(_job, jobs, workers, ctx, file_timeout_s)
     by = {r["path"]: r for r in res}
     problems = []
     agg = {"logs": defaultdict(Counter), "spans": defaultdict(Counter)}
@@ -333,7 +392,7 @@ def check(root, seed_dir, workers=1):
               "k8s_namespace_name": dict(agg["logs"]["k8s_namespace_name"]),
               "severity_text": dict(agg["logs"]["severity_text"]), "cardinality": card,
               "pattern_mismatch": pattern_mismatch, "trace_pool_mismatch": tp_bad[:20],
-              "wall_s": round(time.time() - t0, 1)}
+              "wall_s": round(time.time() - t0, 1), "workers": workers}
     with open(os.path.join(root, "pools.json"), "w") as fh:
         json.dump(pools, fh, indent=1, sort_keys=True)
     with open(os.path.join(root, "check.json"), "w") as fh:

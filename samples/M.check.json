@@ -93,5 +93,6 @@
   "info": 149675439
  },
  "trace_pool_mismatch": [],
- "wall_s": 931.3
+ "wall_s": 1045.9,
+ "workers": 33
 }
