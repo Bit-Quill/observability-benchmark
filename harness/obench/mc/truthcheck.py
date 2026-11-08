@@ -106,6 +106,10 @@ def compare(shown: dict, status: dict, state: dict, fetch_text=None, now=None) -
                         out.append("%s %s: units shown %s/%s, engine %s/%s" % (
                             j["id"], sp.get("label"), sp.get("units_done"), sp.get("units_total"), done, len(units)))
         ephase = es.get("phase") or eng.get("phase")       # the engine's own status (held shows there) first
+        started = _age_s(eng.get("run_started") or es.get("run_started"), now)
+        if ephase and j.get("phase") != ephase and started is not None and started < NEW_PART_GRACE_S and \
+                ephase in ("running", "pending"):
+            continue                  # a run started since the last publish (quick start-campaign): not a mismatch yet
         if ephase and j.get("phase") != ephase:
             out.append("%s: phase shown %s, engine %s" % (j["id"], j.get("phase"), ephase))
             continue

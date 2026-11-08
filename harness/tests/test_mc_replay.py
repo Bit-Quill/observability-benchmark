@@ -483,3 +483,15 @@ def test_no_unit_data_waits_while_a_quick_job_deploys_its_own_stacks():
     assert Publisher.missing_units(Publisher.__new__(Publisher), camp, {}) == []
     camp["jobs"][0]["stack_states"]["Q1"]["state"] = "idle"
     assert Publisher.missing_units(Publisher.__new__(Publisher), camp, {}) == ["quick"]
+
+
+def test_truth_check_gives_a_new_run_one_publish_cycle():
+    import time as _t
+    import obench.mc.truthcheck as T
+    now = _t.time()
+    iso = lambda t: _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(t))   # noqa: E731
+    shown = {"campaign": "quick-v1", "jobs": [{"id": "quick", "phase": "done", "parts": []}]}
+    state = {"jobs": {"quick": {"phase": "running", "run_started": iso(now - 40)}}}
+    assert T.compare(shown, {}, state, None, now=now) == []
+    state["jobs"]["quick"]["run_started"] = iso(now - 900)
+    assert T.compare(shown, {}, state, None, now=now) == ["quick: phase shown done, engine running"]
