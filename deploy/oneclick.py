@@ -251,6 +251,10 @@ class Env:
                "--jump-known-hosts", str(self.state / "known_hosts")]
         for c in cidrs:
             cmd += ["--ssh-cidr", c]
+        if os.environ.get("OBENCH_SSH_PROXY"):
+            # the operator cannot reach the new controller's address either, so the controller is no jump host here:
+            # go through the operator's proxy to the build host's public address (the proxy's address is a --ssh-cidr)
+            cmd += ["--proxy", os.environ["OBENCH_SSH_PROXY"]]
         if self.a.profile:
             cmd += ["--profile", self.a.profile]
         run(cmd)

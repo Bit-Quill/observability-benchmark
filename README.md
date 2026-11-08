@@ -56,7 +56,9 @@ Prerequisites, checked by `up` before it creates anything:
 - A default subnet in the AZ ID of the spec (`usw2-az2`), a dataset bucket that holds the spec's tiers under their
   spec paths, and your SSH source address (/32).
 - When new public addresses are not reachable from your network, set `OBENCH_SSH_PROXY` to an SSH ProxyCommand
-  through a host that can reach them, and add that host's address with `--ssh-cidr`.
+  through a host that can reach them, and add that host's address with `--ssh-cidr`. `up` then uses it for the
+  controller and for the temporary build host. Most networks do not need it: it is for operator networks whose
+  egress allowlists only known addresses, where a freshly allocated Elastic IP is unreachable until allowlisted.
 
 ```
 ./deploy/up.sh --profile P --campaign-id <id> --spec campaigns/<spec>.yaml --ssh-cidr <your /32> \
