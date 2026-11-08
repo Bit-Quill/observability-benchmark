@@ -36,10 +36,16 @@ def main(argv=None):
     c = sub.add_parser("check", help="verify a generated dataset and write pools.json")
     c.add_argument("--seed-dir", required=True)
     c.add_argument("--dir", required=True)
-    c.add_argument("--workers", type=int, default=1)
+    c.add_argument("--workers", type=int, default=1, help="capped by the available memory (check.mem_cap)")
+    c.add_argument("--file-timeout-s", type=int, default=3600, help="fail when no file finishes for this long")
     a = ap.parse_args(argv)
     if a.cmd == "check":
-        r = check(a.dir, a.seed_dir, a.workers)
+        from .check import CheckPoolError
+        try:
+            r = check(a.dir, a.seed_dir, a.workers, a.file_timeout_s)
+        except CheckPoolError as e:
+            print(json.dumps({"ok": False, "problems": [str(e)]}))
+            return 2
         print(json.dumps({k: r[k] for k in ("ok", "problems", "invariants", "format_share", "cardinality", "wall_s")}))
         return 0 if r["ok"] else 1
     if a.cmd == "scrub-capture":
