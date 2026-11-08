@@ -5,6 +5,10 @@ full-object SHA-256 checksum (single-part copy, files are well below 5 GB), whic
 SHA-256. The manifest itself is checked against a pinned SHA-256.
 
     python -m obench.campaign.dscopy --src s3://B1/datasets/M/42/ --dst s3://B2/datasets/M/42/ --pinned SHA [--workers 16]
+
+With --src-profile different from --profile (two accounts whose buckets do not grant each other access), each object is
+read with the source credentials and written with the destination credentials (small datasets such as the samples);
+the destination checksum is checked against the manifest the same way.
 """
 from __future__ import annotations
 
@@ -17,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor
 import boto3
 
 EXTRA = ("manifest.json", "pools.json", "check.json", "gen-report.json")
+_SAME = object()
 
 
 def _split(u):
@@ -24,11 +29,14 @@ def _split(u):
     return b, k.rstrip("/") + "/"
 
 
-def copy(src, dst, pinned=None, workers=16, region="us-west-2", profile=None) -> dict:
+def copy(src, dst, pinned=None, workers=16, region="us-west-2", profile=None, src_profile=_SAME,
+         ready=True) -> dict:
     s3 = boto3.Session(profile_name=profile, region_name=region).client("s3")
+    relay = src_profile is not _SAME and src_profile != profile
+    s3src = boto3.Session(profile_name=src_profile, region_name=region).client("s3") if relay else s3
     sb, sk = _split(src)
     db, dk = _split(dst)
-    raw = s3.get_object(Bucket=sb, Key=sk + "manifest.json")["Body"].read()
+    raw = s3src.get_object(Bucket=sb, Key=sk + "manifest.json")["Body"].read()
     msha = hashlib.sha256(raw).hexdigest()
     if pinned and msha != pinned:
         raise SystemExit("manifest sha256 %s != pinned %s" % (msha, pinned))
@@ -44,7 +52,12 @@ def copy(src, dst, pinned=None, workers=16, region="us-west-2", profile=None) ->
                 return {"path": path, "ok": True, "copied": False}
         except s3.exceptions.ClientError:
             pass
-        s3.copy_object(**args)
+        if relay:
+            body = s3src.get_object(Bucket=sb, Key=sk + path)["Body"].read()
+            s3.put_object(Bucket=db, Key=dk + path, Body=body, ChecksumAlgorithm="SHA256",
+                          ServerSideEncryption="AES256")
+        else:
+            s3.copy_object(**args)
         h = s3.head_object(Bucket=db, Key=dk + path, ChecksumMode="ENABLED")
         got = h.get("ChecksumSHA256")
         ok = (base64.b64decode(got).hex() == want_hex) if want_hex else bool(got)
@@ -63,7 +76,9 @@ def copy(src, dst, pinned=None, workers=16, region="us-west-2", profile=None) ->
     out = {"src": src, "dst": dst, "files": len(res), "copied": sum(r["copied"] for r in res), "bad": bad,
            "manifest_sha256": msha, "manifest_ok": m_ok, "extra": [e["path"] for e in extra],
            "ok": not bad and m_ok}
-    if out["ok"]:
+    if out["ok"] and not ready:
+        s3.put_object(Bucket=db, Key=dk + "_VERIFIED", Body=json.dumps(out).encode(), ServerSideEncryption="AES256")
+    elif out["ok"]:
         s3.put_object(Bucket=db, Key=dk + "_READY", Body=json.dumps(out).encode(), ServerSideEncryption="AES256")
     return out
 
@@ -75,8 +90,12 @@ def main(argv=None) -> int:
     ap.add_argument("--pinned")
     ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--profile")
+    ap.add_argument("--no-ready", action="store_true", help="write _VERIFIED instead of _READY (marked ready later)")
+    ap.add_argument("--src-profile", default=None, help="read the source with this profile ('-' = default "
+                    "credentials); without it the copy is server-side with --profile")
     a = ap.parse_args(argv)
-    r = copy(a.src, a.dst, a.pinned, a.workers, profile=a.profile)
+    sp = _SAME if a.src_profile is None else (None if a.src_profile == "-" else a.src_profile)
+    r = copy(a.src, a.dst, a.pinned, a.workers, profile=a.profile, src_profile=sp, ready=not a.no_ready)
     print(json.dumps(r, indent=1))
     return 0 if r["ok"] else 2
 

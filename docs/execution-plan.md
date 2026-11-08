@@ -45,6 +45,10 @@ rehearsal stack after its round 1 (4 trial slots back to back, about 22 h, then 
 parallel on two fresh stacks once the selection is frozen. Every round job (the three T0 rounds, the reproduction round and both T1 rounds) runs the throughput post-plan `plans/throughput.yaml` on the same stack and load after its own plan, about 4 h with both systems in parallel, before archive and teardown; each job's ETA includes it (D-71). The T1 trials do not run it. There is no cold-test
 domain and no TC-SER-03 on days 9-10 (D-43).
 
+Quick mode (D-73) runs before and between full-size work: `campaigns/quick-v1.yaml` runs every test case on tiers XS
+and S at the same time on the stacks that are already up (leased from the headline campaign while its jobs are
+held), in about 20 minutes, so each harness change is checked end to end before a full-size round uses it.
+
 ## 3. Dependencies
 
 | Step | Needs |

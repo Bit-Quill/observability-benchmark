@@ -63,7 +63,7 @@ def _sel(a) -> Selection:
     return Selection.from_args(only=a.only, query=a.query, system=a.system, round_no=a.round,
                                reuse_load=getattr(a, "reuse_load", False),
                                include_optional=getattr(a, "include_optional", False),
-                               round_index=getattr(a, "round_index", None))
+                               round_index=getattr(a, "round_index", None), tier=getattr(a, "tier", None))
 
 
 def dry_run(plan, cat, sel, env, out_dir=None, stream=sys.stdout) -> dict:
@@ -132,12 +132,14 @@ def main(argv=None) -> int:
         p.add_argument("--system", choices=("os", "ch"))
         p.add_argument("--round", type=int)
         p.add_argument("--round-index", type=int, help="run round N alone on a fresh stack (with its qualification)")
+        p.add_argument("--tier", help="dataset tier (XS, S, M, L), overriding the plan's tier")
 
     p = sub.add_parser("run")
     p.add_argument("--plan", required=True)
     p.add_argument("--env", default=None)
     filters(p)
     p.add_argument("--reuse-load", action="store_true")
+    p.add_argument("--results-from", help="run id whose unit results this run reads (a post-plan, D-71)")
     p.add_argument("--include-optional", action="store_true")
     p.add_argument("--run-id")
     p.add_argument("--runs", default=None)
@@ -179,6 +181,8 @@ def main(argv=None) -> int:
     if a.cmd == "run":
         plan, cat = load_plan(a.plan)
         env = load_env(a.env)
+        if getattr(a, "results_from", None):
+            env["results_from"] = os.path.join(runs, a.results_from)
         if a.dry_run:
             dry_run(plan, cat, _sel(a), env, a.out)
             return 0

@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Account ids out of everything a report shows or embeds.
+
+AWS account ids are 12 digits. They reach the evidence in a few known shapes: ARNs (`arn:aws:iam::<id>:role/...`),
+the OpenSearch `cluster_name` (`<id>:<domain>`), bucket names that end in the account id (`obench-data-<id>`) and
+fields named `account`/`account_id`/`owner_id`. `scrub` replaces each with the placeholder `<account>` (the
+`cluster_name` becomes the domain name only), plus any id passed in `known` wherever it occurs. Other 12-digit
+numbers (byte counts, row counts) are kept unless they equal a known id."""
+from __future__ import annotations
+
+import re
+
+PLACEHOLDER = "<account>"
+ACCOUNT_KEYS = ("account", "account_id", "accountid", "owner_id", "ownerid", "aws_account", "aws_account_id")
+_ARN = re.compile(r"(arn:aws[a-z-]*:[a-z0-9-]*:[a-z0-9-]*:)([0-9]{12})(?=:)")
+_CLUSTER = re.compile(r"(?<![0-9])[0-9]{12}:(?=[a-z][a-z0-9-]{2,27}(?![a-z0-9-]))")
+_BUCKET = re.compile(r"(?<=[a-z0-9])-[0-9]{12}(?![0-9])")
+_ID = re.compile(r"(?<![0-9])[0-9]{12}(?![0-9])")
+
+
+def scrub_str(s: str, known=()) -> str:
+    s = _ARN.sub(lambda m: m.group(1) + PLACEHOLDER, s)
+    s = _CLUSTER.sub("", s)
+    s = _BUCKET.sub("-" + PLACEHOLDER, s)
+    for k in known:
+        if k:
+            s = s.replace(str(k), PLACEHOLDER)
+    return s
+
+
+def scrub(obj, known=()):
+    """A copy of `obj` (JSON-like) with account ids replaced, in keys and values."""
+    known = tuple(str(k) for k in known if k)
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            kk = scrub_str(str(k), known) if isinstance(k, str) else k
+            if isinstance(k, str) and k.lower() in ACCOUNT_KEYS and _ID.fullmatch(str(v).strip()):
+                out[kk] = PLACEHOLDER
+            else:
+                out[kk] = scrub(v, known)
+        return out
+    if isinstance(obj, (list, tuple)):
+        return [scrub(x, known) for x in obj]
+    if isinstance(obj, str):
+        return scrub_str(obj, known)
+    return obj
+
+
+def find(text: str, known=()) -> list:
+    """Account-id occurrences left in `text`: ARN/cluster/bucket shapes and known ids (for tests and checks)."""
+    hits = [m.group(2) for m in _ARN.finditer(text)]
+    hits += [m.group(0)[:12] for m in _CLUSTER.finditer(text)]
+    hits += [m.group(0)[1:] for m in _BUCKET.finditer(text)]
+    hits += [k for k in known if k and str(k) in text]
+    return hits

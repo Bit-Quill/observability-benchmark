@@ -23,7 +23,7 @@ trap finish EXIT
 export DEBIAN_FRONTEND=noninteractive
 
 STEP=packages
-for i in 1 2 3; do
+for _ in 1 2 3; do
   apt-get update -qq && apt-get install -y -qq chrony fio sysbench iperf3 sysstat jq zstd xfsprogs python3-venv curl \
     ca-certificates >/dev/null && break
   sleep 15
@@ -32,7 +32,7 @@ mkdir -p /etc/chrony/sources.d
 echo "server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4" > /etc/chrony/sources.d/aws-time-sync.sources
 systemctl restart chrony || true
 
-STEP=env
+STEP="env"
 U wait-env /opt/obench/env.json 1800
 NAME=$(U myname /opt/obench/env.json)
 echo "$NAME" > /opt/obench/name
@@ -109,7 +109,7 @@ if [ "$ROLE" = ch ]; then
 
   STEP=clickhouse-start
   systemctl restart --no-block clickhouse-server
-  for i in $(seq 1 120); do clickhouse-client -q 'SELECT 1' >/dev/null 2>&1 && break; sleep 2; done
+  for _ in $(seq 1 120); do clickhouse-client -q 'SELECT 1' >/dev/null 2>&1 && break; sleep 2; done
   clickhouse-client -q 'SELECT version()'
   DNS=$(U mydns /opt/obench/env.json)
   printf 'header = "X-ClickHouse-Key: %s"\n' "$(cat /opt/obench/ch-password)" | \
@@ -131,4 +131,4 @@ if [ "$ROLE" = client ]; then
   echo "export PYTHONPATH=$SRC/harness" > /etc/profile.d/obench.sh
   chown -R ubuntu:ubuntu /opt/obench
 fi
-STEP=done
+STEP="done"

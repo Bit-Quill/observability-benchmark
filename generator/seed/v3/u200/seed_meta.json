@@ -1,0 +1,68 @@
+{
+ "inputs": {
+  "logs.jsonl": "8b1d85829ab6fdbab58571ed3e6b6416bc2da003fe6afc814314cd18431b59cd",
+  "traces-2026-11-06T19-39-30.497-size.jsonl": "f55ed0d9287603a49cb09fd6a297a50b951c81bcfcf7125c5b92c2bccc64ca7c",
+  "traces-2026-11-06T19-44-10.598-size.jsonl": "879f620470361aa71f316f76dc0000033befb54dadac590d2fb4f6d2b4a1819c",
+  "traces.jsonl": "78f2b0eb8079ce23231d97c08759ad1942284d2a33b93ae7d5cd8825be3dc811"
+ },
+ "remap_log_keys": [
+  "@OrderResult",
+  "amount",
+  "demo.order.amount",
+  "demo.order.id",
+  "demo.shipping.tracking.id",
+  "otelSpanID",
+  "otelTraceID",
+  "tracking_id",
+  "transactionId",
+  "transaction_id",
+  "user_id"
+ ],
+ "remap_span_keys": [
+  "db.statement",
+  "demo.order.amount",
+  "demo.order.id",
+  "demo.payment.amount",
+  "demo.product.filtered.list",
+  "demo.shipping.tracking.id",
+  "guid:x-request-id",
+  "messaging.kafka.message.offset",
+  "network.local.port"
+ ],
+ "scrub": {
+  "identity_findings": 0,
+  "ipv4_addresses": 0,
+  "replaced": {}
+ },
+ "seed_logs_linked": 162239,
+ "seed_logs_standalone": 12671,
+ "seed_spans": 503668,
+ "services": [
+  "accounting",
+  "ad",
+  "cart",
+  "checkout",
+  "currency",
+  "email",
+  "flagd",
+  "fraud-detection",
+  "frontend",
+  "frontend-proxy",
+  "frontend-web",
+  "image-provider",
+  "kafka",
+  "load-generator",
+  "otelcol-contrib",
+  "payment",
+  "product-catalog",
+  "quote",
+  "recommendation",
+  "shipping",
+  "telemetry-docs"
+ ],
+ "units": 77094,
+ "window_ns": [
+  1793993769254645797,
+  1793994297718970462
+ ]
+}

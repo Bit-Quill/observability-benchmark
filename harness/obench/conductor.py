@@ -19,12 +19,13 @@ import threading
 import time
 import traceback
 
-from . import backends, clock as clockmod, gates as gates_mod, remote
+from . import backends, clock as clockmod, gates as gates_mod, remote, saturation
 from .context import dataset, targets_for
 from .drivers import get as get_executor
 from .drivers.common import UnitCtx
 from .rundir import RunDir, Requests, now_iso, read_json, write_json
 from .select import Selection, build_steps, client_for
+from .unitlive import LiveWriter, UnitLive
 
 STATE_OF_PHASE = {"qualify": "qualifying", "compat": "compat", "pre_load": "loading", "load": "loading",
                   "validate": "validating", "measure": "measuring"}
@@ -41,11 +42,18 @@ def new_run_id() -> str:
 
 
 def redact(obj):
+    """Secrets out (by key name) and account ids out (obench.redact) of the env written as env.redacted.json."""
+    from .redact import scrub
+    from .env import env_accounts
+    return scrub(_redact_secrets(obj), env_accounts(obj) if isinstance(obj, dict) else ())
+
+
+def _redact_secrets(obj):
     if isinstance(obj, dict):
-        return {k: ("<redacted>" if any(w in k.lower() for w in SECRET_WORDS) else redact(v))
+        return {k: ("<redacted>" if any(w in k.lower() for w in SECRET_WORDS) else _redact_secrets(v))
                 for k, v in obj.items() if not k.startswith("_")}
     if isinstance(obj, list):
-        return [redact(x) for x in obj]
+        return [_redact_secrets(x) for x in obj]
     return obj
 
 
@@ -65,6 +73,7 @@ class Conductor:
         self.clocks = {}
         self.lock = threading.Lock()
         self.hooks = dict(DEFAULT_HOOKS, **(plan.doc.get("unit_hooks") or {}))
+        self.running = {}                    # unit -> {started, budget_s, step}: read by the progress writer
 
     # ---------------------------------------------------------------- setup
     def clock(self, lane):
@@ -83,6 +92,18 @@ class Conductor:
         e["system"] = system
         return e
 
+    def unit_budget(self, step):
+        """(budget_s, hard limit) of a unit: the test's `budget_s` times the plan's `budget_factor` (quick mode);
+        (None, None) when either is unset."""
+        b = step.test.params.get("budget_s")
+        if isinstance(b, dict):                     # per tier: {XS: 60, S: 420}
+            b = b.get(self.plan.tier) or max(b.values())
+        f = self.plan.doc.get("budget_factor")
+        if not b or not f:
+            return (float(b) if b else None), None
+        scale = float(self.env.get("time_scale", 1.0))
+        return float(b) * scale, float(b) * float(f) * scale
+
     def write_header(self, steps):
         lock = {"plan": {"name": self.plan.name, "path": self.plan.path, "hash": self.plan.hash,
                          "tier": self.plan.tier, "tuning": self.plan.tuning},
@@ -94,7 +115,8 @@ class Conductor:
                 ds = dataset(self.env, tier)
                 lock["datasets"][tier] = {"manifest": ds.get("manifest_path"),
                                           "sha256": _sha(ds["manifest_path"]) if ds.get("manifest_path") and
-                                          os.path.exists(ds["manifest_path"]) else None}
+                                          os.path.exists(ds["manifest_path"]) else None,
+                                          "generator_version": (ds.get("manifest") or {}).get("version")}
             except KeyError:
                 lock["datasets"][tier] = None
         write_json(self.run.p("versions.lock.json"), lock)
@@ -145,6 +167,10 @@ class Conductor:
         client = client_for(self.env, step.round, system) if system != "both" else None
         ad = self.run.new_attempt(unit, {"test": step.test.id, "round": step.round, "system": system,
                                          "client": client, "prereq": step.prereq})
+        budget, limit = self.unit_budget(step)
+        with self.lock:
+            self.running[unit] = {"started": now_iso(), "t0": time.time(), "budget_s": budget, "step": step.key,
+                                  "rq": None}
         clk = env["_clock"]
         systems = ["os", "ch"] if system == "both" else [system]
         man = {"unit": unit, "test": step.test.id, "type": step.test.type, "phase": step.test.phase,
@@ -155,8 +181,11 @@ class Conductor:
         self.run.event("unit_start", unit=unit, attempt_dir=ad)
         rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
                       spill_rows=int(self.env.get("spill_rows", 100_000)))
+        live = UnitLive(rq, clk, ad)
         result, status, err = {}, "done", None
         host = remote.remote_host(self.env, client) if system != "both" else None
+        with self.lock:
+            self.running[unit].update(live=live, remote_host=host, ad=ad)
         remote_n = 0
         tels = []
         try:
@@ -170,15 +199,19 @@ class Conductor:
                 t.start(env, ad)
                 tels.append(t)
             if host:
-                out = remote.exec_unit(self.env, host, self.run.root, self.run.id, step.key, unit, system, ad)
+                out = bounded(lambda: remote.exec_unit(self.env, host, self.run.root, self.run.id, step.key, unit,
+                                                       system, ad, timeout_s=(limit + 60) if limit else 6 * 3600),
+                              limit, budget)
                 result, remote_n = out.get("result") or {}, int(out.get("requests") or 0)
                 man["executed_on"] = host
                 if out.get("failed"):
                     status, err = "failed", result.get("error")
             else:
                 ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system,
-                              unit=unit, ad=ad, clock=clk, rq=rq, client=client)
-                result = get_executor(step.test.type)(ctx) or {}
+                              unit=unit, ad=ad, clock=clk, rq=rq, client=client, live=live)
+                with self.lock:
+                    self.running[unit]["rq"] = rq
+                result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget)
         except Exception as e:  # noqa: BLE001  a failed unit is recorded, never fatal to the conductor
             status, err = "failed", "%s: %s" % (type(e).__name__, e)
             result = {"status": "error", "error": err, "traceback": traceback.format_exc()[-4000:]}
@@ -196,6 +229,11 @@ class Conductor:
                         result.setdefault("hook_errors", []).append("%s: %s" % (gate, e))
             if not host or not os.path.exists(os.path.join(ad, "requests.parquet")):
                 rq.write(os.path.join(ad, "requests.parquet"))
+            if step.test.type in saturation.SAT_TYPES and isinstance(result, dict) and system in ("os", "ch"):
+                try:
+                    result = saturation.annotate(ad, system, result)        # D-75, after the unit's telemetry
+                except Exception as e:  # noqa: BLE001  evidence is added when it can be; the unit stands
+                    result["saturation_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
             man.update(t_end_ns=clk.now_ns(), wall_end_ns=int(clk.wall_s() * 1e9), ended=now_iso(),
                        requests=remote_n if host else rq.n_rows)
             write_json(os.path.join(ad, "manifest.json"), man)
@@ -210,6 +248,8 @@ class Conductor:
             elif rs in ("error", "fail", "blocked") or blocking:
                 status = "invalid"
         self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs)
+        with self.lock:
+            self.running.pop(unit, None)
         self.run.event("unit_end", unit=unit, status=status, gates_failed=blocking)
         return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err}
 
@@ -220,10 +260,12 @@ class Conductor:
         rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
                       spill_rows=int(self.env.get("spill_rows", 100_000)))
         failed = False
+        live = UnitLive(rq, env["_clock"], ad)
         try:
             ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system, unit=unit,
-                          ad=ad, clock=env["_clock"], rq=rq, client=client)
-            result = get_executor(step.test.type)(ctx) or {}
+                          ad=ad, clock=env["_clock"], rq=rq, client=client, live=live)
+            with LiveWriter(live, os.path.join(ad, "live.json")):      # read by the conductor's progress writer
+                result = get_executor(step.test.type)(ctx) or {}
         except Exception as e:  # noqa: BLE001
             failed = True
             result = {"status": "error", "error": "%s: %s" % (type(e).__name__, e),
@@ -361,6 +403,108 @@ class Conductor:
         return None
 
 
+class UnitOverBudget(RuntimeError):
+    pass
+
+
+def bounded(fn, limit, budget=None):
+    """fn() with a hard time limit: past `limit` seconds the unit fails (UnitOverBudget) and the conductor moves on;
+    the abandoned worker thread is a daemon and its results are discarded."""
+    if not limit:
+        return fn()
+    box = {}
+
+    def go():
+        try:
+            box["r"] = fn()
+        except BaseException as e:  # noqa: BLE001
+            box["e"] = e
+    t = threading.Thread(target=go, daemon=True, name="unit")
+    t.start()
+    t.join(limit)
+    if t.is_alive():
+        raise UnitOverBudget("unit exceeded %.0f s (budget %.0f s x factor): stopped" % (limit, budget or 0))
+    if "e" in box:
+        raise box["e"]
+    return box.get("r")
+
+
+class ProgressWriter:
+    """progress.json of a run (the engine/dashboard contract): written atomically every `every_s` seconds by a
+    low-priority daemon thread that only reads the conductor's unit table and the request counters, never on a
+    request or timer path. Unknown values are null."""
+
+    def __init__(self, cond, every_s: float = 10.0):
+        self.c, self.every = cond, every_s
+        self.ev = threading.Event()
+        self.th = threading.Thread(target=self.loop, daemon=True, name="progress")
+
+    def start(self):
+        self.th.start()
+
+    def stop(self):
+        self.ev.set()
+        self.th.join(timeout=5)
+        self.write()
+
+    def loop(self):
+        try:
+            os.nice(5)        # Linux: lowers this thread only (nice is per task)
+        except OSError:
+            pass
+        while not self.ev.wait(self.every):
+            try:
+                self.write()
+            except Exception:  # noqa: BLE001  progress is best effort, never fatal
+                pass
+
+    def doc(self) -> dict:
+        st = read_json(self.c.run.p("state.json"), {}) or {}
+        with self.c.lock:
+            run = {u: dict(v) for u, v in self.c.running.items()}
+        unit = sorted(run, key=lambda u: run[u]["t0"])[0] if run else None
+        cur = run.get(unit) or {}
+        counters = self.counters(cur)
+        eta = None
+        if cur.get("budget_s"):
+            eta = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cur["t0"] + cur["budget_s"]))
+        return {"schema": "obench-progress/1", "run": self.c.run.id, "written_at": now_iso(),
+                "conductor_pid": os.getpid(), "state": st.get("state"), "step": st.get("current"), "unit": unit,
+                "units_running": sorted(run), "unit_started_at": cur.get("started"), "phase_detail": None,
+                "counters": counters, "counters_source": cur.get("_source"),
+                "targets": [], "budget_s": cur.get("budget_s"), "eta_unit_at": eta,
+                "eta_basis": "unit budget from its start" if eta else None, "interim": True}
+
+    def counters(self, cur: dict) -> dict:
+        """The running unit's live counters: its UnitLive here, or the live.json its executor writes on the other
+        client (one ssh read per write)."""
+        from .unitlive import empty
+        host, ad = cur.get("remote_host"), cur.get("ad")
+        if host and ad:
+            cur["_source"] = "remote %s" % host
+            try:
+                user = (self.c.env.get("ssh") or {}).get("user", "ubuntu")
+                r = subprocess.run(["ssh", *remote._ssh_opts(self.c.env), "%s@%s" % (user, host),
+                                    "cat %s/live.json" % shlex.quote(ad)], capture_output=True, text=True, timeout=8)
+                d = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else {}
+                return {k: d.get(k) for k in empty()}
+            except Exception:  # noqa: BLE001
+                return empty()
+        lv = cur.get("live")
+        if lv is None:
+            return empty()
+        cur["_source"] = "local"
+        try:
+            return lv.snapshot()
+        except Exception:  # noqa: BLE001  progress is best effort
+            return empty()
+
+    def write(self):
+        if not os.path.isdir(self.c.run.path):
+            return
+        write_json(self.c.run.p("progress.json"), self.doc())
+
+
 def run(plan, cat, env, sel: Selection, runs_dir: str, run_id: str | None = None, resume: bool = False,
         report: bool = True) -> dict:
     run_id = run_id or env.get("run_id") or new_run_id()
@@ -371,8 +515,15 @@ def run(plan, cat, env, sel: Selection, runs_dir: str, run_id: str | None = None
     if resume and rd.exists():
         info = read_json(rd.p("run.json"), {})
         sel = Selection(**info.get("selection", sel.__dict__))
+    if sel.tier:
+        plan.tier = sel.tier
     c = Conductor(plan, cat, env, rd, sel)
-    st = c.execute(build_steps(plan, sel), resume=resume and rd.exists(), report=report)
+    pw = ProgressWriter(c)
+    pw.start()
+    try:
+        st = c.execute(build_steps(plan, sel), resume=resume and rd.exists(), report=report)
+    finally:
+        pw.stop()
     return {"run_id": run_id, "state": st["state"], "path": rd.path, "halted": st.get("halted")}
 
 
@@ -390,6 +541,8 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None) -> dic
         env = load_env(info.get("env_path")) if info.get("env_path") else load_env("fake")
     sel = Selection(**info.get("selection", {}))
     sel.reuse_load = True
+    if sel.tier:
+        plan.tier = sel.tier
     target = None
     for s in build_steps(plan, Selection(**dict(info.get("selection", {}), reuse_load=False))):
         if unit in s.units():

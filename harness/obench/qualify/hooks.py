@@ -2,8 +2,11 @@
 """Per-unit hook gates on real engines (called by the conductor before and after every unit).
 
   G-04 cluster health   OS: green, every primary started, the expected data node count, nothing relocating or
-                        unassigned; CH: every node answers, `system.merges` empty. Before a unit the check waits up
-                        to `settle_s` for a running merge or a yellow cluster to settle; after a unit it only records.
+                        unassigned; CH: every node answers, and at phase start `system.merges` and unfinished
+                        mutations are empty. Before a unit the check waits up to `settle_s` for a running merge or a
+                        yellow cluster to settle. After a phase (`after`, `probe-after`) CH merges and mutations are
+                        recorded as `background` but are not problems (a finished insert or a system log table
+                        merges in the background); a node that does not answer still fails (D-68).
   G-05 host parity (CH) the audit of every CH host equals the first audit of this run on the parity fields
   G-08 no restart       process start times (OS JVM start per node name, CH server start per host), in seconds
                         rounded down to 10 s so the reading is stable between two calls
@@ -40,13 +43,19 @@ def os_health(env: dict) -> dict:
         for k in ("relocating_shards", "initializing_shards", "unassigned_shards"):
             if int(h.get(k, 0)):
                 problems.append(f"{k} {h.get(k)}")
+    if isinstance(h, dict) and isinstance(h.get("cluster_name"), str):
+        h["cluster_name"] = h["cluster_name"].split(":", 1)[-1]   # "<account>:<domain>" -> the domain name only
     return {"problems": problems, "health": h}
 
 
-def ch_health(env: dict) -> dict:
+def is_after(phase: str) -> bool:
+    return phase == "after" or phase.endswith("-after")
+
+
+def ch_health(env: dict, after: bool = False) -> dict:
     from ..backends.chhttp import ChHttp
     c = ChHttp(env)
-    problems, nodes = [], {}
+    problems, nodes, background = [], {}, []
     for host in c.hosts:
         try:
             r = c.query("SELECT (SELECT count() FROM system.merges), (SELECT count() FROM system.mutations "
@@ -54,15 +63,16 @@ def ch_health(env: dict) -> dict:
             m, mu, up = r["rows"][0]
             nodes[host] = {"merges": int(m), "mutations": int(mu), "uptime_s": int(up)}
             if int(m) or int(mu):
-                problems.append(f"{host}: {m} merges, {mu} mutations running")
+                (background if after else problems).append(f"{host}: {m} merges, {mu} mutations running")
         except Exception as e:  # noqa: BLE001
             nodes[host] = {"error": str(e)[:300]}
             problems.append(f"{host}: no answer")
-    return {"problems": problems, "nodes": nodes}
+    return {"problems": problems, "nodes": nodes, "background": background}
 
 
 def g04(env: dict, system: str, phase: str, settle_s: float = 600.0) -> dict:
-    fn = os_health if system == "os" else ch_health
+    after = is_after(phase)
+    fn = os_health if system == "os" else (lambda e: ch_health(e, after=after))
     t0 = time.time()
     r = fn(env)
     # before a unit, wait for background work (merges, shard recovery) to finish; never mask an unreachable node

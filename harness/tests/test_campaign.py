@@ -258,7 +258,7 @@ def test_round_job_waits_for_frozen_setting_then_runs(eng):
     assert js["phase"] == "running"
     upd = [c for c in eng.ssh_log if "env-run.json" in c and "loader" in c]
     assert upd and '"os_procs": 96' in upd[-1] and '"ch_procs": 24' in upd[-1] and "concurrent_targets" in upd[-1]
-    assert '"prebuilt": true' in upd[-1] and "datasets/M/42/os-bulk" in upd[-1] and '"d2"' in upd[-1]
+    assert '"prebuilt": true' in upd[-1] and "datasets/v3/M/42/os-bulk" in upd[-1] and '"d2"' in upd[-1]
     assert js["record"]["loader_setting"]["os"]["conc"] == 96 and js["record"]["round_index"] == 2
     run_sh = (eng.home / "stacks" / "rd" / "run-t0-r2.sh").read_text()
     assert "--round-index 2" in run_sh and "plans/headline-T0.yaml" in run_sh
@@ -301,9 +301,16 @@ def test_finished_run_archives_and_tears_down(eng):
     j = _to_running(eng, "t0-r1")
     st = json.dumps({"state": "archived", "steps": []})
     eng.remote = {"cat ~/runs/": "EXIT=0\n---\n%s\n---\n" % st}
+    eng.step(j)
+    js = eng.state["jobs"]["t0-r1"]
+    # D-71: the round's plan ended, so the post-plan runs next on the same stack and load
+    assert js["phase"] == "running" and js["post"]["run"] == js["main_conductor_run"] + "-tp"
+    sh = (eng.home / "stacks" / js["run"] / "run-t0-r1.sh").read_text()
+    assert "--plan ../plans/throughput.yaml --round-index 1 --reuse-load --results-from %s" % js["post"]["after"] in sh
+    assert js["conductor_run"] == js["post"]["run"]
     for _ in range(3):
         eng.step(j)
-    js = eng.state["jobs"]["t0-r1"]
+    assert js["post"].get("ended") and any(e["kind"] == "post_plan_finished" for e in eng.state["events"])
     assert js["phase"] == "done"
     assert "rc" in eng.state["stacks"] and eng.state["stacks"]["rc"].get("down")
 
@@ -356,7 +363,7 @@ def test_sweep_freezes_setting(eng):
     assert fr["os"]["conc"] == 192 and fr["ch"]["conc"] == 24 and fr["sources"] == ["sweep", "sweep-pb"]
 
 
-def test_adopt_stops_at_round_boundary_and_tune_waits(eng):
+def test_adopt_stops_at_round_boundary_and_tune_starts(eng):
     j = eng.spec.job("rehearsal")
     exp = {"state": "halted", "halted": {"reason": "STOP file", "before": "r1-TC-STO-01"}, "steps": []}
     eng.remote = {"state.json": json.dumps(exp)}
@@ -367,12 +374,8 @@ def test_adopt_stops_at_round_boundary_and_tune_waits(eng):
     eng.step(j)
     assert eng.state["jobs"]["rehearsal"]["phase"] == "done"
     t = eng.spec.job("tune")
-    eng.step(t)
-    assert eng.state["jobs"]["tune"]["phase"] == "waiting_input"
-    eng.state["signals"]["tune-done"] = eng_mod.iso()
-    eng.step(t)
-    eng.step(t)
-    assert eng.state["jobs"]["tune"]["phase"] == "done"
+    eng.step(t)                                   # no operator signal: the tune job prepares the stack by itself
+    assert eng.state["jobs"]["tune"]["phase"] == "preparing"
 
 
 def test_capacity_failure_requeues_without_spending_the_retry(eng):
@@ -423,6 +426,7 @@ def test_report_merge_and_campaign_page(tmp_path):
 
 def test_teardown_unverified_then_verified(eng):
     j = _to_running(eng, "t0-r1")
+    j.post_plan = None                               # the post-plan path is tested in test_finished_run_...
     eng.remote = {"cat ~/runs/": "EXIT=0\n---\n%s\n---\n" % json.dumps({"state": "archived", "steps": []})}
     eng.step(j)                                  # -> archiving (fake archive rc 0)
     real_bg = eng.bg

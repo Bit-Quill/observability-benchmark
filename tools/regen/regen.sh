@@ -1,0 +1,133 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Regenerate every dataset from the stored captures on a data builder host (tools/regen/builder.py, D-72).
+#   regen.sh DATA_BUCKET PILOT_BUCKET WORKERS
+# Environment (all optional):
+#   PREBUILT=0   skip step 4 (the pre-built bodies are rebuilt when they are needed);
+#   REUSE=1      keep the stored seed tables and the generated tiers already in ~/regen (a dataset is reused only if
+#                its manifest.json and gen-report.json exist) and start at the first missing step: a rerun after a
+#                failed check does not repeat the capture, the seed or the generation;
+#   SEED=repo    start from the committed seed tables (generator/seed/v3/<capture>/, checked against their SHA256SUMS)
+#                instead of the stored captures: steps 1-2 are skipped and nothing is read from PILOT_BUCKET.
+# Expects the repository tree in ~/obench. Steps, each logged to ~/regen/regen.log:
+#   1. scrub the captures (obgen scrub-capture) and store the scrubbed captures under capture/v3/;
+#   2. seed tables from the scrubbed captures (u200: tiers XS, S, M; u50: the G-15 sample) under seed/v3/;
+#   3. generate + check XS, S and M (seed 42) to datasets/v3/<tier>/42/, the G-15 sample to samples/v3/XS-sortbug-repro/;
+#   4. pre-built OS-OPT bulk bodies of M to datasets/v3/M/42/os-bulk/;
+#   5. every upload verified (object count and sizes against its manifest), then `_VERIFIED` (not `_READY`: the
+#      campaign marks the data ready once the spec pins these manifests) and datasets/v3/regen-summary.json.
+# Done file ~/regen/regen.done: EXIT=0 or EXIT=<step>.
+set -uo pipefail
+B=$1; PB=$2; W=$3
+PREBUILT=${PREBUILT:-1}; REUSE=${REUSE:-0}; SEED=${SEED:-capture}
+R=~/regen; mkdir -p $R; L=$R/regen.log; D=$R/regen.done; rm -f $D
+PY=~/venv/bin/python
+fail() { echo "EXIT=$1" > $D; echo "FAILED $1 $(date -u +%FT%TZ)" >> $L; exit 1; }
+verify() {   # verify LOCAL_DIR S3_URI: every manifest file present in S3 with its size
+  $PY - "$1" "$2" <<'P' || return 1
+import json, sys, boto3
+d, u = sys.argv[1], sys.argv[2]
+b, _, p = u[5:].partition("/")
+m = json.load(open(d + "/manifest.json"))
+s3 = boto3.client("s3", region_name="us-west-2")
+have = {}
+for pg in s3.get_paginator("list_objects_v2").paginate(Bucket=b, Prefix=p):
+    for o in pg.get("Contents", []):
+        have[o["Key"][len(p):]] = o["Size"]
+bad = [f["path"] for f in m["files"] if have.get(f["path"]) != f["bytes"]]
+print(json.dumps({"uri": u, "files": len(m["files"]), "bad": bad[:10]}))
+sys.exit(1 if bad or "manifest.json" not in have else 0)
+P
+}
+upload_ds() {   # upload_ds LOCAL_DIR S3_URI
+  aws s3 sync --only-show-errors --sse AES256 "$1" "$2" --exclude "*.tmp" || return 1
+  verify "$1" "$2" || return 1
+  sha256sum "$1/manifest.json" | cut -d' ' -f1 > "$1/.manifest.sha256"
+  printf '{"manifest_sha256":"%s","verified_utc":"%s","generator":"%s"}\n' "$(cat $1/.manifest.sha256)" \
+    "$(date -u +%FT%TZ)" "$($PY -c 'import obgen;print(obgen.__version__)')" > "$1/_VERIFIED"
+  aws s3 cp --only-show-errors --sse AES256 "$1/_VERIFIED" "$2_VERIFIED"
+}
+{
+echo "start $(date -u +%FT%TZ) workers $W"
+cd ~/obench/generator || fail cd
+for c in u200 u50; do
+  if [ "$SEED" = repo ]; then
+    (cd ~/obench/generator/seed/v3/$c && sha256sum -c --quiet SHA256SUMS) || fail seed-sums-$c
+    mkdir -p $R/seed/$c && cp ~/obench/generator/seed/v3/$c/seed_* $R/seed/$c/ || fail seed-copy-$c
+    echo "seed $c from the repository"; continue
+  fi
+  if [ "$REUSE" = 1 ] && [ -f $R/seed/$c/seed_meta.json ]; then echo "seed $c reused"; continue; fi
+  mkdir -p $R/raw/$c $R/cap/$c
+  aws s3 cp --only-show-errors s3://$PB/capture/capture-$c.tar.zst $R/raw/ || fail fetch-$c
+  zstd -dc $R/raw/capture-$c.tar.zst | tar -x -C $R/raw/ || fail untar-$c
+  $PY -m obgen.cli scrub-capture --capture $R/raw/$c --out $R/cap/$c || fail scrub-$c
+  tar -C $R/cap -cf - $c | zstd -q -10 -o $R/capture-$c.tar.zst || fail tar-$c
+  aws s3 cp --only-show-errors --sse AES256 $R/capture-$c.tar.zst s3://$PB/capture/v3/capture-$c.tar.zst || fail up-cap-$c
+  $PY -m obgen.cli seed --capture $R/cap/$c --out $R/seed/$c || fail seed-$c
+  aws s3 sync --only-show-errors --sse AES256 $R/seed/$c s3://$PB/seed/v3/$c/ || fail up-seed-$c
+  echo "seed $c $(sha256sum $R/seed/$c/* | tr '\n' ' ')"
+done
+for T in XS S M; do
+  echo "$(date -u +%FT%TZ) generate $T"
+  if [ "$REUSE" = 1 ] && [ -f $R/out/$T/manifest.json ] && [ -f $R/out/$T/gen-report.json ]; then
+    echo "$T generated data reused"
+  else
+    $PY -m obgen.cli generate --seed-dir $R/seed/u200 --out $R/out/$T --tier $T --seed 42 --workers $W || fail gen-$T
+  fi
+  echo "$(date -u +%FT%TZ) check $T"
+  $PY -m obgen.cli check --seed-dir $R/seed/u200 --dir $R/out/$T --workers $W > $R/check-$T.json || fail check-$T
+  echo "$(date -u +%FT%TZ) check $T done: $(cat $R/check-$T.json | cut -c1-300)"
+  upload_ds $R/out/$T s3://$B/datasets/v3/$T/42/ || fail upload-$T
+  echo "$T manifest $(cat $R/out/$T/.manifest.sha256)"
+done
+echo "$(date -u +%FT%TZ) G-15 sample"
+$PY -m obgen.cli generate --seed-dir $R/seed/u50 --out $R/out/XSR --tier XS --seed 42 --workers 4 || fail gen-XSR
+$PY -m obgen.cli check --seed-dir $R/seed/u50 --dir $R/out/XSR --workers 4 > $R/check-XSR.json || fail check-XSR
+upload_ds $R/out/XSR s3://$B/samples/v3/XS-sortbug-repro/ || fail upload-XSR
+if [ "$PREBUILT" = 1 ]; then
+echo "$(date -u +%FT%TZ) pre-built bulk bodies of M"
+printf '{"kind":"aws","region":"us-west-2","datasets":{"M":{"manifest":"%s","root":"%s"}}}\n' \
+  "$R/out/M/manifest.json" "$R/out/M" > $R/env-pb.json
+cd ~/obench/harness || fail cd-harness
+$PY -m obench.loaders.prebuilt build --env $R/env-pb.json --tier M --targets logs,spans,qlogs --part 0/1 \
+  --out $R/pb --procs $W --bulk-mb 10 --s3 s3://$B/datasets/v3/M/42/os-bulk/ > $R/pb-build.log 2>&1 || fail pb-build
+$PY -m obench.loaders.prebuilt merge --parts $R/pb/part-0.json --out $R/pb/manifest.json --expect-parts 1 || fail pb-merge
+aws s3 cp --only-show-errors --sse AES256 $R/pb/manifest.json s3://$B/datasets/v3/M/42/os-bulk/manifest.json || fail pb-up
+$PY - $R/pb s3://$B/datasets/v3/M/42/os-bulk/ <<'P' || fail pb-verify
+import json, sys, boto3
+d, u = sys.argv[1], sys.argv[2]
+b, _, p = u[5:].partition("/")
+m = json.load(open(d + "/manifest.json"))
+s3 = boto3.client("s3", region_name="us-west-2")
+have = {}
+for pg in s3.get_paginator("list_objects_v2").paginate(Bucket=b, Prefix=p):
+    for o in pg.get("Contents", []):
+        have[o["Key"][len(p):]] = o["Size"]
+bad = [f["path"] for f in m["files"] if have.get(f["path"]) != f["bytes"]]
+print(json.dumps({"uri": u, "files": len(m["files"]), "bad": bad[:10]}))
+sys.exit(1 if bad else 0)
+P
+sha256sum $R/pb/manifest.json | cut -d' ' -f1 > $R/pb/.manifest.sha256
+printf '{"manifest_sha256":"%s","verified_utc":"%s"}\n' "$(cat $R/pb/.manifest.sha256)" "$(date -u +%FT%TZ)" > $R/pb/_VERIFIED
+aws s3 cp --only-show-errors --sse AES256 $R/pb/_VERIFIED s3://$B/datasets/v3/M/42/os-bulk/_VERIFIED || fail pb-verified
+fi
+$PY - $R > $R/regen-summary.json <<'P'
+import json, os, sys, hashlib
+r = sys.argv[1]
+def sha(p): return hashlib.sha256(open(p, "rb").read()).hexdigest()
+out = {"datasets": {}, "seeds": {}}
+for t, d in (("XS", "out/XS"), ("S", "out/S"), ("M", "out/M"), ("XS-sortbug-repro", "out/XSR")):
+    m = json.load(open(os.path.join(r, d, "manifest.json")))
+    out["datasets"][t] = {"manifest_sha256": sha(os.path.join(r, d, "manifest.json")),
+                          "pools_sha256": sha(os.path.join(r, d, "pools.json")), "rows": m["rows"],
+                          "generator_version": m.get("version")}
+if os.path.exists(os.path.join(r, "pb", "manifest.json")):
+    out["prebuilt_M"] = {"manifest_sha256": sha(os.path.join(r, "pb", "manifest.json"))}
+for c in ("u200", "u50"):
+    out["seeds"][c] = {f: sha(os.path.join(r, "seed", c, f)) for f in sorted(os.listdir(os.path.join(r, "seed", c)))}
+print(json.dumps(out, indent=1))
+P
+aws s3 cp --only-show-errors --sse AES256 $R/regen-summary.json s3://$B/datasets/v3/regen-summary.json || fail summary
+echo "done $(date -u +%FT%TZ)"
+echo EXIT=0 > $D
+} >> $L 2>&1

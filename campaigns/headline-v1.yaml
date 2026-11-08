@@ -16,13 +16,23 @@ pins:                              # guards checked on every poll (G-01 and the 
   types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
 dataset:
   tier: M
-  tiers: {M: datasets/M/42, S: datasets/S/42}
-  manifest_sha256: 5625e29561e5b7d92323fc051888790ef47decdf39c1a491122e33632ccc86be
-  prebuilt:                        # OS-OPT bulk bodies built once from tier M (obench.loaders.prebuilt, D-61)
-    M: {prefix: datasets/M/42/os-bulk, manifest_sha256: b80ba56234a3fd5c741d7378542f0a2dead0d665911c45fa3e3351678b15ee6d}
+  # generator 0.3.0: regenerated from the scrubbed capture (D-72); pins from the verified v3 manifests (h-data,
+  # 2026-11-08). Tier XS (3fd4e840...6aeb) is pinned in campaigns/quick-v1.yaml; the headline plans do not read it.
+  tiers: {M: datasets/v3/M/42, S: datasets/v3/S/42}
+  pins:
+    M: 7e178ecd4f2c17c1bab75d2f34b717dfebb480b4920b8a96ed4a9a3eb872049b
+    S: 9fd4e319d41d6100320ef8e6aaf7e209d5483d2dfc3f0afe00a655859f5840ea
+  manifest_sha256: 7e178ecd4f2c17c1bab75d2f34b717dfebb480b4920b8a96ed4a9a3eb872049b
+  prebuilt:                        # OS-OPT bulk bodies built once from tier M (obench.loaders.prebuilt, D-61);
+                                   # not built for v3 yet: the pin stays zeros until M work resumes
+    M: {prefix: datasets/v3/M/42/os-bulk, manifest_sha256: "0000000000000000000000000000000000000000000000000000000000000000"}
   samples:                         # small datasets the plans read; copied to every stack account (D-68)
-    XS-sortbug-repro: {prefix: samples/XS-sortbug-repro,       # G-15 template re-test (COMPAT)
-                       manifest_sha256: 63d257dca53dfc00259101e9da233aaf0bfa5d479592dc725f95dcf5034b323c}
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro,    # G-15 template re-test (COMPAT)
+                       manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+# D-71: every round, the reproduction round and both tuned rounds run the throughput plan after their own plan, on the
+# same stack and load, before archive and teardown; about 4 h per round (added to each job's estimate)
+post_plan: {plan: plans/throughput.yaml, kinds: [round, repro, tuned_round], estimate_h: 4}
 
 jobs:
   # full-size rehearsal of round 1 on a stack that was already running the headline plan; not scored

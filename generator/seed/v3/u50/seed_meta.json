@@ -1,0 +1,67 @@
+{
+ "inputs": {
+  "logs.jsonl": "d8ec5eac545f92e008bc3bfbebc9e10fa057eebcc76190489ef7baa05b6676d9",
+  "traces-2026-11-06T19-29-59.213-size.jsonl": "61857d07727b7d857f907ec5847fe9cc7ea89b590a01a9b99c2c3a5de546b05d",
+  "traces.jsonl": "af0890dad6ae8c12099ebebb8c361098b9a58784d40a8722e2c31f582cfd0ed4"
+ },
+ "remap_log_keys": [
+  "@OrderResult",
+  "amount",
+  "demo.order.amount",
+  "demo.order.id",
+  "demo.shipping.tracking.id",
+  "otelSpanID",
+  "otelTraceID",
+  "tracking_id",
+  "transactionId",
+  "transaction_id",
+  "user_id"
+ ],
+ "remap_span_keys": [
+  "db.statement",
+  "demo.order.amount",
+  "demo.order.id",
+  "demo.payment.amount",
+  "demo.product.filtered.list",
+  "demo.shipping.tracking.id",
+  "guid:x-request-id",
+  "messaging.kafka.message.offset",
+  "url.query"
+ ],
+ "scrub": {
+  "identity_findings": 0,
+  "ipv4_addresses": 0,
+  "replaced": {}
+ },
+ "seed_logs_linked": 100653,
+ "seed_logs_standalone": 3179,
+ "seed_spans": 341064,
+ "services": [
+  "accounting",
+  "ad",
+  "cart",
+  "checkout",
+  "currency",
+  "email",
+  "flagd",
+  "fraud-detection",
+  "frontend",
+  "frontend-proxy",
+  "frontend-web",
+  "image-provider",
+  "kafka",
+  "load-generator",
+  "otelcol-contrib",
+  "payment",
+  "product-catalog",
+  "quote",
+  "recommendation",
+  "shipping",
+  "telemetry-docs"
+ ],
+ "units": 61609,
+ "window_ns": [
+  1793993089966070463,
+  1793993613783925679
+ ]
+}

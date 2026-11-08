@@ -29,6 +29,7 @@ from pathlib import Path
 
 SIGNAL = {"logs": "logs", "qlogs": "logs", "spans": "spans"}
 WORKER_PY = "/opt/obench/venv/bin/python"
+LIVE_COPY_S = 20.0
 
 
 # ---------------------------------------------------------------------------------------------- planning
@@ -138,11 +139,13 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
 
     from ..backends.chhttp import ChHttp
     from ..env import names
-    from .ch_insert import INSERT_SETTINGS, insert_sql
+    from .ch_insert import AmbiguousInsertError, insert_settings, insert_sql, resolve_insert
     h = ChHttp(env)
     db = names(env)["ch_database"]
     lock = threading.Lock()
+    abort = threading.Event()
     prog = open(os.path.join(out, "inserts.jsonl"), "a", buffering=1)
+    ins = insert_settings(env)
 
     def one(k_job):
         k, job = k_job
@@ -150,12 +153,31 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
         manifest_rows = job[2] if len(job) > 2 else None
         if deadline and time.time() >= deadline:
             return {"file": os.path.basename(f), "target": t, "skipped": True}
+        if abort.is_set():
+            return {"file": os.path.basename(f), "target": t, "error": "load aborted: an insert of this client could "
+                    "not be resolved exactly"}
         host = h.hosts[(k + host_offset) % len(h.hosts)]
         sql = insert_sql(db, t, pq.ParquetFile(f).schema_arrow.names)
-        t0 = time.time()
-        with open(f, "rb") as fh:
-            st, c, hdr, _, _, err = h.post(sql, params=INSERT_SETTINGS, host=host, data=fh, timeout_s=3600)
-        t1 = time.time()
+        amb = []
+        for _attempt in range(3):
+            t0 = time.time()
+            with open(f, "rb") as fh:
+                st, c, hdr, _, _, err = h.post(sql, params=ins, host=host, data=fh, timeout_s=3600)
+            t1 = time.time()
+            if not err and st == 200:
+                break
+            # a failed insert may still have written rows on some shards: check before re-sending (D-69)
+            try:
+                r = resolve_insert(h, db, t, f, int(manifest_rows or 0))
+            except AmbiguousInsertError as e:
+                abort.set()
+                return {"file": os.path.basename(f), "target": t, "status": st, "error": "unresolved: %s" % e}
+            r.update(status=st, error=str(err or c[:300].decode("utf-8", "replace"))[:300],
+                     latency_s=round(t1 - t0, 3))
+            amb.append(r)
+            if r["outcome"] == "applied":
+                st, err = 200, None
+                break
         summ = {}
         try:
             summ = json.loads((hdr or {}).get("X-ClickHouse-Summary") or "{}")
@@ -167,6 +189,8 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
                "file": os.path.basename(f), "bytes": os.path.getsize(f), "status": st,
                "rows": int(manifest_rows if manifest_rows is not None else 0),
                "written_rows": int(summ.get("written_rows") or 0)}
+        if amb:
+            rec["ambiguous"] = amb
         if err or st != 200:
             rec["error"] = str(err or c[:1500].decode("utf-8", "replace"))[:1500]
         with lock:
@@ -222,6 +246,30 @@ def prebuilt_of(env: dict, ds: dict, system: str) -> dict | None:
     return dict(pb, root=ds["root"].rstrip("/"))
 
 
+def load_path(env: dict, ds: dict, system: str, ls: dict | None = None) -> dict:
+    """Which load path and setting a load of dataset `ds` uses (D-70): {path, conc, bulk_mb, prebuilt, tier}.
+    OS-OPT with `loader.prebuilt`: the pre-built path when the tier has a pre-built set; otherwise the Parquet path
+    at `loader.os_parquet` (the Parquet sweep's frozen setting). Without that fallback a missing set is an error."""
+    ls = ls if ls is not None else (env.get("loader") or {})
+    if system != "os":
+        return {"path": "parquet", "conc": int(ls.get("ch_procs")), "bulk_mb": float(ls.get("bulk_mb", 10)),
+                "prebuilt": None, "tier": ds["tier"]}
+    out = {"path": "parquet", "conc": int(ls.get("os_procs")), "bulk_mb": float(ls.get("bulk_mb", 10)),
+           "prebuilt": None, "tier": ds["tier"]}
+    if not ls.get("prebuilt"):
+        return out
+    pb = ((env.get("datasets") or {}).get(ds["tier"]) or {}).get("prebuilt") or \
+        (env.get("datasets_prebuilt") or {}).get(ds["tier"])
+    if pb:
+        return dict(out, path="prebuilt", prebuilt=dict(pb, root=ds["root"].rstrip("/")))
+    fb = ls.get("os_parquet")
+    if not fb:
+        raise RuntimeError("loader.prebuilt is set but the dataset %s has no pre-built bulk set and the loader "
+                           "setting has no Parquet-path setting (os_parquet)" % ds["tier"])
+    return dict(out, conc=int(fb["os_procs"]), bulk_mb=float(fb.get("bulk_mb", 10)), fallback_from=fb.get("from"),
+                reason="no pre-built set for tier %s" % ds["tier"])
+
+
 def rows_by_file(ds: dict) -> dict:
     """{local file path: rows} from a dataset (context.dataset) manifest."""
     root = (ds.get("root") or "").rstrip("/")
@@ -267,9 +315,28 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
             p = subprocess.Popen([py, *args], cwd=code, stdout=open(os.path.join(cdir, "worker.log"), "w"),
                                  stderr=subprocess.STDOUT)
         procs.append((cname, host, p, cdir))
+    # the other client's request records are copied in every LIVE_COPY_S during the load, so progress.json
+    # (obench.unitlive) counts both clients while it runs; the copy after the load is the authoritative one
+    stop_copy = threading.Event()
+
+    def copy_live():
+        while not stop_copy.wait(LIVE_COPY_S):
+            for cname, host, p, cdir in procs:
+                if host and p.poll() is None:
+                    try:
+                        _rsync(env, f"{user}@{host}:{cdir}/", cdir + "/", timeout=60)
+                    except Exception:  # noqa: BLE001  best effort; the final copy below must succeed
+                        pass
+    th = threading.Thread(target=copy_live, daemon=True, name="load-live-copy")
+    if any(h for _, h, _, _ in procs):
+        th.start()
     rcs, outs = {}, []
     for cname, host, p, cdir in procs:
         rcs[cname or "local"] = p.wait()
+    stop_copy.set()
+    if th.is_alive():
+        th.join(timeout=90)
+    for cname, host, p, cdir in procs:
         if host:
             _rsync(env, f"{user}@{host}:{cdir}/", cdir + "/")
         wj = Path(cdir, "worker.json")

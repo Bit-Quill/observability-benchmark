@@ -314,7 +314,7 @@ The same log rows a second time, with the field names of the suite Q query set's
 
 ### A.2 One canonical row per dataset
 
-From `logs/part-000000.parquet` (sha256 `807cb33ca7cd8d02`) and `spans/part-000000.parquet` (sha256 `d1cb78b6001e8cb5`) of tier XS, seed 42, generator obgen 0.2.0. The OS-OPT lines are the bulk lines the loader sends for that row (document built by the loader's own document function); the ClickHouse row is the Parquet row that `INSERT ... FORMAT Parquet` reads, shown as JSON keyed by ClickHouse column. Strings longer than 400 characters would be cut and marked; none is in these rows.
+From `logs/part-000000.parquet` (sha256 `1a8df920abc35809`) and `spans/part-000000.parquet` (sha256 `cf18204530834c41`) of tier XS, seed 42, generator obgen 0.3.0. The OS-OPT lines are the bulk lines the loader sends for that row (document built by the loader's own document function); the ClickHouse row is the Parquet row that `INSERT ... FORMAT Parquet` reads, shown as JSON keyed by ClickHouse column. Strings longer than 400 characters would be cut and marked; none is in these rows.
 
 <details>
 <summary><b>logs</b>: canonical row (OS-OPT bulk lines, ClickHouse row)</summary>
@@ -325,7 +325,7 @@ OS-OPT `obench-logs-r1`, Parquet path (`POST /_bulk`): action line, then source 
 
 ```json
 {"index": {"_index": "obench-logs-r1"}}
-{"row_id":0,"timestamp":"2026-01-01T00:00:02.792000000Z","observed_timestamp":"2026-01-01T00:00:02.792000000Z","trace_id":"0ddf2a58ad3b18c758e49ee226707a4f","span_id":"087836c1a1bc5ee8","trace_flags":0,"severity_text":"","severity_number":0,"service_name":"frontend-proxy","service_version":"3.1.0","host_name":"node-000","k8s_namespace_name":"shop-edge","k8s_pod_name":"frontend-proxy-z47t45pfhv-e07kg","session_id":"a3a4fe3eab36026d","user_id":"u172","cluster_region":"ap-southeast-2","logtype":"access","http_status":"200","body":"logtype=ws:access http_status=200 method=GET uri=\"/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d\" bytes=374 duration_ms=8 user_agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.4609.32 Safari/537.36\" true_client_ip=102.72.224.2 request_id=64672460559d9a13","scope_name":"","scope_version":"","resource_attributes":{"cloud.region":"ap-southeast-2","deployment.environment.name":"bench","host.arch":"arm64","host.name":"node-000","k8s.cluster.name":"shop-ap-southeast-2","k8s.deployment.name":"frontend-proxy","k8s.namespace.name":"shop-edge","k8s.node.name":"node-000","k8s.pod.name":"frontend-proxy-z47t45pfhv-e07kg","os.description":"Linux f62f3f93a75e 7.0.0-1014-aws #14~24.04.1-Ubuntu SMP PREEMPT Fri Sep 18 21:50:22 UTC 2026 aarch64","os.type":"linux","service.criticality":"critical","service.instance.id":"frontend-proxy-z47t45pfhv-e07kg","service.name":"frontend-proxy","service.namespace":"opentelemetry-demo","service.version":"3.1.0","telemetry.sdk.language":"cpp","telemetry.sdk.name":"envoy","telemetry.sdk.version":"b579d07d3ad7ee11d32b105e91a5a39ad24718d7/1.39.1/Clean/RELEASE/BoringSSL"},"log_attributes":{"destination.address":"172.18.0.22","event.name":"proxy.access","server.address":"172.18.0.24:8080","source.address":"172.18.0.23","upstream.cluster":"frontend","upstream.host":"172.18.0.22:8080","user_agent.original":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/149.0.0.0 Safari/537.36","url.full":"http://frontend-proxy:8080/_next/static/chunks/3e712z4qjmeoq.js","url.path":"/_next/static/chunks/3e712z4qjmeoq.js","url.query":"-","url.template":"-"}}
+{"row_id":0,"timestamp":"2026-01-01T00:00:02.792000000Z","observed_timestamp":"2026-01-01T00:00:02.792000000Z","trace_id":"0ddf2a58ad3b18c758e49ee226707a4f","span_id":"087836c1a1bc5ee8","trace_flags":0,"severity_text":"","severity_number":0,"service_name":"frontend-proxy","service_version":"3.1.0","host_name":"node-000","k8s_namespace_name":"shop-edge","k8s_pod_name":"frontend-proxy-z47t45pfhv-e07kg","session_id":"a3a4fe3eab36026d","user_id":"u172","cluster_region":"ap-southeast-2","logtype":"access","http_status":"200","body":"logtype=ws:access http_status=200 method=GET uri=\"/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d\" bytes=374 duration_ms=8 user_agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.4609.32 Safari/537.36\" true_client_ip=102.72.224.2 request_id=64672460559d9a13","scope_name":"","scope_version":"","resource_attributes":{"cloud.region":"ap-southeast-2","deployment.environment.name":"bench","host.arch":"arm64","host.name":"node-000","k8s.cluster.name":"shop-ap-southeast-2","k8s.deployment.name":"frontend-proxy","k8s.namespace.name":"shop-edge","k8s.node.name":"node-000","k8s.pod.name":"frontend-proxy-z47t45pfhv-e07kg","os.description":"Linux","os.type":"linux","service.criticality":"critical","service.instance.id":"frontend-proxy-z47t45pfhv-e07kg","service.name":"frontend-proxy","service.namespace":"opentelemetry-demo","service.version":"3.1.0","telemetry.sdk.language":"cpp","telemetry.sdk.name":"envoy","telemetry.sdk.version":"b579d07d3ad7ee11d32b105e91a5a39ad24718d7/1.39.1/Clean/RELEASE/BoringSSL"},"log_attributes":{"destination.address":"192.0.2.22","event.name":"proxy.access","server.address":"192.0.2.24:8080","source.address":"192.0.2.23","upstream.cluster":"frontend","upstream.host":"192.0.2.22:8080","user_agent.original":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/149.0.0.0 Safari/537.36","url.full":"http://frontend-proxy:8080/_next/static/chunks/3e712z4qjmeoq.js","url.path":"/_next/static/chunks/3e712z4qjmeoq.js","url.query":"-","url.template":"-"}}
 ```
 
 Pre-built path (`POST /obench-logs-r1/_bulk`): the action line is `{"index":{}}`, the source line is the same.
@@ -371,7 +371,7 @@ ClickHouse `obench_r1.otel_logs` (the INSERT reads this row from the Parquet fil
   "k8s.namespace.name": "shop-edge",
   "k8s.node.name": "node-000",
   "k8s.pod.name": "frontend-proxy-z47t45pfhv-e07kg",
-  "os.description": "Linux f62f3f93a75e 7.0.0-1014-aws #14~24.04.1-Ubuntu SMP PREEMPT Fri Sep 18 21:50:22 UTC 2026 aarch64",
+  "os.description": "Linux",
   "os.type": "linux",
   "service.criticality": "critical",
   "service.instance.id": "frontend-proxy-z47t45pfhv-e07kg",
@@ -383,12 +383,12 @@ ClickHouse `obench_r1.otel_logs` (the INSERT reads this row from the Parquet fil
   "telemetry.sdk.version": "b579d07d3ad7ee11d32b105e91a5a39ad24718d7/1.39.1/Clean/RELEASE/BoringSSL"
  },
  "LogAttributes": {
-  "destination.address": "172.18.0.22",
+  "destination.address": "192.0.2.22",
   "event.name": "proxy.access",
-  "server.address": "172.18.0.24:8080",
-  "source.address": "172.18.0.23",
+  "server.address": "192.0.2.24:8080",
+  "source.address": "192.0.2.23",
   "upstream.cluster": "frontend",
-  "upstream.host": "172.18.0.22:8080",
+  "upstream.host": "192.0.2.22:8080",
   "user_agent.original": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/149.0.0.0 Safari/537.36",
   "url.full": "http://frontend-proxy:8080/_next/static/chunks/3e712z4qjmeoq.js",
   "url.path": "/_next/static/chunks/3e712z4qjmeoq.js",
@@ -412,7 +412,7 @@ OS-OPT `obench-spans-r1`, Parquet path (`POST /_bulk`): action line, then source
 
 ```json
 {"index": {"_index": "obench-spans-r1"}}
-{"row_id":101,"timestamp":"2026-01-01T00:24:11.125552814Z","trace_id":"aeee7704c8da1dc7f3ecd31e82218421","span_id":"bf22bcb11e5d6782","parent_span_id":"dc1acb604d391ff2","trace_state":"","span_name":"POST /oteldemo.CartService/GetCart","span_kind":"Server","service_name":"cart","service_version":"3.1.0","host_name":"node-006","k8s_pod_name":"cart-urfu1i16bs-h7iz2","session_id":"c572ec91742069f9","user_id":"u239","duration_ns":329200,"status_code":"Unset","status_message":"","scope_name":"Microsoft.AspNetCore","scope_version":"","resource_attributes":{"cloud.region":"eu-west-1","deployment.environment.name":"bench","host.arch":"arm64","host.name":"node-006","k8s.cluster.name":"shop-eu-west-1","k8s.deployment.name":"cart","k8s.namespace.name":"shop-orders","k8s.node.name":"node-006","k8s.pod.name":"cart-urfu1i16bs-h7iz2","os.description":"Linux f62f3f93a75e 7.0.0-1014-aws #14~24.04.1-Ubuntu SMP PREEMPT Fri Sep 18 21:50:22 UTC 2026 aarch64","os.type":"linux","service.criticality":"high","service.instance.id":"cart-urfu1i16bs-h7iz2","service.name":"cart","service.namespace":"opentelemetry-demo","service.version":"3.1.0","telemetry.sdk.language":"dotnet","telemetry.sdk.name":"opentelemetry","telemetry.sdk.version":"1.18.0"},"span_attributes":{"http.request.method":"POST","server.address":"cart","server.port":"7070","user_agent.original":"grpc-node-js/1.14.4","url.scheme":"http","url.path":"/oteldemo.CartService/GetCart","network.protocol.version":"2","grpc.method":"/oteldemo.CartService/GetCart","user.id":"","demo.cart.items.count":"0","grpc.status_code":"0","http.route":"/oteldemo.CartService/GetCart","http.response.status_code":"200"},"http_route":"/oteldemo.CartService/GetCart","http_status_code":200,"events":[{"time":"2026-01-01T00:24:11.125608914Z","name":"Fetch cart","attributes":{}}]}
+{"row_id":101,"timestamp":"2026-01-01T00:24:11.125552814Z","trace_id":"aeee7704c8da1dc7f3ecd31e82218421","span_id":"bf22bcb11e5d6782","parent_span_id":"dc1acb604d391ff2","trace_state":"","span_name":"POST /oteldemo.CartService/GetCart","span_kind":"Server","service_name":"cart","service_version":"3.1.0","host_name":"node-006","k8s_pod_name":"cart-urfu1i16bs-h7iz2","session_id":"c572ec91742069f9","user_id":"u239","duration_ns":329200,"status_code":"Unset","status_message":"","scope_name":"Microsoft.AspNetCore","scope_version":"","resource_attributes":{"cloud.region":"eu-west-1","deployment.environment.name":"bench","host.arch":"arm64","host.name":"node-006","k8s.cluster.name":"shop-eu-west-1","k8s.deployment.name":"cart","k8s.namespace.name":"shop-orders","k8s.node.name":"node-006","k8s.pod.name":"cart-urfu1i16bs-h7iz2","os.description":"Linux","os.type":"linux","service.criticality":"high","service.instance.id":"cart-urfu1i16bs-h7iz2","service.name":"cart","service.namespace":"opentelemetry-demo","service.version":"3.1.0","telemetry.sdk.language":"dotnet","telemetry.sdk.name":"opentelemetry","telemetry.sdk.version":"1.18.0"},"span_attributes":{"http.request.method":"POST","server.address":"cart","server.port":"7070","user_agent.original":"grpc-node-js/1.14.4","url.scheme":"http","url.path":"/oteldemo.CartService/GetCart","network.protocol.version":"2","grpc.method":"/oteldemo.CartService/GetCart","user.id":"","demo.cart.items.count":"0","grpc.status_code":"0","http.route":"/oteldemo.CartService/GetCart","http.response.status_code":"200"},"http_route":"/oteldemo.CartService/GetCart","http_status_code":200,"events":[{"time":"2026-01-01T00:24:11.125608914Z","name":"Fetch cart","attributes":{}}]}
 ```
 
 Pre-built path (`POST /obench-spans-r1/_bulk`): the action line is `{"index":{}}`, the source line is the same.
@@ -452,7 +452,7 @@ ClickHouse `obench_r1.otel_spans` (the INSERT reads this row from the Parquet fi
   "k8s.namespace.name": "shop-orders",
   "k8s.node.name": "node-006",
   "k8s.pod.name": "cart-urfu1i16bs-h7iz2",
-  "os.description": "Linux f62f3f93a75e 7.0.0-1014-aws #14~24.04.1-Ubuntu SMP PREEMPT Fri Sep 18 21:50:22 UTC 2026 aarch64",
+  "os.description": "Linux",
   "os.type": "linux",
   "service.criticality": "high",
   "service.instance.id": "cart-urfu1i16bs-h7iz2",

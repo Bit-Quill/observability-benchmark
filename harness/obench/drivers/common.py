@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import heapq
 import math
+import os
 import random
 import sys
 import threading
@@ -39,6 +40,7 @@ class UnitCtx:
     rq: Requests
     client: str | None = None
     seq: list = field(default_factory=lambda: [0])
+    live: object = None               # obench.unitlive.UnitLive of the unit (progress.json counters), or None
     _backends: dict = field(default_factory=dict)
 
     @property
@@ -75,6 +77,13 @@ class UnitCtx:
         for a in reversed(self.run.attempts(unit)):
             if a.get("status") in ("done", "invalid"):
                 return read_json(self.run.p(unit, "a%d" % a["attempt"], "result.json"))
+        rf = self.env.get("results_from")       # a post-plan reads the round's own results (D-71)
+        if rf and os.path.isdir(rf):
+            from ..rundir import RunDir
+            rd = RunDir(os.path.dirname(rf.rstrip("/")), os.path.basename(rf.rstrip("/")))
+            for a in reversed(rd.attempts(unit)):
+                if a.get("status") in ("done", "invalid"):
+                    return read_json(rd.p(unit, "a%d" % a["attempt"], "result.json"))
         return None
 
     def seed(self, *parts) -> int:
@@ -109,6 +118,8 @@ def serial_pass(ctx: UnitCtx, be, qids: list, p: dict, rc=None, step: str = "", 
     max_s, at least min_iter (TC-SER-01)."""
     rc = rc or ctx.rctx()
     warm, mn, mx = int(p.get("warmup", 10)), int(p.get("min_iter", 5)), int(p.get("max_iter", 20))
+    if getattr(ctx, "live", None) is not None:          # an upper bound: hot iterations stop early at max_s
+        ctx.live.add_planned(len(qids) * (warm + mx))
     max_ns = int(ctx.scale(p.get("max_s", 120)) * 1e9)
     tmo = float(p.get("timeout_s", 60))
     out = {}
@@ -190,6 +201,8 @@ def run_open_loop(ctx: UnitCtx, be, items: list, timeout_s: float, workers: int,
                   streams: list | None = None, on_done=None) -> dict:
     """Run a schedule; returns {"lateness_ms": [...], "completed": n, "max_inflight": k}."""
     items = sorted(items, key=lambda x: x.t)
+    if getattr(ctx, "live", None) is not None:
+        ctx.live.add_planned(len(items))
     if ctx.clock.virtual:
         return _simulate(ctx, be, items, timeout_s, workers, duration_s, streams or [], on_done)
     return _threaded(ctx, be, items, timeout_s, workers, duration_s, streams or [], on_done)
@@ -325,7 +338,7 @@ def _peak_waiting(offsets_s: list, leads: list) -> int:
     return best
 
 
-def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
+def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, t0_ns=None):
     """Each scheduled request gets its own timer: the dispatcher prepares it (render, encode, sign) ahead of its send
     time and hands it to a worker thread, which waits until the send time itself and sends at once. Simultaneous
     requests (all panels of a dashboard refresh, alert rules sharing a phase) therefore start together instead of
@@ -335,6 +348,7 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
     clock = ctx.clock
     lock = threading.Lock()
     lateness = []
+    sched = []                         # the timer's own lag: wake-up minus send time, before any in-flight slot wait
     inflight = [0, 0]
     gate = threading.BoundedSemaphore(max(1, workers))     # in-flight cap (sending, not waiting)
     # preparation cost, measured on the first requests (prepared now and used later, nothing is sent twice)
@@ -349,6 +363,7 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
 
     def job(fire, it, t_sched):
         clock.wait_until_ns(t_sched)        # this request's own timer; never sleeps longer than 50 ms in one wait
+        woke = clock.now_ns()
         gate.acquire()
         with lock:
             inflight[0] += 1
@@ -362,6 +377,7 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
         with lock:
             _record(ctx, be, it, res, t_sched)
             lateness.append((res.t_start_ns - t_sched) / 1e6)
+            sched.append((woke - t_sched) / 1e6)
         if on_done:
             on_done(it, res, t_sched)
 
@@ -384,8 +400,10 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
         warm = [pool.submit(time.sleep, 0.002) for _ in range(min(nthreads, max(1, len(items))))]
         for f in warm:
             f.result()
-        t0 = clock.now_ns() + 50_000_000
+        # t0_ns: a start time agreed with other driver processes (obench.drivers.olproc)
+        t0 = int(t0_ns) if t0_ns is not None else clock.now_ns() + 50_000_000
         deadline = t0 + int(duration_s * 1e9)
+        start_late_ms = max(0.0, (clock.now_ns() - t0) / 1e6)
         clock.wait_until_ns(t0)
         for th in threads:
             th.start()
@@ -398,7 +416,8 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
         clock.wait_until_ns(deadline)
     for th in threads:
         th.join(timeout=max(s.timeout_s for s in streams) + 5 if streams else 1)
-    return {"lateness_ms": lateness, "completed": len(lateness), "max_inflight": inflight[1], "simulated": False}
+    return {"lateness_ms": lateness, "completed": len(lateness), "max_inflight": inflight[1], "simulated": False,
+            "start_late_ms": start_late_ms, "sched_lag_ms": sched, "inflight_cap": max(1, workers)}
 
 
 def step_stats(rows: list, step: str, measure_s: float) -> dict:

@@ -1,0 +1,179 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Saturation evidence for open-loop readings (D-75).
+
+A knee, a held rate or a peak is a property of the system only if the system, not the client, stopped it. After the
+unit's telemetry is collected, `annotate` adds to every step of every sweep in the result:
+- `sys_cpu_pct`: the busiest node's mean CPU over the step's measured period (ClickHouse: hostmon of the ch-* hosts;
+  OS-OPT: `os.cpu.percent` of `_nodes/stats`);
+- `client_cpu_pct`: the busiest client's mean CPU (hostmon);
+- OS-OPT search thread pool: rejections during the step and the largest queue; disk utilisation of the busiest
+  ClickHouse data device;
+and to every sweep a `saturation` record:
+- the step above the reading (the knee for a sweep and a probe, the last held rate for a hold, the peak) must break
+  the SLO, exceed the error limit, or reach a system resource limit (CPU >= 85%, search thread pool rejections or
+  a full queue, disk utilisation >= 90%), with the client healthy at that step (scheduler lag p99 under the
+  lateness limit, client CPU < 70%);
+- otherwise the reading is `not saturated: <reason>` (`client limit`, `no step above the reading`,
+  `the step above met every limit`) and `scored` is false.
+The stop reason of the sweep is recorded either way (`stop_reason`)."""
+from __future__ import annotations
+
+import math
+import os
+
+CPU_LIMIT = 85.0
+CLIENT_CPU_LIMIT = 70.0
+DISK_UTIL_LIMIT = 90.0
+SEARCH_QUEUE_LIMIT = 100        # OS-OPT search thread pool queue: requests waiting for a search thread
+
+
+def _mean(v):
+    v = [x for x in v if x is not None and not (isinstance(x, float) and math.isnan(x))]
+    return sum(v) / len(v) if v else None
+
+
+class Telemetry:
+    def __init__(self, ad: str):
+        import pyarrow.parquet as pq
+        self.host = {}
+        p = os.path.join(ad, "telemetry", "hostmon.parquet")
+        if os.path.exists(p):
+            t = pq.read_table(p).to_pylist()
+            for r in t:
+                self.host.setdefault(r.get("host"), []).append(r)
+        self.osn = {}
+        p = os.path.join(ad, "telemetry", "os_nodes_stats.parquet")
+        if os.path.exists(p):
+            try:
+                t = pq.read_table(p, columns=["t", "node", "metric", "value"]).to_pylist()
+            except Exception:  # noqa: BLE001  a damaged file is no evidence
+                t = []
+            for r in t:
+                m = r["metric"]
+                if m == "os.cpu.percent" or m.startswith("thread_pool.search."):
+                    self.osn.setdefault((r["node"], m), []).append((r["t"], r["value"]))
+
+    def window(self, system: str, t0: float, t1: float) -> dict:
+        out = {"sys_cpu_pct": None, "client_cpu_pct": None, "os_search_rejected": None, "os_search_queue_max": None,
+               "disk_util_max_pct": None}
+        cl, ch = [], []
+        disk = []
+        for h, rows in self.host.items():
+            w = [r for r in rows if t0 <= (r.get("t") or 0) <= t1]
+            m = _mean([r.get("cpu_pct") for r in w])
+            if m is None:
+                continue
+            if str(h).startswith("cli"):
+                cl.append(m)
+            elif str(h).startswith("ch"):
+                ch.append(m)
+                for r in w:
+                    disk += [v for k, v in r.items() if k.startswith("disk_") and k.endswith("_util_pct") and v]
+        out["client_cpu_pct"] = round(max(cl), 1) if cl else None
+        if system == "ch":
+            out["sys_cpu_pct"] = round(max(ch), 1) if ch else None
+            out["disk_util_max_pct"] = round(max(disk), 1) if disk else None
+        elif system == "os":
+            cpus, rej, q = [], 0.0, None
+            seen = False
+            for (node, m), vals in self.osn.items():
+                w = sorted(v for v in vals if t0 <= v[0] <= t1)
+                if not w:
+                    continue
+                if m == "os.cpu.percent":
+                    cpus.append(_mean([x[1] for x in w]))
+                elif m == "thread_pool.search.rejected":
+                    rej += max(0.0, w[-1][1] - w[0][1])
+                    seen = True
+                elif m == "thread_pool.search.queue":
+                    q = max(q or 0.0, max(x[1] for x in w))
+            cpus = [c for c in cpus if c is not None]
+            out["sys_cpu_pct"] = round(max(cpus), 1) if cpus else None
+            out["os_search_rejected"] = int(rej) if seen else None
+            out["os_search_queue_max"] = q
+        return out
+
+
+def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float, lateness_ms: float) -> dict:
+    """Saturation record for one sweep (steps with telemetry), relative to the step named `reading_step`."""
+    base = sorted((s for s in steps if not s.get("repeat")), key=lambda s: s.get("offered_rps") or 0)
+    if not base:
+        return {"saturated": False, "label": "not saturated: no steps", "stop_reason": None}
+    cur = next((s for s in base if s["step"] == reading_step), None) if reading_step else None
+    if cur is None:                      # no step met the target: the lowest step itself must show the limit
+        above = base[0]
+    else:
+        higher = [s for s in base if (s.get("offered_rps") or 0) > (cur.get("offered_rps") or 0)]
+        above = higher[0] if higher else None
+    if above is None:
+        return {"saturated": False, "label": "not saturated: no step above the reading", "stop_reason": "sweep ended",
+                "reading_step": reading_step, "step_above": None}
+    why = []
+    p99 = above.get("p99_ms")
+    if p99 is None or (isinstance(p99, float) and math.isnan(p99)) or p99 > slo_ms:
+        why.append("slo")
+    if (above.get("error_rate") or 0) >= max_err:
+        why.append("errors")
+    if (above.get("sys_cpu_pct") or 0) >= CPU_LIMIT:
+        why.append("cpu")
+    if (above.get("os_search_rejected") or 0) > 0 or (above.get("os_search_queue_max") or 0) >= SEARCH_QUEUE_LIMIT:
+        why.append("thread_pool")
+    if (above.get("disk_util_max_pct") or 0) >= DISK_UTIL_LIMIT:
+        why.append("disk")
+    if above.get("offered_rps") and (above.get("achieved_rps") or 0) < 0.9 * above["offered_rps"]:
+        why.append("throughput")
+    # every in-flight slot taken: requests waited for a slot (and timers for a thread) because answers were slow, so
+    # the lag is the system's backpressure, not a client limit (quick run 11: OS-OPT at 1,600 req/s, p99 19.8 s,
+    # search queue 926, client CPU 4%)
+    cap_hit = bool(above.get("inflight_cap")) and (above.get("max_inflight") or 0) >= above["inflight_cap"]
+    client_bad = ((above.get("lag_p99_ms") or 0) >= lateness_ms and not cap_hit) or \
+        (above.get("client_cpu_pct") or 0) >= CLIENT_CPU_LIMIT
+    rec = {"reading_step": reading_step, "step_above": above["step"], "stop_reason": ",".join(why) or "none",
+           "step_above_lag_p99_ms": above.get("lag_p99_ms"), "step_above_sys_cpu_pct": above.get("sys_cpu_pct"),
+           "step_above_client_cpu_pct": above.get("client_cpu_pct"), "step_above_inflight_cap_hit": cap_hit}
+    if client_bad:
+        rec.update(saturated=False, label="not saturated: client limit")
+    elif why:
+        rec.update(saturated=True, label="saturated: " + ",".join(why))
+    else:
+        rec.update(saturated=False, label="not saturated: the step above met every limit")
+    return rec
+
+
+def _sweeps(result: dict):
+    """(container, slo, max_err) for every sweep-shaped part of a result."""
+    if result.get("steps") and isinstance(result.get("steps"), list):
+        yield result
+    for k in ("levels", "holds", "peaks", "probes"):
+        for v in (result.get(k) or {}).values() if isinstance(result.get(k), dict) else result.get(k) or []:
+            if isinstance(v, dict) and v.get("steps"):
+                yield v
+
+
+def annotate(ad: str, system: str, result: dict) -> dict:
+    if not isinstance(result, dict) or system not in ("os", "ch"):
+        return result
+    parts = list(_sweeps(result))
+    if not parts:
+        return result
+    tel = Telemetry(ad)
+    lim = float(result.get("lateness_limit_ms", 5.0))
+    for sw in parts:
+        for s in sw["steps"]:
+            if s.get("t0_wall") and s.get("t1_wall"):
+                s.update(tel.window(system, s["t0_wall"], s["t1_wall"]))
+        slo = float(sw.get("slo_p99_ms") or result.get("slo_p99_ms") or 1000)
+        me = float(sw.get("max_error_rate") or result.get("max_error_rate") or 0.001)
+        rs = sw.get("saturation_reading_step") or ((sw.get("reading") or {}).get("best") or {}).get("step")
+        sat = verdict(sw["steps"], rs, slo, me, lim)
+        inh = sw.get("saturation_inherit")
+        if not sat["saturated"] and sat.get("step_above") is None and isinstance(inh, dict) and inh.get("saturated"):
+            # a hold sustained at the knee itself: the knee's own evidence (the sweep's step above it) applies
+            sat = dict(inh, label=inh.get("label", "") + " (from the source sweep)", inherited=True)
+        sw["saturation"] = sat
+        sw.setdefault("reading", {})["scored"] = bool(sat["saturated"])
+        sw["stop_reason"] = sat.get("stop_reason")
+    return result
+
+
+SAT_TYPES = {"sweep", "sweep_ingest", "hold", "peak", "saturation_probe"}

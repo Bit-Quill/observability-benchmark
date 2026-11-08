@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from ..backends.ppl import PplBackend, os_http
-from ..env import REPO
+from ..env import REPO, env_accounts
 
 TEMPLATES = {"logs": ("otel-logs-optimized", "otel-logs-template.json", "otel-logs"),
              "spans": ("otel-traces-optimized", "otel-traces-template.json", "otel-spans")}
@@ -53,6 +53,7 @@ def retest(env: dict, out_dir: str, dataset: str, data_dir: str | None = None) -
                               for r in out["indices"].values())
     d = Path(out_dir) / "compat"
     d.mkdir(parents=True, exist_ok=True)
-    (d / "template-retest.json").write_text(json.dumps(out, indent=1, default=str))
+    from ..redact import scrub
+    (d / "template-retest.json").write_text(json.dumps(scrub(out, env_accounts(env)), indent=1, default=str))
     out["pass"] = True
     return out

@@ -102,3 +102,4 @@ body { font-variant-numeric: tabular-nums; }
 .qt td, .qt th { padding: 1px 6px; text-align: right; border-bottom: 1px solid #e9ebed; }
 .qt td:first-child, .qt th:first-child { text-align: left; }
 .spark { vertical-align: middle; }
+.quick-notes { margin: 4px 0; padding: 4px 8px; border-left: 3px solid #0972d3; background: #f2f8fd; }
