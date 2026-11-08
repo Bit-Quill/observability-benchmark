@@ -60,7 +60,7 @@ fi
 rm -f /tmp/vc.$$; unset PW
 R
 )
-OUT=$(ssh -F /dev/null -i "$KEY" -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH" "$HOST" \
+OUT=$(ssh -F /dev/null -i "$KEY" ${OBENCH_SSH_PROXY:+-o "ProxyCommand=$OBENCH_SSH_PROXY"} -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH" "$HOST" \
   bash -s -- "$URL" "$SID" "$CAMP" "$JOB" "$REGION" "$INBOX" "$RT" <<< "$REMOTE")
 while read -r k v; do
   case $k in

@@ -110,8 +110,11 @@ class Env:
 
     # ------------------------------------------------------------ SSH to the controller
     def ssh_base(self, ip):
+        # OBENCH_SSH_PROXY: an SSH ProxyCommand (for example through a host in the same VPC) when the controller's
+        # public address is not reachable from the operator's network
+        px = ["-o", "ProxyCommand=%s" % os.environ["OBENCH_SSH_PROXY"]] if os.environ.get("OBENCH_SSH_PROXY") else []
         return ["-F", "/dev/null", "-i", str(self.key), "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=30",
-                "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=%s" % (self.state / "known_hosts")]
+                "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=%s" % (self.state / "known_hosts")] + px
 
     def ssh(self, ip, cmd, stdin=None, check=True, timeout=3600):
         log("ssh controller: " + cmd[:160])
