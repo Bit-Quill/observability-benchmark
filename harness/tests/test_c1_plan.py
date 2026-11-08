@@ -1,0 +1,175 @@
+# SPDX-License-Identifier: Apache-2.0
+"""C1: catalog, rendering, plans, selection and the dry run."""
+import io
+import os
+import re
+
+import pytest
+
+from obench import catalog, cli, context, plan, render
+from obench.backends import fake
+from obench.select import Selection, build_steps, client_for
+
+ROOT = catalog.REPO_ROOT
+PLANS = os.path.join(ROOT, "plans")
+
+
+@pytest.fixture(scope="module")
+def cat():
+    return catalog.load()
+
+
+def section7_ids():
+    text = open(os.path.join(ROOT, "docs", "test-plan.md"), encoding="utf-8").read()
+    sec = text.split("## 7. Test cases", 1)[1].split("\n## ", 1)[0]
+    return re.findall(r"^\| (TC-[A-Z]+-\d+) \|", sec, re.M)
+
+
+def load(name, cat):
+    return plan.load(os.path.join(PLANS, name), cat, cli.executor_types())
+
+
+def test_catalog_has_63_queries_with_both_texts(cat):
+    ids = cat.ids()
+    assert len(ids) == 63
+    assert {cat.get(q).suite for q in ids} == {"S", "A", "L", "Q"}
+    for q in ids:
+        qq = cat.get(q)
+        assert qq.text("os", "ppl") and qq.text("ch", "chsql"), q
+        assert qq.equivalence.get("rule"), q
+    assert sum(1 for q in ids if cat.get(q).text("os", "sql")) >= 11
+    assert len(cat.hash) == 64
+
+
+def test_resolve_selectors(cat):
+    assert cat.resolve("suite:Q")[:2] == ["QA1", "QA2"] and len(cat.resolve("suite:Q")) == 27
+    assert cat.resolve("mix:M-SRE")[0] == "S1"
+    assert cat.resolve(["S1", "S1", "A1"]) == ["S1", "A1"]
+    with pytest.raises(KeyError):
+        cat.resolve("NOPE")
+
+
+@pytest.fixture(scope="module")
+def ctx(cat):
+    env = fake.fake_env()
+    return lambda r=1: render.RenderContext(cat.params, context.pools(env, cat.params, "S"),
+                                            context.targets_for(env, r, run_id="t1"))
+
+
+def test_render_all_queries_all_purposes(cat, ctx):
+    for r in (1, 2, 3):
+        c = ctx(r)
+        for qid in cat.ids():
+            q = cat.get(qid)
+            for purpose in ("hot", "val", "first_run", "cold"):
+                for i in range(3):
+                    lit = render.literals(q, r, i, purpose, c)
+                    for (system, lang) in q.texts:
+                        t = render.render(q, system, lang, lit)
+                        assert "${" not in t, (qid, system, lang)
+            assert "obench-" in render.render(q, "os", "ppl", render.literals(q, r, 0, "hot", c))
+
+
+def test_rotation_is_deterministic_and_shared(cat, ctx):
+    q = cat.get("S2")
+    a = [render.literals(q, 1, i, "hot", ctx(1)) for i in range(5)]
+    b = [render.literals(q, 1, i, "hot", ctx(1)) for i in range(5)]
+    assert a == b
+    assert len({x["service"] for x in a}) > 1 and len({x["t1"] for x in a}) > 1
+    c = [render.literals(q, 2, i, "hot", ctx(2)) for i in range(5)]
+    assert [x["service"] for x in a] != [x["service"] for x in c]
+    # the same literals go into both engines' texts
+    ppl, chs = render.render(q, "os", "ppl", a[0]), render.render(q, "ch", "chsql", a[0])
+    for v in (a[0]["service"], a[0]["t0"], a[0]["t1"]):
+        assert v in ppl and v in chs
+
+
+def test_reserved_literals_disjoint(cat, ctx):
+    q = cat.get("S2")
+    hot = {render.literals(q, 1, i, "hot", ctx())["service"] for i in range(50)}
+    first = {render.literals(q, 1, i, "first_run", ctx())["service"] for i in range(5)}
+    cold = {render.literals(q, 1, i, "cold", ctx())["service"] for i in range(5)}
+    assert not hot & first and not hot & cold and not first & cold
+
+
+def test_window_math(cat, ctx):
+    q = cat.get("QA1")
+    lit = render.literals(q, 1, 0, "hot", ctx())
+    assert lit["t1"] == "2026-01-08 00:00:00" and lit["t0"] == "2026-01-07 23:45:00"
+    lit = render.literals(q, 1, 0, "hot", ctx(), window="7d")
+    assert lit["t0"] == "2026-01-01 00:00:00"
+    assert "macro" not in render.render(q, "ch", "chsql", lit)
+
+
+def test_exact_reference():
+    t = "SELECT quantile(0.99)(Duration) AS p, uniq(x), uniqExact(y) FROM t"
+    assert render.exact_reference(t) == "SELECT quantileExact(0.99)(Duration) AS p, uniqExact(x), uniqExact(y) FROM t"
+    assert render.needs_reference({"rule": "exact_set_keys", "metrics": {"a": "percentile"}})
+    assert not render.needs_reference({"rule": "exact"})
+
+
+def test_headline_plan_covers_section7(cat):
+    p = load("headline-T0.yaml", cat)
+    ids = section7_ids()
+    assert len(ids) == 30
+    post = {t.id for t in load("throughput.yaml", cat).tests}     # D-71: run after the round's plan
+    assert {"TC-CON-05", "TC-HOLD-01", "TC-PEAK-01"} <= post
+    assert set(ids) <= {t.id for t in p.tests} | post
+    assert p.rounds == 3 and p.tier == "M" and p.tuning == "T0"
+    assert p.test("TC-SCL-02").optional
+    assert p.test("TC-SOAK-01").rounds == [3] and p.test("TC-AA-01").rounds == [1]
+    assert len(p.test("TC-SER-01").queries) == 61     # QA11 and QB11 are marked unsupported: not timed
+    assert len(p.test("TC-AA-01").queries) == 20 and len(p.test("TC-SER-03").queries) == 12
+    assert p.test("TC-SER-01").params["max_iter"] == 20
+
+
+def test_smoke_and_t1_plans(cat):
+    s = load("smoke-S.yaml", cat)
+    ids = set(section7_ids()) - {"TC-CON-05", "TC-HOLD-01", "TC-PEAK-01"}      # the D-71 post-plan
+    assert ids - {t.id for t in s.tests} == {"TC-SCL-02"}
+    assert s.rounds == 1 and s.tier == "S"
+    assert all(t.rounds == [1] for t in s.tests)
+    t1 = load("T1.yaml", cat)
+    must = {"TC-VAL-01", "TC-ING-01", "TC-STO-01", "TC-SER-01", "TC-SER-02", "TC-CON-01", "TC-CON-02", "TC-CON-03",
+            "TC-MIX-01", "TC-FRS-01", "TC-CON-04", "TC-DSH-01"}
+    assert must <= {t.id for t in t1.tests} and t1.rounds == 2 and t1.tuning == "T1"
+    assert "TC-SOAK-01" not in {t.id for t in t1.tests}
+    assert s.hash != t1.hash
+
+
+def test_selection_single_query(cat):
+    p = load("smoke-S.yaml", cat)
+    steps = build_steps(p, Selection.from_args(only="TC-SER-01", query="QA7", system="os"))
+    assert [s.key for s in steps] == ["r1-LOAD", "r1-TC-SER-01"]
+    assert steps[1].units() == ["r1-TC-SER-01-os"] and steps[1].queries == ["QA7"]
+    assert steps[0].prereq and steps[0].systems == ["os"]
+    steps = build_steps(p, Selection.from_args(only="TC-SER-01", query="QA7", system="os", reuse_load=True))
+    assert [s.key for s in steps] == ["r1-TC-SER-01"]
+    full = build_steps(p, Selection())
+    assert not any(s.prereq for s in full)
+    phases = [s.test.phase for s in full]
+    assert phases.index("load") < phases.index("validate") < phases.index("measure")
+    with pytest.raises(KeyError):
+        build_steps(p, Selection.from_args(only="TC-NOPE"))
+
+
+def test_client_swap():
+    env = {"clients": [{"name": "a"}, {"name": "b"}]}
+    assert client_for(env, 1, "os") == "a" and client_for(env, 1, "ch") == "b"
+    assert client_for(env, 2, "os") == "b" and client_for(env, 2, "ch") == "a"
+
+
+def test_dry_run_renders_everything(cat, tmp_path):
+    p = load("headline-T0.yaml", cat)
+    buf = io.StringIO()
+    out = cli.dry_run(p, cat, Selection(include_optional=True), fake.fake_env(), str(tmp_path), buf)
+    assert len(out["texts"]) > 63 * 2 * 3
+    assert os.path.exists(tmp_path / "plan.txt") and len(os.listdir(tmp_path / "queries")) == len(out["texts"])
+    assert "TC-CAP-01" in buf.getvalue()
+
+
+def test_cli_dry_run_and_plan(capsys, tmp_path):
+    assert cli.main(["run", "--plan", os.path.join(PLANS, "smoke-S.yaml"), "--env", "fake", "--dry-run",
+                     "--out", str(tmp_path)]) == 0
+    assert cli.main(["plan", os.path.join(PLANS, "smoke-S.yaml"), "--only", "TC-SER-01", "--query", "QA7"]) == 0
+    assert "r1-TC-SER-01-os" in capsys.readouterr().out

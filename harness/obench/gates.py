@@ -1,0 +1,326 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Gate evaluators G-01..G-18 (test-plan section 11). Each reads the files of one unit attempt (and, where the gate
+is run-level, the run directory) and returns {"gate", "status": pass|fail|warn|n/a, "blocking", "detail",
+"evidence"}. Evidence files are written by the conductor's unit hooks and by the executors; the evaluators never
+talk to an engine."""
+from __future__ import annotations
+
+import glob
+import os
+
+import numpy as np
+
+from .rundir import read_json, read_requests
+
+NON_BLOCKING = {"G-15", "G-16"}   # G-16 decides only whether the cold test (TC-SER-03) runs
+OPEN_LOOP = {"sweep", "under_ingest", "dashboard", "alerts", "isolation", "soak", "saturation_probe", "sweep_ingest",
+             "hold", "peak"}
+SERIAL = {"serial", "aa", "first_run", "cold", "window", "scaling"}
+RESTARTS = {"cold"}
+G08_TOL_S = 5.0
+TITLES = {"G-01": "Versions as pinned", "G-02": "Answers", "G-03": "Row identity", "G-04": "Cluster health",
+          "G-05": "Host parity (CH)", "G-06": "Client not saturated", "G-07": "Errors", "G-08": "No restart",
+          "G-09": "Raw data archived", "G-10": "Telemetry present", "G-11": "GA only (CH)",
+          "G-12": "Raw data outside git", "G-13": "Result size", "G-14": "OS-OPT settings",
+          "G-15": "Template re-test", "G-16": "Cold state", "G-17": "Data invariants", "G-18": "Suite Q source"}
+
+
+def g(gate, status, detail="", evidence=None, **kw):
+    return {"gate": gate, "title": TITLES.get(gate, ""), "status": status, "blocking": gate not in NON_BLOCKING,
+            "detail": detail, "evidence": evidence, **kw}
+
+
+def _ev(ad, name):
+    p = os.path.join(ad, name)
+    return (read_json(p), name) if os.path.exists(p) else (None, None)
+
+
+def _docs(ad, name):
+    """The evidence file, or its per-system variants in a joint unit (name-os.json, name-ch.json)."""
+    paths = [os.path.join(ad, name)] + sorted(glob.glob(os.path.join(ad, name.replace(".json", "-*.json"))))
+    return [(read_json(p), os.path.relpath(p, ad)) for p in paths if os.path.exists(p)]
+
+
+def _hook_gate(gate, ad, name):
+    docs = _docs(ad, name)
+    if not docs:
+        return None
+    sts = [d.get("status", "pass") for d, _ in docs]
+    st = "fail" if any(x == "fail" for x in sts) else ("n/a" if all(x == "skip" for x in sts) else "pass")
+    return g(gate, st, "; ".join(str(d.get("detail", "")) for d, _ in docs if d.get("detail")), [e for _, e in docs])
+
+
+def g01(ad, man, run):
+    return _hook_gate("G-01", ad, "compat/g01.json")
+
+
+def g04(ad, man, run):
+    out = []
+    for ph in ("before", "after"):
+        for doc, ev in _docs(ad, "health-%s.json" % ph):
+            out.append((ph, doc.get("status", "pass"), ev))
+    if not out:
+        return None
+    bad = [ph for ph, st, _ in out if st != "pass"]
+    return g("G-04", "fail" if bad else "pass", ("health failed " + ",".join(bad)) if bad else "before and after",
+             [e for _, _, e in out])
+
+
+def g05(ad, man, run):
+    return _hook_gate("G-05", ad, "env/g05.json")
+
+
+def g08(ad, man, run):
+    if man.get("type") in RESTARTS:
+        return g("G-08", "n/a", "this test restarts nodes by design")
+    a, b = _docs(ad, "g08-before.json"), _docs(ad, "g08-after.json")
+    if not a or not b:
+        return None
+    def _same(x, y, tol=G08_TOL_S):
+        # start time = now - uptime, read in whole seconds: two reads of one process differ by up to ~1 s
+        if set(x) != set(y):
+            return False
+        return all(abs(float(x[k]) - float(y[k])) <= tol for k in x)
+    sa = [x[0].get("start_times") or {} for x in a]
+    sb = [x[0].get("start_times") or {} for x in b]
+    same = len(sa) == len(sb) and all(_same(x, y) for x, y in zip(sa, sb))
+    return g("G-08", "pass" if same else "fail", "" if same else "process start times changed",
+             [e for _, e in a + b])
+
+
+def g14(ad, man, run):
+    return _hook_gate("G-14", ad, "compat/g14.json")
+
+
+def g03(ad, man, run):
+    if man.get("type") != "ingest":
+        return None
+    doc, ev = _ev(ad, "load-check.json")
+    if doc is None:
+        return g("G-03", "fail", "load-check.json missing")
+    bad = [t for t, c in (doc.get("targets") or {}).items() if not c.get("equal")]
+    return g("G-03", "fail" if bad else "pass", ("identity differs: " + ", ".join(bad)) if bad else "", ev)
+
+
+def _requests(ad):
+    return read_requests(os.path.join(ad, "requests.parquet"))
+
+
+def scored_steps(res: dict) -> set:
+    """Open-loop steps whose client health decides validity: every step up to and including the best step that met
+    the target; the first step alone when none met it. Steps beyond the knee overload the engine by design, and the
+    queueing they cause in the client is part of the reading, not a fault of the run."""
+    order = res.get("step_order") or []
+    best = ((res.get("reading") or {}).get("best") or {}).get("step")
+    if best in order:
+        return set(order[: order.index(best) + 1])
+    return set(order[:1])
+
+
+def g06(ad, man, run):
+    if man.get("type") not in OPEN_LOOP:
+        return None
+    res = read_json(os.path.join(ad, "result.json"), {}) or {}
+    lim = float(res.get("lateness_limit_ms", 5.0))
+    reqs = [r for r in _requests(ad) if r["t_sched_ns"] is not None and r["purpose"] != "warmup"]
+    best = (res.get("reading") or {}).get("best") or {}
+    order = res.get("step_order") or []
+    upto = scored_steps(res)
+    by = {}
+    for r in reqs:
+        by.setdefault(r["step"], []).append((r["t_start_ns"] - r["t_sched_ns"]) / 1e6)
+    lag = {s: float(np.percentile(v, 99)) for s, v in by.items() if v}
+    bad_scored = sorted(s for s, v in lag.items() if v >= lim and s in upto)
+    bad_other = sorted(s for s, v in lag.items() if v >= lim and s not in bad_scored)
+    cpu = None
+    for p in glob.glob(os.path.join(ad, "telemetry", "client*.parquet")):
+        import pyarrow.parquet as pq
+        vals = pq.read_table(p, columns=["cpu_pct"]).column("cpu_pct").to_pylist()
+        cpu = max(cpu or 0.0, float(np.percentile(vals, 95))) if vals else cpu
+    detail = {"lag_p99_ms": lag, "client_cpu_p95": cpu}
+    if bad_scored or (cpu is not None and cpu >= 70.0):
+        return g("G-06", "fail", "scheduler lag >= %.0f ms in %s or client CPU p95 %s" % (lim, bad_scored, cpu),
+                 "requests.parquet", values=detail)
+    if bad_other or cpu is None:
+        return g("G-06", "warn", ("lag over the limit only above the SLO step: %s" % bad_other if bad_other else "")
+                 + ("; no client telemetry" if cpu is None else ""), "requests.parquet", values=detail)
+    return g("G-06", "pass", "", "requests.parquet", values=detail)
+
+
+def g07(ad, man, run):
+    typ = man.get("type")
+    reqs = _requests(ad)
+    if not reqs:
+        return None
+    rej = sum(1 for r in reqs if r["status"] == "rejected")
+    if typ in SERIAL:
+        scored = [r for r in reqs if r["purpose"] in ("hot", "first_run", "cold")]
+        err = sum(1 for r in scored if r["status"] != "ok")
+        return g("G-07", "fail" if err else ("warn" if rej else "pass"),
+                 "%d failed scored executions, %d rejected (429/breaker)" % (err, rej), "requests.parquet",
+                 values={"errors": err, "rejected": rej})
+    if typ in OPEN_LOOP:
+        res = read_json(os.path.join(ad, "result.json"), {}) or {}
+        best = ((res.get("reading") or {}).get("best") or {}).get("step")
+        order = res.get("step_order") or []
+        upto = scored_steps(res)
+        by = {}
+        for r in reqs:
+            if r["purpose"] != "warmup":
+                by.setdefault(r["step"], []).append(r["status"])
+        bad = {s: sum(1 for x in v if x == "error") / len(v) for s, v in by.items() if s in upto and v}
+        bad = {s: e for s, e in bad.items() if e >= 0.001}
+        return g("G-07", "fail" if bad else ("warn" if rej else "pass"),
+                 ("error rate >= 0.1%% at %s" % sorted(bad)) if bad else "%d rejected (429/breaker) counted" % rej,
+                 "requests.parquet", values={"rejected": rej})
+    err = sum(1 for r in reqs if r["status"] not in ("ok",))
+    return g("G-07", "warn" if err else "pass", "%d non-ok requests (listed, not timed)" % err, "requests.parquet")
+
+
+def g09(ad, man, run):
+    st = (run.get("archive") or {}).get(man.get("step", ""))
+    if run.get("archive_enabled") is False or st is None:
+        return g("G-09", "n/a", "archive not configured" if run.get("archive_enabled") is False else "not archived yet")
+    return g("G-09", "pass" if st.get("ok") else "fail", st.get("detail", ""), "ARCHIVE-CHECK.json")
+
+
+# time series judged by G-10: file prefix -> (time column, unit, group column, tail allowance in s)
+G10_SERIES = {"hostmon": ("t", "s", "host", 22.0), "client": ("t", "s", "host", 22.0), "os_poll": ("t", "s", None, 3.0),
+              "ch_metric_log": ("event_time", "ts", "node", 15.0)}
+G10_MIN_SPAN_S = 30.0
+
+
+def _epoch_s(vals, unit):
+    out = []
+    for v in vals:
+        if v is None:
+            continue
+        if unit == "ts":
+            out.append(v.timestamp() if hasattr(v, "timestamp") else float(v))
+        elif unit == "ns":
+            out.append(v / 1e9)
+        else:
+            out.append(float(v))
+    return out
+
+
+def g10(ad, man, run):
+    """Telemetry present: every time series covers the unit's wall-clock window in 1 s samples with < 1% missing
+    seconds (the last seconds before the unit end may still be in flight: CH log flush, 10 s sampler chunks).
+    Snapshot tables (parts, merges, query_log) have no cadence and are not judged."""
+    files = glob.glob(os.path.join(ad, "telemetry", "*.parquet"))
+    if not files:
+        return None
+    import pyarrow.parquet as pq
+    t0, t1 = man.get("wall_start_ns"), man.get("wall_end_ns")   # epoch (wall) ns
+    if not t0 or not t1 or t1 <= t0:
+        return g("G-10", "n/a", "unit has no wall-clock window")
+    t0, t1 = t0 / 1e9, t1 / 1e9
+    cov = read_json(os.path.join(ad, "telemetry", "coverage.json")) or {}
+    if cov.get("t0") and cov.get("t1"):     # the collectors' own window (hooks run outside it)
+        t0, t1 = float(cov["t0"]), float(cov["t1"])
+    if t1 - t0 < G10_MIN_SPAN_S:
+        return g("G-10", "n/a", "unit shorter than %.0f s" % G10_MIN_SPAN_S, "telemetry/")
+    worst, judged, per = 0.0, 0, {}
+    for p in files:
+        base = os.path.basename(p)
+        names = pq.read_schema(p).names
+        spec = next((v for k, v in G10_SERIES.items() if base.startswith(k)), None)
+        if spec is None and "ts_ns" in names:
+            spec = ("ts_ns", "ns", None, 2.0)
+        if spec is None:
+            continue
+        col, unit, grp, tail = spec
+        if col not in names:
+            continue
+        cols = [col] + ([grp] if grp and grp in names else [])
+        tbl = pq.read_table(p, columns=cols)
+        ts = _epoch_s(tbl.column(col).to_pylist(), unit)
+        groups = tbl.column(grp).to_pylist() if len(cols) > 1 else [None] * len(ts)
+        by = {}
+        for x, k in zip(ts, groups):
+            by.setdefault(k, []).append(x)
+        lo, hi = int(t0) + 3, int(t1 - tail)
+        expected = max(1, hi - lo)
+        for k, xs in by.items():
+            # samples per second of the window (a 1 s sampler drifts, so distinct seconds would under-count)
+            covered = min(expected, len([x for x in xs if lo <= x < hi]))
+            gap = max(0.0, 1.0 - covered / expected)
+            per["%s%s" % (base, ":" + str(k) if k else "")] = round(gap, 4)
+            worst = max(worst, gap)
+            judged += 1
+    if not judged:
+        return g("G-10", "fail", "no telemetry time series in telemetry/", "telemetry/")
+    if worst >= 0.01 and man.get("type") in RESTARTS:   # hosts and nodes are rebooted by design: gaps expected
+        return g("G-10", "warn", "largest gap share %.2f%% (nodes restarted by this test)" % (100 * worst),
+                 "telemetry/", gaps=per)
+    return g("G-10", "pass" if worst < 0.01 else "fail",
+             "largest gap share %.2f%% over %d series" % (100 * worst, judged), "telemetry/", gaps=per)
+
+
+def g12(ad, man, run):
+    d = os.path.abspath(ad)
+    while True:
+        if os.path.exists(os.path.join(d, ".git")):
+            return g("G-12", "fail", "run directory is inside a git work tree: %s" % d)
+        nd = os.path.dirname(d)
+        if nd == d:
+            return g("G-12", "pass", "")
+        d = nd
+
+
+def _validation(ad):
+    return read_json(os.path.join(ad, "validation.json"))
+
+
+def g02(ad, man, run):
+    v = _validation(ad)
+    if v is None:
+        return None
+    s = v.get("summary") or {}
+    bad = sorted(q for q, p in s.items() if p["outcome"] not in ("match", "approx"))
+    return g("G-02", "warn" if bad else "pass",
+             ("excluded from scoring: " + ", ".join(bad)) if bad else "every query matched", "validation.json",
+             excluded=bad)
+
+
+def g13(ad, man, run):
+    v = _validation(ad)
+    if v is None:
+        return None
+    bad = sorted(q for q, p in (v.get("summary") or {}).items() if p.get("g13") == "fail")
+    return g("G-13", "warn" if bad else "pass", ("excluded: " + ", ".join(bad)) if bad else "", "validation.json",
+             excluded=bad)
+
+
+def g17(ad, man, run):
+    v = _validation(ad)
+    if v is None or not v.get("invariants"):
+        return None
+    inv = v["invariants"]
+    return g("G-17", "pass" if inv.get("status") == "pass" else "fail", "", "validation.json")
+
+
+def compat_gate(gate, fname):
+    return lambda ad, man, run: _hook_gate(gate, ad, "compat/" + fname) if man.get("type") == "compat" else None
+
+
+EVALUATORS = [
+    ("G-01", g01), ("G-02", g02), ("G-03", g03), ("G-04", g04), ("G-05", g05), ("G-06", g06), ("G-07", g07),
+    ("G-08", g08), ("G-09", g09), ("G-10", g10), ("G-11", compat_gate("G-11", "g11.json")), ("G-12", g12),
+    ("G-13", g13), ("G-14", g14), ("G-15", compat_gate("G-15", "template-retest.json")),
+    ("G-16", compat_gate("G-16", "g16-cold.json")), ("G-17", g17), ("G-18", compat_gate("G-18", "g18.json")),
+]
+
+
+def evaluate(ad: str, man: dict, run: dict | None = None) -> list:
+    out = []
+    for gate, fn in EVALUATORS:
+        r = fn(ad, man, run or {})
+        if r is not None:
+            out.append(r)
+    return out
+
+
+def blocking_failures(results: list) -> list:
+    return [r["gate"] for r in results if r["status"] == "fail" and r["blocking"]]

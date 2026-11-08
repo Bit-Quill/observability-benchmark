@@ -1,0 +1,738 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Final report from a run directory: one self-contained HTML file (report/index.html) plus summary.md and
+report.json. Sections follow the mock report: summary, serial latency per query with drill-in panels, first-run and
+cold, sweeps, dashboards, alerts, ingest and storage, freshness and queries under ingest, time-range and volume
+scaling, isolation, soak, limits, capability table, answer gate, validity gates, reruns, environment and cost,
+"How this was measured" per test, and Appendix A. Every number comes from the run's raw files."""
+from __future__ import annotations
+
+import json
+import math
+import os
+import statistics
+from html import escape
+
+from .. import rules, stats
+from ..rundir import write_json
+from .html import CSS, NAME, SYS, bar_chart, fmt, hbars, line_chart, ratio_chart, status_span, strip, table
+from .model import RunModel
+
+METHOD = {
+    "qualify": "Host and network qualification hook run on the ClickHouse hosts and clients; pass/fail with the "
+               "evidence file.",
+    "compat": "Before measurements: versions (G-01), GA-only ClickHouse settings (G-11), OS-OPT T0 settings read back "
+              "(G-14), AWS template re-test (G-15, reported only), cold mechanism (G-16), suite Q source (G-18); "
+              "every catalog text parsed by its engine (OS _explain, CH EXPLAIN).",
+    "calibrate": "No-op round trips (OS signed GET /, CH SELECT 1) and a cross-check of driver timing against an "
+                 "independent HTTP client on the same connection settings.",
+    "ingest": "The same canonical Parquet files loaded in time order into new index/table names for this round; "
+              "rows/s over the scored targets; afterwards count and content checksums compared with the dataset "
+              "manifest (G-03).",
+    "storage": "After settle: engine-reported bytes per target, bytes per row and the ratio to the canonical Parquet.",
+    "validate": "Every query with several literal sets on both engines, compared by its equivalence rule; "
+                "percentiles and distinct counts against the exact ClickHouse reference of the same load; result "
+                "sizes checked against the OS-OPT row cap (G-13); generator invariants (G-17).",
+    "serial": "Per query: warm-up executions recorded (not scored), then hot iterations with rotated literals and "
+              "window offsets until the iteration cap or the time box; query order shuffled per round with a seed. "
+              "Latency is the client round trip (monotonic clock, full body read).",
+    "aa": "The serial procedure twice back to back on the same load; per-query drift between the passes, whose p90 "
+          "enters the tie rule.",
+    "first_run": "After each fresh load and the answer gate: one execution per query with a literal set reserved "
+                 "for first-run; no cache-clear command on either side.",
+    "cold": "Per query: every data node rebooted and checked (uptimes restart, cluster green), a no-op round trip, "
+            "one execution with a literal set reserved for cold, then post-cold executions (informational).",
+    "sweep": "Open-loop Poisson arrivals at steps relative to a serial-derived capacity estimate; warm-up then "
+             "measured period per step; the best step meeting the SLO repeated; latency measured from the scheduled "
+             "send time, so client queueing is not hidden. The scheduler never sleeps longer than 50 ms in one wait.",
+    "under_ingest": "Steady ingest at a fraction of the lower of the two ingest rates (same absolute rate on both) "
+                    "while the mix runs at a fraction of the lower of the two knees.",
+    "freshness": "One marker row per second during steady ingest; each marker polled until visible; lag from "
+                 "marker write to first visible poll.",
+    "dashboard": "Virtual users refresh their dashboard on a fixed schedule with seeded offsets; all panels of a "
+                 "refresh are sent at once; completion time is the end of the last panel.",
+    "alerts": "Each rule is evaluated once per period at its own phase over the window ending at that time; an "
+              "evaluation not finished within its period counts as missed.",
+    "window": "Each query at several window lengths with rotated offsets; a cell whose answer reaches the result "
+              "cap is skipped; latency ratio to the shortest window.",
+    "isolation": "The SRE mix at a fixed open-loop rate alone and next to closed-loop heavy streams; p99 relative to "
+                 "the run alone.",
+    "soak": "A fixed open-loop rate for a long period; p99 per window and its trend.",
+    "limits": "Heavy probes at growing windows with a timeout; outcome per probe is listed, not timed.",
+    "scaling": "Another tier loaded under its own names and the serial test run on it; per-query latency ratio to "
+               "the headline tier.",
+    "capability": "Query forms one engine cannot parse or answer, feature probes, and queries excluded by the "
+                  "answer gate; listed, not timed.",
+    "saturation_probe": "One light query per engine, open-loop, the rate doubled every short step (several driver "
+                        "processes on both clients as the rate needs) until the system, not the client, stops it.",
+    "sweep_ingest": "M-MIX read sweep under steady rate-limited ingest into scratch targets at fixed shares of the "
+                    "lower TC-ING-01 rate; a step counts only with ingest within 5% of its target and no failed or "
+                    "rejected write.",
+    "hold": "The knee of each source sweep held open-loop in fixed windows; 10% lower and held again, at most twice, "
+            "when a window misses the p99 target or the error limit.",
+    "peak": "Each source sweep continued above 150% of its capacity estimate in +25% steps until the achieved rate "
+            "falls under 90% of the offered rate twice, errors pass 1%, p99 passes 10x the target, or 4 steps ran.",
+}
+
+
+def _med(v):
+    v = [x for x in v if x is not None]
+    return statistics.median(v) if v else None
+
+
+def _boot():
+    return int(os.environ.get("OBENCH_BOOT", "10000"))
+
+
+
+QUICK_STAMP = ('<p class="note" style="font-weight:bold;border:2px solid #b00;padding:6px">QUICK MODE: functional '
+               'check, not for comparison</p>')
+
+class Report:
+    def __init__(self, m: RunModel):
+        self.m = m
+        self.cat = m.cat
+        self.sections = []
+        self.panels = []
+        self.summary_lines = []
+        self.data = {}
+
+    def add(self, anchor, title, body):
+        self.sections.append((anchor, title, body))
+
+    # ------------------------------------------------------------------ serial
+    def serial(self):
+        m = self.m
+        rounds = m.rounds("TC-SER-01")
+        hot = {}       # qid -> sys -> [round lists]
+        warm = {}
+        for r in rounds:
+            for s in SYS:
+                res = m.result("TC-SER-01", s, r) or {}
+                for q, v in (res.get("queries") or {}).items():
+                    if v.get("hot"):
+                        hot.setdefault(q, {}).setdefault(s, []).append(v["hot"])
+                    if r == rounds[0] and v.get("warmup"):
+                        warm.setdefault(q, {})[s] = v["warmup"]
+        scored, gate_state = self._scored(rounds)
+        aa = 0.0
+        for s in SYS:
+            res = m.result("TC-AA-01", s, 1) or {}
+            aa = max(aa, float(res.get("drift_p90") or 0.0))
+        cmp_ = {}
+        for i, (q, d) in enumerate(hot.items()):
+            if all(d.get(s) for s in SYS):
+                cmp_[q] = stats.compare_query(d["os"], d["ch"], B=_boot(), seed=i, aa_p90=aa)
+        ids = [q for q in self.cat.ids() if q in hot] + [q for q in hot if q not in self.cat.queries]
+        med = {q: {s: _med([x for r in hot[q].get(s, []) for x in r]) for s in SYS} for q in ids}
+        sc_ids = [q for q in ids if q in cmp_ and (scored is None or q in scored)]
+        suites = {}
+        for su in ("S", "A", "L", "Q"):
+            ss = stats.suite_score(cmp_, [q for q in sc_ids if self.cat.queries.get(q) and self.cat.get(q).suite == su])
+            if ss:
+                suites[su] = ss
+        overall = stats.suite_score(cmp_, sc_ids)
+        self.data.update(cmp=cmp_, hot=hot, med=med, suites=suites, overall=overall, scored=scored, aa=aa,
+                         warm=warm, ids=ids)
+        rows = []
+        for q in ids:
+            e = cmp_.get(q)
+            qq = self.cat.queries.get(q)
+            rows.append(['<a href="#q-%s">%s</a>' % (q, q), escape(qq.title if qq else q), fmt(med[q]["os"]),
+                         fmt(med[q]["ch"]), "%.2f [%.2f, %.2f]" % (e["ratio"], e["lo"], e["hi"]) if e else "n/a",
+                         escape(self._reading(e)) if e else "n/a",
+                         "scored" if scored is None or q in scored else status_span("excluded")])
+        st_rows = [[su, "%.2f [%.2f, %.2f]" % (v["geomean"], v["lo"], v["hi"]), v["n"]] for su, v in suites.items()]
+        if overall:
+            st_rows.append(["all", "%.2f [%.2f, %.2f]" % (overall["geomean"], overall["lo"], overall["hi"]), overall["n"]])
+        note = ('<p class="note">%s Click a query id for its texts, rule, answer gate and per-round numbers. '
+                '<span class="sw os"></span>OS-OPT <span class="sw ch"></span>CH, pooled hot median over %d round(s), '
+                'log scale. Ratio below 1: OS-OPT lower latency. Tie threshold max(5%%, 2 x round spread, A/A p90 '
+                '%.1f%%).</p>' % (gate_state, len(rounds), 100 * aa))
+        self.add("queries", "Serial latency per query (TC-SER-01, hot)",
+                 note + "<h3>Suite scores (geomean of OS-OPT/CH ratios, 95% CI)</h3>"
+                 + table(["suite", "ratio [CI]", "queries"], st_rows) + bar_chart(ids, med)
+                 + "<h3>Ratio OS-OPT / CH with 95% CI</h3>" + ratio_chart(ids, cmp_)
+                 + "<h3>Table</h3>" + table(["id", "query", "OS-OPT ms", "CH ms", "ratio [CI]", "reading", "gate"], rows))
+        if aa or m.rounds("TC-AA-01"):
+            dr = []
+            for s in SYS:
+                res = m.result("TC-AA-01", s, 1) or {}
+                for q, d in sorted((res.get("drift") or {}).items()):
+                    dr.append([NAME[s], q, "%.2f%%" % (100 * d)])
+            self.add("aa", "A/A noise floor (TC-AA-01)", '<p class="note">p90 drift %.2f%% enters the tie rule.</p>'
+                     % (100 * aa) + table(["system", "query", "drift"], dr))
+
+    def _reading(self, e):
+        if not e:
+            return ""
+        return e["reading"].replace(": os", ": " + NAME["os"]).replace(": ch", ": " + NAME["ch"])
+
+    def _scored(self, rounds):
+        vals = [self.m.validation(r) for r in (rounds or [1])]
+        vals = [v for v in vals if v]
+        if not vals:
+            return None, "The answer gate (TC-VAL-01) did not run in this run: every query is shown and scored provisionally."
+        sc = None
+        for v in vals:
+            s = {q for q, p in (v.get("summary") or {}).items() if p.get("scored")}
+            sc = s if sc is None else sc & s
+        return sc, "Scored: queries that passed the answer gate in every round (%d)." % len(sc)
+
+    # ------------------------------------------------------------------ first-run, cold
+    def first_cold(self):
+        m = self.m
+        fr = {}
+        for r in m.rounds("TC-SER-02"):
+            for s in SYS:
+                for q, v in ((m.result("TC-SER-02", s, r) or {}).get("queries") or {}).items():
+                    fr.setdefault(q, {}).setdefault(s, []).append(v.get("ms"))
+        self.data["first"] = fr
+        if fr:
+            rows = [[q, fmt(_med(fr[q].get("os", []))), fmt(_med(fr[q].get("ch", []))),
+                     len(fr[q].get("os", []))] for q in self.cat.ids() if q in fr]
+            self.add("first", "First-run latency (TC-SER-02)", '<p class="note">One execution per query and round with a '
+                     'reserved literal set after each fresh load; median over rounds; not part of the suite score.</p>'
+                     + table(["id", "OS-OPT ms", "CH ms", "rounds"], rows))
+        cold, reasons = {}, []
+        for r in m.rounds("TC-SER-03"):
+            for s in SYS:
+                res = m.result("TC-SER-03", s, r) or {}
+                if res.get("status") == "skipped":
+                    reasons.append("%s round %d: %s" % (NAME[s], r, res.get("reason")))
+                for q, v in (res.get("queries") or {}).items():
+                    cold.setdefault(q, {}).setdefault(s, []).append(v)
+        self.data["cold"] = cold
+        if cold or reasons:
+            rows = []
+            for q, d in cold.items():
+                rows.append([q] + [fmt(_med([x.get("ms") for x in d.get(s, [])])) for s in SYS]
+                            + [fmt(_med([y for x in d.get(s, []) for y in (x.get("post_cold") or [])])) for s in SYS])
+            self.add("cold", "Cold latency (TC-SER-03)", ('<p class="note">%s</p>' % escape("; ".join(reasons)) if reasons else "")
+                     + table(["id", "OS-OPT cold ms", "CH cold ms", "OS-OPT post-cold", "CH post-cold"], rows))
+
+    # ------------------------------------------------------------------ open loop
+    def sweeps(self):
+        m = self.m
+        html_, kpis = "", {}
+        for tid in [t for t in m.tests() if t.startswith("TC-CON") and t != "TC-CON-05"]:
+            for r in m.rounds(tid):
+                series, read, slo = {}, {}, None
+                for s in SYS:
+                    res = m.result(tid, s, r)
+                    if not res:
+                        continue
+                    slo = res.get("slo_p99_ms")
+                    series[s] = [(x["achieved_rps"], x["p99_ms"]) for x in res.get("steps", []) if not x.get("repeat")]
+                    read[s] = (res.get("reading") or {}).get("max_rate_at_slo")
+                    kpis.setdefault(tid, {})[s] = read[s]
+                mix = (m.test_params(tid) or {}).get("mix", "")
+                labs = {s: escape(((m.result(tid, s, r) or {}).get("saturation") or {}).get("label") or "") for s in SYS}
+                html_ += ('<div class="kpi"><b>%s %s</b> round %d (SLO p99 %s ms)<br/>%s<div class="l">max rate at SLO: '
+                          'OS-OPT %s, CH %s req/s<br/>OS-OPT %s; CH %s</div></div>' % (
+                              tid, mix, r, fmt(slo, 0), line_chart(series, slo, "achieved rate (req/s, log)"),
+                              fmt(read.get("os")), fmt(read.get("ch")), labs["os"] or "n/a", labs["ch"] or "n/a"))
+        self.data["sweeps"] = kpis
+        if html_:
+            self.add("sweeps", "Rate sweeps (TC-CON-01..04)", '<div class="kpis">%s</div>' % html_)
+
+    def dash_alerts(self):
+        m = self.m
+        for tid, key, unit, label in (("TC-DSH-01", "users", "max_users_at_target", "users"),
+                                      ("TC-ALR-01", "rules", "max_rules_at_target", "rules")):
+            if tid not in m.tests():
+                continue
+            body = ""
+            for r in m.rounds(tid):
+                series, rows = {}, []
+                for s in SYS:
+                    res = m.result(tid, s, r) or {}
+                    series[s] = [(x[key], x["p99_ms"]) for x in res.get("steps", [])]
+                    for x in res.get("steps", []):
+                        rows.append([NAME[s], x[key], fmt(x.get("p50_ms")), fmt(x.get("p99_ms")),
+                                     x.get("missed", x.get("failed", 0)), status_span("pass" if x["meets_target"] else "fail")])
+                    self.data.setdefault(tid, {})[s] = res.get(unit)
+                body += "<h3>Round %d</h3>%s%s" % (r, line_chart(series, 2000, label), table(
+                    ["system", label, "p50 ms", "p99 ms", "missed/failed", "target"], rows))
+            self.add(tid.lower(), "%s (%s)" % (m.test_title(tid), tid), '<p class="note">Max %s at target: OS-OPT %s, '
+                     'CH %s.</p>' % (label, fmt((self.data.get(tid) or {}).get("os")), fmt((self.data.get(tid) or {}).get("ch"))) + body)
+
+    def ingest_storage(self):
+        m = self.m
+        rows, bars = [], []
+        for r in m.rounds("TC-ING-01"):
+            for s in SYS:
+                res = m.result("TC-ING-01", s, r)
+                if not res:
+                    continue
+                bars.append(("%s round %d" % (NAME[s], r), s, res.get("rows_per_s")))
+                for t, v in (res.get("targets") or {}).items():
+                    rows.append([NAME[s], r, t, v.get("rows"), fmt(v.get("rows_per_s")), fmt(v.get("mb_per_s")),
+                                 fmt(v.get("time_to_queryable_s")), fmt(v.get("time_to_settled_s")), v.get("errors"),
+                                 v.get("rejected"), status_span("pass" if (res.get("identity") or {}).get(t) else "fail")])
+        self.data["ingest"] = {s: [b[2] for b in bars if b[1] == s] for s in SYS}
+        st_rows = []
+        for r in m.rounds("TC-STO-01"):
+            for s in SYS:
+                for t, v in ((m.result("TC-STO-01", s, r) or {}).get("targets") or {}).items():
+                    st_rows.append([NAME[s], r, t, v.get("bytes"), fmt(v.get("bytes_per_row")),
+                                    fmt(v.get("ratio_vs_parquet"), 2), fmt(v.get("ratio_vs_raw_json"), 2)])
+        if rows or st_rows:
+            self.add("ingest", "Ingest (TC-ING-01) and storage (TC-STO-01)", hbars(bars, "rows/s")
+                     + table(["system", "round", "target", "rows", "rows/s", "MB/s", "queryable s", "settled s",
+                              "errors", "429", "G-03"], rows)
+                     + "<h3>Storage</h3>" + table(["system", "round", "target", "bytes", "bytes/row", "vs Parquet",
+                                                   "vs OTLP JSON"], st_rows))
+
+    def fresh_mix(self):
+        m = self.m
+        rows = []
+        for r in sorted(set(m.rounds("TC-FRS-01")) | set(m.rounds("TC-MIX-01"))):
+            for s in SYS:
+                f = m.result("TC-FRS-01", s, r) or {}
+                x = m.result("TC-MIX-01", s, r) or {}
+                lag = f.get("lag_s") or {}
+                st = x.get("step") or {}
+                ref = x.get("reference_step") or {}
+                rows.append([NAME[s], r, fmt(lag.get("p50")), fmt(lag.get("p99")), f.get("lost"), fmt(x.get("rate_rps")),
+                             fmt(st.get("p99_ms")), fmt(ref.get("p99_ms")), fmt(x.get("ingest_rows_s"))])
+        if rows:
+            self.add("fresh", "Freshness and queries under ingest (TC-FRS-01, TC-MIX-01)", table(
+                ["system", "round", "lag p50 s", "lag p99 s", "markers lost", "M-SRE rate", "p99 under ingest ms",
+                 "p99 without ingest ms", "ingest rows/s"], rows))
+
+    def window_iso_soak_lim_scl(self):
+        m = self.m
+        rows = []
+        for r in m.rounds("TC-WIN-01"):
+            for s in SYS:
+                for q, cells in ((m.result("TC-WIN-01", s, r) or {}).get("queries") or {}).items():
+                    for w, c in cells.items():
+                        rows.append([NAME[s], r, q, w, fmt((c.get("summary") or {}).get("median")),
+                                     fmt(c.get("ratio_to_first"), 2), escape(c.get("skipped") or "")])
+        if rows:
+            self.add("window", "Time-range scaling (TC-WIN-01)", table(["system", "round", "query", "window", "median ms",
+                                                                         "ratio to shortest", "skipped"], rows))
+        rows = []
+        for r in m.rounds("TC-ISO-01"):
+            for s in SYS:
+                for c in (m.result("TC-ISO-01", s, r) or {}).get("cases", []):
+                    rows.append([NAME[s], r, c["streams"], fmt(c.get("p99_ms")), fmt(c.get("p99_vs_alone"), 2),
+                                 c.get("heavy_completed"), c.get("heavy_errors"), fmt(c.get("error_rate"), 4)])
+        if rows:
+            self.add("iso", "Heavy-query isolation (TC-ISO-01)", table(
+                ["system", "round", "heavy streams", "M-SRE p99 ms", "vs alone", "heavy done", "heavy errors",
+                 "error rate"], rows))
+        body = ""
+        for r in m.rounds("TC-SOAK-01"):
+            series, trend = {}, []
+            for s in SYS:
+                res = m.result("TC-SOAK-01", s, r) or {}
+                series[s] = [(w["window"] + 1, w["p99_ms"]) for w in res.get("windows", [])]
+                trend.append([NAME[s], fmt(res.get("rate_rps")), fmt(res.get("p99_trend_ms_per_window"), 2), res.get("errors")])
+            body += line_chart(series, None, "window", "ms", logx_=False) + table(
+                ["system", "rate req/s", "p99 trend ms/window", "errors"], trend)
+        if body:
+            self.add("soak", "Soak (TC-SOAK-01)", body)
+        rows = []
+        for r in m.rounds("TC-LIM-01"):
+            for s in SYS:
+                for p in (m.result("TC-LIM-01", s, r) or {}).get("probes", []):
+                    rows.append([NAME[s], r, p["qid"], p["window"], escape(p["outcome"]), p.get("n_rows"),
+                                 escape((p.get("error") or "")[:120])])
+        if rows:
+            self.add("limits", "Limits (TC-LIM-01)", '<p class="note">Listed, not timed.</p>' + table(
+                ["system", "round", "probe", "window", "outcome", "rows", "error"], rows))
+        rows = []
+        for tid in ("TC-SCL-01", "TC-SCL-02"):
+            for r in m.rounds(tid):
+                for s in SYS:
+                    res = m.result(tid, s, r) or {}
+                    for q, v in (res.get("queries") or {}).items():
+                        sm = (v.get("summary") or {}).get("median")
+                        hm = ((self.data.get("med") or {}).get(q) or {}).get(s)
+                        rows.append([tid, NAME[s], res.get("tier"), q, fmt(sm), fmt(hm),
+                                     fmt(hm / sm, 2) if hm and sm else "n/a"])
+        if rows:
+            self.add("scaling", "Volume scaling (TC-SCL-01/02)", '<p class="note">Ratio: headline-tier hot median / '
+                     'small-tier hot median per query and system.</p>' + table(
+                         ["test", "system", "tier", "query", "small tier ms", "headline ms", "ratio"], rows))
+
+    # ------------------------------------------------------------------ answers, capability, gates, reruns
+    def answers(self):
+        m = self.m
+        rows, used = [], {}
+        worst = {"os": 0.0, "ch": 0.0}
+        for r in m.rounds("TC-VAL-01"):
+            v = m.validation(r) or {}
+            for q, p in sorted((v.get("summary") or {}).items()):
+                rows.append([r, '<a href="#q-%s">%s</a>' % (q, q), status_span(p["outcome"]), p["sets"],
+                             status_span(p["g13"]), escape("; ".join(p.get("reasons", [])[:2]))])
+                for s in SYS:
+                    worst[s] = max(worst[s], (p.get("worst_rel_err") or {}).get(s, 0.0))
+            for e in v.get("entries", []):
+                for x in e.get("rules") or []:
+                    used[x] = used.get(x, 0) + 1
+            inv = (v.get("invariants") or {}).get("status")
+            if inv:
+                rows.append([r, "invariants I-1..I-6 (G-17)", status_span(inv), "", "", ""])
+        if rows:
+            self.add("answers", "Answer gate (TC-VAL-01, G-02, G-13, G-17)", '<p class="note">Worst relative error of '
+                     'an approximate metric against the exact reference: OS-OPT %.2f%%, CH %.2f%%.</p>' % (
+                         100 * worst["os"], 100 * worst["ch"])
+                     + table(["rule", "checks"], [[k, v] for k, v in sorted(used.items())])
+                     + table(["round", "query", "outcome", "literal sets", "G-13", "reason"], rows))
+        cap = []
+        for r in m.rounds("TC-CAP-01"):
+            for x in (m.result("TC-CAP-01", "both", r) or {}).get("rows", []):
+                cap.append([escape(x["item"]), x.get("system"), x.get("kind"), escape(str(x.get("status"))),
+                            escape(str(x.get("reason") or ""))[:160]])
+        if "TC-CAP-01" in m.tests():
+            self.add("cap", "Capability table (TC-CAP-01)", '<p class="note">Listed, not timed.</p>'
+                     + table(["item", "system", "kind", "status", "reason"], cap))
+        cal = []
+        for s in SYS:
+            res = m.result("TC-CAL-01", s, 1) or {}
+            if res:
+                n = res.get("noop") or {}
+                cal.append([NAME[s], fmt(n.get("p50"), 2), fmt(n.get("p99"), 2),
+                            ", ".join("%s %s" % (q, "agree" if c.get("agree") else c.get("note", "differ"))
+                                      for q, c in (res.get("cross") or {}).items())])
+        if cal:
+            self.add("cal", "Driver floor (TC-CAL-01)", table(["system", "no-op p50 ms", "no-op p99 ms", "cross-check"], cal))
+
+    def gates_reruns(self):
+        m = self.m
+        rows, bad = [], []
+        for u, d in sorted(m.units.items()):
+            gl = m.gates(u)
+            fails = [x["gate"] for x in gl if x["status"] == "fail"]
+            warns = [x["gate"] for x in gl if x["status"] == "warn"]
+            if d["status"] == "invalid" or any(x["status"] == "fail" and x.get("blocking", True) for x in gl):
+                bad.append(u)       # a non-blocking failure (G-15, G-16) is shown, but the unit stays valid
+            org = (m.origins.get(u) or {}).get("stack")
+            rows.append(['<a href="#t-%s">%s</a>' % (d["manifest"].get("test", ""), u)
+                         + (' <span class="note">(%s)</span>' % escape(org) if org else ""), status_span(d["status"]),
+                         len(d["attempts"]), ", ".join(x["gate"] for x in gl if x["status"] == "pass"),
+                         '<span class="fail">%s</span>' % ", ".join(fails), '<span class="warn">%s</span>' % ", ".join(warns)])
+        self.data["invalid_units"] = bad
+        self.add("validity", "Validity gates", '<p class="note">A unit that fails a blocking gate is marked invalid, '
+                 'kept and excluded from scoring.</p>' + table(["unit", "status", "attempts", "pass", "fail", "warn"], rows))
+        rr = []
+        for u, d in sorted(m.units.items()):
+            if len(d["attempts"]) > 1:
+                for a in d["attempts"]:
+                    rr.append([u, a["attempt"], status_span(a["status"]), a.get("started"), a.get("ended"),
+                               ", ".join(a.get("gates_failed") or []), "current" if a["attempt"] == d["current"] else ""])
+        self.data["reruns"] = len(rr)
+        self.add("reruns", "Reruns and attempts", ('<p class="note">Every attempt is kept; the current attempt is '
+                 'used for the numbers above.</p>' + table(["unit", "attempt", "status", "started", "ended",
+                                                            "gates failed", ""], rr)) if rr else
+                 '<p class="note">No unit was rerun.</p>')
+
+    def origins(self):
+        """A merged report (obench.report.merge): which stack, conductor run and group ran each unit."""
+        o = self.m.origins
+        if not o:
+            return
+        g = self.m.merged.get("groups") or []
+        rows = [[escape(str(x.get(k) or "")) for k in ("id", "stack", "conductor_run", "started", "ended", "exit")]
+                + [len(x.get("units") or [])] for x in g]
+        ur = []
+        for u in sorted(o):
+            x = o[u]
+            ur.append(['<a href="#t-%s">%s</a>' % (escape(x.get("test") or ""), u), status_span(x.get("status") or ""),
+                       escape(str(x.get("stack") or "")), escape(str(x.get("conductor_run") or "")),
+                       escape(str(x.get("group") or "")),
+                       escape(", ".join("%s on %s (%s)" % (a.get("group"), a.get("stack"), a.get("status"))
+                                        for a in x.get("also") or []))])
+        self.add("origins", "Where each unit ran", '<p class="note">This report merges %d conductor runs of tier %s. '
+                 'A test that another group also ran (to read its results) is shown from the group listed here; the '
+                 'other copies are named.</p>' % (len(g), escape(str(self.m.merged.get("tier") or "")))
+                 + table(["group", "stack", "conductor run", "started", "ended", "exit", "units"], rows)
+                 + table(["unit", "status", "stack", "conductor run", "group", "also ran in"], ur))
+
+    def throughput(self):
+        """D-71 throughput tests and D-75 saturation evidence: every knee, held rate and peak with the reason its
+        sweep stopped; a reading the system did not stop is labelled and not scored."""
+        m = self.m
+        sat = lambda d: escape(((d or {}).get("saturation") or {}).get("label") or "n/a")   # noqa: E731
+        rows = []
+        for tid in [t for t in m.tests() if t.startswith("TC-CON-0") and t != "TC-CON-05"]:
+            for r in m.rounds(tid):
+                for sy in SYS:
+                    res = m.result(tid, sy, r) or {}
+                    if res.get("steps"):
+                        rows.append([tid, NAME[sy], r, fmt((res.get("reading") or {}).get("max_rate_at_slo")),
+                                     escape(str(res.get("stop_reason") or "")), sat(res)])
+        body = ""
+        if rows:
+            body += "<h3>Sweeps: knee and why the sweep stopped</h3>" + table(
+                ["test", "system", "round", "knee req/s", "stop reason", "saturation"], rows)
+        pr = []
+        for r in m.rounds("SAT-PROBE"):
+            for sy in SYS:
+                res = m.result("SAT-PROBE", sy, r) or {}
+                for x in res.get("steps") or []:
+                    pr.append([NAME[sy], r, x["step"], fmt(x.get("offered_rps")), fmt(x.get("achieved_rps")),
+                               fmt(x.get("p99_ms")), fmt(x.get("lag_p99_ms"), 2), x.get("procs", 1),
+                               fmt(x.get("sys_cpu_pct")), fmt(x.get("client_cpu_pct"))])
+                if res:
+                    pr.append([NAME[sy], r, "<b>limit</b>", "", "", "", "", "", "", sat(res)])
+        if pr:
+            body += "<h3>Saturation probe (SAT-PROBE)</h3>" + table(
+                ["system", "round", "step", "offered", "achieved", "p99 ms", "lag p99 ms", "processes", "system CPU %",
+                 "client CPU %"], pr)
+        fr = []
+        for r in m.rounds("TC-CON-05"):
+            for sy in SYS:
+                res = m.result("TC-CON-05", sy, r) or {}
+                for lv, v in sorted((res.get("levels") or {}).items(), key=lambda kv: float(kv[0])):
+                    fr.append([NAME[sy], r, "%s%%" % lv, fmt(v.get("ingest_rows_s")),
+                               fmt((v.get("reading") or {}).get("max_rate_at_slo")),
+                               escape(", ".join(v.get("invalid_steps") or [])), sat(v)])
+        if fr:
+            body += "<h3>Read rate under ingest (TC-CON-05)</h3>" + table(
+                ["system", "round", "write level", "ingest rows/s", "max read rate at SLO", "invalid steps",
+                 "saturation"], fr)
+        ho = []
+        for r in m.rounds("TC-HOLD-01"):
+            for sy in SYS:
+                for src, v in ((m.result("TC-HOLD-01", sy, r) or {}).get("holds") or {}).items():
+                    ho.append([NAME[sy], r, src, fmt(v.get("knee_rps")), fmt(v.get("sustained_rps")),
+                               escape(v.get("label") or v.get("skipped") or ""), sat(v)])
+        if ho:
+            body += "<h3>Hold at the knee (TC-HOLD-01)</h3>" + table(
+                ["system", "round", "source", "knee req/s", "sustained req/s", "result", "saturation"], ho)
+        pk = []
+        for r in m.rounds("TC-PEAK-01"):
+            for sy in SYS:
+                for src, v in ((m.result("TC-PEAK-01", sy, r) or {}).get("peaks") or {}).items():
+                    p = v.get("peak") or {}
+                    pk.append([NAME[sy], r, src, fmt(p.get("achieved_rps")), fmt(p.get("p99_ms")),
+                               fmt(p.get("error_rate"), 4), escape(v.get("stop") or v.get("skipped") or ""), sat(v)])
+        if pk:
+            body += "<h3>SLO-free peak (TC-PEAK-01)</h3>" + table(
+                ["system", "round", "source", "peak req/s", "p99 ms", "error rate", "stopped by", "saturation"], pk)
+        if body:
+            self.add("throughput", "Throughput and saturation (TC-CON-05, TC-HOLD-01, TC-PEAK-01, SAT-PROBE)",
+                     '<p class="note">A knee, held rate or peak counts only if the step above it broke the SLO or '
+                     'the error limit, or reached a system limit (CPU >= 85%, search thread pool rejections, disk '
+                     'utilisation >= 90%), with the client healthy at that step; otherwise it is labelled "not '
+                     'saturated" and not scored (D-75). The throughput tests ran after the round\'s other tests, on the '
+                     'same load (D-71).</p>' + body)
+
+    def env_cost(self):
+        m = self.m
+        lock = m.lock
+        prices = m.run.get("prices") or m.env.get("prices") or {}
+        rows = [["plan", "%s (%s, hash %s)" % (lock.get("plan", {}).get("name"), lock.get("plan", {}).get("tuning"),
+                                              str(lock.get("plan", {}).get("hash", ""))[:12])],
+                ["catalog hash", str(lock.get("catalog", {}).get("hash", ""))[:12]],
+                ["versions", escape(json.dumps(lock.get("versions") or {}))],
+                ["datasets", escape(json.dumps(lock.get("datasets") or {}))],
+                ["region", escape(str(m.env.get("region", "")))], ["run state", escape(str(m.state.get("state")))]]
+        self.add("env", "Environment and versions", table(["", ""], rows))
+        if prices:
+            cr = []
+            for s in SYS:
+                p = prices.get(s)
+                sw = (self.data.get("sweeps") or {})
+                qpd = ", ".join("%s %s" % (t, fmt(v.get(s) * 3600 / p)) for t, v in sw.items() if v.get(s) and p)
+                ing = self.data.get("ingest", {}).get(s) or []
+                ing_cost = (p / 3600.0) * 1e9 / statistics.mean(ing) if ing and p else None
+                cr.append([NAME[s], "$%.2f" % p if p else "n/a", qpd or "n/a", "$%.2f" % ing_cost if ing_cost else "n/a"])
+            self.add("cost", "Cost and price-performance", table(["system", "SUT $/h", "queries per $ at SLO",
+                                                                  "ingest $ per 1B rows"], cr)
+                     + '<p class="note">List prices from env.json (dated there); queries per dollar = max rate at SLO x '
+                       '3,600 / SUT $/h.</p>')
+
+    def methods(self):
+        m = self.m
+        out = []
+        for tid in m.tests():
+            typ = next((u["manifest"].get("type") for u in m.units.values() if u["manifest"].get("test") == tid), "")
+            out.append("<h3 id=\"m-%s\">%s: %s</h3><p>%s</p><pre>%s</pre>" % (
+                tid, tid, escape(m.test_title(tid)), escape(METHOD.get(typ, "")),
+                escape(json.dumps(m.test_params(tid), sort_keys=True, default=str))))
+            self.panels.append(self._test_panel(tid, typ))
+        self.add("method", "How this was measured", "".join(out))
+
+    def _test_panel(self, tid, typ):
+        m = self.m
+        rows = []
+        for u, d in sorted(m.units.items()):
+            if d["manifest"].get("test") != tid:
+                continue
+            gl = m.gates(u)
+            rows.append([u, status_span(d["status"]), len(d["attempts"]),
+                         " ".join('%s %s' % (x["gate"], status_span(x["status"])) for x in gl),
+                         escape(str((d["result"] or {}).get("error") or (d["result"] or {}).get("reason") or ""))[:200]])
+        return ('<section class="qp" id="t-%s"><a class="close" href="#validity">close &#x2715;</a><h3>%s: %s</h3>'
+                '<p>%s</p><pre>%s</pre>%s</section>' % (
+                    tid, tid, escape(m.test_title(tid)), escape(METHOD.get(typ, "")),
+                    escape(json.dumps(m.test_params(tid), sort_keys=True, default=str)),
+                    table(["unit", "status", "attempts", "gates", "note"], rows)))
+
+    def query_panels(self):
+        cmp_, hot, med = self.data.get("cmp", {}), self.data.get("hot", {}), self.data.get("med", {})
+        mixes_of = {}
+        for mname, v in self.cat.mixes.items():
+            for q in v.get("weights", {}):
+                mixes_of.setdefault(q, []).append(mname)
+        val = {}
+        for r in self.m.rounds("TC-VAL-01"):
+            for q, p in ((self.m.validation(r) or {}).get("summary") or {}).items():
+                val.setdefault(q, []).append("round %d: %s" % (r, p["outcome"]))
+        for q in self.cat.ids():
+            qq = self.cat.get(q)
+            e = cmp_.get(q)
+            eq = qq.equivalence or {}
+            rows = []
+            for s in SYS:
+                for k, r in enumerate((hot.get(q) or {}).get(s, [])):
+                    fr = ((self.data.get("first") or {}).get(q) or {}).get(s) or []
+                    rows.append([NAME[s], "round %d" % (k + 1), fmt(statistics.median(r)), fmt(stats.pct(r, 90)),
+                                 fmt(stats.pct(r, 99)), fmt(fr[k] if k < len(fr) else None)])
+            texts = "<h4>PPL (OS-OPT)</h4><pre>%s</pre>" % escape(qq.text("os", "ppl") or "")
+            if qq.text("os", "sql"):
+                texts += "<h4>OpenSearch SQL (reported, not scored)</h4><pre>%s</pre>" % escape(qq.text("os", "sql"))
+            ch = qq.text("ch", "chsql") or ""
+            for k, v in (qq.macros or {}).items():
+                ch = ch.replace("${%s}" % k, v)
+            texts += "<h4>ClickHouse SQL (CH)</h4><pre>%s</pre>" % escape(ch)
+            warm = self.data.get("warm", {}).get(q, {})
+            self.panels.append(
+                '<section class="qp" id="q-%s"><a class="close" href="#queries">close &#x2715;</a><h3>%s: %s</h3><dl>'
+                '<dt>Persona</dt><dd>%s</dd><dt>Intent</dt><dd>%s</dd><dt>Window</dt><dd>%s, ending at a rotated offset '
+                'before the fixed dataset end</dd><dt>Selectivity</dt><dd>%s</dd><dt>Equivalence</dt><dd><code>%s</code> '
+                '%s</dd><dt>Answer gate</dt><dd>%s</dd><dt>Mixes</dt><dd>%s</dd><dt>Ratio OS-OPT/CH</dt><dd>%s</dd>'
+                '<dt>Reading</dt><dd>%s</dd></dl><h4>Hot iterations, round 1 (ms)</h4><p><span class="sw os"></span>'
+                'OS-OPT %s</p><p><span class="sw ch"></span>CH %s</p><h4>Warm-up curve (ms)</h4><p>OS-OPT %s</p>'
+                '<p>CH %s</p><h4>Per round (ms)</h4>%s%s</section>' % (
+                    q, q, escape(qq.title), escape(qq.persona), escape(str(qq.meta.get("intent", ""))), qq.window,
+                    escape(str(qq.meta.get("selectivity", ""))), escape(eq.get("rule", "")), escape(eq.get("note", "")),
+                    escape(", ".join(val.get(q, ["not run"]))), ", ".join(mixes_of.get(q, [])) or "serial only",
+                    "%.2f, 95%% CI [%.2f, %.2f], tie threshold %.0f%%" % (e["ratio"], e["lo"], e["hi"], 100 * e["threshold"])
+                    if e else "n/a", escape(self._reading(e)) if e else "n/a",
+                    strip(((hot.get(q) or {}).get("os") or [[]])[0], "os"),
+                    strip(((hot.get(q) or {}).get("ch") or [[]])[0], "ch"),
+                    ", ".join(fmt(x) for x in warm.get("os", [])), ", ".join(fmt(x) for x in warm.get("ch", [])),
+                    table(["system", "round", "hot median", "p90", "p99", "first-run"], rows), texts))
+
+    def appendix(self):
+        rows = [['<a href="#q-%s">%s</a>' % (q, q), escape(self.cat.get(q).persona), escape(self.cat.get(q).title),
+                 self.cat.get(q).window, escape(self.cat.get(q).equivalence.get("rule", ""))] for q in self.cat.ids()]
+        self.add("appendix", "Appendix A: query list", table(["id", "persona", "title", "window", "rule"], rows))
+
+    def summary(self):
+        m, d = self.m, self.data
+        o = d.get("overall")
+        sw = d.get("sweeps", {}).get("TC-CON-01", {})
+        cmps = list(d.get("cmp", {}).values())
+        n_os = sum(1 for e in cmps if e["called"] and e["ratio"] < 1)
+        n_ch = sum(1 for e in cmps if e["called"] and e["ratio"] > 1)
+        n_tie = sum(1 for e in cmps if not e["called"])
+        kp = [("%.2fx [%.2f, %.2f]" % (o["geomean"], o["lo"], o["hi"]) if o else "n/a",
+               "geomean hot latency ratio OS-OPT/CH over %d scored queries" % (o["n"] if o else 0)),
+              ("%d / %d / %d" % (n_os, n_ch, n_tie),
+               "queries with lower latency on OS-OPT / on CH / no measurable difference"),
+              ("%s / %s req/s" % (fmt(sw.get("os")), fmt(sw.get("ch"))), "M-SRE max rate at p99 SLO, OS-OPT / CH"),
+              ("%s" % m.state.get("state"), "run state; %d invalid unit(s), %d rerun attempt row(s)" % (
+                  len(d.get("invalid_units", [])), d.get("reruns", 0)))]
+        body = '<div class="kpis">' + "".join('<div class="kpi"><div class="v">%s</div><div class="l">%s</div></div>'
+                                              % kv for kv in kp) + "</div>"
+        if str(m.lock.get("plan", {}).get("tuning", "")).startswith("quick"):
+            body = QUICK_STAMP + body
+        body += ('<p class="note">Plan %s, tier %s, tuning %s. Results are specific to this benchmark, its data, '
+                 'hardware and configuration.%s</p>' % (escape(m.lock.get("plan", {}).get("name", "")),
+                                                        escape(str(m.lock.get("plan", {}).get("tier", ""))),
+                                                        escape(str(m.lock.get("plan", {}).get("tuning", ""))),
+                                                        " <b>All numbers are synthetic (fake backend).</b>" if m.synthetic else ""))
+        self.sections.insert(0, ("summary", "Summary", body))
+        self.summary_lines = [
+            "# Run %s: summary" % m.id, "",
+        ] + (["**QUICK MODE: functional check, not for comparison**", ""] if str(
+            m.lock.get("plan", {}).get("tuning", "")).startswith("quick") else []) + [
+            "- State: %s" % m.state.get("state"),
+            "- Plan: %s (tier %s, %s)%s" % (m.lock.get("plan", {}).get("name"), m.lock.get("plan", {}).get("tier"),
+                                            m.lock.get("plan", {}).get("tuning"), "; SYNTHETIC (fake backend)" if m.synthetic else ""),
+            "- Geomean OS-OPT/CH hot latency ratio: %s" % (("%.2f [%.2f, %.2f] over %d queries" % (
+                o["geomean"], o["lo"], o["hi"], o["n"])) if o else "n/a"),
+        ]
+        for su, v in (d.get("suites") or {}).items():
+            self.summary_lines.append("  - suite %s: %.2f [%.2f, %.2f] (%d)" % (su, v["geomean"], v["lo"], v["hi"], v["n"]))
+        for tid, v in (d.get("sweeps") or {}).items():
+            self.summary_lines.append("- %s max rate at SLO: OS-OPT %s, CH %s req/s" % (tid, fmt(v.get("os")), fmt(v.get("ch"))))
+        self.summary_lines.append("- Invalid units: %s" % (", ".join(d.get("invalid_units", [])) or "none"))
+        if d.get("scored") is not None:
+            ex = [q for q in d.get("ids", []) if q not in d["scored"]]
+            self.summary_lines.append("- Excluded by the answer gate: %s" % (", ".join(ex) or "none"))
+        self.summary_lines.append("- Units: %d, rerun attempt rows: %d" % (len(m.units), d.get("reruns", 0)))
+        if m.state.get("halted"):
+            self.summary_lines.append("- Halted: %s" % m.state["halted"].get("reason"))
+
+    def render(self) -> str:
+        toc = "".join('<a href="#%s">%s</a>' % (a, escape(t)) for a, t, _ in self.sections)
+        body = "".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in self.sections)
+        banner = ('<div class="banner">SYNTHETIC DATA: this run used the fake backend. No number on this page is a '
+                  'measurement.</div>' if self.m.synthetic else "")
+        if str(self.m.lock.get("plan", {}).get("tuning", "")).startswith("quick"):
+            banner += '<div class="banner">QUICK MODE: functional check, not for comparison</div>'
+        return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
+                'content="width=device-width,initial-scale=1"><title>observability benchmark report %s</title>'
+                '<style>%s</style></head><body class="%s"><header class="top" id="top"><h1>OpenSearch Optimized engine '
+                'vs open-source ClickHouse: observability benchmark</h1><div class="sub">Run %s, built from the run '
+                'directory by obench report</div></header>%s<div class="layout"><nav class="toc">%s</nav><main>%s'
+                '<div class="qpanels">%s</div></main></div></body></html>' % (
+                    escape(self.m.id), CSS, "synthetic" if self.m.synthetic else "", escape(self.m.id), banner, toc,
+                    body, "".join(self.panels)))
+
+
+def _known_accounts(m: RunModel, extra=()) -> list:
+    from ..env import env_accounts
+    from ..rundir import read_json as rj
+    known = set(extra or ())
+    known.update(env_accounts(m.env))
+    ep = m.run.get("env_path")
+    if ep and os.path.exists(ep):
+        known.update(env_accounts(rj(ep, {}) or {}))
+    return sorted(known)
+
+
+def build(run_path: str, out_dir: str | None = None, known_accounts=()) -> str:
+    """Write report/index.html, summary.md and report.json. Every output goes through obench.redact.scrub: no
+    account id (ARN, cluster name, bucket suffix, or an id the env names) is left in any of them."""
+    from ..redact import scrub, scrub_str
+    m = RunModel(run_path)
+    known = _known_accounts(m, known_accounts)
+    r = Report(m)
+    r.serial()
+    r.first_cold()
+    r.sweeps()
+    r.dash_alerts()
+    r.ingest_storage()
+    r.fresh_mix()
+    r.window_iso_soak_lim_scl()
+    r.throughput()
+    r.answers()
+    r.gates_reruns()
+    r.env_cost()
+    r.methods()
+    r.query_panels()
+    r.appendix()
+    r.origins()
+    r.summary()
+    out = out_dir or os.path.join(m.path, "report")
+    os.makedirs(out, exist_ok=True)
+    p = os.path.join(out, "index.html")
+    with open(p, "w", encoding="utf-8") as f:
+        f.write(scrub_str(r.render(), known))
+    with open(os.path.join(out, "summary.md"), "w", encoding="utf-8") as f:
+        f.write(scrub_str("\n".join(r.summary_lines) + "\n", known))
+    cmp_ = {q: {k: v for k, v in e.items() if not k.startswith("_")} for q, e in r.data.get("cmp", {}).items()}
+    write_json(os.path.join(out, "report.json"), scrub({"run_id": m.id, "per_query": cmp_, "suites": r.data.get("suites"),
+                                                  "overall": r.data.get("overall"), "sweeps": r.data.get("sweeps"),
+                                                  "invalid_units": r.data.get("invalid_units"),
+                                                  "synthetic": m.synthetic,
+                                                  "origins": m.origins or None}, known))
+    return p

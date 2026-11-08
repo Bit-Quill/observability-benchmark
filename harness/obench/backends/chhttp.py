@@ -1,0 +1,204 @@
+# SPDX-License-Identifier: Apache-2.0
+"""ClickHouse HTTPS backend: password user over TLS (per-run CA), keep-alive, round-robin over the cluster nodes.
+
+Responses use JSONCompact with unquoted 64-bit integers and no HTTP compression. The client clock covers send and the
+full body read; parsing happens after the clock stops. `max_execution_time` is set to the client timeout so a query the
+client gave up on does not keep running on the server.
+"""
+from __future__ import annotations
+
+import itertools
+import json
+import math
+import time
+
+import requests
+
+from .base import Result
+
+TIMEOUT_CODES = {"159", "160", "209", "210"}      # TIMEOUT_EXCEEDED, TOO_SLOW, SOCKET_TIMEOUT, NETWORK_ERROR
+REJECT_CODES = {"202"}                             # TOO_MANY_SIMULTANEOUS_QUERIES
+
+
+class ChHttp:
+    def __init__(self, env: dict, *, session=None):
+        ch = env["ch"]
+        self.region = env.get("region", "us-west-2")
+        self.hosts = [h["private_dns"] for h in ch["hosts"]]
+        self.port = int(ch.get("https_port", 8443))
+        self.user = ch.get("user", "obench")
+        self._password = ch.get("password")
+        self.secret_arn = ch.get("secret_arn")
+        ca = ch.get("ca_file")
+        self.verify = ca if ca else True
+        self.s = session or requests.Session()
+        self._rr = itertools.count()
+
+    @property
+    def password(self) -> str:
+        if self._password is None:
+            import boto3
+            sm = boto3.client("secretsmanager", region_name=self.region)
+            self._password = sm.get_secret_value(SecretId=self.secret_arn)["SecretString"].strip()
+        return self._password
+
+    def next_host(self) -> str:
+        return self.hosts[next(self._rr) % len(self.hosts)]
+
+    def post(self, query: str | None, *, params: dict | None = None, host: str | None = None, data=None,
+             timeout_s: float = 60.0):
+        """POST the query as the body (or in the URL when `data` carries an insert payload).
+        -> (status, content, headers, t0_ns, t1_ns, error)."""
+        host = host or self.next_host()
+        p = dict(params or {})
+        body = data
+        if data is None:
+            body = query.encode() if isinstance(query, str) else query
+        else:
+            p["query"] = query
+        h = {"X-ClickHouse-User": self.user, "X-ClickHouse-Key": self.password, "Accept-Encoding": "identity"}
+        url = f"https://{host}:{self.port}/"
+        t0 = time.monotonic_ns()
+        try:
+            r = self.s.post(url, params=p, data=body, headers=h, timeout=timeout_s, verify=self.verify)
+            content = r.content
+            return r.status_code, content, r.headers, t0, time.monotonic_ns(), None
+        except requests.Timeout as e:
+            return None, b"", {}, t0, time.monotonic_ns(), "timeout: " + str(e)[:300]
+        except requests.RequestException as e:
+            return None, b"", {}, t0, time.monotonic_ns(), "connection: " + str(e)[:500]
+
+    def prepare_post(self, query: str, *, params: dict | None = None, host: str | None = None):
+        """Encoded query request, ready to send (URL, parameters, headers and body built before the send clock)."""
+        host = host or self.next_host()
+        h = {"X-ClickHouse-User": self.user, "X-ClickHouse-Key": self.password, "Accept-Encoding": "identity"}
+        req = requests.Request("POST", f"https://{host}:{self.port}/", params=dict(params or {}),
+                               data=query.encode() if isinstance(query, str) else query, headers=h)
+        return self.s.prepare_request(req)
+
+    def send_prepared(self, prep, *, timeout_s: float = 60.0):
+        """-> (status, content, headers, t0_ns, t1_ns, error); the clock covers send and body read."""
+        t0 = time.monotonic_ns()
+        try:
+            r = self.s.send(prep, timeout=timeout_s, verify=self.verify)
+            content = r.content
+            return r.status_code, content, r.headers, t0, time.monotonic_ns(), None
+        except requests.Timeout as e:
+            return None, b"", {}, t0, time.monotonic_ns(), "timeout: " + str(e)[:300]
+        except requests.RequestException as e:
+            return None, b"", {}, t0, time.monotonic_ns(), "connection: " + str(e)[:500]
+
+    def query(self, sql: str, *, host: str | None = None, database: str | None = None, settings: dict | None = None,
+              timeout_s: float = 600.0) -> dict:
+        """Control/diagnostic query; raises on error. -> {"columns": [...], "rows": [[...]]}."""
+        p = {"default_format": "JSONCompact", "output_format_json_quote_64bit_integers": 0, **(settings or {})}
+        if database:
+            p["database"] = database
+        st, c, hdr, _, _, err = self.post(sql, params=p, host=host, timeout_s=timeout_s)
+        if err or st != 200:
+            raise RuntimeError(f"ClickHouse {host or ''} HTTP {st}: {err or c[:2000].decode('utf-8', 'replace')}")
+        if not c.strip():
+            return {"columns": [], "rows": []}
+        j = json.loads(c)
+        return {"columns": [m["name"] for m in j.get("meta", [])], "rows": j.get("data", [])}
+
+    def command(self, sql: str, *, host: str | None = None, settings: dict | None = None, timeout_s: float = 600.0):
+        st, c, _, _, _, err = self.post(sql, params=dict(settings or {}), host=host, timeout_s=timeout_s)
+        if err or st != 200:
+            raise RuntimeError(f"ClickHouse {host or ''} HTTP {st}: {err or c[:2000].decode('utf-8', 'replace')}")
+        return c
+
+    def raw(self, sql: str, *, host: str | None = None, timeout_s: float = 600.0) -> bytes:
+        """Query whose text carries its own FORMAT clause (e.g. FORMAT Parquet); returns the body bytes."""
+        return self.command(sql, host=host, timeout_s=timeout_s)
+
+
+def ch_result(st, content, headers, t0, t1, err, capture=True) -> Result:
+    qid = (headers or {}).get("X-ClickHouse-Query-Id")
+    nb = len(content)
+    if err is not None:
+        return Result(status="timeout" if err.startswith("timeout") else "error", t_start_ns=t0, t_end_ns=t1,
+                      columns=[], rows=None, n_rows=0, n_bytes=nb, http_status=None, error=err, server_query_id=qid)
+    code = (headers or {}).get("X-ClickHouse-Exception-Code")
+    if st == 200 and not code:
+        try:
+            j = json.loads(content)
+            names = [m["name"] for m in j["meta"]]
+            rows = j["data"]
+            return Result(status="ok", t_start_ns=t0, t_end_ns=t1, columns=names, rows=rows if capture else None,
+                          n_rows=len(rows), n_bytes=nb, http_status=st, error=None, server_query_id=qid)
+        except (ValueError, KeyError, TypeError):
+            msg = content[-2000:].decode("utf-8", "replace")   # exception written after the response started
+            code = _code_from_text(msg)
+            return Result(status=_status_for(code, msg), t_start_ns=t0, t_end_ns=t1, columns=[], rows=None,
+                          n_rows=0, n_bytes=nb, http_status=st, error="stream: " + msg, server_query_id=qid)
+    msg = content[:2000].decode("utf-8", "replace")
+    return Result(status=_status_for(code, msg), t_start_ns=t0, t_end_ns=t1, columns=[], rows=None, n_rows=0,
+                  n_bytes=nb, http_status=st, error=f"HTTP {st} code {code}: {msg}", server_query_id=qid)
+
+
+def _code_from_text(msg: str):
+    i = msg.rfind("Code: ")
+    if i < 0:
+        return None
+    j = i + 6
+    k = j
+    while k < len(msg) and msg[k].isdigit():
+        k += 1
+    return msg[j:k] or None
+
+
+def _status_for(code, msg):
+    if code in TIMEOUT_CODES or "TIMEOUT_EXCEEDED" in msg:
+        return "timeout"
+    if code in REJECT_CODES:
+        return "rejected"
+    return "error"
+
+
+class ChBackend:
+    system = "ch"
+    lang = "chsql"
+
+    def __init__(self, env: dict, http: ChHttp | None = None, database: str | None = None, pin_host: str | None = None):
+        self.http = http or ChHttp(env)
+        if pin_host:
+            self.http.hosts = [pin_host]
+        if database is None:
+            from ..env import names
+            database = names(env)["ch_database"]
+        self.database = database
+
+    def _params(self, query_id, timeout_s):
+        p = {"database": self.database, "default_format": "JSONCompact",
+             "output_format_json_quote_64bit_integers": 0}
+        if query_id:
+            p["query_id"] = query_id
+        if timeout_s:
+            p["max_execution_time"] = max(1, math.ceil(timeout_s))
+        return p
+
+    def execute(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True) -> Result:
+        st, c, h, t0, t1, err = self.http.post(text, params=self._params(query_id, timeout_s), timeout_s=timeout_s)
+        return ch_result(st, c, h, t0, t1, err, capture)
+
+    def prepare(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True):
+        """Open-loop drivers: build the request now, send later. Returns fire() -> Result (same as execute)."""
+        prep = self.http.prepare_post(text, params=self._params(query_id, timeout_s))
+
+        def fire() -> Result:
+            st, c, h, t0, t1, err = self.http.send_prepared(prep, timeout_s=timeout_s)
+            return ch_result(st, c, h, t0, t1, err, capture)
+        return fire
+
+    def noop(self) -> Result:
+        st, c, h, t0, t1, err = self.http.post("SELECT 1", params=self._params(None, 10), timeout_s=10.0)
+        return ch_result(st, c, h, t0, t1, err)
+
+    def explain(self, text: str) -> Result:
+        st, c, h, t0, t1, err = self.http.post("EXPLAIN " + text, params=self._params(None, 60), timeout_s=60.0)
+        return ch_result(st, c, h, t0, t1, err)
+
+
+def make(env: dict, system: str, lang: str) -> ChBackend:
+    return ChBackend(env)

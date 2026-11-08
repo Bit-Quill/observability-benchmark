@@ -1,0 +1,483 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Answer-equivalence rules (docs/workloads.md section 3). Pure functions: no I/O.
+
+An answer is {"columns": [names], "rows": [[values]]}. compare() returns a verdict
+{"outcome": "match" | "approx" | "mismatch" | "error", "rule": .., "reason": .., "details": {..}}.
+"approx" means every exact part matched and every approximate metric is within its tolerance of the exact reference.
+
+Inputs besides the two answers:
+  ref   the exact reference answer (ClickHouse with quantileExact/uniqExact), needed by percentile/distinct metrics
+  pred  row checks for any_n/sorted_prefix, computed by obench.answers: {"count": number of rows matching the query
+        predicate, "fetched": {"os": answer, "ch": answer}} where fetched holds the ClickHouse rows for the row keys
+        each engine returned (empty when the key is not projected)
+"""
+from __future__ import annotations
+
+import calendar
+import math
+import re
+import time
+
+PCT_TOL, PCT_MIN_N, DISTINCT_TOL, FLOAT_REL = 0.10, 1000, 0.02, 1e-9
+TS = re.compile(r"^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(\.\d+)?(Z|[+-]00:?00)?$")
+INT = re.compile(r"^-?(0|[1-9]\d*)$")
+FLT = re.compile(r"^-?\d+\.\d+([eE][-+]?\d+)?$")
+RULES = ("exact", "exact_set", "exact_ordered", "exact_set_keys", "topn_by_approx_metric", "topn_ties",
+         "sorted_prefix", "any_n", "float_abs", "float", "percentile", "distinct")
+METRIC_RULES = ("exact", "float", "percentile", "distinct", "float_abs")
+
+
+# ------------------------------------------------------------------ normalisation
+def norm(v):
+    """Timestamps -> epoch milliseconds; numeric strings -> numbers; bools -> ints. Same rules on both engines."""
+    if isinstance(v, bool):
+        return int(v)
+    if isinstance(v, float) and v.is_integer() and abs(v) < 2**53:
+        return int(v)
+    if isinstance(v, str):
+        m = TS.match(v)
+        if m:
+            secs = calendar.timegm(time.strptime(m.group(1) + " " + m.group(2), "%Y-%m-%d %H:%M:%S"))
+            frac = float(m.group(3)) if m.group(3) else 0.0
+            return secs * 1000 + int(round(frac * 1000))
+        if INT.match(v) and len(v) < 19:
+            return int(v)
+        if FLT.match(v):
+            f = float(v)
+            return int(f) if f.is_integer() and abs(f) < 2**53 else f
+    return v
+
+
+def is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def eq_val(a, b, rel=FLOAT_REL):
+    a, b = norm(a), norm(b)
+    if is_num(a) and is_num(b):
+        if isinstance(a, int) and isinstance(b, int):
+            return a == b
+        if math.isnan(a) or math.isnan(b):
+            return math.isnan(a) and math.isnan(b)
+        return abs(a - b) <= rel * max(abs(a), abs(b)) or abs(a - b) < 1e-12
+    return a == b
+
+
+def rel_err(v, ref):
+    v, ref = norm(v), norm(ref)
+    if not (is_num(v) and is_num(ref)):
+        return math.inf if v != ref else 0.0
+    if ref == 0:
+        return 0.0 if v == 0 else math.inf
+    return abs(v - ref) / abs(ref)
+
+
+def _canon(v):
+    v = norm(v)
+    if isinstance(v, float):
+        return ("n", float("%.6g" % v))
+    if isinstance(v, int):
+        return ("n", float(v))
+    return ("s", "" if v is None else str(v)) if not isinstance(v, (list, dict)) else ("s", repr(v))
+
+
+def align(a: dict, b: dict):
+    """Rows of b reordered to a's column order. Returns (columns, rows_a, rows_b) or raises ValueError."""
+    ca, cb = list(a.get("columns") or []), list(b.get("columns") or [])
+    if set(ca) != set(cb) and (not a.get("rows") or not b.get("rows")):
+        # an empty PPL answer cannot expand object columns into dotted names; with no rows on one side the
+        # column names carry no information, so the rule decides on the row counts
+        if not a.get("rows"):
+            return cb, [], [list(r) for r in (b.get("rows") or [])]
+        return ca, [list(r) for r in (a.get("rows") or [])], []
+    if set(ca) != set(cb):
+        raise ValueError("columns differ: only os %s, only ch %s" % (sorted(set(ca) - set(cb)), sorted(set(cb) - set(ca))))
+    idx = [cb.index(c) for c in ca]
+    rb = [[r[i] for i in idx] for r in (b.get("rows") or [])]
+    return ca, [list(r) for r in (a.get("rows") or [])], rb
+
+
+def _project(cols, rows, names):
+    ix = [cols.index(n) for n in names]
+    return [tuple(r[i] for i in ix) for r in rows]
+
+
+def _rows_equal(ra, rb):
+    return len(ra) == len(rb) and all(len(x) == len(y) and all(eq_val(p, q) for p, q in zip(x, y)) for x, y in zip(ra, rb))
+
+
+def _multiset_equal(ra, rb):
+    key = lambda r: tuple(_canon(v) for v in r)
+    return _rows_equal(sorted(ra, key=key), sorted(rb, key=key))
+
+
+def verdict(outcome, rule, reason="", **details):
+    return {"outcome": outcome, "rule": rule, "reason": reason, "details": details}
+
+
+# ------------------------------------------------------------------ metric comparison against the reference
+def _metric_check(mrule, name, vo, vc, vr, n, details, tol=None):
+    """Returns None if fine, else a reason. Records approximate errors in details."""
+    if mrule == "exact":
+        return None if eq_val(vo, vc) else "%s differs: %r vs %r" % (name, vo, vc)
+    if mrule == "float":
+        return None if eq_val(vo, vc, FLOAT_REL) else "%s differs beyond 1e-9: %r vs %r" % (name, vo, vc)
+    if mrule == "float_abs":
+        return None if abs(norm(vo) - norm(vc)) <= (tol or 0.01) + 1e-12 else "%s differs beyond %s" % (name, tol)
+    if mrule in ("percentile", "distinct"):
+        if vr is None:
+            return "%s: no exact reference" % name
+        lim = PCT_TOL if mrule == "percentile" else DISTINCT_TOL
+        if mrule == "percentile" and n is not None and norm(n) < PCT_MIN_N:
+            details.setdefault("not_compared_small_groups", 0)
+            details["not_compared_small_groups"] += 1
+            return None
+        eo, ec = rel_err(vo, vr), rel_err(vc, vr)
+        w = details.setdefault("worst_rel_err", {"os": 0.0, "ch": 0.0, "metric": mrule})
+        w["os"], w["ch"] = max(w["os"], eo), max(w["ch"], ec)
+        if eo > lim or ec > lim:
+            return "%s outside %.0f%% of the exact reference: os %.4f, ch %.4f" % (name, lim * 100, eo, ec)
+        return None
+    return "unknown metric rule %r" % mrule
+
+
+def _keyed(cols, rows, keys):
+    out = {}
+    ki = [cols.index(k) for k in keys]
+    for r in rows:
+        out.setdefault(tuple(_canon(r[i]) for i in ki), []).append(r)
+    return out
+
+
+def _compare_keyed(rule, cols, ro, rc, keys, metrics, ref, count_col, ordered=False, tol=None):
+    details = {}
+    for k in list(keys) + list(metrics) + ([count_col] if count_col else []):
+        if k not in cols:
+            return verdict("mismatch", rule, "column %r missing" % k)
+    others = [c for c in cols if c not in keys and c not in metrics]
+    ko, kc = _keyed(cols, ro, keys), _keyed(cols, rc, keys)
+    if any(len(v) > 1 for v in list(ko.values()) + list(kc.values())):
+        return verdict("mismatch", rule, "duplicate group keys")
+    if set(ko) != set(kc):
+        return verdict("mismatch", rule, "group keys differ", only_os=len(set(ko) - set(kc)), only_ch=len(set(kc) - set(ko)))
+    if ordered:
+        so = [tuple(_canon(r[cols.index(k)]) for k in keys) for r in ro]
+        sc = [tuple(_canon(r[cols.index(k)]) for k in keys) for r in rc]
+        if so != sc:
+            return verdict("mismatch", rule, "group order differs")
+    kr = None
+    approx_used = any(m in ("percentile", "distinct") for m in metrics.values())
+    if approx_used:
+        if ref is None:
+            return verdict("error", rule, "approximate metrics need the exact reference")
+        rcols = list(ref.get("columns") or [])
+        if not set(keys) <= set(rcols):
+            return verdict("error", rule, "reference lacks key columns")
+        kr = _keyed(rcols, ref.get("rows") or [], keys)
+    for key, (row_o,) in ko.items():
+        row_c = kc[key][0]
+        for c in others:
+            i = cols.index(c)
+            if not eq_val(row_o[i], row_c[i]):
+                return verdict("mismatch", rule, "column %s differs for %s" % (c, key))
+        n = row_c[cols.index(count_col)] if count_col else None
+        for m, mrule in metrics.items():
+            i = cols.index(m)
+            vr = None
+            if kr is not None:
+                rr = kr.get(key)
+                vr = rr[0][list(ref["columns"]).index(m)] if rr and m in ref["columns"] else None
+            why = _metric_check(mrule, m, row_o[i], row_c[i], vr, n, details, tol)
+            if why:
+                return verdict("mismatch", rule, why, **details)
+    return verdict("approx" if approx_used else "match", rule, "", groups=len(ko), **details)
+
+
+# ------------------------------------------------------------------ rules
+def compare(eq: dict, a_os: dict, a_ch: dict, ref: dict | None = None, pred: dict | None = None) -> dict:
+    rule = (eq or {}).get("rule", "exact")
+    try:
+        cols, ro, rc = align(a_os, a_ch)
+    except ValueError as e:
+        return verdict("mismatch", rule, str(e))
+    fn = _DISPATCH.get(rule)
+    if fn is None:
+        return verdict("error", rule, "unknown rule %r" % rule)
+    try:
+        return fn(eq, cols, ro, rc, ref, pred or {})
+    except Exception as e:  # a malformed answer is a mismatch with a reason, never a crash of the run
+        return verdict("error", rule, "%s: %s" % (type(e).__name__, e))
+
+
+def _exact(eq, cols, ro, rc, ref, pred):
+    ok = _multiset_equal(ro, rc)
+    return verdict("match" if ok else "mismatch", "exact", "" if ok else "values differ", rows=len(ro))
+
+
+def _exact_set(eq, cols, ro, rc, ref, pred):
+    if len(ro) != len(rc):
+        return verdict("mismatch", "exact_set", "row counts differ: %d vs %d" % (len(ro), len(rc)))
+    ok = _multiset_equal(ro, rc)
+    return verdict("match" if ok else "mismatch", "exact_set", "" if ok else "row multisets differ", rows=len(ro))
+
+
+def _exact_ordered(eq, cols, ro, rc, ref, pred):
+    if eq.get("metrics"):
+        keys = list(eq.get("keys") or [c for c in cols if c not in eq["metrics"]])
+        return _compare_keyed("exact_ordered", cols, ro, rc, keys, dict(eq["metrics"]), ref, eq.get("count"), ordered=True)
+    if len(ro) != len(rc):
+        return verdict("mismatch", "exact_ordered", "row counts differ: %d vs %d" % (len(ro), len(rc)))
+    for i, (x, y) in enumerate(zip(ro, rc)):
+        if not _rows_equal([x], [y]):
+            return verdict("mismatch", "exact_ordered", "row %d differs" % i)
+    return verdict("match", "exact_ordered", "", rows=len(ro))
+
+
+def _exact_set_keys(eq, cols, ro, rc, ref, pred):
+    metrics = dict(eq.get("metrics") or {})
+    keys = list(eq.get("keys") or [c for c in cols if c not in metrics])
+    if len(ro) != len(rc):
+        return verdict("mismatch", "exact_set_keys", "row counts differ: %d vs %d" % (len(ro), len(rc)))
+    return _compare_keyed("exact_set_keys", cols, ro, rc, keys, metrics, ref, eq.get("count"))
+
+
+def _distinct(eq, cols, ro, rc, ref, pred):
+    keys = [eq["key"]] if eq.get("key") else []
+    metrics = {c: "distinct" for c in cols if c not in keys}
+    if len(ro) != len(rc):
+        return verdict("mismatch", "distinct", "row counts differ: %d vs %d" % (len(ro), len(rc)))
+    return _compare_keyed("distinct", cols, ro, rc, keys, metrics, ref, None)
+
+
+def _float_abs(eq, cols, ro, rc, ref, pred):
+    tol = float(eq.get("tolerance", 0.01))
+    if len(ro) != len(rc):
+        return verdict("mismatch", "float_abs", "row counts differ")
+    key = lambda r: tuple(_canon(v) if not is_num(norm(v)) else ("n", 0.0) for v in r)
+    worst = 0.0
+    for x, y in zip(sorted(ro, key=key), sorted(rc, key=key)):
+        for p, q in zip(x, y):
+            p, q = norm(p), norm(q)
+            if is_num(p) and is_num(q):
+                worst = max(worst, abs(p - q))
+                if abs(p - q) > tol + 1e-12:
+                    return verdict("mismatch", "float_abs", "difference %.6g > %.6g" % (abs(p - q), tol))
+            elif p != q:
+                return verdict("mismatch", "float_abs", "non-numeric value differs")
+    return verdict("match", "float_abs", "", worst_abs=worst)
+
+
+def _direction(vals):
+    nums = [norm(v) for v in vals]
+    if all(nums[i] >= nums[i + 1] for i in range(len(nums) - 1)):
+        return "desc"
+    if all(nums[i] <= nums[i + 1] for i in range(len(nums) - 1)):
+        return "asc"
+    return None
+
+
+TOPN_MIN_RECALL = 0.8
+TOPN_MAX_REL_ERR = 0.2
+
+
+def _topn_error(cols, ro, rc, k):
+    """Measured error of an OS-OPT top-N against the exact CH answer: recall of the CH entries (rows compared without
+    the ranking value) and the largest relative difference of the ranking value over the entries both return."""
+    i = cols.index(k)
+    key = lambda r: tuple(_canon(v) for j, v in enumerate(r) if j != i)
+    mo = {key(r): norm(r[i]) for r in ro}
+    mc = {key(r): norm(r[i]) for r in rc}
+    common = set(mo) & set(mc)
+    recall = len(common) / len(mc) if mc else 1.0
+    errs = [rel_err(mo[x], mc[x]) for x in common if is_num(mo[x]) and is_num(mc[x])]
+    return {"recall": round(recall, 4), "max_rel_err": round(max(errs), 6) if errs else 0.0,
+            "os_rows": len(ro), "ch_rows": len(rc)}
+
+
+def _topn_ties(eq, cols, ro, rc, ref, pred):
+    v = _topn_ties_exact(eq, cols, ro, rc, ref, pred)
+    k = eq.get("key")
+    # only a different selection (cut-off or rows above it) can come from the approximation; a missing column,
+    # a different row count or an unsorted answer stays a mismatch
+    if v["outcome"] != "mismatch" or not v["reason"].startswith(("cut-off values differ", "rows above the cut-off")):
+        return v
+    # the service's distributed top-N oversampling is not exact; compare with the exact CH answer and report the
+    # measured error (approx) unless the answers are too far apart to be the same query
+    err = _topn_error(cols, ro, rc, k)
+    if err["recall"] >= TOPN_MIN_RECALL and err["max_rel_err"] <= TOPN_MAX_REL_ERR:
+        return verdict("approx", "topn_ties", "OS-OPT top-N differs from the exact answer: " + v["reason"],
+                       topn_error=err, exact_reason=v["reason"])
+    v["details"]["topn_error"] = err
+    return v
+
+
+def _topn_ties_exact(eq, cols, ro, rc, ref, pred):
+    k = eq.get("key")
+    if k not in cols:
+        return verdict("mismatch", "topn_ties", "ranking column %r missing" % k)
+    if len(ro) != len(rc):
+        return verdict("mismatch", "topn_ties", "row counts differ: %d vs %d" % (len(ro), len(rc)))
+    if not ro:
+        return verdict("match", "topn_ties", "", rows=0)
+    i = cols.index(k)
+    if _direction([r[i] for r in ro]) is None or _direction([r[i] for r in rc]) is None:
+        return verdict("mismatch", "topn_ties", "rows are not sorted by %s" % k)
+    co, cc = norm(ro[-1][i]), norm(rc[-1][i])
+    if not eq_val(co, cc):
+        return verdict("mismatch", "topn_ties", "cut-off values differ: %r vs %r" % (co, cc))
+    above_o = [r for r in ro if not eq_val(r[i], co)]
+    above_c = [r for r in rc if not eq_val(r[i], cc)]
+    if not _multiset_equal(above_o, above_c):
+        return verdict("mismatch", "topn_ties", "rows above the cut-off differ")
+    tied = len(ro) - len(above_o)
+    return verdict("match", "topn_ties", "", rows=len(ro), tied_at_cutoff=tied,
+                   tied_rows_identical=_multiset_equal(ro, rc))
+
+
+def _topn_approx(eq, cols, ro, rc, ref, pred):
+    m, cnt = eq.get("metric", "p99"), eq.get("count")
+    if ref is None:
+        return verdict("error", "topn_by_approx_metric", "needs the exact reference")
+    rcols = list(ref.get("columns") or [])
+    keys = [c for c in cols if c not in (m, cnt)]
+    kr = _keyed(rcols, ref.get("rows") or [], keys)
+    mi = rcols.index(m)
+    n_top = max(len(ro), len(rc))
+    ranked = sorted(kr.items(), key=lambda kv: -norm(kv[1][0][mi]))[:n_top]
+    if not ranked:
+        return verdict("match" if not ro and not rc else "mismatch", "topn_by_approx_metric", "empty reference")
+    top = {k for k, _ in ranked}
+    cutoff = norm(ranked[-1][1][0][mi])
+    ko, kc = _keyed(cols, ro, keys), _keyed(cols, rc, keys)
+    details = {"cutoff": cutoff}
+    for name, ka in (("os", ko), ("ch", kc)):
+        for key in set(ka) ^ top:
+            rr = kr.get(key)
+            v = norm(rr[0][mi] if rr else ka[key][0][cols.index(m)])
+            if cutoff and abs(v - cutoff) / abs(cutoff) > PCT_TOL:
+                return verdict("mismatch", "topn_by_approx_metric",
+                               "%s item set differs beyond the tolerance band at the cut-off" % name)
+    for key in set(ko) & set(kc):
+        vo, vc = ko[key][0][cols.index(m)], kc[key][0][cols.index(m)]
+        vr = kr[key][0][mi] if key in kr else None
+        n = kc[key][0][cols.index(cnt)] if cnt in cols else None
+        if cnt in cols and not eq_val(ko[key][0][cols.index(cnt)], n):
+            return verdict("mismatch", "topn_by_approx_metric", "count differs for %s" % (key,))
+        if vr is not None:
+            why = _metric_check("percentile", m, vo, vc, vr, n, details)
+            if why:
+                return verdict("mismatch", "topn_by_approx_metric", why, **details)
+    return verdict("approx", "topn_by_approx_metric", "", items=len(ko), **details)
+
+
+def row_key_columns(cols) -> list:
+    """Columns that identify a returned row in the load: row_id, else (@timestamp, body)."""
+    if "row_id" in cols:
+        return ["row_id"]
+    if "@timestamp" in cols and "body" in cols:
+        return ["@timestamp", "body"]
+    return []
+
+
+def _fetched_check(name, cols, rows, fetched):
+    """Every returned row exists in the load, satisfies the predicate and carries the same values (extracted fields
+    included) as ClickHouse computes for that row."""
+    kc = row_key_columns(cols)
+    if not rows:
+        return None, None              # nothing returned (an empty window): no row to check
+    if not kc:
+        return None, "no row key projected; rows not checked"
+    if fetched is None:
+        return "%s: rows were not fetched for the predicate check" % name, None
+    fcols = list(fetched.get("columns") or [])
+    if not set(kc) <= set(fcols):
+        return "%s: fetched rows lack the key columns" % name, None
+    fk = _keyed(fcols, fetched.get("rows") or [], kc)
+    common = [c for c in cols if c in fcols]
+    for r in rows:
+        key = tuple(_canon(r[cols.index(k)]) for k in kc)
+        hit = fk.get(key)
+        if not hit:
+            return "%s: a returned row does not satisfy the predicate (key %s)" % (name, key), None
+        if not any(all(eq_val(r[cols.index(c)], h[fcols.index(c)]) for c in common) for h in hit):
+            return "%s: a returned row differs from its exact values" % name, None
+    return None, None
+
+
+def _any_n(eq, cols, ro, rc, ref, pred):
+    n = int(eq.get("n", 100))
+    details = {}
+    total = pred.get("count")
+    if total is None:
+        return verdict("error", "any_n", "predicate row count missing")
+    want = min(n, int(total))
+    if len(ro) != want or len(rc) != want:
+        return verdict("mismatch", "any_n", "row counts %d/%d, expected min(n, matches) = %d" % (len(ro), len(rc), want))
+    dk = eq.get("distinct")
+    if dk:
+        if dk not in cols:
+            return verdict("mismatch", "any_n", "distinct column %r missing" % dk)
+        i = cols.index(dk)
+        for name, rows in (("os", ro), ("ch", rc)):
+            vals = [_canon(r[i]) for r in rows]
+            if len(set(vals)) != len(vals):
+                return verdict("mismatch", "any_n", "%s returned duplicate %s values" % (name, dk))
+    for name, rows in (("os", ro), ("ch", rc)):
+        why, note = _fetched_check(name, cols, rows, (pred.get("fetched") or {}).get(name))
+        if why:
+            return verdict("mismatch", "any_n", why)
+        if note:
+            details["note"] = note
+    return verdict("match", "any_n", "", rows=want, matches=int(total), **details)
+
+
+def _sorted_prefix(eq, cols, ro, rc, ref, pred):
+    k = eq.get("key")
+    n = int(eq.get("n", 50))
+    if k not in cols:
+        return verdict("mismatch", "sorted_prefix", "sort column %r missing" % k)
+    total = pred.get("count")
+    want = min(n, int(total)) if total is not None else None
+    if len(ro) != len(rc) or (want is not None and len(ro) != want):
+        return verdict("mismatch", "sorted_prefix", "row counts %d/%d, expected %s" % (len(ro), len(rc), want))
+    i = cols.index(k)
+    so, sc = [_canon(r[i]) for r in ro], [_canon(r[i]) for r in rc]
+    if so != sc:
+        return verdict("mismatch", "sorted_prefix", "sequences of %s differ" % k)
+    if _direction([r[i] for r in rc]) is None and len(rc) > 1:
+        return verdict("mismatch", "sorted_prefix", "rows are not sorted by %s" % k)
+    details = {}
+    # every row but the last tied group must be the same set of rows, group by group
+    last = so[-1] if so else None
+    go, gc = {}, {}
+    for r, s in zip(ro, so):
+        if s != last:
+            go.setdefault(s, []).append(r)
+    for r, s in zip(rc, sc):
+        if s != last:
+            gc.setdefault(s, []).append(r)
+    for s in go:
+        if not _multiset_equal(go[s], gc.get(s, [])):
+            return verdict("mismatch", "sorted_prefix", "rows with %s = %s differ" % (k, s[1]))
+    for name, rows in (("os", ro), ("ch", rc)):
+        why, note = _fetched_check(name, cols, rows, (pred.get("fetched") or {}).get(name))
+        if why:
+            return verdict("mismatch", "sorted_prefix", why)
+        if note:
+            details["note"] = note
+    return verdict("match", "sorted_prefix", "", rows=len(ro), **details)
+
+
+_DISPATCH = {"exact": _exact, "exact_set": _exact_set, "exact_ordered": _exact_ordered,
+             "exact_set_keys": _exact_set_keys, "distinct": _distinct, "float_abs": _float_abs,
+             "topn_ties": _topn_ties, "topn_by_approx_metric": _topn_approx, "any_n": _any_n,
+             "sorted_prefix": _sorted_prefix,
+             "float": lambda eq, c, a, b, r, p: (verdict("match", "float") if _multiset_equal(a, b) else
+                                                  verdict("mismatch", "float", "values differ beyond 1e-9"))}
+
+
+def rules_used(eq: dict) -> list:
+    out = [eq.get("rule", "exact")] + list((eq.get("metrics") or {}).values())
+    if eq.get("tolerance") == "percentile":
+        out.append("percentile")
+    return list(dict.fromkeys(out))
