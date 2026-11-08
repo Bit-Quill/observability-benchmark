@@ -307,7 +307,9 @@ class Publisher:
             j["needs"] = list(s.get("needs") or []) + list(s.get("run_needs") or []) + list(s.get("loader_from") or [])
             j["plan"] = s.get("plan")
         cp = self.etas(spec, st, jobs)
+        truth = read_json(self.truth_path) if getattr(self, "truth_path", None) else None
         return scrub({
+            "truth": truth,
             "campaign": status.get("campaign") or st.get("campaign"), "engine_checked": status.get("checked"),
             "campaign_eta": cp, "poll_s": self.poll_s,
             "generated_at": status.get("generated_at") or status.get("checked"),
@@ -767,6 +769,7 @@ class MultiPublisher:
                     for k in ("series", "domain", "hosts", "last_key", "results", "_totals", "_hash"):
                         setattr(p, k, getattr(old, k))
                 self.pubs[c["id"]] = p
+            p.truth_path = self.out.parent / "truth" / ("%s.json" % c["id"])
             try:
                 res[c["id"]] = p.cycle()
             except Exception as e:  # noqa: BLE001  one campaign's error never stops the others
