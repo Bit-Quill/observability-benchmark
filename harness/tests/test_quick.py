@@ -222,6 +222,9 @@ def test_start_campaign_starts_a_new_run_after_done(qeng):
     assert js["phase"] == "pending" and len(js["previous_runs"]) == 1 and not js.get("parts")
     qeng.step(j)
     assert js["phase"] == "running"
+    for _ in range(3):
+        qeng.step(j)
+    assert all(int(cr.rsplit("-", 1)[1]) > 4 for cr in js["parts"])
     q = quick.partitions(_plan(), ["XS", "S"], 2, qualify_once=True)
     s_tests = set().union(*[set(g["tests"]) for g in q if g["tier"] == "S"])
     assert "TC-ENV-01" not in s_tests and "COMPAT" in s_tests

@@ -215,7 +215,8 @@ def _step_stack(eng, job, js, lg, st, p):
 
 
 def _launch(eng, job, js, lg, st, env, part, p):
-    js["seq"] = n = int(js.get("seq") or len(js["parts"])) + 1
+    prev = sum(len(r.get("parts") or {}) for r in js.get("previous_runs") or [])
+    js["seq"] = n = max(int(js.get("seq") or 0), len(js["parts"]) + prev) + 1   # run ids never repeat
     cr = "q%s-%s-%s-%d" % (eng.spec.name.replace("-", "")[-6:], part["id"], lg.lower(), n)
     lo = dict(p.get("loader") or {"os_procs": 96, "ch_procs": 12, "bulk_mb": 10})
     lo["concurrent_targets"] = True
