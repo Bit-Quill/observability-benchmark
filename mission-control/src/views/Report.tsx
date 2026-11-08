@@ -2,6 +2,7 @@
 // The full run report (charts and drill-in explanations) in a sandboxed frame: scripts may run inside it, but it has
 // an opaque origin (no allow-same-origin), so it cannot read the dashboard, its cookies or its API.
 import { Doc, utc, van } from "../data";
+import { QuickNotes } from "./QuickNotes";
 
 export type RepSel = { run: string; tier: string; group: string | null };
 
@@ -44,6 +45,7 @@ export function ReportView({ c, cid, sel, setSel }: { c: Doc | null; cid: string
         <a href={`${src}?download=1`} download>download</a>
         <span className="k" title={utc(r.ended || r.started)}>{r.ended ? `ended ${van(r.ended)}` : "running"}</span>
       </div>
+      <QuickNotes j={(c?.jobs || []).find((x: Doc) => x.quick_notes?.length)} />
       <iframe className="rep-frame" title="run report" sandbox="allow-scripts allow-popups allow-downloads" src={src} />
     </div>
   );

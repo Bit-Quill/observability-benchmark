@@ -12,6 +12,7 @@ import { Gantt } from "./views/Gantt";
 import { columns, Matrix } from "./views/Matrix";
 import { defaultRep, ReportView, RepSel } from "./views/Report";
 import { AuditView, CommandStates, ControlButtons, LeaseButton, useControls } from "./views/Controls";
+import { QuickNotes } from "./views/QuickNotes";
 
 applyDensity(Density.Compact);
 
@@ -180,6 +181,7 @@ function Runs({ c, runSel, setRunSel, onReport }: { c: Doc | null; runSel: numbe
       {has ? <a href="#" onClick={(e) => { e.preventDefault(); onReport(runId(selStarted)); }}>Report</a>
         : <span className="k" title="the full report is published when the run's groups have archived it">report not yet published</span>}
       {reps.length > 0 && <span className="k" title="test counts of the run's tiers">{reps.map(([tier, r]: [string, any]) => `${tier}: ${Object.entries(r.counts || {}).map(([k, v]) => `${v} ${k}`).join(", ")}`).join("; ")}</span>}
+      <QuickNotes j={j} />
     </div>
   );
 }

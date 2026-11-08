@@ -21,6 +21,18 @@ THRU = os.path.join(catalog.REPO_ROOT, "plans", "throughput.yaml")
 SMOKE = os.path.join(catalog.REPO_ROOT, "plans", "smoke-S.yaml")
 
 
+def test_shortfall_cause():
+    from obench.drivers.throughput import shortfall_cause
+    base = {"procs": 15, "inflight_per_sender": 4, "late_batches": 0, "errors": 0, "rejected": 0}
+    assert shortfall_cause(dict(base, slot_waits=0), []) is None
+    c = shortfall_cause(dict(base, slot_waits=40, sender_cpu_pct_mean=25.0), ["L50-100%"])
+    assert c["by_rule"] and c["cause"].startswith("system: every in-flight")
+    c = shortfall_cause(dict(base, slot_waits=0, sender_cpu_pct_mean=85.0), ["L50-100%"])
+    assert not c["by_rule"] and c["cause"].startswith("harness: sender CPU")
+    c = shortfall_cause(dict(base, slot_waits=0, sender_cpu_pct_mean=20.0, late_batches=3), ["x"])
+    assert not c["by_rule"] and "late" in c["cause"]
+
+
 def test_procs_for_and_split():
     assert procs_for(100, {}) == 1 and procs_for(151, {}) == 2 and procs_for(10000, {}) == 16
     assert procs_for(900, {"procs": 3}) == 3 and procs_for(900, {"per_proc_rps": 300, "max_procs": 2}) == 2
@@ -119,6 +131,7 @@ def test_throughput_units_run_with_evidence(quick_runs):
     gates = {g["gate"] for g in read_json(os.path.join(rd.attempt_dir("r1-TC-HOLD-01-ch"), "gates.json"))}
     assert "G-06" in gates
     html = open(os.path.join(runs, "q1", "report", "index.html")).read()
+    assert "Quick mode:</b> Sweeps, holds and peaks labelled" in html and "ingest shortfall" in html
     for a in ('id="throughput"', "Saturation probe (SAT-PROBE)", "Read rate under ingest (TC-CON-05)",
               "Hold at the knee (TC-HOLD-01)", "SLO-free peak (TC-PEAK-01)", "why the sweep stopped"):
         assert a in html, a

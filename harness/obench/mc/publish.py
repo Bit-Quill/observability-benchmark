@@ -648,6 +648,7 @@ class Publisher:
                                                if p["current"] and not p["conductor"].get("ended")) or None})
             j["previous_runs"] = self.previous_runs(js, sjobs.get(jid), time.time()) or None
             j["reports"] = self.reports_of(js, sjobs.get(jid)) or None
+            j["quick_notes"] = (sjobs.get(jid) or {}).get("quick_notes") or None    # expected quick-mode readings
             jobs.append(j)
         spec = self.spec(status.get("campaign") or st.get("campaign"))
         sj = {j["id"]: j for j in spec.get("jobs", [])}

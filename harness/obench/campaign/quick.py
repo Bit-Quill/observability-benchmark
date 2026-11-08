@@ -317,6 +317,18 @@ def _poll(eng, job, js, lg, st, env):
         "warn" if bad else "info")
 
 
+# Notes shown with every quick report and on the dashboard: expected quick-mode readings that are not failures
+QUICK_NOTES = [
+    "Sweeps, holds and peaks labelled 'not saturated' are expected in quick mode: their steps stop at a fixed "
+    "300 req/s top step, well below what either system serves, so no step above the reading reaches a limit. "
+    "SAT-PROBE (tier S) shows where each system saturates. These readings are not scored and are not failures.",
+    "TC-CON-05 steps marked invalid by the ingest rule (achieved ingest more than the tolerance below its target) are "
+    "results, not harness errors, when the level's ingest shortfall is attributed to the system (every in-flight bulk "
+    "slot busy, sender CPU under 70%, failure mode F30). The unit stays done; its read rate counts only the valid "
+    "steps.",
+]
+
+
 def finish(eng, job, js, plan):
     reports = {}
     for tier in sorted({x["tier"] for x in js["parts"].values()}):
@@ -333,7 +345,7 @@ def finish(eng, job, js, plan):
                "partitions": [{k: x.get(k) for k in ("id", "stack", "stack_run", "conductor_run", "tests", "budget_s",
                                                      "started", "ended", "exit", "run_state", "report_s3")}
                               for x in parts],
-               "units": units, "counts": {}, "not_applicable": plan.doc.get("quick_na") or {}}
+               "units": units, "counts": {}, "not_applicable": plan.doc.get("quick_na") or {}, "notes": QUICK_NOTES}
         for u in units:
             rep["counts"][u["status"]] = rep["counts"].get(u["status"], 0) + 1
         d = eng.home / "www"

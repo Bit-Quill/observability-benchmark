@@ -24,14 +24,20 @@ PROC_ID_SPAN = 10**10           # each sender process writes its own row-id rang
 # docs at S, quick run 11) limits it more than ClickHouse JSONEachRow (0.12 s)
 PER_PROC_ROWS_S = {"os": 2000.0, "ch": 4000.0}
 MAX_PROCS = 48
+INFLIGHT = 4                    # bulks in flight per sender
 
 
 def _child(env, system, files, rows_per_s, batch_s, first_id, stop_ev, stats_path):
     """Sender process: the same loop as the in-process sender, stopped by an mp.Event; stats go to a JSON file."""
+    import resource
     st = Stream(env, system, source_files=files, batch_s=batch_s)
     st._next_id = first_id
     st._stop = stop_ev
+    t0 = time.monotonic()
     st._loop(rows_per_s)
+    ru = resource.getrusage(resource.RUSAGE_SELF)
+    st.stats["cpu_s"] = round(ru.ru_utime + ru.ru_stime, 2)
+    st.stats["wall_s"] = round(time.monotonic() - t0, 2)
     Path(stats_path).write_text(json.dumps({k: v for k, v in st.stats.items() if k != "markers"}))
 
 
@@ -41,7 +47,12 @@ class Stream:
         self.source_files = source_files or env.get("stream_source_files") or []
         self._stop = threading.Event()
         self.stats = {"batches": 0, "rows": 0, "errors": 0, "rejected": 0, "late_batches": 0, "markers": [],
-                      "batch_ms": [], "log": []}
+                      "batch_ms": [], "log": [], "took_ms": [], "slot_wait_ms": [], "build_ms": []}
+        # bulks a sender keeps in flight: the next batch is built and sent on schedule while earlier ones are still
+        # answered, so a slow answer (OS-OPT waits for its translog upload on every `_bulk`) does not slow the sender
+        self.inflight = max(1, int(env.get("stream_inflight", INFLIGHT)))
+        self._tl = threading.local()
+        self._lock = threading.Lock()
         self._next_id = int(env.get("stream_row_id_base", ROW_ID_BASE))
 
     # ---- row source
@@ -59,26 +70,34 @@ class Stream:
     def _send(self, docs_):
         from ..env import names
         nm = names(self.env)
-        t0 = time.monotonic()
+        tl = self._tl
+        took = None
         if self.system == "os":
             from ..backends.ppl import os_http
-            if getattr(self, "_http", None) is None:
-                self._http = os_http(self.env)
+            if getattr(tl, "http", None) is None:
+                tl.http = os_http(self.env)
             idx = nm["os_logs"]
             act = json.dumps({"index": {"_index": idx}})
-            body = "".join(act + "\n" + json.dumps(d, separators=(",", ":")) + "\n" for d in docs_)
-            code, j = self._http.json("POST", "/_bulk", body.encode(), ndjson=True, timeout_s=60)
+            body = "".join(act + "\n" + json.dumps(d, separators=(",", ":")) + "\n" for d in docs_).encode()
+            t0 = time.monotonic()
+            code, j = tl.http.json("POST", "/_bulk", body, ndjson=True, timeout_s=60)
             ok = code == 200 and not j.get("errors")
             rej = code == 429 or any(next(iter(i.values())).get("status") == 429 for i in j.get("items", []))
+            took = j.get("took")                     # the server's own time for the bulk
         else:
             from ..backends.chhttp import ChHttp
-            if getattr(self, "_ch", None) is None:
-                self._ch = ChHttp(self.env)
+            if getattr(tl, "ch", None) is None:
+                tl.ch = ChHttp(self.env)
             rows = "\n".join(json.dumps(_ch_row(d)) for d in docs_).encode()
-            st, c, _, _, _, err = self._ch.post(f"INSERT INTO {nm['ch_database']}.otel_logs FORMAT JSONEachRow",
-                                                params={"async_insert": 0}, data=rows, timeout_s=60)
+            t0 = time.monotonic()
+            st, c, _, _, _, err = tl.ch.post(f"INSERT INTO {nm['ch_database']}.otel_logs FORMAT JSONEachRow",
+                                             params={"async_insert": 0}, data=rows, timeout_s=60)
             ok, rej = (st == 200 and not err), (st == 503)
-        self.stats["batch_ms"].append(round((time.monotonic() - t0) * 1e3, 2))
+        ms = round((time.monotonic() - t0) * 1e3, 2)
+        with self._lock:
+            self.stats["batch_ms"].append(ms)
+            if took is not None:
+                self.stats["took_ms"].append(took)
         return ok, rej
 
     def _next_docs(self, it, n, ts_iso):
@@ -97,26 +116,49 @@ class Stream:
         except Exception as e:  # noqa: BLE001  reported by stop(); the unit fails on it
             self.stats["error"] = "%s: %s" % (type(e).__name__, str(e)[:500])
 
-    def _loop_inner(self, rows_per_s):
-        it = self._rows()
-        per = max(1, int(round(rows_per_s * self.batch_s)))
-        nxt = time.monotonic()
-        while not self._stop.is_set():
-            ts = _now_iso()
-            ok, rej = self._send(self._next_docs(it, per, ts))
+    def _post(self, docs_, per, sem):
+        try:
+            ok, rej = self._send(docs_)
+        except Exception as e:  # noqa: BLE001  a failed post is a failed write, counted
+            ok, rej = False, False
+            self.stats["post_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
+        finally:
+            sem.release()
+        with self._lock:
             self.stats["batches"] += 1
             self.stats["rows"] += per if ok else 0
             self.stats["errors"] += 0 if ok else 1
             self.stats["rejected"] += 1 if rej else 0
             # per batch: wall time at its end, rows written, error, rejected (TC-CON-05 judges each step by it)
             self.stats["log"].append((round(time.time(), 3), per if ok else 0, 0 if ok else 1, 1 if rej else 0))
-            nxt += self.batch_s
-            lag = time.monotonic() - nxt
-            if lag > self.batch_s:
-                self.stats["late_batches"] += 1
-                nxt = time.monotonic()
-            while not self._stop.is_set() and time.monotonic() < nxt:
-                self._stop.wait(min(0.05, nxt - time.monotonic()))
+
+    def _loop_inner(self, rows_per_s):
+        from concurrent.futures import ThreadPoolExecutor
+        it = self._rows()
+        per = max(1, int(round(rows_per_s * self.batch_s)))
+        sem = threading.Semaphore(self.inflight)
+        pool = ThreadPoolExecutor(self.inflight)
+        nxt = time.monotonic()
+        try:
+            while not self._stop.is_set():
+                ts = _now_iso()
+                b0 = time.monotonic()
+                docs_ = self._next_docs(it, per, ts)
+                b1 = time.monotonic()
+                sem.acquire()                  # every in-flight slot busy: the server answers slower than we send
+                b2 = time.monotonic()
+                self.stats["build_ms"].append(round((b1 - b0) * 1e3, 1))
+                self.stats["slot_wait_ms"].append(round((b2 - b1) * 1e3, 1))
+                pool.submit(self._post, docs_, per, sem)
+                nxt += self.batch_s
+                lag = time.monotonic() - nxt
+                if lag > self.batch_s:
+                    self.stats["late_batches"] += 1
+                    nxt = time.monotonic()
+                while not self._stop.is_set() and time.monotonic() < nxt:
+                    self._stop.wait(min(0.05, nxt - time.monotonic()))
+        finally:
+            pool.shutdown(wait=True)
 
     # ---- contract
     def start(self, target: str, rows_per_s: float, out_dir: str) -> None:
@@ -171,17 +213,37 @@ class Stream:
                     child = {"error": "stream process ended without stats (exit code %s)" % pr.exitcode}
                 for k in ("batches", "rows", "errors", "rejected", "late_batches"):
                     self.stats[k] += int(child.get(k) or 0)
-                self.stats["batch_ms"] += child.get("batch_ms") or []
-                self.stats["log"] += child.get("log") or []
+                for k in ("batch_ms", "log", "took_ms", "slot_wait_ms", "build_ms"):
+                    self.stats[k] += child.get(k) or []
+                self.stats["cpu_s"] = round(self.stats.get("cpu_s", 0.0) + float(child.get("cpu_s") or 0), 2)
+                self.stats["wall_s"] = max(self.stats.get("wall_s", 0.0), float(child.get("wall_s") or 0))
                 if child.get("error"):
                     self.stats["error"] = child["error"]
             self.stats["log"].sort()
             self.stats["procs"] = len(self._procs)
         bm = sorted(self.stats["batch_ms"])
-        out = {k: v for k, v in self.stats.items() if k != "batch_ms"}
+
+        def pct(v, q):
+            v = sorted(x for x in v if x is not None)
+            return v[min(len(v) - 1, int(q * len(v)))] if v else None
+        raw = ("batch_ms", "took_ms", "slot_wait_ms", "build_ms")
+        out = {k: v for k, v in self.stats.items() if k not in raw}
+        secs = round(time.time() - getattr(self, "t0", time.time()), 1)
+        # the senders' own evidence: their CPU, the client time of a bulk against the server's `took`, and how long a
+        # batch waited for a free in-flight slot (all slots busy = the server answers slower than the target rate)
         out.update({"system": self.system, "target": getattr(self, "target", None), "rows_per_s": getattr(
-            self, "rows_per_s", 0), "seconds": round(time.time() - getattr(self, "t0", time.time()), 1),
-            "batch_ms_p50": bm[len(bm) // 2] if bm else None, "batch_ms_max": bm[-1] if bm else None})
+            self, "rows_per_s", 0), "seconds": secs,
+            "batch_ms_p50": bm[len(bm) // 2] if bm else None, "batch_ms_max": bm[-1] if bm else None,
+            "batch_ms_p99": pct(bm, 0.99), "took_ms_p50": pct(self.stats["took_ms"], 0.5),
+            "took_ms_p99": pct(self.stats["took_ms"], 0.99), "slot_wait_ms_p50": pct(self.stats["slot_wait_ms"], 0.5),
+            "slot_wait_ms_p99": pct(self.stats["slot_wait_ms"], 0.99),
+            "slot_waits": sum(1 for x in self.stats["slot_wait_ms"] if x > 1.0),
+            "slot_wait_ms_max": max(self.stats["slot_wait_ms"], default=None),
+            "build_ms_p50": pct(self.stats["build_ms"], 0.5),
+            "build_ms_p99": pct(self.stats["build_ms"], 0.99), "inflight_per_sender": self.inflight,
+            "sender_cpu_pct_mean": round(100.0 * self.stats.get("cpu_s", 0.0) / max(1e-9, secs) /
+                                         max(1, len(getattr(self, "_procs", []) or [1])), 1)
+            if self.stats.get("cpu_s") else None})
         if getattr(self, "out_dir", None):
             Path(self.out_dir).mkdir(parents=True, exist_ok=True)
             Path(self.out_dir, f"stream-{self.system}.json").write_text(json.dumps(out, indent=1))
