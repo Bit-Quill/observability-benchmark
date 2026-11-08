@@ -152,6 +152,7 @@ def main(argv=None) -> int:
     p.add_argument("unit")
     p.add_argument("--env", default=None)
     p.add_argument("--runs", default=None)
+    p.add_argument("--reason", default=None, help="label the earlier attempts superseded, with this reason")
     for name in ("stop", "report", "live"):
         p = sub.add_parser(name)
         p.add_argument("run_id")
@@ -193,7 +194,7 @@ def main(argv=None) -> int:
         return 0 if res["state"] in ("archived", "reported", "done") else 3
     if a.cmd == "rerun":
         from . import conductor
-        res = conductor.rerun(runs, a.run_id, a.unit, env=load_env(a.env) if a.env else None)
+        res = conductor.rerun(runs, a.run_id, a.unit, env=load_env(a.env) if a.env else None, reason=a.reason)
         print(json.dumps(res))
         return 0 if res.get("status") == "done" else 3
     if a.cmd == "stop":

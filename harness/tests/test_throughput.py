@@ -166,9 +166,13 @@ def test_spec_post_plan_applies_to_scored_round_kinds():
     by = {j.id: j for j in sp.jobs}
     for jid in ("repro", "t1-r1", "t1-r2"):
         assert by[jid].post_plan == "plans/throughput.yaml", jid
-    # D-78: the T0 rounds run the reduced M-core plan, which holds its throughput tests itself (no post-plan)
-    for jid in ("rehearsal", "sweep", "tune", "t0-r1", "t0-r2", "t0-r3"):
+    # D-78: the T0 rounds run the reduced M-core plan, which holds its throughput tests itself; D-79: their post-plan
+    # reruns those tests with the knee search, gated by an operator signal, and their stacks stay
+    for jid in ("rehearsal", "sweep", "tune"):
         assert by[jid].post_plan is None, jid
-    assert by["t0-r2"].plan == "plans/m-core-q.yaml" and by["t0-r2"].estimate_h == 7
+    for jid in ("t0-r1", "t0-r2", "t0-r3"):
+        assert by[jid].post_plan == "plans/m-core-q-d79.yaml" and not by[jid].teardown, jid
+        assert by[jid].params == {"post_plan_signal": "d79-go-" + jid, "post_plan_code": True}
+    assert by["t0-r2"].plan == "plans/m-core-q.yaml" and by["t0-r2"].estimate_h == 7 + 4
     assert by["t1-r1"].estimate_h == 14 + 4
     assert json.dumps(sp.doc["post_plan"])

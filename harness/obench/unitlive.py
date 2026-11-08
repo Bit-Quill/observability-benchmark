@@ -24,7 +24,8 @@ import time
 AMBIGUOUS = (0, 502, 503, 504)
 WINDOW_S = 60.0
 FIELDS = ("rows_done", "rows_total", "rows_per_s_60s", "requests_done", "requests_planned", "errors", "retries",
-          "ambiguous", "p50_ms_60s", "p95_ms_60s", "p99_ms_60s", "client_cpu_pct", "lag_p99_ms")
+          "ambiguous", "p50_ms_60s", "p95_ms_60s", "p99_ms_60s", "client_cpu_pct", "lag_p99_ms",
+          "step", "offered_rps", "step_ok", "step_errors", "last_step")
 
 
 def empty() -> dict:
@@ -139,6 +140,8 @@ class UnitLive:
         self.rq, self.clock, self.ad = rq, clock, ad
         self.planned = None
         self.rows_total = None
+        self.step = None            # the open-loop step running now (D-79)
+        self.last_step = None       # the reading of the step that ended last
         self.lock = threading.Lock()
         self._load = None
         self._seen = 0
@@ -150,6 +153,40 @@ class UnitLive:
     def add_planned(self, n: int) -> None:
         with self.lock:
             self.planned = (self.planned or 0) + int(n)
+
+    def step_begin(self, name: str, offered_rps: float) -> None:
+        """An open-loop step starts (D-79: its label and offered rate go to progress.json)."""
+        with self.lock:
+            self.step = {"step": name, "offered_rps": round(float(offered_rps), 3), "from_row": self._rq_n()}
+
+    def step_end(self, rec: dict) -> None:
+        """An open-loop step ended: its reading stays visible as the last step until the next one ends."""
+        with self.lock:
+            self.last_step = {k: rec.get(k) for k in ("step", "offered_rps", "achieved_rps", "ok", "sent", "p99_ms",
+                                                      "error_rate", "inflight_cap_full", "search")}
+            self.step = None
+
+    def _rq_n(self) -> int:
+        return self.rq.n_rows if self.rq is not None else 0
+
+    def _step_counts(self, c: dict) -> None:
+        st, ls = getattr(self, "step", None), getattr(self, "last_step", None)
+        c["last_step"] = ls
+        if not st:
+            return
+        rq = self.rq
+        if rq is not None:
+            n = rq.n_rows
+            for r in rq.iter_from(st["from_row"]):     # only the records since the last read (cursor in from_row)
+                if st["from_row"] >= n:
+                    break
+                st["from_row"] += 1
+                if r.get("step") != st["step"] or r.get("purpose") == "warmup":
+                    continue
+                st["ok" if r.get("status") == "ok" else "err"] = st.get("ok" if r.get("status") == "ok" else
+                                                                        "err", 0) + 1
+        c.update(step=st["step"], offered_rps=st["offered_rps"], step_ok=st.get("ok", 0),
+                 step_errors=st.get("err", 0))
 
     def load(self, rows_total: int | None, root: str | None = None) -> None:
         """A load starts: its records are under `root` (default <attempt>/load)."""
@@ -170,6 +207,7 @@ class UnitLive:
             c["client_cpu_pct"] = max(cpu) if cpu else self._cpu.read()
             return c
         c["client_cpu_pct"] = self._cpu.read()
+        self._step_counts(c)
         rq = self.rq
         if rq is None:
             return c

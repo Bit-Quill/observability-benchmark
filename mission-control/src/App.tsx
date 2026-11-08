@@ -124,6 +124,8 @@ function Running({ jobs, now, pollS, onPick }: { jobs: Doc[]; now: number; pollS
             {c.p50_ms_60s !== undefined && c.p50_ms_60s !== null ? <span title="interim, last 60 s"><span className="k">p50/p95/p99 (interim)</span>{num(c.p50_ms_60s, 1)}/{num(c.p95_ms_60s, 1)}/{num(c.p99_ms_60s, 1)} ms</span> : null}
             {p && <span><span className="k">err/retry/ambig</span>{c.errors ?? "-"}/{c.retries ?? "-"}/{c.ambiguous ?? "-"}</span>}
             {p && <span><span className="k">client CPU</span>{num(c.client_cpu_pct, 0)}% <span className="k">lag p99</span>{num(c.lag_p99_ms, 1)} ms</span>}
+            {c.step ? <span title="the open-loop step running now (D-79): OK and error answers of this step so far, interim p99 over the last 60 s"><span className="k">step</span>{c.step} at {num(c.offered_rps, 1)} req/s offered: {num(c.step_ok)} OK, {num(c.step_errors)} errors{c.p99_ms_60s !== undefined && c.p99_ms_60s !== null ? `, p99 ${num(c.p99_ms_60s, 0)} ms (interim)` : ""}</span> : null}
+            {p && !c.step && c.last_step?.step ? <span className="k" title="the last open-loop step that ended">last step {c.last_step.step}: {num(c.last_step.achieved_rps, 1)} req/s OK, p99 {num(c.last_step.p99_ms, 0)} ms</span> : null}
             {!p && (j.current_detail ? <span title="the domain's searchable documents and the load's total, from CloudWatch and the dataset manifest">load: {j.current_detail}</span> : <span className="k">no progress file for this unit yet</span>)}
             <span className={st ? "warn" : "k"} title={utc(as)}>{st ? `stale since ${van(st)}` : `as of ${van(as)}`}</span>
           </div>

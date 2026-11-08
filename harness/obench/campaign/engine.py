@@ -1460,11 +1460,21 @@ class Engine:
             return self.finish_sweep(job, js, env)
         cr = js["conductor_run"]
         r = self.ssh(env, "cat ~/runs/%s.done 2>/dev/null; echo ---; cat ~/runs/%s/state.json 2>/dev/null; "
-                          "echo ---; pgrep -f 'run-%s.sh' > /dev/null && echo ALIVE" % (cr, cr, job.id))
+                          "echo ---; pgrep -f 'run-%s.sh' > /dev/null && echo ALIVE; echo ---; "
+                          "cat ~/runs/%s/progress.json 2>/dev/null" % (cr, cr, job.id, cr))
         if r.returncode != 0:
             return self.count_unreachable(job, js)
         js["unreachable"] = 0
-        done, sj, alive = (r.stdout.split("---\n") + ["", "", ""])[:3]
+        done, sj, alive, pj = (r.stdout.split("---\n") + ["", "", "", ""])[:4]
+        try:
+            pg = json.loads(pj) if pj.strip() else None
+        except ValueError:
+            pg = None
+        # D-79: the conductor's progress.json (step label, offered rate, OK and error counts, interim p99 of the
+        # running unit), for Mission Control's running line
+        js["progress"] = {k: pg.get(k) for k in ("written_at", "state", "step", "unit", "units_running", "counters",
+                                                  "counters_source", "budget_s", "eta_unit_at", "interim")} \
+            if isinstance(pg, dict) else None
         st = None
         try:
             st = json.loads(sj) if sj.strip() else None
@@ -1478,7 +1488,7 @@ class Engine:
             return
         if st and st.get("state") in ("archived", "reported"):
             if job.post_plan and not js.get("post"):
-                return self.start_post_plan(job, js, env)
+                return self.post_plan_gate(job, js, env)
             if js.get("post"):
                 js["post"].update(ended=iso(), state=st.get("state"))
                 self.event(job.id, "post_plan_finished", "%s: post-plan %s %s" % (
@@ -1487,6 +1497,47 @@ class Engine:
             self.set_phase(job.id, "archiving", "conductor %s" % st.get("state"))
             return
         return self.conductor_stopped(job, js, env, st or {}, "conductor ended: %s" % done.strip())
+
+    def post_plan_gate(self, job, js, env):
+        """D-79: before the post-plan starts, optionally wait for the operator signal `params.post_plan_signal`
+        (`<name>` or `<name>@<tag>`), then, with `params.post_plan_code`, install the engine's current code tree on
+        both clients (code only: the loaded data and the datasets stay) and check its tree hash there. The job stays
+        `running` meanwhile; its stack is not touched otherwise."""
+        sig = job.params.get("post_plan_signal")
+        if sig and not any(s == sig or s.startswith(sig + "@") for s in self.state["signals"]):
+            note = "main plan done; the post-plan waits for the operator signal %s" % sig
+            if js.get("note") != note:
+                js["note"] = note
+                self.event(job.id, "post_plan_waiting", "%s: %s" % (js["run"], note))
+            return
+        if job.params.get("post_plan_code"):
+            tb, h, n = self.code_tarball()
+            pc = js.get("post_code") or {}
+            if pc.get("hash") != h:
+                cli_b = env["clients"][1]["private_dns"] if len(env["clients"]) > 1 else ""
+                sp = self.home / "stacks" / js["run"] / "code.sh"
+                sp.write_text(CODE_SCRIPT.format(tb=tb.name, hash=h, tag=h[:16], cli_b=cli_b))
+                self.ssh(env, "mkdir -p ~/camp && rm -f ~/camp/code-%s.done" % h[:16])
+                for local, remote_p in ((str(tb), "camp/" + tb.name), (str(sp), "camp/code.sh")):
+                    r = self.scp_to(env, local, remote_p)
+                    if r.returncode != 0:
+                        raise RuntimeError("scp %s: %s" % (local, r.stderr[-300:]))
+                self.ssh(env, "nohup bash ~/camp/code.sh > /dev/null 2>&1 < /dev/null &", timeout=30)
+                js["post_code"] = {"hash": h, "files": n, "started": iso()}
+                js["note"] = "installing code %s on both clients for the post-plan" % h[:12]
+                self.event(job.id, "post_plan_code", "%s: code %s installing on both clients" % (js["run"], h[:12]))
+                return
+            r = self.ssh(env, "cat ~/camp/code-%s.done 2>/dev/null" % h[:16])
+            if "CODE=fail" in r.stdout:
+                self.set_phase(job.id, "halted", "post-plan code install: " + r.stdout[-400:])
+                self.event(job.id, "halted", "%s: post-plan code install failed: %s" % (js["run"], r.stdout[-300:]),
+                           "alert")
+                return
+            if "CODE=ok" not in r.stdout:
+                return
+            js["post_code"]["done"] = iso()
+            js["code_hash"] = h
+        return self.start_post_plan(job, js, env)
 
     def start_post_plan(self, job, js, env):
         """The job's plan has finished: run its post-plan (D-71) as a second conductor run on the same stack and
@@ -1713,6 +1764,30 @@ $PY -m obench.campaign.dropattempt --env ~/run/env-run.json --run-id $CR --round
 mv ~/runs/$CR ~/runs/$CR.aborted-{n}
 echo "ABORT=ok archived {archive}" > ~/camp/abort-{job}-{n}.done
 }} >> ~/camp/abort-{job}-{n}.log 2>&1
+""".replace("{intra}", INTRA_OPTS)
+
+CODE_SCRIPT = """#!/bin/bash
+# Code-only install on both clients (written by the campaign engine before a post-plan, D-79): untar the code tree,
+# check its tree hash on client A, copy it to client B and check it there. Data and run env stay. Done file
+# ~/camp/code-{tag}.done (CODE=ok|fail).
+set -uo pipefail
+B={cli_b}
+O="{intra}"
+D=~/camp/code-{tag}.done
+fail() {{ echo "CODE=fail $*" > $D; exit 1; }}
+{{
+date -u +%FT%TZ
+mkdir -p ~/obench.new && rm -rf ~/obench.new/* && tar -xzf ~/camp/{tb} -C ~/obench.new || fail untar
+rsync -a --delete --exclude __pycache__ ~/obench.new/ ~/obench/ || fail rsync-local
+HA=$(python3 ~/obench/tools/treehash.py ~/obench | cut -d' ' -f1)
+[ "$HA" = "{hash}" ] || fail "tree hash cli-a $HA != {hash}"
+if [ -n "$B" ]; then
+  rsync -a --delete --exclude __pycache__ -e "ssh $O" ~/obench/ ubuntu@$B:obench/ || fail push-code
+  HB=$(ssh $O ubuntu@$B "python3 /home/ubuntu/obench/tools/treehash.py /home/ubuntu/obench" | cut -d' ' -f1)
+  [ "$HB" = "{hash}" ] || fail "tree hash cli-b $HB != {hash}"
+fi
+echo "CODE=ok code $HA" > $D
+}} >> ~/camp/code.log 2>&1
 """.replace("{intra}", INTRA_OPTS)
 
 RUN_WRAPPER = """#!/bin/bash

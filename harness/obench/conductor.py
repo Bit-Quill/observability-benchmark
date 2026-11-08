@@ -165,8 +165,17 @@ class Conductor:
     def run_unit(self, step, system: str, unit: str) -> dict:
         env = self.lane_env("both" if system == "both" else system, step.round)
         client = client_for(self.env, step.round, system) if system != "both" else None
-        ad = self.run.new_attempt(unit, {"test": step.test.id, "round": step.round, "system": system,
-                                         "client": client, "prereq": step.prereq})
+        info = {"test": step.test.id, "round": step.round, "system": system, "client": client, "prereq": step.prereq}
+        rf = self.env.get("results_from")
+        if rf and os.path.isdir(rf):
+            # D-79: a post-plan unit that the round ran too supersedes the round's attempts (kept there and in the
+            # round's archive, labelled here)
+            src = RunDir(os.path.dirname(rf.rstrip("/")), os.path.basename(rf.rstrip("/")))
+            prev = [a.get("attempt") for a in src.attempts(unit)] if os.path.exists(src.p(unit, "manifest.json")) \
+                else []
+            if prev:
+                info["supersedes"] = {"run": src.id, "unit": unit, "attempts": prev, "label": "superseded"}
+        ad = self.run.new_attempt(unit, info)
         budget, limit = self.unit_budget(step)
         with self.lock:
             self.running[unit] = {"started": now_iso(), "t0": time.time(), "budget_s": budget, "step": step.key,
@@ -538,8 +547,12 @@ def run(plan, cat, env, sel: Selection, runs_dir: str, run_id: str | None = None
     return {"run_id": run_id, "state": st["state"], "path": rd.path, "halted": st.get("halted")}
 
 
-def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None) -> dict:
-    """New attempt of one unit (the old attempt stays); gates are re-evaluated and the report rebuilt."""
+def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason: str | None = None) -> dict:
+    """New attempt of one unit (the old attempt stays); gates are re-evaluated and the report rebuilt. With `reason`
+    the attempts before the new one are labelled superseded (kept in the run folder and the archive). The run's state
+    is updated under a file lock, so reruns of the two systems' units can run at the same time. The run folder is
+    archived again when the env has an archive command."""
+    import fcntl
     from . import catalog as catalog_mod, plan as plan_mod
     from .cli import executor_types, load_env
     rd = RunDir(runs_dir, run_id)
@@ -560,22 +573,34 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None) -> dic
             target = s
     if target is None:
         raise KeyError("unit %s is not part of run %s" % (unit, run_id))
+    if reason:
+        um = rd.unit_manifest(unit)
+        for a in um["attempts"]:
+            a.setdefault("superseded", {"label": "superseded", "reason": str(reason)[:300], "at": now_iso()})
+        write_json(rd.p(unit, "manifest.json"), um)
     c = Conductor(plan, cat, env, rd, sel)
     system = unit.rsplit("-", 1)[1]
     r = c.run_unit(target, system, unit)
-    st = rd.state()
-    for rec in st.get("steps", []):
-        if unit in rec.get("units", []):
-            rec.setdefault("reruns", []).append({"unit": unit, "status": r["status"], "at": now_iso()})
-            res = [x for x in (rec.get("units_result") or []) if x.get("unit") != unit] + [r]
-            rec["units_result"] = res
-            sts = {x["status"] for x in res}
-            if len(res) >= len(rec.get("units", [])):
-                rec["status"] = "done" if sts <= {"done"} else ("skipped" if sts <= {"skipped", "done"} else "invalid")
-    rd.save_state(st)
-    try:
-        from .report import build as report_build
-        report_build.build(rd.path)
-    except Exception as e:  # noqa: BLE001
-        r["report_error"] = str(e)
+    with open(rd.p("state.lock"), "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        st = rd.state()
+        for rec in st.get("steps", []):
+            if unit in rec.get("units", []):
+                rec.setdefault("reruns", []).append({"unit": unit, "status": r["status"], "at": now_iso(),
+                                                     **({"reason": str(reason)[:300]} if reason else {})})
+                res = [x for x in (rec.get("units_result") or []) if x.get("unit") != unit] + [r]
+                rec["units_result"] = res
+                sts = {x["status"] for x in res}
+                if len(res) >= len(rec.get("units", [])):
+                    rec["status"] = "done" if sts <= {"done"} else ("skipped" if sts <= {"skipped", "done"} else
+                                                                    "invalid")
+        rd.save_state(st)
+        try:
+            from .report import build as report_build
+            report_build.build(rd.path)
+        except Exception as e:  # noqa: BLE001
+            r["report_error"] = str(e)
+        st.setdefault("archive", {})
+        c.archive(st, "rerun-" + unit)
+        rd.save_state(st)
     return r

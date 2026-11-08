@@ -65,6 +65,9 @@ def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
     items = poisson_items(ctx, weights, rate, meas, warm, rc, step, ctx.seed("arrivals", step, seed_salt))
     shift = len(ctx.rq.rows)
     n = procs_for(rate, p)
+    live = getattr(ctx, "live", None)
+    if live is not None and hasattr(live, "step_begin"):
+        live.step_begin(step, rate)
     info = run_open_loop_mp(ctx, be, items, float(p.get("timeout_s", 30)), int(p.get("workers", 256)), warm + meas, n)
     rows = ctx.rq.rows[shift:]
     s = step_stats(rows, step, meas)
@@ -81,6 +84,8 @@ def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
              **slot_stats(info),
              t0_wall=(min(r["t_sched_ns"] for r in meas_rows) / 1e9 - off) if meas_rows else None,
              t1_wall=(max(r["t_end_ns"] for r in meas_rows) / 1e9 - off) if meas_rows else None)
+    if live is not None and hasattr(live, "step_end"):
+        live.step_end(s)
     return s
 
 

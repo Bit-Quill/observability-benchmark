@@ -28,6 +28,15 @@ D77_TEXT = ("Every throughput test (SAT-PROBE, TC-CON-01..05, TC-PEAK-01) ramps 
             "minutes, or the rate the driver processes can offer), or when the verdict is anything but saturated. "
             "TC-HOLD-01 holds at a knee and fails when that knee failed. A failed unit keeps its measurements and is "
             "listed with its reason; it is not scored.")
+D79_TEXT = ("Knee search (D-79). A sweep (TC-CON-01..05) climbs its planned steps (percent of the capacity estimate "
+            "from the serial medians) and stops after 2 saturated steps in a row. When the lowest planned step is "
+            "already saturated, it steps down instead, halving the rate until a step meets every limit; it fails "
+            "after 6 steps down or below 1 req/s. When no planned step saturates, the D-77 ramp continues. It then "
+            "bisects between the last good step and the first saturated step until they are within 10% (at most 3 "
+            "steps), and confirms the knee with the knee repeats. TC-HOLD-01 holds at that knee. TC-PEAK-01 starts "
+            "at the sweep's first saturated step and reads OK answers only. OpenSearch requests are signed (SigV4) "
+            "just before they are sent, after they get an in-flight slot, so a request that waited longer than the "
+            "signature's 5-minute validity is not rejected as expired; the wait still counts in the latency.")
 
 
 def ramp_rows(tid, sy, part, v) -> list:
@@ -617,7 +626,8 @@ class Report:
             self.panels.append(self._test_panel(tid, typ))
         self.add("method", "How this was measured", "<h3>Validity gate G-06 and the backpressure rule</h3><p>%s</p>"
                  "<h3>Throughput tests ramp until saturation (D-77)</h3><p>%s</p>"
-                 % (escape(G06_TEXT), escape(D77_TEXT)) + "".join(out))
+                 "<h3>Knee search, hold and peak (D-79)</h3><p>%s</p>"
+                 % (escape(G06_TEXT), escape(D77_TEXT), escape(D79_TEXT)) + "".join(out))
 
     def _test_panel(self, tid, typ):
         m = self.m

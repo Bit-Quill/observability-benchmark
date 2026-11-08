@@ -150,6 +150,30 @@ def serial_summary(res: dict) -> dict:
     return out
 
 
+def sweep_detail(pg) -> str | None:
+    """D-79: the running open-loop step of a round from its conductor's progress.json, for the running line:
+    `<unit>: step <label> at <rate> req/s offered, <ok> OK, <errors> errors, p99 <ms> ms (interim, last 60 s)`,
+    then the step that ended last. None without a step."""
+    if not isinstance(pg, dict):
+        return None
+    c = pg.get("counters") or {}
+    ls = c.get("last_step") or {}
+    parts = []
+    if c.get("step"):
+        p99 = c.get("p99_ms_60s")
+        parts.append("step %s at %.1f req/s offered, %s OK, %s errors, %s" % (
+            c["step"], float(c.get("offered_rps") or 0), c.get("step_ok", 0), c.get("step_errors", 0),
+            "p99 %.0f ms (interim, last 60 s)" % p99 if p99 is not None else "no answer in the last 60 s yet"))
+    if ls.get("step"):
+        parts.append("last step %s: %.1f of %.1f req/s OK, p99 %s, errors %.1f%%" % (
+            ls["step"], float(ls.get("achieved_rps") or 0), float(ls.get("offered_rps") or 0),
+            "%.0f ms" % ls["p99_ms"] if isinstance(ls.get("p99_ms"), (int, float)) and ls["p99_ms"] == ls["p99_ms"]
+            else "n/a", 100.0 * float(ls.get("error_rate") or 0)))
+    if not parts:
+        return None
+    return "%s: %s" % (pg.get("unit") or pg.get("step") or "-", "; ".join(parts))
+
+
 class Publisher:
     def __init__(self, bindings: str, bucket: str, out: str | None = None, region: str | None = None,
                  explain_static: str | None = None, entry: dict | None = None, prefix: str = "data/"):
@@ -831,7 +855,7 @@ class Publisher:
             except Exception:  # noqa: BLE001  no measured progress: the plan estimate stands
                 m = None
             t, basis = cstatus.eta(v, js, now, etas, measured=m)
-            j["current_detail"] = m.get("basis") if m else None
+            j["current_detail"] = m.get("basis") if m else sweep_detail(js.get("progress"))
             etas[j["id"]] = (t, basis)
             j["eta_utc"] = iso(t) if t else None
             j["eta_basis"] = basis

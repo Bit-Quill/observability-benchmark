@@ -215,3 +215,48 @@ def test_peak_starts_at_the_first_saturated_step_and_counts_ok_only(monkeypatch)
     assert pk["peak"]["achieved_rps"] == pytest.approx(max(s["achieved_rps"] for s in pk["steps"]))
     assert pk["peak"]["achieved_rps"] < max(s["sent_rps"] for s in pk["steps"])
     assert pk["ramp"]["stop"] == "saturated"
+
+
+# ------------------------------------------------------------------------------------------------ live progress
+def test_live_counters_carry_the_running_step():
+    from obench.rundir import Requests
+    from obench.unitlive import UnitLive
+    rq = Requests("cli-a")
+    lv = UnitLive(rq, None, None)
+    lv.step_begin("5%", 10.52)
+    now = __import__("time").monotonic_ns()
+    rq.extend([{"query_id": "q%d" % i, "qid": "Q", "purpose": "w" if i else "warmup", "iter": 0, "literal_key": "",
+                "step": "5%", "stream": "", "t_sched_ns": now, "t_start_ns": now, "t_end_ns": now,
+                "latency_ms": 10.0, "latency_corr_ms": 12.0, "status": "ok" if i % 3 else "error", "http_status": 200,
+                "n_rows": 1, "n_bytes": 1, "error": None, "server_query_id": None, "client": "cli-a"}
+               for i in range(7)])
+    c = lv.snapshot()
+    assert c["step"] == "5%" and c["offered_rps"] == 10.52
+    assert c["step_ok"] == 4 and c["step_errors"] == 2          # the warm-up request is not counted
+    assert lv.snapshot()["step_ok"] == 4                       # counted once (cursor)
+    lv.step_end({"step": "5%", "offered_rps": 10.52, "achieved_rps": 9.9, "p99_ms": 1500.0, "error_rate": 0.0})
+    c = lv.snapshot()
+    assert c["step"] is None and c["last_step"]["step"] == "5%"
+
+
+def test_mission_control_sweep_detail():
+    from obench.mc.publish import sweep_detail
+    pg = {"unit": "r1-TC-CON-04-os", "counters": {"step": "7.07%", "offered_rps": 14.88, "step_ok": 2100,
+                                                    "step_errors": 3, "p99_ms_60s": 2571.0,
+                                                    "last_step": {"step": "5%", "offered_rps": 10.52,
+                                                                  "achieved_rps": 10.4, "p99_ms": 1285.0,
+                                                                  "error_rate": 0.0}}}
+    d = sweep_detail(pg)
+    assert d.startswith("r1-TC-CON-04-os: step 7.07% at 14.9 req/s offered, 2100 OK, 3 errors, p99 2571 ms")
+    assert "last step 5%: 10.4 of 10.5 req/s OK, p99 1285 ms" in d
+    assert sweep_detail({"counters": {}}) is None and sweep_detail(None) is None
+
+
+def test_d79_plan_reruns_the_three_throughput_units():
+    import os
+    from obench import catalog
+    from obench.cli import load_plan
+    from obench.select import Selection, build_steps
+    plan, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", "m-core-q-d79.yaml"))
+    keys = [s.key for s in build_steps(plan, Selection.from_args(round_index=2, reuse_load=True))]
+    assert keys == ["r2-TC-CON-04", "r2-TC-HOLD-01", "r2-TC-PEAK-01"]
