@@ -26,8 +26,9 @@ def _full_scope_spec() -> Path:
     txt = SPEC_LIVE.read_text()
     for r, est in (("1", 20), ("2", 17), ("3", 20)):
         txt = re.sub(r"(id: t0-r%s, kind: round, stack: [CDE], )plan: plans/m-core-q.yaml(, round: %s, loader_from: "
-                     r"\[sweep, sweep-pb\], )estimate_h: 7,\n\s+post_plan: null\}" % (r, r),
-                     r"\1plan: plans/headline-T0.yaml\2estimate_h: %d}" % est, txt)
+                     r"\[sweep, sweep-pb\],)\n\s+estimate_h: 7, post_plan: plans/m-core-q-d79.yaml, teardown: false,"
+                     r"\n\s+params: \{[^}]*\}\}" % (r, r),
+                     r"\1plan: plans/headline-T0.yaml\2 estimate_h: %d}" % est, txt)
     assert "plan: plans/m-core-q" not in txt
     d = Path(tempfile.mkdtemp(prefix="obench-spec-")) / "campaigns"
     d.mkdir()
@@ -498,3 +499,56 @@ def test_state_survives_restart(eng):
     out = build(e2)
     assert {x["id"] for x in out["jobs"]} >= {"rehearsal", "sweep", "t0-r1", "t0-r2", "t0-r3", "repro"}
     assert (e2.home / "www" / "index.html").exists()
+
+
+def test_d79_post_plan_waits_for_its_signal_installs_code_then_reruns(tmp_path):
+    """The live spec (D-79): after the M-core plan, t0-r1 waits for d79-go-t0-r1, installs the engine's code tree on
+    both clients (code only), then runs plans/m-core-q-d79.yaml on the same load; its stack stays afterwards."""
+    e = FakeEngine(str(SPEC_LIVE), eng_fixture_bindings(tmp_path), log=lambda m: None)
+    j = _to_running(e, "t0-r1")
+    js = e.state["jobs"]["t0-r1"]
+    st = json.dumps({"state": "archived", "steps": []})
+    pg = json.dumps({"written_at": "2026-11-09T00:00:00Z", "unit": "r1-TC-CON-04-os", "counters": {
+        "step": "5%", "offered_rps": 10.5, "step_ok": 120, "step_errors": 0, "p99_ms_60s": 1500.0}})
+    e.remote = {"cat ~/runs/": "EXIT=0\n---\n%s\n---\n---\n%s\n" % (st, pg)}
+    e.step(j)
+    assert js["phase"] == "running" and not js.get("post") and "d79-go-t0-r1" in js["note"]
+    assert js["progress"]["counters"]["step"] == "5%"
+    e.step(j)
+    assert not js.get("post")                                   # still waiting: no signal
+    e.state["signals"]["d79-go-t0-r1@x"] = eng_mod.iso()
+    e.step(j)
+    assert js["post_code"]["hash"] and not js.get("post")       # code install started
+    sh = (e.home / "stacks" / js["run"] / "code.sh").read_text()
+    assert "treehash.py" in sh and "CODE=ok" in sh and "prepare" not in sh
+    e.remote = {"code-": "CODE=ok code x", "cat ~/runs/": "EXIT=0\n---\n%s\n---\n" % st}
+    e.step(j)
+    assert js["post"]["plan"] == "plans/m-core-q-d79.yaml" and js["code_hash"] == js["post_code"]["hash"]
+    run_sh = (e.home / "stacks" / js["run"] / "run-t0-r1.sh").read_text()
+    assert "--plan ../plans/m-core-q-d79.yaml --round-index 1 --reuse-load --results-from %s" % js["post"]["after"] \
+        in run_sh
+    for _ in range(3):
+        e.step(j)
+    assert js["phase"] == "done" and "stack kept" in str(e.state["events"][-1]["text"])
+    assert not (e.state["stacks"].get(js["run"]) or {}).get("down")
+
+
+def eng_fixture_bindings(tmp_path):
+    p = tmp_path / "b.yaml"
+    if p.exists():
+        return str(p)
+    home = tmp_path / "home"
+    b = {"campaign_id": "t", "home": str(home), "src": str(ROOT), "key_dir": str(tmp_path / "keys"),
+         "mirror": "s3://m/runs/c/", "ssh_cidrs": ["198.51.100.9/32"],
+         "accounts": {"a": {"account_id": "1", "profile": None, "bucket": "b1", "data_bucket": "d1", "subnet": "s1"},
+                      "b": {"account_id": "2", "profile": "pb", "bucket": "b2", "data_bucket": "d2", "subnet": "s2"}},
+         "stacks": {"A": {"run_id": "ra", "account": "a"}, "B": {"run_id": "rb", "account": "a", "existing": True},
+                    "C": {"run_id": "rc", "prefer": ["b", "a"]}, "D": {"run_id": "rd", "prefer": ["b", "a"]},
+                    "E": {"run_id": "re", "prefer": ["b", "a"]}, "R": {"run_id": "rr"},
+                    "T1a": {"run_id": "rt1"}, "T1b": {"run_id": "rt2"}}}
+    p.write_text(yaml.safe_dump(b))
+    for r in ("ra", "rb"):
+        q = home / "stacks" / r / "env.json"
+        q.parent.mkdir(parents=True, exist_ok=True)
+        q.write_text(json.dumps(fake_env(r)))
+    return str(p)

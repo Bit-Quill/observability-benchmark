@@ -93,6 +93,11 @@ def test_rerun_keeps_old_attempt(smoke_run):
     html = open(rd.p("report", "index.html")).read()
     assert "r1-TC-SER-01-ch" in html.split('id="reruns"')[1]
     assert cli.main(["rerun", "smoke1", "r1-TC-STO-01-os", "--runs", runs]) == 0
+    # D-79: --reason labels the earlier attempts superseded (they stay)
+    assert cli.main(["rerun", "smoke1", "r1-TC-STO-01-os", "--runs", runs, "--reason", "D-79 knee search"]) == 0
+    at = rd.attempts("r1-TC-STO-01-os")
+    assert [a["attempt"] for a in at] == [1, 2, 3] and all(a["superseded"]["label"] == "superseded" for a in at[:2])
+    assert "superseded" not in at[2] and os.path.isdir(rd.p("r1-TC-STO-01-os", "a1"))
 
 
 def test_live_and_watch(smoke_run):
