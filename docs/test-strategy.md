@@ -107,7 +107,7 @@ prevents it here.
 | F10 | JIT and cache warm-up continue past the first few executions | 10 recorded warm-up executions per query; the warm-up curve is reported (TC-SER-01) |
 | F11 | Two identical back-to-back passes differ by several percent | A/A check (TC-AA-01); its drift feeds the tie rule; extra round on high variance |
 | F12 | Closed-loop load hides queueing delay | open-loop arrivals (D-23) |
-| F13 | The client, not the system, is the limit | client CPU and scheduler-lag gates; clients sized for their sustained network baseline (G-06, D-10) |
+| F13 | The client, not the system, is the limit | client CPU and scheduler-lag gates; clients sized for their sustained network baseline (G-06, D-10); a step with every in-flight slot taken is judged on the driver's own lag, and its slot wait is reported as system backpressure (D-76) |
 | F14 | Latency at very low request rates is higher than at moderate rates | driver floor measured (TC-CAL-01); every sweep step published |
 | F15 | Server-reported time leaves out client-visible time | client round trip only (D-21) |
 | F16 | Response compression costs differ by client | uncompressed responses on both |
