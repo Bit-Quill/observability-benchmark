@@ -36,7 +36,8 @@ def run_compat(ctx) -> dict:
             ev = {"status": "pass" if pre["G-16"] else "fail", "pre_recorded": True,
                   "evidence": ctx.env.get("g16_evidence"), "detail": ctx.env.get("g16_detail", "")}
         else:
-            ev = backends.run_qualify(ctx.env, gate, ctx.system, {"round": ctx.round}, ctx.ad)
+            ev = backends.run_qualify(ctx.env, gate, ctx.system, {"round": ctx.round,
+                                                                  "dataset": p.get("g15_dataset")}, ctx.ad)
         write_json(os.path.join(ctx.ad, "compat", GATE_FILES.get(gate, gate.lower() + ".json")), ev)
         out[gate] = ev.get("status")
         if gate in BLOCKING_COMPAT and ev.get("status") == "fail":

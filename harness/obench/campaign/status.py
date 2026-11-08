@@ -220,6 +220,36 @@ def _cp_out(cp):
     return dict(cp, eta_utc=u, eta_vancouver=v)
 
 
+def _quick_fields(js) -> dict:
+    """Quick job fields of the contract: partitions, leases, the live view of each running group, and the test
+    progress line ("test 17/41, XS")."""
+    parts = []
+    for cr, x in sorted((js.get("parts") or {}).items(), key=lambda kv: kv[1].get("n", 0)):
+        us = x.get("units_status") or {}
+        fin = sum(1 for v in us.values() if v.get("status") in ("done", "invalid", "failed", "skipped"))
+        parts.append({"id": x.get("id"), "tier": x.get("tier"), "stack": x.get("stack"), "run": x.get("stack_run"),
+                      "conductor_run": cr, "state": x.get("state"), "started": x.get("started"),
+                      "ended": x.get("ended"), "budget_s": x.get("budget_s"), "tests": x.get("tests"),
+                      "observed_at": x.get("observed_at"), "conductor": x.get("conductor"),
+                      "progress": x.get("progress"), "units_status": us, "units_finished": fin, "units": len(us),
+                      "report_link": x.get("report_s3"), "exit": x.get("exit")})
+    by_tier = {}
+    for p in parts:
+        t = by_tier.setdefault(p["tier"], [0, 0])
+        t[0] += p["units_finished"]
+        t[1] += p["units"]
+    live = [p for p in parts if p["state"] == "running"]
+    return {"partitions": parts, "queue": [q.get("id") for q in js.get("queue") or []],
+            "leases": {k: {"run": v.get("run"), "state": v.get("state"), "since": v.get("leased_since"),
+                           "account": v.get("account"), "note": v.get("note"), "last_error": v.get("last_error")}
+                       for k, v in (js.get("stacks") or {}).items()},
+            "quick_progress": ", ".join("units %d/%d, %s" % (v[0], v[1], t) for t, v in sorted(by_tier.items())),
+            "observed_at": max([p["observed_at"] for p in live if p.get("observed_at")] or [None], key=lambda x: x or ""),
+            "conductor": {"alive": any((p.get("conductor") or {}).get("alive") for p in live) if live else False,
+                          "heartbeat_at": max([((p.get("progress") or {}).get("written_at") or "") for p in live] or
+                                              [""]) or None}}
+
+
 def job_eta(eng, j, js, now, etas):
     """Engine status wrapper of eta(): `etas` maps job id -> (eta, basis)."""
     return eta(job_view(j, eng.spec.doc), js, now, etas)
@@ -262,7 +292,10 @@ def build(eng):
                      "eta_utc": eu, "eta_vancouver": ev, "eta_basis": basis, "guards_ok": g.get("ok"), "guard_problems": g.get("problems"),
                      "service_software": (g.get("service_software") or {}).get("CurrentVersion"),
                      "last_error": js.get("last_error"), "queued_since": js.get("queued_since"),
-                     "progress": js.get("progress")})
+                     "progress": js.get("progress"),
+                     **{k: js[k] for k in ("observed_at", "units_status", "reports", "quotas", "started", "ended")
+                        if k in js},
+                     **(_quick_fields(js) if j.kind == "quick" else {})})
     alerts = [e for e in st.get("events", []) if e["level"] in ("alert",)][-20:]
     out = {"campaign": st["campaign"], "checked": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%SZ"), "spec_hash": st.get("spec_hash"), "jobs": jobs, "stacks": stacks,
