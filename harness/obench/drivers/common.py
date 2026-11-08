@@ -349,6 +349,7 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
     lock = threading.Lock()
     lateness = []
     sched = []                         # the timer's own lag: wake-up minus send time, before any in-flight slot wait
+    slot = []                          # the wait for a free in-flight slot after the wake-up (0 when one was free)
     inflight = [0, 0]
     gate = threading.BoundedSemaphore(max(1, workers))     # in-flight cap (sending, not waiting)
     # preparation cost, measured on the first requests (prepared now and used later, nothing is sent twice)
@@ -364,7 +365,10 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
     def job(fire, it, t_sched):
         clock.wait_until_ns(t_sched)        # this request's own timer; never sleeps longer than 50 ms in one wait
         woke = clock.now_ns()
-        gate.acquire()
+        waited = not gate.acquire(blocking=False)
+        if waited:                          # every in-flight slot taken: wait for one (system backpressure)
+            gate.acquire()
+        slot_ms = (clock.now_ns() - woke) / 1e6 if waited else 0.0
         with lock:
             inflight[0] += 1
             inflight[1] = max(inflight[1], inflight[0])
@@ -378,6 +382,7 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
             _record(ctx, be, it, res, t_sched)
             lateness.append((res.t_start_ns - t_sched) / 1e6)
             sched.append((woke - t_sched) / 1e6)
+            slot.append(slot_ms)
         if on_done:
             on_done(it, res, t_sched)
 
@@ -417,7 +422,7 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
     for th in threads:
         th.join(timeout=max(s.timeout_s for s in streams) + 5 if streams else 1)
     return {"lateness_ms": lateness, "completed": len(lateness), "max_inflight": inflight[1], "simulated": False,
-            "start_late_ms": start_late_ms, "sched_lag_ms": sched, "inflight_cap": max(1, workers)}
+            "start_late_ms": start_late_ms, "sched_lag_ms": sched, "slot_wait_ms": slot, "inflight_cap": max(1, workers)}
 
 
 def step_stats(rows: list, step: str, measure_s: float) -> dict:

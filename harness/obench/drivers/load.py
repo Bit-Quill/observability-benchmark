@@ -44,6 +44,21 @@ def _capacity(ctx, p, weights):
     return w / m, "%s: %g workers / weighted hot median %.1f ms" % (src, w, m * 1000)
 
 
+def slot_stats(info: dict) -> dict:
+    """In-flight cap evidence of one step (D-76): whether the cap was full (in any driver process), and the wait
+    for a free slot after each request's own timer woke (p50/p95/p99 over all requests, and the share that waited).
+    A full cap with slot waits is the system pushing back: answers are slow, so every slot is taken."""
+    cap, mx = info.get("inflight_cap"), info.get("max_inflight") or 0
+    full = bool(info["procs_at_cap"]) if "procs_at_cap" in info else bool(cap) and mx >= cap
+    out = {"inflight_cap_full": full}
+    w = info.get("slot_wait_ms")
+    if w:
+        out.update(slot_wait_p50_ms=float(np.percentile(w, 50)), slot_wait_p95_ms=float(np.percentile(w, 95)),
+                   slot_wait_p99_ms=float(np.percentile(w, 99)),
+                   slot_waited_pct=100.0 * sum(1 for x in w if x > 0) / len(w))
+    return out
+
+
 def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
     from .olproc import procs_for, run_open_loop_mp
     warm, meas = ctx.scale(p.get("warmup_s", 60)), ctx.scale(p.get("measure_s", 180))
@@ -63,6 +78,7 @@ def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
              procs=info.get("procs", 1), clients=info.get("clients"),
              lag_p99_ms=float(np.percentile(sl, 99)) if sl else (float(np.percentile(lag, 99)) if lag else 0.0),
              queue_lag_p99_ms=float(np.percentile(lag, 99)) if lag else 0.0,
+             **slot_stats(info),
              t0_wall=(min(r["t_sched_ns"] for r in meas_rows) / 1e9 - off) if meas_rows else None,
              t1_wall=(max(r["t_end_ns"] for r in meas_rows) / 1e9 - off) if meas_rows else None)
     return s

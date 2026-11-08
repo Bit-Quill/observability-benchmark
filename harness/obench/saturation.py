@@ -11,8 +11,9 @@ unit's telemetry is collected, `annotate` adds to every step of every sweep in t
 and to every sweep a `saturation` record:
 - the step above the reading (the knee for a sweep and a probe, the last held rate for a hold, the peak) must break
   the SLO, exceed the error limit, or reach a system resource limit (CPU >= 85%, search thread pool rejections or
-  a full queue, disk utilisation >= 90%), with the client healthy at that step (scheduler lag p99 under the
-  lateness limit, client CPU < 70%);
+  a full queue, disk utilisation >= 90%, or backpressure: every in-flight slot taken), with the client healthy at
+  that step (scheduler lag p99 under the lateness limit, client CPU < 70%);
+- D-76: a reading step whose own in-flight cap was full, with a healthy client, is `saturated: backpressure`;
 - otherwise the reading is `not saturated: <reason>` (`client limit`, `no step above the reading`,
   `the step above met every limit`) and `scored` is false.
 The stop reason of the sweep is recorded either way (`stop_reason`)."""
@@ -94,6 +95,20 @@ class Telemetry:
         return out
 
 
+def _cap_full(st: dict) -> bool:
+    if "inflight_cap_full" in st:
+        return bool(st["inflight_cap_full"])
+    return bool(st.get("inflight_cap")) and (st.get("max_inflight") or 0) >= st["inflight_cap"]
+
+
+def _bp(st: dict) -> dict:
+    """Backpressure evidence of one step (D-76)."""
+    return {"note": "cap full: system backpressure", "step": st.get("step"),
+            **{k: st.get(k) for k in ("inflight_cap", "max_inflight", "lag_p99_ms", "queue_lag_p99_ms",
+                                      "slot_wait_p50_ms", "slot_wait_p95_ms", "slot_wait_p99_ms", "slot_waited_pct",
+                                      "client_cpu_pct") if st.get(k) is not None}}
+
+
 def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float, lateness_ms: float) -> dict:
     """Saturation record for one sweep (steps with telemetry), relative to the step named `reading_step`."""
     base = sorted((s for s in steps if not s.get("repeat")), key=lambda s: s.get("offered_rps") or 0)
@@ -106,6 +121,12 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
         higher = [s for s in base if (s.get("offered_rps") or 0) > (cur.get("offered_rps") or 0)]
         above = higher[0] if higher else None
     if above is None:
+        # D-76: the reading step itself had every in-flight slot taken with a healthy client: the system pushed back
+        if cur is not None and _cap_full(cur) and (cur.get("lag_p99_ms") or 0) < lateness_ms and \
+                (cur.get("client_cpu_pct") or 0) < CLIENT_CPU_LIMIT:
+            return {"saturated": True, "label": "saturated: backpressure (cap full at the reading step)",
+                    "stop_reason": "backpressure", "reading_step": reading_step, "step_above": None,
+                    "reading_inflight_cap_hit": True, "backpressure": _bp(cur)}
         return {"saturated": False, "label": "not saturated: no step above the reading", "stop_reason": "sweep ended",
                 "reading_step": reading_step, "step_above": None}
     why = []
@@ -125,12 +146,16 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
     # every in-flight slot taken: requests waited for a slot (and timers for a thread) because answers were slow, so
     # the lag is the system's backpressure, not a client limit (a slow system with a full search queue and an idle
     # client looks like this)
-    cap_hit = bool(above.get("inflight_cap")) and (above.get("max_inflight") or 0) >= above["inflight_cap"]
+    cap_hit = _cap_full(above)
+    if cap_hit:
+        why.append("backpressure")
     client_bad = ((above.get("lag_p99_ms") or 0) >= lateness_ms and not cap_hit) or \
         (above.get("client_cpu_pct") or 0) >= CLIENT_CPU_LIMIT
     rec = {"reading_step": reading_step, "step_above": above["step"], "stop_reason": ",".join(why) or "none",
            "step_above_lag_p99_ms": above.get("lag_p99_ms"), "step_above_sys_cpu_pct": above.get("sys_cpu_pct"),
            "step_above_client_cpu_pct": above.get("client_cpu_pct"), "step_above_inflight_cap_hit": cap_hit}
+    if cap_hit:
+        rec["backpressure"] = _bp(above)
     if client_bad:
         rec.update(saturated=False, label="not saturated: client limit")
     elif why:

@@ -117,19 +117,50 @@ def scored_steps(res: dict) -> set:
     return set(order[:1])
 
 
+def _step_records(res: dict) -> dict:
+    """Every open-loop step of a result by name (top-level steps and those of levels, holds, peaks and probes)."""
+    out = {}
+    parts = [res] + [v for k in ("levels", "holds", "peaks", "probes")
+                     for v in ((res.get(k) or {}).values() if isinstance(res.get(k), dict) else res.get(k) or [])]
+    for p in parts:
+        for st in (p.get("steps") or []) if isinstance(p, dict) else []:
+            if isinstance(st, dict) and st.get("step") is not None:
+                out.setdefault(st["step"], st)
+    return out
+
+
+def cap_full(st: dict) -> bool:
+    """The step's in-flight cap was full (any driver process): D-76 system backpressure."""
+    if "inflight_cap_full" in st:
+        return bool(st["inflight_cap_full"])
+    return bool(st.get("inflight_cap")) and (st.get("max_inflight") or 0) >= st["inflight_cap"]
+
+
 def g06(ad, man, run):
+    """Client not saturated. Per step, the lag p99 of the requests (send minus scheduled time) against the lateness
+    limit, and the client CPU p95 against 70%. D-76: on a step whose in-flight cap was full, the wait for a free slot
+    is the system pushing back, not the client falling behind, so the driver's own scheduling lag (timer wake-up
+    minus scheduled time) is judged there; the slot wait is kept as saturation evidence. Client CPU counts either way."""
     if man.get("type") not in OPEN_LOOP:
         return None
     res = read_json(os.path.join(ad, "result.json"), {}) or {}
     lim = float(res.get("lateness_limit_ms", 5.0))
     reqs = [r for r in _requests(ad) if r["t_sched_ns"] is not None and r["purpose"] != "warmup"]
-    best = (res.get("reading") or {}).get("best") or {}
-    order = res.get("step_order") or []
     upto = scored_steps(res)
     by = {}
     for r in reqs:
         by.setdefault(r["step"], []).append((r["t_start_ns"] - r["t_sched_ns"]) / 1e6)
     lag = {s: float(np.percentile(v, 99)) for s, v in by.items() if v}
+    steps = _step_records(res)
+    backpressure = {}
+    for nm, st in steps.items():
+        if nm in lag and cap_full(st) and st.get("lag_p99_ms") is not None:
+            backpressure[nm] = {"note": "cap full: system backpressure", "inflight_cap": st.get("inflight_cap"),
+                                "max_inflight": st.get("max_inflight"), "request_lag_p99_ms": lag[nm],
+                                "driver_lag_p99_ms": float(st["lag_p99_ms"]),
+                                **{k: st.get(k) for k in ("slot_wait_p50_ms", "slot_wait_p95_ms", "slot_wait_p99_ms",
+                                                          "slot_waited_pct") if st.get(k) is not None}}
+            lag[nm] = float(st["lag_p99_ms"])
     bad_scored = sorted(s for s, v in lag.items() if v >= lim and s in upto)
     bad_other = sorted(s for s, v in lag.items() if v >= lim and s not in bad_scored)
     cpu = None
@@ -138,13 +169,17 @@ def g06(ad, man, run):
         vals = pq.read_table(p, columns=["cpu_pct"]).column("cpu_pct").to_pylist()
         cpu = max(cpu or 0.0, float(np.percentile(vals, 95))) if vals else cpu
     detail = {"lag_p99_ms": lag, "client_cpu_p95": cpu}
+    if backpressure:
+        detail["backpressure"] = backpressure
+    bp = ("; cap full: system backpressure in %s (driver lag judged)" % sorted(backpressure)) if backpressure else ""
     if bad_scored or (cpu is not None and cpu >= 70.0):
-        return g("G-06", "fail", "scheduler lag >= %.0f ms in %s or client CPU p95 %s" % (lim, bad_scored, cpu),
+        return g("G-06", "fail", "scheduler lag >= %.0f ms in %s or client CPU p95 %s" % (lim, bad_scored, cpu) + bp,
                  "requests.parquet", values=detail)
     if bad_other or cpu is None:
-        return g("G-06", "warn", ("lag over the limit only above the SLO step: %s" % bad_other if bad_other else "")
-                 + ("; no client telemetry" if cpu is None else ""), "requests.parquet", values=detail)
-    return g("G-06", "pass", "", "requests.parquet", values=detail)
+        return g("G-06", "warn", (("lag over the limit only above the SLO step: %s" % bad_other if bad_other else "")
+                                  + ("; no client telemetry" if cpu is None else "") + bp).lstrip("; "),
+                 "requests.parquet", values=detail)
+    return g("G-06", "pass", bp.lstrip("; "), "requests.parquet", values=detail)
 
 
 def g07(ad, man, run):
