@@ -45,6 +45,27 @@ def run(cmd, **kw):
     return subprocess.run(cmd, check=True, **kw)
 
 
+def spec_stacks(spec) -> list:
+    """Every stack the campaign deploys: each job's `stack`, and a quick job's own stacks (`params.stacks` with
+    `params.deploy`). Stacks a quick job leases from another campaign are not this campaign's."""
+    names = set()
+    for j in spec["jobs"]:
+        names.add(j["stack"])
+        p = j.get("params") or {}
+        if p.get("deploy"):
+            names.update(p.get("stacks") or [])
+    return sorted(names)
+
+
+def tier_pin(ds, tier) -> str:
+    """The manifest pin a tier is copied against: its own entry in `dataset.pins`, else `manifest_sha256` for the
+    spec's main tier; '' (copy without a pin) only for a tier the spec does not pin at all."""
+    pin = (ds.get("pins") or {}).get(tier)
+    if pin:
+        return pin
+    return ds.get("manifest_sha256", "") if tier == ds.get("tier") else ""
+
+
 class Env:
     def __init__(self, a):
         self.a = a
@@ -80,7 +101,8 @@ class Env:
             subnet = s[0]["SubnetId"]
         topo = yaml.safe_load(open(ROOT / "infra" / "deploy" / "topologies.yaml"))[topology]
         vcpu = {"large": 2, "xlarge": 4, "2xlarge": 8, "4xlarge": 16, "8xlarge": 32}
-        need = sum(vcpu[t["instance_type"].split(".")[1]] * t["count"] for t in (topo["ch"], topo["clients"])) + 8
+        per_stack = sum(vcpu[t["instance_type"].split(".")[1]] * t["count"] for t in (topo["ch"], topo["clients"]))
+        need = per_stack * len(self.stack_names()) + 8      # every stack the spec names may be up at once, + controller
         q = self.sess.client("service-quotas").get_service_quota(ServiceCode="ec2", QuotaCode="L-1216C47A")
         used = 0
         for r in ec2.get_paginator("describe_instances").paginate(Filters=[
@@ -155,11 +177,7 @@ class Env:
         }
 
     def stack_names(self):
-        spec = yaml.safe_load(open(ROOT / self.a.spec))
-        # a quick job's own stacks (params.stacks with params.deploy) are stacks of the campaign too
-        return sorted({j["stack"] for j in spec["jobs"]} |
-                      {s for j in spec["jobs"] if (j.get("params") or {}).get("deploy")
-                       for s in (j.get("params") or {}).get("stacks") or []})
+        return spec_stacks(yaml.safe_load(open(ROOT / self.a.spec)))
 
     def up(self):
         spec = yaml.safe_load(open(ROOT / self.a.spec))
@@ -202,7 +220,7 @@ class Env:
         for t, pfx in ds["tiers"].items():
             # every tier from its own prefix under the dataset root (same relative layout as the spec's tiers)
             src = "%s/%s/" % (self.a.dataset_root.rstrip("/"), pfx.strip("/"))
-            pinned = ds["manifest_sha256"] if t == ds["tier"] else ""
+            pinned = tier_pin(ds, t)
             self.ssh(ip, "cd %s/src/harness && %s/venv/bin/python -m obench.campaign.dscopy --src %s --dst s3://%s/%s/ %s"
                      " > %s/logs/dscopy-%s.log 2>&1; rc=$?; tail -3 %s/logs/dscopy-%s.log; exit $rc" % (
                          HOME, HOME, shlex.quote(src), base["DataBucket"], pfx.strip("/"),
