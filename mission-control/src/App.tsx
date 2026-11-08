@@ -67,6 +67,12 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
       <span className="opt" title="deployed hours x on-demand list price (instances, domain nodes, controller)"><span className="k">spend</span><b>${num(c.spend_usd, 0)}</b> <span className="k">now</span>${num(rate, 2)}/h</span>
       <span className={"opt " + (age > 600_000 || eage > 600_000 ? "warn" : "")} title={`publisher ${utc(gen)}; engine ${utc(eng)}`}>
         <span className="k">updated</span>{gen ? ago(age) : "never"}{eage > 600_000 ? " (engine status stale)" : ""}</span>
+      {c.truth ? (
+        <span title={(c.truth.problems || []).join("; ") || `checked ${utc(c.truth.checked_at)}: the dashboard matches the engine files`}
+          className={c.truth.ok ? "" : "bad"}>
+          {c.truth.ok ? <><span className="k">verified</span>{ago(now - (toDate(c.truth.checked_at)?.getTime() || now))}</> : "MISMATCH"}
+        </span>
+      ) : <span className="k opt">truth check pending</span>}
       <Popover triggerType="text" size="large" header="Open alerts (last 20)" content={<div className="ev">{alerts.slice().reverse().map((a, i) => <div key={i} title={a.text}>{van(a.t)} {a.job || "-"}: {a.text}</div>)}{!alerts.length && "none"}</div>}>
         <span><span className="k">alerts</span><b className={alerts.length ? "warn" : ""}>{alerts.length}</b></span>
       </Popover>

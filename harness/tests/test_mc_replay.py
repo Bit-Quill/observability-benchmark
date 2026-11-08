@@ -159,3 +159,27 @@ def test_engine_unit_records_complete_a_stale_archive():
     assert u["r1-TC-STO-01-os"]["status"] == "done" and u["r1-TC-CAL-01-os"]["status"] == "stopped"
     only_archive = S.unit_states(REHEARSAL_UNITS, archived, cond, NOW)
     assert only_archive["r1-TC-STO-01-os"]["status"] == "stopped"     # never shown as running or pending
+
+
+def test_truth_check_compares_shown_with_engine(tmp_path, monkeypatch):
+    from obench.mc import truthcheck as T
+    h = campaign_home(tmp_path, "c1", {"j1": {"kind": "round", "phase": "running",
+                                              "conductor": {"current": "r1-TC-SER-01", "units_done": 9}}},
+                      [{"id": "j1", "phase": "running", "current": "r1-TC-SER-01"}], iso(NOW))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "accounts": {}, "stacks": {}}))
+    shown = {"publisher": {"generated": iso(NOW - 300)},
+             "jobs": [{"id": "j1", "phase": "running", "current": "r1-TC-SER-01", "units_done": 9}]}
+    monkeypatch.setattr(T, "fetch", lambda url, u, p: shown)
+    r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth"), pw="x" * 40)
+    assert r["c1"]["ok"] is True and r["c1"]["problems"] == []
+    shown["jobs"][0].update(current="r1-TC-ING-01", units_done=8)
+    r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth"), pw="x" * 40)
+    assert r["c1"]["ok"] is False and len(r["c1"]["problems"]) == 2
+    assert "truth_mismatch" in (tmp_path / "truth" / "alerts.jsonl").read_text()
+
+    def down(*a):
+        raise OSError("unreachable")
+    monkeypatch.setattr(T, "fetch", down)
+    r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth"), pw="x" * 40)
+    assert r["c1"]["ok"] is False
