@@ -39,6 +39,13 @@ def _parse(s):
 
 
 # ------------------------------------------------------------------ partitions
+def tier_budget(t, tier) -> float:
+    b = (t.params or {}).get("budget_s") or 60
+    if isinstance(b, dict):
+        b = b.get(tier) or max(b.values())
+    return float(b)
+
+
 def deps_of(plan) -> dict:
     """test id -> test ids whose results it reads (from `*_from`, `capacity.from`, `then_sweep`), plus storage on
     its load."""
@@ -70,18 +77,19 @@ def closure(tid, deps) -> set:
     return out
 
 
-def partitions(plan, tiers: list, groups: int) -> list:
+def partitions(plan, tiers: list, groups: int, qualify_once: bool = False) -> list:
     """[{id, tier, tests (plan order), budget_s}]: per tier `groups` groups packed by budget (largest first into
     the cheapest group, counting only tests not already in it)."""
     deps = deps_of(plan)
     order = [t.id for t in plan.tests]
-    budget = {t.id: float((t.params or {}).get("budget_s") or 60) for t in plan.tests}
     kinds = {t.id: t.type for t in plan.tests}
     out = []
     for tier in tiers:
+        budget = {t.id: tier_budget(t, tier) for t in plan.tests}
         tests = [t for t in plan.tests if t.enabled and not t.optional and
                  tier in ((t.params or {}).get("quick_tiers") or [tier])]
-        stack_t = [t.id for t in tests if kinds[t.id] in STACK_TYPES]
+        stack_t = [t.id for t in tests if kinds[t.id] in STACK_TYPES and
+                   not (qualify_once and kinds[t.id] == "qualify" and tier != tiers[0])]
         work = [t.id for t in tests if kinds[t.id] not in STACK_TYPES]
         bins = [set(stack_t)] + [set() for _ in range(max(1, groups) - 1)]
 
@@ -133,7 +141,8 @@ def step_quick(eng, job, js):
         if sig and not _signal_on(eng, sig, "stop-" + sig):
             js["note"] = "waiting for the start signal %s" % sig
             return
-        js["queue"] = partitions(plan, list(p.get("tiers") or ["XS"]), int(p.get("groups_per_tier", 2)))
+        js["queue"] = partitions(plan, list(p.get("tiers") or ["XS"]), int(p.get("groups_per_tier", 2)),
+                                 bool(p.get("qualify_once")))
         js["started"] = js["run_started"] = _iso()
         js["quotas"] = {}
         for ak in eng.bind["accounts"]:
@@ -206,7 +215,7 @@ def _step_stack(eng, job, js, lg, st, p):
 
 
 def _launch(eng, job, js, lg, st, env, part, p):
-    n = len(js["parts"]) + 1
+    js["seq"] = n = int(js.get("seq") or len(js["parts"])) + 1
     cr = "q%s-%s-%s-%d" % (eng.spec.name.replace("-", "")[-6:], part["id"], lg.lower(), n)
     lo = dict(p.get("loader") or {"os_procs": 96, "ch_procs": 12, "bulk_mb": 10})
     lo["concurrent_targets"] = True
@@ -329,6 +338,22 @@ def _html(rep) -> str:
                 e(json.dumps(rep["counts"])), parts, na, rows))
 
 
+def reset(eng, job, js) -> int:
+    """A new quick run of a finished job (`start-campaign`): the last run's groups and reports move to `previous_runs`."""
+    js.setdefault("previous_runs", []).append({"started": js.get("started"), "ended": js.get("ended"),
+                                         "reports": js.get("reports"),
+                                         "parts": {k: {x: v.get(x) for x in ("id", "tier", "stack", "state", "exit",
+                                                                             "report_s3")}
+                                                   for k, v in (js.get("parts") or {}).items()}})
+    for k in ("parts", "queue", "reports", "ended", "started", "run_started"):
+        js.pop(k, None)
+    for st in (js.get("stacks") or {}).values():
+        if st.get("state") in ("idle", "failed"):
+            st["state"] = "new"                      # install the current code tree again
+    eng.set_phase(job.id, "pending", "new quick run requested")
+    return len(js["previous_runs"])
+
+
 def queue_test(eng, job, js, plan, tier: str, only: list, query: str | None = None,
                reuse_load: bool = False) -> dict:
     """A single-test rerun (`run-test`): one group at the front of the queue, with the tests the asked ones read
@@ -339,7 +364,7 @@ def queue_test(eng, job, js, plan, tier: str, only: list, query: str | None = No
     for t in only:
         need |= closure(t, deps)
     tests = [t.id for t in plan.tests if t.id in need]
-    budget = sum(float((t.params or {}).get("budget_s") or 60) for t in plan.tests if t.id in need)
+    budget = sum(tier_budget(t, tier) for t in plan.tests if t.id in need)
     part = {"id": "%s-rerun%d" % (tier.lower(), len(js.get("parts") or {}) + 1), "tier": tier, "tests": tests,
             "budget_s": budget, "query": query, "reuse_load": reuse_load}
     js.setdefault("queue", []).insert(0, part)

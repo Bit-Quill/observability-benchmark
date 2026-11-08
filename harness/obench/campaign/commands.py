@@ -163,6 +163,11 @@ def apply(eng, c: dict) -> str:
     if a == "start-campaign":
         if t not in (eng.spec.name, str(Path(eng.spec.path).name)):
             raise Rejected("this engine runs %s" % eng.spec.name)
+        quick_done = [j for j in eng.spec.jobs if j.kind == "quick" and eng.state["jobs"][j.id]["phase"] == "done"]
+        if quick_done:
+            from .quick import reset
+            return "; ".join("%s: run %d archived, new run pending" % (j.id, reset(eng, j, eng.state["jobs"][j.id]))
+                             for j in quick_done)
         sigs = {j.params.get("start_signal") for j in eng.spec.jobs if j.params.get("start_signal")}
         if not sigs:
             raise Rejected("campaign %s has no start gate (it starts on its own)" % eng.spec.name)
