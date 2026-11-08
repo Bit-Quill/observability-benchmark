@@ -36,7 +36,7 @@ from pathlib import Path
 
 from .spec import STACK_KINDS, load_bindings, load_spec
 
-STACK_VCPU = {"headline": 112, "smoke": 16, "dev": 8}
+STACK_VCPU = {"headline": 112, "smoke": 28, "dev": 8}     # EC2 vCPU per stack: CH hosts + 2 clients (OS-OPT is managed)
 RESTARTABLE = ("round", "tuned_round", "repro", "tune")
 # phases in which a held job is still stepped: something of it is in flight (a conductor run, an archive, a teardown)
 HOLD_PASSES = ("running", "trials", "archiving", "tearing_down", "teardown_unverified", "aborting", "deploying",
@@ -195,6 +195,9 @@ class Engine:
             started = parse_iso((js.get("deploy") or {}).get("started") or iso(0))
             if not js.get("hosts_visible") or started >= cache_t - 60:
                 n += STACK_VCPU.get(self.spec.doc.get("topology", "headline"), 112)
+        for d in (self.state.get("deploying") or {}).values():     # stacks a quick job is deploying (own stacks)
+            if d.get("account") == acct_key:
+                n += int(d.get("vcpu") or 0)
         return n
 
     # ------------------------------------------------------------------ background processes

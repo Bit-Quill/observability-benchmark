@@ -285,3 +285,62 @@ def test_datascan_after_prep_alerts_on_old_data(qeng):
     kf = qeng.home / "stacks" / "ra" / "known-accounts.txt"
     assert oct(kf.stat().st_mode & 0o777) == "0o600"
     assert not any("known-accounts" in c and "--known-file" not in c and "rm -f" not in c for c in qeng.ssh_log)
+
+
+# ------------------------------------------------------------------ own stacks (campaigns/quick-fresh.yaml)
+@pytest.fixture
+def feng(tmp_path):
+    b = {"campaign_id": "fq", "home": str(tmp_path / "fhome"), "src": str(ROOT), "key_dir": str(tmp_path / "keys"),
+         "mirror": "s3://m/runs/fq/", "ssh_cidrs": ["198.51.100.9/32"], "registry": str(tmp_path / "campaigns.json"),
+         "accounts": {"a": {"account_id": "1", "profile": None, "bucket": "b1", "data_bucket": "d1", "subnet": "s1"}},
+         "stacks": {"Q1": {"run_id": "fqq1", "prefer": ["a"]}, "Q2": {"run_id": "fqq2", "prefer": ["a"]}}}
+    bp = tmp_path / "fb.yaml"
+    bp.write_text(yaml.safe_dump(b))
+    e = FakeEngine(str(ROOT / "campaigns" / "quick-fresh.yaml"), str(bp), log=lambda m: None)
+    e.cap = {"a": 40}
+    e.launched = []
+    e.launch_report = lambda cmd, cwd, log: (e.launched.append(cmd), os.getpid())[1]
+    return e
+
+
+def test_quick_fresh_deploys_runs_reports_and_tears_down(feng):
+    j = feng.spec.job("quick")
+    js = feng.state["jobs"]["quick"]
+    assert j.params["deploy"] and j.teardown and feng.spec.doc["topology"] == "smoke"
+    feng.remote = {"prep.done": "PREP=ok code abc"}
+    feng.step(j)                                     # pending -> running; Q1 deploys, Q2 waits (40 free, 28 reserved by Q1)
+    assert js["phase"] == "running" and js["stacks"]["Q1"]["state"] == "deploying"
+    assert js["stacks"]["Q2"]["state"] == "undeployed" and "vCPU" in js["stacks"]["Q2"]["note"]
+    assert "obench.env deploy --topology smoke --run-id fqq1" in js["stacks"]["Q1"]["deploy"]["cmd"]
+    assert not json.loads(Path(feng.bind["registry"]).read_text() if Path(feng.bind["registry"]).exists()
+                          else '{"leases": []}').get("leases")
+    feng.cap = {"a": 300}
+    for _ in range(6):
+        feng.step(j)
+    assert all(st["state"] in ("running", "idle") for st in js["stacks"].values()), js["stacks"]
+    assert {p["tier"] for p in js["parts"].values()} == {"XS", "S"}
+    for _ in range(12):
+        for st in js["stacks"].values():
+            if st.get("state") == "running":
+                cr = st["current"]
+                feng.remote = {"quicksum ~/runs/%s" % cr: _done_summary(cr, js["parts"][cr]["tests"]),
+                               "prep.done": "PREP=ok code abc"}
+        feng.step(j)
+        if js["phase"] == "reporting":
+            break
+    assert js["phase"] == "reporting"
+    (Path(js["report"]["work"]) / "progress.json").write_text(json.dumps(
+        {"state": "ready", "step": "uploading", "ended": "2026-11-08T04:00:00Z", "files": []}))
+    feng.step(j)                                     # report ready -> tearing_down
+    assert js["phase"] == "tearing_down"
+    feng.step(j)                                     # teardown started on both stacks
+    assert {st["state"] for st in js["stacks"].values()} == {"tearing_down"}
+    assert all("obench.env teardown" in st["teardown"]["cmd"] and "obench.env verify" in st["teardown"]["cmd"]
+               for st in js["stacks"].values())
+    feng.step(j)
+    assert js["phase"] == "done" and {st["state"] for st in js["stacks"].values()} == {"gone"}
+    assert any(e["kind"] == "job_finished" and "verified empty" in e["text"] for e in feng.state["events"])
+    from obench.campaign.status import build
+    assert build(feng)["jobs"][0]["quick_notes"][0].startswith("Sweeps, holds and peaks")
+    # a new run deploys again
+    assert quick.reset(feng, j, js) == 1 and {st["state"] for st in js["stacks"].values()} == {"undeployed"}

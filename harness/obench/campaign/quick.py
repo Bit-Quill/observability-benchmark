@@ -16,6 +16,10 @@ stacks.
 - **Reports.** When the queue is empty and every group has ended, one report per tier merges the groups' units,
   recording the stack and conductor run of each unit, with links to each run's own report.
 - **Polls.** One ssh call per stack and poll (`obench.campaign.quicksum`).
+- **Own stacks** (`params.deploy: true`, campaigns/quick-fresh.yaml). The job deploys each stack of `params.stacks`
+  itself (the spec's topology, placed by free vCPU like a round job), runs the groups on them, and after the report
+  tears every one down and verifies it gone (`teardown: true`, the default). A fresh environment needs no other
+  campaign's stacks.
 """
 from __future__ import annotations
 
@@ -155,8 +159,14 @@ def step_quick(eng, job, js):
         eng.set_phase(job.id, "running", "%d groups over %s" % (len(js["queue"]), ",".join(p.get("tiers") or [])))
         eng.event(job.id, "job_started", "quick run: %d groups (%s), plan %s" % (
             len(js["queue"]), ", ".join("%s %ds" % (x["id"], x["budget_s"]) for x in js["queue"]), job.plan))
+    if p.get("deploy"):
+        own = _own_stacks(eng, job, js, p)
+        if js["phase"] == "tearing_down":
+            return _teardown_own(eng, job, js)
+        if not own:
+            return
     # leases
-    for lg in p.get("stacks") or []:
+    for lg in (p.get("stacks") or []) if not p.get("deploy") else []:
         sb = eng.bind["stacks"].get(lg)
         if not sb:
             continue
@@ -178,7 +188,7 @@ def step_quick(eng, job, js):
         js["report"] = {"state": "waiting", "step": None, "started": None, "ended": None, "error": None,
                         "budget_s": report_budget(p), "files": []}
     for lg, st in js["stacks"].items():
-        if st["state"] in ("unleased", "failed"):
+        if st["state"] in ("unleased", "failed", "undeployed", "deploying", "gone", "tearing_down", "teardown_failed"):
             continue
         try:
             _step_stack(eng, job, js, lg, st, p)
@@ -188,6 +198,100 @@ def step_quick(eng, job, js):
     running = [x for x in js["parts"].values() if x["state"] in ("running", "launching")]
     if not js["queue"] and not running and js["parts"]:
         finish(eng, job, js, plan)
+
+
+def _own_stacks(eng, job, js, p) -> bool:
+    """Deploy the job's own stacks (params.deploy). True when every stack is deployed (or failed to): the groups can
+    run on the ones that are up."""
+    if js["phase"] not in ("running", "reporting"):
+        return True
+    from .engine import STACK_VCPU
+    all_up = True
+    for lg in p.get("stacks") or []:
+        sb = eng.bind["stacks"].get(lg)
+        if not sb:
+            continue
+        st = js["stacks"].setdefault(lg, {"run": sb["run_id"], "account": sb.get("account"), "state": "undeployed",
+                                          "own": True})
+        env_p = eng.stack_env_path(st["run"])
+        if st["state"] == "undeployed":
+            all_up = False
+            need = STACK_VCPU.get(eng.spec.doc.get("topology", "smoke"), 36)
+            ak = None
+            for k in ([sb["account"]] if sb.get("account") else list(sb.get("prefer") or eng.bind["accounts"])):
+                try:
+                    if eng.capacity(k)["free"] - eng.reserved(k) >= need:
+                        ak = k
+                        break
+                except Exception as e:  # noqa: BLE001  unknown capacity places nothing this poll
+                    st["note"] = "capacity unknown: %s" % str(e)[:200]
+            if not ak:
+                st["note"] = st.get("note") or "waiting for %d free vCPU" % need
+                continue
+            env_p.parent.mkdir(parents=True, exist_ok=True)
+            st.update(account=ak, state="deploying", deploy_started=_iso(),
+                      deploy=eng.bg("deploy-%s-q%d" % (st["run"], int(time.time())),
+                                    eng.deploy_cmd(ak, st["run"], env_p)))
+            eng.state.setdefault("deploying", {})[st["run"]] = {"account": ak, "vcpu": need, "since": _iso()}
+            eng.event(job.id, "stack_deploying", "%s: deploying %s (%s topology) in account %s" % (
+                lg, st["run"], eng.spec.doc.get("topology"), ak))
+        elif st["state"] == "deploying":
+            all_up = False
+            rc = eng.bg_rc(st["deploy"])
+            if rc is None:
+                continue
+            (eng.state.get("deploying") or {}).pop(st["run"], None)
+            if rc == 0:
+                eng.record_stack(st["run"], st["account"])
+                st.update(state="new", deployed=_iso())
+                eng.event(job.id, "stack_deployed", "%s: %s deployed and ready" % (lg, st["run"]))
+            else:
+                st.update(state="failed", last_error="deploy rc=%s: %s" % (rc, eng.bg_tail(st["deploy"], 400)))
+                eng.event(job.id, "quick_stack_failed", "%s: deploy failed: %s" % (lg, st["last_error"]), "alert")
+    if all(st.get("state") == "failed" for st in js["stacks"].values()) and js["stacks"]:
+        eng.set_phase(job.id, "tearing_down", "every stack failed to deploy")
+    return True
+
+
+def _teardown_own(eng, job, js):
+    """Tear down and verify every stack the job deployed; then done (or halted with what is left)."""
+    pending = False
+    for lg, st in js["stacks"].items():
+        if not st.get("own") or st.get("state") in ("gone", "undeployed"):
+            continue
+        env_p = eng.stack_env_path(st["run"])
+        if st.get("state") != "tearing_down":
+            if not env_p.exists():
+                st["state"] = "gone"
+                continue
+            st.update(state="tearing_down", teardown=eng.bg("teardown-%s-q%d" % (st["run"], int(time.time())),
+                                                            eng.teardown_cmd(st["account"], env_p, st["run"])))
+            pending = True
+            continue
+        rc = eng.bg_rc(st["teardown"])
+        if rc is None:
+            pending = True
+            continue
+        if rc == 0:
+            st.update(state="gone", torn_down=_iso())
+            eng.state["stacks"].pop(st["run"], None)
+            eng.event(job.id, "stack_gone", "%s: %s torn down and verified empty" % (lg, st["run"]))
+        else:
+            st.update(state="teardown_failed", last_error="teardown/verify rc=%s: %s" % (
+                rc, eng.bg_tail(st["teardown"], 400)))
+            eng.event(job.id, "halted", "%s: %s not verified empty: %s" % (lg, st["run"], st["last_error"]), "alert")
+    if pending:
+        return
+    left = [lg for lg, st in js["stacks"].items() if st.get("own") and st.get("state") != "gone" and
+            st.get("state") != "undeployed"]
+    js["ended"] = js.get("ended") or _iso()
+    if left:
+        eng.set_phase(job.id, "halted", "stacks not verified empty: %s" % ", ".join(left))
+    else:
+        eng.set_phase(job.id, "done", "quick run finished; report %s; every stack torn down and verified empty"
+                      % ((js.get("report") or {}).get("state")))
+        eng.event(job.id, "job_finished", "quick run on its own stacks finished; stacks verified empty")
+    eng.save(upload=True)
 
 
 def _step_stack(eng, job, js, lg, st, p):
@@ -492,15 +596,16 @@ def step_report(eng, job, js):
     rp.update(state=state, ended=prog.get("ended") or _iso())
     rp.pop("pid", None)
     js["report"] = rp
+    own_down = bool(job.params.get("deploy")) and job.teardown
     if state == "ready":
         for t, r in (js.get("reports") or {}).items():
             r["html"] = "quick-%s/index.html" % t
             r["run_copy"] = "runs/%s/quick-%s/index.html" % (rp.get("run"), t)
-        eng.set_phase(job.id, "done", "quick run finished; merged report ready")
+        eng.set_phase(job.id, "tearing_down" if own_down else "done", "quick run finished; merged report ready")
         eng.event(job.id, "report_ready", "merged report %s: %s" % (rp.get("run"), ", ".join(
             "%s %d bytes" % (f["path"], f["bytes"]) for f in rp.get("files") or [] if f["path"].endswith(".html"))))
     else:
-        eng.set_phase(job.id, "done", "quick run finished; merged report FAILED")
+        eng.set_phase(job.id, "tearing_down" if own_down else "done", "quick run finished; merged report FAILED")
         eng.event(job.id, "report_failed", "merged report %s failed in step %s: %s" % (
             rp.get("run"), rp.get("step"), rp.get("error")), "alert")
     eng.save(upload=True)
@@ -516,7 +621,9 @@ def reset(eng, job, js) -> int:
     for k in ("parts", "queue", "reports", "report", "ended", "started", "run_started"):
         js.pop(k, None)
     for st in (js.get("stacks") or {}).values():
-        if st.get("state") in ("idle", "failed"):
+        if st.get("own") and st.get("state") in ("gone", "failed", "teardown_failed"):
+            st["state"] = "undeployed" if st.get("state") == "gone" else st["state"]   # deployed again
+        elif st.get("state") in ("idle", "failed"):
             st["state"] = "new"                      # install the current code tree again
     eng.set_phase(job.id, "pending", "new quick run requested")
     return len(js["previous_runs"])
