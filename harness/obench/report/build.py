@@ -396,8 +396,8 @@ class Report:
             gl = m.gates(u)
             fails = [x["gate"] for x in gl if x["status"] == "fail"]
             warns = [x["gate"] for x in gl if x["status"] == "warn"]
-            if fails:
-                bad.append(u)
+            if d["status"] == "invalid" or any(x["status"] == "fail" and x.get("blocking", True) for x in gl):
+                bad.append(u)       # a non-blocking failure (G-15, G-16) is shown, but the unit stays valid
             org = (m.origins.get(u) or {}).get("stack")
             rows.append(['<a href="#t-%s">%s</a>' % (d["manifest"].get("test", ""), u)
                          + (' <span class="note">(%s)</span>' % escape(org) if org else ""), status_span(d["status"]),

@@ -106,6 +106,12 @@ def merge(out: str, tier: str, groups: list, plan_path: str | None = None, plan_
                     origins[u].setdefault("also", []).append(rec)
     for u, s in src_of.items():
         _copy_tree(os.path.join(s["run_dir"], u), os.path.join(out, u), known)
+    # run-level evidence directories (compat/ baselines, env/ audit): the first group's copy of each
+    for g in groups:
+        for n in sorted(os.listdir(g["run_dir"])):
+            p = os.path.join(g["run_dir"], n)
+            if os.path.isdir(p) and n not in src_of and n != "report" and not os.path.exists(os.path.join(out, n)):
+                _copy_tree(p, os.path.join(out, n), known)
     # steps in plan order, one per key
     steps, seen = [], {}
     for g in groups:
@@ -125,7 +131,13 @@ def merge(out: str, tier: str, groups: list, plan_path: str | None = None, plan_
              next((s for s in states if s not in ("archived", "reported")), "reported"),
              "failed_units": sum(int(g["_state"].get("failed_units") or 0) for g in groups),
              "halted": next((g["_state"]["halted"] for g in groups if g["_state"].get("halted")), None),
-             "steps": steps, "merged_from": [g["conductor_run"] for g in groups]}
+             "steps": steps, "merged_from": [g["conductor_run"] for g in groups],
+             "archive_enabled": groups[0]["_state"].get("archive_enabled"),
+             # per step, the archive record of the group the step was taken from (G-09)
+             "archive": {x["key"]: (next(g for g in groups if g["id"] == x["group"])["_state"].get("archive") or {})
+                         .get(x["key"]) for x in steps
+                         if (next(g for g in groups if g["id"] == x["group"])["_state"].get("archive") or {})
+                         .get(x["key"])}}
     write_json(os.path.join(out, "state.json"), scrub(state, known))
     ev = []
     for g in groups:
