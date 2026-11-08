@@ -9,7 +9,7 @@ request records are merged back into the unit's records. Processes are spread ov
 own client runs its share locally, the other client over SSH with the run's intra key (as the loaders do).
 
 `procs_for(rate, p)`: `p.procs` when it is a number, else ceil(rate / `per_proc_rps`) (default 150 req/s, well
-under the measured single-process limit of about 460 req/s), capped at `max_procs` (default 16). A virtual clock
+under what one process schedules within the 5 ms lateness limit), capped at `max_procs` (default 16). A virtual clock
 (the fake backend's simulation) or one process runs in this process as before.
 
 Record times are monotonic per host. Each worker reports its monotonic - wall offset, and the merge moves every

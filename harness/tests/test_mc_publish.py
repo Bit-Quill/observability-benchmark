@@ -147,7 +147,7 @@ def test_explain_from_the_repository():
 
 def test_denylist_redacts_and_refuses():
     d = P.deny_scrub({"text": "s3://obench-data-123456789012/x", "a": "arn:aws:iam::1:role/x", "h": "ip-10-0-0-1",
-                      "n": 123456789012, "ok": 1001805104, "i": "i-0744d2fc5db57258d", "cloud.account.id": "x",
+                      "n": 123456789012, "ok": 1001805104, "i": "i-0" + "123456789abcdef0", "cloud.account.id": "x",
                       "code_hash": "a" * 64, "os.description": "container " + "b" * 64, "addr": "10.0.0.5"})
     assert d["text"] == d["a"] == d["h"] == d["n"] == d["i"] == d["os.description"] == d["addr"] == P.REDACTED
     assert d["ok"] == 1001805104 and d["code_hash"] == "a" * 64 and "cloud.account.id" not in d

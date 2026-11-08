@@ -20,8 +20,8 @@ from pathlib import Path
 ROW_ID_BASE = 10**12
 MARKER_ID_OFFSET = 5 * 10**11
 PROC_ID_SPAN = 10**10           # each sender process writes its own row-id range below the marker range
-# rows/s one sender keeps up with: a sender posts its batch and waits for the answer, so OS-OPT `_bulk` (0.9 s for 3.7k
-# docs at S, quick run 11) limits it more than ClickHouse JSONEachRow (0.12 s)
+# rows/s one sender keeps up with: an OS-OPT `_bulk` answer waits for the translog upload, so it takes longer than a
+# ClickHouse JSONEachRow insert of the same rows
 PER_PROC_ROWS_S = {"os": 2000.0, "ch": 4000.0}
 MAX_PROCS = 48
 INFLIGHT = 4                    # bulks in flight per sender
