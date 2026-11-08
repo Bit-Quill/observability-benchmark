@@ -5,11 +5,13 @@
     purge_v2.py keys  --target [PROFILE@]BUCKET --keys-file FILE [--delete] [--report FILE]
     purge_v2.py scan  --target [PROFILE@]BUCKET/PREFIX/ ... --needle-file FILE [--parquet-sample N] [--report FILE]
     purge_v2.py local --root DIR [--keep-version 0.3.0] [--delete]
+    purge_v2.py paths --path P ... [--delete]
 
 `s3` lists every object version and delete marker under each prefix (a dry run, with counts and bytes); with
 `--delete` it deletes all of them and then verifies that the prefix holds no version and no marker. Prefixes of the
 current data (any path with a `v3/` segment), the stored captures (`capture/`) and the empty prefix are refused.
-`keys` does the same for a list of single keys (archived run files that held data rows).
+`keys` does the same for a list of single keys (archived run files that held data rows); with `--allow-raw-capture`
+it may delete keys under `capture/` that are not under `capture/v3/` (the captures as recorded, before scrubbing).
 
 `scan` reads every current object under each prefix and counts occurrences of the strings in `--needle-file` (one per
 line; they are never printed). JSON and text objects (also inside .tgz archives) are read whole. Parquet files up to
@@ -20,6 +22,8 @@ line; they are never printed). JSON and text objects (also inside .tgz archives)
 
 `local` runs on a host (standard library only): it lists the dataset directories under DIR and, with `--delete`,
 removes each one whose manifest.json is missing or whose generator version is not a kept version.
+`paths` lists the given files or directories on a host with their sizes and, with `--delete`, removes them and checks
+that they are gone (`/`, the home directory and paths with a `v3` segment are refused).
 """
 from __future__ import annotations
 
@@ -34,6 +38,7 @@ import tarfile
 from concurrent.futures import ThreadPoolExecutor
 
 PROTECTED = re.compile(r"(^|/)v3/|^capture/")
+CURRENT = re.compile(r"(^|/)v3/")
 TEXT_EXT = (".json", ".jsonl", ".txt", ".log", ".md", ".html", ".csv", ".sql", ".yaml", ".yml", ".tsv", ".sh",
             ".py", ".out", ".err", ".env")
 SKIP_EXT = (".pem", ".key", ".crt", ".pub", ".zst", ".bin", ".cmrk2", ".cmrk4", ".idx", ".cidx", ".packed", ".dat",
@@ -111,7 +116,7 @@ def cmd_keys(a):
     keys = [k.strip() for k in open(a.keys_file) if k.strip()]
     rep = []
     for k in keys:
-        if PROTECTED.search(k):
+        if CURRENT.search(k) or (PROTECTED.search(k) and not (a.allow_raw_capture and k.startswith("capture/"))):
             raise SystemExit("refused key under current data: %s" % k)
         vers = _versions(s3, b, key=k)
         r = {"key": k, **_summary(vers)}
@@ -299,6 +304,26 @@ def cmd_local(a):
     return 0
 
 
+def cmd_paths(a):
+    rep = []
+    home = os.path.expanduser("~")
+    for p in a.path:
+        q = os.path.abspath(p)
+        if q in ("/", home) or "v3" in q.split(os.sep) or not os.path.lexists(q):
+            raise SystemExit("refused path %s (root, home, current data or missing)" % q)
+        r = {"path": q, "bytes": _du(q) if os.path.isdir(q) else os.lstat(q).st_size, "dir": os.path.isdir(q)}
+        if a.delete:
+            if r["dir"] and not os.path.islink(q):
+                shutil.rmtree(q)
+            else:
+                os.unlink(q)
+            r["deleted"] = not os.path.lexists(q)
+        rep.append(r)
+    print(json.dumps({"paths": rep, "bytes": sum(r["bytes"] for r in rep),
+                      "left": sum(1 for r in rep if a.delete and not r.get("deleted"))}))
+    return 0
+
+
 def _finish(a, rep):
     if a.report:
         with open(a.report, "w") as f:
@@ -316,6 +341,8 @@ def main(argv=None):
         if name != "scan":
             s.add_argument("--delete", action="store_true")
     sub.choices["keys"].add_argument("--keys-file", required=True)
+    sub.choices["keys"].add_argument("--allow-raw-capture", action="store_true",
+                                     help="allow keys under capture/ that are not under capture/v3/")
     sc = sub.choices["scan"]
     sc.add_argument("--needle-file", required=True)
     sc.add_argument("--parquet-sample", type=int, default=0)
@@ -325,7 +352,12 @@ def main(argv=None):
     lo.add_argument("--root", required=True)
     lo.add_argument("--keep-version", action="append", default=None)
     lo.add_argument("--delete", action="store_true")
+    pt = sub.add_parser("paths")
+    pt.add_argument("--path", action="append", required=True)
+    pt.add_argument("--delete", action="store_true")
     a = ap.parse_args(argv)
+    if a.cmd == "paths":
+        return cmd_paths(a)
     if a.cmd == "local":
         a.keep_version = a.keep_version or ["0.3.0"]
         return cmd_local(a)
