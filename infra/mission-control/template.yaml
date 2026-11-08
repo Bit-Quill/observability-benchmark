@@ -29,6 +29,14 @@ Parameters:
     MinValue: 1
     MaxValue: 50
     Description: steady requests per second for the whole stage
+  ControlsEnabled:
+    Type: String
+    Default: "false"
+    AllowedValues: ["false", "true"]
+    Description: remote run controls (POST /api/commands); false keeps the dashboard read-only (Lambda and IAM)
+
+Conditions:
+  Controls: !Equals [!Ref ControlsEnabled, "true"]
 
 Rules:
   NoOpenAllowlist:
@@ -384,9 +392,198 @@ Resources:
         IntegrationHttpMethod: POST
         Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WebFunction.Arn}/invocations"
 
+  # /api/session (GET) and /api/commands (POST) go to the commands function; every other /api path to the web
+  # function. The explicit /api resource needs its own greedy child, since a request matching /api never falls back
+  # to the root's {proxy+}. No OPTIONS method anywhere: a cross-origin preflight fails, so cross-site POSTs fail.
+  ApiResource:
+    Type: AWS::ApiGateway::Resource
+    Properties: {RestApiId: !Ref Api, ParentId: !GetAtt Api.RootResourceId, PathPart: api}
+  ApiProxyResource:
+    Type: AWS::ApiGateway::Resource
+    Properties: {RestApiId: !Ref Api, ParentId: !Ref ApiResource, PathPart: "{proxy+}"}
+  SessionResource:
+    Type: AWS::ApiGateway::Resource
+    Properties: {RestApiId: !Ref Api, ParentId: !Ref ApiResource, PathPart: session}
+  CommandsResource:
+    Type: AWS::ApiGateway::Resource
+    Properties: {RestApiId: !Ref Api, ParentId: !Ref ApiResource, PathPart: commands}
+  ApiProxyGet:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref Api
+      ResourceId: !Ref ApiProxyResource
+      HttpMethod: GET
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref Authorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${WebFunction.Arn}/invocations"
+  SessionGet:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref Api
+      ResourceId: !Ref SessionResource
+      HttpMethod: GET
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref Authorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CmdFunction.Arn}/invocations"
+  CommandsPost:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref Api
+      ResourceId: !Ref CommandsResource
+      HttpMethod: POST
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref Authorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${CmdFunction.Arn}/invocations"
+  CmdPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref CmdFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*/api/*"
+
+  CsrfKey:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub "obench-mc-${CampaignId}-csrf"
+      Description: HMAC key for the dashboard's per-session CSRF tokens (never leaves the commands function)
+      GenerateSecretString: {PasswordLength: 48, ExcludePunctuation: true, IncludeSpace: false}
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: TTL, Value: !Ref Ttl}
+  CmdLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/obench-mc-${CampaignId}-cmd"
+      RetentionInDays: 30
+  CmdRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "obench-mc-${CampaignId}-cmd"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}]
+      Policies:
+        - PolicyName: csrf-and-log
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - {Effect: Allow, Action: "secretsmanager:GetSecretValue", Resource: !Ref CsrfKey}
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "${CmdLogs.Arn}:*"
+        - !If
+          - Controls
+          - PolicyName: write-commands
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - {Effect: Allow, Action: "s3:PutObject", Resource: !Sub "${Bucket.Arn}/commands/*"}
+                - Effect: Allow
+                  Action: "s3:ListBucket"
+                  Resource: !GetAtt Bucket.Arn
+                  Condition: {StringLike: {"s3:prefix": "commands/*"}}
+          - !Ref AWS::NoValue
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: TTL, Value: !Ref Ttl}
+  CmdFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "obench-mc-${CampaignId}-cmd"
+      Runtime: python3.12
+      Architectures: [arm64]
+      Handler: index.handler
+      Role: !GetAtt CmdRole.Arn
+      Timeout: 10
+      MemorySize: 128
+      Environment:
+        Variables:
+          BUCKET: !Ref Bucket
+          CSRF_KEY: !Ref CsrfKey
+          CONTROLS: !If [Controls, "1", "0"]
+      Code:
+        ZipFile: |
+          # GET /api/session: a CSRF token bound to the caller's address, valid 10 min. POST /api/commands: one
+          # allowlisted command, written to commands/<campaign>/ for the engine to validate and apply. Refused unless
+          # the stack enables controls (CONTROLS=1; the role then also has the only write: commands/*).
+          import base64, hashlib, hmac, json, os, re, time, uuid
+          import boto3
+          _s3, _sm, _k = boto3.client("s3"), boto3.client("secretsmanager"), {}
+          ACT = {"start-campaign", "hold", "release", "stop", "restart", "run-test", "lease", "unlease", "teardown"}
+          ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,80}$")
+
+          def _r(code, body):
+              return {"statusCode": code, "headers": {"Content-Type": "application/json", "Cache-Control": "no-store",
+                      "X-Content-Type-Options": "nosniff"}, "body": json.dumps(body)}
+
+          def _key():
+              if "v" not in _k:
+                  _k["v"] = _sm.get_secret_value(SecretId=os.environ["CSRF_KEY"])["SecretString"].encode()
+              return _k["v"]
+
+          def _tok(ip, t):
+              return "%d.%s" % (t, hmac.new(_key(), ("%d|%s" % (t, ip)).encode(), hashlib.sha256).hexdigest())
+
+          def handler(event, context):
+              h = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+              ip = ((event.get("requestContext") or {}).get("identity") or {}).get("sourceIp") or ""
+              path, m = event.get("path") or "", event.get("httpMethod")
+              if path.endswith("/session") and m == "GET":
+                  return _r(200, {"token": _tok(ip, int(time.time())), "controls": os.environ["CONTROLS"] == "1"})
+              if not path.endswith("/commands") or m != "POST":
+                  return _r(404, {"error": "not found"})
+              if os.environ.get("CONTROLS") != "1":
+                  return _r(403, {"error": "controls are disabled on this deployment"})
+              if h.get("sec-fetch-site") not in (None, "same-origin") or "origin" in h and \
+                      h["origin"].split("//")[-1] != h.get("host"):
+                  return _r(403, {"error": "cross-origin request refused"})
+              tk = h.get("x-obench-csrf") or ""
+              try:
+                  t = int(tk.split(".")[0])
+                  ok = time.time() - t < 600 and hmac.compare_digest(tk, _tok(ip, t))
+              except Exception:
+                  ok = False
+              if not ok:
+                  return _r(403, {"error": "missing or invalid CSRF token"})
+              if not (h.get("content-type") or "").startswith("application/json"):
+                  return _r(415, {"error": "application/json required"})
+              try:
+                  b = json.loads(base64.b64decode(event["body"]) if event.get("isBase64Encoded") else event["body"])
+              except Exception:
+                  return _r(400, {"error": "invalid JSON"})
+              c, a, tg, p = b.get("campaign"), b.get("action"), b.get("target"), b.get("params") or {}
+              if a not in ACT or not isinstance(p, dict) or not re.match(r"^[a-z0-9][a-z0-9-]{0,39}$", str(c)) \
+                      or not ID.match(str(tg)):
+                  return _r(400, {"error": "action not on the allowlist, or invalid campaign or target"})
+              if a == "teardown" and p.get("confirm") != tg:
+                  return _r(400, {"error": "teardown needs the job id typed again in params.confirm"})
+              now = int(time.time() * 1000)
+              pre = "commands/%s/" % c
+              lst = _s3.list_objects_v2(Bucket=os.environ["BUCKET"], Prefix=pre, StartAfter=pre + str(now - 60000))
+              if lst.get("KeyCount", 0) >= 10:
+                  return _r(429, {"error": "rate limit: 10 commands a minute"})
+              n = uuid.uuid4().hex
+              cmd = {"action": a, "target": tg, "params": p, "campaign": c, "nonce": n, "requested_by_ip": ip,
+                     "requested_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+              key = "%s%d-%s.json" % (pre, now, n)
+              _s3.put_object(Bucket=os.environ["BUCKET"], Key=key, Body=json.dumps(cmd).encode(),
+                             ContentType="application/json", ServerSideEncryption="AES256")
+              print(json.dumps({"queued": key, "action": a, "target": tg, "src": ip}))
+              return _r(202, {"queued": key, "nonce": n})
+
   Deployment:
     Type: AWS::ApiGateway::Deployment
-    DependsOn: [RootGet, ProxyGet, Unauthorized, AccessDenied, AuthFailure]
+    DependsOn: [RootGet, ProxyGet, ApiProxyGet, SessionGet, CommandsPost, Unauthorized, AccessDenied, AuthFailure]
     Properties:
       RestApiId: !Ref Api
       Description: initial deployment (deploy/mc-up.sh redeploys after every stack update so policy changes apply)

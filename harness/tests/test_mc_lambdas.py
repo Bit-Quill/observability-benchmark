@@ -2,6 +2,7 @@
 """Mission Control template and its inline Lambda code: the gate fails closed, the allowlist pattern refuses open or
 wide ranges, the bucket is private, and the web function serves only app/ and data/ objects read-only."""
 import base64
+import json
 import re
 import sys
 import types
@@ -158,7 +159,7 @@ def test_web_is_read_only_and_redirects_the_stage_root(monkeypatch):
 
 
 def test_inline_code_fits_the_zipfile_limit():
-    for n in ("AuthFunction", "WebFunction"):
+    for n in ("AuthFunction", "WebFunction", "CmdFunction"):
         assert len(T["Resources"][n]["Properties"]["Code"]["ZipFile"]) < 4096
 
 
@@ -190,3 +191,77 @@ def test_api_policy_is_ip_conditioned_and_gateway_responses():
     for k in ("RootGet", "ProxyGet"):
         p = T["Resources"][k]["Properties"]
         assert p["AuthorizationType"] == "CUSTOM" and p["HttpMethod"] == "GET"
+
+
+class FakeS3W:
+    def __init__(self, n=0):
+        self.put, self.n = [], n
+
+    def list_objects_v2(self, **kw):
+        return {"KeyCount": self.n}
+
+    def put_object(self, **kw):
+        self.put.append(kw)
+
+
+def cmd(monkeypatch, controls="1", n=0):
+    s3 = FakeS3W(n)
+    clients = {"s3": s3, "secretsmanager": FakeSM("k" * 48)}
+    m = load_fn("CmdFunction", types.SimpleNamespace(client=lambda name: clients[name]))
+    monkeypatch.setenv("BUCKET", "b")
+    monkeypatch.setenv("CSRF_KEY", "arn:csrf")
+    monkeypatch.setenv("CONTROLS", controls)
+    return m, s3
+
+
+def creq(m, body, token=True, headers=None, ip="192.0.2.1", path="/api/commands"):
+    h = {"Content-Type": "application/json", "Host": "x.example"}
+    if token:
+        tok = json.loads(m.handler({"path": "/api/session", "httpMethod": "GET",
+                                    "requestContext": {"identity": {"sourceIp": ip}}}, None)["body"])["token"]
+        h["X-Obench-CSRF"] = tok if token is True else token
+    h.update(headers or {})
+    return m.handler({"path": path, "httpMethod": "POST", "headers": h, "body": json.dumps(body),
+                      "requestContext": {"identity": {"sourceIp": "192.0.2.1"}}}, None)
+
+
+HOLD = {"campaign": "quick-v1", "action": "hold", "target": "quick-xs", "params": {}}
+
+
+def test_commands_disabled_by_default(monkeypatch):
+    m, s3 = cmd(monkeypatch, controls="0")
+    assert creq(m, HOLD)["statusCode"] == 403 and not s3.put
+    assert T["Parameters"]["ControlsEnabled"]["Default"] == "false"
+
+
+def test_commands_need_a_valid_same_address_csrf_token_and_same_origin(monkeypatch):
+    m, s3 = cmd(monkeypatch)
+    assert creq(m, HOLD, token=False)["statusCode"] == 403
+    assert creq(m, HOLD, token="1.deadbeef")["statusCode"] == 403
+    assert creq(m, HOLD, ip="198.51.100.9")["statusCode"] == 403          # a token minted for another address
+    assert creq(m, HOLD, headers={"Sec-Fetch-Site": "cross-site"})["statusCode"] == 403
+    assert creq(m, HOLD, headers={"Origin": "https://evil.example"})["statusCode"] == 403
+    assert creq(m, HOLD, headers={"Content-Type": "text/plain"})["statusCode"] == 415
+    assert not s3.put
+
+
+def test_commands_allowlist_teardown_confirm_rate_limit_and_queue(monkeypatch):
+    m, s3 = cmd(monkeypatch)
+    assert creq(m, dict(HOLD, action="rm-rf"))["statusCode"] == 400
+    assert creq(m, dict(HOLD, campaign="../x"))["statusCode"] == 400
+    assert creq(m, dict(HOLD, action="teardown"))["statusCode"] == 400
+    assert creq(m, dict(HOLD, action="teardown", params={"confirm": "quick-xs"}))["statusCode"] == 202
+    r = creq(m, HOLD, headers={"Origin": "https://x.example", "Sec-Fetch-Site": "same-origin"})
+    assert r["statusCode"] == 202
+    key = s3.put[-1]["Key"]
+    assert key.startswith("commands/quick-v1/") and json.loads(s3.put[-1]["Body"])["action"] == "hold"
+    m2, s32 = cmd(monkeypatch, n=10)
+    assert creq(m2, HOLD)["statusCode"] == 429 and not s32.put
+
+
+def test_commands_iam_only_when_enabled():
+    pol = T["Resources"]["CmdRole"]["Properties"]["Policies"]
+    cond = [p for p in pol if isinstance(p, dict) and "If" in p]
+    assert cond, "the write policy must be conditional on ControlsEnabled"
+    web = json.dumps(T["Resources"]["WebRole"]["Properties"]["Policies"])
+    assert "PutObject" not in web
