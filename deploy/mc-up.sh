@@ -8,22 +8,24 @@
 # The same checks run on every deploy.
 #   deploy/mc-up.sh --campaign-id ID (--cidrs-file F | --allow-cidr CIDR ...) --ttl ISO --app APP.tgz \
 #       --ssh-key K --ssh-host USER@IP --known-hosts F --bindings-remote PATH --python-remote PATH \
-#       [--profile P] [--region R] [--user U] [--state DIR]
+#       [--profile P] [--region R] [--user U] [--state DIR] [--controls true|false]
+# --controls true enables the run controls (POST /api/commands); the default false keeps the dashboard read-only.
 # Prints the URL and the command a human runs to read the password; the password itself is never printed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ID=""; CF=""; CIDRS=(); TTL=""; APP=""; KEY=""; HOST=""; KH=""; BR=""; PYR=""; PROFILE=""; REGION=${AWS_REGION:-us-west-2}
-USER_=obench; STATE=""
+USER_=obench; STATE=""; CONTROLS=false
 while [ $# -gt 0 ]; do
   case $1 in
     --campaign-id) ID=$2; shift 2;; --cidrs-file) CF=$2; shift 2;; --allow-cidr) CIDRS+=("$2"); shift 2;;
     --ttl) TTL=$2; shift 2;; --app) APP=$2; shift 2;; --ssh-key) KEY=$2; shift 2;; --ssh-host) HOST=$2; shift 2;;
     --known-hosts) KH=$2; shift 2;; --bindings-remote) BR=$2; shift 2;; --python-remote) PYR=$2; shift 2;;
-    --profile) PROFILE=$2; shift 2;; --region) REGION=$2; shift 2;; --user) USER_=$2; shift 2;; --state) STATE=$2; shift 2;;
+    --profile) PROFILE=$2; shift 2;; --region) REGION=$2; shift 2;; --user) USER_=$2; shift 2;; --state) STATE=$2; shift 2;; --controls) CONTROLS=$2; shift 2;;
     *) echo "unknown $1" >&2; exit 2;;
   esac
 done
 for v in ID TTL APP KEY HOST KH BR PYR; do [ -n "${!v}" ] || { echo "missing --${v,,}" >&2; exit 2; }; done
+case "$CONTROLS" in true|false) ;; *) echo "--controls must be true or false" >&2; exit 2;; esac
 if [ -n "$CF" ]; then while read -r l; do l=${l%%#*}; l=$(echo "$l" | tr -d '[:space:]'); [ -n "$l" ] && CIDRS+=("$l"); done < "$CF"; fi
 [ ${#CIDRS[@]} -gt 0 ] || { echo "no allowlist CIDR given (the allowlist is mandatory)" >&2; exit 2; }
 python3 - "${CIDRS[@]}" <<'P' || exit 2
@@ -40,7 +42,7 @@ STACK=obench-mc-$ID
 echo "[1/4] stack $STACK (allowlist: ${#CIDRS[@]} CIDR(s))"
 "${AWS[@]}" cloudformation deploy --stack-name "$STACK" --template-file infra/mission-control/template.yaml \
   --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset \
-  --parameter-overrides "CampaignId=$ID" "AllowedCidrs=$JOINED" "Ttl=$TTL" "BasicAuthUser=$USER_" \
+  --parameter-overrides "CampaignId=$ID" "AllowedCidrs=$JOINED" "Ttl=$TTL" "BasicAuthUser=$USER_" "ControlsEnabled=$CONTROLS" \
   --tags Project=obench "TTL=$TTL" "Run=${ID}mc" > /dev/null
 out() { "${AWS[@]}" cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 URL=$(out Url); API=$(out ApiId); BUCKET=$(out Bucket); SID=$(out SecretId); PWCMD=$(out PasswordCommand)
@@ -68,6 +70,8 @@ SSH=(ssh -F /dev/null -i "$KEY" -o ConnectTimeout=10 -o StrictHostKeyChecking=ac
 "${SCP[@]}" harness/obench/mc/publish.py "$HOST":/tmp/obench-mc-publish.py
 "${SCP[@]}" harness/obench/mc/explain.py "$HOST":/tmp/obench-mc-explain.py
 "${SCP[@]}" harness/obench/mc/truthcheck.py "$HOST":/tmp/obench-mc-truthcheck.py
+"${SCP[@]}" harness/obench/mc/tunnel_server.py "$HOST":/tmp/obench-mc-tunnel_server.py
+"${SCP[@]}" "$APP" "$HOST":/tmp/obench-mc-app.tgz
 "${SCP[@]}" harness/obench/campaign/status.py "$HOST":/tmp/obench-mc-campaign_status.py
 # explanations from the repository (the workloads-appendix generator; it refuses environment identifiers)
 python3 tools/workloads_appendix.py --json "$T/explain-static.json" > /dev/null

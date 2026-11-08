@@ -225,7 +225,7 @@ def creq(m, body, token=True, headers=None, ip="192.0.2.1", path="/api/commands"
                       "requestContext": {"identity": {"sourceIp": "192.0.2.1"}}}, None)
 
 
-HOLD = {"campaign": "quick-v1", "action": "hold", "target": "quick-xs", "params": {}}
+HOLD = {"campaign": "quick-v1", "action": "hold", "target": "quick", "params": {}}
 
 
 def test_commands_disabled_by_default(monkeypatch):
@@ -250,7 +250,7 @@ def test_commands_allowlist_teardown_confirm_rate_limit_and_queue(monkeypatch):
     assert creq(m, dict(HOLD, action="rm-rf"))["statusCode"] == 400
     assert creq(m, dict(HOLD, campaign="../x"))["statusCode"] == 400
     assert creq(m, dict(HOLD, action="teardown"))["statusCode"] == 400
-    assert creq(m, dict(HOLD, action="teardown", params={"confirm": "quick-xs"}))["statusCode"] == 202
+    assert creq(m, dict(HOLD, action="teardown", params={"confirm": "quick"}))["statusCode"] == 202
     r = creq(m, HOLD, headers={"Origin": "https://x.example", "Sec-Fetch-Site": "same-origin"})
     assert r["statusCode"] == 202
     key = s3.put[-1]["Key"]
@@ -286,3 +286,29 @@ def test_web_serves_reports_with_their_own_sandbox_csp(monkeypatch):
     m2, _ = web(monkeypatch, {"app/index.html": b"x"})
     h = m2.handler(req("/"), None)["headers"]
     assert "frame-ancestors 'none'" in h["Content-Security-Policy"] and h["X-Frame-Options"] == "DENY"
+
+
+@pytest.mark.parametrize("body", [
+    {"campaign": "quick-v1", "action": "hold", "target": "quick", "params": {"reason": "check"}},
+    {"campaign": "quick-v1", "action": "release", "target": "quick", "params": {}},
+    {"campaign": "quick-v1", "action": "start-campaign", "target": "quick-v1", "params": {}},
+    {"campaign": "quick-v1", "action": "run-test", "target": "quick",
+     "params": {"tier": "XS", "only": ["TC-SER-01"], "query": "S1", "reuse_load": True}},
+    {"campaign": "quick-v1", "action": "stop", "target": "quick", "params": {}},
+    {"campaign": "headline-v1", "action": "lease", "target": "hv1c", "params": {}},
+    {"campaign": "quick-v1", "action": "teardown", "target": "quick", "params": {"confirm": "quick"}}])
+def test_queued_commands_pass_the_engine_schema(monkeypatch, body):
+    """What the API queues must pass the engine's own command validator (obench.campaign.commands.validate)."""
+    commands = pytest.importorskip("obench.campaign.commands")
+    m, s3 = cmd(monkeypatch)
+    assert creq(m, body)["statusCode"] == 202
+    raw = s3.put[-1]["Body"]
+    c = commands.validate(raw)
+    assert c["action"] == body["action"] and c["params"] == body["params"]
+
+
+def test_params_not_known_to_the_engine_are_refused(monkeypatch):
+    m, s3 = cmd(monkeypatch)
+    assert creq(m, dict(HOLD, params={"reason": "x", "extra": 1}))["statusCode"] == 400
+    assert creq(m, dict(HOLD, target="quick@x"))["statusCode"] == 400
+    assert not s3.put

@@ -11,6 +11,7 @@ import { Panel, Sel } from "./views/Panel";
 import { Gantt } from "./views/Gantt";
 import { columns, Matrix } from "./views/Matrix";
 import { defaultRep, ReportView, RepSel } from "./views/Report";
+import { AuditView, CommandStates, ControlButtons, LeaseButton, useControls } from "./views/Controls";
 
 applyDensity(Density.Compact);
 
@@ -183,10 +184,10 @@ function Runs({ c, runSel, setRunSel, onReport }: { c: Doc | null; runSel: numbe
   );
 }
 
-function Leases({ index }: { index: Doc | null }) {
+function Leases({ index, ctl }: { index: Doc | null; ctl: ReturnType<typeof useControls> }) {
   const ls: Doc[] = index?.leases || [];
   if (!ls.length) return null;
-  return <div className="k leases">stack leases: {ls.map((l, i) => <span key={i} title={utc(l.since)}>{l.stack} held by <b>{l.leased_to}</b> since {van(l.since)}</span>)}</div>;
+  return <div className="k leases">stack leases: {ls.map((l, i) => <span key={i} title={utc(l.since)}>{l.stack} held by <b>{l.leased_to}</b> since {van(l.since)} <LeaseButton stack={l.stack} campaign={l.leased_to} leased ctl={ctl} /></span>)}</div>;
 }
 
 export default function App() {
@@ -216,7 +217,9 @@ export default function App() {
   }, []);
   const pick = (s: Sel) => { setSel(s); setOpen(true); };
   const [runSel, setRunSel] = useState(0);
-  const [view, setView] = useState<"matrix" | "report">(/[#&]view=report/.test(window.location.hash) ? "report" : "matrix");
+  const [view, setView] = useState<"matrix" | "report" | "audit">(/[#&]view=report/.test(window.location.hash) ? "report" : "matrix");
+  const audit = useDoc(nm("audit"));
+  const ctl = useControls(cid);
   const [rep, setRep] = useState<RepSel | null>(null);
   const cols = useMemo(() => columns(camp.data, results.data, runSel), [camp.data, results.data, runSel]);
   const running = useMemo(() => {
@@ -249,7 +252,12 @@ export default function App() {
           <ReportPhase c={camp.data} now={now} onOpen={(tier) => { const rs: Doc = camp.data?.report_status || {}; setRep({ run: rs.run, tier, group: null }); setView("report"); }} />
           <Running jobs={camp.data?.jobs || []} now={now} pollS={camp.data?.poll_s} onPick={pick} />
           <Runs c={camp.data} runSel={runSel} setRunSel={setRunSel} onReport={(run) => { const d = defaultRep(camp.data); if (d) { setRep({ ...d, run: run || d.run }); setView("report"); } }} />
-          <Leases index={index.data} />
+          <Leases index={index.data} ctl={ctl} />
+          {cid && <div className="ctlbar">
+            <span className="k">controls</span>
+            {(camp.data?.jobs || []).map((j: Doc) => <span key={j.id} className="ctljob"><b>{j.id}</b> <ControlButtons j={j} cid={cid} ctl={ctl} plan={explain.data ? { tests: (j.parts || []).flatMap((p: Doc) => p.tests || []).filter((x: string, i: number, a: string[]) => a.indexOf(x) === i), tiers: [...new Set((j.parts || []).map((p: Doc) => p.tier))] } : null} /></span>)}
+            <CommandStates ctl={ctl} audit={audit.data} />
+          </div>}
           {camp.error && !camp.data && <div className="bad">campaign data not available: {camp.error}</div>}
           <div className="sec">Jobs (phases so far, dashed = remaining estimate, blue line = now; click a row)</div>
           <Gantt jobs={camp.data?.jobs || []} now={now} onPick={pick}
@@ -263,9 +271,11 @@ export default function App() {
             <span className="vtoggle">
               <button className={view === "matrix" ? "on" : ""} onClick={() => setView("matrix")}>Matrix</button>
               <button className={view === "report" ? "on" : ""} onClick={() => { if (!rep) setRep(defaultRep(camp.data)); setView("report"); }}>Report</button>
+              <button className={view === "audit" ? "on" : ""} onClick={() => setView("audit")}>Commands</button>
             </span>
           </div>
           {view === "report" ? <ReportView c={camp.data} cid={cid} sel={rep || defaultRep(camp.data)} setSel={setRep} />
+            : view === "audit" ? <AuditView audit={audit.data} />
             : <Matrix cols={cols} explain={explain.data} sel={sel} onPick={pick} />}
           <details>
             <summary className="sec">Events ({ev.length} newest)</summary>
