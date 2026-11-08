@@ -6,17 +6,19 @@
 #   infra/mission-control/builder.sh down --state DIR [--profile P] [--region R]
 # --jump USER@HOST --jump-key K --jump-known-hosts F: reach the build host through an existing host in the same VPC
 # (its private address must be one of the --ssh-cidr entries) when its public address is not reachable directly.
+# --proxy CMD: reach the build host's public address through an SSH ProxyCommand instead (OBENCH_SSH_PROXY; the
+# proxy host's public address must be one of the --ssh-cidr entries). --proxy wins over --jump.
 # up writes DIR/builder.env (instance id, address, key path); down terminates the instance, deletes its key pair and
 # security group and verifies each is gone (a resource counts as gone only on a not-found answer).
 set -euo pipefail
 cmd=${1:?up|down}; shift
-NAME=""; SUBNET=""; CIDRS=(); STATE=""; TTL=""; PROFILE=""; REGION=${AWS_REGION:-us-west-2}; TYPE=c7g.xlarge; JUMP=""; JKEY=""; JKH=""
+NAME=""; SUBNET=""; CIDRS=(); STATE=""; TTL=""; PROFILE=""; REGION=${AWS_REGION:-us-west-2}; TYPE=c7g.xlarge; JUMP=""; JKEY=""; JKH=""; XPROXY=""
 while [ $# -gt 0 ]; do
   case $1 in
     --name) NAME=$2; shift 2;; --subnet) SUBNET=$2; shift 2;; --ssh-cidr) CIDRS+=("$2"); shift 2;;
     --state) STATE=$2; shift 2;; --ttl) TTL=$2; shift 2;; --profile) PROFILE=$2; shift 2;;
     --region) REGION=$2; shift 2;; --type) TYPE=$2; shift 2;; --jump) JUMP=$2; shift 2;; --jump-key) JKEY=$2; shift 2;;
-    --jump-known-hosts) JKH=$2; shift 2;; *) echo "unknown $1" >&2; exit 2;;
+    --jump-known-hosts) JKH=$2; shift 2;; --proxy) XPROXY=$2; shift 2;; *) echo "unknown $1" >&2; exit 2;;
   esac
 done
 [ -n "$STATE" ] || { echo "--state is required" >&2; exit 2; }
@@ -66,7 +68,9 @@ if [ "$cmd" = up ]; then
   "${AWS[@]}" ec2 associate-address --allocation-id "$ALLOC" --instance-id "$ID" --allow-reassociation > /dev/null
   IP=$("${AWS[@]}" ec2 describe-addresses --allocation-ids "$ALLOC" --query 'Addresses[0].PublicIp' --output text)
   PROXY=""
-  if [ -n "$JUMP" ]; then
+  if [ -n "$XPROXY" ]; then
+    PROXY=$XPROXY
+  elif [ -n "$JUMP" ]; then
     IP=$("${AWS[@]}" ec2 describe-instances --instance-ids "$ID" --query 'Reservations[0].Instances[0].PrivateIpAddress' --output text)
     PROXY="ssh -F /dev/null -i $JKEY -o UserKnownHostsFile=$JKH -o ConnectTimeout=10 -W %h:%p $JUMP"
   fi
