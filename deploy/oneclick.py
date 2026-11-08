@@ -257,14 +257,19 @@ class Env:
             cmd += ["--proxy", os.environ["OBENCH_SSH_PROXY"]]
         if self.a.profile:
             cmd += ["--profile", self.a.profile]
-        run(cmd)
-        try:
+        try:                          # a build host that never became reachable is torn down too
+            run(cmd)
             run(["bash", str(ROOT / "infra" / "mission-control" / "build.sh"), "--state", str(bstate), "--out",
                  str(self.state / "build")])
         finally:
+            self.builder_down()
+        return str(self.state / "build" / "app-dist.tgz")
+
+    def builder_down(self):
+        bstate = self.state / "builder"
+        if (bstate / "builder.env").exists():
             run(["bash", str(ROOT / "infra" / "mission-control" / "builder.sh"), "down", "--state", str(bstate),
                  "--region", self.region] + (["--profile", self.a.profile] if self.a.profile else []))
-        return str(self.state / "build" / "app-dist.tgz")
 
     # ------------------------------------------------------------ down
     def empty_bucket(self, name, s3=None):
@@ -308,6 +313,7 @@ class Env:
                 if rc != 0:
                     raise SystemExit("stack teardown not verified (rc=%d); controller kept for inspection" % rc)
         log("[2/5] Mission Control")
+        self.builder_down()           # left by an up that stopped while building the app
         try:
             mco = self.stack_outputs("obench-mc-%s" % self.cid)
             self.empty_bucket(mco["Bucket"])
@@ -427,7 +433,7 @@ class Env:
 
         ec2 = sess.client("ec2")
         chk("instances", lambda: [i["InstanceId"] for r in ec2.describe_instances(Filters=[
-            {"Name": "tag:Run", "Values": [cid + "*"]},
+            {"Name": "tag:Run", "Values": [cid + "*", "obench-%s-*" % cid]},     # stacks; the app build host
             {"Name": "instance-state-name", "Values": ["pending", "running", "stopping", "stopped", "shutting-down"]}])
             ["Reservations"] for i in r["Instances"]])
         chk("security groups", lambda: [g["GroupName"] for g in ec2.describe_security_groups(Filters=[
@@ -435,9 +441,9 @@ class Env:
         chk("key pairs", lambda: [k["KeyName"] for k in ec2.describe_key_pairs(Filters=[
             {"Name": "key-name", "Values": ["obench-%s*" % cid]}])["KeyPairs"]])
         chk("elastic ips", lambda: [a["PublicIp"] for a in ec2.describe_addresses(Filters=[
-            {"Name": "tag:Run", "Values": [cid]}])["Addresses"]])
+            {"Name": "tag:Run", "Values": [cid, "obench-%s-*" % cid]}])["Addresses"]])
         chk("volumes", lambda: [v["VolumeId"] for v in ec2.describe_volumes(Filters=[
-            {"Name": "tag:Run", "Values": [cid + "*"]}])["Volumes"]])
+            {"Name": "tag:Run", "Values": [cid + "*", "obench-%s-*" % cid]}])["Volumes"]])
         iam = sess.client("iam")
         chk("iam roles", lambda: [r["RoleName"] for p in iam.get_paginator("list_roles").paginate()
                                   for r in p["Roles"] if r["RoleName"].startswith(("obench-%s" % cid, "obench-mc-%s-" % cid))])
