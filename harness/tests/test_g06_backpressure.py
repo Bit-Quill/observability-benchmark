@@ -153,3 +153,18 @@ def test_report_shows_the_g06_rule_and_backpressure_steps(bp_run, tmp_path):
     assert "ms))" not in html and "; <span class=\"note\">cap full: system backpressure at " in html
     res = json.loads((Path(md) / "r1-TC-CON-01-os" / "a1" / "result.json").read_text())
     assert "backpressure" in res["saturation"]["label"]
+
+
+def test_d_knee_repeats_sharing_a_name_judge_the_driver_lag_when_any_repeat_was_cap_full(tmp_path):
+    """The knee step and its repeats share one name and their requests; one repeat had every in-flight slot taken,
+    so the step's request lag holds that slot wait. G-06 judges the step by its records' largest driver lag."""
+    ad = str(tmp_path)
+    free = {"step": "17%", "inflight_cap": 256, "max_inflight": 200, "inflight_cap_full": False, "lag_p99_ms": 0.34}
+    _unit(ad, [free, dict(_full("17%", 0.35), repeat=1), dict(free, repeat=2)], {"17%": 6.0}, best="17%")
+    r = _g06(ad)
+    assert r["status"] == "pass", r
+    assert r["values"]["lag_p99_ms"]["17%"] == 0.35 and "17%" in r["values"]["backpressure"]
+    ad2 = str(tmp_path / "late")
+    os.makedirs(ad2)
+    _unit(ad2, [free, dict(free, repeat=1)], {"17%": 6.0}, best="17%")
+    assert _g06(ad2)["status"] == "fail"                 # no repeat was cap-full: the request lag is judged
