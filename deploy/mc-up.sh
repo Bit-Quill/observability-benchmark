@@ -12,6 +12,7 @@
 # --controls true enables the run controls (POST /api/commands); the default false keeps the dashboard read-only.
 # Prints the URL and the command a human runs to read the password; the password itself is never printed.
 set -euo pipefail
+for a in "$@"; do case $a in -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0;; esac; done
 cd "$(dirname "$0")/.."
 ID=""; CF=""; CIDRS=(); TTL=""; APP=""; KEY=""; HOST=""; KH=""; BR=""; PYR=""; PROFILE=""; REGION=${AWS_REGION:-us-west-2}
 USER_=obench; STATE=""; CONTROLS=false

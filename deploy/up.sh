@@ -1,10 +1,16 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 # One command from a clean checkout to a running campaign with its dashboard (see deploy/oneclick.py for the steps).
-#   deploy/up.sh --profile P --campaign-id ID --spec campaigns/smoke-v1.yaml --ssh-cidr X/32 \
-#       --dataset-root s3://BUCKET/ [--allow-cidr Y/32 ...] [--state DIR] [--ttl ISO]
+#   deploy/up.sh --profile P --campaign-id ID --spec campaigns/<spec>.yaml --ssh-cidr X/32 \
+#       --dataset-root s3://BUCKET/ [--allow-cidr Y/32 ...] [--controls true|false] [--no-start] [--app APP.tgz] \
+#       [--state DIR] [--ttl ISO] [--keep-free-vcpu N] [--subnet ID] [--az-id usw2-az2] [--region us-west-2] \
+#       [--controller-type c7g.large] [--owner NAME]
+# --spec defaults to campaigns/smoke-v1.yaml; --ttl to now + 2 days (the TTL tag of what up creates and the dashboard
+# stack's Ttl); --controls defaults to false (read-only dashboard); --app skips the temporary build host.
+# --ssh-cidr and --allow-cidr are repeatable; OBENCH_SSH_PROXY (an ssh ProxyCommand) is used when set.
 # Needs: aws CLI v2, python3 (3.9+), ssh, curl, git. Python packages go into a venv in the state directory.
 set -euo pipefail
+for a in "$@"; do case $a in -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0;; esac; done
 cd "$(dirname "$0")/.."
 ID=""; STATE=""; args=("$@")
 while [ $# -gt 0 ]; do case $1 in --campaign-id) ID=$2; shift 2;; --state) STATE=$2; shift 2;; *) shift;; esac; done
