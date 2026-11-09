@@ -29,10 +29,10 @@ import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-try:
-    from obench.mc.publish import read_registry, read_json  # noqa: E402
-except ImportError:  # installed next to publish.py on the controller
+if os.path.exists(os.path.join(HERE, "campaign_status.py")):  # pragma: no cover  installed next to publish.py
     from publish import read_registry, read_json  # type: ignore  # noqa: E402
+else:
+    from obench.mc.publish import read_registry, read_json  # noqa: E402
 
 
 def iso(t=None):
