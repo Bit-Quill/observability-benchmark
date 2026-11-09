@@ -234,7 +234,10 @@ export default function App() {
   const pre = cid ? `${cid}/` : "";
   const nm = (n: string) => (ready ? pre + n : null);
   const camp = useDoc(nm("campaign"));
-  const results = useDoc(nm("results"));
+  const resultsRaw = useDoc(nm("results"));
+  const failures = useDoc(nm("failures"));
+  // failure records ride on the results document for the views (results._failures)
+  const results = useMemo(() => ({ data: resultsRaw.data ? { ...resultsRaw.data, _failures: failures.data } : null, error: resultsRaw.error }), [resultsRaw.data, resultsRaw.error, failures.data]);
   const explain = useDoc(nm("explain"));
   const loading = useDoc(nm("loading"));
   const events = useDoc(nm("events"));
@@ -274,7 +277,7 @@ export default function App() {
       onSplitPanelToggle={(e) => setOpen(e.detail.open)}
       splitPanelPreferences={{ position: "side" }}
       splitPanel={<SplitPanel header={sel ? sel.title : "Details"} hidePreferencesButton closeBehavior="collapse">
-        <Panel sel={sel} cols={cols} camp={camp.data} results={results.data} explain={explain.data} loading={loading.data} now={now} />
+        <Panel sel={sel} cols={cols} camp={camp.data} results={results.data} explain={explain.data} loading={loading.data} now={now} onPick={pick} />
       </SplitPanel>}
       content={
         <div className="mc">
