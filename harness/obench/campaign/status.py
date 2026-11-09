@@ -84,7 +84,12 @@ def load_projection(view, now, os_left, os_rate, ch_rows=0, ch_rate=0):
     t = os_left / os_rate + ((ch_rows / ch_rate) if ch_rate else 0.0)
     after = POST_LOAD_SHARE.get(view["kind"], 0.5) * view["estimate_h"] * 3600
     return {"t": now + t + after, "basis": "measured %s rows/s, %s rows left (%s), then %s after the load (plan share)" % (
-        _count(os_rate), _count(os_left), _h(t), _h(after))}
+        _count(os_rate), _count(os_left), _h(t), _h(after)),
+        # the load itself: OpenSearch ends at os_end, ClickHouse (loaded after it) at load_end
+        "os_end": now + os_left / os_rate, "load_end": now + t,
+        "load_basis": "%s rows left at the measured %s rows/s%s" % (
+            _count(os_left), _count(os_rate), (", then %s ClickHouse rows at %s rows/s" % (
+                _count(ch_rows), _count(ch_rate))) if ch_rate else "")}
 
 
 def eta(view, js, now, dep_etas, measured=None, slot=None):
@@ -239,6 +244,118 @@ def critical_path(views, etas):
         cur = max(ds, key=lambda k: etas[k][0]) if ds else None
     return {"eta": etas[last][0] if last else None, "job": last, "path": list(reversed(path)),
             "basis": etas[last][1] if last else "no job has an ETA"}
+
+
+# ---------------------------------------------------------------------------------------------- per-test times
+# Start and end of every unit of a round, actual or estimated, that add up to the round's ETA (one rule for the
+# dashboard). The round's time is split into its main plan, [start, eta - post-plan], and its post-plan, [that end,
+# eta]. In run order, inside each: a finished unit has its actual start and end; a running unit its actual start and
+# an estimated end (a measured projection when there is one, the load; else start + its typical duration); the
+# pending units share the time left until the end of their part, in proportion to their typical durations (units of
+# one step run side by side on their own clients, so a step takes its longest unit; the load is exclusive, OpenSearch
+# first, so its units follow each other).
+EXCLUSIVE = ("TC-ING-01",)
+
+
+def unit_system(unit: str) -> str:
+    return unit.rsplit("-", 1)[-1]
+
+
+def round_schedule(steps, start_t, main_end, eta_t, units, weights, now, projections=None):
+    """Rows {key, test, unit, system, role, start, start_kind, end, end_kind, status, basis} in run order, and the
+    end of the running step (None when no step runs).
+
+    steps: [{key, test, role: main | post, units: [unit]}] in run order; start_t: the round's start (actual run
+    start, or its estimated start); main_end: end of the main plan (eta - post-plan); eta_t: the round ETA;
+    units: unit -> {started_at, ended_at, status} (epoch seconds or ISO); weights: (test, system) -> (seconds,
+    source); projections: unit -> (end epoch, basis) of a running unit."""
+    projections = projections or {}
+    rows, cursor, running_end = [], start_t, None
+
+    def t(x):
+        return x if isinstance(x, (int, float)) else _ts(x)
+
+    def w(test, unit):
+        return weights.get((test, unit_system(unit))) or weights.get((test, "*")) or (600.0, "default 10 min")
+
+    for role, w1 in (("main", main_end), ("post", eta_t)):
+        part = [s for s in steps if (s.get("role") or "main") == role]
+        if not part:
+            continue
+        pend = []
+        for s in part:
+            us = s.get("units") or []
+            st = {u: units.get(u) or {} for u in us}
+            started = [u for u in us if t(st[u].get("started_at"))]
+            ended = [u for u in us if t(st[u].get("ended_at"))]
+            if us and len(ended) == len(us):
+                for u in us:
+                    a, b = t(st[u]["started_at"]) or t(st[u]["ended_at"]), t(st[u]["ended_at"])
+                    rows.append(_row(s, u, role, a, "actual", b, "actual", st[u].get("status") or "done", "engine"))
+                    cursor = max(cursor or b, b)
+                continue
+            if started and not pend:
+                prev = None
+                ends = []
+                for u in us:
+                    a = t(st[u].get("started_at"))
+                    if t(st[u].get("ended_at")):
+                        b, bk, why = t(st[u]["ended_at"]), "actual", "engine"
+                    elif u in projections:
+                        b, bk, why = projections[u][0], "estimate", projections[u][1]
+                    else:
+                        sec, src = w(s["test"], u)
+                        a0 = a or (prev if s["test"] in EXCLUSIVE and prev else cursor)
+                        b, bk, why = max(now, a0 + sec), "estimate", "started + typical duration %s (%s)" % (
+                            _h(sec), src)
+                    a_kind = st[u].get("start_kind") or ("actual" if a else "estimate")
+                    if s["test"] in EXCLUSIVE and prev and a_kind == "derived":
+                        a, a_kind = prev, "estimate"   # the exclusive load: this system starts when the one before ends
+                    if not a:
+                        a = prev if s["test"] in EXCLUSIVE and prev else cursor
+                    b = max(b, now) if bk == "estimate" else b
+                    rows.append(_row(s, u, role, a, a_kind, b, bk, st[u].get("status") or "running", why))
+                    ends.append(b)
+                    prev = b
+                running_end = max(ends) if ends else None
+                cursor = max([cursor or 0] + ends)
+                continue
+            pend.append(s)
+        if not pend:
+            continue
+        sw = []
+        for s in pend:
+            ws = [w(s["test"], u) for u in s.get("units") or []]
+            secs = [x[0] for x in ws] or [600.0]
+            sw.append(sum(secs) if s["test"] in EXCLUSIVE else max(secs))
+        avail = max(0.0, w1 - (cursor if cursor is not None else w1))
+        f = avail / sum(sw) if sum(sw) else 0.0
+        why = ("share of the %s left until %s, by typical duration" % (_h(avail), _fmt(w1)[0]) if avail else
+               "no time left in the round's estimate: the steps before end later than it")
+        for i, s in enumerate(pend):
+            a0 = cursor
+            b0 = w1 if i == len(pend) - 1 and avail else a0 + sw[i] * f
+            nxt, mine = a0, []
+            for u in s.get("units") or []:
+                sec, src = w(s["test"], u)
+                if s["test"] in EXCLUSIVE:
+                    a, b = nxt, nxt + sec * f
+                    nxt = b
+                else:
+                    a, b = a0, a0 + sec * f
+                mine.append(_row(s, u, role, a, "estimate", b, "estimate",
+                                 (units.get(u) or {}).get("status") or "pending",
+                                 "%s; typical %s (%s)" % (why, _h(sec), src)))
+            if mine:   # the step ends at b0 exactly, so the last step ends at the part's end (no rounding drift)
+                max(mine, key=lambda r: r["end"])["end"] = b0
+            rows += mine
+            cursor = b0
+    return rows, running_end
+
+
+def _row(s, u, role, a, ak, b, bk, status, basis):
+    return {"key": s.get("key"), "test": s.get("test"), "unit": u, "system": unit_system(u), "role": role,
+            "start": a, "start_kind": ak, "end": b, "end_kind": bk, "status": status, "basis": basis}
 
 
 # ---------------------------------------------------------------------------------------------- unit status

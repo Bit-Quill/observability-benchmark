@@ -11,6 +11,21 @@ function T({ v }: { v: any }) {
   return <span title={utc(v)}>{van(v)}</span>;
 }
 
+// A per-test time from the publisher's schedule: UTC with America/Vancouver beside it, marked actual or estimate.
+export function When({ v, kind, basis }: { v: any; kind?: string; basis?: string }) {
+  if (!v) return <span className="k">-</span>;
+  const d = toDate(v);
+  return (
+    <span title={basis || ""} className="when">{d ? d.toISOString().slice(5, 16).replace("T", " ") + "Z" : "-"}
+      <span className="k"> ({van(v)} Vancouver)</span> <span className={kind === "estimate" || !kind ? "warn" : "k"} title={kind === "derived" ? "the conductor has not archived this step's start yet: it started when the step before it ended" : ""}>{kind === "actual" ? "actual" : kind === "derived" ? "actual (end of the step before)" : "est."}</span></span>
+  );
+}
+
+// The schedule rows of one test and system in a job (the main plan's or the post-plan's).
+export function schedOf(j: Doc | undefined, test: string, side: string): Doc[] {
+  return ((j?.schedule || []) as Doc[]).filter((r) => r.test === test && (r.system === side || r.system === "both"));
+}
+
 export function Spark({ pts, w = 160, h = 24 }: { pts: [number, number | null][]; w?: number; h?: number }) {
   const p = pts.filter((x) => x[1] !== null) as [number, number][];
   if (p.length < 2) return <span className="k">no samples</span>;
@@ -153,17 +168,22 @@ function TestProgress({ id, cols, results, onPick, now }: { id: string; cols: Co
       const why = recs[0]?.cause || (["failed", "superseded", "stopped", "unknown"].includes(c.status) ? c.units.map((u) => u.error).filter(Boolean)[0] : null);
       const live = c.status === "running" && col.run?.current !== false ? col.job.current_detail : null;
       const label = c.status === "np" ? "not in plan" : c.status;
+      const sr = schedOf(col.job, id, side);
+      const s0r = sr[0];
+      const s1r = sr[sr.length - 1];
       rows.push(
         <tr key={col.key + side} className="clk" onClick={() => c.status !== "np" && onPick?.({ kind: "unit", job: col.job.id, col: col.key, test: id, side, title: `${id} ${side.toUpperCase()} on ${col.label}` })}>
           <td>{col.label}{col.sub ? " " + col.sub : ""}</td><td>{side.toUpperCase()}</td>
           <td><span className={`c c-${c.status}`} /> {label}{st.interim && c.status === "done" ? " (interim)" : ""}</td>
+          <td>{s0r ? <When v={s0r.start} kind={s0r.start_kind} basis={s0r.basis} /> : <span className="k">-</span>}</td>
+          <td>{s1r ? <When v={s1r.end} kind={s1r.end_kind} basis={s1r.basis} /> : <span className="k">-</span>}</td>
           <td>{res || live || (why ? String(why).slice(0, 300) : "")}</td>
         </tr>);
     }
   }
   if (!rows.length) return <div className="k">No run of this campaign has this test yet.</div>;
   return (
-    <table className="qt tp"><thead><tr><th>round / run</th><th>system</th><th>state</th><th>result, live step or cause</th></tr></thead>
+    <table className="qt tp"><thead><tr><th>round / run</th><th>system</th><th>state</th><th title="actual from the engine, or estimated from the round's ETA (hover for the basis)">start (UTC)</th><th title="actual from the engine, or estimated: a running test from its measured progress, a pending one from the round's remaining time by typical durations">end (UTC)</th><th>result, live step or cause</th></tr></thead>
       <tbody>{rows}</tbody></table>
   );
 }
@@ -304,6 +324,7 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
         ["results", st.interim ? "interim, not final (the rounds are not all done)" : "final"],
         ["run", `${col.label}${col.sub ? " (" + col.sub + ")" : ""} on ${j.stack}, conductor run ${col.cr}${col.run?.steps_source ? "; steps from the " + col.run.steps_source : ""}`],
         ["started", startT ? <><T v={startT} />{startBasis}</> : "not started"], ["ended", endT ? <T v={endT} /> : (c.status === "running" ? "running" : "-")],
+        ...(() => { const sr = schedOf(j, sel.test!, sel.side!); return sr.length ? [["start", <When v={sr[0].start} kind={sr[0].start_kind} basis={sr[0].basis} />], ["end", <><When v={sr[sr.length - 1].end} kind={sr[sr.length - 1].end_kind} basis={sr[sr.length - 1].basis} /><div className="k">{sr[sr.length - 1].basis}</div></>]] as [string, any][] : []; })(),
         ["duration", el !== null ? `${el.toFixed(1)} min${typ ? ` (median of this test elsewhere ${(typ / 60000).toFixed(1)} min)` : ""}` : "-"],
         ["remaining", c.status === "running" && !isLoad && typ && el !== null ? `${Math.max(0, typ / 60000 - el).toFixed(1)} min, basis: median duration of this test on the other runs` : undefined],
         ["attempts", res.map((u) => `${u.attempt} ${u.status}`).join(", ") || "none archived yet"]]} />
@@ -314,7 +335,8 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
           <div className="sec">Load in progress (OpenSearch loads first, then ClickHouse)</div>
           <KV rows={[["OpenSearch documents", `${num(docs.slice(-1)[0]?.[1])} (domain, CloudWatch)`],
             ["measured rate", r !== null ? `${num(r)} docs/s over the last 15 min` : "not measured yet"],
-            ["job ETA", j.eta_utc ? <T v={j.eta_utc} /> : "-"], ["ETA basis", j.eta_basis]]} />
+            ["this load ends", (() => { const sr = schedOf(j, "TC-ING-01", "ch"); const x = sr[sr.length - 1]; return x ? <When v={x.end} kind={x.end_kind} basis={x.basis} /> : "-"; })()],
+            ["round ends (ETA)", j.eta_utc ? <T v={j.eta_utc} /> : "-"], ["round ETA basis", j.eta_basis]]} />
           <div><span className="k">documents</span> <Spark pts={docs} /></div>
           <div><span className="k">indexing rate (per node)</span> <Spark pts={ld?.os_indexing_rate || []} /></div>
           {Object.entries(ld?.client_cpu || {}).map(([h, v]: [string, any]) => <div key={h}><span className="k">{h} CPU %</span> <Spark pts={v} /> {num(v.slice(-1)[0]?.[1], 1)}</div>)}
@@ -356,7 +378,8 @@ function JobPanel({ id, camp, loading, results }: { id: string; camp: Doc | null
         ["history", j.history_label ? `${j.history_label.label} ${van(j.history_label.at)}: ${j.history_label.why}` : undefined], ["kind", `${j.kind}${j.scored === false ? " (not scored)" : ""}`], ["stack / account", `${j.stack} / ${j.account || "-"}`],
         ["current unit", j.current], ["units", j.units ? `${j.units_done} of ${j.units}` : undefined], ["failed units", (j.failed_units || []).join(", ") || "none"],
         ["run started", j.run_started ? <T v={j.run_started} /> : undefined],
-        ["ETA", j.eta_utc ? <T v={j.eta_utc} /> : "none"], ["ETA basis", j.eta_basis],
+        ["round ends (ETA)", j.eta_utc ? <T v={j.eta_utc} /> : "none"], ["round ETA basis", j.eta_basis],
+        ["current step ends", j.step_end ? <><When v={j.step_end.at} kind={j.step_end.kind} basis={j.step_end.basis} /> <span className="k">{(j.step_end.units || []).join(", ")}</span></> : undefined],
         ["waits for", (j.needs || []).join(", ")], ["held", j.hold_reason ? `${j.hold_reason}${j.held_since ? " (since " + van(j.held_since) + ")" : ""}` : undefined],
         ["partitions", (j.partitions || []).map((p: Doc) => `${p.label} (${p.state || "-"})`).join("; ") || undefined],
         ["reports", j.reports ? Object.entries(j.reports).map(([t, u]) => `${t}: ${u}`).join("; ") : undefined],
@@ -369,6 +392,16 @@ function JobPanel({ id, camp, loading, results }: { id: string; camp: Doc | null
         ["code commit / tree", `${j.code_commit || "-"} / ${(j.code_hash || "-").slice(0, 16)}`], ["dataset manifest", (j.manifest_sha256 || "").slice(0, 16)]]} />
       {ld && <div style={{ marginTop: 4 }}><span className="k">OpenSearch documents</span> <Spark pts={ld.os_docs || []} /></div>}
       <JobFailures results={results} job={id} />
+      {(j.schedule || []).length > 0 && <>
+        <div className="sec">Steps: start and end per test and system</div>
+        <div className="k">Actual times come from the engine; estimates are recomputed every publish cycle and end at the round ETA{j.schedule_check ? ` (last end ${utc(j.schedule_check.last_end)}, round ETA ${utc(j.schedule_check.eta)}${j.schedule_check.adds_up ? ", equal" : ", DIFFERENT"})` : ""}. Round start {j.schedule_check ? `${utc(j.schedule_check.round_start)} (${j.schedule_check.round_start_kind})` : "-"}; steps from {Object.entries(j.schedule_source || {}).map(([k, v]) => `${k}: ${v}`).join("; ")}.</div>
+        <table className="qt sched"><thead><tr><th>part</th><th>test</th><th>system</th><th>state</th><th>start (UTC)</th><th>end (UTC)</th><th>basis</th></tr></thead>
+          <tbody>{(j.schedule as Doc[]).map((r) => (
+            <tr key={r.unit + r.role} className={r.start_kind !== "estimate" && r.end_kind === "estimate" ? "now" : ""}>
+              <td>{r.role === "post" ? "post-plan" : "main"}</td><td>{r.test}</td><td>{String(r.system).toUpperCase()}</td><td>{r.status}</td>
+              <td><When v={r.start} kind={r.start_kind} /></td><td><When v={r.end} kind={r.end_kind} /></td>
+              <td className="k" title={r.basis}>{r.progress ? r.progress + "; " : ""}{String(r.basis || "").slice(0, 90)}</td></tr>))}</tbody></table>
+      </>}
       <div className="sec">Phase history</div>
       <div className="mono">{(j.history || []).slice().reverse().map((h: Doc) => `${van(h.t)}  ${h.from} -> ${h.to}  ${h.note || ""}`).join("\n")}</div>
     </div>

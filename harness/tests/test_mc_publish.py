@@ -291,3 +291,38 @@ def test_installed_publisher_uses_its_own_sibling_modules(tmp_path):
                        cwd=str(tmp_path), env={"PYTHONPATH": str(d)}, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert str(d / "campaign_status.py") in r.stdout and " True " in r.stdout and r.stdout.strip().endswith("publish")
+
+
+def test_schedule_per_job_derived_start_projection_progress_and_sum(tmp_path):
+    from obench.campaign import status as S
+    b, h = home(tmp_path)
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    p._mirror_at, p._mirror_dur = time.time(), {("TC-SER-01", "os"): [300.0], ("TC-SER-01", "ch"): [60.0]}
+    now = 1_800_000_000.0
+    view = S.job_view({"id": "j1", "kind": "round", "estimate_h": 2, "post_plan": None})
+    eta = now + 1800
+    p._eta_state = {"etas": {"j1": (eta, "x")}, "views": {"j1": view}, "now": now,
+                    "ms": {"j1": {"os_end": now + 600, "load_end": now + 900, "load_basis": "1M rows left"}},
+                    "jss": {"j1": {"phase": "running", "run_started": P.iso(now - 3000), "conductor_run": "r1-j1",
+                                   "progress": {"counters": {"rows_done": 2e9, "rows_total": 3e9,
+                                                             "rows_per_s_60s": 3e5}}}},
+                    "spec": {"jobs": [{"id": "j1", "kind": "round", "round": 1, "plan": "plans/x.yaml"}]}}
+    steps = [{"key": "r1-COMPAT", "test": "COMPAT", "units": ["r1-COMPAT-os"], "started": P.iso(now - 3000),
+              "ended": P.iso(now - 2400)},
+             {"key": "r1-TC-ING-01", "test": "TC-ING-01", "units": ["r1-TC-ING-01-os", "r1-TC-ING-01-ch"]},
+             {"key": "r1-TC-SER-01", "test": "TC-SER-01", "units": ["r1-TC-SER-01-os", "r1-TC-SER-01-ch"]}]
+    us = {"r1-COMPAT-os": {"status": "done", "started_at": P.iso(now - 3000), "ended_at": P.iso(now - 2400)},
+          # the dashboard saw the load running from its last poll only: not the load's real start
+          "r1-TC-ING-01-os": {"status": "running", "started_at": P.iso(now - 30)},
+          "r1-TC-ING-01-ch": {"status": "running", "started_at": P.iso(now - 30)}}
+    camp = {"jobs": [{"id": "j1"}]}
+    p.add_schedules(camp, {"stacks": {"r1": {"runs": {"r1-j1": {"steps": steps, "unit_status": us}}}}})
+    j = camp["jobs"][0]
+    by = {r["unit"]: r for r in j["schedule"]}
+    assert by["r1-TC-ING-01-os"]["start"] == P.iso(now - 2400) and by["r1-TC-ING-01-os"]["start_kind"] == "derived"
+    assert by["r1-TC-ING-01-os"]["end"] == P.iso(now + 600) and by["r1-TC-ING-01-ch"]["end"] == P.iso(now + 900)
+    assert by["r1-TC-ING-01-ch"]["start"] == P.iso(now + 600) and by["r1-TC-ING-01-ch"]["start_kind"] == "estimate"
+    assert j["step_end"]["at"] == P.iso(now + 900) and "2.0B of 3.0B rows (67%)" in j["step_end"]["progress"]
+    assert by["r1-TC-SER-01-os"]["start"] == P.iso(now + 900) and by["r1-TC-SER-01-os"]["end"] == P.iso(eta)
+    assert "tier M" in by["r1-TC-SER-01-ch"]["basis"]
+    assert j["schedule_check"]["adds_up"] and j["schedule_check"]["round_start_kind"] == "actual"
