@@ -4,6 +4,7 @@
     obench report --campaign RUN_DIR [RUN_DIR ...] [--post RUN_DIR ...] [--rehearsal RUN_DIR] --out DIR
 
 --post: the rounds' throughput post-plan runs (D-80 reruns), shown in their own section.
+--secondary: the rounds' secondary M-MIX runs (D-84, <round run>-mm10), shown beside TC-CON-03's primary result.
 
 Per stack: suite and overall geomean ratios OS-OPT/CH (with each run's 95% CI), ingest rows/s per system and the
 sweep knees. Across stacks: the geometric mean of the per-stack ratios and the between-stack spread (max/min of the
@@ -123,7 +124,12 @@ NOTES = (
     ("D-82", "The client's scheduling lag of an open-loop step is that of its measured requests: warm-up requests "
              "are excluded from every reading, from G-06 and from the D-77 client-limit check, and their lag is "
              "recorded apart. TC-PEAK-01 is rerun from the D-80 knee on the same loaded data; the earlier attempt "
-             "is kept, labelled superseded."))
+             "is kept, labelled superseded."),
+    ("D-84", "TC-CON-03 on the M-MIX mix keeps p99 <= 2 s as its primary, scored target; when one query of the mix "
+             "takes longer than 2 s on its own, no rate meets it and the result names that query as the floor. A "
+             "secondary sweep TC-CON-03S searches the same mix's knee at p99 <= 10 s for both systems on the loaded "
+             "data of every round, with TC-HOLD-01S and TC-PEAK-01S taking that knee. The secondary target was added "
+             "after round 2 had been observed; it applies to both systems and every round and is not scored."))
 
 
 def _unit_result(path: str, unit: str):
@@ -226,7 +232,8 @@ def answer_rows(paths: list) -> list:
 
 
 def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, name: str = "campaign",
-                   post_paths: list | None = None, val_paths: list | None = None) -> str:
+                   post_paths: list | None = None, val_paths: list | None = None,
+                   secondary_paths: list | None = None) -> str:
     runs = [run_summary(p) for p in run_paths]
     ans = answer_rows(list(run_paths) + list(val_paths or [])) if (post_paths or val_paths) else []
     reh = run_summary(rehearsal) if rehearsal else None
@@ -235,8 +242,10 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     from .. import rederive_d77
     from .build import METHOD
     # H-30: the D-77 verdicts judged again offline from the saved steps (main runs, then post-plans, in order)
-    ov = rederive_d77.rederive(list(run_paths) + list(post_paths or []))
-    ct = campaign_tests.build(run_paths, post_paths or [], val_paths or [], out_dir, method=METHOD, overlay=ov)
+    ov = rederive_d77.rederive(list(run_paths) + list(post_paths or []) + list(secondary_paths or []))
+    # D-84: the secondary M-MIX runs are post-plans of their rounds with their own test ids (no unit is superseded)
+    ct = campaign_tests.build(run_paths, list(post_paths or []) + list(secondary_paths or []), val_paths or [],
+                              out_dir, method=METHOD, overlay=ov)
     tput = throughput_rows(post_paths or [], rederive_d77.overlay_index(ov))
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "rederive-h30.json"), "w") as f:
@@ -280,6 +289,10 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                            escape(str(r["secondary"] or "-")), escape("%s: %s" % (r["hold_status"], r["hold"])),
                            _f(r["peak_rps"]), escape(str(r["peak_stop"] or "-"))] for r in tput])
                      + ct["superseded_html"]))
+    from . import mmix
+    mm = mmix.section(mmix.rows(run_paths, secondary_paths or []), table) if secondary_paths else None
+    if mm:
+        secs.append(mm)
     if ans:
         secs.append(("validity", "Validity: answer checks (TC-VAL-01, TC-VAL-02)", (
             '<p class="note">TC-VAL-01 compares 3 literal sets per query; TC-VAL-02 compares all 12 sets that the serial '

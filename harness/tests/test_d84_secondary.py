@@ -187,3 +187,56 @@ def test_a_leased_stack_is_neither_archived_nor_torn_down_until_the_lease_ends(e
     for _ in range(3):
         eng.step(j)
     assert js["phase"] == "done" and eng.state["stacks"]["rc"].get("down")
+
+
+# ---------------------------------------------------------------- merged report
+def _unit_dir(run, unit, result, status="done", requests=None):
+    d = run / unit / "a1"
+    d.mkdir(parents=True)
+    (run / unit / "manifest.json").write_text(json.dumps({"attempts": [{"attempt": 1, "status": status}],
+                                                          "current": 1}))
+    (d / "result.json").write_text(json.dumps(result))
+    if requests:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        pq.write_table(pa.Table.from_pylist(requests), str(d / "requests.parquet"))
+
+
+def test_report_shows_the_2_s_primary_result_with_its_floor_and_the_10_s_secondary(tmp_path):
+    from obench.report import mmix
+    from obench.report.campaign import NOTES
+    from obench.report.html import table
+    main, sec = tmp_path / "rx-t0-r2", tmp_path / "rx-t0-r2-mm10"
+    reqs = [{"qid": q, "purpose": p, "step": "1.25%", "status": "ok", "latency_corr_ms": ms}
+            for q, ms in (("L4", 5300.0), ("L4", 5310.0), ("L4", 5290.0), ("A1", 900.0), ("S1", 40.0))
+            for p in ("sweep",)] + [{"qid": "L4", "purpose": "warmup", "step": "1.25%", "status": "ok",
+                                    "latency_corr_ms": 9000.0}]
+    _unit_dir(main, "r2-TC-CON-03-os", {"slo_p99_ms": MIX_SLO, "reading": {"max_rate_at_slo": 0.0},
+                                        "steps": [_step("10%", 14.0, 7100.0), _step("1.25%", 1.75, 5300.0)],
+                                        "fail": "D-79 knee search: no step met every limit"}, status="invalid",
+              requests=reqs)
+    _unit_dir(main, "r2-TC-CON-03-ch", {"slo_p99_ms": MIX_SLO, "reading": {"max_rate_at_slo": 5.5},
+                                        "steps": [_step("10%", 6.0, 2100.0)]})
+    (sec / "run.json").parent.mkdir(parents=True)
+    (sec / "run.json").write_text(json.dumps({"results_from": "rx-t0-r2"}))
+    _unit_dir(sec, "r2-TC-CON-03S-os", {"slo_p99_ms": KNEE, "knee_target": {"knee_p99_ms": KNEE, "rule": "D-84"},
+                                        "reading": {"max_rate_at_slo": 21.0},
+                                        "search": {"first_saturated_step": "25%"},
+                                        "saturation": {"label": "saturated: slo"},
+                                        "secondary": {"label": "no step met p99 <= 2000 ms"}})
+    _unit_dir(sec, "r2-TC-HOLD-01S-os", {"holds": {"TC-CON-03S": {"label": "held 21.0 req/s", "sustained_rps": 21.0}}})
+    _unit_dir(sec, "r2-TC-PEAK-01S-os", {"peaks": {"TC-CON-03S": {"peak": {"achieved_rps": 33.0}, "stop": "slo"}}})
+    rs = mmix.rows([str(main)], [str(sec)])
+    by = {r["system"]: r for r in rs}
+    os_ = by["OS-OPT"]
+    assert os_["primary_status"] == "invalid" and os_["floor"]["over"] == ["L4"]
+    assert os_["floor"]["slowest"][0]["p50_ms"] == 5300.0 and os_["floor"]["slowest"][0]["n"] == 3   # no warm-up
+    assert os_["primary"].startswith("no rate meets p99 <= 2000 ms; floor set by L4 (p50 5300 ms")
+    assert os_["secondary_knee_rps"] == 21.0 and os_["secondary_target_ms"] == KNEE
+    assert os_["hold_sustained_rps"] == 21.0 and os_["peak_rps"] == 33.0
+    assert by["CH"]["primary"] == "knee 5.5 req/s at p99 <= 2000 ms" and by["CH"]["secondary_status"] is None
+    key, title, html = mmix.section(rs, table)
+    assert key == "mmix" and "D-84" in title and "added after round 2 was observed" in html
+    assert "not the scored primary" in html and "floor set by L4" in html and "L4: 5300 / 5310 (3)" in html
+    assert any(k == "D-84" and "not scored" in v for k, v in NOTES)
+    assert mmix.section([], table) is None
