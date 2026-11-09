@@ -310,13 +310,21 @@ def knee_search(ctx, p, run_step, est: float, slo_ms: float, max_err: float, pre
 
 def knee_target(p: dict, mix: str, mix_slo_ms: float) -> tuple:
     """D-80: the p99 target the knee is searched against. `knee_p99_ms` (a test parameter, set only on TC-CON-04 of
-    the M-core plan) replaces the mix's own target for the knee, the saturation verdict and the tests that take the
-    knee (TC-HOLD-01, TC-PEAK-01's start); it applies only to the mixes in `knee_target_mixes` (default M-Q). The
-    mix's own target stays as a secondary reading. -> (target_ms, d80 record or None)."""
+    the M-core plan; D-84: TC-CON-03S, the secondary M-MIX sweep) replaces the mix's own target for the knee, the
+    saturation verdict and the tests that take the knee (TC-HOLD-01, TC-PEAK-01's start); it applies only to the mixes
+    in `knee_target_mixes` (default M-Q). The mix's own target stays as a secondary reading. `knee_rule` names the
+    decision (default D-80), `knee_role` and `secondary_of` mark a secondary target. -> (target_ms, record or None)."""
     v = p.get("knee_p99_ms")
     if not v or mix not in (p.get("knee_target_mixes") or ["M-Q"]):
         return mix_slo_ms, None
-    return float(v), {"knee_p99_ms": float(v), "mix_p99_ms": mix_slo_ms, "rule": "D-80"}
+    rec = {"knee_p99_ms": float(v), "mix_p99_ms": mix_slo_ms, "rule": p.get("knee_rule") or "D-80"}
+    # D-84: a secondary knee target (`knee_role: secondary`) is a second sweep of a test whose own (primary) target
+    # stays the scored one; `secondary_of` names that test, whose attempts feed the reading at the mix's target
+    if p.get("knee_role"):
+        rec["role"] = str(p["knee_role"])
+    if p.get("secondary_of"):
+        rec["secondary_of"] = str(p["secondary_of"])
+    return float(v), rec
 
 
 def secondary_reading(steps: list, prior: list, target_ms: float, max_err: float) -> dict:
@@ -366,6 +374,8 @@ def sweep_core(ctx, be, p, rc, prefix=""):
         if hasattr(ctx, "prior_results") and getattr(ctx, "test_id", None):
             try:
                 prior = ctx.prior_results(ctx.test_id, ctx.system)
+                if d80.get("secondary_of"):          # D-84: the primary test's attempts at the mix's own target
+                    prior = prior + ctx.prior_results(d80["secondary_of"], ctx.system)
             except Exception:  # noqa: BLE001  the secondary reading uses this sweep's steps alone then
                 prior = []
         out.update(knee_target=d80, secondary=secondary_reading(steps, prior, mix_slo, max_err))
