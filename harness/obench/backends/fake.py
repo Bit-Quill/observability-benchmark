@@ -108,7 +108,7 @@ def _shape(q):
         metrics = {eq.get("metric", "p99"): "percentile", (count or "n"): "exact"}
         count = count or "n"
     elif rule in ("topn_ties",):
-        keys = ["item"]
+        keys = [c for c in eq.get("compare") or [] if c != eq.get("key")] or ["item"]
         metrics = {eq.get("key", "cnt"): "exact"}
     else:
         keys = _keys(eq)
