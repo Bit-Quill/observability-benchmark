@@ -160,14 +160,14 @@ function TestProgress({ id, cols, results, onPick, now }: { id: string; cols: Co
   for (const col of cols) {
     for (const side of ["os", "ch"] as const) {
       const c = cellFor(col, cols, id, side, now);
-      if (c.status === "none" || c.status === "na") continue;
+      if ((c.status === "none" || c.status === "na") && !schedOf(col.job, id, side).length) continue;
       const st = results?.stacks?.[col.part?.stack_run || col.job.stack] || {};
       const us: Doc[] = (st.units || []).filter((u: Doc) => u.crun === col.cr && u.test === id && (u.side === side || u.side === "both"));
       const recs = cellRecords(results, col.job.id, id, side).filter((r) => r.conductor_run === col.cr);
       const res = c.status === "done" ? unitResult(us[us.length - 1]) : null;
       const why = recs[0]?.cause || (["failed", "superseded", "stopped", "unknown"].includes(c.status) ? c.units.map((u) => u.error).filter(Boolean)[0] : null);
       const live = c.status === "running" && col.run?.current !== false ? col.job.current_detail : null;
-      const label = c.status === "np" ? "not in plan" : c.status;
+      const label = c.status === "np" ? "not in plan" : (c.status === "none" || c.status === "na") ? "pending (round not started)" : c.status;
       const sr = schedOf(col.job, id, side);
       const s0r = sr[0];
       const s1r = sr[sr.length - 1];
