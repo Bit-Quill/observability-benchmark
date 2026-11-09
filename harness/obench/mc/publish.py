@@ -804,6 +804,8 @@ class Publisher:
                 f = "merged-%s.%s" % (x["dir"], ext)
                 try:
                     txt = self.redact_report((x["path"] / src).read_text())
+                    if ext == "html":   # the round reports beside it are published under the merged report's name
+                        txt = self.ROUND_HREF.sub(lambda m: 'href="merged-%s--%s' % (x["dir"], m.group(1)), txt)
                 except OSError as e:
                     errs.append("merged report %s: %s" % (f, type(e).__name__))
                     continue
@@ -822,6 +824,7 @@ class Publisher:
                     self._hash["report:" + f] = h
                 ent[ext] = "reports/%s/%s" % (camp.get("campaign"), f)
             if ent.get("html"):
+                ent["rounds"] = self.publish_round_reports(camp, x)
                 listing.append(ent)
         for j in camp.get("jobs") or []:
             for tier, r in (j.get("reports") or {}).items():
@@ -831,6 +834,38 @@ class Publisher:
         camp["merged_reports"] = listing or None
         camp["merged_report"] = listing[0] if listing else None
         return errs
+
+    ROUND_FILE = re.compile(r"^round-[A-Za-z0-9._-]{1,50}\.html$")
+    ROUND_HREF = re.compile(r'href="(round-[A-Za-z0-9._-]{1,50}\.html)')
+
+    def publish_round_reports(self, camp, x) -> list:
+        """The round reports a merged report links (round-<run>.html beside its index.html), published as
+        reports/<campaign>/merged-<dir>--round-<run>.html, redacted like every report."""
+        out = []
+        for p in sorted(x["path"].glob("round-*.html")):
+            if not self.ROUND_FILE.match(p.name):
+                continue
+            f = "merged-%s--%s" % (x["dir"], p.name)
+            if len(f) > 80:
+                continue
+            try:
+                txt = self.redact_report(p.read_text())
+            except OSError:
+                continue
+            hits = denied(txt)
+            if hits and not all(h == "64-hex id" for h in hits):
+                continue
+            h = hashlib.sha256(txt.encode()).hexdigest()
+            if self._hash.get("report:" + f) != h:
+                (self.out / "reports").mkdir(parents=True, exist_ok=True)
+                self.write_atomic("reports/" + f[:-5], txt, "html")
+                if self.bucket:
+                    self.home_s3().put_object(Bucket=self.bucket, Key="%sreports/%s" % (self.prefix, f),
+                                              Body=txt.encode(), ContentType="text/html; charset=utf-8",
+                                              CacheControl="no-store", ServerSideEncryption="AES256")
+                self._hash["report:" + f] = h
+            out.append("reports/%s/%s" % (camp.get("campaign"), f))
+        return out
 
     # ---------------------------------------------------------------- full run reports (report/ folder per group)
     REPORT_KEEP = 5
