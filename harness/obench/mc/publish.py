@@ -260,6 +260,15 @@ def redact_text(s) -> str:
     return CONTAINER_ID.sub(REDACTED, s)
 
 
+ARN_TOKEN = re.compile(r"\barn:[^\s\"',;)\]}]+")
+
+
+def redact_event_text(s) -> str:
+    """An event line with each sensitive value replaced in place: whole ARNs, then every denylisted or secret value
+    (redact_text). `engine started (spec 480996186757, ...)` keeps its words; only the 12-digit value is replaced."""
+    return redact_text(ARN_TOKEN.sub(REDACTED, str(s)))
+
+
 def error_class(err) -> str | None:
     """'TimeoutExpired: ...' -> 'TimeoutExpired'; 'D-77 not saturated: ...' -> 'D-77'."""
     if not failure_text(err):
@@ -420,12 +429,14 @@ class Publisher:
     def __init__(self, bindings: str, bucket: str, out: str | None = None, region: str | None = None,
                  explain_static: str | None = None, entry: dict | None = None, prefix: str = "data/"):
         self.bind = yaml.safe_load(open(bindings))
-        if entry and entry.get("home") and Path(entry["home"], "bindings.yaml").exists() and \
-                Path(entry["home"]).resolve() != Path(self.bind["home"]).resolve():
+        ob = self.own_bindings(entry, self.bind)
+        if ob:
             # a campaign with its own bindings: keep the account profiles of the controller's bindings
-            own = yaml.safe_load(open(Path(entry["home"], "bindings.yaml"))) or {}
+            own = yaml.safe_load(open(ob)) or {}
             accts = dict(self.bind.get("accounts") or {}, **(own.get("accounts") or {}))
-            self.bind = dict(self.bind, **own, accounts=accts)
+            self.bind = dict(self.bind)
+            self.bind.update(own)
+            self.bind["accounts"] = accts
         self.entry = entry or {}
         self.prefix = prefix
         self.home = Path(self.entry.get("home") or self.bind["home"])
@@ -450,6 +461,24 @@ class Publisher:
         self._totals = {}         # run -> {"os": docs, "ch": rows} of the round's load, from the dataset manifest
         self._plans = {}          # plan file -> plan_view()
         self._fails = {}          # failure records: archived folders and unit attempt folders read, by (bucket, prefix)
+
+    @staticmethod
+    def own_bindings(entry, root) -> Path | None:
+        """A campaign's own bindings file: <home>/bindings.yaml, or <home>/../bindings.yaml when that one names <home>
+        as its home (an engine instance: instances/<id>/bindings.yaml next to instances/<id>/home/). Without it the
+        campaign's spec, plans and stacks were read from the controller's code tree."""
+        if not entry or not entry.get("home") or Path(entry["home"]).resolve() == Path(root["home"]).resolve():
+            return None
+        h = Path(entry["home"])
+        if (h / "bindings.yaml").exists():
+            return h / "bindings.yaml"
+        up = h.parent / "bindings.yaml"
+        try:
+            if up.exists() and Path((yaml.safe_load(open(up)) or {}).get("home") or "").resolve() == h.resolve():
+                return up
+        except (OSError, yaml.YAMLError):
+            return None
+        return None
 
     def spec(self, campaign):
         """The campaign spec in the engine's code tree whose name matches the engine state (read-only)."""
@@ -730,6 +759,72 @@ class Publisher:
                                               Body=txt.encode(), ContentType="text/html; charset=utf-8",
                                               CacheControl="no-store", ServerSideEncryption="AES256")
                 self._hash["report:" + f] = h
+        return errs
+
+    MERGED_DIR = re.compile(r"^[A-Za-z0-9._-]{1,60}$")
+
+    def merged_dirs(self, camp, st) -> list:
+        """Built merged report directories (www/reports/<dir>/index.html + campaign-report.json, in the controller's
+        www) that belong to this campaign: the directory is named after it (<campaign> or <campaign>-...), or a run
+        it merges is on one of this campaign's stacks. Newest first."""
+        cid = str(camp.get("campaign") or "")
+        root = Path(self.root_home) / "www" / "reports"
+        mine = set((st.get("stacks") or {}).keys())
+        out = []
+        for d in sorted(root.glob("*/index.html")) if root.is_dir() else []:
+            name = d.parent.name
+            if not self.MERGED_DIR.match(name):
+                continue
+            rep = read_json(d.parent / "campaign-report.json") or {}
+            stacks = set()
+            for r in rep.get("runs") or []:
+                stacks.add(str(r.get("stack") or ""))
+                m = re.search(r"/runs/([^/]+)/conductor/", str(r.get("path") or ""))
+                if m:
+                    stacks.add(m.group(1))
+            if name == cid or name.startswith(cid + "-") or (stacks & mine):
+                out.append({"dir": name, "built": iso(d.stat().st_mtime), "path": d.parent,
+                            "runs": len(rep.get("runs") or []), "notes": sorted((rep.get("notes") or {}).keys())})
+        return sorted(out, key=lambda x: x["built"], reverse=True)
+
+    def publish_merged_reports(self, camp, st):
+        """Publish each built merged report of the campaign (merged_dirs) as reports/<campaign>/merged-<dir>.html and
+        .json, redacted like the run reports; the campaign header links the newest as "Merged report", together with
+        the merged per-tier reports the engine recorded for its jobs (publish_reports)."""
+        errs, listing = [], []
+        for x in self.merged_dirs(camp, st):
+            ent = {"dir": x["dir"], "built": x["built"], "runs": x["runs"], "notes": x["notes"], "source": "built"}
+            for ext, src, ctype in (("html", "index.html", "text/html; charset=utf-8"),
+                                    ("json", "campaign-report.json", "application/json")):
+                f = "merged-%s.%s" % (x["dir"], ext)
+                try:
+                    txt = self.redact_report((x["path"] / src).read_text())
+                except OSError as e:
+                    errs.append("merged report %s: %s" % (f, type(e).__name__))
+                    continue
+                hits = denied(txt)
+                if hits and not all(x == "64-hex id" for x in hits):   # 64-hex values: decided by redact_report
+                    errs.append("merged report %s refused by the denylist" % f)
+                    continue
+                h = hashlib.sha256(txt.encode()).hexdigest()
+                (self.out / "reports").mkdir(parents=True, exist_ok=True)
+                if self._hash.get("report:" + f) != h:
+                    self.write_atomic("reports/" + f[:-len(ext) - 1], txt, ext)
+                    if self.bucket:
+                        self.home_s3().put_object(Bucket=self.bucket, Key="%sreports/%s" % (self.prefix, f),
+                                                  Body=txt.encode(), ContentType=ctype, CacheControl="no-store",
+                                                  ServerSideEncryption="AES256")
+                    self._hash["report:" + f] = h
+                ent[ext] = "reports/%s/%s" % (camp.get("campaign"), f)
+            if ent.get("html"):
+                listing.append(ent)
+        for j in camp.get("jobs") or []:
+            for tier, r in (j.get("reports") or {}).items():
+                if (r or {}).get("file"):
+                    listing.append({"dir": "%s %s" % (j["id"], tier), "built": j.get("ended"), "source": "engine",
+                                    "html": "reports/%s/%s" % (camp.get("campaign"), r["file"])})
+        camp["merged_reports"] = listing or None
+        camp["merged_report"] = listing[0] if listing else None
         return errs
 
     # ---------------------------------------------------------------- full run reports (report/ folder per group)
@@ -1069,9 +1164,20 @@ class Publisher:
             "campaign": status.get("campaign") or st.get("campaign"), "engine_checked": status.get("checked"),
             "campaign_eta": cp, "poll_s": self.poll_s,
             "generated_at": status.get("generated_at") or status.get("checked"),
-            "spec_hash": st.get("spec_hash"), "spend_usd": status.get("spend_usd"), "stacks": status.get("stacks", []),
+            "spec_hash": st.get("spec_hash"), **self.spend(st, status),
             "jobs": jobs, "alerts": status.get("alerts", []), "frozen": st.get("frozen", {}),
             "capacity": status.get("capacity"), "signals": st.get("signals", {}), "created": st.get("created")})
+
+    @staticmethod
+    def spend(st, status) -> dict:
+        """Spend of this campaign: each stack from the later of its creation and the campaign's first use of it
+        (cstatus.stack_spend), plus the controller share the engine status carries (its total minus its stacks)."""
+        stacks, total = cstatus.stack_spend(st, time.time())
+        eng_stacks = sum(float(x.get("spend_usd") or 0) for x in status.get("stacks") or [])
+        ctl = max(0.0, float(status.get("spend_usd") or 0) - eng_stacks)
+        return {"spend_usd": round(total + ctl, 2), "stacks": stacks, "spend_controller_usd": round(ctl, 2),
+                "spend_basis": "deployed hours x list price per stack, counted from the later of the stack's creation "
+                               "and this campaign's first job on it, plus the controller"}
 
     @staticmethod
     def failures_view(js) -> dict:
@@ -1189,27 +1295,42 @@ class Publisher:
         """ETA of every job with its basis, and the campaign ETA on the critical path (one rule with the engine)."""
         sj = {j["id"]: j for j in spec.get("jobs", [])}
         order = {k: i for i, k in enumerate(sj)}
-        now, etas, views = time.time(), {}, []
+        now, views, ms = time.time(), [], {}
         jobs.sort(key=lambda x: order.get(x["id"], 999))     # spec order: dependencies come first
+        jss = st.get("jobs") or {}
         for j in jobs:
             v = cstatus.job_view(dict(sj.get(j["id"]) or {"id": j["id"], "kind": j.get("kind")}), spec)
             views.append(v)
-            js = (st.get("jobs") or {}).get(j["id"]) or {}
             try:
-                m = self.measured(v, js, spec)
+                ms[j["id"]] = self.measured(v, jss.get(j["id"]) or {}, spec)
             except Exception:  # noqa: BLE001  no measured progress: the plan estimate stands
-                m = None
-            t, basis = cstatus.eta(v, js, now, etas, measured=m)
-            j["current_detail"] = m.get("basis") if m else sweep_detail(js.get("progress"))
-            etas[j["id"]] = (t, basis)
+                ms[j["id"]] = None
+        etas, views = cstatus.campaign_etas(views, jss, now, measured=ms, stacks=self.stack_info(sj, st))
+        vb = {v["id"]: v for v in views}
+        for j in jobs:
+            t, basis = etas[j["id"]]
+            m = ms.get(j["id"])
+            j["current_detail"] = m.get("basis") if m else sweep_detail((jss.get(j["id"]) or {}).get("progress"))
             j["eta_utc"] = iso(t) if t else None
             j["eta_basis"] = basis
             j.pop("eta_vancouver", None)
-            j["needs"] = v["deps"]
+            j["needs"] = vb[j["id"]]["deps"]
+            j["waits_for_stack_of"] = vb[j["id"]].get("slot_after")
         cp = cstatus.critical_path(views, etas)
         cp["eta_utc"] = iso(cp["eta"]) if cp.get("eta") else None
         cp.pop("eta", None)
         return cp
+
+    def stack_info(self, sj, st) -> dict:
+        """campaign_etas() stack info: each job's account pool, whether it deploys a new stack, and its teardown."""
+        out = {}
+        for jid, j in sj.items():
+            sb = (self.bind.get("stacks") or {}).get(j.get("stack")) or {}
+            run = sb.get("run_id")
+            up = bool(run and run in (st.get("stacks") or {}) and not st["stacks"][run].get("down"))
+            out[jid] = {"pool": sb.get("account"), "new": not sb.get("existing") and not up,
+                        "teardown": bool(j.get("teardown", True))}
+        return out
 
     def audit_doc(self):
         """The engine's append-only command audit log (www/audit.json, newest last), newest first, at most 200."""
@@ -1229,7 +1350,15 @@ class Publisher:
         return {"generated": iso(), "entries": list(reversed(rows))[:200]}
 
     def events_doc(self, st):
-        return {"events": scrub((st.get("events") or [])[-300:])}
+        """The newest 300 events. Each text has its sensitive values replaced in place (redact_event_text), so the
+        rest of the line stays readable; the document still passes the denylist check before it is written."""
+        evs = []
+        for e in (st.get("events") or [])[-300:]:
+            e = dict(e)
+            if isinstance(e.get("text"), str):
+                e["text"] = redact_event_text(e["text"])
+            evs.append(e)
+        return {"events": scrub(evs)}
 
     def repro_doc(self, st):
         recs = []
@@ -1785,10 +1914,10 @@ class Publisher:
             return False
         return bool(b) and hashlib.sha256(b).hexdigest() == self._hash.get(name)
 
-    def write_atomic(self, name, body: str):
+    def write_atomic(self, name, body: str, ext: str = "json"):
         """Temp file in the same directory, fsync, rename: a failed write (e.g. a full disk) leaves the old file."""
-        f = self.out / (name + ".json")
-        tmp = f.with_name(".%s.json.tmp" % name)
+        f = self.out / ("%s.%s" % (name, ext))
+        tmp = f.with_name(".%s.tmp" % f.name)
         try:
             with open(tmp, "w") as fh:
                 fh.write(body)
@@ -1939,6 +2068,7 @@ class Publisher:
             fails = None
             errors.append("failures: %s: %s" % (type(e).__name__, str(e)[:200]))
         errors += self.publish_reports(camp)
+        errors += self.publish_merged_reports(camp, st)
         errors += self.publish_full_reports(camp, st, status)
         camp["publisher"] = {"generated": iso(), "cycle_s": round(time.time() - t0, 2), "errors": errors[-20:]}
         docs = [("campaign", camp)]

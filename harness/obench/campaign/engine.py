@@ -441,6 +441,12 @@ class Engine:
             return None
         return None
 
+    def signal_given(self, sig: str) -> bool:
+        """An operator gate signal counts when it is present by its exact name or as `<name>@<tag>`. One rule for the
+        run, first-trial and post-plan signals, so a writer that tags its signal (`fullm-go@gate`) opens the gate
+        too; `<name>-x` or `<name>x` does not count."""
+        return any(s == sig or s.startswith(sig + "@") for s in self.state["signals"])
+
     def hold_of(self, jid: str) -> dict | None:
         """Operator hold: the newest of the signals hold-<job>@<tag> / hold-all@<tag> and release-<job>@<tag> /
         release-all@<tag> decides. A held job is not stepped unless a process of it is in flight (HOLD_PASSES)."""
@@ -709,8 +715,8 @@ class Engine:
             js["note"] = "waiting for the loader setting of %s" % ", ".join(job.loader_from)
             return
         sig = job.params.get("run_signal") or (self.bind.get("run_signals") or {}).get(job.id)
-        if k == 0 and sig and sig not in self.state["signals"]:
-            js["note"] = "waiting for the operator signal %s before the first trial load" % sig
+        if k == 0 and sig and not self.signal_given(sig):
+            js["note"] = "waiting for the operator signal %s (or %s@<tag>) before the first trial load" % (sig, sig)
             return
         sl = self.trial_settings(job, js, k)
         if k > 0 and all(sl["ids"][s] == self.tune_cands(job, js)["systems"][s][0]["id"] for s in ("os", "ch")):
@@ -958,8 +964,8 @@ class Engine:
             if not all(self.done(d) for d in job.run_needs):
                 return
             sig = job.params.get("run_signal") or (self.bind.get("run_signals") or {}).get(job.id)
-            if sig and sig not in self.state["signals"]:
-                js["note"] = "waiting for the operator signal %s" % sig
+            if sig and not self.signal_given(sig):
+                js["note"] = "waiting for the operator signal %s (or %s@<tag>)" % (sig, sig)
                 return
             frozen = self.frozen_for(job)
             if frozen is None:
@@ -1519,7 +1525,7 @@ class Engine:
         both clients (code only: the loaded data and the datasets stay) and check its tree hash there. The job stays
         `running` meanwhile; its stack is not touched otherwise."""
         sig = job.params.get("post_plan_signal")
-        if sig and not any(s == sig or s.startswith(sig + "@") for s in self.state["signals"]):
+        if sig and not self.signal_given(sig):
             note = "main plan done; the post-plan waits for the operator signal %s" % sig
             if js.get("note") != note:
                 js["note"] = note

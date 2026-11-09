@@ -17,6 +17,15 @@ from ..rundir import write_json
 from .html import CSS, NAME, SYS, bar_chart, fmt, hbars, line_chart, ratio_chart, status_span, strip, table
 from .model import RunModel
 
+# A p99 over fewer samples than this is close to the largest sample (of 20 samples it is interpolated between the two
+# largest), so it is labelled with its n and "~max", as on Mission Control.
+SMALL_N = 100
+
+
+def p99_label(samples) -> str:
+    v = fmt(stats.pct(samples, 99))
+    return v if len(samples) >= SMALL_N or v in ("-", "n/a") else "%s (n=%d, ~max)" % (v, len(samples))
+
 D77_TEXT = ("Every throughput test (SAT-PROBE, TC-CON-01..05, TC-PEAK-01) ramps until each system saturates (D-77): "
             "after the planned steps, while the highest step is not saturated, a step at 1.5 x its rate is added with "
             "the same warm-up and measure window. Saturated means the SLO or the error limit is broken, under 90% of the "
@@ -745,8 +754,8 @@ class Report:
             for s in SYS:
                 for k, r in enumerate((hot.get(q) or {}).get(s, [])):
                     fr = ((self.data.get("first") or {}).get(q) or {}).get(s) or []
-                    rows.append([NAME[s], "round %d" % (k + 1), fmt(statistics.median(r)), fmt(stats.pct(r, 90)),
-                                 fmt(stats.pct(r, 99)), fmt(fr[k] if k < len(fr) else None)])
+                    rows.append([NAME[s], "round %d" % (k + 1), len(r), fmt(statistics.median(r)),
+                                 fmt(stats.pct(r, 90)), p99_label(r), fmt(fr[k] if k < len(fr) else None)])
             texts = "<h4>PPL (OS-OPT)</h4><pre>%s</pre>" % escape(qq.text("os", "ppl") or "")
             if qq.text("os", "sql"):
                 texts += "<h4>OpenSearch SQL (reported, not scored)</h4><pre>%s</pre>" % escape(qq.text("os", "sql"))
@@ -771,7 +780,7 @@ class Report:
                     strip(((hot.get(q) or {}).get("os") or [[]])[0], "os"),
                     strip(((hot.get(q) or {}).get("ch") or [[]])[0], "ch"),
                     ", ".join(fmt(x) for x in warm.get("os", [])), ", ".join(fmt(x) for x in warm.get("ch", [])),
-                    table(["system", "round", "hot median", "p90", "p99", "first-run"], rows), texts))
+                    table(["system", "round", "n", "hot median", "p90", "p99", "first-run"], rows), texts))
 
     def appendix(self):
         rows = [['<a href="#q-%s">%s</a>' % (q, q), escape(self.cat.get(q).persona), escape(self.cat.get(q).title),

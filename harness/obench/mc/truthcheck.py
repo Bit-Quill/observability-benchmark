@@ -82,6 +82,9 @@ def compare(shown: dict, status: dict, state: dict, fetch_text=None, now=None) -
                                                     .replace("index.html", grp.group(1) + "/index.html"))) if grp else ""
                 if "QUICK MODE" not in (sub or ""):
                     out.append("report %s %s has no QUICK MODE stamp" % (rs.get("run"), tier))
+    mr = shown.get("merged_report") or {}
+    if mr.get("html") and fetch_text is not None and not fetch_text(str(mr["html"])):
+        out.append("report %s: the merged report linked in the header does not load through the gate" % mr.get("dir"))
     for x in shown.get("explain_missing") or []:
         out.append("EXPLANATION MISSING for %s in %s: no %s" % (x.get("test"), x.get("plan"),
                                                                ", ".join(x.get("lacks") or [])))

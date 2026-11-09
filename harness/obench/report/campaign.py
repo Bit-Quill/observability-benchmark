@@ -110,7 +110,17 @@ NOTES = (
              "2 s p99 cannot be met at any rate on that mix; 2 s stays as a secondary reading (the highest step that "
              "met it), which is not scored. This target was decided after round 1 had been observed; every round "
              "and both systems then ran on the same code with the 5 s target, and the earlier 2 s attempts are kept, "
-             "labelled superseded."))
+             "labelled superseded."),
+    ("D-81", "Answer checks compare what a query defines. QB14 returns, per pod, its total and one sample row, which "
+             "may be any row of that pod in the window, so its answers are compared on (pod, pod_total) and every "
+             "sample row must lie inside the query window; an archived validation unit can be compared again offline "
+             "from its answers as a new attempt, the earlier one labelled superseded. TC-VAL-02 compares every query "
+             "over the 12 literal sets that the serial passes and the mixes rotate through (TC-VAL-01 uses 3), "
+             "read-only, on the loaded data after the throughput tests; it is not scored for latency."),
+    ("D-82", "The client's scheduling lag of an open-loop step is that of its measured requests: warm-up requests "
+             "are excluded from every reading, from G-06 and from the D-77 client-limit check, and their lag is "
+             "recorded apart. TC-PEAK-01 is rerun from the D-80 knee on the same loaded data; the earlier attempt "
+             "is kept, labelled superseded."))
 
 
 def _unit_result(path: str, unit: str):

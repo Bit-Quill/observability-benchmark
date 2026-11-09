@@ -195,3 +195,78 @@ def test_only_stacks_with_live_work_are_polled_and_unchanged_docs_skip_the_scrub
     monkeypatch.setattr(P, "denied", lambda s: calls.append(1) or real(s))
     assert p.put("x", {"a": 1}) is True and p.put("x", {"a": 1}) is False and len(calls) == 1
     assert p.put("x", {"a": 2}) is True and len(calls) == 2
+
+
+def test_event_text_keeps_its_words_and_loses_only_the_values(tmp_path):
+    b, h = home(tmp_path)
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    st = {"events": [
+        {"id": 1, "kind": "engine_start", "text": "engine started (spec 480996186757, commit tree 6b4b829b4b14)"},
+        {"id": 2, "kind": "x", "text": "deploy failed: arn:aws:iam::123456789012:role/x on ip-10-0-0-1 (10.0.0.5)"}]}
+    ev = p.events_doc(st)["events"]
+    assert ev[0]["text"] == "engine started (spec [redacted], commit tree 6b4b829b4b14)"
+    assert ev[1]["text"] == "deploy failed: [redacted] on [redacted] ([redacted])"
+    body = json.dumps(P.deny_scrub(ev))
+    assert not P.denied(body) and "engine started" in body and "123456789012" not in body
+
+
+def test_instance_bindings_next_to_the_home_are_used(tmp_path):
+    """An engine instance keeps its bindings in instances/<id>/bindings.yaml beside home/: its spec and stacks come
+    from its own code tree (without this the publisher read the controller's tree and had no spec)."""
+    b, h = home(tmp_path)
+    inst = tmp_path / "instances" / "c2"
+    (inst / "home" / "state").mkdir(parents=True)
+    (inst / "src" / "campaigns").mkdir(parents=True)
+    (inst / "src" / "campaigns" / "c2.yaml").write_text(yaml.safe_dump({"name": "c2", "jobs": [{"id": "x"}]}))
+    (inst / "bindings.yaml").write_text(yaml.safe_dump({"home": str(inst / "home"), "src": str(inst / "src"),
+                                                        "stacks": {"A": {"run_id": "ra", "account": "a"}},
+                                                        "accounts": {"b": {"account_id": "000000000001"}}}))
+    p = P.Publisher(str(b), None, str(tmp_path / "out2"), entry={"home": str(inst / "home")})
+    assert p.spec("c2")["jobs"] == [{"id": "x"}] and p.bind["stacks"]["A"]["run_id"] == "ra"
+    assert p.bind["accounts"]["a"]["account_id"] == "000000000000" and p.bind["accounts"]["b"]
+    (inst / "bindings.yaml").write_text(yaml.safe_dump({"home": "/elsewhere", "src": str(inst / "src")}))
+    assert P.Publisher.own_bindings({"home": str(inst / "home")}, {"home": str(h)}) is None
+
+
+def test_merged_report_dirs_are_published_and_linked(tmp_path):
+    b, h = home(tmp_path)
+    st, status = json.loads((h / "state" / "campaign-state.json").read_text()), {}
+    st["stacks"] = {"hv1c": {}}
+    for name, stack, age in (("m-core-d80", "hv1c", 100), ("m-core-d80-v2", "hv1c", 10), ("other", "zz", 5),
+                             ("c1-partial", "q", 1)):
+        d = h / "www" / "reports" / name
+        d.mkdir(parents=True)
+        (d / "index.html").write_text("<p>account 123456789012 sha256 %s</p>" % ("a" * 64))
+        (d / "campaign-report.json").write_text(json.dumps({"runs": [
+            {"stack": stack, "path": "/x/results-mirror/b/runs/%s/conductor/%s-r1" % (stack, stack)}],
+            "notes": {"D-81": "x"}}))
+        t = time.time() - age
+        import os
+        os.utime(d / "index.html", (t, t))
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    camp = {"campaign": "c1", "jobs": []}
+    assert p.publish_merged_reports(camp, st) == []
+    assert [x["dir"] for x in camp["merged_reports"]] == ["c1-partial", "m-core-d80-v2", "m-core-d80"]
+    m = {x["dir"]: x for x in camp["merged_reports"]}["m-core-d80-v2"]
+    assert m["html"] == "reports/c1/merged-m-core-d80-v2.html" and m["json"] == "reports/c1/merged-m-core-d80-v2.json"
+    body = (tmp_path / "out" / "reports" / "merged-m-core-d80-v2.html").read_text()
+    assert "123456789012" not in body and "a" * 64 in body and P.denied(body) == ["64-hex id"]
+    assert camp["merged_report"]["dir"] == "c1-partial"
+    from obench.mc import truthcheck as T
+    shown = {"campaign": "c1", "merged_report": m}
+    assert any("merged report" in x for x in T.compare(shown, {}, {}, fetch_text=lambda p: ""))
+    assert not any("merged report" in x for x in T.compare(shown, {}, {}, fetch_text=lambda p: "<html>"))
+
+
+def test_campaign_spend_is_counted_from_the_campaigns_use(tmp_path):
+    b, h = home(tmp_path)
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    st, status = p.engine_files()
+    now = time.time()
+    st["created"] = P.iso(now - 10 * 3600)
+    st["jobs"]["j1"]["started"] = P.iso(now - 10 * 3600)
+    st["stacks"] = {"r1": {"created": P.iso(now - 60 * 3600), "usd_per_h": 10.0}}
+    status = dict(status, spend_usd=601.5, stacks=[{"run": "r1", "spend_usd": 600.0}])
+    d = p.campaign_doc(st, status)
+    assert abs(d["spend_usd"] - 101.5) < 0.1 and d["spend_controller_usd"] == 1.5
+    assert d["stacks"][0]["up_h"] == 10 and d["stacks"][0]["up_total_h"] == 60
