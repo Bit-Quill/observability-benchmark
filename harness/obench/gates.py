@@ -173,11 +173,19 @@ def g06(ad, man, run):
     bad_scored = sorted(s for s, v in lag.items() if v >= lim and s in upto)
     bad_other = sorted(s for s, v in lag.items() if v >= lim and s not in bad_scored)
     cpu = None
-    for p in glob.glob(os.path.join(ad, "telemetry", "client*.parquet")):
+    # H-34: the CPU of the clients this unit used (its own client, and the clients its driver processes ran on);
+    # another unit's client running at the same time is not this unit's client
+    mine = {man.get("client")} | set(res.get("clients") or []) | {
+        c for st in steps.values() for c in (st.get("clients") or [])}
+    mine.discard(None)
+    files = sorted(glob.glob(os.path.join(ad, "telemetry", "client*.parquet")))
+    own = [p for p in files if os.path.basename(p)[len("client-"):-len(".parquet")] in mine]
+    for p in own or files:
         import pyarrow.parquet as pq
         vals = pq.read_table(p, columns=["cpu_pct"]).column("cpu_pct").to_pylist()
         cpu = max(cpu or 0.0, float(np.percentile(vals, 95))) if vals else cpu
-    detail = {"lag_p99_ms": lag, "client_cpu_p95": cpu}
+    detail = {"lag_p99_ms": lag, "client_cpu_p95": cpu,
+              "cpu_clients": sorted(os.path.basename(p)[len("client-"):-len(".parquet")] for p in (own or files))}
     if backpressure:
         detail["backpressure"] = backpressure
     bp = ("; cap full: system backpressure in %s (driver lag judged)" % sorted(backpressure)) if backpressure else ""

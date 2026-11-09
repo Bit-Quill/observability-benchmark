@@ -244,3 +244,22 @@ def read_requests(path: str) -> list:
     if not os.path.exists(path):
         return []
     return pq.read_table(path).to_pylist()
+
+
+NOFILE_TARGET = 65536
+
+
+def raise_nofile(target: int = NOFILE_TARGET) -> tuple:
+    """Raise this process's soft open-file limit to `target` (at most the hard limit); -> (soft before, soft after).
+    A conductor holds the sockets of every request of its in-process units (a dashboard step with hundreds of users
+    opens one or more connections per user and engine node) next to its own ssh and rsync pipes; the common default
+    soft limit of 1024 is reached during such a step and every later pipe or socket then fails with EMFILE."""
+    try:
+        import resource
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        want = target if hard == resource.RLIM_INFINITY else min(target, hard)
+        if soft != resource.RLIM_INFINITY and soft < want:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (want, hard))
+        return soft, resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+    except (ImportError, ValueError, OSError):
+        return None, None

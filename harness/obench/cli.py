@@ -105,6 +105,8 @@ def dry_run(plan, cat, sel, env, out_dir=None, stream=sys.stdout) -> dict:
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    from .rundir import raise_nofile
+    raise_nofile()                      # H-33: a conductor's in-process units and its pipes share one limit
     if argv and argv[0] in ENV_COMMANDS:
         try:
             envmod = importlib.import_module("obench.env")

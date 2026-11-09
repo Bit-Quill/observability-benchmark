@@ -101,8 +101,8 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
             pr = subprocess.Popen([*_remote_cmd(ctx.env), "%s@%s" % (user, host), cmd])
         else:
             py = PY if os.path.exists(PY) else sys.executable
-            log = open(op + ".log", "w")
-            pr = subprocess.Popen([py, *args], cwd=code, stdout=log, stderr=subprocess.STDOUT)
+            with open(op + ".log", "w") as log:      # the child keeps its own copy of the descriptor
+                pr = subprocess.Popen([py, *args], cwd=code, stdout=log, stderr=subprocess.STDOUT)
         running.append((k, cname, host, pr, op))
     lateness, sched, slot, maxin, cap, done, errs = [], [], [], 0, 0, 0, []
     sched_w = []
@@ -170,6 +170,8 @@ class _WCtx:
 
 
 def worker(spec_path: str, out_path: str) -> int:
+    from ..rundir import raise_nofile
+    raise_nofile()
     from .. import backends, catalog
     from ..clock import RealClock
     from ..rundir import Requests

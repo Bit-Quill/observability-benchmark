@@ -399,13 +399,20 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
     leads = prepare_leads(offsets, prep_s)
     waiting = min(MAX_WAITING_THREADS, _peak_waiting(offsets, leads)) if items else 0
 
-    def job(fire, it, t_sched):
+    queued = [0]                       # submitted to the pool and not finished
+    nthreads = max(1, workers) + waiting + 4
+
+    def job(fire, it, t_sched, behind=False):
         clock.wait_until_ns(t_sched)        # this request's own timer; never sleeps longer than 50 ms in one wait
         woke = clock.now_ns()
+        # H-34: submitted while every pool thread was taken and every in-flight slot was full, this request waited
+        # in the pool's queue behind requests that were waiting for a slot: that wait is system backpressure (like
+        # the slot wait), not the driver's timer falling behind
+        pool_ns = max(0, woke - t_sched) if behind else 0
         waited = not gate.acquire(blocking=False)
         if waited:                          # every in-flight slot taken: wait for one (system backpressure)
             gate.acquire()
-        slot_ms = (clock.now_ns() - woke) / 1e6 if waited else 0.0
+        slot_ms = ((clock.now_ns() - woke) / 1e6 if waited else 0.0) + pool_ns / 1e6
         with lock:
             inflight[0] += 1
             inflight[1] = max(inflight[1], inflight[0])
@@ -420,8 +427,9 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
             lateness.append((res.t_start_ns - t_sched) / 1e6)
             # D-82: the client's own scheduling lag is judged over the measured requests, like G-06; warm-up
             # requests (excluded from every reading) keep theirs separately
-            (sched_warm if it.purpose == "warmup" else sched).append((woke - t_sched) / 1e6)
+            (sched_warm if it.purpose == "warmup" else sched).append((woke - pool_ns - t_sched) / 1e6)
             slot.append(slot_ms)
+            queued[0] -= 1
         if on_done:
             on_done(it, res, t_sched)
 
@@ -437,7 +445,6 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
             n += 1
 
     threads = [threading.Thread(target=closed, args=(s,), daemon=True) for s in streams]
-    nthreads = max(1, workers) + waiting + 4
     with _FastSwitch(), ThreadPoolExecutor(max_workers=nthreads) as pool:
         # start the worker threads before the schedule: the pool creates threads lazily, and creating them inside a
         # burst of simultaneous sends would show up as lateness
@@ -456,7 +463,10 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
             ts = t0 + int(it.t * 1e9)
             if k not in pre:
                 clock.wait_until_ns(ts - lead_ns[k])   # never sleeps longer than 50 ms in one wait
-            pool.submit(job, pre.pop(k, None) or _prepare(ctx, be, it, timeout_s), it, ts)
+            with lock:
+                behind = queued[0] >= nthreads and inflight[0] >= max(1, workers)
+                queued[0] += 1
+            pool.submit(job, pre.pop(k, None) or _prepare(ctx, be, it, timeout_s), it, ts, behind)
         clock.wait_until_ns(deadline)
     for th in threads:
         th.join(timeout=max(s.timeout_s for s in streams) + 5 if streams else 1)
