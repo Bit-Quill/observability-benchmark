@@ -1,0 +1,345 @@
+# Operations: deploy, run, rerun, read results
+
+How to set up an environment, run campaigns and single tests, rerun what failed, read the results and tear
+everything down. It assumes a clean clone of this repository and an AWS account; [design.md](design.md) describes how
+the system is built and [architecture.md](architecture.md) where each part runs. Every command below that needs no
+AWS write can be tried first: `--help` on every script, `obench plan`, `obench run --dry-run` and `obench run --env
+fake` (section 8).
+
+## 1. Where things run
+
+| Place | What lives there | How you reach it |
+|---|---|---|
+| Operator workstation | the clone, `deploy/*.sh`, the state directory `~/.obench/<campaign-id>/` (`bindings.yaml`, `keys/obench-<campaign-id>-ctl.pem`, `known_hosts`, the venv, `verify-empty*.json`) | - |
+| Controller (one small EC2 host, `c7g.large`, 60 GB root) | the campaign engine (`obench-campaign.service`), the Mission Control publisher, truth timer and tunnel server; `/opt/obench-campaign/` = code `src/`, venv `venv/`, `bindings.yaml`, engine state `state/campaign-state.json`, status `www/campaign-status.json`, operator signals `signals/`, command inbox `inbox/`, audit log `state/audit.jsonl`, per stack `stacks/<stack-run>/{env.json,known_hosts,run-<job>.sh,record-*.json}`, stack keys `keys/obench-<stack-run>.pem`, logs `logs/` | `ssh -i ~/.obench/<id>/keys/obench-<id>-ctl.pem -o UserKnownHostsFile=~/.obench/<id>/known_hosts ubuntu@<controller address>` (`up` prints the address) |
+| Client A of a stack (drives OS-OPT, runs the conductor) | code `~/obench/` (venv `/opt/obench/venv`), run env `~/run/env-run.json`, dataset `/opt/obench/data/<tier>/`, run folders `~/runs/<conductor-run>/`, conductor log `~/runs/<conductor-run>.log`, exit marker `~/runs/<conductor-run>.done`, engine scripts `~/camp/` | from the controller: `ssh -F /dev/null -i /opt/obench-campaign/keys/obench-<stack-run>.pem -o UserKnownHostsFile=/opt/obench-campaign/stacks/<stack-run>/known_hosts ubuntu@<clients[0].public_ip of stacks/<stack-run>/env.json>` |
+| Client B, ClickHouse hosts, OS-OPT domain | the other client (same paths), the 3 ClickHouse nodes, the managed domain | from client A (the intra-run key `/opt/obench/keys/intra`); the domain only by signed HTTPS from the clients |
+| Data bucket (one per account) | `datasets/v3/<tier>/<seed>/` copied by `up`, run archives `runs/<stack-run>/conductor/<conductor-run>/`, the central campaign mirror `runs/<campaign-id>/<stack-run>/` (home account) | `aws s3 ls --profile P s3://<data bucket>/runs/` |
+
+A stack is one deployed test environment (`obench deploy`, [architecture.md](architecture.md) section 3); its id is
+the stack run id. A conductor run (`obench run`) is one execution of a plan on a stack; the campaign engine names
+it `<stack-run>-<job>-a<attempt>`, and a post-plan of that run `<run>-tp`, `<run>-tp2`, ... .
+
+## 2. Prerequisites
+
+- AWS CLI v2, python3 3.9+ (3.11+ for the test suites), git, ssh and curl on the workstation. `up` installs its own
+  Python packages (boto3, PyYAML) into a venv in the state directory.
+- An administrator profile for the home account in us-west-2, and one for each extra account.
+- On-demand standard vCPU quota (`L-1216C47A`): the controller (2 vCPU), a temporary build host for the dashboard
+  (4 vCPU, unless `--app` passes a pre-built archive), and the campaign's stacks: 36 vCPU per smoke stack, 112 vCPU
+  per headline stack, plus the OpenSearch domain of each stack. `up` refuses to start when the quota does not cover
+  them; `--keep-free-vcpu N` also keeps N vCPU free for other work.
+- A default subnet in the spec's AZ ID (`usw2-az2`; the AZ ID, not the AZ name, fixes the physical zone across
+  accounts).
+- The datasets the spec names, under their spec paths (`datasets/v3/<tier>/<seed>/` with `manifest.json`) in a
+  bucket you can read: either copied from an existing data bucket or built from the committed seed (section 7).
+- Your SSH source address as a /32 (`--ssh-cidr`) and the browser address(es) for the dashboard (`--allow-cidr`,
+  IPv4 /24 to /32).
+
+## 3. Deploy and tear down
+
+```bash
+./deploy/up.sh --profile P --campaign-id <id> --spec campaigns/<spec>.yaml --ssh-cidr <your /32> \
+    --dataset-root s3://<bucket>/ [--allow-cidr <browser /32>] [--controls true] [--no-start] [--ttl <UTC time>]
+./deploy/account-add.sh --profile P --campaign-id <id> --account-profile b=<profile of the extra account>
+./deploy/down.sh --profile P --campaign-id <id> [--account-profile b=<profile>]
+```
+
+`deploy/up.sh --help` lists every option with its default. `up` runs 7 steps and logs each as `[n/7]`: preflight
+(identity, region, AZ ID, subnet, quota), the base stack (data bucket and the controller's Elastic IP), the
+controller (role, security group, key, instance), code, bindings and bootstrap, the dataset copy (every file checked
+against its manifest, then against the pin in the spec), Mission Control (section 6.4) and the engine. It ends with
+`UP=ok`, the dashboard URL and user, the command that reads the password (scripts never print it), and the command
+that reads the engine status without the dashboard. With `--no-start` it stops after Mission Control.
+
+`account-add` creates, in the extra account, a private data bucket and a role that only the controller's role may
+assume, and adds the account to the bindings; the spec's jobs can then place stacks there. `down` stops the engine
+and the publisher, tears down and verifies every stack the engine deployed, removes Mission Control, the controller
+and the base stack, then checks that every resource named for the campaign answers not-found in every account
+(`DOWN=ok verified empty`; the report is `verify-empty.json` in the state directory). All three scripts can be run
+again: they continue from what exists. Pass every `--account-profile` again to `down`.
+
+**TTL.** `--ttl` (default: now + 2 days) is the `TTL` tag of everything `up` creates, the dashboard stack's `Ttl`, and
+the TTL of the stacks the engine deploys. On each stack an EventBridge schedule stops the EC2 hosts at the TTL and a
+second one deletes the OS-OPT domain 12 hours later (the domain cannot be stopped); `obench extend --env <env.json>
+--ttl <UTC time>` moves both ([design.md](design.md) section 6). Nothing deletes the controller at its TTL: run
+`down`.
+
+**Cost.** List prices are in [test-plan.md](test-plan.md) section 12. A headline stack (3 OS-OPT data nodes, 3
+dedicated masters, 3 ClickHouse hosts, 2 clients, storage) is about $11.55 per hour; a smoke stack uses the same dedicated
+masters and data nodes, ClickHouse hosts and clients a quarter of that size (`infra/deploy/topologies.yaml`). The controller and the dashboard are small next to a stack. A stack that is kept after its
+run (`teardown: false`, a held job) costs the same per hour as one that runs tests.
+
+## 4. Campaigns
+
+A campaign spec (`campaigns/*.yaml`) lists the jobs, their stacks, plans, dependencies and dataset pins; `obench
+campaign plan --spec campaigns/<spec>.yaml` (from `harness/`) prints them without AWS. The engine on the controller
+steps every job through its phases ([design.md](design.md) section 9) and writes `www/campaign-status.json`.
+
+| Spec | What it runs | Stacks | About |
+|---|---|---|---|
+| `campaigns/quick-fresh.yaml` | quick mode (D-73): every test case of `plans/quick.yaml` once on tiers XS and S, about a minute each, one merged report per tier, then teardown | 2 smoke stacks it deploys itself (`stacks: [Q1]` uses one, about twice as long) | 1.5 h |
+| `campaigns/smoke-v1.yaml` | one round of `plans/smoke-S.yaml` on tier S | 1 smoke stack | 2 h |
+| `campaigns/quick-v1.yaml` | quick mode on stacks leased from another campaign of the same controller | none of its own | 20 min |
+| `campaigns/headline-v1.yaml` | the scored tier M campaign: loader sweeps, three T0 rounds, reproduction, T1 tuning and rounds | headline stacks | days |
+
+**Quick campaign from a clean clone.** `./deploy/up.sh --profile P --campaign-id <id> --spec campaigns/quick-fresh.yaml
+--ssh-cidr <your /32> --dataset-root s3://<bucket>/ --allow-cidr <browser /32>` with tiers XS and S under
+`datasets/v3/` in that bucket. The engine starts as soon as the data is copied; the merged reports appear in Mission
+Control under the campaign. Every report says "QUICK MODE: functional check, not for comparison": its numbers are not
+results. When the job shows `done` (its stacks are torn down and verified), run `./deploy/down.sh --profile P
+--campaign-id <id>`.
+
+**Full campaign.** `--spec campaigns/headline-v1.yaml`. The sweep jobs freeze the loader setting (TC-ING-01) first;
+the round jobs deploy, check and prepare their stacks meanwhile and start once the setting is frozen. The full
+scope (`plans/headline-T0.yaml` with the throughput post-plan `plans/throughput.yaml`) takes about 20 h per round.
+
+**Reduced M scope (D-78 to D-81).** The round jobs of `headline-v1.yaml` run `plans/m-core-q.yaml`: suite Q and its
+throughput tests in three rounds in parallel, about 6 h. The keys that control it are in the job entries:
+
+| Key | Effect |
+|---|---|
+| `plan: plans/m-core-q.yaml`, `round: N` | the conductor runs `obench run --plan plans/m-core-q.yaml --round-index N` on the job's own stack |
+| `post_plan: plans/m-core-q-d80.yaml` | after the plan, a second conductor run on the same stack and load (`--reuse-load --results-from <round run>`): TC-CON-04 with the knee at p99 5 s, TC-HOLD-01 and TC-PEAK-01 (D-80) |
+| `params.post_plan_signal: <name>` | the post-plan waits until the operator signal `<name>` exists |
+| `params.post_plan_code: true` | before the post-plan, the engine installs its current code tree on both clients (code only; the data stays) |
+| `teardown: false` | the stack stays after the archive (for reruns and TC-VAL-02); remove it with `down` or a teardown command |
+
+Send a signal on the controller:
+
+```bash
+cd /opt/obench-campaign/src/harness
+/opt/obench-campaign/venv/bin/python -m obench.cli campaign signal --bindings /opt/obench-campaign/bindings.yaml \
+    <name> --reason "<why>"
+```
+
+Signal names: `hold-<job>@<tag>`, `hold-all@<tag>`, `release-<job>@<tag>`, `release-all@<tag>` (the newest of a
+job's hold and release signals decides), `restart-<job>@<tag>` (abort the running attempt and start the round again
+as attempt n+1, D-68), `repost-<job>@<tag>` (stop a running earlier post-plan after its unit, label it superseded and
+run the spec's post-plan, D-80) and the job's `post_plan_signal`. `<tag>` is any short text that makes the name new.
+TC-VAL-02 (D-81) runs by hand on each kept stack after its post-plan (section 5.3).
+
+## 5. Running tests by hand
+
+The engine starts every conductor itself; a test can also be run by hand on a stack that is up, for example to
+repeat one test after a fix. The same `obench` commands run on client A as the engine runs.
+
+### 5.1 Before you start
+
+1. Hold the job that owns the stack, so the engine does not start a post-plan, archive or tear down while you work:
+   signal `hold-<job>@<tag>` (section 4) or the Hold control in Mission Control. A held job is not stepped once
+   nothing of it is in flight. Check `www/campaign-status.json` (or the dashboard) until the job shows `held` and no
+   conductor of it is running.
+2. Log in to client A (section 1) and change to the code: `cd ~/obench/harness`; use `PY=/opt/obench/venv/bin/python`.
+3. Check which round's data is loaded on the stack: the job's `round` in the spec. The deploy step names each
+   round's targets once (`round_targets` in `env.json`: `obench-logs-r<N>`, `obench-spans-r<N>`, `obench-qlogs-r<N>`
+   on OS-OPT, database `obench_r<N>` on ClickHouse), so a run with `--round-index N` reads the data that round loaded,
+   whatever its run id.
+
+### 5.2 One test, one round
+
+```bash
+$PY -m obench.cli plan ../plans/headline-T0.yaml --only TC-SER-01 --round-index 1 --reuse-load   # what would run
+$PY -m obench.cli run --plan ../plans/headline-T0.yaml --only TC-SER-01 --round-index 1 --reuse-load \
+    --env ~/run/env-run.json --run-id <new run id> --runs ~/runs > ~/runs/<new run id>.log 2>&1
+```
+
+- `--only` takes test ids (comma-separated), `--query` query ids, `--system os|ch` one side, `--tier` overrides the
+  plan's tier. Every option is in `obench run --help`.
+- `--reuse-load` runs against the loaded data and adds no load step. Without it the run first loads the round
+  (`r<N>-LOAD-os`, `r<N>-LOAD-ch`), which on tier M takes hours and needs the frozen loader setting in the env.
+- `--round-index N` selects round N's literal sets and permutation. On a fresh stack it also runs the stack
+  qualification (TC-ENV-01..04, TC-CAL-01, COMPAT) unless `--only` names the tests.
+- A post-plan test reads results of the round run: add `--results-from <round run id>` (for example TC-HOLD-01 needs
+  the round's TC-CON-04 knee).
+- Use a new run id that says what it is (for example `<stack-run>-manual-ser01`). The conductor archives the run
+  folder to `s3://<data bucket>/runs/<stack-run>/conductor/<run id>/` after every step and builds the report at the
+  end (`--no-report` skips it). Mission Control shows only the engine's runs, so watch a manual run in its log, in
+  `~/runs/<run id>/progress.json` or with `$PY -m obench.cli watch <run id> --runs ~/runs` (live page).
+- Long runs: start them detached (`nohup ... &`) so an SSH disconnect does not stop them.
+
+TC-VAL-02 on a kept M-core stack, after its post-plan: `$PY -m obench.cli run --plan ../plans/m-core-q-val12.yaml
+--round-index N --reuse-load --results-from <round run id> --env ~/run/env-run.json --run-id <round run id>-val
+--runs ~/runs`. It is read-only and scores no latency.
+
+### 5.3 Rerun one unit
+
+```bash
+$PY -m obench.cli rerun <run id> <unit> --env ~/run/env-run.json --runs ~/runs --reason "<why the earlier attempt does not count>"
+$PY -m obench.cli report <run id> --runs ~/runs
+```
+
+`<unit>` is `r<round>-<test>-<os|ch|both>`, for example `r1-TC-SER-01-os`. The rerun adds attempt `a<k+1>` beside
+the earlier ones (nothing is deleted), runs on the loaded data, updates the run state, archives the run folder again
+and labels every earlier attempt superseded with the reason. Rebuild the report afterwards. Validation units whose
+answers are archived can be compared again without running a query: `$PY -m obench.revalidate ~/runs/<run id>
+<unit> --reason "<why>"` (add `--dry-run` to see the verdicts first; D-81). A whole round is repeated with the
+`restart-<job>@<tag>` signal, not by hand.
+
+### 5.4 Where the outputs land
+
+```
+~/runs/<run id>/run.json, versions.lock.json   selection, plan, versions and hashes
+~/runs/<run id>/state.json, events.jsonl        conductor state and step list; one event per change
+~/runs/<run id>/progress.json                   the running unit, its step, offered rate, interim p99
+~/runs/<run id>/<unit>/manifest.json            the unit's attempts: status, gates_failed, error, superseded
+~/runs/<run id>/<unit>/a<k>/                    one attempt: result.json, gates.json, requests.parquet,
+                                                answers-*.json, validation.json, health-*.json, g08-*.json,
+                                                compat/, env/, telemetry/
+~/runs/<run id>/report/index.html, summary.md   the run's report
+```
+
+[design.md](design.md) section 7 describes each file.
+
+### 5.5 Reading a failure
+
+1. `<unit>/manifest.json`: the current attempt's `status` (`done`, `failed`, `invalid`, `error`, `stopped`),
+   `result_status`, `gates_failed` and `error`.
+2. `<unit>/a<k>/gates.json`: one record per gate with `gate`, `status` (`pass`, `fail`, `n/a`), `blocking`,
+   `detail`, `values` (measured value and limit) and `evidence` (the files in the attempt folder that hold the
+   measurement). A failed blocking gate makes the unit invalid: its numbers are kept but not scored
+   ([test-plan.md](test-plan.md) section 11).
+3. Throughput units (sweeps, hold, peak, probe) record the saturation verdict in `result.json` (`saturation`:
+   reading step, step above, `stop_reason`; per step the system and client CPU, the driver's own scheduling lag and
+   the slot wait, D-75 to D-77). A unit failed by the D-77 rule has `d77.reasons` there and an error starting "D-77
+   not saturated:"; "client limit" means the client, not the system, stopped the test.
+4. An `error` attempt has its `traceback` in `result.json`; the conductor log `~/runs/<run id>.log` has the rest.
+5. In Mission Control, `failures.json` and the unit panel's Attempts table give the same facts for every attempt that
+   did not end `done`, current and superseded, with a one-line cause ([design.md](design.md) section 9.1).
+
+### 5.6 Stopping safely
+
+| Need | Do | Effect |
+|---|---|---|
+| stop after the running unit | `$PY -m obench.cli stop <run id> --runs ~/runs`, or Stop in Mission Control | a `STOP` file; the conductor halts before the next unit; `obench run ... --resume` (same options and run id) continues from the first unfinished step |
+| keep the engine away from a stack | `hold-<job>@<tag>` | the job is not stepped once nothing of it runs |
+| abort the running round now | `restart-<job>@<tag>` | the engine stops the conductor and loaders, archives the attempt under `aborted-<n>/`, drops the attempt's load targets and starts the round again |
+| end the environment | `deploy/down.sh` | everything removed and verified |
+
+Do not kill conductor or loader processes by hand: the step record stays `running` until a `--resume`, and a load
+stopped mid-way leaves a partial target behind (`restart` drops it). After a hand-run, release the job (`release-<job>@<tag>`).
+
+## 6. Reading the results
+
+### 6.1 Archive layout
+
+Each stack archives its conductor runs to `s3://<data bucket of its account>/runs/<stack-run>/conductor/<run id>/`
+(the run folder of section 5.4, key material excluded). When a job is archived, the engine mirrors the stack prefix to
+the central campaign prefix `s3://<home data bucket>/runs/<campaign-id>/<stack-run>/` and adds the engine's job
+records (`records/record-*.json`, the loader sweep and `env.json`). A stack in an extra account is mirrored through a
+local copy on the controller (`/opt/obench-campaign/mirror/<stack-run>/`).
+
+### 6.2 Reports
+
+- Per run: `report/index.html` and `summary.md` in the run folder, built by the conductor at the end or by `obench
+  report <run id> --runs <dir>` (per query drill-in, gates, answers, saturation evidence).
+- Across rounds (with the harness requirements installed, `harness/pyproject.toml`): copy the scored run folders, their post-plan runs and their TC-VAL-02 runs from the archive to a
+  local directory (`aws s3 sync s3://<home data bucket>/runs/<campaign-id>/<stack-run>/conductor/<run id>/
+  runs/<run id>/`), then from `harness/`:
+
+  ```bash
+  python -m obench.cli report --campaign runs/<round 1 run> runs/<round 2 run> runs/<round 3 run> \
+      --post runs/<round 1 post-plan> ... --val runs/<round 1 val run> ... --out merged/ [--rehearsal runs/<run>]
+  ```
+
+  The merged report gives the ratio per stack, the geometric mean across stacks and the between-stack spread, with a
+  rehearsal shown apart (D-52). Superseded attempts stay in the run folders and are labelled; only current attempts
+  are scored.
+- Quick mode: the engine merges one report per tier itself.
+
+### 6.3 Engine status without the dashboard
+
+`ssh ... ubuntu@<controller> cat /opt/obench-campaign/www/campaign-status.json` (job phase, current unit, units done,
+failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.log` for the engine log; on the controller,
+`obench campaign status --bindings /opt/obench-campaign/bindings.yaml` prints the same file.
+
+### 6.4 Mission Control
+
+- **Access.** The URL from `up`. Two checks apply: the source address must be in the allowlist (`AllowedCidrs`, IPv4
+  /24 to /32, no default; other addresses get 403) and HTTP Basic credentials (user from `up`, password from the
+  printed `aws secretsmanager get-secret-value ...` command, run by you).
+- **Allowlist.** `deploy/mc-allow.sh --campaign-id <id> --cidrs-file <file> --ssh-key <state>/keys/obench-<id>-ctl.pem
+  --ssh-host ubuntu@<controller> --known-hosts <state>/known_hosts --profile P` (one CIDR per line, `#` comments)
+  replaces the list, redeploys the API stage and runs the deny checks again; it fails loudly when a denial no longer
+  holds. Every other stack parameter, run controls included, must keep its value: check `ControlsEnabled` in the
+  stack parameters after the change (section 9).
+- **Run controls.** Off by default; `up --controls true` (or `deploy/mc-up.sh ... --controls true`) sets
+  `ControlsEnabled=true`. The controls are start, hold, release, stop, restart, run one test (quick jobs only),
+  lease, unlease and teardown (the job id typed again). The engine validates every command again and records it in
+  the audit log, which the dashboard shows. `mission-control/verify-controls.sh` checks the commands endpoint.
+- **What it shows.** Progress and ETA with its basis, a timeline per job, a test x run matrix with a panel per unit
+  (what the test measures, its exact requests, answers, gates, attempts and failures), each finished run's full
+  report in a sandboxed frame, events and the audit log. Every panel shows the time its data is from and greys out
+  when that is older than 2 poll intervals ([design.md](design.md) section 9.1).
+- **Tunnel mode.** `deploy/mc.sh --ssh-key <state>/keys/obench-<id>-ctl.pem --ssh-host ubuntu@<controller>
+  --known-hosts <state>/known_hosts` and open `http://127.0.0.1:8766/`. The same dashboard served on the controller's
+  loopback; its controls write to the engine's local inbox. Nothing is exposed beyond the SSH connection, so it works
+  without an allowlist entry.
+
+## 7. Regenerating and verifying the data
+
+The scrubbed seed tables are committed (`generator/seed/v3/u200/` for tiers XS, S and M, `generator/seed/v3/u50/`
+for the G-15 sample). [data-generation.md](data-generation.md) section 10 gives the commands; in short, from a clone:
+
+```bash
+python3 -m venv venv && venv/bin/pip install 'pyarrow==26.0.1' 'numpy==2.5.4'
+cd generator && (cd seed/v3/u200 && sha256sum -c SHA256SUMS)
+../venv/bin/python -m obgen.cli generate --seed-dir seed/v3/u200 --out ../out/XS --tier XS --seed 42 --workers 4
+../venv/bin/python -m obgen.cli check --seed-dir seed/v3/u200 --dir ../out/XS --workers 4
+cmp ../out/XS/manifest.json ../samples/xs/manifest.json && echo identical
+```
+
+- Byte identity of the Parquet files needs the `pyarrow` and `numpy` versions recorded in the manifest
+  (`manifest.json` keys `pyarrow`, `numpy`). With other versions the files differ in bytes and SHA-256 while the
+  per-signal row counts and checksums in the manifest stay equal; then compare those with `obgen check` and the
+  identity check, not the file hashes.
+- `obgen check` verifies invariants I-1..I-6 and writes `pools.json`; it fails on any problem.
+- On the engines, gate G-03 runs the identity check after every load: per index or table, `count`, `sum(row_id %
+  1000003)`, `sum((row_id * 7919) % 1000003)` and a body or duration sum must equal the manifest
+  ([data-generation.md](data-generation.md) section 6). A mismatch blocks the run before any timing.
+- Tier M needs a 64+ vCPU host and about 140 GB of disk: build it on a temporary host with `tools/regen/builder.py
+  up`, `tools/regen/boot.sh`, `SEED=repo PREBUILT=0 bash tools/regen/regen.sh <data bucket> <seed bucket> <workers>`
+  and `tools/regen/builder.py down` (data-generation.md section 10). `--dataset-root` of `up` then points at that
+  bucket.
+
+## 8. Checks
+
+`tools/check_all.sh [--skip-app]` runs every check and exits 0 only when all pass. It needs Python 3.11+ with the
+harness and generator requirements, cfn-lint, shellcheck, npm (Node 20+), git, the AWS CLI (some tests run it with
+fake credentials and no network) and ssh-keygen; the tools can be set with `PY`, `CFN_LINT`, `SHELLCHECK` and `NPM`.
+Run it on a build host, not on a small workstation, and keep its output in a file: `tools/check_all.sh > check.log
+2>&1; echo rc=$?`.
+
+| Check | Covers |
+|---|---|
+| harness | `harness/tests`: catalog rendering, equivalence rules on hand-made answers, plan selection, conductor states, gates, saturation and knee search, drivers on fake backends, campaign engine and commands, Mission Control publisher, replay and Lambda, report build, redaction, key material, deploy script help |
+| generator | `generator/tests`: determinism over worker counts, invariants, scrub of capture-host values |
+| regen | `tools/regen/test_purge_v2.py` |
+| appendix | `tools/workloads_appendix.py --check`: the workloads appendix equals what the catalog, plans and schemas generate |
+| app | the Mission Control app: `npm ci`, typecheck, build (in a scratch copy) |
+| cfn-lint | `infra/campaign/base.yaml`, `infra/mission-control/template.yaml` |
+| shellcheck | every `*.sh` under `deploy/`, `infra/`, `tools/` and `mission-control/` at warning level |
+
+Without AWS: `obench plan <plan>` lists the steps of any plan and selection, `obench run --plan <plan> --dry-run
+--env fake --out <dir>` renders every query text, and `obench run --plan plans/quick.yaml --tier XS --round-index 1
+--env fake --runs <dir>` runs the conductor against fake backends and writes a complete run folder and report.
+
+## 9. Troubleshooting
+
+| Symptom | Cause | What to do |
+|---|---|---|
+| OS-OPT requests fail with HTTP 403 `Signature expired` under load | a SigV4 signature is valid for 5 minutes; a request signed when it was queued can wait longer than that for an in-flight slot when the domain pushes back | the driver signs right before the send, after the request holds its slot (D-79); a client of your own must do the same |
+| a load ends with more rows than the manifest; G-03 fails | a `_bulk` with auto-generated ids was re-sent after an ambiguous outcome (no response, timeout, 502/503/504) that had in fact been applied | ambiguous requests are resolved by checking, never re-sent blindly (D-69); a failed identity check blocks the run: drop the targets and load again (`restart-<job>@<tag>`) |
+| G-04 fails on ClickHouse after a load or a phase | background merges and mutations are normal after inserts | after a phase, G-04 on ClickHouse only checks that every node answers and records running merges as evidence (D-68); a fail means a node did not answer: check the host and `clickhouse-server` |
+| a sweep, hold or peak unit fails "not saturated: client limit" | the driver's own scheduling lag or the client CPU passed its limit before the system saturated | the test needs more driver processes or clients (D-75, D-77); the slot wait with every slot taken is the system's backpressure and is not counted as client lag (D-76); a unit failed this way keeps its measurements |
+| a sweep finds no knee | the planned steps start above the system's limit, or the p99 target lies below the single-query latency of the mix's slowest queries | the two-sided search steps down from a saturated first step (D-79); a target must lie above single-query latency (D-80) |
+| a hold or peak unit fails right after a failed sweep | the hold and the peak start from the sweep's knee and first saturated step | the cause is "no knee to hold"; fix the sweep and rerun all three |
+| an answer check marks equal answers as a mismatch | the rule compares columns that may legitimately differ (a sample row of a group) | compare the named key columns only (`topn_ties` with `compare`, D-81) and re-score from the archive with `obench.revalidate` |
+| the controller stops writing status; engine restarts in a loop; the dashboard shows empty explanations | the controller's root disk is full (results copied through the controller, the cross-account archive mirror, large logs) | `df -h /` on the controller; remove local copies under `/opt/obench-campaign/mirror/` that are already in the central prefix; grow the root volume before large archives cross accounts; then `sudo systemctl restart obench-mc-publisher` so the dashboard files truncated while the disk was full are written again |
+| ClickHouse install fails at bootstrap with HTTP 504 | GitHub release downloads can fail from a region while the rest of GitHub works | the bootstrap falls back to ClickHouse's own package repository for the same release files and `.sha512` files and records the source in `ch-source.txt` |
+| `down` or a teardown reports `teardown_unverified` | a describe call failed (for example expired credentials) instead of answering not-found | renew the credentials and run `down` again; only not-found counts as gone |
+| the dashboard answers 403 | your address is not in the allowlist | add it with `deploy/mc-allow.sh` (IPv4 /24 to /32), or use tunnel mode |
+| the dashboard's controls disappeared after an allowlist change | the stack update reset `ControlsEnabled` to its default `false` | check the stack parameter; set it again with `deploy/mc-up.sh ... --controls true` |
+| a command from the dashboard shows "rejected" in the audit log | the engine checks every command again (allowlist, target, job state, nonce, age under 1 h) | read the reason in the audit log; run-test applies to quick jobs only |
+| SSH to a new controller or client times out | new public addresses are not reachable from networks that allow only known destinations | set `OBENCH_SSH_PROXY` to an SSH ProxyCommand through a host that can reach them and add its address with `--ssh-cidr` |
+| a unit is shown `unknown` | its conductor's heartbeat is older than 2 poll intervals | check the conductor process and `~/runs/<run id>.log` on client A; the engine resumes a halted run once automatically |

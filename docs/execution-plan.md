@@ -48,6 +48,16 @@ domain and no TC-SER-03 on days 9-10 (D-43).
 Quick mode (D-73) runs before and between full-size work: `campaigns/quick-v1.yaml` runs every test case on tiers XS
 and S at the same time on the stacks that are already up (leased from the headline campaign while its jobs are
 held), in about 20 minutes, so each harness change is checked end to end before a full-size round uses it.
+`campaigns/quick-fresh.yaml` runs the same check on two smoke stacks it deploys and tears down itself, from a clean
+clone, in about 1.5 h ([operations.md](operations.md) section 4).
+
+Reduced tier M scope (D-78 to D-81, supersedes days 7-13 where they differ): the three T0 rounds run
+`plans/m-core-q.yaml` in parallel, each on its own stack, about 6 h; tune, the T1 rounds and the reproduction round
+are not run. After its plan, each round runs `plans/m-core-q-d80.yaml` on the same stack and load once the operator
+signal of the job exists (TC-CON-04 with the two-sided knee search at the 5 s target, TC-HOLD-01, TC-PEAK-01; the
+engine first installs the current code on both clients), then TC-VAL-02 (`plans/m-core-q-val12.yaml`), then archive
+and teardown. The stacks are kept (`teardown: false`) until the reruns and TC-VAL-02 are archived; the merged report
+is built from the archived run folders (`obench report --campaign ... --post ... --val ...`).
 
 ## 3. Dependencies
 
@@ -100,3 +110,6 @@ held), in about 20 minutes, so each harness change is checked end to end before 
 | R19 | Stacks created at different times or in different accounts differ (AZ, service software, host CPU) | M / M | AZ ID and service software checked on every campaign poll, a stack that differs is not used for a scored round (D-54, G-01); CH hosts qualified per stack (TC-ENV-04); spread between stacks reported (D-52) |
 | R20 | A teardown is reported complete while resources still run (for example after a describe call fails on expired credentials) | L / M | a resource counts as gone only on a not-found answer; any other error leaves the job unverified and notifies; account-wide check of `Project` tags at campaign end |
 | R21 | A run control reaches the engine from outside the operator's hands, or a command does something other than intended | L / H | controls off unless the dashboard stack sets `ControlsEnabled=true`; allowlisted addresses and HTTP Basic credentials; per-session CSRF token, same-origin only, no CORS, 10 commands a minute; a fixed action allowlist with per-action parameters, enforced by the API and again by the engine (schema, target and state, nonce, age), an append-only audit log, teardown only with the job id typed again (D-74) |
+| R22 | The controller's disk fills (archives of another account are copied through it; large local copies of results), and the engine, the publisher and the truth check fail | M / M | archives mirrored S3 to S3 where the account allows; local copies removed once the central copy is verified; free space checked before large copies; the root volume grown before archives cross accounts; the dashboard publisher restarted so it rewrites its files |
+| R23 | GitHub release downloads fail from the region during host bootstrap | L / M | the bootstrap falls back to ClickHouse's package repository for the same release files and SHA-512 files and records the source per host |
+| R24 | A change to the dashboard stack resets a parameter it did not mean to change (the run controls) | L / L | allowlist changes keep every other parameter; the stack parameters are checked after each change |

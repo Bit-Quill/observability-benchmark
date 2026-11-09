@@ -16,7 +16,8 @@ for observability personas (SRE/on-call, developer/APM, analyst/capacity), with 
 | [docs/workloads.md](docs/workloads.md) + [queries/catalog/](queries/catalog/) | Personas, 63 queries in 4 suites (S, A, L per persona; Q, an OTel logs dashboard and investigation set run as written) in PPL and ClickHouse SQL, equivalence rules, concurrency mixes, dashboards and alert rules; [queries/probe/](queries/probe/) holds the 21 pilot probes with per-engine status |
 | [docs/data-generation.md](docs/data-generation.md) | Seed capture (OpenTelemetry Demo + Locust), `obgen` amplifier, schemas, tiers, determinism, dumps |
 | [docs/architecture.md](docs/architecture.md) | Where everything runs: accounts, region and AZ, the test stack's hosts and nodes (types, vCPU, memory, storage, versions), network rules, data path and run control, drawn as diagrams |
-| [docs/design.md](docs/design.md) | The deployable benchmark system: CLI, CDK stacks, conductor, driver, telemetry, live page, report |
+| [docs/design.md](docs/design.md) | The deployable benchmark system: CLI, provisioning, conductor, driver, telemetry, live page, report, campaign engine, Mission Control |
+| [docs/operations.md](docs/operations.md) | Deploy and tear down, quick and full campaigns, running and rerunning tests by hand, reading results and failures, Mission Control, regenerating the data, the checks, troubleshooting |
 | [docs/execution-plan.md](docs/execution-plan.md) | Phases, steps and dependencies in relative days, budget, technical risks |
 | [docs/decisions.md](docs/decisions.md) | Numbered decisions (D-xx) with alternatives and reasons |
 | [docs/third-party.md](docs/third-party.md), [NOTICE](NOTICE) | Third-party software, versions and licences |
@@ -28,21 +29,24 @@ schemas, load, probe queries, cache behaviour, data, telemetry, teardown). Its r
 (test plan v0.3; v0.4 adds suite Q and the scenario tests, which the pilot did not run); references such as "E4" point to
 it. The pilot recorded no performance numbers.
 
-## Repository layout (target)
+## Repository layout
 
 | Path | Content |
 |---|---|
-| `docs/` | strategy, plan, design, decisions; `docs/pilot/` pilot report |
+| `docs/` | strategy, plan, design, architecture, operations, decisions, workloads and appendix, data generation, third-party; `docs/pilot/` pilot report |
 | `queries/catalog/` | query catalog (YAML, one file per persona plus `logs-q.yaml` for suite Q, `params.yaml`, `mixes.yaml`) |
 | `queries/probe/` | pilot probe set with per-engine status |
-| `generator/` | `obgen` data amplifier and tests |
+| `plans/` | test plans: `headline-T0.yaml` (full T0 round), `throughput.yaml` (its post-plan), `T1.yaml`, `T1-candidates.yaml`, `T1-trial.yaml` (tuning), `m-core-q.yaml` and its post-plans `m-core-q-d79.yaml`, `m-core-q-d80.yaml`, `m-core-q-val12.yaml` (reduced tier M scope), `quick.yaml` (quick mode), `smoke-S.yaml` |
+| `campaigns/` | campaign specs: `headline-v1.yaml`, `quick-fresh.yaml`, `quick-v1.yaml`, `smoke-v1.yaml` |
+| `generator/` | `obgen` data amplifier, its tests and the committed scrubbed seed tables (`generator/seed/v3/`) |
 | `schemas/` | ClickHouse DDL and OpenSearch index templates as validated |
-| `samples/` | XS sample data and S/M manifests |
-| `infra/` | `infra/pilot/` pilot scripts (provision, capture, load, probes, teardown); CDK app and host bootstrap to follow |
-| `harness/` | `obench` CLI, conductor, driver, loaders, telemetry (to be built, design.md) |
-| `report/` | report builder (to be built; same HTML pattern as the mock report) |
-| `tools/mockup/` | generator of the mock report |
-| `tools/workloads_appendix.py` | generator of the workloads appendix (Appendix A in [docs/workloads.md](docs/workloads.md), Appendices B and C in [docs/workloads-appendix.md](docs/workloads-appendix.md)) from the catalog, plans, schemas and `samples/appendix/`; `--check` fails when they are out of date |
+| `samples/` | XS sample data, S and M manifests, pools and checks; `samples/appendix/` inputs of the workloads appendix |
+| `harness/` | the `obench` package: CLI, conductor, drivers, loaders, answer checker, gates, telemetry, live page, report, campaign engine, Mission Control publisher (`harness/obench/mc/`); tests in `harness/tests/` |
+| `deploy/` | `up.sh`, `account-add.sh`, `down.sh` (one-command environment, `oneclick.py`), `mc-up.sh`, `mc-allow.sh`, `mc.sh` (Mission Control) |
+| `infra/` | `infra/deploy/` stack topologies and host bootstrap, `infra/campaign/` controller stack and engine service, `infra/mission-control/` dashboard stack, build and publisher install, `infra/pilot/` pilot scripts |
+| `mission-control/` | the dashboard app (React, Vite) and its gate checks `verify.sh`, `verify-controls.sh` |
+| `mockups/` | mock final report and mock whitepaper (synthetic numbers) |
+| `tools/` | `check_all.sh` (every check), `workloads_appendix.py` (generates Appendix A in [docs/workloads.md](docs/workloads.md) and Appendices B and C in [docs/workloads-appendix.md](docs/workloads-appendix.md); `--check` fails when they are out of date), `mockup/` (mock report generator), `regen/` (data regeneration on a temporary builder host), `treehash.py`, `rotate_keys.py`, `purge_keys.py`, `tpproof.sh` |
 
 ## Quick start (three commands)
 
@@ -75,7 +79,9 @@ keys stay in the operator's state directory (`~/.obench/<id>` by default), never
 `account-add` adds an extra account: a private data bucket there and a role that only the controller's role may
 assume. `down` stops the engine, tears down and verifies every stack the engine deployed, removes everything `up`
 and `account-add` created, and fails unless every campaign resource in every account answers not-found. All three
-can be rerun. After `up`, runs are started, held, stopped and rerun from Mission Control.
+can be rerun; every script prints its options with `--help`. After `up`, runs are started, held, stopped and rerun from
+Mission Control. [docs/operations.md](docs/operations.md) covers each step, running a single test by hand, reading
+the results and troubleshooting.
 
 ### Mission Control
 
