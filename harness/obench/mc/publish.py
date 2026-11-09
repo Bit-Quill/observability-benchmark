@@ -149,6 +149,34 @@ def unit_parts(key):
     return m.groups() if m else None
 
 
+def _f(v, d=1):
+    return ("%%.%df" % d) % v if isinstance(v, (int, float)) and v == v else "n/a"
+
+
+def unit_headline(test, res) -> str | None:
+    """One line of a done unit's result for the test panel: the knee of a sweep, the held rate, the peak."""
+    if not isinstance(res, dict):
+        return None
+    if isinstance(res.get("holds"), dict):
+        return "; ".join("%s: %s" % (k, v.get("label") or "sustained %s req/s" % _f(v.get("sustained_rps")))
+                         for k, v in res["holds"].items() if isinstance(v, dict)) or None
+    if isinstance(res.get("peaks"), dict):
+        out = []
+        for k, v in res["peaks"].items():
+            pk = (v or {}).get("peak") or {}
+            out.append("%s: peak %s req/s OK at step %s, p99 %s ms, errors %s%%; stop: %s" % (
+                k, _f(pk.get("achieved_rps")), pk.get("step"), _f(pk.get("p99_ms"), 0),
+                _f(100 * (pk.get("error_rate") or 0), 2), v.get("stop_reason") or v.get("stop") or "-"))
+        return "; ".join(out) or None
+    rd = res.get("reading") if isinstance(res.get("reading"), dict) else None
+    if rd and "max_rate_at_slo" in rd:
+        sat = res.get("saturation") if isinstance(res.get("saturation"), dict) else {}
+        return "knee %s req/s at p99 <= %s ms (step %s)%s" % (
+            _f(rd.get("max_rate_at_slo")), _f(res.get("slo_p99_ms"), 0), (rd.get("best") or {}).get("step"),
+            "; %s" % sat["label"] if sat.get("label") else "")
+    return None
+
+
 def serial_summary(res: dict) -> dict:
     """Per-query p50/p95/p99 (ms) from a serial-test result.json, when present."""
     out = {}
@@ -416,6 +444,8 @@ class Publisher:
         self.last_key = {}        # (run, host) -> newest chunk key read
         self.results = {}         # run -> {"at": t, "units": {key: {...}}, "etags": {key: etag}, "state": {...}}
         self._explain_at = 0.0
+        self._unsent = set()      # documents written locally whose upload has not succeeded yet
+        self._explain_missing = []  # tests of the campaign's plans with no explanation (from the last explain build)
         self.explain_static = explain_static
         self._totals = {}         # run -> {"os": docs, "ch": rows} of the round's load, from the dataset manifest
         self._plans = {}          # plan file -> plan_view()
@@ -433,8 +463,27 @@ class Publisher:
                 return d
         return {}
 
+    @staticmethod
+    def plan_roles(spec) -> dict:
+        """plan file -> {role: main | post-plan, jobs: [...]}: each job's own plan, and the post-plan it runs after it
+        (its own `post_plan`, else the campaign's when the job's kind is listed)."""
+        out = {}
+        cpp = spec.get("post_plan") if isinstance(spec.get("post_plan"), dict) else {}
+        for j in spec.get("jobs") or []:
+            if j.get("plan"):
+                r = out.setdefault(j["plan"], {"role": "main", "jobs": []})
+                r["jobs"].append(j.get("id"))
+            pp = j.get("post_plan") or (cpp.get("plan") if j.get("kind") in (cpp.get("kinds") or []) else None)
+            if isinstance(pp, dict):
+                pp = pp.get("plan")
+            if pp:
+                r = out.setdefault(pp, {"role": "post-plan", "jobs": []})
+                r["jobs"].append(j.get("id"))
+        return out
+
     def explain_doc(self, spec):
-        plans = sorted({j.get("plan") for j in spec.get("jobs", []) if j.get("plan")})
+        roles = self.plan_roles(spec)
+        plans = sorted(roles)
         d = explain_mod.build(self.bind.get("src") or "", plans)
         d["code"] = explain_mod.code_locations(Path(self.bind.get("src") or ""))
         # the workloads-appendix records (tools/workloads_appendix.py --json, generated from the repository at
@@ -453,12 +502,44 @@ class Publisher:
             d.update({k: static[k] for k in ("tests", "queries", "common", "test_plan", "envelope",
                                              "request_record", "preview_label") if k in static})
             d["source"] = static.get("generator")
+        for cp in cplans:
+            cp.update(roles.get(cp["file"]) or {})
+            try:      # the decisions a plan names in its header comments (e.g. D-78, D-80)
+                head = [x for x in (Path(self.bind.get("src") or "") / cp["file"]).read_text().splitlines()[:12]
+                        if x.startswith("#")]
+                cp["decisions"] = sorted(set(re.findall(r"\bD-\d+\b", "\n".join(head))),
+                                         key=lambda x: int(x[2:])) or None
+                cp["header"] = " ".join(x.lstrip("# ").strip() for x in head if "SPDX" not in x)[:900] or None
+            except OSError:
+                pass
         d["campaign_plans"] = cplans
         d["campaign"] = spec.get("name")
+        # what / why / pass per test (docs/test-purpose.md through the appendix json); a test of a plan this campaign
+        # runs with no explanation is listed in `missing` and raised by the truth check
+        purpose = (static or {}).get("test_purpose") or {}
+        gm = (static or {}).get("gate_meaning") or {}
+        d["purpose"] = {tid: dict(p, pass_gates=[{"id": g, "meaning": gm.get(g), "title": cstatus.GATE_TITLES.get(g)}
+                                                 for g in p.get("pass_gates") or []])
+                        for tid, p in purpose.items()}
+        d["missing"] = self.explain_missing(d)
         d["samples"] = {"status": "pending data regeneration",
                         "note": "Sample rows are shown once the regenerated datasets are published."}
         d["generated"] = iso()
         return d
+
+    @staticmethod
+    def explain_missing(d) -> list:
+        """Tests of the campaign's plans without what, why and pass, or without a test-plan row or test record."""
+        out = []
+        for cp in d.get("campaign_plans") or []:
+            for tid in cp.get("tests") or {}:
+                p = (d.get("purpose") or {}).get(tid) or {}
+                lack = [k for k in ("what", "why", "pass") if not str(p.get(k) or "").strip()]
+                if tid not in (d.get("tests") or {}) and tid not in (d.get("test_plan") or {}):
+                    lack.append("test record")
+                if lack:
+                    out.append({"test": tid, "plan": cp.get("file"), "lacks": lack})
+        return out
 
     @staticmethod
     def job_cruns(jid, js, bind) -> list:
@@ -1312,6 +1393,9 @@ class Publisher:
                     q = serial_summary(res)
                     if q:
                         u["queries"] = q
+                    hl = unit_headline(test, res)
+                    if hl:
+                        u["headline"] = hl[:400]
                     rq = res.get("queries") if isinstance(res, dict) else None
                     if isinstance(rq, dict):
                         u["query_ids"] = sorted(rq)          # every query the unit's result has, timed or not
@@ -1692,26 +1776,62 @@ class Publisher:
         return doc
 
     # ---------------------------------------------------------------- output
+    def on_disk_ok(self, name) -> bool:
+        """The output file exists, is not empty and is the body last written (its hash equals the cached one)."""
+        f = self.out / (name + ".json")
+        try:
+            b = f.read_bytes()
+        except OSError:
+            return False
+        return bool(b) and hashlib.sha256(b).hexdigest() == self._hash.get(name)
+
+    def write_atomic(self, name, body: str):
+        """Temp file in the same directory, fsync, rename: a failed write (e.g. a full disk) leaves the old file."""
+        f = self.out / (name + ".json")
+        tmp = f.with_name(".%s.json.tmp" % name)
+        try:
+            with open(tmp, "w") as fh:
+                fh.write(body)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, f)
+        except BaseException:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise
+
     def put(self, name, doc):
         raw = json.dumps(doc, default=str, separators=(",", ":"), sort_keys=True)
         rh = hashlib.sha256(raw.encode()).hexdigest()
-        if self._hash.get("raw:" + name) == rh and (self.out / (name + ".json")).exists():
+        if self._hash.get("raw:" + name) == rh and self.on_disk_ok(name) and name not in self._unsent:
             return False                  # nothing changed since the last write: no redaction pass, no upload
         doc = deny_scrub(json.loads(raw))
         body = json.dumps(doc, default=str, separators=(",", ":"), sort_keys=True)
         hits = denied(body)
         if hits:
             raise ValueError("refusing to publish %s: denylist match %s" % (name, hits))
-        self._hash["raw:" + name] = rh
         h = hashlib.sha256(body.encode()).hexdigest()
-        (self.out / (name + ".json")).write_text(body)
-        if self._hash.get(name) == h:
-            return False
+        # the caches are set only after the file and the upload succeeded, so a failed write is retried next cycle
+        self._hash.pop("raw:" + name, None)
+        disk_ok = self.on_disk_ok(name)
+        if not (self._hash.get(name) == h and disk_ok):
+            self._hash.pop(name, None)
+            self.write_atomic(name, body)
+        # a file that was missing, empty or different on disk is uploaded again too
+        same = self._hash.get(name) == h and disk_ok and name not in self._unsent
         self._hash[name] = h
+        if same:
+            self._hash["raw:" + name] = rh
+            return False
+        self._unsent.add(name)
         if self.bucket:
             self.home_s3().put_object(Bucket=self.bucket, Key="%s%s.json" % (self.prefix, name), Body=body.encode(),
                                       ContentType="application/json", CacheControl="no-store",
                                       ServerSideEncryption="AES256")
+        self._unsent.discard(name)
+        self._hash["raw:" + name] = rh
         return True
 
     def missing_units(self, camp, results):
@@ -1822,12 +1942,19 @@ class Publisher:
         errors += self.publish_full_reports(camp, st, status)
         camp["publisher"] = {"generated": iso(), "cycle_s": round(time.time() - t0, 2), "errors": errors[-20:]}
         docs = [("campaign", camp)]
-        if time.time() - self._explain_at > 3600:
+        # hourly, and at once when the published file is missing, empty or not what was last written (a write that
+        # failed, e.g. on a full disk) or its last build or upload failed
+        if time.time() - self._explain_at > 3600 or not self.on_disk_ok("explain") or "explain" in self._unsent:
             try:
-                docs.append(("explain", self.explain_doc(self.spec(camp.get("campaign")))))
+                ex = self.explain_doc(self.spec(camp.get("campaign")))
+                docs.append(("explain", ex))
+                self._explain_missing = ex.get("missing") or []
                 self._explain_at = time.time()
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:  # noqa: BLE001  retried next cycle (the time stays unset)
+                self._explain_at = 0.0
                 errors.append("explain: %s: %s" % (type(e).__name__, str(e)[:200]))
+        camp["explain_missing"] = getattr(self, "_explain_missing", None) or None
+        camp["explain_state"] = getattr(self, "_explain_state", None)
         changed = []
         for n, d in docs + [("events", self.events_doc(st)), ("audit", self.audit_doc()),
                             ("loading", self.loading_doc(st, stacks)),
@@ -1838,6 +1965,14 @@ class Publisher:
                     changed.append(n)
             except ValueError as e:
                 errors.append(str(e))
+            except Exception as e:  # noqa: BLE001  e.g. ENOSPC: the old file stays, the next cycle retries
+                if n == "explain":
+                    self._explain_at = 0.0
+                errors.append("%s: %s: %s" % (n, type(e).__name__, str(e)[:200]))
+        # whether the explanations are published (on disk, not empty, uploaded): the truth check reads this next cycle
+        ok = self.on_disk_ok("explain") and "explain" not in self._unsent
+        self._explain_state = {"ok": ok, "why": None if ok else (
+            "not uploaded" if "explain" in self._unsent else "empty or missing on the controller")}
         return {"changed": changed, "errors": errors, "seconds": round(time.time() - t0, 2)}
 
 
@@ -1889,7 +2024,7 @@ class MultiPublisher:
                               entry=c, prefix="data/%s/" % c["id"])
                 if old is not None:          # keep the series and caches across registry updates
                     for k in ("series", "domain", "hosts", "last_key", "results", "_totals", "_hash", "_explain_at",
-                              "_fails"):
+                              "_fails", "_unsent", "_explain_missing"):
                         setattr(p, k, getattr(old, k))
                 p.entry_key = stable
                 self.pubs[c["id"]] = p

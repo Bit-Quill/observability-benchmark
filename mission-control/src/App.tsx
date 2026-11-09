@@ -277,7 +277,7 @@ export default function App() {
       onSplitPanelToggle={(e) => setOpen(e.detail.open)}
       splitPanelPreferences={{ position: "side" }}
       splitPanel={<SplitPanel header={sel ? sel.title : "Details"} hidePreferencesButton closeBehavior="collapse">
-        <Panel sel={sel} cols={cols} camp={camp.data} results={results.data} explain={explain.data} loading={loading.data} now={now} />
+        <Panel sel={sel} cols={cols} camp={camp.data} results={results.data} explain={explain.data} loading={loading.data} now={now} onPick={pick} />
       </SplitPanel>}
       content={
         <div className="mc">

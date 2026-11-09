@@ -109,3 +109,6 @@ body { font-variant-numeric: tabular-nums; }
 .hist { margin: 4px 8px; }
 .hist .k { margin-right: 8px; }
 .run-meta { color: #5f6b7a; font-size: 11px; }
+.qt tr.clk { cursor: pointer; }
+.qt tr.clk:hover td { background: #f2f8fd; }
+.qt.tp td { text-align: left; vertical-align: top; }

@@ -68,7 +68,7 @@ def test_cycle_writes_only_changed_docs(tmp_path, monkeypatch):
     assert set(r1["changed"]) >= {"campaign", "events", "loading", "resources", "results", "repro"}
     assert not r1["errors"]
     r2 = p.cycle()
-    assert r2["changed"] in ([], ["campaign"])    # at most the publisher timestamp moved
+    assert set(r2["changed"]) <= {"campaign", "audit"}   # at most the documents' generated times moved
     res = json.loads((tmp_path / "out" / "results.json").read_text())
     assert res["sweeps"]["sweep-os"]["steps"][0]["conc"] == 24
     rep = json.loads((tmp_path / "out" / "repro.json").read_text())

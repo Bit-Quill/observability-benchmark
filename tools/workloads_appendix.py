@@ -1245,6 +1245,26 @@ def test_plan_rows():
     return out
 
 
+GATE_ID = re.compile(r"\bG-\d{2}\b")
+
+
+def test_purpose_rows():
+    """docs/test-purpose.md: section 1 (ID | What it does | Why it's needed | Pass) and section 2 (Gate | Meaning)."""
+    tests, gates, sec = {}, {}, None
+    for ln in read(os.path.join(ROOT, "docs", "test-purpose.md")).splitlines():
+        if ln.startswith("## "):
+            sec = ln[3:5]
+            continue
+        if not ln.startswith("| ") or ln.startswith("| ID") or ln.startswith("| Gate") or ln.startswith("|---"):
+            continue
+        c = [x.strip() for x in re.split(r"(?<!\\)\|", ln.strip().strip("|"))]
+        if sec == "1." and len(c) >= 4:
+            tests[c[0]] = {"what": c[1], "why": c[2], "pass": c[3], "pass_gates": sorted(set(GATE_ID.findall(c[3])))}
+        elif sec == "2." and len(c) >= 2:
+            gates[c[0]] = c[1]
+    return tests, gates
+
+
 def main(argv=None):
     global CAPTURE
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
@@ -1257,7 +1277,9 @@ def main(argv=None):
     out = build()
     hygiene(out)
     if a.json:
-        doc = dict(CAPTURE, test_plan=test_plan_rows(), generator="tools/workloads_appendix.py",
+        purpose, gate_meaning = test_purpose_rows()
+        doc = dict(CAPTURE, test_plan=test_plan_rows(), test_purpose=purpose, gate_meaning=gate_meaning,
+                   generator="tools/workloads_appendix.py",
                    request_record=REQUEST_RECORD.split(", "), preview_label=PREVIEW_LABEL,
                    envelope=envelope_section(*catalog()[:2], load_json(os.path.join(ROOT, "samples", "M.pools.json"))))
         txt = json.dumps(doc, ensure_ascii=False, sort_keys=True, default=str)
