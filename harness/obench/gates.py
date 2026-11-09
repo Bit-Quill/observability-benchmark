@@ -125,7 +125,16 @@ def _step_records(res: dict) -> dict:
     for p in parts:
         for st in (p.get("steps") or []) if isinstance(p, dict) else []:
             if isinstance(st, dict) and st.get("step") is not None:
-                out.setdefault(st["step"], st)
+                if st["step"] not in out:
+                    out[st["step"]] = st
+                elif cap_full(st) or cap_full(out[st["step"]]):
+                    # knee repeats share their step's name and their requests: when any repeat had every in-flight
+                    # slot taken, the step's request lag holds that slot wait, so the step is judged like a
+                    # cap-full step, by the largest driver scheduling lag of its records (D-76)
+                    a, b = out[st["step"]], st
+                    lags = [x.get("lag_p99_ms") for x in (a, b) if x.get("lag_p99_ms") is not None]
+                    out[st["step"]] = dict(a if cap_full(a) else b, inflight_cap_full=True,
+                                           lag_p99_ms=max(lags) if lags else None)
     return out
 
 
