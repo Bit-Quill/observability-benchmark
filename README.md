@@ -16,7 +16,7 @@ for observability personas (SRE/on-call, developer/APM, analyst/capacity), with 
 | [docs/workloads.md](docs/workloads.md) + [queries/catalog/](queries/catalog/) | Personas, 63 queries in 4 suites (S, A, L per persona; Q, an OTel logs dashboard and investigation set run as written) in PPL and ClickHouse SQL, equivalence rules, concurrency mixes, dashboards and alert rules; [queries/probe/](queries/probe/) holds the 21 pilot probes with per-engine status |
 | [docs/data-generation.md](docs/data-generation.md) | Seed capture (OpenTelemetry Demo + Locust), `obgen` amplifier, schemas, tiers, determinism, dumps |
 | [docs/architecture.md](docs/architecture.md) | Where everything runs: accounts, region and AZ, the test stack's hosts and nodes (types, vCPU, memory, storage, versions), network rules, data path and run control, drawn as diagrams |
-| [docs/design.md](docs/design.md) | The deployable benchmark system: CLI, CDK stacks, conductor, driver, telemetry, live page, report |
+| [docs/design.md](docs/design.md) | The deployable benchmark system: CLI, provisioning, conductor, driver, telemetry, live page, report, campaign engine, Mission Control |
 | [docs/execution-plan.md](docs/execution-plan.md) | Phases, steps and dependencies in relative days, budget, technical risks |
 | [docs/decisions.md](docs/decisions.md) | Numbered decisions (D-xx) with alternatives and reasons |
 | [docs/third-party.md](docs/third-party.md), [NOTICE](NOTICE) | Third-party software, versions and licences |
@@ -28,31 +28,36 @@ schemas, load, probe queries, cache behaviour, data, telemetry, teardown). Its r
 (test plan v0.3; v0.4 adds suite Q and the scenario tests, which the pilot did not run); references such as "E4" point to
 it. The pilot recorded no performance numbers.
 
-## Repository layout (target)
+## Repository layout
 
 | Path | Content |
 |---|---|
-| `docs/` | strategy, plan, design, decisions; `docs/pilot/` pilot report |
+| `docs/` | strategy, plan, design, architecture, decisions, workloads and appendix, data generation, third-party; `docs/pilot/` pilot report |
 | `queries/catalog/` | query catalog (YAML, one file per persona plus `logs-q.yaml` for suite Q, `params.yaml`, `mixes.yaml`) |
 | `queries/probe/` | pilot probe set with per-engine status |
-| `generator/` | `obgen` data amplifier and tests |
+| `plans/` | test plans: `headline-T0.yaml` (full T0 round), `T1.yaml`, `T1-candidates.yaml`, `T1-trial.yaml` (tuning), `smoke-S.yaml` |
+| `campaigns/` | the campaign spec `headline-v1.yaml` |
+| `generator/` | `obgen` data amplifier, its tests and the committed scrubbed seed tables (`generator/seed/v3/`) |
 | `schemas/` | ClickHouse DDL and OpenSearch index templates as validated |
-| `samples/` | XS sample data and S/M manifests |
-| `infra/` | `infra/pilot/` pilot scripts (provision, capture, load, probes, teardown); CDK app and host bootstrap to follow |
-| `harness/` | `obench` CLI, conductor, driver, loaders, telemetry (to be built, design.md) |
-| `report/` | report builder (to be built; same HTML pattern as the mock report) |
-| `tools/mockup/` | generator of the mock report |
-| `tools/workloads_appendix.py` | generator of the workloads appendix (Appendix A in [docs/workloads.md](docs/workloads.md), Appendices B and C in [docs/workloads-appendix.md](docs/workloads-appendix.md)) from the catalog, plans, schemas and `samples/appendix/`; `--check` fails when they are out of date |
+| `samples/` | XS sample data, S and M manifests, pools and checks; `samples/appendix/` inputs of the workloads appendix |
+| `infra/pilot/` | pilot scripts (provision, capture, load, probes, teardown) |
+| `mockups/` | mock final report and mock whitepaper (synthetic numbers) |
+| `tools/` | `workloads_appendix.py` (generates Appendix A in [docs/workloads.md](docs/workloads.md) and Appendices B and C in [docs/workloads-appendix.md](docs/workloads-appendix.md) from the catalog, plans, schemas and `samples/appendix/`; `--check` fails when they are out of date), `mockup/` (mock report generator), `regen/` (data regeneration on a temporary builder host, [docs/data-generation.md](docs/data-generation.md) section 10) |
 
-## How to reproduce (outline; commands are fixed when the harness lands)
+The harness PR adds the `obench` package (`harness/`), the deployment scripts (`deploy/`, `infra/deploy/`,
+`infra/campaign/`, `infra/mission-control/`), the Mission Control app (`mission-control/`), the reduced-scope,
+quick-mode and post-plan plans and campaign specs named in the plan, the full check (`tools/check_all.sh`) and the
+operator guide `docs/operations.md`: deploy and tear down, quick and full campaigns, running a single test by hand,
+reading results and troubleshooting.
 
-1. `obench preflight --account <id> --region us-west-2` checks quotas, instance offerings, prices and the plan hash.
-2. `obench targets` lists ClickHouse release tags from GitHub and OpenSearch engine versions from `ListVersions`;
-   `obench lock --ch v26.10.2.103-stable --os OpenSearch_3.7` writes `versions.lock.json`.
-3. `obench data --tier M --seed 20261106` generates (or verifies) the dataset in S3 against its SHA-256 manifest.
-4. `obench deploy` creates the run stack (VPC, ClickHouse hosts, OpenSearch domain, clients).
-5. `obench run --plan plans/headline-T0.yaml` runs qualification, answer gate, the test matrix; `obench watch` shows the live page.
-6. `obench report` builds the report from the archived raw results; `obench teardown` deletes the run stack after the archive check.
+## How to reproduce
+
+Datasets: rebuild them from the committed seed tables ([docs/data-generation.md](docs/data-generation.md) section 10);
+the manifests in `samples/` give the expected hashes. Runs: the harness PR's `docs/operations.md` gives every
+command; in outline, `deploy/up.sh` creates the controller, copies the data and starts the campaign engine on a
+spec, the engine deploys one stack per round (`obench deploy`), runs `obench run --plan plans/headline-T0.yaml
+--round-index N` on it, archives every step and tears the stack down, and `obench report --campaign` merges the
+rounds ([docs/design.md](docs/design.md) sections 3 and 9).
 
 ## Licence
 

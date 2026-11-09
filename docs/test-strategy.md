@@ -99,7 +99,7 @@ prevents it here.
 | F2 | Instances of one type differ by several percent in CPU throughput | CH hosts are qualified and moved (TC-ENV-04); OS-OPT nodes cannot be, which the report states |
 | F3 | Approximate percentiles and distinct counts differ between engines | each compared with an exact reference within a pre-set tolerance (D-25) |
 | F4 | Top-N over shards drops long-tail terms, sometimes without an error | OS-OPT top-N compared with the exact CH answer and its error measured and reported (D-32); answers checked on every load (G-02) |
-| F5 | Ties at a `LIMIT` make two correct answers look different | tie-aware rules (`topn_ties`, `sorted_prefix`, `any_n`, workloads section 3) |
+| F5 | Ties at a `LIMIT` make two correct answers look different | tie-aware rules (`topn_ties`, `sorted_prefix`, `any_n`, workloads section 3); a query that returns one sample row per group is compared on its key columns, with the sample row checked against the window (D-81) |
 | F6 | Tokenizers and case rules differ in text search | planted tokens, case-insensitive ClickHouse functions, generator invariants checked on both engines |
 | F7 | A failed shard or tripped breaker returns partial results with success status | cluster health before and after every phase; error counting (G-04, G-07, D-37) |
 | F8 | Result caps truncate answers without a flag | row-count checks (G-13) |
@@ -107,7 +107,7 @@ prevents it here.
 | F10 | JIT and cache warm-up continue past the first few executions | 10 recorded warm-up executions per query; the warm-up curve is reported (TC-SER-01) |
 | F11 | Two identical back-to-back passes differ by several percent | A/A check (TC-AA-01); its drift feeds the tie rule; extra round on high variance |
 | F12 | Closed-loop load hides queueing delay | open-loop arrivals (D-23) |
-| F13 | The client, not the system, is the limit | client CPU and scheduler-lag gates; clients sized for their sustained network baseline (G-06, D-10) |
+| F13 | The client, not the system, is the limit | client CPU and scheduler-lag gates; clients sized for their sustained network baseline (G-06, D-10); a step with every in-flight slot taken is judged on the driver's own lag, and its slot wait is reported as system backpressure (D-76); every throughput test ramps until the system saturates and fails when the client is the limit first (D-77), judged over the measured requests only, not the warm-up (D-82); open-loop steps run in several driver processes over both clients, because one process schedules only a few hundred requests per second within the lateness limit (D-75) |
 | F14 | Latency at very low request rates is higher than at moderate rates | driver floor measured (TC-CAL-01); every sweep step published |
 | F15 | Server-reported time leaves out client-visible time | client round trip only (D-21) |
 | F16 | Response compression costs differ by client | uncompressed responses on both |
@@ -128,6 +128,13 @@ prevents it here.
 | F31 | Writes during the throughput tests fill a disk and the system fails for a reason outside the test | scratch targets dropped at the end of each level; disk headroom checked before each level and the level shortened below 2x headroom, with the reason recorded (D-71) |
 | F32 | A 3-minute step overstates the rate a system can hold | the knee is held for 20 min in 5-min windows with up to two 10% step-downs (TC-HOLD-01) |
 | F33 | Tests that run after the round's plan see a different state (aged caches, merged parts) | same order on both systems; the report states that the post-plan ran after the other tests on the same load; scored tests are unaffected because the post-plan writes only scratch targets (D-71) |
+| F34 | A harness fault found only in a full-size round | quick mode: every test case on tiers XS and S, about a minute each, with per-test budgets, before full-size work (D-73) |
+| F35 | The live view shows a unit as running, or a run as complete, when it is not (a step record left `running` after a halt, a stale status file, a report that never published) | one status rule for every display: final status from `unit_end` events, running only with a live and fresh conductor heartbeat, stopped after a halt, unknown when liveness is stale; data older than 2 poll intervals is greyed; a run is complete only when its report loads through the gate; a timer compares the dashboard with the engine's files every 2 minutes (D-74) |
+| F36 | A load request whose outcome is unknown (no response, timeout, 502/503/504) is re-sent and its rows are indexed twice | ambiguous outcomes are resolved by checking, never re-sent blindly; the row identity check after every load fails the run on any duplicate (D-69, G-03) |
+| F37 | Requests signed when they are queued expire while they wait for an in-flight slot (SigV4 signatures are valid for 5 minutes), so the step measures failed signatures, not the system | requests are signed right before the send, after they hold their slot; latency still counts from the scheduled send time (D-79) |
+| F38 | A sweep planned from a capacity estimate starts above the system's limit and finds no knee, so hold and peak have nothing to start from | two-sided knee search: step down from a saturated first step, step up past the planned steps, bisect to within 10% (D-79) |
+| F39 | A p99 target at or below the single-query latency of a mix's slowest queries cannot be met at any rate, so the sweep measures query latency instead of throughput | the knee target of a mix lies above its single-query latency with margin, the same for both systems; the mix's own target is reported as a secondary reading (D-80) |
+| F40 | Answers are checked on fewer parameter sets than the timing tests use, or a rule is stricter than the query's meaning, so a mismatch hides or a correct answer is rejected | TC-VAL-02 over all 12 literal sets before teardown; rules compare only what the query defines; archived answers re-scored offline when a rule is corrected (D-81) |
 
 ## 6. Test levels
 
@@ -145,7 +152,7 @@ prevents it here.
 
 | Priority | Tests |
 |---|---|
-| Must | TC-VAL-01, TC-ING-01, TC-STO-01, TC-SER-01, TC-SER-02 (all four suites), TC-CON-01..03, TC-MIX-01, TC-FRS-01, 3 T0 rounds, cost |
+| Must | TC-VAL-01, TC-VAL-02, TC-ING-01, TC-STO-01, TC-SER-01, TC-SER-02 (all four suites), TC-CON-01..03, TC-MIX-01, TC-FRS-01, 3 T0 rounds, cost |
 | Should | TC-SER-03 (cold; not run on the tested build, D-43), TC-CON-04, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SCL-01, TC-AA-01, TC-CON-05, TC-HOLD-01, TC-PEAK-01, 2 T1 rounds, the reproduction run |
 | Could | TC-SOAK-01, TC-LIM-01, TC-SCL-02 (tier L), the OpenSearch SQL variants |
 

@@ -342,14 +342,14 @@ for the G-15 sample, with `SHA256SUMS`), so no bucket of ours is needed:
 
 ```bash
 # from a checkout, on any host with Python 3.10+ (tier M needs about 140 GB of disk and a 64+ vCPU host)
-python3 -m venv venv && venv/bin/pip install 'pyarrow==26.0.1' numpy
+python3 -m venv venv && venv/bin/pip install 'pyarrow==26.0.1' 'numpy==2.5.4'
 cd generator && (cd seed/v3/u200 && sha256sum -c SHA256SUMS)
 ../venv/bin/python -m obgen.cli generate --seed-dir seed/v3/u200 --out ../out/S --tier S --seed 42 --workers 16
 ../venv/bin/python -m obgen.cli check --seed-dir seed/v3/u200 --dir ../out/S --workers 16
 sha256sum ../out/S/manifest.json      # equals the hash of samples/S.manifest.json
 ```
 
-Byte identity needs the `pyarrow` version recorded in the manifest (`pyarrow`, 26.0.1). To build every
+Byte identity needs the `pyarrow` and `numpy` versions recorded in the manifest (`pyarrow` 26.0.1, `numpy` 2.5.4). With other versions the Parquet files differ in bytes and SHA-256 while the row counts and per-signal checksums in the manifest stay equal; the identity check (section 6) compares those, so a dataset built with other versions loads and checks the same, but its manifest hash does not equal the pin of a campaign spec. To build every
 tier into a bucket of the new account on a temporary builder host: `tools/regen/builder.py up` (a key pair, a security
 group, a role limited to the named buckets and one instance, all tagged; pass `--ssh-from <your address>/32` when it
 does not run on an EC2 host in that account), copy the checkout to the host, run

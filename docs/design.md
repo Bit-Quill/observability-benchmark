@@ -8,17 +8,17 @@ both engines would be self-managed on identical hosts.
 
 | Component | What it does | Runs on |
 |---|---|---|
-| `obench` CLI (Python) | `deploy`, `status`, `extend`, `teardown`, `verify` (environment, `obench.env`), `run` (with `--only`, `--query`, `--system`, `--round`, `--reuse-load`, `--resume`, `--dry-run`), `rerun <run> <unit>`, `stop`, `watch`, `live`, `report`, `plan` | operator machine (environment), client A (run) |
+| `obench` CLI (Python) | `deploy`, `status`, `extend`, `teardown`, `verify` (environment, `obench.env`), `run` (with `--only`, `--query`, `--system`, `--round`, `--round-index`, `--tier`, `--reuse-load`, `--results-from`, `--resume`, `--dry-run`), `rerun <run> <unit> [--reason]`, `stop`, `watch`, `live`, `report` (one run, or `--campaign` to merge rounds), `plan`, `ingest-sweep`, `campaign`; `python -m obench.revalidate` re-scores an archived validation unit (D-81); usage in `docs/operations.md` (added by the harness PR) | operator machine (environment), client A (run) |
 | Provisioning (v1) | AWS CLI calls from `obench.env` (D-44): key pair, per-run CA and CH password in Secrets Manager, host and scheduler roles, security groups, the OS-OPT domain, CH hosts and clients, EventBridge Scheduler TTL guards (stop hosts at TTL, delete the domain 12 h later); `teardown` deletes in dependency order and `verify` checks that nothing tagged with the run is left. A CDK app is the planned successor | operator machine |
 | SUT provisioner: CH | EC2 launch template, gp3 volume, bootstrap installs the pinned release assets from S3, verifies SHA-512, writes config, starts `clickhouse-server` under systemd; the unit is ordered after cloud-init without a dependency cycle so it survives reboots | CH hosts |
 | SUT provisioner: OS-OPT | `CfnDomain` with `EngineMode=OPTIMIZED`, `UseCase=OBSERVABILITY` (the pilot created the domain with the same parameters through `aws opensearch create-domain`, `infra/pilot/provision.sh`; the access policy must be a single-line JSON string), VPC options, encryption at rest, node-to-node encryption, HTTPS enforced, access policy for the client role, `AutoSoftwareUpdateEnabled=false`; service-default cluster settings, recorded by G-14 (D-32, D-35); or an external endpoint (another OS-OPT build) | AWS API |
 | Conductor | run state machine (section 3), step guards, gates, resume after reboot, STOP file; executes the other system's units on the other client (`obench.remote`, D-45) | client A or B |
-| Driver | serial (with recorded warm-up executions), open-loop sweeps, dashboard users (all panels of a dashboard at once on a fixed 30 s schedule), an alert-rule scheduler (one evaluation per rule per period at a fixed phase), closed-loop heavy streams for TC-ISO-01; backends `ppl`, `opensearch-sql` (SigV4) and `clickhouse-http` (HTTPS, password); answer capture; per-request records; the open-loop scheduler never sleeps longer than 50 ms in one wait | both clients |
+| Driver | serial (with recorded warm-up executions), open-loop sweeps, dashboard users (all panels of a dashboard at once on a fixed 30 s schedule), an alert-rule scheduler (one evaluation per rule per period at a fixed phase), closed-loop heavy streams for TC-ISO-01; backends `ppl`, `opensearch-sql` (SigV4) and `clickhouse-http` (HTTPS, password); answer capture; per-request records; the open-loop scheduler never sleeps longer than 50 ms in one wait; open-loop steps above about 150 req/s run in several driver processes on both clients with one shared schedule (D-75); OS-OPT requests are signed right before the send, after the request holds its in-flight slot, because a SigV4 signature is valid for 5 minutes and a queued request can wait longer under backpressure (D-79); per step the driver's own scheduling lag and the slot wait are recorded separately (D-76) | both clients |
 | Loaders | Parquet to `_bulk` NDJSON in bulks up to 10 MB, retry with backoff on 429/5xx and per-item 429 (pilot `os_load.py`); logs go to `obench-logs` and, as a second load with the suite Q field names, to `obench-qlogs`; Parquet file to `INSERT FORMAT Parquet` (pilot `ch-load.sh`); files sent in time order (D-42); post-load identity check in PPL `eval` + `stats` and ClickHouse SQL (no `_count` on OS-OPT); memory guard refuses batch and concurrency settings that would exhaust client memory | both clients |
-| Answer checker | renders literals, runs TC-VAL-01, matches columns by name (PPL `stats` puts aggregates before group keys; nested PPL objects are flattened to dotted names), applies equivalence rules including the tie-aware `topn_ties`, `sorted_prefix` and `any_n` (predicate checks by `row_id` against ClickHouse), computes the exact references once per load on CH (`quantileExact`, `uniqExact`), checks the generator invariants (G-17), row counts against the 10,000-row cap and join right sides against `subsearch_maxout` (G-13) | client A |
+| Answer checker | renders literals, runs TC-VAL-01, matches columns by name (PPL `stats` puts aggregates before group keys; nested PPL objects are flattened to dotted names), applies equivalence rules including the tie-aware `topn_ties` (optionally on named `compare` columns after a sample-row check, D-81), `sorted_prefix` and `any_n` (predicate checks by `row_id` against ClickHouse); a validation unit can be compared again offline from its archived answers as a new attempt (`obench.revalidate`, D-81); computes the exact references once per load on CH (`quantileExact`, `uniqExact`), checks the generator invariants (G-17), row counts against the 10,000-row cap and join right sides against `subsearch_maxout` (G-13) | client A |
 | Telemetry | CH and clients: `hostmon` 1 s; CH `system.query_log`, `system.parts`, `system.metric_log`, `system.asynchronous_metrics`. OS-OPT: `_nodes/stats/os,jvm,thread_pool,fs,process,indices,breaker` poller at 1 s (30 of 30 samples succeeded in the pilot), CloudWatch `AWS/ES` pull per minute after each round: 116 per-node metrics (dimension `NodeId`) and the domain-level metrics (E8) | clients, CH hosts |
 | Results archive | run directories synced to S3 after every step, `ARCHIVE-CHECK.json` before teardown | clients |
-| Report builder | final report from archived raw data (HTML, self-contained, `:target` drill-in) | operator machine |
+| Report builder | final report from archived raw data (HTML, self-contained, `:target` drill-in); the gates are evaluated again with the current rules; "How this was measured" and the validity section explain G-06 and the backpressure rule (D-76), and each test's drill-in lists the steps whose in-flight cap was full with their slot wait and the client lag G-06 judged; the D-77 ramp (extra steps, the step that saturated, pass or FAIL) is in each throughput test's drill-in; a reduced M plan (D-78) is stated in a banner with the tests run and not run at tier M | operator machine |
 | Live page | `obench watch` syncs `runs/<id>/` with the operator's credentials and rebuilds a static page served from `file://` or 127.0.0.1 only; CloudWatch dashboard + alarms for at-a-glance status. Panels: run state and current step (section 3), gates passed/failed per unit, per-query progress of the serial test with live medians, the running sweep step (offered vs achieved rate, p99 against the target), node CPU/heap/IO of both systems, spend against the budget | operator machine |
 
 ## 2. Architecture
@@ -103,7 +103,12 @@ stateDiagram-v2
 | reporting / archived | report built; `ARCHIVE-CHECK.json` ok (sizes, SHA-256) |
 
 Plans are YAML files (`plans/headline-T0.yaml`, `plans/T1.yaml`, `plans/smoke-S.yaml`) listing rounds, test cases and
-parameters; the plan hash is part of `versions.lock.json`.
+parameters; the plan hash is part of `versions.lock.json`. A plan can extend another (`extends`, `keep_tests`,
+`test_overrides`): `plans/m-core-q.yaml` keeps suite Q and its throughput tests of `headline-T0.yaml` (D-78), and
+`plans/quick.yaml` shortens every test of `plans/smoke-S.yaml`, which extends the headline plan (D-73). A post-plan (`plans/throughput.yaml`, `plans/m-core-q-d79.yaml`,
+`plans/m-core-q-d80.yaml`, `plans/m-core-q-peak.yaml`, `plans/m-core-q-val12.yaml`) is a second conductor run on the same stack and load
+(`--reuse-load --results-from <round run>`): it reads the round's results (knees, ingest rates) from that run and
+starts no load (D-71, D-79, D-80, D-81, D-82).
 
 ## 4. Target selection
 
@@ -127,6 +132,7 @@ one is labelled with that version and never pooled with others, because results 
 | Operator access | SSH with the run's key pair from the operator's /32 addresses (v1); hosts reach each other with a per-run intra key; SSM Session Manager is the planned replacement |
 | Data | generated data only (data-generation.md); no other data source is staged into a run account |
 | Live view | built locally from S3 with the operator's credentials; nothing listens beyond 127.0.0.1 |
+| Mission Control (D-74) | reachable only from allowlisted addresses (an API Gateway resource policy, IPv4 /24 to /32, no default) and only with HTTP Basic credentials checked against a generated secret (fail closed); private bucket, strict CSP, HSTS; run controls only when the stack sets `ControlsEnabled=true`, with a per-session CSRF token, same-origin requests, no CORS, a fixed action allowlist and 10 commands a minute; the engine validates every command again and keeps an append-only audit log; reports render in an opaque-origin sandbox; tunnel mode serves the same app on the controller's loopback |
 
 ## 6. Cost guards
 
@@ -179,6 +185,9 @@ buckets, subnets and SSH ranges. A second account is used through a role that tr
 | preparing | code tree (tarball of the engine's checkout) and the dataset on both clients, SHA-256 per file against the manifest, manifest hash against the pinned value, tree hash on both clients |
 | ready / running | waits for the frozen loader setting, writes it and the job record into the run env, starts the conductor (`obench run --round-index N`) or the sweep under nohup; polls state; guards every poll; one automatic `--resume` on a halt that is not a gate decision |
 | archiving / tearing_down | mirrors the stack's archive prefix to the central campaign prefix, then `teardown` and `verify` empty |
+| hold / release (D-73) | operator signals `hold-<job>@<tag>` or `hold-all@<tag>` (the signal text is the reason) and `release-...`; the newest decides; a held job shows phase `held` and is not stepped unless a process of it is in flight |
+| quick (D-73) | leases stacks through the registry `/opt/obench-campaign/campaigns.json` (`{campaigns, leases}`; the owner skips a leased stack), installs the code tree and the tiers' data, runs budget-packed test groups (one per stack at a time, own target names, dropped after each run), polls each stack with one ssh call, merges one report per tier |
+| commands (D-73) | local inbox and an S3 prefix written by the dashboard; schema, allowlist (start-campaign, hold, release, stop, restart, run-test, lease, unlease, teardown), target and state checks, nonce reuse and stale commands refused; every command appended to the audit log |
 | restart (D-68) | operator signal `restart-<job>@<tag>` on a halted or running round: aborting (STOP, stop the conductor and loaders, archive the attempt under `aborted-<n>/`, drop its load targets on both engines), then checking -> preparing -> ready -> running as conductor run `-a<n+1>` |
 | tune (T1, D-63) | on the rehearsal stack: prepare, preflight of every candidate's settings, one trial run per candidate slot (`plans/T1-trial.yaml`), the rule of `plans/T1-candidates.yaml` applied to the trial measurements, the selection record frozen in the state and archived; tuned rounds load with it (env `tuning`) |
 
@@ -189,6 +198,46 @@ finished, setting frozen, halts, queued for capacity, guard violations) feed an 
 status file; no part of the campaign needs an operator unless a job halts. `obench report --campaign` builds one
 report from the scored run folders: ratios per stack, the geometric mean across stacks and the between-stack spread;
 a rehearsal is shown separately.
+
+### 9.1 Mission Control (D-74)
+
+A read-only web dashboard of every campaign the controller runs, with optional run controls.
+
+- **Data path.** A publisher on the controller (lowest CPU and IO priority, CPU and memory caps) reads each
+  registered campaign's engine state and status files, the S3 run archives, the host sampler chunks and the domain's
+  CloudWatch metrics, and writes small JSON documents to a private bucket. It never contacts the engine process, a
+  system under test or a load client, so it cannot change what a run measures; stopping it changes nothing.
+- **Status rule.** One function decides every displayed unit status: a unit's final status comes from its
+  `unit_end` event; it is `running` only while its conductor is alive and its heartbeat is newer than 2 poll
+  intervals; units not finished when a run halts or ends are `stopped` with the reason; a started unit with stale
+  liveness is `unknown`. Every panel shows the time its data is from and greys out when it is older than 2 poll
+  intervals. A job that runs units, is running or done, and has no unit data is shown as "NO UNIT DATA", never as
+  an empty matrix.
+- **ETA rule.** A running job ends at max(run start + its estimate, a measured projection) plus the post-plan
+  estimate; a measured projection needs measured progress (a load's rows left at its measured rate); jobs not yet
+  running chain after their dependencies; the campaign ETA is the end of the critical path. Every ETA carries its
+  basis.
+- **Reports.** The full report of every finished run (the merged report per tier, and each test group's report) is
+  copied with account identifiers removed and shown in a sandboxed frame; the newest 5 runs per campaign are kept.
+  A run counts as complete only when its report is published and readable through the gate.
+- **Truth check.** Every 2 minutes, without an operator, the dashboard is read through the gate and compared with a
+  direct read of the engine's files; a difference that persists past one poll interval, missing unit data, or a
+  ready report that does not load raises an alert.
+- **Controls.** start a campaign run, hold or release, stop, restart, run one test (quick mode), lease or unlease a
+  stack, and teardown (the job id typed again). The dashboard writes one command object per action; the engine
+  validates it again (schema, allowlist, target and state, nonce, age), applies it by its own signals and records
+  the result in an append-only audit log, which the dashboard shows. Exposure: see section 5.
+- **Explanations.** Per test and query, generated by `tools/workloads_appendix.py --json` from the same sources as
+  the workloads appendix.
+
+### 9.2 Repeating the whole setup
+
+`deploy/up.sh` creates the environment from a clean checkout with one administrator profile: preflight (tools,
+region, AZ ID, vCPU quota), a data bucket and controller address, the controller, the dataset copy checked against
+its manifest, Mission Control (deny checks before any upload), and the engine on the spec. `deploy/account-add.sh`
+adds a second account (data bucket, a role only the controller role may assume). `deploy/down.sh` removes everything
+and fails unless every campaign resource in every account answers not-found. Runs are then started and stopped from
+Mission Control.
 
 ## 10. Managed OS-OPT vs a fully self-managed design
 
