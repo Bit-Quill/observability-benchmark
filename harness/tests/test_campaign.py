@@ -583,3 +583,20 @@ def test_d80_repost_stops_the_running_post_plan_after_its_unit_then_runs_the_new
     assert js["conductor_run"] == main + "-tp2" and "repost" not in js
     sh = (e.home / "stacks" / js["run"] / "run-t0-r1.sh").read_text()
     assert "--plan ../plans/m-core-q-d80.yaml --round-index 1 --reuse-load --results-from %s " % main in sh
+
+
+def test_d80_repost_of_a_halted_post_plan(tmp_path):
+    e = FakeEngine(str(SPEC_LIVE), eng_fixture_bindings(tmp_path), log=lambda m: None)
+    j = _to_running(e, "t0-r1")
+    js = e.state["jobs"]["t0-r1"]
+    main = js["conductor_run"]
+    js.update(post={"plan": "plans/m-core-q-d79.yaml", "run": main + "-tp", "after": main, "started": "x"},
+              main_conductor_run=main, conductor_run=main + "-tp")
+    e.set_phase("t0-r1", "halted", "second halt: 2 failed units")
+    halted = json.dumps({"state": "halted", "halted": {"reason": "2 failed units"}, "steps": []})
+    e.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n---\n" % halted}
+    e.state["signals"]["repost-t0-r1@d80"] = eng_mod.iso()
+    e.step(j)
+    assert js["phase"] == "running" and js["repost"]
+    e.step(j)
+    assert js["post"] is None and js["post_history"][0]["run"] == main + "-tp" and js["phase"] == "running"
