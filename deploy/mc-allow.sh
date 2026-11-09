@@ -4,6 +4,7 @@
 # Content already uploaded stays; if the denials no longer hold, the script fails loudly so the operator can act.
 #   deploy/mc-allow.sh --campaign-id ID --cidrs-file F --ssh-key K --ssh-host USER@IP --known-hosts F [--profile P] [--region R]
 set -euo pipefail
+for a in "$@"; do case $a in -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0;; esac; done
 cd "$(dirname "$0")/.."
 ID=""; CF=""; KEY=""; HOST=""; KH=""; PROFILE=""; REGION=${AWS_REGION:-us-west-2}
 while [ $# -gt 0 ]; do

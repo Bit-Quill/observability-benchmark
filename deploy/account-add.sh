@@ -6,6 +6,7 @@
 #   deploy/account-add.sh --profile HOME_PROFILE --campaign-id ID --account-profile KEY=PROFILE [--state DIR]
 # KEY is a short name for the account (e.g. b); deploy/down.sh then needs the same --account-profile KEY=PROFILE.
 set -euo pipefail
+for a in "$@"; do case $a in -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0;; esac; done
 cd "$(dirname "$0")/.."
 ID=""; STATE=""; args=("$@")
 while [ $# -gt 0 ]; do case $1 in --campaign-id) ID=$2; shift 2;; --state) STATE=$2; shift 2;; *) shift;; esac; done

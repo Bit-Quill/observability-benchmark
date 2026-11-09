@@ -1,9 +1,11 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 # Tear down everything deploy/up.sh created for a campaign and verify that nothing is left (see deploy/oneclick.py for the steps).
-#   deploy/down.sh --profile P --campaign-id ID [--state DIR]
+#   deploy/down.sh --profile P --campaign-id ID [--account-profile KEY=PROFILE ...] [--state DIR]
+# Every account added with deploy/account-add.sh needs its --account-profile again. A rerun continues from what is left.
 # Needs: aws CLI v2, python3 (3.9+), ssh, curl, git. Python packages go into a venv in the state directory.
 set -euo pipefail
+for a in "$@"; do case $a in -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0;; esac; done
 cd "$(dirname "$0")/.."
 ID=""; STATE=""; args=("$@")
 while [ $# -gt 0 ]; do case $1 in --campaign-id) ID=$2; shift 2;; --state) STATE=$2; shift 2;; *) shift;; esac; done
