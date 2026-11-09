@@ -113,18 +113,49 @@ def needs_extra_round(per_query_round_medians: dict, cv_limit: float = 0.10, sha
     return {"cv": cvs, "over": over, "extra_round": bool(cvs) and len(over) > share * len(cvs)}
 
 
+def _cap_full_sample(s: dict) -> bool:
+    if "inflight_cap_full" in s:
+        return bool(s["inflight_cap_full"])
+    return bool(s.get("inflight_cap")) and (s.get("max_inflight") or 0) >= s["inflight_cap"]
+
+
+def merge_samples(samples: list) -> dict:
+    """One record for a step from all its samples (its first run and its knee repeats), the rule the sweep reading
+    and the D-77 saturation verdict share (H-30): the median of every number (a missing p99 counts as unbounded:
+    the step answered nothing), the in-flight cap counted full when it was full on most samples. `samples` and
+    `sample_p99_ms` record what the median was taken over."""
+    ss = list(samples)
+    if not ss:
+        return {}
+    out = dict(ss[0])
+    out.pop("repeat", None)
+    keys = {k for s in ss for k, v in s.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    if any("p99_ms" in s for s in ss):
+        keys.add("p99_ms")
+    for k in keys:
+        if k == "p99_ms":
+            vals = [float("inf") if s.get(k) is None else float(s[k]) for s in ss]
+        else:
+            vals = [float(s[k]) for s in ss if isinstance(s.get(k), (int, float)) and not isinstance(s.get(k), bool)]
+        if vals:
+            out[k] = float(np.median(vals))
+    out["inflight_cap_full"] = sum(_cap_full_sample(s) for s in ss) * 2 > len(ss)
+    out["samples"] = len(ss)
+    out["sample_p99_ms"] = [s.get("p99_ms") for s in ss]
+    return out
+
+
 def sweep_reading(steps: list, slo_p99_ms: float, max_error_rate: float = 0.001) -> dict:
     """Max achieved rate whose p99 meets the SLO with errors below the limit. steps: [{achieved_rps, p99_ms,
-    error_rate, step}] (knee repeats appear as several entries of the same step; their median is used)."""
+    error_rate, step}] (knee repeats appear as several entries of the same step; merge_samples: their median)."""
     by = {}
     for s in steps:
         by.setdefault(s["step"], []).append(s)
     best = None
     knee = None
     for name, ss in by.items():
-        rate = float(np.median([x["achieved_rps"] for x in ss]))
-        p99 = float(np.median([x["p99_ms"] for x in ss]))
-        err = float(np.median([x["error_rate"] for x in ss]))
+        m = merge_samples(ss)
+        rate, p99, err = float(m["achieved_rps"]), float(m["p99_ms"]), float(m["error_rate"])
         ok = p99 <= slo_p99_ms and err < max_error_rate
         if ok and (best is None or rate > best["rate"]):
             best = {"rate": rate, "step": name, "min": min(x["achieved_rps"] for x in ss),

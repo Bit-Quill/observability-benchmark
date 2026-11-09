@@ -50,7 +50,10 @@ export function Record({ r, open }: { r: Doc; open?: boolean }) {
         `how: ${r.cause}`,
       ].join("\n")}</div>
       {r.error && <><div className="sec">Error</div><div className="mono">{r.error}</div></>}
-      {(r.gates_failed || []).length > 0 && <><div className="sec">Gates not passed</div><div className="mono">{r.gates_failed.map(gateLine).join("\n")}</div></>}
+      {(r.d77 || []).length > 0 && <><div className="sec">Cause: D-77 not saturated</div><div className="mono">{r.d77.join("\n")}</div></>}
+      {r.rederived && <><div className="sec">Re-derived (H-30)</div><div className="mono">{`${r.rederived.status}: ${r.rederived.label || "-"}\nstep above ${r.rederived.step_above || "-"}: p99 median ${num(r.rederived.step_above_p99_ms, 0)} ms of the samples ${(r.rederived.step_above_sample_p99_ms || []).map((x: number) => num(x, 0)).join(", ")} ms\nengine verdict: ${r.rederived.engine_status}, ${r.rederived.engine_label || "-"}\njudged again offline from the saved steps (overlay built ${r.rederived.built || "-"}); the engine's result files are unchanged`}</div></>}
+      {(r.gates_failed || []).filter((g: Doc) => String(g.status).toLowerCase() !== "warn").length > 0 && <><div className="sec">Gates failed</div><div className="mono">{r.gates_failed.filter((g: Doc) => String(g.status).toLowerCase() !== "warn").map(gateLine).join("\n")}</div></>}
+      {(r.gates_failed || []).filter((g: Doc) => String(g.status).toLowerCase() === "warn").length > 0 && <><div className="sec">Warnings (not the cause)</div><div className="mono warn">{r.gates_failed.filter((g: Doc) => String(g.status).toLowerCase() === "warn").map(gateLine).join("\n")}</div></>}
       {sweepLines(r.sweep).length > 0 && <><div className="sec">Sweep, hold or peak</div><div className="mono">{sweepLines(r.sweep).join("\n")}</div></>}
       {(r.log_tail || []).length > 0 && <><div className="sec">Log tail (WARNING/ERROR and tracebacks)</div><div className="mono">{r.log_tail.join("\n")}</div></>}
       <div className="k">evidence: {r.evidence}{r.files ? " (" + r.files.join(", ") + ")" : ""}</div>
