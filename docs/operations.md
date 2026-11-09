@@ -113,6 +113,10 @@ cd /opt/obench-campaign/src/harness
     <name> --reason "<why>"
 ```
 
+`plans/m-core-q-peak.yaml` reruns TC-PEAK-01 alone from the D-80 knee (D-82), by hand like TC-VAL-02:
+`obench run --plan ../plans/m-core-q-peak.yaml --round-index N [--system os|ch] --reuse-load --results-from <D-80
+post-plan run>` (section 5.2).
+
 Signal names: `hold-<job>@<tag>`, `hold-all@<tag>`, `release-<job>@<tag>`, `release-all@<tag>` (the newest of a
 job's hold and release signals decides), `restart-<job>@<tag>` (abort the running attempt and start the round again
 as attempt n+1, D-68), `repost-<job>@<tag>` (stop a running earlier post-plan after its unit, label it superseded and
@@ -261,8 +265,8 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
 - **Allowlist.** `deploy/mc-allow.sh --campaign-id <id> --cidrs-file <file> --ssh-key <state>/keys/obench-<id>-ctl.pem
   --ssh-host ubuntu@<controller> --known-hosts <state>/known_hosts --profile P` (one CIDR per line, `#` comments)
   replaces the list, redeploys the API stage and runs the deny checks again; it fails loudly when a denial no longer
-  holds. Every other stack parameter, run controls included, must keep its value: check `ControlsEnabled` in the
-  stack parameters after the change (section 9).
+  holds. Every other stack parameter keeps its value (`UsePreviousValue`), `ControlsEnabled` included; a test
+  checks that the update names every template parameter.
 - **Run controls.** Off by default; `up --controls true` (or `deploy/mc-up.sh ... --controls true`) sets
   `ControlsEnabled=true`. The controls are start, hold, release, stop, restart, run one test (quick jobs only),
   lease, unlease and teardown (the job id typed again). The engine validates every command again and records it in
@@ -331,7 +335,7 @@ Without AWS: `obench plan <plan>` lists the steps of any plan and selection, `ob
 | OS-OPT requests fail with HTTP 403 `Signature expired` under load | a SigV4 signature is valid for 5 minutes; a request signed when it was queued can wait longer than that for an in-flight slot when the domain pushes back | the driver signs right before the send, after the request holds its slot (D-79); a client of your own must do the same |
 | a load ends with more rows than the manifest; G-03 fails | a `_bulk` with auto-generated ids was re-sent after an ambiguous outcome (no response, timeout, 502/503/504) that had in fact been applied | ambiguous requests are resolved by checking, never re-sent blindly (D-69); a failed identity check blocks the run: drop the targets and load again (`restart-<job>@<tag>`) |
 | G-04 fails on ClickHouse after a load or a phase | background merges and mutations are normal after inserts | after a phase, G-04 on ClickHouse only checks that every node answers and records running merges as evidence (D-68); a fail means a node did not answer: check the host and `clickhouse-server` |
-| a sweep, hold or peak unit fails "not saturated: client limit" | the driver's own scheduling lag or the client CPU passed its limit before the system saturated | the test needs more driver processes or clients (D-75, D-77); the slot wait with every slot taken is the system's backpressure and is not counted as client lag (D-76); a unit failed this way keeps its measurements |
+| a sweep, hold or peak unit fails "not saturated: client limit" | the driver's own scheduling lag over the measured requests (warm-up excluded, D-82) or the client CPU passed its limit before the system saturated | the test needs more driver processes or clients (D-75, D-77); the slot wait with every slot taken is the system's backpressure and is not counted as client lag (D-76); a unit failed this way keeps its measurements |
 | a sweep finds no knee | the planned steps start above the system's limit, or the p99 target lies below the single-query latency of the mix's slowest queries | the two-sided search steps down from a saturated first step (D-79); a target must lie above single-query latency (D-80) |
 | a hold or peak unit fails right after a failed sweep | the hold and the peak start from the sweep's knee and first saturated step | the cause is "no knee to hold"; fix the sweep and rerun all three |
 | an answer check marks equal answers as a mismatch | the rule compares columns that may legitimately differ (a sample row of a group) | compare the named key columns only (`topn_ties` with `compare`, D-81) and re-score from the archive with `obench.revalidate` |
@@ -339,7 +343,7 @@ Without AWS: `obench plan <plan>` lists the steps of any plan and selection, `ob
 | ClickHouse install fails at bootstrap with HTTP 504 | GitHub release downloads can fail from a region while the rest of GitHub works | the bootstrap falls back to ClickHouse's own package repository for the same release files and `.sha512` files and records the source in `ch-source.txt` |
 | `down` or a teardown reports `teardown_unverified` | a describe call failed (for example expired credentials) instead of answering not-found | renew the credentials and run `down` again; only not-found counts as gone |
 | the dashboard answers 403 | your address is not in the allowlist | add it with `deploy/mc-allow.sh` (IPv4 /24 to /32), or use tunnel mode |
-| the dashboard's controls disappeared after an allowlist change | the stack update reset `ControlsEnabled` to its default `false` | check the stack parameter; set it again with `deploy/mc-up.sh ... --controls true` |
+| the dashboard's controls disappeared after a stack change | a CloudFormation update that does not name a parameter resets it to its default (`ControlsEnabled` = `false`) | `deploy/mc-allow.sh` names every parameter; after any other update check the stack parameters and set the controls again with `deploy/mc-up.sh ... --controls true` |
 | a command from the dashboard shows "rejected" in the audit log | the engine checks every command again (allowlist, target, job state, nonce, age under 1 h) | read the reason in the audit log; run-test applies to quick jobs only |
 | SSH to a new controller or client times out | new public addresses are not reachable from networks that allow only known destinations | set `OBENCH_SSH_PROXY` to an SSH ProxyCommand through a host that can reach them and add its address with `--ssh-cidr` |
 | a unit is shown `unknown` | its conductor's heartbeat is older than 2 poll intervals | check the conductor process and `~/runs/<run id>.log` on client A; the engine resumes a halted run once automatically |

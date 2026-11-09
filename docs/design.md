@@ -106,9 +106,9 @@ Plans are YAML files (`plans/headline-T0.yaml`, `plans/T1.yaml`, `plans/smoke-S.
 parameters; the plan hash is part of `versions.lock.json`. A plan can extend another (`extends`, `keep_tests`,
 `test_overrides`): `plans/m-core-q.yaml` keeps suite Q and its throughput tests of `headline-T0.yaml` (D-78), and
 `plans/quick.yaml` shortens every test of `plans/smoke-S.yaml`, which extends the headline plan (D-73). A post-plan (`plans/throughput.yaml`, `plans/m-core-q-d79.yaml`,
-`plans/m-core-q-d80.yaml`, `plans/m-core-q-val12.yaml`) is a second conductor run on the same stack and load
+`plans/m-core-q-d80.yaml`, `plans/m-core-q-peak.yaml`, `plans/m-core-q-val12.yaml`) is a second conductor run on the same stack and load
 (`--reuse-load --results-from <round run>`): it reads the round's results (knees, ingest rates) from that run and
-starts no load (D-71, D-79, D-80, D-81).
+starts no load (D-71, D-79, D-80, D-81, D-82).
 
 ## 4. Target selection
 
