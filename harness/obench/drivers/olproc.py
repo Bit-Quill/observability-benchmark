@@ -105,6 +105,7 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
             pr = subprocess.Popen([py, *args], cwd=code, stdout=log, stderr=subprocess.STDOUT)
         running.append((k, cname, host, pr, op))
     lateness, sched, slot, maxin, cap, done, errs = [], [], [], 0, 0, 0, []
+    sched_w = []
     at_cap = 0                          # processes whose own in-flight cap was full at some point
     my_off = time.monotonic_ns() - time.time_ns()
     for k, cname, host, pr, op in running:
@@ -138,6 +139,7 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
             done += len(rows)
         lateness += out.get("lateness_ms") or []
         sched += out.get("sched_lag_ms") or []
+        sched_w += out.get("sched_lag_warmup_ms") or []
         slot += out.get("slot_wait_ms") or []
         maxin += int(out.get("max_inflight") or 0)
         cap += int(out.get("inflight_cap") or 0)
@@ -145,7 +147,8 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
             at_cap += 1
     if errs:
         raise RuntimeError("open-loop processes failed: " + "; ".join(errs)[:1500])
-    return {"lateness_ms": lateness, "sched_lag_ms": sched, "slot_wait_ms": slot, "completed": done,
+    return {"lateness_ms": lateness, "sched_lag_ms": sched, "sched_lag_warmup_ms": sched_w, "slot_wait_ms": slot,
+            "completed": done,
             "max_inflight": maxin, "inflight_cap": cap, "procs_at_cap": at_cap, "simulated": False, "procs": procs,
             "clients": sorted({c for _, c, _, _, _ in running if c})}
 
@@ -190,6 +193,7 @@ def worker(spec_path: str, out_path: str) -> int:
         rq.write(out_path + ".parquet")
         out.update(lateness_ms=info["lateness_ms"], max_inflight=info["max_inflight"], completed=info["completed"],
                    start_late_ms=info.get("start_late_ms"), sched_lag_ms=info.get("sched_lag_ms"),
+                   sched_lag_warmup_ms=info.get("sched_lag_warmup_ms"),
                    slot_wait_ms=info.get("slot_wait_ms"), inflight_cap=info.get("inflight_cap"))
     except Exception as e:  # noqa: BLE001  reported to the parent
         import traceback
