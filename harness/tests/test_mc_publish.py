@@ -270,3 +270,24 @@ def test_campaign_spend_is_counted_from_the_campaigns_use(tmp_path):
     d = p.campaign_doc(st, status)
     assert abs(d["spend_usd"] - 101.5) < 0.1 and d["spend_controller_usd"] == 1.5
     assert d["stacks"][0]["up_h"] == 10 and d["stacks"][0]["up_total_h"] == 60
+
+
+def test_installed_publisher_uses_its_own_sibling_modules(tmp_path):
+    """On the controller the publisher's files sit together in one directory; the venv's `obench` package points at
+    an engine code tree that can be older. The installed copy must import its siblings, not that package."""
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(P.__file__).resolve().parents[1]
+    d = tmp_path / "mc"
+    d.mkdir()
+    shutil.copy(root / "mc" / "publish.py", d / "publish.py")
+    shutil.copy(root / "mc" / "explain.py", d / "explain.py")
+    shutil.copy(root / "mc" / "truthcheck.py", d / "truthcheck.py")
+    (d / "campaign_status.py").write_text((root / "campaign" / "status.py").read_text() + "\nSIBLING = True\n")
+    r = subprocess.run([sys.executable, "-c", "import publish, truthcheck; print(publish.cstatus.__file__, "
+                        "getattr(publish.cstatus, 'SIBLING', False), truthcheck.read_json.__module__)"],
+                       cwd=str(tmp_path), env={"PYTHONPATH": str(d)}, capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert str(d / "campaign_status.py") in r.stdout and " True " in r.stdout and r.stdout.strip().endswith("publish")
