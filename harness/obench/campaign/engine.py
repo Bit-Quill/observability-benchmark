@@ -481,6 +481,12 @@ class Engine:
             self.begin_restart(job, js, sig)      # raises before any state change if the host is not reachable
             rs_done.append(sig)
             break
+        rp_done = js.setdefault("reposts_done", [])
+        for sig in sorted(self.state["signals"]):
+            if sig.startswith("repost-%s@" % job.id) and sig not in rp_done:
+                rp_done.append(sig)
+                self.request_repost(job, js, sig)
+                break
         h = self.hold_of(job.id)
         if h:
             if js.get("held") != h:
@@ -1482,6 +1488,11 @@ class Engine:
             pass
         if st:
             js["conductor"] = summarize_conductor(st)
+        if js.get("repost"):
+            # D-80: switch to the spec's post-plan once the running unit of the current post-plan has ended
+            if "EXIT=" not in done and "ALIVE" in alive:
+                return
+            return self.repost(job, js, env, st)
         if "EXIT=" not in done:
             if "ALIVE" not in alive and st is not None:
                 return self.conductor_stopped(job, js, env, st, "conductor process gone without a done file")
@@ -1539,12 +1550,50 @@ class Engine:
             js["code_hash"] = h
         return self.start_post_plan(job, js, env)
 
+    def request_repost(self, job, js, sig):
+        """D-80, signal `repost-<job>@<tag>`: the post-plan running now is replaced by the spec's post-plan (a
+        changed `post_plan`). The running conductor gets a STOP file, so it halts before its next unit (the unit
+        running now ends normally); the job then runs the new post-plan on the same load, through the usual gate
+        (signal and code install). Only for a job that runs a post-plan other than the spec's."""
+        post = js.get("post") or {}
+        if js.get("phase") != "running" or not post.get("run") or post.get("plan") == job.post_plan:
+            self.event(job.id, "repost_ignored", "%s: %s ignored (phase %s, post-plan %s, spec %s)" % (
+                js.get("run"), sig, js.get("phase"), post.get("plan"), job.post_plan), "warn")
+            return
+        env = self.stack_env(js["run"])
+        self.ssh(env, "touch ~/runs/%s/STOP" % post["run"], timeout=30)
+        js["repost"] = {"signal": sig, "requested": iso(), "from_run": post["run"], "from_plan": post.get("plan"),
+                        "to_plan": job.post_plan}
+        js["note"] = "post-plan %s stops after its running unit; then %s" % (post.get("plan"), job.post_plan)
+        self.event(job.id, "repost", "%s: %s: STOP written for %s; %s runs next on the same load" % (
+            js["run"], sig, post["run"], job.post_plan))
+
+    def repost(self, job, js, env, st):
+        rp = js["repost"]
+        if not rp.get("stopped"):
+            post = js["post"]
+            rp.update(stopped=iso(), state=(st or {}).get("state"))
+            marker = json.dumps({"superseded": True, "label": "superseded (D-80)", "by_plan": job.post_plan,
+                                 "at": iso(), "reason": "the post-plan was replaced (%s)" % rp["signal"]})
+            self.ssh(env, "echo %s > ~/runs/%s/SUPERSEDED.json" % (shlex.quote(marker), post["run"]))
+            post.update(ended=iso(), state=(st or {}).get("state"), superseded="D-80")
+            js.setdefault("post_history", []).append(post)
+            js["post"] = None
+            js["conductor_run"] = js.get("main_conductor_run") or js["conductor_run"]
+            js["conductor"] = js.get("main_conductor") or js.get("conductor")
+            self.event(job.id, "post_plan_superseded", "%s: post-plan %s (%s) stopped and labelled superseded" % (
+                js["run"], post["run"], post.get("plan")))
+        return self.post_plan_gate(job, js, env)
+
     def start_post_plan(self, job, js, env):
         """The job's plan has finished: run its post-plan (D-71) as a second conductor run on the same stack and
         load (`--reuse-load`, the round's results through `--results-from`), then archive and tear down as usual.
-        The job stays `running`; the conductor fields now follow the post-plan run."""
+        The job stays `running`; the conductor fields now follow the post-plan run. A replaced post-plan (D-80)
+        runs as `<main>-tp<n>`."""
         main = js["conductor_run"]
-        cr = "%s-tp" % main
+        n = len(js.get("post_history") or [])
+        cr = "%s-tp" % main if not n else "%s-tp%d" % (main, n + 1)
+        js.pop("repost", None)
         sel = "--round-index %d" % job.round if job.round else ""
         body = ("$PY -m obench.cli run --plan ../%s %s --reuse-load --results-from %s --env ~/run/env-run.json "
                 "--run-id %s --runs ~/runs $RESUME >> ~/runs/%s.log 2>&1" % (job.post_plan, sel, main, cr, cr))

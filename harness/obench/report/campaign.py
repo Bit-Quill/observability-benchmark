@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Campaign report: one page over the scored run folders of a campaign (one T0 round per stack).
 
-    obench report --campaign RUN_DIR [RUN_DIR ...] [--rehearsal RUN_DIR] --out DIR
+    obench report --campaign RUN_DIR [RUN_DIR ...] [--post RUN_DIR ...] [--rehearsal RUN_DIR] --out DIR
+
+--post: the rounds' throughput post-plan runs (D-80 reruns), shown in their own section.
 
 Per stack: suite and overall geomean ratios OS-OPT/CH (with each run's 95% CI), ingest rows/s per system and the
 sweep knees. Across stacks: the geometric mean of the per-stack ratios and the between-stack spread (max/min of the
@@ -96,8 +98,69 @@ def _stack_rows(runs):
     return rows
 
 
-def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, name: str = "campaign") -> str:
+NOTES = (
+    ("D-77", "Every throughput test ramps until each system saturates; a test that does not saturate the system "
+             "fails and is not scored."),
+    ("D-79", "Every sweep searches its knee from both sides: it climbs the planned steps, steps down by halving the "
+             "rate when the lowest step is already saturated, and bisects between the last good and the first "
+             "saturated step to within 10%; the hold runs at that knee, the peak starts at the first saturated step "
+             "and counts OK answers only. OpenSearch requests are signed just before they are sent."),
+    ("D-80", "TC-CON-04 on the M-Q mix searches its knee at p99 <= 5 s for both systems; the hold judges against the "
+             "same target. The single-query latency of the slowest M-Q queries approaches the mix's 2 s target, so a "
+             "2 s p99 cannot be met at any rate on that mix; 2 s stays as a secondary reading (the highest step that "
+             "met it), which is not scored. This target was decided after round 1 had been observed; every round "
+             "and both systems then ran on the same code with the 5 s target, and the earlier 2 s attempts are kept, "
+             "labelled superseded."))
+
+
+def _unit_result(path: str, unit: str):
+    """The current attempt's result of a unit in a run folder (None when the unit did not run there)."""
+    mp = os.path.join(path, unit, "manifest.json")
+    if not os.path.exists(mp):
+        return None, None
+    man = json.load(open(mp))
+    att = (man.get("attempts") or [{}])[-1]
+    rp = os.path.join(path, unit, "a%s" % att.get("attempt"), "result.json")
+    return (json.load(open(rp)) if os.path.exists(rp) else None), att.get("status")
+
+
+def throughput_rows(post_paths: list) -> list:
+    """One row per (post-plan run, system): the TC-CON-04 knee at its target, the first saturated step and reason,
+    the secondary reading, the TC-HOLD-01 sustained rate and the TC-PEAK-01 peak (D-80 reruns)."""
+    rows = []
+    for path in post_paths:
+        rid = os.path.basename(path.rstrip("/"))
+        units = sorted(d for d in os.listdir(path) if os.path.isfile(os.path.join(path, d, "manifest.json")))
+        rounds = sorted({u.split("-")[0] for u in units if u.startswith("r")})
+        for rnd in rounds:
+            for s, nm in (("os", "OS-OPT"), ("ch", "CH")):
+                sw, sst = _unit_result(path, "%s-TC-CON-04-%s" % (rnd, s))
+                ho, hst = _unit_result(path, "%s-TC-HOLD-01-%s" % (rnd, s))
+                pk, pst = _unit_result(path, "%s-TC-PEAK-01-%s" % (rnd, s))
+                if sw is None:
+                    continue
+                kt = sw.get("knee_target") or {}
+                sr = sw.get("search") or {}
+                sat = sw.get("saturation") or {}
+                h = ((ho or {}).get("holds") or {}).get("TC-CON-04") or {}
+                p = ((pk or {}).get("peaks") or {}).get("TC-CON-04") or {}
+                rows.append({"run": rid, "round": rnd, "system": nm, "status": sst,
+                             "target_p99_ms": kt.get("knee_p99_ms") or sw.get("slo_p99_ms"),
+                             "knee_rps": (sw.get("reading") or {}).get("max_rate_at_slo"),
+                             "knee_step": ((sw.get("reading") or {}).get("best") or {}).get("step"),
+                             "first_saturated": sr.get("first_saturated_step"),
+                             "first_saturated_rps": sr.get("first_saturated_rps"),
+                             "saturation": sat.get("label"), "secondary": (sw.get("secondary") or {}).get("label"),
+                             "hold_status": hst, "hold": h.get("label") or h.get("skipped"),
+                             "peak_status": pst, "peak_rps": (p.get("peak") or {}).get("achieved_rps"),
+                             "peak_stop": p.get("stop")})
+    return rows
+
+
+def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, name: str = "campaign",
+                   post_paths: list | None = None) -> str:
     runs = [run_summary(p) for p in run_paths]
+    tput = throughput_rows(post_paths or [])
     reh = run_summary(rehearsal) if rehearsal else None
     mg = merge(runs)
     head = ["stack", "run", "round", "overall OS-OPT/CH [CI]", "OS-OPT ingest rows/s", "CH ingest rows/s",
@@ -119,6 +182,21 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
              for q, v in mg["queries"].items()]
     secs.append(("queries", "Per query across stacks", table(["query", "geomean ratio", "spread", "stacks",
                                                               "per stack"], qrows)))
+    if tput:
+        secs.append(("throughput", "Throughput: TC-CON-04 knee, hold and peak (D-80 reruns)",
+                     ('<p class="note">Rerun on each round\'s loaded data with the knee target below; the round\'s '
+                      'earlier attempts are kept, labelled superseded.</p>') + table(
+                         ["run", "round", "system", "unit status", "knee target p99 ms", "knee req/s", "knee step",
+                          "first saturated", "saturation", "2 s secondary (not scored)", "hold", "peak req/s (OK)",
+                          "peak stop"],
+                         [[escape(r["run"]), r["round"], r["system"], escape(str(r["status"])),
+                           _f(r["target_p99_ms"], 0), _f(r["knee_rps"]), escape(str(r["knee_step"] or "-")),
+                           escape("%s (%s req/s)" % (r["first_saturated"], _f(r["first_saturated_rps"])))
+                           if r["first_saturated"] else "-", escape(str(r["saturation"] or "-")),
+                           escape(str(r["secondary"] or "-")), escape("%s: %s" % (r["hold_status"], r["hold"])),
+                           _f(r["peak_rps"]), escape(str(r["peak_stop"] or "-"))] for r in tput])))
+    secs.append(("notes", "Method notes", "".join('<p class="note"><b>%s</b> %s</p>' % (k, escape(v))
+                                                  for k, v in NOTES)))
     if reh:
         secs.append(("rehearsal", "Rehearsal (not scored)", '<p class="note">Full-size rehearsal round on the first '
                      'stack, before the loader setting was frozen. Shown for reference only; not part of any number '
@@ -133,6 +211,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     p = os.path.join(out_dir, "index.html")
     open(p, "w").write(html)
     json.dump({"runs": [{k: v for k, v in r.items() if k != "per_query"} for r in runs], "merged": mg,
+               "throughput": tput, "notes": dict(NOTES),
                "rehearsal": {k: v for k, v in reh.items() if k != "per_query"} if reh else None},
               open(os.path.join(out_dir, "campaign-report.json"), "w"), indent=1, default=str)
     return p

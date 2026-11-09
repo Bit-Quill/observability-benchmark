@@ -87,6 +87,35 @@ class UnitCtx:
                     return read_json(rd.p(unit, "a%d" % a["attempt"], "result.json"))
         return None
 
+    def prior_results(self, test_id: str, system: str, round_no: int | None = None) -> list:
+        """D-80: every earlier finished attempt of this unit, as [(label, result)]: this run's own earlier attempts,
+        the round's run (`results_from`) and the round's other post-plan runs (same `results_from`, or named
+        `<round run>-tp...`). Read only for secondary readings; the current attempt is not included."""
+        from ..rundir import RunDir
+        unit = "r%d-%s-%s" % (round_no or self.round, test_id, system)
+        runs = [self.run]
+        rf = self.env.get("results_from")
+        if rf and os.path.isdir(rf):
+            root, name = os.path.dirname(rf.rstrip("/")), os.path.basename(rf.rstrip("/"))
+            runs.append(RunDir(root, name))
+            for d in sorted(os.listdir(root)):
+                if d in (name, self.run.id) or not os.path.isfile(os.path.join(root, d, "run.json")):
+                    continue
+                info = read_json(os.path.join(root, d, "run.json")) or {}
+                if info.get("results_from") == name or d.startswith(name + "-tp"):
+                    runs.append(RunDir(root, d))
+        out = []
+        for rd in runs:
+            if not os.path.exists(rd.p(unit, "manifest.json")):
+                continue
+            for a in rd.attempts(unit):
+                if a.get("status") in (None, "running"):
+                    continue
+                r = read_json(rd.p(unit, "a%d" % a["attempt"], "result.json"))
+                if isinstance(r, dict) and r.get("steps"):
+                    out.append(("%s/a%d" % (rd.id, a["attempt"]), r))
+        return out
+
     def seed(self, *parts) -> int:
         return render.h("|".join(map(str, (self.test_id,) + parts)), self.round)
 

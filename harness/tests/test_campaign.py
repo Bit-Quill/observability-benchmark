@@ -26,7 +26,7 @@ def _full_scope_spec() -> Path:
     txt = SPEC_LIVE.read_text()
     for r, est in (("1", 20), ("2", 17), ("3", 20)):
         txt = re.sub(r"(id: t0-r%s, kind: round, stack: [CDE], )plan: plans/m-core-q.yaml(, round: %s, loader_from: "
-                     r"\[sweep, sweep-pb\],)\n\s+estimate_h: 7, post_plan: plans/m-core-q-d79.yaml, teardown: false,"
+                     r"\[sweep, sweep-pb\],)\n\s+estimate_h: 7, post_plan: plans/m-core-q-d80.yaml, teardown: false,"
                      r"\n\s+params: \{[^}]*\}\}" % (r, r),
                      r"\1plan: plans/headline-T0.yaml\2 estimate_h: %d}" % est, txt)
     assert "plan: plans/m-core-q" not in txt
@@ -438,9 +438,9 @@ def test_report_merge_and_campaign_page(tmp_path):
                          "--only", "TC-ING-01,TC-SER-01", "--query", "S1,S3,A1"]) == 0
     out = tmp_path / "camp"
     assert cli.main(["report", "--campaign", rr + "/s1", rr + "/s2", "--rehearsal", rr + "/reh", "--out",
-                     str(out)]) == 0
+                     str(out), "--post", rr + "/s2"]) == 0
     page = (out / "index.html").read_text()
-    assert "Rehearsal (not scored)" in page and "Across stacks" in page
+    assert "Rehearsal (not scored)" in page and "Across stacks" in page and "Method notes" in page and "D-80" in page
     d = json.loads((out / "campaign-report.json").read_text())
     assert len(d["runs"]) == 2 and d["rehearsal"]["run_id"] == "reh"
 
@@ -502,8 +502,8 @@ def test_state_survives_restart(eng):
 
 
 def test_d79_post_plan_waits_for_its_signal_installs_code_then_reruns(tmp_path):
-    """The live spec (D-79): after the M-core plan, t0-r1 waits for d79-go-t0-r1, installs the engine's code tree on
-    both clients (code only), then runs plans/m-core-q-d79.yaml on the same load; its stack stays afterwards."""
+    """The live spec (D-79, D-80): after the M-core plan, t0-r1 waits for d80-go-t0-r1, installs the engine code on
+    both clients (code only), then runs plans/m-core-q-d80.yaml on the same load; its stack stays afterwards."""
     e = FakeEngine(str(SPEC_LIVE), eng_fixture_bindings(tmp_path), log=lambda m: None)
     j = _to_running(e, "t0-r1")
     js = e.state["jobs"]["t0-r1"]
@@ -512,20 +512,20 @@ def test_d79_post_plan_waits_for_its_signal_installs_code_then_reruns(tmp_path):
         "step": "5%", "offered_rps": 10.5, "step_ok": 120, "step_errors": 0, "p99_ms_60s": 1500.0}})
     e.remote = {"cat ~/runs/": "EXIT=0\n---\n%s\n---\n---\n%s\n" % (st, pg)}
     e.step(j)
-    assert js["phase"] == "running" and not js.get("post") and "d79-go-t0-r1" in js["note"]
+    assert js["phase"] == "running" and not js.get("post") and "d80-go-t0-r1" in js["note"]
     assert js["progress"]["counters"]["step"] == "5%"
     e.step(j)
     assert not js.get("post")                                   # still waiting: no signal
-    e.state["signals"]["d79-go-t0-r1@x"] = eng_mod.iso()
+    e.state["signals"]["d80-go-t0-r1@x"] = eng_mod.iso()
     e.step(j)
     assert js["post_code"]["hash"] and not js.get("post")       # code install started
     sh = (e.home / "stacks" / js["run"] / "code.sh").read_text()
     assert "treehash.py" in sh and "CODE=ok" in sh and "prepare" not in sh
     e.remote = {"code-": "CODE=ok code x", "cat ~/runs/": "EXIT=0\n---\n%s\n---\n" % st}
     e.step(j)
-    assert js["post"]["plan"] == "plans/m-core-q-d79.yaml" and js["code_hash"] == js["post_code"]["hash"]
+    assert js["post"]["plan"] == "plans/m-core-q-d80.yaml" and js["code_hash"] == js["post_code"]["hash"]
     run_sh = (e.home / "stacks" / js["run"] / "run-t0-r1.sh").read_text()
-    assert "--plan ../plans/m-core-q-d79.yaml --round-index 1 --reuse-load --results-from %s" % js["post"]["after"] \
+    assert "--plan ../plans/m-core-q-d80.yaml --round-index 1 --reuse-load --results-from %s" % js["post"]["after"] \
         in run_sh
     for _ in range(3):
         e.step(j)
@@ -552,3 +552,34 @@ def eng_fixture_bindings(tmp_path):
         q.parent.mkdir(parents=True, exist_ok=True)
         q.write_text(json.dumps(fake_env(r)))
     return str(p)
+
+
+def test_d80_repost_stops_the_running_post_plan_after_its_unit_then_runs_the_new_one(tmp_path):
+    e = FakeEngine(str(SPEC_LIVE), eng_fixture_bindings(tmp_path), log=lambda m: None)
+    j = _to_running(e, "t0-r1")
+    js = e.state["jobs"]["t0-r1"]
+    main = js["conductor_run"]
+    # an earlier post-plan (the 2 s rerun) is running
+    js.update(post={"plan": "plans/m-core-q-d79.yaml", "run": main + "-tp", "after": main, "started": "x"},
+              main_conductor_run=main, conductor_run=main + "-tp")
+    running = json.dumps({"state": "measuring", "steps": []})
+    e.remote = {"cat ~/runs/": "---\n%s\n---\nALIVE\n---\n" % running}
+    e.state["signals"]["repost-t0-r1@d80"] = eng_mod.iso()
+    e.step(j)
+    assert js["repost"]["from_run"] == main + "-tp" and any("touch ~/runs/%s-tp/STOP" % main in c for c in e.ssh_log)
+    e.step(j)
+    assert js["repost"] and not js["repost"].get("stopped")     # its unit still runs: nothing else happens
+    halted = json.dumps({"state": "halted", "halted": {"reason": "STOP file"}, "steps": []})
+    e.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n---\n" % halted}
+    e.step(j)
+    assert js["repost"]["stopped"] and js["post"] is None and js["post_history"][0]["superseded"] == "D-80"
+    assert any("SUPERSEDED.json" in c and "superseded (D-80)" in c for c in e.ssh_log)
+    assert js["resumes"] == 0 and js["phase"] == "running" and "d80-go-t0-r1" in js["note"]
+    e.state["signals"]["d80-go-t0-r1@x"] = eng_mod.iso()
+    e.step(j)
+    e.remote = {"code-": "CODE=ok code x", "cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % halted}
+    e.step(j)
+    assert js["post"]["plan"] == "plans/m-core-q-d80.yaml" and js["post"]["run"] == main + "-tp2"
+    assert js["conductor_run"] == main + "-tp2" and "repost" not in js
+    sh = (e.home / "stacks" / js["run"] / "run-t0-r1.sh").read_text()
+    assert "--plan ../plans/m-core-q-d80.yaml --round-index 1 --reuse-load --results-from %s " % main in sh

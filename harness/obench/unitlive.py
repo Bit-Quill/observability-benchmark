@@ -25,7 +25,7 @@ AMBIGUOUS = (0, 502, 503, 504)
 WINDOW_S = 60.0
 FIELDS = ("rows_done", "rows_total", "rows_per_s_60s", "requests_done", "requests_planned", "errors", "retries",
           "ambiguous", "p50_ms_60s", "p95_ms_60s", "p99_ms_60s", "client_cpu_pct", "lag_p99_ms",
-          "step", "offered_rps", "step_ok", "step_errors", "last_step")
+          "step", "offered_rps", "step_ok", "step_errors", "last_step", "target_p99_ms")
 
 
 def empty() -> dict:
@@ -154,10 +154,12 @@ class UnitLive:
         with self.lock:
             self.planned = (self.planned or 0) + int(n)
 
-    def step_begin(self, name: str, offered_rps: float) -> None:
-        """An open-loop step starts (D-79: its label and offered rate go to progress.json)."""
+    def step_begin(self, name: str, offered_rps: float, target_ms: float | None = None) -> None:
+        """An open-loop step starts (D-79: its label and offered rate go to progress.json; D-80: the p99 target the
+        step is judged against)."""
         with self.lock:
-            self.step = {"step": name, "offered_rps": round(float(offered_rps), 3), "from_row": self._rq_n()}
+            self.step = {"step": name, "offered_rps": round(float(offered_rps), 3), "from_row": self._rq_n(),
+                         "target_p99_ms": float(target_ms) if target_ms else None}
 
     def step_end(self, rec: dict) -> None:
         """An open-loop step ended: its reading stays visible as the last step until the next one ends."""
@@ -185,7 +187,8 @@ class UnitLive:
                     continue
                 st["ok" if r.get("status") == "ok" else "err"] = st.get("ok" if r.get("status") == "ok" else
                                                                         "err", 0) + 1
-        c.update(step=st["step"], offered_rps=st["offered_rps"], step_ok=st.get("ok", 0),
+        c.update(step=st["step"], offered_rps=st["offered_rps"], target_p99_ms=st.get("target_p99_ms"),
+                 step_ok=st.get("ok", 0),
                  step_errors=st.get("err", 0))
 
     def load(self, rows_total: int | None, root: str | None = None) -> None:

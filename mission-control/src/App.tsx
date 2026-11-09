@@ -115,6 +115,7 @@ function Running({ jobs, now, pollS, onPick }: { jobs: Doc[]; now: number; pollS
               j.code_hash ? `tree ${String(j.code_hash).slice(0, 8)}` : null, j.units ? `units ${j.units_done || 0}/${j.units}` : null,
               j.eta_utc ? `ETA ${van(j.eta_utc)} (${j.eta_basis || "-"})` : null].filter(Boolean).join(" · ")}</span>
             {j.latest_failure && <span className="bad" title={j.latest_failure.why}>latest failure {van(j.latest_failure.t)} (attempt {j.latest_failure.attempt ?? "-"}): {String(j.latest_failure.why).slice(0, 80)}</span>}
+            {j.superseded_post_plans?.length ? <span className="k" title="earlier post-plan runs replaced by a newer one; their attempts are kept and are not current">{j.superseded_post_plans.map((x: Doc) => `${x.conductor_run}: ${x.label}`).join(", ")}</span> : null}
             {(p?.units_running?.length || 0) > 1 && <span className="k">{p!.units_running.length} units running</span>}
             {p?.phase_detail && <span className="k">{p.phase_detail}</span>}
             {eta ? <span title={p?.eta_basis || ""}><span className="k">unit ends</span>{van(eta)}, {rel(eta - now)}</span> : null}
@@ -124,7 +125,7 @@ function Running({ jobs, now, pollS, onPick }: { jobs: Doc[]; now: number; pollS
             {c.p50_ms_60s !== undefined && c.p50_ms_60s !== null ? <span title="interim, last 60 s"><span className="k">p50/p95/p99 (interim)</span>{num(c.p50_ms_60s, 1)}/{num(c.p95_ms_60s, 1)}/{num(c.p99_ms_60s, 1)} ms</span> : null}
             {p && <span><span className="k">err/retry/ambig</span>{c.errors ?? "-"}/{c.retries ?? "-"}/{c.ambiguous ?? "-"}</span>}
             {p && <span><span className="k">client CPU</span>{num(c.client_cpu_pct, 0)}% <span className="k">lag p99</span>{num(c.lag_p99_ms, 1)} ms</span>}
-            {c.step ? <span title="the open-loop step running now (D-79): OK and error answers of this step so far, interim p99 over the last 60 s"><span className="k">step</span>{c.step} at {num(c.offered_rps, 1)} req/s offered: {num(c.step_ok)} OK, {num(c.step_errors)} errors{c.p99_ms_60s !== undefined && c.p99_ms_60s !== null ? `, p99 ${num(c.p99_ms_60s, 0)} ms (interim)` : ""}</span> : null}
+            {c.step ? <span title="the open-loop step running now (D-79): OK and error answers of this step so far, interim p99 over the last 60 s"><span className="k">step</span>{c.step} at {num(c.offered_rps, 1)} req/s offered{c.target_p99_ms ? ` (target p99 ${num(c.target_p99_ms, 0)} ms)` : ""}: {num(c.step_ok)} OK, {num(c.step_errors)} errors{c.p99_ms_60s !== undefined && c.p99_ms_60s !== null ? `, p99 ${num(c.p99_ms_60s, 0)} ms (interim)` : ""}</span> : null}
             {p && !c.step && c.last_step?.step ? <span className="k" title="the last open-loop step that ended">last step {c.last_step.step}: {num(c.last_step.achieved_rps, 1)} req/s OK, p99 {num(c.last_step.p99_ms, 0)} ms</span> : null}
             {!p && (j.current_detail ? <span title="the domain's searchable documents and the load's total, from CloudWatch and the dataset manifest">load: {j.current_detail}</span> : <span className="k">no progress file for this unit yet</span>)}
             <span className={st ? "warn" : "k"} title={utc(as)}>{st ? `stale since ${van(st)}` : `as of ${van(as)}`}</span>

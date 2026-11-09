@@ -161,8 +161,9 @@ def sweep_detail(pg) -> str | None:
     parts = []
     if c.get("step"):
         p99 = c.get("p99_ms_60s")
-        parts.append("step %s at %.1f req/s offered, %s OK, %s errors, %s" % (
-            c["step"], float(c.get("offered_rps") or 0), c.get("step_ok", 0), c.get("step_errors", 0),
+        tgt = (" (knee target p99 %.0f ms)" % c["target_p99_ms"]) if c.get("target_p99_ms") else ""
+        parts.append("step %s at %.1f req/s offered%s, %s OK, %s errors, %s" % (
+            c["step"], float(c.get("offered_rps") or 0), tgt, c.get("step_ok", 0), c.get("step_errors", 0),
             "p99 %.0f ms (interim, last 60 s)" % p99 if p99 is not None else "no answer in the last 60 s yet"))
     if ls.get("step"):
         parts.append("last step %s: %.1f of %.1f req/s OK, p99 %s, errors %.1f%%" % (
@@ -751,7 +752,13 @@ class Publisher:
                                          "state": (a.get("conductor") or {}).get("state") or a.get("from_phase"),
                                          "why": ((a.get("conductor") or {}).get("halted") or {}).get("reason")
                                          or a.get("reason") or "restarted on newer code or plan"}
-                                        for i, a in enumerate(js.get("aborted") or []) if isinstance(a, dict)]}
+                                        for i, a in enumerate(js.get("aborted") or []) if isinstance(a, dict)],
+                # D-80: post-plans replaced by a newer one (their attempts are kept, not current)
+                "superseded_post_plans": [{"conductor_run": p.get("run"), "plan": p.get("plan"),
+                                           "ended": p.get("ended"), "state": p.get("state"),
+                                           "label": "superseded (%s)" % p.get("superseded")}
+                                          for p in js.get("post_history") or [] if isinstance(p, dict)
+                                          and p.get("superseded")] or None}
 
     @staticmethod
     def history_label(js, j) -> dict | None:

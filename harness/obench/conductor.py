@@ -124,7 +124,9 @@ class Conductor:
             "run_id": self.run.id, "created": now_iso(), "plan": self.plan.path, "plan_name": self.plan.name,
             "selection": self.sel.__dict__, "env_kind": self.env.get("kind", "aws"),
             "env_path": self.env.get("_path"), "synthetic": bool(self.env.get("synthetic")),
-            "prices": self.env.get("prices"), "archive_enabled": bool((self.env.get("archive") or {}).get("command"))})
+            "prices": self.env.get("prices"), "archive_enabled": bool((self.env.get("archive") or {}).get("command")),
+            "results_from": os.path.basename(str(self.env.get("results_from")).rstrip("/"))
+            if self.env.get("results_from") else None})
         write_json(self.run.p("env.redacted.json"), redact(self.env))
 
     def init_state(self, steps):
@@ -168,13 +170,18 @@ class Conductor:
         info = {"test": step.test.id, "round": step.round, "system": system, "client": client, "prereq": step.prereq}
         rf = self.env.get("results_from")
         if rf and os.path.isdir(rf):
-            # D-79: a post-plan unit that the round ran too supersedes the round's attempts (kept there and in the
-            # round's archive, labelled here)
-            src = RunDir(os.path.dirname(rf.rstrip("/")), os.path.basename(rf.rstrip("/")))
-            prev = [a.get("attempt") for a in src.attempts(unit)] if os.path.exists(src.p(unit, "manifest.json")) \
-                else []
-            if prev:
-                info["supersedes"] = {"run": src.id, "unit": unit, "attempts": prev, "label": "superseded"}
+            # D-79/D-80: a post-plan unit that the round (or an earlier post-plan of it) ran too supersedes those
+            # attempts (kept there and in the archive, labelled here)
+            root, name = os.path.dirname(rf.rstrip("/")), os.path.basename(rf.rstrip("/"))
+            sup = []
+            for d in [name] + sorted(x for x in os.listdir(root) if x.startswith(name + "-tp") and x != self.run.id):
+                src = RunDir(root, d)
+                if os.path.exists(src.p(unit, "manifest.json")):
+                    prev = [a.get("attempt") for a in src.attempts(unit)]
+                    if prev:
+                        sup.append({"run": src.id, "unit": unit, "attempts": prev, "label": "superseded"})
+            if sup:
+                info["supersedes"] = sup[0] if len(sup) == 1 else {"runs": sup, "label": "superseded"}
         ad = self.run.new_attempt(unit, info)
         budget, limit = self.unit_budget(step)
         with self.lock:
