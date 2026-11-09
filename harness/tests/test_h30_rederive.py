@@ -21,26 +21,26 @@ def _s(step, rate, ach, p99, cpu, maxinf, lag, rep=None, client=0.3):
     return d
 
 
-# full-m-v1 r2 TC-CON-02 (M-APM, p99 target 2 s), the step records of the unit's result.json
-OS = [_s("5%", 11.96, 11.67, 1054.72, 38.7, 13, 0.224, client=0.2),
-      _s("7.07%", 16.91, 16.94, 1613.98, 55.7, 23, 0.302, client=0.2),
-      _s("8.41%", 20.12, 20.03, 1879.40, 63.0, 34, 0.358, client=0.2),
-      _s("8.41%", 20.12, 20.03, 2000.48, 64.8, 36, 0.369, rep=1, client=0.2),
-      _s("8.41%", 20.12, 20.32, 2240.98, 69.2, 38, 0.243, rep=2, client=0.2),
-      _s("9.17%", 21.94, 22.32, 2834.31, 74.2, 50, 0.344, client=0.2),
-      _s("10%", 23.92, 23.42, 4035.96, 78.1, 86, 0.328, client=0.2)]
-CH = [_s("2.5%", 28.61, 28.55, 270.74, 49.8, 15, 0.345),
-      _s("3.54%", 40.46, 41.47, 477.94, 70.3, 28, 0.280),
-      _s("4.2%", 48.12, 48.66, 671.77, 82.8, 41, 0.384),
-      _s("4.59%", 52.48, 52.38, 1264.72, 88.7, 64, 0.365),
-      _s("4.59%", 52.48, 52.94, 16613.56, 89.8, 256, 8725.14, rep=1),
-      _s("4.59%", 52.48, 51.96, 5552.73, 89.0, 198, 1288.93, rep=2),
-      _s("5%", 57.22, 56.51, 4160.65, 96.0, 109, 0.326),
-      _s("10%", 114.45, 116.18, 234131.0, 100.0, 256, 228468.4)]
+# a sweep whose step above the knee straddles the 2 s target across its first run and two knee repeats (synthetic)
+OS = [_s("5%", 12.0, 11.8, 1000.0, 40.0, 13, 0.2, client=0.2),
+      _s("7.07%", 17.0, 17.1, 1600.0, 55.0, 23, 0.3, client=0.2),
+      _s("8.41%", 20.0, 19.9, 1900.0, 63.0, 34, 0.35, client=0.2),
+      _s("8.41%", 20.0, 19.9, 2100.0, 65.0, 36, 0.37, rep=1, client=0.2),
+      _s("8.41%", 20.0, 20.1, 2300.0, 69.0, 38, 0.25, rep=2, client=0.2),
+      _s("9.17%", 22.0, 22.1, 2800.0, 74.0, 50, 0.34, client=0.2),
+      _s("10%", 24.0, 23.5, 4000.0, 78.0, 86, 0.33, client=0.2)]
+CH = [_s("2.5%", 28.0, 28.1, 300.0, 50.0, 15, 0.35),
+      _s("3.54%", 40.0, 40.5, 500.0, 70.0, 28, 0.28),
+      _s("4.2%", 48.0, 48.2, 700.0, 83.0, 41, 0.38),
+      _s("4.59%", 52.0, 52.1, 1300.0, 89.0, 64, 0.37),
+      _s("4.59%", 52.0, 52.6, 16000.0, 90.0, 256, 8700.0, rep=1),
+      _s("4.59%", 52.0, 51.8, 5500.0, 89.0, 198, 1300.0, rep=2),
+      _s("5%", 57.0, 56.6, 4200.0, 96.0, 109, 0.33),
+      _s("10%", 114.0, 115.0, 230000.0, 100.0, 256, 228000.0)]
 
 
 def test_r2_con02_reading_and_verdict_agree_from_all_samples():
-    for steps, knee, above, p99 in ((OS, "7.07%", "8.41%", 2000.48), (CH, "4.2%", "4.59%", 5552.73)):
+    for steps, knee, above, p99 in ((OS, "7.07%", "8.41%", 2100.0), (CH, "4.2%", "4.59%", 5500.0)):
         r = knee_reading(steps, SLO, 0.001)
         assert r["best"]["step"] == knee and r["first_failing_step"] == above       # the reading's median rule
         v = verdict(steps, knee, SLO, 0.001, 5.0)
@@ -62,7 +62,7 @@ def test_a_step_above_that_meets_every_limit_on_every_sample_is_still_not_satura
     steps = [dict(s) for s in OS]
     for s in steps:
         if s["step"] == "8.41%":
-            s["p99_ms"] = {None: 1879.4, 1: 1910.0, 2: 1950.0}[s.get("repeat")]
+            s["p99_ms"] = {None: 1900.0, 1: 1910.0, 2: 1950.0}[s.get("repeat")]
     v = verdict(steps, "7.07%", SLO, 0.001, 5.0)
     assert not v["saturated"] and v["label"] == "not saturated: the step above met every limit"
     assert v["step_above_samples"] == 3 and v["step_above_p99_ms"] == 1910.0
@@ -72,7 +72,7 @@ def test_a_step_above_that_meets_every_limit_on_every_sample_is_still_not_satura
 
 def test_merge_samples_is_the_reading_rule_and_single_samples_are_unchanged():
     m = merge_samples([s for s in OS if s["step"] == "8.41%"])
-    assert m["p99_ms"] == 2000.48 and m["samples"] == 3 and m["sample_p99_ms"] == [1879.40, 2000.48, 2240.98]
+    assert m["p99_ms"] == 2100.0 and m["samples"] == 3 and m["sample_p99_ms"] == [1900.0, 2100.0, 2300.0]
     one = merge_samples([OS[0]])
     assert {k: one[k] for k in OS[0]} == OS[0] and one["samples"] == 1
     assert merge_samples([dict(OS[0], p99_ms=None)])["p99_ms"] == float("inf")
@@ -100,7 +100,7 @@ def _tree_hash(root):
 
 
 def test_rederive_writes_an_overlay_and_never_touches_the_runs(tmp_path):
-    main, post = tmp_path / "runs" / "fm1-t0-r2", tmp_path / "runs" / "fm1-t0-r2-tp"
+    main, post = tmp_path / "runs" / "stk1-t0-r2", tmp_path / "runs" / "stk1-t0-r2-tp"
     for steps, sys_ in ((OS, "os"), (CH, "ch")):
         knee = "7.07%" if sys_ == "os" else "4.2%"
         old = verdict([s for s in steps if not s.get("repeat")], knee, SLO, 0.001, 5.0)
@@ -121,16 +121,16 @@ def test_rederive_writes_an_overlay_and_never_touches_the_runs(tmp_path):
     assert R.main([str(main), str(post), "--out", str(out)]) == 0
     assert _tree_hash(tmp_path / "runs") == before                         # nothing in the run folders changed
     ov = json.loads(out.read_text())
-    u = ov["units"]["fm1-t0-r2/r2-TC-CON-02-os"]
+    u = ov["units"]["stk1-t0-r2/r2-TC-CON-02-os"]
     assert u["engine_status"] == "failed" and u["status"] == "done" and u["d77"] == [] and u["changed"]
     assert u["engine_label"] == "not saturated: the step above met every limit"
-    assert u["label"].startswith("saturated: slo") and u["step_above_sample_p99_ms"] == [1879.40, 2000.48, 2240.98]
-    assert ov["units"]["fm1-t0-r2/r2-TC-CON-02-ch"]["status"] == "done"
-    h = ov["units"]["fm1-t0-r2-tp/r2-TC-HOLD-01-os"]
+    assert u["label"].startswith("saturated: slo") and u["step_above_sample_p99_ms"] == [1900.0, 2100.0, 2300.0]
+    assert ov["units"]["stk1-t0-r2/r2-TC-CON-02-ch"]["status"] == "done"
+    h = ov["units"]["stk1-t0-r2-tp/r2-TC-HOLD-01-os"]
     assert h["engine_status"] == "failed" and h["status"] == "done" and "inherits" in h["notes"][0]
-    assert not ov["units"]["fm1-t0-r2/r2-TC-CON-01-os"]["changed"]
-    assert set(R.overlay_index(ov)) == {("fm1-t0-r2", "r2-TC-CON-02-os"), ("fm1-t0-r2", "r2-TC-CON-02-ch"),
-                                        ("fm1-t0-r2-tp", "r2-TC-HOLD-01-os"), ("fm1-t0-r2-tp", "r2-TC-HOLD-01-ch")}
+    assert not ov["units"]["stk1-t0-r2/r2-TC-CON-01-os"]["changed"]
+    assert set(R.overlay_index(ov)) == {("stk1-t0-r2", "r2-TC-CON-02-os"), ("stk1-t0-r2", "r2-TC-CON-02-ch"),
+                                        ("stk1-t0-r2-tp", "r2-TC-HOLD-01-os"), ("stk1-t0-r2-tp", "r2-TC-HOLD-01-ch")}
     # refuses to write inside a run folder
     import pytest
     with pytest.raises(SystemExit):
@@ -139,11 +139,11 @@ def test_rederive_writes_an_overlay_and_never_touches_the_runs(tmp_path):
 
 def test_the_merged_report_shows_the_rederived_status_beside_the_engines(tmp_path):
     from obench.report.campaign import build_campaign
-    main = tmp_path / "runs" / "fm1-t0-r2"
+    main = tmp_path / "runs" / "stk1-t0-r2"
     old = verdict([s for s in OS if not s.get("repeat")], "7.07%", SLO, 0.001, 5.0)
     _unit(main, "r2-TC-CON-02-os", "sweep", {
         "status": "ok", "slo_p99_ms": SLO, "max_error_rate": 0.001, "lateness_limit_ms": 5.0, "steps": OS,
-        "reading": {"best": {"step": "7.07%"}, "max_rate_at_slo": 16.94}, "saturation": old,
+        "reading": {"best": {"step": "7.07%"}, "max_rate_at_slo": 17.1}, "saturation": old,
         "ramp": {"stop": "saturated"}, "d77": {"failed": True, "reasons": [old["label"]]}}, "failed")
     (main / "versions.lock.json").write_text(json.dumps({"plan": {"name": "headline-T0"}}))
     (main / "report").mkdir()
@@ -153,15 +153,15 @@ def test_the_merged_report_shows_the_rederived_status_beside_the_engines(tmp_pat
     out = tmp_path / "rep"
     build_campaign([str(main)], str(out), name="t")
     page = (out / "index.html").read_text()
-    assert "re-derived (H-30); engine: failed" in page and "2,000, 2,241" in page
+    assert "re-derived (H-30); engine: failed" in page and "2,100, 2,300" in page
     doc = json.loads((out / "campaign-report.json").read_text())
     rd = doc["tests"]["rederived_h30"]
-    assert rd == [{"run": "fm1-t0-r2", "unit": "r2-TC-CON-02-os", "engine_status": "failed", "status": "done",
+    assert rd == [{"run": "stk1-t0-r2", "unit": "r2-TC-CON-02-os", "engine_status": "failed", "status": "done",
                    "engine_label": "not saturated: the step above met every limit", "label": "saturated: slo",
-                   "step_above": "8.41%", "step_above_sample_p99_ms": [1879.40, 2000.48, 2240.98]}]
+                   "step_above": "8.41%", "step_above_sample_p99_ms": [1900.0, 2100.0, 2300.0]}]
     sw = doc["tests"]["per_test"]["sweeps"]["TC-CON-02"]["os"]["2"]
-    assert sw["status"] == "done" and sw["engine_status"] == "failed" and sw["knee_rps"] == 16.94
-    assert json.loads((out / "rederive-h30.json").read_text())["changed"] == ["fm1-t0-r2/r2-TC-CON-02-os"]
+    assert sw["status"] == "done" and sw["engine_status"] == "failed" and sw["knee_rps"] == 17.1
+    assert json.loads((out / "rederive-h30.json").read_text())["changed"] == ["stk1-t0-r2/r2-TC-CON-02-os"]
     assert json.loads((main / "r2-TC-CON-02-os" / "a1" / "result.json").read_text())["d77"]["failed"]
 
 
@@ -174,15 +174,15 @@ def test_mission_control_reads_the_overlay_and_names_the_d77_cause(tmp_path):
     b = tmp_path / "b.yaml"
     b.write_text(yaml.safe_dump({"home": str(h), "accounts": {}}))
     ov = R.rederive([])
-    ov["units"]["fm1-t0-r2/r2-TC-CON-02-os"] = {"run": "fm1-t0-r2", "unit": "r2-TC-CON-02-os", "changed": True,
+    ov["units"]["stk1-t0-r2/r2-TC-CON-02-os"] = {"run": "stk1-t0-r2", "unit": "r2-TC-CON-02-os", "changed": True,
                                                 "status": "done", "label": "saturated: slo",
-                                                "engine_status": "failed", "step_above_p99_ms": 2000.48}
+                                                "engine_status": "failed", "step_above_p99_ms": 2100.0}
     (h / "overlays" / "h30").mkdir(parents=True)
     (h / "overlays" / "h30" / "c1.json").write_text(json.dumps(ov))
     p = P.Publisher(str(b), None, str(tmp_path / "out"), entry={"id": "c1", "home": str(h)})
-    rd = p.rederived("fm1-t0-r2", "r2-TC-CON-02-os")
+    rd = p.rederived("stk1-t0-r2", "r2-TC-CON-02-os")
     assert rd["status"] == "done" and rd["label_tag"] == "re-derived (H-30)" and rd["engine_status"] == "failed"
-    assert p.rederived("fm1-t0-r2", "r2-TC-CON-01-os") is None
+    assert p.rederived("stk1-t0-r2", "r2-TC-CON-01-os") is None
     warn = [{"id": "G-06", "name": "Client not saturated", "status": "warn", "measured": 228468.4, "limit": 5.0}]
     c = P.short_cause("failed", None, warn, {"verdict": "not saturated: the step above met every limit"},
                       ["not saturated: the step above met every limit"])
@@ -191,6 +191,6 @@ def test_mission_control_reads_the_overlay_and_names_the_d77_cause(tmp_path):
     assert P.short_cause("failed", None, warn, None).startswith("failed: no failed gate (warning only: gate G-06")
     fail = [dict(warn[0], status="fail")]
     assert P.short_cause("invalid", None, warn + fail, None).startswith("invalid: gate G-06 Client not saturated fail")
-    res = {"stacks": {"fm1": {"runs": {"fm1-t0-r2": {"job": "t0-r2", "unit_status": {
+    res = {"stacks": {"stk1": {"runs": {"stk1-t0-r2": {"job": "t0-r2", "unit_status": {
         "r2-TC-CON-02-os": {"status": "failed", "rederived": rd}, "r2-TC-CON-02-ch": {"status": "failed"}}}}}}}
     assert P.Publisher.failed_current({"jobs": []}, res) == 1

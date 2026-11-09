@@ -270,7 +270,7 @@ ARN_TOKEN = re.compile(r"\barn:[^\s\"',;)\]}]+")
 
 def redact_event_text(s) -> str:
     """An event line with each sensitive value replaced in place: whole ARNs, then every denylisted or secret value
-    (redact_text). `engine started (spec 480996186757, ...)` keeps its words; only the 12-digit value is replaced."""
+    (redact_text). `engine started (spec 111122223333, ...)` keeps its words; only the 12-digit value is replaced."""
     return redact_text(ARN_TOKEN.sub(REDACTED, str(s)))
 
 
