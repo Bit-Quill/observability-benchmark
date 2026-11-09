@@ -98,7 +98,8 @@ def _stack_rows(runs):
                      _f((r["ingest"].get("ch") or {}).get("rows_per_s"), 0),
                      escape(json.dumps((r["record"] or {}).get("loader_setting") or
                                        (r["ingest"].get("os") or {}).get("loader"))),
-                     escape(str(r["service_software"])), len(r.get("invalid_units") or [])])
+                     escape(str(r["service_software"])), len(r.get("invalid_units") or []),
+                     escape(str((r["record"] or {}).get("code_tree_hash") or "-")[:12])])
     return rows
 
 
@@ -129,7 +130,14 @@ NOTES = (
              "takes longer than 2 s on its own, no rate meets it and the result names that query as the floor. A "
              "secondary sweep TC-CON-03S searches the same mix's knee at p99 <= 10 s for both systems on the loaded "
              "data of every round, with TC-HOLD-01S and TC-PEAK-01S taking that knee. The secondary target was added "
-             "after round 2 had been observed; it applies to both systems and every round and is not scored."))
+             "after round 2 had been observed; it applies to both systems and every round and is not scored."),
+    ("D-85", "One rule judges a step that ran several times (median over its samples, for the knee reading and the "
+             "saturation verdict). The halt rule counts faults of the run only: a D-77 failure and a D-79 knee search "
+             "with no rate meeting the target are results. Every obench process raises its open-file limit to 65,536; "
+             "G-06 judges the CPU of the unit's own clients; a request that waited in the driver's thread pool behind "
+             "a full in-flight cap counts as backpressure, not driver lag. Rounds that started after the change ran "
+             "the later code tree (see each round's code tree above); rounds already running kept theirs and reran "
+             "the affected units on the same load, the earlier attempts labelled superseded."))
 
 
 def _unit_result(path: str, unit: str):
@@ -251,10 +259,11 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     with open(os.path.join(out_dir, "rederive-h30.json"), "w") as f:
         json.dump(ov, f, indent=1, sort_keys=True, default=str)
     head = ["stack", "run", "round", "overall OS-OPT/CH [CI]", "OS-OPT ingest rows/s", "CH ingest rows/s",
-            "loader setting", "OS service software", "invalid units"]
+            "loader setting", "OS service software", "invalid units", "code tree"]
     secs = []
     secs.append(("stacks", "Scored rounds, one stack each", '<p class="note">Ratio below 1: OS-OPT lower latency. '
-                 'Each row is one T0 round on its own fresh stack.</p>' + table(head, _stack_rows(runs))))
+                 'Each row is one T0 round on its own fresh stack; "code tree" is the client code each round ran '
+                 '(rounds that started after a change run the later tree, D-85).</p>' + table(head, _stack_rows(runs))))
     srows = [[su, _f(v["geomean"]), _f(v["spread"]), ", ".join(_f(x) for x in v["per_stack"])]
              for su, v in mg["suites"].items()]
     o = mg["overall"]
