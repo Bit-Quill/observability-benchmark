@@ -201,10 +201,10 @@ def test_event_text_keeps_its_words_and_loses_only_the_values(tmp_path):
     b, h = home(tmp_path)
     p = P.Publisher(str(b), None, str(tmp_path / "out"))
     st = {"events": [
-        {"id": 1, "kind": "engine_start", "text": "engine started (spec 480996186757, commit tree 6b4b829b4b14)"},
+        {"id": 1, "kind": "engine_start", "text": "engine started (spec 111122223333, commit tree 0a1b2c3d4e5f)"},
         {"id": 2, "kind": "x", "text": "deploy failed: arn:aws:iam::123456789012:role/x on ip-10-0-0-1 (10.0.0.5)"}]}
     ev = p.events_doc(st)["events"]
-    assert ev[0]["text"] == "engine started (spec [redacted], commit tree 6b4b829b4b14)"
+    assert ev[0]["text"] == "engine started (spec [redacted], commit tree 0a1b2c3d4e5f)"
     assert ev[1]["text"] == "deploy failed: [redacted] on [redacted] ([redacted])"
     body = json.dumps(P.deny_scrub(ev))
     assert not P.denied(body) and "engine started" in body and "123456789012" not in body

@@ -39,7 +39,7 @@ def main_run(tmp, rid, r, p50, rows_s, knee2s):
         unit(run, "r%d-TC-ING-01-%s" % (r, s), {"rows": 1000, "seconds": 10.0, "rows_per_s": rows_s,
                                                  "identity": {"t": True}, "targets": {"t": {"rows": 1000}}},
              typ="ingest")
-        unit(run, "r%d-TC-STO-01-%s" % (r, s), {"targets": {"t": {"bytes": 134567955679, "bytes_per_row": 134.33,
+        unit(run, "r%d-TC-STO-01-%s" % (r, s), {"targets": {"t": {"bytes": 120000000000, "bytes_per_row": 120.0,
                                                                    "ratio_vs_parquet": 2.0}}}, typ="storage")
         unit(run, "r%d-TC-CON-04-%s" % (r, s), {"slo_p99_ms": 2000, "reading": {"max_rate_at_slo": knee2s}},
              typ="sweep")
@@ -76,7 +76,7 @@ def test_every_test_per_round_merged_with_panels_reports_and_not_run(tmp_path):
     s = d["per_test"]["TC-SER-01"]["QA1"]["ch"]
     assert s["rounds"]["1"]["p50"] == 10.0 and abs(s["geomean_p50"] - 20.0) < 1e-9 and s["spread_p50"] == 4.0
     assert d["per_test"]["TC-ING-01"]["os"]["mean_rows_per_s"] == 250.0
-    assert d["per_test"]["TC-STO-01"]["os/t"]["rounds"]["1"]["gb"] == 134.568        # GB, never a 12-digit number
+    assert d["per_test"]["TC-STO-01"]["os/t"]["rounds"]["1"]["gb"] == 120.0        # GB, never a 12-digit number
     html = "".join(h for _, _, h in ct["head"] + ct["tail"]) + ct["panels"]
     assert "15.0 (n=20, ~max)" in html                                                 # p99 of 20 samples labelled
     assert 'id="t-TC-SER-01"' in html and "Runs each query alone" in html and "hot runs" in html
