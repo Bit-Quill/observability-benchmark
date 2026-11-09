@@ -215,6 +215,18 @@ A read-only web dashboard of every campaign the controller runs, with optional r
 - **Reports.** The full report of every finished run (the merged report per tier, and each test group's report) is
   copied with account identifiers removed and shown in a sandboxed frame; the newest 5 runs per campaign are kept.
   A run counts as complete only when its report is published and readable through the gate.
+- **Failures.** `failures.json` per campaign holds one record per unit attempt that did not end `done` (failed,
+  invalid, error, stopped, unknown), in the current conductor runs and in the runs they superseded (aborted
+  attempts, superseded post-plans, the main plan's units a post-plan reruns): what (test, side, unit, attempt,
+  status, error class), how (the error text up to 4 KB, every gate not passed with its measured value and limit,
+  for sweeps, holds and peaks the last step reached and the saturation verdict, a log tail of at most 40
+  WARNING/ERROR or traceback lines), where (job, stack, conductor run, step, evidence folder), when, and whether it
+  counts (`superseded_by` names the run and the decision that replaced it). Every text is redacted and the document
+  passes the denylist; it is capped at 1.5 MB. The unit panel lists the attempts newest first (superseded ones
+  collapsed), the matrix tooltip gives the one-line cause, and a cell whose only failures are superseded shows the
+  current attempt with an "earlier attempt failed" dot. Units of a round's main plan that its post-plan reruns are
+  shown `superseded`, and a post-plan whose conductor has not archived its state yet shows its plan's steps with the
+  engine's current step running.
 - **Truth check.** Every 2 minutes, without an operator, the dashboard is read through the gate and compared with a
   direct read of the engine's files; a difference that persists past one poll interval, missing unit data, or a
   ready report that does not load raises an alert.

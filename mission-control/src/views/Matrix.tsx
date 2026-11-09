@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Doc, toDate, van } from "../data";
 import { campaignTest, coverage, Sel, unitRan } from "./Panel";
+import { cellRecords, supText } from "./Failures";
 
 export type Cell = { status: string; steps: Doc[]; units: Doc[]; fill?: number; tip: string };
 // One matrix column pair (OS, CH): a job's conductor run. A tune job has one per trial slot.
@@ -155,12 +156,18 @@ export function Matrix({ cols, explain, results, sel, onPick }: { cols: Col[]; e
                   const cv = coverage(cpt, ran);
                   c.tip += `\nqueries: ${cv.text}${ran ? "" : " (planned)"}${cv.lines.length ? "\n  " + cv.lines.join("\n  ") : ""}`;
                 }
+                // failure records (failures.json): this cell's own cause, and an earlier attempt that failed
+                const recs = cellRecords(results, col.job.id, t, side);
+                const own = recs.find((r) => r.conductor_run === col.cr);
+                if (own) c.tip = c.tip.replace("\n", `\n${own.cause} (${own.counts ? "counts" : supText(own)})\n`);
+                const earlier = !own && c.status !== "superseded" && col.run?.current !== false ? recs.find((r) => !r.counts && r.superseded_by?.decision !== "history") : null;
+                if (earlier) c.tip += `\nearlier attempt failed: ${earlier.cause} in ${earlier.conductor_run} (${supText(earlier)})`;
                 if (c.status === "np") return <td key={col.key + side}><span className="c c-np" title={c.tip}>np</span></td>;
                 if (c.status === "none" || c.status === "na") return <td key={col.key + side}><span className="c c-na" title={c.tip} /></td>;
                 const isSel = sel?.kind === "unit" && sel.col === col.key && sel.test === t && sel.side === side;
                 return (
                   <td key={col.key + side}>
-                    <span className={`c c-${c.status}${isSel ? " c-sel" : ""}`} title={c.tip}
+                    <span className={`c c-${c.status}${isSel ? " c-sel" : ""}${earlier ? " c-earlier" : ""}`} title={c.tip}
                       onClick={() => onPick({ kind: "unit", job: col.job.id, col: col.key, test: t, side, title: `${t} ${side.toUpperCase()} on ${col.label}` })}>
                       {c.status === "running" && <i style={{ height: `${Math.round(100 * (c.fill ?? 0.5))}%` }} />}
                       {c.status === "failed" ? "x" : c.status === "superseded" ? "~" : c.status === "skipped" ? "-" : c.status === "stopped" ? "s" : c.status === "unknown" ? "?" : ""}
@@ -180,6 +187,7 @@ export function Matrix({ cols, explain, results, sel, onPick }: { cols: Col[]; e
         <span><span className="c c-np">np</span> not in the job's plan (the decision on hover, e.g. D-78)</span>
         <span><span className="c c-superseded">~</span> superseded: rerun by a later post-plan (decision on hover; does not count)</span>
         <span>main / D-80 = a round's main plan run and its post-plan run</span>
+        <span><span className="c c-done c-earlier" /> corner dot: an earlier attempt failed (superseded; cause on hover)</span>
         <span>s0..s3 = tune trial slots (candidate pair on hover)</span>
       </div>
     </div>
