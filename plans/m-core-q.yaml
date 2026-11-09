@@ -26,6 +26,9 @@ test_overrides:
   # the probe's light query: QA1 (log count in a 15-minute window) on qlogs / the CH logs table; S1 needs the logs index
   SAT-PROBE: {queries: [QA1], params: {query: QA1}}
   TC-CAP-01: {queries: set:q27, params: {probes: []}}
+  # D-80: the M-Q sweep's knee is searched at p99 <= 5 s for both systems (the mix's 2 s target stays as a secondary
+  # reading); TC-HOLD-01 holds at that knee against the same target, TC-PEAK-01 starts at its first saturated step
+  TC-CON-04: {params: {knee_p99_ms: 5000}}
 tests:
   - {id: TC-HOLD-01, title: Hold at the knee, type: hold, queries: [mix:M-Q],
      params: {of: [TC-CON-04], rate_from: TC-CON-04, hold_s: 1200, window_s: 300, warmup_s: 60, step_downs: 2,

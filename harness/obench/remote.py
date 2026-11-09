@@ -76,14 +76,20 @@ def exec_unit(env: dict, host: str, runs_root: str, run_id: str, step_key: str, 
     if rf and os.path.isdir(rf):
         # a post-plan unit (D-71) reads the round's results: copy that run's unit manifests and results (not its
         # request records or telemetry) to the other client, and name it there
-        subprocess.run(["ssh", *_ssh_opts(env), f"{user}@{host}", "mkdir -p " + rf], check=True, capture_output=True,
-                       timeout=120)
         e = "ssh " + " ".join(_ssh_opts(env))
-        p = subprocess.run(["rsync", "-a", "--include", "*/", "--include", "manifest.json", "--include", "result.json",
-                            "--include", "state.json", "--exclude", "*", "-e", e, rf.rstrip("/") + "/",
-                            f"{user}@{host}:{rf.rstrip('/')}/"], capture_output=True, text=True, timeout=900)
-        if p.returncode != 0:
-            raise RuntimeError("rsync results_from %s: %s" % (rf, p.stderr[-500:]))
+        root, name = os.path.dirname(rf.rstrip("/")), os.path.basename(rf.rstrip("/"))
+        # D-80: the round's other post-plan runs too (their earlier attempts feed the secondary reading)
+        sib = [os.path.join(root, d) for d in sorted(os.listdir(root)) if d.startswith(name + "-tp") and
+               os.path.join(root, d) != run_dir.rstrip("/") and os.path.isfile(os.path.join(root, d, "run.json"))]
+        for src in [rf.rstrip("/")] + sib:
+            subprocess.run(["ssh", *_ssh_opts(env), f"{user}@{host}", "mkdir -p " + src], check=True,
+                           capture_output=True, timeout=120)
+            p = subprocess.run(["rsync", "-a", "--include", "*/", "--include", "manifest.json", "--include",
+                                "result.json", "--include", "state.json", "--include", "run.json", "--exclude", "*",
+                                "-e", e, src + "/", f"{user}@{host}:{src}/"], capture_output=True, text=True,
+                               timeout=900)
+            if p.returncode != 0:
+                raise RuntimeError("rsync results_from %s: %s" % (src, p.stderr[-500:]))
         cmd += f" --results-from {rf}"
 
     p = subprocess.run(["ssh", *_ssh_opts(env), f"{user}@{host}", cmd], capture_output=True, text=True,

@@ -67,7 +67,7 @@ def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
     n = procs_for(rate, p)
     live = getattr(ctx, "live", None)
     if live is not None and hasattr(live, "step_begin"):
-        live.step_begin(step, rate)
+        live.step_begin(step, rate, p.get("_target_ms"))
     info = run_open_loop_mp(ctx, be, items, float(p.get("timeout_s", 30)), int(p.get("workers", 256)), warm + meas, n)
     rows = ctx.rq.rows[shift:]
     s = step_stats(rows, step, meas)
@@ -306,12 +306,44 @@ def knee_search(ctx, p, run_step, est: float, slo_ms: float, max_err: float, pre
     return steps, order, rp, rec
 
 
+def knee_target(p: dict, mix: str, mix_slo_ms: float) -> tuple:
+    """D-80: the p99 target the knee is searched against. `knee_p99_ms` (a test parameter, set only on TC-CON-04 of
+    the M-core plan) replaces the mix's own target for the knee, the saturation verdict and the tests that take the
+    knee (TC-HOLD-01, TC-PEAK-01's start); it applies only to the mixes in `knee_target_mixes` (default M-Q). The
+    mix's own target stays as a secondary reading. -> (target_ms, d80 record or None)."""
+    v = p.get("knee_p99_ms")
+    if not v or mix not in (p.get("knee_target_mixes") or ["M-Q"]):
+        return mix_slo_ms, None
+    return float(v), {"knee_p99_ms": float(v), "mix_p99_ms": mix_slo_ms, "rule": "D-80"}
+
+
+def secondary_reading(steps: list, prior: list, target_ms: float, max_err: float) -> dict:
+    """D-80 secondary reading at the mix's own p99 target: the highest step (by achieved rate) that met it, over this
+    sweep's own steps and the steps of the earlier (superseded) attempts of the same unit. Not a knee: no saturation
+    rule applies. prior: [(label, result)]."""
+    pool = [dict(s, step="this:" + s["step"]) for s in steps if not s.get("invalid")]
+    for label, r in prior:
+        pool += [dict(s, step="%s:%s" % (label, s["step"])) for s in r.get("steps") or [] if not s.get("invalid")
+                 and s.get("p99_ms") is not None]
+    rd = stats.sweep_reading(pool, target_ms, max_err) if pool else {"best": None, "max_rate_at_slo": 0.0}
+    best = rd.get("best")
+    src, _, step = (best["step"].partition(":") if best else ("", "", ""))
+    return {"target_p99_ms": target_ms, "scored": False, "steps_considered": len(pool),
+            "sources": ["this"] + [lb for lb, _ in prior], "max_rate_at_target": rd.get("max_rate_at_slo") or 0.0,
+            "best_step": step or None, "best_source": src or None,
+            "label": ("highest step meeting p99 <= %.0f ms: %s (%s), %.1f req/s" % (target_ms, step, src,
+                                                                                best["rate"]) if best else
+                      "no step met p99 <= %.0f ms" % target_ms)}
+
+
 def sweep_core(ctx, be, p, rc, prefix=""):
     m = _mix(ctx, p["mix"])
     weights = m["weights"]
-    slo = float((m.get("slo") or {}).get("p99_ms", p.get("slo_p99_ms", 1000)))
+    mix_slo = float((m.get("slo") or {}).get("p99_ms", p.get("slo_p99_ms", 1000)))
+    slo, d80 = knee_target(p, p["mix"], mix_slo)
     max_err = float((m.get("slo") or {}).get("max_error_rate", p.get("max_error_rate", 0.001)))
     est, how = _capacity(ctx, p, weights)
+    p = dict(p, _target_ms=slo)            # shown on Mission Control's running line (D-80)
     steps, order, rp, search = knee_search(
         ctx, p, lambda rate, name: _one_step(ctx, be, weights, rate, p, rc, name), est, slo, max_err, prefix=prefix)
     reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
@@ -327,6 +359,14 @@ def sweep_core(ctx, be, p, rc, prefix=""):
     out = {"mix": p["mix"], "slo_p99_ms": slo, "capacity_rps": est, "capacity_from": how, "steps": steps,
            "step_order": order, "reading": reading, "lateness_limit_ms": float(p.get("lateness_ms", 5)),
            "max_error_rate": max_err, "ramp": rp, "search": search}
+    if d80:
+        prior = []
+        if hasattr(ctx, "prior_results") and getattr(ctx, "test_id", None):
+            try:
+                prior = ctx.prior_results(ctx.test_id, ctx.system)
+            except Exception:  # noqa: BLE001  the secondary reading uses this sweep's steps alone then
+                prior = []
+        out.update(knee_target=d80, secondary=secondary_reading(steps, prior, mix_slo, max_err))
     if search["fail"]:
         out["fail"] = "D-79 knee search: " + search["fail"]
     return out

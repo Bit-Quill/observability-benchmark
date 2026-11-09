@@ -37,6 +37,16 @@ D79_TEXT = ("Knee search (D-79). A sweep (TC-CON-01..05) climbs its planned step
             "at the sweep's first saturated step and reads OK answers only. OpenSearch requests are signed (SigV4) "
             "just before they are sent, after they get an in-flight slot, so a request that waited longer than the "
             "signature's 5-minute validity is not rejected as expired; the wait still counts in the latency.")
+D80_TEXT = ("Knee target of the M-Q sweep (D-80). TC-CON-04 on the M-Q mix searches its knee at p99 <= 5 s for both "
+            "systems, and TC-HOLD-01 holds at that knee against the same 5 s target; TC-PEAK-01 starts at the sweep's "
+            "first saturated step. The mix's own 2 s target is kept as a secondary reading: the highest step that met "
+            "it, over this sweep's steps and the earlier attempts of the same unit, which is not a scored knee. Why: "
+            "the single-query latency of the slowest M-Q queries approaches 2 s, so a p99 of 2 s on a mix that "
+            "includes them cannot be met at any rate, and a sweep against it measures single-query latency, not "
+            "throughput; 5 s lies above their single-query latency with margin, so the knee reflects load. This "
+            "target was decided after round 1 had been observed; every round and both systems were then run on the "
+            "same code with the 5 s target, and the earlier 2 s attempts are kept, labelled superseded. Every other "
+            "test, SAT-PROBE included, keeps its own target.")
 
 
 def ramp_rows(tid, sy, part, v) -> list:
@@ -287,10 +297,17 @@ class Report:
                 for s in SYS:
                     rec = (m.result(tid, s, r) or {}).get("saturation") or {}
                     labs[s] = escape("; ".join(x for x in (rec.get("label") or "", bp_note(rec)) if x))
-                html_ += ('<div class="kpi"><b>%s %s</b> round %d (SLO p99 %s ms)<br/>%s<div class="l">max rate at SLO: '
-                          'OS-OPT %s, CH %s req/s<br/>OS-OPT %s; CH %s</div></div>' % (
-                              tid, mix, r, fmt(slo, 0), line_chart(series, slo, "achieved rate (req/s, log)"),
-                              fmt(read.get("os")), fmt(read.get("ch")), labs["os"] or "n/a", labs["ch"] or "n/a"))
+                sec = {s: (m.result(tid, s, r) or {}).get("secondary") for s in SYS}
+                sec_html = ('<br/>secondary, p99 <= %s ms (D-80, not scored): OS-OPT %s; CH %s' % (
+                    fmt(next(v["target_p99_ms"] for v in sec.values() if v), 0),
+                    escape((sec.get("os") or {}).get("label") or "n/a"),
+                    escape((sec.get("ch") or {}).get("label") or "n/a"))) if any(sec.values()) else ""
+                html_ += ('<div class="kpi"><b>%s %s</b> round %d (%s p99 %s ms)<br/>%s<div class="l">max rate at the '
+                          'target: OS-OPT %s, CH %s req/s<br/>OS-OPT %s; CH %s%s</div></div>' % (
+                              tid, mix, r, "knee target (D-80)" if any(sec.values()) else "SLO", fmt(slo, 0),
+                              line_chart(series, slo, "achieved rate (req/s, log)"),
+                              fmt(read.get("os")), fmt(read.get("ch")), labs["os"] or "n/a", labs["ch"] or "n/a",
+                              sec_html))
         self.data["sweeps"] = kpis
         if html_:
             self.add("sweeps", "Rate sweeps (TC-CON-01..04)", '<div class="kpis">%s</div>' % html_)
@@ -476,14 +493,15 @@ class Report:
                          '<span class="fail">%s</span>' % ", ".join(fails), '<span class="warn">%s</span>' % ", ".join(warns)])
         self.data["invalid_units"] = bad
         self.add("validity", "Validity gates", '<p class="note">A unit that fails a blocking gate is marked invalid, '
-                 'kept and excluded from scoring.</p><p class="note" id="g06">%s</p><p class="note" id="d77">%s</p>'
-                 % (escape(G06_TEXT), escape(D77_TEXT)) + table(["unit", "status", "attempts", "pass", "fail", "warn"], rows))
+                 'kept and excluded from scoring.</p><p class="note" id="g06">%s</p><p class="note" id="d77">%s</p>%s'
+                 % (escape(G06_TEXT), escape(D77_TEXT), self.d80_note()) + table(["unit", "status", "attempts", "pass", "fail", "warn"], rows))
         rr = []
         for u, d in sorted(m.units.items()):
             if len(d["attempts"]) > 1:
                 for a in d["attempts"]:
                     rr.append([u, a["attempt"], status_span(a["status"]), a.get("started"), a.get("ended"),
-                               ", ".join(a.get("gates_failed") or []), "current" if a["attempt"] == d["current"] else ""])
+                               ", ".join(a.get("gates_failed") or []), "current" if a["attempt"] == d["current"] else
+                               escape((a.get("superseded") or {}).get("label") or "")])
         self.data["reruns"] = len(rr)
         self.add("reruns", "Reruns and attempts", ('<p class="note">Every attempt is kept; the current attempt is '
                  'used for the numbers above.</p>' + table(["unit", "attempt", "status", "started", "ended",
@@ -627,11 +645,46 @@ class Report:
         self.add("method", "How this was measured", "<h3>Validity gate G-06 and the backpressure rule</h3><p>%s</p>"
                  "<h3>Throughput tests ramp until saturation (D-77)</h3><p>%s</p>"
                  "<h3>Knee search, hold and peak (D-79)</h3><p>%s</p>"
-                 % (escape(G06_TEXT), escape(D77_TEXT), escape(D79_TEXT)) + "".join(out))
+                 "<h3>Knee target of the M-Q sweep (D-80)</h3><p>%s</p>"
+                 % (escape(G06_TEXT), escape(D77_TEXT), escape(D79_TEXT), escape(D80_TEXT)) + "".join(out))
+
+    def d80_rows(self, tid=None) -> list:
+        """[test, system, round, knee target, knee req/s, knee step, first saturated step, secondary reading] of every
+        unit with a D-80 knee target (TC-CON-04 on M-Q), and the holds and peaks that took that knee."""
+        rows = []
+        for u, d in sorted(self.m.units.items()):
+            res, man = d["result"] or {}, d["manifest"]
+            if tid and man.get("test") != tid:
+                continue
+            parts = [("", res)] + [(n, v) for k in ("holds", "peaks") for n, v in (res.get(k) or {}).items()
+                                   if isinstance(v, dict)]
+            for n, v in parts:
+                kt = v.get("knee_target")
+                if not kt:
+                    continue
+                rd = v.get("reading") or {}
+                sr = v.get("search") or {}
+                rows.append([escape(man.get("test", "")), NAME.get(man.get("system"), man.get("system")),
+                             man.get("round"), "%s ms (mix %s ms)" % (fmt(kt["knee_p99_ms"], 0),
+                                                                     fmt(kt.get("mix_p99_ms"), 0)),
+                             fmt(v.get("knee_rps") or v.get("start_rps") or rd.get("max_rate_at_slo")),
+                             escape(str((rd.get("best") or {}).get("step") or "-")),
+                             escape(str(sr.get("first_saturated_step") or v.get("start_from") or "-")),
+                             escape((v.get("secondary") or {}).get("label") or "-")])
+        return rows
+
+    def d80_note(self) -> str:
+        rows = self.d80_rows()
+        if not rows:
+            return ""
+        return ('<p class="note" id="d80">%s</p>' % escape(D80_TEXT) + table(
+            ["test", "system", "round", "knee target", "knee / held / start req/s", "knee step",
+             "first saturated", "2 s secondary reading (not scored)"], rows))
 
     def _test_panel(self, tid, typ):
         m = self.m
         rows, bp, rr = [], [], []
+        d80 = self.d80_rows(tid)
         for u, d in sorted(m.units.items()):
             if d["manifest"].get("test") != tid:
                 continue
@@ -661,6 +714,9 @@ class Report:
                     tid, tid, escape(m.test_title(tid)), escape(METHOD.get(typ, "")),
                     escape(json.dumps(m.test_params(tid), sort_keys=True, default=str)),
                     table(["unit", "status", "attempts", "gates", "note"], rows)
+                    + (('<h4>Knee target (D-80)</h4><p class="note">%s</p>' % escape(D80_TEXT) + table(
+                        ["test", "system", "round", "knee target", "knee / held / start req/s", "knee step",
+                         "first saturated", "2 s secondary reading (not scored)"], d80)) if d80 else "")
                     + (('<h4>Ramp until saturation (D-77)</h4>' + table(
                         ["test", "system", "part", "extra steps", "ramp stop", "saturated at", "reasons", "verdict",
                          "D-77"], rr)) if rr else "")

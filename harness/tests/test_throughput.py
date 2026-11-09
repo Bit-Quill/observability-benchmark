@@ -171,8 +171,8 @@ def test_spec_post_plan_applies_to_scored_round_kinds():
     for jid in ("rehearsal", "sweep", "tune"):
         assert by[jid].post_plan is None, jid
     for jid in ("t0-r1", "t0-r2", "t0-r3"):
-        assert by[jid].post_plan == "plans/m-core-q-d79.yaml" and not by[jid].teardown, jid
-        assert by[jid].params == {"post_plan_signal": "d79-go-" + jid, "post_plan_code": True}
+        assert by[jid].post_plan == "plans/m-core-q-d80.yaml" and not by[jid].teardown, jid
+        assert by[jid].params == {"post_plan_signal": "d80-go-" + jid, "post_plan_code": True}
     assert by["t0-r2"].plan == "plans/m-core-q.yaml" and by["t0-r2"].estimate_h == 7 + 4
     assert by["t1-r1"].estimate_h == 14 + 4
     assert json.dumps(sp.doc["post_plan"])

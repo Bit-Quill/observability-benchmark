@@ -264,6 +264,9 @@ def run_hold(ctx) -> dict:
             continue
         mix = r.get("mix") or p.get("mix")
         slo, max_err, weights = _slo(ctx, p, mix)
+        kt = r.get("knee_target") or None
+        if kt and kt.get("knee_p99_ms"):
+            slo = float(kt["knee_p99_ms"])          # D-80: judged against the target its knee was found at
         knee = _hold_rate(r)
         if not knee:
             holds[spec] = {"skipped": "%s has no knee" % spec, "mix": mix}
@@ -284,7 +287,7 @@ def run_hold(ctx) -> dict:
         try:
             for k in range(int(p.get("step_downs", 2)) + 1):
                 name = "%s-hold%d" % (spec.replace("@", "-"), k)
-                q = dict(p, warmup_s=p.get("warmup_s", 60), measure_s=p.get("hold_s", 1200))
+                q = dict(p, warmup_s=p.get("warmup_s", 60), measure_s=p.get("hold_s", 1200), _target_ms=slo)
                 shift = len(ctx.rq.rows)
                 s = _one_step(ctx, be, weights, rate, q, rc, name)
                 rows = ctx.rq.rows[shift:]
@@ -319,6 +322,7 @@ def run_hold(ctx) -> dict:
                  if sustained else "not sustained at >= %.0f%% of the knee" % (100 * 0.9 ** int(p.get("step_downs", 2))))
         held = next((s["step"] for s in attempts if s.get("sustained")), None)
         holds[spec] = {"mix": mix, "slo_p99_ms": slo, "max_error_rate": max_err, "knee_rps": knee, "steps": attempts,
+                       "knee_target": kt,
                        "step_order": [s["step"] for s in attempts], "sustained_rps": sustained, "label": label,
                        "reading": {"best": {"step": held} if held else None, "max_rate_at_slo": sustained or 0.0},
                        "saturation_reading_step": held, "saturation_inherit": r.get("saturation"),
@@ -422,6 +426,7 @@ def run_peak(ctx) -> dict:
         src_best = max((s["achieved_rps"] for s in r.get("steps") or []), default=0.0)
         peaks[tid] = {"mix": r.get("mix"), "slo_p99_ms": 10 * slo, "max_error_rate": 0.01,
                       "capacity_rps": float(r["capacity_rps"]), "start_rps": start, "start_from": start_from,
+                      "knee_target": r.get("knee_target"),
                       "counts": "OK responses only (achieved_rps = OK responses / measure window)",
                       "steps": steps, "step_order": [s["step"] for s in steps], "stop": stop,
                       "ramp": {"extra_steps": [{"step": x["step"], "offered_rps": x["offered_rps"]} for x in steps

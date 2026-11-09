@@ -114,11 +114,12 @@ def main(argv=None) -> int:
         cp = argparse.ArgumentParser(prog="obench report --campaign")
         cp.add_argument("--campaign", nargs="+", required=True, help="scored run directories")
         cp.add_argument("--rehearsal")
+        cp.add_argument("--post", nargs="*", default=[], help="the rounds' throughput post-plan runs (D-80)")
         cp.add_argument("--name", default="campaign")
         cp.add_argument("--out", required=True)
         ca = cp.parse_args(argv[1:])
         from .report.campaign import build_campaign
-        print(build_campaign(ca.campaign, ca.out, ca.rehearsal, ca.name))
+        print(build_campaign(ca.campaign, ca.out, ca.rehearsal, ca.name, ca.post))
         return 0
     if argv and argv[0] == "experiment":
         from .experiments import main as experiment_main
