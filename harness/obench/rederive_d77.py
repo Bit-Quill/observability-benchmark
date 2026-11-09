@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Re-derive the D-77 saturation verdict of throughput units offline from their saved step records (H-30); no
+request runs and nothing in the run folders changes.
+
+    python -m obench.rederive_d77 --out OVERLAY.json RUN_DIR [RUN_DIR ...]
+
+Runs that ran a verdict which judged the step above the knee from its first sample alone (H-30) are judged again
+with the current rule (obench.saturation.verdict: every sample of the step, the sweep reading's median rule). The
+steps already carry their telemetry (obench.saturation.annotate wrote it at run time), so the verdict is a pure
+function of result.json. Every sweep, probe, sweep-with-ingest, hold and peak unit of the given runs (current
+attempt) is judged; a hold inherits the re-derived verdict of its source sweep (same round and system, from any of
+the given runs, given in run order: main plan first, post-plans after). The overlay records, per unit, the engine's
+verdict and status beside the re-derived ones; a reader shows the re-derived status labelled "re-derived (H-30)"
+and keeps the engine's beside it. Prints a summary as JSON."""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import os
+import sys
+import time
+
+from . import saturation
+
+LABEL = "re-derived (H-30)"
+RULE = "D-77 verdict from every sample of the step above the knee (median, the sweep reading's rule), H-30"
+BAD_RESULT = ("error", "fail", "blocked")
+
+
+def _rj(p):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _units(run_dir):
+    for u in sorted(os.listdir(run_dir)) if os.path.isdir(run_dir) else []:
+        top = _rj(os.path.join(run_dir, u, "manifest.json"))
+        if not isinstance(top, dict) or not u.startswith("r"):
+            continue
+        atts = top.get("attempts") or []
+        cur = top.get("current") or (atts[-1].get("attempt") if atts else None)
+        att = next((a for a in atts if a.get("attempt") == cur), atts[-1] if atts else None)
+        if not att:
+            continue
+        ad = os.path.join(run_dir, u, "a%s" % cur)
+        man = _rj(os.path.join(ad, "manifest.json")) or {}
+        res = _rj(os.path.join(ad, "result.json"))
+        if man.get("type") not in saturation.SAT_TYPES or not isinstance(res, dict):
+            continue
+        yield u, att, man, res
+
+
+def _judge(test_type, res, system, sources):
+    """(new result copy, notes): every sweep-shaped part judged again; a hold's inherited verdict replaced by its
+    source's re-derived one when that source is known."""
+    r = copy.deepcopy(res)
+    notes = []
+    lim = float(r.get("lateness_limit_ms", 5.0))
+    for name, sw in list(saturation._parts(r)):
+        if test_type == "hold" and name.startswith("hold ") and not sw.get("skipped"):
+            src = sources.get(name[5:])
+            if src is not None:
+                sw["saturation_inherit"] = src
+                notes.append("%s: inherits the re-derived verdict of %s" % (name, name[5:]))
+        if not isinstance(sw.get("steps"), list) or not sw.get("steps"):
+            continue
+        slo = float(sw.get("slo_p99_ms") or r.get("slo_p99_ms") or 1000)
+        me = float(sw.get("max_error_rate") or r.get("max_error_rate") or 0.001)
+        rs = sw.get("saturation_reading_step") or ((sw.get("reading") or {}).get("best") or {}).get("step")
+        sat = saturation.verdict(sw["steps"], rs, slo, me, lim)
+        inh = sw.get("saturation_inherit")
+        if not sat["saturated"] and sat.get("step_above") is None and isinstance(inh, dict) and inh.get("saturated"):
+            sat = dict(inh, label=inh.get("label", "") + " (from the source sweep)", inherited=True)
+        if not sat["saturated"] and sat.get("step_above") is None and isinstance(sw.get("peak"), dict):
+            sat = saturation.peak_verdict(sw, rs, lim) or sat
+        sw["saturation"] = sat
+        sw.setdefault("reading", {})["scored"] = bool(sat["saturated"])
+    return r, notes
+
+
+def rederive(run_dirs: list) -> dict:
+    """{"rule", "label", "built", "units": {"<run>/<unit>": {...}}, "changed": [...]} for the given run folders."""
+    out = {"rule": RULE, "label": LABEL, "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "units": {},
+           "changed": [], "runs": [os.path.basename(d.rstrip("/")) for d in run_dirs]}
+    sources = {}                                # (round, system) -> {test: re-derived sweep verdict}
+    for d in run_dirs:
+        rid = os.path.basename(d.rstrip("/"))
+        units = list(_units(d))
+        # sweeps and probes first, so the holds of the same run find their source
+        units.sort(key=lambda x: 1 if x[2].get("type") == "hold" else 0)
+        for u, att, man, res in units:
+            system = man.get("system") or att.get("system") or u.rsplit("-", 1)[-1]
+            if system not in ("os", "ch"):
+                continue
+            rnd = att.get("round") or man.get("round")
+            test = man.get("test") or att.get("test")
+            new, notes = _judge(man["type"], res, system, sources.get((rnd, system), {}))
+            if man["type"] in ("sweep", "saturation_probe") and isinstance(new.get("saturation"), dict):
+                sources.setdefault((rnd, system), {})[test] = new["saturation"]
+            old_fail = saturation.d77_failures(man["type"], res)
+            new_fail = saturation.d77_failures(man["type"], new)
+            status = att.get("status")
+            gates = att.get("gates_failed") or []
+            base = "invalid" if gates or str(att.get("result_status") or res.get("status")) in BAD_RESULT else "done"
+            if status in ("done", "invalid", "failed") and (status != "failed" or (res.get("d77") or {}).get("failed")):
+                new_status = "failed" if new_fail else base
+            else:
+                new_status = status                 # skipped, stopped, a failure that is not D-77: unchanged
+            sat_old = res.get("saturation") or {}
+            sat_new = new.get("saturation") or {}
+            rec = {"run": rid, "unit": u, "test": test, "system": system, "round": rnd, "type": man["type"],
+                   "attempt": att.get("attempt"), "engine_status": status, "engine_d77": old_fail,
+                   "engine_label": sat_old.get("label"), "status": new_status, "d77": new_fail,
+                   "label": sat_new.get("label"), "step_above": sat_new.get("step_above"),
+                   "step_above_p99_ms": sat_new.get("step_above_p99_ms"),
+                   "step_above_sample_p99_ms": sat_new.get("step_above_sample_p99_ms"),
+                   "reading_step": sat_new.get("reading_step"),
+                   "knee_rps": (new.get("reading") or {}).get("max_rate_at_slo"),
+                   "slo_p99_ms": new.get("slo_p99_ms"), "notes": notes,
+                   "changed": new_status != status or old_fail != new_fail}
+            out["units"]["%s/%s" % (rid, u)] = rec
+            if rec["changed"]:
+                out["changed"].append("%s/%s" % (rid, u))
+    return out
+
+
+def overlay_index(ov: dict | None) -> dict:
+    """(run, unit) -> record of the units whose verdict changed (what a reader overlays)."""
+    return {(r["run"], r["unit"]): r for k, r in ((ov or {}).get("units") or {}).items() if r.get("changed")}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="python -m obench.rederive_d77", description=__doc__.split("\n\n")[0])
+    ap.add_argument("runs", nargs="+")
+    ap.add_argument("--out", required=True, help="overlay file to write (never inside a run folder)")
+    a = ap.parse_args(argv)
+    out = os.path.abspath(a.out)
+    for d in a.runs:
+        if out.startswith(os.path.abspath(d).rstrip("/") + "/"):
+            sys.exit("refusing to write the overlay inside a run folder: %s" % out)
+    ov = rederive(a.runs)
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    tmp = out + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(ov, f, indent=1, sort_keys=True, default=str)
+    os.replace(tmp, out)
+    print(json.dumps({"out": out, "units": len(ov["units"]), "changed": [
+        {k: ov["units"][c][k] for k in ("run", "unit", "engine_status", "status", "engine_label", "label",
+                                        "step_above_p99_ms")} for c in ov["changed"]]}, indent=1, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

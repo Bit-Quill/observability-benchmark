@@ -370,10 +370,12 @@ def sweep_view(result, gates=None, manifest=None, unit_error=None) -> dict | Non
     return out or None
 
 
-def short_cause(status, error, gates, sweep) -> str:
-    """One line for the matrix tooltip: 'error: driver worker timed out after 844 s at step 85%'."""
+def short_cause(status, error, gates, sweep, d77=None) -> str:
+    """One line for the matrix tooltip: 'error: driver worker timed out after 844 s at step 85%'. A D-77 failure is
+    caused by its d77 reason (the system was not shown saturated), never by a gate that only warned (H-30); a gate
+    that warned is named as a warning."""
     err = failure_text(error)
-    if err:
+    if err and not str(err).startswith("D-77 not saturated"):
         m = re.search(r"TimeoutExpired: Command .*?obench\.drivers\.(\w+)', '(\w+)'.*?timed out after ([\d.]+) seconds", err)
         if m:
             at = (sweep or {}).get("running_step")
@@ -382,13 +384,21 @@ def short_cause(status, error, gates, sweep) -> str:
             return "%s: driver %s timed out after %.0f s%s" % (status, m.group(2), float(m.group(3)), where)
         first = err.strip().splitlines()[0] if err.strip() else err
         return "%s: %s" % (status, first[:160])
-    if gates:
+    if d77:
+        return "%s: D-77 not saturated: %s" % (status, "; ".join(str(x) for x in d77)[:200])
+    if err:
+        return "%s: %s" % (status, err.strip().splitlines()[0][:160])
+    gates = sorted(gates or [], key=lambda g: str(g.get("status")).lower() == "warn")   # failed gates first
+    if gates and str(gates[0].get("status")).lower() != "warn":
         g = gates[0]
         val = (" (%s%s against %s)" % (g.get("measured"), " " + g["unit"] if g.get("unit") else "", g.get("limit"))
                if g.get("measured") is not None and g.get("limit") is not None else "")
         return "%s: gate %s %s %s%s" % (status, g.get("id"), g.get("name") or "", g.get("status"), val)
     if (sweep or {}).get("verdict"):
         return "%s: %s" % (status, sweep["verdict"][:160])
+    if gates:
+        g = gates[0]
+        return "%s: no failed gate (warning only: gate %s %s)" % (status, g.get("id"), g.get("name") or "")
     return "%s: the conductor recorded no error text and no failed gate" % status
 
 
@@ -1573,6 +1583,35 @@ class Publisher:
                                    "round_start": iso(start_t),
                                    "round_start_kind": "actual" if start_t == started else "estimate"}
 
+    # ---------------------------------------------------------------- H-30 overlay (obench.rederive_d77)
+    def overlay_path(self) -> Path:
+        cid = str(self.entry.get("id") or (read_json(self.state_path) or {}).get("campaign") or "")
+        return Path(self.root_home) / "overlays" / "h30" / ("%s.json" % cid)
+
+    def rederived(self, cr, unit) -> dict | None:
+        """The re-derived D-77 verdict of one unit from the campaign's overlay file (written by the H-30 job from the
+        results mirror, never by the engine), when it changed the engine's verdict; read again when the file
+        changes."""
+        p = self.overlay_path()
+        try:
+            mt = p.stat().st_mtime
+        except OSError:
+            self._ov = ({}, None)
+            return None
+        if getattr(self, "_ov", ({}, None))[1] != mt:
+            idx = {}
+            for r in ((read_json(p) or {}).get("units") or {}).values():
+                if isinstance(r, dict) and r.get("changed"):
+                    idx[(r.get("run"), r.get("unit"))] = {
+                        "label_tag": "re-derived (H-30)", "status": r.get("status"), "label": r.get("label"),
+                        "d77": r.get("d77"), "engine_status": r.get("engine_status"),
+                        "engine_label": r.get("engine_label"), "step_above": r.get("step_above"),
+                        "step_above_p99_ms": r.get("step_above_p99_ms"),
+                        "step_above_sample_p99_ms": r.get("step_above_sample_p99_ms"), "notes": r.get("notes"),
+                        "built": (read_json(p) or {}).get("built")}
+            self._ov = (idx, mt)
+        return self._ov[0].get((cr, unit))
+
     def audit_doc(self):
         """The engine's append-only command audit log (www/audit.json, newest last), newest first, at most 200."""
         a = read_json(self.status_path.parent / "audit.json")
@@ -1903,6 +1942,10 @@ class Publisher:
                                          v.get("status") in ("failed", "invalid") else ""))
                 elif post.get("run") == cr:
                     short = decision_of(post.get("plan")) or "post-plan"
+                for k, v in ust.items():         # H-30: an offline re-derivation of a D-77 verdict (overlay file)
+                    rd = self.rederived(cr, k)
+                    if rd:
+                        v["rederived"] = rd
                 runs[cr] = dict(meta, conductor_state=cst.get("state"), halted=cst.get("halted"), conductor=cond,
                                 unit_status=ust, short=short,
                                 steps_source="plan (the conductor has not archived its state yet)"
@@ -2119,7 +2162,18 @@ class Publisher:
                            "step": v.get("step")}
                     if (sw or {}).get("verdict") and not err and not gates:
                         rec["error_class"] = error_class(sw["verdict"])
-                    rec["cause"] = short_cause(v.get("status"), err, gates, sw)
+                    d77 = (res.get("d77") or {}).get("reasons") if isinstance(res.get("d77"), dict) else None
+                    if d77 or (v.get("saturation_failed") and (sw or {}).get("verdict")):
+                        rec["d77"] = d77 or [sw["verdict"]]
+                        rec["error_class"] = "D-77 not saturated"
+                    warns = [g for g in gates if str(g.get("status")).lower() == "warn"]
+                    if warns:
+                        rec["warnings"] = warns
+                    rec["cause"] = short_cause(v.get("status"), err, gates, sw, rec.get("d77"))
+                    rd = self.rederived(fr["cr"], unit)
+                    if rd:
+                        rec["rederived"] = rd
+                        rec["cause"] += "; re-derived (H-30): %s (%s)" % (rd.get("status"), rd.get("label"))
                     recs.append({k: x for k, x in rec.items() if x is not None})
         return recs, runs
 
@@ -2232,14 +2286,19 @@ class Publisher:
 
     @staticmethod
     def failed_current(camp, results) -> int:
-        """Failed or invalid units of the current attempts only: jobs under History / superseded do not count."""
+        """Failed or invalid units of the current attempts only: jobs under History / superseded do not count, nor a
+        unit whose D-77 verdict an offline re-derivation (H-30) changed to a pass."""
         hist = {j["id"] for j in camp.get("jobs") or [] if j.get("history_label")}
+
+        def bad(v):
+            st = ((v.get("rederived") or {}).get("status")) or v.get("status")
+            return st in ("failed", "invalid")
         n = 0
         for s in (results.get("stacks") or {}).values():
             for meta in (s.get("runs") or {}).values():
                 if meta.get("job") in hist or meta.get("current") is False:
                     continue
-                n += sum(1 for v in (meta.get("unit_status") or {}).values() if v.get("status") in ("failed", "invalid"))
+                n += sum(1 for v in (meta.get("unit_status") or {}).values() if bad(v))
         for j in camp.get("jobs") or []:
             if j["id"] not in hist:
                 n += sum(1 for p in j.get("parts") or [] for v in (p.get("unit_status") or {}).values()

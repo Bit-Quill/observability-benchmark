@@ -404,7 +404,7 @@ def sec_generic(tid, us, rounds, data):
         r = u["result"] or {}
         sc = ", ".join("%s %s" % (k, _f(v) if _num(v) is not None else escape(str(v))[:40])
                        for k, v in sorted(r.items()) if not isinstance(v, (dict, list)) and k != "traceback")[:300]
-        rows.append([u["round"], NAME.get(u["system"], u["system"]), status_span(u["status"]), sc])
+        rows.append([u["round"], NAME.get(u["system"], u["system"]), _ust(u), sc])
     data[tid] = {"units": len(us)}
     return table(["round", "system", "status", "values"], rows)
 
@@ -413,7 +413,50 @@ THROUGHPUT = ("TC-CON-04", "TC-HOLD-01", "TC-PEAK-01", "TC-CON-05")
 
 
 # ---------------------------------------------------------------------------------------------- the whole
-def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, method=None) -> dict:
+def _ust(u) -> str:
+    """A unit's status; a D-77 verdict re-derived offline (H-30) is shown with the engine's beside it."""
+    rd = u.get("rederived")
+    if not rd:
+        return status_span(u["status"])
+    return '%s <span class="note">re-derived (H-30); engine: %s</span>' % (status_span(rd["status"]),
+                                                                          escape(str(u.get("engine_status"))))
+
+
+def sec_sweep(us, rounds, data):
+    """TC-CON-01..03 (and other sweeps without their own block): per round and system the knee at the target, the
+    step above it with every sample's p99, the saturation verdict (re-derived when H-30 changed it), the status."""
+    rows, js = [], {}
+    for u in sorted(us, key=lambda x: (x["system"], x["round"])):
+        r = u["result"] or {}
+        rd = u.get("rederived") or {}
+        sat = r.get("saturation") or {}
+        rate = (r.get("reading") or {}).get("max_rate_at_slo")
+        above = rd.get("step_above") or sat.get("step_above")
+        samples = rd.get("step_above_sample_p99_ms") or [x.get("p99_ms") for x in r.get("steps") or []
+                                                          if x.get("step") == above]
+        js.setdefault(u["system"], {})[str(u["round"])] = {
+            "knee_rps": rate, "slo_p99_ms": r.get("slo_p99_ms"), "step_above": above, "step_above_p99_ms": samples,
+            "label": rd.get("label") or sat.get("label"), "engine_label": sat.get("label"),
+            "status": rd.get("status") or u["status"], "engine_status": u.get("engine_status") or u["status"]}
+        lab = escape(str(rd.get("label") or sat.get("label") or "-"))
+        if rd:
+            lab += ' <span class="note">re-derived (H-30); engine: %s</span>' % escape(str(sat.get("label")))
+        rows.append([u["round"], NAME.get(u["system"], u["system"]), _ust(u), _f(rate), _f(r.get("slo_p99_ms"), 0),
+                     escape(str(above or "-")), ", ".join(_f(x, 0) for x in samples) or "-", lab])
+    for s_ in SYS:
+        v = [js.get(s_, {}).get(str(r), {}).get("knee_rps") for r in rounds]
+        if any(x for x in v):
+            js.setdefault(s_, {})["merged"] = {"geomean_knee_rps": geo(v), "spread": spread(v)}
+            rows.append(["merged", NAME[s_], "", "%s (geomean)" % _f(geo(v)), "", "", "", "spread %s" % _f(spread(v), 2)])
+    data.setdefault("sweeps", {})[us[0]["test"] if us else "?"] = js
+    return ('<p class="note">Knee: the highest rate whose p99 met the target with errors under the limit; step above: '
+            'the next step up, with the p99 of each of its samples (first run and knee repeats). D-77 judges the step '
+            'above from all its samples, the median rule of the reading (H-30).</p>'
+            + table(["round", "system", "status", "knee req/s", "target p99 ms", "step above", "its p99 ms per sample",
+                     "saturation"], rows))
+
+
+def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, method=None, overlay=None) -> dict:
     """{sections: [(anchor, title, html)], panels: html, data: {...}}; copies the round reports into out_dir."""
     from .. import catalog
     root = root or catalog.REPO_ROOT
@@ -460,6 +503,14 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
             sib = next((y for y in sibs if y["id"] == x["run"]), None)
             superseded.append(dict(x, round=rnd.get(k[0], x["round"]), by=cur["run"], by_role=cur["role"],
                                    why=(sib["superseded"] or {}).get("reason") if sib else None))
+    # H-30: a D-77 verdict re-derived offline (obench.rederive_d77) replaces the engine's status in this report; the
+    # engine's status stays beside it
+    from .. import rederive_d77
+    ovi = rederive_d77.overlay_index(overlay)
+    for u in current:
+        rd = ovi.get((u["run"], u["unit"]))
+        if rd:
+            u.update(engine_status=u["status"], status=rd["status"], rederived=rd)
     rounds = sorted(set(rnd.values()))
     ran = list(dict.fromkeys([t for t in (list(full) + list(mine)) if any(u["test"] == t for u in current)]
                              + [u["test"] for u in current]))
@@ -475,10 +526,12 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
             body = ('<p class="note">Current attempts in <a href="#throughput">Throughput</a>; the superseded '
                     'attempts are listed under it. Units: %s.</p>' % ", ".join(
                         "%s round %d %s (%s)" % (escape(u["run"]), u["round"], NAME.get(u["system"], u["system"]),
-                                                 status_span(u["status"])) for u in sorted(
+                                                 _ust(u)) for u in sorted(
                             us, key=lambda x: (x["round"], x["system"]))))
         elif tid in secs:
             body = secs[tid](us, rr, data)
+        elif us and all(u.get("type") == "sweep" for u in us):
+            body = sec_sweep(us, rr, data)
         elif tid.startswith("TC-ENV-"):
             body = sec_env(tid, us, rr, data)
         elif tid in ("TC-VAL-01", "TC-VAL-02"):
@@ -519,7 +572,7 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
     for u in sorted(current, key=lambda x: (ran.index(x["test"]) if x["test"] in ran else 99, x["system"],
                                             x["round"])):
         grows.append([u["round"], _tlink(u["test"]), NAME.get(u["system"], u["system"]), escape(u["run"]),
-                      "a%s of %d" % (u["current"], len(u["attempts"])), status_span(u["status"]),
+                      "a%s of %d" % (u["current"], len(u["attempts"])), _ust(u),
                       '<span class="fail">%s</span>' % escape(", ".join(u["gates_failed"])) if u["gates_failed"]
                       else "-"])
     counts = {}
@@ -579,7 +632,8 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
     secs_out = [
         ("round-reports", "Round reports", '<p class="note">Each round\'s own report, built from its run folder when '
          'that run ended; a main-plan report does not include the post-plan reruns, which have their own reports. '
-         'Test names there open the same explanations.</p>' + table(["round", "run", "role", "built", "units"],
+         'Test names there open the same explanations. They show the engine\'s own verdicts; a D-77 verdict '
+         're-derived offline (H-30) is shown in this report only.</p>' + table(["round", "run", "role", "built", "units"],
                                                                      rrows)),
         ("tests", "Every test, per round and merged", '<p class="note">Every test this campaign ran, from the current '
          'attempt of each unit; click a test name for what it does, why, its pass rule and how it ran. Merged: '
@@ -591,6 +645,11 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
         ("gates", "Validity gates per unit", '<p class="note">The current attempt of every unit: %s. A unit that '
          'failed a blocking gate is invalid and is not scored; the gates it failed are named.</p>' % escape(
              ", ".join("%s %d" % kv for kv in sorted(counts.items())))
+         + ('<p class="note">Re-derived (H-30): %s. Rule: %s. The engine\'s status is kept beside it; the run '
+            'folders are unchanged.</p>' % (escape(", ".join("%s %s -> %s" % (u["unit"], u["engine_status"],
+                                                                                u["status"]) for u in current
+                                                             if u.get("rederived"))), escape(rederive_d77.RULE))
+            if any(u.get("rederived") for u in current) else "")
          + table(["round", "test", "system", "run", "attempt", "status", "gates failed"], grows)),
         ("cost", "Cost and price-performance", '<p class="note">On-demand list prices from each stack\'s environment '
          'file; hours from the first unit start to the last unit end of the round, its post-plans and validation '
@@ -609,9 +668,15 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                                                for x in nr])),
     ]
     data_out = {"tests_ran": ran, "per_test": data, "round_reports": reports, "not_run": nr,
-                "gates": {"counts": counts, "units": [{k: u[k] for k in ("round", "test", "system", "run", "status",
-                                                                            "current", "gates_failed")}
+                "gates": {"counts": counts, "units": [dict({k: u[k] for k in ("round", "test", "system", "run",
+                                                                            "status", "current", "gates_failed")},
+                                                            **({"engine_status": u["engine_status"],
+                                                                "rederived": "H-30"} if u.get("rederived") else {}))
                                                        for u in current]},
+                "rederived_h30": [{k: u["rederived"].get(k) for k in ("run", "unit", "engine_status", "status",
+                                                                     "engine_label", "label", "step_above",
+                                                                     "step_above_sample_p99_ms")}
+                                  for u in current if u.get("rederived")],
                 "cost": cost, "superseded": [{k: x.get(k) for k in ("round", "unit", "run", "status", "by", "why")}
                                              for x in superseded]}
     return {"head": secs_out, "tail": tail, "panels": "".join(panels), "data": rounded(data_out), "superseded": superseded,
@@ -681,7 +746,7 @@ def not_run_reason(tid, t, name, keep) -> str:
 def _panel(tid, title, us, purpose, method_text, mains) -> str:
     p = purpose or {}
     params = next((u["params"] for u in us if u["params"]), {})
-    rows = [[u["round"], NAME.get(u["system"], u["system"]), escape(u["run"]), status_span(u["status"]),
+    rows = [[u["round"], NAME.get(u["system"], u["system"]), escape(u["run"]), _ust(u),
              "a%s of %d" % (u["current"], len(u["attempts"])), escape(", ".join(u["gates_failed"])) or "-",
              '<a href="round-%s.html#t-%s" target="_blank" rel="noopener">round report</a>' % (
                  escape(u["main"] or u["run"]), escape(tid))]

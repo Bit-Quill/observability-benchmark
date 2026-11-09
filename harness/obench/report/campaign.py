@@ -137,7 +137,7 @@ def _unit_result(path: str, unit: str):
     return (json.load(open(rp)) if os.path.exists(rp) else None), att.get("status")
 
 
-def throughput_rows(post_paths: list) -> list:
+def throughput_rows(post_paths: list, rederived: dict | None = None) -> list:
     """One row per (round, system): the TC-CON-04 knee at its target, the first saturated step and reason, the
     secondary reading, the TC-HOLD-01 sustained rate and the TC-PEAK-01 peak (D-80 reruns). Every post path of a
     round is read in the order given; a unit in a later path (a rerun) replaces the earlier one."""
@@ -152,7 +152,11 @@ def throughput_rows(post_paths: list) -> list:
                 continue
             res, st = _unit_result(path, u)
             if res is not None:
-                found.setdefault((parts[0], parts[-1]), {})["-".join(parts[1:-1])] = (res, st, rid)
+                rd = (rederived or {}).get((rid, u))      # H-30: a D-77 verdict re-derived offline
+                found.setdefault((parts[0], parts[-1]), {})["-".join(parts[1:-1])] = (
+                    res, (rd["status"] if rd else st), rid)
+                if rd:
+                    found[(parts[0], parts[-1])].setdefault("_rd", {})["-".join(parts[1:-1])] = (st, rd)
     rows = []
     for (rnd, s), t in sorted(found.items()):
         if "TC-CON-04" not in t:
@@ -175,6 +179,10 @@ def throughput_rows(post_paths: list) -> list:
                      "hold_status": hst, "hold": h.get("label") or h.get("skipped"), "hold_run": hrid,
                      "peak_status": pst, "peak_rps": (p.get("peak") or {}).get("achieved_rps"),
                      "peak_stop": p.get("stop"), "peak_run": prid})
+        for tid, (eng, rd) in (t.get("_rd") or {}).items():
+            rows[-1].setdefault("rederived_h30", {})[tid] = {"engine_status": eng, "status": rd["status"],
+                                                             "engine_label": rd.get("engine_label"),
+                                                             "label": rd.get("label")}
     return rows
 
 
@@ -220,13 +228,19 @@ def answer_rows(paths: list) -> list:
 def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, name: str = "campaign",
                    post_paths: list | None = None, val_paths: list | None = None) -> str:
     runs = [run_summary(p) for p in run_paths]
-    tput = throughput_rows(post_paths or [])
     ans = answer_rows(list(run_paths) + list(val_paths or [])) if (post_paths or val_paths) else []
     reh = run_summary(rehearsal) if rehearsal else None
     mg = merge(runs)
     from . import campaign_tests
+    from .. import rederive_d77
     from .build import METHOD
-    ct = campaign_tests.build(run_paths, post_paths or [], val_paths or [], out_dir, method=METHOD)
+    # H-30: the D-77 verdicts judged again offline from the saved steps (main runs, then post-plans, in order)
+    ov = rederive_d77.rederive(list(run_paths) + list(post_paths or []))
+    ct = campaign_tests.build(run_paths, post_paths or [], val_paths or [], out_dir, method=METHOD, overlay=ov)
+    tput = throughput_rows(post_paths or [], rederive_d77.overlay_index(ov))
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "rederive-h30.json"), "w") as f:
+        json.dump(ov, f, indent=1, sort_keys=True, default=str)
     head = ["stack", "run", "round", "overall OS-OPT/CH [CI]", "OS-OPT ingest rows/s", "CH ingest rows/s",
             "loader setting", "OS service software", "invalid units"]
     secs = []
@@ -254,10 +268,15 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                          ["run", "round", "system", "unit status", "knee target p99 ms", "knee req/s", "knee step",
                           "first saturated", "saturation", "2 s secondary (not scored)", "hold", "peak req/s (OK)",
                           "peak stop"],
-                         [[escape(r["run"]), r["round"], r["system"], escape(str(r["status"])),
+                         [[escape(r["run"]), r["round"], r["system"], escape(str(r["status"])) + (
+                             " (re-derived (H-30); engine %s)" % escape(str(r["rederived_h30"]["TC-CON-04"]
+                                                                            ["engine_status"]))
+                             if "TC-CON-04" in (r.get("rederived_h30") or {}) else ""),
                            _f(r["target_p99_ms"], 0), _f(r["knee_rps"]), escape(str(r["knee_step"] or "-")),
                            escape("%s (%s req/s)" % (r["first_saturated"], _f(r["first_saturated_rps"])))
-                           if r["first_saturated"] else "-", escape(str(r["saturation"] or "-")),
+                           if r["first_saturated"] else "-", escape(str(((r.get("rederived_h30") or {}).get("TC-CON-04") or {}).get("label") or r["saturation"] or "-")) + (
+                               " (re-derived (H-30); engine: %s)" % escape(str(r["saturation"]))
+                               if "TC-CON-04" in (r.get("rederived_h30") or {}) else ""),
                            escape(str(r["secondary"] or "-")), escape("%s: %s" % (r["hold_status"], r["hold"])),
                            _f(r["peak_rps"]), escape(str(r["peak_stop"] or "-"))] for r in tput])
                      + ct["superseded_html"]))

@@ -167,7 +167,7 @@ function TestProgress({ id, cols, results, onPick, now }: { id: string; cols: Co
       const res = c.status === "done" ? unitResult(us[us.length - 1]) : null;
       const why = recs[0]?.cause || (["failed", "superseded", "stopped", "unknown"].includes(c.status) ? c.units.map((u) => u.error).filter(Boolean)[0] : null);
       const live = c.status === "running" && col.run?.current !== false ? col.job.current_detail : null;
-      const label = c.status === "np" ? "not in plan" : (c.status === "none" || c.status === "na") ? "pending (round not started)" : c.status;
+      const label = (c.status === "np" ? "not in plan" : (c.status === "none" || c.status === "na") ? "pending (round not started)" : c.status) + (c.rederived ? ` re-derived (H-30); engine: ${c.units.map((u) => u.engine).join(", ")}` : "");
       const sr = schedOf(col.job, id, side);
       const s0r = sr[0];
       const s1r = sr[sr.length - 1];
@@ -321,6 +321,8 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
       <KV rows={[["status", c.status === "superseded" && sup
           ? `superseded: rerun by the ${sup.decision || ""} post-plan ${sup.conductor_run}${sup.running ? " (running)" : ""}; this attempt (${c.units.map((u) => u.was).join(", ")}) does not count`
           : c.status],
+        ...(c.units.filter((u) => u.rederived).map((u) => [`re-derived (H-30) ${u.unit}`,
+          `${u.rederived.status}: ${u.rederived.label || "-"} (step above ${u.rederived.step_above || "-"}: p99 median ${num(u.rederived.step_above_p99_ms, 0)} ms of the samples ${(u.rederived.step_above_sample_p99_ms || []).map((x: number) => num(x, 0)).join(", ")} ms). Engine verdict: ${u.engine}, ${u.rederived.engine_label || "-"}. Judged again offline from the saved steps; the engine's result files are unchanged.`]) as [string, any][]),
         ["results", st.interim ? "interim, not final (the rounds are not all done)" : "final"],
         ["run", `${col.label}${col.sub ? " (" + col.sub + ")" : ""} on ${j.stack}, conductor run ${col.cr}${col.run?.steps_source ? "; steps from the " + col.run.steps_source : ""}`],
         ["started", startT ? <><T v={startT} />{startBasis}</> : "not started"], ["ended", endT ? <T v={endT} /> : (c.status === "running" ? "running" : "-")],

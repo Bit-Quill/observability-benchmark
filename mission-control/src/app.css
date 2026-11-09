@@ -87,6 +87,7 @@ body { font-variant-numeric: tabular-nums; }
 .c-failed, .c-invalid { background: #d91515; border-color: #d91515; }
 .c-earlier::after { content: ""; position: absolute; right: 0; top: 0; width: 4px; height: 4px; background: #d91515; }
 .c-superseded { background: #e9ebed; border-color: #b6bec9; color: #5f6b7a; font-size: 9px; line-height: 12px; text-align: center; }
+.c-rd { outline: 2px dashed #8d6605; outline-offset: -1px; color: #fff; font-size: 9px; line-height: 12px; text-align: center; }
 .c-running { background: #fff; border-color: #0972d3; }
 .c-running i { position: absolute; left: 0; bottom: 0; width: 100%; background: #0972d3; }
 .c-pending { background: #fff; }

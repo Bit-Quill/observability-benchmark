@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Doc, toDate, van } from "../data";
+import { Doc, num, toDate, van } from "../data";
 import { campaignTest, coverage, Sel, unitRan } from "./Panel";
 import { cellRecords, supText } from "./Failures";
 
-export type Cell = { status: string; steps: Doc[]; units: Doc[]; fill?: number; tip: string };
+export type Cell = { status: string; steps: Doc[]; units: Doc[]; fill?: number; tip: string; rederived?: boolean };
 // One matrix column pair (OS, CH): a job's conductor run. A tune job has one per trial slot.
 export type Col = { key: string; job: Doc; cr: string; label: string; title: string; steps: Doc[]; run: Doc; part?: Doc; sub?: string };
 
@@ -81,8 +81,10 @@ export function cellFor(col: Col, cols: Col[], test: string, side: "os" | "ch", 
     for (const u of s.units || []) {
       if (!(u.endsWith("-" + side) || u.endsWith("-both"))) continue;
       const r: Doc = us[u] || { status: "pending" };     // obench.campaign.status.unit_states, computed by the publisher
-      units.push({ unit: u, step: s, status: r.status, gates_failed: r.gates_failed, error: r.reason, since: r.since,
-        started_at: r.started_at, ended_at: r.ended_at, was: r.was, superseded_by: r.superseded_by });
+      // an offline re-derivation (H-30 overlay) of a D-77 verdict: shown instead of the engine's, which stays in `engine`
+      const rd: Doc | null = r.rederived && r.status !== "superseded" ? r.rederived : null;
+      units.push({ unit: u, step: s, status: rd ? rd.status : r.status, gates_failed: r.gates_failed, error: rd ? null : r.reason, since: r.since,
+        started_at: r.started_at, ended_at: r.ended_at, was: r.was, superseded_by: r.superseded_by, rederived: rd, engine: r.status });
     }
   }
   const pt: string[] | undefined = col.job.plan_tests;
@@ -122,9 +124,10 @@ export function cellFor(col: Col, cols: Col[], test: string, side: "os" | "ch", 
     (col.run?.steps_source && status !== "superseded" ? `\nsteps from the ${col.run.steps_source}` : "") +
     (sup?.earlier?.length ? `\nearlier post-plans: ${sup.earlier.join("; ")}` : "") +
     (t0 ? `\nstarted ${van(t0)}${t1 ? ", ended " + van(t1) : ""}${dur !== null ? `, ${dur.toFixed(1)} min` : ""}` : "") +
-    (fill !== undefined ? `\nprogress ~${Math.round(fill * 100)}% (elapsed vs the median duration of this test elsewhere)` : "") + (SKIP_REASON[test] && status === "skipped" ? "\n" + SKIP_REASON[test] : "");
+    (fill !== undefined ? `\nprogress ~${Math.round(fill * 100)}% (elapsed vs the median duration of this test elsewhere)` : "") + (SKIP_REASON[test] && status === "skipped" ? "\n" + SKIP_REASON[test] : "") +
+    units.filter((u) => u.rederived).map((u) => `\n${u.unit}: re-derived (H-30): ${u.rederived.status} (${u.rederived.label || "-"}; step above ${u.rederived.step_above || "-"}, p99 median ${num(u.rederived.step_above_p99_ms, 0)} ms of ${(u.rederived.step_above_sample_p99_ms || []).map((x: number) => num(x, 0)).join(", ")}); engine: ${u.engine} (${u.rederived.engine_label || "-"})`).join("");
   void s0;
-  return { status, steps, units, fill, tip };
+  return { status, steps, units, fill, tip, rederived: units.some((u) => u.rederived) };
 }
 
 export function Matrix({ cols, explain, results, sel, onPick }: { cols: Col[]; explain: Doc | null; results: Doc | null; sel: Sel | null; onPick: (s: Sel) => void }) {
@@ -167,10 +170,10 @@ export function Matrix({ cols, explain, results, sel, onPick }: { cols: Col[]; e
                 const isSel = sel?.kind === "unit" && sel.col === col.key && sel.test === t && sel.side === side;
                 return (
                   <td key={col.key + side}>
-                    <span className={`c c-${c.status}${isSel ? " c-sel" : ""}${earlier ? " c-earlier" : ""}`} title={c.tip}
+                    <span className={`c c-${c.status}${isSel ? " c-sel" : ""}${earlier ? " c-earlier" : ""}${c.rederived ? " c-rd" : ""}`} title={c.tip}
                       onClick={() => onPick({ kind: "unit", job: col.job.id, col: col.key, test: t, side, title: `${t} ${side.toUpperCase()} on ${col.label}` })}>
                       {c.status === "running" && <i style={{ height: `${Math.round(100 * (c.fill ?? 0.5))}%` }} />}
-                      {c.status === "failed" ? "x" : c.status === "superseded" ? "~" : c.status === "skipped" ? "-" : c.status === "stopped" ? "s" : c.status === "unknown" ? "?" : ""}
+                      {c.rederived ? "r" : c.status === "failed" ? "x" : c.status === "superseded" ? "~" : c.status === "skipped" ? "-" : c.status === "stopped" ? "s" : c.status === "unknown" ? "?" : ""}
                     </span>
                   </td>
                 );
@@ -188,6 +191,7 @@ export function Matrix({ cols, explain, results, sel, onPick }: { cols: Col[]; e
         <span><span className="c c-superseded">~</span> superseded: rerun by a later post-plan (decision on hover; does not count)</span>
         <span>main / D-80 = a round's main plan run and its post-plan run</span>
         <span><span className="c c-done c-earlier" /> corner dot: an earlier attempt failed (superseded; cause on hover)</span>
+        <span><span className="c c-done c-rd">r</span> re-derived (H-30): the D-77 verdict judged again offline from the saved steps; the engine's verdict on hover</span>
         <span>s0..s3 = tune trial slots (candidate pair on hover)</span>
       </div>
     </div>

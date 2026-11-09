@@ -109,21 +109,39 @@ def _bp(st: dict) -> dict:
                                       "client_cpu_pct") if st.get(k) is not None}}
 
 
+def _client_bad(s: dict, lateness_ms: float) -> bool:
+    return ((s.get("lag_p99_ms") or 0) >= lateness_ms and not _cap_full(s)) or \
+        (s.get("client_cpu_pct") or 0) >= CLIENT_CPU_LIMIT
+
+
 def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float, lateness_ms: float) -> dict:
-    """Saturation record for one sweep (steps with telemetry), relative to the step named `reading_step`."""
+    """Saturation record for one sweep (steps with telemetry), relative to the step named `reading_step`.
+    A step is judged from all its samples (first run and knee repeats) with stats.merge_samples, the rule the
+    sweep reading uses (H-30: judging the first sample alone of a step whose repeats broke the SLO called a
+    saturated system not saturated). The client is the limit when it was on most samples."""
+    from .stats import merge_samples
     base = sorted((s for s in steps if not s.get("repeat")), key=lambda s: s.get("offered_rps") or 0)
     if not base:
         return {"saturated": False, "label": "not saturated: no steps", "stop_reason": None}
+
+    def merged(name):
+        ss = [s for s in steps if s.get("step") == name]
+        m = merge_samples(ss)
+        m["_client_bad"] = sum(_client_bad(s, lateness_ms) for s in ss) * 2 > len(ss)
+        m["_client_healthy"] = sum((s.get("lag_p99_ms") or 0) < lateness_ms and
+                                   (s.get("client_cpu_pct") or 0) < CLIENT_CPU_LIMIT for s in ss) * 2 > len(ss)
+        return m
     cur = next((s for s in base if s["step"] == reading_step), None) if reading_step else None
     if cur is None:                      # no step met the target: the lowest step itself must show the limit
         above = base[0]
     else:
         higher = [s for s in base if (s.get("offered_rps") or 0) > (cur.get("offered_rps") or 0)]
         above = higher[0] if higher else None
+    cur = merged(cur["step"]) if cur is not None else None
+    above = merged(above["step"]) if above is not None else None
     if above is None:
         # D-76: the reading step itself had every in-flight slot taken with a healthy client: the system pushed back
-        if cur is not None and _cap_full(cur) and (cur.get("lag_p99_ms") or 0) < lateness_ms and \
-                (cur.get("client_cpu_pct") or 0) < CLIENT_CPU_LIMIT:
+        if cur is not None and _cap_full(cur) and cur["_client_healthy"]:
             return {"saturated": True, "label": "saturated: backpressure (cap full at the reading step)",
                     "stop_reason": "backpressure", "reading_step": reading_step, "step_above": None,
                     "reading_inflight_cap_hit": True, "backpressure": _bp(cur)}
@@ -149,11 +167,12 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
     cap_hit = _cap_full(above)
     if cap_hit:
         why.append("backpressure")
-    client_bad = ((above.get("lag_p99_ms") or 0) >= lateness_ms and not cap_hit) or \
-        (above.get("client_cpu_pct") or 0) >= CLIENT_CPU_LIMIT
+    client_bad = above["_client_bad"]
     rec = {"reading_step": reading_step, "step_above": above["step"], "stop_reason": ",".join(why) or "none",
            "step_above_lag_p99_ms": above.get("lag_p99_ms"), "step_above_sys_cpu_pct": above.get("sys_cpu_pct"),
-           "step_above_client_cpu_pct": above.get("client_cpu_pct"), "step_above_inflight_cap_hit": cap_hit}
+           "step_above_client_cpu_pct": above.get("client_cpu_pct"), "step_above_inflight_cap_hit": cap_hit,
+           "step_above_samples": above.get("samples"), "step_above_p99_ms": above.get("p99_ms"),
+           "step_above_sample_p99_ms": above.get("sample_p99_ms"), "rule": "median of all samples (H-30)"}
     if cap_hit:
         rec["backpressure"] = _bp(above)
     if client_bad:
