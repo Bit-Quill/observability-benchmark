@@ -26,7 +26,7 @@ AWS=(aws --region "$REGION"); [ -n "$PROFILE" ] && AWS+=(--profile "$PROFILE")
 STACK=obench-mc-$ID
 "${AWS[@]}" cloudformation update-stack --stack-name "$STACK" --use-previous-template --capabilities CAPABILITY_NAMED_IAM \
   --parameters "ParameterKey=AllowedCidrs,ParameterValue='$(IFS=,; echo "${CIDRS[*]}")'" ParameterKey=CampaignId,UsePreviousValue=true \
-  ParameterKey=Ttl,UsePreviousValue=true ParameterKey=BasicAuthUser,UsePreviousValue=true ParameterKey=RateLimit,UsePreviousValue=true \
+  ParameterKey=Ttl,UsePreviousValue=true ParameterKey=BasicAuthUser,UsePreviousValue=true ParameterKey=RateLimit,UsePreviousValue=true ParameterKey=ControlsEnabled,UsePreviousValue=true \
   > /dev/null 2> "${TMPDIR:-/tmp}/mc-allow.err" || grep -q "No updates are to be performed" "${TMPDIR:-/tmp}/mc-allow.err" \
   || { cat "${TMPDIR:-/tmp}/mc-allow.err" >&2; exit 1; }
 "${AWS[@]}" cloudformation wait stack-update-complete --stack-name "$STACK" 2> /dev/null || true
