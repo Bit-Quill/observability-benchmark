@@ -312,3 +312,26 @@ def test_params_not_known_to_the_engine_are_refused(monkeypatch):
     assert creq(m, dict(HOLD, params={"reason": "x", "extra": 1}))["statusCode"] == 400
     assert creq(m, dict(HOLD, target="quick@x"))["statusCode"] == 400
     assert not s3.put
+
+
+def test_mc_allow_update_stack_passes_every_template_parameter():
+    """deploy/mc-allow.sh updates the stack with --use-previous-template: a template parameter it does not name
+    falls back to its default (ControlsEnabled reset the run controls to false)."""
+    params = set(re.findall(r"^  (\w+):", _params_block(TPL.read_text()), re.M))
+    sh = (ROOT / "deploy" / "mc-allow.sh").read_text()
+    call = sh[sh.index("cloudformation update-stack"):sh.index("> /dev/null", sh.index("cloudformation update-stack"))]
+    named = set(re.findall(r"ParameterKey=(\w+),", call))
+    assert params and named == params, (sorted(params - named), sorted(named - params))
+    assert "ParameterKey=ControlsEnabled,UsePreviousValue=true" in call
+
+
+def _params_block(text: str) -> str:
+    """The top-level Parameters: section of a CloudFormation template, up to the next top-level key."""
+    lines = text.split("\n")
+    i = lines.index("Parameters:")
+    out = []
+    for ln in lines[i + 1:]:
+        if ln and not ln.startswith((" ", "#")):
+            break
+        out.append(ln)
+    return "\n".join(out)

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Answer check over every parameter set (TC-VAL-02), run read-only on a loaded M-core round after its throughput
+# tests and before its teardown (`obench run --plan plans/m-core-q-val12.yaml --round-index N --reuse-load
+# --results-from <round run>`). The TC-VAL-01 machinery over the 12 literal sets that the serial passes and the mixes
+# rotate through, not 3; no latency is scored.
+schema: obench-plan/1
+extends: m-core-q.yaml
+name: m-core-q-val12
+keep_tests: []
+tests:
+  - {id: TC-VAL-02, title: Answer check over every parameter set, type: validate, phase: validate, queries: set:q27,
+     params: {literal_sets: 12, timeout_s: 120, invariants: false, include_sql_variants: false}}

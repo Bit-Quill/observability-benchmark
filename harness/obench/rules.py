@@ -294,7 +294,40 @@ def _topn_error(cols, ro, rc, k):
             "os_rows": len(ro), "ch_rows": len(rc)}
 
 
+def _ts_key(v) -> str:
+    """A timestamp as a comparable string (ISO or space separated, with or without fraction and zone)."""
+    s = str(v).strip().replace("T", " ").rstrip("Z")
+    s = s.split("+")[0]
+    head, _, frac = s.partition(".")
+    return head + "." + (frac + "000000")[:6]
+
+
+def _project_compare(eq, cols, ro, rc):
+    """`compare` (a column list in the equivalence): the rows are compared on those columns only (a top-N of groups
+    with a free sample row: the group column and the ranking key), after the sample-row check: with `sample_time`,
+    every row's timestamp lies inside [`sample_t0`, `sample_t1`] (the query's window). -> (cols, ro, rc, reason)."""
+    cmp_ = eq.get("compare")
+    if not cmp_:
+        return cols, ro, rc, None
+    miss = [c for c in cmp_ if c not in cols]
+    if miss:
+        return cols, ro, rc, "compared columns missing: %s" % miss
+    tc = eq.get("sample_time")
+    if tc and tc in cols:                  # an answer without the sample row's columns has no sample row to check
+        j = cols.index(tc)
+        lo, hi = _ts_key(eq.get("sample_t0")), _ts_key(eq.get("sample_t1"))
+        for name, rows in (("os", ro), ("ch", rc)):
+            bad = [r[j] for r in rows if r[j] is None or not lo <= _ts_key(r[j]) <= hi]
+            if bad:
+                return cols, ro, rc, "%s: a sample row lies outside the window (%s)" % (name, bad[0])
+    ix = [cols.index(c) for c in cmp_]
+    return list(cmp_), [[r[i] for i in ix] for r in ro], [[r[i] for i in ix] for r in rc], None
+
+
 def _topn_ties(eq, cols, ro, rc, ref, pred):
+    cols, ro, rc, why = _project_compare(eq, cols, ro, rc)
+    if why:
+        return verdict("mismatch", "topn_ties", why)
     v = _topn_ties_exact(eq, cols, ro, rc, ref, pred)
     k = eq.get("key")
     # only a different selection (cut-off or rows above it) can come from the approximation; a missing column,
