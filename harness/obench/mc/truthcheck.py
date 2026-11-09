@@ -82,6 +82,13 @@ def compare(shown: dict, status: dict, state: dict, fetch_text=None, now=None) -
                                                     .replace("index.html", grp.group(1) + "/index.html"))) if grp else ""
                 if "QUICK MODE" not in (sub or ""):
                     out.append("report %s %s has no QUICK MODE stamp" % (rs.get("run"), tier))
+    for x in shown.get("explain_missing") or []:
+        out.append("EXPLANATION MISSING for %s in %s: no %s" % (x.get("test"), x.get("plan"),
+                                                               ", ".join(x.get("lacks") or [])))
+    es = shown.get("explain_state")
+    if isinstance(es, dict) and not es.get("ok"):
+        # the explanations document itself: empty or not uploaded leaves every test panel without its text
+        out.append("EXPLANATION MISSING: api/%s/explain is %s" % (shown.get("campaign"), es.get("why") or "not published"))
     for jid in shown.get("no_unit_data") or []:
         out.append("NO UNIT DATA for %s: the dashboard has no unit for a job that is running or done" % jid)
     sj = {j["id"]: j for j in status.get("jobs") or []}
@@ -179,7 +186,7 @@ def check(bindings, url, sid, region, out, user="obench", pw=None):
             # a difference seen for the first time, within one engine poll interval of a fresh publish, can be the
             # normal publisher lag; seen again (or after a failed check) it is a mismatch
             # missing unit data is never publisher lag: it is a mismatch at once
-            hard = [x for x in diffs if x.startswith(("NO UNIT DATA", "report "))]
+            hard = [x for x in diffs if x.startswith(("NO UNIT DATA", "report ", "EXPLANATION MISSING"))]
             if diffs and not hard and age < poll and not prev.get("pending") and prev.get("ok") is not False:
                 rec.update(ok=True, pending=diffs, note="difference within one poll interval; checked again")
             else:

@@ -670,6 +670,7 @@ def test_no_unit_data_waits_two_results_polls_after_a_round_starts():
 def test_the_engines_current_step_runs_before_its_first_archived_unit_start(tmp_path):
     """t0-r1 at 20:45Z: the engine's conductor is in r1-TC-ING-01 (the load), the archive has the step but no
     unit_start yet; the matrix showed the load pending."""
+    NOW = time.time()          # the publisher reads the live clock: a module-level NOW ages with the suite's run time
     b = mcore_home(tmp_path)
     p = P.Publisher(str(b), None, str(tmp_path / "out"))
     p.results = {"hv1c": {"at": NOW, "crun": {"t0-r1": ["hv1c-t0-r1-a5"]}, "runs": {"hv1c-t0-r1-a5": {"job": "t0-r1"}},

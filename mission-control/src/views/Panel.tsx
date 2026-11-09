@@ -3,6 +3,7 @@ import ExpandableSection from "@cloudscape-design/components/expandable-section"
 import { Doc, EXPECTED, num, toDate, utc, van } from "../data";
 import { cellFor, Col, typicalDuration } from "./Matrix";
 import { Fence, Md } from "./Md";
+import { Attempts, cellRecords, JobFailures } from "./Failures";
 
 export type Sel = { kind: "unit" | "test" | "job"; job?: string; col?: string; test?: string; side?: "os" | "ch"; title: string };
 
@@ -120,27 +121,86 @@ export function campaignTest(explain: Doc | null, id: string): { plan: Doc; test
   return ((explain?.campaign_plans || []) as Doc[]).filter((p) => p.tests?.[id]).map((p) => ({ plan: p, test: p.tests[id] }));
 }
 
-function TestPanel({ id, explain, camp, ran }: { id: string; explain: Doc | null; camp: Doc | null; ran?: string[] | null }) {
+// The headline result of one archived unit (results.json units): the reading the test produces.
+export function unitResult(u: Doc | undefined): string | null {
+  if (!u) return null;
+  if (u.headline) return u.headline;
+  if (u.ingest) return `${num(u.ingest.rows)} rows at ${num(u.ingest.rows_per_s)} rows/s in ${num(u.ingest.seconds, 0)} s`;
+  if (u.validation) return `answers: ${Object.entries(u.validation.counts || {}).map(([k, v]) => `${v} ${k}`).join(", ")}`;
+  const q = Object.values((u.queries || {}) as Doc) as Doc[];
+  if (q.length) {
+    const p50 = q.map((x) => x.p50).filter((x) => x > 0);
+    const gm = p50.length ? Math.exp(p50.reduce((a, x) => a + Math.log(x), 0) / p50.length) : null;
+    const ns = [...new Set(q.map((x) => x.n).filter((x) => x != null))];
+    const hasP90 = q.some((x) => x.p90 != null);
+    const worst = (k: string) => Math.max(...q.map((x) => x[k]).filter((x) => x != null));
+    return `${q.length} queries, n=${ns.join("/") || "-"} each: geomean p50 ${num(gm, 1)} ms${hasP90 ? `, slowest p90 ${num(worst("p90"), 1)} ms` : ""}${q.some((x) => x.p99 != null) ? `, slowest p99 ${num(worst("p99"), 1)} ms${ns.length && Math.min(...(ns as number[])) < 100 ? " (~max)" : ""}` : ""}`;
+  }
+  return u.status ? `result ${u.status}` : null;
+}
+
+// Progress and results of one test in every run of the campaign's current work, per round (job) and system.
+function TestProgress({ id, cols, results, onPick, now }: { id: string; cols: Col[]; results: Doc | null; onPick?: (s: Sel) => void; now: number }) {
+  const rows: JSX.Element[] = [];
+  for (const col of cols) {
+    for (const side of ["os", "ch"] as const) {
+      const c = cellFor(col, cols, id, side, now);
+      if (c.status === "none" || c.status === "na") continue;
+      const st = results?.stacks?.[col.part?.stack_run || col.job.stack] || {};
+      const us: Doc[] = (st.units || []).filter((u: Doc) => u.crun === col.cr && u.test === id && (u.side === side || u.side === "both"));
+      const recs = cellRecords(results, col.job.id, id, side).filter((r) => r.conductor_run === col.cr);
+      const res = c.status === "done" ? unitResult(us[us.length - 1]) : null;
+      const why = recs[0]?.cause || (["failed", "superseded", "stopped", "unknown"].includes(c.status) ? c.units.map((u) => u.error).filter(Boolean)[0] : null);
+      const live = c.status === "running" && col.run?.current !== false ? col.job.current_detail : null;
+      const label = c.status === "np" ? "not in plan" : c.status;
+      rows.push(
+        <tr key={col.key + side} className="clk" onClick={() => c.status !== "np" && onPick?.({ kind: "unit", job: col.job.id, col: col.key, test: id, side, title: `${id} ${side.toUpperCase()} on ${col.label}` })}>
+          <td>{col.label}{col.sub ? " " + col.sub : ""}</td><td>{side.toUpperCase()}</td>
+          <td><span className={`c c-${c.status}`} /> {label}{st.interim && c.status === "done" ? " (interim)" : ""}</td>
+          <td>{res || live || (why ? String(why).slice(0, 300) : "")}</td>
+        </tr>);
+    }
+  }
+  if (!rows.length) return <div className="k">No run of this campaign has this test yet.</div>;
+  return (
+    <table className="qt tp"><thead><tr><th>round / run</th><th>system</th><th>state</th><th>result, live step or cause</th></tr></thead>
+      <tbody>{rows}</tbody></table>
+  );
+}
+
+function TestPanel({ id, explain, camp, ran, cols, results, onPick, now }: { id: string; explain: Doc | null; camp: Doc | null; ran?: string[] | null; cols?: Col[]; results?: Doc | null; onPick?: (s: Sel) => void; now?: number }) {
   const t = explain?.tests?.[id];
   const tp = explain?.test_plan?.[id];
+  const pu: Doc | undefined = explain?.purpose?.[id];
   const code = explain?.code?.[t?.type] || null;
   const commit = (camp?.jobs || []).map((j: Doc) => j.code_commit).find(Boolean);
-  if (!t && !tp) return <div>No explanation published for {id}.</div>;
   const conds: Doc[] = t?.conditions || [];
   const mine = campaignTest(explain, id);
   const cpt = mine[0]?.test || null;
   const cov = coverage(cpt, ran ?? null);
   const qs: string[] = cpt ? (ran ? (cpt.queries_planned as string[]).filter((q) => ran.includes(q)) : cpt.queries_run) : (t?.queries || []);
+  const missing = ((explain?.missing || []) as Doc[]).filter((m) => m.test === id);
+  const jobsOf = (plan: Doc) => ((camp?.jobs || []) as Doc[]).filter((j) => (plan.jobs || []).includes(j.id));
   return (
     <div>
-      <KV rows={[["test", `${id} ${t?.title || tp?.test || ""}`],
+      <div className="sec">What it does</div>
+      {pu?.what ? <div>{pu.what}</div> : <div className="warn">No plain description for {id} in docs/test-purpose.md (the truth check reports it).</div>}
+      {tp?.procedure && <div className="k" style={{ marginTop: 2 }}>Procedure: <Md text={tp.procedure} /></div>}
+      {!explain && <div className="k">Explanations are loading.</div>}
+      <div className="sec">Why it's needed</div>
+      {pu?.why ? <div>{pu.why}</div> : <div className="warn">No reason recorded for {id}.</div>}
+      {pu?.pass && <div><b>Pass:</b> {pu.pass}{(pu.pass_gates || []).length ? <ul className="md-ul">{pu.pass_gates.map((g: Doc) => <li key={g.id}>{g.id}{g.title ? " " + g.title : ""}: {g.meaning || "-"}</li>)}</ul> : null}</div>}
+      {missing.length > 0 && <div className="warn">Explanation incomplete: {missing.map((m) => `${m.plan} lacks ${m.lacks.join(", ")}`).join("; ")}</div>}
+      <KV rows={[["test", `${id} ${t?.title || tp?.test || cpt?.title || ""}`],
         ["what it measures", tp ? <Md text={tp.metrics} /> : undefined],
         ["type / phase", t ? `${t.type} / ${t.phase}` : cpt ? `${cpt.type} / ${cpt.phase || "-"}` : undefined],
         ["code", code ? `${code.path}:${code.line} (${code.function})${commit ? " at commit " + commit : ""}` : undefined],
         ["expected", id === "TC-SER-03" ? EXPECTED.cold : undefined]]} />
-      <div className="sec">Conditions in campaign {explain?.campaign || ""}</div>
+      <div className="sec">How it runs in campaign {explain?.campaign || ""}</div>
       {mine.length ? <ul className="md-ul">{mine.map(({ plan, test }) => (
-        <li key={plan.file}><b>{plan.name}</b> ({plan.file}){plan.tuning ? `, tuning ${plan.tuning}` : ""}{plan.rounds ? `, ${plan.rounds} round${plan.rounds > 1 ? "s" : ""}` : ""}
+        <li key={plan.file}><b>{plan.name}</b> ({plan.file}){plan.role ? `, ${plan.role === "post-plan" ? "post-plan after the main plan" : "main plan"}` : ""}{plan.jobs?.length ? ` of ${plan.jobs.join(", ")}` : ""}{plan.decisions?.length ? `, decisions ${plan.decisions.join(", ")}` : ""}{plan.tuning ? `, tuning ${plan.tuning}` : ""}{plan.rounds ? `, ${plan.rounds} round${plan.rounds > 1 ? "s" : ""}` : ""}
+          {jobsOf(plan).some((j) => j.scored === false) ? <span className="warn"> not scored ({jobsOf(plan).filter((j) => j.scored === false).map((j) => j.id).join(", ")})</span> : jobsOf(plan).length ? <span className="k"> scored</span> : null}
+          {plan.header ? <div className="k">{plan.header}</div> : null}
           {test.quick_na ? <div className="warn">not applicable here: {test.quick_na}</div> : null}
           {(plan.tiers?.length ? plan.tiers : [plan.tier]).map((tier: string) => (
             <div key={tier}>tier <b>{tier}</b>: parameters <code className="ic">{JSON.stringify(tierParams(test.params, tier))}</code>
@@ -148,6 +208,8 @@ function TestPanel({ id, explain, camp, ran }: { id: string; explain: Doc | null
           {plan.budget_factor ? <div className="k">a unit that runs longer than {plan.budget_factor} x its budget_s fails and the run continues</div> : null}
         </li>))}</ul>
         : <div className="k">This test is not in the campaign's plans.</div>}
+      {cols && <><div className="sec">Progress and results per round</div>
+        <TestProgress id={id} cols={cols} results={results || null} onPick={onPick} now={now || Date.now()} /></>}
       <div className="sec">Queries: {cov.text}{ran ? " (this unit's result)" : ""}</div>
       {cov.lines.length > 0 && <ul className="md-ul">{cov.lines.map((l) => <li key={l}>{l}</li>)}</ul>}
       <ExpandableSection variant="footer" headerText={`In the full plan (T0, T1, trials, post-plan)`}>
@@ -174,6 +236,34 @@ function TestPanel({ id, explain, camp, ran }: { id: string; explain: Doc | null
         <div className="k">Sample rows: {explain?.samples?.status || "pending data regeneration"}.</div>
       </ExpandableSection>
     </div>
+  );
+}
+
+// The percentiles a unit's result actually has (a serial result: p50/p90/p99, no p95), in order.
+export function percentileCols(queries: Doc): string[] {
+  const has = new Set<string>();
+  for (const v of Object.values(queries || {})) for (const k of ["p90", "p95", "p99"]) if ((v as Doc)?.[k] !== undefined && (v as Doc)[k] !== null) has.add(k);
+  return ["p90", "p95", "p99"].filter((k) => has.has(k));
+}
+
+// p99 over fewer than 100 samples is about the largest sample: say so in the header.
+export function pctLabel(k: string, n: number | null): string {
+  return k === "p99" && n !== null && n < 100 ? `p99 (n=${n}, ~max)` : k;
+}
+
+export function QueryTable({ queries, other, side }: { queries: Doc; other: Doc; side: string }) {
+  const cols = percentileCols(queries);
+  const ns = [...new Set(Object.values(queries).map((v) => (v as Doc).n).filter((x) => x !== undefined && x !== null))] as number[];
+  const n = ns.length === 1 ? ns[0] : ns.length ? Math.min(...ns) : null;
+  return (
+    <table className="qt" style={{ marginTop: 4 }}>
+      <thead><tr><th>query</th><th>n</th><th>{side} p50</th>{cols.map((k) => <th key={k} title={k === "p99" && n !== null && n < 100 ? "fewer than 100 samples: p99 is about the largest sample" : ""}>{pctLabel(k, n)}</th>)}<th>other p50</th><th>ratio OS/CH</th></tr></thead>
+      <tbody>{Object.entries(queries).sort((a, b) => a[0].localeCompare(b[0], "en", { numeric: true })).map(([q, v]: [string, any]) => {
+        const o = other[q];
+        const os = side === "os" ? v.p50 : o?.p50, ch = side === "ch" ? v.p50 : o?.p50;
+        return <tr key={q}><td>{q}</td><td>{v.n ?? "-"}</td><td>{num(v.p50, 1)}</td>{cols.map((k) => <td key={k}>{num(v[k], 1)}</td>)}<td>{num(o?.p50, 1)}</td><td>{os && ch ? `${num(os / ch, 2)}x` : "-"}</td></tr>;
+      })}</tbody>
+    </table>
   );
 }
 
@@ -205,14 +295,20 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
   const docs: [number, number | null][] = ld?.os_docs || [];
   const r = rate(docs);
   const isLoad = sel.test === "TC-ING-01";
+  const sup = c.units.find((u) => u.superseded_by)?.superseded_by;
   return (
     <div>
-      <KV rows={[["status", c.status + (st.interim ? " (interim, not final)" : "")], ["run", `${col.label} on ${j.stack}, conductor run ${col.cr}`],
+      <KV rows={[["status", c.status === "superseded" && sup
+          ? `superseded: rerun by the ${sup.decision || ""} post-plan ${sup.conductor_run}${sup.running ? " (running)" : ""}; this attempt (${c.units.map((u) => u.was).join(", ")}) does not count`
+          : c.status],
+        ["results", st.interim ? "interim, not final (the rounds are not all done)" : "final"],
+        ["run", `${col.label}${col.sub ? " (" + col.sub + ")" : ""} on ${j.stack}, conductor run ${col.cr}${col.run?.steps_source ? "; steps from the " + col.run.steps_source : ""}`],
         ["started", startT ? <><T v={startT} />{startBasis}</> : "not started"], ["ended", endT ? <T v={endT} /> : (c.status === "running" ? "running" : "-")],
         ["duration", el !== null ? `${el.toFixed(1)} min${typ ? ` (median of this test elsewhere ${(typ / 60000).toFixed(1)} min)` : ""}` : "-"],
         ["remaining", c.status === "running" && !isLoad && typ && el !== null ? `${Math.max(0, typ / 60000 - el).toFixed(1)} min, basis: median duration of this test on the other runs` : undefined],
         ["attempts", res.map((u) => `${u.attempt} ${u.status}`).join(", ") || "none archived yet"]]} />
       {col.part && c.status === "running" && <PartProgress p={col.part} now={now} />}
+      {!col.part && c.status === "running" && col.run?.current !== false && j.current_detail && <div className="box"><div className="sec">Now (engine progress, interim)</div><div className="mono">{j.current_detail}</div></div>}
       {isLoad && c.status === "running" && !col.part && (
         <div className="box">
           <div className="sec">Load in progress (OpenSearch loads first, then ClickHouse)</div>
@@ -225,21 +321,13 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
           <div className="k">ClickHouse rows are counted at unit end: the loader writes per-file results then.</div>
         </div>
       )}
+      <Attempts results={results} job={j.id} test={sel.test!} side={sel.side!} current={{ cr: col.cr, status: c.status, label: col.sub || col.label }} />
       <div className="sec">Units and gates</div>
       {c.units.map((u) => (
-        <div key={u.unit} className="mono">{u.unit}: {u.status}{u.since && ["stopped", "unknown"].includes(u.status) ? ` since ${van(u.since)}` : ""}{u.gates_failed?.length ? ` | gates failed: ${u.gates_failed.join(", ")}` : u.status === "done" ? " | gates ok" : ""}{u.error ? ` | ${u.error}` : ""}
+        <div key={u.unit} className="mono">{u.unit}: {u.status === "superseded" ? `superseded (was ${u.was})` : u.status}{u.since && ["stopped", "unknown"].includes(u.status) ? ` since ${van(u.since)}` : ""}{u.gates_failed?.length ? ` | gates failed: ${u.gates_failed.join(", ")}` : u.status === "done" || u.was === "done" ? " | gates ok" : ""}{u.error ? ` | ${u.error}` : ""}
           {"\n"}evidence: runs/{j.stack}/conductor/{col.cr}/{u.unit}/a1/gates.json</div>
       ))}
-      {latest?.queries && (
-        <table className="qt" style={{ marginTop: 4 }}>
-          <thead><tr><th>query</th><th>{sel.side} p50</th><th>p95</th><th>p99</th><th>other p50</th><th>ratio OS/CH</th></tr></thead>
-          <tbody>{Object.entries(latest.queries).sort((a, b) => a[0].localeCompare(b[0], "en", { numeric: true })).map(([q, v]: [string, any]) => {
-            const o = otherQ[q];
-            const os = sel.side === "os" ? v.p50 : o?.p50, ch = sel.side === "ch" ? v.p50 : o?.p50;
-            return <tr key={q}><td>{q}</td><td>{num(v.p50, 1)}</td><td>{num(v.p95, 1)}</td><td>{num(v.p99, 1)}</td><td>{num(o?.p50, 1)}</td><td>{os && ch ? `${num(os / ch, 2)}x` : "-"}</td></tr>;
-          })}</tbody>
-        </table>
-      )}
+      {latest?.queries && <QueryTable queries={latest.queries} other={otherQ} side={sel.side!} />}
       {latest?.ingest && (
         <table className="qt" style={{ marginTop: 4 }}>
           <thead><tr><th>target</th><th>rows</th><th>rows/s</th><th>s</th><th>errors</th><th>in flight</th></tr></thead>
@@ -252,7 +340,7 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
   );
 }
 
-function JobPanel({ id, camp, loading }: { id: string; camp: Doc | null; loading: Doc | null }) {
+function JobPanel({ id, camp, loading, results }: { id: string; camp: Doc | null; loading: Doc | null; results: Doc | null }) {
   const j: Doc | undefined = (camp?.jobs || []).find((x: Doc) => x.id === id);
   if (!j) return <div>Job not found.</div>;
   const g = j.guards || {};
@@ -280,6 +368,7 @@ function JobPanel({ id, camp, loading }: { id: string; camp: Doc | null; loading
         ["AZ ID", j.az_id], ["ClickHouse tag", j.ch_tag], ["loader", j.loader_setting ? JSON.stringify(j.loader_setting) : undefined],
         ["code commit / tree", `${j.code_commit || "-"} / ${(j.code_hash || "-").slice(0, 16)}`], ["dataset manifest", (j.manifest_sha256 || "").slice(0, 16)]]} />
       {ld && <div style={{ marginTop: 4 }}><span className="k">OpenSearch documents</span> <Spark pts={ld.os_docs || []} /></div>}
+      <JobFailures results={results} job={id} />
       <div className="sec">Phase history</div>
       <div className="mono">{(j.history || []).slice().reverse().map((h: Doc) => `${van(h.t)}  ${h.from} -> ${h.to}  ${h.note || ""}`).join("\n")}</div>
     </div>
@@ -293,10 +382,10 @@ export function unitRan(results: Doc | null, col: Col | undefined, test: string,
   return u.length ? (u[u.length - 1].query_ids as string[]) : null;
 }
 
-export function Panel({ sel, cols, camp, results, explain, loading, now }: { sel: Sel | null; cols: Col[]; camp: Doc | null; results: Doc | null; explain: Doc | null; loading: Doc | null; now: number }) {
+export function Panel({ sel, cols, camp, results, explain, loading, now, onPick }: { sel: Sel | null; cols: Col[]; camp: Doc | null; results: Doc | null; explain: Doc | null; loading: Doc | null; now: number; onPick?: (s: Sel) => void }) {
   if (!sel) return <div>Click a job row, a matrix cell or a test name.</div>;
-  if (sel.kind === "test") return <TestPanel id={sel.test!} explain={explain} camp={camp} />;
-  if (sel.kind === "job") return <JobPanel id={sel.job!} camp={camp} loading={loading} />;
+  if (sel.kind === "test") return <TestPanel id={sel.test!} explain={explain} camp={camp} cols={cols} results={results} onPick={onPick} now={now} />;
+  if (sel.kind === "job") return <JobPanel id={sel.job!} camp={camp} loading={loading} results={results} />;
   const ran = unitRan(results, cols.find((c) => c.key === sel.col), sel.test!, sel.side!);
   const cov = coverage(campaignTest(explain, sel.test!)[0]?.test || null, ran);
   return (
