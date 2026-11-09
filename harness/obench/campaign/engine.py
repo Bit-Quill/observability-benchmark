@@ -96,6 +96,10 @@ class Engine:
             st = {"campaign": self.spec.name, "created": iso(), "jobs": {}, "events": [], "signals": {},
                   "frozen": {}, "stacks": {}, "event_seq": 0}
         st["spec_hash"] = self.spec.hash
+        # D-83: loader settings frozen by another campaign's sweep, carried in the spec (`frozen`, with the source
+        # named in each entry's evidence); a job's loader_from may name them. A setting frozen here wins.
+        for k, v in (self.spec.doc.get("frozen") or {}).items():
+            st.setdefault("frozen", {}).setdefault(k, dict(v, inherited=True))
         for j in self.spec.jobs:
             st["jobs"].setdefault(j.id, {"phase": "pending", "kind": j.kind, "stack": j.stack, "history": [],
                                          "retries": 0, "resumes": 0})
@@ -1677,15 +1681,19 @@ class Engine:
         dst = "%s%s/" % (self.bind["mirror"], run)
         prof = ("--profile %s" % a["profile"]) if a.get("profile") else ""
         rec = self.home / "stacks" / run
-        cmd = "aws %s s3 sync %s %s --only-show-errors && aws s3 sync %s %srecords/ --only-show-errors " \
+        # the pre-built OS-OPT bulk bodies under runs/<stack>/prebuilt/ are load inputs (tens of GB), not results:
+        # never copied (D-83, the controller's disk filled with them)
+        ex = ARCHIVE_EXCLUDE
+        cmd = "aws %s s3 sync %s %s --only-show-errors %s && aws s3 sync %s %srecords/ --only-show-errors " \
               "--exclude '*' --include 'record-*.json' --include 'sweep/*' --include 'env.json'" % (
-                  prof, src, dst, rec, dst)
+                  prof, src, dst, ex, rec, dst)
         if a.get("profile"):
-            # cross account: read with the account's role into a local copy, then upload with the home role
+            # cross account: read with the account's role into a local copy, upload with the home role, then remove
+            # the local copy (it is a staging area, not a result store)
             tmp = self.home / "mirror" / run
-            cmd = "mkdir -p %s && aws %s s3 sync %s %s --only-show-errors && aws s3 sync %s %s --only-show-errors " \
-                  "&& aws s3 sync %s %srecords/ --only-show-errors --exclude '*' --include 'record-*.json' " \
-                  "--include 'sweep/*'" % (tmp, prof, src, tmp, tmp, dst, rec, dst)
+            cmd = "mkdir -p %s && aws %s s3 sync %s %s --only-show-errors %s && aws s3 sync %s %s --only-show-errors " \
+                  "%s && aws s3 sync %s %srecords/ --only-show-errors --exclude '*' --include 'record-*.json' " \
+                  "--include 'sweep/*' && rm -r %s" % (tmp, prof, src, tmp, ex, tmp, dst, ex, rec, dst, tmp)
         return self.bg("archive-%s-%s" % (run, job.id), cmd)
 
     # ------------------------------------------------------------------ publish
@@ -1727,6 +1735,7 @@ def summarize_conductor(st: dict) -> dict:
             "first_start": min((s["started"] for s in steps if s.get("started")), default=None)}
 
 
+ARCHIVE_EXCLUDE = "--exclude '*/prebuilt/*' --exclude 'prebuilt/*'"
 INTRA_OPTS = ("-i /opt/obench/keys/intra -o StrictHostKeyChecking=accept-new "
               "-o UserKnownHostsFile=/opt/obench/keys/known_hosts -o ConnectTimeout=10")
 

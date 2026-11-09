@@ -76,16 +76,18 @@ def load_spec(path: str) -> Spec:
     ids = [j.id for j in jobs]
     if len(set(ids)) != len(ids):
         raise ValueError("duplicate job ids")
+    frozen = set((doc.get("frozen") or {}).keys())
     for j in jobs:
         for d in j.needs + j.run_needs + j.loader_from:
-            if d not in ids:
+            if d not in ids and not (d in j.loader_from and d in frozen):
                 raise ValueError("job %s depends on unknown job %s" % (j.id, d))
     _acyclic(jobs)
     return Spec(path=path, hash=hashlib.sha256(raw).hexdigest(), doc=doc, jobs=jobs)
 
 
 def _acyclic(jobs):
-    deps = {j.id: set(j.needs + j.run_needs + j.loader_from) for j in jobs}
+    ids = {j.id for j in jobs}
+    deps = {j.id: {d for d in j.needs + j.run_needs + j.loader_from if d in ids} for j in jobs}
     seen, stack = set(), set()
 
     def visit(n):

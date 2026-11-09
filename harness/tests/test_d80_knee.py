@@ -62,7 +62,9 @@ def test_the_override_applies_to_tc_con_04_on_the_q_mix_only():
     assert {t.id: t.params.get("knee_p99_ms") for t in d80.tests} == {"TC-CON-04": 5000, "TC-HOLD-01": None,
                                                                        "TC-PEAK-01": None}
     full, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", "headline-T0.yaml"))
-    assert not any(t.params.get("knee_p99_ms") for t in full.tests)
+    assert [t.id for t in full.tests if t.params.get("knee_p99_ms")] == ["TC-CON-04"]     # the full plan too (D-80)
+    by = {t.id: t for t in full.tests}
+    assert by["TC-CON-04"].params["mix"] == "M-Q" and by["TC-VAL-02"].params["literal_sets"] == 12   # D-81
 
 
 def test_replay_finds_a_5_s_knee_between_the_10_and_20_req_s_steps(monkeypatch):

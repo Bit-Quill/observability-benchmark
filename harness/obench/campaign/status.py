@@ -58,8 +58,9 @@ def job_view(j, spec_doc=None) -> dict:
     """The fields of a spec job the ETA needs, from a spec Job object or a spec job dict."""
     g = (lambda k, d=None: getattr(j, k, d)) if not isinstance(j, dict) else (lambda k, d=None: j.get(k, d))
     params = g("params") or {}
-    deps = list(g("needs") or []) + list(g("run_needs") or []) + list(g("loader_from") or []) + \
-        list(params.get("start_after_terminal") or [])
+    inherited = set(((spec_doc or {}).get("frozen") or {}).keys())    # D-83: settings carried in the spec, no job
+    deps = list(g("needs") or []) + list(g("run_needs") or []) + \
+        [d for d in (g("loader_from") or []) if d not in inherited] + list(params.get("start_after_terminal") or [])
     kind = g("kind")
     opted_out = isinstance(j, dict) and "post_plan" in j and j["post_plan"] is None    # a job's `post_plan: null`
     pp = None if opted_out else (g("post_plan") or params.get("post_plan") or (spec_doc or {}).get("post_plan"))
