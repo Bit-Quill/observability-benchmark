@@ -3,7 +3,7 @@ import ExpandableSection from "@cloudscape-design/components/expandable-section"
 import { Doc, EXPECTED, num, toDate, utc, van } from "../data";
 import { cellFor, Col, typicalDuration } from "./Matrix";
 import { Fence, Md } from "./Md";
-import { Attempts, JobFailures } from "./Failures";
+import { Attempts, cellRecords, JobFailures } from "./Failures";
 
 export type Sel = { kind: "unit" | "test" | "job"; job?: string; col?: string; test?: string; side?: "os" | "ch"; title: string };
 
@@ -121,27 +121,86 @@ export function campaignTest(explain: Doc | null, id: string): { plan: Doc; test
   return ((explain?.campaign_plans || []) as Doc[]).filter((p) => p.tests?.[id]).map((p) => ({ plan: p, test: p.tests[id] }));
 }
 
-function TestPanel({ id, explain, camp, ran }: { id: string; explain: Doc | null; camp: Doc | null; ran?: string[] | null }) {
+// The headline result of one archived unit (results.json units): the reading the test produces.
+export function unitResult(u: Doc | undefined): string | null {
+  if (!u) return null;
+  if (u.headline) return u.headline;
+  if (u.ingest) return `${num(u.ingest.rows)} rows at ${num(u.ingest.rows_per_s)} rows/s in ${num(u.ingest.seconds, 0)} s`;
+  if (u.validation) return `answers: ${Object.entries(u.validation.counts || {}).map(([k, v]) => `${v} ${k}`).join(", ")}`;
+  const q = Object.values((u.queries || {}) as Doc) as Doc[];
+  if (q.length) {
+    const p50 = q.map((x) => x.p50).filter((x) => x > 0);
+    const gm = p50.length ? Math.exp(p50.reduce((a, x) => a + Math.log(x), 0) / p50.length) : null;
+    const ns = [...new Set(q.map((x) => x.n).filter((x) => x != null))];
+    const hasP90 = q.some((x) => x.p90 != null);
+    const worst = (k: string) => Math.max(...q.map((x) => x[k]).filter((x) => x != null));
+    return `${q.length} queries, n=${ns.join("/") || "-"} each: geomean p50 ${num(gm, 1)} ms${hasP90 ? `, slowest p90 ${num(worst("p90"), 1)} ms` : ""}${q.some((x) => x.p99 != null) ? `, slowest p99 ${num(worst("p99"), 1)} ms${ns.length && Math.min(...(ns as number[])) < 100 ? " (~max)" : ""}` : ""}`;
+  }
+  return u.status ? `result ${u.status}` : null;
+}
+
+// Progress and results of one test in every run of the campaign's current work, per round (job) and system.
+function TestProgress({ id, cols, results, onPick, now }: { id: string; cols: Col[]; results: Doc | null; onPick?: (s: Sel) => void; now: number }) {
+  const rows: JSX.Element[] = [];
+  for (const col of cols) {
+    for (const side of ["os", "ch"] as const) {
+      const c = cellFor(col, cols, id, side, now);
+      if (c.status === "none" || c.status === "na") continue;
+      const st = results?.stacks?.[col.part?.stack_run || col.job.stack] || {};
+      const us: Doc[] = (st.units || []).filter((u: Doc) => u.crun === col.cr && u.test === id && (u.side === side || u.side === "both"));
+      const recs = cellRecords(results, col.job.id, id, side).filter((r) => r.conductor_run === col.cr);
+      const res = c.status === "done" ? unitResult(us[us.length - 1]) : null;
+      const why = recs[0]?.cause || (["failed", "superseded", "stopped", "unknown"].includes(c.status) ? c.units.map((u) => u.error).filter(Boolean)[0] : null);
+      const live = c.status === "running" && col.run?.current !== false ? col.job.current_detail : null;
+      const label = c.status === "np" ? "not in plan" : c.status;
+      rows.push(
+        <tr key={col.key + side} className="clk" onClick={() => c.status !== "np" && onPick?.({ kind: "unit", job: col.job.id, col: col.key, test: id, side, title: `${id} ${side.toUpperCase()} on ${col.label}` })}>
+          <td>{col.label}{col.sub ? " " + col.sub : ""}</td><td>{side.toUpperCase()}</td>
+          <td><span className={`c c-${c.status}`} /> {label}{st.interim && c.status === "done" ? " (interim)" : ""}</td>
+          <td>{res || live || (why ? String(why).slice(0, 300) : "")}</td>
+        </tr>);
+    }
+  }
+  if (!rows.length) return <div className="k">No run of this campaign has this test yet.</div>;
+  return (
+    <table className="qt tp"><thead><tr><th>round / run</th><th>system</th><th>state</th><th>result, live step or cause</th></tr></thead>
+      <tbody>{rows}</tbody></table>
+  );
+}
+
+function TestPanel({ id, explain, camp, ran, cols, results, onPick, now }: { id: string; explain: Doc | null; camp: Doc | null; ran?: string[] | null; cols?: Col[]; results?: Doc | null; onPick?: (s: Sel) => void; now?: number }) {
   const t = explain?.tests?.[id];
   const tp = explain?.test_plan?.[id];
+  const pu: Doc | undefined = explain?.purpose?.[id];
   const code = explain?.code?.[t?.type] || null;
   const commit = (camp?.jobs || []).map((j: Doc) => j.code_commit).find(Boolean);
-  if (!t && !tp) return <div>No explanation published for {id}.</div>;
   const conds: Doc[] = t?.conditions || [];
   const mine = campaignTest(explain, id);
   const cpt = mine[0]?.test || null;
   const cov = coverage(cpt, ran ?? null);
   const qs: string[] = cpt ? (ran ? (cpt.queries_planned as string[]).filter((q) => ran.includes(q)) : cpt.queries_run) : (t?.queries || []);
+  const missing = ((explain?.missing || []) as Doc[]).filter((m) => m.test === id);
+  const jobsOf = (plan: Doc) => ((camp?.jobs || []) as Doc[]).filter((j) => (plan.jobs || []).includes(j.id));
   return (
     <div>
-      <KV rows={[["test", `${id} ${t?.title || tp?.test || ""}`],
+      <div className="sec">What it does</div>
+      {pu?.what ? <div>{pu.what}</div> : <div className="warn">No plain description for {id} in docs/test-purpose.md (the truth check reports it).</div>}
+      {tp?.procedure && <div className="k" style={{ marginTop: 2 }}>Procedure: <Md text={tp.procedure} /></div>}
+      {!explain && <div className="k">Explanations are loading.</div>}
+      <div className="sec">Why it's needed</div>
+      {pu?.why ? <div>{pu.why}</div> : <div className="warn">No reason recorded for {id}.</div>}
+      {pu?.pass && <div><b>Pass:</b> {pu.pass}{(pu.pass_gates || []).length ? <ul className="md-ul">{pu.pass_gates.map((g: Doc) => <li key={g.id}>{g.id}{g.title ? " " + g.title : ""}: {g.meaning || "-"}</li>)}</ul> : null}</div>}
+      {missing.length > 0 && <div className="warn">Explanation incomplete: {missing.map((m) => `${m.plan} lacks ${m.lacks.join(", ")}`).join("; ")}</div>}
+      <KV rows={[["test", `${id} ${t?.title || tp?.test || cpt?.title || ""}`],
         ["what it measures", tp ? <Md text={tp.metrics} /> : undefined],
         ["type / phase", t ? `${t.type} / ${t.phase}` : cpt ? `${cpt.type} / ${cpt.phase || "-"}` : undefined],
         ["code", code ? `${code.path}:${code.line} (${code.function})${commit ? " at commit " + commit : ""}` : undefined],
         ["expected", id === "TC-SER-03" ? EXPECTED.cold : undefined]]} />
-      <div className="sec">Conditions in campaign {explain?.campaign || ""}</div>
+      <div className="sec">How it runs in campaign {explain?.campaign || ""}</div>
       {mine.length ? <ul className="md-ul">{mine.map(({ plan, test }) => (
-        <li key={plan.file}><b>{plan.name}</b> ({plan.file}){plan.tuning ? `, tuning ${plan.tuning}` : ""}{plan.rounds ? `, ${plan.rounds} round${plan.rounds > 1 ? "s" : ""}` : ""}
+        <li key={plan.file}><b>{plan.name}</b> ({plan.file}){plan.role ? `, ${plan.role === "post-plan" ? "post-plan after the main plan" : "main plan"}` : ""}{plan.jobs?.length ? ` of ${plan.jobs.join(", ")}` : ""}{plan.decisions?.length ? `, decisions ${plan.decisions.join(", ")}` : ""}{plan.tuning ? `, tuning ${plan.tuning}` : ""}{plan.rounds ? `, ${plan.rounds} round${plan.rounds > 1 ? "s" : ""}` : ""}
+          {jobsOf(plan).some((j) => j.scored === false) ? <span className="warn"> not scored ({jobsOf(plan).filter((j) => j.scored === false).map((j) => j.id).join(", ")})</span> : jobsOf(plan).length ? <span className="k"> scored</span> : null}
+          {plan.header ? <div className="k">{plan.header}</div> : null}
           {test.quick_na ? <div className="warn">not applicable here: {test.quick_na}</div> : null}
           {(plan.tiers?.length ? plan.tiers : [plan.tier]).map((tier: string) => (
             <div key={tier}>tier <b>{tier}</b>: parameters <code className="ic">{JSON.stringify(tierParams(test.params, tier))}</code>
@@ -149,6 +208,8 @@ function TestPanel({ id, explain, camp, ran }: { id: string; explain: Doc | null
           {plan.budget_factor ? <div className="k">a unit that runs longer than {plan.budget_factor} x its budget_s fails and the run continues</div> : null}
         </li>))}</ul>
         : <div className="k">This test is not in the campaign's plans.</div>}
+      {cols && <><div className="sec">Progress and results per round</div>
+        <TestProgress id={id} cols={cols} results={results || null} onPick={onPick} now={now || Date.now()} /></>}
       <div className="sec">Queries: {cov.text}{ran ? " (this unit's result)" : ""}</div>
       {cov.lines.length > 0 && <ul className="md-ul">{cov.lines.map((l) => <li key={l}>{l}</li>)}</ul>}
       <ExpandableSection variant="footer" headerText={`In the full plan (T0, T1, trials, post-plan)`}>
@@ -321,9 +382,9 @@ export function unitRan(results: Doc | null, col: Col | undefined, test: string,
   return u.length ? (u[u.length - 1].query_ids as string[]) : null;
 }
 
-export function Panel({ sel, cols, camp, results, explain, loading, now }: { sel: Sel | null; cols: Col[]; camp: Doc | null; results: Doc | null; explain: Doc | null; loading: Doc | null; now: number }) {
+export function Panel({ sel, cols, camp, results, explain, loading, now, onPick }: { sel: Sel | null; cols: Col[]; camp: Doc | null; results: Doc | null; explain: Doc | null; loading: Doc | null; now: number; onPick?: (s: Sel) => void }) {
   if (!sel) return <div>Click a job row, a matrix cell or a test name.</div>;
-  if (sel.kind === "test") return <TestPanel id={sel.test!} explain={explain} camp={camp} />;
+  if (sel.kind === "test") return <TestPanel id={sel.test!} explain={explain} camp={camp} cols={cols} results={results} onPick={onPick} now={now} />;
   if (sel.kind === "job") return <JobPanel id={sel.job!} camp={camp} loading={loading} results={results} />;
   const ran = unitRan(results, cols.find((c) => c.key === sel.col), sel.test!, sel.side!);
   const cov = coverage(campaignTest(explain, sel.test!)[0]?.test || null, ran);
