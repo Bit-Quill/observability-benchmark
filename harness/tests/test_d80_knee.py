@@ -203,3 +203,13 @@ def test_campaign_report_shows_the_d80_throughput_rows(tmp_path):
     assert len(rows) == 1 and rows[0]["round"] == "r2" and rows[0]["target_p99_ms"] == KNEE
     assert rows[0]["knee_rps"] == 12.0 and rows[0]["peak_rps"] == 14.0 and rows[0]["secondary"].startswith("no step")
     assert [k for k, _ in NOTES] == ["D-77", "D-79", "D-80"]
+
+
+def test_mission_control_shows_the_main_run_next_to_the_post_plan_run():
+    from obench.mc.publish import Publisher
+    js = {"conductor_run": "rx-a1-tp2", "main_conductor_run": "rx-a1", "post": {"run": "rx-a1-tp2",
+                                                                               "plan": "plans/m-core-q-d80.yaml"}}
+    cr = Publisher.job_cruns("t0-r1", js, {})
+    assert [x[0] for x in cr] == ["rx-a1", "rx-a1-tp2"] and cr[0][2]["current"] is False and cr[1][2]["current"]
+    assert cr[1][1] == "post-plan m-core-q-d80.yaml"
+    assert Publisher.job_cruns("t0-r1", {"conductor_run": "rx-a1"}, {}) == [("rx-a1", "", {})]
