@@ -1556,12 +1556,15 @@ class Engine:
         running now ends normally); the job then runs the new post-plan on the same load, through the usual gate
         (signal and code install). Only for a job that runs a post-plan other than the spec's."""
         post = js.get("post") or {}
-        if js.get("phase") != "running" or not post.get("run") or post.get("plan") == job.post_plan:
+        if js.get("phase") not in ("running", "halted") or not post.get("run") or post.get("plan") == job.post_plan:
             self.event(job.id, "repost_ignored", "%s: %s ignored (phase %s, post-plan %s, spec %s)" % (
                 js.get("run"), sig, js.get("phase"), post.get("plan"), job.post_plan), "warn")
             return
         env = self.stack_env(js["run"])
         self.ssh(env, "touch ~/runs/%s/STOP" % post["run"], timeout=30)
+        if js["phase"] == "halted":
+            # the earlier post-plan halted (its units failed under the old rule): the job runs again for the new one
+            self.set_phase(job.id, "running", "post-plan %s halted; replaced by %s" % (post["run"], job.post_plan))
         js["repost"] = {"signal": sig, "requested": iso(), "from_run": post["run"], "from_plan": post.get("plan"),
                         "to_plan": job.post_plan}
         js["note"] = "post-plan %s stops after its running unit; then %s" % (post.get("plan"), job.post_plan)
