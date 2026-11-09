@@ -100,6 +100,9 @@ def archive(run_dir: str, uri: str) -> dict:
 
 def main(argv=None) -> int:
     a = sys.argv[1:] if argv is None else argv
+    if len(a) != 2 or a[0] in ("-h", "--help") or not a[1].startswith("s3://"):
+        sys.stderr.write("usage: python -m obench.archive RUN_DIR s3://bucket/prefix/\n")
+        return 0 if a[:1] in (["-h"], ["--help"]) else 2
     r = archive(a[0], a[1])
     print(json.dumps(r))
     return 0 if r["ok"] else 1

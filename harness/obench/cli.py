@@ -2,16 +2,20 @@
 """`obench` command line.
 
     obench run --plan P --env fake|env.json [--only TC-..,..] [--query ID,..] [--system os|ch] [--round N]
-               [--reuse-load] [--run-id ID] [--runs DIR] [--dry-run [--out DIR]] [--resume] [--include-optional]
-    obench rerun <run-id> <unit> [--env ..] [--runs DIR]       new attempt of one unit; the old attempt is kept
+               [--round-index N] [--tier XS|S|M|L] [--reuse-load] [--results-from RUN] [--run-id ID] [--runs DIR]
+               [--dry-run [--out DIR]] [--resume] [--include-optional] [--no-report]
+    obench rerun <run-id> <unit> [--env ..] [--runs DIR] [--reason TEXT]   new attempt of one unit; the old one is kept
     obench stop <run-id> [--runs DIR]                           STOP file: halt before the next unit
     obench report <run-id> [--runs DIR] [--out DIR]             final report + summary.md
+    obench report --campaign RUN_DIR.. --out DIR [--post ..] [--val ..] [--rehearsal DIR] [--name N]   merged report
     obench live <run-id> [--runs DIR]                           rebuild the live page once
     obench watch <run-id> [--runs DIR] [--s3 URI] [--interval S] [--timeout S]
     obench plan <plan> [--only ..] [--query ..] [--system ..] [--round ..]   list the steps a run would execute
-    obench deploy|status|extend|teardown ...                    environment commands (obench.env)
+    obench deploy|wait|status|extend|teardown|verify|pull ...  environment commands (obench.env)
     obench ingest-sweep --env E --system os|ch --grid ..        TC-ING-01 loader sweep (obench.sweep)
-    obench campaign run|status|page|freeze|signal ...           campaign engine (obench.campaign)
+    obench campaign run|status|signal|plan ...                  campaign engine (obench.campaign)
+    obench experiment ...                                       pilot-style experiments (obench.experiments)
+Runs live in --runs, $OBENCH_RUNS or ~/obench-runs. Every subcommand has --help.
 """
 from __future__ import annotations
 
@@ -125,7 +129,8 @@ def main(argv=None) -> int:
     if argv and argv[0] == "experiment":
         from .experiments import main as experiment_main
         return int(experiment_main(argv[1:]) or 0)
-    ap = argparse.ArgumentParser(prog="obench")
+    ap = argparse.ArgumentParser(prog="obench", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def filters(p):
