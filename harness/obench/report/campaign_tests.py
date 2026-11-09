@@ -35,7 +35,8 @@ NOT_RUN_SPECIFIC = {
     "TC-SCL-02": "optional: tier L only",
 }
 ROLE = {"main": "main plan", "tp": "post-plan (D-79, 2 s target)", "tp2": "post-plan (D-80 rerun)",
-        "peak2": "TC-PEAK-01 rerun (D-82)", "val12": "TC-VAL-02 (D-81)"}
+        "peak2": "TC-PEAK-01 rerun (D-82)", "val12": "TC-VAL-02 (D-81)",
+        "mm10": "secondary post-plan (D-84, M-MIX at p99 <= 10 s, not scored)"}
 
 
 # ---------------------------------------------------------------------------------------------- reading
