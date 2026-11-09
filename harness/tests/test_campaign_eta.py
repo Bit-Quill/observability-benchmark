@@ -74,3 +74,64 @@ def test_critical_path():
     etas = {"a": (NOW + 10 * H, "x"), "b": (NOW + 16 * H, "y"), "c": (NOW + 12 * H, "z")}
     cp = S.critical_path(vs, etas)
     assert cp["job"] == "b" and cp["path"] == ["a", "b"] and cp["eta"] == NOW + 16 * H
+
+
+def _full_m():
+    """The full-m-v1 shape: two rounds running on the account's two stacks, a third queued for capacity, the
+    reproduction round pending after round 1 on a stack of its own."""
+    pp = {"plan": "plans/throughput.yaml", "kinds": ["round", "repro"], "estimate_h": 5.5}
+    spec = {"estimate_h": 15, "post_plan": pp}
+    views = [S.job_view(j, spec) for j in (
+        {"id": "t0-r1", "kind": "round", "estimate_h": 10}, {"id": "t0-r2", "kind": "round", "estimate_h": 9.5},
+        {"id": "t0-r3", "kind": "round", "estimate_h": 11.5},
+        {"id": "repro", "kind": "repro", "estimate_h": 10.5, "needs": ["t0-r1"]})]
+    jss = {"t0-r1": {"phase": "running", "run_started": iso(NOW), "conductor": {}},
+           "t0-r2": {"phase": "running", "run_started": iso(NOW), "conductor": {}},
+           "t0-r3": {"phase": "queued", "queued_since": iso(NOW - 9 * H)}, "repro": {"phase": "pending"}}
+    stacks = {"t0-r1": {"pool": "a", "new": False}, "t0-r2": {"pool": "a", "new": False},
+              "t0-r3": {"pool": "a", "new": True}, "repro": {"pool": "a", "new": True}}
+    return views, jss, stacks
+
+
+def test_a_job_waiting_for_a_stack_starts_when_the_earliest_holder_ends():
+    views, jss, stacks = _full_m()
+    etas, views = S.campaign_etas(views, jss, NOW, stacks=stacks)
+    r1, r2 = NOW + 15.5 * H, NOW + 15 * H
+    assert etas["t0-r1"][0] == r1 and etas["t0-r2"][0] == r2
+    # t0-r3 takes the stack t0-r2 releases first; repro, after t0-r1, the one t0-r1 releases
+    assert etas["t0-r3"][0] == r2 + S.DEPLOY_LEAD_S + 17 * H
+    assert "a free stack when t0-r2 ends" in etas["t0-r3"][1]
+    assert etas["repro"][0] == r1 + S.DEPLOY_LEAD_S + 16 * H and "after t0-r1 and a free stack when t0-r1" in \
+        etas["repro"][1]
+    cp = S.critical_path(views, etas)
+    assert cp["job"] == "t0-r3" and cp["eta"] == max(t for t, _ in etas.values()) and cp["path"] == ["t0-r2", "t0-r3"]
+    # the per-job rule alone (what Mission Control showed) starts the queued round from now
+    assert S.eta(views[2], jss["t0-r3"], NOW, {})[0] == NOW + S.DEPLOY_LEAD_S + 17 * H
+    # a queued job waits for a stack even without stack information (one pool, stacks released at the end)
+    plain, _ = S.campaign_etas(_full_m()[0], jss, NOW)
+    assert plain["t0-r3"][0] == r2 + S.DEPLOY_LEAD_S + 17 * H
+
+
+def test_no_wait_without_a_full_pool_or_a_releasing_holder():
+    views, jss, stacks = _full_m()
+    jss["t0-r3"] = {"phase": "pending"}                 # nothing queued: the account had room
+    etas, _ = S.campaign_etas(views, jss, NOW, stacks=stacks)
+    assert etas["t0-r3"][0] == NOW + S.DEPLOY_LEAD_S + 17 * H and "free stack" not in etas["repro"][1]
+    views, jss, stacks = _full_m()
+    for k in ("t0-r1", "t0-r2"):
+        stacks[k]["teardown"] = False                   # stacks kept: nothing is released, the plain rule stands
+    etas, _ = S.campaign_etas(views, jss, NOW, stacks=stacks)
+    assert etas["t0-r3"][0] == NOW + S.DEPLOY_LEAD_S + 17 * H
+
+
+def test_spend_counts_a_stack_from_the_campaigns_first_use():
+    st = {"created": iso(NOW - 10 * H),
+          "jobs": {"t0-r1": {"run": "old", "started": iso(NOW - 10 * H)}, "t0-r2": {"run": "new", "started": iso(NOW - 10 * H)}},
+          "stacks": {"old": {"created": iso(NOW - 60 * H), "usd_per_h": 10.0},
+                     "new": {"created": iso(NOW - 9 * H), "usd_per_h": 10.0},
+                     "gone": {"created": iso(NOW - 8 * H), "down": iso(NOW - 6 * H), "usd_per_h": 1.0}}}
+    rows, total = S.stack_spend(st, NOW)
+    r = {x["run"]: x for x in rows}
+    assert r["old"]["up_h"] == 10 and r["old"]["up_total_h"] == 60 and r["old"]["spend_usd"] == 100
+    assert r["old"]["counted_from"] == iso(NOW - 10 * H)
+    assert r["new"]["up_h"] == 9 and r["gone"]["up_h"] == 2 and total == 100 + 90 + 2

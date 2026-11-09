@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """campaign-status.json and the live page (one table of jobs and stacks) from the engine state.
 
-ETA per job: eta() below (one rule shared with the Mission Control publisher), each with its basis string; the
-campaign ETA is the end of the critical path. Times are shown in UTC and in Vancouver time. Spend is deployed hours x
-list price per stack (instances and domain nodes; storage and transfer not included), plus the controller.
+ETA per job: campaign_etas() below (one rule shared with the Mission Control publisher), each with its basis
+string; a job that waits for a free stack starts when the earliest-finishing job holding a stack in its account ends;
+the campaign ETA is the latest job ETA, on the critical path. Times are shown in UTC and in Vancouver time. Spend is
+deployed hours x list price per stack (instances and domain nodes; storage and transfer not included), counted from
+when the campaign started using the stack (stack_spend()), plus the controller.
 """
 from __future__ import annotations
 
@@ -85,8 +87,9 @@ def load_projection(view, now, os_left, os_rate, ch_rows=0, ch_rate=0):
         _count(os_rate), _count(os_left), _h(t), _h(after))}
 
 
-def eta(view, js, now, dep_etas, measured=None):
-    """(epoch seconds or None, basis). `dep_etas` maps job id -> (eta, basis) for jobs computed earlier."""
+def eta(view, js, now, dep_etas, measured=None, slot=None):
+    """(epoch seconds or None, basis). `dep_etas` maps job id -> (eta, basis) for jobs computed earlier. `slot`
+    (epoch seconds, job id): a job that waits for a free stack starts no earlier than when that job ends."""
     ph = js.get("phase")
     c = js.get("conductor") or {}
     est = view["estimate_h"] * 3600
@@ -137,12 +140,90 @@ def eta(view, js, now, dep_etas, measured=None):
     if any(x is None for x in deps) and view["deps"]:
         blocked = [x for x in view["deps"] if dep_t(x) is None]
         return None, "waits for %s, which has no ETA" % ", ".join(blocked)
-    after = max(deps + [now])
+    after = max(deps + [now] + ([slot[0]] if slot and slot[0] else []))
     lead = 0.0 if ph in ("ready",) else (DEPLOY_LEAD_S * 0.5 if ph in ("checking", "preparing") else DEPLOY_LEAD_S)
     if view["kind"] == "tune":
         lead = 0.0
     why = ("after %s" % ", ".join(view["deps"])) if view["deps"] else "from now"
+    if slot and slot[0]:
+        free = "a free stack when %s ends (%s)" % (slot[1], _fmt(slot[0])[0])
+        why = ("after %s and %s" % (", ".join(view["deps"]), free)) if view["deps"] else "after " + free
     return after + lead + est + post, "plan estimate %s: %s lead + %s%s" % (why, _h(lead), _h(est), post_txt)
+
+
+# phases in which a job's stack is deployed and is released again when the job ends (when the job tears it down)
+HOLDS_STACK = ("deploying", "waiting_ready", "recovering", "checking", "preparing", "ready", "running", "trials",
+               "archiving", "tearing_down")
+
+
+def campaign_etas(views, jss, now, measured=None, stacks=None):
+    """ETA of every job: (etas {job id: (eta, basis)}, the views with `slot_after` set where a job waits for a stack).
+
+    `views` in spec order (dependencies first), `jss` job id -> engine job state, `measured` job id -> measured
+    projection, `stacks` job id -> {"pool": account key or None (one pool), "new": the job deploys its own stack when
+    it starts (not an existing stack, not up yet), "teardown": the job tears its stack down when it ends}.
+    A job waits for a free stack when it is `queued` for capacity, or when it is `pending`, will deploy a new stack and
+    another job of its pool is queued (the pool is full). It then starts when the earliest-finishing job holding a stack
+    of its pool ends (each released stack goes to one waiting job, in spec order; a job given a stack releases it again
+    at its own ETA); its ETA is that time, or its dependencies' ETAs when later, plus its own lead, estimate and
+    post-plan. Without a holder that releases a stack, the plain rule stands."""
+    measured, stacks = measured or {}, stacks or {}
+    etas = {}
+    for v in views:
+        etas[v["id"]] = eta(v, jss.get(v["id"]) or {}, now, etas, measured=measured.get(v["id"]))
+    info = lambda jid: stacks.get(jid) or {}  # noqa: E731
+    full = {info(v["id"]).get("pool") for v in views if (jss.get(v["id"]) or {}).get("phase") == "queued"}
+    free = {}
+    for v in views:
+        js = jss.get(v["id"]) or {}
+        t = etas[v["id"]][0]
+        if js.get("phase") in HOLDS_STACK and info(v["id"]).get("teardown", True) and t:
+            free.setdefault(info(v["id"]).get("pool"), []).append((t, v["id"]))
+    for f in free.values():
+        f.sort()
+    for v in views:
+        jid, js = v["id"], jss.get(v["id"]) or {}
+        v.pop("slot_after", None)
+        pool = info(jid).get("pool")
+        waits = js.get("phase") == "queued" or (js.get("phase") == "pending" and info(jid).get("new")
+                                                  and pool in full)
+        slot = None
+        if waits and free.get(pool):
+            slot = free[pool].pop(0)
+            v["slot_after"] = slot[1]
+        etas[jid] = eta(v, js, now, etas, measured=measured.get(jid), slot=slot)
+        if slot and etas[jid][0] and info(jid).get("teardown", True):
+            free[pool].append((etas[jid][0], jid))
+            free[pool].sort()
+    return etas, views
+
+
+def stack_spend(st, now, prices=None):
+    """(stacks, total): per stack the hours this campaign used it x its list price. A stack counts from the later of
+    its creation and the first start of a job of this campaign on it (the campaign's start when no job started on
+    it), to its teardown or now; a stack that existed before the campaign (an existing stack taken over) is not
+    charged for that earlier time. `up_total_h` is the stack's whole age."""
+    camp0 = _ts(st.get("created"))
+    first = {}
+    for js in (st.get("jobs") or {}).values():
+        t = _ts(js.get("started"))
+        if js.get("run") and t:
+            first[js["run"]] = min(first.get(js["run"], t), t)
+    out, total = [], 0.0
+    for run, s in sorted((st.get("stacks") or {}).items()):
+        t0 = _ts(s.get("created"))
+        t1 = _ts(s.get("down")) or now
+        frm = max([x for x in (t0, first.get(run) or camp0) if x] or [0])
+        h = max(0.0, (t1 - frm) / 3600) if frm else 0.0
+        rate = s.get("usd_per_h") or (prices or {}).get(run) or 0
+        usd = h * rate
+        total += usd
+        out.append({"run": run, "account": s.get("account"), "up_h": round(h, 2),
+                    "up_total_h": round((t1 - t0) / 3600, 2) if t0 else None,
+                    "counted_from": dt.datetime.fromtimestamp(frm, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+                    if frm else None, "usd_per_h": s.get("usd_per_h"), "spend_usd": round(usd, 2),
+                    "down": s.get("down"), "service_software": s.get("service_software")})
+    return out, total
 
 
 def critical_path(views, etas):
@@ -152,7 +233,9 @@ def critical_path(views, etas):
     path, cur = [], last
     while cur and cur not in path:
         path.append(cur)
-        ds = [x for x in by.get(cur, {}).get("deps", []) if etas.get(x, (None,))[0]]
+        v = by.get(cur, {})
+        ds = [x for x in v.get("deps", []) + ([v["slot_after"]] if v.get("slot_after") else [])
+              if etas.get(x, (None,))[0]]
         cur = max(ds, key=lambda k: etas[k][0]) if ds else None
     return {"eta": etas[last][0] if last else None, "job": last, "path": list(reversed(path)),
             "basis": etas[last][1] if last else "no job has an ETA"}
@@ -364,28 +447,33 @@ def job_eta(eng, j, js, now, etas):
     return eta(job_view(j, eng.spec.doc), js, now, etas)
 
 
+def engine_stack_info(eng) -> dict:
+    """campaign_etas() stack info from the engine's bindings and state."""
+    out = {}
+    for j in eng.spec.jobs:
+        sb = (eng.bind.get("stacks") or {}).get(j.stack) or {}
+        run = sb.get("run_id")
+        up = bool(run and run in (eng.state.get("stacks") or {}) and not eng.state["stacks"][run].get("down"))
+        out[j.id] = {"pool": sb.get("account"), "new": not sb.get("existing") and not up,
+                     "teardown": bool(getattr(j, "teardown", True))}
+    return out
+
+
 def build(eng):
     import time
     now = time.time()
     st = eng.state
-    stacks, total = [], 0.0
-    for run, s in sorted(st.get("stacks", {}).items()):
-        t0 = _ts(s.get("created"))
-        t1 = _ts(s.get("down")) or now
-        h = (t1 - t0) / 3600 if t0 else 0
-        usd = h * (s.get("usd_per_h") or 0)
-        total += usd
-        stacks.append({"run": run, "account": s.get("account"), "up_h": round(h, 2), "usd_per_h": s.get("usd_per_h"),
-                       "spend_usd": round(usd, 2), "down": s.get("down"), "service_software": s.get("service_software")})
+    stacks, total = stack_spend(st, now)
     ctl = eng.bind.get("controller") or {}
     if ctl.get("created"):
         usd = (now - _ts(ctl["created"])) / 3600 * float(ctl.get("usd_per_h", 0.1445))
         total += usd
-    etas, jobs = {}, []
+    jobs = []
+    views = [job_view(j, eng.spec.doc) for j in eng.spec.jobs]
+    etas, views = campaign_etas(views, st["jobs"], now, stacks=engine_stack_info(eng))
     for j in eng.spec.jobs:
         js = st["jobs"][j.id]
-        e, basis = job_eta(eng, j, js, now, etas)
-        etas[j.id] = (e, basis)
+        e, basis = etas[j.id]
         c = js.get("conductor") or {}
         eu, ev = _fmt(e)
         g = js.get("guards") or {}
@@ -412,7 +500,7 @@ def build(eng):
         "spend_usd": round(total, 2), "frozen": {k: {s: {x: v.get(x) for x in ("conc", "bulk_mb")}
                                                      for s, v in f.items() if isinstance(v, dict)}
                                                  for k, f in st.get("frozen", {}).items()},
-        "campaign_eta": _cp_out(critical_path([job_view(j, eng.spec.doc) for j in eng.spec.jobs], etas)),
+        "campaign_eta": _cp_out(critical_path(views, etas)),
         "capacity": st.get("capacity"), "signals": st.get("signals"), "events": st.get("events", [])[-60:],
         "alerts": alerts, "event_seq": st.get("event_seq", 0)}
     (eng.home / "www" / "campaign-status.json").write_text(json.dumps(out, indent=1, default=str))

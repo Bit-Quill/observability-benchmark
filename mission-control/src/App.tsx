@@ -68,7 +68,13 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
       </Popover>
       <span className="opt"><span className="k">running</span><b>{counts.running || 0}</b> <span className="k">halted</span><b className={counts.halted ? "bad" : ""}>{counts.halted || 0}</b> <span className="k">done</span><b>{counts.done || 0}</b> <span className="k">pending</span><b>{counts.pending || 0}</b> <span className="k">held</span><b>{counts.held || 0}</b>
         <span className="k" title="failed or invalid units of the current attempts; History / superseded is not counted"> failed units</span><b className={c.failed_current ? "bad" : ""}>{c.failed_current ?? 0}</b></span>
-      <span className="opt" title="deployed hours x on-demand list price (instances, domain nodes, controller)"><span className="k">spend</span><b>${num(c.spend_usd, 0)}</b> <span className="k">now</span>${num(rate, 2)}/h</span>
+      <span className="opt" title={`${c.spend_basis || "deployed hours x on-demand list price (instances, domain nodes, controller)"}\n${(c.stacks || []).map((s: Doc) => `${s.run}: ${num(s.up_h, 1)} h counted from ${s.counted_from || "-"}, $${num(s.spend_usd, 0)}`).join("\n")}`}><span className="k">spend</span><b>${num(c.spend_usd, 0)}</b> <span className="k">now</span>${num(rate, 2)}/h</span>
+      {c.merged_report?.html && (
+        <span title={(c.merged_reports || []).map((m: Doc) => `${m.dir}: built ${utc(m.built)}${m.notes?.length ? `, notes ${m.notes.join(" ")}` : ""}`).join("\n")}>
+          <a href={c.merged_report.html} target="_blank" rel="noreferrer">Merged report</a>
+          <span className="k opt"> {c.merged_report.dir}</span>
+        </span>
+      )}
       <span className={"opt " + (age > 600_000 || eage > 600_000 ? "warn" : "")} title={`publisher ${utc(gen)}; engine ${utc(eng)}`}>
         <span className="k">updated</span>{gen ? ago(age) : "never"}{eage > 600_000 ? " (engine status stale)" : ""}</span>
       {c.truth ? (

@@ -285,6 +285,31 @@ def test_round_job_waits_for_frozen_setting_then_runs(eng):
     assert "--round-index 2" in run_sh and "plans/headline-T0.yaml" in run_sh
 
 
+def test_run_signal_counts_by_exact_name_or_name_at_tag(eng):
+    """A run gate opens on `<name>` or `<name>@<tag>` (the same rule as the post-plan signal); a writer that tagged
+    its start signal (`rounds-go@gate`) left the rounds in `ready` before this rule."""
+    eng.bind["run_signals"] = {"t0-r2": "rounds-go"}
+    j = eng.spec.job("t0-r2")
+    eng.cap = {"a": 0, "b": 200}
+    eng.remote = {"prep.done": "PREP=ok code abc"}
+    eng.state["frozen"]["sweep"] = {"os": {"conc": 96, "bulk_mb": 10}, "ch": {"conc": 24}}
+    eng.state["frozen"]["sweep-pb"] = {"os": {"conc": 96, "bulk_mb": 10, "prebuilt": True}}
+    for _ in range(5):
+        eng.step(j)
+    js = eng.state["jobs"]["t0-r2"]
+    assert js["phase"] == "ready" and "rounds-go" in js["note"]
+    for near in ("rounds-gox", "rounds-go-x@gate", "rounds-g@gate"):
+        eng.state["signals"][near] = eng_mod.iso()
+        eng.step(j)
+        assert js["phase"] == "ready", near
+    eng.state["signals"]["rounds-go@gate"] = eng_mod.iso()
+    eng.step(j)
+    assert js["phase"] == "running"
+    assert eng.signal_given("rounds-go") and not eng.signal_given("rounds")
+    eng.state["signals"] = {"rounds-go": eng_mod.iso()}
+    assert eng.signal_given("rounds-go")
+
+
 def _to_running(eng, jid):
     j = eng.spec.job(jid)
     eng.cap = {"a": 300, "b": 300}

@@ -196,7 +196,10 @@ def test_halted_rehearsal_lets_tune_start_and_tune_waits_for_signal(eng):  # noq
     eng.step(t)
     eng.step(t)
     assert js["phase"] == "trials" and not js.get("current_trial") and "tune-go" in js["note"]
-    eng.state["signals"]["tune-go"] = eng_mod.iso()
+    eng.state["signals"]["tune-go-later"] = eng_mod.iso()     # another name: still waiting
+    eng.step(t)
+    assert not js.get("current_trial")
+    eng.state["signals"]["tune-go@gate"] = eng_mod.iso()       # `<name>@<tag>` counts like the exact name
     eng.step(t)
     assert js["current_trial"]["slot"] == 0
 

@@ -112,3 +112,9 @@ def test_quickreport_failure_is_reported(tmp_path):
     prog = json.loads((tmp_path / "w" / "progress.json").read_text())
     assert prog["state"] == "failed" and prog["step"] == "merging" and "no run directory" in prog["error"]
     assert not (tmp_path / "www" / "quick-S").exists()
+
+
+def test_a_small_sample_p99_is_labelled_close_to_the_max():
+    from obench.report.build import p99_label
+    assert p99_label([float(x) for x in range(1, 21)]).endswith("(n=20, ~max)")
+    assert "~max" not in p99_label([float(x) for x in range(1, 201)])
