@@ -234,7 +234,10 @@ export default function App() {
   const pre = cid ? `${cid}/` : "";
   const nm = (n: string) => (ready ? pre + n : null);
   const camp = useDoc(nm("campaign"));
-  const results = useDoc(nm("results"));
+  const resultsRaw = useDoc(nm("results"));
+  const failures = useDoc(nm("failures"));
+  // failure records ride on the results document for the views (results._failures)
+  const results = useMemo(() => ({ data: resultsRaw.data ? { ...resultsRaw.data, _failures: failures.data } : null, error: resultsRaw.error }), [resultsRaw.data, resultsRaw.error, failures.data]);
   const explain = useDoc(nm("explain"));
   const loading = useDoc(nm("loading"));
   const events = useDoc(nm("events"));

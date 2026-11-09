@@ -14,7 +14,20 @@ It never opens a connection to the engine process, a system under test, a load c
 cannot change what a run measures. The engine does not know it exists; stopping it changes nothing.
 
 Outputs (s3://MC_BUCKET/data/<name>.json, Cache-Control no-store, written only when the content changed):
-campaign, events, loading, resources, results, repro.
+campaign, events, loading, resources, results, repro, failures.
+
+failures.json (schema obench-mc-failures/1): `records`, one per unit attempt that did not end `done` (failed,
+invalid, error, stopped, unknown), in the job's current conductor runs and in the runs they superseded (aborted
+attempts, superseded post-plans, the main plan's units a post-plan reruns); current records first, then superseded,
+each newest first. A record: job, stack, stack_run, conductor_run, run_label, run_kind (current, main,
+post_superseded, aborted), unit, round, test, side, attempt, status, started, ended, step; counts (true when no later
+run replaced it) and superseded_by {conductor_run, decision, label}; error (redacted, at most 4 KB) and error_class;
+gates_failed [{id, name, status, measured, limit, unit, message}] from gates.json; for sweeps, hold and peak `sweep`
+{last_step {label, offered_rps, achieved_rps, p99_ms, error_rate, inflight_cap_full}, running_step, saturation,
+reading, verdict}; log_tail (at most 40 lines at WARNING/ERROR or of a traceback); evidence (the attempt folder in
+the stack's data bucket); cause (one line for the matrix tooltip). `runs`: per run its kind, superseded_by and, for
+runs that are not current, every unit's status. Every text passes redact_text and the document the DENY check; the
+document is capped at 1.5 MB (log tails dropped first).
 """
 from __future__ import annotations
 
@@ -50,7 +63,7 @@ SENSITIVE = re.compile(r"(^|_)(ip|ips|public_ip|private_ip|private_dns|host|host
 # Values that must never leave the controller in a dashboard document: account ids and ARNs, capture-host names and
 # addresses, instance and container ids. A matching string value is replaced before writing; a document that still
 # matches after that is refused (not written at all).
-DENY = [re.compile(x) for x in (r"cloud\.account\.id", r"arn:", r"\bip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}\b",
+DENY = [re.compile(x) for x in (r"cloud\.account\.id", r"arn:", r"ip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}(?!\d)",
                                  r"compute\.internal", r"(?<!\d)\d{12}(?!\d)", r"\bi-[0-9a-f]{8,17}\b",
                                  r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")]
 CONTAINER_ID = re.compile(r"\b[0-9a-f]{64}\b")
@@ -181,6 +194,196 @@ def decision_of(plan) -> str | None:
     return "D-%s" % m.group(1) if m else None
 
 
+# ---------------------------------------------------------------- failure records (failures.json)
+# One record per unit attempt that did not end `done`, in the current conductor runs and in the runs they superseded
+# (the main plan's units a post-plan reruns, superseded post-plans, aborted attempts): what failed, how (error, gates,
+# the sweep step reached and its verdict), where (job, stack, conductor run, attempt), when, and whether it counts.
+FAIL_STATUSES = ("failed", "invalid", "error", "stopped", "unknown")
+ERROR_CAP = 4096             # bytes of error text per record
+LOG_LINES = 40               # filtered log lines per record
+FAILURES_CAP = 1_500_000     # bytes per campaign document; log tails are dropped first, then the oldest records
+SUPERSEDED_EVERY_S = 1800    # a superseded or aborted run's archive no longer changes
+SWEEP_TYPES = ("sweep", "hold", "peak")
+# Values never published beyond the DENY list: access keys, secrets after a keyword, private keys, AWS host names.
+SECRETS = [re.compile(x, re.I) for x in (
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)",
+    r"\bA(?:KIA|SIA)[0-9A-Z]{16}\b",
+    r"\b[\w.-]+\.(?:compute\.amazonaws\.com|es\.amazonaws\.com|aoss\.amazonaws\.com|compute\.internal|ec2\.internal)\b",
+)]
+SECRET_KV = re.compile(r"((?:aws_secret_access_key|aws_session_token|secret_access_key|session_token|x-amz-security-token|"
+                       r"password|passwd|secret|token|api[_-]?key|authorization)[\"']?\s*[:=]\s*[\"']?)"
+                       r"(?:(?:Basic|Bearer|AWS4-HMAC-SHA256)\s+)?[^\s\"',}]+", re.I)
+LOG_KEEP = re.compile(r"WARNING|ERROR|CRITICAL|FATAL|Traceback|Exception|\w+Error\b|^\s+File \"|timed out")
+GATE_BAD = ("fail", "failed", "warn", "invalid", "error")
+
+
+def redact_text(s) -> str:
+    """Error and log text with every denylisted or secret value replaced in place (the rest of the text stays)."""
+    s = str(s)
+    for r in SECRETS:
+        s = r.sub(REDACTED, s)
+    s = SECRET_KV.sub(lambda m: m.group(1) + REDACTED, s)
+    for d in DENY:
+        s = d.sub(REDACTED, s)
+    return CONTAINER_ID.sub(REDACTED, s)
+
+
+def error_class(err) -> str | None:
+    """'TimeoutExpired: ...' -> 'TimeoutExpired'; 'D-77 not saturated: ...' -> 'D-77'."""
+    if not failure_text(err):
+        return None
+    m = re.match(r"^\s*(D-\d+)\b", str(err)) or re.match(r"^\s*([A-Za-z_][\w.]*(?:Error|Exception|Expired|Timeout|Exit))\b",
+                                                        str(err))
+    return m.group(1) if m else "error"
+
+
+def log_tail(text, limit=LOG_LINES) -> list:
+    """The last `limit` lines of a log that are at WARNING/ERROR or part of a traceback."""
+    out = [ln.rstrip()[:400] for ln in str(text or "").splitlines() if LOG_KEEP.search(ln)]
+    return [redact_text(x) for x in out[-limit:]]
+
+
+def bad_gates(gates, manifest=None, result=None) -> list:
+    """Every gate of a unit's gates.json that did not pass: id, name, status, measured value, limit, unit, message."""
+    out = []
+    params = (manifest or {}).get("params") or {}
+    res = result if isinstance(result, dict) else {}
+    for g in gates if isinstance(gates, list) else []:
+        if not isinstance(g, dict) or str(g.get("status") or "").lower() not in GATE_BAD:
+            continue
+        vals = g.get("values") if isinstance(g.get("values"), dict) else {}
+        rec = {"id": g.get("gate") or g.get("id"), "name": g.get("title") or g.get("name"), "status": g.get("status"),
+               "message": redact_text(g.get("detail") or g.get("message") or "")[:600],
+               "measured": g.get("measured", g.get("value")), "limit": g.get("limit", g.get("threshold")),
+               "unit": g.get("unit"), "blocking": g.get("blocking")}
+        if rec["id"] == "G-06" and isinstance(vals.get("lag_p99_ms"), dict) and vals["lag_p99_ms"]:
+            lag = {k: v for k, v in vals["lag_p99_ms"].items() if isinstance(v, (int, float))}
+            if lag:
+                worst = max(lag, key=lag.get)
+                rec.update(measured=round(lag[worst], 1), unit="ms", measured_at=worst,
+                           limit=rec["limit"] if rec["limit"] is not None else
+                           res.get("lateness_limit_ms", params.get("lateness_ms")),
+                           per_step={k: round(v, 1) for k, v in lag.items()})
+        elif rec["id"] == "G-07" and rec["limit"] is None:
+            rec.update(measured=vals.get("rejected", vals.get("error_rate")),
+                       limit=res.get("max_error_rate", params.get("max_error_rate")))
+        if rec["measured"] is None and vals:
+            rec["values"] = json.loads(json.dumps(vals, default=str)[:1000]) if len(json.dumps(vals, default=str)) <= 1000 \
+                else {"truncated": True}
+        out.append({k: v for k, v in rec.items() if v not in (None, "", {})})
+    return out
+
+
+def sweep_view(result, gates=None, manifest=None, unit_error=None) -> dict | None:
+    """For a sweep, hold or peak unit: the last step reached (label, offered and achieved req/s, p99, error rate,
+    in-flight cap full) and the saturation verdict with its reason; with no step in the result (the unit errored),
+    the last step that completed per gate G-06 and the step that was running then."""
+    res = result if isinstance(result, dict) else {}
+    out = {}
+    steps = [s for s in res.get("steps") or [] if isinstance(s, dict)]
+    if steps:
+        s = steps[-1]
+        out["last_step"] = {"label": s.get("step"), "offered_rps": s.get("offered_rps"),
+                            "achieved_rps": s.get("achieved_rps"), "p99_ms": s.get("p99_ms"),
+                            "error_rate": s.get("error_rate"), "inflight_cap_full": s.get("inflight_cap_full"),
+                            "search": s.get("search"), "repeat": s.get("repeat")}
+        out["steps_run"] = len(steps)
+    else:
+        g6 = next((g for g in gates or [] if isinstance(g, dict) and g.get("gate") == "G-06"), None)
+        lag = ((g6 or {}).get("values") or {}).get("lag_p99_ms")
+        planned = ["%s%%" % ("%g" % p) for p in ((manifest or {}).get("params") or {}).get("steps_pct") or []]
+        if isinstance(lag, dict) and lag:
+            done = list(lag)
+            out["last_step"] = {"label": done[-1], "basis": "last step with a G-06 reading (the result has no steps)"}
+            out["steps_run"] = len(done)
+            if planned and done[-1] in planned and planned.index(done[-1]) + 1 < len(planned):
+                out["running_step"] = planned[planned.index(done[-1]) + 1]
+    sat = res.get("saturation") if isinstance(res.get("saturation"), dict) else {}
+    if sat:
+        out["saturation"] = {"label": sat.get("label"), "saturated": sat.get("saturated"),
+                             "reason": sat.get("stop_reason") or res.get("stop_reason"),
+                             "step_above": sat.get("step_above"), "reading_step": sat.get("reading_step")}
+    rd = res.get("reading") if isinstance(res.get("reading"), dict) else {}
+    if rd:
+        out["reading"] = {"max_rate_at_slo": rd.get("max_rate_at_slo"), "best_step": (rd.get("best") or {}).get("step"),
+                          "saturating_step": rd.get("saturating_step"), "scored": rd.get("scored")}
+    srch = res.get("search") if isinstance(res.get("search"), dict) else {}
+    if srch.get("fail"):
+        out["search_fail"] = srch.get("fail")
+    v = None
+    if failure_text(unit_error) and re.match(r"^\s*D-\d+", str(unit_error)):
+        v = str(unit_error)
+    elif srch.get("fail"):
+        v = "D-79 FAIL: %s" % srch["fail"]
+    elif sat.get("label"):
+        v = sat["label"]
+    if v:
+        out["verdict"] = redact_text(v)[:600]
+    if res.get("slo_p99_ms") is not None:
+        out["slo_p99_ms"] = res.get("slo_p99_ms")
+    return out or None
+
+
+def short_cause(status, error, gates, sweep) -> str:
+    """One line for the matrix tooltip: 'error: driver worker timed out after 844 s at step 85%'."""
+    err = failure_text(error)
+    if err:
+        m = re.search(r"TimeoutExpired: Command .*?obench\.drivers\.(\w+)', '(\w+)'.*?timed out after ([\d.]+) seconds", err)
+        if m:
+            at = (sweep or {}).get("running_step")
+            sp = re.search(r"spec-(\d+)-\d+\.json", err)
+            where = " at step %s" % at if at else (" at worker spec %s" % sp.group(1) if sp else "")
+            return "%s: driver %s timed out after %.0f s%s" % (status, m.group(2), float(m.group(3)), where)
+        first = err.strip().splitlines()[0] if err.strip() else err
+        return "%s: %s" % (status, first[:160])
+    if gates:
+        g = gates[0]
+        val = (" (%s%s against %s)" % (g.get("measured"), " " + g["unit"] if g.get("unit") else "", g.get("limit"))
+               if g.get("measured") is not None and g.get("limit") is not None else "")
+        return "%s: gate %s %s %s%s" % (status, g.get("id"), g.get("name") or "", g.get("status"), val)
+    if (sweep or {}).get("verdict"):
+        return "%s: %s" % (status, sweep["verdict"][:160])
+    return "%s: the conductor recorded no error text and no failed gate" % status
+
+
+def unit_status_from_archive(state, events) -> dict:
+    """unit -> {status, started_at, ended_at, error, gates_failed, saturation_failed, attempt_dir} from an archived
+    conductor folder (state.json and events.jsonl) of a run that has ended. A unit that started and never ended is
+    `stopped`."""
+    out = {}
+    for e in events or []:
+        u = e.get("unit")
+        if not u:
+            continue
+        r = out.setdefault(u, {})
+        if e.get("kind") == "unit_start":
+            r["started_at"] = e.get("ts")
+            if e.get("attempt_dir"):
+                r["attempt"] = os.path.basename(str(e["attempt_dir"]).rstrip("/"))
+        elif e.get("kind") == "unit_end":
+            r.update(status=e.get("status"), ended_at=e.get("ts"), gates_failed=e.get("gates_failed") or [])
+    for s in (state or {}).get("steps") or []:
+        for x in s.get("units_result") or []:
+            if isinstance(x, dict) and x.get("unit"):
+                r = out.setdefault(x["unit"], {})
+                r.setdefault("status", x.get("status"))
+                for k in ("error", "saturation_failed", "result_status"):
+                    if x.get(k) is not None:
+                        r[k] = x[k]
+                if x.get("gates_failed"):
+                    r["gates_failed"] = x["gates_failed"]
+                r.setdefault("step", s.get("key"))
+                r.setdefault("type", s.get("type"))
+        for u in s.get("units") or []:
+            if u in out:
+                out[u].setdefault("step", s.get("key"))
+                out[u].setdefault("type", s.get("type"))
+    for u, r in out.items():
+        if r.get("started_at") and not r.get("status"):
+            r["status"] = "stopped"
+    return out
+
+
 class Publisher:
     def __init__(self, bindings: str, bucket: str, out: str | None = None, region: str | None = None,
                  explain_static: str | None = None, entry: dict | None = None, prefix: str = "data/"):
@@ -212,6 +415,7 @@ class Publisher:
         self.explain_static = explain_static
         self._totals = {}         # run -> {"os": docs, "ch": rows} of the round's load, from the dataset manifest
         self._plans = {}          # plan file -> plan_view()
+        self._fails = {}          # failure records: archived folders and unit attempt folders read, by (bucket, prefix)
 
     def spec(self, campaign):
         """The campaign spec in the engine's code tree whose name matches the engine state (read-only)."""
@@ -1272,6 +1476,217 @@ class Publisher:
                     tuning.append({"file": Path(p).name, "record": scrub(d)})
         return {"stacks": stacks, "sweeps": sweeps, "frozen": st.get("frozen", {}), "tuning": tuning}
 
+    # ---------------------------------------------------------------- failures (failures.json)
+    def failure_runs(self, jid, js) -> list:
+        """Every conductor run of a job that can hold a failed attempt, newest last: earlier attempts the engine
+        aborted (restart), superseded post-plans, the main plan of a round in its post-plan, and the current run(s).
+        Each: {cr, label, kind, stack_run, uri, superseded_by, rerun_tests}."""
+        run = js.get("run")
+        out = []
+        cur = self.job_cruns(jid, js, self.bind)
+        main_cr = js.get("main_conductor_run") or (cur[0][0] if cur else None)
+        ab = [a for a in js.get("aborted") or [] if isinstance(a, dict) and a.get("conductor_run")]
+        for i, a in enumerate(ab):
+            nxt = ab[i + 1]["conductor_run"] if i + 1 < len(ab) else main_cr
+            out.append({"cr": a["conductor_run"], "label": "attempt %s (aborted)" % a.get("n", i + 1), "kind": "aborted",
+                        "stack_run": run, "uri": a.get("archive"), "ended": a.get("ended"),
+                        "superseded_by": {"conductor_run": nxt, "decision": a.get("signal") or "restart",
+                                          "label": "restarted: %s" % redact_text(a.get("reason") or "-")[:300]}})
+        post = js.get("post") or {}
+        hist = [p for p in js.get("post_history") or [] if isinstance(p, dict) and p.get("run")]
+        for i, p in enumerate(hist):
+            if not p.get("superseded"):
+                continue
+            nxt = hist[i + 1]["run"] if i + 1 < len(hist) else post.get("run")
+            out.append({"cr": p["run"], "label": "post-plan %s" % os.path.basename(str(p.get("plan") or "")),
+                        "kind": "post_superseded", "stack_run": run, "ended": p.get("ended"), "state": p.get("state"),
+                        "superseded_by": {"conductor_run": nxt, "decision": p.get("superseded"),
+                                          "label": "superseded (%s)" % p.get("superseded")}})
+        rerun = set(self.plan_view({"plan": post.get("plan")}).get("plan_tests") or []) if post.get("plan") else set()
+        for cr, label, extra in cur:
+            r = {"cr": cr, "label": label or "current run", "kind": "current", "stack_run": extra.get("stack_run") or run,
+                 "superseded_by": None}
+            if label == "main plan" and post.get("run"):
+                r.update(kind="main", rerun_tests=sorted(rerun) or None,
+                         superseded_by={"conductor_run": post["run"], "decision": decision_of(post.get("plan")),
+                                        "label": "rerun by post-plan %s" % os.path.basename(str(post.get("plan") or "")),
+                                        "running": js.get("phase") == "running"})
+            out.append(r)
+        return out
+
+    def _fold(self, s3, bucket, prefix, every):
+        """state.json and events.jsonl of an archived conductor folder, cached (re-read after `every` seconds)."""
+        k = (bucket, prefix)
+        c = self._fails.setdefault("folders", {}).get(k)
+        if c and time.time() - c["at"] < every:
+            return c
+        c = {"at": time.time(), "state": None, "events": []}
+        try:
+            c["state"] = json.loads(s3.get_object(Bucket=bucket, Key=prefix + "state.json")["Body"].read())
+        except Exception:  # noqa: BLE001  a folder without a state file (not archived yet) has no record
+            pass
+        try:
+            body = s3.get_object(Bucket=bucket, Key=prefix + "events.jsonl")["Body"].read().decode("utf-8", "replace")
+            for ln in body.splitlines():
+                try:
+                    c["events"].append(json.loads(ln))
+                except ValueError:
+                    pass
+        except Exception:  # noqa: BLE001
+            pass
+        self._fails["folders"][k] = c
+        return c
+
+    def _unit_detail(self, s3, bucket, adir, every):
+        """result.json, gates.json, manifest.json and the logs of one unit attempt folder (top level only)."""
+        k = (bucket, adir)
+        c = self._fails.setdefault("units", {}).get(k)
+        if c and time.time() - c["at"] < every:
+            return c
+        objs = {}
+        try:
+            for o in s3.list_objects_v2(Bucket=bucket, Prefix=adir, Delimiter="/").get("Contents", []):
+                objs[o["Key"][len(adir):]] = o
+        except Exception:  # noqa: BLE001
+            objs = {}
+        if c and c.get("etags") == {n: o.get("ETag") for n, o in objs.items()}:
+            c["at"] = time.time()
+            return c
+        c = {"at": time.time(), "etags": {n: o.get("ETag") for n, o in objs.items()}, "files": sorted(objs)}
+
+        def get(name, as_json=True, cap=262144):
+            o = objs.get(name)
+            if not o or (o.get("Size") or 0) > cap:
+                return None
+            try:
+                b = s3.get_object(Bucket=bucket, Key=adir + name)["Body"].read()
+                return json.loads(b) if as_json else b.decode("utf-8", "replace")
+            except Exception:  # noqa: BLE001
+                return None
+        c["result"], c["gates"], c["manifest"] = get("result.json"), get("gates.json"), get("manifest.json")
+        logs = []
+        for n in sorted(objs):
+            if n.endswith(".log"):
+                t = get(n, as_json=False)
+                if t:
+                    logs += ["[%s] %s" % (n, x) for x in log_tail(t)]
+        c["log"] = logs
+        self._fails["units"][k] = c
+        return c
+
+    def failure_records(self, st, results, stacks) -> tuple:
+        """(records, runs): a record per attempt not `done`; per run its kind, what superseded it and, for runs
+        that are not current, every unit's status (the dashboard's attempts table shows those next to the
+        current attempt)."""
+        recs, runs = [], []
+        for jid, js in (st.get("jobs") or {}).items():
+            if js.get("kind") not in self.UNIT_KINDS:
+                continue
+            for fr in self.failure_runs(jid, js):
+                s = stacks.get(fr["stack_run"]) or {}
+                env = s.get("env") or self.env_of(fr["stack_run"]) or {}
+                if fr.get("uri"):
+                    bucket, _, prefix = str(fr["uri"])[5:].partition("/")
+                else:
+                    bucket = env.get("data_bucket") or env.get("bucket")
+                    prefix = "runs/%s/conductor/%s/" % (fr["stack_run"], fr["cr"])
+                if not bucket:
+                    continue
+                prefix = prefix if prefix.endswith("/") else prefix + "/"
+                acct = s.get("account") or self.account_of_bucket(bucket) or js.get("account")
+                live = fr["kind"] == "current"
+                every = RESULTS_EVERY_S if live else SUPERSEDED_EVERY_S
+                pub = ((results.get("stacks") or {}).get(fr["stack_run"]) or {}).get("runs", {}).get(fr["cr"])
+                cache = self.results.get(fr["stack_run"]) or {}
+                s3 = None
+                if pub is not None:          # the shared status rule already decided these (results.json)
+                    # a unit the post-plan reruns is published `superseded` with its own status in `was`
+                    ust = {k: dict(v, status=v.get("was") or v.get("status")) for k, v in
+                           (pub.get("unit_status") or {}).items()}
+                    arch = unit_status_from_archive((cache.get("states") or {}).get(fr["cr"]),
+                                                    (cache.get("events") or {}).get(fr["cr"]))
+                    for k, v in ust.items():
+                        a = arch.get(k) or {}
+                        for x in ("error", "saturation_failed", "attempt", "step", "type", "result_status"):
+                            if a.get(x) is not None:
+                                v.setdefault(x, a[x])
+                else:
+                    s3 = self.session(acct).client("s3")
+                    f = self._fold(s3, bucket, prefix, every)
+                    ust = unit_status_from_archive(f["state"], f["events"])
+                runs.append({"job": jid, "conductor_run": fr["cr"], "label": fr["label"], "kind": fr["kind"],
+                             "stack_run": fr["stack_run"], "superseded_by": fr.get("superseded_by"),
+                             "rerun_tests": fr.get("rerun_tests"), "ended": fr.get("ended"),
+                             "units": {k: {"status": v.get("status"), "started": v.get("started_at"),
+                                           "ended": v.get("ended_at"), "attempt": v.get("attempt")}
+                                       for k, v in sorted(ust.items())} if fr["kind"] != "current" else None})
+                for unit, v in sorted(ust.items()):
+                    if v.get("status") not in FAIL_STATUSES:
+                        continue
+                    if v.get("status") in ("stopped", "unknown") and not v.get("started_at"):
+                        continue             # never started: not an attempt (the matrix shows it stopped)
+                    m = re.match(r"^(r\d+)-(.+)-(os|ch|both)$", unit)
+                    rnd, test, side = m.groups() if m else (None, unit, None)
+                    attempt = v.get("attempt") or "a1"
+                    s3 = s3 or self.session(acct).client("s3")
+                    d = self._unit_detail(s3, bucket, "%s%s/%s/" % (prefix, unit, attempt),
+                                          every if v.get("status") != "unknown" else RESULTS_EVERY_S)
+                    res = d.get("result") if isinstance(d.get("result"), dict) else {}
+                    err = failure_text(v.get("error")) or failure_text(res.get("error")) or (
+                        failure_text(v.get("reason")) if v.get("status") in ("stopped", "unknown") else None)
+                    gates = bad_gates(d.get("gates"), d.get("manifest"), res)
+                    sw = sweep_view(res, d.get("gates"), d.get("manifest"), v.get("error")) \
+                        if (v.get("type") in SWEEP_TYPES or re.match(r"TC-(CON|HOLD|PEAK)-", test)) else None
+                    tb = log_tail(res.get("traceback"), 20) if res.get("traceback") else []
+                    sup = fr.get("superseded_by")
+                    hl = Publisher.history_label(js, {"held_since": (js.get("held") or {}).get("since")
+                                                       if isinstance(js.get("held"), dict) else None})
+                    if hl and not sup:       # a held job whose run had halted is History, not a current failure
+                        sup = {"conductor_run": None, "decision": "history",
+                               "label": "History: %s %s (%s)" % (hl["label"], hl.get("at") or "", hl.get("why") or "")}
+                    if fr["kind"] == "main" and fr.get("rerun_tests") is not None and test not in fr["rerun_tests"]:
+                        sup = None           # the post-plan does not rerun this test: the main plan's attempt counts
+                    rec = {"job": jid, "stack": js.get("stack"), "stack_run": fr["stack_run"], "conductor_run": fr["cr"],
+                           "run_label": fr["label"], "run_kind": fr["kind"], "unit": unit, "round": rnd, "test": test,
+                           "side": side, "attempt": attempt, "status": v.get("status"),
+                           "started": v.get("started_at"), "ended": v.get("ended_at") or (
+                               fr.get("ended") if v.get("status") == "stopped" else None),
+                           "counts": sup is None, "superseded_by": sup,
+                           "error": redact_text(err)[:ERROR_CAP] if err else None, "error_class": error_class(err),
+                           "gates_failed": gates, "gate_ids": v.get("gates_failed") or None, "sweep": sw,
+                           "log_tail": (tb + (d.get("log") or []))[-LOG_LINES:] or None,
+                           "evidence": "runs/%s/conductor/%s/%s/%s/" % (fr["stack_run"], fr["cr"], unit, attempt)
+                           if not fr.get("uri") else "%s%s/%s/" % (prefix, unit, attempt),
+                           "files": [x for x in d.get("files") or [] if x.endswith((".json", ".log"))][:20] or None,
+                           "step": v.get("step")}
+                    if (sw or {}).get("verdict") and not err and not gates:
+                        rec["error_class"] = error_class(sw["verdict"])
+                    rec["cause"] = short_cause(v.get("status"), err, gates, sw)
+                    recs.append({k: x for k, x in rec.items() if x is not None})
+        return recs, runs
+
+    def failures_doc(self, st, results, stacks) -> dict:
+        recs, runs = self.failure_records(st, results, stacks)
+        cur = [r for r in recs if r.get("counts")]
+        sup = [r for r in recs if not r.get("counts")]
+        cur.sort(key=lambda r: str(r.get("ended") or r.get("started") or ""), reverse=True)
+        sup.sort(key=lambda r: str(r.get("ended") or r.get("started") or ""), reverse=True)
+        doc = {"schema": "obench-mc-failures/1", "records": cur + sup, "runs": runs,
+               "counts": {"current": len(cur), "superseded": len(sup)}}
+        size = len(json.dumps(doc, default=str))
+        if size > FAILURES_CAP:
+            for r in reversed(doc["records"]):
+                if size <= FAILURES_CAP:
+                    break
+                n = len(json.dumps(r.get("log_tail") or [], default=str))
+                if r.pop("log_tail", None) is not None:
+                    r["log_tail_dropped"] = True
+                    size -= n
+            while size > FAILURES_CAP and len(doc["records"]) > 1:
+                size -= len(json.dumps(doc["records"].pop(), default=str))
+                doc["truncated"] = True
+        return doc
+
     # ---------------------------------------------------------------- output
     def put(self, name, doc):
         raw = json.dumps(doc, default=str, separators=(",", ":"), sort_keys=True)
@@ -1394,6 +1809,11 @@ class Publisher:
         # visible warning (and a truth-check mismatch), never an empty matrix
         camp["no_unit_data"] = self.missing_units(camp, results)
         camp["failed_current"] = self.failed_current(camp, results)
+        try:
+            fails = self.failures_doc(st, results, stacks)
+        except Exception as e:  # noqa: BLE001  the failure detail never stops the other documents
+            fails = None
+            errors.append("failures: %s: %s" % (type(e).__name__, str(e)[:200]))
         errors += self.publish_reports(camp)
         errors += self.publish_full_reports(camp, st, status)
         camp["publisher"] = {"generated": iso(), "cycle_s": round(time.time() - t0, 2), "errors": errors[-20:]}
@@ -1408,7 +1828,7 @@ class Publisher:
         for n, d in docs + [("events", self.events_doc(st)), ("audit", self.audit_doc()),
                             ("loading", self.loading_doc(st, stacks)),
                             ("resources", self.resources_doc(stacks)), ("results", results),
-                            ("repro", self.repro_doc(st))]:
+                            ("repro", self.repro_doc(st))] + ([("failures", fails)] if fails else []):
             try:
                 if self.put(n, d):
                     changed.append(n)
@@ -1464,7 +1884,8 @@ class MultiPublisher:
                 p = Publisher(self.bindings, self.bucket, str(self.out / c["id"]), explain_static=self.explain_static,
                               entry=c, prefix="data/%s/" % c["id"])
                 if old is not None:          # keep the series and caches across registry updates
-                    for k in ("series", "domain", "hosts", "last_key", "results", "_totals", "_hash", "_explain_at"):
+                    for k in ("series", "domain", "hosts", "last_key", "results", "_totals", "_hash", "_explain_at",
+                              "_fails"):
                         setattr(p, k, getattr(old, k))
                 p.entry_key = stable
                 self.pubs[c["id"]] = p

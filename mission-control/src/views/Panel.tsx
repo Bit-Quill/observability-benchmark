@@ -3,6 +3,7 @@ import ExpandableSection from "@cloudscape-design/components/expandable-section"
 import { Doc, EXPECTED, num, toDate, utc, van } from "../data";
 import { cellFor, Col, typicalDuration } from "./Matrix";
 import { Fence, Md } from "./Md";
+import { Attempts, JobFailures } from "./Failures";
 
 export type Sel = { kind: "unit" | "test" | "job"; job?: string; col?: string; test?: string; side?: "os" | "ch"; title: string };
 
@@ -231,6 +232,7 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
           <div className="k">ClickHouse rows are counted at unit end: the loader writes per-file results then.</div>
         </div>
       )}
+      <Attempts results={results} job={j.id} test={sel.test!} side={sel.side!} current={{ cr: col.cr, status: c.status, label: col.sub || col.label }} />
       <div className="sec">Units and gates</div>
       {c.units.map((u) => (
         <div key={u.unit} className="mono">{u.unit}: {u.status === "superseded" ? `superseded (was ${u.was})` : u.status}{u.since && ["stopped", "unknown"].includes(u.status) ? ` since ${van(u.since)}` : ""}{u.gates_failed?.length ? ` | gates failed: ${u.gates_failed.join(", ")}` : u.status === "done" || u.was === "done" ? " | gates ok" : ""}{u.error ? ` | ${u.error}` : ""}
@@ -258,7 +260,7 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
   );
 }
 
-function JobPanel({ id, camp, loading }: { id: string; camp: Doc | null; loading: Doc | null }) {
+function JobPanel({ id, camp, loading, results }: { id: string; camp: Doc | null; loading: Doc | null; results: Doc | null }) {
   const j: Doc | undefined = (camp?.jobs || []).find((x: Doc) => x.id === id);
   if (!j) return <div>Job not found.</div>;
   const g = j.guards || {};
@@ -286,6 +288,7 @@ function JobPanel({ id, camp, loading }: { id: string; camp: Doc | null; loading
         ["AZ ID", j.az_id], ["ClickHouse tag", j.ch_tag], ["loader", j.loader_setting ? JSON.stringify(j.loader_setting) : undefined],
         ["code commit / tree", `${j.code_commit || "-"} / ${(j.code_hash || "-").slice(0, 16)}`], ["dataset manifest", (j.manifest_sha256 || "").slice(0, 16)]]} />
       {ld && <div style={{ marginTop: 4 }}><span className="k">OpenSearch documents</span> <Spark pts={ld.os_docs || []} /></div>}
+      <JobFailures results={results} job={id} />
       <div className="sec">Phase history</div>
       <div className="mono">{(j.history || []).slice().reverse().map((h: Doc) => `${van(h.t)}  ${h.from} -> ${h.to}  ${h.note || ""}`).join("\n")}</div>
     </div>
@@ -302,7 +305,7 @@ export function unitRan(results: Doc | null, col: Col | undefined, test: string,
 export function Panel({ sel, cols, camp, results, explain, loading, now }: { sel: Sel | null; cols: Col[]; camp: Doc | null; results: Doc | null; explain: Doc | null; loading: Doc | null; now: number }) {
   if (!sel) return <div>Click a job row, a matrix cell or a test name.</div>;
   if (sel.kind === "test") return <TestPanel id={sel.test!} explain={explain} camp={camp} />;
-  if (sel.kind === "job") return <JobPanel id={sel.job!} camp={camp} loading={loading} />;
+  if (sel.kind === "job") return <JobPanel id={sel.job!} camp={camp} loading={loading} results={results} />;
   const ran = unitRan(results, cols.find((c) => c.key === sel.col), sel.test!, sel.side!);
   const cov = coverage(campaignTest(explain, sel.test!)[0]?.test || null, ran);
   return (
