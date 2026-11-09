@@ -101,6 +101,9 @@ tests:
   # ---------------- answers ----------------
   - {id: TC-VAL-01, title: Answer equivalence, type: validate, phase: validate, queries: all,
      params: {literal_sets: 3, timeout_s: 120, invariants: true}}
+  # D-81: every query over the 12 literal sets the serial passes and the mixes rotate through (not scored for latency)
+  - {id: TC-VAL-02, title: Answer check over every parameter set, type: validate, phase: validate, queries: all,
+     params: {literal_sets: 12, timeout_s: 120, invariants: false, include_sql_variants: false}}
   # ---------------- serial ----------------
   - {id: TC-SER-02, title: First-run latency, type: first_run, queries: all, params: {timeout_s: 60}}
   - {id: TC-SER-01, title: Serial hot latency, type: serial, queries: all}
@@ -116,7 +119,8 @@ tests:
   - {id: TC-CON-01, title: Rate sweep M-SRE, type: sweep, queries: mix:M-SRE, params: {mix: M-SRE}}
   - {id: TC-CON-02, title: Rate sweep M-APM, type: sweep, queries: mix:M-APM, params: {mix: M-APM}}
   - {id: TC-CON-03, title: Rate sweep M-MIX, type: sweep, queries: mix:M-MIX, params: {mix: M-MIX}}
-  - {id: TC-CON-04, title: Rate sweep M-Q, type: sweep, queries: mix:M-Q, params: {mix: M-Q}}
+  # D-80: the M-Q knee is searched at p99 <= 5 s for both systems; the mix's 2 s target is a secondary reading
+  - {id: TC-CON-04, title: Rate sweep M-Q, type: sweep, queries: mix:M-Q, params: {mix: M-Q, knee_p99_ms: 5000}}
   - {id: TC-MIX-01, title: Queries under ingest, type: under_ingest, queries: mix:M-SRE,
      params: {mix: M-SRE, ingest_from: TC-ING-01, ingest_fraction: 0.5, rate_from: TC-CON-01, rate_fraction: 0.5,
               warmup_s: 60, measure_s: 300, timeout_s: 30, workers: 256}}

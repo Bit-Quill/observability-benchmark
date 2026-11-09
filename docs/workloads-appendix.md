@@ -87,7 +87,7 @@ Each block: the facts of the catalog entry, which tests and mixes run it (resolv
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_ordered", "key": "service_name"}` |
 | Translation | verified (probe S1) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, SAT-PROBE, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, SAT-PROBE, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01 |
 | Mixes | M-SRE 15%, M-MIX 9% |
 | Dashboards / alerts | D-OPS, alert template (per_service) |
@@ -189,7 +189,7 @@ OS-OPT answer (matched exactly): 3 rows; columns `errors` (integer), `service_na
 | Parameters | `window`, `service` |
 | Answer rule | `{"rule": "exact_ordered", "note": "empty buckets omitted on both sides"}` |
 | Translation | provisional (probe S2) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01 |
 | Mixes | M-SRE 10%, M-MIX 6% |
 | Dashboards / alerts | D-OPS |
@@ -273,7 +273,7 @@ OS-OPT answer (matched exactly): 31 rows; columns `errors` (integer), `minute` (
 | Parameters | `window`, `term` |
 | Answer rule | `{"rule": "exact", "note": "match() lowercases through the standard analyzer, so CH uses hasTokenCaseInsensitive; pool terms are [a-z0-9]+ tokens delimited by characters both tokenizers split on"}` |
 | Translation | verified (probe S3) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-01, TC-CON-03, TC-MIX-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-01, TC-CON-03, TC-MIX-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
 | Mixes | M-SRE 10%, M-MIX 6% |
 | Dashboards / alerts | none |
@@ -349,7 +349,7 @@ OS-OPT answer (matched exactly): 1 row; columns `hits` (integer)
 | Parameters | `window`, `phrase` |
 | Answer rule | `{"rule": "exact_ordered", "key": "row_id", "note": "pool phrases are words separated by one space in every occurrence, so match_phrase and a case-insensitive substring select the same rows"}` |
 | Translation | verified (probe S4) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -435,7 +435,7 @@ OS-OPT answer (matched exactly): 100 rows; columns `row_id` (integer), `timestam
 | Parameters | `window`, `service` |
 | Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
 | Translation | provisional (probe S5) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
 | Mixes | M-SRE 15%, M-MIX 9% |
 | Dashboards / alerts | none |
@@ -509,7 +509,7 @@ OS-OPT answer (matched exactly): 0 rows; columns `row_id` (null), `timestamp` (n
 | Parameters | `window`, `trace_id` |
 | Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
 | Translation | verified (probe S6) |
-| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-CAL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
 | Mixes | M-SRE 10%, M-MIX 6% |
 | Dashboards / alerts | none |
@@ -613,7 +613,7 @@ OS-OPT answer (matched exactly): 9 rows; columns `row_id` (integer), `timestamp`
 | Parameters | `window`, `service` |
 | Answer rule | `{"rule": "exact_ordered", "key": "first_row", "note": "ties at the cut-off are broken by the first row_id of each message, a number both engines compute identically"}` |
 | Translation | verified (probe S7) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-03, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-03, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -716,7 +716,7 @@ OS-OPT answer (matched exactly): 4 rows; columns `n` (integer), `first_row` (int
 | Parameters | `window` |
 | Answer rule | `{"rule": "distinct", "key": "service_name", "note": "default approximate functions on both sides, each compared with the exact reference"}` |
 | Translation | verified (probe S8) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -821,7 +821,7 @@ OS-OPT columns, in response order: `pods`, `service_name`; rows not shown becaus
 | Parameters | `window`, `service` |
 | Answer rule | `{"rule": "exact_ordered", "key": "severity_number", "note": "severity_text is inconsistent across the demo's SDKs (INFO, info, Information, empty), so the tile groups on severity_number"}` |
 | Translation | verified (probe none (not probed; checked first in TC-VAL-01)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ALR-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ALR-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
 | Mixes | M-SRE 15%, M-MIX 9% |
 | Dashboards / alerts | alert template (per_service) |
@@ -917,7 +917,7 @@ OS-OPT answer (matched exactly): 1 row; columns `n` (integer), `severity_number`
 | Parameters | `window`, `pod` |
 | Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
 | Translation | provisional (probe none (not probed; same form as S5 on a promoted keyword column)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
 | Mixes | M-SRE 10%, M-MIX 6% |
 | Dashboards / alerts | none |
@@ -1003,7 +1003,7 @@ OS-OPT answer (matched exactly): 100 rows; columns `row_id` (integer), `timestam
 | Parameters | `window`, `service` |
 | Answer rule | `{"rule": "exact_set", "note": "12 buckets x up to 32 pods per service at tier M stays below 1,000 rows"}` |
 | Translation | verified (probe none (not probed; same form as L1 with a pod key)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
 | Mixes | M-SRE 5%, M-MIX 3% |
 | Dashboards / alerts | none |
@@ -1087,7 +1087,7 @@ OS-OPT answer (matched exactly): 96 rows; columns `n` (integer), `bucket` (strin
 | Parameters | `window`, `service`, `term` |
 | Answer rule | `{"rule": "exact_ordered"}` |
 | Translation | verified (probe none (not probed; S3 predicate with the S2 bucket form)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
 | Mixes | M-SRE 10%, M-MIX 6% |
 | Dashboards / alerts | none |
@@ -1175,7 +1175,7 @@ OS-OPT answer (matched exactly): 80 rows; columns `n` (integer), `bucket` (strin
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["service_name", "span_name"], "count": "n", "metrics": {"n": "exact", "p50": "percentile", "p95": "percentile", "p99": "percentile"}}` |
 | Translation | verified (probe A1) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-02, TC-CON-03, TC-DSH-01, TC-WIN-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-02, TC-CON-03, TC-DSH-01, TC-WIN-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
 | Mixes | M-APM 15%, M-MIX 4.5% |
 | Dashboards / alerts | D-APM |
@@ -1285,7 +1285,7 @@ OS-OPT columns, in response order: `n`, `p50`, `p95`, `p99`, `service_name`, `sp
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["bucket", "service_name"], "count": "calls", "metrics": {"calls": "exact", "errors": "exact", "p95": "percentile"}}` |
 | Translation | verified (probe A2 (probe form with 5-minute buckets over 24 hours; the catalog form keeps the result below 1,000 rows)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
 | Mixes | M-APM 15%, M-MIX 4.5% |
 | Dashboards / alerts | D-APM |
@@ -1379,7 +1379,7 @@ OS-OPT columns, in response order: `calls`, `errors`, `p95`, `bucket`, `service_
 | Parameters | `window`, `trace_id` |
 | Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
 | Translation | verified (probe A3) |
-| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-CAL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03 |
 | Mixes | M-APM 20%, M-MIX 6% |
 | Dashboards / alerts | none |
@@ -1465,7 +1465,7 @@ OS-OPT answer (matched exactly): 24 rows; columns `row_id` (integer), `timestamp
 | Parameters | `window`, `route` |
 | Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
 | Translation | verified (probe A4 (probe filters on service and span name; same sort and tie key)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03 |
 | Mixes | M-APM 10%, M-MIX 3% |
 | Dashboards / alerts | none |
@@ -1551,7 +1551,7 @@ OS-OPT answer (matched exactly): 100 rows; columns `row_id` (integer), `timestam
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_ordered", "keys": ["p.service_name", "c.service_name"], "join_right_count": "SELECT count() FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'"}` |
 | Translation | verified (probe A5) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -1648,7 +1648,7 @@ OS-OPT answer (matched exactly): 22 rows; columns `calls` (integer), `p.service_
 | Parameters | `window`, `service` |
 | Answer rule | `` {"rule": "exact_set_keys", "keys": ["service_version"], "metrics": {"calls": "exact", "errors": "exact"}, "note": "the rate errors / calls is computed by the client, because ClickHouse `/` always returns a float and PPL integer-division semantics were not probed"} `` |
 | Translation | verified (probe A6 (probe groups all services over 48 hours; same expressions)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-ALR-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-ALR-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
 | Mixes | M-APM 10%, M-MIX 3% |
 | Dashboards / alerts | D-APM, alert template (per_service) |
@@ -1752,7 +1752,7 @@ OS-OPT answer (matched exactly): 1 row; columns `calls` (integer), `errors` (int
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["s.http_route"], "metrics": {"error_logs": "exact", "traces": "distinct"}, "join_right_count": "SELECT count() FROM otel_spans WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL AND Timestamp >= '${t0_m5}' AND Timestamp < '${t1}'"}` |
 | Translation | provisional (probe A7 (probe groups by root service and span name; same join form)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-03, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-03, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -1852,7 +1852,7 @@ OS-OPT answer (matched exactly): 0 rows; columns `error_logs` (null), `traces` (
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set"}` |
 | Translation | verified (probe none (not probed; S1 form on the spans index)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
 | Mixes | M-APM 10%, M-MIX 3% |
 | Dashboards / alerts | D-APM |
@@ -1948,7 +1948,7 @@ OS-OPT answer (matched exactly): 39 rows; columns `n` (integer), `service_name` 
 | Parameters | `window`, `route`, `slow_ns` |
 | Answer rule | `{"rule": "exact_ordered"}` |
 | Translation | provisional (probe none (not probed; numeric where on a columnar long field, S2 bucket form)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03 |
 | Mixes | M-APM 10%, M-MIX 3% |
 | Dashboards / alerts | none |
@@ -2024,7 +2024,7 @@ OS-OPT answer (matched exactly): 0 rows; columns `slow` (null), `minute` (null) 
 | Parameters | `window`, `service` |
 | Answer rule | `{"rule": "topn_by_approx_metric", "metric": "p99", "count": "n", "tolerance": "percentile"}` |
 | Translation | provisional (probe none (not probed; A1 percentile form with sort and head)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2114,7 +2114,7 @@ OS-OPT columns, in response order: `p99`, `n`, `span_name`; rows not shown becau
 | Parameters | `window`, `service` |
 | Answer rule | `{"rule": "exact_ordered", "key": "first_row"}` |
 | Translation | provisional (probe none (not probed; S7 form on the spans index)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2197,7 +2197,7 @@ OS-OPT answer (matched exactly): 1 row; columns `n` (integer), `first_row` (inte
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["service_name"], "metrics": {"traces": "distinct"}}` |
 | Translation | verified (probe none (not probed; distinct_count form of S8 and L3)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
 | Mixes | M-APM 10%, M-MIX 3% |
 | Dashboards / alerts | D-APM |
@@ -2297,7 +2297,7 @@ OS-OPT columns, in response order: `traces`, `service_name`; rows not shown beca
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "6-hour bucket edges are aligned to 00:00 UTC on both engines; checked in TC-VAL-01"}` |
 | Translation | verified (probe L1 (probe uses 1-hour buckets; 6-hour buckets keep the result below 1,000 rows)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2379,7 +2379,7 @@ OS-OPT answer (matched exactly): 476 rows; columns `n` (integer), `bucket` (stri
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_ordered", "keys": ["http_route"], "count": "n", "metrics": {"n": "exact", "p99": "percentile"}}` |
 | Translation | verified (probe L2) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2491,7 +2491,7 @@ OS-OPT answer (matched exactly): 2 rows; columns `n` (integer), `p99` (float), `
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["day"], "metrics": {"sessions": "distinct"}}` |
 | Translation | verified (probe L3 (probe counts users and sessions over all spans)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2578,7 +2578,7 @@ OS-OPT columns, in response order: `sessions`, `day`; rows not shown because the
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "sev_class 0 = unset, 1 TRACE, 2 DEBUG, 3 INFO, 4 WARN, 5 ERROR, 6 FATAL (OTel severity number ranges); the eval form is not probed and is checked first in TC-VAL-01"}` |
 | Translation | verified (probe L4 (probe groups on severity_text; the catalog groups on the severity class because severity_text is inconsistent across SDKs)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-03 |
 | Mixes | M-MIX 5% |
 | Dashboards / alerts | none |
@@ -2664,7 +2664,7 @@ OS-OPT answer (matched exactly): 135 rows; columns `n` (integer), `day` (string)
 | Parameters | `window`, `service` |
 | Answer rule | `{"rule": "exact", "note": "the inner group-by can exceed 10,000 groups; the pilot showed such group-bys return complete results when a stats or head follows"}` |
 | Translation | verified (probe L5 (probe returns the 20 least frequent bodies; ties at the cut-off made the row sets differ, so the catalog uses the count form, which has no cut-off)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2746,7 +2746,7 @@ OS-OPT answer (matched exactly): 1 row; columns `rare_bodies` (integer)
 | Parameters | `window`, `frag` |
 | Answer rule | `{"rule": "exact_ordered", "key": "service_name", "note": "PPL like() is case-insensitive on OS-OPT, so ClickHouse uses ILIKE"}` |
 | Translation | verified (probe L6) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-WIN-01, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-WIN-01, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2828,7 +2828,7 @@ OS-OPT answer (matched exactly): 3 rows; columns `n` (integer), `service_name` (
 | Parameters | `window`, `regex` |
 | Answer rule | `{"rule": "exact", "note": "ClickHouse match() finds the pattern anywhere in the string; if TC-VAL-01 shows that the PPL regex command requires a full match, every pool pattern is wrapped in .* on both sides"}` |
 | Translation | verified (probe none (the PPL regex command works on OS-OPT; its match semantics were not compared with ClickHouse in the pilot)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-03, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-03, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2904,7 +2904,7 @@ OS-OPT answer (matched exactly): 1 row; columns `n` (integer)
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["day", "service_name"], "metrics": {"n": "exact", "mean_ns": "float"}}` |
 | Translation | verified (probe none (not probed; avg is used in probe A2 and was equal within 1e-9)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2988,7 +2988,7 @@ OS-OPT answer (matched exactly): 105 rows; columns `n` (integer), `mean_ns` (flo
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_ordered", "key": "k8s_pod_name", "note": "pod names are ASCII, so the tie-break by name sorts identically on both engines"}` |
 | Translation | verified (probe none (not probed; S1 form with a pod key and head)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -3073,7 +3073,7 @@ OS-OPT answer (matched exactly): 20 rows; columns `n` (integer), `k8s_pod_name` 
 | Parameters | `window`, `route` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["hour"], "count": "n", "metrics": {"n": "exact", "p99": "percentile"}}` |
 | Translation | verified (probe none (not probed; A1 percentile form with the L1 bucket form)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -3160,7 +3160,7 @@ OS-OPT columns, in response order: `p99`, `n`, `hour`; rows not shown because th
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["day"], "metrics": {"traces": "distinct"}}` |
 | Translation | verified (probe none (not probed; L3 form on trace_id)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -3244,7 +3244,7 @@ OS-OPT columns, in response order: `traces`, `day`; rows not shown because the c
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact"}` |
 | Translation | verified (probe none (not probed; the eval/stats form of the load check, which was equal on tier S)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-03 |
 | Mixes | M-MIX 5% |
 | Dashboards / alerts | none |
@@ -3336,7 +3336,7 @@ OS-OPT answer (matched exactly): 1 row; columns `total` (integer), `errors` (int
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact"}` |
 | Translation | verified |
-| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-CAL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | D-OPS, alert template (window_only) |
@@ -3406,7 +3406,7 @@ OS-OPT answer (matched exactly): 1 row; columns `count()` (integer)
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact", "note": "phrase vs substring agree on the generated bodies (data-generation.md 3.3, invariant I-2)"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | alert template (window_only) |
@@ -3478,7 +3478,7 @@ OS-OPT answer (matched exactly): 1 row; columns `requests` (integer)
 | Parameters | `window` |
 | Answer rule | `{"rule": "topn_ties", "key": "count()", "note": "no tie-break in the text: rows tied at the cut-off may differ"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-04, TC-DSH-01, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-04, TC-DSH-01, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | D-OPS |
@@ -3555,7 +3555,7 @@ OS-OPT answer (matched exactly): 10 rows; columns `count()` (integer), `resource
 | Parameters | `window` |
 | Answer rule | `{"rule": "topn_ties", "key": "cnt"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | none |
@@ -3632,7 +3632,7 @@ OS-OPT answer (matched exactly): 20 rows; columns `cnt` (integer), `resource.att
 | Parameters | `window` |
 | Answer rule | `{"rule": "topn_ties", "key": "cnt"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | none |
@@ -3709,7 +3709,7 @@ OS-OPT answer (matched exactly): 100 rows; columns `cnt` (integer), `resource.at
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "16 buckets: the inclusive end adds the minute starting at t1; the span column name is taken from the E10 response schema"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | D-OPS |
@@ -3785,7 +3785,7 @@ OS-OPT answer (matched exactly): 15 rows; columns `count()` (integer), `` span(`
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "severity text has more than 10 values in the seed (INFO, info, Information, ...), so the OTHER series is exercised; zero-filled cells compared after E10 fixes the shape"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-04, TC-DSH-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-04, TC-DSH-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | D-OPS |
@@ -3852,7 +3852,7 @@ OS-OPT columns, in response order: `@timestamp`, `severityText`, `count()`; rows
 | Parameters | `window` |
 | Answer rule | `{"rule": "distinct"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | none |
@@ -3924,7 +3924,7 @@ OS-OPT columns, in response order: `pods`; rows not shown because the check was 
 | Parameters | `window` |
 | Answer rule | `` {"rule": "exact_set_keys", "metrics": {"dc(`resource.attributes.k8s.pod.name`)": "distinct"}} `` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | none |
@@ -4001,7 +4001,7 @@ OS-OPT columns, in response order: `` dc(`resource.attributes.k8s.pod.name`) ``,
 | Parameters | `window` |
 | Answer rule | `{"rule": "float_abs", "tolerance": 0.01, "note": "rounding of exact halves can differ (half-up vs half-even)"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | D-OPS, alert template (window_only) |
@@ -4096,7 +4096,7 @@ OS-OPT answer (matched exactly): 1 row; columns `pct2xx` (null), `pct0xx` (null)
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "metrics": {"total": "exact", "errors": "exact", "error_rate": "float"}, "note": "fewer than 20 namespaces, so no cut-off; invariant I-3"}` |
 | Translation | provisional |
-| T0 tests | TC-VAL-01, TC-CAP-01 |
+| T0 tests | TC-VAL-01, TC-VAL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01 |
 | Mixes | M-Q 5.833% (listed, dropped: unsupported) |
 | Dashboards / alerts | alert template (window_only (listed, dropped: unsupported)) |
@@ -4167,7 +4167,7 @@ ClickHouse answer: 1 row; columns `total` (integer), `errors` (integer), `resour
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
 | Mixes | M-Q 5.837% |
 | Dashboards / alerts | D-OPS, alert template (window_only) |
@@ -4241,7 +4241,7 @@ OS-OPT answer (matched exactly): 2 rows; columns `cnt` (integer), `sev_bucket` (
 | Parameters | `window` |
 | Answer rule | `{"rule": "sorted_prefix", "key": "@timestamp", "n": 50}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4315,7 +4315,7 @@ OS-OPT answer (matched exactly): 2 rows; columns `@timestamp` (string), `attribu
 | Parameters | `window` |
 | Answer rule | `{"rule": "any_n", "n": 10}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4391,7 +4391,7 @@ OS-OPT answer (matched exactly): 10 rows; columns `@timestamp` (string), `attrib
 | Parameters | `window` |
 | Answer rule | `{"rule": "any_n", "n": 50}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4455,7 +4455,7 @@ OS-OPT answer (matched exactly): 0 rows; columns `@timestamp` (null), `attribute
 | Parameters | `window` |
 | Answer rule | `{"rule": "any_n", "n": 100, "note": "row_id is not projected: rows are checked against the predicate by (@timestamp, body)"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4525,7 +4525,7 @@ OS-OPT columns, in response order: `@timestamp`, `body`, `severityText`; rows no
 | Parameters | `window`, `os_size_limit` |
 | Answer rule | `{"rule": "sorted_prefix", "key": "@timestamp", "n": "${os_size_limit}", "note": "the only query allowed to return the 10,000-row cap (G-13 exception); the ClickHouse LIMIT equals plugins.query.size_limit read from the domain"}` |
 | Translation | provisional |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -4601,7 +4601,7 @@ OS-OPT answer (matched exactly): 9699 rows; columns `@timestamp` (string), `attr
 | Parameters | `window` |
 | Answer rule | `{"rule": "sorted_prefix", "key": "body", "n": 50, "note": "byte-order comparison; generated bodies are ASCII"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4676,7 +4676,7 @@ OS-OPT answer (matched exactly): 2 rows; columns `@timestamp` (string), `attribu
 | Parameters | `window` |
 | Answer rule | `{"rule": "any_n", "n": 100, "note": "w is also checked per row against the exact extraction"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4751,7 +4751,7 @@ OS-OPT answer (matched exactly): 2 rows; columns `@timestamp` (string), `attribu
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "Java and RE2 \\w are both [A-Za-z0-9_]; every generated body contains a word character"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4824,7 +4824,7 @@ OS-OPT answer (matched exactly): 1 row; columns `count()` (integer), `w` (string
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "uri and user_agent are extracted but unused in the PPL text; the ClickHouse text omits them; whether OS-OPT prunes them is read from the archived explain plan"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-03, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-03, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4893,7 +4893,7 @@ OS-OPT answer (matched exactly): 0 rows; columns `cnt` (null), `` span(`@timesta
 | Parameters | `window` |
 | Answer rule | `{"rule": "distinct"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-ISO-01, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-ISO-01, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4969,7 +4969,7 @@ OS-OPT columns, in response order: `unique_users`; rows not shown because the ch
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "bodies that are not JSON or have no LOG_LEVEL key form the null group; the generator never writes an empty LOG_LEVEL value"}` |
 | Translation | provisional |
-| T0 tests | TC-VAL-01, TC-CAP-01 |
+| T0 tests | TC-VAL-01, TC-VAL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01 |
 | Mixes | M-Q 2.143% (listed, dropped: unsupported) |
 | Dashboards / alerts | none |
@@ -5037,7 +5037,7 @@ ClickHouse answer: 1 row; columns `cnt` (integer), `LOG_LEVEL` (null)
 | Parameters | `window` |
 | Answer rule | `{"rule": "any_n", "n": 100, "distinct": "resource.attributes.k8s.pod.name"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -5109,7 +5109,7 @@ OS-OPT answer (matched exactly): 1 row; columns `@timestamp` (string), `attribut
 | Parameters | `window` |
 | Answer rule | `{"rule": "any_n", "n": 50, "distinct": "body"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -5186,7 +5186,7 @@ OS-OPT answer (matched exactly): 50 rows; columns `@timestamp` (string), `attrib
 | Parameters | `window` |
 | Answer rule | `{"rule": "topn_ties", "key": "pod_total", "compare": ["resource.attributes.k8s.pod.name", "pod_total"], "sample_time": "@timestamp", "sample_t0": "${t0}", "sample_t1": "${t1}", "note": "(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check)"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -5267,7 +5267,7 @@ OS-OPT answer (matched exactly): 0 rows; columns `@timestamp` (null), `attribute
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "PPL like() is case-insensitive on OS-OPT, so ClickHouse uses ILIKE"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.141% |
 | Dashboards / alerts | none |
@@ -5627,6 +5627,36 @@ Gates: G-02 (outcome `match` or `approx`), G-13 (result size, join right side), 
 </details>
 
 <details>
+<summary><b>TC-VAL-02</b> Answer check over every parameter set</summary>
+
+| Item | Value |
+|---|---|
+| Type / phase | validate / validate |
+| Rounds | every round |
+| Systems | os, ch |
+| In T1 | no |
+| In a T1 trial | no |
+| Parameters (plan defaults merged) | `{"literal_sets": 12, "timeout_s": 120, "invariants": false, "include_sql_variants": false}` |
+| Queries | `"all"`: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA11, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB11, QB12, QB13, QB14, QB15, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12 |
+
+Joint unit, both engines. For every query (all 63) and literal sets 0..11 of the round (`val` purpose): the rendered PPL to OS-OPT and the ClickHouse text, then, by rule, the exact reference, the row-count and row-fetch checks and the join right-side count (Appendix B, each query); queries with an OpenSearch SQL variant also send it and compare it with the ClickHouse answer. Timeout 120 s. Every answer is saved (`answers-os.jsonl`, `answers-ch.jsonl`, `answers-ref.jsonl`).
+
+Then G-17 on the loaded ClickHouse logs table (`{t}` = `obench_r1.otel_logs`); I-6 is compared with `error_share` of the dataset's `pools.json`:
+
+```sql
+I-1: SELECT countIf(NOT match(Body, 'logtype=ws:access[^\\n]*?http_status=[0-9]+[^\\n]*?uri="[^\\n]*?user_agent="[^\\n]*?true_client_ip=')) + countIf(countSubstrings(Body, 'http_status=') != 1) + countIf(extract(Body, 'http_status=([0-9]+)') != HttpStatus) FROM {t} WHERE LogType = 'ws:access' AND RowId < 1000000000000
+I-2: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])logtype[^a-z0-9_]+ws[^a-z0-9_]+access([^a-z0-9_]|$)') AND position(Body, 'logtype=ws:access') = 0) FROM {t} WHERE RowId < 1000000000000
+I-3: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])level[^a-z0-9_]+error([^a-z0-9_]|$)') AND position(Body, '"level":"ERROR"') = 0) FROM {t} WHERE RowId < 1000000000000
+I-4: SELECT countIf(NOT match(Body, '[A-Za-z0-9_]')) + countIf(isValidJSON(Body) AND JSONHas(Body, 'LOG_LEVEL') AND JSONExtractString(Body, 'LOG_LEVEL') = '') FROM {t} WHERE RowId < 1000000000000
+I-5: SELECT countIf(match(Body, '[^\\x00-\\x7F]')) FROM {t} WHERE RowId < 1000000000000
+I-6: SELECT ServiceName, count(), countIf(positionCaseInsensitive(Body, 'error') > 0) FROM {t} WHERE RowId < 1000000000000 GROUP BY ServiceName
+```
+
+Gates: G-02 (outcome `match` or `approx`), G-13 (result size, join right side), G-17.
+
+</details>
+
+<details>
 <summary><b>TC-SER-02</b> First-run latency</summary>
 
 | Item | Value |
@@ -5776,7 +5806,7 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 | Systems | os, ch |
 | In T1 | yes |
 | In a T1 trial | no |
-| Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "mix": "M-Q"}` |
+| Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "mix": "M-Q", "knee_p99_ms": 5000}` |
 | Queries | `"mix:M-Q"`: QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15 |
 
 Open-loop Poisson arrivals over mix M-Q (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence. Capacity estimate = 64 workers / weighted TC-SER-01 hot median; steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; up to 256 concurrent requests; timeout 30 s. If no step meets the SLO, lower steps (half the rate) are added, up to 6, then two bisection steps; the knee step is repeated 3 times in total. Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.

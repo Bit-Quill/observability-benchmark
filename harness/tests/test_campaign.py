@@ -600,3 +600,45 @@ def test_d80_repost_of_a_halted_post_plan(tmp_path):
     assert js["phase"] == "running" and js["repost"]
     e.step(j)
     assert js["post"] is None and js["post_history"][0]["run"] == main + "-tp" and js["phase"] == "running"
+
+
+def test_d83_spec_frozen_settings_and_archive_without_prebuilt(tmp_path, eng):
+    """A spec may carry loader settings frozen by another campaign (`frozen`); jobs name them in loader_from without a
+    sweep job. The engine archive never copies the pre-built bulk bodies, and the cross-account staging copy is
+    removed after the upload."""
+    import re
+    import tempfile
+    from obench.campaign.spec import load_spec
+    txt = SPEC_LIVE.read_text()
+    d = Path(tempfile.mkdtemp(prefix="obench-spec-")) / "campaigns"
+    d.mkdir()
+    doc = yaml.safe_load(txt)
+    doc["name"] = "full-x"
+    doc["frozen"] = {"sweep": {"os": {"conc": 96, "bulk_mb": 10}, "ch": {"conc": 12}, "evidence": "x"},
+                     "sweep-pb": {"os": {"conc": 144, "bulk_mb": 10, "prebuilt": True}, "evidence": "x"}}
+    doc["jobs"] = [j for j in doc["jobs"] if j["id"] in ("t0-r1",)]
+    for j in doc["jobs"]:
+        j.pop("params", None)
+        j["post_plan"] = None
+    (d / "full-x.yaml").write_text(yaml.safe_dump(doc))
+    sp = load_spec(str(d / "full-x.yaml"))
+    assert sp.job("t0-r1").loader_from == ["sweep", "sweep-pb"]
+    e = FakeEngine(str(d / "full-x.yaml"), eng._bp, log=lambda m: None)
+    assert e.state["frozen"]["sweep-pb"]["inherited"] and e.frozen_for(sp.job("t0-r1"))["os"]["prebuilt"]
+    from obench.campaign import status as S
+    assert S.job_view(sp.job("t0-r1"), sp.doc)["deps"] == []
+    js = {"run": "rc", "account": "b"}
+    rec = e.start_archive(sp.job("t0-r1"), js, {})
+    assert "--exclude '*/prebuilt/*'" in rec["cmd"] and re.search(r"&& rm -r \S+/mirror/rc$", rec["cmd"])
+    rec = e.start_archive(sp.job("t0-r1"), dict(js, account="a"), {})
+    assert "--exclude '*/prebuilt/*'" in rec["cmd"] and "rm -r" not in rec["cmd"]
+
+
+def test_full_m_spec_loads():
+    from obench.campaign.spec import load_spec
+    sp = load_spec(str(ROOT / "campaigns" / "full-m-v1.yaml"))
+    by = {j.id: j for j in sp.jobs}
+    assert set(by) == {"t0-r1", "t0-r2", "t0-r3", "repro"} and all(j.post_plan == "plans/throughput.yaml"
+                                                                    for j in sp.jobs)
+    assert by["repro"].needs == ["t0-r1"] and sp.doc["frozen"]["sweep-pb"]["os"]["prebuilt"]
+    assert len({j.stack for j in sp.jobs}) == 4
