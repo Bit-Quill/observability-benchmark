@@ -118,8 +118,9 @@ function Running({ jobs, now, pollS, onPick }: { jobs: Doc[]; now: number; pollS
           <div key={key} className={"run-line" + (st ? " stale" : "")} onClick={() => onPick({ kind: "job", job: j.id, title: `Job ${j.id}` })}>
             <b>{label}</b> <span>{p?.unit || unit || "-"}</span>
             <span className="run-meta" title={j.eta_basis || ""}>{[j.plan_name, j.attempt ? `attempt ${j.attempt}` : null, j.run_started ? `started ${van(j.run_started)}` : null,
-              j.code_hash ? `tree ${String(j.code_hash).slice(0, 8)}` : null, j.units ? `units ${j.units_done || 0}/${j.units}` : null,
-              j.eta_utc ? `ETA ${van(j.eta_utc)} (${j.eta_basis || "-"})` : null].filter(Boolean).join(" · ")}</span>
+              j.code_hash ? `tree ${String(j.code_hash).slice(0, 8)}` : null, j.units ? `units ${j.units_done || 0}/${j.units}` : null].filter(Boolean).join(" · ")}</span>
+            {j.step_end ? <span title={j.step_end.basis || ""}><span className="k">step ends</span>{utc(j.step_end.at).slice(5, 16)} UTC ({van(j.step_end.at)}) <span className="warn">est.</span>{j.step_end.progress ? <span className="k"> {j.step_end.progress}</span> : null}</span> : null}
+            {j.eta_utc ? <span title={j.eta_basis || ""}><span className="k">round ends</span>{utc(j.eta_utc).slice(5, 16)} UTC ({van(j.eta_utc)}) <span className="warn">est.</span></span> : null}
             {j.latest_failure && <span className="bad" title={j.latest_failure.why}>latest failure {van(j.latest_failure.t)} (attempt {j.latest_failure.attempt ?? "-"}): {String(j.latest_failure.why).slice(0, 80)}</span>}
             {j.superseded_post_plans?.length ? <span className="k" title="earlier post-plan runs replaced by a newer one; their attempts are kept and are not current">{j.superseded_post_plans.map((x: Doc) => `${x.conductor_run}: ${x.label}`).join(", ")}</span> : null}
             {(p?.units_running?.length || 0) > 1 && <span className="k">{p!.units_running.length} units running</span>}
