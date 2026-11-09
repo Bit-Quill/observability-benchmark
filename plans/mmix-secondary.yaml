@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-84: the secondary knee target of the M-MIX sweep, run as a second post-plan of each scored round and of the
+# reproduction round, on the same stack and load, after the throughput post-plan (plans/throughput.yaml):
+#   obench run --plan plans/mmix-secondary.yaml --round-index N --reuse-load --results-from <round run>
+# TC-CON-03 keeps p99 <= 2 s as its primary, scored target and verdict. The slowest M-MIX query (L4, severity counts
+# per service per day over the full 7-day window) can take longer than 2 s on its own; a 2 s p99 over a mix that
+# includes it is then unreachable at any rate, and the sweep measures that query's single-query latency, not
+# throughput. That outcome is reported as the primary result, with the query that sets the floor.
+# TC-CON-03S searches the same mix's knee at p99 <= 10 s for both systems (above that query's single-query time with
+# margin, so the knee reflects load), under the D-77 and D-79 rules with 10 s as the latency limit. TC-HOLD-01S holds
+# at that knee and judges against 10 s; TC-PEAK-01S starts at its first saturated step. The secondary target was
+# added after round 2 was observed; it applies to both systems and every round, and it is not the scored primary.
+schema: obench-plan/1
+extends: headline-T0.yaml
+name: mmix-secondary
+keep_tests: []
+tests:
+  - {id: TC-CON-03S, title: Rate sweep M-MIX (secondary knee target), type: sweep, queries: mix:M-MIX,
+     params: {mix: M-MIX, knee_p99_ms: 10000, knee_target_mixes: [M-MIX], knee_rule: D-84, knee_role: secondary,
+              secondary_of: TC-CON-03}}
+  - {id: TC-HOLD-01S, title: Hold at the secondary M-MIX knee, type: hold, queries: [mix:M-MIX],
+     params: {of: [TC-CON-03S], rate_from: TC-CON-03S, hold_s: 1200, window_s: 300, warmup_s: 60, step_downs: 2,
+              lead_s: 120, timeout_s: 30, workers: 256, lateness_ms: 5}}
+  - {id: TC-PEAK-01S, title: SLO-free peak from the secondary M-MIX sweep, type: peak, queries: [mix:M-MIX],
+     params: {of: [TC-CON-03S], rate_from: TC-CON-03S, from_pct: 150, step_pct: 25, max_steps: 4, warmup_s: 60,
+              measure_s: 180, timeout_s: 30, workers: 1024, lateness_ms: 5}}
