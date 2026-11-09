@@ -55,7 +55,8 @@ Reduced tier M scope (D-78 to D-81, supersedes days 7-13 where they differ): the
 `plans/m-core-q.yaml` in parallel, each on its own stack, about 6 h; tune, the T1 rounds and the reproduction round
 are not run. After its plan, each round runs `plans/m-core-q-d80.yaml` on the same stack and load once the operator
 signal of the job exists (TC-CON-04 with the two-sided knee search at the 5 s target, TC-HOLD-01, TC-PEAK-01; the
-engine first installs the current code on both clients), then TC-VAL-02 (`plans/m-core-q-val12.yaml`), then archive
+engine first installs the current code on both clients), then, where a peak unit was judged on warm-up requests,
+TC-PEAK-01 again (`plans/m-core-q-peak.yaml`, D-82), then TC-VAL-02 (`plans/m-core-q-val12.yaml`), then archive
 and teardown. The stacks are kept (`teardown: false`) until the reruns and TC-VAL-02 are archived; the merged report
 is built from the archived run folders (`obench report --campaign ... --post ... --val ...`).
 

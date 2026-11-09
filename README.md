@@ -36,7 +36,7 @@ it. The pilot recorded no performance numbers.
 | `docs/` | strategy, plan, design, architecture, operations, decisions, workloads and appendix, data generation, third-party; `docs/pilot/` pilot report |
 | `queries/catalog/` | query catalog (YAML, one file per persona plus `logs-q.yaml` for suite Q, `params.yaml`, `mixes.yaml`) |
 | `queries/probe/` | pilot probe set with per-engine status |
-| `plans/` | test plans: `headline-T0.yaml` (full T0 round), `throughput.yaml` (its post-plan), `T1.yaml`, `T1-candidates.yaml`, `T1-trial.yaml` (tuning), `m-core-q.yaml` and its post-plans `m-core-q-d79.yaml`, `m-core-q-d80.yaml`, `m-core-q-val12.yaml` (reduced tier M scope), `quick.yaml` (quick mode), `smoke-S.yaml` |
+| `plans/` | test plans: `headline-T0.yaml` (full T0 round), `throughput.yaml` (its post-plan), `T1.yaml`, `T1-candidates.yaml`, `T1-trial.yaml` (tuning), `m-core-q.yaml` and its post-plans `m-core-q-d79.yaml`, `m-core-q-d80.yaml`, `m-core-q-peak.yaml`, `m-core-q-val12.yaml` (reduced tier M scope), `quick.yaml` (quick mode), `smoke-S.yaml` |
 | `campaigns/` | campaign specs: `headline-v1.yaml`, `quick-fresh.yaml`, `quick-v1.yaml`, `smoke-v1.yaml` |
 | `generator/` | `obgen` data amplifier, its tests and the committed scrubbed seed tables (`generator/seed/v3/`) |
 | `schemas/` | ClickHouse DDL and OpenSearch index templates as validated |
