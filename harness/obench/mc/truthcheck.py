@@ -85,6 +85,8 @@ def compare(shown: dict, status: dict, state: dict, fetch_text=None, now=None) -
     mr = shown.get("merged_report") or {}
     if mr.get("html") and fetch_text is not None and not fetch_text(str(mr["html"])):
         out.append("report %s: the merged report linked in the header does not load through the gate" % mr.get("dir"))
+    if (mr.get("rounds") or []) and fetch_text is not None and not fetch_text(str(mr["rounds"][0])):
+        out.append("report %s: its first round report does not load through the gate" % mr.get("dir"))
     for x in shown.get("explain_missing") or []:
         out.append("EXPLANATION MISSING for %s in %s: no %s" % (x.get("test"), x.get("plan"),
                                                                ", ".join(x.get("lacks") or [])))

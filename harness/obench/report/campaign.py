@@ -9,6 +9,9 @@ Per stack: suite and overall geomean ratios OS-OPT/CH (with each run's 95% CI), 
 sweep knees. Across stacks: the geometric mean of the per-stack ratios and the between-stack spread (max/min of the
 per-stack ratios), per suite and per query. The rehearsal (a full-size round that is not scored) is shown in its own,
 labelled section and never enters the across-stack numbers. Each run's own report is built first when missing.
+Every test that ran (obench.report.campaign_tests): per round and merged, each name opening its explanation; each
+round's own report copied next to this one and linked; the superseded throughput attempts; validity gates per unit;
+cost per round; every rerun; the tests of the full plan that did not run at this tier, with the reason.
 """
 from __future__ import annotations
 
@@ -221,6 +224,9 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     ans = answer_rows(list(run_paths) + list(val_paths or [])) if (post_paths or val_paths) else []
     reh = run_summary(rehearsal) if rehearsal else None
     mg = merge(runs)
+    from . import campaign_tests
+    from .build import METHOD
+    ct = campaign_tests.build(run_paths, post_paths or [], val_paths or [], out_dir, method=METHOD)
     head = ["stack", "run", "round", "overall OS-OPT/CH [CI]", "OS-OPT ingest rows/s", "CH ingest rows/s",
             "loader setting", "OS service software", "invalid units"]
     secs = []
@@ -240,6 +246,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
              for q, v in mg["queries"].items()]
     secs.append(("queries", "Per query across stacks", table(["query", "geomean ratio", "spread", "stacks",
                                                               "per stack"], qrows)))
+    secs += ct["head"]
     if tput:
         secs.append(("throughput", "Throughput: TC-CON-04 knee, hold and peak (D-80 reruns)",
                      ('<p class="note">Rerun on each round\'s loaded data with the knee target below; the round\'s '
@@ -252,7 +259,8 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                            escape("%s (%s req/s)" % (r["first_saturated"], _f(r["first_saturated_rps"])))
                            if r["first_saturated"] else "-", escape(str(r["saturation"] or "-")),
                            escape(str(r["secondary"] or "-")), escape("%s: %s" % (r["hold_status"], r["hold"])),
-                           _f(r["peak_rps"]), escape(str(r["peak_stop"] or "-"))] for r in tput])))
+                           _f(r["peak_rps"]), escape(str(r["peak_stop"] or "-"))] for r in tput])
+                     + ct["superseded_html"]))
     if ans:
         secs.append(("validity", "Validity: answer checks (TC-VAL-01, TC-VAL-02)", (
             '<p class="note">TC-VAL-01 compares 3 literal sets per query; TC-VAL-02 compares all 12 sets that the serial '
@@ -265,6 +273,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                 [[escape(r["run"]), escape(r["unit"]) + (" (re-derived)" if r["rederived"] else ""), r["qid"],
                   escape(str(r["outcome"])), str(r["scored"]), r["sets"], r["match"], r["approx"],
                   _f(r["worst_rel_err"], 4), escape("; ".join(r["bad"]) or "-")] for r in ans])))
+    secs += ct["tail"]
     secs.append(("notes", "Method notes", "".join('<p class="note"><b>%s</b> %s</p>' % (k, escape(v))
                                                   for k, v in NOTES)))
     if reh:
@@ -275,13 +284,13 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     body = "".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in secs)
     html = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>%s</title><style>%s</style></head>'
             '<body><header class="top"><h1>Campaign report: %s</h1><div class="sub">%d scored stacks</div></header>'
-            '<div class="layout"><nav class="toc">%s</nav><main>%s</main></div></body></html>' % (
-                escape(name), CSS, escape(name), len(runs), toc, body))
+            '<div class="layout"><nav class="toc">%s</nav><main>%s<div class="qpanels">%s</div></main></div></body>'
+            '</html>' % (escape(name), CSS, escape(name), len(runs), toc, body, ct["panels"]))
     os.makedirs(out_dir, exist_ok=True)
     p = os.path.join(out_dir, "index.html")
     open(p, "w").write(html)
     json.dump({"runs": [{k: v for k, v in r.items() if k != "per_query"} for r in runs], "merged": mg,
-               "throughput": tput, "answers": ans, "notes": dict(NOTES),
+               "throughput": tput, "answers": ans, "notes": dict(NOTES), "tests": ct["data"],
                "rehearsal": {k: v for k, v in reh.items() if k != "per_query"} if reh else None},
               open(os.path.join(out_dir, "campaign-report.json"), "w"), indent=1, default=str)
     return p
