@@ -809,7 +809,19 @@ class Publisher:
             if name == cid or name.startswith(cid + "-") or (stacks & mine):
                 out.append({"dir": name, "built": iso(d.stat().st_mtime), "path": d.parent,
                             "runs": len(rep.get("runs") or []), "notes": sorted((rep.get("notes") or {}).keys())})
-        return sorted(out, key=lambda x: x["built"], reverse=True)
+        return sorted(out, key=lambda x: (self.report_rank(cid, x["dir"]), x["built"]), reverse=True)
+
+    # the campaign's own report names, best first: the final report with the latest overlay (D-84 secondary runs,
+    # then the H-30 re-derived verdicts), the final report, then the partial reports the same way
+    REPORT_ORDER = ("-d84", "-h30", "", "-partial-d84", "-partial-h30", "-partial")
+
+    @classmethod
+    def report_rank(cls, cid: str, name: str) -> int:
+        """Higher is shown first; reports not named after the campaign rank lowest (then newest first)."""
+        for k, suf in enumerate(cls.REPORT_ORDER):
+            if name == cid + suf:
+                return len(cls.REPORT_ORDER) - k
+        return 0
 
     def publish_merged_reports(self, camp, st):
         """Publish each built merged report of the campaign (merged_dirs) as reports/<campaign>/merged-<dir>.html and
