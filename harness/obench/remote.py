@@ -108,6 +108,8 @@ def exec_unit(env: dict, host: str, runs_root: str, run_id: str, step_key: str, 
 
 
 def main(argv=None) -> int:
+    from .rundir import raise_nofile
+    raise_nofile()                      # H-33: a remote unit's requests hold one socket each
     ap = argparse.ArgumentParser(prog="obench-remote")
     for k in ("--env", "--runs", "--run-id", "--step", "--unit", "--system", "--attempt-dir"):
         ap.add_argument(k, required=True)

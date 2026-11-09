@@ -312,8 +312,8 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
             p = subprocess.Popen([*_remote_cmd(env), f"{user}@{host}", cmd])
         else:
             py = WORKER_PY if os.path.exists(WORKER_PY) else "python3"
-            p = subprocess.Popen([py, *args], cwd=code, stdout=open(os.path.join(cdir, "worker.log"), "w"),
-                                 stderr=subprocess.STDOUT)
+            with open(os.path.join(cdir, "worker.log"), "w") as wlog:     # the child keeps its own copy
+                p = subprocess.Popen([py, *args], cwd=code, stdout=wlog, stderr=subprocess.STDOUT)
         procs.append((cname, host, p, cdir))
     # the other client's request records are copied in every LIVE_COPY_S during the load, so progress.json
     # (obench.unitlive) counts both clients while it runs; the copy after the load is the authoritative one

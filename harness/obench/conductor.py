@@ -270,13 +270,18 @@ class Conductor:
                 status, err = "failed", "D-77 not saturated: " + "; ".join(sat_fail)[:1500]
                 result["d77"] = {"failed": True, "reasons": sat_fail}
                 write_json(os.path.join(ad, "result.json"), result)
+        # H-32: a knee search that found no rate meeting the target (D-79: a query of the mix alone is slower than
+        # the target) is the test's result, recorded and reported like a D-77 failure, not an infrastructure fault
+        knee_fail = bool(status == "invalid" and rs == "fail" and not blocking and isinstance(result, dict)
+                         and str(result.get("fail") or "").startswith("D-79 knee search"))
         self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs,
-                                **({"saturation_failed": True} if sat_fail else {}))
+                                **({"saturation_failed": True} if sat_fail else {}),
+                                **({"knee_failed": True} if knee_fail else {}))
         with self.lock:
             self.running.pop(unit, None)
         self.run.event("unit_end", unit=unit, status=status, gates_failed=blocking)
         return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err,
-                "saturation_failed": bool(sat_fail)}
+                "saturation_failed": bool(sat_fail), "knee_failed": knee_fail}
 
     def execute_here(self, step, system: str, unit: str, ad: str) -> dict:
         """Executor part of a unit, run on this host for a conductor on another host (obench.remote)."""
@@ -358,7 +363,7 @@ class Conductor:
             for rec in st["steps"]:
                 for u in rec.get("units", []):
                     at = self.run.attempts(u)
-                    if at and at[-1].get("status") in ("failed", "invalid") and not at[-1].get("saturation_failed"):
+                    if at and at[-1].get("status") in ("failed", "invalid") and not counted_out(at[-1], self.run, u):
                         cur += 1
             st["failed_units"] = cur
         self.run.save_state(st)
@@ -386,7 +391,8 @@ class Conductor:
                                                                   else "invalid")
             # a D-77 failure (a throughput test that did not saturate the system) is a result of the test, recorded
             # and reported; it does not count toward the halt rule, which stops a run for infrastructure faults
-            bad = [r for r in res if r["status"] in ("failed", "invalid") and not r.get("saturation_failed")]
+            bad = [r for r in res if r["status"] in ("failed", "invalid") and not r.get("saturation_failed")
+                   and not r.get("knee_failed")]
             st["failed_units"] += len(bad)
             self.archive(st, rec["key"])
             self.run.save_state(st)
@@ -428,6 +434,18 @@ class Conductor:
         if st["failed_units"] >= self.plan.halt_failed_units:
             return "halted", "%d failed units" % st["failed_units"]
         return None
+
+
+def counted_out(att: dict, run=None, unit: str | None = None) -> bool:
+    """A failed or invalid attempt that the halt rule does not count: a D-77 failure (the system was not saturated)
+    or a D-79 knee search that found no rate meeting the target (H-32; also read from the attempt's result for an
+    attempt recorded before the flag existed). Both are results of the test, not faults of the run."""
+    if att.get("saturation_failed") or att.get("knee_failed"):
+        return True
+    if run is None or unit is None or att.get("result_status") != "fail" or att.get("gates_failed"):
+        return False
+    res = read_json(run.p(unit, "a%s" % att.get("attempt"), "result.json")) or {}
+    return str(res.get("fail") or "").startswith("D-79 knee search")
 
 
 class UnitOverBudget(RuntimeError):
