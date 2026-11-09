@@ -5184,7 +5184,7 @@ OS-OPT answer (matched exactly): 50 rows; columns `@timestamp` (string), `attrib
 | Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
 | Selectivity | high |
 | Parameters | `window` |
-| Answer rule | `{"rule": "topn_ties", "key": "pod_total", "note": "(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check)"}` |
+| Answer rule | `{"rule": "topn_ties", "key": "pod_total", "compare": ["resource.attributes.k8s.pod.name", "pod_total"], "sample_time": "@timestamp", "sample_t0": "${t0}", "sample_t1": "${t1}", "note": "(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check)"}` |
 | Translation | verified |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |

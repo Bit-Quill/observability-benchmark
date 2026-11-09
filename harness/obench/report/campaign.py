@@ -125,42 +125,90 @@ def _unit_result(path: str, unit: str):
 
 
 def throughput_rows(post_paths: list) -> list:
-    """One row per (post-plan run, system): the TC-CON-04 knee at its target, the first saturated step and reason,
-    the secondary reading, the TC-HOLD-01 sustained rate and the TC-PEAK-01 peak (D-80 reruns)."""
-    rows = []
+    """One row per (round, system): the TC-CON-04 knee at its target, the first saturated step and reason, the
+    secondary reading, the TC-HOLD-01 sustained rate and the TC-PEAK-01 peak (D-80 reruns). Every post path of a
+    round is read in the order given; a unit in a later path (a rerun) replaces the earlier one."""
+    found = {}
     for path in post_paths:
         rid = os.path.basename(path.rstrip("/"))
         units = sorted(d for d in os.listdir(path) if os.path.isfile(os.path.join(path, d, "manifest.json")))
-        rounds = sorted({u.split("-")[0] for u in units if u.startswith("r")})
-        for rnd in rounds:
-            for s, nm in (("os", "OS-OPT"), ("ch", "CH")):
-                sw, sst = _unit_result(path, "%s-TC-CON-04-%s" % (rnd, s))
-                ho, hst = _unit_result(path, "%s-TC-HOLD-01-%s" % (rnd, s))
-                pk, pst = _unit_result(path, "%s-TC-PEAK-01-%s" % (rnd, s))
-                if sw is None:
-                    continue
-                kt = sw.get("knee_target") or {}
-                sr = sw.get("search") or {}
-                sat = sw.get("saturation") or {}
-                h = ((ho or {}).get("holds") or {}).get("TC-CON-04") or {}
-                p = ((pk or {}).get("peaks") or {}).get("TC-CON-04") or {}
-                rows.append({"run": rid, "round": rnd, "system": nm, "status": sst,
-                             "target_p99_ms": kt.get("knee_p99_ms") or sw.get("slo_p99_ms"),
-                             "knee_rps": (sw.get("reading") or {}).get("max_rate_at_slo"),
-                             "knee_step": ((sw.get("reading") or {}).get("best") or {}).get("step"),
-                             "first_saturated": sr.get("first_saturated_step"),
-                             "first_saturated_rps": sr.get("first_saturated_rps"),
-                             "saturation": sat.get("label"), "secondary": (sw.get("secondary") or {}).get("label"),
-                             "hold_status": hst, "hold": h.get("label") or h.get("skipped"),
-                             "peak_status": pst, "peak_rps": (p.get("peak") or {}).get("achieved_rps"),
-                             "peak_stop": p.get("stop")})
+        for u in units:
+            parts = u.split("-")
+            if len(parts) < 4 or not u.startswith("r") or "-".join(parts[1:-1]) not in (
+                    "TC-CON-04", "TC-HOLD-01", "TC-PEAK-01"):
+                continue
+            res, st = _unit_result(path, u)
+            if res is not None:
+                found.setdefault((parts[0], parts[-1]), {})["-".join(parts[1:-1])] = (res, st, rid)
+    rows = []
+    for (rnd, s), t in sorted(found.items()):
+        if "TC-CON-04" not in t:
+            continue
+        sw, sst, rid = t["TC-CON-04"]
+        ho, hst, hrid = t.get("TC-HOLD-01") or (None, None, None)
+        pk, pst, prid = t.get("TC-PEAK-01") or (None, None, None)
+        kt = sw.get("knee_target") or {}
+        sr = sw.get("search") or {}
+        sat = sw.get("saturation") or {}
+        h = ((ho or {}).get("holds") or {}).get("TC-CON-04") or {}
+        p = ((pk or {}).get("peaks") or {}).get("TC-CON-04") or {}
+        rows.append({"run": rid, "round": rnd, "system": {"os": "OS-OPT", "ch": "CH"}.get(s, s), "status": sst,
+                     "target_p99_ms": kt.get("knee_p99_ms") or sw.get("slo_p99_ms"),
+                     "knee_rps": (sw.get("reading") or {}).get("max_rate_at_slo"),
+                     "knee_step": ((sw.get("reading") or {}).get("best") or {}).get("step"),
+                     "first_saturated": sr.get("first_saturated_step"),
+                     "first_saturated_rps": sr.get("first_saturated_rps"),
+                     "saturation": sat.get("label"), "secondary": (sw.get("secondary") or {}).get("label"),
+                     "hold_status": hst, "hold": h.get("label") or h.get("skipped"), "hold_run": hrid,
+                     "peak_status": pst, "peak_rps": (p.get("peak") or {}).get("achieved_rps"),
+                     "peak_stop": p.get("stop"), "peak_run": prid})
+    return rows
+
+
+def answer_rows(paths: list) -> list:
+    """Per run folder and validation unit (TC-VAL-01, TC-VAL-02; the current attempt): per query the literal sets
+    matched, approx (with the worst relative error) and mismatched or failed (with the reason)."""
+    rows = []
+    for path in paths:
+        rid = os.path.basename(path.rstrip("/"))
+        for u in sorted(d for d in os.listdir(path) if "-TC-VAL-0" in d and d.endswith("-both")):
+            mp = os.path.join(path, u, "manifest.json")
+            if not os.path.exists(mp):
+                continue
+            man = json.load(open(mp))
+            att = (man.get("attempts") or [{}])[-1]
+            vp = os.path.join(path, u, "a%s" % att.get("attempt"), "validation.json")
+            if not os.path.exists(vp):
+                continue
+            val = json.load(open(vp))
+            per = {}
+            for e in val.get("entries") or []:
+                p = per.setdefault(e["qid"], {"match": 0, "approx": 0, "bad": [], "worst": 0.0, "sets": 0})
+                p["sets"] += 1
+                o = e.get("outcome")
+                if o in ("match", "approx"):
+                    p[o] += 1
+                else:
+                    p["bad"].append("set %s %s: %s" % (e.get("literal_set"), o, (e.get("reason") or "")[:120]))
+                d = e.get("details") or {}
+                w = max([(d.get("worst_rel_err") or {}).get(k, 0.0) for k in ("os", "ch")] +
+                        [(d.get("topn_error") or {}).get("max_rel_err", 0.0)])
+                p["worst"] = max(p["worst"], w or 0.0)
+            summ = val.get("summary") or {}
+            for q, p in sorted(per.items()):
+                rows.append({"run": rid, "unit": u, "attempt": att.get("attempt"),
+                             "rederived": bool(att.get("derived_from")), "qid": q, "sets": p["sets"],
+                             "match": p["match"], "approx": p["approx"], "worst_rel_err": p["worst"],
+                             "bad": p["bad"], "outcome": (summ.get(q) or {}).get("outcome"),
+                             "scored": (summ.get(q) or {}).get("scored")})
     return rows
 
 
 def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, name: str = "campaign",
-                   post_paths: list | None = None) -> str:
+                   post_paths: list | None = None, val_paths: list | None = None) -> str:
     runs = [run_summary(p) for p in run_paths]
     tput = throughput_rows(post_paths or [])
+    ans = answer_rows(list(run_paths) + list(val_paths or [])) if (post_paths or val_paths) else []
     reh = run_summary(rehearsal) if rehearsal else None
     mg = merge(runs)
     head = ["stack", "run", "round", "overall OS-OPT/CH [CI]", "OS-OPT ingest rows/s", "CH ingest rows/s",
@@ -195,6 +243,18 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                            if r["first_saturated"] else "-", escape(str(r["saturation"] or "-")),
                            escape(str(r["secondary"] or "-")), escape("%s: %s" % (r["hold_status"], r["hold"])),
                            _f(r["peak_rps"]), escape(str(r["peak_stop"] or "-"))] for r in tput])))
+    if ans:
+        secs.append(("validity", "Validity: answer checks (TC-VAL-01, TC-VAL-02)", (
+            '<p class="note">TC-VAL-01 compares 3 literal sets per query; TC-VAL-02 compares all 12 sets that the serial '
+            'passes and the mixes rotate through, on the same loaded data after the throughput tests. A TC-VAL-01 '
+            'attempt marked re-derived was compared again offline from its archived answers (the QB14 rule now '
+            'compares (pod, pod_total) and checks that each sample row lies in the window); the original attempt is '
+            'kept, labelled superseded.</p>') + table(
+                ["run", "unit", "query", "outcome", "scored", "sets", "match", "approx", "worst rel. error",
+                 "mismatch / error"],
+                [[escape(r["run"]), escape(r["unit"]) + (" (re-derived)" if r["rederived"] else ""), r["qid"],
+                  escape(str(r["outcome"])), str(r["scored"]), r["sets"], r["match"], r["approx"],
+                  _f(r["worst_rel_err"], 4), escape("; ".join(r["bad"]) or "-")] for r in ans])))
     secs.append(("notes", "Method notes", "".join('<p class="note"><b>%s</b> %s</p>' % (k, escape(v))
                                                   for k, v in NOTES)))
     if reh:
@@ -211,7 +271,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     p = os.path.join(out_dir, "index.html")
     open(p, "w").write(html)
     json.dump({"runs": [{k: v for k, v in r.items() if k != "per_query"} for r in runs], "merged": mg,
-               "throughput": tput, "notes": dict(NOTES),
+               "throughput": tput, "answers": ans, "notes": dict(NOTES),
                "rehearsal": {k: v for k, v in reh.items() if k != "per_query"} if reh else None},
               open(os.path.join(out_dir, "campaign-report.json"), "w"), indent=1, default=str)
     return p

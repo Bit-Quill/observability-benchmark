@@ -80,6 +80,8 @@ def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
     s.update(offered_rps=rate, max_inflight=info["max_inflight"], inflight_cap=info.get("inflight_cap"),
              procs=info.get("procs", 1), clients=info.get("clients"),
              lag_p99_ms=float(np.percentile(sl, 99)) if sl else (float(np.percentile(lag, 99)) if lag else 0.0),
+             warmup_lag_p99_ms=(float(np.percentile(info["sched_lag_warmup_ms"], 99))
+                                if info.get("sched_lag_warmup_ms") else None),
              queue_lag_p99_ms=float(np.percentile(lag, 99)) if lag else 0.0,
              **slot_stats(info),
              t0_wall=(min(r["t_sched_ns"] for r in meas_rows) / 1e9 - off) if meas_rows else None,

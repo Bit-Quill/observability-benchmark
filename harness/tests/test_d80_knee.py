@@ -213,3 +213,23 @@ def test_mission_control_shows_the_main_run_next_to_the_post_plan_run():
     assert [x[0] for x in cr] == ["rx-a1", "rx-a1-tp2"] and cr[0][2]["current"] is False and cr[1][2]["current"]
     assert cr[1][1] == "post-plan m-core-q-d80.yaml"
     assert Publisher.job_cruns("t0-r1", {"conductor_run": "rx-a1"}, {}) == [("rx-a1", "", {})]
+
+
+def test_peak_rerun_plan_and_rows_take_the_later_peak(tmp_path):
+    from obench.cli import load_plan
+    from obench.report.campaign import throughput_rows
+    from obench.select import Selection, build_steps
+    plan, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", "m-core-q-peak.yaml"))
+    assert [s.key for s in build_steps(plan, Selection.from_args(round_index=1, reuse_load=True))] == ["r1-TC-PEAK-01"]
+
+    def unit(run, name, res, status="done"):
+        d = tmp_path / run / name / "a1"
+        d.mkdir(parents=True)
+        (tmp_path / run / name / "manifest.json").write_text(json.dumps({"attempts": [{"attempt": 1, "status": status}]}))
+        (d / "result.json").write_text(json.dumps(res))
+    unit("r-tp2", "r1-TC-CON-04-os", {"slo_p99_ms": KNEE, "reading": {"max_rate_at_slo": 18.0}})
+    unit("r-tp2", "r1-TC-PEAK-01-os", {"peaks": {"TC-CON-04": {"peak": {"achieved_rps": 20.0}}}}, "failed")
+    unit("r-peak2", "r1-TC-PEAK-01-os", {"peaks": {"TC-CON-04": {"peak": {"achieved_rps": 24.0}, "stop": "x"}}})
+    rows = throughput_rows([str(tmp_path / "r-tp2"), str(tmp_path / "r-peak2")])
+    assert len(rows) == 1 and rows[0]["peak_rps"] == 24.0 and rows[0]["peak_status"] == "done"
+    assert rows[0]["peak_run"] == "r-peak2" and rows[0]["knee_rps"] == 18.0
