@@ -175,6 +175,12 @@ def sweep_detail(pg) -> str | None:
     return "%s: %s" % (pg.get("unit") or pg.get("step") or "-", "; ".join(parts))
 
 
+def decision_of(plan) -> str | None:
+    """plans/m-core-q-d80.yaml -> 'D-80'."""
+    m = re.search(r"[-_]d(\d{2,3})(?=$|[-_.])", os.path.basename(str(plan or "")), re.I)
+    return "D-%s" % m.group(1) if m else None
+
+
 class Publisher:
     def __init__(self, bindings: str, bucket: str, out: str | None = None, region: str | None = None,
                  explain_static: str | None = None, entry: dict | None = None, prefix: str = "data/"):
@@ -286,6 +292,42 @@ class Publisher:
 
     # ---------------------------------------------------------------- parts (quick jobs: one run per tier and stack)
     UNIT_KINDS = ("round", "repro", "tuned_round", "quick", "adopt", "tune")
+
+    def post_tests(self, post) -> list:
+        """The tests a round's post-plan reruns, in plan order (its keep_tests, then its own tests)."""
+        if not (post or {}).get("plan"):
+            return []
+        return list(dict.fromkeys(self.plan_view({"plan": post["plan"]}).get("plan_tests") or []))
+
+    @staticmethod
+    def post_plan_steps(js, main_state, tests) -> list:
+        """A running post-plan's steps before its conductor archives a state file: its tests in plan order, with the
+        rounds, units, type and systems of the same steps in the main plan's archived state (the post-plan reruns
+        them on the same load). The engine's current step is running; the steps after it are pending."""
+        c = js.get("conductor") or {}
+        rounds = sorted(int(r) for r in (c.get("rounds") or {}) if str(r).isdigit())
+        by = {}
+        for x in (main_state or {}).get("steps") or []:
+            by.setdefault(x.get("test"), []).append(x)
+        out = []
+        for t in tests:
+            src = [x for x in by.get(t, []) if not rounds or x.get("round") in rounds] or by.get(t, [])
+            if src:
+                out += [{"key": x.get("key"), "test": t, "round": x.get("round"), "type": x.get("type"),
+                         "phase": x.get("phase"), "units": list(x.get("units") or [])} for x in src]
+            else:
+                out += [{"key": "r%d-%s" % (r, t), "test": t, "round": r,
+                         "units": ["r%d-%s-%s" % (r, t, sd) for sd in ("os", "ch")]} for r in rounds or [1]]
+        keys = [x["key"] for x in out]
+        ci = keys.index(c.get("current")) if c.get("current") in keys else None
+        for i, x in enumerate(out):
+            x["from_plan"] = True
+            if ci is not None and i == ci:
+                x["status"] = "running"
+                x["started"] = c.get("first_start") if i == 0 else None
+            elif ci is None or i > ci:
+                x["status"] = "pending"
+        return out
 
     def part_view(self, p, now):
         """One part, normalized: its units with their status decided by the shared rule from the part's own
@@ -1130,7 +1172,15 @@ class Publisher:
                 cond = cstatus.conductor_view(js, now, self.poll_s)
                 if meta.get("current") is False:     # an earlier tune trial or partition: that run has ended
                     cond.update(alive=False, ended=True, reason=meta.get("state") or "the trial ended")
-                plan_units = [u for x in cst.get("steps", []) for u in (x.get("units") or [])]
+                jst = st["jobs"].get(meta["job"]) or {}
+                post = jst.get("post") or {}
+                rerun = self.post_tests(post) if post.get("run") else []
+                csteps = cst.get("steps") or []
+                if not csteps and meta.get("current") is not False and post.get("run") == cr:
+                    # a running post-plan whose conductor has not archived its state yet: steps from its plan, units
+                    # running or pending from the engine's live state (its current step)
+                    csteps = self.post_plan_steps(jst, (c.get("states") or {}).get(jst.get("main_conductor_run")), rerun)
+                plan_units = [u for x in csteps for u in (x.get("units") or [])]
                 evs = list((c.get("events") or {}).get(cr) or [])
                 # the engine's own per-unit records (contract 3.3, read from the conductor's unit_end events at each
                 # poll) are newer than the archive: add them as events so the same rule decides
@@ -1149,7 +1199,7 @@ class Publisher:
                 # archives a unit_start: its units start at the step's start, so the matrix never shows them pending
                 ecur = ((st["jobs"].get(meta["job"]) or {}).get("conductor") or {}).get("current")
                 started = {e.get("unit") for e in evs if e.get("kind") in ("unit_start", "unit_end")}
-                for x in cst.get("steps", []) if ecur and meta.get("current") is not False else []:
+                for x in csteps if ecur and meta.get("current") is not False else []:
                     if x.get("key") == ecur:
                         for u in x.get("units") or []:
                             if u not in started:
@@ -1158,17 +1208,46 @@ class Publisher:
                 ust = cstatus.unit_states(plan_units, evs, cond, now, self.poll_s)
                 arch = {"r%s-%s-%s" % (str(u["round"]).lstrip("r"), u["test"], u["side"]): u
                         for u in c["units"].values() if u.get("crun") == cr}
+                # the conductor's own per-unit error (state.json units_result), e.g. a hold with no knee to hold
+                urs = {x["unit"]: x for y in csteps for x in (y.get("units_result") or [])
+                       if isinstance(x, dict) and x.get("unit")}
                 for k, v in ust.items():
                     if v.get("status") in ("failed", "invalid"):
-                        a = arch.get(k) or {}
+                        a = dict(arch.get(k) or {})
+                        if not failure_text(a.get("error")) and failure_text((urs.get(k) or {}).get("error")):
+                            a["error"] = urs[k]["error"]
                         v["reason"] = cstatus.failure_reason(v["status"], a.get("error"), v.get("gates_failed"),
                                                              a.get("detail")) \
                             if (a.get("error") or a.get("detail") or not failure_text(v.get("reason"))) else v["reason"]
+                short = None
+                if meta.get("label") == "main plan" and post.get("run"):
+                    # units the round's post-plan reruns (D-71, D-79, D-80) no longer count: superseded, not failed
+                    short = "main"
+                    dec = decision_of(post.get("plan"))
+                    earlier = ["%s (%s, superseded by %s)" % (h.get("run"), decision_of(h.get("plan")) or "-",
+                                                              h.get("superseded"))
+                               for h in jst.get("post_history") or [] if isinstance(h, dict) and h.get("superseded")]
+                    for k, v in ust.items():
+                        m = re.match(r"^r\d+-(.+)-(os|ch|both)$", k)
+                        if m and m.group(1) in rerun:
+                            v.update(was=v.get("status"), status="superseded",
+                                     superseded_by={"conductor_run": post["run"], "decision": dec,
+                                                    "plan": os.path.basename(str(post.get("plan") or "")),
+                                                    "running": jst.get("phase") == "running",
+                                                    "earlier": earlier or None},
+                                     reason="superseded by the %s post-plan %s%s; this attempt %s%s" % (
+                                         dec or "", post["run"], " (running)" if jst.get("phase") == "running" else "",
+                                         v.get("status"), (": " + str(v["reason"])[:300]) if v.get("reason") and
+                                         v.get("status") in ("failed", "invalid") else ""))
+                elif post.get("run") == cr:
+                    short = decision_of(post.get("plan")) or "post-plan"
                 runs[cr] = dict(meta, conductor_state=cst.get("state"), halted=cst.get("halted"), conductor=cond,
-                                unit_status=ust,
+                                unit_status=ust, short=short,
+                                steps_source="plan (the conductor has not archived its state yet)"
+                                if csteps and csteps[0].get("from_plan") else None,
                                 steps=[{k: x.get(k) for k in ("key", "test", "round", "status", "started", "ended",
-                                                              "type", "phase", "units")}
-                                       for x in cst.get("steps", [])])
+                                                              "type", "phase", "units", "from_plan")}
+                                       for x in csteps])
             jobs = {j: (st["jobs"].get(j) or {}).get("phase") for j in c.get("crun", {})}
             final = bool(jobs) and all(p == "done" for p in jobs.values())
             stacks[run] = {"jobs": jobs, "conductor_runs": c.get("crun"), "runs": runs, "units": units,
