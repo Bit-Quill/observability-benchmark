@@ -23,6 +23,9 @@ both engines would be self-managed on identical hosts.
 
 ## 2. Architecture
 
+The diagram below is the CDK target layout. The v1 deployment that runs today (AWS CLI provisioning, public IPs with
+SSH from listed /32 addresses only, D-44) is drawn in detail in [architecture.md](architecture.md).
+
 ```mermaid
 flowchart LR
   subgraph op["Operator machine"]
