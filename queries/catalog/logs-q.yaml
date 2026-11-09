@@ -430,7 +430,9 @@ queries:
                            LogType, HttpStatus, RowId), RowId) AS r
             FROM otel_logs WHERE ${t_ch} GROUP BY K8sPodName HAVING pod_total > 1000)
       ORDER BY pod_total DESC LIMIT 20
-    equivalence: {rule: topn_ties, key: pod_total, note: "(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check)"}
+    equivalence: {rule: topn_ties, key: pod_total, compare: [resource.attributes.k8s.pod.name, pod_total],
+                  sample_time: "@timestamp", sample_t0: "${t0}", sample_t1: "${t1}",
+                  note: "(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check)"}
 
   - id: QB15
     group: investigation

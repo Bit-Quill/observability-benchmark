@@ -87,7 +87,7 @@ Each block: the facts of the catalog entry, which tests and mixes run it (resolv
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_ordered", "key": "service_name"}` |
 | Translation | verified (probe S1) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, SAT-PROBE, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01 |
 | Mixes | M-SRE 15%, M-MIX 9% |
 | Dashboards / alerts | D-OPS, alert template (per_service) |
@@ -5184,7 +5184,7 @@ OS-OPT answer (matched exactly): 50 rows; columns `@timestamp` (string), `attrib
 | Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
 | Selectivity | high |
 | Parameters | `window` |
-| Answer rule | `{"rule": "topn_ties", "key": "pod_total", "note": "(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check)"}` |
+| Answer rule | `{"rule": "topn_ties", "key": "pod_total", "compare": ["resource.attributes.k8s.pod.name", "pod_total"], "sample_time": "@timestamp", "sample_t0": "${t0}", "sample_t1": "${t1}", "note": "(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check)"}` |
 | Translation | verified |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
@@ -5695,6 +5695,21 @@ Runs only when G-16 passed (not met on the tested build, D-43). Per query, in a 
 </details>
 
 <details>
+<summary><b>SAT-PROBE</b> Saturation probe</summary>
+
+| Item | Value |
+|---|---|
+| Type / phase | saturation_probe / run |
+| Rounds | every round |
+| Systems | os, ch |
+| In T1 | no |
+| In a T1 trial | no |
+| Parameters (plan defaults merged) | `{"query": "S1", "start_rps": 50, "factor": 2, "steps": 7, "warmup_s": 5, "measure_s": 10, "slo_p99_ms": 1000, "max_error_rate": 0.01, "timeout_s": 15, "workers": 1024, "lateness_ms": 5}` |
+| Queries | `["S1"]`: S1 |
+
+</details>
+
+<details>
 <summary><b>TC-CON-01</b> Rate sweep M-SRE</summary>
 
 | Item | Value |
@@ -6086,7 +6101,7 @@ Rule: `{"min_gain": 0.05, "tie_band": 0.01, "ingest_margin": 0.1, "storage_margi
 
 Run after the round's own plan, as a second conductor run on the same stack and load (`--reuse-load`, no reload), before archive and teardown, in every scored job: the three T0 rounds, the reproduction round and both T1 rounds (not the T1 trials). The order is the same for both systems. Rates come from the same round: knees from its TC-CON-01..04, write levels from its TC-ING-01. Every read request is a B.0 request with literals rendered by the rotation rule (`sweep` purpose) and the same seeded arrival sequence on both systems; the C.0 checks run around every unit and the request record has the C.1 columns.
 
-**`plans/throughput.yaml` is pending** (not yet in this branch). The conditions below are those of the test plan (section 7, D-71); the plan's parameter values and the exact form of the ingest, scratch-target and disk-headroom requests are added here when the plan file is committed.
+Plan file: `plans/throughput.yaml` (name `throughput`, schema `obench-plan/1`).
 
 <details>
 <summary><b>TC-CON-05</b> Read sweep under ingest, M-MIX</summary>
@@ -6108,6 +6123,14 @@ Queries (from `queries/catalog/mixes.yaml`; queries one engine cannot run are dr
 | `M-MIX` | 2000 ms | S1 9%, S2 6%, S3 6%, S5 9%, S6 6%, S9 9%, S10 6%, S11 3%, S12 6%, A1 4.5%, A2 4.5%, A3 6%, A4 3%, A6 3%, A8 3%, A9 3%, A12 3%, L4 5%, L12 5% |
 
 Write requests: the TC-ING-01 request forms of C.1 (OS-OPT `_bulk`, ClickHouse `INSERT ... FORMAT Parquet` with `async_insert=0` and `distributed_foreground_insert=1`), sent to the level's scratch targets at the level's rows/s. Scratch targets are created like the scored ones (`PUT /<index>` with the A.1 mapping; the A.1 DDL plus the `Distributed` table) and dropped with the loaders' drop requests (`DELETE /<index>`; `DROP DATABASE IF EXISTS <database> SYNC` with `max_table_size_to_drop=0`). Recorded per write request: end time, latency, rows, bytes, HTTP status, rejected and failed items; per step: achieved ingest against its target.
+
+From `plans/throughput.yaml`:
+
+| Item | Value |
+|---|---|
+| Type | sweep_ingest |
+| Parameters | `{"mix": "M-MIX", "levels": [25, 50, 75], "ingest_from": "TC-ING-01", "capacity_from": "TC-CON-03", "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "warmup_s": 60, "measure_s": 180, "knee_repeats": 3, "lead_s": 120, "ingest_tolerance": 0.05, "timeout_s": 30, "workers": 256, "lateness_ms": 5}` |
+| Queries | `"mix:M-MIX"` |
 
 </details>
 
@@ -6132,6 +6155,14 @@ Queries (from `queries/catalog/mixes.yaml`; queries one engine cannot run are dr
 | `M-MIX` | 2000 ms | S1 9%, S2 6%, S3 6%, S5 9%, S6 6%, S9 9%, S10 6%, S11 3%, S12 6%, A1 4.5%, A2 4.5%, A3 6%, A4 3%, A6 3%, A8 3%, A9 3%, A12 3%, L4 5%, L12 5% |
 | `M-Q` | 2000 ms | QA1 5.833%, QA2 5.833%, QA3 5.833%, QA4 5.833%, QA5 5.833%, QA6 5.833%, QA7 5.833%, QA8 5.833%, QA9 5.833%, QA10 5.833%, QA12 5.837%, QB1 2.143%, QB2 2.143%, QB3 2.143%, QB4 2.143%, QB6 2.143%, QB7 2.143%, QB8 2.143%, QB9 2.143%, QB10 2.143%, QB12 2.143%, QB13 2.143%, QB14 2.143%, QB15 2.141% |
 
+From `plans/throughput.yaml`:
+
+| Item | Value |
+|---|---|
+| Type | hold |
+| Parameters | `{"of": ["TC-CON-01", "TC-CON-02", "TC-CON-03", "TC-CON-04", "TC-CON-05@50"], "rate_from": "TC-CON-01", "hold_s": 1200, "window_s": 300, "warmup_s": 60, "step_downs": 2, "lead_s": 120, "timeout_s": 30, "workers": 256, "lateness_ms": 5}` |
+| Queries | `["mix:M-SRE", "mix:M-APM", "mix:M-MIX", "mix:M-Q"]` |
+
 </details>
 
 <details>
@@ -6152,6 +6183,14 @@ Queries (from `queries/catalog/mixes.yaml`; queries one engine cannot run are dr
 | `M-APM` | 2000 ms | A1 15%, A2 15%, A3 20%, A4 10%, A6 10%, A8 10%, A9 10%, A12 10% |
 | `M-MIX` | 2000 ms | S1 9%, S2 6%, S3 6%, S5 9%, S6 6%, S9 9%, S10 6%, S11 3%, S12 6%, A1 4.5%, A2 4.5%, A3 6%, A4 3%, A6 3%, A8 3%, A9 3%, A12 3%, L4 5%, L12 5% |
 | `M-Q` | 2000 ms | QA1 5.833%, QA2 5.833%, QA3 5.833%, QA4 5.833%, QA5 5.833%, QA6 5.833%, QA7 5.833%, QA8 5.833%, QA9 5.833%, QA10 5.833%, QA12 5.837%, QB1 2.143%, QB2 2.143%, QB3 2.143%, QB4 2.143%, QB6 2.143%, QB7 2.143%, QB8 2.143%, QB9 2.143%, QB10 2.143%, QB12 2.143%, QB13 2.143%, QB14 2.143%, QB15 2.141% |
+
+From `plans/throughput.yaml`:
+
+| Item | Value |
+|---|---|
+| Type | peak |
+| Parameters | `{"of": ["TC-CON-01", "TC-CON-02", "TC-CON-03", "TC-CON-04"], "rate_from": "TC-CON-01", "from_pct": 150, "step_pct": 25, "max_steps": 4, "warmup_s": 60, "measure_s": 180, "timeout_s": 30, "workers": 1024, "lateness_ms": 5}` |
+| Queries | `["mix:M-SRE", "mix:M-APM", "mix:M-MIX", "mix:M-Q"]` |
 
 </details>
 
