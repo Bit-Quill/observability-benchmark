@@ -151,3 +151,39 @@ def test_peak_starts_at_the_first_saturated_step_of_the_10_s_sweep(monkeypatch):
     pk = r["peaks"]["TC-CON-03S"]
     assert pk["start_rps"] == pytest.approx(first) and pk["knee_target"]["knee_p99_ms"] == KNEE
     json.dumps(r)
+
+
+# ---------------------------------------------------------------- the stack lease that holds the round for the run
+from test_campaign import _to_running, eng  # noqa: E402,F401  (fixture)
+
+
+def test_a_leased_stack_is_neither_archived_nor_torn_down_until_the_lease_ends(eng, tmp_path):  # noqa: F811
+    """The secondary post-plan runs while the round's stack is leased (registry, D-73) to another campaign id: the
+    owning engine does nothing on it, so a finished post-plan is not archived and an archived job is not torn down;
+    after the lease ends the job archives and tears down as before."""
+    from obench.campaign import registry
+    from types import SimpleNamespace as NS
+    regp = tmp_path / "reg.json"
+    regp.write_text(json.dumps({"campaigns": [], "leases": []}))
+    eng.bind["registry"] = str(regp)
+    other = NS(bind={"registry": str(regp)}, spec=NS(name="t-d84"))
+    j = _to_running(eng, "t0-r1")
+    js = eng.state["jobs"]["t0-r1"]
+    eng.remote = {"cat ~/runs/": "EXIT=0\n---\n%s\n---\n" % json.dumps({"state": "archived", "steps": []})}
+    eng.step(j)
+    assert js["phase"] == "running" and js["post"]["run"].endswith("-tp")      # the throughput post-plan started
+    registry.lease(other, js["run"], "a")                                       # its conductor exited: lease
+    for _ in range(3):
+        eng.step(j)
+    assert js["phase"] == "running" and not js["post"].get("ended") and "leased to t-d84" in js["note"]
+    registry.unlease(other, js["run"])
+    eng.step(j)                                                                 # -> archiving
+    assert js["phase"] == "archiving"
+    registry.lease(other, js["run"], "a")                                       # leased while archiving
+    for _ in range(3):
+        eng.step(j)
+    assert js["phase"] == "archiving" and not eng.state["stacks"].get("rc", {}).get("down")
+    assert registry.unlease(other, js["run"])
+    for _ in range(3):
+        eng.step(j)
+    assert js["phase"] == "done" and eng.state["stacks"]["rc"].get("down")
