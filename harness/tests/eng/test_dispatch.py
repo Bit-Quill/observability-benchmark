@@ -257,3 +257,26 @@ def test_ch_prepare_builds_before_fire(env):
     assert "query_id=q9" in prep.url and "max_execution_time=3" in prep.url and "database=obench_r1" in prep.url
     assert prep.headers["X-ClickHouse-Key"] == "pw" and verify == "/opt/obench/tls/ca.pem"
     assert prep.body == b"SELECT 1 AS x"
+
+
+def test_warmup_stall_does_not_count_as_client_lag():
+    """D-82: a stall in the warm-up (the client's timers woke late there) is kept apart: the step's scheduling lag
+    is that of the measured requests, which G-06 and the D-77 client-limit check both judge."""
+    class _LateWarmupClock(RealClock):
+        """Request timers due in the first 0.195 s (the warm-up) wake 30 ms late; the dispatcher is not delayed."""
+        start = None
+
+        def wait_until_ns(self, t):
+            super().wait_until_ns(t)
+            if self.start is None:
+                self.start = t
+            if threading.current_thread() is not threading.main_thread() and t - self.start < 195_000_000:
+                time.sleep(0.03)
+    items = [Item(t=0.05 + 0.01 * k, qid="P", lit={}, purpose="warmup" if k < 20 else "hot", step="s")
+             for k in range(40)]
+    ctx = _ctx()
+    ctx.clock = _LateWarmupClock()
+    info = run_open_loop(ctx, SigningBackend(prep_ms=0.1, send_ms=1), items, 5.0, 64, 0.6)
+    assert len(info["sched_lag_ms"]) == 20 and len(info["sched_lag_warmup_ms"]) == 20
+    assert sorted(info["sched_lag_warmup_ms"])[10] > 20.0          # the warm-up was late
+    assert float(np.percentile(info["sched_lag_ms"], 99)) < G06_LIMIT_MS
