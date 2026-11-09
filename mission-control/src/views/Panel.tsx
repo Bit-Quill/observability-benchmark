@@ -205,14 +205,20 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
   const docs: [number, number | null][] = ld?.os_docs || [];
   const r = rate(docs);
   const isLoad = sel.test === "TC-ING-01";
+  const sup = c.units.find((u) => u.superseded_by)?.superseded_by;
   return (
     <div>
-      <KV rows={[["status", c.status + (st.interim ? " (interim, not final)" : "")], ["run", `${col.label} on ${j.stack}, conductor run ${col.cr}`],
+      <KV rows={[["status", c.status === "superseded" && sup
+          ? `superseded: rerun by the ${sup.decision || ""} post-plan ${sup.conductor_run}${sup.running ? " (running)" : ""}; this attempt (${c.units.map((u) => u.was).join(", ")}) does not count`
+          : c.status],
+        ["results", st.interim ? "interim, not final (the rounds are not all done)" : "final"],
+        ["run", `${col.label}${col.sub ? " (" + col.sub + ")" : ""} on ${j.stack}, conductor run ${col.cr}${col.run?.steps_source ? "; steps from the " + col.run.steps_source : ""}`],
         ["started", startT ? <><T v={startT} />{startBasis}</> : "not started"], ["ended", endT ? <T v={endT} /> : (c.status === "running" ? "running" : "-")],
         ["duration", el !== null ? `${el.toFixed(1)} min${typ ? ` (median of this test elsewhere ${(typ / 60000).toFixed(1)} min)` : ""}` : "-"],
         ["remaining", c.status === "running" && !isLoad && typ && el !== null ? `${Math.max(0, typ / 60000 - el).toFixed(1)} min, basis: median duration of this test on the other runs` : undefined],
         ["attempts", res.map((u) => `${u.attempt} ${u.status}`).join(", ") || "none archived yet"]]} />
       {col.part && c.status === "running" && <PartProgress p={col.part} now={now} />}
+      {!col.part && c.status === "running" && col.run?.current !== false && j.current_detail && <div className="box"><div className="sec">Now (engine progress, interim)</div><div className="mono">{j.current_detail}</div></div>}
       {isLoad && c.status === "running" && !col.part && (
         <div className="box">
           <div className="sec">Load in progress (OpenSearch loads first, then ClickHouse)</div>
@@ -227,7 +233,7 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
       )}
       <div className="sec">Units and gates</div>
       {c.units.map((u) => (
-        <div key={u.unit} className="mono">{u.unit}: {u.status}{u.since && ["stopped", "unknown"].includes(u.status) ? ` since ${van(u.since)}` : ""}{u.gates_failed?.length ? ` | gates failed: ${u.gates_failed.join(", ")}` : u.status === "done" ? " | gates ok" : ""}{u.error ? ` | ${u.error}` : ""}
+        <div key={u.unit} className="mono">{u.unit}: {u.status === "superseded" ? `superseded (was ${u.was})` : u.status}{u.since && ["stopped", "unknown"].includes(u.status) ? ` since ${van(u.since)}` : ""}{u.gates_failed?.length ? ` | gates failed: ${u.gates_failed.join(", ")}` : u.status === "done" || u.was === "done" ? " | gates ok" : ""}{u.error ? ` | ${u.error}` : ""}
           {"\n"}evidence: runs/{j.stack}/conductor/{col.cr}/{u.unit}/a1/gates.json</div>
       ))}
       {latest?.queries && (
