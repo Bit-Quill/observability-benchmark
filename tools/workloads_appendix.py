@@ -16,6 +16,7 @@ Inputs, all in this repository:
 Usage:
   python3 tools/workloads_appendix.py           write both files
   python3 tools/workloads_appendix.py --check   exit 1 if either file differs from what would be written
+  python3 tools/workloads_appendix.py --json OUT   one record per test and per query (Mission Control explanations)
 
 Needs Python 3.9+ and PyYAML. The renderer below applies the rotation rule of queries/catalog/params.yaml exactly as
 the harness does, so the rendered texts are the texts sent in round 1.
@@ -47,6 +48,14 @@ SUITE_FILES = [("sre-logs.yaml", "SRE"), ("apm-spans.yaml", "APM"), ("analyst.ya
                ("logs-q.yaml", "SRE (suite Q)")]
 MAX_STR = 400                                 # longer strings in shown rows are cut and marked
 PREVIEW_LABEL = "illustrative, tier S, seed 42, answers only"
+
+
+CAPTURE = None          # set by --json: one structured record per test and per query, the same content as the files
+
+
+def capture(section, key, rec):
+    if CAPTURE is not None:
+        CAPTURE.setdefault(section, {})[key] = rec
 
 
 # ------------------------------------------------------------------------------------------------- inputs
@@ -686,6 +695,14 @@ def query_block(q, params, pools_doc, mem, ans):
                  "LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` "
                  "(or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned)."]
     body += ["", render_answer(qid, q, ans)]
+    capture("queries", qid, {
+        "id": qid, "title": q["title"], "persona": q["_persona"], "file": "queries/catalog/" + q["_file"],
+        "facts": facts, "limits": limits_of(q),
+        "template": {"ppl": q["ppl"], "opensearch_sql": q.get("opensearch_sql"), "clickhouse_sql": q["clickhouse_sql"]},
+        "rendered": {"round": 1, "literal_set": 0, "literals": shown, "ppl": expand(q["ppl"], lit, q["_macros"]),
+                     "opensearch_sql": expand(q["opensearch_sql"], lit, q["_macros"]) if q.get("opensearch_sql") else None,
+                     "clickhouse_sql": chx, "clickhouse_database": CH_DB},
+        "answer_markdown": render_answer(qid, q, ans), "markdown": "\n".join(body)})
     return details("<b>%s</b> %s" % (qid, q["title"].replace("<", "&lt;")), "\n".join(body))
 
 
@@ -1036,13 +1053,35 @@ def appendix_c(qs, params, mixes, plan_t0, plan_t1, plan_trial, rows):
             body.append(extra_query_block(pn, plan_t0["extra_queries"][pn], params))
         if "set:limits" in str(t.get("queries")):
             body.append(extra_query_block("LIM-TOPTRACE", plan_t0["extra_queries"]["LIM-TOPTRACE"], params))
+        t1 = next((x for x in plan_t1["tests"] if x["id"] == t["id"]), None)
+        p1 = dict((plan_t1.get("defaults") or {}).get(t["type"]) or {}, **((t1 or {}).get("params") or {})) if t1 else None
+        capture("tests", t["id"], {
+            "id": t["id"], "title": t.get("title", ""), "type": t["type"], "phase": t.get("phase", "run"),
+            "queries": qids, "facts": facts, "markdown": "\n".join(body),
+            "conditions": [c for c in (
+                {"plan": "T0", "file": "plans/headline-T0.yaml", "tier": plan_t0.get("tier"),
+                 "rounds": rounds if isinstance(rounds, list) else "every round",
+                 "systems": t.get("systems") or plan_t0["systems"], "params": p},
+                {"plan": "T1", "file": "plans/T1.yaml", "tier": plan_t1.get("tier") or plan_t0.get("tier"),
+                 "rounds": (t1 or {}).get("rounds", "every round"), "systems": (t1 or {}).get("systems") or
+                 plan_t1.get("systems") or plan_t0["systems"], "params": p1} if t1 else None,
+                {"plan": "T1 trial", "file": "plans/T1-trial.yaml", "params": None}
+                if any(x["id"] == t["id"] for x in plan_trial["tests"]) else None) if c]})
         out.append(details("<b>%s</b> %s" % (t["id"], t.get("title", "")), "\n".join(body)))
+    capture("common", "C.0", {"title": "Checks around every unit", "markdown": "\n\n".join(
+        [g["health"], g["restart"], g["identity"]])})
     # T1 trials
     cand = load_yaml(os.path.join(ROOT, "plans", "T1-candidates.yaml"))
     crow = []
     for sysname, cs in cand["systems"].items():
         for c in cs:
             crow.append([sysname, code(c["id"]), c["kind"], code(json.dumps(c.get("settings") or {}))])
+    trial_md = "\n".join([
+        "One trial per candidate slot on one stack: slot k loads OS-OPT candidate k and ClickHouse candidate k "
+        "(slot 0 the baselines), then runs %s with the T0 requests above." % ", ".join(x["id"] for x in plan_trial["tests"]),
+        "", table(["System", "Candidate", "Kind", "Settings"], crow), "", "Rule: " + code(json.dumps(cand["rule"]))])
+    capture("common", "T1-trials", {"title": "T1 trials (campaign job tune, plans/T1-trial.yaml)", "markdown": trial_md,
+                                    "slots": {sysname: [c["id"] for c in cs] for sysname, cs in cand["systems"].items()}})
     out.append(details("<b>T1 trials</b> (campaign job `tune`, `plans/T1-trial.yaml`)", "\n".join([
         "One trial per candidate slot on one stack: slot k loads OS-OPT candidate k and ClickHouse candidate k "
         "(slot 0 the baselines), then runs %s with the T0 requests above; the candidate's settings change only the "
@@ -1138,6 +1177,10 @@ def appendix_c_tput(qs, mixes):
                      table(["Item", "Value"], [["Type", t.get("type", "")],
                                                ["Parameters", code(json.dumps(t.get("params") or {}))],
                                                ["Queries", code(json.dumps(t.get("queries")))]]), ""]
+        capture("tests", tid, {"id": tid, "title": title, "type": "post_plan", "phase": "post-plan",
+                               "queries": [], "facts": rows_, "markdown": "\n".join(body),
+                               "conditions": [{"plan": "throughput post-plan", "file": "plans/throughput.yaml",
+                                               "pending": not have, "params": (plan_tests.get(tid) or {}).get("params")}]})
         out.append(details("<b>%s</b> %s" % (tid, title), "\n".join(body)))
     extra = [t for t in plan_tests.values() if t["id"] not in [x[0] for x in TPUT]]
     for t in extra:
@@ -1188,12 +1231,41 @@ def hygiene(texts):
         raise SystemExit("refusing to write: environment identifiers in the output: %s" % bad)
 
 
+def test_plan_rows():
+    """Section 7 of docs/test-plan.md: ID | Test | Procedure (summary) | Primary metrics | Tier."""
+    out, on = {}, False
+    for ln in read(os.path.join(ROOT, "docs", "test-plan.md")).splitlines():
+        if ln.startswith("## "):
+            on = ln.startswith("## 7.")
+            continue
+        if on and ln.startswith("| ") and not ln.startswith("| ID"):
+            c = [x.strip() for x in re.split(r"(?<!\\)\|", ln.strip().strip("|"))]
+            if len(c) >= 5 and re.match(r"^[A-Z]", c[0]):
+                out[c[0]] = {"test": c[1], "procedure": c[2], "metrics": c[3], "tier": c[4]}
+    return out
+
+
 def main(argv=None):
+    global CAPTURE
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--check", action="store_true", help="fail if the generated files are out of date")
+    ap.add_argument("--json", metavar="OUT", help="write one record per test and per query (same content) to OUT "
+                                                   "instead of the markdown files")
     a = ap.parse_args(argv)
+    if a.json:
+        CAPTURE = {}
     out = build()
     hygiene(out)
+    if a.json:
+        doc = dict(CAPTURE, test_plan=test_plan_rows(), generator="tools/workloads_appendix.py",
+                   request_record=REQUEST_RECORD.split(", "), preview_label=PREVIEW_LABEL,
+                   envelope=envelope_section(*catalog()[:2], load_json(os.path.join(ROOT, "samples", "M.pools.json"))))
+        txt = json.dumps(doc, ensure_ascii=False, sort_keys=True, default=str)
+        hygiene({a.json: txt})
+        with open(a.json, "w", encoding="utf-8") as f:
+            f.write(txt)
+        print("wrote %s (%d tests, %d queries)" % (a.json, len(doc.get("tests", {})), len(doc.get("queries", {}))))
+        return 0
     stale = [p for p, txt in out.items() if not os.path.exists(p) or read(p) != txt]
     if a.check:
         for p in stale:
