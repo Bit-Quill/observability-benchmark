@@ -616,12 +616,21 @@ class Publisher:
         cr = js.get("conductor_run") or (bind.get("stacks", {}).get(js.get("stack")) or {}).get("conductor_run")
         post = js.get("post") or {}
         main = js.get("main_conductor_run")
+        sec = js.get("_secondary") or {}
+        extra = []
+        if sec.get("run") and sec.get("stage") not in ("wait", "missed", "skipped"):
+            # D-84: the secondary post-plan on the leased stack, after the engine's post-plan
+            live = sec.get("stage") in ("code", "code_wait", "run", "archive")
+            extra = [(sec["run"], "secondary post-plan %s (%s)" % (os.path.basename(str(sec.get("plan") or "")),
+                                                                    sec.get("rule") or "-"),
+                      {"current": live, "state": sec.get("stage"), "secondary": True})]
         if post.get("run") and main and cr == post["run"] and main != cr:
             # a round's post-plan (D-71, D-79, D-80): the main plan's run stays shown (its units are done) next to
             # the post-plan run, which has no archived unit until its first step ends
             return [(main, "main plan", {"current": False, "state": "done"}),
-                    (cr, "post-plan %s" % os.path.basename(str(post.get("plan") or "")), {"current": True})]
-        return [(cr, "", {})] if cr else []
+                    (cr, "post-plan %s" % os.path.basename(str(post.get("plan") or "")),
+                     {"current": not extra or not extra[0][2]["current"]})] + extra
+        return ([(cr, "", {})] if cr else []) + extra
 
     # ---------------------------------------------------------------- parts (quick jobs: one run per tier and stack)
     UNIT_KINDS = ("round", "repro", "tuned_round", "quick", "adopt", "tune")
@@ -1106,7 +1115,25 @@ class Publisher:
     def engine_files(self):
         st = read_json(self.state_path) or {}
         status = read_json(self.status_path) or {}
+        sec = self.secondary()
+        for jid, js in (st.get("jobs") or {}).items():
+            x = (sec.get("jobs") or {}).get(jid)
+            if isinstance(js, dict) and isinstance(x, dict) and js.get("kind", "round") in (
+                    sec.get("kinds") or ["round", "repro"]):
+                js["_secondary"] = dict(x, rule=sec.get("rule"), plan=sec.get("plan"))
         return st, status
+
+    # ---------------------------------------------------------------- D-84 secondary post-plans (overlay file)
+    def secondary_path(self) -> Path:
+        cid = str(self.entry.get("id") or (read_json(self.state_path) or {}).get("campaign") or "")
+        return Path(self.root_home) / "overlays" / "postplans" / ("%s.json" % cid)
+
+    def secondary(self) -> dict:
+        """A second post-plan a no-LLM job runs on a round's stack while the stack is leased to it (D-84), from the
+        file that job writes: {rule, plan, estimate_h, kinds, steps: {round index: [{key, test, units}]},
+        jobs: {job id: {stage, run, stack, leased, ended, note, units: {unit: {status, started_at, ended_at}}}}}."""
+        d = read_json(self.secondary_path())
+        return d if isinstance(d, dict) else {}
 
     def env_of(self, run):
         """A stack's env.json: in this campaign's home, else in the controller home (a leased stack)."""
@@ -1165,6 +1192,9 @@ class Publisher:
                 "manifest_sha256": ((rec or {}).get("dataset") or {}).get("manifest_sha256"),
                 "has_record": rec is not None,
                 "conductor_runs": [x[0] for x in self.job_cruns(jid, js, self.bind)],
+                "secondary_post_plan": {k: (js.get("_secondary") or {}).get(k) for k in (
+                    "rule", "plan", "stage", "run", "leased", "run_started", "ended", "note", "error")}
+                if js.get("_secondary") else None,
                 "trials": [dict(x[2], conductor_run=x[0]) for x in self.job_cruns(jid, js, self.bind)]
                 if js.get("kind") == "tune" else None,
                 "run_started": js.get("run_started"),
@@ -1352,6 +1382,9 @@ class Publisher:
         jss = st.get("jobs") or {}
         for j in jobs:
             v = cstatus.job_view(dict(sj.get(j["id"]) or {"id": j["id"], "kind": j.get("kind")}), spec)
+            sec = self.secondary()
+            if sec and v["kind"] in (sec.get("kinds") or ["round", "repro"]):
+                cstatus.add_secondary(v, (jss.get(j["id"]) or {}).get("_secondary"), sec, now)
             views.append(v)
             try:
                 ms[j["id"]] = self.measured(v, jss.get(j["id"]) or {}, spec)
@@ -1528,6 +1561,25 @@ class Publisher:
                 elif plan:
                     steps += self.planned_steps(plan, rno, role)
                     src[role] = "the plan (%s, round index %d)" % (plan, rno)
+            sec, x = self.secondary(), js.get("_secondary") or {}
+            if v.get("secondary_rule") or x.get("stage") in ("done", "failed"):
+                # D-84: the secondary post-plan's steps (from its run, else the steps its job wrote), after the post
+                r = runs.get(x.get("run")) if x.get("run") else None
+                if r and r.get("steps"):
+                    steps += [{"key": y.get("key"), "test": y.get("test"), "role": "post", "units": y.get("units") or []}
+                              for y in r["steps"]]
+                    for u, y in (r.get("unit_status") or {}).items():
+                        units[u] = {"started_at": y.get("started_at"), "ended_at": y.get("ended_at"),
+                                    "status": y.get("status")}
+                    src["secondary"] = "the secondary run's steps"
+                else:
+                    steps += [{"key": y.get("key"), "test": y.get("test"), "role": "post",
+                               "units": list(y.get("units") or [])}
+                              for y in ((sec.get("steps") or {}).get(str(rno)) or [])]
+                    src["secondary"] = "the secondary post-plan (%s)" % (sec.get("plan") or "-")
+                for u, y in (x.get("units") or {}).items():
+                    if isinstance(y, dict) and u not in units:
+                        units[u] = {k: y.get(k) for k in ("started_at", "ended_at", "status")}
             m = es["ms"].get(jid) or {}
             proj = {}
             if m.get("load_end"):
