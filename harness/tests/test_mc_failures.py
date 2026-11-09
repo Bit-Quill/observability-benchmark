@@ -116,3 +116,14 @@ def test_size_cap_drops_log_tails_first(tmp_path, monkeypatch):
 def test_error_text_is_capped():
     assert len(P.redact_text("x" * 10000)[:P.ERROR_CAP]) == 4096
     assert P.error_class("D-77 not saturated: x") == "D-77" and P.error_class(None) is None
+
+
+def test_serial_summary_publishes_the_percentiles_the_result_has():
+    # shape of a TC-SER-01 result.json: summary p50/p90/p99, n measured samples, no p95 (synthetic values)
+    hot = [10.0 + i / 10 for i in range(20)]
+    res = {"status": "ok", "queries": {"QA1": {"errors": 0, "hot": hot, "warmup": [9.0] * 5,
+                                               "summary": {"n": 20, "p50": 11.0, "p90": 11.8, "p99": 11.9,
+                                                           "median": 11.0, "max": 11.9, "min": 10.0, "mean": 11.0}}}}
+    q = P.serial_summary(res)["QA1"]
+    assert q == {"p50": 11.0, "p90": 11.8, "p99": 11.9, "max": 11.9, "n": 20, "errors": 0}
+    assert "p95" not in q                     # the panel shows only the percentiles the result has

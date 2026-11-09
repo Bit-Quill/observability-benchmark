@@ -95,7 +95,7 @@ def test_unit_parts_and_serial_summary():
     assert P.unit_parts("runs/r/conductor/c/r3-TC-VAL-01-both/a1/result.json") == ("r3", "TC-VAL-01", "both", "a1")
     assert P.unit_parts("runs/r/conductor/c/state.json") is None
     s = P.serial_summary({"queries": {"A1": {"errors": 0, "summary": {"p50": 4.5, "n": 5}}, "X": 3}})
-    assert s == {"A1": {"p50": 4.5, "p95": None, "p99": None, "n": 5, "errors": 0}}
+    assert s == {"A1": {"p50": 4.5, "n": 5, "errors": 0}}     # only the percentiles the result has
 
 
 def test_host_point_aggregation(tmp_path):

@@ -178,6 +178,34 @@ function TestPanel({ id, explain, camp, ran }: { id: string; explain: Doc | null
   );
 }
 
+// The percentiles a unit's result actually has (a serial result: p50/p90/p99, no p95), in order.
+export function percentileCols(queries: Doc): string[] {
+  const has = new Set<string>();
+  for (const v of Object.values(queries || {})) for (const k of ["p90", "p95", "p99"]) if ((v as Doc)?.[k] !== undefined && (v as Doc)[k] !== null) has.add(k);
+  return ["p90", "p95", "p99"].filter((k) => has.has(k));
+}
+
+// p99 over fewer than 100 samples is about the largest sample: say so in the header.
+export function pctLabel(k: string, n: number | null): string {
+  return k === "p99" && n !== null && n < 100 ? `p99 (n=${n}, ~max)` : k;
+}
+
+export function QueryTable({ queries, other, side }: { queries: Doc; other: Doc; side: string }) {
+  const cols = percentileCols(queries);
+  const ns = [...new Set(Object.values(queries).map((v) => (v as Doc).n).filter((x) => x !== undefined && x !== null))] as number[];
+  const n = ns.length === 1 ? ns[0] : ns.length ? Math.min(...ns) : null;
+  return (
+    <table className="qt" style={{ marginTop: 4 }}>
+      <thead><tr><th>query</th><th>n</th><th>{side} p50</th>{cols.map((k) => <th key={k} title={k === "p99" && n !== null && n < 100 ? "fewer than 100 samples: p99 is about the largest sample" : ""}>{pctLabel(k, n)}</th>)}<th>other p50</th><th>ratio OS/CH</th></tr></thead>
+      <tbody>{Object.entries(queries).sort((a, b) => a[0].localeCompare(b[0], "en", { numeric: true })).map(([q, v]: [string, any]) => {
+        const o = other[q];
+        const os = side === "os" ? v.p50 : o?.p50, ch = side === "ch" ? v.p50 : o?.p50;
+        return <tr key={q}><td>{q}</td><td>{v.n ?? "-"}</td><td>{num(v.p50, 1)}</td>{cols.map((k) => <td key={k}>{num(v[k], 1)}</td>)}<td>{num(o?.p50, 1)}</td><td>{os && ch ? `${num(os / ch, 2)}x` : "-"}</td></tr>;
+      })}</tbody>
+    </table>
+  );
+}
+
 function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols: Col[]; camp: Doc | null; results: Doc | null; loading: Doc | null; now: number }) {
   const col = cols.find((c) => c.key === sel.col);
   if (!col) return <div>Run not found.</div>;
@@ -238,16 +266,7 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
         <div key={u.unit} className="mono">{u.unit}: {u.status === "superseded" ? `superseded (was ${u.was})` : u.status}{u.since && ["stopped", "unknown"].includes(u.status) ? ` since ${van(u.since)}` : ""}{u.gates_failed?.length ? ` | gates failed: ${u.gates_failed.join(", ")}` : u.status === "done" || u.was === "done" ? " | gates ok" : ""}{u.error ? ` | ${u.error}` : ""}
           {"\n"}evidence: runs/{j.stack}/conductor/{col.cr}/{u.unit}/a1/gates.json</div>
       ))}
-      {latest?.queries && (
-        <table className="qt" style={{ marginTop: 4 }}>
-          <thead><tr><th>query</th><th>{sel.side} p50</th><th>p95</th><th>p99</th><th>other p50</th><th>ratio OS/CH</th></tr></thead>
-          <tbody>{Object.entries(latest.queries).sort((a, b) => a[0].localeCompare(b[0], "en", { numeric: true })).map(([q, v]: [string, any]) => {
-            const o = otherQ[q];
-            const os = sel.side === "os" ? v.p50 : o?.p50, ch = sel.side === "ch" ? v.p50 : o?.p50;
-            return <tr key={q}><td>{q}</td><td>{num(v.p50, 1)}</td><td>{num(v.p95, 1)}</td><td>{num(v.p99, 1)}</td><td>{num(o?.p50, 1)}</td><td>{os && ch ? `${num(os / ch, 2)}x` : "-"}</td></tr>;
-          })}</tbody>
-        </table>
-      )}
+      {latest?.queries && <QueryTable queries={latest.queries} other={otherQ} side={sel.side!} />}
       {latest?.ingest && (
         <table className="qt" style={{ marginTop: 4 }}>
           <thead><tr><th>target</th><th>rows</th><th>rows/s</th><th>s</th><th>errors</th><th>in flight</th></tr></thead>
