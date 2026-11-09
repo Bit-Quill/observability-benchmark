@@ -120,34 +120,34 @@ def test_no_saturation_in_the_plan_hands_over_to_the_d77_ramp():
     assert rec["bisect"]
 
 
-# measured: r1-TC-CON-04-os on hv1c (round 1, m-core-q, M-Q SLO p99 2 s), from requests.parts at 22:4xZ; the
-# 25%..150% steps failed mostly with 403 "Signature expired" (fixed by D-79 fix A)
-HV1C_EST = 210.4
-HV1C = {10: (20.68, 4966.5, 0.0), 25: (52.36, 304906.5, 0.0057), 40: (44.87, 319960.8, 0.468),
-        55: (33.16, 320480.8, 0.710), 70: (22.96, 322025.2, 0.844), 85: (23.07, 321993.6, 0.871),
-        100: (24.11, 321599.8, 0.886), 120: (22.56, 323667.8, 0.911), 150: (12.3, 322431.0, 0.931)}
+# synthetic steps shaped like an overloaded mix: the lowest planned step already breaks the SLO, and the steps
+# above it fail mostly with rejected requests (the case D-79 fix A removes)
+REPLAY_EST = 200.0
+REPLAY = {10: (20.0, 5000.0, 0.0), 25: (50.0, 300000.0, 0.006), 40: (45.0, 320000.0, 0.47),
+          55: (33.0, 320000.0, 0.71), 70: (23.0, 320000.0, 0.84), 85: (23.0, 320000.0, 0.87),
+          100: (24.0, 320000.0, 0.89), 120: (22.0, 320000.0, 0.91), 150: (12.0, 320000.0, 0.93)}
 
 
-def test_replay_of_the_hv1c_os_steps():
-    """The recorded steps of the failed sweep: the new search runs the 10% step, sees it break the SLO, and steps
-    down instead of climbing into the overload. Below 10% the replay models p99 growing with the square of the rate
-    from the measured 10% point (p99 4,966 ms at 20.7 req/s)."""
+def test_replay_of_an_overloaded_sweep():
+    """The new search runs the 10% step, sees it break the SLO, and steps down instead of climbing into the
+    overload. Below 10% the replay models p99 growing with the square of the rate from the 10% point (p99 5,000 ms
+    at 20 req/s)."""
     calls = []
 
     def run(rate, name):
         calls.append(name)
-        pct = round(100.0 * rate / HV1C_EST, 6)
-        hit = next((v for k, v in HV1C.items() if abs(k - pct) < 1e-6), None)
+        pct = round(100.0 * rate / REPLAY_EST, 6)
+        hit = next((v for k, v in REPLAY.items() if abs(k - pct) < 1e-6), None)
         if hit:
             ach, p99, err = hit
             return _step(name, rate, p99, err=err, ach=ach)
-        return _step(name, rate, 4966.5 * (rate / 20.68) ** 2)
-    steps, _, rp, rec = knee_search(_ctx(), dict(P, min_rate_rps=1.0), run, HV1C_EST, SLO, ERR)
+        return _step(name, rate, 5000.0 * (rate / 20.0) ** 2)
+    steps, _, rp, rec = knee_search(_ctx(), dict(P, min_rate_rps=1.0), run, REPLAY_EST, SLO, ERR)
     assert calls[0] == "10%" and "25%" not in calls      # no planned step above the first saturated one
     assert rec["down"] and not rec["fail"]
     r = knee_reading(steps, SLO, ERR)
     knee = r["max_rate_at_slo"]
-    assert 9.0 < knee < 13.2                              # p99 <= 2,000 ms below about 13.1 req/s in the model
+    assert 9.0 < knee < 13.2                              # p99 <= 2,000 ms below about 12.6 req/s in the model
     assert rec["first_saturated_rps"] <= knee * 1.1 or len(rec["bisect"]) == 3
     assert len(calls) <= 1 + 6 + 3
 
