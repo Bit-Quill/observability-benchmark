@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: Apache-2.0
+"""D-84: TC-CON-03 (M-MIX) keeps its 2 s primary target; TC-CON-03S searches the same mix's knee at p99 <= 10 s as a
+secondary target, TC-HOLD-01S holds at that knee against 10 s and TC-PEAK-01S starts at its first saturated step.
+The mix here is floored by one slow query (about 5.3 s alone), so no rate meets 2 s. All values are synthetic."""
+import json
+import os
+from types import SimpleNamespace
+
+import pytest
+
+from obench import catalog
+from obench.cli import load_plan
+from obench.drivers import load, throughput
+from obench.drivers.load import knee_target
+
+MIX_SLO, KNEE, ERR = 2000.0, 10000.0, 0.001
+
+
+class _Clock:
+    t = 0
+
+    def now_ns(self):
+        return self.t
+
+
+def _step(name, rate, p99, err=0.0, cap=False):
+    return {"step": name, "offered_rps": rate, "achieved_rps": rate, "p99_ms": p99, "error_rate": err,
+            "lag_p99_ms": 0.3, "inflight_cap_full": cap, "client_cpu_pct": 5.0}
+
+
+def _model(rate):
+    """A synthetic mix with one query that takes about 5.3 s alone: p99 5,300 ms at low rates, rising with load and
+    crossing 10 s at about 30 req/s."""
+    return 5300.0 + 4700.0 * (rate / 30.0) ** 3
+
+
+def _ctx(prior=None, test_id="TC-CON-03S"):
+    mixes = {"M-MIX": {"weights": {"Q": 1.0}, "slo": {"p99_ms": MIX_SLO, "max_error_rate": ERR}},
+             "M-Q": {"weights": {"Q": 1.0}, "slo": {"p99_ms": MIX_SLO, "max_error_rate": ERR}}}
+    calls = []
+
+    def prior_results(tid, s):
+        calls.append(tid)
+        return (prior or {}).get(tid, [])
+    return SimpleNamespace(clock=_Clock(), cat=SimpleNamespace(mixes=mixes), test_id=test_id, system="os",
+                           prior_results=prior_results, calls=calls)
+
+
+def _sweep(monkeypatch, p, prior=None, est=146.0):
+    monkeypatch.setattr(load, "_one_step", lambda ctx, be, w, rate, q, rc, name, seed_salt="": _step(
+        name, rate, _model(rate)))
+    monkeypatch.setattr(load, "_capacity", lambda ctx, q, w: (est, "test"))
+    ctx = _ctx(prior)
+    r = load.sweep_core(ctx, None, dict({"steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "lateness_ms": 5,
+                                         "knee_repeats": 3, "mix": "M-MIX"}, **p), None)
+    return r, ctx
+
+
+SEC = {"knee_p99_ms": 10000, "knee_target_mixes": ["M-MIX"], "knee_rule": "D-84", "knee_role": "secondary",
+       "secondary_of": "TC-CON-03"}
+
+
+def test_the_secondary_target_is_scoped_to_its_own_tests():
+    t, rec = knee_target(SEC, "M-MIX", MIX_SLO)
+    assert t == KNEE and rec == {"knee_p99_ms": KNEE, "mix_p99_ms": MIX_SLO, "rule": "D-84", "role": "secondary",
+                                 "secondary_of": "TC-CON-03"}
+    assert knee_target(SEC, "M-Q", MIX_SLO) == (MIX_SLO, None)                 # another mix keeps its own target
+    assert knee_target({"knee_p99_ms": 5000}, "M-MIX", MIX_SLO) == (MIX_SLO, None)   # D-80's M-Q target only
+    # D-80 records are unchanged
+    assert knee_target({"knee_p99_ms": 5000}, "M-Q", MIX_SLO)[1] == {"knee_p99_ms": 5000.0, "mix_p99_ms": MIX_SLO,
+                                                                     "rule": "D-80"}
+    sec, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", "mmix-secondary.yaml"))
+    by = {t.id: t for t in sec.tests}
+    assert list(by) == ["TC-CON-03S", "TC-HOLD-01S", "TC-PEAK-01S"]
+    assert by["TC-CON-03S"].params["knee_p99_ms"] == 10000 and by["TC-CON-03S"].params["mix"] == "M-MIX"
+    assert by["TC-HOLD-01S"].params["of"] == ["TC-CON-03S"] and by["TC-PEAK-01S"].params["of"] == ["TC-CON-03S"]
+    assert by["TC-CON-03S"].type == "sweep" and by["TC-CON-03S"].params["knee_repeats"] == 3   # the plan defaults
+    # the primary plans keep TC-CON-03 at the mix's 2 s target
+    for name in ("headline-T0.yaml", "throughput.yaml"):
+        full, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", name))
+        assert [t.id for t in full.tests if t.params.get("knee_p99_ms")] == (["TC-CON-04"] if name ==
+                                                                              "headline-T0.yaml" else [])
+        assert not any(t.id.endswith("S") and t.id.startswith("TC-") for t in full.tests)
+
+
+def test_primary_2_s_sweep_of_the_floored_mix_has_no_knee_and_is_unchanged(monkeypatch):
+    r, _ = _sweep(monkeypatch, {"fail_without_knee": False})
+    assert r["slo_p99_ms"] == MIX_SLO and "knee_target" not in r and "secondary" not in r
+    assert r["search"]["down_stop"].startswith("no step met")     # p99 >= 5.3 s at every rate
+
+
+def test_replay_of_the_floored_mix_finds_a_10_s_knee(monkeypatch):
+    prior = {"TC-CON-03": [("round/a1", {"steps": [_step("10%", 14.6, 7100.0), _step("5%", 7.3, 5400.0),
+                                                   _step("1.25%", 1.8, 5300.0)]})]}
+    r, ctx = _sweep(monkeypatch, SEC, prior=prior)
+    assert r["slo_p99_ms"] == KNEE and r["knee_target"]["rule"] == "D-84" and r["knee_target"]["role"] == "secondary"
+    s = r["search"]
+    assert not s["fail"] and s["climb"][0] == "10%"            # 14.6 req/s meets 10 s: the search climbs
+    knee = r["reading"]["max_rate_at_slo"]
+    assert 14.0 <= knee <= 30.0                                # the model crosses 10 s at 30 req/s
+    assert len([x for x in r["steps"] if x["step"] == r["reading"]["best"]["step"]]) == 3     # confirmed 3 times
+    # the reading at the mix's 2 s target uses this sweep and the primary test's attempts: no step met it
+    sec = r["secondary"]
+    assert ctx.calls == ["TC-CON-03S", "TC-CON-03"]
+    assert sec["target_p99_ms"] == MIX_SLO and not sec["scored"] and sec["best_step"] is None
+    assert sec["sources"] == ["this", "round/a1"] and sec["label"] == "no step met p99 <= 2000 ms"
+
+
+def _unit(monkeypatch, src, params):
+    clock = _Clock()
+    rows = []
+
+    def one(ctx, be, weights, rate, p, rc, name, seed_salt=""):
+        p99 = _model(rate)
+        meas = float(p.get("measure_s", 180))
+        n = max(1, int(rate * meas))
+        for k in range(n):
+            rows.append({"step": name, "purpose": "q", "t_sched_ns": clock.t + int(k * meas * 1e9 / n),
+                         "status": "ok", "latency_corr_ms": p99, "latency_ms": p99})
+        clock.t += int((meas + 60) * 1e9)
+        return _step(name, rate, p99, cap=p99 > 3 * KNEE)
+    monkeypatch.setattr(throughput, "_one_step", one)
+    return SimpleNamespace(clock=clock, params=params, backend=lambda: None, rctx=lambda: None, system="os",
+                           scale=float, result_of=lambda tid, s: src if tid == "TC-CON-03S" else None,
+                           env={"kind": "fake"}, rq=SimpleNamespace(rows=rows), cat=_ctx().cat)
+
+
+def _src(monkeypatch):
+    r, _ = _sweep(monkeypatch, SEC)
+    r["saturation"] = {"saturated": True, "label": "saturated: slo"}
+    return r
+
+
+def test_hold_holds_at_the_10_s_knee_and_judges_against_10_s(monkeypatch):
+    src = _src(monkeypatch)
+    knee_rate = next(s["offered_rps"] for s in src["steps"] if s["step"] == src["reading"]["best"]["step"])
+    r = throughput.run_hold(_unit(monkeypatch, src, {"of": ["TC-CON-03S"], "hold_s": 600, "window_s": 300}))
+    h = r["holds"]["TC-CON-03S"]
+    assert h["slo_p99_ms"] == KNEE and h["knee_target"]["rule"] == "D-84"
+    assert h["knee_rps"] == pytest.approx(knee_rate) and h["sustained_rps"] == pytest.approx(knee_rate)
+    # the primary test has no knee on this system: a hold of it is skipped, as before
+    r2 = throughput.run_hold(_unit(monkeypatch, src, {"of": ["TC-CON-03"], "hold_s": 600, "window_s": 300}))
+    assert "skipped" in r2["holds"]["TC-CON-03"]
+
+
+def test_peak_starts_at_the_first_saturated_step_of_the_10_s_sweep(monkeypatch):
+    src = _src(monkeypatch)
+    first = src["search"]["first_saturated_rps"]
+    assert _model(first) > KNEE
+    r = throughput.run_peak(_unit(monkeypatch, src, {"of": ["TC-CON-03S"], "step_pct": 25, "max_steps": 4}))
+    pk = r["peaks"]["TC-CON-03S"]
+    assert pk["start_rps"] == pytest.approx(first) and pk["knee_target"]["knee_p99_ms"] == KNEE
+    json.dumps(r)
