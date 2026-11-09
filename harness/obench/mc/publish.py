@@ -158,8 +158,12 @@ def serial_summary(res: dict) -> dict:
             continue
         s = v.get("summary") or {}
         if "p50" in s or "median" in s:
-            out[q] = {"p50": s.get("p50", s.get("median")), "p95": s.get("p95"), "p99": s.get("p99"),
-                      "n": s.get("n"), "errors": v.get("errors", 0)}
+            # only the percentiles the result has (a serial result has p50/p90/p99, no p95); n = measured samples
+            r = {"p50": s.get("p50", s.get("median")), "n": s.get("n"), "errors": v.get("errors", 0)}
+            for k in ("p90", "p95", "p99", "max"):
+                if s.get(k) is not None:
+                    r[k] = s[k]
+            out[q] = r
     return out
 
 
