@@ -275,6 +275,13 @@ class Publisher:
                                  "current": t["conductor_run"] == cur}))
             return out
         cr = js.get("conductor_run") or (bind.get("stacks", {}).get(js.get("stack")) or {}).get("conductor_run")
+        post = js.get("post") or {}
+        main = js.get("main_conductor_run")
+        if post.get("run") and main and cr == post["run"] and main != cr:
+            # a round's post-plan (D-71, D-79, D-80): the main plan's run stays shown (its units are done) next to
+            # the post-plan run, which has no archived unit until its first step ends
+            return [(main, "main plan", {"current": False, "state": "done"}),
+                    (cr, "post-plan %s" % os.path.basename(str(post.get("plan") or "")), {"current": True})]
         return [(cr, "", {})] if cr else []
 
     # ---------------------------------------------------------------- parts (quick jobs: one run per tier and stack)
@@ -1130,7 +1137,7 @@ class Publisher:
                 eu = (sjobs.get(meta["job"]) or {}).get("units_status") or (sjobs.get(meta["job"]) or {}).get("unit_status")
                 if isinstance(eu, dict):
                     eu = [dict(v, unit=k) for k, v in eu.items() if isinstance(v, dict)]
-                for x in eu if isinstance(eu, list) else []:
+                for x in eu if isinstance(eu, list) and meta.get("current") is not False else []:
                     if x.get("conductor_run") not in (None, cr) or not x.get("unit"):
                         continue
                     if x.get("started_at"):
