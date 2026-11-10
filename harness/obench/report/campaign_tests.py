@@ -201,7 +201,7 @@ def sec_serial(us, rounds, data):
 
 QLAYOUT_NOTE = ('<p class="note">Suite Q (QA*, QB*) runs on unequal layouts: OS-OPT on the query set\'s own mapping '
                 '(no index sort, no low_cardinality), CH on the sorted otel_logs table it uses for every suite '
-                '(<!--x:layout:Q=why the layouts differ-->).</p>')
+                '(<!--x:layout:Q=why the layouts differ-->).</p><!--qscope-->')
 
 
 def _qkey(q):
@@ -527,12 +527,14 @@ def sec_sweep(us, rounds, data):
     """TC-CON-01..03 (and other sweeps without their own block): per round and system the knee at the target, the
     step above it with every sample's p99, the saturation verdict (re-derived when H-30 changed it), the status."""
     rows, js, floors = [], {}, []
+    drain = any("drain_s" in x for u in us for x in (u["result"] or {}).get("steps") or [])
     for u in sorted(us, key=lambda x: (x["system"], x["round"])):
         r = u["result"] or {}
         rd = u.get("rederived") or {}
+        k93 = (u.get("d93") or {}).get("knee")
         sat = r.get("saturation") or {}
-        rate = (r.get("reading") or {}).get("max_rate_at_slo")
-        knee_txt = _f(rate)
+        rate = k93["knee_rps"] if k93 else (r.get("reading") or {}).get("max_rate_at_slo")
+        knee_txt = escape(k93["text"]) if k93 else _f(rate)
         if _num(rate) is None or rate <= 0:      # no step met the target: no knee (never a rate of 0)
             knee_txt = "no knee"
             floors.append(_floor_note(u, r))
@@ -541,28 +543,50 @@ def sec_sweep(us, rounds, data):
                                                           if x.get("step") == above]
         js.setdefault(u["system"], {})[str(u["round"])] = {
             "knee_rps": rate, "slo_p99_ms": r.get("slo_p99_ms"), "step_above": above, "step_above_p99_ms": samples,
-            "label": rd.get("label") or sat.get("label"), "engine_label": sat.get("label"),
+            "label": k93["label"] if k93 else (rd.get("label") or sat.get("label")), "engine_label": sat.get("label"),
             "status": rd.get("status") or u["status"], "engine_status": u.get("engine_status") or u["status"],
-            "tag": rd.get("tag") or ("re-derived (H-30)" if rd else None),
+            "tag": rd.get("tag") or (("re-derived (D-93)" if k93 else "re-derived (H-30)") if rd or k93 else None),
             "first_saturated": (r.get("search") or {}).get("first_saturated_step"),
             "mix_p99_ms": (r.get("knee_target") or {}).get("mix_p99_ms"), "steps": viz.sweep_points(r)}
-        lab = escape(str(rd.get("label") or sat.get("label") or "-"))
-        if rd and rd.get("label") is not None:
+        if k93:
+            js[u["system"]][str(u["round"])].update(knee_lower_bound=True, engine_knee_rps=k93.get("engine_knee_rps"))
+        if drain:
+            js[u["system"]][str(u["round"])]["drain"] = [{"step": x.get("step"), "drain_s": x.get("drain_s"),
+                                                          "drain_capped": bool(x.get("drain_capped"))}
+                                                         for x in r.get("steps") or [] if "drain_s" in x]
+        lab = escape(str(k93["label"] if k93 else (rd.get("label") or sat.get("label") or "-")))
+        if k93:
+            lab += ' <span class="note">re-derived (D-93, tool limit); engine: knee %s req/s, %s</span>' % (
+                _f(k93.get("engine_knee_rps")), escape(str(sat.get("label"))))
+        elif rd and rd.get("label") is not None:
             lab += ' <span class="note">%s; engine: %s</span>' % (escape(str(rd.get("tag") or "re-derived (H-30)")),
                                                                  escape(str(sat.get("label"))))
-        rows.append([u["round"], NAME.get(u["system"], u["system"]), _ust(u), knee_txt, _f(r.get("slo_p99_ms"), 0),
-                     escape(str(above or "-")), ", ".join(_f(x, 0) for x in samples) or "-", lab])
+        row = [u["round"], NAME.get(u["system"], u["system"]), _ust(u), knee_txt, _f(r.get("slo_p99_ms"), 0),
+               escape(str(above or "-")), ", ".join(_f(x, 0) for x in samples) or "-", lab]
+        if drain:
+            ds = [x for x in r.get("steps") or [] if "drain_s" in x]
+            row.append("%s s max, %d capped" % (_f(max(float(x.get("drain_s") or 0) for x in ds)), sum(
+                1 for x in ds if x.get("drain_capped"))) if ds else "-")
+        rows.append(row)
     for s_ in SYS:
         v = [js.get(s_, {}).get(str(r), {}).get("knee_rps") for r in rounds]
         if any(x for x in v):
             js.setdefault(s_, {})["merged"] = {"geomean_knee_rps": geo(v), "spread": spread(v)}
-            rows.append(["merged", NAME[s_], "", "%s (geomean)" % _f(geo(v)), "", "", "", "spread %s" % _f(spread(v), 2)])
+            if any(js[s_].get(str(r), {}).get("knee_lower_bound") for r in rounds):
+                js[s_]["merged"]["lower_bound"] = True
+            rows.append([u_ for u_ in ["merged", NAME[s_], "", "%s%s (geomean)" % (
+                "at least " if js[s_]["merged"].get("lower_bound") else "", _f(geo(v))), "", "", "",
+                "spread %s" % _f(spread(v), 2)]] + ([""] if drain else []))
     data.setdefault("sweeps", {})[us[0]["test"] if us else "?"] = js
     return (viz.sweep(us[0]["test"] if us else "?", js, rounds) + '<p class="note">Knee: the highest rate whose p99 met the target with errors under the limit; step above: '
             'the next step up, with the p99 of each of its samples (first run and knee repeats). D-77 judges the step '
-            'above from all its samples, the median rule of the reading (H-30).</p>'
+            'above from all its samples, the median rule of the reading (H-30). "At least X (tool limit)": D-93, the '
+            'knee step or the step above it had a full in-flight cap while it met the target or while the cap held '
+            'fewer requests than rate x target, so the knee is a lower bound.%s</p>' % (
+                " Drain: the wait before each step until neither system ran a query of the previous step (at most "
+                "300 s; capped: the wait reached 300 s)." if drain else "")
             + table(["round", "system", "status", "knee req/s", "target p99 ms", "step above", "its p99 ms per sample",
-                     "saturation"], rows)
+                     "saturation"] + (["drain wait"] if drain else []), rows)
             + ('<p class="note">No knee: %s.</p>' % "; ".join(floors) if floors else ""))
 
 
@@ -636,10 +660,14 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
     # engine's status stays beside it
     from .. import rederive_d77
     ovi = rederive_d77.overlay_index(overlay)
+    from . import toollimit
+    d93 = toollimit.index(overlay)
     for u in current:
         rd = ovi.get((u["run"], u["unit"]))
         if rd:
             u.update(engine_status=u["status"], status=rd["status"], rederived=rd)
+        if d93.get((u["run"], u["unit"])):
+            u["d93"] = d93[(u["run"], u["unit"])]
     rounds = sorted(set(rnd.values()))
     ran = list(dict.fromkeys([t for t in (list(full) + list(mine)) if any(u["test"] == t for u in current)]
                              + [u["test"] for u in current]))

@@ -739,6 +739,9 @@ class Explainer:
             res.append(self._test_results(tid, units))
             res.append(self.readings_table(tid, units))
             res.append(self.merged_readings(tid))
+            if tid == "TC-SER-01":
+                from . import readings_html as RH
+                res.append(RH.headline_explain(self))
         elif not self.round:
             nr = next((x for x in (self.doc.get("tests") or {}).get("not_run") or [] if x.get("test") == tid), None)
             res.append("<p>Not run in this campaign%s.</p>" % (self.text(escape(": " + nr["reason"])) if nr else ""))
@@ -1284,6 +1287,10 @@ class Explainer:
                 self.better("merged|overall|geomean", None, "p50_ms"), nr,
                 ", ".join(self.v("merged|overall|per_stack|%d" % i) for i in range(len(ov.get("per_stack") or []))),
                 self.trig("TC-SER-01")))
+        from . import readings_html as RH
+        hc = RH.headline_card(self)
+        if hc:
+            cards.append(hc)
         if mg.get("suites"):
             rows = [[self.trig("suite:" + su, "suite " + su), self.v("merged|suites|%s|geomean" % su),
                      self.better("merged|suites|%s|geomean" % su, None, "p50_ms")]
@@ -1298,7 +1305,15 @@ class Explainer:
                          'same files (%s), stored size after load (%s).</div></div>' % (
                              self._ingest_table(), self.trig("TC-ING-01"), self.trig("TC-STO-01")))
         sw = pt.get("sweeps") or {}
-        if sw:
+        if (self.doc.get("readings") or {}).get("knees"):
+            cards.append('<div class="gc wide"><div class="gl">Throughput: knee per mix at its planned target (highest '
+                         'rate whose p99 meets the target)</div>%s<div class="gd">Per round; open-loop rate sweeps. '
+                         '"At least X (tool limit)": the in-flight cap, not the system, set the reading (D-93). '
+                         '<a href="#knees">Knees at 1, 2, 5 and 10 s</a>; %s. M-Q (suite Q queries) runs on unequal '
+                         'layouts (%s).</div></div>' % (RH.knee_glance(self), self.trig("grp:throughput",
+                                                                                         "Throughput group"),
+                                                         self.trig("layout:Q", "why the layouts differ")))
+        elif sw:
             cards.append('<div class="gc wide"><div class="gl">Throughput: knee per mix (highest rate whose p99 meets '
                          'the target)</div>%s<div class="gd">Geomean over rounds; open-loop rate sweeps. %s. M-Q (suite Q '
                          'queries) runs on unequal layouts (%s).</div></div>'
@@ -1324,6 +1339,7 @@ class Explainer:
             cav.append('<p><b>Scope.</b> %s</p>%s' % (self.text(escape(first[0])), (
                 '<details id="deviation"><summary>Deviation from the plan: full text</summary><p>%s</p></details>'
                 % self.text(escape(first[1]))) if len(first) > 1 else ""))
+        cav += RH.caveats(self)
         if (self.doc.get("ch_layout") or {}).get("previous"):
             n = len((self.doc.get("ch_layout") or {}).get("labels") or {})
             cav.append("<p><b>CH logs layout.</b> CH ran the logs layout before %s; %d full-text queries are labelled "
