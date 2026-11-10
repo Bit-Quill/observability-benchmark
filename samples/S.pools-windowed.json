@@ -1,0 +1,2573 @@
+{
+ "_meta": {
+  "derived_from": "generator model (pod lifetimes, incidents, seed severities and span status); not a scan of the data",
+  "generator": "obgen.windowed",
+  "seed": 42,
+  "tier": "S"
+ },
+ "error_services": [
+  {
+   "from": "2026-01-01 00:00:00",
+   "to": "2026-01-08 00:00:00",
+   "value": "load-generator",
+   "why": "seed records with severity >= ERROR"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "to": "2026-01-08 00:00:00",
+   "value": "otelcol-contrib",
+   "why": "seed records with severity >= ERROR"
+  },
+  {
+   "from": "2026-01-07 23:10:00",
+   "to": "2026-01-07 23:25:00",
+   "value": "payment",
+   "why": "INC1-error-burst"
+  },
+  {
+   "from": "2026-01-06 18:00:00",
+   "to": "2026-01-06 22:00:00",
+   "value": "cart",
+   "why": "INC3-bad-release"
+  },
+  {
+   "from": "2026-01-07 22:30:00",
+   "to": "2026-01-07 22:50:00",
+   "value": "recommendation",
+   "why": "INC4-crash-loop"
+  }
+ ],
+ "error_span_services": [
+  {
+   "from": "2026-01-01 00:00:00",
+   "to": "2026-01-08 00:00:00",
+   "value": "frontend-proxy",
+   "why": "seed spans with status Error"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "to": "2026-01-08 00:00:00",
+   "value": "load-generator",
+   "why": "seed spans with status Error"
+  },
+  {
+   "from": "2026-01-07 23:10:00",
+   "to": "2026-01-07 23:25:00",
+   "value": "payment",
+   "why": "INC1-error-burst"
+  },
+  {
+   "from": "2026-01-06 18:00:00",
+   "to": "2026-01-06 22:00:00",
+   "value": "cart",
+   "why": "INC3-bad-release"
+  }
+ ],
+ "frontend_routes": [
+  {
+   "seed_spans": 15704,
+   "value": "/api/products/[productId]/index"
+  },
+  {
+   "seed_spans": 12308,
+   "value": "/api/cart"
+  },
+  {
+   "seed_spans": 5342,
+   "value": "/api/recommendations"
+  },
+  {
+   "seed_spans": 3288,
+   "value": "/api/data"
+  },
+  {
+   "seed_spans": 1892,
+   "value": "/api/checkout"
+  },
+  {
+   "seed_spans": 1860,
+   "value": "/"
+  },
+  {
+   "seed_spans": 1361,
+   "value": "/api/data/"
+  },
+  {
+   "seed_spans": 1228,
+   "value": "/api/products/index"
+  }
+ ],
+ "pods_alive": [
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-01 04:40:58",
+   "value": "cart-urfu1i16bs-2vmt4"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-01 18:17:19",
+   "value": "cart-urfu1i16bs-aysge"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-01 02:18:08",
+   "value": "cart-urfu1i16bs-nlgd6"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-01 14:21:53",
+   "value": "checkout-34r64nczpb-3nkln"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-01 00:20:21",
+   "value": "checkout-34r64nczpb-b5imz"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-01 07:20:57",
+   "value": "checkout-34r64nczpb-dhwbj"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 2,
+   "service": "frontend",
+   "to": "2026-01-01 06:07:30",
+   "value": "frontend-lridbuhcvb-g47mc"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-01 03:14:27",
+   "value": "frontend-lridbuhcvb-yyf4j"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-01 02:38:23",
+   "value": "frontend-lridbuhcvb-zm9jn"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-01 09:12:07",
+   "value": "frontend-proxy-z47t45pfhv-9nwu2"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-01 06:01:22",
+   "value": "frontend-proxy-z47t45pfhv-i9hr1"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-02 18:16:03",
+   "value": "frontend-proxy-z47t45pfhv-isen1"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-01 03:52:19",
+   "value": "load-generator-q5u4fd9dat-8uut5"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-01 00:01:04",
+   "value": "load-generator-q5u4fd9dat-pumr9"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 2,
+   "service": "load-generator",
+   "to": "2026-01-01 02:27:25",
+   "value": "load-generator-q5u4fd9dat-uqstn"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 2,
+   "service": "product-catalog",
+   "to": "2026-01-01 09:43:16",
+   "value": "product-catalog-834lk0q74b-b3bk0"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-01 09:00:23",
+   "value": "product-catalog-834lk0q74b-ma7sy"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-01 02:25:26",
+   "value": "product-catalog-834lk0q74b-mf3y6"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-01 09:47:52",
+   "value": "recommendation-mxmmzsszmq-2yemv"
+  },
+  {
+   "from": "2026-01-01 00:00:00",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-01 03:25:47",
+   "value": "recommendation-mxmmzsszmq-ltq7y"
+  },
+  {
+   "from": "2026-01-01 00:01:04",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-01 04:34:56",
+   "value": "load-generator-q5u4fd9dat-kya5g"
+  },
+  {
+   "from": "2026-01-01 00:20:21",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-01 06:43:13",
+   "value": "checkout-34r64nczpb-y5xqu"
+  },
+  {
+   "from": "2026-01-01 02:18:08",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-01 10:17:37",
+   "value": "cart-urfu1i16bs-nl9yu"
+  },
+  {
+   "from": "2026-01-01 02:25:26",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-01 18:50:19",
+   "value": "product-catalog-834lk0q74b-bp2ch"
+  },
+  {
+   "from": "2026-01-01 02:27:25",
+   "replica": 2,
+   "service": "load-generator",
+   "to": "2026-01-01 18:48:26",
+   "value": "load-generator-q5u4fd9dat-yriwf"
+  },
+  {
+   "from": "2026-01-01 02:38:23",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-01 13:26:41",
+   "value": "frontend-lridbuhcvb-0fwuc"
+  },
+  {
+   "from": "2026-01-01 03:14:27",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-01 17:12:49",
+   "value": "frontend-lridbuhcvb-nw1zs"
+  },
+  {
+   "from": "2026-01-01 03:25:47",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-01 10:27:17",
+   "value": "recommendation-mxmmzsszmq-cqm5c"
+  },
+  {
+   "from": "2026-01-01 03:52:19",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-01 21:14:54",
+   "value": "load-generator-q5u4fd9dat-rypw5"
+  },
+  {
+   "from": "2026-01-01 04:34:56",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-01 08:28:59",
+   "value": "load-generator-q5u4fd9dat-q2pvc"
+  },
+  {
+   "from": "2026-01-01 04:40:58",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-01 08:54:49",
+   "value": "cart-urfu1i16bs-dsnx9"
+  },
+  {
+   "from": "2026-01-01 06:01:22",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-01 14:58:32",
+   "value": "frontend-proxy-z47t45pfhv-svvzs"
+  },
+  {
+   "from": "2026-01-01 06:07:30",
+   "replica": 2,
+   "service": "frontend",
+   "to": "2026-01-01 12:19:27",
+   "value": "frontend-lridbuhcvb-84xre"
+  },
+  {
+   "from": "2026-01-01 06:43:13",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-01 14:50:50",
+   "value": "checkout-34r64nczpb-ds50r"
+  },
+  {
+   "from": "2026-01-01 07:20:57",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-01 17:39:04",
+   "value": "checkout-34r64nczpb-t69ml"
+  },
+  {
+   "from": "2026-01-01 08:28:59",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-02 03:46:25",
+   "value": "load-generator-q5u4fd9dat-qryza"
+  },
+  {
+   "from": "2026-01-01 08:54:49",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-01 17:12:23",
+   "value": "cart-urfu1i16bs-jnxwc"
+  },
+  {
+   "from": "2026-01-01 09:00:23",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-02 05:50:42",
+   "value": "product-catalog-834lk0q74b-2fvl8"
+  },
+  {
+   "from": "2026-01-01 09:12:07",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-01 13:24:03",
+   "value": "frontend-proxy-z47t45pfhv-dg9or"
+  },
+  {
+   "from": "2026-01-01 09:43:16",
+   "replica": 2,
+   "service": "product-catalog",
+   "to": "2026-01-01 23:03:52",
+   "value": "product-catalog-834lk0q74b-f4f4b"
+  },
+  {
+   "from": "2026-01-01 09:47:52",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-01 14:42:50",
+   "value": "recommendation-mxmmzsszmq-ao7cl"
+  },
+  {
+   "from": "2026-01-01 10:17:37",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-02 08:38:54",
+   "value": "cart-urfu1i16bs-dzkjh"
+  },
+  {
+   "from": "2026-01-01 10:27:17",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-01 18:28:43",
+   "value": "recommendation-mxmmzsszmq-o9nds"
+  },
+  {
+   "from": "2026-01-01 12:19:27",
+   "replica": 2,
+   "service": "frontend",
+   "to": "2026-01-02 01:45:07",
+   "value": "frontend-lridbuhcvb-68zrm"
+  },
+  {
+   "from": "2026-01-01 13:24:03",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-02 11:00:31",
+   "value": "frontend-proxy-z47t45pfhv-xepex"
+  },
+  {
+   "from": "2026-01-01 13:26:41",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-01 21:42:24",
+   "value": "frontend-lridbuhcvb-1xi75"
+  },
+  {
+   "from": "2026-01-01 14:21:53",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-02 05:25:21",
+   "value": "checkout-34r64nczpb-7nfq4"
+  },
+  {
+   "from": "2026-01-01 14:42:50",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-01 17:24:49",
+   "value": "recommendation-mxmmzsszmq-imo5g"
+  },
+  {
+   "from": "2026-01-01 14:50:50",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-01 22:25:17",
+   "value": "checkout-34r64nczpb-lakl9"
+  },
+  {
+   "from": "2026-01-01 14:58:32",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-01 16:55:55",
+   "value": "frontend-proxy-z47t45pfhv-o3hlq"
+  },
+  {
+   "from": "2026-01-01 16:55:55",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-02 06:56:06",
+   "value": "frontend-proxy-z47t45pfhv-xzpz3"
+  },
+  {
+   "from": "2026-01-01 17:12:23",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-02 03:04:30",
+   "value": "cart-urfu1i16bs-5olsi"
+  },
+  {
+   "from": "2026-01-01 17:12:49",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-02 02:33:36",
+   "value": "frontend-lridbuhcvb-c4zs5"
+  },
+  {
+   "from": "2026-01-01 17:24:49",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-02 03:34:05",
+   "value": "recommendation-mxmmzsszmq-sl2co"
+  },
+  {
+   "from": "2026-01-01 17:39:04",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-02 03:25:50",
+   "value": "checkout-34r64nczpb-enw0f"
+  },
+  {
+   "from": "2026-01-01 18:17:19",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-02 05:16:55",
+   "value": "cart-urfu1i16bs-uwgen"
+  },
+  {
+   "from": "2026-01-01 18:28:43",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-02 04:49:09",
+   "value": "recommendation-mxmmzsszmq-2m52j"
+  },
+  {
+   "from": "2026-01-01 18:48:26",
+   "replica": 2,
+   "service": "load-generator",
+   "to": "2026-01-03 15:11:09",
+   "value": "load-generator-q5u4fd9dat-o7mm2"
+  },
+  {
+   "from": "2026-01-01 18:50:19",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-01 23:04:31",
+   "value": "product-catalog-834lk0q74b-1q7f6"
+  },
+  {
+   "from": "2026-01-01 21:14:54",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-02 05:20:52",
+   "value": "load-generator-q5u4fd9dat-xqib4"
+  },
+  {
+   "from": "2026-01-01 21:42:24",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-02 03:19:54",
+   "value": "frontend-lridbuhcvb-nyqt8"
+  },
+  {
+   "from": "2026-01-01 22:25:17",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-02 05:11:03",
+   "value": "checkout-34r64nczpb-k0nd7"
+  },
+  {
+   "from": "2026-01-01 23:03:52",
+   "replica": 2,
+   "service": "product-catalog",
+   "to": "2026-01-02 17:17:14",
+   "value": "product-catalog-834lk0q74b-nu4au"
+  },
+  {
+   "from": "2026-01-01 23:04:31",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-02 10:12:43",
+   "value": "product-catalog-834lk0q74b-jcdf9"
+  },
+  {
+   "from": "2026-01-02 01:45:07",
+   "replica": 2,
+   "service": "frontend",
+   "to": "2026-01-03 05:55:30",
+   "value": "frontend-lridbuhcvb-xx8kk"
+  },
+  {
+   "from": "2026-01-02 02:33:36",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-02 20:27:56",
+   "value": "frontend-lridbuhcvb-a2tto"
+  },
+  {
+   "from": "2026-01-02 03:04:30",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-02 15:02:30",
+   "value": "cart-urfu1i16bs-bwwnh"
+  },
+  {
+   "from": "2026-01-02 03:19:54",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-02 07:38:47",
+   "value": "frontend-lridbuhcvb-cxx43"
+  },
+  {
+   "from": "2026-01-02 03:25:50",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-02 13:51:06",
+   "value": "checkout-34r64nczpb-o1tvh"
+  },
+  {
+   "from": "2026-01-02 03:34:05",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-02 06:05:43",
+   "value": "recommendation-mxmmzsszmq-jsvvs"
+  },
+  {
+   "from": "2026-01-02 03:46:25",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-02 08:05:46",
+   "value": "load-generator-q5u4fd9dat-gxwmh"
+  },
+  {
+   "from": "2026-01-02 04:49:09",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-02 08:22:10",
+   "value": "recommendation-mxmmzsszmq-zeeaw"
+  },
+  {
+   "from": "2026-01-02 05:11:03",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-03 01:25:08",
+   "value": "checkout-34r64nczpb-fkhm2"
+  },
+  {
+   "from": "2026-01-02 05:16:55",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-02 16:29:07",
+   "value": "cart-urfu1i16bs-uiql8"
+  },
+  {
+   "from": "2026-01-02 05:20:52",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-02 20:01:19",
+   "value": "load-generator-q5u4fd9dat-fzoa7"
+  },
+  {
+   "from": "2026-01-02 05:25:21",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-02 11:26:13",
+   "value": "checkout-34r64nczpb-3y80k"
+  },
+  {
+   "from": "2026-01-02 05:50:42",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-02 12:54:37",
+   "value": "product-catalog-834lk0q74b-y64fl"
+  },
+  {
+   "from": "2026-01-02 06:05:43",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-02 22:04:00",
+   "value": "recommendation-mxmmzsszmq-iioe2"
+  },
+  {
+   "from": "2026-01-02 06:56:06",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-02 11:51:31",
+   "value": "frontend-proxy-z47t45pfhv-uy69u"
+  },
+  {
+   "from": "2026-01-02 07:38:47",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-02 11:51:04",
+   "value": "frontend-lridbuhcvb-as7zw"
+  },
+  {
+   "from": "2026-01-02 08:05:46",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-02 15:37:03",
+   "value": "load-generator-q5u4fd9dat-j9h1p"
+  },
+  {
+   "from": "2026-01-02 08:22:10",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-02 11:24:41",
+   "value": "recommendation-mxmmzsszmq-oth00"
+  },
+  {
+   "from": "2026-01-02 08:38:54",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-02 20:56:35",
+   "value": "cart-urfu1i16bs-wf2y1"
+  },
+  {
+   "from": "2026-01-02 10:12:43",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-03 01:48:33",
+   "value": "product-catalog-834lk0q74b-nueom"
+  },
+  {
+   "from": "2026-01-02 11:00:31",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-02 23:56:34",
+   "value": "frontend-proxy-z47t45pfhv-fhblk"
+  },
+  {
+   "from": "2026-01-02 11:24:41",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-02 19:45:45",
+   "value": "recommendation-mxmmzsszmq-oluxs"
+  },
+  {
+   "from": "2026-01-02 11:26:13",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-02 22:06:01",
+   "value": "checkout-34r64nczpb-h0a0p"
+  },
+  {
+   "from": "2026-01-02 11:51:04",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-03 00:14:59",
+   "value": "frontend-lridbuhcvb-p1mx3"
+  },
+  {
+   "from": "2026-01-02 11:51:31",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-02 15:32:23",
+   "value": "frontend-proxy-z47t45pfhv-dyz80"
+  },
+  {
+   "from": "2026-01-02 12:54:37",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-02 16:23:19",
+   "value": "product-catalog-834lk0q74b-631g3"
+  },
+  {
+   "from": "2026-01-02 13:51:06",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-02 17:39:54",
+   "value": "checkout-34r64nczpb-hus3k"
+  },
+  {
+   "from": "2026-01-02 15:02:30",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-02 19:48:30",
+   "value": "cart-urfu1i16bs-46w99"
+  },
+  {
+   "from": "2026-01-02 15:32:23",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-03 00:50:33",
+   "value": "frontend-proxy-z47t45pfhv-1minl"
+  },
+  {
+   "from": "2026-01-02 15:37:03",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-03 06:01:43",
+   "value": "load-generator-q5u4fd9dat-m6d52"
+  },
+  {
+   "from": "2026-01-02 16:23:19",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-02 21:45:57",
+   "value": "product-catalog-834lk0q74b-4qvpj"
+  },
+  {
+   "from": "2026-01-02 16:29:07",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-03 02:57:43",
+   "value": "cart-urfu1i16bs-n9bls"
+  },
+  {
+   "from": "2026-01-02 17:17:14",
+   "replica": 2,
+   "service": "product-catalog",
+   "to": "2026-01-03 07:13:57",
+   "value": "product-catalog-834lk0q74b-u3d6l"
+  },
+  {
+   "from": "2026-01-02 17:39:54",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-02 23:25:39",
+   "value": "checkout-34r64nczpb-m4qn1"
+  },
+  {
+   "from": "2026-01-02 18:16:03",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-02 22:39:57",
+   "value": "frontend-proxy-z47t45pfhv-guqxr"
+  },
+  {
+   "from": "2026-01-02 19:45:45",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-03 06:34:37",
+   "value": "recommendation-mxmmzsszmq-kooog"
+  },
+  {
+   "from": "2026-01-02 19:48:30",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-03 04:50:38",
+   "value": "cart-urfu1i16bs-5vcr7"
+  },
+  {
+   "from": "2026-01-02 20:01:19",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-03 10:12:07",
+   "value": "load-generator-q5u4fd9dat-wmksz"
+  },
+  {
+   "from": "2026-01-02 20:27:56",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-03 00:34:37",
+   "value": "frontend-lridbuhcvb-j3bpw"
+  },
+  {
+   "from": "2026-01-02 20:56:35",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-03 01:08:54",
+   "value": "cart-urfu1i16bs-p2m3z"
+  },
+  {
+   "from": "2026-01-02 21:45:57",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-03 04:41:45",
+   "value": "product-catalog-834lk0q74b-mmsn8"
+  },
+  {
+   "from": "2026-01-02 22:04:00",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-03 09:00:51",
+   "value": "recommendation-mxmmzsszmq-pk9sl"
+  },
+  {
+   "from": "2026-01-02 22:06:01",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-03 08:54:29",
+   "value": "checkout-34r64nczpb-tccej"
+  },
+  {
+   "from": "2026-01-02 22:39:57",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-03 04:24:43",
+   "value": "frontend-proxy-z47t45pfhv-sz178"
+  },
+  {
+   "from": "2026-01-02 23:25:39",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-03 07:38:53",
+   "value": "checkout-34r64nczpb-vadku"
+  },
+  {
+   "from": "2026-01-02 23:56:34",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-03 12:13:07",
+   "value": "frontend-proxy-z47t45pfhv-2mxea"
+  },
+  {
+   "from": "2026-01-03 00:14:59",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-03 08:59:16",
+   "value": "frontend-lridbuhcvb-nyy8q"
+  },
+  {
+   "from": "2026-01-03 00:34:37",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-03 13:17:57",
+   "value": "frontend-lridbuhcvb-jqesw"
+  },
+  {
+   "from": "2026-01-03 00:50:33",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-03 11:48:03",
+   "value": "frontend-proxy-z47t45pfhv-0fuor"
+  },
+  {
+   "from": "2026-01-03 01:08:54",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-03 12:37:20",
+   "value": "cart-urfu1i16bs-919r8"
+  },
+  {
+   "from": "2026-01-03 01:25:08",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-03 09:24:14",
+   "value": "checkout-34r64nczpb-j0zx4"
+  },
+  {
+   "from": "2026-01-03 01:48:33",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-03 10:06:54",
+   "value": "product-catalog-834lk0q74b-p4894"
+  },
+  {
+   "from": "2026-01-03 02:57:43",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-03 13:34:31",
+   "value": "cart-urfu1i16bs-wmndx"
+  },
+  {
+   "from": "2026-01-03 04:24:43",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-03 12:57:07",
+   "value": "frontend-proxy-z47t45pfhv-i4rnh"
+  },
+  {
+   "from": "2026-01-03 04:41:45",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-03 16:33:03",
+   "value": "product-catalog-834lk0q74b-617ao"
+  },
+  {
+   "from": "2026-01-03 04:50:38",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-03 12:01:22",
+   "value": "cart-urfu1i16bs-7m7ik"
+  },
+  {
+   "from": "2026-01-03 05:55:30",
+   "replica": 2,
+   "service": "frontend",
+   "to": "2026-01-04 05:21:53",
+   "value": "frontend-lridbuhcvb-wua3e"
+  },
+  {
+   "from": "2026-01-03 06:01:43",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-03 10:49:31",
+   "value": "load-generator-q5u4fd9dat-nvws6"
+  },
+  {
+   "from": "2026-01-03 06:34:37",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-03 19:25:20",
+   "value": "recommendation-mxmmzsszmq-ivz3l"
+  },
+  {
+   "from": "2026-01-03 07:13:57",
+   "replica": 2,
+   "service": "product-catalog",
+   "to": "2026-01-04 06:14:56",
+   "value": "product-catalog-834lk0q74b-3zsp8"
+  },
+  {
+   "from": "2026-01-03 07:38:53",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-03 15:45:36",
+   "value": "checkout-34r64nczpb-umh7v"
+  },
+  {
+   "from": "2026-01-03 08:54:29",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-03 14:38:26",
+   "value": "checkout-34r64nczpb-24vmp"
+  },
+  {
+   "from": "2026-01-03 08:59:16",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-04 05:11:06",
+   "value": "frontend-lridbuhcvb-5xaid"
+  },
+  {
+   "from": "2026-01-03 09:00:51",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-03 12:10:57",
+   "value": "recommendation-mxmmzsszmq-kmgqk"
+  },
+  {
+   "from": "2026-01-03 09:24:14",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-03 16:28:45",
+   "value": "checkout-34r64nczpb-xyvgf"
+  },
+  {
+   "from": "2026-01-03 10:06:54",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-03 22:37:23",
+   "value": "product-catalog-834lk0q74b-bzfv5"
+  },
+  {
+   "from": "2026-01-03 10:12:07",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-03 15:44:06",
+   "value": "load-generator-q5u4fd9dat-ghht6"
+  },
+  {
+   "from": "2026-01-03 10:49:31",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-04 19:01:57",
+   "value": "load-generator-q5u4fd9dat-ml209"
+  },
+  {
+   "from": "2026-01-03 11:48:03",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-03 15:09:27",
+   "value": "frontend-proxy-z47t45pfhv-893xy"
+  },
+  {
+   "from": "2026-01-03 12:01:22",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-04 04:58:32",
+   "value": "cart-urfu1i16bs-07sm1"
+  },
+  {
+   "from": "2026-01-03 12:10:57",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-03 17:48:41",
+   "value": "recommendation-mxmmzsszmq-u03co"
+  },
+  {
+   "from": "2026-01-03 12:13:07",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-04 10:22:58",
+   "value": "frontend-proxy-z47t45pfhv-c5p3s"
+  },
+  {
+   "from": "2026-01-03 12:37:20",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-03 18:14:11",
+   "value": "cart-urfu1i16bs-vzyj5"
+  },
+  {
+   "from": "2026-01-03 12:57:07",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-04 00:21:09",
+   "value": "frontend-proxy-z47t45pfhv-pgpw6"
+  },
+  {
+   "from": "2026-01-03 13:17:57",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-03 20:32:26",
+   "value": "frontend-lridbuhcvb-exwng"
+  },
+  {
+   "from": "2026-01-03 13:34:31",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-03 17:39:43",
+   "value": "cart-urfu1i16bs-nh80a"
+  },
+  {
+   "from": "2026-01-03 14:38:26",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-03 20:10:08",
+   "value": "checkout-34r64nczpb-ghiw9"
+  },
+  {
+   "from": "2026-01-03 15:09:27",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-04 13:26:47",
+   "value": "frontend-proxy-z47t45pfhv-zysta"
+  },
+  {
+   "from": "2026-01-03 15:11:09",
+   "replica": 2,
+   "service": "load-generator",
+   "to": "2026-01-03 20:59:14",
+   "value": "load-generator-q5u4fd9dat-643q0"
+  },
+  {
+   "from": "2026-01-03 15:44:06",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-04 04:35:16",
+   "value": "load-generator-q5u4fd9dat-zmdnt"
+  },
+  {
+   "from": "2026-01-03 15:45:36",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-04 05:11:28",
+   "value": "checkout-34r64nczpb-kqjpn"
+  },
+  {
+   "from": "2026-01-03 16:28:45",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-04 08:57:37",
+   "value": "checkout-34r64nczpb-ce8fn"
+  },
+  {
+   "from": "2026-01-03 16:33:03",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-04 04:46:28",
+   "value": "product-catalog-834lk0q74b-qepvz"
+  },
+  {
+   "from": "2026-01-03 17:39:43",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-03 21:55:11",
+   "value": "cart-urfu1i16bs-0ccvf"
+  },
+  {
+   "from": "2026-01-03 17:48:41",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-04 04:26:25",
+   "value": "recommendation-mxmmzsszmq-phjpl"
+  },
+  {
+   "from": "2026-01-03 18:14:11",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-03 21:16:42",
+   "value": "cart-urfu1i16bs-mm50h"
+  },
+  {
+   "from": "2026-01-03 19:25:20",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-04 01:59:03",
+   "value": "recommendation-mxmmzsszmq-ed3se"
+  },
+  {
+   "from": "2026-01-03 20:10:08",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-04 18:22:19",
+   "value": "checkout-34r64nczpb-weycc"
+  },
+  {
+   "from": "2026-01-03 20:32:26",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-04 04:26:02",
+   "value": "frontend-lridbuhcvb-tul9o"
+  },
+  {
+   "from": "2026-01-03 20:59:14",
+   "replica": 2,
+   "service": "load-generator",
+   "to": "2026-01-04 06:40:37",
+   "value": "load-generator-q5u4fd9dat-l92xy"
+  },
+  {
+   "from": "2026-01-03 21:16:42",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-04 00:28:07",
+   "value": "cart-urfu1i16bs-atdn4"
+  },
+  {
+   "from": "2026-01-03 21:55:11",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-04 11:20:38",
+   "value": "cart-urfu1i16bs-bj7aq"
+  },
+  {
+   "from": "2026-01-03 22:37:23",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-04 18:03:42",
+   "value": "product-catalog-834lk0q74b-lae9b"
+  },
+  {
+   "from": "2026-01-04 00:21:09",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-04 15:32:00",
+   "value": "frontend-proxy-z47t45pfhv-xmuff"
+  },
+  {
+   "from": "2026-01-04 00:28:07",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-04 09:32:06",
+   "value": "cart-urfu1i16bs-hjmow"
+  },
+  {
+   "from": "2026-01-04 01:59:03",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-04 08:06:54",
+   "value": "recommendation-mxmmzsszmq-7kkgb"
+  },
+  {
+   "from": "2026-01-04 04:26:02",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-04 08:37:26",
+   "value": "frontend-lridbuhcvb-xf4r3"
+  },
+  {
+   "from": "2026-01-04 04:26:25",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-04 17:31:01",
+   "value": "recommendation-mxmmzsszmq-jrhc2"
+  },
+  {
+   "from": "2026-01-04 04:35:16",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-04 08:10:48",
+   "value": "load-generator-q5u4fd9dat-uqrdj"
+  },
+  {
+   "from": "2026-01-04 04:46:28",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-04 12:22:16",
+   "value": "product-catalog-834lk0q74b-42f6q"
+  },
+  {
+   "from": "2026-01-04 04:58:32",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-04 08:01:51",
+   "value": "cart-urfu1i16bs-9agpt"
+  },
+  {
+   "from": "2026-01-04 05:11:06",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-04 14:19:57",
+   "value": "frontend-lridbuhcvb-1w244"
+  },
+  {
+   "from": "2026-01-04 05:11:28",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-04 11:36:02",
+   "value": "checkout-34r64nczpb-c9eyl"
+  },
+  {
+   "from": "2026-01-04 05:21:53",
+   "replica": 2,
+   "service": "frontend",
+   "to": "2026-01-04 13:54:11",
+   "value": "frontend-lridbuhcvb-0wfxm"
+  },
+  {
+   "from": "2026-01-04 06:14:56",
+   "replica": 2,
+   "service": "product-catalog",
+   "to": "2026-01-04 10:19:08",
+   "value": "product-catalog-834lk0q74b-z9rjf"
+  },
+  {
+   "from": "2026-01-04 06:40:37",
+   "replica": 2,
+   "service": "load-generator",
+   "to": "2026-01-04 18:16:02",
+   "value": "load-generator-q5u4fd9dat-9u64o"
+  },
+  {
+   "from": "2026-01-04 08:01:51",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-05 04:26:07",
+   "value": "cart-urfu1i16bs-td35k"
+  },
+  {
+   "from": "2026-01-04 08:06:54",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-05 06:37:21",
+   "value": "recommendation-mxmmzsszmq-kze1y"
+  },
+  {
+   "from": "2026-01-04 08:10:48",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-04 15:00:19",
+   "value": "load-generator-q5u4fd9dat-5hnr2"
+  },
+  {
+   "from": "2026-01-04 08:37:26",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-04 21:34:13",
+   "value": "frontend-lridbuhcvb-wen1r"
+  },
+  {
+   "from": "2026-01-04 08:57:37",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-05 06:17:33",
+   "value": "checkout-34r64nczpb-mvjdw"
+  },
+  {
+   "from": "2026-01-04 09:32:06",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-04 18:08:31",
+   "value": "cart-urfu1i16bs-mqs3b"
+  },
+  {
+   "from": "2026-01-04 10:19:08",
+   "replica": 2,
+   "service": "product-catalog",
+   "to": "2026-01-04 13:25:18",
+   "value": "product-catalog-834lk0q74b-a38vb"
+  },
+  {
+   "from": "2026-01-04 10:22:58",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-04 18:31:34",
+   "value": "frontend-proxy-z47t45pfhv-0foa9"
+  },
+  {
+   "from": "2026-01-04 11:20:38",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-04 17:24:31",
+   "value": "cart-urfu1i16bs-x554w"
+  },
+  {
+   "from": "2026-01-04 11:36:02",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-04 18:05:34",
+   "value": "checkout-34r64nczpb-snpe3"
+  },
+  {
+   "from": "2026-01-04 12:22:16",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-04 22:54:13",
+   "value": "product-catalog-834lk0q74b-s8f0c"
+  },
+  {
+   "from": "2026-01-04 13:25:18",
+   "replica": 2,
+   "service": "product-catalog",
+   "to": "2026-01-04 19:55:20",
+   "value": "product-catalog-834lk0q74b-porrr"
+  },
+  {
+   "from": "2026-01-04 13:26:47",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-04 17:25:43",
+   "value": "frontend-proxy-z47t45pfhv-th6sz"
+  },
+  {
+   "from": "2026-01-04 13:54:11",
+   "replica": 2,
+   "service": "frontend",
+   "to": "2026-01-05 18:14:42",
+   "value": "frontend-lridbuhcvb-toz4f"
+  },
+  {
+   "from": "2026-01-04 14:19:57",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-04 15:52:08",
+   "value": "frontend-lridbuhcvb-la32e"
+  },
+  {
+   "from": "2026-01-04 15:00:19",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-04 22:36:02",
+   "value": "load-generator-q5u4fd9dat-s6d0p"
+  },
+  {
+   "from": "2026-01-04 15:32:00",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-05 03:16:10",
+   "value": "frontend-proxy-z47t45pfhv-gi61n"
+  },
+  {
+   "from": "2026-01-04 15:52:08",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-05 01:02:24",
+   "value": "frontend-lridbuhcvb-8hxjt"
+  },
+  {
+   "from": "2026-01-04 17:24:31",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-04 22:02:57",
+   "value": "cart-urfu1i16bs-yi1it"
+  },
+  {
+   "from": "2026-01-04 17:25:43",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-05 00:04:14",
+   "value": "frontend-proxy-z47t45pfhv-1mut8"
+  },
+  {
+   "from": "2026-01-04 17:31:01",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-04 22:27:38",
+   "value": "recommendation-mxmmzsszmq-s8uvm"
+  },
+  {
+   "from": "2026-01-04 18:03:42",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-05 07:01:11",
+   "value": "product-catalog-834lk0q74b-6425m"
+  },
+  {
+   "from": "2026-01-04 18:05:34",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-04 21:01:04",
+   "value": "checkout-34r64nczpb-qz7hn"
+  },
+  {
+   "from": "2026-01-04 18:08:31",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-04 22:49:06",
+   "value": "cart-urfu1i16bs-6954d"
+  },
+  {
+   "from": "2026-01-04 18:16:02",
+   "replica": 2,
+   "service": "load-generator",
+   "to": "2026-01-04 20:58:41",
+   "value": "load-generator-q5u4fd9dat-7jbr2"
+  },
+  {
+   "from": "2026-01-04 18:22:19",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-05 16:49:38",
+   "value": "checkout-34r64nczpb-71kza"
+  },
+  {
+   "from": "2026-01-04 18:31:34",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-05 01:40:01",
+   "value": "frontend-proxy-z47t45pfhv-l74st"
+  },
+  {
+   "from": "2026-01-04 19:01:57",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-05 09:43:42",
+   "value": "load-generator-q5u4fd9dat-qt4za"
+  },
+  {
+   "from": "2026-01-04 19:55:20",
+   "replica": 2,
+   "service": "product-catalog",
+   "to": "2026-01-05 05:41:02",
+   "value": "product-catalog-834lk0q74b-sl2te"
+  },
+  {
+   "from": "2026-01-04 20:58:41",
+   "replica": 2,
+   "service": "load-generator",
+   "to": "2026-01-05 15:19:53",
+   "value": "load-generator-q5u4fd9dat-z26y0"
+  },
+  {
+   "from": "2026-01-04 21:01:04",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-05 04:22:07",
+   "value": "checkout-34r64nczpb-m3geq"
+  },
+  {
+   "from": "2026-01-04 21:34:13",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-05 02:35:41",
+   "value": "frontend-lridbuhcvb-cbfmv"
+  },
+  {
+   "from": "2026-01-04 22:02:57",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-05 00:54:56",
+   "value": "cart-urfu1i16bs-z7xy3"
+  },
+  {
+   "from": "2026-01-04 22:27:38",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-05 07:44:01",
+   "value": "recommendation-mxmmzsszmq-7il8e"
+  },
+  {
+   "from": "2026-01-04 22:36:02",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-05 09:09:53",
+   "value": "load-generator-q5u4fd9dat-fsttv"
+  },
+  {
+   "from": "2026-01-04 22:49:06",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-05 10:11:05",
+   "value": "cart-urfu1i16bs-1wsr5"
+  },
+  {
+   "from": "2026-01-04 22:54:13",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-05 02:30:46",
+   "value": "product-catalog-834lk0q74b-4iyrr"
+  },
+  {
+   "from": "2026-01-05 00:04:14",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-05 10:43:35",
+   "value": "frontend-proxy-z47t45pfhv-klnx4"
+  },
+  {
+   "from": "2026-01-05 00:54:56",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-05 03:23:01",
+   "value": "cart-urfu1i16bs-mew30"
+  },
+  {
+   "from": "2026-01-05 01:02:24",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-05 19:40:42",
+   "value": "frontend-lridbuhcvb-vy0rh"
+  },
+  {
+   "from": "2026-01-05 01:40:01",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-05 09:42:18",
+   "value": "frontend-proxy-z47t45pfhv-25g91"
+  },
+  {
+   "from": "2026-01-05 02:30:46",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-05 13:22:55",
+   "value": "product-catalog-834lk0q74b-cyrq1"
+  },
+  {
+   "from": "2026-01-05 02:35:41",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-05 12:05:03",
+   "value": "frontend-lridbuhcvb-qfxwu"
+  },
+  {
+   "from": "2026-01-05 03:16:10",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-05 08:35:48",
+   "value": "frontend-proxy-z47t45pfhv-n03ld"
+  },
+  {
+   "from": "2026-01-05 03:23:01",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-05 15:09:29",
+   "value": "cart-urfu1i16bs-0x864"
+  },
+  {
+   "from": "2026-01-05 04:22:07",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-05 11:20:45",
+   "value": "checkout-34r64nczpb-uvwcw"
+  },
+  {
+   "from": "2026-01-05 04:26:07",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-05 15:05:54",
+   "value": "cart-urfu1i16bs-czw18"
+  },
+  {
+   "from": "2026-01-05 05:41:02",
+   "replica": 2,
+   "service": "product-catalog",
+   "to": "2026-01-05 19:39:28",
+   "value": "product-catalog-834lk0q74b-ppb4k"
+  },
+  {
+   "from": "2026-01-05 06:17:33",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-05 10:19:01",
+   "value": "checkout-34r64nczpb-cq9kp"
+  },
+  {
+   "from": "2026-01-05 06:37:21",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-05 19:18:47",
+   "value": "recommendation-mxmmzsszmq-6juui"
+  },
+  {
+   "from": "2026-01-05 07:01:11",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-05 16:13:21",
+   "value": "product-catalog-834lk0q74b-d0pfg"
+  },
+  {
+   "from": "2026-01-05 07:44:01",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-05 17:16:43",
+   "value": "recommendation-mxmmzsszmq-edg7x"
+  },
+  {
+   "from": "2026-01-05 08:35:48",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-05 18:40:10",
+   "value": "frontend-proxy-z47t45pfhv-mudhm"
+  },
+  {
+   "from": "2026-01-05 09:09:53",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-06 02:21:19",
+   "value": "load-generator-q5u4fd9dat-2d9v2"
+  },
+  {
+   "from": "2026-01-05 09:42:18",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-05 15:15:58",
+   "value": "frontend-proxy-z47t45pfhv-ikx4q"
+  },
+  {
+   "from": "2026-01-05 09:43:42",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-05 22:09:31",
+   "value": "load-generator-q5u4fd9dat-uiqw7"
+  },
+  {
+   "from": "2026-01-05 10:11:05",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-06 03:19:33",
+   "value": "cart-urfu1i16bs-jwaw2"
+  },
+  {
+   "from": "2026-01-05 10:19:01",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-05 21:18:45",
+   "value": "checkout-34r64nczpb-ulndk"
+  },
+  {
+   "from": "2026-01-05 10:43:35",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-05 14:53:47",
+   "value": "frontend-proxy-z47t45pfhv-s4ayt"
+  },
+  {
+   "from": "2026-01-05 11:20:45",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-05 17:33:42",
+   "value": "checkout-34r64nczpb-ua25h"
+  },
+  {
+   "from": "2026-01-05 12:05:03",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-06 02:45:34",
+   "value": "frontend-lridbuhcvb-og5qs"
+  },
+  {
+   "from": "2026-01-05 13:22:55",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-06 02:15:18",
+   "value": "product-catalog-834lk0q74b-webgq"
+  },
+  {
+   "from": "2026-01-05 14:53:47",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-05 19:11:46",
+   "value": "frontend-proxy-z47t45pfhv-jvnpt"
+  },
+  {
+   "from": "2026-01-05 15:05:54",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-06 00:02:51",
+   "value": "cart-urfu1i16bs-um3n7"
+  },
+  {
+   "from": "2026-01-05 15:09:29",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-05 17:34:20",
+   "value": "cart-urfu1i16bs-2ur8x"
+  },
+  {
+   "from": "2026-01-05 15:15:58",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-06 00:12:08",
+   "value": "frontend-proxy-z47t45pfhv-71okw"
+  },
+  {
+   "from": "2026-01-05 15:19:53",
+   "replica": 2,
+   "service": "load-generator",
+   "to": "2026-01-06 01:55:35",
+   "value": "load-generator-q5u4fd9dat-dmnv7"
+  },
+  {
+   "from": "2026-01-05 16:13:21",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-05 22:28:30",
+   "value": "product-catalog-834lk0q74b-qpmtk"
+  },
+  {
+   "from": "2026-01-05 16:49:38",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-06 00:27:49",
+   "value": "checkout-34r64nczpb-9zl01"
+  },
+  {
+   "from": "2026-01-05 17:16:43",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-06 23:09:47",
+   "value": "recommendation-mxmmzsszmq-m61x7"
+  },
+  {
+   "from": "2026-01-05 17:33:42",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-06 00:59:21",
+   "value": "checkout-34r64nczpb-rula1"
+  },
+  {
+   "from": "2026-01-05 17:34:20",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-05 20:24:30",
+   "value": "cart-urfu1i16bs-ba8q1"
+  },
+  {
+   "from": "2026-01-05 18:14:42",
+   "replica": 2,
+   "service": "frontend",
+   "to": "2026-01-06 09:31:59",
+   "value": "frontend-lridbuhcvb-wxkbj"
+  },
+  {
+   "from": "2026-01-05 18:40:10",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-06 00:55:07",
+   "value": "frontend-proxy-z47t45pfhv-exphp"
+  },
+  {
+   "from": "2026-01-05 19:11:46",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-06 04:14:55",
+   "value": "frontend-proxy-z47t45pfhv-ju56r"
+  },
+  {
+   "from": "2026-01-05 19:18:47",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-05 23:19:34",
+   "value": "recommendation-mxmmzsszmq-1xw21"
+  },
+  {
+   "from": "2026-01-05 19:39:28",
+   "replica": 2,
+   "service": "product-catalog",
+   "to": "2026-01-06 02:47:31",
+   "value": "product-catalog-834lk0q74b-uv0o0"
+  },
+  {
+   "from": "2026-01-05 19:40:42",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-06 04:41:27",
+   "value": "frontend-lridbuhcvb-8qey9"
+  },
+  {
+   "from": "2026-01-05 20:24:30",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-06 00:25:50",
+   "value": "cart-urfu1i16bs-awv0e"
+  },
+  {
+   "from": "2026-01-05 21:18:45",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-06 00:46:08",
+   "value": "checkout-34r64nczpb-vz1fh"
+  },
+  {
+   "from": "2026-01-05 22:09:31",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-06 07:00:38",
+   "value": "load-generator-q5u4fd9dat-n2vqu"
+  },
+  {
+   "from": "2026-01-05 22:28:30",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-06 04:49:01",
+   "value": "product-catalog-834lk0q74b-9p5cu"
+  },
+  {
+   "from": "2026-01-05 23:19:34",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-06 08:21:52",
+   "value": "recommendation-mxmmzsszmq-b3v5y"
+  },
+  {
+   "from": "2026-01-06 00:02:51",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-06 13:25:18",
+   "value": "cart-urfu1i16bs-qnit4"
+  },
+  {
+   "from": "2026-01-06 00:12:08",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-06 09:44:25",
+   "value": "frontend-proxy-z47t45pfhv-j4dm2"
+  },
+  {
+   "from": "2026-01-06 00:25:50",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-06 14:58:08",
+   "value": "cart-urfu1i16bs-ltxwa"
+  },
+  {
+   "from": "2026-01-06 00:27:49",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-06 06:45:47",
+   "value": "checkout-34r64nczpb-w29bb"
+  },
+  {
+   "from": "2026-01-06 00:46:08",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-06 07:36:28",
+   "value": "checkout-34r64nczpb-7di7f"
+  },
+  {
+   "from": "2026-01-06 00:55:07",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-06 09:23:24",
+   "value": "frontend-proxy-z47t45pfhv-3l060"
+  },
+  {
+   "from": "2026-01-06 00:59:21",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-06 10:53:51",
+   "value": "checkout-34r64nczpb-p6j1g"
+  },
+  {
+   "from": "2026-01-06 01:55:35",
+   "replica": 2,
+   "service": "load-generator",
+   "to": "2026-01-07 09:27:45",
+   "value": "load-generator-q5u4fd9dat-25okn"
+  },
+  {
+   "from": "2026-01-06 02:15:18",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-06 06:33:18",
+   "value": "product-catalog-834lk0q74b-84ft8"
+  },
+  {
+   "from": "2026-01-06 02:21:19",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-06 13:53:34",
+   "value": "load-generator-q5u4fd9dat-3gbqk"
+  },
+  {
+   "from": "2026-01-06 02:45:34",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-06 09:22:19",
+   "value": "frontend-lridbuhcvb-1jchh"
+  },
+  {
+   "from": "2026-01-06 02:47:31",
+   "replica": 2,
+   "service": "product-catalog",
+   "to": "2026-01-07 17:57:12",
+   "value": "product-catalog-834lk0q74b-ctc6i"
+  },
+  {
+   "from": "2026-01-06 03:19:33",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-06 10:03:31",
+   "value": "cart-urfu1i16bs-dhdpj"
+  },
+  {
+   "from": "2026-01-06 04:14:55",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-07 07:46:14",
+   "value": "frontend-proxy-z47t45pfhv-r88r3"
+  },
+  {
+   "from": "2026-01-06 04:41:27",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-06 08:44:03",
+   "value": "frontend-lridbuhcvb-tis0f"
+  },
+  {
+   "from": "2026-01-06 04:49:01",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-06 09:18:08",
+   "value": "product-catalog-834lk0q74b-pws9v"
+  },
+  {
+   "from": "2026-01-06 06:33:18",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-06 09:32:51",
+   "value": "product-catalog-834lk0q74b-lsdur"
+  },
+  {
+   "from": "2026-01-06 06:45:47",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-06 14:53:52",
+   "value": "checkout-34r64nczpb-qfk9m"
+  },
+  {
+   "from": "2026-01-06 07:00:38",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-06 20:03:34",
+   "value": "load-generator-q5u4fd9dat-zys7l"
+  },
+  {
+   "from": "2026-01-06 07:36:28",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-06 15:35:47",
+   "value": "checkout-34r64nczpb-p7eqo"
+  },
+  {
+   "from": "2026-01-06 08:21:52",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-07 03:24:56",
+   "value": "recommendation-mxmmzsszmq-q9f5g"
+  },
+  {
+   "from": "2026-01-06 08:44:03",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-06 21:39:31",
+   "value": "frontend-lridbuhcvb-38jaz"
+  },
+  {
+   "from": "2026-01-06 09:18:08",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-06 18:04:04",
+   "value": "product-catalog-834lk0q74b-8fkyk"
+  },
+  {
+   "from": "2026-01-06 09:22:19",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-06 17:35:22",
+   "value": "frontend-lridbuhcvb-ti3ww"
+  },
+  {
+   "from": "2026-01-06 09:23:24",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-06 16:28:12",
+   "value": "frontend-proxy-z47t45pfhv-wsi0r"
+  },
+  {
+   "from": "2026-01-06 09:31:59",
+   "replica": 2,
+   "service": "frontend",
+   "to": "2026-01-07 00:51:25",
+   "value": "frontend-lridbuhcvb-7ponn"
+  },
+  {
+   "from": "2026-01-06 09:32:51",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-06 22:46:54",
+   "value": "product-catalog-834lk0q74b-9k4oq"
+  },
+  {
+   "from": "2026-01-06 09:44:25",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-06 21:56:32",
+   "value": "frontend-proxy-z47t45pfhv-ayp7j"
+  },
+  {
+   "from": "2026-01-06 10:03:31",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-06 18:49:14",
+   "value": "cart-urfu1i16bs-1a1jd"
+  },
+  {
+   "from": "2026-01-06 10:53:51",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-07 00:51:32",
+   "value": "checkout-34r64nczpb-jf2cw"
+  },
+  {
+   "from": "2026-01-06 13:25:18",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-07 09:58:34",
+   "value": "cart-urfu1i16bs-26i12"
+  },
+  {
+   "from": "2026-01-06 13:53:34",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-07 00:38:06",
+   "value": "load-generator-q5u4fd9dat-7jp43"
+  },
+  {
+   "from": "2026-01-06 14:53:52",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-06 17:54:45",
+   "value": "checkout-34r64nczpb-edqqk"
+  },
+  {
+   "from": "2026-01-06 14:58:08",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-06 20:29:01",
+   "value": "cart-urfu1i16bs-i5hme"
+  },
+  {
+   "from": "2026-01-06 15:35:47",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-06 20:08:51",
+   "value": "checkout-34r64nczpb-cxeam"
+  },
+  {
+   "from": "2026-01-06 16:28:12",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-06 22:36:04",
+   "value": "frontend-proxy-z47t45pfhv-281ve"
+  },
+  {
+   "from": "2026-01-06 17:35:22",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-06 21:26:52",
+   "value": "frontend-lridbuhcvb-eumg9"
+  },
+  {
+   "from": "2026-01-06 17:54:45",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-06 23:22:27",
+   "value": "checkout-34r64nczpb-4ncyi"
+  },
+  {
+   "from": "2026-01-06 18:04:04",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-07 04:40:24",
+   "value": "product-catalog-834lk0q74b-ienwz"
+  },
+  {
+   "from": "2026-01-06 18:49:14",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-07 10:14:00",
+   "value": "cart-urfu1i16bs-1if5d"
+  },
+  {
+   "from": "2026-01-06 20:03:34",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-07 11:17:07",
+   "value": "load-generator-q5u4fd9dat-5i2in"
+  },
+  {
+   "from": "2026-01-06 20:08:51",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-07 02:01:52",
+   "value": "checkout-34r64nczpb-h6a0l"
+  },
+  {
+   "from": "2026-01-06 20:29:01",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-07 07:34:22",
+   "value": "cart-urfu1i16bs-b1xkw"
+  },
+  {
+   "from": "2026-01-06 21:26:52",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-06 23:54:46",
+   "value": "frontend-lridbuhcvb-rpga5"
+  },
+  {
+   "from": "2026-01-06 21:39:31",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-07 10:56:35",
+   "value": "frontend-lridbuhcvb-ahoap"
+  },
+  {
+   "from": "2026-01-06 21:56:32",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-07 03:02:43",
+   "value": "frontend-proxy-z47t45pfhv-1mbaj"
+  },
+  {
+   "from": "2026-01-06 22:36:04",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-07 08:11:27",
+   "value": "frontend-proxy-z47t45pfhv-bpf2c"
+  },
+  {
+   "from": "2026-01-06 22:46:54",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-07 04:31:03",
+   "value": "product-catalog-834lk0q74b-kr0wo"
+  },
+  {
+   "from": "2026-01-06 23:09:47",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-07 05:14:05",
+   "value": "recommendation-mxmmzsszmq-gkcq0"
+  },
+  {
+   "from": "2026-01-06 23:22:27",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-07 02:30:52",
+   "value": "checkout-34r64nczpb-tmv5h"
+  },
+  {
+   "from": "2026-01-06 23:54:46",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-07 07:56:45",
+   "value": "frontend-lridbuhcvb-ws3hh"
+  },
+  {
+   "from": "2026-01-07 00:38:06",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-07 21:29:07",
+   "value": "load-generator-q5u4fd9dat-4xajy"
+  },
+  {
+   "from": "2026-01-07 00:51:25",
+   "replica": 2,
+   "service": "frontend",
+   "to": "2026-01-07 07:26:41",
+   "value": "frontend-lridbuhcvb-i66k7"
+  },
+  {
+   "from": "2026-01-07 00:51:32",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-07 14:05:34",
+   "value": "checkout-34r64nczpb-tkw2j"
+  },
+  {
+   "from": "2026-01-07 02:01:52",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-07 08:06:52",
+   "value": "checkout-34r64nczpb-9cvdy"
+  },
+  {
+   "from": "2026-01-07 02:30:52",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-07 09:12:43",
+   "value": "checkout-34r64nczpb-pa2fd"
+  },
+  {
+   "from": "2026-01-07 03:02:43",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-07 17:25:20",
+   "value": "frontend-proxy-z47t45pfhv-yal1m"
+  },
+  {
+   "from": "2026-01-07 03:24:56",
+   "replica": 2,
+   "service": "recommendation",
+   "to": "2026-01-08 00:00:00",
+   "value": "recommendation-mxmmzsszmq-v7cah"
+  },
+  {
+   "from": "2026-01-07 04:31:03",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-07 13:35:24",
+   "value": "product-catalog-834lk0q74b-ch8le"
+  },
+  {
+   "from": "2026-01-07 04:40:24",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-07 11:26:43",
+   "value": "product-catalog-834lk0q74b-vnv05"
+  },
+  {
+   "from": "2026-01-07 05:14:05",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-07 23:19:31",
+   "value": "recommendation-mxmmzsszmq-38qrw"
+  },
+  {
+   "from": "2026-01-07 07:26:41",
+   "replica": 2,
+   "service": "frontend",
+   "to": "2026-01-07 16:09:51",
+   "value": "frontend-lridbuhcvb-x3j48"
+  },
+  {
+   "from": "2026-01-07 07:34:22",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-07 13:54:13",
+   "value": "cart-urfu1i16bs-lxzm6"
+  },
+  {
+   "from": "2026-01-07 07:46:14",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-07 16:28:33",
+   "value": "frontend-proxy-z47t45pfhv-3fipa"
+  },
+  {
+   "from": "2026-01-07 07:56:45",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-07 17:43:31",
+   "value": "frontend-lridbuhcvb-wwwir"
+  },
+  {
+   "from": "2026-01-07 08:06:52",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-07 12:14:42",
+   "value": "checkout-34r64nczpb-gttis"
+  },
+  {
+   "from": "2026-01-07 08:11:27",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-07 16:01:11",
+   "value": "frontend-proxy-z47t45pfhv-sy81g"
+  },
+  {
+   "from": "2026-01-07 09:12:43",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-07 16:13:42",
+   "value": "checkout-34r64nczpb-d3yoc"
+  },
+  {
+   "from": "2026-01-07 09:27:45",
+   "replica": 2,
+   "service": "load-generator",
+   "to": "2026-01-08 00:00:00",
+   "value": "load-generator-q5u4fd9dat-7y1f2"
+  },
+  {
+   "from": "2026-01-07 09:58:34",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-07 18:33:04",
+   "value": "cart-urfu1i16bs-mg76i"
+  },
+  {
+   "from": "2026-01-07 10:14:00",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-07 19:19:55",
+   "value": "cart-urfu1i16bs-xx31y"
+  },
+  {
+   "from": "2026-01-07 10:56:35",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-07 15:10:42",
+   "value": "frontend-lridbuhcvb-z6jn8"
+  },
+  {
+   "from": "2026-01-07 11:17:07",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-07 15:14:39",
+   "value": "load-generator-q5u4fd9dat-yt7il"
+  },
+  {
+   "from": "2026-01-07 11:26:43",
+   "replica": 1,
+   "service": "product-catalog",
+   "to": "2026-01-08 00:00:00",
+   "value": "product-catalog-834lk0q74b-sf382"
+  },
+  {
+   "from": "2026-01-07 12:14:42",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-07 20:30:53",
+   "value": "checkout-34r64nczpb-cdxmm"
+  },
+  {
+   "from": "2026-01-07 13:35:24",
+   "replica": 0,
+   "service": "product-catalog",
+   "to": "2026-01-08 00:00:00",
+   "value": "product-catalog-834lk0q74b-2v9n9"
+  },
+  {
+   "from": "2026-01-07 13:54:13",
+   "replica": 2,
+   "service": "cart",
+   "to": "2026-01-08 00:00:00",
+   "value": "cart-urfu1i16bs-aohcf"
+  },
+  {
+   "from": "2026-01-07 14:05:34",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-07 19:26:03",
+   "value": "checkout-34r64nczpb-e3pe2"
+  },
+  {
+   "from": "2026-01-07 15:10:42",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-07 21:44:40",
+   "value": "frontend-lridbuhcvb-8av27"
+  },
+  {
+   "from": "2026-01-07 15:14:39",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-07 18:48:51",
+   "value": "load-generator-q5u4fd9dat-6xfuy"
+  },
+  {
+   "from": "2026-01-07 16:01:11",
+   "replica": 2,
+   "service": "frontend-proxy",
+   "to": "2026-01-08 00:00:00",
+   "value": "frontend-proxy-z47t45pfhv-vqgkr"
+  },
+  {
+   "from": "2026-01-07 16:09:51",
+   "replica": 2,
+   "service": "frontend",
+   "to": "2026-01-08 00:00:00",
+   "value": "frontend-lridbuhcvb-8plec"
+  },
+  {
+   "from": "2026-01-07 16:13:42",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-07 22:42:50",
+   "value": "checkout-34r64nczpb-yrkl3"
+  },
+  {
+   "from": "2026-01-07 16:28:33",
+   "replica": 0,
+   "service": "frontend-proxy",
+   "to": "2026-01-08 00:00:00",
+   "value": "frontend-proxy-z47t45pfhv-e6nxy"
+  },
+  {
+   "from": "2026-01-07 17:25:20",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-07 20:27:45",
+   "value": "frontend-proxy-z47t45pfhv-affly"
+  },
+  {
+   "from": "2026-01-07 17:43:31",
+   "replica": 0,
+   "service": "frontend",
+   "to": "2026-01-08 00:00:00",
+   "value": "frontend-lridbuhcvb-iqwvr"
+  },
+  {
+   "from": "2026-01-07 17:57:12",
+   "replica": 2,
+   "service": "product-catalog",
+   "to": "2026-01-08 00:00:00",
+   "value": "product-catalog-834lk0q74b-yk5gd"
+  },
+  {
+   "from": "2026-01-07 18:33:04",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-07 21:17:39",
+   "value": "cart-urfu1i16bs-6m10d"
+  },
+  {
+   "from": "2026-01-07 18:48:51",
+   "replica": 0,
+   "service": "load-generator",
+   "to": "2026-01-08 00:00:00",
+   "value": "load-generator-q5u4fd9dat-xem5i"
+  },
+  {
+   "from": "2026-01-07 19:19:55",
+   "replica": 1,
+   "service": "cart",
+   "to": "2026-01-08 00:00:00",
+   "value": "cart-urfu1i16bs-p71n6"
+  },
+  {
+   "from": "2026-01-07 19:26:03",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-07 22:58:12",
+   "value": "checkout-34r64nczpb-3f3hb"
+  },
+  {
+   "from": "2026-01-07 20:27:45",
+   "replica": 1,
+   "service": "frontend-proxy",
+   "to": "2026-01-08 00:00:00",
+   "value": "frontend-proxy-z47t45pfhv-kx9k1"
+  },
+  {
+   "from": "2026-01-07 20:30:53",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-07 23:40:02",
+   "value": "checkout-34r64nczpb-a55uo"
+  },
+  {
+   "from": "2026-01-07 21:17:39",
+   "replica": 0,
+   "service": "cart",
+   "to": "2026-01-08 00:00:00",
+   "value": "cart-urfu1i16bs-gp5nx"
+  },
+  {
+   "from": "2026-01-07 21:29:07",
+   "replica": 1,
+   "service": "load-generator",
+   "to": "2026-01-08 00:00:00",
+   "value": "load-generator-q5u4fd9dat-zue3c"
+  },
+  {
+   "from": "2026-01-07 21:44:40",
+   "replica": 1,
+   "service": "frontend",
+   "to": "2026-01-08 00:00:00",
+   "value": "frontend-lridbuhcvb-12iqj"
+  },
+  {
+   "from": "2026-01-07 22:42:50",
+   "replica": 2,
+   "service": "checkout",
+   "to": "2026-01-08 00:00:00",
+   "value": "checkout-34r64nczpb-8tqjg"
+  },
+  {
+   "from": "2026-01-07 22:58:12",
+   "replica": 1,
+   "service": "checkout",
+   "to": "2026-01-08 00:00:00",
+   "value": "checkout-34r64nczpb-avbvx"
+  },
+  {
+   "from": "2026-01-07 23:19:31",
+   "replica": 0,
+   "service": "recommendation",
+   "to": "2026-01-08 00:00:00",
+   "value": "recommendation-mxmmzsszmq-za63q"
+  },
+  {
+   "from": "2026-01-07 23:40:02",
+   "replica": 0,
+   "service": "checkout",
+   "to": "2026-01-08 00:00:00",
+   "value": "checkout-34r64nczpb-hur3h"
+  }
+ ]
+}

@@ -12,7 +12,10 @@ Re-reads every file of a generated dataset and verifies, per file and across fil
     phrases and fragments), so their selectivity is known exactly.
 Files are checked in parallel processes, capped by the available memory; a worker that dies fails the check.
 Then writes `pools.json` (the literal pools of queries/catalog/params.yaml, every element with its measured row count,
-reserved first-run and cold elements) and `check.json` (all results). Exit status 0 only if every check passes.
+reserved first-run and cold elements, and the windowed pools of obgen.windowed, D-98) and `check.json` (all results).
+`error_share` counts bodies containing the word "error" (invariant I-6, the selectivity of QB15);
+`severity_error_share` counts records of severity >= ERROR (17), incident records included, which is what the error
+filters of the persona queries select. Exit status 0 only if every check passes.
 """
 import json
 import os
@@ -27,6 +30,7 @@ import pyarrow.parquet as pq
 
 from .gen import MS, NS, P, Plan, Tier, _sha_file
 from .mix import hex128, khash, unit_float
+from . import windowed
 from .scrub import arrow_findings
 
 WIN15 = 15 * 60 * NS
@@ -49,7 +53,7 @@ def _vc(arr):
     return {v: int(c) for v, c in zip(vc.field("values").to_pylist(), vc.field("counts").to_pylist())}
 
 
-LOG_COLS = ["row_id", "timestamp", "observed_timestamp", "trace_id", "severity_text", "service_name",
+LOG_COLS = ["row_id", "timestamp", "observed_timestamp", "trace_id", "severity_text", "severity_number", "service_name",
             "k8s_namespace_name", "k8s_pod_name", "cluster_region", "logtype", "http_status", "body"]
 
 
@@ -98,6 +102,8 @@ def _file_logs(path, patterns, traces):
     out["services"] = _vc(svc)
     err = pc.match_substring(low, "error")
     out["error_rows_by_service"] = _vc(svc.filter(err))
+    sev = pc.fill_null(pc.cast(t["severity_number"], pa.int64()), 0)
+    out["error_rows_by_severity"] = _vc(svc.filter(pc.greater_equal(sev, 17)))
     for col in ("logtype", "http_status", "cluster_region", "k8s_namespace_name", "severity_text"):
         out[col] = _vc(t[col].combine_chunks())
     pod = t["k8s_pod_name"].combine_chunks()
@@ -324,7 +330,7 @@ def check(root, seed_dir, workers=1, file_timeout_s=3600):
             for i in range(3):
                 sums[sig][i] += r["sums"][i]
             for k in ("services", "logtype", "http_status", "cluster_region", "k8s_namespace_name", "severity_text",
-                      "formats", "pods", "error_rows_by_service", "root_routes", "versions"):
+                      "formats", "pods", "error_rows_by_service", "error_rows_by_severity", "root_routes", "versions"):
                 if k in r:
                     agg[sig][k].update(r[k])
             if sig == "logs":
@@ -372,7 +378,10 @@ def check(root, seed_dir, workers=1, file_timeout_s=3600):
     err = agg["logs"]["error_rows_by_service"]
     error_share = {s: {"rows": int(n), "error_rows": int(err.get(s, 0)), "share": round(err.get(s, 0) / n, 6)}
                    for s, n in sorted(svc_logs.items())}
-    pools = build_pools(plan, man, agg, meas, tp, error_share)
+    esev = agg["logs"]["error_rows_by_severity"]
+    sev_share = {s: {"rows": int(n), "error_rows": int(esev.get(s, 0)), "share": round(esev.get(s, 0) / n, 6)}
+                 for s, n in sorted(svc_logs.items())}
+    pools = build_pools(plan, man, agg, meas, tp, error_share, sev_share)
     # cardinality facts (pods per 15-minute window, busiest pod per window)
     per_win = defaultdict(int)
     max_pod = 0
@@ -400,7 +409,7 @@ def check(root, seed_dir, workers=1, file_timeout_s=3600):
     return result
 
 
-def build_pools(plan, man, agg, meas, tp, error_share):
+def build_pools(plan, man, agg, meas, tp, error_share, severity_error_share=None):
     n_logs, n_spans = man["rows"]["logs"], man["rows"]["spans"]
     pl = plan.planted.pool_lists()
     el = lambda v: {"value": v, "rows": meas.get(v.lower(), meas.get(v))}  # noqa: E731
@@ -428,6 +437,8 @@ def build_pools(plan, man, agg, meas, tp, error_share):
         "routes": [{"value": r, "rows": c} for r, c in routes[:10]],
         "versions": [{"value": v, "rows": c} for v, c in sorted(agg["spans"]["versions"].items())],
         "error_share": error_share,
+        "severity_error_share": severity_error_share or {},
+        **windowed.build(plan, [s for s in svcs[:12]]),
         "reserved": {
             "first_run": {**{k: [el(v) for v in vs] for k, vs in pl["reserved"]["first_run"].items()},
                           "trace_ids": strip(t0[64:68]), "pods": [{"value": p, "rows": c} for p, c in pods[24:25]]},
