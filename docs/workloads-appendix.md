@@ -83,11 +83,11 @@ Each block: the facts of the catalog entry, which tests and mixes run it (resolv
 | Persona / file | SRE / `queries/catalog/sre-logs.yaml` |
 | What it measures | First on-call view. Which services log errors right now. |
 | Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
-| Selectivity | medium (ERROR+ is ~2% of logs; incidents raise it) |
+| Selectivity | low (ERROR+ is 0.03% of logs at tier M: load-generator and otelcol-contrib throughout, incident services during their incidents; D-98) |
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_ordered", "key": "service_name"}` |
 | Translation | verified (probe S1) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, SAT-PROBE, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, SAT-PROBE, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01 |
 | Mixes | M-SRE 15%, M-MIX 9% |
 | Dashboards / alerts | D-OPS, alert template (per_service) |
@@ -126,7 +126,7 @@ WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND SeverityNumber >= 17
 GROUP BY ServiceName ORDER BY errors DESC, service_name
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
 
 PPL sent to OS-OPT:
 
@@ -186,10 +186,10 @@ OS-OPT answer (matched exactly): 3 rows; columns `errors` (integer), `service_na
 | What it measures | When did the errors start. Drives an incident timeline chart. |
 | Window | 6h (offsets 0h, 6h, 12h, 18h, 24h, 30h, 36h, 42h) |
 | Selectivity | low |
-| Parameters | `window`, `service` |
+| Parameters | `window`, `err_service` |
 | Answer rule | `{"rule": "exact_ordered", "note": "empty buckets omitted on both sides"}` |
 | Translation | provisional (probe S2) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01 |
 | Mixes | M-SRE 10%, M-MIX 6% |
 | Dashboards / alerts | D-OPS |
@@ -205,7 +205,7 @@ PPL:
 
 ```
 source=${os_logs}
-| where service_name = '${service}' and severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
+| where service_name = '${err_service}' and severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
 | stats count() as errors by span(timestamp, 1m) as minute
 | sort minute
 ```
@@ -215,17 +215,17 @@ ClickHouse SQL:
 ```sql
 SELECT toStartOfMinute(Timestamp) AS minute, count() AS errors
 FROM otel_logs
-WHERE ServiceName = '${service}' AND SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+WHERE ServiceName = '${err_service}' AND SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY minute ORDER BY minute
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): service=`cart`, t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): err_service=`otelcol-contrib`, t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
 
 PPL sent to OS-OPT:
 
 ```
 source=obench-logs-r1
-| where service_name = 'cart' and severity_number >= 17 and timestamp >= '2026-01-07 18:00:00' and timestamp < '2026-01-08 00:00:00'
+| where service_name = 'otelcol-contrib' and severity_number >= 17 and timestamp >= '2026-01-07 18:00:00' and timestamp < '2026-01-08 00:00:00'
 | stats count() as errors by span(timestamp, 1m) as minute
 | sort minute
 ```
@@ -235,29 +235,11 @@ ClickHouse SQL sent (database `obench_r1`):
 ```sql
 SELECT toStartOfMinute(Timestamp) AS minute, count() AS errors
 FROM otel_logs
-WHERE ServiceName = 'cart' AND SeverityNumber >= 17 AND Timestamp >= '2026-01-07 18:00:00' AND Timestamp < '2026-01-08 00:00:00'
+WHERE ServiceName = 'otelcol-contrib' AND SeverityNumber >= 17 AND Timestamp >= '2026-01-07 18:00:00' AND Timestamp < '2026-01-08 00:00:00'
 GROUP BY minute ORDER BY minute
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with service=`load-generator`, t0=`2026-01-07 12:00:00`, t1=`2026-01-07 18:00:00`.
-
-Answer check: **match** under rule `exact_ordered`.
-
-ClickHouse answer: 31 rows; columns `minute` (string), `errors` (integer)
-
-| minute | errors |
-|---|---|
-| 2026-01-07 12:05:00 | 2 |
-| 2026-01-07 12:10:00 | 2 |
-| 2026-01-07 12:16:00 | 2 |
-
-OS-OPT answer (matched exactly): 31 rows; columns `errors` (integer), `minute` (string)
-
-| errors | minute |
-|---|---|
-| 2 | 2026-01-07 12:05:00 |
-| 2 | 2026-01-07 12:10:00 |
-| 2 | 2026-01-07 12:16:00 |
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -273,7 +255,7 @@ OS-OPT answer (matched exactly): 31 rows; columns `errors` (integer), `minute` (
 | Parameters | `window`, `term` |
 | Answer rule | `{"rule": "exact", "note": "match() lowercases through the standard analyzer, so CH matches the lowercased term against lower(Body), the text index expression (D-88); pool terms are [a-z0-9]+ tokens delimited by characters both tokenizers split on; same rows as hasTokenCaseInsensitive(Body, term)"}` |
 | Translation | verified (probe S3) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-01, TC-CON-03, TC-MIX-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-CON-01, TC-CON-03, TC-MIX-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
 | Mixes | M-SRE 10%, M-MIX 6% |
 | Dashboards / alerts | none |
@@ -301,7 +283,7 @@ FROM otel_logs
 WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasToken(lower(Body), lower('${term}'))
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, term=`xqpxy6hw3`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, term=`xqpxy6hw3`, window=`1h`
 
 PPL sent to OS-OPT:
 
@@ -335,7 +317,7 @@ WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-01-08 00:00:00' A
 | Parameters | `window`, `phrase` |
 | Answer rule | `{"rule": "exact_ordered", "key": "row_id", "note": "match_phrase and hasPhrase both match the phrase tokens adjacent and in order; hasPhrase on lower(Body) uses the text index as a hint and checks each row (D-88); pool phrases are words separated by one space in every occurrence, so the rows equal those of the case-insensitive substring the previous layout used"}` |
 | Translation | verified (probe S4) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -366,7 +348,7 @@ WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasPhrase(lower(Body), lo
 ORDER BY Timestamp DESC, RowId DESC LIMIT 100
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): phrase=`hjhzrr8hn s87vqt6h3`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): phrase=`hjhzrr8hn s87vqt6h3`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -400,10 +382,10 @@ ORDER BY Timestamp DESC, RowId DESC LIMIT 100
 | What it measures | Live tail of a misbehaving service. |
 | Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
 | Selectivity | low |
-| Parameters | `window`, `service` |
+| Parameters | `window`, `err_service` |
 | Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
 | Translation | provisional (probe S5) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
 | Mixes | M-SRE 15%, M-MIX 9% |
 | Dashboards / alerts | none |
@@ -419,7 +401,7 @@ PPL:
 
 ```
 source=${os_logs}
-| where service_name = '${service}' and severity_number >= 13 and timestamp >= '${t0}' and timestamp < '${t1}'
+| where service_name = '${err_service}' and severity_number >= 13 and timestamp >= '${t0}' and timestamp < '${t1}'
 | sort - timestamp, - row_id
 | head 100
 | fields row_id, timestamp, severity_text, body, trace_id
@@ -430,17 +412,17 @@ ClickHouse SQL:
 ```sql
 SELECT RowId AS row_id, Timestamp AS timestamp, SeverityText AS severity_text, Body AS body, TraceId AS trace_id
 FROM otel_logs
-WHERE ServiceName = '${service}' AND SeverityNumber >= 13 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+WHERE ServiceName = '${err_service}' AND SeverityNumber >= 13 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 ORDER BY Timestamp DESC, RowId DESC LIMIT 100
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): service=`frontend`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): err_service=`otelcol-contrib`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
 ```
 source=obench-logs-r1
-| where service_name = 'frontend' and severity_number >= 13 and timestamp >= '2026-01-07 23:45:00' and timestamp < '2026-01-08 00:00:00'
+| where service_name = 'otelcol-contrib' and severity_number >= 13 and timestamp >= '2026-01-07 23:45:00' and timestamp < '2026-01-08 00:00:00'
 | sort - timestamp, - row_id
 | head 100
 | fields row_id, timestamp, severity_text, body, trace_id
@@ -451,17 +433,11 @@ ClickHouse SQL sent (database `obench_r1`):
 ```sql
 SELECT RowId AS row_id, Timestamp AS timestamp, SeverityText AS severity_text, Body AS body, TraceId AS trace_id
 FROM otel_logs
-WHERE ServiceName = 'frontend' AND SeverityNumber >= 13 AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp < '2026-01-08 00:00:00'
+WHERE ServiceName = 'otelcol-contrib' AND SeverityNumber >= 13 AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp < '2026-01-08 00:00:00'
 ORDER BY Timestamp DESC, RowId DESC LIMIT 100
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with service=`product-catalog`, t0=`2026-01-07 23:15:00`, t1=`2026-01-07 23:30:00`.
-
-Answer check: **match** under rule `exact_ordered` (both answers empty or zero, so not informative).
-
-ClickHouse answer: 0 rows; columns `row_id` (null), `timestamp` (null), `severity_text` (null), `body` (null), `trace_id` (null) (empty on the captured data)
-
-OS-OPT answer (matched exactly): 0 rows; columns `row_id` (null), `timestamp` (null), `severity_text` (null), `body` (null), `trace_id` (null) (empty on the captured data)
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -477,7 +453,7 @@ OS-OPT answer (matched exactly): 0 rows; columns `row_id` (null), `timestamp` (n
 | Parameters | `window`, `trace_id` |
 | Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
 | Translation | verified (probe S6) |
-| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-CAL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
 | Mixes | M-SRE 10%, M-MIX 6% |
 | Dashboards / alerts | none |
@@ -517,7 +493,7 @@ WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND TraceId = '${trace_id}'
 ORDER BY Timestamp, RowId
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, trace_id=`8a1a1ca30298804d840347cf76a93056`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, trace_id=`8a1a1ca30298804d840347cf76a93056`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -578,10 +554,10 @@ OS-OPT answer (matched exactly): 9 rows; columns `row_id` (integer), `timestamp`
 | What it measures | What are the dominant errors. |
 | Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
 | Selectivity | low |
-| Parameters | `window`, `service` |
+| Parameters | `window`, `err_service` |
 | Answer rule | `{"rule": "exact_ordered", "key": "first_row", "note": "ties at the cut-off are broken by the first row_id of each message, a number both engines compute identically"}` |
 | Translation | verified (probe S7) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-03, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-03, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -598,7 +574,7 @@ PPL:
 
 ```
 source=${os_logs}
-| where service_name = '${service}' and severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
+| where service_name = '${err_service}' and severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
 | stats count() as n, min(row_id) as first_row by body
 | sort - n, first_row
 | head 10
@@ -608,7 +584,7 @@ OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
 
 ```sql
 SELECT body, COUNT(*) AS n, MIN(row_id) AS first_row FROM `${os_logs}`
-WHERE service_name = '${service}' AND severity_number >= 17 AND timestamp >= '${t0}' AND timestamp < '${t1}'
+WHERE service_name = '${err_service}' AND severity_number >= 17 AND timestamp >= '${t0}' AND timestamp < '${t1}'
 GROUP BY body ORDER BY n DESC, first_row LIMIT 10
 ```
 
@@ -617,17 +593,17 @@ ClickHouse SQL:
 ```sql
 SELECT Body AS body, count() AS n, min(RowId) AS first_row
 FROM otel_logs
-WHERE ServiceName = '${service}' AND SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+WHERE ServiceName = '${err_service}' AND SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY Body ORDER BY n DESC, first_row LIMIT 10
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): service=`recommendation`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): err_service=`otelcol-contrib`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
 ```
 source=obench-logs-r1
-| where service_name = 'recommendation' and severity_number >= 17 and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| where service_name = 'otelcol-contrib' and severity_number >= 17 and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
 | stats count() as n, min(row_id) as first_row by body
 | sort - n, first_row
 | head 10
@@ -637,7 +613,7 @@ OpenSearch SQL sent:
 
 ```sql
 SELECT body, COUNT(*) AS n, MIN(row_id) AS first_row FROM `obench-logs-r1`
-WHERE service_name = 'recommendation' AND severity_number >= 17 AND timestamp >= '2026-01-07 00:00:00' AND timestamp < '2026-01-08 00:00:00'
+WHERE service_name = 'otelcol-contrib' AND severity_number >= 17 AND timestamp >= '2026-01-07 00:00:00' AND timestamp < '2026-01-08 00:00:00'
 GROUP BY body ORDER BY n DESC, first_row LIMIT 10
 ```
 
@@ -646,29 +622,11 @@ ClickHouse SQL sent (database `obench_r1`):
 ```sql
 SELECT Body AS body, count() AS n, min(RowId) AS first_row
 FROM otel_logs
-WHERE ServiceName = 'recommendation' AND SeverityNumber >= 17 AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+WHERE ServiceName = 'otelcol-contrib' AND SeverityNumber >= 17 AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
 GROUP BY Body ORDER BY n DESC, first_row LIMIT 10
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with service=`load-generator`, t0=`2026-01-06 00:00:00`, t1=`2026-01-07 00:00:00`.
-
-Answer check: **match** under rule `exact_ordered`.
-
-ClickHouse answer: 4 rows; columns `body` (string), `n` (integer), `first_row` (integer)
-
-| body | n | first_row |
-|---|---|---|
-| Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | 98 | 2292348 |
-| Error in add to cart task: Timeout 15000ms exceeded while waiting for event "response" =========================== logs =========================== waiting for  [truncated, 237 chars] | 38 | 2293762 |
-| Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")     - locator resolved to [truncated, 702 chars] | 26 | 2358007 |
-
-OS-OPT answer (matched exactly): 4 rows; columns `n` (integer), `first_row` (integer), `body` (string)
-
-| n | first_row | body |
-|---|---|---|
-| 98 | 2292348 | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  |
-| 38 | 2293762 | Error in add to cart task: Timeout 15000ms exceeded while waiting for event "response" =========================== logs =========================== waiting for  [truncated, 237 chars] |
-| 26 | 2358007 | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")     - locator resolved to [truncated, 702 chars] |
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -684,7 +642,7 @@ OS-OPT answer (matched exactly): 4 rows; columns `n` (integer), `first_row` (int
 | Parameters | `window` |
 | Answer rule | `{"rule": "distinct", "key": "service_name", "note": "default approximate functions on both sides, each compared with the exact reference"}` |
 | Translation | verified (probe S8) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -723,7 +681,7 @@ WHERE SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY ServiceName ORDER BY service_name
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -789,7 +747,7 @@ OS-OPT columns, in response order: `pods`, `service_name`; rows not shown becaus
 | Parameters | `window`, `service` |
 | Answer rule | `{"rule": "exact_ordered", "key": "severity_number", "note": "severity_text is inconsistent across the demo's SDKs (INFO, info, Information, empty), so the tile groups on severity_number"}` |
 | Translation | verified (probe none (not probed; checked first in TC-VAL-01)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ALR-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ALR-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
 | Mixes | M-SRE 15%, M-MIX 9% |
 | Dashboards / alerts | alert template (per_service) |
@@ -827,7 +785,7 @@ WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}
 GROUP BY severity_number ORDER BY severity_number
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): service=`product-catalog`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): service=`product-catalog`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -885,7 +843,7 @@ OS-OPT answer (matched exactly): 1 row; columns `n` (integer), `severity_number`
 | Parameters | `window`, `pod` |
 | Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
 | Translation | provisional (probe none (not probed; same form as S5 on a promoted keyword column)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
 | Mixes | M-SRE 10%, M-MIX 6% |
 | Dashboards / alerts | none |
@@ -916,13 +874,13 @@ WHERE K8sPodName = '${pod}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 ORDER BY Timestamp DESC, RowId DESC LIMIT 100
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): pod=`frontend-lridbuhcvb-t3349`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): pod=`checkout-34r64nczpb-t3ulj`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
 ```
 source=obench-logs-r1
-| where k8s_pod_name = 'frontend-lridbuhcvb-t3349' and timestamp >= '2026-01-07 23:45:00' and timestamp < '2026-01-08 00:00:00'
+| where k8s_pod_name = 'checkout-34r64nczpb-t3ulj' and timestamp >= '2026-01-07 23:45:00' and timestamp < '2026-01-08 00:00:00'
 | sort - timestamp, - row_id
 | head 100
 | fields row_id, timestamp, severity_text, body
@@ -933,7 +891,7 @@ ClickHouse SQL sent (database `obench_r1`):
 ```sql
 SELECT RowId AS row_id, Timestamp AS timestamp, SeverityText AS severity_text, Body AS body
 FROM otel_logs
-WHERE K8sPodName = 'frontend-lridbuhcvb-t3349' AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp < '2026-01-08 00:00:00'
+WHERE K8sPodName = 'checkout-34r64nczpb-t3ulj' AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp < '2026-01-08 00:00:00'
 ORDER BY Timestamp DESC, RowId DESC LIMIT 100
 ```
 
@@ -971,7 +929,7 @@ OS-OPT answer (matched exactly): 100 rows; columns `row_id` (integer), `timestam
 | Parameters | `window`, `service` |
 | Answer rule | `{"rule": "exact_set", "note": "12 buckets x up to 32 pods per service at tier M stays below 1,000 rows"}` |
 | Translation | verified (probe none (not probed; same form as L1 with a pod key)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
 | Mixes | M-SRE 5%, M-MIX 3% |
 | Dashboards / alerts | none |
@@ -1001,7 +959,7 @@ WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}
 GROUP BY bucket, k8s_pod_name ORDER BY bucket, k8s_pod_name
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): service=`frontend`, t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): service=`frontend`, t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
 
 PPL sent to OS-OPT:
 
@@ -1055,7 +1013,7 @@ OS-OPT answer (matched exactly): 96 rows; columns `n` (integer), `bucket` (strin
 | Parameters | `window`, `service`, `term` |
 | Answer rule | `{"rule": "exact_ordered", "note": "term predicate as in S3 (text index on lower(Body), D-88)"}` |
 | Translation | verified (probe none (not probed; S3 predicate with the S2 bucket form)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
 | Mixes | M-SRE 10%, M-MIX 6% |
 | Dashboards / alerts | none |
@@ -1086,7 +1044,7 @@ WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}
 GROUP BY bucket ORDER BY bucket
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): service=`product-catalog`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, term=`gwqtv2ym6`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): service=`product-catalog`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, term=`gwqtv2ym6`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -1125,7 +1083,7 @@ GROUP BY bucket ORDER BY bucket
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["service_name", "span_name"], "count": "n", "metrics": {"n": "exact", "p50": "percentile", "p95": "percentile", "p99": "percentile"}}` |
 | Translation | verified (probe A1) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-02, TC-CON-03, TC-DSH-01, TC-WIN-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-CON-02, TC-CON-03, TC-DSH-01, TC-WIN-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
 | Mixes | M-APM 15%, M-MIX 4.5% |
 | Dashboards / alerts | D-APM |
@@ -1166,7 +1124,7 @@ WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY service_name, span_name ORDER BY service_name, span_name
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
 
 PPL sent to OS-OPT:
 
@@ -1235,7 +1193,7 @@ OS-OPT columns, in response order: `n`, `p50`, `p95`, `p99`, `service_name`, `sp
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["bucket", "service_name"], "count": "calls", "metrics": {"calls": "exact", "errors": "exact", "p95": "percentile"}}` |
 | Translation | verified (probe A2 (probe form with 5-minute buckets over 24 hours; the catalog form keeps the result below 1,000 rows)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
 | Mixes | M-APM 15%, M-MIX 4.5% |
 | Dashboards / alerts | D-APM |
@@ -1268,7 +1226,7 @@ WHERE SpanKind = 'Server' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY bucket, service_name ORDER BY bucket, service_name
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
 
 PPL sent to OS-OPT:
 
@@ -1329,7 +1287,7 @@ OS-OPT columns, in response order: `calls`, `errors`, `p95`, `bucket`, `service_
 | Parameters | `window`, `trace_id` |
 | Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
 | Translation | verified (probe A3) |
-| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-CAL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03 |
 | Mixes | M-APM 20%, M-MIX 6% |
 | Dashboards / alerts | none |
@@ -1360,7 +1318,7 @@ WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND TraceId = '${trace_id}'
 ORDER BY Timestamp, RowId
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, trace_id=`b1425b3a15bf6ec8a5e19127f8422118`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, trace_id=`b1425b3a15bf6ec8a5e19127f8422118`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -1404,7 +1362,7 @@ OS-OPT answer (matched exactly): 24 rows; columns `row_id` (integer), `timestamp
 </details>
 
 <details>
-<summary><b>A4</b> Slowest 100 root spans of an endpoint, last 24 hours</summary>
+<summary><b>A4</b> Slowest 100 requests of an endpoint, last 24 hours</summary>
 
 | Item | Value |
 |---|---|
@@ -1415,7 +1373,7 @@ OS-OPT answer (matched exactly): 24 rows; columns `row_id` (integer), `timestamp
 | Parameters | `window`, `route` |
 | Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
 | Translation | verified (probe A4 (probe filters on service and span name; same sort and tie key)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03 |
 | Mixes | M-APM 10%, M-MIX 3% |
 | Dashboards / alerts | none |
@@ -1431,7 +1389,7 @@ PPL:
 
 ```
 source=${os_spans}
-| where parent_span_id = '' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
+| where service_name = 'frontend' and span_kind = 'Server' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
 | sort - duration_ns, row_id
 | head 100
 | fields row_id, timestamp, trace_id, duration_ns, status_code
@@ -1442,17 +1400,17 @@ ClickHouse SQL:
 ```sql
 SELECT RowId AS row_id, Timestamp AS timestamp, TraceId AS trace_id, Duration AS duration_ns, StatusCode AS status_code
 FROM otel_spans
-WHERE ParentSpanId = '' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 ORDER BY Duration DESC, RowId LIMIT 100
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): route=`/`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): route=`/api/cart`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
 ```
 source=obench-spans-r1
-| where parent_span_id = '' and http_route = '/' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| where service_name = 'frontend' and span_kind = 'Server' and http_route = '/api/cart' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
 | sort - duration_ns, row_id
 | head 100
 | fields row_id, timestamp, trace_id, duration_ns, status_code
@@ -1463,29 +1421,11 @@ ClickHouse SQL sent (database `obench_r1`):
 ```sql
 SELECT RowId AS row_id, Timestamp AS timestamp, TraceId AS trace_id, Duration AS duration_ns, StatusCode AS status_code
 FROM otel_spans
-WHERE ParentSpanId = '' AND HttpRoute = '/' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/cart' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
 ORDER BY Duration DESC, RowId LIMIT 100
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with route=`/status`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_ordered`.
-
-ClickHouse answer: 100 rows; columns `row_id` (integer), `timestamp` (string), `trace_id` (string), `duration_ns` (integer), `status_code` (string)
-
-| row_id | timestamp | trace_id | duration_ns | status_code |
-|---|---|---|---|---|
-| 8558183 | 2026-01-07 00:03:59.063709932 | 8ee774403576187504248249a4154194 | 0 | Unset |
-| 8565262 | 2026-01-07 00:15:14.385972155 | ecea006d277d34526344bb62679a7875 | 0 | Unset |
-| 8565900 | 2026-01-07 00:16:38.110117555 | 2ada9b6a55cbeeea4e058a3954654f28 | 0 | Unset |
-
-OS-OPT answer (matched exactly): 100 rows; columns `row_id` (integer), `timestamp` (string), `trace_id` (string), `duration_ns` (integer), `status_code` (string)
-
-| row_id | timestamp | trace_id | duration_ns | status_code |
-|---|---|---|---|---|
-| 8558183 | 2026-01-07 00:03:59.063709932 | 8ee774403576187504248249a4154194 | 0 | Unset |
-| 8565262 | 2026-01-07 00:15:14.385972155 | ecea006d277d34526344bb62679a7875 | 0 | Unset |
-| 8565900 | 2026-01-07 00:16:38.110117555 | 2ada9b6a55cbeeea4e058a3954654f28 | 0 | Unset |
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -1501,7 +1441,7 @@ OS-OPT answer (matched exactly): 100 rows; columns `row_id` (integer), `timestam
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_ordered", "keys": ["p.service_name", "c.service_name"], "join_right_count": "SELECT count() FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'"}` |
 | Translation | verified (probe A5) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -1538,7 +1478,7 @@ WHERE c.Timestamp >= '${t0}' AND c.Timestamp < '${t1}' AND c.ServiceName != p.Se
 GROUP BY `p.service_name`, `c.service_name` ORDER BY `p.service_name`, `c.service_name`
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
 
 PPL sent to OS-OPT:
 
@@ -1598,7 +1538,7 @@ OS-OPT answer (matched exactly): 22 rows; columns `calls` (integer), `p.service_
 | Parameters | `window`, `service` |
 | Answer rule | `` {"rule": "exact_set_keys", "keys": ["service_version"], "metrics": {"calls": "exact", "errors": "exact"}, "note": "the rate errors / calls is computed by the client, because ClickHouse `/` always returns a float and PPL integer-division semantics were not probed"} `` |
 | Translation | verified (probe A6 (probe groups all services over 48 hours; same expressions)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-ALR-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-ALR-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
 | Mixes | M-APM 10%, M-MIX 3% |
 | Dashboards / alerts | D-APM, alert template (per_service) |
@@ -1640,7 +1580,7 @@ WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}
 GROUP BY service_version ORDER BY service_version
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): service=`cart`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): service=`cart`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -1691,18 +1631,18 @@ OS-OPT answer (matched exactly): 1 row; columns `calls` (integer), `errors` (int
 </details>
 
 <details>
-<summary><b>A7</b> Error logs joined to root spans of the same trace, by endpoint, last hour</summary>
+<summary><b>A7</b> Error logs inside checkout requests, by service, one hour</summary>
 
 | Item | Value |
 |---|---|
 | Persona / file | APM / `queries/catalog/apm-spans.yaml` |
-| What it measures | Logs-to-traces correlation. Which endpoints have traces with error logs. |
-| Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
+| What it measures | Logs-to-traces correlation. Which services log errors inside the traces of checkout requests. |
+| Window | 1h-inc (offsets 0m, 5m, 10m, 15m, 20m, 25m, 26h, 1580m, 1600m, 27h, 28h, 29h) |
 | Selectivity | medium |
 | Parameters | `window` |
-| Answer rule | `{"rule": "exact_set_keys", "keys": ["s.http_route"], "metrics": {"error_logs": "exact", "traces": "distinct"}, "join_right_count": "SELECT count() FROM otel_spans WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL AND Timestamp >= '${t0_m5}' AND Timestamp < '${t1}'"}` |
+| Answer rule | `{"rule": "exact_set_keys", "keys": ["l.service_name"], "metrics": {"error_logs": "exact", "traces": "distinct"}, "join_right_count": "SELECT count() FROM otel_spans WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/checkout' AND Timestamp >= '${t0_m5}' AND Timestamp < '${t1}'"}` |
 | Translation | provisional (probe A7 (probe groups by root service and span name; same join form)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-03, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-03, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -1711,7 +1651,7 @@ OS-OPT answer (matched exactly): 1 row; columns `calls` (integer), `errors` (int
 Limits that apply:
 
 - OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-- PPL join right side read up to `plugins.ppl.join.subsearch_maxout` (service default 50,000) without an error: the right-side rows are counted on ClickHouse per literal set with `SELECT count() FROM otel_spans WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL AND Timestamp >= '${t0_m5}' AND Timestamp < '${t1}'`, and a count at or above the limit fails G-13
+- PPL join right side read up to `plugins.ppl.join.subsearch_maxout` (service default 50,000) without an error: the right-side rows are counted on ClickHouse per literal set with `SELECT count() FROM otel_spans WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/checkout' AND Timestamp >= '${t0_m5}' AND Timestamp < '${t1}'`, and a count at or above the limit fails G-13
 
 **Templates** (as stored in the catalog):
 
@@ -1721,26 +1661,26 @@ PPL:
 source=${os_logs}
 | where severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}' and trace_id != ''
 | join left = l right = s ON l.trace_id = s.trace_id
-    [ source=${os_spans} | where parent_span_id = '' and isnotnull(http_route)
-        and timestamp >= '${t0_m5}' and timestamp < '${t1}' ]
-| stats count() as error_logs, distinct_count(l.trace_id) as traces by s.http_route
-| sort - error_logs, s.http_route
+    [ source=${os_spans} | where service_name = 'frontend' and span_kind = 'Server'
+        and http_route = '/api/checkout' and timestamp >= '${t0_m5}' and timestamp < '${t1}' ]
+| stats count() as error_logs, distinct_count(l.trace_id) as traces by l.service_name
+| sort - error_logs, l.service_name
 ```
 
 ClickHouse SQL:
 
 ```sql
-SELECT s.HttpRoute AS `s.http_route`, count() AS error_logs, uniq(l.TraceId) AS traces
+SELECT l.ServiceName AS `l.service_name`, count() AS error_logs, uniq(l.TraceId) AS traces
 FROM otel_logs AS l
-INNER JOIN (SELECT TraceId, HttpRoute FROM otel_spans_local
-            WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL
+INNER JOIN (SELECT TraceId FROM otel_spans_local
+            WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/checkout'
               AND Timestamp >= '${t0_m5}' AND Timestamp < '${t1}') AS s
   ON l.TraceId = s.TraceId
 WHERE l.SeverityNumber >= 17 AND l.Timestamp >= '${t0}' AND l.Timestamp < '${t1}' AND l.TraceId != ''
-GROUP BY `s.http_route` ORDER BY error_logs DESC, `s.http_route`
+GROUP BY `l.service_name` ORDER BY error_logs DESC, `l.service_name`
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:00:00`, t0_m5=`2026-01-07 22:55:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:00:00`, t0_m5=`2026-01-07 22:55:00`, t1=`2026-01-08 00:00:00`, window=`1h-inc`
 
 PPL sent to OS-OPT:
 
@@ -1748,45 +1688,39 @@ PPL sent to OS-OPT:
 source=obench-logs-r1
 | where severity_number >= 17 and timestamp >= '2026-01-07 23:00:00' and timestamp < '2026-01-08 00:00:00' and trace_id != ''
 | join left = l right = s ON l.trace_id = s.trace_id
-    [ source=obench-spans-r1 | where parent_span_id = '' and isnotnull(http_route)
-        and timestamp >= '2026-01-07 22:55:00' and timestamp < '2026-01-08 00:00:00' ]
-| stats count() as error_logs, distinct_count(l.trace_id) as traces by s.http_route
-| sort - error_logs, s.http_route
+    [ source=obench-spans-r1 | where service_name = 'frontend' and span_kind = 'Server'
+        and http_route = '/api/checkout' and timestamp >= '2026-01-07 22:55:00' and timestamp < '2026-01-08 00:00:00' ]
+| stats count() as error_logs, distinct_count(l.trace_id) as traces by l.service_name
+| sort - error_logs, l.service_name
 ```
 
 ClickHouse SQL sent (database `obench_r1`):
 
 ```sql
-SELECT s.HttpRoute AS `s.http_route`, count() AS error_logs, uniq(l.TraceId) AS traces
+SELECT l.ServiceName AS `l.service_name`, count() AS error_logs, uniq(l.TraceId) AS traces
 FROM otel_logs AS l
-INNER JOIN (SELECT TraceId, HttpRoute FROM otel_spans_local
-            WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL
+INNER JOIN (SELECT TraceId FROM otel_spans_local
+            WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/checkout'
               AND Timestamp >= '2026-01-07 22:55:00' AND Timestamp < '2026-01-08 00:00:00') AS s
   ON l.TraceId = s.TraceId
 WHERE l.SeverityNumber >= 17 AND l.Timestamp >= '2026-01-07 23:00:00' AND l.Timestamp < '2026-01-08 00:00:00' AND l.TraceId != ''
-GROUP BY `s.http_route` ORDER BY error_logs DESC, `s.http_route`
+GROUP BY `l.service_name` ORDER BY error_logs DESC, `l.service_name`
 ```
 
 Exact reference, ClickHouse only, never timed (D-25):
 
 ```sql
-SELECT s.HttpRoute AS `s.http_route`, count() AS error_logs, uniqExact(l.TraceId) AS traces
+SELECT l.ServiceName AS `l.service_name`, count() AS error_logs, uniqExact(l.TraceId) AS traces
 FROM otel_logs AS l
-INNER JOIN (SELECT TraceId, HttpRoute FROM otel_spans_local
-            WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL
+INNER JOIN (SELECT TraceId FROM otel_spans_local
+            WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/checkout'
               AND Timestamp >= '2026-01-07 22:55:00' AND Timestamp < '2026-01-08 00:00:00') AS s
   ON l.TraceId = s.TraceId
 WHERE l.SeverityNumber >= 17 AND l.Timestamp >= '2026-01-07 23:00:00' AND l.Timestamp < '2026-01-08 00:00:00' AND l.TraceId != ''
-GROUP BY `s.http_route` ORDER BY error_logs DESC, `s.http_route`
+GROUP BY `l.service_name` ORDER BY error_logs DESC, `l.service_name`
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_set_keys` (both answers empty or zero, so not informative).
-
-ClickHouse answer: 0 rows; columns `s.http_route` (null), `error_logs` (null), `traces` (null) (empty on the captured data)
-
-OS-OPT answer (matched exactly): 0 rows; columns `error_logs` (null), `traces` (null), `s.http_route` (null) (empty on the captured data)
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -1802,7 +1736,7 @@ OS-OPT answer (matched exactly): 0 rows; columns `error_logs` (null), `traces` (
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set"}` |
 | Translation | verified (probe none (not probed; S1 form on the spans index)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
 | Mixes | M-APM 10%, M-MIX 3% |
 | Dashboards / alerts | D-APM |
@@ -1838,7 +1772,7 @@ FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY service_name, span_kind ORDER BY service_name, span_kind
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
 
 PPL sent to OS-OPT:
 
@@ -1898,7 +1832,7 @@ OS-OPT answer (matched exactly): 39 rows; columns `n` (integer), `service_name` 
 | Parameters | `window`, `route`, `slow_ns` |
 | Answer rule | `{"rule": "exact_ordered"}` |
 | Translation | provisional (probe none (not probed; numeric where on a columnar long field, S2 bucket form)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03 |
 | Mixes | M-APM 10%, M-MIX 3% |
 | Dashboards / alerts | none |
@@ -1914,7 +1848,7 @@ PPL:
 
 ```
 source=${os_spans}
-| where parent_span_id = '' and http_route = '${route}' and duration_ns > ${slow_ns}
+| where service_name = 'frontend' and span_kind = 'Server' and http_route = '${route}' and duration_ns > ${slow_ns}
     and timestamp >= '${t0}' and timestamp < '${t1}'
 | stats count() as slow by span(timestamp, 1m) as minute
 | sort minute
@@ -1925,18 +1859,18 @@ ClickHouse SQL:
 ```sql
 SELECT toStartOfMinute(Timestamp) AS minute, count() AS slow
 FROM otel_spans
-WHERE ParentSpanId = '' AND HttpRoute = '${route}' AND Duration > ${slow_ns}
+WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}' AND Duration > ${slow_ns}
   AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY minute ORDER BY minute
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): route=`/status`, slow_ns=`250000000`, t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): route=`/api/data/`, slow_ns=`25000000`, t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
 
 PPL sent to OS-OPT:
 
 ```
 source=obench-spans-r1
-| where parent_span_id = '' and http_route = '/status' and duration_ns > 250000000
+| where service_name = 'frontend' and span_kind = 'Server' and http_route = '/api/data/' and duration_ns > 25000000
     and timestamp >= '2026-01-07 18:00:00' and timestamp < '2026-01-08 00:00:00'
 | stats count() as slow by span(timestamp, 1m) as minute
 | sort minute
@@ -1947,18 +1881,12 @@ ClickHouse SQL sent (database `obench_r1`):
 ```sql
 SELECT toStartOfMinute(Timestamp) AS minute, count() AS slow
 FROM otel_spans
-WHERE ParentSpanId = '' AND HttpRoute = '/status' AND Duration > 250000000
+WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/data/' AND Duration > 25000000
   AND Timestamp >= '2026-01-07 18:00:00' AND Timestamp < '2026-01-08 00:00:00'
 GROUP BY minute ORDER BY minute
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with route=`/status`, slow_ns=`1000000000`, t0=`2026-01-07 06:00:00`, t1=`2026-01-07 12:00:00`.
-
-Answer check: **match** under rule `exact_ordered` (both answers empty or zero, so not informative).
-
-ClickHouse answer: 0 rows; columns `minute` (null), `slow` (null) (empty on the captured data)
-
-OS-OPT answer (matched exactly): 0 rows; columns `slow` (null), `minute` (null) (empty on the captured data)
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -1974,7 +1902,7 @@ OS-OPT answer (matched exactly): 0 rows; columns `slow` (null), `minute` (null) 
 | Parameters | `window`, `service` |
 | Answer rule | `{"rule": "topn_by_approx_metric", "metric": "p99", "count": "n", "tolerance": "percentile"}` |
 | Translation | provisional (probe none (not probed; A1 percentile form with sort and head)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2006,7 +1934,7 @@ WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}
 GROUP BY span_name ORDER BY p99 DESC, span_name LIMIT 10
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): service=`frontend-proxy`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): service=`frontend-proxy`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -2061,10 +1989,10 @@ OS-OPT columns, in response order: `p99`, `n`, `span_name`; rows not shown becau
 | What it measures | Exception overview. |
 | Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
 | Selectivity | low |
-| Parameters | `window`, `service` |
+| Parameters | `window`, `err_span_service` |
 | Answer rule | `{"rule": "exact_ordered", "key": "first_row"}` |
 | Translation | provisional (probe none (not probed; S7 form on the spans index)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2081,7 +2009,7 @@ PPL:
 
 ```
 source=${os_spans}
-| where service_name = '${service}' and status_code = 'Error' and timestamp >= '${t0}' and timestamp < '${t1}'
+| where service_name = '${err_span_service}' and status_code = 'Error' and timestamp >= '${t0}' and timestamp < '${t1}'
 | stats count() as n, min(row_id) as first_row by status_message
 | sort - n, first_row
 | head 10
@@ -2092,17 +2020,17 @@ ClickHouse SQL:
 ```sql
 SELECT StatusMessage AS status_message, count() AS n, min(RowId) AS first_row
 FROM otel_spans
-WHERE ServiceName = '${service}' AND StatusCode = 'Error' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+WHERE ServiceName = '${err_span_service}' AND StatusCode = 'Error' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY status_message ORDER BY n DESC, first_row LIMIT 10
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): service=`recommendation`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): err_span_service=`frontend-proxy`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
 ```
 source=obench-spans-r1
-| where service_name = 'recommendation' and status_code = 'Error' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| where service_name = 'frontend-proxy' and status_code = 'Error' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
 | stats count() as n, min(row_id) as first_row by status_message
 | sort - n, first_row
 | head 10
@@ -2113,25 +2041,11 @@ ClickHouse SQL sent (database `obench_r1`):
 ```sql
 SELECT StatusMessage AS status_message, count() AS n, min(RowId) AS first_row
 FROM otel_spans
-WHERE ServiceName = 'recommendation' AND StatusCode = 'Error' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+WHERE ServiceName = 'frontend-proxy' AND StatusCode = 'Error' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
 GROUP BY status_message ORDER BY n DESC, first_row LIMIT 10
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with service=`frontend-proxy`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_ordered`.
-
-ClickHouse answer: 1 row; columns `status_message` (string), `n` (integer), `first_row` (integer)
-
-| status_message | n | first_row |
-|---|---|---|
-|  | 4 | 8600398 |
-
-OS-OPT answer (matched exactly): 1 row; columns `n` (integer), `first_row` (integer), `status_message` (string)
-
-| n | first_row | status_message |
-|---|---|---|
-| 4 | 8600398 |  |
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -2147,7 +2061,7 @@ OS-OPT answer (matched exactly): 1 row; columns `n` (integer), `first_row` (inte
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["service_name"], "metrics": {"traces": "distinct"}}` |
 | Translation | verified (probe none (not probed; distinct_count form of S8 and L3)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
 | Mixes | M-APM 10%, M-MIX 3% |
 | Dashboards / alerts | D-APM |
@@ -2183,7 +2097,7 @@ FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY service_name ORDER BY service_name
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
 
 PPL sent to OS-OPT:
 
@@ -2247,7 +2161,7 @@ OS-OPT columns, in response order: `traces`, `service_name`; rows not shown beca
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "6-hour bucket edges are aligned to 00:00 UTC on both engines; checked in TC-VAL-01"}` |
 | Translation | verified (probe L1 (probe uses 1-hour buckets; 6-hour buckets keep the result below 1,000 rows)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2276,7 +2190,7 @@ FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY bucket, service_name ORDER BY bucket, service_name
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -2325,11 +2239,11 @@ OS-OPT answer (matched exactly): 476 rows; columns `n` (integer), `bucket` (stri
 | Persona / file | Analyst / `queries/catalog/analyst.yaml` |
 | What it measures | Which endpoints carry the load and how slow they are. |
 | Window | 7d (offsets 0d) |
-| Selectivity | root spans only (~10% of spans) |
+| Selectivity | frontend request spans (~13% of spans); D-98, the earlier root-span filter matched 2 health-check routes of duration 0 |
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_ordered", "keys": ["http_route"], "count": "n", "metrics": {"n": "exact", "p99": "percentile"}}` |
 | Translation | verified (probe L2) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2346,7 +2260,7 @@ PPL:
 
 ```
 source=${os_spans}
-| where parent_span_id = '' and isnotnull(http_route) and timestamp >= '${t0}' and timestamp < '${t1}'
+| where service_name = 'frontend' and span_kind = 'Server' and isnotnull(http_route) and timestamp >= '${t0}' and timestamp < '${t1}'
 | stats count() as n, percentile(duration_ns, 99) as p99 by http_route
 | sort - n, http_route
 | head 20
@@ -2357,7 +2271,7 @@ OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
 ```sql
 SELECT http_route, COUNT(*) AS n, PERCENTILE(duration_ns, 99) AS p99
 FROM `${os_spans}`
-WHERE parent_span_id = '' AND http_route IS NOT NULL AND timestamp >= '${t0}' AND timestamp < '${t1}'
+WHERE service_name = 'frontend' AND span_kind = 'Server' AND http_route IS NOT NULL AND timestamp >= '${t0}' AND timestamp < '${t1}'
 GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
 ```
 
@@ -2366,17 +2280,17 @@ ClickHouse SQL:
 ```sql
 SELECT HttpRoute AS http_route, count() AS n, quantile(0.99)(Duration) AS p99
 FROM otel_spans
-WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute IS NOT NULL AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
 ```
 source=obench-spans-r1
-| where parent_span_id = '' and isnotnull(http_route) and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| where service_name = 'frontend' and span_kind = 'Server' and isnotnull(http_route) and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
 | stats count() as n, percentile(duration_ns, 99) as p99 by http_route
 | sort - n, http_route
 | head 20
@@ -2387,7 +2301,7 @@ OpenSearch SQL sent:
 ```sql
 SELECT http_route, COUNT(*) AS n, PERCENTILE(duration_ns, 99) AS p99
 FROM `obench-spans-r1`
-WHERE parent_span_id = '' AND http_route IS NOT NULL AND timestamp >= '2026-01-01 00:00:00' AND timestamp < '2026-01-08 00:00:00'
+WHERE service_name = 'frontend' AND span_kind = 'Server' AND http_route IS NOT NULL AND timestamp >= '2026-01-01 00:00:00' AND timestamp < '2026-01-08 00:00:00'
 GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
 ```
 
@@ -2396,7 +2310,7 @@ ClickHouse SQL sent (database `obench_r1`):
 ```sql
 SELECT HttpRoute AS http_route, count() AS n, quantile(0.99)(Duration) AS p99
 FROM otel_spans
-WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute IS NOT NULL AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
 GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
 ```
 
@@ -2405,27 +2319,11 @@ Exact reference, ClickHouse only, never timed (D-25):
 ```sql
 SELECT HttpRoute AS http_route, count() AS n, quantileExact(0.99)(Duration) AS p99
 FROM otel_spans
-WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute IS NOT NULL AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
 GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_ordered`.
-
-ClickHouse answer: 2 rows; columns `http_route` (string), `n` (integer), `p99` (integer)
-
-| http_route | n | p99 |
-|---|---|---|
-| /status | 3191 | 0 |
-| / | 2140 | 0 |
-
-OS-OPT answer (matched exactly): 2 rows; columns `n` (integer), `p99` (float), `http_route` (string)
-
-| n | p99 | http_route |
-|---|---|---|
-| 3191 | 0.0 | /status |
-| 2140 | 0.0 | / |
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -2441,7 +2339,7 @@ OS-OPT answer (matched exactly): 2 rows; columns `n` (integer), `p99` (float), `
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["day"], "metrics": {"sessions": "distinct"}}` |
 | Translation | verified (probe L3 (probe counts users and sessions over all spans)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2471,7 +2369,7 @@ WHERE ParentSpanId = '' AND SessionId != '' AND Timestamp >= '${t0}' AND Timesta
 GROUP BY day ORDER BY day
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -2528,7 +2426,7 @@ OS-OPT columns, in response order: `sessions`, `day`; rows not shown because the
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "sev_class 0 = unset, 1 TRACE, 2 DEBUG, 3 INFO, 4 WARN, 5 ERROR, 6 FATAL (OTel severity number ranges); the eval form is not probed and is checked first in TC-VAL-01"}` |
 | Translation | verified (probe L4 (probe groups on severity_text; the catalog groups on the severity class because severity_text is inconsistent across SDKs)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-03 |
 | Mixes | M-MIX 5% |
 | Dashboards / alerts | none |
@@ -2559,7 +2457,7 @@ FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY day, service_name, sev_class ORDER BY day, service_name, sev_class
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -2614,7 +2512,7 @@ OS-OPT answer (matched exactly): 135 rows; columns `n` (integer), `day` (string)
 | Parameters | `window`, `service` |
 | Answer rule | `{"rule": "exact", "note": "the inner group-by can exceed 10,000 groups; the pilot showed such group-bys return complete results when a stats or head follows"}` |
 | Translation | verified (probe L5 (probe returns the 20 least frequent bodies; ties at the cut-off made the row sets differ, so the catalog uses the count form, which has no cut-off)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2645,7 +2543,7 @@ SELECT count() AS rare_bodies FROM (
   GROUP BY Body HAVING n < 3)
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): service=`checkout`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): service=`checkout`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -2696,7 +2594,7 @@ OS-OPT answer (matched exactly): 1 row; columns `rare_bodies` (integer)
 | Parameters | `window`, `frag` |
 | Answer rule | `{"rule": "exact_ordered", "key": "service_name", "note": "PPL like() is case-insensitive on OS-OPT, so ClickHouse matches the lowercased pattern against lower(Body), which the text index answers by a dictionary scan (D-88); the same rows as Body ILIKE for ASCII fragments on bodies without U+212A, the one character ILIKE folds onto an ASCII letter (checked by the D-88 identity run)"}` |
 | Translation | verified (probe L6) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-WIN-01, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-WIN-01, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2725,7 +2623,7 @@ WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND lower(Body) LIKE lower('%
 GROUP BY service_name ORDER BY service_name
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): frag=`hy9gj4qh`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): frag=`hy9gj4qh`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -2760,7 +2658,7 @@ GROUP BY service_name ORDER BY service_name
 | Parameters | `window`, `regex` |
 | Answer rule | `{"rule": "exact", "note": "ClickHouse match() finds the pattern anywhere in the string; if TC-VAL-01 shows that the PPL regex command requires a full match, every pool pattern is wrapped in .* on both sides. A case-sensitive regex on Body cannot use the text index on lower(Body), so this text is unchanged by D-88"}` |
 | Translation | verified (probe none (the PPL regex command works on OS-OPT; its match semantics were not compared with ClickHouse in the pilot)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-03, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-03, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2788,7 +2686,7 @@ SELECT count() AS n FROM otel_logs
 WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND match(Body, '${regex}')
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): regex=`rr74np6js|y9gxw4hp8`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): regex=`rr74np6js|y9gxw4hp8`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -2836,7 +2734,7 @@ OS-OPT answer (matched exactly): 1 row; columns `n` (integer)
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["day", "service_name"], "metrics": {"n": "exact", "mean_ns": "float"}}` |
 | Translation | verified (probe none (not probed; avg is used in probe A2 and was equal within 1e-9)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2866,7 +2764,7 @@ WHERE SpanKind = 'Server' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY day, service_name ORDER BY day, service_name
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -2920,7 +2818,7 @@ OS-OPT answer (matched exactly): 105 rows; columns `n` (integer), `mean_ns` (flo
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_ordered", "key": "k8s_pod_name", "note": "pod names are ASCII, so the tie-break by name sorts identically on both engines"}` |
 | Translation | verified (probe none (not probed; S1 form with a pod key and head)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -2951,7 +2849,7 @@ WHERE SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY k8s_pod_name ORDER BY n DESC, k8s_pod_name LIMIT 20
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -3005,7 +2903,7 @@ OS-OPT answer (matched exactly): 20 rows; columns `n` (integer), `k8s_pod_name` 
 | Parameters | `window`, `route` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["hour"], "count": "n", "metrics": {"n": "exact", "p99": "percentile"}}` |
 | Translation | verified (probe none (not probed; A1 percentile form with the L1 bucket form)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -3021,7 +2919,7 @@ PPL:
 
 ```
 source=${os_spans}
-| where parent_span_id = '' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
+| where service_name = 'frontend' and span_kind = 'Server' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
 | stats percentile(duration_ns, 99) as p99, count() as n by span(timestamp, 1h) as hour
 | sort hour
 ```
@@ -3031,17 +2929,17 @@ ClickHouse SQL:
 ```sql
 SELECT toStartOfHour(Timestamp) AS hour, quantile(0.99)(Duration) AS p99, count() AS n
 FROM otel_spans
-WHERE ParentSpanId = '' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY hour ORDER BY hour
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): route=`/status`, t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): route=`/api/products/[productId]/index`, t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
 ```
 source=obench-spans-r1
-| where parent_span_id = '' and http_route = '/status' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| where service_name = 'frontend' and span_kind = 'Server' and http_route = '/api/products/[productId]/index' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
 | stats percentile(duration_ns, 99) as p99, count() as n by span(timestamp, 1h) as hour
 | sort hour
 ```
@@ -3051,7 +2949,7 @@ ClickHouse SQL sent (database `obench_r1`):
 ```sql
 SELECT toStartOfHour(Timestamp) AS hour, quantile(0.99)(Duration) AS p99, count() AS n
 FROM otel_spans
-WHERE ParentSpanId = '' AND HttpRoute = '/status' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/products/[productId]/index' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
 GROUP BY hour ORDER BY hour
 ```
 
@@ -3060,23 +2958,11 @@ Exact reference, ClickHouse only, never timed (D-25):
 ```sql
 SELECT toStartOfHour(Timestamp) AS hour, quantileExact(0.99)(Duration) AS p99, count() AS n
 FROM otel_spans
-WHERE ParentSpanId = '' AND HttpRoute = '/status' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/products/[productId]/index' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
 GROUP BY hour ORDER BY hour
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with route=`/status`, t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **approx** under rule `exact_set_keys`.
-
-ClickHouse exact reference (rule `exact_set_keys`; both engines' approximate values were within its tolerance): 168 rows; columns `hour` (string), `p99` (integer), `n` (integer)
-
-| hour | p99 | n |
-|---|---|---|
-| 2026-01-01 00:00:00 | 0 | 11 |
-| 2026-01-01 01:00:00 | 0 | 13 |
-| 2026-01-01 02:00:00 | 0 | 11 |
-
-OS-OPT columns, in response order: `p99`, `n`, `hour`; rows not shown because the check was `approx`, not an exact match.
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -3092,7 +2978,7 @@ OS-OPT columns, in response order: `p99`, `n`, `hour`; rows not shown because th
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set_keys", "keys": ["day"], "metrics": {"traces": "distinct"}}` |
 | Translation | verified (probe none (not probed; L3 form on trace_id)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -3121,7 +3007,7 @@ FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY day ORDER BY day
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -3176,7 +3062,7 @@ OS-OPT columns, in response order: `traces`, `day`; rows not shown because the c
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact"}` |
 | Translation | verified (probe none (not probed; the eval/stats form of the load check, which was equal on tier S)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-03 |
 | Mixes | M-MIX 5% |
 | Dashboards / alerts | none |
@@ -3211,7 +3097,7 @@ SELECT count() AS total, countIf(SeverityNumber >= 17) AS errors
 FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 ```
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -3268,7 +3154,7 @@ OS-OPT answer (matched exactly): 1 row; columns `total` (integer), `errors` (int
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact"}` |
 | Translation | verified |
-| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-AA-01, TC-SER-03, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-CAL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | D-OPS, alert template (window_only) |
@@ -3294,7 +3180,7 @@ SELECT count() AS `count()` FROM otel_logs WHERE ${t_ch}
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3338,7 +3224,7 @@ OS-OPT answer (matched exactly): 1 row; columns `count()` (integer)
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact", "note": "match_phrase and hasPhrase on lower(Body) (text index as a hint, each row checked, D-88) both match the tokens logtype ws access adjacent and in order; phrase vs substring agree on the generated bodies (data-generation.md 3.3, invariant I-2)"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | alert template (window_only) |
@@ -3365,7 +3251,7 @@ WHERE ${t_ch} AND hasPhrase(lower(Body), 'logtype=ws:access')
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3396,7 +3282,7 @@ WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' 
 | Parameters | `window` |
 | Answer rule | `{"rule": "topn_ties", "key": "count()", "note": "no tie-break in the text: rows tied at the cut-off may differ"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-04, TC-DSH-01, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-AA-01, TC-CON-04, TC-DSH-01, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | D-OPS |
@@ -3424,7 +3310,7 @@ WHERE ${t_ch} GROUP BY ServiceName ORDER BY `count()` DESC LIMIT 10
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3473,7 +3359,7 @@ OS-OPT answer (matched exactly): 10 rows; columns `count()` (integer), `resource
 | Parameters | `window` |
 | Answer rule | `{"rule": "topn_ties", "key": "cnt"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | none |
@@ -3501,7 +3387,7 @@ WHERE ${t_ch} GROUP BY K8sPodName ORDER BY cnt DESC LIMIT 20
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3550,7 +3436,7 @@ OS-OPT answer (matched exactly): 20 rows; columns `cnt` (integer), `resource.att
 | Parameters | `window` |
 | Answer rule | `{"rule": "topn_ties", "key": "cnt"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | none |
@@ -3578,7 +3464,7 @@ WHERE ${t_ch} GROUP BY K8sPodName, SeverityText ORDER BY cnt DESC LIMIT 100
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3627,7 +3513,7 @@ OS-OPT answer (matched exactly): 100 rows; columns `cnt` (integer), `resource.at
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "16 buckets: the inclusive end adds the minute starting at t1; the span column name is taken from the E10 response schema"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-DSH-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | D-OPS |
@@ -3654,7 +3540,7 @@ WHERE ${t_ch} GROUP BY 2
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3703,7 +3589,7 @@ OS-OPT answer (matched exactly): 15 rows; columns `count()` (integer), `` span(`
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "severity text has more than 10 values in the seed (INFO, info, Information, ...), so the OTHER series is exercised; zero-filled cells compared after E10 fixes the shape"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-04, TC-DSH-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-AA-01, TC-CON-04, TC-DSH-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | D-OPS |
@@ -3733,7 +3619,7 @@ FROM otel_logs WHERE ${t_ch} GROUP BY 1, 2
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3770,7 +3656,7 @@ OS-OPT columns, in response order: `@timestamp`, `severityText`, `count()`; rows
 | Parameters | `window` |
 | Answer rule | `{"rule": "distinct"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | none |
@@ -3796,7 +3682,7 @@ SELECT uniq(K8sPodName) AS pods FROM otel_logs WHERE ${t_ch}
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3842,7 +3728,7 @@ OS-OPT columns, in response order: `pods`; rows not shown because the check was 
 | Parameters | `window` |
 | Answer rule | `` {"rule": "exact_set_keys", "metrics": {"dc(`resource.attributes.k8s.pod.name`)": "distinct"}} `` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | none |
@@ -3869,7 +3755,7 @@ FROM otel_logs WHERE ${t_ch} GROUP BY ServiceName
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3919,7 +3805,7 @@ OS-OPT columns, in response order: `` dc(`resource.attributes.k8s.pod.name`) ``,
 | Parameters | `window` |
 | Answer rule | `{"rule": "float_abs", "tolerance": 0.01, "note": "rounding of exact halves can differ (half-up vs half-even)"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
 | Mixes | M-Q 5.833% |
 | Dashboards / alerts | D-OPS, alert template (window_only) |
@@ -3958,7 +3844,7 @@ FROM otel_logs WHERE ${t_ch} AND LogType = 'access'
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4045,7 +3931,7 @@ FROM otel_logs WHERE ${t_ch} GROUP BY K8sNamespaceName ORDER BY error_rate DESC 
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4085,7 +3971,7 @@ ClickHouse answer: 1 row; columns `total` (integer), `errors` (integer), `resour
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
 | Mixes | M-Q 5.837% |
 | Dashboards / alerts | D-OPS, alert template (window_only) |
@@ -4112,7 +3998,7 @@ FROM otel_logs WHERE ${t_ch} GROUP BY sev_bucket
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4159,7 +4045,7 @@ OS-OPT answer (matched exactly): 2 rows; columns `cnt` (integer), `sev_bucket` (
 | Parameters | `window` |
 | Answer rule | `{"rule": "sorted_prefix", "key": "@timestamp", "n": 50}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-AA-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4185,7 +4071,7 @@ SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' ORDER BY
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4233,7 +4119,7 @@ OS-OPT answer (matched exactly): 2 rows; columns `@timestamp` (string), `attribu
 | Parameters | `window` |
 | Answer rule | `{"rule": "any_n", "n": 10}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4259,7 +4145,7 @@ SELECT ${q_all} FROM otel_logs WHERE ${t_ch} LIMIT 10
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4309,7 +4195,7 @@ OS-OPT answer (matched exactly): 10 rows; columns `@timestamp` (string), `attrib
 | Parameters | `window` |
 | Answer rule | `{"rule": "any_n", "n": 50, "note": "phrase predicate as in QA2 (D-88)"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4335,7 +4221,7 @@ SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND hasPhrase(lower(Body), 'logtype
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4367,7 +4253,7 @@ Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text withou
 | Parameters | `window` |
 | Answer rule | `{"rule": "any_n", "n": 100, "note": "row_id is not projected: rows are checked against the predicate by (@timestamp, body)"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4393,7 +4279,7 @@ SELECT Timestamp AS `@timestamp`, Body AS body, SeverityText AS severityText FRO
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4437,7 +4323,7 @@ OS-OPT columns, in response order: `@timestamp`, `body`, `severityText`; rows no
 | Parameters | `window`, `os_size_limit` |
 | Answer rule | `{"rule": "sorted_prefix", "key": "@timestamp", "n": "${os_size_limit}", "note": "the only query allowed to return the 10,000-row cap (G-13 exception); the ClickHouse LIMIT equals plugins.query.size_limit read from the domain"}` |
 | Translation | provisional |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
 | Dashboards / alerts | none |
@@ -4463,7 +4349,7 @@ SELECT ${q_all} FROM otel_logs WHERE ${t_ch} ORDER BY Timestamp DESC LIMIT ${os_
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): os_size_limit=`10000`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): os_size_limit=`10000`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4513,7 +4399,7 @@ OS-OPT answer (matched exactly): 9699 rows; columns `@timestamp` (string), `attr
 | Parameters | `window` |
 | Answer rule | `{"rule": "sorted_prefix", "key": "body", "n": 50, "note": "byte-order comparison; generated bodies are ASCII"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4540,7 +4426,7 @@ SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' ORDER BY
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4588,7 +4474,7 @@ OS-OPT answer (matched exactly): 2 rows; columns `@timestamp` (string), `attribu
 | Parameters | `window` |
 | Answer rule | `{"rule": "any_n", "n": 100, "note": "w is also checked per row against the exact extraction"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4615,7 +4501,7 @@ SELECT ${q_all}, extract(Body, '(\\w+)') AS w FROM otel_logs WHERE ${t_ch} AND S
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4663,7 +4549,7 @@ OS-OPT answer (matched exactly): 2 rows; columns `@timestamp` (string), `attribu
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "Java and RE2 \\w are both [A-Za-z0-9_]; every generated body contains a word character"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-AA-01, TC-SER-03, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4691,7 +4577,7 @@ WHERE ${t_ch} AND SeverityText = 'ERROR' GROUP BY w
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4736,7 +4622,7 @@ OS-OPT answer (matched exactly): 1 row; columns `count()` (integer), `w` (string
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "uri and user_agent are extracted but unused in the PPL text; the ClickHouse text omits them; whether OS-OPT prunes them is read from the archived explain plan. The filter is on a value extracted from Body (PPL rex), which the text index on lower(Body) cannot answer, so this text is unchanged by D-88"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-03, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-SER-03, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4766,7 +4652,7 @@ GROUP BY httpstatus, `span(\`@timestamp\`,1m)`
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4805,7 +4691,7 @@ OS-OPT answer (matched exactly): 0 rows; columns `cnt` (null), `` span(`@timesta
 | Parameters | `window` |
 | Answer rule | `{"rule": "distinct", "note": "phrase predicate as in QA2 (D-88)"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-ISO-01, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-ISO-01, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4833,7 +4719,7 @@ WHERE ClusterRegion = 'us-east-1' AND ${t_ch} AND hasPhrase(lower(Body), 'logtyp
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4900,7 +4786,7 @@ WHERE ${t_ch} GROUP BY LOG_LEVEL
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4939,7 +4825,7 @@ ClickHouse answer: 1 row; columns `cnt` (integer), `LOG_LEVEL` (null)
 | Parameters | `window` |
 | Answer rule | `{"rule": "any_n", "n": 100, "distinct": "resource.attributes.k8s.pod.name"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -4965,7 +4851,7 @@ SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' LIMIT 1 
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -5011,7 +4897,7 @@ OS-OPT answer (matched exactly): 1 row; columns `@timestamp` (string), `attribut
 | Parameters | `window` |
 | Answer rule | `{"rule": "any_n", "n": 50, "distinct": "body"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -5038,7 +4924,7 @@ SELECT ${q_all} FROM otel_logs WHERE ${t_ch} LIMIT 1 BY Body LIMIT 50
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -5088,7 +4974,7 @@ OS-OPT answer (matched exactly): 50 rows; columns `@timestamp` (string), `attrib
 | Parameters | `window` |
 | Answer rule | `{"rule": "topn_ties", "key": "pod_total", "compare": ["resource.attributes.k8s.pod.name", "pod_total"], "sample_time": "@timestamp", "sample_t0": "${t0}", "sample_t1": "${t1}", "note": "(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check)"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.143% |
 | Dashboards / alerts | none |
@@ -5124,7 +5010,7 @@ ORDER BY pod_total DESC LIMIT 20
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -5169,7 +5055,7 @@ OS-OPT answer (matched exactly): 0 rows; columns `@timestamp` (null), `attribute
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_set", "note": "PPL like() is case-insensitive on OS-OPT, so ClickHouse matches the lowercase pattern against lower(Body), answered by the text index dictionary scan (D-88); the same rows as Body ILIKE (the pattern has no k, the one ASCII letter ILIKE also matches from a non-ASCII character)"}` |
 | Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
 | Mixes | M-Q 2.141% |
 | Dashboards / alerts | none |
@@ -5196,7 +5082,7 @@ WHERE ${t_ch} AND lower(Body) LIKE '%error%' GROUP BY ServiceName
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -5409,9 +5295,9 @@ SELECT count() AS n, sum(RowId % 1000003) AS s1, sum((RowId * 7919) % 1000003) A
 | Systems | os, ch |
 | In T1 | yes |
 | In a T1 trial | yes |
-| Parameters (plan defaults merged) | `{"targets": {"os": ["logs", "spans", "qlogs"], "ch": ["logs", "spans"]}, "scored_targets": ["logs", "spans"], "exclusive": true}` |
+| Parameters (plan defaults merged) | `{"targets": {"os": ["logs", "spans", "qlogs", "qlogs_tpl"], "ch": ["logs", "spans"]}, "scored_targets": ["logs", "spans"], "exclusive": true}` |
 
-Loads logs, spans, qlogs on OS-OPT and logs, spans on ClickHouse from the tier's canonical Parquet files, one system at a time (`exclusive`), all targets of the system at once from both clients, at the loader setting frozen by the sweep (D-50, D-70). Leftover targets of the same name are dropped first.
+Loads logs, spans, qlogs, qlogs_tpl on OS-OPT and logs, spans on ClickHouse from the tier's canonical Parquet files, one system at a time (`exclusive`), all targets of the system at once from both clients, at the loader setting frozen by the sweep (D-50, D-70). Leftover targets of the same name are dropped first.
 
 OS-OPT: `PUT /<index>` with the mapping file of A.1 plus `index.number_of_shards` (data nodes) and `index.number_of_replicas` (0); then bulk requests of up to 10 MB, `Content-Type: application/x-ndjson`, signed as in B.0. Parquet path: `POST /_bulk?filter_path=errors%2Citems.%2A.status%2Citems.%2A.error.type`, action line `{"index": {"_index": "<index>"}}`; pre-built path (tier M): `POST /<index>/_bulk?filter_path=errors%2Citems.%2A.status%2Citems.%2A.error.type`, action line `{"index":{}}`, bodies streamed from the pre-built set. The number of bulks in flight is the frozen setting, split over the two clients. A 429 is retried with backoff from 1 s doubling to 30 s; items answered 429 are re-sent; no response, 502, 503 or 504 is resolved by the row-id check below, never re-sent blindly (D-69). After the load: `POST /<index>/_refresh`.
 
@@ -5468,7 +5354,7 @@ SELECT count() AS n, sum(RowId % 1000003) AS s1, sum((RowId * 7919) % 1000003) A
 | Systems | os, ch |
 | In T1 | yes |
 | In a T1 trial | yes |
-| Parameters (plan defaults merged) | `{"targets": {"os": ["logs", "spans", "qlogs"], "ch": ["logs", "spans"]}}` |
+| Parameters (plan defaults merged) | `{"targets": {"os": ["logs", "spans", "qlogs", "qlogs_tpl"], "ch": ["logs", "spans"]}}` |
 
 After the load has settled, per target: OS-OPT `GET /_cat/indices/<index>?format=json&bytes=b` (`store.size`, `pri.store.size`; one number per index) and the identity PPL for the row count; ClickHouse:
 
@@ -5492,7 +5378,7 @@ plus the change of the CloudWatch `RemoteStorageUsedSpace` domain metric over th
 | Systems | os, ch |
 | In T1 | yes |
 | In a T1 trial | yes |
-| Parameters (plan defaults merged) | `{"literal_sets": 3, "timeout_s": 120, "invariants": true}` |
+| Parameters (plan defaults merged) | `{"literal_sets": 3, "timeout_s": 120, "invariants": true, "os_variants": ["qlogs_tpl"]}` |
 | Queries | `"all"`: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA11, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB11, QB12, QB13, QB14, QB15, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12 |
 
 Joint unit, both engines. For every query (all 63) and literal sets 0..2 of the round (`val` purpose): the rendered PPL to OS-OPT and the ClickHouse text, then, by rule, the exact reference, the row-count and row-fetch checks and the join right-side count (Appendix B, each query); queries with an OpenSearch SQL variant also send it and compare it with the ClickHouse answer. Timeout 120 s. Every answer is saved (`answers-os.jsonl`, `answers-ch.jsonl`, `answers-ref.jsonl`).
@@ -5547,6 +5433,40 @@ Per query, one at a time, in an order shuffled with a seed derived from the test
 </details>
 
 <details>
+<summary><b>TC-SER-04</b> Serial hot latency</summary>
+
+| Item | Value |
+|---|---|
+| Type / phase | serial / run |
+| Rounds | every round |
+| Systems | ch |
+| In T1 | no |
+| In a T1 trial | no |
+| Parameters (plan defaults merged) | `{"timeout_s": 60, "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "shuffle": true, "ch_settings": {"use_query_condition_cache": 0}}` |
+| Queries | `"all"`: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12 |
+
+Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10). Timeout 60 s; a timeout counts as an error.
+
+</details>
+
+<details>
+<summary><b>TC-SER-05</b> Suite Q on the OS-OPT template layout</summary>
+
+| Item | Value |
+|---|---|
+| Type / phase | serial / run |
+| Rounds | every round |
+| Systems | os |
+| In T1 | no |
+| In a T1 trial | no |
+| Parameters (plan defaults merged) | `{"timeout_s": 60, "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "shuffle": true, "os_qlogs_target": "qlogs_tpl"}` |
+| Queries | `"suite:Q"`: QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15 |
+
+Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10). Timeout 60 s; a timeout counts as an error.
+
+</details>
+
+<details>
 <summary><b>TC-AA-01</b> A/A noise floor</summary>
 
 | Item | Value |
@@ -5590,7 +5510,7 @@ Runs only when G-16 passed (not met on the tested build, D-43). Per query, in a 
 | Systems | os, ch |
 | In T1 | no |
 | In a T1 trial | no |
-| Parameters (plan defaults merged) | `{"query": "S1", "start_rps": 50, "factor": 2, "steps": 7, "warmup_s": 5, "measure_s": 10, "slo_p99_ms": 1000, "max_error_rate": 0.01, "timeout_s": 15, "workers": 1024, "lateness_ms": 5}` |
+| Parameters (plan defaults merged) | `{"query": "S1", "start_rps": 50, "factor": 2, "steps": 7, "warmup_s": 5, "measure_s": 10, "slo_p99_ms": 1000, "max_error_rate": 0.01, "timeout_s": 15, "workers": 1024, "lateness_ms": 5, "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300}` |
 | Queries | `["S1"]`: S1 |
 
 </details>
@@ -5605,7 +5525,7 @@ Runs only when G-16 passed (not met on the tested build, D-43). Per query, in a 
 | Systems | os, ch |
 | In T1 | yes |
 | In a T1 trial | no |
-| Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "mix": "M-SRE"}` |
+| Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-SRE"}` |
 | Queries | `"mix:M-SRE"`: S1, S2, S3, S5, S6, S9, S10, S11, S12 |
 
 Open-loop Poisson arrivals over mix M-SRE (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence. Capacity estimate = 64 workers / weighted TC-SER-01 hot median; steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; up to 256 concurrent requests; timeout 30 s. If no step meets the SLO, lower steps (half the rate) are added, up to 6, then two bisection steps; the knee step is repeated 3 times in total. Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
@@ -5624,7 +5544,7 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 | Systems | os, ch |
 | In T1 | yes |
 | In a T1 trial | no |
-| Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "mix": "M-APM"}` |
+| Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-APM"}` |
 | Queries | `"mix:M-APM"`: A1, A2, A3, A4, A6, A8, A9, A12 |
 
 Open-loop Poisson arrivals over mix M-APM (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence. Capacity estimate = 64 workers / weighted TC-SER-01 hot median; steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; up to 256 concurrent requests; timeout 30 s. If no step meets the SLO, lower steps (half the rate) are added, up to 6, then two bisection steps; the knee step is repeated 3 times in total. Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
@@ -5643,7 +5563,7 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 | Systems | os, ch |
 | In T1 | yes |
 | In a T1 trial | no |
-| Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "mix": "M-MIX"}` |
+| Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-MIX"}` |
 | Queries | `"mix:M-MIX"`: S1, S2, S3, S5, S6, S9, S10, S11, S12, A1, A2, A3, A4, A6, A8, A9, A12, L4, L12 |
 
 Open-loop Poisson arrivals over mix M-MIX (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence. Capacity estimate = 64 workers / weighted TC-SER-01 hot median; steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; up to 256 concurrent requests; timeout 30 s. If no step meets the SLO, lower steps (half the rate) are added, up to 6, then two bisection steps; the knee step is repeated 3 times in total. Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
@@ -5662,7 +5582,7 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 | Systems | os, ch |
 | In T1 | yes |
 | In a T1 trial | no |
-| Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "mix": "M-Q"}` |
+| Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-Q"}` |
 | Queries | `"mix:M-Q"`: QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15 |
 
 Open-loop Poisson arrivals over mix M-Q (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence. Capacity estimate = 64 workers / weighted TC-SER-01 hot median; steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; up to 256 concurrent requests; timeout 30 s. If no step meets the SLO, lower steps (half the rate) are added, up to 6, then two bisection steps; the knee step is repeated 3 times in total. Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
@@ -6015,7 +5935,7 @@ From `plans/throughput.yaml`:
 | Item | Value |
 |---|---|
 | Type | sweep_ingest |
-| Parameters | `{"mix": "M-MIX", "levels": [25, 50, 75], "ingest_from": "TC-ING-01", "capacity_from": "TC-CON-03", "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "warmup_s": 60, "measure_s": 180, "knee_repeats": 3, "lead_s": 120, "ingest_tolerance": 0.05, "timeout_s": 30, "workers": 256, "lateness_ms": 5}` |
+| Parameters | `{"mix": "M-MIX", "levels": [25, 50, 75], "ingest_from": "TC-ING-01", "capacity_from": "TC-CON-03", "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "warmup_s": 60, "measure_s": 180, "knee_repeats": 3, "lead_s": 120, "ingest_tolerance": 0.05, "timeout_s": 30, "workers": 256, "lateness_ms": 5, "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300}` |
 | Queries | `"mix:M-MIX"` |
 
 </details>
@@ -6046,7 +5966,7 @@ From `plans/throughput.yaml`:
 | Item | Value |
 |---|---|
 | Type | hold |
-| Parameters | `{"of": ["TC-CON-01", "TC-CON-02", "TC-CON-03", "TC-CON-04", "TC-CON-05@50"], "rate_from": "TC-CON-01", "hold_s": 1200, "window_s": 300, "warmup_s": 60, "step_downs": 2, "lead_s": 120, "timeout_s": 30, "workers": 256, "lateness_ms": 5}` |
+| Parameters | `{"of": ["TC-CON-01", "TC-CON-02", "TC-CON-03", "TC-CON-04", "TC-CON-05@50"], "rate_from": "TC-CON-01", "hold_s": 1200, "window_s": 300, "warmup_s": 60, "step_downs": 2, "lead_s": 120, "timeout_s": 30, "workers": 256, "lateness_ms": 5, "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300}` |
 | Queries | `["mix:M-SRE", "mix:M-APM", "mix:M-MIX", "mix:M-Q"]` |
 
 </details>
@@ -6075,7 +5995,7 @@ From `plans/throughput.yaml`:
 | Item | Value |
 |---|---|
 | Type | peak |
-| Parameters | `{"of": ["TC-CON-01", "TC-CON-02", "TC-CON-03", "TC-CON-04"], "rate_from": "TC-CON-01", "from_pct": 150, "step_pct": 25, "max_steps": 4, "warmup_s": 60, "measure_s": 180, "timeout_s": 30, "workers": 1024, "lateness_ms": 5}` |
+| Parameters | `{"of": ["TC-CON-01", "TC-CON-02", "TC-CON-03", "TC-CON-04"], "rate_from": "TC-CON-01", "from_pct": 150, "step_pct": 25, "max_steps": 4, "warmup_s": 60, "measure_s": 180, "timeout_s": 30, "workers": 1024, "lateness_ms": 5, "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300}` |
 | Queries | `["mix:M-SRE", "mix:M-APM", "mix:M-MIX", "mix:M-Q"]` |
 
 </details>
