@@ -78,9 +78,9 @@ Probe ids S1-S8, A1-A7, L1-L6 (the pilot probe set) keep their meaning; where a 
 
 | Topic | Pilot result (E4) | Catalog form |
 |---|---|---|
-| `like` | PPL `like()` is case-insensitive on OS-OPT | ClickHouse uses `ILIKE` (L6) |
-| Full-text term | `match()` (standard analyzer, lowercasing) equals ClickHouse `hasTokenCaseInsensitive` for terms delimited by characters both split on | S3, S12 |
-| Phrase | `match_phrase()` equals ClickHouse `positionCaseInsensitive() > 0` for single-space phrases | S4 |
+| `like` | PPL `like()` is case-insensitive on OS-OPT | ClickHouse matches the lowercased pattern against `lower(Body)` (`ILIKE` until D-88) (L6, QB15) |
+| Full-text term | `match()` (standard analyzer, lowercasing) equals ClickHouse `hasTokenCaseInsensitive` for terms delimited by characters both split on | `hasToken(lower(Body), lower(term))`, the same rows, answered by the text index (D-88) (S3, S12) |
+| Phrase | `match_phrase()` equals ClickHouse `positionCaseInsensitive() > 0` for single-space phrases | `hasPhrase(lower(Body), phrase)`, the same rows, the text index narrowing them (D-88) (S4) |
 | Ties at a cut-off | sorting by count then by the text value still gave different top-N sets on text keys (L5) | text keys sort by count, then by `min(row_id)` of the group, a number both engines compute identically (S7, A11); ASCII keyword keys sort by count, then by name (S1, L2, L9); L5 uses the count form, which has no cut-off |
 | Joins | PPL `join left = a right = b ON ... [ subsearch ]` works and equalled ClickHouse on tier S (A5, A7); the right side is capped at `plugins.ppl.join.subsearch_maxout` (50,000 on the tested build) without an error | ClickHouse joins the shard-local right side (D-16); the right-side row count is checked per literal set (D-35, gate G-13) |
 | Percentiles | `percentile`, `percentile_approx`, `p99` and SQL `PERCENTILE` return the same approximate values | `percentile` on OS-OPT, `quantile` on ClickHouse, both checked against an exact reference (section 3) |
@@ -137,7 +137,7 @@ Two suite Q forms need care on ClickHouse:
 
 | Form | ClickHouse text | Why |
 |---|---|---|
-| `match_phrase(body, 'logtype=ws:access')`, `match_phrase(body, '"level":"ERROR"')` | `positionCaseInsensitive()` on the literal | the generator writes these token sequences only in that literal form (invariants I-2, I-3), so phrase and substring agree; G-17 checks it on the loaded data |
+| `match_phrase(body, 'logtype=ws:access')`, `match_phrase(body, '"level":"ERROR"')` | `hasPhrase(lower(Body), 'logtype=ws:access')` (QA2, QB3, QB10; D-88); `positionCaseInsensitive()` on the literal inside `countIf` (QA11, not timed, D-47) | the generator writes these token sequences only in that literal form (invariants I-2, I-3), so phrase and substring agree; G-17 checks it on the loaded data |
 | `dedup` + `head`, `eventstats` + `dedup` | `LIMIT 1 BY`; `GROUP BY` with `argMin(tuple(...), RowId)` | one arbitrary row per key is what both texts ask for; `argMin` keeps the row consistent without a window function over every row |
 
 ## 3. Answer-equivalence rules
@@ -172,9 +172,11 @@ reason, and counted in TC-CAP-01.
 
 **Text-search equivalence.** Planted terms and phrases are `[a-z0-9]+` tokens that do not occur in the seed
 vocabulary, delimited by spaces or punctuation that the OpenSearch standard analyzer and ClickHouse token functions both
-split on. OS-OPT `match`/`match_phrase` lowercase the text, so ClickHouse uses the case-insensitive functions
-(`hasTokenCaseInsensitive`, `positionCaseInsensitive`, `ILIKE`). TC-VAL-01 checks every term, phrase and fragment in
-the pools.
+split on. OS-OPT `match`/`match_phrase` lowercase the text, so ClickHouse matches lowercased needles against `lower(Body)`,
+the expression of its text index (`hasToken`, `hasPhrase`, `LIKE`; D-88). Before D-88 the texts used `hasTokenCaseInsensitive`,
+`positionCaseInsensitive` and `ILIKE` on `Body`, which no index answers; the new texts return the same answers for every
+pool value and window offset on tier S. TC-VAL-01 checks every term, phrase and fragment in the pools, and G-19 checks
+before timed units that the text index answers them.
 
 ## 4. Mixes for concurrency tests
 
@@ -210,7 +212,7 @@ The throughput post-plan (D-71) uses the same mixes and arrival rule. TC-CON-05 
 | DSL queries | not supported by OS-OPT (PPL and SQL only) |
 | ClickBench queries | web-analytics workload on its own dataset; all data here is generated (D-13) |
 | Metrics (OTel metrics) | not in personas' first-line workflows; optional later |
-| Queries or tables using non-GA ClickHouse features (e.g. a text index if it is not `Production` tier in 26.10) | results must describe supported configurations (G-11); the pilot tables and query settings use only `Production`-tier settings (pilot E7) |
+| Queries or tables using non-GA ClickHouse features (e.g. the Experimental `support_phrase_search` option of the text index) | results must describe supported configurations (G-11); the tables and query settings use only `Production`-tier settings (pilot E7; the text index is generally available since 26.2 and needs no setting, D-88) |
 | Exact percentile and distinct functions as timed queries | no exact variant was found on OS-OPT (pilot E4); timing exact functions on one side only would compare different work |
 | PPL `lookup`, `timechart`, SQL `MINUS`, `FILTER (WHERE ...)` | fail on OS-OPT as tested (pilot E4); listed in TC-CAP-01 |
 
@@ -260,7 +262,7 @@ than names and the timestamp text form (section 4 of [data-generation.md](data-g
 | `log_attributes` | `map<string, string ('log_attributes')>` | `flat_object` | `LogAttributes Map(LowCardinality(String), String)` | all log record attributes |
 
 - OS-OPT index settings: `index.sort.field` = `["service_name", "timestamp"]`; `index.sort.order` = `["asc", "desc"]`; `index.parquet.bloom_filter_enabled.field` = `["trace_id"]`; `index.parquet.bloom_filter_enabled.value` = `[true]`. At creation the loader adds `index.number_of_shards` = the number of data nodes and `index.number_of_replicas` = the topology's replica count (0 in the headline topology); `dynamic` is `strict`.
-- ClickHouse: `ENGINE = MergeTree`, `PARTITION BY toDate(Timestamp)`, `ORDER BY (ServiceName, toDateTime(Timestamp), Timestamp)`, `SETTINGS index_granularity = 8192`; skip indexes: `idx_trace_id TraceId TYPE bloom_filter(0.001) GRANULARITY 1`; `idx_res_attr_key mapKeys(ResourceAttributes) TYPE bloom_filter(0.01) GRANULARITY 1`; `idx_log_attr_key mapKeys(LogAttributes) TYPE bloom_filter(0.01) GRANULARITY 1`; `idx_body Body TYPE tokenbf_v1(32768, 3, 0) GRANULARITY 8`. Created as `<db>.otel_logs_local` on every node plus a `Distributed` table over it, sharded by `cityHash64(TraceId)`.
+- ClickHouse: `ENGINE = MergeTree`, `PARTITION BY toDate(Timestamp)`, `ORDER BY (ServiceName, toDateTime(Timestamp), Timestamp)`, `SETTINGS index_granularity = 8192`; skip indexes: `idx_trace_id TraceId TYPE text(tokenizer = 'array')`; `idx_res_attr_key mapKeys(ResourceAttributes) TYPE text(tokenizer = 'array')`; `idx_res_attr_value mapValues(ResourceAttributes) TYPE text(tokenizer = 'array')`; `idx_log_attr_key mapKeys(LogAttributes) TYPE text(tokenizer = 'array')`; `idx_log_attr_value mapValues(LogAttributes) TYPE text(tokenizer = 'array')`; `idx_lower_body lower(Body) TYPE text(tokenizer = 'splitByNonAlpha')`. Created as `<db>.otel_logs_local` on every node plus a `Distributed` table over it, sharded by `cityHash64(TraceId)`.
 
 #### Spans: `obench-spans-index.json` (OS-OPT) and `otel_spans.sql` (ClickHouse)
 
@@ -286,13 +288,13 @@ than names and the timestamp text form (section 4 of [data-generation.md](data-g
 | `http_route` | `string` | `keyword` | `HttpRoute LowCardinality(Nullable(String))` | http.route of the span; null when the span has no route |
 | `http_status_code` | `int32` | `integer` | `HttpStatusCode Nullable(Int32)` | HTTP response status code; null when not an HTTP span |
 | `scope_name` | `string` | `keyword` | `ScopeName String` | instrumentation scope name |
-| `scope_version` | `string` | `keyword` | `ScopeVersion LowCardinality(String)` | instrumentation scope version |
+| `scope_version` | `string` | `keyword` | `ScopeVersion String` | instrumentation scope version |
 | `resource_attributes` | `map<string, string ('resource_attributes')>` | `flat_object` | `ResourceAttributes Map(LowCardinality(String), String)` | all resource attributes |
 | `span_attributes` | `map<string, string ('span_attributes')>` | `flat_object` | `SpanAttributes Map(LowCardinality(String), String)` | all span attributes |
 | `events` | `list<element: struct<time: timestamp[ns, tz=UTC], name: s...` | `nested {time date_nanos, name keyword, attributes flat_object}` | `Events Array(Tuple(time DateTime64(9, 'UTC'), name String, attributes Map(String, String)))` | span events (time, name, attributes) |
 
 - OS-OPT index settings: `index.sort.field` = `["service_name", "timestamp"]`; `index.sort.order` = `["asc", "desc"]`; `index.parquet.bloom_filter_enabled.field` = `["trace_id"]`; `index.parquet.bloom_filter_enabled.value` = `[true]`. At creation the loader adds `index.number_of_shards` = the number of data nodes and `index.number_of_replicas` = the topology's replica count (0 in the headline topology); `dynamic` is `strict`.
-- ClickHouse: `ENGINE = MergeTree`, `PARTITION BY toDate(Timestamp)`, `ORDER BY (ServiceName, SpanName, toDateTime(Timestamp))`, `SETTINGS index_granularity = 8192`; skip indexes: `idx_trace_id TraceId TYPE bloom_filter(0.001) GRANULARITY 1`; `idx_res_attr_key mapKeys(ResourceAttributes) TYPE bloom_filter(0.01) GRANULARITY 1`; `idx_span_attr_key mapKeys(SpanAttributes) TYPE bloom_filter(0.01) GRANULARITY 1`; `idx_duration Duration TYPE minmax GRANULARITY 1`. Created as `<db>.otel_spans_local` on every node plus a `Distributed` table over it, sharded by `cityHash64(TraceId)`.
+- ClickHouse: `ENGINE = MergeTree`, `PARTITION BY toDate(Timestamp)`, `ORDER BY (ServiceName, SpanName, toDateTime(Timestamp))`, `SETTINGS index_granularity = 8192`; skip indexes: `idx_trace_id TraceId TYPE bloom_filter(0.001) GRANULARITY 1`; `idx_res_attr_key mapKeys(ResourceAttributes) TYPE bloom_filter(0.01) GRANULARITY 1`; `idx_res_attr_value mapValues(ResourceAttributes) TYPE bloom_filter(0.01) GRANULARITY 1`; `idx_span_attr_key mapKeys(SpanAttributes) TYPE bloom_filter(0.01) GRANULARITY 1`; `idx_span_attr_value mapValues(SpanAttributes) TYPE bloom_filter(0.01) GRANULARITY 1`; `idx_duration Duration TYPE minmax GRANULARITY 1`. Created as `<db>.otel_spans_local` on every node plus a `Distributed` table over it, sharded by `cityHash64(TraceId)`.
 
 #### Suite Q logs: `obench-qlogs-index.json` (OS-OPT only)
 

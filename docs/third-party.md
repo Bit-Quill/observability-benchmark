@@ -12,7 +12,7 @@ versions are pinned in lock files when the harness lands.
 | `clickhouse-client` (from the same release) | same | Apache-2.0 | admin commands on CH hosts | no |
 | OpenTelemetry Demo (Astronomy Shop) incl. its Locust load generator config | 3.1.0 | Apache-2.0 | seed capture only | no |
 | OpenTelemetry Collector Contrib (collector image, `file` exporter) | as shipped with the Demo | Apache-2.0 | seed capture | no |
-| OpenTelemetry Collector ClickHouse exporter table layout | contrib release matching the Demo | Apache-2.0 | CH T0 schema is derived from its DDL (attribution in NOTICE) | derived DDL |
+| OpenTelemetry Collector ClickHouse exporter table layout | opentelemetry-collector-contrib v0.159.0 (the release Demo 3.1.0 ships), `exporter/clickhouseexporter/internal/sqltemplates/logs_table.sql` and `traces_table.sql`, the ClickHouse >= 26.2 form (D-88) | Apache-2.0 | CH T0 schema is derived from its DDL (attribution in NOTICE) | derived DDL |
 | AWS OTel index templates for the Optimized engine | Developer Guide, read 2026-11-06 | AWS documentation | OS T0 schema derived from them | derived JSON |
 | Locust | as pinned by the Demo | MIT | load generator in the Demo | no |
 | Python | 3.12 | PSF-2.0 | harness, generator | no |
