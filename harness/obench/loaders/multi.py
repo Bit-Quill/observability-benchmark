@@ -141,6 +141,7 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
     from ..env import names
     from .ch_insert import AmbiguousInsertError, insert_settings, insert_sql, resolve_insert
     h = ChHttp(env)
+    h.size_pool(max(1, conc))               # one pooled connection per insert thread and node
     db = names(env)["ch_database"]
     lock = threading.Lock()
     abort = threading.Event()

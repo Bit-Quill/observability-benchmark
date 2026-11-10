@@ -22,6 +22,7 @@ import os
 from html import escape
 
 from . import chlayout, charts, panel, viz
+from .campaign_tests import QLAYOUT_NOTE
 from .html import CSS, table
 
 
@@ -383,7 +384,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     srows.append(["all", _f(o["geomean"]), _f(o["spread"]), ", ".join(_f(x) for x in o["per_stack"])])
     secs.append(("across", "Latency across rounds", '<p class="note">OS-OPT/CH hot latency ratio per suite: the '
                  'geometric mean of the per-round (one stack each) suite ratios; above 1: CH lower latency. Spread = '
-                 'largest / smallest per-round ratio (1.00 = identical rounds).</p>'
+                 'largest / smallest per-round ratio (1.00 = identical rounds).</p>' + QLAYOUT_NOTE
                  + viz.suites(runs, mg) + table(["suite", "OS-OPT/CH geomean", "between-round spread", "per round"], srows)
                  + "<h3>Ingest</h3>" + ('<p class="note">CH: %s.</p>' % escape(chlayout.load_label()) if any(
                      r.get("ch_layout_previous") for r in runs) else "") + table(["system", "mean rows/s", "spread", "per round"], [
@@ -404,7 +405,8 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     if tput:
         secs.append(("throughput", "Throughput: TC-CON-04 knee, hold and peak (D-80 reruns)",
                      ('<p class="note">Rerun on each round\'s loaded data with the knee target below; the round\'s '
-                      'earlier attempts are kept, labelled superseded.</p>') + table(
+                      'earlier attempts are kept, labelled superseded.</p>') + QLAYOUT_NOTE.replace(
+                         "Suite Q (QA*, QB*)", "The M-Q mix (suite Q queries)") + table(
                          ["run", "round", "system", "unit status", "knee target p99 ms", "knee req/s", "knee step",
                           "first saturated", "saturation", "2 s secondary (not scored)", "hold", "peak req/s (OK)",
                           "peak stop"],

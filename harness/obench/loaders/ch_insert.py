@@ -158,6 +158,7 @@ class ChLoader:
         h = ChHttp(env)
         db = names(env)["ch_database"]
         procs = int(env.get("loader", {}).get("ch_procs", 3))
+        h.size_pool(procs)                  # one pooled connection per insert thread and node
 
         def one(i_f):
             i, f = i_f

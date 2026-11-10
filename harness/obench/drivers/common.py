@@ -389,6 +389,11 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
     slot = []                          # the wait for a free in-flight slot after the wake-up (0 when one was free)
     inflight = [0, 0]
     gate = threading.BoundedSemaphore(max(1, workers))     # in-flight cap (sending, not waiting)
+    size = getattr(be, "size_pool", None)
+    if size is not None:
+        # one pooled connection per in-flight slot and closed stream: a request beyond the client's pool would open
+        # a new connection (TCP + TLS) inside its timed window
+        size(max(1, workers) + len(streams))
     # preparation cost, measured on the first requests (prepared now and used later, nothing is sent twice)
     pre = {}
     t_m = time.perf_counter()

@@ -194,9 +194,14 @@ def sec_serial(us, rounds, data):
     data["TC-SER-01"] = js
     return ('<p class="note">Hot latency per query: p50 / p90 / p99 in ms of each round (one stack each). A p99 of '
             'fewer than %d samples is close to the largest sample and is labelled with its n. The OS-OPT/CH ratio '
-            'per query and its merge are in <a href="#queries">Latency per query</a>.</p>' % SMALL_N
+            'per query and its merge are in <a href="#queries">Latency per query</a>.</p>%s' % (SMALL_N, QLAYOUT_NOTE)
             + viz.serial(js, rounds, _qkey) + table(["query", "system"] + ["%s p50 / p90 / p99 ms" % c for c in _round_cols(rounds)]
                     + ["geomean p50 ms", "spread p50", "errors"], rows))
+
+
+QLAYOUT_NOTE = ('<p class="note">Suite Q (QA*, QB*) runs on unequal layouts: OS-OPT on the query set\'s own mapping '
+                '(no index sort, no low_cardinality), CH on the sorted otel_logs table it uses for every suite '
+                '(<!--x:layout:Q=why the layouts differ-->).</p>')
 
 
 def _qkey(q):
@@ -238,14 +243,38 @@ def sec_ingest(us, rounds, data):
             _f(d[r].get("rows_per_s"), 0), _f(d[r].get("rows"), 0), _f(d[r].get("seconds"), 0),
             "pass" if d[r].get("identity") and all(bool(x) for x in (d[r].get("identity") or {}).values())
             else "fail") if r in d else "-" for r in rounds] + [_f(mean(rates), 0), _f(spread(rates), 2)])
+        tim = {}
         for r in sorted(d):
             for t, v in sorted((d[r].get("targets") or {}).items()):
+                tq, ts = _timing(v, "time_to_queryable_s", "note"), _timing(v, "time_to_settled_s", "settled_note")
+                if "time_to_queryable_s" in v or "time_to_settled_s" in v:
+                    tim.setdefault(str(r), {})[t] = {"time_to_queryable_s": v.get("time_to_queryable_s"),
+                                                     "time_to_settled_s": v.get("time_to_settled_s"),
+                                                     "note": v.get("settled_note") or v.get("note")}
                 tr.append([NAME[s], r, escape(t), _f(v.get("rows"), 0), _f(v.get("rows_per_s"), 0),
-                           _f(v.get("mb_per_s")), _f(v.get("time_to_queryable_s")), _f(v.get("errors"), 0),
+                           _f(v.get("mb_per_s")), escape(tq), escape(ts), _f(v.get("errors"), 0),
                            _f(v.get("rejected"), 0)])
+        js[s]["timings"] = tim or NOT_MEASURED
     data["TC-ING-01"] = js
     return (viz.ingest(js) + table(["system"] + _round_cols(rounds) + ["mean rows/s", "spread"], rows) + "<h4>Per target</h4>"
-            + table(["system", "round", "target", "rows", "rows/s", "MB/s", "queryable s", "errors", "429"], tr))
+            + '<p class="note">Time to queryable: from the last acknowledged write until the row count equals the '
+              'manifest (OS-OPT before the forced refresh). Time to settled: until no merge runs on the target and its '
+              'segment (OS-OPT) or part (CH) count is stable over two polls, read while the next unit waits for '
+              'background merges.</p>'
+            + table(["system", "round", "target", "rows", "rows/s", "MB/s", "time to queryable s", "time to settled s",
+                     "errors", "429"], tr))
+
+
+NOT_MEASURED = "not measured in this campaign"
+
+
+def _timing(v: dict, key: str, note_key: str) -> str:
+    """A TC-ING-01 time of one target: the seconds, the reason it has none, or "not measured" (older records)."""
+    if key not in v:
+        return NOT_MEASURED
+    if v.get(key) is None:
+        return str(v.get(note_key) or "not measured")
+    return _f(v.get(key))
 
 
 def sec_storage(us, rounds, data):
@@ -300,13 +329,21 @@ def sec_cal(us, rounds, data):
         p50 = [(d[r].get("noop") or {}).get("p50") for r in rounds if r in d]
         js[s] = {"rounds": {str(r): {k: (d[r].get("noop") or {}).get(k) for k in ("p50", "p90", "p99", "n")} | {
             "agree": d[r].get("agree")} for r in d}, "geomean_p50": geo(p50), "spread": spread(p50)}
-        rows.append([NAME[s]] + ["%s / %s ms (n=%s); cross-check %s" % (
+        for r in d:
+            if d[r].get("noop_fresh"):
+                js[s]["rounds"][str(r)]["fresh"] = {k: (d[r]["noop_fresh"] or {}).get(k) for k in ("p50", "p99", "n")}
+                js[s]["rounds"][str(r)]["fresh_connect_p50"] = (d[r].get("noop_fresh_connect") or {}).get("p50")
+        rows.append([NAME[s]] + ["%s / %s ms (n=%s); %s; cross-check %s" % (
             _f((d[r].get("noop") or {}).get("p50"), 2), _f((d[r].get("noop") or {}).get("p99"), 2),
-            (d[r].get("noop") or {}).get("n"), "agrees" if d[r].get("agree") else "differs") if r in d else "-"
-            for r in rounds] + [_f(geo(p50), 2), _f(spread(p50), 2)])
+            (d[r].get("noop") or {}).get("n"), ("new connection %s / %s ms (n=%s, connect p50 %s ms)" % (
+                _f(d[r]["noop_fresh"].get("p50"), 2), _f(d[r]["noop_fresh"].get("p99"), 2), d[r]["noop_fresh"].get("n"),
+                _f((d[r].get("noop_fresh_connect") or {}).get("p50"), 2)) if d[r].get("noop_fresh")
+                else "new connection: " + NOT_MEASURED), "agrees" if d[r].get("agree") else "differs")
+            if r in d else "-" for r in rounds] + [_f(geo(p50), 2), _f(spread(p50), 2)])
     data["TC-CAL-01"] = js
-    return ('<p class="note">No-op round trip (p50 / p99) and the cross-check of driver timing against an '
-            'independent client: the floor under every latency in this report.</p>'
+    return ('<p class="note">No-op round trip (p50 / p99) on a pooled connection, the same no-op on a new connection '
+            '(TCP connect and TLS handshake: the cost a request pays when it opens a connection) and the cross-check '
+            'of driver timing against an independent client: the floor under every latency in this report.</p>'
             + table(["system"] + _round_cols(rounds) + ["geomean p50 ms", "spread"], rows))
 
 
@@ -633,6 +670,10 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
             body = sec_val(tid, us, rr, data)
         else:
             body = sec_generic(tid, us, rr, data)
+        if tid != "TC-SER-01" and any("M-Q" in json.dumps(u.get("params") or {}, default=str) or "TC-CON-04" in (
+                (u.get("params") or {}).get("of") or []) for u in us):
+            body = QLAYOUT_NOTE.replace("Suite Q (QA*, QB*)", "The M-Q mix (suite Q queries)" if all(
+                (u.get("params") or {}).get("mix") == "M-Q" for u in us) else "Its M-Q part (suite Q queries)") + body
         miss = [r for r in rounds if r not in rr]
         blocks.append((tid, '<h4 class="tst" id="test-%s">%s: %s</h4><!--xb:%s-->%s%s' % (
             escape(tid), _tlink(tid), escape(title), escape(tid), ('<p class="note">Not run in round %s (plan: %s).</p>' % (
@@ -745,6 +786,7 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
          'for sizes and ingest; spread = largest / smallest round value (1.00 = identical rounds).</p>'
          + grouped(blocks)),
     ]
+    conns = connections(current)
     tail = [
         ("gates", "Validity gates per unit", '<p class="note">The current attempt of every unit: %s. A unit that '
          'failed a blocking gate is invalid and is not scored; the gates it failed are named.</p>' % escape(
@@ -759,7 +801,8 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
            'each unit; green: done, red: invalid or failed, yellow: other (skipped, partial). An outlined cell was '
            're-derived offline, with its rule and the verdict recorded at run time beside it.</p>'
          + viz.validity(current, ran, _tlink)
-         + table(["round", "test", "system", "run", "attempt", "status", "gates failed"], grows)),
+         + table(["round", "test", "system", "run", "attempt", "status", "gates failed"], grows)
+         + conn_html(conns)),
         ("cost", "Cost and price-performance", '<p class="note">On-demand list prices from each stack\'s environment '
          'file; hours from the first unit start to the last unit end of the round, its post-plans and validation '
          'run included; $/h = OS-OPT domain + ClickHouse nodes + clients. Ingest $ per 1B rows = system $/h / 3,600 '
@@ -776,7 +819,7 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
          + table(["test", "title", "reason"], [[escape(x["test"]), escape(x["title"]), escape(x["reason"])]
                                                for x in nr])),
     ]
-    data_out = {"tests_ran": ran, "per_test": data, "round_reports": reports, "not_run": nr,
+    data_out = {"tests_ran": ran, "per_test": data, "round_reports": reports, "not_run": nr, "connections": conns,
                 "gates": {"counts": counts, "units": [dict({k: u[k] for k in ("round", "test", "system", "run",
                                                                             "status", "current", "gates_failed")},
                                                             **({"engine_status": u["engine_status"],
@@ -799,6 +842,57 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
             "groups": groups_of(blocks),
             "context": {"current": current, "plans": plans, "roles": roles, "titles": titles, "methods": methods,
                         "superseded": superseded}}
+
+
+def connections(current: list) -> dict:
+    """New connections inside the timed window over the current open-loop units (obench.connstats): measured where
+    the records carry the connection telemetry, else the pool-rule model, labelled."""
+    from .. import connstats
+    from ..gates import OPEN_LOOP
+    units = []
+    for u in current:
+        if u.get("type") not in OPEN_LOOP or u.get("system") not in SYS or not u.get("dir"):
+            continue
+        env = _rj(os.path.join(os.path.dirname(os.path.dirname(u["dir"])), "env.redacted.json"), {}) or {}
+        units.append({"run": u["run"], "unit": u["unit"], "test": u["test"], "system": u["system"], "dir": u["dir"],
+                      "hosts": len((env.get("ch") or {}).get("hosts") or []) or 3})
+    out = connstats.summarize(units)
+    model = any("model" in (v.get("source") or "") for v in out["systems"].values())
+    if model:
+        out["model"] = ("pool-rule model over the recorded request start and end times: 10 pooled connections per "
+                        "host per driver process (OS-OPT 1 endpoint, CH one pool per node); server-side idle closes "
+                        "not modelled; the handshake cost was not measured in this campaign")
+    return out
+
+
+CONN_TEXT = ("A driver process keeps a pool of connections per host; a request that finds no idle pooled connection "
+             "opens a new one (TCP connect and TLS handshake) inside its timed window. Shown beside the G-06 client "
+             "check, not a gate: the share of measured requests (warm-up excluded) that opened a connection.")
+
+
+def conn_html(c: dict) -> str:
+    if not (c or {}).get("systems"):
+        return ""
+    head = ('<h3 id="connections">New connections in the timed window (beside G-06, not a gate)</h3><p class="note">%s'
+            '%s</p>' % (escape(CONN_TEXT), (" <b>Model, not measured:</b> these records carry no connection "
+                                             "telemetry; the shares are a %s." % escape(c["model"]))
+                        if c.get("model") else " Measured per request (connection telemetry)."))
+    rows = []
+    for s in SYS:
+        v = c["systems"].get(s)
+        if not v:
+            continue
+        rows.append([NAME[s], "<b>all open-loop tests</b>", v["requests"], v["new"], _f(v["new_pct"], 2),
+                     escape(v["source"])])
+        for t, x in v["tests"].items():
+            rows.append([NAME[s], _tlink(t), x["requests"], x["new"], _f(x["new_pct"], 2), ""])
+    worst = [[NAME[s], escape(w["unit"]), escape(w["run"]), escape(w["step"]), w["requests"], _f(w["new_pct"], 2),
+              _f(w.get("connect_p50_ms"), 2), _f(w.get("connect_p99_ms"), 2)]
+             for s in SYS for w in (c["systems"].get(s) or {}).get("worst_steps") or []]
+    return (head + table(["system", "test", "measured requests", "opened a connection", "% opened", "source"], rows)
+            + "<h4>Steps with the largest share</h4>" + table(
+                ["system", "unit", "run", "step", "measured requests", "% opened", "connect p50 ms", "connect p99 ms"],
+                worst))
 
 
 def grouped(blocks) -> str:

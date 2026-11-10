@@ -293,13 +293,19 @@ class OsLoader:
         with get_context("spawn").Pool(min(procs, max(1, len(jobs)))) as pool:
             res = pool.map(_bulk_file, jobs, chunksize=1)
         wall = time.monotonic() - t0
+        t_ack = time.time()
         from ..tuning import os_after_load
         os_after_load(env, idx, o)
-        rc, rj = o.json("POST", f"/{idx}/_refresh", timeout_s=600)
+        from ..drivers.ingest import queryable
+        sig = "logs" if target == "qlogs" else shape
+        whole = len(files) == sum(1 for f in (dataset_manifest or {}).get("files", []) if f.get("signal") == sig)
+        q = (queryable(env, "os", {"manifest": dataset_manifest}, {target: t_ack}).get(target) or {}) if whole else {}
+        rc, rj = o.json("POST", f"/{idx}/_refresh", timeout_s=600)   # after the natural refresh was measured
         tot = {k: sum(r[k] for r in res) for k in ("docs", "bulks", "retries_429", "other_retries",
                                                      "item_retries_429", "item_errors")}
         tot["ambiguous"] = sum(len(r.get("ambiguous") or []) for r in res)
         out = {"system": "os", "target": target, "index": idx, "files": len(files), "procs": procs, "totals": tot,
+               "last_ack_wall": t_ack, **q,
                "bulk_bytes_max": max([r["bulk_bytes_max"] for r in res] or [0]), "wall_s": round(wall, 3),
                "refresh": {"status": rc, "shards": rj.get("_shards") if isinstance(rj, dict) else None},
                "per_file": res}
