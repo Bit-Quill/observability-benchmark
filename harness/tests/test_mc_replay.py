@@ -347,6 +347,46 @@ def test_full_reports_copied_redacted_indexed_newest_first(tmp_path):
     assert not list((tmp_path / "out").rglob("evil.js"))
 
 
+def test_full_reports_kept_from_own_copy_when_source_is_unreadable(tmp_path):
+    """A report published before stays published after a restart when its source bucket can no longer be read."""
+    b, h, fx = quick_home(tmp_path, strip_status_parts=True)
+    st = json.loads((h / "state" / "campaign-state.json").read_text())
+    job = st["jobs"]["quick"]
+    job["phase"], job["run_started"], job["previous_runs"] = "done", "2026-11-08T03:17:36Z", []
+    for p in job["parts"].values():
+        p["state"] = "ended"
+        p["report_s3"] = "s3://obench-data-000000000000/runs/x/conductor/%s/report/index.html" % p["conductor_run"]
+    (h / "state" / "campaign-state.json").write_text(json.dumps(st))
+    objs = {}
+    for p in job["parts"].values():
+        k = p["report_s3"][5:].partition("/")[2].rsplit("/", 1)[0] + "/"
+        objs[("obench-data-000000000000", k + "index.html")] = b"<html>group report</html>"
+        objs[("obench-data-000000000000", k + "report.json")] = b"{}"
+    fake = FakeS3R(objs)
+    first = P.Publisher(str(b), None, str(tmp_path / "out"))
+    first.session = lambda acct: type("S", (), {"client": lambda s, name: fake})()
+    stt, status = first.engine_files()
+    camp = {}
+    assert not first.publish_full_reports(camp, stt, status)
+    groups = sum(len(t["groups"]) for t in camp["report_runs"][0]["tiers"].values())
+
+    def gone(acct):
+        raise PermissionError("AccessDenied: role can no longer be assumed")
+
+    again = P.Publisher(str(b), None, str(tmp_path / "out"))      # a restart: no memory of what was published
+    again.session = gone
+    camp2 = {}
+    assert not again.publish_full_reports(camp2, stt, status)
+    assert sum(len(t["groups"]) for t in camp2["report_runs"][0]["tiers"].values()) == groups
+    assert (camp2.get("report_status") or {}).get("state") != "failed"
+
+    (tmp_path / "out2").mkdir()
+    fresh = P.Publisher(str(b), None, str(tmp_path / "out2"))     # nothing published before: still an error
+    fresh.session = gone
+    errs = fresh.publish_full_reports({}, stt, status)
+    assert errs and all("PermissionError" in e for e in errs)
+
+
 def report_state(tmp_path, ended_n, ago_s, archived=True, published=True, engine=None):
     b, h, fx = quick_home(tmp_path)
     st = json.loads((h / "state" / "campaign-state.json").read_text())
