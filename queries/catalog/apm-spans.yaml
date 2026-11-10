@@ -83,7 +83,7 @@ queries:
     equivalence: {rule: exact_ordered, key: row_id}
 
   - id: A4
-    title: Slowest 100 root spans of an endpoint, last 24 hours
+    title: Slowest 100 requests of an endpoint, last 24 hours
     intent: Find example slow requests.
     window: 24h
     selectivity: low
@@ -92,14 +92,14 @@ queries:
     probe: A4 (probe filters on service and span name; same sort and tie key)
     ppl: |
       source=${os_spans}
-      | where parent_span_id = '' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
+      | where service_name = 'frontend' and span_kind = 'Server' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
       | sort - duration_ns, row_id
       | head 100
       | fields row_id, timestamp, trace_id, duration_ns, status_code
     clickhouse_sql: |
       SELECT RowId AS row_id, Timestamp AS timestamp, TraceId AS trace_id, Duration AS duration_ns, StatusCode AS status_code
       FROM otel_spans
-      WHERE ParentSpanId = '' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       ORDER BY Duration DESC, RowId LIMIT 100
     equivalence: {rule: exact_ordered, key: row_id}
 
@@ -162,9 +162,9 @@ queries:
     equivalence: {rule: exact_set_keys, keys: [service_version], metrics: {calls: exact, errors: exact}, note: "the rate errors / calls is computed by the client, because ClickHouse `/` always returns a float and PPL integer-division semantics were not probed"}
 
   - id: A7
-    title: Error logs joined to root spans of the same trace, by endpoint, last hour
-    intent: Logs-to-traces correlation. Which endpoints have traces with error logs.
-    window: 1h
+    title: Error logs inside checkout requests, by service, one hour
+    intent: Logs-to-traces correlation. Which services log errors inside the traces of checkout requests.
+    window: 1h-inc
     selectivity: medium
     params: [window]
     translation: provisional
@@ -173,25 +173,25 @@ queries:
       source=${os_logs}
       | where severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}' and trace_id != ''
       | join left = l right = s ON l.trace_id = s.trace_id
-          [ source=${os_spans} | where parent_span_id = '' and isnotnull(http_route)
-              and timestamp >= '${t0_m5}' and timestamp < '${t1}' ]
-      | stats count() as error_logs, distinct_count(l.trace_id) as traces by s.http_route
-      | sort - error_logs, s.http_route
+          [ source=${os_spans} | where service_name = 'frontend' and span_kind = 'Server'
+              and http_route = '/api/checkout' and timestamp >= '${t0_m5}' and timestamp < '${t1}' ]
+      | stats count() as error_logs, distinct_count(l.trace_id) as traces by l.service_name
+      | sort - error_logs, l.service_name
     clickhouse_sql: |
-      SELECT s.HttpRoute AS `s.http_route`, count() AS error_logs, uniq(l.TraceId) AS traces
+      SELECT l.ServiceName AS `l.service_name`, count() AS error_logs, uniq(l.TraceId) AS traces
       FROM otel_logs AS l
-      INNER JOIN (SELECT TraceId, HttpRoute FROM otel_spans_local
-                  WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL
+      INNER JOIN (SELECT TraceId FROM otel_spans_local
+                  WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/checkout'
                     AND Timestamp >= '${t0_m5}' AND Timestamp < '${t1}') AS s
         ON l.TraceId = s.TraceId
       WHERE l.SeverityNumber >= 17 AND l.Timestamp >= '${t0}' AND l.Timestamp < '${t1}' AND l.TraceId != ''
-      GROUP BY `s.http_route` ORDER BY error_logs DESC, `s.http_route`
+      GROUP BY `l.service_name` ORDER BY error_logs DESC, `l.service_name`
     equivalence:
       rule: exact_set_keys
-      keys: [s.http_route]
+      keys: [l.service_name]
       metrics: {error_logs: exact, traces: distinct}
-      join_right_count: "SELECT count() FROM otel_spans WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL AND Timestamp >= '${t0_m5}' AND Timestamp < '${t1}'"
-    notes: "the right side starts 5 minutes before the log window so traces whose root started earlier are found; right-side row count must stay below plugins.ppl.join.subsearch_maxout (D-35)"
+      join_right_count: "SELECT count() FROM otel_spans WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/checkout' AND Timestamp >= '${t0_m5}' AND Timestamp < '${t1}'"
+    notes: "the right side starts 5 minutes before the log window so traces whose request started earlier are found; right-side row count must stay below plugins.ppl.join.subsearch_maxout (D-35). D-98: the earlier form joined root spans with a route (2 health-check routes whose traces never carry error logs) and was empty in every window; error logs inside checkout traces exist during the scripted incidents (payment error burst, cart bad release), so the window rotates over the hours that contain them (window 1h-inc). One route keeps the right side under the join limit at tier M."
 
   - id: A8
     title: Span count by kind and service, last hour
@@ -225,14 +225,14 @@ queries:
     probe: none (not probed; numeric where on a columnar long field, S2 bucket form)
     ppl: |
       source=${os_spans}
-      | where parent_span_id = '' and http_route = '${route}' and duration_ns > ${slow_ns}
+      | where service_name = 'frontend' and span_kind = 'Server' and http_route = '${route}' and duration_ns > ${slow_ns}
           and timestamp >= '${t0}' and timestamp < '${t1}'
       | stats count() as slow by span(timestamp, 1m) as minute
       | sort minute
     clickhouse_sql: |
       SELECT toStartOfMinute(Timestamp) AS minute, count() AS slow
       FROM otel_spans
-      WHERE ParentSpanId = '' AND HttpRoute = '${route}' AND Duration > ${slow_ns}
+      WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}' AND Duration > ${slow_ns}
         AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       GROUP BY minute ORDER BY minute
     equivalence: {rule: exact_ordered}
@@ -263,19 +263,19 @@ queries:
     intent: Exception overview.
     window: 24h
     selectivity: low
-    params: [window, service]
+    params: [window, err_span_service]
     translation: provisional
     probe: none (not probed; S7 form on the spans index)
     ppl: |
       source=${os_spans}
-      | where service_name = '${service}' and status_code = 'Error' and timestamp >= '${t0}' and timestamp < '${t1}'
+      | where service_name = '${err_span_service}' and status_code = 'Error' and timestamp >= '${t0}' and timestamp < '${t1}'
       | stats count() as n, min(row_id) as first_row by status_message
       | sort - n, first_row
       | head 10
     clickhouse_sql: |
       SELECT StatusMessage AS status_message, count() AS n, min(RowId) AS first_row
       FROM otel_spans
-      WHERE ServiceName = '${service}' AND StatusCode = 'Error' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      WHERE ServiceName = '${err_span_service}' AND StatusCode = 'Error' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       GROUP BY status_message ORDER BY n DESC, first_row LIMIT 10
     equivalence: {rule: exact_ordered, key: first_row}
 
