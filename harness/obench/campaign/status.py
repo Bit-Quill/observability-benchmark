@@ -228,6 +228,21 @@ def eta(view, js, now, dep_etas, measured=None, slot=None):
     if view["kind"] == "tune" and not start:
         start = _ts((js.get("prep") or {}).get("started"))
     if start and (ph in ("running", "trials", "archiving") or view["kind"] == "adopt"):
+        pst = _ts((js.get("post") or {}).get("started"))
+        if pst and not (js.get("post") or {}).get("ended") and post:
+            # the job's post-plan runs now: its conductor's units are the post-plan's, so its progress is measured
+            # from the post-plan's start, and only what follows it (a secondary post-plan) is added
+            sec = float(view.get("secondary_h") or 0.0) * 3600
+            pp = max(0.0, post - sec)
+            t, basis = pst + pp, "post-plan estimate from its start (%s + %s)" % (_fmt(pst)[0], _h(pp))
+            n, d = c.get("units") or 0, c.get("units_done") or 0
+            if n and d and d / n >= 0.5:
+                el = now - pst
+                proj = now + max(0.0, el / (d / n) - el)
+                # half the post-plan's units are done: the measured projection replaces the estimate
+                t, basis = proj, "post-plan measured: %d of %d units done in %s, extrapolated" % (d, n, _h(el))
+            t = max(t, now)
+            return t + sec, basis + ((", + %s %s secondary" % (_h(sec), view.get("secondary_rule"))) if sec else "")
         base = start + est
         t, basis = base, "plan estimate from run start (%s + %s)" % (_fmt(start)[0], _h(est))
         n, d = c.get("units") or 0, c.get("units_done") or 0
