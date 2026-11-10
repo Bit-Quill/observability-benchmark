@@ -582,7 +582,7 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
     ran = list(dict.fromkeys([t for t in (list(full) + list(mine)) if any(u["test"] == t for u in current)]
                              + [u["test"] for u in current]))
     data = {}
-    blocks, panels = [], []
+    blocks, panels, titles, methods = [], [], {}, {}
     secs = {"TC-SER-01": sec_serial, "TC-SER-02": sec_first, "TC-ING-01": sec_ingest, "TC-STO-01": sec_storage,
             "SAT-PROBE": sec_probe, "TC-CAL-01": sec_cal, "COMPAT": sec_compat, "TC-CAP-01": sec_cap}
     for tid in ran:
@@ -611,10 +611,12 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
         else:
             body = sec_generic(tid, us, rr, data)
         miss = [r for r in rounds if r not in rr]
-        blocks.append('<h3 id="test-%s">%s: %s</h3>%s%s' % (
+        blocks.append((tid, '<h4 class="tst" id="test-%s">%s: %s</h4>%s%s' % (
             escape(tid), _tlink(tid), escape(title), ('<p class="note">Not run in round %s (plan: %s).</p>' % (
                 ", ".join(str(x) for x in miss), escape(str((mine.get(tid) or {}).get("rounds") or "per plan")))
-                if miss else ""), body))
+                if miss else ""), body)))
+        titles[tid] = title
+        methods[tid] = (method or {}).get(us[0]["type"] if us else "")
         panels.append(_panel(tid, title, us, purpose.get(tid), (method or {}).get(us[0]["type"] if us else ""),
                              mains))
     # round reports
@@ -711,7 +713,7 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
          'attempt of each unit; click a test name for what it does, why, its pass rule and how it ran. Merged: '
          'geometric mean for latencies and rates, mean for sizes and ingest; spread = largest / smallest round '
          'value (1.00 = identical stacks).</p><p class="note">%s</p>' % " ".join(
-             '<a href="#test-%s">%s</a>' % (escape(t), escape(t)) for t in ran) + "".join(blocks)),
+             '<a href="#test-%s">%s</a>' % (escape(t), escape(t)) for t in ran) + grouped(blocks)),
     ]
     tail = [
         ("gates", "Validity gates per unit", '<p class="note">The current attempt of every unit: %s. A unit that '
@@ -759,8 +761,31 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                                   for u in current if u.get("rederived")],
                 "cost": cost, "superseded": [{k: x.get(k) for k in ("round", "unit", "run", "status", "by", "why")}
                                              for x in superseded]}
+    plans = {r["id"]: str((r["lock"].get("plan") or {}).get("name") or "") for r in mains + sibs + posts + vals}
+    roles = {r["id"]: ROLE.get(role_of(owner(r) or r["id"], r["id"]), role_of(owner(r) or r["id"], r["id"]))
+             for r in mains + sibs + posts + vals}
     return {"head": secs_out, "tail": tail, "panels": "".join(panels), "data": rounded(data_out), "superseded": superseded,
-            "superseded_html": superseded_tput(superseded)}
+            "superseded_html": superseded_tput(superseded),
+            "context": {"current": current, "plans": plans, "roles": roles, "titles": titles, "methods": methods}}
+
+
+def grouped(blocks) -> str:
+    """The test blocks under their test group's heading (obench.report.explain.GROUPS), groups in that order and
+    tests in run order inside a group; the heading opens the group's explanation (<!--x:...--> markers, replaced
+    by the explainer)."""
+    from .explain import GROUPS, group_of
+    order = [g[0] for g in GROUPS] + ["other"]
+    titles = dict((g[0], g[1]) for g in GROUPS)
+    out = []
+    for g in order:
+        mine = [h for t, h in blocks if group_of(t) == g]
+        if mine:
+            out.append('<h3 class="grp" id="grp-%s"><!--x:grp:%s=%s--></h3>' % (g, g, escape(titles.get(g, "Other tests")))
+                       + "".join(mine))
+    return ('<p class="note xgroups">Groups: %s; query suites: %s; %s.</p>' % (
+        ", ".join("<!--x:grp:%s=%s-->" % (g, escape(titles[g])) for g in order if g in titles and g != "mixes"),
+        ", ".join("<!--x:suite:%s=%s-->" % (s, s) for s in ("S", "A", "L", "Q")),
+        "<!--x:grp:mixes=query mixes-->") + "".join(out))
 
 
 def rounded(x):

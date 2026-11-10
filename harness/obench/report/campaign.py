@@ -284,7 +284,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     secs.append(("stacks", "Scored rounds, one stack each", '<p class="note">Ratio below 1: OS-OPT lower latency. '
                  'Each row is one T0 round on its own fresh stack; "code tree" is the client code each round ran '
                  '(rounds that started after a change run the later tree, D-85).</p>' + table(head, _stack_rows(runs))))
-    srows = [[su, _f(v["geomean"]), _f(v["spread"]), ", ".join(_f(x) for x in v["per_stack"])]
+    srows = [["<!--x:suite:%s=%s-->" % (su, su), _f(v["geomean"]), _f(v["spread"]), ", ".join(_f(x) for x in v["per_stack"])]
              for su, v in mg["suites"].items()]
     o = mg["overall"]
     srows.append(["all", _f(o["geomean"]), _f(o["spread"]), ", ".join(_f(x) for x in o["per_stack"])])
@@ -299,7 +299,9 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     qrows = [[q + ((' <span class="note">(CH: %s)</span>' % escape(chlayout.label(q))) if prev and chlayout.label(q)
                    else ""), _f(v["geomean"]), _f(v["spread"]), v["n"], ", ".join(_f(x) for x in v["per_stack"])]
              for q, v in mg["queries"].items()]
-    secs.append(("queries", "Per query across stacks", viz.ratios(mg["queries"], campaign_tests._qkey) + table(["query", "geomean ratio", "spread", "stacks",
+    secs.append(("queries", "Per query across stacks", '<p class="note">Suites: %s. Each query id opens its '
+                 'texts on both systems, its answer check and its latency per round.</p>' % ", ".join(
+                     "<!--x:suite:%s=%s-->" % (su, su) for su in mg["suites"]) + viz.ratios(mg["queries"], campaign_tests._qkey) + table(["query", "geomean ratio", "spread", "stacks",
                                                               "per stack"], qrows)))
     secs += ct["head"]
     if tput:
@@ -345,19 +347,33 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
         secs.append(("rehearsal", "Rehearsal (not scored)", '<p class="note">Full-size rehearsal round on the first '
                      'stack, before the loader setting was frozen. Shown for reference only; not part of any number '
                      'above.</p>' + table(head, _stack_rows([reh]))))
+    doc = {"runs": [{k: v for k, v in r.items() if k != "per_query"} for r in runs], "merged": mg,
+           "throughput": tput, "answers": ans, "notes": dict(notes), "tests": ct["data"],
+           "ch_layout": {"previous": prev, "labels": {q: chlayout.label(q) for q in mg["queries"] if chlayout.label(q)}
+                         if prev else {}},
+           "rehearsal": {k: v for k, v in reh.items() if k != "per_query"} if reh else None}
+    txt = json.dumps(doc, indent=1, default=str)
+    # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below
+    from . import explain
+    from ..catalog import REPO_ROOT
+    ex = explain.Explainer(REPO_ROOT, json.loads(txt), ct["context"])
+    group_of_sec = {"validity": "validity", "gates": "validity", "cost": "cost", "mmix": "throughput",
+                    "throughput": "throughput", "across": "serial", "queries": "serial"}
+    body = ex.linkify("".join('<h2 id="%s">%s%s</h2>%s' % (a, escape(t), (
+        ' <span class="note grpref">group: <!--x:grp:%s=%s--></span>' % (group_of_sec[a], escape(dict(
+            (g[0], g[1]) for g in explain.GROUPS)[group_of_sec[a]])) if a in group_of_sec else ""), h)
+        for a, t, h in secs))
+    title_html = ex.linkify(escape(name))
+    secs.append(("explanations", "Explanations", ex.appendix()))
+    body += '<h2 id="explanations">Explanations</h2>%s' % secs[-1][2]
     toc = "".join('<a href="#%s">%s</a>' % (a, escape(t)) for a, t, _ in secs)
-    body = "".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in secs)
     html = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>%s</title><style>%s</style></head>'
             '<body><header class="top"><h1>Campaign report: %s</h1><div class="sub">%d scored stacks</div></header>'
-            '<div class="layout"><nav class="toc">%s</nav><main>%s<div class="qpanels">%s</div></main></div></body>'
-            '</html>' % (escape(name), CSS + charts.CSS, escape(name), len(runs), toc, body, ct["panels"]))
+            '<div class="layout"><nav class="toc">%s</nav><main>%s</main></div></body>'
+            '</html>' % (escape(name), CSS + charts.CSS + explain.CSS, title_html, len(runs), toc, body))
     os.makedirs(out_dir, exist_ok=True)
     p = os.path.join(out_dir, "index.html")
     open(p, "w").write(html)
-    json.dump({"runs": [{k: v for k, v in r.items() if k != "per_query"} for r in runs], "merged": mg,
-               "throughput": tput, "answers": ans, "notes": dict(notes), "tests": ct["data"],
-               "ch_layout": {"previous": prev, "labels": {q: chlayout.label(q) for q in mg["queries"] if chlayout.label(q)}
-                             if prev else {}},
-               "rehearsal": {k: v for k, v in reh.items() if k != "per_query"} if reh else None},
-              open(os.path.join(out_dir, "campaign-report.json"), "w"), indent=1, default=str)
+    with open(os.path.join(out_dir, "campaign-report.json"), "w") as f:
+        f.write(txt)
     return p

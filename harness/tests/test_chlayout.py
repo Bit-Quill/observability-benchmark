@@ -2,6 +2,7 @@
 """D-88: reports label the CH results of runs that ran the previous ClickHouse layout; no number changes."""
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -49,7 +50,7 @@ def test_previous_layout_is_labelled_and_numbers_unchanged(runs):
 
 def test_merged_report_labels_previous_rounds(runs, tmp_path):
     p = build_campaign([str(runs / "prev")], str(tmp_path / "m"), name="t")
-    h = Path(p).read_text()
+    h = re.sub(r"<[^>]+>", "", re.sub(r'<a class="xa"[^>]*>.*?</a>', "", Path(p).read_text()))  # ids are triggers
     d = json.loads((tmp_path / "m" / "campaign-report.json").read_text())
     assert d["ch_layout"]["previous"] and d["notes"]["D-88"] == chlayout.NOTE and FULL in h
     p2 = build_campaign([str(runs / "cur")], str(tmp_path / "c"), name="t")
