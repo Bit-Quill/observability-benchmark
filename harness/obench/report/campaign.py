@@ -331,7 +331,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     with open(os.path.join(out_dir, "rederive-offline.json"), "w") as f:
         json.dump(ov, f, indent=1, sort_keys=True, default=str)
     head = ["stack", "run", "round", "overall OS-OPT/CH [CI]", "OS-OPT ingest rows/s", "CH ingest rows/s",
-            "loader setting", "OS service software", "invalid units", "code tree"]
+            "loader setting", "OS service software", "invalid units (round report)", "code tree"]
     secs = [("glance", "At a glance", "<!--glance-->")]
     secs.append(("stacks", "Scored rounds, one stack each", '<p class="note">Ratio above 1: CH lower latency. '
                  'Each row is one T0 round on its own fresh stack; "code tree" is the client code each round ran '

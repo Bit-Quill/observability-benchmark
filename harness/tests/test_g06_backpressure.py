@@ -4,6 +4,7 @@ wait for a free slot is system backpressure, kept as saturation evidence (gates,
 stats, report)."""
 import json
 import os
+import re
 from pathlib import Path
 
 import pyarrow as pa
@@ -147,6 +148,7 @@ def test_report_shows_the_g06_rule_and_backpressure_steps(bp_run, tmp_path):
           plan_path=QUICK)
     out = build(md, str(tmp_path / "rep"))
     html = Path(out).read_text() if os.path.isfile(out) else (Path(out) / "index.html").read_text()
+    html = re.sub(r'<a class="xref[^"]*" href="#[^"]*">([^<]*)</a>', r"\1", html)          # ids are links to their explanations
     assert "Validity gate G-06 and the backpressure rule" in html and "Backpressure rule (D-76)" in html
     assert "Steps with the in-flight cap full (G-06, D-76)" in html
     assert html.count("cap full: system backpressure") >= 2       # drill-in rows and the saturation reason
