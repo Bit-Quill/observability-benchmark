@@ -129,6 +129,10 @@ def test_offline_rederivation_keeps_other_gates_and_writes_nothing_in_the_run(tm
                                                              "changed": True}}}
     rec = rederive_g06.rederive([str(run)], base=base)["units"]["run/r1-TC-CON-05-ch"]
     assert rec["status"] == "done" and rec["rules"] == ["H-30", "D-89"] and rec["tag"] == "re-derived (H-30, D-89)"
+    base["units"]["run/r1-TC-CON-05-ch"]["changed"] = False        # H-30 did not change it: only D-89 is named
+    base["units"]["run/r1-TC-CON-05-ch"]["d77"] = []
+    rec = rederive_g06.rederive([str(run)], base=base)["units"]["run/r1-TC-CON-05-ch"]
+    assert rec["rules"] == ["D-89"]
 
 
 def test_mission_control_reads_the_combined_overlay_with_its_rule_label(tmp_path):

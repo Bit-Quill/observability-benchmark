@@ -118,7 +118,8 @@ def rederive(run_dirs: list, base: dict | None = None) -> dict:
                 status = "invalid"
             else:
                 status = "done"
-            rules = (prev.get("rules") or []) + [x for x in curj["rules"] if x not in (prev.get("rules") or [])]
+            base_rules = (prev.get("rules") or []) if prev.get("changed") else []
+            rules = base_rules + [x for x in curj["rules"] if x not in base_rules]
             rec = dict(prev, run=rid, unit=u, test=att.get("test"), system=att.get("system"), round=att.get("round"),
                        attempt=cur, engine_status=att.get("status"), status=status, d77=d77 or [],
                        g06=curj["g06"], engine_g06=curj["engine_g06"], gates_failed=curj["gates_failed"],
