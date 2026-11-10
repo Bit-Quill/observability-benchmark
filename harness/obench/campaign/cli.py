@@ -23,6 +23,12 @@ def main(argv=None) -> int:
     g.add_argument("--bindings", required=True)
     g.add_argument("name")
     g.add_argument("--reason", default="", help="text stored with the signal (shown for hold-<job>@<tag>)")
+    rr = sub.add_parser("rerun", help="rerun failed units of a halted job on its loaded data, then resume it")
+    rr.add_argument("--bindings", required=True)
+    rr.add_argument("job")
+    rr.add_argument("units", help="comma-separated units, e.g. r2-TC-DSH-01-os,r2-TC-DSH-01-ch")
+    rr.add_argument("--reason", required=True, help="why (kept with the replaced attempts)")
+    rr.add_argument("--tag", default=None, help="signal tag (default: the current UTC time)")
     p = sub.add_parser("plan")
     p.add_argument("--spec", required=True)
     a = ap.parse_args(argv)
@@ -50,6 +56,23 @@ def main(argv=None) -> int:
         d.mkdir(parents=True, exist_ok=True)
         (d / a.name).write_text(a.reason)
         print(json.dumps({"signal": a.name, "path": str(d / a.name)}))
+        return 0
+    if a.cmd == "rerun":
+        import re
+        import time
+        units = [u.strip() for u in a.units.split(",") if u.strip()]
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$", a.job) or not units or not all(
+                re.match(r"^r\d+-[A-Z][A-Z0-9-]*-(os|ch|both)$", u) for u in units):
+            sys.stderr.write("obench campaign rerun: give a job id and units like r1-TC-MIX-01-os\n")
+            return 2
+        tag = a.tag or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+        d = home / "signals"
+        d.mkdir(parents=True, exist_ok=True)
+        name = "rerun-%s@%s" % (a.job, tag)
+        tmp = d / (".%s.tmp" % name)
+        tmp.write_text(json.dumps({"units": units, "reason": a.reason[:300]}))
+        tmp.replace(d / name)
+        print(json.dumps({"signal": name, "path": str(d / name), "units": units}))
         return 0
     return 2
 
