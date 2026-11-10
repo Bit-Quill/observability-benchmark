@@ -36,7 +36,8 @@ D77_TEXT = ("Every throughput test (SAT-PROBE, TC-CON-01..05, TC-PEAK-01) ramps 
             "one per 150 req/s over both clients. A unit FAILS when the client becomes the limit first (scheduling lag "
             "p99 >= 5 ms with slots free, or client CPU >= 70%), when the ramp reaches its cap (12 extra steps, 90 "
             "minutes, or the rate the driver processes can offer), or when the verdict is anything but saturated. "
-            "TC-HOLD-01 holds at a knee and fails when that knee failed. A failed unit keeps its measurements and is "
+            "TC-HOLD-01 holds at a knee and fails when that knee failed; a hold whose source sweep has no knee is not "
+            "applicable and does not fail the unit (D-90). A failed unit keeps its measurements and is "
             "listed with its reason; it is not scored.")
 D79_TEXT = ("Knee search (D-79). A sweep (TC-CON-01..05) climbs its planned steps (percent of the capacity estimate "
             "from the serial medians) and stops after 2 saturated steps in a row. When the lowest planned step is "

@@ -2,7 +2,7 @@
 """Re-derive the G-06 verdict of open-loop units offline from their saved records (D-85, D-87, D-89); no request
 runs and nothing in the run folders changes.
 
-    python -m obench.rederive_g06 --out OVERLAY.json [--base H30_OVERLAY.json] RUN_DIR [RUN_DIR ...]
+    python -m obench.rederive_g06 --out OVERLAY.json [--base H30_OVERLAY.json | --d77] RUN_DIR [RUN_DIR ...]
 
 Every attempt of every open-loop unit whose G-06 failed at run time is judged again with the current gate
 (obench.gates.g06): the client CPU of the unit's own clients (D-85), a dashboard refresh burst judged by its first
@@ -11,7 +11,8 @@ ingest senders' measured CPU (D-89). The other gates stay as recorded. The unit'
 current attempt: done when no blocking gate fails any more and the result is not a failure; a D-77 failure stays
 unless the H-30 overlay given with --base re-derived it. The overlay records the engine's status beside the
 re-derived one with the rules that changed it; a reader shows the re-derived status with that label. Records of the
-base overlay are carried over, so one file holds every offline verdict."""
+base overlay are carried over, so one file holds every offline verdict; with --d77 the base is re-derived from the
+run folders by this code (obench.rederive_d77: H-30, and D-90 for the holds), as the merged report does."""
 from __future__ import annotations
 
 import argparse
@@ -25,7 +26,10 @@ from .gates import OPEN_LOOP
 
 RULES = {"D-85": "G-06 judges the CPU of the clients the unit used",
          "D-87": "G-06 judges each dashboard refresh burst by its first send",
-         "D-89": "G-06 judges the query driver's CPU: the client host's CPU minus the ingest senders' measured CPU"}
+         "D-89": "G-06 judges the query driver's CPU: the client host's CPU minus the ingest senders' measured CPU",
+         "D-90": "a hold whose source sweep has no knee is not applicable and does not fail the unit; a hold "
+                 "inherits its source sweep's re-derived verdict; a hold held below its knee is judged by the windows "
+                 "of the step above it"}
 BAD_RESULT = ("error", "fail", "blocked")
 
 
@@ -141,12 +145,21 @@ def main(argv=None):
     ap.add_argument("runs", nargs="+")
     ap.add_argument("--out", required=True, help="overlay file to write (never inside a run folder)")
     ap.add_argument("--base", help="the H-30 overlay whose records are carried over")
+    ap.add_argument("--d77", action="store_true",
+                    help="re-derive the D-77 verdicts (H-30, D-90) from the run folders with this code first and carry "
+                         "those records over instead of --base (one overlay with every rule, as the merged report "
+                         "builds it)")
     a = ap.parse_args(argv)
     out = os.path.abspath(a.out)
     for d in a.runs:
         if out.startswith(os.path.abspath(d).rstrip("/") + "/"):
             sys.exit("refusing to write the overlay inside a run folder: %s" % out)
-    ov = rederive(a.runs, _rj(a.base) if a.base else None)
+    if a.d77:
+        from . import rederive_d77
+        base = rederive_d77.rederive(a.runs)
+    else:
+        base = _rj(a.base) if a.base else None
+    ov = rederive(a.runs, base)
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     tmp = out + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:

@@ -77,9 +77,33 @@ def _judge(test_type, res, system, sources):
             sat = dict(inh, label=inh.get("label", "") + " (from the source sweep)", inherited=True)
         if not sat["saturated"] and sat.get("step_above") is None and isinstance(sw.get("peak"), dict):
             sat = saturation.peak_verdict(sw, rs, lim) or sat
+        sat = saturation.hold_window_verdict(sw, sat, lim)
         sw["saturation"] = sat
         sw.setdefault("reading", {})["scored"] = bool(sat["saturated"])
     return r, notes
+
+
+def _holds(old: dict, new: dict) -> tuple:
+    """(per-hold summary, rules) of a hold unit: what each hold shows now and which rule changed it (D-90: a hold
+    with no knee in its source sweep is not applicable, a hold held below its knee is judged by the windows of the
+    step above; H-30: the source sweep's verdict was re-derived)."""
+    out, rules = {}, []
+    for spec, h in (new.get("holds") or {}).items():
+        o = (old.get("holds") or {}).get(spec) or {}
+        if saturation.hold_na(h):
+            out[spec] = {"verdict": saturation.HOLD_NA, "engine": "no knee to hold (%s)" % h.get("skipped")}
+            rules.append("D-90")
+            continue
+        sat, osat = h.get("saturation") or {}, o.get("saturation") or {}
+        if sat.get("rule") == "hold window (D-90)":
+            rules.append("D-90")
+        if bool((h.get("saturation_inherit") or {}).get("saturated")) != bool(
+                (o.get("saturation_inherit") or {}).get("saturated")):
+            rules.append("H-30")
+        out[spec] = {"verdict": h.get("label") or h.get("skipped"), "saturation": sat.get("label"),
+                     "engine_saturation": osat.get("label"), "scored": (h.get("reading") or {}).get("scored"),
+                     "source_saturated": (h.get("saturation_inherit") or {}).get("saturated")}
+    return out, list(dict.fromkeys(rules))
 
 
 def rederive(run_dirs: list) -> dict:
@@ -122,6 +146,14 @@ def rederive(run_dirs: list) -> dict:
                    "knee_rps": (new.get("reading") or {}).get("max_rate_at_slo"),
                    "slo_p99_ms": new.get("slo_p99_ms"), "notes": notes,
                    "changed": new_status != status or old_fail != new_fail}
+            if man["type"] == "hold":
+                rec["holds"], hr = _holds(res, new)
+                rec["notes"] = notes + ["hold %s: %s" % (k, v["verdict"]) for k, v in rec["holds"].items()
+                                        if v["verdict"] == saturation.HOLD_NA]
+                rec["rules"] = hr or ["H-30"]
+            else:
+                rec["rules"] = ["H-30"]
+            rec["tag"] = "re-derived (%s)" % ", ".join(rec["rules"])
             out["units"]["%s/%s" % (rid, u)] = rec
             if rec["changed"]:
                 out["changed"].append("%s/%s" % (rid, u))

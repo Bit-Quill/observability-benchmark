@@ -20,7 +20,7 @@ import math
 
 import numpy as np
 
-from .. import backends, stats
+from .. import backends, saturation, stats
 from .load import NeedInput, _knee, _lower_of, _mix, _one_step, _stream, knee_reading, ramp, sweep_core
 
 
@@ -269,7 +269,8 @@ def run_hold(ctx) -> dict:
             slo = float(kt["knee_p99_ms"])          # D-80: judged against the target its knee was found at
         knee = _hold_rate(r)
         if not knee:
-            holds[spec] = {"skipped": "%s has no knee" % spec, "mix": mix}
+            holds[spec] = {"skipped": "%s has no knee" % spec, "mix": mix, "na": True,   # D-90: nothing to hold
+                           "label": "%s: %s has no knee" % (saturation.HOLD_NA, spec)}
             continue
         attempts, sustained = [], None
         rate = knee
