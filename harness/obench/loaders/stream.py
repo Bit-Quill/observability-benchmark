@@ -13,6 +13,7 @@ OS-OPT writes `_bulk` NDJSON; ClickHouse writes `INSERT ... FORMAT JSONEachRow` 
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -25,19 +26,34 @@ PROC_ID_SPAN = 10**10           # each sender process writes its own row-id rang
 PER_PROC_ROWS_S = {"os": 2000.0, "ch": 4000.0}
 MAX_PROCS = 48
 INFLIGHT = 4                    # bulks in flight per sender
+CPU_LOG_S = 10.0                # senders log their CPU seconds this often (D-89)
 
 
 def _child(env, system, files, rows_per_s, batch_s, first_id, stop_ev, stats_path):
-    """Sender process: the same loop as the in-process sender, stopped by an mp.Event; stats go to a JSON file."""
+    """Sender process: the same loop as the in-process sender, stopped by an mp.Event; stats go to a JSON file. Its
+    CPU seconds are logged every CPU_LOG_S at aligned times, so a reader can subtract the senders' CPU from the client
+    host's CPU sample by sample (D-89)."""
     import resource
     st = Stream(env, system, source_files=files, batch_s=batch_s)
     st._next_id = first_id
     st._stop = stop_ev
     t0 = time.monotonic()
+    cpu_log = []
+
+    def sample():
+        while True:
+            nxt = (int(time.time() / CPU_LOG_S) + 1) * CPU_LOG_S
+            if stop_ev.wait(max(0.0, nxt - time.time())):
+                break
+            ru_ = resource.getrusage(resource.RUSAGE_SELF)
+            cpu_log.append([nxt, round(ru_.ru_utime + ru_.ru_stime, 3)])
+    th = threading.Thread(target=sample, daemon=True)
+    th.start()
     st._loop(rows_per_s)
     ru = resource.getrusage(resource.RUSAGE_SELF)
     st.stats["cpu_s"] = round(ru.ru_utime + ru.ru_stime, 2)
     st.stats["wall_s"] = round(time.monotonic() - t0, 2)
+    st.stats["cpu_log"] = cpu_log
     Path(stats_path).write_text(json.dumps({k: v for k, v in st.stats.items() if k != "markers"}))
 
 
@@ -204,6 +220,8 @@ class Stream:
             self._th.join(timeout=30)
         if getattr(self, "_procs", None):
             self._mp_stop.set()
+            merged = {}
+            seen = {}
             for pr, sp in self._procs:
                 pr.join(timeout=90)
                 try:
@@ -211,6 +229,9 @@ class Stream:
                     Path(sp).unlink()
                 except (OSError, ValueError):
                     child = {"error": "stream process ended without stats (exit code %s)" % pr.exitcode}
+                for t, c in child.get("cpu_log") or []:
+                    merged[t] = merged.get(t, 0.0) + float(c)
+                    seen[t] = seen.get(t, 0) + 1
                 for k in ("batches", "rows", "errors", "rejected", "late_batches"):
                     self.stats[k] += int(child.get(k) or 0)
                 for k in ("batch_ms", "log", "took_ms", "slot_wait_ms", "build_ms"):
@@ -221,6 +242,9 @@ class Stream:
                     self.stats["error"] = child["error"]
             self.stats["log"].sort()
             self.stats["procs"] = len(self._procs)
+            # the senders' summed CPU seconds at the times every child logged
+            n = len(self._procs)
+            self.stats["cpu_log"] = sorted([t, round(c, 3)] for t, c in merged.items() if seen.get(t) == n)
         bm = sorted(self.stats["batch_ms"])
 
         def pct(v, q):
@@ -233,6 +257,8 @@ class Stream:
         # batch waited for a free in-flight slot (all slots busy = the server answers slower than the target rate)
         out.update({"system": self.system, "target": getattr(self, "target", None), "rows_per_s": getattr(
             self, "rows_per_s", 0), "seconds": secs,
+            "t0": round(getattr(self, "t0", time.time()), 3), "t1": round(time.time(), 3),
+            "host_cpus": os.cpu_count(),
             "batch_ms_p50": bm[len(bm) // 2] if bm else None, "batch_ms_max": bm[-1] if bm else None,
             "batch_ms_p99": pct(bm, 0.99), "took_ms_p50": pct(self.stats["took_ms"], 0.5),
             "took_ms_p99": pct(self.stats["took_ms"], 0.99), "slot_wait_ms_p50": pct(self.stats["slot_wait_ms"], 0.5),

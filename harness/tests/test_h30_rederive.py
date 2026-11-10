@@ -156,9 +156,11 @@ def test_the_merged_report_shows_the_rederived_status_beside_the_engines(tmp_pat
     assert "re-derived (H-30); engine: failed" in page and "2,100, 2,300" in page
     doc = json.loads((out / "campaign-report.json").read_text())
     rd = doc["tests"]["rederived_h30"]
-    assert rd == [{"run": "stk1-t0-r2", "unit": "r2-TC-CON-02-os", "engine_status": "failed", "status": "done",
-                   "engine_label": "not saturated: the step above met every limit", "label": "saturated: slo",
-                   "step_above": "8.41%", "step_above_sample_p99_ms": [1900.0, 2100.0, 2300.0]}]
+    assert [{k: v for k, v in x.items() if k not in ("rules", "g06", "engine_g06")} for x in rd] == [
+        {"run": "stk1-t0-r2", "unit": "r2-TC-CON-02-os", "engine_status": "failed", "status": "done",
+         "engine_label": "not saturated: the step above met every limit", "label": "saturated: slo",
+         "step_above": "8.41%", "step_above_sample_p99_ms": [1900.0, 2100.0, 2300.0]}]
+    assert rd[0]["rules"] == ["H-30"]
     sw = doc["tests"]["per_test"]["sweeps"]["TC-CON-02"]["os"]["2"]
     assert sw["status"] == "done" and sw["engine_status"] == "failed" and sw["knee_rps"] == 17.1
     assert json.loads((out / "rederive-h30.json").read_text())["changed"] == ["stk1-t0-r2/r2-TC-CON-02-os"]

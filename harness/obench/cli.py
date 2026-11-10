@@ -123,11 +123,13 @@ def main(argv=None) -> int:
         cp.add_argument("--post", nargs="*", default=[], help="the rounds' throughput post-plan runs (D-80)")
         cp.add_argument("--val", nargs="*", default=[], help="the rounds' answer-check runs (TC-VAL-02)")
         cp.add_argument("--secondary", nargs="*", default=[], help="the rounds' secondary M-MIX runs (D-84)")
+        cp.add_argument("--deviation", default=None, help="a deviation from the plan, shown first in the report")
         cp.add_argument("--name", default="campaign")
         cp.add_argument("--out", required=True)
         ca = cp.parse_args(argv[1:])
         from .report.campaign import build_campaign
-        print(build_campaign(ca.campaign, ca.out, ca.rehearsal, ca.name, ca.post, ca.val, ca.secondary))
+        print(build_campaign(ca.campaign, ca.out, ca.rehearsal, ca.name, ca.post, ca.val, ca.secondary,
+                             ca.deviation))
         return 0
     if argv and argv[0] == "experiment":
         from .experiments import main as experiment_main

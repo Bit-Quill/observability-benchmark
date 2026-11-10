@@ -146,6 +146,72 @@ def cap_full(st: dict) -> bool:
     return bool(st.get("inflight_cap")) and (st.get("max_inflight") or 0) >= st["inflight_cap"]
 
 
+HOST_CPU_LIMIT = 95.0       # D-89: a client host this busy delays every thread on it, whoever uses the CPU
+VCPUS = {"c7g.8xlarge": 32, "c7g.4xlarge": 16, "c7g.2xlarge": 8, "c7g.xlarge": 4, "c7g.large": 2,
+         "c8g.8xlarge": 32, "m7g.4xlarge": 16, "m7g.large": 2, "r8g.4xlarge": 16}
+
+
+def _client_vcpus(ad, man, ing):
+    """vCPUs of the unit's client: recorded by the stream (host_cpus), else from the run's env record."""
+    if ing.get("host_cpus"):
+        return int(ing["host_cpus"])
+    env = read_json(os.path.join(os.path.dirname(os.path.dirname(ad.rstrip("/"))), "env.redacted.json"), {}) or {}
+    for c in env.get("clients") or []:
+        if isinstance(c, dict) and c.get("name") == man.get("client") and VCPUS.get(c.get("instance_type")):
+            return VCPUS[c["instance_type"]]
+    return VCPUS.get((env.get("client_spec") or {}).get("instance_type"))
+
+
+def loader_cpu(ad, man, res) -> dict | None:
+    """D-89: the CPU of a unit's concurrent ingest senders (TC-CON-05 levels, TC-MIX-01, a hold under ingest), as a
+    share of its client host, per window: from the senders' own CPU log (cumulative CPU seconds over time) when
+    recorded, else their measured CPU seconds over the stream's duration (getrusage of every sender process; the
+    stream runs at a fixed rate, so its CPU is close to flat). None when the unit has no stream or its client's size
+    is unknown."""
+    parts = []
+    lv = res.get("levels") if isinstance(res.get("levels"), dict) else {}
+    for name, L in sorted(lv.items()):
+        if isinstance(L, dict) and isinstance(L.get("ingest"), dict):
+            parts.append((name, L, L["ingest"]))
+    if not parts and isinstance(res.get("ingest"), dict) and res["ingest"].get("cpu_s"):
+        parts.append(("ingest", res, res["ingest"]))
+    wins = []
+    for name, part, ing in parts:
+        if not ing.get("cpu_s") or not ing.get("seconds"):
+            continue
+        n = _client_vcpus(ad, man, ing)
+        if not n:
+            return None
+        ends = [s.get("t1_wall") for s in part.get("steps") or [] if isinstance(s, dict) and s.get("t1_wall")]
+        t1 = float(ing.get("t1") or (max(ends) if ends else 0))
+        if not t1:
+            continue
+        t0 = float(ing.get("t0") or t1 - float(ing["seconds"]))
+        log = ing.get("cpu_log") if isinstance(ing.get("cpu_log"), list) else None
+        wins.append({"name": str(name), "t0": t0, "t1": t1, "vcpus": n,
+                     "pct": round(100.0 * float(ing["cpu_s"]) / float(ing["seconds"]) / n, 1),
+                     "log": sorted((float(t), float(c)) for t, c in log) if log else None})
+    if not wins:
+        return None
+    return {"client": man.get("client"), "windows": wins,
+            "source": "senders' CPU log" if all(w["log"] for w in wins) else "senders' CPU seconds per level"}
+
+
+def loader_at(loader, t) -> float:
+    """The senders' share of the client's CPU at time t (0 outside every stream window)."""
+    if t is None:
+        return 0.0
+    for w in loader["windows"]:
+        if w["t0"] <= t <= w["t1"]:
+            lg = w.get("log")
+            if lg and len(lg) > 1:
+                for (ta, ca), (tb, cb) in zip(lg, lg[1:]):
+                    if ta <= t <= tb and tb > ta:
+                        return 100.0 * (cb - ca) / (tb - ta) / w["vcpus"]
+            return w["pct"]
+    return 0.0
+
+
 def g06(ad, man, run):
     """Client not saturated. Per step, the lag p99 of the requests (send minus scheduled time) against the lateness
     limit, and the client CPU p95 against 70%. D-76: on a step whose in-flight cap was full, the wait for a free slot
@@ -196,18 +262,37 @@ def g06(ad, man, run):
     mine.discard(None)
     files = sorted(glob.glob(os.path.join(ad, "telemetry", "client*.parquet")))
     own = [p for p in files if os.path.basename(p)[len("client-"):-len(".parquet")] in mine]
+    loader = loader_cpu(ad, man, res)
+    host_p95 = {}
     for p in own or files:
         import pyarrow.parquet as pq
-        vals = pq.read_table(p, columns=["cpu_pct"]).column("cpu_pct").to_pylist()
-        cpu = max(cpu or 0.0, float(np.percentile(vals, 95))) if vals else cpu
+        name = os.path.basename(p)[len("client-"):-len(".parquet")]
+        tab = pq.read_table(p).to_pylist()
+        vals = [r.get("cpu_pct") for r in tab if r.get("cpu_pct") is not None]
+        if not vals:
+            continue
+        if loader and name == loader["client"]:
+            # D-89: the ingest senders of this unit run on this client; their measured CPU is not the query driver's
+            host_p95[name] = float(np.percentile(vals, 95))
+            vals = [max(0.0, r["cpu_pct"] - loader_at(loader, r.get("t"))) for r in tab if r.get("cpu_pct") is not None]
+        cpu = max(cpu or 0.0, float(np.percentile(vals, 95)))
     detail = {"lag_p99_ms": lag, "client_cpu_p95": cpu,
               "cpu_clients": sorted(os.path.basename(p)[len("client-"):-len(".parquet")] for p in (own or files))}
+    host_hot = None
+    if loader:
+        detail.update(cpu_judged="query driver: client CPU minus the ingest senders' measured CPU (D-89)",
+                      host_cpu_p95=host_p95, loader_cpu_pct={w["name"]: w["pct"] for w in loader["windows"]},
+                      loader_source=loader["source"])
+        host_hot = max(host_p95.values(), default=0.0) >= HOST_CPU_LIMIT
     if spread:
         detail["burst_spread_p99_ms"] = {s: float(np.percentile(v, 99)) for s, v in spread.items() if v}
         detail["lag_judged"] = "first send of each burst (H-35)"
     if backpressure:
         detail["backpressure"] = backpressure
     bp = ("; cap full: system backpressure in %s (driver lag judged)" % sorted(backpressure)) if backpressure else ""
+    if host_hot:
+        return g("G-06", "fail", "client host CPU p95 %s >= %.0f%% with the ingest senders on it" % (
+            {k: round(v, 1) for k, v in host_p95.items()}, HOST_CPU_LIMIT) + bp, "requests.parquet", values=detail)
     if bad_scored or (cpu is not None and cpu >= 70.0):
         return g("G-06", "fail", "scheduler lag >= %.0f ms in %s or client CPU p95 %s" % (lim, bad_scored, cpu) + bp,
                  "requests.parquet", values=detail)

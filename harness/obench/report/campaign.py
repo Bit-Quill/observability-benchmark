@@ -138,7 +138,14 @@ NOTES = (
              "G-06 judges the CPU of the unit's own clients; a request that waited in the driver's thread pool behind "
              "a full in-flight cap counts as backpressure, not driver lag. Rounds that started after the change ran "
              "the later code tree (see each round's code tree above); rounds already running kept theirs and reran "
-             "the affected units on the same load, the earlier attempts labelled superseded."))
+             "the affected units on the same load, the earlier attempts labelled superseded."),
+    ("D-87", "G-06 on a dashboard step judges each refresh burst (the panels one stream schedules at the same time) by "
+             "its first send; the spread of the later sends is recorded. Units judged at run time by every panel are "
+             "re-derived offline from their saved request records and shown with the run-time verdict beside them."),
+    ("D-89", "G-06 on a unit with a concurrent ingest stream (TC-CON-05, TC-MIX-01) judges the query driver's CPU: the "
+             "client host's CPU minus the ingest senders' measured CPU on the same client, plus the scheduling lag; a "
+             "client host at 95% CPU or more still fails. Units judged at run time on the whole host's CPU are "
+             "re-derived offline from the saved host samples and the senders' measured CPU seconds per level."))
 
 
 def _unit_result(path: str, unit: str):
@@ -242,7 +249,7 @@ def answer_rows(paths: list) -> list:
 
 def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, name: str = "campaign",
                    post_paths: list | None = None, val_paths: list | None = None,
-                   secondary_paths: list | None = None) -> str:
+                   secondary_paths: list | None = None, deviation: str | None = None) -> str:
     runs = [run_summary(p) for p in run_paths]
     ans = answer_rows(list(run_paths) + list(val_paths or [])) if (post_paths or val_paths) else []
     reh = run_summary(rehearsal) if rehearsal else None
@@ -251,7 +258,11 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     from .. import rederive_d77
     from .build import METHOD
     # H-30: the D-77 verdicts judged again offline from the saved steps (main runs, then post-plans, in order)
-    ov = rederive_d77.rederive(list(run_paths) + list(post_paths or []) + list(secondary_paths or []))
+    allr = list(run_paths) + list(post_paths or []) + list(secondary_paths or [])
+    ov = rederive_d77.rederive(allr)
+    # D-85, D-87, D-89: the G-06 verdicts judged again offline from the saved records, over the H-30 verdicts
+    from .. import rederive_g06
+    ov = rederive_g06.rederive(allr, base=ov)
     # D-84: the secondary M-MIX runs are post-plans of their rounds with their own test ids (no unit is superseded)
     ct = campaign_tests.build(run_paths, list(post_paths or []) + list(secondary_paths or []), val_paths or [],
                               out_dir, method=METHOD, overlay=ov)
@@ -259,9 +270,13 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "rederive-h30.json"), "w") as f:
         json.dump(ov, f, indent=1, sort_keys=True, default=str)
+    with open(os.path.join(out_dir, "rederive-offline.json"), "w") as f:
+        json.dump(ov, f, indent=1, sort_keys=True, default=str)
     head = ["stack", "run", "round", "overall OS-OPT/CH [CI]", "OS-OPT ingest rows/s", "CH ingest rows/s",
             "loader setting", "OS service software", "invalid units", "code tree"]
     secs = []
+    if deviation:
+        secs.append(("deviation", "Deviation from the plan", '<p class="note">%s</p>' % escape(deviation)))
     secs.append(("stacks", "Scored rounds, one stack each", '<p class="note">Ratio below 1: OS-OPT lower latency. '
                  'Each row is one T0 round on its own fresh stack; "code tree" is the client code each round ran '
                  '(rounds that started after a change run the later tree, D-85).</p>' + table(head, _stack_rows(runs))))
