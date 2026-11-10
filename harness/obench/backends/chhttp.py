@@ -195,8 +195,10 @@ class ChBackend:
         st, c, h, t0, t1, err = self.http.post("SELECT 1", params=self._params(None, 10), timeout_s=10.0)
         return ch_result(st, c, h, t0, t1, err)
 
-    def explain(self, text: str) -> Result:
-        st, c, h, t0, t1, err = self.http.post("EXPLAIN " + text, params=self._params(None, 60), timeout_s=60.0)
+    def explain(self, text: str, options: str = "") -> Result:
+        """EXPLAIN [options] text: a parse check, or with options="indexes = 1" the index analysis (G-19)."""
+        st, c, h, t0, t1, err = self.http.post("EXPLAIN %s%s" % (options + " " if options else "", text),
+                                               params=self._params(None, 60), timeout_s=60.0)
         return ch_result(st, c, h, t0, t1, err)
 
 

@@ -21,6 +21,7 @@ import math
 import os
 from html import escape
 
+from . import chlayout
 from .html import CSS, table
 
 
@@ -58,7 +59,7 @@ def run_summary(path: str) -> dict:
     return {"path": path, "run_id": m.id, "rounds": m.rounds("TC-SER-01"), "suites": rep.get("suites") or {},
             "overall": rep.get("overall"), "per_query": rep.get("per_query") or {}, "sweeps": rep.get("sweeps"),
             "invalid_units": rep.get("invalid_units"), "ingest": ing, "record": rec or camp,
-            "stack": env.get("deploy_run_id") or env.get("run_id"),
+            "stack": env.get("deploy_run_id") or env.get("run_id"), "ch_layout_previous": chlayout.previous(m.lock),
             "service_software": ((env.get("os") or {}).get("service_software") or {}).get("CurrentVersion")}
 
 
@@ -271,10 +272,13 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     secs.append(("across", "Across stacks", '<p class="note">Geometric mean of the per-stack suite ratios; spread = '
                  'largest / smallest per-stack ratio (1.00 = identical stacks).</p>'
                  + table(["suite", "geomean OS-OPT/CH", "between-stack spread", "per stack"], srows)
-                 + "<h3>Ingest</h3>" + table(["system", "mean rows/s", "spread", "per stack"], [
+                 + "<h3>Ingest</h3>" + ('<p class="note">CH: %s.</p>' % escape(chlayout.load_label()) if any(
+                     r.get("ch_layout_previous") for r in runs) else "") + table(["system", "mean rows/s", "spread", "per stack"], [
                      [s, _f(v["mean"], 0), _f(v["spread"]), ", ".join(_f(x, 0) for x in v["per_stack"])]
                      for s, v in mg["ingest"].items() if isinstance(v, dict)])))
-    qrows = [[q, _f(v["geomean"]), _f(v["spread"]), v["n"], ", ".join(_f(x) for x in v["per_stack"])]
+    prev = any(r.get("ch_layout_previous") for r in runs)
+    qrows = [[q + ((' <span class="note">(CH: %s)</span>' % escape(chlayout.label(q))) if prev and chlayout.label(q)
+                   else ""), _f(v["geomean"]), _f(v["spread"]), v["n"], ", ".join(_f(x) for x in v["per_stack"])]
              for q, v in mg["queries"].items()]
     secs.append(("queries", "Per query across stacks", table(["query", "geomean ratio", "spread", "stacks",
                                                               "per stack"], qrows)))
@@ -315,8 +319,9 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                   escape(str(r["outcome"])), str(r["scored"]), r["sets"], r["match"], r["approx"],
                   _f(r["worst_rel_err"], 4), escape("; ".join(r["bad"]) or "-")] for r in ans])))
     secs += ct["tail"]
+    notes = NOTES + (((chlayout.DECISION, chlayout.NOTE),) if prev else ())
     secs.append(("notes", "Method notes", "".join('<p class="note"><b>%s</b> %s</p>' % (k, escape(v))
-                                                  for k, v in NOTES)))
+                                                  for k, v in notes)))
     if reh:
         secs.append(("rehearsal", "Rehearsal (not scored)", '<p class="note">Full-size rehearsal round on the first '
                      'stack, before the loader setting was frozen. Shown for reference only; not part of any number '
@@ -331,7 +336,9 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     p = os.path.join(out_dir, "index.html")
     open(p, "w").write(html)
     json.dump({"runs": [{k: v for k, v in r.items() if k != "per_query"} for r in runs], "merged": mg,
-               "throughput": tput, "answers": ans, "notes": dict(NOTES), "tests": ct["data"],
+               "throughput": tput, "answers": ans, "notes": dict(notes), "tests": ct["data"],
+               "ch_layout": {"previous": prev, "labels": {q: chlayout.label(q) for q in mg["queries"] if chlayout.label(q)}
+                             if prev else {}},
                "rehearsal": {k: v for k, v in reh.items() if k != "per_query"} if reh else None},
               open(os.path.join(out_dir, "campaign-report.json"), "w"), indent=1, default=str)
     return p

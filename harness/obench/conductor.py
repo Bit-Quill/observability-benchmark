@@ -19,8 +19,9 @@ import threading
 import time
 import traceback
 
-from . import backends, clock as clockmod, gates as gates_mod, remote, saturation
+from . import backends, clock as clockmod, gates as gates_mod, remote, saturation, textidx
 from .context import dataset, targets_for
+from .report import chlayout
 from .drivers import get as get_executor
 from .drivers.common import UnitCtx
 from .rundir import RunDir, Requests, now_iso, read_json, write_json
@@ -108,7 +109,8 @@ class Conductor:
         lock = {"plan": {"name": self.plan.name, "path": self.plan.path, "hash": self.plan.hash,
                          "tier": self.plan.tier, "tuning": self.plan.tuning},
                 "catalog": {"hash": self.cat.hash, "files": [os.path.basename(f) for f in self.cat.files]},
-                "versions": self.env.get("versions") or {}, "datasets": {}}
+                "versions": self.env.get("versions") or {}, "datasets": {},
+                "ch_schema": chlayout.schema_record()}             # D-88: which CH layout this run creates
         tiers = {self.plan.tier} | {t.params.get("load_tier") for t in self.plan.tests if t.params.get("load_tier")}
         for tier in sorted(x for x in tiers if x):
             try:
@@ -208,6 +210,8 @@ class Conductor:
             for s in systems:
                 for gate in self.hooks.get("before", []):
                     self._hook(gate, s, "before", env, ad, system == "both")
+            if "ch" in systems:
+                textidx.require(env, self.plan, self.cat, step, step.round, ad)    # G-19 (D-88), raises on no use
             # one collector set per unit: a joint unit gets one telemetry for both systems (two would share and
             # overwrite the same telemetry files)
             for s in (["both"] if system == "both" else systems):
