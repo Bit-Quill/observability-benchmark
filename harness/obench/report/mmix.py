@@ -79,12 +79,12 @@ def primary_label(res: dict | None, floor: dict | None) -> str:
     knee = (res.get("reading") or {}).get("max_rate_at_slo")
     slo = res.get("slo_p99_ms")
     if knee:
-        return "knee %.1f req/s at p99 <= %.0f ms" % (knee, slo)
-    lab = "no rate meets p99 <= %.0f ms" % (slo or 0)
+        return "knee %.1f req/s at p99 <= %s ms" % (knee, "{:,.0f}".format(slo))
+    lab = "no rate meets p99 <= %s ms" % "{:,.0f}".format(slo or 0)
     if floor and floor.get("over"):
         q = floor["slowest"][0]
-        lab += "; floor set by %s (p50 %.0f ms, max %.0f ms alone at %.1f req/s)" % (
-            ", ".join(floor["over"]), q["p50_ms"], q["max_ms"], floor["offered_rps"])
+        lab += "; floor set by %s (p50 {:,.0f} ms, max {:,.0f} ms alone at %.1f req/s)".format(q["p50_ms"], q["max_ms"]) % (
+            ", ".join(floor["over"]), floor["offered_rps"])
     elif floor:
         lab += "; lowest step %s p99 %.0f ms" % (floor["step"], floor.get("step_p99_ms") or 0)
     return lab

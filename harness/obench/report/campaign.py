@@ -202,7 +202,12 @@ NOTES = (
     ("D-90", "TC-HOLD-01: a hold whose source sweep has no knee is not applicable (no knee in the source sweep) and "
              "does not fail the unit; a hold inherits its source sweep's verdict as re-derived (H-30); a hold held "
              "below its knee takes as evidence a 5-min window of the step above it that broke the target. Results "
-             "recorded before D-90 are re-derived offline, with the run-time verdict beside them."))
+             "recorded before D-90 are re-derived offline, with the run-time verdict beside them."),
+    ("D-91", "A TC-PEAK-01 ramp that stopped as a client limit only because the driver paused (a gap of at least 1 s "
+             "with no request sent and no answer received while requests fell due, the scheduling lag under 5 ms "
+             "outside the pauses, the in-flight cap not full) is not measured: that peak is not scored and does not "
+             "fail the unit, which is judged by its other peaks. Units recorded before D-91 are re-derived offline "
+             "from their request records, with the run-time verdict beside them."))
 
 
 def _unit_result(path: str, unit: str):
@@ -304,6 +309,42 @@ def answer_rows(paths: list) -> list:
     return rows
 
 
+ANS_HEAD = ["run", "unit", "query", "outcome", "scored", "sets", "match", "approx", "worst rel. error",
+            "mismatch / error"]
+
+
+def _ans_row(r):
+    return [escape(r["run"]), ("nowrap", escape(r["unit"]) + (" (re-derived)" if r["rederived"] else "")), r["qid"],
+            escape(str(r["outcome"])), str(r["scored"]), r["sets"], r["match"], r["approx"],
+            _f(r["worst_rel_err"], 4), escape("; ".join(r["bad"]) or "-")]
+
+
+def answers_html(ans: list) -> str:
+    """The answer checks: a count per outcome; the checks that did not pass (mismatch, error) or are not scored in
+    full; the approx checks (within their stated tolerance) summarised; then every row folded."""
+    exact = [r for r in ans if r["outcome"] == "match" and r["match"] == r["sets"] and not r["bad"] and r["scored"]]
+    approx = [r for r in ans if r["outcome"] == "approx" and r["scored"] and not r["bad"]]
+    other = [r for r in ans if r not in exact and r not in approx]
+    cnt = {}
+    for r in ans:
+        k = str(r["outcome"]) + ("" if r["scored"] else " (not scored)")
+        cnt[k] = cnt.get(k, 0) + 1
+    out = '<p class="note">%d checks (run, unit, query): %s. %d match exactly on every literal set.</p>' % (
+        len(ans), escape(", ".join("%s %d" % kv for kv in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0])))),
+        len(exact))
+    if approx:
+        out += ('<p class="note">Within tolerance (approx, scored): %d checks of %d queries, worst relative error %s '
+                '(%s).</p>' % (len(approx), len({r["qid"] for r in approx}), _f(max(r["worst_rel_err"] for r in approx),
+                                                                               4),
+                               ", ".join(sorted({r["qid"] for r in approx}, key=lambda q: (q[0], len(q), q)))))
+    if other:
+        out += "<h3>Checks that did not pass or are not scored (%d)</h3>" % len(other) + table(ANS_HEAD, [
+            _ans_row(r) for r in other])
+    out += ('<details class="pts" id="answers-all"><summary>Every answer check (%d rows)</summary>%s</details>'
+            % (len(ans), table(ANS_HEAD, [_ans_row(r) for r in ans])))
+    return out
+
+
 def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, name: str = "campaign",
                    post_paths: list | None = None, val_paths: list | None = None,
                    secondary_paths: list | None = None, deviation: str | None = None,
@@ -389,12 +430,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
             'passes and the mixes rotate through, on the same loaded data after the throughput tests. A TC-VAL-01 '
             'attempt marked re-derived was compared again offline from its archived answers (the QB14 rule now '
             'compares (pod, pod_total) and checks that each sample row lies in the window); the original attempt is '
-            'kept, labelled superseded.</p>') + table(
-                ["run", "unit", "query", "outcome", "scored", "sets", "match", "approx", "worst rel. error",
-                 "mismatch / error"],
-                [[escape(r["run"]), escape(r["unit"]) + (" (re-derived)" if r["rederived"] else ""), r["qid"],
-                  escape(str(r["outcome"])), str(r["scored"]), r["sets"], r["match"], r["approx"],
-                  _f(r["worst_rel_err"], 4), escape("; ".join(r["bad"]) or "-")] for r in ans])))
+            'kept, labelled superseded.</p>') + answers_html(ans)))
     secs += ct["tail"]
     notes = NOTES + (((chlayout.DECISION, chlayout.NOTE),) if prev else ())
     secs.append(("notes", "Method notes", "".join('<p class="note" id="note-%s"><b>%s</b> %s</p>' % (k, k, escape(v))

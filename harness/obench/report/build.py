@@ -910,11 +910,11 @@ def _known_accounts(m: RunModel, extra=()) -> list:
     return sorted(known)
 
 
-def build(run_path: str, out_dir: str | None = None, known_accounts=()) -> str:
+def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded_gates: bool = False) -> str:
     """Write report/index.html, summary.md and report.json. Every output goes through obench.redact.scrub: no
     account id (ARN, cluster name, bucket suffix, or an id the env names) is left in any of them."""
     from ..redact import scrub, scrub_str
-    m = RunModel(run_path)
+    m = RunModel(run_path, recorded_gates=recorded_gates)
     known = _known_accounts(m, known_accounts)
     r = Report(m)
     r.serial()

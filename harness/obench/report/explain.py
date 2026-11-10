@@ -49,7 +49,7 @@ white-space:nowrap}.vc.st-ok{background:rgba(3,127,12,.14)}.vc.st-bad{background
 .bt{font-size:12px;font-weight:600;white-space:nowrap}.bt::before{content:"";display:inline-block;width:8px;height:8px;
 margin-right:4px;vertical-align:0}.bt.b-os{color:var(--os)}.bt.b-os::before{background:var(--os);border-radius:50%}
 .bt.b-ch{color:var(--ch)}.bt.b-ch::before{background:var(--ch)}.bt.b-eq{color:var(--muted)}.bt.b-eq::before{display:none}
-td.rt-os{box-shadow:inset 3px 0 0 var(--os)}td.rt-ch{box-shadow:inset 3px 0 0 var(--ch)}
+td.nowrap{white-space:nowrap}td.rt-os{box-shadow:inset 3px 0 0 var(--os)}td.rt-ch{box-shadow:inset 3px 0 0 var(--ch)}
 .tblk{margin:6px 0 4px}.tblk .pur{margin:2px 0 4px}.tblk .kn{width:auto;margin:4px 0}.tblk .det{font-size:13px}
 h3.grp{font-size:17px;margin:28px 0 4px;padding-top:6px;border-top:1px dashed var(--border)}h4.tst{font-size:16px;margin:22px 0 4px}
 .glance .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:12px;margin:8px 0}
@@ -798,7 +798,7 @@ class Explainer:
         no = [s for s in ("os", "ch") if sw.get(s) and "merged" not in sw[s]]
         if not no:
             return ""
-        return ('<p class="callout">%s: no rate met the p99 target in any round (knee 0), so the unit is not scored.%s'
+        return ('<p class="callout">%s: no knee: no rate met the p99 target in any round, so the unit is not scored.%s'
                 '</p>' % (" and ".join(NAME[s] for s in no), (
                     ' When one query of the mix takes longer than the target on its own, no rate can meet it; the '
                     'query that sets that floor and its single-query time are shown in <a href="#mmix">the M-MIX '
@@ -860,6 +860,8 @@ class Explainer:
         return out
 
     def _cell(self, path, val, key):
+        if key in ("knee_rps", "max_rate_at_slo") and _isnum(val) and val <= 0:
+            return "no knee (no rate met the target)"
         if _isnum(val):
             return self.v(path, key, unit=True)
         if isinstance(val, list):
@@ -1021,7 +1023,7 @@ class Explainer:
             res.get("d77") or {}).get("failed") else [])
         sw = self._paths(tid, s, r) or ""
         if not why and j["status"] != "done" and "|sweeps|" in sw and self._num(sw + "|knee_rps") == 0:
-            why = "no rate met the p99 target (knee 0)"
+            why = "no knee: no rate met the p99 target"
         if j["status"] != "done" and why:
             body.append("<dt>Why</dt><dd>%s%s</dd>" % (self.text(escape(str(why)[:600])), (
                 '; the query that sets the floor: <a href="#mmix">the M-MIX section</a>' if tid == "TC-CON-03"

@@ -36,6 +36,9 @@ def _rj(p):
         return None
 
 
+PAUSE_LABEL = "not measured: the ramp stopped on a driver pause (D-91)"
+
+
 def _units(run_dir):
     for u in sorted(os.listdir(run_dir)) if os.path.isdir(run_dir) else []:
         top = _rj(os.path.join(run_dir, u, "manifest.json"))
@@ -51,12 +54,13 @@ def _units(run_dir):
         res = _rj(os.path.join(ad, "result.json"))
         if man.get("type") not in saturation.SAT_TYPES or not isinstance(res, dict):
             continue
-        yield u, att, man, res
+        yield u, att, man, res, ad
 
 
-def _judge(test_type, res, system, sources):
+def _judge(test_type, res, system, sources, ad=None):
     """(new result copy, notes): every sweep-shaped part judged again; a hold's inherited verdict replaced by its
-    source's re-derived one when that source is known."""
+    source's re-derived one when that source is known; a peak whose ramp stopped as a client limit judged by D-91
+    from the stopping step's request records (ad: the attempt folder)."""
     r = copy.deepcopy(res)
     notes = []
     lim = float(r.get("lateness_limit_ms", 5.0))
@@ -78,6 +82,18 @@ def _judge(test_type, res, system, sources):
         if not sat["saturated"] and sat.get("step_above") is None and isinstance(sw.get("peak"), dict):
             sat = saturation.peak_verdict(sw, rs, lim) or sat
         sat = saturation.hold_window_verdict(sw, sat, lim)
+        if test_type == "peak" and str((sw.get("ramp") or {}).get("stop") or "").startswith("client limit"):
+            from . import driver_pause
+            last = sw["steps"][-1]
+            dp = driver_pause.judge(ad, last, lim, saturation.CLIENT_CPU_LIMIT) if ad else None
+            if dp:
+                sw["driver_pause"] = dp
+                sat = {"saturated": False, "label": PAUSE_LABEL, "stop_reason": "driver pause",
+                       "reading_step": rs, "step_above": None, "rule": "D-91", "driver_pause": dp}
+                notes.append("%s: %s at %s: %d pause(s) of %s s, %d of %d measured requests due in them; lag p99 "
+                             "outside them %.2f ms" % (name, PAUSE_LABEL, dp["step"], len(dp["windows"]), ", ".join(
+                                 "%.1f" % x for x in dp["pause_s"]), dp["late_in_pauses"], dp["measured"],
+                                 dp["lag_p99_outside_ms"]))
         sw["saturation"] = sat
         sw.setdefault("reading", {})["scored"] = bool(sat["saturated"])
     return r, notes
@@ -116,13 +132,13 @@ def rederive(run_dirs: list) -> dict:
         units = list(_units(d))
         # sweeps and probes first, so the holds of the same run find their source
         units.sort(key=lambda x: 1 if x[2].get("type") == "hold" else 0)
-        for u, att, man, res in units:
+        for u, att, man, res, ad in units:
             system = man.get("system") or att.get("system") or u.rsplit("-", 1)[-1]
             if system not in ("os", "ch"):
                 continue
             rnd = att.get("round") or man.get("round")
             test = man.get("test") or att.get("test")
-            new, notes = _judge(man["type"], res, system, sources.get((rnd, system), {}))
+            new, notes = _judge(man["type"], res, system, sources.get((rnd, system), {}), ad)
             if man["type"] in ("sweep", "saturation_probe") and isinstance(new.get("saturation"), dict):
                 sources.setdefault((rnd, system), {})[test] = new["saturation"]
             old_fail = saturation.d77_failures(man["type"], res)
@@ -151,6 +167,10 @@ def rederive(run_dirs: list) -> dict:
                 rec["notes"] = notes + ["hold %s: %s" % (k, v["verdict"]) for k, v in rec["holds"].items()
                                         if v["verdict"] == saturation.HOLD_NA]
                 rec["rules"] = hr or ["H-30"]
+            elif any(isinstance(p, dict) and p.get("driver_pause") for p in (new.get("peaks") or {}).values()):
+                rec["rules"] = ["D-91"]
+                rec["driver_pause"] = {k: p["driver_pause"] for k, p in (new.get("peaks") or {}).items()
+                                       if isinstance(p, dict) and p.get("driver_pause")}
             else:
                 rec["rules"] = ["H-30"]
             rec["tag"] = "re-derived (%s)" % ", ".join(rec["rules"])

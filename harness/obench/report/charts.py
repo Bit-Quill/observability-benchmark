@@ -46,8 +46,18 @@ def fv(v, unit="") -> str:
     """A value for a <title>: enough digits to read the exact number, thousands separated."""
     v = float(v)
     a = abs(v)
-    s = ("{:,.1f}".format(v) if a >= 100 else "%.2f" % v if a >= 1 else "%.4g" % v)
+    if a >= 1 and v.is_integer():                # a whole number (a target, a count): no spurious decimals
+        s = "{:,.0f}".format(v)
+    else:
+        s = ("{:,.1f}".format(v) if a >= 100 else "%.2f" % v if a >= 1 else "%.4g" % v)
     return ("$" + s) if unit == "$" else s + ((" " + unit) if unit else "")
+
+
+def fms(v) -> str:
+    """A latency target or limit as text: whole numbers without decimals, 10 s and more in seconds
+    (5,000 ms, 10 s), the rule the explanations use."""
+    v = float(v)
+    return fv(v / 1000.0) + " s" if abs(v) >= 10000 else fv(v) + " ms"
 
 
 def _tick(v) -> str:
@@ -302,8 +312,10 @@ def xy(cid, series, label, xlabel, ylabel, logx=False, logy=False, hlines=(), vl
     else:
         for t in sx.ticks():
             x = sx(t)
+            lab = _tick(t)
+            xt = min(x, x1 + 13 - 3.2 * len(lab))                 # the last tick label stays inside the chart
             o.append('<line class="grid" x1="%.1f" y1="%d" x2="%.1f" y2="%d"/><text x="%.1f" y="%d" '
-                     'text-anchor="middle">%s</text>' % (x, y0, x, y1, x, y1 + 14, escape(_tick(t))))
+                     'text-anchor="middle">%s</text>' % (x, y0, x, y1, xt, y1 + 14, escape(lab)))
         o.append('<text x="%.1f" y="%.1f" text-anchor="middle">%s</text>' % ((x0 + x1) / 2, y1 + 30, escape(
             xlabel + (" (log scale)" if sx.log else ""))))
     o.append('<text x="12" y="%.1f" text-anchor="middle" transform="rotate(-90 12 %.1f)">%s</text>' % (

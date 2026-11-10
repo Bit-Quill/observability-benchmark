@@ -204,7 +204,7 @@ def test_campaign_report_shows_the_d80_throughput_rows(tmp_path):
     rows = throughput_rows([str(run)])
     assert len(rows) == 1 and rows[0]["round"] == "r2" and rows[0]["target_p99_ms"] == KNEE
     assert rows[0]["knee_rps"] == 12.0 and rows[0]["peak_rps"] == 14.0 and rows[0]["secondary"].startswith("no step")
-    assert [k for k, _ in NOTES] == ["D-77", "D-79", "D-80", "D-81", "D-82", "D-84", "D-85", "D-87", "D-89", "D-90"]
+    assert [k for k, _ in NOTES] == ["D-77", "D-79", "D-80", "D-81", "D-82", "D-84", "D-85", "D-87", "D-89", "D-90", "D-91"]
 
 
 def test_mission_control_shows_the_main_run_next_to_the_post_plan_run():

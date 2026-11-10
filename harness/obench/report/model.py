@@ -10,8 +10,12 @@ from ..rundir import RunDir, read_json, read_jsonl
 
 
 class RunModel:
-    def __init__(self, path: str, load_catalog: bool = True):
+    def __init__(self, path: str, load_catalog: bool = True, recorded_gates: bool = False):
+        """recorded_gates: read each unit's gate verdicts from the gates.json its attempt recorded at run time
+        (the verdicts the run's own report showed when it was built) instead of evaluating the gates with this
+        code; a unit without a gates.json is evaluated."""
         self.path = os.path.abspath(path)
+        self.recorded_gates = recorded_gates
         root, rid = os.path.split(self.path)
         self.rd = RunDir(root, rid)
         self.id = rid
@@ -52,7 +56,9 @@ class RunModel:
     def gates(self, unit: str) -> list:
         u = self.units[unit]
         if u["gates"] is None:
-            u["gates"] = gates_mod.evaluate(u["dir"], u["manifest"], self.state) if u["dir"] else []
+            rec = read_json(os.path.join(u["dir"], "gates.json"), None) if u["dir"] and self.recorded_gates else None
+            u["gates"] = rec if isinstance(rec, list) else (
+                gates_mod.evaluate(u["dir"], u["manifest"], self.state) if u["dir"] else [])
         return u["gates"]
 
     def unit(self, test: str, system: str, round_no: int):
