@@ -180,6 +180,34 @@ answers are archived can be compared again without running a query: `$PY -m oben
 <unit> --reason "<why>"` (add `--dry-run` to see the verdicts first; D-81). A whole round is repeated with the
 `restart-<job>@<tag>` signal, not by hand.
 
+### 5.3a Recover a halted round on its loaded data (engine rerun support, D-86)
+
+```bash
+$PY -m obench.cli campaign rerun --bindings <bindings.yaml> <job> r2-TC-DSH-01-os,r2-TC-DSH-01-ch --reason "<why>"
+```
+
+The command writes the signal `rerun-<job>@<UTC time>` with the units and the reason. On its next poll the engine
+checks that the job is halted (or between steps), that no obench run or rerun process runs on client A and that both
+clients are idle (CPU under 10%); otherwise it refuses the request with the reason (event `rerun_refused`, the job is
+unchanged). It then runs the reruns, shows the job as `rerunning` (Mission Control: `recovering`, with each unit's
+attempt, start and estimated end), and resumes the conductor with `--resume` when every unit ended `done`; the halt
+counter is recounted there from the current attempts. A rerun that does not pass leaves the job halted with the reason
+(event `rerun_failed`). An engine without this support needs the manual path in section 9 (a run halts a second time).
+
+**Deploying engine rerun support to a controller (only when no campaign of that engine is running, for example after
+its stacks are torn down and verified empty):**
+
+1. `tools/check_all.sh` on a fresh clone of the commit to deploy passes (output to a file, check the exit code).
+2. Stop the engine between two polls: wait until `<home>/www/campaign-status.json` changes, then
+   `sudo systemctl stop obench-campaign@<campaign>`; copy `<home>/state/campaign-state.json` to a timestamped backup.
+3. Install the new tree as the engine's code directory (the `src` of the bindings), keeping the old one beside it.
+4. `sudo systemctl start obench-campaign@<campaign>`; the event log shows `engine started` with the new tree hash.
+5. Verify: `$PY -m obench.cli campaign rerun --help` lists the command; every job keeps its phase (compare with the
+   backup); on a quick or smoke campaign on fresh stacks, halt a run on purpose (a unit with a failing gate), request a
+   rerun while a unit runs (it is refused: client busy), then on idle clients (the job goes `rerunning`, then `running`
+   and on to archive and teardown); Mission Control shows `recovering` and the truth check stays ok.
+6. Rollback: stop the engine, restore the old code directory and the state backup, start the engine.
+
 ### 5.4 Where the outputs land
 
 ```
