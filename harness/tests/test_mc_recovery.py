@@ -122,6 +122,19 @@ def test_recovery_file_attaches_to_its_job_and_bad_files_are_ignored(tmp_path):
     assert "_recovery" not in st["jobs"]["t1"]
 
 
+def test_a_recovering_job_still_holds_its_stack_for_the_stack_wait():
+    """A halted job that is recovering keeps its stack and releases it at its chained ETA: a queued job waits for
+    it, not for a later one."""
+    now = NOW
+    views = [{"id": "a", "kind": "round", "estimate_h": 10.0, "deps": [], "post_plan_h": 5.0},
+             {"id": "b", "kind": "round", "estimate_h": 10.0, "deps": [], "post_plan_h": 5.0},
+             {"id": "c", "kind": "round", "estimate_h": 10.0, "deps": [], "post_plan_h": 5.0}]
+    jss = {"a": {"phase": "running", "run_started": iso(now - 3600)}, "b": _job(), "c": {"phase": "queued"}}
+    cs.add_recovery(views[1], jss["b"], cs.recovery_view(jss["b"], _rec(), now), now)
+    etas, vs = cs.campaign_etas(views, jss, now, stacks={k: {"pool": "p", "teardown": True} for k in "abc"})
+    assert vs[2]["slot_after"] == "b" and etas["b"][0] < etas["a"][0]
+
+
 def test_unit_parts_takes_suffixed_and_plain_test_ids():
     from obench.mc.publish import unit_parts
     assert unit_parts("runs/s/conductor/c/r2-TC-CON-03S-os/a1/result.json") == ("r2", "TC-CON-03S", "os", "a1")

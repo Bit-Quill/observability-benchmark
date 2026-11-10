@@ -295,7 +295,7 @@ def campaign_etas(views, jss, now, measured=None, stacks=None):
     for v in views:
         js = jss.get(v["id"]) or {}
         t = etas[v["id"]][0]
-        if js.get("phase") in HOLDS_STACK and info(v["id"]).get("teardown", True) and t:
+        if (js.get("phase") in HOLDS_STACK or v.get("recovering")) and info(v["id"]).get("teardown", True) and t:
             free.setdefault(info(v["id"]).get("pool"), []).append((t, v["id"]))
     for f in free.values():
         f.sort()
