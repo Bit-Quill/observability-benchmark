@@ -8,3 +8,6 @@ schema: obench-plan/1
 extends: m-core-q.yaml
 name: m-core-q-d80
 keep_tests: [TC-CON-04, TC-HOLD-01, TC-PEAK-01]
+# kept to reproduce the D-80 rounds; D-95 removed the 5 s override from m-core-q.yaml, so it is set here
+test_overrides:
+  TC-CON-04: {params: {knee_p99_ms: 5000}}

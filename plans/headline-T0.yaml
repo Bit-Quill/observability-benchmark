@@ -3,6 +3,11 @@
 # Every test case of test-plan section 7 is listed with the parameters of that section. The harness has no built-in
 # test list: this file decides what runs, in which round, on which system and with which parameters.
 # Query sets marked "provisional" are the harness defaults until plan v1.0 fixes them.
+# D-94: serial and validation executions (TC-VAL-01/02, TC-CAL-01 cross-checks, TC-SER-01..05, TC-AA-01, TC-WIN-01,
+# TC-ISO-01 heavy streams, TC-LIM-01, TC-SCL-01/02) never repeat a text on a load: each gets a time window of its own
+# (queries/catalog/params.yaml `unique_texts`). Open-loop mixes (sweeps, holds, peaks, dashboards, alerts, soak, the
+# light streams of TC-MIX-01 and TC-ISO-01) rotate through the 12 unshifted windows and repeat texts by design, as
+# dashboards and alert rules do. Both engines keep their default caches (ClickHouse included).
 schema: obench-plan/1
 name: headline-T0
 tier: M
@@ -68,9 +73,13 @@ extra_queries:
 
 defaults:                       # per executor type; a test's params override these
   serial: {timeout_s: 60, warmup: 10, min_iter: 5, max_iter: 20, max_s: 120, shuffle: true}
+  # D-95: each mix is scored at its planned target (mixes.yaml: M-SRE 1 s, M-APM, M-MIX and M-Q 2 s); every sweep
+  # also brackets the knees at 1, 5 and 10 s. D-96: a step's in-flight cap is at least ceil(rate x 10 s), never under
+  # `workers`; one driver process carries at most `per_proc_inflight` within G-06 (obench.experiments.inflight).
   sweep: {timeout_s: 30, warmup_s: 60, measure_s: 180, steps_pct: [10, 25, 40, 55, 70, 85, 100, 120, 150],
           knee_repeats: 3, workers: 256, capacity: {from: TC-SER-01, workers: 64}, max_error_rate: 0.001,
-          lateness_ms: 5}
+          lateness_ms: 5, bracket_targets_ms: [1000, 5000, 10000], inflight_target_ms: 10000,
+          per_proc_inflight: 2048, drain_max_s: 300}
   dashboard: {timeout_s: 30, refresh_s: 30, warmup_s: 60, measure_s: 180}
   alerts: {timeout_s: 30, period_s: 60, warmup_s: 60, measure_s: 180, window: 15m}
 
@@ -93,17 +102,26 @@ tests:
      params: {load_tier: S, targets_suffix: scl, warmup: 3, min_iter: 5, max_iter: 5, max_s: 120, timeout_s: 60,
               drop_after: true}}
   # ---------------- load and storage ----------------
+  # D-100: OS-OPT also loads the suite Q documents into obench-qlogs-tpl (the AWS logs template's settings), unscored
   - {id: TC-ING-01, title: Bulk ingest, type: ingest, phase: load,
-     params: {targets: {os: [logs, spans, qlogs], ch: [logs, spans]}, scored_targets: [logs, spans],
+     params: {targets: {os: [logs, spans, qlogs, qlogs_tpl], ch: [logs, spans]}, scored_targets: [logs, spans],
               exclusive: true}}   # one system at a time: each load uses both clients (loader setting from the sweep)
   - {id: TC-STO-01, title: Storage, type: storage, phase: load,
-     params: {targets: {os: [logs, spans, qlogs], ch: [logs, spans]}}}
+     params: {targets: {os: [logs, spans, qlogs, qlogs_tpl], ch: [logs, spans]}}}
   # ---------------- answers ----------------
+  # D-100: suite Q is also checked on obench-qlogs-tpl against the exact references (literal sets of its own)
   - {id: TC-VAL-01, title: Answer equivalence, type: validate, phase: validate, queries: all,
-     params: {literal_sets: 3, timeout_s: 120, invariants: true}}
+     params: {literal_sets: 3, timeout_s: 120, invariants: true, os_variants: [qlogs_tpl]}}
   # ---------------- serial ----------------
   - {id: TC-SER-02, title: First-run latency, type: first_run, queries: all, params: {timeout_s: 60}}
   - {id: TC-SER-01, title: Serial hot latency, type: serial, queries: all}
+  # D-94: the same serial pass on ClickHouse with its query condition cache off (a Production-tier setting of the
+  # pinned release), texts of its own; a check beside TC-SER-01, not scored
+  - {id: TC-SER-04, title: Serial hot latency, ClickHouse query condition cache off, type: serial, systems: [ch],
+     queries: all, params: {ch_settings: {use_query_condition_cache: 0}}}
+  # D-100: suite Q on the OS-OPT template layout (obench-qlogs-tpl); an addendum, not scored
+  - {id: TC-SER-05, title: Suite Q on the OS-OPT template layout, type: serial, systems: [os], queries: suite:Q,
+     params: {os_qlogs_target: qlogs_tpl}}
   - {id: TC-AA-01, title: A/A noise floor, type: aa, rounds: [1], queries: set:aa20, params: {passes: 2}}
   - {id: TC-SER-03, title: Cold latency, type: cold, rounds: [1, 2], queries: set:cold12,
      params: {requires_gate: G-16, env_profile: cold, post_cold: 2, timeout_s: 120, shuffle: true}}
@@ -112,10 +130,12 @@ tests:
   # as the rate needs) until the system, not the client, stops it; the report states the limit it found
   - {id: SAT-PROBE, title: Saturation probe, type: saturation_probe, queries: [S1],
      params: {query: S1, start_rps: 50, factor: 2, steps: 7, warmup_s: 5, measure_s: 10, slo_p99_ms: 1000,
-              max_error_rate: 0.01, timeout_s: 15, workers: 1024, lateness_ms: 5}}
+              max_error_rate: 0.01, timeout_s: 15, workers: 1024, lateness_ms: 5, inflight_target_ms: 10000,
+              per_proc_inflight: 2048, drain_max_s: 300}}
   - {id: TC-CON-01, title: Rate sweep M-SRE, type: sweep, queries: mix:M-SRE, params: {mix: M-SRE}}
   - {id: TC-CON-02, title: Rate sweep M-APM, type: sweep, queries: mix:M-APM, params: {mix: M-APM}}
   - {id: TC-CON-03, title: Rate sweep M-MIX, type: sweep, queries: mix:M-MIX, params: {mix: M-MIX}}
+  # D-95 (replaces D-80): M-Q is scored at its planned 2 s target like the other mixes; 5 s is one of the brackets
   - {id: TC-CON-04, title: Rate sweep M-Q, type: sweep, queries: mix:M-Q, params: {mix: M-Q}}
   - {id: TC-MIX-01, title: Queries under ingest, type: under_ingest, queries: mix:M-SRE,
      params: {mix: M-SRE, ingest_from: TC-ING-01, ingest_fraction: 0.5, rate_from: TC-CON-01, rate_fraction: 0.5,

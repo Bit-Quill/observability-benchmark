@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
+# RETIRED (D-95): the main TC-CON-03 sweep now brackets the M-MIX knee at 1, 5 and 10 s, so no campaign runs this
+# post-plan. The file stays so the reports of the runs that used it keep their test titles and definitions.
 # D-84: the secondary knee target of the M-MIX sweep, run as a second post-plan of each scored round and of the
 # reproduction round, on the same stack and load, after the throughput post-plan (plans/throughput.yaml):
 #   obench run --plan plans/mmix-secondary.yaml --round-index N --reuse-load --results-from <round run>
