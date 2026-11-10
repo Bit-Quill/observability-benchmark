@@ -127,9 +127,9 @@ queries:
       | sort service_name
     clickhouse_sql: |
       SELECT ServiceName AS service_name, count() AS n FROM otel_logs
-      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND Body ILIKE '%${frag}%'
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND lower(Body) LIKE lower('%${frag}%')
       GROUP BY service_name ORDER BY service_name
-    equivalence: {rule: exact_ordered, key: service_name, note: "PPL like() is case-insensitive on OS-OPT, so ClickHouse uses ILIKE"}
+    equivalence: {rule: exact_ordered, key: service_name, note: "PPL like() is case-insensitive on OS-OPT, so ClickHouse matches the lowercased pattern against lower(Body), which the text index answers by a dictionary scan (D-88); the same rows as Body ILIKE for ASCII fragments on bodies without U+212A, the one character ILIKE folds onto an ASCII letter (checked by the D-88 identity run)"}
 
   - id: L7
     title: Regular expression on body, count, last 24 hours
@@ -147,7 +147,7 @@ queries:
     clickhouse_sql: |
       SELECT count() AS n FROM otel_logs
       WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND match(Body, '${regex}')
-    equivalence: {rule: exact, note: "ClickHouse match() finds the pattern anywhere in the string; if TC-VAL-01 shows that the PPL regex command requires a full match, every pool pattern is wrapped in .* on both sides"}
+    equivalence: {rule: exact, note: "ClickHouse match() finds the pattern anywhere in the string; if TC-VAL-01 shows that the PPL regex command requires a full match, every pool pattern is wrapped in .* on both sides. A case-sensitive regex on Body cannot use the text index on lower(Body), so this text is unchanged by D-88"}
 
   - id: L8
     title: Daily request count and mean duration by service over 7 days

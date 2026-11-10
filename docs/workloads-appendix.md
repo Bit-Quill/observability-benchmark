@@ -271,7 +271,7 @@ OS-OPT answer (matched exactly): 31 rows; columns `errors` (integer), `minute` (
 | Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
 | Selectivity | term pool spans 0.01%, 0.1%, 1% |
 | Parameters | `window`, `term` |
-| Answer rule | `{"rule": "exact", "note": "match() lowercases through the standard analyzer, so CH uses hasTokenCaseInsensitive; pool terms are [a-z0-9]+ tokens delimited by characters both tokenizers split on"}` |
+| Answer rule | `{"rule": "exact", "note": "match() lowercases through the standard analyzer, so CH matches the lowercased term against lower(Body), the text index expression (D-88); pool terms are [a-z0-9]+ tokens delimited by characters both tokenizers split on; same rows as hasTokenCaseInsensitive(Body, term)"}` |
 | Translation | verified (probe S3) |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-CON-01, TC-CON-03, TC-MIX-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
@@ -298,7 +298,7 @@ ClickHouse SQL:
 ```sql
 SELECT count() AS hits
 FROM otel_logs
-WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasTokenCaseInsensitive(Body, '${term}')
+WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasToken(lower(Body), lower('${term}'))
 ```
 
 **Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 warm-up execution of round 1): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, term=`xqpxy6hw3`, window=`1h`
@@ -316,24 +316,10 @@ ClickHouse SQL sent (database `obench_r1`):
 ```sql
 SELECT count() AS hits
 FROM otel_logs
-WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-01-08 00:00:00' AND hasTokenCaseInsensitive(Body, 'xqpxy6hw3')
+WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-01-08 00:00:00' AND hasToken(lower(Body), lower('xqpxy6hw3'))
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, term=`waiting`.
-
-Answer check: **match** under rule `exact`.
-
-ClickHouse answer: 1 row; columns `hits` (integer)
-
-| hits |
-|---|
-| 8 |
-
-OS-OPT answer (matched exactly): 1 row; columns `hits` (integer)
-
-| hits |
-|---|
-| 8 |
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -347,7 +333,7 @@ OS-OPT answer (matched exactly): 1 row; columns `hits` (integer)
 | Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
 | Selectivity | 0.01%-0.1% |
 | Parameters | `window`, `phrase` |
-| Answer rule | `{"rule": "exact_ordered", "key": "row_id", "note": "pool phrases are words separated by one space in every occurrence, so match_phrase and a case-insensitive substring select the same rows"}` |
+| Answer rule | `{"rule": "exact_ordered", "key": "row_id", "note": "match_phrase and hasPhrase both match the phrase tokens adjacent and in order; hasPhrase on lower(Body) uses the text index as a hint and checks each row (D-88); pool phrases are words separated by one space in every occurrence, so the rows equal those of the case-insensitive substring the previous layout used"}` |
 | Translation | verified (probe S4) |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
@@ -376,7 +362,7 @@ ClickHouse SQL:
 ```sql
 SELECT RowId AS row_id, Timestamp AS timestamp, ServiceName AS service_name, SeverityText AS severity_text, Body AS body
 FROM otel_logs
-WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND positionCaseInsensitive(Body, '${phrase}') > 0
+WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasPhrase(lower(Body), lower('${phrase}'))
 ORDER BY Timestamp DESC, RowId DESC LIMIT 100
 ```
 
@@ -397,29 +383,11 @@ ClickHouse SQL sent (database `obench_r1`):
 ```sql
 SELECT RowId AS row_id, Timestamp AS timestamp, ServiceName AS service_name, SeverityText AS severity_text, Body AS body
 FROM otel_logs
-WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND positionCaseInsensitive(Body, 'hjhzrr8hn s87vqt6h3') > 0
+WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND hasPhrase(lower(Body), lower('hjhzrr8hn s87vqt6h3'))
 ORDER BY Timestamp DESC, RowId DESC LIMIT 100
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with phrase=`locallog partition`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_ordered`.
-
-ClickHouse answer: 100 rows; columns `row_id` (integer), `timestamp` (string), `service_name` (string), `severity_text` (string), `body` (string)
-
-| row_id | timestamp | service_name | severity_text | body |
-|---|---|---|---|---|
-| 9998387 | 2026-01-07 23:59:50.573320648 | kafka | INFO | [LocalLog partition=__cluster_metadata-0, dir=/tmp/kafka-logs/__cluster_metadata-0] Deleting segment files LogSegment(baseOffset=0, size=7418, lastModifiedTime= [truncated, 212 chars] |
-| 9998192 | 2026-01-07 23:55:39.549917860 | kafka | INFO | [LocalLog partition=__cluster_metadata-0, dir=/tmp/kafka-logs/__cluster_metadata-0] Rolled new log segment at offset 369 in 1 ms. |
-| 9998037 | 2026-01-07 23:52:22.331402800 | kafka | INFO | [LocalLog partition=__cluster_metadata-0, dir=/tmp/kafka-logs/__cluster_metadata-0] Deleting segment files LogSegment(baseOffset=459, size=2160, lastModifiedTim [truncated, 214 chars] |
-
-OS-OPT answer (matched exactly): 100 rows; columns `row_id` (integer), `timestamp` (string), `service_name` (string), `severity_text` (string), `body` (string)
-
-| row_id | timestamp | service_name | severity_text | body |
-|---|---|---|---|---|
-| 9998387 | 2026-01-07 23:59:50.573320648 | kafka | INFO | [LocalLog partition=__cluster_metadata-0, dir=/tmp/kafka-logs/__cluster_metadata-0] Deleting segment files LogSegment(baseOffset=0, size=7418, lastModifiedTime= [truncated, 212 chars] |
-| 9998192 | 2026-01-07 23:55:39.54991786 | kafka | INFO | [LocalLog partition=__cluster_metadata-0, dir=/tmp/kafka-logs/__cluster_metadata-0] Rolled new log segment at offset 369 in 1 ms. |
-| 9998037 | 2026-01-07 23:52:22.3314028 | kafka | INFO | [LocalLog partition=__cluster_metadata-0, dir=/tmp/kafka-logs/__cluster_metadata-0] Deleting segment files LogSegment(baseOffset=459, size=2160, lastModifiedTim [truncated, 214 chars] |
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -1085,7 +1053,7 @@ OS-OPT answer (matched exactly): 96 rows; columns `n` (integer), `bucket` (strin
 | Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
 | Selectivity | 0.01%-1% |
 | Parameters | `window`, `service`, `term` |
-| Answer rule | `{"rule": "exact_ordered"}` |
+| Answer rule | `{"rule": "exact_ordered", "note": "term predicate as in S3 (text index on lower(Body), D-88)"}` |
 | Translation | verified (probe none (not probed; S3 predicate with the S2 bucket form)) |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
@@ -1114,7 +1082,7 @@ ClickHouse SQL:
 SELECT toStartOfFiveMinutes(Timestamp) AS bucket, count() AS n
 FROM otel_logs
 WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-  AND hasTokenCaseInsensitive(Body, '${term}')
+  AND hasToken(lower(Body), lower('${term}'))
 GROUP BY bucket ORDER BY bucket
 ```
 
@@ -1135,29 +1103,11 @@ ClickHouse SQL sent (database `obench_r1`):
 SELECT toStartOfFiveMinutes(Timestamp) AS bucket, count() AS n
 FROM otel_logs
 WHERE ServiceName = 'product-catalog' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-  AND hasTokenCaseInsensitive(Body, 'gwqtv2ym6')
+  AND hasToken(lower(Body), lower('gwqtv2ym6'))
 GROUP BY bucket ORDER BY bucket
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with service=`load-generator`, t0=`2026-01-06 00:00:00`, t1=`2026-01-07 00:00:00`, term=`timeout`.
-
-Answer check: **match** under rule `exact_ordered`.
-
-ClickHouse answer: 80 rows; columns `bucket` (string), `n` (integer)
-
-| bucket | n |
-|---|---|
-| 2026-01-06 00:05:00 | 2 |
-| 2026-01-06 00:10:00 | 2 |
-| 2026-01-06 00:25:00 | 2 |
-
-OS-OPT answer (matched exactly): 80 rows; columns `n` (integer), `bucket` (string)
-
-| n | bucket |
-|---|---|
-| 2 | 2026-01-06 00:05:00 |
-| 2 | 2026-01-06 00:10:00 |
-| 2 | 2026-01-06 00:25:00 |
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -2744,7 +2694,7 @@ OS-OPT answer (matched exactly): 1 row; columns `rare_bodies` (integer)
 | Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
 | Selectivity | 0.1%-5% |
 | Parameters | `window`, `frag` |
-| Answer rule | `{"rule": "exact_ordered", "key": "service_name", "note": "PPL like() is case-insensitive on OS-OPT, so ClickHouse uses ILIKE"}` |
+| Answer rule | `{"rule": "exact_ordered", "key": "service_name", "note": "PPL like() is case-insensitive on OS-OPT, so ClickHouse matches the lowercased pattern against lower(Body), which the text index answers by a dictionary scan (D-88); the same rows as Body ILIKE for ASCII fragments on bodies without U+212A, the one character ILIKE folds onto an ASCII letter (checked by the D-88 identity run)"}` |
 | Translation | verified (probe L6) |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-AA-01, TC-SER-03, TC-WIN-01, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
@@ -2771,7 +2721,7 @@ ClickHouse SQL:
 
 ```sql
 SELECT ServiceName AS service_name, count() AS n FROM otel_logs
-WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND Body ILIKE '%${frag}%'
+WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND lower(Body) LIKE lower('%${frag}%')
 GROUP BY service_name ORDER BY service_name
 ```
 
@@ -2790,29 +2740,11 @@ ClickHouse SQL sent (database `obench_r1`):
 
 ```sql
 SELECT ServiceName AS service_name, count() AS n FROM otel_logs
-WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND Body ILIKE '%hy9gj4qh%'
+WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND lower(Body) LIKE lower('%hy9gj4qh%')
 GROUP BY service_name ORDER BY service_name
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with frag=`successfully`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_ordered`.
-
-ClickHouse answer: 3 rows; columns `service_name` (string), `n` (integer)
-
-| service_name | n |
-|---|---|
-| frontend | 7688 |
-| kafka | 230 |
-| load-generator | 4856 |
-
-OS-OPT answer (matched exactly): 3 rows; columns `n` (integer), `service_name` (string)
-
-| n | service_name |
-|---|---|
-| 7688 | frontend |
-| 230 | kafka |
-| 4856 | load-generator |
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -2826,7 +2758,7 @@ OS-OPT answer (matched exactly): 3 rows; columns `n` (integer), `service_name` (
 | Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
 | Selectivity | 0.1%-5% |
 | Parameters | `window`, `regex` |
-| Answer rule | `{"rule": "exact", "note": "ClickHouse match() finds the pattern anywhere in the string; if TC-VAL-01 shows that the PPL regex command requires a full match, every pool pattern is wrapped in .* on both sides"}` |
+| Answer rule | `{"rule": "exact", "note": "ClickHouse match() finds the pattern anywhere in the string; if TC-VAL-01 shows that the PPL regex command requires a full match, every pool pattern is wrapped in .* on both sides. A case-sensitive regex on Body cannot use the text index on lower(Body), so this text is unchanged by D-88"}` |
 | Translation | verified (probe none (the PPL regex command works on OS-OPT; its match semantics were not compared with ClickHouse in the pilot)) |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-03, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
@@ -3404,7 +3336,7 @@ OS-OPT answer (matched exactly): 1 row; columns `count()` (integer)
 | Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
 | Selectivity | high (access logs are about a third of records) |
 | Parameters | `window` |
-| Answer rule | `{"rule": "exact", "note": "phrase vs substring agree on the generated bodies (data-generation.md 3.3, invariant I-2)"}` |
+| Answer rule | `{"rule": "exact", "note": "match_phrase and hasPhrase on lower(Body) (text index as a hint, each row checked, D-88) both match the tokens logtype ws access adjacent and in order; phrase vs substring agree on the generated bodies (data-generation.md 3.3, invariant I-2)"}` |
 | Translation | verified |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
@@ -3428,7 +3360,7 @@ ClickHouse SQL:
 
 ```sql
 SELECT count() AS requests FROM otel_logs
-WHERE ${t_ch} AND positionCaseInsensitive(Body, 'logtype=ws:access') > 0
+WHERE ${t_ch} AND hasPhrase(lower(Body), 'logtype=ws:access')
 ```
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
@@ -3445,24 +3377,10 @@ ClickHouse SQL sent (database `obench_r1`):
 
 ```sql
 SELECT count() AS requests FROM otel_logs
-WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND positionCaseInsensitive(Body, 'logtype=ws:access') > 0
+WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND hasPhrase(lower(Body), 'logtype=ws:access')
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact` (both answers empty or zero, so not informative).
-
-ClickHouse answer: 1 row; columns `requests` (integer)
-
-| requests |
-|---|
-| 0 |
-
-OS-OPT answer (matched exactly): 1 row; columns `requests` (integer)
-
-| requests |
-|---|
-| 0 |
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -4094,7 +4012,7 @@ OS-OPT answer (matched exactly): 1 row; columns `pct2xx` (null), `pct0xx` (null)
 | Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
 | Selectivity | high |
 | Parameters | `window` |
-| Answer rule | `{"rule": "exact_set_keys", "metrics": {"total": "exact", "errors": "exact", "error_rate": "float"}, "note": "fewer than 20 namespaces, so no cut-off; invariant I-3"}` |
+| Answer rule | `{"rule": "exact_set_keys", "metrics": {"total": "exact", "errors": "exact", "error_rate": "float"}, "note": "fewer than 20 namespaces, so no cut-off; invariant I-3. The phrase is counted inside countIf over every row of the window, which no index can narrow, so this text is unchanged by D-88"}` |
 | Translation | provisional |
 | T0 tests | TC-VAL-01, TC-CAP-01 |
 | T1 tests | TC-VAL-01 |
@@ -4389,7 +4307,7 @@ OS-OPT answer (matched exactly): 10 rows; columns `@timestamp` (string), `attrib
 | Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
 | Selectivity | high |
 | Parameters | `window` |
-| Answer rule | `{"rule": "any_n", "n": 50}` |
+| Answer rule | `{"rule": "any_n", "n": 50, "note": "phrase predicate as in QA2 (D-88)"}` |
 | Translation | verified |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
@@ -4412,7 +4330,7 @@ source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}'
 ClickHouse SQL:
 
 ```sql
-SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND positionCaseInsensitive(Body, 'logtype=ws:access') > 0 LIMIT 50
+SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND hasPhrase(lower(Body), 'logtype=ws:access') LIMIT 50
 ```
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
@@ -4428,18 +4346,12 @@ source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@tim
 ClickHouse SQL sent (database `obench_r1`):
 
 ```sql
-SELECT Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND positionCaseInsensitive(Body, 'logtype=ws:access') > 0 LIMIT 50
+SELECT Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND hasPhrase(lower(Body), 'logtype=ws:access') LIMIT 50
 ```
 
 Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `any_n` (both answers empty or zero, so not informative).
-
-ClickHouse answer: 0 rows; columns `@timestamp` (null), `severityText` (null), `severityNumber` (null), `body` (null), `resource.attributes.service.name` (null), `resource.attributes.k8s.namespace.name` (null), `resource.attributes.k8s.pod.name` (null), `attributes.cluster.region` (null), `attributes.logtype` (null), `attributes.http_status` (null), `row_id` (null) (empty on the captured data)
-
-OS-OPT answer (matched exactly): 0 rows; columns `@timestamp` (null), `attributes` (null), `body` (null), `resource` (null), `row_id` (null), `severityNumber` (null), `severityText` (null) (empty on the captured data)
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -4822,7 +4734,7 @@ OS-OPT answer (matched exactly): 1 row; columns `count()` (integer), `w` (string
 | Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
 | Selectivity | medium |
 | Parameters | `window` |
-| Answer rule | `{"rule": "exact_set", "note": "uri and user_agent are extracted but unused in the PPL text; the ClickHouse text omits them; whether OS-OPT prunes them is read from the archived explain plan"}` |
+| Answer rule | `{"rule": "exact_set", "note": "uri and user_agent are extracted but unused in the PPL text; the ClickHouse text omits them; whether OS-OPT prunes them is read from the archived explain plan. The filter is on a value extracted from Body (PPL rex), which the text index on lower(Body) cannot answer, so this text is unchanged by D-88"}` |
 | Translation | verified |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-SER-03, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
@@ -4891,7 +4803,7 @@ OS-OPT answer (matched exactly): 0 rows; columns `cnt` (null), `` span(`@timesta
 | Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
 | Selectivity | medium |
 | Parameters | `window` |
-| Answer rule | `{"rule": "distinct"}` |
+| Answer rule | `{"rule": "distinct", "note": "phrase predicate as in QA2 (D-88)"}` |
 | Translation | verified |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-ISO-01, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
@@ -4916,7 +4828,7 @@ ClickHouse SQL:
 
 ```sql
 SELECT uniq(extract(Body, 'true_client_ip=([^\\s]+)')) AS unique_users FROM otel_logs
-WHERE ClusterRegion = 'us-east-1' AND ${t_ch} AND positionCaseInsensitive(Body, 'logtype=ws:access') > 0
+WHERE ClusterRegion = 'us-east-1' AND ${t_ch} AND hasPhrase(lower(Body), 'logtype=ws:access')
 ```
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
@@ -4933,27 +4845,17 @@ ClickHouse SQL sent (database `obench_r1`):
 
 ```sql
 SELECT uniq(extract(Body, 'true_client_ip=([^\\s]+)')) AS unique_users FROM otel_logs
-WHERE ClusterRegion = 'us-east-1' AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND positionCaseInsensitive(Body, 'logtype=ws:access') > 0
+WHERE ClusterRegion = 'us-east-1' AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND hasPhrase(lower(Body), 'logtype=ws:access')
 ```
 
 Exact reference, ClickHouse only, never timed (D-25):
 
 ```sql
 SELECT uniqExact(extract(Body, 'true_client_ip=([^\\s]+)')) AS unique_users FROM otel_logs
-WHERE ClusterRegion = 'us-east-1' AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND positionCaseInsensitive(Body, 'logtype=ws:access') > 0
+WHERE ClusterRegion = 'us-east-1' AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND hasPhrase(lower(Body), 'logtype=ws:access')
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **approx** under rule `distinct` (both answers empty or zero, so not informative).
-
-ClickHouse exact reference (rule `distinct`; both engines' approximate values were within its tolerance): 1 row; columns `unique_users` (integer)
-
-| unique_users |
-|---|
-| 0 |
-
-OS-OPT columns, in response order: `unique_users`; rows not shown because the check was `approx`, not an exact match.
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
@@ -5265,7 +5167,7 @@ OS-OPT answer (matched exactly): 0 rows; columns `@timestamp` (null), `attribute
 | Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
 | Selectivity | medium |
 | Parameters | `window` |
-| Answer rule | `{"rule": "exact_set", "note": "PPL like() is case-insensitive on OS-OPT, so ClickHouse uses ILIKE"}` |
+| Answer rule | `{"rule": "exact_set", "note": "PPL like() is case-insensitive on OS-OPT, so ClickHouse matches the lowercase pattern against lower(Body), answered by the text index dictionary scan (D-88); the same rows as Body ILIKE (the pattern has no k, the one ASCII letter ILIKE also matches from a non-ASCII character)"}` |
 | Translation | verified |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
@@ -5289,7 +5191,7 @@ ClickHouse SQL:
 
 ```sql
 SELECT count() AS `count()`, ServiceName AS `resource.attributes.service.name` FROM otel_logs
-WHERE ${t_ch} AND Body ILIKE '%error%' GROUP BY ServiceName
+WHERE ${t_ch} AND lower(Body) LIKE '%error%' GROUP BY ServiceName
 ```
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
@@ -5306,26 +5208,10 @@ ClickHouse SQL sent (database `obench_r1`):
 
 ```sql
 SELECT count() AS `count()`, ServiceName AS `resource.attributes.service.name` FROM otel_logs
-WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND Body ILIKE '%error%' GROUP BY ServiceName
+WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND lower(Body) LIKE '%error%' GROUP BY ServiceName
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_set`.
-
-ClickHouse answer: 2 rows; columns `count()` (integer), `resource.attributes.service.name` (string)
-
-| count() | resource.attributes.service.name |
-|---|---|
-| 2 | load-generator |
-| 1 | otelcol-contrib |
-
-OS-OPT answer (matched exactly): 2 rows; columns `count()` (integer), `resource.attributes.service.name` (string)
-
-| count() | resource.attributes.service.name |
-|---|---|
-| 2 | load-generator |
-| 1 | otelcol-contrib |
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 

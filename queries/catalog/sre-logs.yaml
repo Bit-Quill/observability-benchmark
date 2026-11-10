@@ -69,8 +69,8 @@ queries:
     clickhouse_sql: |
       SELECT count() AS hits
       FROM otel_logs
-      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasTokenCaseInsensitive(Body, '${term}')
-    equivalence: {rule: exact, note: "match() lowercases through the standard analyzer, so CH uses hasTokenCaseInsensitive; pool terms are [a-z0-9]+ tokens delimited by characters both tokenizers split on"}
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasToken(lower(Body), lower('${term}'))
+    equivalence: {rule: exact, note: "match() lowercases through the standard analyzer, so CH matches the lowercased term against lower(Body), the text index expression (D-88); pool terms are [a-z0-9]+ tokens delimited by characters both tokenizers split on; same rows as hasTokenCaseInsensitive(Body, term)"}
 
   - id: S4
     title: Newest 100 logs matching a phrase, last 24 hours
@@ -89,9 +89,9 @@ queries:
     clickhouse_sql: |
       SELECT RowId AS row_id, Timestamp AS timestamp, ServiceName AS service_name, SeverityText AS severity_text, Body AS body
       FROM otel_logs
-      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND positionCaseInsensitive(Body, '${phrase}') > 0
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasPhrase(lower(Body), lower('${phrase}'))
       ORDER BY Timestamp DESC, RowId DESC LIMIT 100
-    equivalence: {rule: exact_ordered, key: row_id, note: "pool phrases are words separated by one space in every occurrence, so match_phrase and a case-insensitive substring select the same rows"}
+    equivalence: {rule: exact_ordered, key: row_id, note: "match_phrase and hasPhrase both match the phrase tokens adjacent and in order; hasPhrase on lower(Body) uses the text index as a hint and checks each row (D-88); pool phrases are words separated by one space in every occurrence, so the rows equal those of the case-insensitive substring the previous layout used"}
 
   - id: S5
     title: "Tail: newest 100 WARN+ logs of one service, last 15 minutes"
@@ -272,6 +272,6 @@ queries:
       SELECT toStartOfFiveMinutes(Timestamp) AS bucket, count() AS n
       FROM otel_logs
       WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-        AND hasTokenCaseInsensitive(Body, '${term}')
+        AND hasToken(lower(Body), lower('${term}'))
       GROUP BY bucket ORDER BY bucket
-    equivalence: {rule: exact_ordered}
+    equivalence: {rule: exact_ordered, note: "term predicate as in S3 (text index on lower(Body), D-88)"}
