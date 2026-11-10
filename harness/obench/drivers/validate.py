@@ -7,6 +7,7 @@ import os
 
 from .. import answers, backends, render, rules
 from ..rundir import read_json, write_json
+from .common import ublock
 
 
 def _dump(path, rows):
@@ -15,20 +16,51 @@ def _dump(path, rows):
             f.write(json.dumps(r, default=str) + "\n")
 
 
+def _uses_qlogs(q) -> bool:
+    return any("${os_qlogs}" in (t or "") for t in (q.texts or {}).values())
+
+
 def run(ctx) -> dict:
+    """TC-VAL-01/02. D-94: every literal set gets a window of its own (block = the test id). D-98 G-20
+    (`g20_max_empty`): a query empty on both systems in more than that share of its literal sets fails. D-100
+    (`os_variants: [qlogs_tpl]`): suite Q queries are also checked on the template-layout index, with literal sets
+    of their own, recorded separately (`variants`) and never mixed into the scored summary."""
     p = ctx.params
     os_be, ch_be = ctx.backend("os", "ppl"), ctx.backend("ch", "chsql")
     sql_be = None
     rc = ctx.rctx()
+    ub = ublock(ctx)
     size_limit = int(ctx.env.get("os_size_limit", 10000))
-    entries = []
+    n_sets = int(p.get("literal_sets", 3))
+    entries, variants = [], {}
+    maxout = None if ctx.env.get("kind") == "fake" else int(ctx.env.get("os_join_maxout",
+                                                                         answers.JOIN_MAXOUT_DEFAULT))
+    for v in p.get("os_variants") or []:
+        key = "os_" + str(v)
+        rcv = ctx.rctx()
+        if key not in rcv.targets:
+            raise KeyError("render targets have no %s" % key)
+        rcv.targets = dict(rcv.targets, os_qlogs=rcv.targets[key])
+        ents = []
+        for qid in ctx.step.queries:
+            q = ctx.cat.get(qid)
+            if not _uses_qlogs(q):
+                continue
+            for i in range(n_sets):
+                lit = render.literals(q, ctx.round, n_sets + i, "val", rcv, block=ub)
+                e, ans = answers.check(q, os_be, ch_be, lit, ctx.unit + ":" + str(v), i,
+                                       float(p.get("timeout_s", 120)), size_limit, ctx.seq, join_maxout=maxout)
+                e["os_target"] = str(v)
+                ents.append(e)
+                _dump(os.path.join(ctx.ad, "answers-%s-os.jsonl" % v),
+                      [{"qid": qid, "literal_set": i, "literal_key": e["literal_key"], **ans["os"]}])
+        variants[str(v)] = {"entries": ents, "summary": answers.summarize(ents, p.get("g20_max_empty"))}
     for qid in ctx.step.queries:
         q = ctx.cat.get(qid)
-        for i in range(int(p.get("literal_sets", 3))):
-            lit = render.literals(q, ctx.round, i, "val", rc)
+        for i in range(n_sets):
+            lit = render.literals(q, ctx.round, i, "val", rc, block=ub)
             e, ans = answers.check(q, os_be, ch_be, lit, ctx.unit, i, float(p.get("timeout_s", 120)), size_limit,
-                                   ctx.seq, join_maxout=None if ctx.env.get("kind") == "fake" else
-                                   int(ctx.env.get("os_join_maxout", answers.JOIN_MAXOUT_DEFAULT)))
+                                   ctx.seq, join_maxout=maxout)
             if p.get("include_sql_variants", True) and q.text("os", "sql") and ans["os"]["columns"]:
                 sql_be = sql_be or ctx.backend("os", "sql")
                 t = render.render(q, "os", "sql", lit)
@@ -45,16 +77,26 @@ def run(ctx) -> dict:
                 if side in ans:
                     _dump(os.path.join(ctx.ad, "answers-%s.jsonl" % side),
                           [{"qid": qid, "literal_set": i, "literal_key": e["literal_key"], **ans[side]}])
-    summary = answers.summarize(entries)
+    summary = answers.summarize(entries, p.get("g20_max_empty"))
     inv = None
     if p.get("invariants", True):
         inv = backends.run_qualify(ctx.env, "G-17", "ch", {"round": ctx.round, "tier": ctx.plan.tier}, ctx.ad)
-    write_json(os.path.join(ctx.ad, "validation.json"), {"entries": entries, "summary": summary, "invariants": inv})
+    write_json(os.path.join(ctx.ad, "validation.json"), {"entries": entries, "summary": summary, "invariants": inv,
+                                                         "variants": variants})
     counts = {}
     for s in summary.values():
         counts[s["outcome"]] = counts.get(s["outcome"], 0) + 1
-    return {"status": "ok", "counts": counts, "scored": sorted(q for q, s in summary.items() if s["scored"]),
-            "excluded": sorted(q for q, s in summary.items() if not s["scored"]), "queries": len(summary)}
+    out = {"status": "ok", "counts": counts, "scored": sorted(q for q, s in summary.items() if s["scored"]),
+           "excluded": sorted(q for q, s in summary.items() if not s["scored"]), "queries": len(summary)}
+    if p.get("g20_max_empty") is not None:
+        out["g20"] = {"max_empty_share": float(p["g20_max_empty"]),
+                      "failed": sorted(q for q, s in summary.items() if s.get("g20") == "fail"),
+                      "empty_share": {q: round(s["empty_share"], 4) for q, s in summary.items() if s["empty_sets"]}}
+    if variants:
+        out["variants"] = {v: {"scored": sorted(q for q, s in d["summary"].items() if s["scored"]),
+                               "excluded": sorted(q for q, s in d["summary"].items() if not s["scored"])}
+                           for v, d in variants.items()}
+    return out
 
 
 def run_capability(ctx) -> dict:

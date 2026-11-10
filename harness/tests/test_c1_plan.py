@@ -71,7 +71,7 @@ def test_render_all_queries_all_purposes(cat, ctx):
 
 
 def test_rotation_is_deterministic_and_shared(cat, ctx):
-    q = cat.get("S2")
+    q = cat.get("S9")
     a = [render.literals(q, 1, i, "hot", ctx(1)) for i in range(5)]
     b = [render.literals(q, 1, i, "hot", ctx(1)) for i in range(5)]
     assert a == b
@@ -85,7 +85,7 @@ def test_rotation_is_deterministic_and_shared(cat, ctx):
 
 
 def test_reserved_literals_disjoint(cat, ctx):
-    q = cat.get("S2")
+    q = cat.get("S9")
     hot = {render.literals(q, 1, i, "hot", ctx())["service"] for i in range(50)}
     first = {render.literals(q, 1, i, "first_run", ctx())["service"] for i in range(5)}
     cold = {render.literals(q, 1, i, "cold", ctx())["service"] for i in range(5)}
@@ -111,7 +111,7 @@ def test_exact_reference():
 def test_headline_plan_covers_section7(cat):
     p = load("headline-T0.yaml", cat)
     ids = section7_ids()
-    assert len(ids) == 31
+    assert len(ids) == 33          # D-94, D-100: TC-SER-04 and TC-SER-05
     post = {t.id for t in load("throughput.yaml", cat).tests}     # D-71: run after the round's plan
     assert {"TC-CON-05", "TC-HOLD-01", "TC-PEAK-01"} <= post
     post |= {t.id for t in load("m-core-q-val12.yaml", cat).tests}  # D-81: TC-VAL-02 runs before the teardown

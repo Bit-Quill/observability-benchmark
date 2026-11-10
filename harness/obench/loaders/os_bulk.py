@@ -23,7 +23,10 @@ BULK_BYTES = 10 * 1024 * 1024
 P = 1000003
 TARGETS = {"logs": ("os_logs", "logs", "obench-logs-index.json"),
            "spans": ("os_spans", "spans", "obench-spans-index.json"),
-           "qlogs": ("os_qlogs", "logs", "obench-qlogs-index.json")}
+           "qlogs": ("os_qlogs", "logs", "obench-qlogs-index.json"),
+           # D-100: the suite Q documents in an index with the AWS logs template's settings
+           "qlogs_tpl": ("os_qlogs_tpl", "logs", "obench-qlogs-tpl-index.json")}
+QLOGS_SHAPES = ("qlogs", "qlogs_tpl")      # targets whose documents have the suite Q shape
 SCHEMA_DIR = REPO / "schemas" / "opensearch"
 
 
@@ -38,13 +41,13 @@ def index_body(env: dict, target: str) -> dict:
 
 
 def identity_ppl(index: str, target: str) -> str:
-    c = "length(body)" if target in ("logs", "qlogs") else "duration_ns % 1000003"
+    c = "length(body)" if target in ("logs",) + QLOGS_SHAPES else "duration_ns % 1000003"
     return (f"source={index} | eval a = row_id % 1000003, b = (row_id * 7919) % 1000003, c = {c} "
             "| stats count() as n, sum(a) as s1, sum(b) as s2, sum(c) as s3")
 
 
 def _identity_dict(target, n, s1, s2, s3):
-    k3 = "sum_body_chars" if target in ("logs", "qlogs") else "sum_duration_mod_p"
+    k3 = "sum_body_chars" if target in ("logs",) + QLOGS_SHAPES else "sum_duration_mod_p"
     return {"count": int(n), "sum_rid_mod_p": int(s1), "sum_rid7919_mod_p": int(s2), k3: int(s3)}
 
 
@@ -288,7 +291,7 @@ class OsLoader:
         idx = names(env)[key]
         o = os_http(env)
         procs = int(env.get("loader", {}).get("os_procs", 8))
-        jobs = [(f, target if target == "qlogs" else shape, idx, o.endpoint, env["region"]) for f in files]
+        jobs = [(f, "qlogs" if target in QLOGS_SHAPES else shape, idx, o.endpoint, env["region"]) for f in files]
         t0 = time.monotonic()
         with get_context("spawn").Pool(min(procs, max(1, len(jobs)))) as pool:
             res = pool.map(_bulk_file, jobs, chunksize=1)
@@ -297,7 +300,7 @@ class OsLoader:
         from ..tuning import os_after_load
         os_after_load(env, idx, o)
         from ..drivers.ingest import queryable
-        sig = "logs" if target == "qlogs" else shape
+        sig = "logs" if target in QLOGS_SHAPES else shape
         whole = len(files) == sum(1 for f in (dataset_manifest or {}).get("files", []) if f.get("signal") == sig)
         q = (queryable(env, "os", {"manifest": dataset_manifest}, {target: t_ack}).get(target) or {}) if whole else {}
         rc, rj = o.json("POST", f"/{idx}/_refresh", timeout_s=600)   # after the natural refresh was measured

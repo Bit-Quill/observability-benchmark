@@ -20,10 +20,13 @@ def targets_for(env: dict, round_no: int, suffix: str | None = None, run_id: str
     rt = env.get("round_targets") or {}
     key = suffix or str(round_no)
     if key in rt:
-        return dict(rt[key])
+        out = dict(rt[key])
+        if "os_qlogs" in out:     # D-100: older env files name no template-layout index
+            out.setdefault("os_qlogs_tpl", out["os_qlogs"].replace("obench-qlogs-", "obench-qlogs-tpl-", 1))
+        return out
     tag = "%s-r%d%s" % (_short(run_id or env.get("run_id")), round_no, ("-" + suffix) if suffix else "")
     return {"os_logs": "obench-logs-" + tag, "os_spans": "obench-spans-" + tag, "os_qlogs": "obench-qlogs-" + tag,
-            "clickhouse_database": "obench_" + tag.replace("-", "_")}
+            "os_qlogs_tpl": "obench-qlogs-tpl-" + tag, "clickhouse_database": "obench_" + tag.replace("-", "_")}
 
 
 def dataset(env: dict, tier: str) -> dict:
@@ -43,7 +46,17 @@ def pools(env: dict, params: dict, tier: str) -> render.Pools:
     ds = (env.get("datasets") or {}).get(tier) or {}
     p = ds.get("pools")
     if p and os.path.exists(p):
-        return render.Pools.from_file(spec, p)
+        pl = render.Pools.from_file(spec, p)
+        # D-98: windowed pools of a dataset generated before they existed, in a separate document (the dataset's own
+        # pools.json stays unchanged); its keys are added, never replace a key of pools.json
+        ov = ds.get("pools_overlay")
+        if ov:
+            with open(ov, encoding="utf-8") as f:
+                extra = json.load(f)
+            for k, v in extra.items():
+                if k != "_meta":
+                    pl.doc.setdefault(k, v)
+        return pl
     if env.get("kind") == "fake" or not p:
         return render.Pools(spec, fake.make_pools(params))
     raise FileNotFoundError("pools file %s for tier %s not found" % (p, tier))
@@ -54,7 +67,16 @@ def render_context(env: dict, plan, cat, round_no: int, suffix: str | None = Non
     tier = tier or plan.tier
     return render.RenderContext(params=cat.params, pools=pools(env, cat.params, tier),
                                 targets=targets_for(env, round_no, suffix, run_id),
-                                os_size_limit=int(env.get("os_size_limit", 10000)))
+                                os_size_limit=int(env.get("os_size_limit", 10000)), ranks=query_ranks(cat))
+
+
+def query_ranks(cat) -> dict:
+    """D-94: rank of every query for the unique-text layout: catalog ids sorted, then plan-local extra queries sorted
+    (so a plan's extra queries never move a catalog query's executions)."""
+    ids = list(cat.queries)
+    own = sorted(q for q in ids if not str(getattr(cat.queries[q], "source_file", "")).startswith("plan:"))
+    extra = sorted(q for q in ids if q not in set(own))
+    return {q: n for n, q in enumerate(own + extra)}
 
 
 def files_for(ds: dict, signal: str) -> list:

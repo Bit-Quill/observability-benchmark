@@ -133,8 +133,37 @@ def _value(x):
     return x["value"] if isinstance(x, dict) and "value" in x else x
 
 
+def windowed(sp, doc, label, t0, t1):
+    """D-98 windowed pool: the elements valid for one window (see obench/render.py Pools.windowed)."""
+    key = sp["source"].split("#", 1)[1]
+    if sp["by"] == "offset":
+        seq = [_value(v) for v in (doc[key].get(label) or [])]
+        return seq[: int(sp["size"])] if "size" in sp else seq
+    ts = lambda s: calendar.timegm(time.strptime(s, "%Y-%m-%d %H:%M:%S"))  # noqa: E731
+    ok = [(lambda a, b: (a <= t0 and t1 <= b) if sp["by"] == "within" else (a < t1 and t0 < b))(ts(e["from"]),
+                                                                                              ts(e["to"]))
+          for e in doc[key]]
+    return [_value(e) for e, y in zip(doc[key], ok) if y]
+
+
+def load_pools(tier="M"):
+    """pools.json of the tier plus its windowed pools (samples/<tier>.pools-windowed.json, D-98)."""
+    doc = load_json(os.path.join(ROOT, "samples", "%s.pools.json" % tier))
+    ov = os.path.join(ROOT, "samples", "%s.pools-windowed.json" % tier)
+    if os.path.exists(ov):
+        for k, v in load_json(ov).items():
+            if k != "_meta":
+                doc.setdefault(k, v)
+    return doc
+
+
 def pool_lists(spec, doc, name):
     sp = spec[name]
+    if sp.get("by"):
+        key = sp["source"].split("#", 1)[1]
+        allv = ([_value(v) for v in doc[key].get("0d", [])] if sp["by"] == "offset"
+                else [_value(e) for e in doc[key]])
+        return {"hot": allv, "first_run": allv[:1], "cold": allv[:1]}
     if "values" in sp:
         full, key = [_value(v) for v in sp["values"]], None
     else:
@@ -168,8 +197,15 @@ def literals(q, params, pools_doc, round_no, i, purpose, extra=None):
     for p in q.get("params") or []:
         if p in ("window", "os_size_limit"):
             continue
-        ls = pool_lists(params["pools"], pools_doc, p)
-        seq = ls[purpose if purpose in RESERVED else "hot"]
+        sp = params["pools"][p]
+        if sp.get("by"):
+            off = offsets[k]
+            label = ("%dd" % (off // 86400)) if off % 86400 == 0 else ("%dh" % (off // 3600) if off % 3600 == 0
+                                                                      else "%dm" % (off // 60))
+            seq = windowed(sp, pools_doc, label, t0, t1)
+        else:
+            ls = pool_lists(params["pools"], pools_doc, p)
+            seq = ls[purpose if purpose in RESERVED else "hot"]
         v = seq[(h(q["id"] + ":" + p, round_no) + i) % len(seq)]
         lit[p] = str(v)
         if p == "phrase":
@@ -447,7 +483,7 @@ def appendix_a(rows, params):
         out += ["%s (ClickHouse column names; the OS-OPT field of each is in A.1):" % sig.capitalize(), "",
                 table(cols, prow), ""]
     # ---- A.4 pools
-    pools_doc = load_json(os.path.join(ROOT, "samples", "M.pools.json"))
+    pools_doc = load_pools("M")
     rot = params["rotation"]
     prow = []
     for name, sp in params["pools"].items():
@@ -680,8 +716,9 @@ def query_block(q, params, pools_doc, mem, ans):
                                                                 for k in used)]
     shown = {k: v for k, v in lit.items() if k in ("t0", "t1") or k in (q.get("params") or []) or
              ("${%s}" % k in q.get("ppl", "") + q.get("clickhouse_sql", "") and k not in TARGETS)}
-    body += ["", "**Rendered**, round 1, literal set 0 (the TC-VAL-01 set 0 of round 1, and the first TC-SER-01 "
-             "warm-up execution of round 1): " + ", ".join("%s=%s" % (k, code(v)) for k, v in sorted(shown.items())),
+    body += ["", "**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 "
+             "set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): "
+             + ", ".join("%s=%s" % (k, code(v)) for k, v in sorted(shown.items())),
              "", "PPL sent to OS-OPT:", "", fence(expand(q["ppl"], lit, q["_macros"]), "")]
     if q.get("opensearch_sql"):
         body += ["", "OpenSearch SQL sent:", "", fence(expand(q["opensearch_sql"], lit, q["_macros"]), "sql")]
@@ -1193,7 +1230,7 @@ def appendix_c_tput(qs, mixes):
 # ------------------------------------------------------------------------------------------------- main
 def build():
     qs, params, mixes = catalog()
-    pools_doc = load_json(os.path.join(ROOT, "samples", "M.pools.json"))
+    pools_doc = load_pools("M")
     rows = load_json(os.path.join(ROOT, "samples", "appendix", "rows-XS.json"))
     ans = load_json(os.path.join(ROOT, "samples", "appendix", "answers-S.json"))
     t0, t1, trial = plan("headline-T0.yaml"), plan("T1.yaml"), plan("T1-trial.yaml")
@@ -1281,7 +1318,7 @@ def main(argv=None):
         doc = dict(CAPTURE, test_plan=test_plan_rows(), test_purpose=purpose, gate_meaning=gate_meaning,
                    generator="tools/workloads_appendix.py",
                    request_record=REQUEST_RECORD.split(", "), preview_label=PREVIEW_LABEL,
-                   envelope=envelope_section(*catalog()[:2], load_json(os.path.join(ROOT, "samples", "M.pools.json"))))
+                   envelope=envelope_section(*catalog()[:2], load_pools("M")))
         txt = json.dumps(doc, ensure_ascii=False, sort_keys=True, default=str)
         hygiene({a.json: txt})
         with open(a.json, "w", encoding="utf-8") as f:

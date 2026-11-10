@@ -23,7 +23,7 @@ from .. import backends
 from ..context import dataset, files_for
 from ..rundir import write_json
 
-SIGNAL = {"logs": "logs", "qlogs": "logs", "spans": "spans"}
+SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
 DEFAULT_TARGETS = {"os": ["logs", "spans", "qlogs"], "ch": ["logs", "spans"]}
 
 
@@ -103,7 +103,7 @@ def _want(ds: dict, target: str):
 
 def _os_index(env, target):
     from ..env import names
-    return names(env)[{"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs"}[target]]
+    return names(env)[{"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs", "qlogs_tpl": "os_qlogs_tpl"}[target]]
 
 
 def counts_reader(env: dict, system: str):
@@ -253,7 +253,7 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     recs = multi._records(out_dir, system)
     from ..env import names
     nm = names(env)
-    key = {"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs"}
+    key = {"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs", "qlogs_tpl": "os_qlogs_tpl"}
     per = {}
     for t in targets:
         mine = [r for r in recs if (r.get("index") == nm[key[t]] if system == "os" else r.get("target") == t)]

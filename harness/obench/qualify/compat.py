@@ -17,7 +17,8 @@ from pathlib import Path
 # instead (qualify/hooks.py). Extra settings can still be passed explicitly.
 T0_OS_SETTINGS: dict = {}
 HARNESS_CH_SETTINGS = ("async_insert", "distributed_foreground_insert", "max_execution_time",
-                       "output_format_json_quote_64bit_integers", "default_format")
+                       "output_format_json_quote_64bit_integers", "default_format",
+                       "use_query_condition_cache")     # TC-SER-04 turns it off for its unit (D-94)
 
 
 def _w(out_dir, name, obj):

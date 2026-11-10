@@ -56,6 +56,9 @@ def literals(params: dict, pools: dict, q: dict, i: int = 0) -> dict:
             vals[p] = spec["values"][i % len(spec["values"])]
         else:
             pool = pools.get(spec["source"].split("#", 1)[1]) or []
+            if isinstance(pool, dict):          # D-98 pool by window offset: the window at offset 0 here
+                pool = pool.get("0d") or next(iter(pool.values()), [])
+            pool = [x["value"] if isinstance(x, dict) and "value" in x else x for x in pool]
             vals[p] = pool[i % len(pool)] if pool else None
     return vals
 

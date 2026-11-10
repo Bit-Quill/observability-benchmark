@@ -22,7 +22,7 @@ def test_topologies_complete():
 def test_names_and_ttl():
     n = E.names({"load": "r2"})
     assert n == {"load": "r2", "os_logs": "obench-logs-r2", "os_spans": "obench-spans-r2",
-                 "os_qlogs": "obench-qlogs-r2", "ch_database": "obench_r2"}
+                 "os_qlogs": "obench-qlogs-r2", "os_qlogs_tpl": "obench-qlogs-tpl-r2", "ch_database": "obench_r2"}
     with pytest.raises(ValueError):
         E.names({"load": "R-2"})
     assert E._iso(E.parse_ttl("2026-11-08T18:00Z")) == "2026-11-08T18:00:00Z"

@@ -10,7 +10,7 @@ import numpy as np
 
 from .. import backends, render, stats
 from ..render import parse_duration
-from .common import ClosedStream, Item, poisson_items, run_open_loop, step_stats, weighted_hot_median_s
+from .common import ClosedStream, Item, poisson_items, run_open_loop, step_stats, ublock, weighted_hot_median_s
 
 
 class NeedInput(RuntimeError):
@@ -59,16 +59,72 @@ def slot_stats(info: dict) -> dict:
     return out
 
 
+def inflight_cap(rate: float, p: dict) -> dict:
+    """D-96: the in-flight cap of one open-loop step: at least ceil(rate x the highest p99 target the step brackets)
+    (`inflight_target_ms`, else the step's own target), never below the plan's `workers`. The ceiling is what the
+    driver processes can carry within G-06: `per_proc_inflight` (measured, obench.experiments.inflight) x the most
+    processes the stack runs (`max_procs`). A step that needs more is run at the ceiling and marked tool-limited
+    (the D-93 rule then reads a knee or saturation it would set as a lower bound)."""
+    from .olproc import MAX_PROCS
+    floor = int(p.get("workers", 256))
+    tgt = p.get("inflight_target_ms") or p.get("_cap_target_ms") or p.get("_target_ms")
+    need = int(math.ceil(float(rate) * float(tgt) / 1000.0)) if tgt else floor
+    cap = max(floor, need)
+    ppi = p.get("per_proc_inflight")
+    ceiling = int(float(ppi) * int(p.get("max_procs", MAX_PROCS))) if ppi else None
+    limited = bool(ceiling) and need > ceiling
+    if limited:
+        cap = max(floor, ceiling)
+    return {"inflight_cap_planned": cap, "inflight_cap_required": need, "inflight_target_ms": tgt,
+            "inflight_ceiling": ceiling, "tool_limited": limited}
+
+
+DRAIN_MAX_S = 300.0
+DRAIN_POLL_S = 2.0
+
+
+def drain_wait(ctx, be, p, prev_prefix: str | None) -> dict:
+    """D-97: before an open-loop step, wait until the system runs no query of the previous step, at most
+    `drain_max_s` (300 s). The backend reports what still runs (`running(prefix)`: ClickHouse `system.processes`
+    on every node, filtered to the unit's own query ids; OS-OPT `_tasks` filtered by the requests' `X-Opaque-Id`,
+    falling back to the search and SQL/PPL thread pools' active counts against their idle baseline). -> record
+    {drain_s, drain_capped, drain_signal}; nothing when the backend has no such signal or the step is the first."""
+    if not prev_prefix or p.get("drain") is False:
+        return {}
+    fn = getattr(be, "running", None)
+    if fn is None:
+        return {"drain_s": 0.0, "drain_capped": False, "drain_signal": "none (backend has no running-query signal)"}
+    cap = float(p.get("drain_max_s", DRAIN_MAX_S))
+    t0 = ctx.clock.now_ns()
+    signal = None
+    while True:
+        try:
+            n, signal = fn(prev_prefix)
+        except Exception as e:  # noqa: BLE001  a failed probe never blocks the run; it is recorded
+            return {"drain_s": round((ctx.clock.now_ns() - t0) / 1e9, 2), "drain_capped": False,
+                    "drain_signal": "probe failed: %s" % str(e)[:200]}
+        waited = (ctx.clock.now_ns() - t0) / 1e9
+        if not n:
+            return {"drain_s": round(waited, 2), "drain_capped": False, "drain_signal": signal}
+        if waited >= cap:
+            return {"drain_s": round(waited, 2), "drain_capped": True, "drain_signal": signal, "drain_left": n}
+        ctx.clock.sleep(min(DRAIN_POLL_S, cap - waited))
+
+
 def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
     from .olproc import procs_for, run_open_loop_mp
     warm, meas = ctx.scale(p.get("warmup_s", 60)), ctx.scale(p.get("measure_s", 180))
+    # D-97: no query of an earlier step of this round may still run on the system (the harness's query ids start
+    # with the unit name, r<round>-<test>-<system>)
+    drain = drain_wait(ctx, be, p, "r%d-" % int(getattr(ctx, "round", 0) or 0))
     items = poisson_items(ctx, weights, rate, meas, warm, rc, step, ctx.seed("arrivals", step, seed_salt))
     shift = len(ctx.rq.rows)
-    n = procs_for(rate, p)
+    cap = inflight_cap(rate, p)
+    n = procs_for(rate, p, cap["inflight_cap_planned"])
     live = getattr(ctx, "live", None)
     if live is not None and hasattr(live, "step_begin"):
         live.step_begin(step, rate, p.get("_target_ms"))
-    info = run_open_loop_mp(ctx, be, items, float(p.get("timeout_s", 30)), int(p.get("workers", 256)), warm + meas, n)
+    info = run_open_loop_mp(ctx, be, items, float(p.get("timeout_s", 30)), cap["inflight_cap_planned"], warm + meas, n)
     rows = ctx.rq.rows[shift:]
     s = step_stats(rows, step, meas)
     meas_rows = [r for r in rows if r["step"] == step and r["purpose"] != "warmup" and r["t_sched_ns"] is not None]
@@ -85,7 +141,8 @@ def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
              queue_lag_p99_ms=float(np.percentile(lag, 99)) if lag else 0.0,
              **slot_stats(info),
              t0_wall=(min(r["t_sched_ns"] for r in meas_rows) / 1e9 - off) if meas_rows else None,
-             t1_wall=(max(r["t_end_ns"] for r in meas_rows) / 1e9 - off) if meas_rows else None)
+             t1_wall=(max(r["t_end_ns"] for r in meas_rows) / 1e9 - off) if meas_rows else None,
+             **cap, **drain)
     if live is not None and hasattr(live, "step_end"):
         live.step_end(s)
     return s
@@ -308,6 +365,115 @@ def knee_search(ctx, p, run_step, est: float, slo_ms: float, max_err: float, pre
     return steps, order, rp, rec
 
 
+# ------------------------------------------------------------------------------------------------ D-95 brackets
+BRACKET_MAX_CLIMB = 8        # extra x1.5 steps above the scored knee while no step has failed the highest target
+BRACKET_MAX_DOWN = 3         # steps down (halving) for a target below the scored one that no step met
+
+
+def bracket_search(ctx, p, run_step, est: float, steps: list, order: list, targets: list, max_err: float,
+                   prefix: str = "") -> dict:
+    """D-95: after the scored search, resolve the knee at every other p99 target in `bracket_targets_ms` to the same
+    step resolution as the scored one. 1. Climb x1.5 above the highest step until a step fails the highest target
+    (or the caps: `bracket_max_steps`, the D-77 ramp time and rate caps). 2. Per target: when no step met it, halve
+    the rate down to `bracket_max_lower_steps` times; then bisect between its last good step and its first failing
+    step above, until within `bisect_within` or after `refine_steps` steps. A step is good at a target when it shows
+    no saturation reason judged against that target (step_saturation). Steps run here carry search "bracket" and the
+    target they were run for; the report reads every target's knee from all the steps (obench.stats).
+    -> {"targets": {ms: {last_good_rps, first_bad_rps, stop, steps}}, "climb": [...], "climb_stop": ...}"""
+    from .olproc import MAX_PROCS, PER_PROC_RPS
+    lat = float(p.get("lateness_ms", 5))
+    factor = float(p.get("ramp_factor", RAMP_FACTOR))
+    max_climb = int(p.get("bracket_max_steps", BRACKET_MAX_CLIMB))
+    max_down = int(p.get("bracket_max_lower_steps", BRACKET_MAX_DOWN))
+    within = float(p.get("bisect_within", BISECT_WITHIN))
+    max_bis = int(p.get("refine_steps", BISECT_MAX_STEPS))
+    min_rps = float(p.get("min_rate_rps", DOWN_MIN_RPS))
+    max_s = float(p.get("ramp_max_s", RAMP_MAX_S))
+    rate_cap = float(p.get("ramp_max_rps") or (float(p.get("max_procs", MAX_PROCS)) *
+                                                float(p.get("per_proc_rps", PER_PROC_RPS))))
+    rec = {"targets": {}, "climb": [], "climb_stop": None}
+    n = [0]
+
+    def run(rate, kind, tgt):
+        n[0] += 1
+        name = "%sb%d" % (prefix, n[0])
+        s = run_step(rate, name)
+        s.update(search="bracket", bracket_kind=kind, bracket_target_ms=tgt, pct_of_estimate=100.0 * rate / est)
+        steps.append(s)
+        order.append(name)
+        return s
+
+    def base():
+        return sorted((x for x in steps if not x.get("repeat") and not x.get("invalid")),
+                      key=lambda x: x.get("offered_rps") or 0)
+
+    def bad(s, t):
+        return step_saturation(s, t, max_err, lat)[0]
+
+    top_t = max(targets)
+    t0 = ctx.clock.now_ns()
+    while True:
+        b = base()
+        if not b:
+            rec["climb_stop"] = "no step"
+            break
+        if any(bad(x, top_t) for x in b):
+            rec["climb_stop"] = "a step fails %.0f ms" % top_t
+            break
+        if len(rec["climb"]) >= max_climb:
+            rec["climb_stop"] = "step cap (%d extra steps)" % max_climb
+            break
+        if (ctx.clock.now_ns() - t0) / 1e9 >= max_s:
+            rec["climb_stop"] = "time cap (%.0f s)" % max_s
+            break
+        rate = float(b[-1]["offered_rps"]) * factor
+        if rate > rate_cap:
+            rec["climb_stop"] = "rate cap (%.0f req/s)" % rate_cap
+            break
+        rec["climb"].append(run(rate, "climb", top_t)["step"])
+    for t in sorted(targets):
+        tr = {"steps": [], "stop": None}
+        if not any(not bad(x, t) for x in base()):          # nothing met this target: step down
+            lo = float(base()[0]["offered_rps"]) if base() else 0.0
+            k = 0
+            while k < max_down and lo * DOWN_FACTOR >= min_rps:
+                lo *= DOWN_FACTOR
+                k += 1
+                s = run(lo, "down", t)
+                tr["steps"].append(s["step"])
+                if not bad(s, t):
+                    break
+        b = base()
+        first_bad = next((x for x in b if bad(x, t)), None)
+        good = [x for x in b if not bad(x, t) and (first_bad is None or x["offered_rps"] < first_bad["offered_rps"])]
+        if not good:
+            tr["stop"] = "no step met the target"
+        elif first_bad is None:
+            tr["stop"] = "every step met the target (lower bound)"
+        else:
+            lo, hi = float(good[-1]["offered_rps"]), float(first_bad["offered_rps"])
+            k = 0
+            while hi > lo * (1.0 + within) and k < max_bis:
+                mid = (lo * hi) ** 0.5
+                s = run(mid, "bisect", t)
+                tr["steps"].append(s["step"])
+                k += 1
+                if bad(s, t):
+                    hi = mid
+                else:
+                    lo = mid
+            tr["stop"] = "within %g%%" % (100 * within) if hi <= lo * (1.0 + within) else "%d bisection steps" % k
+        b = base()
+        first_bad = next((x for x in b if bad(x, t)), None)
+        good = [x for x in b if not bad(x, t) and (first_bad is None or x["offered_rps"] < first_bad["offered_rps"])]
+        tr.update(last_good_rps=good[-1]["offered_rps"] if good else None,
+                  first_bad_rps=first_bad["offered_rps"] if first_bad else None)
+        rec["targets"][str(int(t))] = tr
+    order.sort(key=lambda nm: next((x["offered_rps"] for x in steps if x["step"] == nm), 0))
+    rec["extra_s"] = round((ctx.clock.now_ns() - t0) / 1e9, 1)
+    return rec
+
+
 def knee_target(p: dict, mix: str, mix_slo_ms: float) -> tuple:
     """D-80: the p99 target the knee is searched against. `knee_p99_ms` (a test parameter, set only on TC-CON-04 of
     the M-core plan; D-84: TC-CON-03S, the secondary M-MIX sweep) replaces the mix's own target for the knee, the
@@ -353,7 +519,9 @@ def sweep_core(ctx, be, p, rc, prefix=""):
     slo, d80 = knee_target(p, p["mix"], mix_slo)
     max_err = float((m.get("slo") or {}).get("max_error_rate", p.get("max_error_rate", 0.001)))
     est, how = _capacity(ctx, p, weights)
-    p = dict(p, _target_ms=slo)            # shown on Mission Control's running line (D-80)
+    # D-95: the targets bracketed besides the scored one; the in-flight cap of every step covers the highest (D-96)
+    brk = sorted({float(x) for x in (p.get("bracket_targets_ms") or [])} - {float(slo)})
+    p = dict(p, _target_ms=slo, _cap_target_ms=max([slo] + brk))   # _target_ms: Mission Control's running line
     steps, order, rp, search = knee_search(
         ctx, p, lambda rate, name: _one_step(ctx, be, weights, rate, p, rc, name), est, slo, max_err, prefix=prefix)
     reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
@@ -366,9 +534,18 @@ def sweep_core(ctx, be, p, rc, prefix=""):
             s["repeat"] = k + 1
             steps.append(s)
         reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
+    brackets = None
+    if brk and not search["fail"]:
+        brackets = bracket_search(ctx, p, lambda rate, name: _one_step(ctx, be, weights, rate, p, rc, name), est,
+                                  steps, order, brk, max_err, prefix=prefix)
+        brackets["scored_target_ms"] = slo
+        reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
     out = {"mix": p["mix"], "slo_p99_ms": slo, "capacity_rps": est, "capacity_from": how, "steps": steps,
            "step_order": order, "reading": reading, "lateness_limit_ms": float(p.get("lateness_ms", 5)),
            "max_error_rate": max_err, "ramp": rp, "search": search}
+    if brackets is not None:
+        out["brackets"] = brackets
+        out["bracket_targets_ms"] = brk
     if d80:
         prior = []
         if hasattr(ctx, "prior_results") and getattr(ctx, "test_id", None):
@@ -647,15 +824,28 @@ def run_isolation(ctx) -> dict:
     heavy_ids = ctx.cat.resolve(p.get("heavy") or ["L6", "L7", "QB10"], ctx.plan.query_sets, timed=True)
     hw = p.get("heavy_window", "24h")
     cases, order = [], []
+    ub = ublock(ctx)
+    # D-94: every heavy execution of the unit gets a window of its own; each stream of each case owns a share of the
+    # block's slots and stops when it has used them (it never repeats a text)
+    n_streams = sum(int(n) for n in (p.get("streams") or [0, 1, 4]))
+    share = (render.block_layout(ctx.cat.params)[0][ub][1] // max(1, n_streams)) if ub else 0
+    used = 0
     for n in p.get("streams") or [0, 1, 4]:
         name = "heavy%d" % n
         warm, meas = ctx.scale(p.get("warmup_s", 30)), ctx.scale(p.get("measure_s", 180))
         items = poisson_items(ctx, weights, rate, meas, warm, rc, name, ctx.seed("iso-arrivals"))
         streams = []
         for j in range(int(n)):
-            cyc = [(qid, render.literals(ctx.cat.get(qid), ctx.round, j * 100 + k, "hot", rc, window=hw))
-                   for k, qid in enumerate(heavy_ids * 4)]
-            streams.append(ClosedStream(name="heavy-%d" % j, items=cyc, timeout_s=float(p.get("heavy_timeout_s", 300))))
+            if ub:
+                cyc = [(qid, render.literals(ctx.cat.get(qid), ctx.round, used * share + k, "hot", rc, window=hw,
+                                             block=ub))
+                       for k in range(share) for qid in heavy_ids]
+                used += 1
+            else:
+                cyc = [(qid, render.literals(ctx.cat.get(qid), ctx.round, j * 100 + k, "hot", rc, window=hw))
+                       for k, qid in enumerate(heavy_ids * 4)]
+            streams.append(ClosedStream(name="heavy-%d" % j, items=cyc,
+                                        timeout_s=float(p.get("heavy_timeout_s", 300)), wrap=not ub))
         shift = len(ctx.rq.rows)
         run_open_loop(ctx, be, items, float(p.get("timeout_s", 30)), int(p.get("workers", 256)), warm + meas, streams)
         rows = ctx.rq.rows[shift:]

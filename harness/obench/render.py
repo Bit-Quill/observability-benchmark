@@ -4,6 +4,14 @@
 Rotation rule (params.yaml `rotation`): iteration i of query q in round r uses pool element (h(q, r) + i) mod size for
 each parameter and window offset i mod len(offsets). Both engines get the same literal sequence. First-run and cold
 executions use reserved pool elements that hot, validation and sweep executions never use.
+
+Unique texts (D-94, params.yaml `unique_texts`): a serial or validation execution names its block (the test id, or
+`<test id>:<pass>`); its window is then moved (or widened) by a per-execution number of seconds, so no such execution
+repeats a time window, and therefore a text, already run on the load. Open-loop mixes name no block and keep the
+unshifted windows (dashboards repeat their texts by design).
+
+Windowed pools (D-98, pool spec `by`): an element is valid for a time interval, and an execution picks among the
+elements valid for its own window.
 """
 from __future__ import annotations
 
@@ -100,7 +108,50 @@ class Pools:
         self._cache[name] = out
         return out
 
-    def pick(self, name, qid, round_no, i, purpose):
+    def by(self, name) -> str | None:
+        sp = self.spec.get(name) or {}
+        return sp.get("by")
+
+    def windowed(self, name, label: str | None, t0: int, t1: int, purpose: str) -> list:
+        """Elements of a windowed pool valid for one execution window (D-98). Shapes in pools.json:
+        by offset:  {"<key>": {"0d": [v, ...], "1d": [...]}}, the list of the window's offset label;
+        by within / overlap: {"<key>": [{"value": v, "from": "<ts>", "to": "<ts>"}, ...]}, the elements whose
+        interval covers ([from, to] contains [t0, t1]) or overlaps the window."""
+        sp = self._source(name)
+        key = sp["source"].split("#", 1)[1]
+        if key not in self.doc:
+            raise RenderError("pools document has no %r (parameter %s)" % (key, name))
+        doc = self.doc[key]
+        res = (self.doc.get("reserved") or {})
+        if sp["by"] == "offset":
+            if purpose in RESERVED:
+                rv = [_value(v) for v in (res.get(purpose) or {}).get(sp.get("reserved_key", "trace_ids"), [])]
+                if rv:
+                    return rv
+            seq = [_value(v) for v in (doc.get(label) or [])]
+            if "size" in sp:
+                seq = seq[: int(sp["size"])]
+            if not seq:
+                raise RenderError("pool %s has no elements for window offset %s" % (key, label))
+            return seq
+        out = []
+        for e in doc:
+            a, b = parse_ts(e["from"]), parse_ts(e["to"])
+            ok = (a <= t0 and t1 <= b) if sp["by"] == "within" else (a < t1 and t0 < b)
+            if ok:
+                out.append(_value(e))
+        return out
+
+    def pick(self, name, qid, round_no, i, purpose, window=None):
+        """window: (offset label, t0, t1) of the execution, needed by windowed pools."""
+        if self.by(name):
+            if window is None:
+                raise RenderError("parameter %s needs the execution window" % name)
+            seq = self.windowed(name, window[0], window[1], window[2], purpose)
+            if not seq:
+                raise RenderError("pool for %s has no element valid for %s .. %s" % (name, fmt_ts(window[1]),
+                                                                                   fmt_ts(window[2])))
+            return seq[(h(qid + ":" + name, round_no) + i) % len(seq)]
         ls = self.lists(name)
         kind = purpose if purpose in RESERVED else "hot"
         seq = ls[kind]
@@ -113,17 +164,77 @@ class RenderContext:
     pools: Pools
     targets: dict                     # os_logs, os_spans, os_qlogs, clickhouse_database
     os_size_limit: int = 10000
+    ranks: dict = field(default_factory=dict)   # D-94: query id -> rank (catalog ids sorted, then plan extras)
 
     @property
     def dataset_end(self) -> int:
         return parse_ts(self.params["dataset_end"])
 
+    @property
+    def dataset_start(self) -> int:
+        return self.dataset_end - parse_duration(self.params.get("dataset_days", "7d"))
+
+
+def _offset_label(off_s: int) -> str:
+    return ("%dd" % (off_s // 86400)) if off_s % 86400 == 0 else ("%dh" % (off_s // 3600) if off_s % 3600 == 0
+                                                                  else "%dm" % (off_s // 60))
+
+
+def block_layout(params: dict) -> tuple:
+    """D-94: ({block: (base, size)}, slots per query) from params.yaml `unique_texts.blocks`."""
+    blocks = ((params.get("unique_texts") or {}).get("blocks") or {})
+    out, base = {}, 0
+    for name, size in blocks.items():
+        out[str(name)] = (base, int(size))
+        base += int(size)
+    return out, base
+
+
+def unique_index(q, i: int, block: str, ctx) -> int:
+    """D-94 execution number u of iteration i of block `block` for query q on a load (unique per load)."""
+    layout, slots = block_layout(ctx.params)
+    if block not in layout:
+        raise RenderError("block %r is not in params.yaml unique_texts.blocks" % block)
+    base, size = layout[block]
+    if not 0 <= i < size:
+        raise RenderError("%s: iteration %d outside block %s (%d slots per query)" % (q.id, i, block, size))
+    if q.id not in ctx.ranks:
+        raise RenderError("%s has no rank for unique texts" % q.id)
+    return ctx.ranks[q.id] * slots + base + i
+
+
+def window_bounds(q, wspec: dict, k: int, u: int | None, ctx) -> tuple:
+    """(t0, t1) of window offset k, moved for execution number u (D-94; None: the unshifted grid window)."""
+    length = parse_duration(wspec["length"])
+    offsets = [parse_duration(o) for o in wspec["offsets"]]
+    t1 = ctx.dataset_end - offsets[k]
+    t0 = t1 - length
+    if u is None:
+        return t0, t1
+    rest = u // len(offsets)
+    smax = int(wspec.get("shift_max_s", 899))
+    widen = any(ctx.pools.by(p) == "offset" for p in q.params if p in (ctx.pools.spec or {}))
+    if widen:                                   # the window keeps every element of its offset pool
+        t0 -= 1 + rest
+    else:
+        s, extra = 1 + rest % smax, rest // smax
+        t1 -= s
+        t0 = t1 - length - extra
+    if t0 < ctx.dataset_start:                   # a 7-day window: both ends move inside the data instead
+        s, extra = 1 + rest % smax, rest // smax
+        t1 = ctx.dataset_end - offsets[k] - s
+        t0 = max(ctx.dataset_start, t1 - length) + extra
+    if not ctx.dataset_start <= t0 < t1 <= ctx.dataset_end:
+        raise RenderError("%s: shifted window %s .. %s leaves the data" % (q.id, fmt_ts(t0), fmt_ts(t1)))
+    return t0, t1
+
 
 def literals(q, round_no: int, i: int, purpose: str, ctx: RenderContext, window: str | None = None,
-             t1_epoch: int | None = None, extra: dict | None = None) -> dict:
+             t1_epoch: int | None = None, extra: dict | None = None, block: str | None = None) -> dict:
     """Literal values for one execution. Keys: every ${name} the templates of q can use.
     t1_epoch pins the window end (alert evaluations); extra adds executor-supplied values (freshness markers) over
-    the query's own `literals` defaults."""
+    the query's own `literals` defaults. block (D-94): the execution's unique-text block; its window is then moved by
+    the execution number so the text is not repeated on the load."""
     if purpose not in PURPOSES:
         raise RenderError("unknown purpose %r" % purpose)
     win = window or q.window
@@ -132,17 +243,26 @@ def literals(q, round_no: int, i: int, purpose: str, ctx: RenderContext, window:
         raise RenderError("window %r of %s is not in params.yaml" % (win, q.id))
     length = parse_duration(wspec["length"])
     offsets = [parse_duration(o) for o in wspec["offsets"]]
+    u = unique_index(q, i, block, ctx) if block is not None and t1_epoch is None else None
+    j = i if u is None else u
     # first-run and cold use the offsets from the end of the list, hot/val from the start: disjoint where possible
-    k = (len(offsets) - 1 - (i % len(offsets))) if purpose in RESERVED else (i % len(offsets))
-    t1 = ctx.dataset_end - offsets[k] if t1_epoch is None else int(t1_epoch)
-    t0 = t1 - length
+    # (D-94: an execution number is unique already, so its offset is u mod len(offsets) for every purpose)
+    k = (len(offsets) - 1 - (j % len(offsets))) if purpose in RESERVED and u is None else (j % len(offsets))
+    if purpose in RESERVED and any(ctx.pools.by(p) == "offset" for p in q.params if p in (ctx.pools.spec or {})):
+        k = offsets.index(0) if 0 in offsets else k     # reserved trace ids belong to the 24 h window ending at the dataset end
+    if t1_epoch is None:
+        t0, t1 = window_bounds(q, wspec, k, u, ctx)
+    else:
+        t1 = int(t1_epoch)
+        t0 = t1 - length
+    wnd = (_offset_label(offsets[k]), t0, t1)
     lit = {"t0": fmt_ts(t0), "t1": fmt_ts(t1), "t0_m5": fmt_ts(t0 - 300), "window": win,
            "os_size_limit": str(ctx.os_size_limit)}
     lit.update({k2: str(v) for k2, v in ctx.targets.items()})
     for p in q.params:
         if p in ("window", "os_size_limit"):
             continue
-        v = ctx.pools.pick(p, q.id, round_no, i, purpose)
+        v = ctx.pools.pick(p, q.id, round_no, i, purpose, window=wnd)
         lit[p] = str(v)
         if p == "phrase":
             parts = str(v).split(" ")

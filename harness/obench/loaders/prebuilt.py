@@ -30,7 +30,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 ACTION = b'{"index":{}}\n'
-SIGNAL = {"logs": "logs", "qlogs": "logs", "spans": "spans"}
+SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
 LEVEL = 3
 
 
@@ -54,7 +54,7 @@ def build_one(job) -> dict:
     """job = (target, parquet path, out path, bulk_bytes) -> file entry (bodies index, hashes)."""
     from .osdocs import docs
     target, src, out, limit = job
-    shape = target if target == "qlogs" else SIGNAL[target]
+    shape = "qlogs" if target in ("qlogs", "qlogs_tpl") else SIGNAL[target]
     t0 = time.time()
     raw_h = hashlib.sha256()
     bodies, off, ndocs, nraw = [], 0, 0, 0

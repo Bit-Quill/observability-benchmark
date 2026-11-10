@@ -80,16 +80,20 @@ def names(env: dict, load: str | None = None) -> dict:
     t = env.get("targets") if load is None else None
     if t and t.get("os_logs") and t.get("clickhouse_database"):
         return {"load": env.get("_targets_key") or f"r{env.get('round')}", "os_logs": t["os_logs"],
-                "os_spans": t["os_spans"], "os_qlogs": t["os_qlogs"], "ch_database": t["clickhouse_database"]}
+                "os_spans": t["os_spans"], "os_qlogs": t["os_qlogs"],
+                "os_qlogs_tpl": t.get("os_qlogs_tpl") or t["os_qlogs"].replace("obench-qlogs-", "obench-qlogs-tpl-", 1),
+                "ch_database": t["clickhouse_database"]}
     rt = (env.get("round_targets") or {}).get(str(env.get("round"))) if load is None else None
     if rt:
         return {"load": rt.get("load", f"r{env.get('round')}"), "os_logs": rt["os_logs"], "os_spans": rt["os_spans"],
-                "os_qlogs": rt["os_qlogs"], "ch_database": rt["clickhouse_database"]}
+                "os_qlogs": rt["os_qlogs"],
+                "os_qlogs_tpl": rt.get("os_qlogs_tpl") or rt["os_qlogs"].replace("obench-qlogs-", "obench-qlogs-tpl-", 1),
+                "ch_database": rt["clickhouse_database"]}
     load = load or env.get("load", "r1")
     if not LOAD_RX.match(load):
         raise ValueError(f"load id {load!r} must match {LOAD_RX.pattern}")
     return {"load": load, "os_logs": f"obench-logs-{load}", "os_spans": f"obench-spans-{load}",
-            "os_qlogs": f"obench-qlogs-{load}", "ch_database": f"obench_{load}"}
+            "os_qlogs": f"obench-qlogs-{load}", "os_qlogs_tpl": f"obench-qlogs-tpl-{load}", "ch_database": f"obench_{load}"}
 
 
 def round_targets(rounds=6) -> dict:
@@ -97,7 +101,8 @@ def round_targets(rounds=6) -> dict:
     for r in range(1, rounds + 1):
         n = names({}, f"r{r}")
         out[str(r)] = {"load": n["load"], "os_logs": n["os_logs"], "os_spans": n["os_spans"],
-                       "os_qlogs": n["os_qlogs"], "clickhouse_database": n["ch_database"]}
+                       "os_qlogs": n["os_qlogs"], "os_qlogs_tpl": n["os_qlogs_tpl"],
+                       "clickhouse_database": n["ch_database"]}
     return out
 
 

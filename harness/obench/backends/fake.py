@@ -76,10 +76,19 @@ def make_pools(params: dict) -> dict:
         "versions": lambda i: "1.%d.0" % i, "like_fragments": lambda i: "frag%02d" % i,
         "regexes": lambda i: "obterm0[%d-9]" % (i % 9)}
     doc = {}
+    end = params.get("dataset_end", "2026-01-08T00:00:00Z").replace("T", " ").rstrip("Z")
     for name, sp in (params.get("pools") or {}).items():
         if "source" not in sp:
             continue
         key = sp["source"].split("#", 1)[1]
+        if sp.get("by") == "offset":         # D-98 windowed pools: one list per window offset label
+            n = int(sp.get("size", 6))
+            doc[key] = {"%dd" % d: [{"value": hashlib.md5(b"t%d-%d" % (d, i)).hexdigest(), "rows": 10 + i}
+                                    for i in range(n)] for d in range(7)}
+            continue
+        if sp.get("by") in ("within", "overlap"):   # valid over the whole dataset
+            doc[key] = [{"value": "%s-%02d" % (name, i), "from": "2025-12-31 00:00:00", "to": end} for i in range(6)]
+            continue
         n = int(sp.get("size", 6)) + 2
         g = gens.get(key, lambda i, k=key: "%s-%02d" % (k, i))
         doc[key] = [{"value": g(i), "rows": 1000 + 37 * i} for i in range(n)]
@@ -245,6 +254,10 @@ class FakeBackend:
     def set_inflight(self, k: int) -> None:   # optional hook used by simulated open-loop drivers
         self.inflight = k
 
+    def running(self, prefix):
+        """D-97 drain signal of the fake: nothing outlives its request."""
+        return 0, "fake"
+
     def execute(self, text, *, timeout_s, query_id, capture=True):
         self._n += 1
         p = parse_query_id(query_id)
@@ -346,9 +359,9 @@ def make(env, system, lang):
 
 # ----------------------------------------------------------------------------------------------------------------
 # loaders, telemetry, cold, qualification, storage, streams
-SIGNAL = {"logs": "logs", "qlogs": "logs", "spans": "spans"}
+SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
 RATE = {"os": 150_000.0, "ch": 1_000_000.0}
-BYTES_PER_ROW = {"os": {"logs": 55.0, "qlogs": 60.0, "spans": 48.0}, "ch": {"logs": 30.0, "qlogs": 30.0, "spans": 26.0}}
+BYTES_PER_ROW = {"os": {"logs": 55.0, "qlogs": 60.0, "qlogs_tpl": 50.0, "spans": 48.0}, "ch": {"logs": 30.0, "qlogs": 30.0, "spans": 26.0}}
 
 
 class FakeLoader:

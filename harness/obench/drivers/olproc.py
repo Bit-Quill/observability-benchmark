@@ -34,12 +34,18 @@ START_MARGIN_S = 4.0
 PY = "/opt/obench/venv/bin/python"
 
 
-def procs_for(rate: float, p: dict) -> int:
+def procs_for(rate: float, p: dict, inflight: int | None = None) -> int:
+    """Driver processes of one step: enough for its rate (`per_proc_rps`) and, D-96, for its in-flight cap
+    (`per_proc_inflight`, the measured ceiling of one process within G-06), capped at `max_procs`."""
     v = (p or {}).get("procs", "auto")
     if isinstance(v, (int, float)) and not isinstance(v, bool):
         return max(1, int(v))
     per = float((p or {}).get("per_proc_rps", PER_PROC_RPS))
-    return max(1, min(int((p or {}).get("max_procs", MAX_PROCS)), int(math.ceil(float(rate) / per))))
+    n = int(math.ceil(float(rate) / per))
+    ppi = (p or {}).get("per_proc_inflight")
+    if inflight and ppi:
+        n = max(n, int(math.ceil(float(inflight) / float(ppi))))
+    return max(1, min(int((p or {}).get("max_procs", MAX_PROCS)), n))
 
 
 def split(items: list, n: int) -> list:
