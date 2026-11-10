@@ -4,6 +4,7 @@ probe, TC-CON-05, TC-HOLD-01 and TC-PEAK-01 end to end on the fake backend (also
 --reuse-load --results-from), and the engine's post-plan step."""
 import json
 import os
+import re
 import time
 
 import pytest
@@ -132,6 +133,7 @@ def test_throughput_units_run_with_evidence(quick_runs):
     gates = {g["gate"] for g in read_json(os.path.join(rd.attempt_dir("r1-TC-HOLD-01-ch"), "gates.json"))}
     assert "G-06" in gates
     html = open(os.path.join(runs, "q1", "report", "index.html")).read()
+    html = re.sub(r'<a class="xref[^"]*" href="#[^"]*">([^<]*)</a>', r"\1", html)          # ids are links to their explanations
     assert "Quick mode:</b> Sweeps, holds and peaks labelled" in html and "ingest shortfall" in html
     for a in ('id="throughput"', "Saturation probe (SAT-PROBE)", "Read rate under ingest (TC-CON-05)",
               "Hold at the knee (TC-HOLD-01)", "SLO-free peak (TC-PEAK-01)", "why the sweep stopped"):

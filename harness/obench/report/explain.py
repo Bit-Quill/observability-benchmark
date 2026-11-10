@@ -468,7 +468,9 @@ class Explainer:
                 html[k] = self.entry(k)
         order = {"group": 0, "suite": 1, "test": 2, "query": 3, "mix": 4, "gate": 5, "decision": 6, "rule": 7,
                  "rotation": 8, "unit": 9}
-        keys = sorted(html, key=lambda k: (order.get(self.kind(k), 10), _natural(k)))
+        gi = {"grp:" + g[0]: i for i, g in enumerate(GROUPS)}
+        si = {"suite:" + s: i for i, s in enumerate(SUITES)}
+        keys = sorted(html, key=lambda k: (order.get(self.kind(k), 10), gi.get(k, si.get(k, 0)), _natural(k)))
         return ('<p class="note">One entry per id used on this page: test groups, suites, tests, queries, mixes, '
                 'gates, decisions, rules and units. Every id on the page opens its entry beside the page; in print '
                 'and without script the id links here. Texts come from the repository at build time; numbers from '

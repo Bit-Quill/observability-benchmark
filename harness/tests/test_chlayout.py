@@ -42,8 +42,9 @@ def test_previous_layout_is_labelled_and_numbers_unchanged(runs):
         "previous CH layout (bloom_filter on TraceId)")
     assert "S1" not in prev["ch_layout"]["labels"] and "L7" not in prev["ch_layout"]["labels"]
     assert cur["per_query"] == prev["per_query"] and cur["suites"] == prev["suites"]
-    h_cur, h_prev = ((runs / k / "report" / "index.html").read_text() for k in ("cur", "prev"))
-    assert "previous CH layout" not in h_cur
+    h_cur, h_prev = (re.sub(r'<a class="xref[^"]*" href="#[^"]*">([^<]*)</a>', r"\1", (
+        runs / k / "report" / "index.html").read_text()) for k in ("cur", "prev"))      # ids are links
+    assert "previous CH layout" not in h_cur.split('id="explanations"')[0]      # the appendix quotes D-88
     assert FULL in h_prev and chlayout.load_label() in h_prev and "Previous CH layout (D-88)" in h_prev
     assert "hasTokenCaseInsensitive(Body, &#x27;${term}&#x27;)" in h_prev       # the S3 predicate that ran
 
