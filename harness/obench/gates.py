@@ -156,9 +156,24 @@ def g06(ad, man, run):
     lim = float(res.get("lateness_limit_ms", 5.0))
     reqs = [r for r in _requests(ad) if r["t_sched_ns"] is not None and r["purpose"] != "warmup"]
     upto = scored_steps(res)
-    by = {}
+    # H-35: requests that one stream schedules at the same time (all panels of a dashboard refresh) are one burst;
+    # one driver process sends them one after another, so the burst's later sends trail its first by the process's
+    # own dispatch time even on an idle client. The client is late when the burst's first send is late: each burst
+    # counts once, by its first send; the spread inside bursts is recorded as evidence.
+    burst = {}
+    by, spread = {}, {}
     for r in reqs:
-        by.setdefault(r["step"], []).append((r["t_start_ns"] - r["t_sched_ns"]) / 1e6)
+        lag_ms = (r["t_start_ns"] - r["t_sched_ns"]) / 1e6
+        if not r.get("stream"):           # not part of a stream: judged on its own
+            by.setdefault(r["step"], []).append(lag_ms)
+            continue
+        k = (r["step"], r["stream"], r["t_sched_ns"])
+        b = burst.setdefault(k, [lag_ms, lag_ms, 0])
+        b[0], b[1], b[2] = min(b[0], lag_ms), max(b[1], lag_ms), b[2] + 1
+    for (step, _stream, _t), (first, last, n) in burst.items():
+        by.setdefault(step, []).append(first)
+        if n > 1:
+            spread.setdefault(step, []).append(last - first)
     lag = {s: float(np.percentile(v, 99)) for s, v in by.items() if v}
     steps = _step_records(res)
     backpressure = {}
@@ -186,6 +201,9 @@ def g06(ad, man, run):
         cpu = max(cpu or 0.0, float(np.percentile(vals, 95))) if vals else cpu
     detail = {"lag_p99_ms": lag, "client_cpu_p95": cpu,
               "cpu_clients": sorted(os.path.basename(p)[len("client-"):-len(".parquet")] for p in (own or files))}
+    if spread:
+        detail["burst_spread_p99_ms"] = {s: float(np.percentile(v, 99)) for s, v in spread.items() if v}
+        detail["lag_judged"] = "first send of each burst (H-35)"
     if backpressure:
         detail["backpressure"] = backpressure
     bp = ("; cap full: system backpressure in %s (driver lag judged)" % sorted(backpressure)) if backpressure else ""
