@@ -120,6 +120,7 @@ def test_two_campaigns_registry_leases_held_partitions(tmp_path):
         p.host_names = lambda *a: []
     r = mp.cycle()
     assert set(r["campaigns"]) == {"headline-v1", "quick-v1"}
+    assert all(p.campaign_ids == ("headline-v1", "quick-v1") for p in mp.pubs.values())
     idx = json.loads((tmp_path / "out" / "campaigns.json").read_text())
     assert idx["default"] == "quick-v1" and idx["leases"][0]["leased_to"] == "quick-v1"
     hc = json.loads((tmp_path / "out" / "headline-v1" / "campaign.json").read_text())
