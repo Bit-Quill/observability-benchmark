@@ -40,7 +40,7 @@ STACK_VCPU = {"headline": 112, "smoke": 28, "dev": 8}     # EC2 vCPU per stack: 
 RESTARTABLE = ("round", "tuned_round", "repro", "tune")
 # phases in which a held job is still stepped: something of it is in flight (a conductor run, an archive, a teardown)
 HOLD_PASSES = ("running", "trials", "archiving", "tearing_down", "teardown_unverified", "aborting", "deploying",
-               "recovering")
+               "recovering", "rerunning")
 TERMINAL = ("done", "halted", "failed_deploy", "rejected")
 HOME_ACCT_PROFILE = None
 
@@ -497,6 +497,17 @@ class Engine:
                 rp_done.append(sig)
                 self.request_repost(job, js, sig)
                 break
+        # recovery on the loaded data (campaign.rerun): `rerun-<job>@<tag>` reruns failed units, then resumes
+        from . import rerun as rerun_mod
+        rr_done = js.setdefault("reruns_done", [])
+        for sig in sorted(self.state["signals"]):
+            if sig.startswith("rerun-%s@" % job.id) and sig not in rr_done:
+                rr_done.append(sig)
+                if rerun_mod.request(self, job, js, sig):
+                    return                   # the reruns started; followed from the next poll
+                break
+        if js["phase"] == rerun_mod.RERUN_PHASE:
+            return rerun_mod.poll(self, job, js)
         h = self.hold_of(job.id)
         if h:
             if js.get("held") != h:
@@ -1738,6 +1749,7 @@ def summarize_conductor(st: dict) -> dict:
             "steps_done": len(done), "steps": len(steps),
             "units_done": sum(len(s.get("units") or []) for s in done),
             "units": sum(len(s.get("units") or []) for s in steps), "failed_units": failed,
+            "fault_count": st.get("failed_units"), "not_counted": st.get("not_counted") or [],
             "first_start": min((s["started"] for s in steps if s.get("started")), default=None)}
 
 

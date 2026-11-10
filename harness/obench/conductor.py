@@ -360,12 +360,16 @@ class Conductor:
             st["halted"] = None
             # failed units count from the current attempts: a unit fixed by `obench rerun` no longer counts
             cur = 0
+            nc = []
             for rec in st["steps"]:
                 for u in rec.get("units", []):
                     at = self.run.attempts(u)
                     if at and at[-1].get("status") in ("failed", "invalid") and not counted_out(at[-1], self.run, u):
                         cur += 1
+                    elif at and at[-1].get("status") in ("failed", "invalid"):
+                        nc.append(u)
             st["failed_units"] = cur
+            st["not_counted"] = nc            # results of a test (D-77, knee search without a knee), counted apart
         self.run.save_state(st)
         by_key = {s.key: s for s in steps}
         for rec in st["steps"]:
@@ -393,6 +397,8 @@ class Conductor:
             # and reported; it does not count toward the halt rule, which stops a run for infrastructure faults
             bad = [r for r in res if r["status"] in ("failed", "invalid") and not r.get("saturation_failed")
                    and not r.get("knee_failed")]
+            st.setdefault("not_counted", []).extend(
+                r["unit"] for r in res if r["status"] in ("failed", "invalid") and r not in bad)
             st["failed_units"] += len(bad)
             self.archive(st, rec["key"])
             self.run.save_state(st)
