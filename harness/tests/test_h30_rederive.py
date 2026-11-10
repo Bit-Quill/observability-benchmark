@@ -4,6 +4,7 @@ the sweep reading uses; an offline re-derivation writes an overlay and never tou
 import hashlib
 import json
 import os
+import re
 
 from obench import rederive_d77 as R
 from obench.drivers.load import knee_reading
@@ -153,7 +154,8 @@ def test_the_merged_report_shows_the_rederived_status_beside_the_engines(tmp_pat
     out = tmp_path / "rep"
     build_campaign([str(main)], str(out), name="t")
     page = (out / "index.html").read_text()
-    assert "re-derived (H-30); engine: failed" in page and "2,100, 2,300" in page
+    plain = re.sub(r"<[^>]+>", "", re.sub(r'<a class="xa"[^>]*>.*?</a>', "", page))    # ids are triggers now
+    assert "re-derived (H-30); engine: failed" in plain and "2,100, 2,300" in page
     doc = json.loads((out / "campaign-report.json").read_text())
     rd = doc["tests"]["rederived_h30"]
     assert [{k: v for k, v in x.items() if k not in ("rules", "g06", "engine_g06")} for x in rd] == [
