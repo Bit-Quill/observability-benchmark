@@ -35,6 +35,12 @@ export function Spark({ pts, w = 160, h = 24 }: { pts: [number, number | null][]
   return <svg className="spark" width={w} height={h}><polyline points={d} fill="none" stroke="#0972d3" strokeWidth="1" /></svg>;
 }
 
+// the largest per-step lag p99 that G-06 judged, for one line of text
+function fmtLag(lag: Doc | undefined): string {
+  const v = Object.values(lag || {}).filter((x) => typeof x === "number") as number[];
+  return v.length ? num(Math.min(...v), 2) + " .. " + num(Math.max(...v), 2) : "-";
+}
+
 function KV({ rows }: { rows: [string, any][] }) {
   return <div className="kv">{rows.filter((r) => r[1] !== undefined && r[1] !== null && r[1] !== "").map(([k, v]) => [<span key={k + "k"}>{k}</span>, <span key={k + "v"}>{v}</span>])}</div>;
 }
@@ -167,7 +173,7 @@ function TestProgress({ id, cols, results, onPick, now }: { id: string; cols: Co
       const res = c.status === "done" ? unitResult(us[us.length - 1]) : null;
       const why = recs[0]?.cause || (["failed", "superseded", "stopped", "unknown"].includes(c.status) ? c.units.map((u) => u.error).filter(Boolean)[0] : null);
       const live = c.status === "running" && col.run?.current !== false ? col.job.current_detail : null;
-      const label = (c.status === "np" ? "not in plan" : (c.status === "none" || c.status === "na") ? "pending (round not started)" : c.status) + (c.rederived ? ` re-derived (H-30); engine: ${c.units.map((u) => u.engine).join(", ")}` : "");
+      const label = (c.status === "np" ? "not in plan" : (c.status === "none" || c.status === "na") ? "pending (round not started)" : c.status) + (c.rederived ? ` ${c.units.find((u) => u.rederived)?.rederived?.label_tag || "re-derived (H-30)"}; engine: ${c.units.map((u) => u.engine).join(", ")}` : "");
       const sr = schedOf(col.job, id, side);
       const s0r = sr[0];
       const s1r = sr[sr.length - 1];
@@ -321,8 +327,10 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
       <KV rows={[["status", c.status === "superseded" && sup
           ? `superseded: rerun by the ${sup.decision || ""} post-plan ${sup.conductor_run}${sup.running ? " (running)" : ""}; this attempt (${c.units.map((u) => u.was).join(", ")}) does not count`
           : c.status],
-        ...(c.units.filter((u) => u.rederived).map((u) => [`re-derived (H-30) ${u.unit}`,
-          `${u.rederived.status}: ${u.rederived.label || "-"} (step above ${u.rederived.step_above || "-"}: p99 median ${num(u.rederived.step_above_p99_ms, 0)} ms of the samples ${(u.rederived.step_above_sample_p99_ms || []).map((x: number) => num(x, 0)).join(", ")} ms). Engine verdict: ${u.engine}, ${u.rederived.engine_label || "-"}. Judged again offline from the saved steps; the engine's result files are unchanged.`]) as [string, any][]),
+        ...(c.units.filter((u) => u.rederived).map((u) => [`${u.rederived.label_tag || "re-derived (H-30)"} ${u.unit}`,
+          u.rederived.g06
+            ? `${u.rederived.status}: G-06 ${u.rederived.g06.status} (lag p99 judged ${fmtLag(u.rederived.g06.lag_p99_ms)} ms; client CPU p95 ${num(u.rederived.g06.client_cpu_p95, 1)}%${u.rederived.g06.host_cpu_p95 ? `, host CPU p95 ${Object.entries(u.rederived.g06.host_cpu_p95).map(([k, v]) => `${k} ${num(v as number, 1)}%`).join(", ")}, ingest senders ${Object.entries(u.rederived.g06.loader_cpu_pct || {}).map(([k, v]) => `L${k} ${num(v as number, 1)}%`).join(", ")}` : ""}${u.rederived.g06.burst_spread_p99_ms ? `, spread inside bursts p99 up to ${num(Math.max(...(Object.values(u.rederived.g06.burst_spread_p99_ms) as number[]).filter((x) => x < 100)), 1)} ms` : ""}). Engine: ${u.engine}, G-06 ${u.rederived.engine_g06?.status || "-"} (${u.rederived.engine_g06?.detail || "-"}). Judged again offline from the saved records; the engine's result files are unchanged.`
+            : `${u.rederived.status}: ${u.rederived.label || "-"} (step above ${u.rederived.step_above || "-"}: p99 median ${num(u.rederived.step_above_p99_ms, 0)} ms of the samples ${(u.rederived.step_above_sample_p99_ms || []).map((x: number) => num(x, 0)).join(", ")} ms). Engine verdict: ${u.engine}, ${u.rederived.engine_label || "-"}. Judged again offline from the saved steps; the engine's result files are unchanged.`]) as [string, any][]),
         ["results", st.interim ? "interim, not final (the rounds are not all done)" : "final"],
         ["run", `${col.label}${col.sub ? " (" + col.sub + ")" : ""} on ${j.stack}, conductor run ${col.cr}${col.run?.steps_source ? "; steps from the " + col.run.steps_source : ""}`],
         ["started", startT ? <><T v={startT} />{startBasis}</> : "not started"], ["ended", endT ? <T v={endT} /> : (c.status === "running" ? "running" : "-")],

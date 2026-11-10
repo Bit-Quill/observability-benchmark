@@ -1734,8 +1734,11 @@ class Publisher:
 
     # ---------------------------------------------------------------- H-30 overlay (obench.rederive_d77)
     def overlay_path(self) -> Path:
+        """The offline verdict overlay: overlays/g06/<campaign>.json (G-06 re-derivations, D-85/D-87/D-89, with the
+        H-30 records carried over) when it exists, else overlays/h30/<campaign>.json."""
         cid = str(self.entry.get("id") or (read_json(self.state_path) or {}).get("campaign") or "")
-        return Path(self.root_home) / "overlays" / "h30" / ("%s.json" % cid)
+        g = Path(self.root_home) / "overlays" / "g06" / ("%s.json" % cid)
+        return g if g.exists() else Path(self.root_home) / "overlays" / "h30" / ("%s.json" % cid)
 
     def rederived(self, cr, unit) -> dict | None:
         """The re-derived D-77 verdict of one unit from the campaign's overlay file (written by the H-30 job from the
@@ -1752,7 +1755,9 @@ class Publisher:
             for r in ((read_json(p) or {}).get("units") or {}).values():
                 if isinstance(r, dict) and r.get("changed"):
                     idx[(r.get("run"), r.get("unit"))] = {
-                        "label_tag": "re-derived (H-30)", "status": r.get("status"), "label": r.get("label"),
+                        "label_tag": r.get("tag") or "re-derived (H-30)", "rules": r.get("rules") or ["H-30"],
+                        "g06": r.get("g06"), "engine_g06": r.get("engine_g06"),
+                        "status": r.get("status"), "label": r.get("label"),
                         "d77": r.get("d77"), "engine_status": r.get("engine_status"),
                         "engine_label": r.get("engine_label"), "step_above": r.get("step_above"),
                         "step_above_p99_ms": r.get("step_above_p99_ms"),
@@ -2337,7 +2342,8 @@ class Publisher:
                     rd = self.rederived(fr["cr"], unit)
                     if rd:
                         rec["rederived"] = rd
-                        rec["cause"] += "; re-derived (H-30): %s (%s)" % (rd.get("status"), rd.get("label"))
+                        rec["cause"] += "; %s: %s%s" % (rd.get("label_tag") or "re-derived (H-30)", rd.get("status"),
+                                                          " (%s)" % rd["label"] if rd.get("label") else "")
                     recs.append({k: x for k, x in rec.items() if x is not None})
         return recs, runs
 

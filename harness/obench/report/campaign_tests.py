@@ -419,8 +419,9 @@ def _ust(u) -> str:
     rd = u.get("rederived")
     if not rd:
         return status_span(u["status"])
-    return '%s <span class="note">re-derived (H-30); engine: %s</span>' % (status_span(rd["status"]),
-                                                                          escape(str(u.get("engine_status"))))
+    return '%s <span class="note">%s; engine: %s</span>' % (status_span(rd["status"]),
+                                                            escape(str(rd.get("tag") or "re-derived (H-30)")),
+                                                            escape(str(u.get("engine_status"))))
 
 
 def sec_sweep(us, rounds, data):
@@ -440,8 +441,9 @@ def sec_sweep(us, rounds, data):
             "label": rd.get("label") or sat.get("label"), "engine_label": sat.get("label"),
             "status": rd.get("status") or u["status"], "engine_status": u.get("engine_status") or u["status"]}
         lab = escape(str(rd.get("label") or sat.get("label") or "-"))
-        if rd:
-            lab += ' <span class="note">re-derived (H-30); engine: %s</span>' % escape(str(sat.get("label")))
+        if rd and rd.get("label") is not None:
+            lab += ' <span class="note">%s; engine: %s</span>' % (escape(str(rd.get("tag") or "re-derived (H-30)")),
+                                                                 escape(str(sat.get("label"))))
         rows.append([u["round"], NAME.get(u["system"], u["system"]), _ust(u), _f(rate), _f(r.get("slo_p99_ms"), 0),
                      escape(str(above or "-")), ", ".join(_f(x, 0) for x in samples) or "-", lab])
     for s_ in SYS:
@@ -646,10 +648,11 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
         ("gates", "Validity gates per unit", '<p class="note">The current attempt of every unit: %s. A unit that '
          'failed a blocking gate is invalid and is not scored; the gates it failed are named.</p>' % escape(
              ", ".join("%s %d" % kv for kv in sorted(counts.items())))
-         + ('<p class="note">Re-derived (H-30): %s. Rule: %s. The engine\'s status is kept beside it; the run '
-            'folders are unchanged.</p>' % (escape(", ".join("%s %s -> %s" % (u["unit"], u["engine_status"],
-                                                                                u["status"]) for u in current
-                                                             if u.get("rederived"))), escape(rederive_d77.RULE))
+         + ('<p class="note">Re-derived offline: %s. Rules: %s. The engine\'s status is kept beside it; the run '
+            'folders are unchanged.</p>' % (escape(", ".join("%s %s -> %s (%s)" % (
+                u["unit"], u["engine_status"], u["status"], ", ".join(u["rederived"].get("rules") or ["H-30"]))
+                for u in current if u.get("rederived"))), escape(rederive_d77.RULE + "; " + (
+                    (overlay or {}).get("rule") if (overlay or {}).get("rule") != rederive_d77.RULE else "")))
             if any(u.get("rederived") for u in current) else "")
          + table(["round", "test", "system", "run", "attempt", "status", "gates failed"], grows)),
         ("cost", "Cost and price-performance", '<p class="note">On-demand list prices from each stack\'s environment '
@@ -672,11 +675,14 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                 "gates": {"counts": counts, "units": [dict({k: u[k] for k in ("round", "test", "system", "run",
                                                                             "status", "current", "gates_failed")},
                                                             **({"engine_status": u["engine_status"],
-                                                                "rederived": "H-30"} if u.get("rederived") else {}))
+                                                                "rederived": ", ".join(u["rederived"].get("rules") or
+                                                                                       ["H-30"])}
+                                                               if u.get("rederived") else {}))
                                                        for u in current]},
                 "rederived_h30": [{k: u["rederived"].get(k) for k in ("run", "unit", "engine_status", "status",
                                                                      "engine_label", "label", "step_above",
-                                                                     "step_above_sample_p99_ms")}
+                                                                     "step_above_sample_p99_ms", "rules", "g06",
+                                                                     "engine_g06")}
                                   for u in current if u.get("rederived")],
                 "cost": cost, "superseded": [{k: x.get(k) for k in ("round", "unit", "run", "status", "by", "why")}
                                              for x in superseded]}

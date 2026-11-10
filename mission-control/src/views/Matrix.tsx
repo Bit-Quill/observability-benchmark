@@ -125,7 +125,9 @@ export function cellFor(col: Col, cols: Col[], test: string, side: "os" | "ch", 
     (sup?.earlier?.length ? `\nearlier post-plans: ${sup.earlier.join("; ")}` : "") +
     (t0 ? `\nstarted ${van(t0)}${t1 ? ", ended " + van(t1) : ""}${dur !== null ? `, ${dur.toFixed(1)} min` : ""}` : "") +
     (fill !== undefined ? `\nprogress ~${Math.round(fill * 100)}% (elapsed vs the median duration of this test elsewhere)` : "") + (SKIP_REASON[test] && status === "skipped" ? "\n" + SKIP_REASON[test] : "") +
-    units.filter((u) => u.rederived).map((u) => `\n${u.unit}: re-derived (H-30): ${u.rederived.status} (${u.rederived.label || "-"}; step above ${u.rederived.step_above || "-"}, p99 median ${num(u.rederived.step_above_p99_ms, 0)} ms of ${(u.rederived.step_above_sample_p99_ms || []).map((x: number) => num(x, 0)).join(", ")}); engine: ${u.engine} (${u.rederived.engine_label || "-"})`).join("");
+    units.filter((u) => u.rederived).map((u) => u.rederived.g06
+      ? `\n${u.unit}: ${u.rederived.label_tag || "re-derived"}: ${u.rederived.status} (G-06 ${u.rederived.g06.status}, client CPU p95 ${num(u.rederived.g06.client_cpu_p95, 1)}%); engine: ${u.engine} (G-06 ${u.rederived.engine_g06?.status || "-"}, ${u.rederived.engine_g06?.detail || "-"})`
+      : `\n${u.unit}: ${u.rederived.label_tag || "re-derived (H-30)"}: ${u.rederived.status} (${u.rederived.label || "-"}; step above ${u.rederived.step_above || "-"}, p99 median ${num(u.rederived.step_above_p99_ms, 0)} ms of ${(u.rederived.step_above_sample_p99_ms || []).map((x: number) => num(x, 0)).join(", ")}); engine: ${u.engine} (${u.rederived.engine_label || "-"})`).join("");
   void s0;
   return { status, steps, units, fill, tip, rederived: units.some((u) => u.rederived) };
 }
@@ -191,7 +193,7 @@ export function Matrix({ cols, explain, results, sel, onPick }: { cols: Col[]; e
         <span><span className="c c-superseded">~</span> superseded: rerun by a later post-plan (decision on hover; does not count)</span>
         <span>main / D-80 = a round's main plan run and its post-plan run</span>
         <span><span className="c c-done c-earlier" /> corner dot: an earlier attempt failed (superseded; cause on hover)</span>
-        <span><span className="c c-done c-rd">r</span> re-derived (H-30): the D-77 verdict judged again offline from the saved steps; the engine's verdict on hover</span>
+        <span><span className="c c-done c-rd">r</span> re-derived offline (H-30 saturation verdict; D-85/D-87/D-89 G-06): judged again from the saved records; the engine's verdict on hover</span>
         <span>s0..s3 = tune trial slots (candidate pair on hover)</span>
       </div>
     </div>
