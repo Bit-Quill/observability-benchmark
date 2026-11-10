@@ -15,6 +15,7 @@ names, instance ids, addresses, AMIs) are not read into the report; sizes are gi
 """
 from __future__ import annotations
 
+import functools
 import json
 import math
 import os
@@ -193,7 +194,7 @@ def sec_serial(us, rounds, data):
     data["TC-SER-01"] = js
     return ('<p class="note">Hot latency per query: p50 / p90 / p99 in ms of each round (one stack each). A p99 of '
             'fewer than %d samples is close to the largest sample and is labelled with its n. The OS-OPT/CH ratio '
-            'per query and its merge are in <a href="#queries">Per query across stacks</a>.</p>' % SMALL_N
+            'per query and its merge are in <a href="#queries">Latency per query</a>.</p>' % SMALL_N
             + viz.serial(js, rounds, _qkey) + table(["query", "system"] + ["%s p50 / p90 / p99 ms" % c for c in _round_cols(rounds)]
                     + ["geomean p50 ms", "spread p50", "errors"], rows))
 
@@ -523,8 +524,11 @@ def sec_sweep(us, rounds, data):
                      "saturation"], rows))
 
 
-def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, method=None, overlay=None) -> dict:
-    """{sections: [(anchor, title, html)], panels: html, data: {...}}; copies the round reports into out_dir."""
+def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, method=None, overlay=None,
+          rerender=False) -> dict:
+    """{sections: [(anchor, title, html)], panels: html, data: {...}}; copies the round reports into out_dir.
+    rerender: render each round report again from its run folder with this code (rerender_round) instead of
+    copying the archived one."""
     from .. import catalog
     root = root or catalog.REPO_ROOT
     mains = [read_run(p) for p in run_paths]
@@ -587,14 +591,12 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
             "SAT-PROBE": sec_probe, "TC-CAL-01": sec_cal, "COMPAT": sec_compat, "TC-CAP-01": sec_cap}
     for tid in ran:
         us = [u for u in current if u["test"] == tid]
-        title = (mine.get(tid) or full.get(tid) or {}).get("title") or tid
+        title = (mine.get(tid) or full.get(tid) or {}).get("title") or other_titles(root).get(tid) or tid
         rr = sorted({u["round"] for u in us})
         if tid in THROUGHPUT:
-            body = ('<p class="note">Current attempts in <a href="#throughput">Throughput</a>; the superseded '
-                    'attempts are listed under it. Units: %s.</p>' % ", ".join(
-                        "%s round %d %s (%s)" % (escape(u["run"]), u["round"], NAME.get(u["system"], u["system"]),
-                                                 _ust(u)) for u in sorted(
-                            us, key=lambda x: (x["round"], x["system"]))))
+            body = ('<p class="note">Current attempts (runs: %s); the superseded attempts are listed in '
+                    '<a href="#attempts">Reruns, attempts and superseded runs</a>.</p>' % escape(", ".join(
+                        sorted({u["run"] for u in us}))))
             if us and all(u.get("type") == "sweep" for u in us):
                 body += sec_sweep(us, rr, data)
             else:
@@ -611,8 +613,8 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
         else:
             body = sec_generic(tid, us, rr, data)
         miss = [r for r in rounds if r not in rr]
-        blocks.append((tid, '<h4 class="tst" id="test-%s">%s: %s</h4>%s%s' % (
-            escape(tid), _tlink(tid), escape(title), ('<p class="note">Not run in round %s (plan: %s).</p>' % (
+        blocks.append((tid, '<h4 class="tst" id="test-%s">%s: %s</h4><!--xb:%s-->%s%s' % (
+            escape(tid), _tlink(tid), escape(title), escape(tid), ('<p class="note">Not run in round %s (plan: %s).</p>' % (
                 ", ".join(str(x) for x in miss), escape(str((mine.get(tid) or {}).get("rounds") or "per plan")))
                 if miss else ""), body)))
         titles[tid] = title
@@ -620,14 +622,15 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
         panels.append(_panel(tid, title, us, purpose.get(tid), (method or {}).get(us[0]["type"] if us else ""),
                              mains))
     # round reports
-    rrows, reports = [], []
+    rrows, reports, rerendered = [], [], {}
     for r in mains + posts + vals:
         if not r["report"]:
             continue
         f = "round-%s.html" % r["id"]
         if out_dir:
             os.makedirs(out_dir, exist_ok=True)
-            shutil.copyfile(r["report"], os.path.join(out_dir, f))
+            if not (rerender and rerender_round(r, os.path.join(out_dir, f), rerendered)):
+                shutil.copyfile(r["report"], os.path.join(out_dir, f))
         mid = r["id"] if r in mains else owner(r)
         built = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(r["report_mtime"]))
         reports.append({"run": r["id"], "round": rnd.get(mid), "role": role_of(mid or "", r["id"]), "file": f,
@@ -707,13 +710,19 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
         ("round-reports", "Round reports", '<p class="note">Each round\'s own report, built from its run folder when '
          'that run ended; a main-plan report does not include the post-plan reruns, which have their own reports. '
          'Test names there open the same explanations. They show the engine\'s own verdicts; a D-77 verdict '
-         're-derived offline (H-30) is shown in this report only.</p>' + table(["round", "run", "role", "built", "units"],
-                                                                     rrows)),
+         're-derived offline (H-30) is shown in this report only.</p>' + (
+             '<p class="note">Re-rendered with this report\'s page code from the run folders: %s. Each one\'s numbers '
+             '(every value of its report.json) are those of the report built when the run ended; "built" is that date.%s</p>' % (
+                 escape(", ".join(k for k, v in rerendered.items() if v)), (
+                     " Kept as built, because the re-rendered numbers differ: %s." % escape(", ".join(
+                         k for k, v in rerendered.items() if not v))) if not all(rerendered.values()) else "")
+             if rerendered else "") + table(["round", "run", "role", "built", "units"], rrows)),
         ("tests", "Every test, per round and merged", '<p class="note">Every test this campaign ran, from the current '
-         'attempt of each unit; click a test name for what it does, why, its pass rule and how it ran. Merged: '
-         'geometric mean for latencies and rates, mean for sizes and ingest; spread = largest / smallest round '
-         'value (1.00 = identical stacks).</p><p class="note">%s</p>' % " ".join(
-             '<a href="#test-%s">%s</a>' % (escape(t), escape(t)) for t in ran) + grouped(blocks)),
+         'attempt of each unit, under its test group. Each block: what the test does, the verdict per round and '
+         'system, the key numbers, the chart and the table; the test id or "Details" opens what it does, why, its '
+         'pass rule, how it ran, its readings and its queries. Merged: geometric mean for latencies and rates, mean '
+         'for sizes and ingest; spread = largest / smallest round value (1.00 = identical rounds).</p>'
+         + grouped(blocks)),
     ]
     tail = [
         ("gates", "Validity gates per unit", '<p class="note">The current attempt of every unit: %s. A unit that '
@@ -766,7 +775,9 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
              for r in mains + sibs + posts + vals}
     return {"head": secs_out, "tail": tail, "panels": "".join(panels), "data": rounded(data_out), "superseded": superseded,
             "superseded_html": superseded_tput(superseded),
-            "context": {"current": current, "plans": plans, "roles": roles, "titles": titles, "methods": methods}}
+            "groups": groups_of(blocks),
+            "context": {"current": current, "plans": plans, "roles": roles, "titles": titles, "methods": methods,
+                        "superseded": superseded}}
 
 
 def grouped(blocks) -> str:
@@ -786,6 +797,50 @@ def grouped(blocks) -> str:
         ", ".join("<!--x:grp:%s=%s-->" % (g, escape(titles[g])) for g in order if g in titles and g != "mixes"),
         ", ".join("<!--x:suite:%s=%s-->" % (s, s) for s in ("S", "A", "L", "Q")),
         "<!--x:grp:mixes=query mixes-->") + "".join(out))
+
+
+def rerender_round(r, dest, done) -> bool:
+    """Render a round report again from its run folder (read-only) into a scratch directory; use it when every
+    value of the archived report.json is unchanged (same numbers), else keep the archived report. done[run] = used."""
+    import tempfile
+    from .build import build as build_round
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            build_round(r["path"], out_dir=d)
+            new = _rj(os.path.join(d, "report.json")) or {}
+            old = _rj(os.path.join(os.path.dirname(r["report"]), "report.json")) or {}
+            # every key of the archived report.json is unchanged (later code may add keys, e.g. ch_layout)
+            same = bool(old) and all(new.get(k) == v for k, v in old.items())
+        except Exception:  # noqa: BLE001  an archived report that cannot be rendered again is kept as built
+            same = False
+        done[r["id"]] = same
+        if same:
+            shutil.copyfile(os.path.join(d, "index.html"), dest)
+        return same
+
+
+def groups_of(blocks) -> list:
+    """The test groups that have a block, in page order (the table of contents lists them)."""
+    from .explain import GROUPS, group_of
+    have = {group_of(t) for t, _ in blocks}
+    return [g for g in [x[0] for x in GROUPS] + ["other"] if g in have]
+
+
+@functools.lru_cache(maxsize=4)
+def other_titles(root: str) -> dict:
+    """Titles of tests defined by any plan file (e.g. the secondary sweeps of a post-plan), {id: title}."""
+    from ..plan import read_doc
+    out = {}
+    d = os.path.join(root, "plans")
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if f.endswith(".yaml"):
+            try:
+                for t in read_doc(os.path.join(d, f)).get("tests") or []:
+                    if t.get("title"):
+                        out.setdefault(t["id"], t["title"])
+            except Exception:  # noqa: BLE001  a plan that does not parse adds no title
+                pass
+    return out
 
 
 def rounded(x):

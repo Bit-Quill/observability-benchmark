@@ -465,7 +465,7 @@ def test_report_merge_and_campaign_page(tmp_path):
     assert cli.main(["report", "--campaign", rr + "/s1", rr + "/s2", "--rehearsal", rr + "/reh", "--out",
                      str(out), "--post", rr + "/s2"]) == 0
     page = (out / "index.html").read_text()
-    assert "Rehearsal (not scored)" in page and "Across stacks" in page and "Method notes" in page and "D-80" in page
+    assert "Rehearsal (not scored)" in page and "Latency across rounds" in page and "Method notes" in page and "D-80" in page
     d = json.loads((out / "campaign-report.json").read_text())
     assert len(d["runs"]) == 2 and d["rehearsal"]["run_id"] == "reh"
 

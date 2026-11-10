@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The merged campaign report explains itself (obench.report.explain), on synthetic run folders: every test, query,
-gate, decision and mix id on the page opens a popover, which is also its entry in the Explanations appendix; every
-number in an explanation equals campaign-report.json; every query text equals the catalog text (and, for suite Q,
-its G-18 digest)."""
+"""The merged campaign report explains itself (obench.report.explain, obench.report.panel), on synthetic run folders:
+every test, query, gate, decision, mix and unit id on the page is ONE link to its entry in the Explanations
+appendix (which the page script opens in the side panel); every number in an explanation equals
+campaign-report.json, every ratio is recomputed from it; every query text equals the catalog text (and, for suite Q,
+its G-18 digest); the page has one inline script and makes no external request."""
 import json
 import re
 from html import unescape
@@ -13,9 +14,11 @@ from obench.report import explain as X
 
 from test_report_viz import main_run
 
-ENTRY = re.compile(r'<div class="xp" id="(x-[^"]+)" popover>')
-TRIG = re.compile(r'<button type="button" class="xr" popovertarget="(x-[^"]+)">([^<]*)</button>'
-                  r'<a class="xa" href="#(x-[^"]+)">([^<]*)</a>')
+ENTRY = re.compile(r'<section class="xe" id="(ex-[^"]+)"')
+TRIG = re.compile(r'<a class="xref[^"]*" href="#(ex-[^"]+)">')
+SVG = re.compile(r'<a class="xs" href="#(ex-[^"]+)">')
+NUMBER = re.compile(r'<span data-j="([^"]+)"(?: data-s="([^"]+)")?>([^<]*)</span>')
+RATIO = re.compile(r'<span data-a="([^"]+)"(?: data-b="([^"]+)")?( data-inv="1")?>([^<]*)</span>')
 
 
 def _build(tmp_path):
@@ -24,52 +27,69 @@ def _build(tmp_path):
     b = main_run(tmp_path, "rs-b1", 2, 1.5)
     out = tmp_path / "out"
     build_campaign([str(a[0]), str(b[0])], str(out), name="synthetic", post_paths=[str(a[1]), str(b[1])],
-                   secondary_paths=[str(a[2]), str(b[2])])
+                   secondary_paths=[str(a[2]), str(b[2])], deviation="Two rounds ran. The third did not.")
     return (out / "index.html").read_text(), json.loads((out / "campaign-report.json").read_text())
 
 
 def _visible_text(html):
-    """The page's text outside triggers, links, code, styles and SVG: where an id would not be clickable."""
-    h = re.sub(r"<(style|title|svg|pre|code|button|a)\b[^>]*>.*?</\1>", " ", html, flags=re.S)
+    """The page's text outside links, code, styles, scripts and SVG: where an id would not be clickable."""
+    h = re.sub(r"<(style|script|title|svg|pre|code|button|a)\b[^>]*>.*?</\1>", " ", html, flags=re.S)
     h = re.sub(r"<h3>.*?</h3>", " ", h, flags=re.S)                  # an entry's own title names its id
     return unescape(re.sub(r"<[^>]+>", " ", h))
 
 
-def test_every_id_has_one_popover_and_one_appendix_entry(tmp_path):
+def _all_text(html):
+    h = re.sub(r"<(style|script|title)\b[^>]*>.*?</\1>", " ", html, flags=re.S)
+    return unescape(re.sub(r"<[^>]+>", "", h))
+
+
+def entries_of(html):
+    return dict(re.findall(r'<section class="xe" id="(ex-[^"]+)"[^>]*>(.*?)</section>', html, re.S))
+
+
+def test_every_id_is_one_link_to_one_entry(tmp_path):
     html, doc = _build(tmp_path)
     ids = ENTRY.findall(html)
     assert len(ids) == len(set(ids)) and len(ids) > 20
     entries = set(ids)
-    trig = TRIG.findall(html)
-    assert trig
-    for target, lab, href, lab2 in trig:
-        assert target == href and lab == lab2 and target in entries, target
-    for href in re.findall(r'<a class="xs" href="#([^"]+)">', html):                 # SVG query labels
-        assert href in entries, href
-    # every entry is used, and the kinds the brief names are all there
-    used = {t for t, _, _, _ in trig} | set(re.findall(r'<a class="xs" href="#([^"]+)">', html))
-    assert entries <= used
-    for e in ("x-grp-serial", "x-grp-throughput", "x-grp-validity", "x-grp-cost", "x-grp-mixes", "x-suite-Q",
-              "x-TC-SER-01", "x-TC-CON-04", "x-QA1", "x-A1", "x-G-06", "x-D-80", "x-M-Q", "x-rotation"):
+    trig = TRIG.findall(html) + SVG.findall(html)
+    assert trig and set(trig) <= entries
+    assert entries <= set(trig)                                          # every entry is used
+    for e in ("ex-grp-serial", "ex-grp-throughput", "ex-grp-validity", "ex-grp-cost", "ex-grp-mixes", "ex-suite-Q",
+              "ex-TC-SER-01", "ex-TC-CON-04", "ex-QA1", "ex-A1", "ex-G-06", "ex-D-80", "ex-M-Q", "ex-rotation"):
         assert e in entries, e
-    # no id is left as plain text where it could have been a trigger
+    assert any(e.startswith("ex-unit-") for e in entries)                # the validity matrix cells open units
+    # one element per occurrence: no popover button beside a fallback link, no id written twice in a row
+    assert "popovertarget" not in html and 'class="xr"' not in html and "<button type=\"button\" class=\"xr\"" not in html
     ex = X.Explainer(catalog.REPO_ROOT, doc)
+    txt = _all_text(html)
+    for k in ex.keys:
+        assert k + k not in txt, k
+    # no id is left as plain text where it could have been a link
     left = sorted(set(m.group(1) for m in ex.rx.finditer(_visible_text(html))))
     assert left == [], left
-    # popovers only: no script, no external request
-    assert "<script" not in html and not re.search(r'(src|href)="(https?:)?//', html)
-    assert "popovertargetaction=\"hide\"" in html and "@supports not selector(:popover-open)" in html
+    # one inline script, no external request
+    scripts = re.findall(r"<script\b([^>]*)>", html)
+    assert scripts == [""], scripts
+    assert not re.search(r'(src|href)="(https?:)?//', html)
+    # summary first, the side panel and the search box are on the page
+    assert html.index('id="glance"') < html.index('id="stacks"') and 'id="xpanel"' in html and 'role="search"' in html
 
 
-def test_popover_numbers_equal_the_report_json(tmp_path):
+def test_explanation_numbers_equal_the_report_json(tmp_path):
     html, doc = _build(tmp_path)
-    vals = re.findall(r'<span class="xv" data-j="([^"]+)">([^<]*)</span>', html)
+    vals = NUMBER.findall(html)
     assert len(vals) > 50
-    for path, shown in vals:
-        assert X.fmtv(X.jget(doc, unescape(path))) == shown, (path, shown)
+    for path, scale, shown in vals:
+        v = X.jget(doc, unescape(path))
+        assert X.fmtv(v * float(scale) if scale else v) == shown, (path, shown)
+    rat = RATIO.findall(html)
+    assert len(rat) > 5
+    for a, b, inv, shown in rat:
+        x = X.jget(doc, unescape(a)) / X.jget(doc, unescape(b)) if b else X.jget(doc, unescape(a))
+        assert X.fmtr(1 / x if inv else x) == shown, (a, b, shown)
     # the explanations name the per-unit verdicts of the report's own gate table
-    q = html[html.index('id="x-TC-CON-01"'):]
-    q = q[:q.index("</div>")]
+    q = entries_of(html)["ex-TC-CON-01"]
     assert "invalid" in q and "done" in q
 
 
@@ -79,7 +99,10 @@ def test_query_texts_equal_the_catalog_and_the_g18_digests(tmp_path):
     pinned = json.loads(g18.PIN.read_text())["queries"]
     wa = X.appendix_json(catalog.REPO_ROOT)
     n = 0
-    for qid, body in re.findall(r'<div class="xp" id="x-([A-Z]+\d+)" popover>(.*?)</div>', html, re.S):
+    for dom, body in entries_of(html).items():
+        qid = dom[3:]
+        if qid not in cat.queries:
+            continue
         q = cat.queries[qid]
         pre = {k: unescape(v) for k, v in re.findall(r'<pre data-t="([^"]+)">(.*?)</pre>', body, re.S)}
         assert pre["template-ppl"] == q.text("os", "ppl").rstrip("\n")
@@ -98,7 +121,36 @@ def test_linkify_leaves_code_attributes_and_svg_titles_alone():
                                                    "gate_meaning": {"G-06": "x"}})
     h = ex.linkify('<p title="QA1">QA1 and r1-TC-SER-01-os, G-06</p><code>QA1</code><svg><title>QA1</title>'
                    '<text class="ql" x="1" y="2">QA1</text></svg><!--x:grp:serial=Serial latency-->')
-    assert '<p title="QA1"><button' in h and "r1-TC-SER-01-os" in h and 'popovertarget="x-G-06"' in h
+    assert '<p title="QA1"><a class="xref" href="#ex-QA1">QA1</a>' in h and "r1-TC-SER-01-os" in h
+    assert 'href="#ex-G-06">G-06</a>' in h
     assert "<code>QA1</code>" in h and "<title>QA1</title>" in h
-    assert '<a class="xs" href="#x-QA1"><text class="ql" x="1" y="2">QA1</text></a>' in h
-    assert 'popovertarget="x-grp-serial">Serial latency</button>' in h
+    assert '<a class="xs" href="#ex-QA1"><text class="ql" x="1" y="2">QA1</text></a>' in h
+    assert '<a class="xref" href="#ex-grp-serial">Serial latency</a>' in h
+
+
+def test_readings_units_and_comparison():
+    assert X.unit_of("knee_rps") == ("req/s", "high") and X.unit_of("p99")[0] == "ms"
+    assert X.unit_of("slo_p99_ms") == ("ms", None) and X.unit_of("bytes_per_row") == ("B/row", "low")
+    doc = {"a": {"os": 30000.0, "ch": 1000.0, "r": 0.5}}
+    ex = X.Explainer(catalog.REPO_ROOT, doc, wa={"queries": {}, "tests": {}, "test_purpose": {}, "gate_meaning": {}})
+    assert ex.v("a|os", "p99_ms", unit=True) == '<span data-j="a|os" data-s="0.001">30.00</span> s'
+    assert ex.v("a|ch", "p99_ms", unit=True) == '<span data-j="a|ch">1,000</span> ms'
+    b = ex.better("a|os", "a|ch", "p99_ms")
+    assert 'b-ch' in b and '>30.00</span>' in b and "faster" in b
+    assert 'b-os' in ex.better("a|r", None, "p50_ms") and 'data-inv="1">2.00<' in ex.better("a|r", None, "p50_ms")
+    t = X.params_table({"mix": "M-Q", "capacity": {"workers": 64}, "steps_pct": [10, 25]})
+    assert "<code>capacity.workers</code>" in t and "10, 25" in t
+
+
+def test_round_report_uses_the_same_explanations_and_panel(tmp_path):
+    from obench.report.build import build
+    a = main_run(tmp_path, "rs-a1", 1, 1.0)
+    html = open(build(str(a[0]), out_dir=str(tmp_path / "rr"))).read()
+    entries = set(ENTRY.findall(html))
+    links = set(TRIG.findall(html)) | set(SVG.findall(html))
+    assert entries and links <= entries and entries <= links
+    assert not any(e[3:] in catalog.load().queries for e in entries)      # queries open this run's own panels
+    own = set(re.findall(r'<section class="qp" id="(q-[^"]+)"', html))
+    assert own and set(re.findall(r'<a class="xref" href="#(q-[^"]+)">', html)) <= own
+    assert re.findall(r"<script\b([^>]*)>", html) == [""] and 'id="xpanel"' in html
+    assert "popovertarget" not in html and not re.search(r'(src|href)="(https?:)?//', html)

@@ -7,7 +7,7 @@
     obench rerun <run-id> <unit> [--env ..] [--runs DIR] [--reason TEXT]   new attempt of one unit; the old one is kept
     obench stop <run-id> [--runs DIR]                           STOP file: halt before the next unit
     obench report <run-id> [--runs DIR] [--out DIR]             final report + summary.md
-    obench report --campaign RUN_DIR.. --out DIR [--post ..] [--val ..] [--secondary ..] [--rehearsal DIR] [--name N]   merged report
+    obench report --campaign RUN_DIR.. --out DIR [--post ..] [--val ..] [--secondary ..] [--rehearsal DIR] [--name N] [--rerender-rounds]   merged report
     obench live <run-id> [--runs DIR]                           rebuild the live page once
     obench watch <run-id> [--runs DIR] [--s3 URI] [--interval S] [--timeout S]
     obench plan <plan> [--only ..] [--query ..] [--system ..] [--round ..]   list the steps a run would execute
@@ -125,11 +125,13 @@ def main(argv=None) -> int:
         cp.add_argument("--secondary", nargs="*", default=[], help="the rounds' secondary M-MIX runs (D-84)")
         cp.add_argument("--deviation", default=None, help="a deviation from the plan, shown first in the report")
         cp.add_argument("--name", default="campaign")
+        cp.add_argument("--rerender-rounds", action="store_true",
+                        help="render the round reports again from their run folders (same numbers) with this code")
         cp.add_argument("--out", required=True)
         ca = cp.parse_args(argv[1:])
         from .report.campaign import build_campaign
         print(build_campaign(ca.campaign, ca.out, ca.rehearsal, ca.name, ca.post, ca.val, ca.secondary,
-                             ca.deviation))
+                             ca.deviation, ca.rerender_rounds))
         return 0
     if argv and argv[0] == "experiment":
         from .experiments import main as experiment_main

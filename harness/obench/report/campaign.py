@@ -21,7 +21,7 @@ import math
 import os
 from html import escape
 
-from . import chlayout, charts, viz
+from . import chlayout, charts, panel, viz
 from .html import CSS, table
 
 
@@ -89,16 +89,69 @@ def _f(x, nd=2):
     return "n/a" if x is None else ("%.*f" % (nd, x))
 
 
+def _n0(x):
+    return "n/a" if x is None else "{:,.0f}".format(x)
+
+
+def _kv(d) -> str:
+    """A setting dict as "key value" pairs (nested keys joined with a dot), for a table cell."""
+    if not isinstance(d, dict):
+        return json.dumps(d)
+    out = []
+    for k in sorted(d):
+        v = d[k]
+        if isinstance(v, dict):
+            out += ["%s.%s" % (k, x) for x in _kv(v).split("; ") if x]
+        else:
+            out.append("%s %s" % (k, json.dumps(v) if isinstance(v, (bool, type(None))) else v))
+    return "; ".join(out)
+
+
+def _ratio_cell(x):
+    """An OS-OPT/CH latency ratio cell, its edge coloured by the system with the lower latency."""
+    if x is None:
+        return "n/a"
+    return ("n rt-ch" if x > 1.005 else "n rt-os" if x < 0.995 else "n", _f(x))
+
+
+TOC = (("Summary", ("glance", "stacks")), ("Latency", ("across", "queries")), ("Tests", ("round-reports", "tests")),
+       ("Throughput", ("mmix", "throughput")), ("Validity", ("validity", "gates")), ("Cost", ("cost",)),
+       ("Records", ("attempts", "not-run", "notes", "rehearsal", "explanations")))
+
+
+def toc_groups(secs, ct):
+    """The table of contents in page order, one heading per group of sections; the test groups under "tests"."""
+    from .explain import GROUPS
+    title = {a: t for a, t, _ in secs}
+    grp_titles = dict((g[0], g[1]) for g in GROUPS)
+    out, seen = [], set()
+    for label, anchors in TOC:
+        items = []
+        for a in anchors:
+            if a in title:
+                items.append((a, title[a], False))
+                seen.add(a)
+                if a == "tests":
+                    items += [("grp-" + g, grp_titles.get(g, "Other tests"), True) for g in ct.get("groups") or []]
+                if a == "gates":
+                    items.append(("validity-matrix", "Verdict matrix", True))
+        out.append((label, items))
+    rest = [(a, t, False) for a, t, _ in secs if a not in seen]
+    if rest:
+        out.append(("Other", rest))
+    return out
+
+
 def _stack_rows(runs):
     rows = []
     for r in runs:
         ov = r["overall"] or {}
         rows.append([escape(str(r["stack"])), escape(r["run_id"]), ",".join(str(x) for x in r["rounds"]),
                      "%s [%s, %s]" % (_f(ov.get("geomean")), _f(ov.get("lo")), _f(ov.get("hi"))),
-                     _f((r["ingest"].get("os") or {}).get("rows_per_s"), 0),
-                     _f((r["ingest"].get("ch") or {}).get("rows_per_s"), 0),
-                     escape(json.dumps((r["record"] or {}).get("loader_setting") or
-                                       (r["ingest"].get("os") or {}).get("loader"))),
+                     _n0((r["ingest"].get("os") or {}).get("rows_per_s")),
+                     _n0((r["ingest"].get("ch") or {}).get("rows_per_s")),
+                     escape(_kv((r["record"] or {}).get("loader_setting") or (r["ingest"].get("os") or {}).get(
+                         "loader"))),
                      escape(str(r["service_software"])), len(r.get("invalid_units") or []),
                      escape(str((r["record"] or {}).get("code_tree_hash") or "-")[:12])])
     return rows
@@ -253,7 +306,8 @@ def answer_rows(paths: list) -> list:
 
 def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, name: str = "campaign",
                    post_paths: list | None = None, val_paths: list | None = None,
-                   secondary_paths: list | None = None, deviation: str | None = None) -> str:
+                   secondary_paths: list | None = None, deviation: str | None = None,
+                   rerender_rounds: bool = False) -> str:
     runs = [run_summary(p) for p in run_paths]
     ans = answer_rows(list(run_paths) + list(val_paths or [])) if (post_paths or val_paths) else []
     reh = run_summary(rehearsal) if rehearsal else None
@@ -269,7 +323,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     ov = rederive_g06.rederive(allr, base=ov)
     # D-84: the secondary M-MIX runs are post-plans of their rounds with their own test ids (no unit is superseded)
     ct = campaign_tests.build(run_paths, list(post_paths or []) + list(secondary_paths or []), val_paths or [],
-                              out_dir, method=METHOD, overlay=ov)
+                              out_dir, method=METHOD, overlay=ov, rerender=rerender_rounds)
     tput = throughput_rows(post_paths or [], rederive_d77.overlay_index(ov))
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "rederive-h30.json"), "w") as f:
@@ -278,31 +332,33 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
         json.dump(ov, f, indent=1, sort_keys=True, default=str)
     head = ["stack", "run", "round", "overall OS-OPT/CH [CI]", "OS-OPT ingest rows/s", "CH ingest rows/s",
             "loader setting", "OS service software", "invalid units", "code tree"]
-    secs = []
-    if deviation:
-        secs.append(("deviation", "Deviation from the plan", '<p class="note">%s</p>' % escape(deviation)))
-    secs.append(("stacks", "Scored rounds, one stack each", '<p class="note">Ratio below 1: OS-OPT lower latency. '
+    secs = [("glance", "At a glance", "<!--glance-->")]
+    secs.append(("stacks", "Scored rounds, one stack each", '<p class="note">Ratio above 1: CH lower latency. '
                  'Each row is one T0 round on its own fresh stack; "code tree" is the client code each round ran '
                  '(rounds that started after a change run the later tree, D-85).</p>' + table(head, _stack_rows(runs))))
     srows = [["<!--x:suite:%s=%s-->" % (su, su), _f(v["geomean"]), _f(v["spread"]), ", ".join(_f(x) for x in v["per_stack"])]
              for su, v in mg["suites"].items()]
     o = mg["overall"]
     srows.append(["all", _f(o["geomean"]), _f(o["spread"]), ", ".join(_f(x) for x in o["per_stack"])])
-    secs.append(("across", "Across stacks", '<p class="note">Geometric mean of the per-stack suite ratios; spread = '
-                 'largest / smallest per-stack ratio (1.00 = identical stacks).</p>'
-                 + viz.suites(runs, mg) + table(["suite", "geomean OS-OPT/CH", "between-stack spread", "per stack"], srows)
+    secs.append(("across", "Latency across rounds", '<p class="note">OS-OPT/CH hot latency ratio per suite: the '
+                 'geometric mean of the per-round (one stack each) suite ratios; above 1: CH lower latency. Spread = '
+                 'largest / smallest per-round ratio (1.00 = identical rounds).</p>'
+                 + viz.suites(runs, mg) + table(["suite", "OS-OPT/CH geomean", "between-round spread", "per round"], srows)
                  + "<h3>Ingest</h3>" + ('<p class="note">CH: %s.</p>' % escape(chlayout.load_label()) if any(
-                     r.get("ch_layout_previous") for r in runs) else "") + table(["system", "mean rows/s", "spread", "per stack"], [
+                     r.get("ch_layout_previous") for r in runs) else "") + table(["system", "mean rows/s", "spread", "per round"], [
                      [s, _f(v["mean"], 0), _f(v["spread"]), ", ".join(_f(x, 0) for x in v["per_stack"])]
                      for s, v in mg["ingest"].items() if isinstance(v, dict)])))
     prev = any(r.get("ch_layout_previous") for r in runs)
-    qrows = [[q + ((' <span class="note">(CH: %s)</span>' % escape(chlayout.label(q))) if prev and chlayout.label(q)
-                   else ""), _f(v["geomean"]), _f(v["spread"]), v["n"], ", ".join(_f(x) for x in v["per_stack"])]
-             for q, v in mg["queries"].items()]
-    secs.append(("queries", "Per query across stacks", '<p class="note">Suites: %s. Each query id opens its '
-                 'texts on both systems, its answer check and its latency per round.</p>' % ", ".join(
-                     "<!--x:suite:%s=%s-->" % (su, su) for su in mg["suites"]) + viz.ratios(mg["queries"], campaign_tests._qkey) + table(["query", "geomean ratio", "spread", "stacks",
-                                                              "per stack"], qrows)))
+    qrows = [['<span id="qrow-%s">%s</span>' % (q, q) + ((' <span class="note">(CH: %s)</span>' % escape(
+        chlayout.label(q))) if prev and chlayout.label(q) else ""), _ratio_cell(v["geomean"]), _f(v["spread"]), v["n"],
+              ", ".join(_f(x) for x in v["per_stack"])] for q, v in mg["queries"].items()]
+    secs.append(("queries", "Latency per query", '<p class="note">Suites: %s. OS-OPT/CH ratio of the hot medians per '
+                 'query; above 1: CH lower latency (the coloured edge of a ratio cell marks the system with the lower '
+                 'latency). Each query id opens its texts on both systems, its latency per round and its answer '
+                 'check. Click a column heading to sort.</p>' % ", ".join(
+                     "<!--x:suite:%s=%s-->" % (su, su) for su in mg["suites"]) + viz.ratios(mg["queries"], campaign_tests._qkey)
+                 + '<div class="sortable">' + table(["query", "OS-OPT/CH geomean", "between-round spread", "rounds",
+                                                     "per round"], qrows) + "</div>"))
     secs += ct["head"]
     if tput:
         secs.append(("throughput", "Throughput: TC-CON-04 knee, hold and peak (D-80 reruns)",
@@ -341,7 +397,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                   _f(r["worst_rel_err"], 4), escape("; ".join(r["bad"]) or "-")] for r in ans])))
     secs += ct["tail"]
     notes = NOTES + (((chlayout.DECISION, chlayout.NOTE),) if prev else ())
-    secs.append(("notes", "Method notes", "".join('<p class="note"><b>%s</b> %s</p>' % (k, escape(v))
+    secs.append(("notes", "Method notes", "".join('<p class="note" id="note-%s"><b>%s</b> %s</p>' % (k, k, escape(v))
                                                   for k, v in notes)))
     if reh:
         secs.append(("rehearsal", "Rehearsal (not scored)", '<p class="note">Full-size rehearsal round on the first '
@@ -359,18 +415,21 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     ex = explain.Explainer(REPO_ROOT, json.loads(txt), ct["context"])
     group_of_sec = {"validity": "validity", "gates": "validity", "cost": "cost", "mmix": "throughput",
                     "throughput": "throughput", "across": "serial", "queries": "serial"}
-    body = ex.linkify("".join('<h2 id="%s">%s%s</h2>%s' % (a, escape(t), (
-        ' <span class="note grpref">group: <!--x:grp:%s=%s--></span>' % (group_of_sec[a], escape(dict(
-            (g[0], g[1]) for g in explain.GROUPS)[group_of_sec[a]])) if a in group_of_sec else ""), h)
-        for a, t, h in secs))
+    glance = ex.glance(deviation)
+    body = ex.linkify("".join('<h2 id="%s">%s</h2>%s%s' % (a, escape(t), (
+        '<p class="note grpref">Test group: <!--x:grp:%s=%s--></p>' % (group_of_sec[a], escape(dict(
+            (g[0], g[1]) for g in explain.GROUPS)[group_of_sec[a]])) if a in group_of_sec else ""),
+        glance if h == "<!--glance-->" else h) for a, t, h in secs))
     title_html = ex.linkify(escape(name))
     secs.append(("explanations", "Explanations", ex.appendix()))
     body += '<h2 id="explanations">Explanations</h2>%s' % secs[-1][2]
-    toc = "".join('<a href="#%s">%s</a>' % (a, escape(t)) for a, t, _ in secs)
-    html = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>%s</title><style>%s</style></head>'
-            '<body><header class="top"><h1>Campaign report: %s</h1><div class="sub">%d scored stacks</div></header>'
-            '<div class="layout"><nav class="toc">%s</nav><main>%s</main></div></body>'
-            '</html>' % (escape(name), CSS + charts.CSS + explain.CSS, title_html, len(runs), toc, body))
+    html = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
+            'content="width=device-width,initial-scale=1"><title>%s</title><style>%s</style></head><body>%s'
+            '<header class="top" id="top"><h1>Campaign report: %s</h1><div class="sub">%d scored rounds, one stack '
+            'each; OS-OPT (Amazon OpenSearch Service, Optimized engine) vs CH (open-source ClickHouse)</div></header>'
+            '<div class="layout"><nav class="toc" aria-label="Contents">%s</nav><main>%s</main></div>%s%s</body>'
+            '</html>' % (escape(name), CSS + charts.CSS + explain.CSS + panel.CSS, panel.top_bar(name), title_html,
+                         len(runs), panel.toc(toc_groups(secs, ct)), body, panel.PANEL, panel.script()))
     os.makedirs(out_dir, exist_ok=True)
     p = os.path.join(out_dir, "index.html")
     open(p, "w").write(html)

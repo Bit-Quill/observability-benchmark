@@ -372,6 +372,8 @@ def matrix(cid, rows, cols, cells, label) -> str:
                                                                                          "re-derived")),
                                                                                   escape(str(x["engine"]))))
                                 if rd else "")
+            if x.get("link"):                         # the cell opens its unit's explanation
+                txt = "<!--x:%s=%s-->" % (x["link"], txt)
             tds.append('<td class="c %s%s" data-c="%s" data-k="%s" data-v="%s" title="%s">%s</td>' % (
                 status_class(st), " rd" if rd else "", escape(cid), escape(x["k"]), escape(st), escape(
                     "%s %s: %s%s" % (r, c, st, (" (%s; run time %s)" % (x.get("tag") or "re-derived", x["engine"]))
