@@ -560,15 +560,31 @@ class Report:
         m = self.m
         def sat(d):
             rec = (d or {}).get("saturation") or {}
+            slo = float((d or {}).get("slo_p99_ms") or 0)
+            t93 = stats.hold_tool_limit(rec, (d or {}).get("steps") or [], slo,
+                                        float((d or {}).get("max_error_rate") or 0.001)) if slo else None
+            if t93:     # D-93: the reading step's cap was full while it met the target
+                b = t93.get("cap_full") or {}
+                return escape(t93["label"]) + ('; <span class="note">D-93: cap full at %s (cap %s, %s in flight) while '
+                                               'p99 met the target; engine: %s</span>' % (
+                                                   escape(str(b.get("step"))), b.get("inflight_cap"),
+                                                   b.get("max_inflight"), escape(str(t93.get("engine_label")))))
             bp = bp_note(rec)
             return escape(rec.get("label") or "n/a") + (("; <span class=\"note\">%s</span>" % escape(bp)) if bp else "")
+        def knee(res):
+            k = stats.knee_at(res.get("steps") or [], float(res.get("slo_p99_ms") or 0),
+                              float(res.get("max_error_rate") or 0.001)) if res.get("slo_p99_ms") else None
+            if k and k["kind"] == stats.TOOL_LIMIT:
+                return "%s <span class=\"note\">(D-93; engine: %s)</span>" % (
+                    escape(stats.knee_text(k)), fmt((res.get("reading") or {}).get("max_rate_at_slo")))
+            return fmt((res.get("reading") or {}).get("max_rate_at_slo"))
         rows = []
         for tid in [t for t in m.tests() if t.startswith("TC-CON-0") and t != "TC-CON-05"]:
             for r in m.rounds(tid):
                 for sy in SYS:
                     res = m.result(tid, sy, r) or {}
                     if res.get("steps"):
-                        rows.append([tid, NAME[sy], r, fmt((res.get("reading") or {}).get("max_rate_at_slo")),
+                        rows.append([tid, NAME[sy], r, knee(res),
                                      escape(str(res.get("stop_reason") or "")), sat(res)])
         body = ""
         if rows:

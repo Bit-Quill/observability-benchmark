@@ -163,3 +163,117 @@ def sweep_reading(steps: list, slo_p99_ms: float, max_error_rate: float = 0.001)
         if not ok and knee is None:
             knee = name
     return {"max_rate_at_slo": best["rate"] if best else 0.0, "best": best, "first_failing_step": knee}
+
+
+# ------------------------------------------------------------------------------------- D-93 tool-limit rule
+TOOL_LIMIT = "tool limit"
+TOOL_LIMIT_HOLD = "cap full while within target: tool limit"
+KNEE_TARGETS_MS = (1000.0, 2000.0, 5000.0, 10000.0)
+GAP_RESOLUTION = 0.10          # a knee more than 10% below the next step run is "between X and the next step run"
+
+
+def _meets(m: dict, target_ms: float, max_err: float) -> bool:
+    p99 = m.get("p99_ms")
+    return p99 is not None and math.isfinite(float(p99)) and float(p99) <= target_ms and \
+        float(m.get("error_rate") or 0.0) < max_err
+
+
+def tool_limited(m: dict, target_ms: float, max_err: float = 0.001) -> bool:
+    """D-93 on one step (merged over its samples, merge_samples): the in-flight cap was full and either
+    (a) the step met the target (p99 and error rate), so the full cap was not the system pushing back; or
+    (b) the cap held fewer requests than a p99 at the target needs: cap < offered rate x target (Little's law),
+        so requests waited for a slot before the system could show whether it meets the target.
+    Such a step is not a saturation step; a reading it would set is a lower bound."""
+    if not _cap_full_sample(m):
+        return False
+    if _meets(m, target_ms, max_err):
+        return True
+    cap = m.get("inflight_cap")
+    rate = m.get("offered_rps") or m.get("achieved_rps")
+    return bool(cap and rate) and float(cap) < float(rate) * target_ms / 1000.0
+
+
+def knee_at(steps: list, target_ms: float, max_err: float = 0.001) -> dict:
+    """The knee of one sweep (or of a mix's pooled sweeps) at one p99 target, read offline from its step records.
+    Steps of the same name are merged over their samples (merge_samples). The knee is the highest achieved rate of
+    a step that meets the target (sweep_reading). `kind`:
+    - "none": no step met the target (the lowest step run was already above it);
+    - "highest": every step run met it, the knee is at least the highest step run;
+    - "tool limit" (D-93): the knee step or the next step above it was tool-limited (tool_limited), so the
+      knee is at least the value;
+    - "gap": the next step run above the knee is more than GAP_RESOLUTION above it: the knee lies between the value
+      and that step;
+    - "knee": otherwise.
+    Returns {target_ms, kind, knee_rps, step, next_rps, next_step, lower_bound, tool_limited_steps}."""
+    by = {}
+    for s in steps:
+        if s.get("invalid") or (s.get("p99_ms") is None and s.get("achieved_rps") is None):
+            continue
+        by.setdefault(s["step"], []).append(s)
+    merged = []
+    for name, ss in by.items():
+        m = merge_samples(ss)
+        m["step"] = name
+        merged.append(m)
+    merged.sort(key=lambda m: (float(m.get("achieved_rps") or 0.0), float(m.get("offered_rps") or 0.0)))
+    out = {"target_ms": target_ms, "kind": "none", "knee_rps": None, "step": None, "next_rps": None,
+           "next_step": None, "lower_bound": False,
+           "tool_limited_steps": [m["step"] for m in merged if tool_limited(m, target_ms, max_err)]}
+    if not merged:
+        out["kind"] = "no steps"
+        return out
+    ok = [m for m in merged if _meets(m, target_ms, max_err)]
+    if not ok:
+        return out
+    best = ok[-1]
+    out.update(knee_rps=float(best["achieved_rps"]), step=best["step"])
+    above = [m for m in merged if float(m.get("achieved_rps") or 0) > float(best["achieved_rps"])
+             and not _meets(m, target_ms, max_err)]
+    nxt = above[0] if above else None
+    if nxt is not None:
+        out.update(next_rps=float(nxt["achieved_rps"]), next_step=nxt["step"])
+    if tool_limited(best, target_ms, max_err) or (nxt is not None and tool_limited(nxt, target_ms, max_err)):
+        out.update(kind=TOOL_LIMIT, lower_bound=True)
+    elif nxt is None:
+        out.update(kind="highest", lower_bound=True)
+    elif out["next_rps"] > best["achieved_rps"] * (1.0 + GAP_RESOLUTION):
+        out["kind"] = "gap"
+    else:
+        out["kind"] = "knee"
+    return out
+
+
+def knee_text(k: dict, nd: int = 1) -> str:
+    """One knee_at reading as text: "553.7", "at least 553.7 (tool limit)", ">= 23.4 (highest step run)",
+    "between 124.2 and 147.1 (next step run)", "no step met"."""
+    if not k or k.get("knee_rps") is None:
+        return "no step met"
+    v = "%.*f" % (nd, k["knee_rps"])
+    kind = k.get("kind")
+    if kind == TOOL_LIMIT:
+        return "at least %s (tool limit)" % v
+    if kind == "highest":
+        return ">= %s (highest step run)" % v
+    if kind == "gap":
+        return "between %s and %.*f (the next step run)" % (v, nd, k["next_rps"])
+    return v
+
+
+def hold_tool_limit(sat: dict, steps: list, target_ms: float, max_err: float = 0.001) -> dict | None:
+    """D-93 for a hold, a peak or a sweep whose saturation record says the reading step itself had a full cap
+    (D-76 "backpressure at the reading step"): when that step met the target, the full cap was the tool's limit,
+    not the system pushing back. Returns the record relabelled (label TOOL_LIMIT_HOLD, the run-time label kept as
+    engine_label, the D-76 evidence kept as `cap_full`), or None when D-93 does not apply. The verdict's other
+    fields (saturated, the scored flag of its reading) are unchanged: only the reason is relabelled."""
+    if not isinstance(sat, dict) or not sat.get("reading_inflight_cap_hit"):
+        return None
+    st = [s for s in steps or [] if s.get("step") == sat.get("reading_step")]
+    if not st:
+        return None
+    m = merge_samples(st)
+    if not (_cap_full_sample(m) and _meets(m, target_ms, max_err)):
+        return None
+    out = {k: v for k, v in sat.items() if k != "backpressure"}
+    ev = dict(sat.get("backpressure") or {}, note="cap full while within target: tool limit")
+    out.update(label=TOOL_LIMIT_HOLD, engine_label=sat.get("label"), rule="D-93", cap_full=ev)
+    return out

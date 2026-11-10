@@ -115,8 +115,8 @@ def _ratio_cell(x):
     return ("n rt-ch" if x > 1.005 else "n rt-os" if x < 0.995 else "n", _f(x))
 
 
-TOC = (("Summary", ("glance", "stacks")), ("Latency", ("across", "queries")), ("Tests", ("round-reports", "tests")),
-       ("Throughput", ("mmix", "throughput")), ("Validity", ("validity", "gates")), ("Cost", ("cost",)),
+TOC = (("Summary", ("glance", "stacks")), ("Latency", ("across", "readings", "queries")), ("Tests", ("round-reports", "tests")),
+       ("Throughput", ("knees", "mmix", "throughput")), ("Validity", ("validity", "gates")), ("Cost", ("cost",)),
        ("Records", ("attempts", "not-run", "notes", "rehearsal", "explanations")))
 
 
@@ -363,10 +363,14 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     # D-85, D-87, D-89: the G-06 verdicts judged again offline from the saved records, over the H-30 verdicts
     from .. import rederive_g06
     ov = rederive_g06.rederive(allr, base=ov)
+    # D-93: the tool-limit rule over the same records (a knee or label a full in-flight cap set becomes a lower bound)
+    from . import toollimit
+    ov = toollimit.rederive(allr, base=ov)
     # D-84: the secondary M-MIX runs are post-plans of their rounds with their own test ids (no unit is superseded)
     ct = campaign_tests.build(run_paths, list(post_paths or []) + list(secondary_paths or []), val_paths or [],
                               out_dir, method=METHOD, overlay=ov, rerender=rerender_rounds)
     tput = throughput_rows(post_paths or [], rederive_d77.overlay_index(ov))
+    rd = readings_doc(run_paths, list(val_paths or []), ct["context"]["current"])
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "rederive-h30.json"), "w") as f:
         json.dump(ov, f, indent=1, sort_keys=True, default=str)
@@ -391,8 +395,9 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                      [s, _f(v["mean"], 0), _f(v["spread"]), ", ".join(_f(x, 0) for x in v["per_stack"])]
                      for s, v in mg["ingest"].items() if isinstance(v, dict)])))
     prev = any(r.get("ch_layout_previous") for r in runs)
+    from . import readings_html
     qrows = [['<span id="qrow-%s">%s</span>' % (q, q) + ((' <span class="note">(CH: %s)</span>' % escape(
-        chlayout.label(q))) if prev and chlayout.label(q) else ""), _ratio_cell(v["geomean"]), _f(v["spread"]), v["n"],
+        chlayout.label(q))) if prev and chlayout.label(q) else "") + readings_html.empty_mark({"readings": rd}, q), _ratio_cell(v["geomean"]), _f(v["spread"]), v["n"],
               ", ".join(_f(x) for x in v["per_stack"])] for q, v in mg["queries"].items()]
     secs.append(("queries", "Latency per query", '<p class="note">Suites: %s. OS-OPT/CH ratio of the hot medians per '
                  'query; above 1: CH lower latency (the coloured edge of a ratio cell marks the system with the lower '
@@ -445,19 +450,22 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
            "throughput": tput, "answers": ans, "notes": dict(notes), "tests": ct["data"],
            "ch_layout": {"previous": prev, "labels": {q: chlayout.label(q) for q in mg["queries"] if chlayout.label(q)}
                          if prev else {}},
-           "rehearsal": {k: v for k, v in reh.items() if k != "per_query"} if reh else None}
+           "rehearsal": {k: v for k, v in reh.items() if k != "per_query"} if reh else None, "readings": rd}
     txt = json.dumps(doc, indent=1, default=str)
     # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below
     from . import explain
     from ..catalog import REPO_ROOT
     ex = explain.Explainer(REPO_ROOT, json.loads(txt), ct["context"])
     group_of_sec = {"validity": "validity", "gates": "validity", "cost": "cost", "mmix": "throughput",
-                    "throughput": "throughput", "across": "serial", "queries": "serial"}
+                    "throughput": "throughput", "across": "serial", "queries": "serial", "readings": "serial",
+                    "knees": "throughput"}
     glance = ex.glance(deviation)
-    body = ex.linkify("".join('<h2 id="%s">%s</h2>%s%s' % (a, escape(t), (
+    add_readings(secs, ex)
+    body = "".join('<h2 id="%s">%s</h2>%s%s' % (a, escape(t), (
         '<p class="note grpref">Test group: <!--x:grp:%s=%s--></p>' % (group_of_sec[a], escape(dict(
             (g[0], g[1]) for g in explain.GROUPS)[group_of_sec[a]])) if a in group_of_sec else ""),
-        glance if h == "<!--glance-->" else h) for a, t, h in secs))
+        glance if h == "<!--glance-->" else h) for a, t, h in secs)
+    body = ex.linkify(finish_readings(body, ex))
     title_html = ex.linkify(escape(name))
     secs.append(("explanations", "Explanations", ex.appendix()))
     body += '<h2 id="explanations">Explanations</h2>%s' % secs[-1][2]
@@ -474,3 +482,52 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     with open(os.path.join(out_dir, "campaign-report.json"), "w") as f:
         f.write(txt)
     return p
+
+
+def readings_doc(run_paths: list, val_paths: list, current: list) -> dict:
+    """The D-93 readings of the campaign (obench.report.readings), rounded for the report JSON."""
+    from . import readings
+    from .campaign_tests import rounded
+    rd = {"headline": readings.headline(run_paths, val_paths), "empty": readings.empty_answers(run_paths),
+          "knees": readings.knees(current), "timeouts": readings.timeouts(current),
+          "qscope": readings.suite_q_scope(list(run_paths) + list(val_paths), current),
+          "comparable": readings.comparable(current), "future": readings.future(current)}
+    q = rd.get("qscope") or {}
+    if q.get("share") is not None:
+        q["share_pct"] = 100.0 * q["share"]
+    return rounded(rd)
+
+
+def add_readings(secs: list, ex) -> None:
+    """The sections of the D-93 readings: the two latency readings and the empty answers after "Latency across
+    rounds"; the knee table at 1, 2, 5 and 10 s and the OS-OPT timeout note in the throughput group; the TC-SER-05
+    addendum, the drain wait and G-20 when the runs have them."""
+    from . import readings_html as RH
+    anchors = [a for a, _, _ in secs]
+    body = RH.headline_section(ex) + RH.empty_section(ex)
+    if body:
+        i = anchors.index("across") + 1 if "across" in anchors else len(secs)
+        secs.insert(i, ("readings", "Latency: published and second reading, empty answers", body))
+        anchors = [a for a, _, _ in secs]
+    kb = RH.knee_section(ex) + RH.timeout_note(ex) + RH.future_section(ex)
+    if kb:
+        i = next((anchors.index(a) for a in ("mmix", "throughput", "validity") if a in anchors), len(secs))
+        secs.insert(i, ("knees", "Throughput: knee per mix at 1, 2, 5 and 10 s (D-93)", kb))
+
+
+def finish_readings(body: str, ex) -> str:
+    """Suite Q scope beside every suite Q layout note; the "not comparable" callout at the ingest and storage
+    results when the two systems' scored targets differ."""
+    from . import readings_html as RH
+    body = body.replace("<!--qscope-->", RH.qscope_note(ex))
+    for tid in ("TC-ING-01", "TC-STO-01"):
+        nc = RH.not_comparable(ex, tid)
+        if nc:
+            head = '<h4 class="tst" id="test-%s">' % tid
+            i = body.find(head)
+            if i >= 0:
+                j = body.find("</h4>", i) + len("</h4>")
+                body = body[:j] + nc + body[j:]
+            if tid == "TC-ING-01":
+                body = body.replace("<h3>Ingest</h3>", "<h3>Ingest</h3>" + nc, 1)
+    return body
