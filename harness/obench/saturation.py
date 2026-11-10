@@ -242,10 +242,44 @@ def annotate(ad: str, system: str, result: dict) -> dict:
             sat = dict(inh, label=inh.get("label", "") + " (from the source sweep)", inherited=True)
         if not sat["saturated"] and sat.get("step_above") is None and isinstance(sw.get("peak"), dict):
             sat = peak_verdict(sw, rs, lim) or sat
+        sat = hold_window_verdict(sw, sat, lim)
         sw["saturation"] = sat
         sw.setdefault("reading", {})["scored"] = bool(sat["saturated"])
         sw["stop_reason"] = sat.get("stop_reason")
     return result
+
+
+HOLD_NA = "not applicable (no knee in the source sweep)"
+
+
+def hold_na(h: dict) -> bool:
+    """D-90: a hold whose source sweep has no knee (no step met its target) has nothing to hold; the source's own
+    "no knee" is the result. Older results carry only the skip text."""
+    return bool(h.get("na")) or str(h.get("skipped") or "").endswith("has no knee")
+
+
+def hold_window_verdict(sw: dict, sat: dict, lateness_ms: float = 5.0) -> dict:
+    """D-90: a hold held below its knee is judged by the step above it (the higher rate it did not sustain). That step
+    failed the hold's own rule: a fixed window broke the target or the error limit. Its whole-step p99 can still meet
+    the target, so the sweep verdict alone calls the held rate "not saturated". A window of the step above that broke
+    the target is the saturation evidence (with a healthy client at that step)."""
+    if sat.get("saturated") or not sat.get("step_above"):
+        return sat
+    st = next((s for s in sw.get("steps") or [] if s.get("step") == sat["step_above"] and s.get("windows")), None)
+    if st is None or _client_bad(st, lateness_ms):
+        return sat
+    slo = float(sw.get("slo_p99_ms") or 0) or None
+    me = float(sw.get("max_error_rate") or 0.001)
+    bad = [w for w in st["windows"] if w.get("requests") and (
+        (slo and (w.get("p99_ms") is None or w["p99_ms"] > slo)) or (w.get("error_rate") or 0) >= me)]
+    if not bad or slo is None:
+        return sat
+    w = max(bad, key=lambda x: x.get("p99_ms") or 0)
+    why = "slo" if w.get("p99_ms") is None or w["p99_ms"] > slo else "errors"
+    return dict(sat, saturated=True, stop_reason=why, rule="hold window (D-90)",
+                label="saturated: %s (window %s of the step above: p99 %.0f ms, target %.0f ms)" % (
+                    why, w.get("window"), w.get("p99_ms") or float("nan"), slo),
+                windows_broken=[x.get("window") for x in bad], engine_label=sat.get("label"))
 
 
 SAT_TYPES = {"sweep", "sweep_ingest", "hold", "peak", "saturation_probe"}
@@ -268,7 +302,8 @@ def d77_failures(test_type: str, result: dict) -> list:
     the unit. Returns the failure reasons (empty: the unit passes this rule).
     - sweep, saturation_probe, sweep_ingest (each level): the saturation verdict must be `saturated`;
     - peak: the ramp must have ended on a system criterion (and the client was not the limit);
-    - hold: holds at a knee and inherits it: the source sweep's verdict must be `saturated`."""
+    - hold: holds at a knee and inherits it: the source sweep's verdict must be `saturated`; a hold whose source
+      sweep has no knee is not applicable and does not fail the unit (D-90)."""
     if test_type not in SAT_TYPES or not isinstance(result, dict):
         return []
     out = []
@@ -278,6 +313,8 @@ def d77_failures(test_type: str, result: dict) -> list:
     for name, v in parts:
         tag = (name + ": ") if name else ""
         if test_type == "hold":
+            if hold_na(v):
+                continue
             if v.get("skipped"):
                 out.append(tag + "no knee to hold (%s)" % v["skipped"])
                 continue

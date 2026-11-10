@@ -145,7 +145,11 @@ NOTES = (
     ("D-89", "G-06 on a unit with a concurrent ingest stream (TC-CON-05, TC-MIX-01) judges the query driver's CPU: the "
              "client host's CPU minus the ingest senders' measured CPU on the same client, plus the scheduling lag; a "
              "client host at 95% CPU or more still fails. Units judged at run time on the whole host's CPU are "
-             "re-derived offline from the saved host samples and the senders' measured CPU seconds per level."))
+             "re-derived offline from the saved host samples and the senders' measured CPU seconds per level."),
+    ("D-90", "TC-HOLD-01: a hold whose source sweep has no knee is not applicable (no knee in the source sweep) and "
+             "does not fail the unit; a hold inherits its source sweep's verdict as re-derived (H-30); a hold held "
+             "below its knee takes as evidence a 5-min window of the step above it that broke the target. Results "
+             "recorded before D-90 are re-derived offline, with the run-time verdict beside them."))
 
 
 def _unit_result(path: str, unit: str):

@@ -93,7 +93,8 @@ def test_a_hold_on_a_failed_knee_fails():
     res = {"holds": {"TC-CON-04": {"steps": [_step("h", 100, 20)], "saturation_inherit": failed},
                      "TC-CON-05@50": {"skipped": "TC-CON-05@50 has no knee"}}}
     f = d77_failures("hold", res)
-    assert len(f) == 2 and "source knee did not saturate" in f[0] and "no knee" in f[1]
+    # D-90: the hold with no knee in its source sweep is not applicable and does not fail the unit
+    assert len(f) == 1 and "source knee did not saturate" in f[0]
     ok = {"holds": {"TC-CON-04": {"steps": [_step("h", 100, 20)], "saturation_inherit": {"saturated": True}}}}
     assert d77_failures("hold", ok) == []
 
