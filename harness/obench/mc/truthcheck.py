@@ -35,6 +35,14 @@ else:
     from obench.mc.publish import read_registry, read_json  # noqa: E402
 
 
+PUBLISHER_STALE_S = 300
+
+
+def _key(text: str) -> str:
+    """A mismatch's identity across checks: its text with numbers (counts, times, ages) removed."""
+    return re.sub(r"\d+", "#", str(text))
+
+
 def iso(t=None):
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if t is None else t))
 
@@ -187,15 +195,28 @@ def check(bindings, url, sid, region, out, user="obench", pw=None):
             prev = read_json(out / ("%s.json" % c["id"])) or {}
             age = time.time() - calendar.timegm(time.strptime(shown.get("publisher", {}).get("generated", iso()),
                                                               "%Y-%m-%dT%H:%M:%SZ"))
-            # a difference within one engine poll interval of a fresh publish can be the normal publisher lag
-            # a difference seen for the first time, within one engine poll interval of a fresh publish, can be the
-            # normal publisher lag; seen again (or after a failed check) it is a mismatch
-            # missing unit data is never publisher lag: it is a mismatch at once
-            hard = [x for x in diffs if x.startswith(("NO UNIT DATA", "report ", "EXPLANATION MISSING"))]
-            if diffs and not hard and age < poll and not prev.get("pending") and prev.get("ok") is not False:
-                rec.update(ok=True, pending=diffs, note="difference within one poll interval; checked again")
+            # the publisher's own heartbeat: no publish for more than PUBLISHER_STALE_S after the engine's last status
+            # (or before now, when the engine status has no time) is a failure at once
+            et = status.get("generated_at") or status.get("checked")
+            try:
+                ref = calendar.timegm(time.strptime(et, "%Y-%m-%dT%H:%M:%SZ")) if et else time.time()
+            except (TypeError, ValueError):
+                ref = time.time()
+            lag = ref - (time.time() - age)
+            stale = ["PUBLISHER STALE: no publish for %d s (limit %d s)" % (lag, PUBLISHER_STALE_S)] \
+                if lag > PUBLISHER_STALE_S else []
+            # a mismatch is reported when the same one (digits ignored: counts and times move) was seen on the check
+            # before too; a first sighting is kept as pending and checked again (one cycle of publisher lag)
+            seen = {_key(x) for x in (prev.get("pending") or []) + (prev.get("problems") or [])}
+            confirmed = [x for x in diffs if _key(x) in seen]
+            first = [x for x in diffs if _key(x) not in seen]
+            if stale or confirmed:
+                rec.update(ok=False, problems=stale + confirmed, pending=first or None, publisher_age_s=round(age))
+            elif first:
+                rec.update(ok=True, pending=first, publisher_age_s=round(age),
+                           note="difference seen once; reported when the next check sees it too")
             else:
-                rec.update(ok=not diffs, problems=diffs, publisher_age_s=round(age))
+                rec.update(ok=True, problems=[], publisher_age_s=round(age))
         (out / ("%s.json.tmp" % c["id"])).write_text(json.dumps(rec))
         os.replace(out / ("%s.json.tmp" % c["id"]), out / ("%s.json" % c["id"]))
         if not rec["ok"]:

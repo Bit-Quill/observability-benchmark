@@ -76,6 +76,92 @@ def job_view(j, spec_doc=None) -> dict:
             "after_terminal": list(params.get("start_after_terminal") or [])}
 
 
+# a job between halts whose failed units are being rerun on the loaded data: the engine phase `rerunning` (engine rerun
+# support), or a halted job with an active recovery record (written by a recovery job on the controller)
+RERUN_PHASES = ("rerunning",)
+RECOVERY_RECENT_S = 2 * 3600
+RERUN_DEFAULT_S = 1800.0
+
+
+def recovery_view(js: dict, rec: dict | None, now: float, weights: dict | None = None) -> dict | None:
+    """The recovery of one job, one shape for both sources: the engine's own record (`js["rerun"]`, phase
+    `rerunning`) or a recovery file record (`rec`). -> {state: recovering | resumed | failed | unknown, label,
+    source, units: [{unit, attempt, state, started_at, ended_at, eta, eta_kind, reason}], resume, end (epoch),
+    reachable, last_seen} or None when the job is not recovering and has not recovered recently.
+
+    A record whose source could not be read is kept and marked `reachable: false` with its last-seen time; it never
+    raises. `weights`: (test, system) -> (seconds, source) for units without a start-based estimate."""
+    try:
+        own = js.get("rerun") if isinstance(js.get("rerun"), dict) else None
+        r = own or (rec if isinstance(rec, dict) else None)
+        if not r:
+            return None
+        ph = js.get("phase")
+        units = []
+        end = None
+        for u in r.get("units") or []:
+            if not isinstance(u, dict) or not u.get("unit"):
+                continue
+            st = str(u.get("state") or u.get("status") or "unknown")
+            a, b = _ts(u.get("started_at")), _ts(u.get("ended_at"))
+            eta, kind = (b, "actual") if b else (None, None)
+            if not b:
+                test = "-".join(str(u["unit"]).split("-")[1:-1])
+                w = ((weights or {}).get((test, unit_system(u["unit"]))) or (None,))[0]
+                dur = float(u.get("estimate_s") or w or RERUN_DEFAULT_S)
+                eta, kind = max(now, (a or now) + dur), "estimate"
+            end = max(end or 0.0, eta or 0.0)
+            units.append({"unit": u["unit"], "attempt": u.get("attempt"), "state": st,
+                          "started_at": u.get("started_at"), "ended_at": u.get("ended_at"),
+                          "eta": eta, "eta_kind": kind, "reason": u.get("reason")})
+        res = r.get("resume") if isinstance(r.get("resume"), dict) else {}
+        bad = [u for u in units if u["state"] in ("failed", "invalid")]
+        live = [u for u in units if u["state"] in ("running", "pending", "queued", "unknown")]
+        if res.get("result") == "yes":
+            state = "resumed"
+        elif res.get("result") == "no" or (bad and not live):
+            state = "failed"
+        elif r.get("reachable") is False and live:
+            state = "unknown"
+        else:
+            state = "recovering"
+        t_last = _ts(r.get("updated") or r.get("last_seen")) or now
+        ps = _ts(js.get("phase_since"))
+        if not own and ps and ps > t_last + 60:
+            return None                       # the job changed phase after this recovery (e.g. halted again)
+        if state in ("resumed", "failed") and ph not in ("halted",) + RERUN_PHASES and now - t_last > RECOVERY_RECENT_S:
+            return None                       # an old recovery of a job that has moved on
+        if state == "resumed" and ph not in ("halted",) + RERUN_PHASES:
+            label = "recovered"
+        elif state == "unknown":
+            label = "recovering (unknown, last seen %s)" % (_fmt(_ts(r.get("last_seen")))[0] or "never")
+        else:
+            label = {"recovering": "recovering", "resumed": "recovering: resumed",
+                     "failed": "recovering: rerun failed"}[state]
+        return {"state": state, "label": label, "source": "engine" if own else "recovery file",
+                "units": units, "resume": res or None, "end": end, "reason": r.get("reason"),
+                "reachable": r.get("reachable", True), "last_seen": r.get("last_seen"), "job_phase": ph}
+    except Exception as e:  # noqa: BLE001  a malformed record is shown as such, never fatal
+        return {"state": "unknown", "label": "recovering (record unreadable: %s)" % type(e).__name__, "units": [],
+                "source": "recovery file", "end": None, "reachable": None}
+
+
+def add_recovery(view, js, rv, now):
+    """ETA of a job that is recovering: its remaining steps (the share of the plan estimate not done yet) and its
+    post-plan follow the end of the last rerun unit."""
+    if not rv or rv.get("state") not in ("recovering", "unknown") or js.get("phase") not in ("halted",) + RERUN_PHASES:
+        return view
+    c = js.get("conductor") or {}
+    n, d = c.get("steps") or 0, c.get("steps_done") or 0
+    left = view["estimate_h"] * 3600 * ((n - d) / n if n else 0.5)
+    t0 = max(now, rv.get("end") or now)
+    view["fixed_eta"] = (t0 + left + view["post_plan_h"] * 3600,
+                         "recovering: reruns end %s, then %d of %d steps (%s of the plan estimate) + %s post-plan" % (
+                             _fmt(t0)[0], n - d, n, _h(left), _h(view["post_plan_h"] * 3600)))
+    view["recovering"] = True
+    return view
+
+
 SECONDARY_ENDED = ("done", "failed", "missed", "skipped")
 
 
@@ -127,7 +213,7 @@ def eta(view, js, now, dep_etas, measured=None, slot=None):
         post_txt += " (incl. %s %s secondary)" % (_h(view["secondary_h"] * 3600), view.get("secondary_rule"))
     if ph == "done":
         return _ts(js.get("ended")) or now, "finished"
-    if view.get("fixed_eta") and ph in ("running", "archiving"):
+    if view.get("fixed_eta") and (ph in ("running", "archiving") or view.get("recovering")):
         return view["fixed_eta"]
     if ph in STOPPED:
         return None, "%s: no ETA until it is resumed or restarted" % ph

@@ -62,13 +62,13 @@ export function Gantt({ jobs, now, onPick, onReport, reportable, reportStatus }:
         const f = frac(j);
         const halted = ["halted", "rejected", "failed_deploy", "teardown_unverified"].includes(j.phase);
         const basis = j.eta_basis || (j.units ? `measured: ${j.units_done || 0} of ${j.units} units done` : `plan estimate ${j.estimate_h ?? "-"} h`);
-        const tip = `${j.id} (${j.kind}${j.scored === false ? ", not scored" : ""}) on ${j.stack || "-"} / account ${j.account || "-"}\nphase ${j.phase}${j.current ? ", unit " + j.current : ""}\n` +
+        const tip = `${j.id} (${j.kind}${j.scored === false ? ", not scored" : ""}) on ${j.stack || "-"} / account ${j.account || "-"}\nphase ${j.phase_label || j.phase}${j.current ? ", unit " + j.current : ""}\n` +
           (eta ? `ETA ${van(eta)} Vancouver time (${utc(eta)})\nbasis: ${basis}\n` : `no ETA: ${basis}\n`) + (j.needs?.length ? `waits for: ${j.needs.join(", ")}\n` : "") +
           (halted ? `halted: ${j.note || j.last_error || ""}` : j.note || "");
         return (
           <div key={j.id} className={`g-row${crit.has(j.id) ? " g-crit" : ""}`} title={tip}
             onClick={() => onPick({ kind: "job", job: j.id, title: `Job ${j.id}` })}>
-            <div className="g-lab">{j.id} {j.units ? `${Math.round(100 * (f || 0))}%` : ""}{j.phase === "held" ? <span className="warn"> held</span> : ""}
+            <div className="g-lab">{j.id} {j.units ? `${Math.round(100 * (f || 0))}%` : ""}{j.phase === "held" ? <span className="warn"> held</span> : ""}{j.recovery && j.phase_label && j.phase_label !== j.phase ? <span className="warn"> {j.phase_label}</span> : ""}
               {reportStatus && reportStatus.job === j.id && reportStatus.state !== "tests running" &&
                 <span className={reportStatus.state === "failed" ? "bad" : reportStatus.state === "ready" ? "" : "warn"} title={reportStatus.error || reportStatus.source || ""}> report {reportStatus.state}</span>}</div>
             <div className="g-trk">

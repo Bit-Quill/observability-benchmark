@@ -149,8 +149,9 @@ def read_json(p):
 
 
 def unit_parts(key):
-    """'.../r1-TC-SER-01-os/a1/result.json' -> ('r1', 'TC-SER-01', 'os', 'a1')"""
-    m = re.search(r"/(r\d+)-([A-Z]+(?:-[A-Z0-9]+)*?-\d+)-(os|ch|both)/(a\d+)/result\.json$", key)
+    """'.../r1-TC-SER-01-os/a1/result.json' -> ('r1', 'TC-SER-01', 'os', 'a1'); test ids with a letter suffix
+    (TC-CON-03S) and without a number (SAT-PROBE, COMPAT) too."""
+    m = re.search(r"/(r\d+)-([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)-(os|ch|both)/(a\d+)/result\.json$", key)
     return m.groups() if m else None
 
 
@@ -1125,15 +1126,85 @@ class Publisher:
 
     # ---------------------------------------------------------------- engine files
     def engine_files(self):
-        st = read_json(self.state_path) or {}
-        status = read_json(self.status_path) or {}
+        st = self.read_last_good(self.state_path, "state")
+        status = self.read_last_good(self.status_path, "status")
         sec = self.secondary()
+        rec = self.recovery()
         for jid, js in (st.get("jobs") or {}).items():
             x = (sec.get("jobs") or {}).get(jid)
             if isinstance(js, dict) and isinstance(x, dict) and js.get("kind", "round") in (
                     sec.get("kinds") or ["round", "repro"]):
                 js["_secondary"] = dict(x, rule=sec.get("rule"), plan=sec.get("plan"))
+            r = (rec.get("jobs") or {}).get(jid)
+            if isinstance(js, dict) and isinstance(r, dict):
+                js["_recovery"] = r
         return st, status
+
+    def read_last_good(self, path, what) -> dict:
+        """A JSON file the engine rewrites (atomically, but possibly half-written by an older writer or mid-copy):
+        read it, retry once after a short pause, and keep the last good snapshot when it still does not parse; the
+        age of a snapshot in use is reported in `stale_inputs`."""
+        good = self.__dict__.setdefault("_last_good", {})
+        for k in range(2):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    d = json.load(f)
+                if isinstance(d, dict):
+                    good[what] = (d, time.time())
+                    self.__dict__.setdefault("stale_inputs", {}).pop(what, None)
+                    return d
+            except FileNotFoundError:
+                break
+            except (OSError, ValueError):
+                pass
+            if k == 0:
+                time.sleep(0.2)
+        if what in good:
+            self.__dict__.setdefault("stale_inputs", {})[what] = {"path": str(path), "since": iso(good[what][1])}
+            return json.loads(json.dumps(good[what][0]))
+        return {}
+
+    # ---------------------------------------------------------------- recoveries (engine record or recovery file)
+    def recovery_path(self) -> Path:
+        cid = str(self.entry.get("id") or (read_json(self.state_path) or {}).get("campaign") or "")
+        return Path(self.root_home) / "overlays" / "recovery" / ("%s.json" % cid)
+
+    def recovery(self) -> dict:
+        """Reruns of a halted job's units on its loaded data and the resume of its conductor, from the file a recovery
+        job on the controller writes (read-only on the clients): {jobs: {job id: {stack, run, reason, updated,
+        reachable, last_seen, units: [{unit, attempt, state, started_at, ended_at}], resume: {result, at, note}}}}.
+        A job of an engine with rerun support carries the same record in its state (`rerun`)."""
+        d = read_json(self.recovery_path())
+        return d if isinstance(d, dict) else {}
+
+    KNOWN_PHASES = ("pending", "queued", "deploying", "waiting_ready", "checking", "preparing", "ready", "running",
+                    "trials", "recovering", "rerunning", "reporting", "archiving", "tearing_down", "teardown_unverified",
+                    "aborting", "held", "halted", "done", "failed_deploy", "rejected", "waiting_input")
+
+    def phase_label(self, js) -> str:
+        """The label shown for a job: `recovering` while its failed units are rerun (engine phase `rerunning`, or
+        halted with an active recovery record); a phase this publisher does not know is shown as it is."""
+        ph = str(js.get("phase") or "unknown")
+        try:
+            rv = cstatus.recovery_view(js, js.get("_recovery"), time.time())
+        except Exception:  # noqa: BLE001
+            rv = None
+        if rv and rv["state"] != "resumed" and ph in ("halted",) + cstatus.RERUN_PHASES:
+            return rv["label"]
+        if rv and rv["state"] == "resumed" and ph in ("halted",) + cstatus.RERUN_PHASES:
+            return "recovering: resumed, waiting for the engine"
+        return ph if ph in self.KNOWN_PHASES else "%s (unknown phase)" % ph[:40]
+
+    def recovery_doc(self, js):
+        try:
+            rv = cstatus.recovery_view(js, js.get("_recovery"), time.time())
+        except Exception as e:  # noqa: BLE001
+            return {"state": "unknown", "label": "recovery record unreadable: %s" % type(e).__name__}
+        if not rv:
+            return None
+        out = dict(rv, end=iso(rv["end"]) if rv.get("end") else None)
+        out["units"] = [dict(u, eta=iso(u["eta"]) if u.get("eta") else None) for u in rv["units"]]
+        return scrub(out)
 
     # ---------------------------------------------------------------- D-84 secondary post-plans (overlay file)
     def secondary_path(self) -> Path:
@@ -1207,6 +1278,8 @@ class Publisher:
                 "secondary_post_plan": {k: (js.get("_secondary") or {}).get(k) for k in (
                     "rule", "plan", "stage", "run", "leased", "run_started", "ended", "note", "error")}
                 if js.get("_secondary") else None,
+                "recovery": self.recovery_doc(js),
+                "phase_label": self.phase_label(js),
                 "trials": [dict(x[2], conductor_run=x[0]) for x in self.job_cruns(jid, js, self.bind)]
                 if js.get("kind") == "tune" else None,
                 "run_started": js.get("run_started"),
@@ -1397,6 +1470,10 @@ class Publisher:
             sec = self.secondary()
             if sec and v["kind"] in (sec.get("kinds") or ["round", "repro"]):
                 cstatus.add_secondary(v, (jss.get(j["id"]) or {}).get("_secondary"), sec, now)
+            jsr = jss.get(j["id"]) or {}
+            rv = cstatus.recovery_view(jsr, jsr.get("_recovery"), now)
+            if rv:
+                cstatus.add_recovery(v, jsr, rv, now)
             views.append(v)
             try:
                 ms[j["id"]] = self.measured(v, jss.get(j["id"]) or {}, spec)
@@ -1592,6 +1669,13 @@ class Publisher:
                 for u, y in (x.get("units") or {}).items():
                     if isinstance(y, dict) and u not in units:
                         units[u] = {k: y.get(k) for k in ("started_at", "ended_at", "status")}
+            # a rerun in progress (recovery): the unit runs again from its rerun's start; its earlier attempt's end no
+            # longer ends it
+            rvr = js.get("rerun") if isinstance(js.get("rerun"), dict) else js.get("_recovery")
+            for y in (rvr or {}).get("units") or [] if isinstance(rvr, dict) else []:
+                if isinstance(y, dict) and y.get("unit") and y.get("started_at"):
+                    units[y["unit"]] = {"started_at": y.get("started_at"), "ended_at": y.get("ended_at"),
+                                        "status": y.get("state") or y.get("status")}
             m = es["ms"].get(jid) or {}
             proj = {}
             if m.get("load_end"):
@@ -1849,6 +1933,19 @@ class Publisher:
                         continue
                     parts = unit_parts(key)
                     if not parts or c["etags"].get(key) == o["ETag"]:
+                        mm = re.search(r"/(r\d+-[A-Z][A-Z0-9-]*-(?:os|ch|both))/manifest\.json$", key)
+                        if mm and c["etags"].get(key) != o["ETag"]:
+                            # the unit's attempt list: earlier attempts a rerun replaced, with the reason
+                            c["etags"][key] = o["ETag"]
+                            try:
+                                man = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+                                c.setdefault("replaced", {})[(cr, mm.group(1))] = [
+                                    {"attempt": "a%s" % a.get("attempt"), "status": a.get("status"),
+                                     "reason": str((a.get("superseded") or {}).get("reason") or "")[:300],
+                                     "at": (a.get("superseded") or {}).get("at")}
+                                    for a in man.get("attempts") or [] if isinstance(a, dict) and a.get("superseded")]
+                            except (ValueError, AttributeError):
+                                pass
                         continue
                     c["etags"][key] = o["ETag"]
                     try:
@@ -2012,6 +2109,8 @@ class Publisher:
                         v["rederived"] = rd
                 runs[cr] = dict(meta, conductor_state=cst.get("state"), halted=cst.get("halted"), conductor=cond,
                                 unit_status=ust, short=short,
+                                replaced={u: v for (r_, u), v in (c.get("replaced") or {}).items()
+                                          if r_ == cr and v} or None,
                                 steps_source="plan (the conductor has not archived its state yet)"
                                 if csteps and csteps[0].get("from_plan") else None,
                                 steps=[{k: x.get(k) for k in ("key", "test", "round", "status", "started", "ended",
@@ -2369,15 +2468,18 @@ class Publisher:
                          if v.get("status") in ("failed", "invalid"))
         return n
 
-    LIVE_PHASES = ("deploying", "preflight", "preparing", "running", "trials", "recovering", "reporting", "archiving",
-                   "aborting", "tearing_down")
+    LIVE_PHASES = ("deploying", "preflight", "preparing", "running", "trials", "recovering", "rerunning", "reporting",
+                   "archiving", "aborting", "tearing_down")
 
     def active_runs(self, st, status):
         """Stacks where work runs now: a job in a live phase (its own stack, or the stacks of its parts that have
-        not ended). Host and domain series are published only for these."""
+        not ended), or a halted job whose units are being rerun. Host and domain series are published only for
+        these."""
         act = set()
         for jid, js in (st.get("jobs") or {}).items():
-            if js.get("phase") not in self.LIVE_PHASES:
+            rec = js.get("_recovery") if isinstance(js.get("_recovery"), dict) else None
+            rerun_live = rec and any(isinstance(u, dict) and u.get("state") == "running" for u in rec.get("units") or [])
+            if js.get("phase") not in self.LIVE_PHASES and not rerun_live:
                 continue
             cr = self.job_cruns(jid, js, self.bind)
             parts = [x for x in cr if x[2].get("stack_run")]
@@ -2438,7 +2540,8 @@ class Publisher:
         errors += self.publish_reports(camp)
         errors += self.publish_merged_reports(camp, st)
         errors += self.publish_full_reports(camp, st, status)
-        camp["publisher"] = {"generated": iso(), "cycle_s": round(time.time() - t0, 2), "errors": errors[-20:]}
+        camp["publisher"] = {"generated": iso(), "cycle_s": round(time.time() - t0, 2), "errors": errors[-20:],
+                             "stale_inputs": dict(getattr(self, "stale_inputs", {}) or {}) or None}
         docs = [("campaign", camp)]
         # hourly, and at once when the published file is missing, empty or not what was last written (a write that
         # failed, e.g. on a full disk) or its last build or upload failed

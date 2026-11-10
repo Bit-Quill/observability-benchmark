@@ -346,6 +346,13 @@ function UnitPanel({ sel, cols, camp, results, loading, now }: { sel: Sel; cols:
         </div>
       )}
       <Attempts results={results} job={j.id} test={sel.test!} side={sel.side!} current={{ cr: col.cr, status: c.status, label: col.sub || col.label }} />
+      {(() => {
+        const rep = c.units.flatMap((u) => ((results?.stacks?.[stackRun]?.runs?.[col.cr]?.replaced || {})[u.unit] || []).map((a: Doc) => ({ ...a, unit: u.unit })));
+        return rep.length ? <>
+          <div className="sec">Replaced attempts</div>
+          {rep.map((a: Doc) => <div key={a.unit + a.attempt} className="mono">{a.unit} {a.attempt}: replaced ({a.status}){a.at ? ` ${van(a.at)}` : ""}: {a.reason || "no reason recorded"}</div>)}
+        </> : null;
+      })()}
       <div className="sec">Units and gates</div>
       {c.units.map((u) => (
         <div key={u.unit} className="mono">{u.unit}: {u.status === "superseded" ? `superseded (was ${u.was})` : u.status}{u.since && ["stopped", "unknown"].includes(u.status) ? ` since ${van(u.since)}` : ""}{u.gates_failed?.length ? ` | gates failed: ${u.gates_failed.join(", ")}` : u.status === "done" || u.was === "done" ? " | gates ok" : ""}{u.error ? ` | ${u.error}` : ""}
@@ -371,7 +378,7 @@ function JobPanel({ id, camp, loading, results }: { id: string; camp: Doc | null
   const ld = loading?.stacks?.[j.stack];
   return (
     <div>
-      <KV rows={[["phase", `${j.phase} since ${van(j.since)}`],
+      <KV rows={[["phase", `${j.phase_label || j.phase} since ${van(j.since)}`],
         ["plan", j.plan_name ? `${j.plan_name}${j.plan_decision ? " (" + j.plan_decision + ")" : ""}` : j.plan],
         ["attempt", j.attempt ? `${j.attempt}${j.run_started ? ", started " + van(j.run_started) : ""}` : undefined],
         ["code tree", j.code_hash ? String(j.code_hash).slice(0, 12) : undefined],
@@ -394,6 +401,14 @@ function JobPanel({ id, camp, loading, results }: { id: string; camp: Doc | null
         ["code commit / tree", `${j.code_commit || "-"} / ${(j.code_hash || "-").slice(0, 16)}`], ["dataset manifest", (j.manifest_sha256 || "").slice(0, 16)]]} />
       {ld && <div style={{ marginTop: 4 }}><span className="k">OpenSearch documents</span> <Spark pts={ld.os_docs || []} /></div>}
       <JobFailures results={results} job={id} />
+      {j.recovery && <>
+        <div className="sec">Recovery: {j.recovery.label} ({j.recovery.source})</div>
+        <div className="k">{j.recovery.reason || ""}{j.recovery.reachable === false ? ` | client unreachable, last seen ${van(j.recovery.last_seen)}` : ""}{j.recovery.end ? ` | reruns end ${utc(j.recovery.end)}` : ""}</div>
+        <table className="qt"><thead><tr><th>unit</th><th>attempt</th><th>state</th><th>start (UTC)</th><th>end (UTC)</th></tr></thead>
+          <tbody>{(j.recovery.units || []).map((u: Doc) => <tr key={u.unit}><td>{u.unit}</td><td>{u.attempt || "-"}</td><td>{u.state}</td><td>{utc(u.started_at) || "-"}</td><td>{u.eta ? `${utc(u.eta)}${u.eta_kind === "estimate" ? " (est.)" : ""}` : "-"}</td></tr>)}</tbody>
+        </table>
+        <div className="k">resume: {j.recovery.resume ? `${j.recovery.resume.result}${j.recovery.resume.at ? " at " + utc(j.recovery.resume.at) : ""}${j.recovery.resume.note ? " (" + j.recovery.resume.note + ")" : ""}` : "after every rerun unit ends done"}</div>
+      </>}
       {(j.schedule || []).length > 0 && <>
         <div className="sec">Steps: start and end per test and system</div>
         <div className="k">Actual times come from the engine; estimates are recomputed every publish cycle and end at the round ETA{j.schedule_check ? ` (last end ${utc(j.schedule_check.last_end)}, round ETA ${utc(j.schedule_check.eta)}${j.schedule_check.adds_up ? ", equal" : ", DIFFERENT"})` : ""}. Round start {j.schedule_check ? `${utc(j.schedule_check.round_start)} (${j.schedule_check.round_start_kind})` : "-"}; steps from {Object.entries(j.schedule_source || {}).map(([k, v]) => `${k}: ${v}`).join("; ")}.</div>
