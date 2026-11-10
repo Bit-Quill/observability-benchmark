@@ -43,6 +43,8 @@ test_overrides:
   TC-VAL-01: {params: {literal_sets: 1, budget_s: 45}}
   TC-SER-02: {params: {budget_s: 30}}
   TC-SER-01: {params: {budget_s: 40}}
+  TC-SER-04: {params: {budget_s: 40}}
+  TC-SER-05: {params: {budget_s: 40}}
   TC-AA-01: {params: {budget_s: 40}}
   TC-SER-03: {params: {budget_s: 30}}
   TC-CON-01: {params: {budget_s: 330}}
