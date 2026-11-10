@@ -217,7 +217,7 @@ def test_every_chart_point_equals_the_table_data_and_the_source(tmp_path):
     assert m["valid/TC-CON-01/os/2"][0] != "done"                    # the invalid unit is not shown as done
     assert n >= 84                                                       # every counted point was checked
     # self-contained and deterministic
-    assert "<script" not in html and not re.search(r'(?:src|href)="(?:https?:)?//', html)
+    assert re.findall(r"<script\b([^>]*)>", html) == [""] and not re.search(r'(?:src|href)="(?:https?:)?//', html)
     out2 = tmp_path / "out2"
     build_campaign([str(a[0]), str(b[0])], str(out2), name="synthetic", post_paths=[str(a[1]), str(b[1])],
                    secondary_paths=[str(a[2]), str(b[2])])

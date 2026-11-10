@@ -72,7 +72,9 @@ def table(head, rows):
     for r in rows:
         cells = []
         for c in r:
-            if isinstance(c, (int, float)) and not isinstance(c, bool):
+            if isinstance(c, tuple):                    # (class, html)
+                cells.append('<td class="%s">%s</td>' % c)
+            elif isinstance(c, (int, float)) and not isinstance(c, bool):
                 cells.append('<td class="n">%s</td>' % fmt(c))
             elif isinstance(c, str) and NUM.fullmatch(c):
                 cells.append('<td class="n">%s</td>' % c)

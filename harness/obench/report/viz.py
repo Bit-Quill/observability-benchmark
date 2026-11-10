@@ -472,6 +472,7 @@ def validity(units: list, test_order: list, link) -> str:
         if u.get("rederived"):
             x.update(engine=u.get("engine_status"), tag="re-derived (%s)" % ", ".join(
                 (u["rederived"].get("rules") or ["H-30"]) if isinstance(u["rederived"], dict) else [u["rederived"]]))
+        x["link"] = "unit:%s:%s:%s" % (u["round"], u["test"], u["system"])
         cells[(u["test"], c)] = x
     tests = [t for t in test_order if any(u["test"] == t for u in units)]
     return C.matrix("validity", [(t, link(t)) for t in tests], cols, cells, "verdict per test, round and system")

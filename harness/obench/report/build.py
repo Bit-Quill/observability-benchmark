@@ -866,8 +866,21 @@ class Report:
                 % (name, ", ".join(ran), ", ".join(missing) or "none"))
 
     def render(self) -> str:
-        toc = "".join('<a href="#%s">%s</a>' % (a, escape(t)) for a, t, _ in self.sections)
-        body = "".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in self.sections)
+        import re
+        from . import explain, panel
+        from .. import catalog
+        panels = "".join(self.panels)
+        # the same explanations as the merged report (texts only), opened in the same side panel; this run's own
+        # per-test (#t-) and per-query (#q-) panels open there too
+        ex = explain.Explainer(catalog.REPO_ROOT, {}, ctx={
+            "panels": set(re.findall(r'<section class="qp" id="t-([^"]+)"', panels)),
+            "qpanels": set(re.findall(r'<section class="qp" id="q-([^"]+)"', panels))}, round_report=True)
+        sections = list(self.sections)
+        body = ex.linkify("".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in sections))
+        panels = ex.linkify(panels)
+        sections.append(("explanations", "Explanations", ""))
+        body += '<h2 id="explanations">Explanations</h2>' + ex.appendix()
+        toc = "".join('<a href="#%s">%s</a>' % (a, escape(t)) for a, t, _ in sections)
         banner = ('<div class="banner">SYNTHETIC DATA: this run used the fake backend. No number on this page is a '
                   'measurement.</div>' if self.m.synthetic else "")
         if str(self.m.lock.get("plan", {}).get("tuning", "")).startswith("quick"):
@@ -877,12 +890,13 @@ class Report:
             banner += '<div class="banner">%s</div>' % escape(sc)
         return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
                 'content="width=device-width,initial-scale=1"><title>observability benchmark report %s</title>'
-                '<style>%s</style></head><body class="%s"><header class="top" id="top"><h1>OpenSearch Optimized engine '
+                '<style>%s</style></head><body class="%s">%s<header class="top" id="top"><h1>OpenSearch Optimized engine '
                 'vs open-source ClickHouse: observability benchmark</h1><div class="sub">Run %s, built from the run '
                 'directory by obench report</div></header>%s<div class="layout"><nav class="toc">%s</nav><main>%s'
-                '<div class="qpanels">%s</div></main></div></body></html>' % (
-                    escape(self.m.id), CSS, "synthetic" if self.m.synthetic else "", escape(self.m.id), banner, toc,
-                    body, "".join(self.panels)))
+                '<div class="qpanels">%s</div></main></div>%s%s</body></html>' % (
+                    escape(self.m.id), CSS + explain.CSS + panel.CSS, "synthetic" if self.m.synthetic else "",
+                    panel.top_bar("Run " + self.m.id, howto=False), escape(self.m.id), banner, toc, body, panels,
+                    panel.PANEL, panel.script()))
 
 
 def _known_accounts(m: RunModel, extra=()) -> list:
