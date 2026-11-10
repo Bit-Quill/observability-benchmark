@@ -1700,7 +1700,8 @@ class Publisher:
             est, post_s = v["estimate_h"] * 3600, v["post_plan_h"] * 3600
             started = cstatus._ts(js.get("run_started"))
             ph = js.get("phase")
-            start_t = started if started and ph in ("running", "trials", "archiving", "done") else t - post_s - est
+            start_t = started if started and ph in ("running", "trials", "archiving", "done", "halted",
+                                                    "rerunning") else t - post_s - est
             rows, run_end = cstatus.round_schedule(steps, start_t, t - post_s, t, units, weights, now, proj)
             out = []
             for r in rows:
