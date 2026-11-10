@@ -72,7 +72,7 @@ dataset manifest hash, catalog hash, plan hash). The report prints it.
 | Client auth | SigV4 (IAM role) | password user over HTTPS | similar cost, measured | TC-CAL-01 no-op round trip on both (D-11) |
 | Clients | 2 x `c7g.8xlarge` (one per SUT, swapped each round), same AZ, never on an SUT | same | yes | client host audit, saturation gate G-06 (D-10) |
 
-**Not equal and stated in the report:** durable storage model (S3-backed vs single EBS copy), dedicated masters, the replica on the cold-test domain (section 8),
+**Not equal and stated in the report:** durable storage model (S3-backed vs single EBS copy), dedicated masters, the suite Q layouts (section 3.2), the replica on the cold-test domain (section 8),
 managed-service software and OS settings we cannot see or change, network placement we cannot control on the managed
 side, and price (section 12).
 
@@ -86,9 +86,15 @@ side, and price (section 12).
 | Sort / layout | `obench-*`: settings of the AWS OTel templates with underscore field names (D-15): `index.sort` by `service_name` asc, `timestamp` desc; Parquet bloom filter on `trace_id`; attributes as `flat_object`; promoted attribute columns as `keyword` (`low_cardinality` where the template uses it). `obench-qlogs`: the suite's mapping as written plus `row_id`, no index sort | OTel exporter layout: `PARTITION BY toDate(Timestamp)`, `ORDER BY (ServiceName, toDateTime(Timestamp), Timestamp)` (logs), `ORDER BY (ServiceName, SpanName, toDateTime(Timestamp))` (spans), the exporter's text indexes for ClickHouse 26.2 and later (`idx_lower_body` on `lower(Body)`, `array` text indexes on `TraceId` and on the attribute map keys and values; D-88), same promoted columns as both OS-OPT layouts; full-text queries filter on `lower(Body)` so the index answers them, checked by G-19 |
 | Cold-test domain (TC-SER-03 only) | not deployed on the tested build, because G-16 failed (D-43). Kept for a build where G-16 passes: a second domain with the same data nodes, masters, storage, settings and schemas, replicas 1, loaded with all three indices from the same tier M dump; deleted after TC-SER-03 (D-19) | the headline cluster (no change) |
 
-Both sides sort by service then time, so data locality for service- and time-filtered queries is comparable. The
-qlogs layout has no index sort, as its mapping specifies; files arrive in time order on both engines (D-42), so time
-filters can prune on both. The verbatim AWS templates (sort on the dotted `service.name`) failed primaries during bulk
+For suites S, A and L both sides sort by service then time, so data locality for service- and time-filtered queries
+is comparable. Suite Q does not run on equal layouts: OS-OPT serves it from `obench-qlogs`, which has no index sort and
+no `low_cardinality` field because the suite's mapping specifies neither (D-38), while CH serves it from the same
+sorted `otel_logs` table, with LowCardinality columns, as suites S, A and L. Suite Q ratios therefore compare OS-OPT on
+the layout the query set specifies with CH on its exporter layout, and the report states this beside every suite Q
+result; applying the AWS template settings to `obench-qlogs` is a T1 option (section 6). `low_cardinality` otherwise
+follows each side's reference layout: the AWS template leaves `k8s_pod_name` and `scope_version` without it, the
+exporter layout makes `K8sPodName` and `ScopeVersion` LowCardinality. Files arrive in time order on both engines
+(D-42), so time filters can prune on both. The verbatim AWS templates (sort on the dotted `service.name`) failed primaries during bulk
 load on the tested build (pilot "Index sort bug"); every run re-tests them on the build under test (gate G-15) and the
 report states the result.
 
@@ -202,9 +208,9 @@ doc values), and the `Production` tier of every ClickHouse setting used (E7).
 | TC-DSH-01 | Dashboard refresh | virtual users each open a dashboard and refresh it every 30 s on a fixed schedule (seeded start offsets, so arrivals stay open-loop); a refresh sends all panels of the dashboard at once. Dashboards: D-OPS (QA1, QA3, QA6, QA7, QA10, QA12, S1, S2) and D-APM (A1, A2, A6, A8, A12), half the users each. Steps 10, 25, 50, 100, 200, 400 users (more until the target fails), 60 s warm-up + 180 s per step | dashboard completion time (last panel) p50/p99; **max users with dashboard p99 <= 2 s** | M |
 | TC-ALR-01 | Alert-rule evaluation | rules are built from templates QA1, QA2, QA10, QA12 (window only; QA11 is unsupported on OS-OPT as written, D-47) and S1, S9, A6 (one per service), each evaluated every 60 s at its own fixed phase over the 15-minute window ending at that time; identical texts at different phases are allowed, as in real alert configurations. Steps 250, 1,000, 4,000, 16,000 rules (4-267 evaluations/s), 60 s warm-up + 180 s per step, stop at p99 > 10 s or errors > 1% | evaluation latency p50/p99; evaluations not finished inside their 60 s period; **max rules with p99 <= 2 s and none missed** | M |
 | TC-WIN-01 | Time-range scaling | 8 queries (QA3, QA8, QB8, QB15, S1, S3, A1, L6) at windows 15m, 1h, 6h, 24h, 7d; per cell 3 warm-up + 10 hot iterations with rotated offsets; suite Q texts change only in their time literals; a cell whose answer would reach the result cap is skipped | latency per window; ratio to 15m per system | M |
-| TC-ISO-01 | Heavy-query isolation | M-SRE open-loop at 50% of the lower of the two TC-CON-01 knees (same absolute rate on both), 180 s each: (a) alone, (b) plus 1 closed-loop heavy stream, (c) plus 4 heavy streams; a heavy stream runs L6, L7 and QB11 on 24h windows back to back | M-SRE p99 in (b) and (c) relative to (a); heavy-query completions; errors | M |
+| TC-ISO-01 | Heavy-query isolation | M-SRE open-loop at 50% of the lower of the two TC-CON-01 knees (same absolute rate on both), 180 s each: (a) alone, (b) plus 1 closed-loop heavy stream, (c) plus 4 heavy streams; a heavy stream runs L6, L7 and QB10 on 24h windows back to back | M-SRE p99 in (b) and (c) relative to (a); heavy-query completions; errors | M |
 | TC-SOAK-01 | Soak | T0 round 3 only: M-MIX at 70% of the lower of the two TC-CON-03 knees, same absolute rate, 2 h | p99 per 10-min window and its trend; errors; OS-OPT heap, GC and breaker counts; CH memory | M |
-| TC-LIM-01 | Limits | T0 round 3 only: heavy probes at growing windows (1h, 24h, 7d), 60 s timeout: top 10 trace ids by count, QB13, QA5, A5, QB11 | outcome per probe: completed (answer checked), timeout, memory or breaker error, result cap, partial result found by the checks, node health change; listed, not timed | M |
+| TC-LIM-01 | Limits | T0 round 3 only: heavy probes at growing windows (1h, 24h, 7d), 60 s timeout: top 10 trace ids by count, QB13, QA5, A5, QB10 | outcome per probe: completed (answer checked), timeout, memory or breaker error, result cap, partial result found by the checks, node health change; listed, not timed | M |
 | TC-SCL-01 | Volume scaling S to M | T0 round 1, before the M load: load tier S into the full topology (new names), run TC-SER-01 with 5 hot iterations for all 63 queries, drop it | per-query M/S latency ratio per system (100x the rows) | S, M |
 | TC-SCL-02 | Scale step (optional) | tier L, TC-SER-01 + TC-CON-03 only | ratio vs tier M | L |
 | TC-CAP-01 | Capability table | queries or forms one side cannot express: the E4 feature probes (e.g. `lookup` on `flat_object` indices, `timechart` without `@timestamp`, SQL `MINUS`, `FILTER (WHERE ...)`, exact percentile/distinct on OS-OPT), suite Q queries that fail on OS-OPT in E10 after one fix, queries excluded by G-13 or D-35, CH features that are not GA | listed, not timed | all |
