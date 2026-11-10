@@ -787,18 +787,25 @@ class Publisher:
         return errs
 
     MERGED_DIR = re.compile(r"^[A-Za-z0-9._-]{1,60}$")
+    campaign_ids: tuple = ()      # every registered campaign id, set by MultiPublisher each cycle
 
     def merged_dirs(self, camp, st) -> list:
         """Built merged report directories (www/reports/<dir>/index.html + campaign-report.json, in the controller's
         www) that belong to this campaign: the directory is named after it (<campaign> or <campaign>-...), or a run
-        it merges is on one of this campaign's stacks. Newest first."""
+        it merges is on one of this campaign's stacks. A directory named after a registered campaign (the longest
+        matching id) belongs to that campaign only, even when another campaign shares one of its stacks. Newest
+        first."""
         cid = str(camp.get("campaign") or "")
+        ids = set(self.campaign_ids) | {cid}
         root = Path(self.root_home) / "www" / "reports"
         mine = set((st.get("stacks") or {}).keys())
         out = []
         for d in sorted(root.glob("*/index.html")) if root.is_dir() else []:
             name = d.parent.name
             if not self.MERGED_DIR.match(name):
+                continue
+            owner = max((i for i in ids if i and (name == i or name.startswith(i + "-"))), key=len, default=None)
+            if owner is not None and owner != cid:
                 continue
             rep = read_json(d.parent / "campaign-report.json") or {}
             stacks = set()
@@ -2637,6 +2644,7 @@ class MultiPublisher:
                 p.entry_key = stable
                 self.pubs[c["id"]] = p
             p.truth_path = self.out.parent / "truth" / ("%s.json" % c["id"])
+            p.campaign_ids = tuple(x["id"] for x in reg["campaigns"])
             try:
                 res[c["id"]] = p.cycle()
             except Exception as e:  # noqa: BLE001  one campaign's error never stops the others
