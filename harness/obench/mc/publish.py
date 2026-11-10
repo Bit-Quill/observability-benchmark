@@ -963,6 +963,27 @@ class Publisher:
             self.home_s3().put_object(Bucket=self.bucket, Key=self.prefix + key, Body=body, ContentType=ctype,
                                       CacheControl="no-store", ServerSideEncryption="AES256")
 
+    def republish_local(self, base) -> bool:
+        """A group report this publisher already published (its redacted copy under out/) is published again from
+        that copy when its source can no longer be read, for example a stack bucket in an account whose role was
+        removed. A restart then keeps every report it showed before instead of reporting it as failed."""
+        d = self.out / base
+        if not (d / "index.html").is_file():
+            return False
+        files = [f for f in sorted(d.iterdir())
+                 if f.is_file() and self.REPORT_FILES.match(f.name) and f.stat().st_size <= 5_000_000]
+        bodies = []
+        for f in files:
+            txt = f.read_text(errors="replace")
+            if denied(txt) and not all(h == "64-hex id" for h in denied(txt)):
+                return False
+            bodies.append((f.name, txt.encode()))
+        for name, body in bodies:
+            ct = {"html": "text/html; charset=utf-8", "json": "application/json",
+                  "md": "text/markdown; charset=utf-8"}[name.rsplit(".", 1)[1]]
+            self.put_report_file(base + name, body, ct)
+        return bool(bodies)
+
     def group_index(self, run, tier, groups):
         rows = "".join("<li><a href=\"%s/index.html\">%s</a> on stack %s (%s)</li>" % (
             g["id"], g["id"], g["stack"], g.get("exit") or g.get("state") or "-") for g in groups)
@@ -1005,10 +1026,13 @@ class Publisher:
                                       "md": "text/markdown; charset=utf-8"}[name.rsplit(".", 1)[1]]
                                 self.put_report_file(base + name, txt.encode(), ct)
                                 n += 1
-                            if n:
+                            if n or self.republish_local(base):
                                 self._hash[done_key] = "1"
                         except Exception as e:  # noqa: BLE001  one report's read error never stops the others
-                            errs.append("report %s: %s: %s" % (base, type(e).__name__, str(e)[:120]))
+                            if self.republish_local(base):
+                                self._hash[done_key] = "1"
+                            else:
+                                errs.append("report %s: %s: %s" % (base, type(e).__name__, str(e)[:120]))
                     if self._hash.get(done_key):
                         tiers.setdefault(tier, {"groups": []})["groups"].append(
                             {"id": gid, "stack": p.get("stack"), "exit": p.get("exit"), "path": base + "index.html"})
