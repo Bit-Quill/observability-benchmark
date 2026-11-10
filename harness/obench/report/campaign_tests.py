@@ -23,6 +23,7 @@ import shutil
 import time
 from html import escape
 
+from . import viz
 from .html import fmt, status_span, table
 
 SYS = ("os", "ch")
@@ -193,7 +194,7 @@ def sec_serial(us, rounds, data):
     return ('<p class="note">Hot latency per query: p50 / p90 / p99 in ms of each round (one stack each). A p99 of '
             'fewer than %d samples is close to the largest sample and is labelled with its n. The OS-OPT/CH ratio '
             'per query and its merge are in <a href="#queries">Per query across stacks</a>.</p>' % SMALL_N
-            + table(["query", "system"] + ["%s p50 / p90 / p99 ms" % c for c in _round_cols(rounds)]
+            + viz.serial(js, rounds, _qkey) + table(["query", "system"] + ["%s p50 / p90 / p99 ms" % c for c in _round_cols(rounds)]
                     + ["geomean p50 ms", "spread p50", "errors"], rows))
 
 
@@ -218,7 +219,7 @@ def sec_first(us, rounds, data):
                     + [_f(geo(ms)), _f(spread(ms), 2)])
     data["TC-SER-02"] = js
     return ('<p class="note">One execution per query with a literal set not used before on that load (ms).</p>'
-            + table(["query", "system"] + ["%s ms" % c for c in _round_cols(rounds)] + ["geomean ms", "spread"],
+            + viz.first_run(js, rounds, _qkey) + table(["query", "system"] + ["%s ms" % c for c in _round_cols(rounds)] + ["geomean ms", "spread"],
                     rows))
 
 
@@ -242,7 +243,7 @@ def sec_ingest(us, rounds, data):
                            _f(v.get("mb_per_s")), _f(v.get("time_to_queryable_s")), _f(v.get("errors"), 0),
                            _f(v.get("rejected"), 0)])
     data["TC-ING-01"] = js
-    return (table(["system"] + _round_cols(rounds) + ["mean rows/s", "spread"], rows) + "<h4>Per target</h4>"
+    return (viz.ingest(js) + table(["system"] + _round_cols(rounds) + ["mean rows/s", "spread"], rows) + "<h4>Per target</h4>"
             + table(["system", "round", "target", "rows", "rows/s", "MB/s", "queryable s", "errors", "429"], tr))
 
 
@@ -262,7 +263,7 @@ def sec_storage(us, rounds, data):
             _f(_gb(d[r].get("bytes")), 2), _f(d[r].get("bytes_per_row")), _f(d[r].get("ratio_vs_parquet"), 2))
             if r in d else "-" for r in rounds] + [_f(mean(bpr)), _f(spread(bpr), 2)])
     data["TC-STO-01"] = js
-    return table(["system", "target"] + _round_cols(rounds) + ["mean bytes/row", "spread"], rows)
+    return viz.storage(js) + table(["system", "target"] + _round_cols(rounds) + ["mean bytes/row", "spread"], rows)
 
 
 def sec_probe(us, rounds, data):
@@ -273,7 +274,8 @@ def sec_probe(us, rounds, data):
             continue
         rate = [((d[r]["result"] or {}).get("reading") or {}).get("max_rate_at_slo") for r in rounds if r in d]
         js[s] = {"rounds": {str(r): {"max_rate_at_slo": ((d[r]["result"] or {}).get("reading") or {}).get(
-            "max_rate_at_slo"), "stop_reason": (d[r]["result"] or {}).get("stop_reason"), "status": d[r]["status"]}
+            "max_rate_at_slo"), "stop_reason": (d[r]["result"] or {}).get("stop_reason"), "status": d[r]["status"],
+            "slo_p99_ms": (d[r]["result"] or {}).get("slo_p99_ms"), "steps": viz.sweep_points(d[r]["result"])}
             for r in d}, "geomean": geo(rate), "spread": spread(rate)}
         rows.append([NAME[s]] + ["%s req/s at p99 <= %s ms; stopped by %s (%s)" % (
             _f(((d[r]["result"] or {}).get("reading") or {}).get("max_rate_at_slo")),
@@ -281,9 +283,11 @@ def sec_probe(us, rounds, data):
             status_span(d[r]["status"])) if r in d else "-" for r in rounds] + [_f(geo(rate)), _f(spread(rate), 2)])
     q = next((((u["result"] or {}).get("query")) for u in us if (u["result"] or {}).get("query")), None)
     data["SAT-PROBE"] = js
+    sj = {s: {r: {"knee_rps": v["max_rate_at_slo"], "slo_p99_ms": v["slo_p99_ms"], "steps": v["steps"],
+                  "status": v["status"]} for r, v in js[s]["rounds"].items()} for s in js}
     return ('<p class="note">One light query (%s), open-loop, the rate doubled every short step until the system '
             'saturates: the highest rate that met the probe\'s p99 target, and what stopped it.</p>' % escape(str(q))
-            + table(["system"] + _round_cols(rounds) + ["geomean req/s", "spread"], rows))
+            + viz.sweep("SAT-PROBE", sj, rounds) + table(["system"] + _round_cols(rounds) + ["geomean req/s", "spread"], rows))
 
 
 def sec_cal(us, rounds, data):
@@ -407,7 +411,64 @@ def sec_generic(tid, us, rounds, data):
                        for k, v in sorted(r.items()) if not isinstance(v, (dict, list)) and k != "traceback")[:300]
         rows.append([u["round"], NAME.get(u["system"], u["system"]), _ust(u), sc])
     data[tid] = {"units": len(us)}
-    return table(["round", "system", "status", "values"], rows)
+    return chart_generic(tid, us, data) + table(["round", "system", "status", "values"], rows)
+
+
+STEP_CHARTS = {   # test: (points from a result, x label, y label, log x, target key, caption)
+    "TC-DSH-01": (viz.pts_dsh, "concurrent dashboard users", "p99 ms", True, "target_p99_ms",
+                  "Panel-refresh p99 against concurrent users (ms, log scale); outline: a later round."),
+    "TC-ALR-01": (viz.pts_alr, "alert rules", "p99 ms", True, "target_p99_ms",
+                  "Rule evaluation p99 against the number of rules (ms, log scale); outline: a later round."),
+    "TC-ISO-01": (viz.pts_iso, "concurrent heavy streams", "p99 ms", False, None,
+                  "Light-query p99 at the same rate with 0, 1 and 4 heavy query streams beside it (ms, log scale)."),
+}
+
+
+def _pts_json(pts_by):
+    out = {}
+    for (s, r), pts in pts_by.items():
+        out.setdefault(s, {})[r] = [[p["x"], p["y"]] for p in pts]
+    return out
+
+
+def _verdicts(us) -> str:
+    """The verdict of every unit a chart draws, a re-derived one with its rule and the run-time verdict."""
+    out = []
+    for u in sorted(us, key=lambda x: (x["round"], x["system"] != "os")):
+        rd = u.get("rederived")
+        out.append("%s round %s %s%s" % (NAME.get(u["system"], u["system"]), u["round"], u["status"], (
+            " (%s; run time: %s)" % (rd.get("tag") or "re-derived", u.get("engine_status"))) if rd else ""))
+    return '<p class="cap">Verdicts: %s.</p>' % escape("; ".join(out)) if out else ""
+
+
+def chart_generic(tid, us, data) -> str:
+    """The chart of a test without its own table block (and the verdict of each unit it draws); the plotted points
+    go into the test's JSON."""
+    h = _chart_generic(tid, us, data)
+    return h + _verdicts(us) if h else ""
+
+
+def _chart_generic(tid, us, data) -> str:
+    if tid in STEP_CHARTS:
+        fn, xl, yl, lx, tk, cap = STEP_CHARTS[tid]
+        pts_by = viz.rows_from(us, fn)
+        if not pts_by:
+            return ""
+        tgt = next((_num((u["result"] or {}).get(tk)) for u in us if tk and _num((u["result"] or {}).get(tk))), None)
+        data[tid]["points"] = _pts_json(pts_by)
+        return viz.steps_xy(tid, pts_by, xl, yl, target=tgt, logx=lx, caption=cap)
+    if tid == "TC-WIN-01":
+        pq = viz.win_points(us)
+        data[tid]["points"] = {q: _pts_json(v) for q, v in pq.items()}
+        return viz.window(pq)
+    fn = {"TC-FRS-01": viz.freshness, "TC-MIX-01": viz.mix, "TC-CON-05": viz.con05}.get(tid) or (
+        viz.hold if tid.startswith("TC-HOLD-01") else viz.peak if tid.startswith("TC-PEAK-01") else None)
+    if fn is None:
+        return ""
+    html, js = fn(us)
+    if js:
+        data.setdefault(tid, {})["points"] = js
+    return html
 
 
 THROUGHPUT = ("TC-CON-04", "TC-HOLD-01", "TC-PEAK-01", "TC-CON-05")
@@ -439,7 +500,10 @@ def sec_sweep(us, rounds, data):
         js.setdefault(u["system"], {})[str(u["round"])] = {
             "knee_rps": rate, "slo_p99_ms": r.get("slo_p99_ms"), "step_above": above, "step_above_p99_ms": samples,
             "label": rd.get("label") or sat.get("label"), "engine_label": sat.get("label"),
-            "status": rd.get("status") or u["status"], "engine_status": u.get("engine_status") or u["status"]}
+            "status": rd.get("status") or u["status"], "engine_status": u.get("engine_status") or u["status"],
+            "tag": rd.get("tag") or ("re-derived (H-30)" if rd else None),
+            "first_saturated": (r.get("search") or {}).get("first_saturated_step"),
+            "mix_p99_ms": (r.get("knee_target") or {}).get("mix_p99_ms"), "steps": viz.sweep_points(r)}
         lab = escape(str(rd.get("label") or sat.get("label") or "-"))
         if rd and rd.get("label") is not None:
             lab += ' <span class="note">%s; engine: %s</span>' % (escape(str(rd.get("tag") or "re-derived (H-30)")),
@@ -452,7 +516,7 @@ def sec_sweep(us, rounds, data):
             js.setdefault(s_, {})["merged"] = {"geomean_knee_rps": geo(v), "spread": spread(v)}
             rows.append(["merged", NAME[s_], "", "%s (geomean)" % _f(geo(v)), "", "", "", "spread %s" % _f(spread(v), 2)])
     data.setdefault("sweeps", {})[us[0]["test"] if us else "?"] = js
-    return ('<p class="note">Knee: the highest rate whose p99 met the target with errors under the limit; step above: '
+    return (viz.sweep(us[0]["test"] if us else "?", js, rounds) + '<p class="note">Knee: the highest rate whose p99 met the target with errors under the limit; step above: '
             'the next step up, with the p99 of each of its samples (first run and knee repeats). D-77 judges the step '
             'above from all its samples, the median rule of the reading (H-30).</p>'
             + table(["round", "system", "status", "knee req/s", "target p99 ms", "step above", "its p99 ms per sample",
@@ -531,6 +595,11 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                         "%s round %d %s (%s)" % (escape(u["run"]), u["round"], NAME.get(u["system"], u["system"]),
                                                  _ust(u)) for u in sorted(
                             us, key=lambda x: (x["round"], x["system"]))))
+            if us and all(u.get("type") == "sweep" for u in us):
+                body += sec_sweep(us, rr, data)
+            else:
+                data.setdefault(tid, {})
+                body += chart_generic(tid, us, data)
         elif tid in secs:
             body = secs[tid](us, rr, data)
         elif us and all(u.get("type") == "sweep" for u in us):
@@ -654,12 +723,16 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                 for u in current if u.get("rederived"))), escape(rederive_d77.RULE + "; " + (
                     (overlay or {}).get("rule") if (overlay or {}).get("rule") != rederive_d77.RULE else "")))
             if any(u.get("rederived") for u in current) else "")
+         + '<h3 id="validity-matrix">Verdict per test, round and system</h3><p class="note">The current attempt of '
+           'each unit; green: done, red: invalid or failed, yellow: other (skipped, partial). An outlined cell was '
+           're-derived offline, with its rule and the verdict recorded at run time beside it.</p>'
+         + viz.validity(current, ran, _tlink)
          + table(["round", "test", "system", "run", "attempt", "status", "gates failed"], grows)),
         ("cost", "Cost and price-performance", '<p class="note">On-demand list prices from each stack\'s environment '
          'file; hours from the first unit start to the last unit end of the round, its post-plans and validation '
          'run included; $/h = OS-OPT domain + ClickHouse nodes + clients. Ingest $ per 1B rows = system $/h / 3,600 '
          'x 1e9 / ingest rows/s; queries per $ = the TC-CON-04 knee (req/s) x 3,600 / system $/h.</p>'
-         + table(["round", "run", "hours", "$/h", "$"] + ["%s $/h" % NAME[s] for s in SYS]
+         + viz.cost(rounded(cost)) + table(["round", "run", "hours", "$/h", "$"] + ["%s $/h" % NAME[s] for s in SYS]
                  + ["%s ingest $/1B rows" % NAME[s] for s in SYS] + ["%s queries per $ at knee" % NAME[s] for s in SYS],
                  crows)),
         ("attempts", "Reruns, attempts and superseded runs", '<p class="note">Every attempt is kept. The numbers '

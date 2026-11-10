@@ -21,7 +21,7 @@ import math
 import os
 from html import escape
 
-from . import chlayout
+from . import chlayout, charts, viz
 from .html import CSS, table
 
 
@@ -286,7 +286,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     srows.append(["all", _f(o["geomean"]), _f(o["spread"]), ", ".join(_f(x) for x in o["per_stack"])])
     secs.append(("across", "Across stacks", '<p class="note">Geometric mean of the per-stack suite ratios; spread = '
                  'largest / smallest per-stack ratio (1.00 = identical stacks).</p>'
-                 + table(["suite", "geomean OS-OPT/CH", "between-stack spread", "per stack"], srows)
+                 + viz.suites(runs, mg) + table(["suite", "geomean OS-OPT/CH", "between-stack spread", "per stack"], srows)
                  + "<h3>Ingest</h3>" + ('<p class="note">CH: %s.</p>' % escape(chlayout.load_label()) if any(
                      r.get("ch_layout_previous") for r in runs) else "") + table(["system", "mean rows/s", "spread", "per stack"], [
                      [s, _f(v["mean"], 0), _f(v["spread"]), ", ".join(_f(x, 0) for x in v["per_stack"])]
@@ -295,7 +295,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     qrows = [[q + ((' <span class="note">(CH: %s)</span>' % escape(chlayout.label(q))) if prev and chlayout.label(q)
                    else ""), _f(v["geomean"]), _f(v["spread"]), v["n"], ", ".join(_f(x) for x in v["per_stack"])]
              for q, v in mg["queries"].items()]
-    secs.append(("queries", "Per query across stacks", table(["query", "geomean ratio", "spread", "stacks",
+    secs.append(("queries", "Per query across stacks", viz.ratios(mg["queries"], campaign_tests._qkey) + table(["query", "geomean ratio", "spread", "stacks",
                                                               "per stack"], qrows)))
     secs += ct["head"]
     if tput:
@@ -346,7 +346,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     html = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>%s</title><style>%s</style></head>'
             '<body><header class="top"><h1>Campaign report: %s</h1><div class="sub">%d scored stacks</div></header>'
             '<div class="layout"><nav class="toc">%s</nav><main>%s<div class="qpanels">%s</div></main></div></body>'
-            '</html>' % (escape(name), CSS, escape(name), len(runs), toc, body, ct["panels"]))
+            '</html>' % (escape(name), CSS + charts.CSS, escape(name), len(runs), toc, body, ct["panels"]))
     os.makedirs(out_dir, exist_ok=True)
     p = os.path.join(out_dir, "index.html")
     open(p, "w").write(html)
