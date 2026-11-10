@@ -368,6 +368,7 @@ def test_full_reports_kept_from_own_copy_when_source_is_unreadable(tmp_path):
     stt, status = first.engine_files()
     camp = {}
     assert not first.publish_full_reports(camp, stt, status)
+    published = {r["run"] for r in camp["report_runs"]}
     groups = sum(len(t["groups"]) for t in camp["report_runs"][0]["tiers"].values())
 
     def gone(acct):
@@ -376,7 +377,9 @@ def test_full_reports_kept_from_own_copy_when_source_is_unreadable(tmp_path):
     again = P.Publisher(str(b), None, str(tmp_path / "out"))      # a restart: no memory of what was published
     again.session = gone
     camp2 = {}
-    assert not again.publish_full_reports(camp2, stt, status)
+    errs = again.publish_full_reports(camp2, stt, status)
+    assert not [e for e in errs if any(r in e for r in published)], errs   # only never-published runs may fail
+    assert camp2["report_runs"][0]["run"] == camp["report_runs"][0]["run"]
     assert sum(len(t["groups"]) for t in camp2["report_runs"][0]["tiers"].values()) == groups
     assert (camp2.get("report_status") or {}).get("state") != "failed"
 
