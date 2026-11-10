@@ -176,6 +176,8 @@ def test_truth_check_compares_shown_with_engine(tmp_path, monkeypatch):
     assert r["c1"]["ok"] is True and r["c1"]["problems"] == []
     shown["jobs"][0].update(current="r1-TC-ING-01", units_done=8)
     r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth"), pw="x" * 40)
+    assert r["c1"]["ok"] is True and len(r["c1"]["pending"]) == 2          # first sighting: checked again
+    r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth"), pw="x" * 40)
     assert r["c1"]["ok"] is False and len(r["c1"]["problems"]) == 2
     assert "truth_mismatch" in (tmp_path / "truth" / "alerts.jsonl").read_text()
 
@@ -266,6 +268,8 @@ def test_no_unit_data_is_a_visible_warning_and_a_truth_mismatch(tmp_path, monkey
     assert d["no_unit_data"] == ["quick"]
     monkeypatch.setattr(T, "fetch", lambda url, u, p: d)
     r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth"), pw="x" * 40)
+    assert r["quick-v1"]["ok"] is True and "NO UNIT DATA for quick" in r["quick-v1"]["pending"][0]   # first sighting
+    r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth"), pw="x" * 40)
     assert r["quick-v1"]["ok"] is False and "NO UNIT DATA for quick" in r["quick-v1"]["problems"][0]
 
 
@@ -279,6 +283,7 @@ def test_truth_check_compares_part_units_with_the_engine(tmp_path, monkeypatch):
     d["jobs"][0]["parts"][0]["units_done"] = -1
     d["publisher"]["generated"] = iso(NOW - 600)          # past the publisher-lag grace
     r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth2"), pw="x" * 40)
+    r = T.check(str(b), "https://x/mc/", "sid", "us-west-2", str(tmp_path / "truth2"), pw="x" * 40)   # seen twice
     assert r["quick-v1"]["ok"] is False
 
 

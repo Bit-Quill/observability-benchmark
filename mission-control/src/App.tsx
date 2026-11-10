@@ -39,7 +39,7 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
   const cpT = toDate(cp.eta_utc)?.getTime();
   const counts: Record<string, number> = {};
   for (const j of jobs) {
-    const k = j.history_label ? "history" : j.phase === "done" ? "done" : j.phase === "pending" ? "pending" : j.phase === "held" ? "held" : ["halted", "rejected", "failed_deploy", "teardown_unverified"].includes(j.phase) ? "halted" : "running";
+    const k = j.history_label ? "history" : j.phase === "done" ? "done" : j.phase === "pending" ? "pending" : j.phase === "held" ? "held" : j.recovery && ["recovering", "unknown"].includes(j.recovery.state) ? "recovering" : ["halted", "rejected", "failed_deploy", "teardown_unverified"].includes(j.phase) ? "halted" : "running";
     counts[k] = (counts[k] || 0) + 1;
   }
   const rate = (c.stacks || []).filter((s: Doc) => !s.down).reduce((a: number, s: Doc) => a + (s.usd_per_h || 0), 0);
@@ -86,6 +86,31 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
       <Popover triggerType="text" size="large" header="Open alerts (last 20)" content={<div className="ev">{alerts.slice().reverse().map((a, i) => <div key={i} title={a.text}>{van(a.t)} {a.job || "-"}: {a.text}</div>)}{!alerts.length && "none"}</div>}>
         <span><span className="k">alerts</span><b className={alerts.length ? "warn" : ""}>{alerts.length}</b></span>
       </Popover>
+    </div>
+  );
+}
+
+// One line per job whose failed units are being rerun on its loaded data (engine phase `rerunning`, or a halted job
+// with a recovery record): each rerun unit with attempt, state, start and estimated end, and the resume result.
+function Recovering({ jobs, onPick }: { jobs: Doc[]; onPick: (s: Sel) => void }) {
+  const rows = jobs.filter((j) => j.recovery && ["recovering", "unknown", "resumed", "failed"].includes(j.recovery.state) && (["halted", "rerunning"].includes(j.phase) || j.recovery.label === "recovered"));
+  if (!rows.length) return null;
+  return (
+    <div className="runs">
+      {rows.map((j) => {
+        const r: Doc = j.recovery;
+        return (
+          <div key={"rec-" + j.id} className="run-line" onClick={() => onPick({ kind: "job", job: j.id, title: `Job ${j.id}` })} title={r.reason || ""}>
+            <b>{j.id}</b> <span className={r.state === "failed" ? "bad" : "warn"}>{j.phase_label || r.label}</span>
+            {(r.units || []).map((u: Doc) => (
+              <span key={u.unit}><span className="k">{u.unit}</span>{u.attempt || "-"} {u.state}{u.started_at ? `, from ${utc(u.started_at).slice(11, 16)}` : ""}{u.eta ? `, ${u.eta_kind === "actual" ? "ended" : "ends ~"} ${utc(u.eta).slice(11, 16)} UTC` : ""}</span>
+            ))}
+            <span><span className="k">resume</span>{r.resume ? `${r.resume.result}${r.resume.at ? " " + utc(r.resume.at).slice(11, 16) + " UTC" : ""}` : "after the reruns"}</span>
+            {r.reachable === false && <span className="warn">client unreachable, last seen {van(r.last_seen)}</span>}
+            {j.eta_utc ? <span title={j.eta_basis || ""}><span className="k">round ends</span>{utc(j.eta_utc).slice(5, 16)} UTC ({van(j.eta_utc)}) <span className="warn">est.</span></span> : null}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -292,6 +317,7 @@ export default function App() {
           <Health c={camp.data} />
           <ReportPhase c={camp.data} now={now} onOpen={(tier) => { const rs: Doc = camp.data?.report_status || {}; setRep({ run: rs.run, tier, group: null }); setView("report"); }} />
           <Running jobs={camp.data?.jobs || []} now={now} pollS={camp.data?.poll_s} onPick={pick} />
+          <Recovering jobs={camp.data?.jobs || []} onPick={pick} />
           <Runs c={camp.data} runSel={runSel} setRunSel={setRunSel} onReport={(run) => { const d = defaultRep(camp.data); if (d) { setRep({ ...d, run: run || d.run }); setView("report"); } }} />
           <Leases index={index.data} ctl={ctl} />
           {cid && <div className="ctlbar">
