@@ -69,18 +69,16 @@ def test_the_secondary_target_is_scoped_to_its_own_tests():
     # D-80 records are unchanged
     assert knee_target({"knee_p99_ms": 5000}, "M-Q", MIX_SLO)[1] == {"knee_p99_ms": 5000.0, "mix_p99_ms": MIX_SLO,
                                                                      "rule": "D-80"}
-    sec, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", "mmix-secondary.yaml"))
-    by = {t.id: t for t in sec.tests}
-    assert list(by) == ["TC-CON-03S", "TC-HOLD-01S", "TC-PEAK-01S"]
-    assert by["TC-CON-03S"].params["knee_p99_ms"] == 10000 and by["TC-CON-03S"].params["mix"] == "M-MIX"
-    assert by["TC-HOLD-01S"].params["of"] == ["TC-CON-03S"] and by["TC-PEAK-01S"].params["of"] == ["TC-CON-03S"]
-    assert by["TC-CON-03S"].type == "sweep" and by["TC-CON-03S"].params["knee_repeats"] == 3   # the plan defaults
-    # the primary plans keep TC-CON-03 at the mix's 2 s target
-    for name in ("headline-T0.yaml", "throughput.yaml"):
+    # D-95: the secondary plan is retired (the main M-MIX sweep brackets 10 s); no other plan overrides a target
+    with open(os.path.join(catalog.REPO_ROOT, "plans", "mmix-secondary.yaml")) as f:
+        assert "RETIRED (D-95)" in f.read()
+    for name in ("headline-T0.yaml", "throughput.yaml", "m-core-q.yaml"):
         full, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", name))
-        assert [t.id for t in full.tests if t.params.get("knee_p99_ms")] == (["TC-CON-04"] if name ==
-                                                                              "headline-T0.yaml" else [])
+        assert [t.id for t in full.tests if t.params.get("knee_p99_ms")] == []
         assert not any(t.id.endswith("S") and t.id.startswith("TC-") for t in full.tests)
+        for t in full.tests:
+            if t.type == "sweep":
+                assert t.params["bracket_targets_ms"] == [1000, 5000, 10000], (name, t.id)
 
 
 def test_primary_2_s_sweep_of_the_floored_mix_has_no_knee_and_is_unchanged(monkeypatch):

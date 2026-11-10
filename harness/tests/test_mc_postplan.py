@@ -48,6 +48,8 @@ def main_state():
 
 
 def setup(tmp_path):
+    global NOW
+    NOW = time.time()      # the publisher reads the live clock: a module-level NOW ages with the suite's run time
     src = tmp_path / "src"
     (src / "plans").mkdir(parents=True)
     (src / "plans" / "q-d80.yaml").write_text("# post-plan (D-80)\nname: q-d80\nkeep_tests: %s\n" % json.dumps(TESTS))

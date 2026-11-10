@@ -236,6 +236,8 @@ def test_quick_parts_from_engine_state_while_status_fields_are_pending(tmp_path)
 
 
 def test_quick_running_units_follow_the_part_conductor(tmp_path):
+    global NOW
+    NOW = time.time()      # the publisher reads the live clock: a module-level NOW ages with the suite's run time
     b, h, fx = quick_home(tmp_path)
     st = json.loads((h / "state" / "campaign-state.json").read_text())
     parts = st["jobs"]["quick"]["parts"]

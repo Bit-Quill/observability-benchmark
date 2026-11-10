@@ -143,9 +143,19 @@ def ordered(ctx: UnitCtx, qids: list, shuffle: bool, salt: str = "") -> list:
     return out
 
 
-def serial_pass(ctx: UnitCtx, be, qids: list, p: dict, rc=None, step: str = "", window: str | None = None) -> dict:
+def ublock(ctx, suffix: str = "") -> str | None:
+    """D-94 unique-text block of this unit: the test id (or params `unique_block`) plus a suffix; None when the test
+    sets `unique_texts: false` (experiments that repeat texts on purpose)."""
+    p = ctx.params or {}
+    if p.get("unique_texts") is False:
+        return None
+    return str(p.get("unique_block") or ctx.test_id) + suffix
+
+
+def serial_pass(ctx: UnitCtx, be, qids: list, p: dict, rc=None, step: str = "", window: str | None = None,
+                block: str | None = None) -> dict:
     """Warm-up executions (recorded, not scored), then hot iterations with rotated literals until max_iter or
-    max_s, at least min_iter (TC-SER-01)."""
+    max_s, at least min_iter (TC-SER-01). block (D-94): every execution gets a window of its own."""
     rc = rc or ctx.rctx()
     warm, mn, mx = int(p.get("warmup", 10)), int(p.get("min_iter", 5)), int(p.get("max_iter", 20))
     if getattr(ctx, "live", None) is not None:          # an upper bound: hot iterations stop early at max_s
@@ -160,14 +170,14 @@ def serial_pass(ctx: UnitCtx, be, qids: list, p: dict, rc=None, step: str = "", 
             continue
         w, hot, errs = [], [], 0
         for i in range(warm):
-            r = execute_one(ctx, be, q, render.literals(q, ctx.round, i, "hot", rc, window=window), "warmup", i, tmo,
-                            step=step)
+            r = execute_one(ctx, be, q, render.literals(q, ctx.round, i, "hot", rc, window=window, block=block),
+                            "warmup", i, tmo, step=step)
             w.append(r.latency_ms if r.ok else None)
         t0 = ctx.clock.now_ns()
         i = 0
         while i < mx and (i < mn or ctx.clock.now_ns() - t0 < max_ns):
-            r = execute_one(ctx, be, q, render.literals(q, ctx.round, warm + i, "hot", rc, window=window), "hot",
-                            warm + i, tmo, step=step)
+            r = execute_one(ctx, be, q, render.literals(q, ctx.round, warm + i, "hot", rc, window=window,
+                                                        block=block), "hot", warm + i, tmo, step=step)
             if r.ok:
                 hot.append(r.latency_ms)
             else:
@@ -225,6 +235,7 @@ class ClosedStream:
     items: list                       # cycle of (qid, lit)
     purpose: str = "heavy"
     timeout_s: float = 300.0
+    wrap: bool = True                 # False (D-94): the stream stops after its last item instead of repeating
 
 
 def run_open_loop(ctx: UnitCtx, be, items: list, timeout_s: float, workers: int, duration_s: float,
@@ -270,7 +281,7 @@ def _simulate(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
             start = t_ev if len(busy) < workers else heapq.heappop(busy)
         else:
             s, n = payload
-            if t_ev >= deadline:
+            if t_ev >= deadline or (not s.wrap and n >= len(s.items)):
                 continue
             qid, lit = s.items[n % len(s.items)]
             it = Item(t=0, qid=qid, lit=lit, purpose=s.purpose, i=n, step="", stream=s.name)
@@ -440,7 +451,7 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
 
     def closed(s):
         n = 0
-        while clock.now_ns() < deadline:
+        while clock.now_ns() < deadline and (s.wrap or n < len(s.items)):
             qid, lit = s.items[n % len(s.items)]
             it = Item(t=0, qid=qid, lit=lit, purpose=s.purpose, i=n, stream=s.name)
             t = clock.now_ns()

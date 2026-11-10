@@ -225,6 +225,28 @@ class PplBackend:
         """Keep one pooled connection per in-flight request of this driver process (one endpoint host)."""
         return self.http.size_pool(inflight)
 
+    DRAIN_POOLS = ("search", "sql-worker", "analytics")
+
+    def running(self, prefix: str) -> tuple:
+        """D-97 drain signal: (requests of the harness whose X-Opaque-Id starts with `prefix` still running, signal
+        name), from `_tasks`. When the domain's tasks carry no X-Opaque-Id at all (the header is not propagated), the
+        fallback is the active threads of the search, SQL/PPL and analytics thread pools over all nodes (idle: 0)."""
+        st, j = self.http.json("GET", "/_tasks?detailed=true", timeout_s=20)
+        if st == 200 and isinstance(j, dict):
+            tasks = [t for n in (j.get("nodes") or {}).values() for t in (n.get("tasks") or {}).values()]
+            ids = [((t.get("headers") or {}).get("X-Opaque-Id")) for t in tasks]
+            if any(ids):
+                return sum(1 for x in ids if x and str(x).startswith(prefix)), "os _tasks X-Opaque-Id prefix " + prefix
+        st, j = self.http.json("GET", "/_nodes/stats/thread_pool", timeout_s=20)
+        if st != 200:
+            raise RuntimeError("thread pool stats: HTTP %s" % st)
+        act = 0
+        for n in ((j or {}).get("nodes") or {}).values():
+            for name, v in ((n.get("thread_pool") or {}).items()):
+                if any(name.startswith(x) for x in self.DRAIN_POOLS):
+                    act += int((v or {}).get("active") or 0)
+        return act, "os thread pools active (search, sql-worker, analytics*); tasks had no X-Opaque-Id"
+
     def prepare(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True):
         """Open-loop drivers: encode now; sign and send later. Returns fire() -> Result (same as execute). fire() signs
         first and then starts the send clock (D-79): the driver calls it once the request holds its in-flight slot,

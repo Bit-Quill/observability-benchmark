@@ -127,13 +127,16 @@ def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_
     if eq.get("rule") in ("any_n", "sorted_prefix"):
         cr = run(ch_be, count_text(ch_text), "count")
         pred = {"count": int(rules.norm(cr.rows[0][0])) if cr.ok and cr.rows else None, "fetched": {}}
+        done = {}                # D-94: the same fetch text (both answers name the same rows) runs once
         for name, a in (("os", answers["os"]), ("ch", answers["ch"])):
             t = fetch_text(ch_text, a["columns"], a["rows"])
             if t is None:
                 pred["fetched"][name] = None if rules.row_key_columns(a["columns"]) else {}
                 continue
-            fr = run(ch_be, t, "pred")
-            pred["fetched"][name] = _ans(fr) if fr.ok else None
+            if t not in done:
+                fr = run(ch_be, t, "pred")
+                done[t] = _ans(fr) if fr.ok else None
+            pred["fetched"][name] = done[t]
         answers["pred"] = pred
     v = rules.compare(eq, answers["os"], answers["ch"], ref=ref, pred=pred)
     entry.update(outcome=v["outcome"], reason=v["reason"], details=v["details"])
@@ -151,13 +154,23 @@ def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_
     return entry, answers
 
 
-def summarize(entries: list) -> dict:
-    """Per query: match/approx when every literal set matched; mismatch/error otherwise (G-02)."""
+def empty_answer(e: dict) -> bool:
+    """Both systems answered and both answers have no rows (G-20)."""
+    o, c = e.get("os") or {}, e.get("ch") or {}
+    return o.get("status") == "ok" and c.get("status") == "ok" and not o.get("n_rows") and not c.get("n_rows")
+
+
+def summarize(entries: list, max_empty: float | None = None) -> dict:
+    """Per query: match/approx when every literal set matched; mismatch/error otherwise (G-02). max_empty (G-20,
+    D-98): a query whose answers are empty on both systems in more than this share of its literal sets fails
+    validation and is not scored."""
     per = {}
     for e in entries:
         p = per.setdefault(e["qid"], {"qid": e["qid"], "suite": e.get("suite"), "sets": 0, "outcomes": [],
-                                      "reasons": [], "g13": "pass", "worst_rel_err": {"os": 0.0, "ch": 0.0}})
+                                      "reasons": [], "g13": "pass", "worst_rel_err": {"os": 0.0, "ch": 0.0},
+                                      "empty_sets": 0})
         p["sets"] += 1
+        p["empty_sets"] += int(empty_answer(e))
         p["outcomes"].append(e["outcome"])
         if e.get("reason"):
             p["reasons"].append(e["reason"])
@@ -178,4 +191,11 @@ def summarize(entries: list) -> dict:
         else:
             p["outcome"] = "mismatch"
         p["scored"] = p["outcome"] in ("match", "approx") and p["g13"] == "pass"
+        p["empty_share"] = p["empty_sets"] / p["sets"] if p["sets"] else 0.0
+        if max_empty is not None:
+            p["g20"] = "fail" if p["empty_share"] > float(max_empty) else "pass"
+            if p["g20"] == "fail":
+                p["scored"] = False
+                p["reasons"].append("G-20: empty answers in %d of %d literal sets (limit %.0f%%)" % (
+                    p["empty_sets"], p["sets"], 100 * float(max_empty)))
     return per

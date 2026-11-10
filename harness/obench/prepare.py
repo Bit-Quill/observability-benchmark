@@ -17,12 +17,34 @@ import os
 import sys
 from pathlib import Path
 
+from .env import REPO
+
 
 def sut_prices(env: dict) -> dict:
     p = env.get("prices") or {}
     o, c = env["os"], env["ch"]
     os_h = o["count"] * p.get("os_node", 0) + ((o.get("masters") or {}).get("count", 0)) * p.get("os_master", 0)
     return {"os": round(os_h, 4), "ch": round(c["count"] * p.get("ch_node", 0), 4)}
+
+
+def windowed_overlay(pools: str | None, tier: str) -> str | None:
+    """D-98: the repository's windowed pools (samples/<tier>.pools-windowed.json, from the generator model) for a
+    dataset whose pools.json predates them; None when pools.json has them or no overlay matches its tier and seed."""
+    if not pools or not os.path.exists(pools):
+        return None
+    with open(pools, encoding="utf-8") as f:
+        doc = json.load(f)
+    if "pods_alive" in doc:
+        return None
+    ov = os.path.join(REPO, "samples", "%s.pools-windowed.json" % tier)
+    if not os.path.exists(ov):
+        return None
+    with open(ov, encoding="utf-8") as f:
+        meta = json.load(f).get("_meta") or {}
+    pm = doc.get("_meta") or {}
+    if str(meta.get("tier")) != str(pm.get("tier", tier)) or int(meta.get("seed", -1)) != int(pm.get("seed", -2)):
+        return None
+    return ov
 
 
 def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = True) -> dict:
@@ -49,6 +71,9 @@ def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = Tru
                 pools = None
         env["datasets"][tier] = {"manifest": str(d / "manifest.json"), "root": str(d), "pools": pools,
                                  "s3": prefix, "files": r["files"]}
+        ov = windowed_overlay(pools, tier)
+        if ov:
+            env["datasets"][tier]["pools_overlay"] = ov
     env["prices"] = {**(env.get("prices") or {}), **sut_prices(env)}
     env.setdefault("os_size_limit", 10000)
     env.setdefault("os_join_maxout", 50000)

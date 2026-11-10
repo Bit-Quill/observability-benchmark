@@ -6,8 +6,12 @@ from obench.env import REPO
 from obench.qualify.e10 import exactify, literals, load_catalog, mark_catalog, needs_ref, render, render_eq
 
 POOLS = {"services_top": ["cart"], "fulltext_terms": ["zorblat"], "phrases": ["failed charge"],
-         "trace_ids": ["abc"], "pods": ["cart-1"], "routes": ["/api/cart"], "versions": ["1.0"],
-         "like_fragments": ["timeout"], "regexes": ["timeout|refused"]}
+         "trace_ids_by_window_offset": {"0d": ["abc"]}, "versions": ["1.0"],
+         "pods_alive": [{"value": "cart-1", "from": "2026-01-01 00:00:00", "to": "2026-01-08 00:00:00"}],
+         "error_services": [{"value": "load-generator", "from": "2026-01-01 00:00:00", "to": "2026-01-08 00:00:00"}],
+         "error_span_services": [{"value": "load-generator", "from": "2026-01-01 00:00:00",
+                                  "to": "2026-01-08 00:00:00"}],
+         "frontend_routes": ["/api/cart"], "like_fragments": ["timeout"], "regexes": ["timeout|refused"]}
 NAMES = {"os_logs": "obench-logs-r1", "os_spans": "obench-spans-r1", "os_qlogs": "obench-qlogs-r1",
          "ch_database": "obench_r1"}
 

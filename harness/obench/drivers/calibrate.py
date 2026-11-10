@@ -8,7 +8,7 @@ from __future__ import annotations
 import statistics
 
 from .. import render, stats
-from .common import execute_one
+from .common import execute_one, ublock
 
 
 def run(ctx) -> dict:
@@ -49,11 +49,19 @@ def run(ctx) -> dict:
         # server drift between the passes is not blamed on the driver
         from ..qualify import cal
         texts = []
+        n = int(p.get("cross_iters", 100))
+        ub = ublock(ctx)
         for qid in ctx.step.queries:
             q = ctx.cat.get(qid)
             if q.text(be.system, be.lang) is not None:
-                texts.append((qid, render.render(q, be.system, be.lang, render.literals(q, ctx.round, 0, "hot", rc))))
-        r = cal.cal01(ctx.env, ctx.ad, n_noop=0, n_cross=int(p.get("cross_iters", 100)), cross={be.system: texts})
+                if ub is None:
+                    texts.append((qid, render.render(q, be.system, be.lang,
+                                                     render.literals(q, ctx.round, 0, "hot", rc))))
+                else:   # D-94: curl before, the driver and curl after each run n texts of their own
+                    texts.append((qid, [render.render(q, be.system, be.lang,
+                                                      render.literals(q, ctx.round, j, "hot", rc, block=ub))
+                                        for j in range(3 * n)]))
+        r = cal.cal01(ctx.env, ctx.ad, n_noop=0, n_cross=n, cross={be.system: texts})
         for c in r["cross"]:
             out["cross"][c["query"]] = c
             agree_all &= bool(c["agree"])
@@ -65,12 +73,15 @@ def run(ctx) -> dict:
         q = ctx.cat.get(qid)
         drv, ind = [], []
         for i in range(int(p.get("cross_iters", 100))):
-            lit = render.literals(q, ctx.round, i, "hot", rc)
+            lit = render.literals(q, ctx.round, i, "hot", rc, block=ublock(ctx))
             r = execute_one(ctx, be, q, lit, "cal", i, float(p.get("timeout_s", 10)))
             if r.ok:
                 drv.append(r.latency_ms)
             if hasattr(be, "independent_ms"):
-                text = render.render(q, be.system, be.lang, lit)
+                ub = ublock(ctx)        # D-94: the independent client runs texts of its own
+                lit2 = render.literals(q, ctx.round, int(p.get("cross_iters", 100)) + i, "hot", rc, block=ub) \
+                    if ub else lit
+                text = render.render(q, be.system, be.lang, lit2)
                 ind.append(be.independent_ms(text, timeout_s=float(p.get("timeout_s", 10)),
                                              query_id=ctx.qid_for(qid, "cal-ind", render.literal_key(lit))))
         if not ind:

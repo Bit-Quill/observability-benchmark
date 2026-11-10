@@ -33,7 +33,7 @@ def storage(env: dict, system: str, target: str) -> dict:
     nm = names(env)
     if system == "os":
         from ..backends.ppl import os_http
-        idx = nm[{"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs"}[target]]
+        idx = nm[{"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs", "qlogs_tpl": "os_qlogs_tpl"}[target]]
         code, j = os_http(env).json("GET", f"/_cat/indices/{idx}?format=json&bytes=b")
         row = (j or [{}])[0] if isinstance(j, list) else {}
         rows = OsLoader().identity(env, target).get("count")

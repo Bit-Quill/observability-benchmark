@@ -27,7 +27,7 @@ import threading
 import time
 from pathlib import Path
 
-SIGNAL = {"logs": "logs", "qlogs": "logs", "spans": "spans"}
+SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
 WORKER_PY = "/opt/obench/venv/bin/python"
 LIVE_COPY_S = 20.0
 
@@ -108,8 +108,11 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
         o_ = dict(opts)
         if entries is not None:
             rel = os.path.relpath(j[1], prebuilt["root"])
-            o_["prebuilt"] = {"entry": entries[(j[0], rel)], "bucket": prebuilt["bucket"], "prefix": prebuilt["prefix"]}
-        work.append((j[1], j[0] if j[0] == "qlogs" else TARGETS[j[0]][1], nm[TARGETS[j[0]][0]], o.endpoint,
+            # D-100: qlogs_tpl takes the same pre-built documents as qlogs (same shape, other index settings)
+            ent = entries.get((j[0], rel)) or (entries[("qlogs", rel)] if j[0] == "qlogs_tpl" else entries[(j[0], rel)])
+            o_["prebuilt"] = {"entry": ent, "bucket": prebuilt["bucket"], "prefix": prebuilt["prefix"]}
+        work.append((j[1], "qlogs" if j[0] in ("qlogs", "qlogs_tpl") else TARGETS[j[0]][1], nm[TARGETS[j[0]][0]],
+                     o.endpoint,
                      env["region"], o_))
     # ProcessPoolExecutor, not multiprocessing.Pool: a loader process that dies (e.g. killed for memory) breaks the
     # executor and is reported, where Pool silently loses the task and waits for it forever

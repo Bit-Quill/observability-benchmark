@@ -9,19 +9,47 @@ import re
 
 from .. import backends, render, stats
 from ..rundir import write_json
-from .common import execute_one, ordered, serial_pass
+from .common import execute_one, ordered, serial_pass, ublock
 from .ingest import DEFAULT_TARGETS, load_targets
 
 MEM = re.compile(r"memory|breaker|circuit|heap|OOM|MEMORY_LIMIT", re.I)
 
 
+def _target_rctx(ctx):
+    """Render context of a serial unit; `os_qlogs_target: qlogs_tpl` (TC-SER-05, D-100) points suite Q at the
+    template-layout index of the load."""
+    rc = ctx.rctx()
+    t = ctx.params.get("os_qlogs_target")
+    if t:
+        key = "os_" + str(t)
+        if key not in rc.targets:
+            raise KeyError("render targets have no %s" % key)
+        rc.targets = dict(rc.targets, os_qlogs=rc.targets[key])
+    return rc
+
+
 def run_serial(ctx) -> dict:
-    return {"status": "ok", "queries": serial_pass(ctx, ctx.backend(), ctx.step.queries, ctx.params)}
+    """TC-SER-01, and TC-SER-04/05 (D-94, D-100): a serial pass with its own unique texts; `ch_settings` are sent with
+    every ClickHouse query of the unit (TC-SER-04: use_query_condition_cache = 0); `os_qlogs_target` picks the
+    OS-OPT suite Q index (TC-SER-05: qlogs_tpl)."""
+    p = ctx.params
+    env = ctx.env
+    if p.get("ch_settings"):
+        env = dict(env, ch_query_settings={**(env.get("ch_query_settings") or {}), **p["ch_settings"]})
+    be = ctx.backend(env=env) if env is not ctx.env else ctx.backend()
+    out = {"status": "ok", "queries": serial_pass(ctx, be, ctx.step.queries, p, rc=_target_rctx(ctx),
+                                                  block=ublock(ctx))}
+    if p.get("ch_settings"):
+        out["ch_settings"] = dict(p["ch_settings"])
+    if p.get("os_qlogs_target"):
+        out["os_qlogs_target"] = p["os_qlogs_target"]
+    return out
 
 
 def run_aa(ctx) -> dict:
     be = ctx.backend()
-    passes = [serial_pass(ctx, be, ctx.step.queries, ctx.params, step="pass%d" % (k + 1))
+    passes = [serial_pass(ctx, be, ctx.step.queries, ctx.params, step="pass%d" % (k + 1),
+                          block=ublock(ctx, ":pass%d" % (k + 1)))
               for k in range(int(ctx.params.get("passes", 2)))]
     d = stats.aa_drift({q: v.get("hot", []) for q, v in passes[0].items()},
                        {q: v.get("hot", []) for q, v in passes[1].items()})
@@ -33,7 +61,8 @@ def run_first(ctx) -> dict:
     out = {}
     for qid in ordered(ctx, ctx.step.queries, True, "first"):
         q = ctx.cat.get(qid)
-        r = execute_one(ctx, be, q, render.literals(q, ctx.round, 0, "first_run", rc), "first_run", 0, tmo)
+        r = execute_one(ctx, be, q, render.literals(q, ctx.round, 0, "first_run", rc, block=ublock(ctx)),
+                        "first_run", 0, tmo)
         out[qid] = {"ms": r.latency_ms if r.ok else None, "status": r.status, "error": r.error}
     return {"status": "ok", "queries": out}
 
@@ -78,9 +107,11 @@ def run_cold(ctx) -> dict:
             out[qid] = {"ms": None, "status": "invalid", "reason": "node uptimes did not restart (G-16)"}
             continue
         nop = be.noop()
-        lit = render.literals(q, ctx.round, k, "cold", rc)
+        ub = ublock(ctx)
         vals = []
         for j in range(1 + int(p.get("post_cold", 2))):
+            # D-94: the post-cold executions get windows of their own as well (no text repeats on the load)
+            lit = render.literals(q, ctx.round, j if ub else k, "cold", rc, block=ub)
             r = execute_one(ctx, be, q, lit, "cold" if j == 0 else "post_cold", j, tmo, n=j)
             vals.append(r.latency_ms if r.ok else None)
         out[qid] = {"ms": vals[0], "post_cold": vals[1:], "status": "ok" if vals[0] is not None else "error",
@@ -103,17 +134,19 @@ def run_window(ctx) -> dict:
         for w in p.get("windows") or ["15m", "1h", "6h", "24h", "7d"]:
             cell = {"warmup": [], "hot": []}
             skip = None
-            for i in range(int(p.get("warmup", 3))):
-                r = execute_one(ctx, be, q, render.literals(q, ctx.round, i, "hot", rc, window=w), "warmup", i, tmo,
-                                step=w)
+            ub = ublock(ctx)
+            nw = int(p.get("warmup", 3))
+            for i in range(nw):
+                r = execute_one(ctx, be, q, render.literals(q, ctx.round, i, "hot", rc, window=w, block=ub), "warmup",
+                                i, tmo, step=w)
                 cell["warmup"].append(r.latency_ms if r.ok else None)
                 if r.ok and r.n_rows >= cap:
                     skip = "answer reaches the result cap (%d rows)" % r.n_rows
                     break
             if not skip:
                 for i in range(int(p.get("iters", 10))):
-                    r = execute_one(ctx, be, q, render.literals(q, ctx.round, 100 + i, "hot", rc, window=w), "hot",
-                                    100 + i, tmo, step=w)
+                    r = execute_one(ctx, be, q, render.literals(q, ctx.round, (nw + i) if ub else 100 + i, "hot", rc,
+                                                                window=w, block=ub), "hot", 100 + i, tmo, step=w)
                     if r.ok:
                         cell["hot"].append(r.latency_ms)
             cell["skipped"] = skip
@@ -136,7 +169,7 @@ def run_limits(ctx) -> dict:
         q = ctx.cat.get(qid)
         for w in p.get("windows") or ["1h", "24h", "7d"]:
             before = backends.run_qualify(ctx.env, "G-04", ctx.system, {"phase": "probe-before"}, ctx.ad)
-            lit = render.literals(q, ctx.round, 0, "probe", rc, window=w)
+            lit = render.literals(q, ctx.round, 0, "probe", rc, window=w, block=ublock(ctx))
             r = execute_one(ctx, be, q, lit, "limit", 0, tmo, capture=True, step=w)
             after = backends.run_qualify(ctx.env, "G-04", ctx.system, {"phase": "probe-after"}, ctx.ad)
             if r.status == "timeout":
@@ -172,7 +205,7 @@ def run_scaling(ctx) -> dict:
     loader = ld.pop("loader")
     be = ctx.backend(env=env)
     rc = ctx.rctx(suffix=suffix, tier=tier)
-    q = serial_pass(ctx, be, ctx.step.queries, p, rc=rc, step="tier-" + tier)
+    q = serial_pass(ctx, be, ctx.step.queries, p, rc=rc, step="tier-" + tier, block=ublock(ctx))
     res = {"status": "ok" if all(ld["identity"].values()) else "fail", "tier": tier, "targets": env["targets"],
            "load": ld, "queries": q}
     if p.get("then_sweep"):

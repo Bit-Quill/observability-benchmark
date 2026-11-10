@@ -32,6 +32,7 @@ class ChHttp:
         self.user = ch.get("user", "obench")
         self._password = ch.get("password")
         self.secret_arn = ch.get("secret_arn")
+        self.cluster = ch.get("cluster", "obench")
         ca = ch.get("ca_file")
         self.verify = ca if ca else True
         self.s = session or pool.session(hosts=len(self.hosts))
@@ -191,10 +192,13 @@ class ChBackend:
             from ..env import names
             database = names(env)["ch_database"]
         self.database = database
+        # per-unit query settings sent with every query of this backend (TC-SER-04: use_query_condition_cache = 0);
+        # only settings of the Production tier are allowed (COMPAT G-14 reads their tier from system.settings)
+        self.query_settings = dict(env.get("ch_query_settings") or {})
 
     def _params(self, query_id, timeout_s):
         p = {"database": self.database, "default_format": "JSONCompact",
-             "output_format_json_quote_64bit_integers": 0}
+             "output_format_json_quote_64bit_integers": 0, **self.query_settings}
         if query_id:
             p["query_id"] = query_id
         if timeout_s:
@@ -208,6 +212,20 @@ class ChBackend:
     def size_pool(self, inflight: int):
         """Keep one pooled connection per in-flight request of this driver process, per node."""
         return self.http.size_pool(inflight)
+
+    def running(self, prefix: str) -> tuple:
+        """D-97 drain signal: (queries of the harness whose id starts with `prefix` still running on any node,
+        signal name). Initial queries only; their shard sub-queries end with them."""
+        if not prefix or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_:" for c in prefix):
+            raise ValueError("bad query id prefix %r" % prefix)
+        cl = self.http.cluster if hasattr(self.http, "cluster") else "obench"
+        st, c, h, t0, t1, err = self.http.post(
+            "SELECT count() FROM clusterAllReplicas(%s, system.processes) WHERE is_initial_query AND "
+            "startsWith(query_id, '%s')" % (cl, prefix), params=self._params(None, 20), timeout_s=20.0)
+        r = ch_result(st, c, h, t0, t1, err, True)
+        if not r.ok:
+            raise RuntimeError(r.error or "system.processes query failed")
+        return int(r.rows[0][0]) if r.rows else 0, "ch system.processes (query_id prefix %s)" % prefix
 
     def prepare(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True):
         """Open-loop drivers: build the request now, send later. Returns fire() -> Result (same as execute)."""

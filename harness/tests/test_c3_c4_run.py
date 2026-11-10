@@ -55,10 +55,15 @@ def test_smoke_unit_contents(smoke_run):
     assert len(ser["queries"]) == 61 and all(len(v["hot"]) >= 3 for v in ser["queries"].values())
     sw = read_json(os.path.join(rd.attempt_dir("r1-TC-CON-01-ch"), "result.json"))
     sr = sw["search"]                   # D-79: the planned climb, then bisection between the last good and first bad step
+    nb = sum(1 for x in sw["steps"] if x.get("search") == "bracket")     # D-95 bracket steps
     assert sw["reading"]["max_rate_at_slo"] > 0 and len(sw["steps"]) == len(sr["climb"]) + len(sr["down"]) + len(
-        sr["bisect"]) + len(sw["ramp"]["extra_steps"]) and set(sr["climb"]) <= {"25%", "70%", "100%", "150%"}
+        sr["bisect"]) + len(sw["ramp"]["extra_steps"]) + nb and set(sr["climb"]) <= {"25%", "70%", "100%", "150%"}
+    assert set(sw["brackets"]["targets"]) == {"5000", "10000"} and sw["bracket_targets_ms"] == [5000.0, 10000.0]
+    assert all(x.get("inflight_cap_required") is not None for x in sw["steps"])     # D-96 cap record
+    assert all("drain_s" in x for x in sw["steps"])                                  # D-97 drain record
     ing = read_json(os.path.join(rd.attempt_dir("r1-TC-ING-01-os"), "load-check.json"))
-    assert set(ing["targets"]) == {"logs", "spans", "qlogs"} and all(c["equal"] for c in ing["targets"].values())
+    assert set(ing["targets"]) == {"logs", "spans", "qlogs", "qlogs_tpl"} and all(c["equal"] for c in
+                                                                                  ing["targets"].values())
     frs = read_json(os.path.join(rd.attempt_dir("r1-TC-FRS-01-os"), "result.json"))
     assert frs["visible"] == frs["markers"] > 0 and frs["lag_s"]["p50"] >= 10      # fake OS refresh 10-15 s
     cold = read_json(os.path.join(rd.attempt_dir("r1-TC-SER-03-ch"), "result.json"))
