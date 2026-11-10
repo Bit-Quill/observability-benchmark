@@ -154,3 +154,27 @@ def test_round_report_uses_the_same_explanations_and_panel(tmp_path):
     assert own and set(re.findall(r'<a class="xref" href="#(q-[^"]+)">', html)) <= own
     assert re.findall(r"<script\b([^>]*)>", html) == [""] and 'id="xpanel"' in html
     assert "popovertarget" not in html and not re.search(r'(src|href)="(https?:)?//', html)
+
+
+def test_answer_checks_folded_with_the_non_exact_rows_first():
+    from obench.report.campaign import answers_html
+    row = {"run": "r", "unit": "r1-TC-VAL-01-both", "rederived": False, "qid": "S1", "outcome": "match", "scored": True,
+           "sets": 3, "match": 3, "approx": 0, "worst_rel_err": 0.0, "bad": []}
+    ans = [dict(row, qid="S%d" % i) for i in range(1, 30)] + [dict(row, qid="L5", outcome="approx", match=2, approx=1),
+                                                             dict(row, qid="QB1", outcome="mismatch", match=1,
+                                                                  bad=["set 2 mismatch: rows differ"])]
+    h = answers_html(ans)
+    assert "31 checks" in h and "29 match exactly" in h and "did not pass or are not scored (1)" in h
+    head, folded = h.split('<details class="pts" id="answers-all">')
+    assert "approx, scored): 1 checks of 1 queries" in head and "(L5)" in head
+    assert "QB1" in head and "S7" not in head and "Every answer check (31 rows)" in folded
+
+
+def test_no_knee_is_never_a_rate_of_zero_and_targets_have_no_spurious_decimals():
+    from obench.report import charts as C
+    assert C.fv(5000.0) == "5,000" and C.fv(25.77) == "25.77" and C.fv(2.0) == "2"
+    assert C.fms(5000.0) == "5,000 ms" and C.fms(10000.0) == "10 s" and C.fms(2000) == "2,000 ms"
+    doc = {"tests": {"per_test": {"sweeps": {"TC-CON-03": {"os": {"1": {"knee_rps": 0.0}}}}}}}
+    ex = X.Explainer(catalog.REPO_ROOT, doc, wa={"queries": {}, "tests": {}, "test_purpose": {}, "gate_meaning": {}})
+    assert ex._cell("tests|per_test|sweeps|TC-CON-03|os|1|knee_rps", 0.0, "knee_rps").startswith("no knee")
+    assert "knee 0" not in ex._no_knee("TC-CON-03") and "no knee" in ex._no_knee("TC-CON-03")

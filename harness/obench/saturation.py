@@ -301,7 +301,8 @@ def d77_failures(test_type: str, result: dict) -> list:
     """D-77: every throughput test ramps until each system saturates; a part that did not saturate the system fails
     the unit. Returns the failure reasons (empty: the unit passes this rule).
     - sweep, saturation_probe, sweep_ingest (each level): the saturation verdict must be `saturated`;
-    - peak: the ramp must have ended on a system criterion (and the client was not the limit);
+    - peak: the ramp must have ended on a system criterion (and the client was not the limit); a peak whose ramp
+      stopped on a driver pause (D-91, obench.driver_pause) is not measured and does not fail the unit;
     - hold: holds at a knee and inherits it: the source sweep's verdict must be `saturated`; a hold whose source
       sweep has no knee is not applicable and does not fail the unit (D-90)."""
     if test_type not in SAT_TYPES or not isinstance(result, dict):
@@ -328,6 +329,8 @@ def d77_failures(test_type: str, result: dict) -> list:
         rp = v.get("ramp") or {}
         sat = v.get("saturation") or {}
         if test_type == "peak":
+            if v.get("driver_pause"):               # D-91: the ramp stopped on a driver pause, not measured
+                continue
             if rp.get("stop") != "saturated":
                 out.append(tag + "not saturated: %s" % (v.get("stop") or rp.get("stop")))
             elif "client limit" in str(sat.get("label")):

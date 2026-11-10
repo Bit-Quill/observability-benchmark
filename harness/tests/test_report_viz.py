@@ -238,3 +238,12 @@ def test_log_axes_are_labelled_and_values_are_not_clipped():
     assert "offered req/s (log scale)" in svg and "p99 ms (log scale)" in svg
     sc = C.Scale([0.02, 2.0e5], 0, 100, True)
     assert sc.lo <= 0.02 and sc.hi >= 2.0e5
+
+
+def test_a_sweep_without_a_knee_reads_no_knee(tmp_path):
+    from obench.report import campaign_tests as CT
+    u = {"round": 1, "system": "os", "test": "TC-CON-03", "status": "invalid", "dir": str(tmp_path),
+         "result": {"slo_p99_ms": 2000.0, "reading": {"max_rate_at_slo": 0.0},
+                    "steps": [{"step": "1%", "offered_rps": 1.8, "achieved_rps": 1.8, "p99_ms": 5400.0}]}}
+    html = CT.sec_sweep([u], [1], {})
+    assert "no knee" in html and ">0.0<" not in html and "no rate met p99 &lt;= 2,000 ms" in html

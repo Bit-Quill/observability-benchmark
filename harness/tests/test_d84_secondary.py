@@ -231,10 +231,10 @@ def test_report_shows_the_2_s_primary_result_with_its_floor_and_the_10_s_seconda
     os_ = by["OS-OPT"]
     assert os_["primary_status"] == "invalid" and os_["floor"]["over"] == ["L4"]
     assert os_["floor"]["slowest"][0]["p50_ms"] == 5300.0 and os_["floor"]["slowest"][0]["n"] == 3   # no warm-up
-    assert os_["primary"].startswith("no rate meets p99 <= 2000 ms; floor set by L4 (p50 5300 ms")
+    assert os_["primary"].startswith("no rate meets p99 <= 2,000 ms; floor set by L4 (p50 5,300 ms")
     assert os_["secondary_knee_rps"] == 21.0 and os_["secondary_target_ms"] == KNEE
     assert os_["hold_sustained_rps"] == 21.0 and os_["peak_rps"] == 33.0
-    assert by["CH"]["primary"] == "knee 5.5 req/s at p99 <= 2000 ms" and by["CH"]["secondary_status"] is None
+    assert by["CH"]["primary"] == "knee 5.5 req/s at p99 <= 2,000 ms" and by["CH"]["secondary_status"] is None
     key, title, html = mmix.section(rs, table)
     assert key == "mmix" and "D-84" in title and "added after round 2 was observed" in html
     assert "not the scored primary" in html and "floor set by L4" in html and "L4: 5300 / 5310 (3)" in html

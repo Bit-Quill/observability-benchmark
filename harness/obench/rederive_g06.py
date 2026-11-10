@@ -29,7 +29,10 @@ RULES = {"D-85": "G-06 judges the CPU of the clients the unit used",
          "D-89": "G-06 judges the query driver's CPU: the client host's CPU minus the ingest senders' measured CPU",
          "D-90": "a hold whose source sweep has no knee is not applicable and does not fail the unit; a hold "
                  "inherits its source sweep's re-derived verdict; a hold held below its knee is judged by the windows "
-                 "of the step above it"}
+                 "of the step above it",
+         "D-91": "a peak whose ramp stopped as a client limit only because of driver pauses (no send and no answer "
+                 "while requests fell due; lag under the limit outside them) is not measured and does not fail the "
+                 "unit"}
 BAD_RESULT = ("error", "fail", "blocked")
 
 

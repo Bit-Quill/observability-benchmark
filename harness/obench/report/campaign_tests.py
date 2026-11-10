@@ -489,12 +489,16 @@ def _ust(u) -> str:
 def sec_sweep(us, rounds, data):
     """TC-CON-01..03 (and other sweeps without their own block): per round and system the knee at the target, the
     step above it with every sample's p99, the saturation verdict (re-derived when H-30 changed it), the status."""
-    rows, js = [], {}
+    rows, js, floors = [], {}, []
     for u in sorted(us, key=lambda x: (x["system"], x["round"])):
         r = u["result"] or {}
         rd = u.get("rederived") or {}
         sat = r.get("saturation") or {}
         rate = (r.get("reading") or {}).get("max_rate_at_slo")
+        knee_txt = _f(rate)
+        if _num(rate) is None or rate <= 0:      # no step met the target: no knee (never a rate of 0)
+            knee_txt = "no knee"
+            floors.append(_floor_note(u, r))
         above = rd.get("step_above") or sat.get("step_above")
         samples = rd.get("step_above_sample_p99_ms") or [x.get("p99_ms") for x in r.get("steps") or []
                                                           if x.get("step") == above]
@@ -509,7 +513,7 @@ def sec_sweep(us, rounds, data):
         if rd and rd.get("label") is not None:
             lab += ' <span class="note">%s; engine: %s</span>' % (escape(str(rd.get("tag") or "re-derived (H-30)")),
                                                                  escape(str(sat.get("label"))))
-        rows.append([u["round"], NAME.get(u["system"], u["system"]), _ust(u), _f(rate), _f(r.get("slo_p99_ms"), 0),
+        rows.append([u["round"], NAME.get(u["system"], u["system"]), _ust(u), knee_txt, _f(r.get("slo_p99_ms"), 0),
                      escape(str(above or "-")), ", ".join(_f(x, 0) for x in samples) or "-", lab])
     for s_ in SYS:
         v = [js.get(s_, {}).get(str(r), {}).get("knee_rps") for r in rounds]
@@ -521,7 +525,24 @@ def sec_sweep(us, rounds, data):
             'the next step up, with the p99 of each of its samples (first run and knee repeats). D-77 judges the step '
             'above from all its samples, the median rule of the reading (H-30).</p>'
             + table(["round", "system", "status", "knee req/s", "target p99 ms", "step above", "its p99 ms per sample",
-                     "saturation"], rows))
+                     "saturation"], rows)
+            + ('<p class="note">No knee: %s.</p>' % "; ".join(floors) if floors else ""))
+
+
+def _floor_note(u, r) -> str:
+    """Why a sweep has no knee: no step met the target; when one query alone is slower than the target at the
+    lowest step, that query is the floor (its median and maximum from the request records)."""
+    from .mmix import query_floor
+    slo = _num(r.get("slo_p99_ms"))
+    fl = query_floor(u.get("dir"), r, float(slo or 0)) if slo else None
+    head = "%s round %s: no rate met p99 &lt;= %s ms" % (NAME.get(u["system"], u["system"]), u["round"], _f(slo, 0))
+    if fl and fl.get("over"):
+        q = fl["slowest"][0]
+        return head + (", the floor is query %s alone (p50 %s ms, max %s ms at the lowest step, %s req/s)" % (
+            escape(q["qid"]), _f(q["p50_ms"], 0), _f(q["max_ms"], 0), _f(fl["offered_rps"])))
+    if fl:
+        return head + " (lowest step %s: p99 %s ms)" % (escape(str(fl["step"])), _f(fl.get("step_p99_ms"), 0))
+    return head
 
 
 def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, method=None, overlay=None,
@@ -800,13 +821,15 @@ def grouped(blocks) -> str:
 
 
 def rerender_round(r, dest, done) -> bool:
-    """Render a round report again from its run folder (read-only) into a scratch directory; use it when every
-    value of the archived report.json is unchanged (same numbers), else keep the archived report. done[run] = used."""
+    """Render a round report again from its run folder (read-only) into a scratch directory, with the gate
+    verdicts each attempt recorded at run time (a round report shows the run's own verdicts; gates evaluated by later
+    code may differ); use it when every value of the archived report.json is unchanged (same numbers), else keep
+    the archived report. done[run] = used."""
     import tempfile
     from .build import build as build_round
     with tempfile.TemporaryDirectory() as d:
         try:
-            build_round(r["path"], out_dir=d)
+            build_round(r["path"], out_dir=d, recorded_gates=True)     # the run's own gate verdicts
             new = _rj(os.path.join(d, "report.json")) or {}
             old = _rj(os.path.join(os.path.dirname(r["report"]), "report.json")) or {}
             # every key of the archived report.json is unchanged (later code may add keys, e.g. ch_layout)

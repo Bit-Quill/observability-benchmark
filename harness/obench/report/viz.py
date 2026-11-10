@@ -174,9 +174,9 @@ def sweep(tid: str, js: dict, rounds: list) -> str:
                 continue
             tgt = _r(v.get("slo_p99_ms"))
             if tgt:
-                hl[tgt] = ("target p99 %s ms" % C.fv(tgt), "tgt")
+                hl[tgt] = ("target p99 %s" % C.fms(tgt), "tgt")
             if _r(v.get("mix_p99_ms")) and v["mix_p99_ms"] != tgt:
-                hl.setdefault(v["mix_p99_ms"], ("mix target %s ms (secondary, not scored)" % C.fv(v["mix_p99_ms"]),
+                hl.setdefault(v["mix_p99_ms"], ("mix target %s (secondary, not scored)" % C.fms(v["mix_p99_ms"]),
                                                 "tgt2"))
             pts = []
             for i, x in enumerate(v.get("steps") or []):
@@ -196,9 +196,11 @@ def sweep(tid: str, js: dict, rounds: list) -> str:
                              C.fv(x["p99_ms"]), C.fv(100 * (x.get("error_rate") or 0))])
             series.append({"s": s, "pts": pts})
             if _r(v.get("knee_rps")):
-                vl.append((v["knee_rps"], "knee: %s %s req/s at p99 <= %s ms" % (NAME[s], C.fv(v["knee_rps"]),
-                                                                                C.fv(tgt) if tgt else "?"), s))
+                vl.append((v["knee_rps"], "knee: %s %s req/s at p99 <= %s" % (NAME[s], C.fv(v["knee_rps"]),
+                                                                                C.fms(tgt) if tgt else "?"), s))
             st = v.get("status")
+            if "knee_rps" in v and not _r(v.get("knee_rps")):
+                st = "%s, no knee" % st
             notes.append("%s %s%s" % (NAME[s], escape(str(st)), (" (%s; run time: %s)" % (
                 escape(str(v.get("tag") or "re-derived")), escape(str(v.get("engine_status")))))
                 if v.get("engine_status") and v.get("engine_status") != st else ""))
@@ -234,7 +236,7 @@ def steps_xy(tid, pts_by, xlabel, ylabel, target=None, logx=False, logy=True, xc
             for i, p in enumerate(pts)]})
         for p in pts:
             prow.append([r, NAME.get(s, s), escape(str(p.get("label", ""))), C.fv(p["y"])])
-    hl = [(target, "target p99 %s ms" % C.fv(target), "tgt")] if _r(target) else []
+    hl = [(target, "target p99 %s" % C.fms(target), "tgt")] if _r(target) else []
     svg = C.xy(tid, series, "%s %s against %s" % (tid, ylabel, xlabel), xlabel, ylabel, logx=logx, logy=logy,
                hlines=hl, xcats=xcats)
     if not svg:
@@ -365,7 +367,7 @@ def hold(us) -> tuple:
             svg = C.xy("%s-%s-r%s-%s" % (u["test"], u["system"], u["round"], spec), series,
                        "%s %s round %s p99 per window" % (u["test"], NAME.get(u["system"]), u["round"]),
                        "window (index)", "p99 ms", logy=True,
-                       hlines=[(h.get("slo_p99_ms"), "target p99 %s ms" % C.fv(h["slo_p99_ms"]), "tgt")]
+                       hlines=[(h.get("slo_p99_ms"), "target p99 %s" % C.fms(h["slo_p99_ms"]), "tgt")]
                        if _r(h.get("slo_p99_ms")) else [])
             if svg:
                 out.append(C.wrap(svg, "%s round %s, hold of %s at its knee %s req/s: p99 per window (ms, log scale); "
@@ -406,10 +408,10 @@ def peak(us) -> tuple:
             if svg:
                 pk = p.get("peak") or {}
                 out.append(C.wrap(svg, "%s round %s, burst from %s: achieved (OK answers) against offered rate per "
-                                       "step; dotted: achieved = offered; outline: p99 over %s ms. Peak %s req/s; "
+                                       "step; dotted: achieved = offered; outline: p99 over %s. Peak %s req/s; "
                                        "stop: %s. Recovery after the burst is not recorded." % (
                                            NAME.get(u["system"]), u["round"], escape(str(p.get("start_from") or "-")),
-                                           C.fv(p["slo_p99_ms"]) if _r(p.get("slo_p99_ms")) else "-",
+                                           C.fms(p["slo_p99_ms"]) if _r(p.get("slo_p99_ms")) else "-",
                                            C.fv(pk["achieved_rps"]) if _r(pk.get("achieved_rps")) else "-",
                                            escape(str(p.get("stop") or "-"))), _sys_legend(),
                                   C.points_table(["step", "offered req/s", "achieved req/s", "p99 ms", "errors %"], prow)))

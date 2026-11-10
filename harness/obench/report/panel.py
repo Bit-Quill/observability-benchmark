@@ -53,7 +53,8 @@ background:var(--code);border:1px solid var(--border);border-radius:4px;padding:
 padding:6px 10px;cursor:pointer}.xptabs button[aria-selected=true]{color:var(--fg);border-bottom-color:var(--link);font-weight:600}
 .xpb{flex:1;overflow:auto;padding:10px 16px 40px}.xpb td{overflow-wrap:anywhere}.xpb .xe,.xpb .qp{margin:0;padding:0;border:0;background:none;display:block;
 position:static;width:auto}.xpb .xth{display:none}.xpb table tr:first-child th{top:0;background:var(--panel)}
-.js .qpanels>.qp:target{display:none}.xcp{float:right;margin:2px 0 -26px;position:relative;z-index:1;opacity:.85}
+.js .qpanels>.qp:target{display:none}.xcp{margin:0;padding:1px 8px;line-height:1.4;white-space:nowrap}.xcpr{display:flex;justify-content:flex-end;margin:4px 0 2px}
+.qlab.qlabc{display:flex;justify-content:space-between;align-items:flex-end;gap:8px;margin-bottom:3px}
 @media (min-width:1280px){body.xp-open{margin-right:var(--pw)}}
 @media (max-width:899px){.xpanel{width:100vw;border-left:0}.tb .lg,.tb .tbh{display:none}nav.toc{display:none}
 main{padding:8px 14px 48px}.tb{padding:0 10px}}
@@ -94,7 +95,9 @@ function show(id){
   sel(tabs.filter(function(t){return t.getAttribute("data-tab")===pref[kind]})[0]||tabs[0]);TB.hidden=false
  }else TB.hidden=true;
  each(c.querySelectorAll("pre"),function(p){var b=d.createElement("button");b.type="button";b.className="xcp";b.textContent="Copy";
-  b.setAttribute("aria-label","Copy this text");b.addEventListener("click",function(){copy(p.textContent,b)});p.parentNode.insertBefore(b,p)});
+  b.setAttribute("aria-label","Copy this text");b.addEventListener("click",function(){copy(p.textContent,b)});
+  var lab=p.previousElementSibling;if(lab&&lab.classList.contains("qlab")){lab.classList.add("qlabc");lab.appendChild(b)}
+  else{var r=d.createElement("div");r.className="xcpr";r.appendChild(b);p.parentNode.insertBefore(r,p)}});
  var hm=e.getAttribute("data-home");btn("home").hidden=!(hm&&d.getElementById(hm));
  P.setAttribute("data-cur",id);P.hidden=false;d.body.classList.add("xp-open");B.scrollTop=0;upd();return true}
 function upd(){btn("back").disabled=k<1;btn("fwd").disabled=k>=st.length-1}
