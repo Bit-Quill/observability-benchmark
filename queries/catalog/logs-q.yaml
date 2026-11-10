@@ -60,8 +60,8 @@ queries:
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | where match_phrase(body, 'logtype=ws:access') | stats count() as requests
     clickhouse_sql: |
       SELECT count() AS requests FROM otel_logs
-      WHERE ${t_ch} AND positionCaseInsensitive(Body, 'logtype=ws:access') > 0
-    equivalence: {rule: exact, note: "phrase vs substring agree on the generated bodies (data-generation.md 3.3, invariant I-2)"}
+      WHERE ${t_ch} AND hasPhrase(lower(Body), 'logtype=ws:access')
+    equivalence: {rule: exact, note: "match_phrase and hasPhrase on lower(Body) (text index as a hint, each row checked, D-88) both match the tokens logtype ws access adjacent and in order; phrase vs substring agree on the generated bodies (data-generation.md 3.3, invariant I-2)"}
 
   - id: QA3
     group: dashboard
@@ -207,7 +207,7 @@ queries:
       SELECT count() AS total, countIf(positionCaseInsensitive(Body, '"level":"error"') > 0) AS errors,
              K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, errors * 100.0 / total AS error_rate
       FROM otel_logs WHERE ${t_ch} GROUP BY K8sNamespaceName ORDER BY error_rate DESC LIMIT 20
-    equivalence: {rule: exact_set_keys, metrics: {total: exact, errors: exact, error_rate: float}, note: "fewer than 20 namespaces, so no cut-off; invariant I-3"}
+    equivalence: {rule: exact_set_keys, metrics: {total: exact, errors: exact, error_rate: float}, note: "fewer than 20 namespaces, so no cut-off; invariant I-3. The phrase is counted inside countIf over every row of the window, which no index can narrow, so this text is unchanged by D-88"}
 
   - id: QA12
     group: alerting
@@ -261,8 +261,8 @@ queries:
     ppl: |
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | where match_phrase(body, 'logtype=ws:access') | head 50
     clickhouse_sql: |
-      SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND positionCaseInsensitive(Body, 'logtype=ws:access') > 0 LIMIT 50
-    equivalence: {rule: any_n, n: 50}
+      SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND hasPhrase(lower(Body), 'logtype=ws:access') LIMIT 50
+    equivalence: {rule: any_n, n: 50, note: "phrase predicate as in QA2 (D-88)"}
 
   - id: QB4
     group: investigation
@@ -349,7 +349,7 @@ queries:
       FROM otel_logs
       WHERE ClusterRegion LIKE 'us-east-%' AND ${t_ch} AND extract(Body, 'logtype=([^\\s]+)') ILIKE 'ws:access'
       GROUP BY httpstatus, `span(\`@timestamp\`,1m)`
-    equivalence: {rule: exact_set, note: "uri and user_agent are extracted but unused in the PPL text; the ClickHouse text omits them; whether OS-OPT prunes them is read from the archived explain plan"}
+    equivalence: {rule: exact_set, note: "uri and user_agent are extracted but unused in the PPL text; the ClickHouse text omits them; whether OS-OPT prunes them is read from the archived explain plan. The filter is on a value extracted from Body (PPL rex), which the text index on lower(Body) cannot answer, so this text is unchanged by D-88"}
 
   - id: QB10
     group: investigation
@@ -363,8 +363,8 @@ queries:
       source = ${os_qlogs} attributes.cluster.region='us-east-1' | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | where match_phrase(body, 'logtype=ws:access') | rex field=body "http_status=(?<httpstatus>\d+)" | rex field=body "uri=\"(?<uri>[^\"]+)\"" | rex field=body "user_agent=\"(?<useragent>[^\"]+)\"" | rex field=body "true_client_ip=(?<trueclientip>[^\s]+)" | stats dc(trueclientip) as unique_users
     clickhouse_sql: |
       SELECT uniq(extract(Body, 'true_client_ip=([^\\s]+)')) AS unique_users FROM otel_logs
-      WHERE ClusterRegion = 'us-east-1' AND ${t_ch} AND positionCaseInsensitive(Body, 'logtype=ws:access') > 0
-    equivalence: {rule: distinct}
+      WHERE ClusterRegion = 'us-east-1' AND ${t_ch} AND hasPhrase(lower(Body), 'logtype=ws:access')
+    equivalence: {rule: distinct, note: "phrase predicate as in QA2 (D-88)"}
 
   - id: QB11
     group: investigation
@@ -445,5 +445,5 @@ queries:
       source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and like(body, '%error%') | stats count() by `resource.attributes.service.name`
     clickhouse_sql: |
       SELECT count() AS `count()`, ServiceName AS `resource.attributes.service.name` FROM otel_logs
-      WHERE ${t_ch} AND Body ILIKE '%error%' GROUP BY ServiceName
-    equivalence: {rule: exact_set, note: "PPL like() is case-insensitive on OS-OPT, so ClickHouse uses ILIKE"}
+      WHERE ${t_ch} AND lower(Body) LIKE '%error%' GROUP BY ServiceName
+    equivalence: {rule: exact_set, note: "PPL like() is case-insensitive on OS-OPT, so ClickHouse matches the lowercase pattern against lower(Body), answered by the text index dictionary scan (D-88); the same rows as Body ILIKE (the pattern has no k, the one ASCII letter ILIKE also matches from a non-ASCII character)"}

@@ -69,3 +69,4 @@ all three fields.
 | G-16 | a reboot really empties the caches (needed for TC-SER-03) |
 | G-17 | the generator's invariants hold on the loaded data |
 | G-18 | the suite Q texts are the pinned source |
+| G-19 | ClickHouse full-text queries are answered by the text index, not a full scan |
