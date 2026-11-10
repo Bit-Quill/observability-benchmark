@@ -11,7 +11,8 @@ Faults can be injected through env["fake"] (see FAULT KEYS below). Every number 
 query_id convention (set by the core, parsed here): "<unit>:<qid>:<purpose>:<literal_key>:<n>".
 
 FAULT KEYS in env["fake"]: fail: {"<qid>@<system>": "error"|"timeout"|"rejected"}, mismatch: ["<qid>@<system>"],
-explain_fail: ["<qid>@<system>"], qualify_fail: ["TC-ENV-01", "G-16", ...], latency_scale: {"os": 1.0, "ch": 1.0}.
+explain_fail: ["<qid>@<system>"], qualify_fail: ["TC-ENV-01", "G-16", ...], latency_scale: {"os": 1.0, "ch": 1.0},
+text_index_unused: true (the G-19 index analysis shows no use of idx_lower_body).
 """
 from __future__ import annotations
 
@@ -305,8 +306,15 @@ class FakeBackend:
         return Result(status="ok", t_start_ns=t0, t_end_ns=t0 + int(ms * 1e6), columns=[], rows=[], n_rows=0,
                       n_bytes=0, http_status=200)
 
-    def explain(self, text):
+    def explain(self, text, options=""):
         t0 = self.clock.now_ns()
+        if options:                       # G-19: a synthetic index analysis; fault key `text_index_unused`
+            plan = "Expression\n  ReadFromMergeTree\n    Indexes:\n      Skip\n        Name: idx_lower_body"
+            if "lower(Body)" in text and not self.cfg.get("text_index_unused"):
+                plan = "Filter column: __text_index_idx_lower_body_synthetic\n" + plan
+            return Result(status="ok", t_start_ns=t0, t_end_ns=t0 + 2_000_000, columns=["explain"],
+                          rows=[[ln] for ln in plan.split("\n")], n_rows=plan.count("\n") + 1, n_bytes=len(plan),
+                          http_status=200)
         m = re.search(r"--qid:(\S+)", text)
         bad = set(self.cfg.get("explain_fail") or [])
         hit = any(("%s@%s" % (b.split("@")[0], self.system)) == b and b.split("@")[0] in text for b in bad)

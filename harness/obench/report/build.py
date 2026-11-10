@@ -13,6 +13,7 @@ import statistics
 from html import escape
 
 from .. import rules, stats
+from . import chlayout
 from ..rundir import write_json
 from .html import CSS, NAME, SYS, bar_chart, fmt, hbars, line_chart, ratio_chart, status_span, strip, table
 from .model import RunModel
@@ -210,10 +211,13 @@ class Report:
         self.data.update(cmp=cmp_, hot=hot, med=med, suites=suites, overall=overall, scored=scored, aa=aa,
                          warm=warm, ids=ids)
         rows = []
+        prev = chlayout.previous(m.lock)
         for q in ids:
             e = cmp_.get(q)
             qq = self.cat.queries.get(q)
-            rows.append(['<a href="#q-%s">%s</a>' % (q, q), escape(qq.title if qq else q), fmt(med[q]["os"]),
+            lab = chlayout.label(q) if prev else None
+            rows.append(['<a href="#q-%s">%s</a>' % (q, q), escape(qq.title if qq else q) + (
+                ' <span class="note">(CH: %s)</span>' % escape(lab) if lab else ""), fmt(med[q]["os"]),
                          fmt(med[q]["ch"]), "%.2f [%.2f, %.2f]" % (e["ratio"], e["lo"], e["hi"]) if e else "n/a",
                          escape(self._reading(e)) if e else "n/a",
                          "scored" if scored is None or q in scored else status_span("excluded")])
@@ -363,7 +367,9 @@ class Report:
                     st_rows.append([NAME[s], r, t, v.get("bytes"), fmt(v.get("bytes_per_row")),
                                     fmt(v.get("ratio_vs_parquet"), 2), fmt(v.get("ratio_vs_raw_json"), 2)])
         if rows or st_rows:
-            self.add("ingest", "Ingest (TC-ING-01) and storage (TC-STO-01)", hbars(bars, "rows/s")
+            lab = ('<p class="note">CH ingest and storage: %s.</p>' % escape(chlayout.load_label())
+                   if chlayout.previous(m.lock) else "")
+            self.add("ingest", "Ingest (TC-ING-01) and storage (TC-STO-01)", lab + hbars(bars, "rows/s")
                      + table(["system", "round", "target", "rows", "rows/s", "MB/s", "queryable s", "settled s",
                               "errors", "429", "G-03"], rows)
                      + "<h3>Storage</h3>" + table(["system", "round", "target", "bytes", "bytes/row", "vs Parquet",
@@ -655,7 +661,9 @@ class Report:
                  "<h3>Throughput tests ramp until saturation (D-77)</h3><p>%s</p>"
                  "<h3>Knee search, hold and peak (D-79)</h3><p>%s</p>"
                  "<h3>Knee target of the M-Q sweep (D-80)</h3><p>%s</p>"
-                 % (escape(G06_TEXT), escape(D77_TEXT), escape(D79_TEXT), escape(D80_TEXT)) + "".join(out))
+                 % (escape(G06_TEXT), escape(D77_TEXT), escape(D79_TEXT), escape(D80_TEXT))
+                 + ("<h3>Previous CH layout (%s)</h3><p>%s</p>" % (chlayout.DECISION, escape(chlayout.NOTE))
+                    if chlayout.previous(m.lock) else "") + "".join(out))
 
     def d80_rows(self, tid=None) -> list:
         """[test, system, round, knee target, knee req/s, knee step, first saturated step, secondary reading] of every
@@ -763,6 +771,10 @@ class Report:
             for k, v in (qq.macros or {}).items():
                 ch = ch.replace("${%s}" % k, v)
             texts += "<h4>ClickHouse SQL (CH)</h4><pre>%s</pre>" % escape(ch)
+            lab = chlayout.label(q) if chlayout.previous(self.m.lock) else None
+            if lab:
+                texts += ("<p class=\"note\">CH results of this run: %s. The predicate that ran: <code>%s</code>.</p>"
+                          % (escape(lab), escape(chlayout.PREVIOUS[q])))
             warm = self.data.get("warm", {}).get(q, {})
             self.panels.append(
                 '<section class="qp" id="q-%s"><a class="close" href="#queries">close &#x2715;</a><h3>%s: %s</h3><dl>'
@@ -918,5 +930,8 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=()) -> str:
                                                   "overall": r.data.get("overall"), "sweeps": r.data.get("sweeps"),
                                                   "invalid_units": r.data.get("invalid_units"),
                                                   "synthetic": m.synthetic,
+                                                  "ch_layout": {"previous": chlayout.previous(m.lock), "labels": {
+                                                      q: chlayout.label(q) for q in cmp_ if chlayout.label(q)}}
+                                                  if chlayout.previous(m.lock) else {"previous": False},
                                                   "origins": m.origins or None}, known))
     return p

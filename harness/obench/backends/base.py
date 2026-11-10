@@ -44,7 +44,7 @@ class Backend(Protocol):
 
     def noop(self) -> Result: ...    # TC-CAL-01: OS signed GET /, CH SELECT 1
 
-    def explain(self, text: str) -> Result: ...  # parse check: OS _plugins/_ppl/_explain, CH EXPLAIN
+    def explain(self, text: str) -> Result: ...  # parse check: OS _plugins/_ppl/_explain, CH EXPLAIN [options]
 
 
 @runtime_checkable

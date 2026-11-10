@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Gate evaluators G-01..G-18 (test-plan section 11). Each reads the files of one unit attempt (and, where the gate
+"""Gate evaluators G-01..G-19 (test-plan section 11). Each reads the files of one unit attempt (and, where the gate
 is run-level, the run directory) and returns {"gate", "status": pass|fail|warn|n/a, "blocking", "detail",
 "evidence"}. Evidence files are written by the conductor's unit hooks and by the executors; the evaluators never
 talk to an engine."""
@@ -22,7 +22,8 @@ TITLES = {"G-01": "Versions as pinned", "G-02": "Answers", "G-03": "Row identity
           "G-05": "Host parity (CH)", "G-06": "Client not saturated", "G-07": "Errors", "G-08": "No restart",
           "G-09": "Raw data archived", "G-10": "Telemetry present", "G-11": "GA only (CH)",
           "G-12": "Raw data outside git", "G-13": "Result size", "G-14": "OS-OPT settings",
-          "G-15": "Template re-test", "G-16": "Cold state", "G-17": "Data invariants", "G-18": "Suite Q source"}
+          "G-15": "Template re-test", "G-16": "Cold state", "G-17": "Data invariants", "G-18": "Suite Q source",
+          "G-19": "Text index used (CH)"}
 
 
 def g(gate, status, detail="", evidence=None, **kw):
@@ -380,6 +381,7 @@ EVALUATORS = [
     ("G-08", g08), ("G-09", g09), ("G-10", g10), ("G-11", compat_gate("G-11", "g11.json")), ("G-12", g12),
     ("G-13", g13), ("G-14", g14), ("G-15", compat_gate("G-15", "template-retest.json")),
     ("G-16", compat_gate("G-16", "g16-cold.json")), ("G-17", g17), ("G-18", compat_gate("G-18", "g18.json")),
+    ("G-19", lambda ad, man, run: _hook_gate("G-19", ad, "compat/g19-text-index.json")),   # D-88, written by textidx
 ]
 
 
