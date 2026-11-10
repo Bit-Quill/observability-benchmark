@@ -3,8 +3,8 @@
 
 Output keys follow queries/catalog/params.yaml (`source: pools.json#<key>`). Full-text terms and phrases are kept only
 if every row ClickHouse matches also has the term bounded by characters both tokenizers split on (no letters, digits,
-`_ . : '` next to it), so OpenSearch `match`/`match_phrase` and ClickHouse token/substring functions select the same
-rows. Each element is listed with its row count. Ties are broken by value, so the same load gives the same pools.
+`_ . : '` next to it), so OpenSearch `match`/`match_phrase` and the catalog's ClickHouse predicates (`hasToken` /
+`hasPhrase` on `lower(Body)`, D-88) select the same rows. Each element is listed with its row count. Ties are broken by value, so the same load gives the same pools.
 """
 from __future__ import annotations
 
@@ -34,8 +34,9 @@ def _clean_counts(run, cands, kind):
     """-> {cand: (ch_rows, bounded_rows)} in one scan."""
     exprs = []
     for i, c in enumerate(cands):
-        m = (f"hasTokenCaseInsensitive(Body, '{_q(c)}')" if kind == "term"
-             else f"positionCaseInsensitive(Body, '{_q(c)}') > 0")
+        # the catalog's own predicates (D-88): a term or phrase on lower(Body), the text index expression
+        m = (f"hasToken(lower(Body), lower('{_q(c)}'))" if kind == "term"
+             else f"hasPhrase(lower(Body), lower('{_q(c)}'))")
         exprs.append(f"countIf({m}) AS a{i}")
         exprs.append(f"countIf(match(lower(Body), '(^|{BOUND}){_q(c)}({BOUND}|$)')) AS b{i}")
     row = run(f"SELECT {', '.join(exprs)} FROM otel_logs")[0]

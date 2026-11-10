@@ -202,7 +202,7 @@ promoted columns, so no query groups on a `flat_object` sub-field.
 | `service_name`, `service_version`, `host_name`, `k8s_namespace_name` | string | `keyword` (`low_cardinality`) | `LowCardinality(String)` columns |
 | `k8s_pod_name`, `session_id`, `user_id` | string | `keyword` | `K8sPodName LowCardinality(String)`, `SessionId`, `UserId String` |
 | `cluster_region`, `logtype`, `http_status` | string | `keyword` (`low_cardinality`) | `ClusterRegion`, `LogType`, `HttpStatus LowCardinality(String)` |
-| `body` | string | `text` (stored) | `Body String`, `tokenbf_v1` skip index |
+| `body` | string | `text` (stored) | `Body String`, text index on `lower(Body)` (D-88) |
 | `scope_name`, `scope_version` | string | `keyword` | `ScopeName String`, `ScopeVersion LowCardinality(String)` |
 | `resource_attributes`, `log_attributes` | map<string,string> | `flat_object` | `Map(LowCardinality(String), String)` |
 
