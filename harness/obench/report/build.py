@@ -12,6 +12,7 @@ import os
 import statistics
 from html import escape
 
+from .. import gates as gates_mod
 from .. import rules, stats
 from . import chlayout
 from ..rundir import write_json
@@ -83,6 +84,13 @@ G06_TEXT = ("G-06 (client not saturated) checks every open-loop step up to the r
             "in the saturation verdict. The latency of every step is still measured from the scheduled time, so the "
             "slot wait stays in the reported p99. G-06 still fails when the driver's own lag or the client CPU is "
             "over its limit, cap full or not.")
+
+
+CONN_TEXT = ("Each driver process keeps one pooled connection per in-flight slot and node, so a request opens a new "
+             "connection (TCP connect and TLS handshake) only while the pool is warming up or after the server "
+             "closed an idle connection. Per step: the measured requests (warm-up excluded) that opened a connection "
+             "and the connect time of those requests; the connect time is part of their latency. TC-CAL-01 measures "
+             "the handshake cost per system (no-op on a new connection).")
 
 
 def bp_note(sat: dict | None) -> str:
@@ -701,13 +709,22 @@ class Report:
 
     def _test_panel(self, tid, typ):
         m = self.m
-        rows, bp, rr = [], [], []
+        rows, bp, rr, cn, cn_none = [], [], [], [], []
         d80 = self.d80_rows(tid)
         for u, d in sorted(m.units.items()):
             if d["manifest"].get("test") != tid:
                 continue
             res = d["result"] or {}
             sy = d["manifest"].get("system")
+            if d["manifest"].get("type") in gates_mod.OPEN_LOOP and d.get("dir"):
+                from .. import connstats
+                if connstats.has_telemetry(d["dir"]):
+                    src, steps = connstats.unit_steps(d["dir"], sy)
+                    for st, v in sorted(steps.items()):
+                        cn.append([u, escape(st), v["requests"], v["new"], fmt(v["new_pct"], 2),
+                                   fmt(v.get("connect_p50_ms"), 2), fmt(v.get("connect_p99_ms"), 2)])
+                else:
+                    cn_none.append(u)
             if typ in ("sweep", "saturation_probe", "sweep_ingest", "peak"):
                 if isinstance(res.get("steps"), list) and res.get("steps"):
                     rr.append(ramp_rows(tid, sy, "", res))
@@ -743,7 +760,12 @@ class Report:
                         'backpressure, kept as saturation evidence.</p>' + table(
                             ["unit", "step", "rule", "cap", "max in flight", "slot wait p50 ms", "slot wait p95 ms",
                              "slot wait p99 ms", "% waited", "client lag p99 ms (judged)",
-                             "request lag p99 ms (incl. slot wait)", "G-06"], bp)) if bp else "")))
+                             "request lag p99 ms (incl. slot wait)", "G-06"], bp)) if bp else "")
+                    + (('<h4>New connections per step (beside G-06, not a gate)</h4><p class="note">%s</p>'
+                        % escape(CONN_TEXT) + (table(["unit", "step", "measured requests", "opened a connection",
+                                                      "% opened", "connect p50 ms", "connect p99 ms"], cn) if cn else "")
+                        + ('<p class="note">Not recorded for %s: these records predate the connection telemetry.</p>'
+                           % escape(", ".join(cn_none)) if cn_none else "")) if cn or cn_none else "")))
 
     def query_panels(self):
         cmp_, hot, med = self.data.get("cmp", {}), self.data.get("hot", {}), self.data.get("med", {})

@@ -306,6 +306,15 @@ class FakeBackend:
         return Result(status="ok", t_start_ns=t0, t_end_ns=t0 + int(ms * 1e6), columns=[], rows=[], n_rows=0,
                       n_bytes=0, http_status=200)
 
+    def fresh_noop(self):
+        """TC-CAL-01 on a new connection: the no-op plus a synthetic handshake (TCP + TLS)."""
+        r = self.noop()
+        hs = _rng("handshake", self.system, self._n).uniform(1.5, 3.0) * (1.4 if self.system == "os" else 1.0)
+        self.clock.sleep(hs / 1000)
+        r.t_end_ns += int(hs * 1e6)
+        r.new_conn, r.connect_ms = True, round(hs, 3)
+        return r
+
     def explain(self, text, options=""):
         t0 = self.clock.now_ns()
         if options:                       # G-19: a synthetic index analysis; fault key `text_index_unused`

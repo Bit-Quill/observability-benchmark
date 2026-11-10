@@ -466,8 +466,8 @@ class Explainer:
             for k in todo:
                 done.add(k)
                 html[k] = self.entry(k)
-        order = {"group": 0, "suite": 1, "test": 2, "query": 3, "mix": 4, "gate": 5, "decision": 6, "rule": 7,
-                 "rotation": 8, "unit": 9}
+        order = {"group": 0, "suite": 1, "layout": 1, "test": 2, "query": 3, "mix": 4, "gate": 5, "decision": 6,
+                 "rule": 7, "rotation": 8, "unit": 9}
         gi = {"grp:" + g[0]: i for i, g in enumerate(GROUPS)}
         si = {"suite:" + s: i for i, s in enumerate(SUITES)}
         keys = sorted(html, key=lambda k: (order.get(self.kind(k), 10), gi.get(k, si.get(k, 0)), _natural(k)))
@@ -481,6 +481,8 @@ class Explainer:
         for p in ("group", "suite", "unit"):
             if key.startswith({"group": "grp"}.get(p, p) + ":"):
                 return p
+        if key.startswith("layout:"):
+            return "layout"
         if key == "rotation":
             return "rotation"
         return self.keys.get(key, "other")
@@ -491,6 +493,7 @@ class Explainer:
         k = self.kind(key)
         return {"test": "test-" + key, "query": "qrow-" + key, "group": "grp-" + key.split(":", 1)[-1],
                 "suite": "across", "gate": "gates", "decision": "note-" + key, "unit": "validity-matrix",
+                "layout": "across",
                 "mix": "mmix" if key == "M-MIX" else "grp-throughput"}.get(k)
 
     def _wrap(self, key, title, kind_line, parts):
@@ -513,7 +516,7 @@ class Explainer:
         k = self.kind(key)
         fn = {"group": self.e_group, "suite": self.e_suite, "test": self.e_test, "query": self.e_query,
               "mix": self.e_mix, "gate": self.e_gate, "decision": self.e_decision, "rule": self.e_rule,
-              "rotation": self.e_rotation, "unit": self.e_unit}.get(k)
+              "rotation": self.e_rotation, "unit": self.e_unit, "layout": self.e_layout}.get(k)
         return fn(key) if fn else self._wrap(key, escape(key), "unknown id", "")
 
     # ---- units of the report
@@ -1239,6 +1242,11 @@ class Explainer:
                     if units else "No unit of this report was re-derived by it."))
         return self._wrap(r, "%s: offline re-derivation of the D-77 verdict" % escape(r), "rule", body)
 
+    # ---- layout
+    def e_layout(self, key):
+        return self._wrap(key, "Suite Q layouts", "test plan sections 3.1 and 3.2", "<p>%s</p>" % self.text(
+            escape(QLAYOUT_TEXT)))
+
     # ---- rotation
     def e_rotation(self, key):
         rot = self.params.get("rotation") or {}
@@ -1281,8 +1289,10 @@ class Explainer:
                      self.better("merged|suites|%s|geomean" % su, None, "p50_ms")]
                     for su in sorted(mg["suites"], key=lambda x: (SUITES.index(x) if x in SUITES else 9, x))]
             cards.append('<div class="gc"><div class="gl">Hot latency per suite</div>%s<div class="gd">S logs (SRE), '
-                         'A spans (APM), L long range (analyst), Q both targets.</div></div>' % _t(
-                             ["", "OS-OPT/CH", "comparison"], rows, num=(1,)))
+                         'A spans (APM), L long range (analyst), Q both targets. Suite Q runs on unequal layouts: '
+                         'OS-OPT on the query set\'s own mapping, CH on its sorted otel_logs table (%s).</div></div>' % (
+                             _t(["", "OS-OPT/CH", "comparison"], rows, num=(1,)),
+                             self.trig("layout:Q", "why the layouts differ")))
         if pt.get("TC-ING-01") or pt.get("TC-STO-01"):
             cards.append('<div class="gc wide"><div class="gl">Ingest and storage</div>%s<div class="gd">Bulk load of the '
                          'same files (%s), stored size after load (%s).</div></div>' % (
@@ -1290,8 +1300,10 @@ class Explainer:
         sw = pt.get("sweeps") or {}
         if sw:
             cards.append('<div class="gc wide"><div class="gl">Throughput: knee per mix (highest rate whose p99 meets '
-                         'the target)</div>%s<div class="gd">Geomean over rounds; open-loop rate sweeps. %s</div></div>'
-                         % (self._knee_table(), self.trig("grp:throughput", "Throughput group")))
+                         'the target)</div>%s<div class="gd">Geomean over rounds; open-loop rate sweeps. %s. M-Q (suite Q '
+                         'queries) runs on unequal layouts (%s).</div></div>'
+                         % (self._knee_table(), self.trig("grp:throughput", "Throughput group"),
+                            self.trig("layout:Q", "why the layouts differ")))
         cost = tests.get("cost") or {}
         if cost:
             cards.append('<div class="gc wide"><div class="gl">Cost per round and price-performance</div>%s</div>'
@@ -1323,6 +1335,16 @@ class Explainer:
         out.append('<div class="cards">%s</div>' % "".join(cards))
         out.append(HOWTO)
         return '<div class="glance">%s</div>' % "".join(out)
+
+
+QLAYOUT_TEXT = ("Suite Q does not run on equal layouts. OS-OPT serves it from obench-qlogs, the mapping the suite's "
+                "query set specifies, as written, plus row_id (D-38): no index sort and no low_cardinality field. CH "
+                "serves it from the same otel_logs table as suites S, A and L: sorted by service and time "
+                "(ORDER BY ServiceName, toDateTime(Timestamp), Timestamp), with LowCardinality columns. Suite Q "
+                "results therefore compare OS-OPT on the layout the query set specifies with CH on its exporter "
+                "layout, for the serial suite Q queries and for the M-Q mix (TC-CON-04, its hold and peak). Applying "
+                "the AWS template settings (index sort, low_cardinality) to obench-qlogs is a T1 option. Suites S, A "
+                "and L sort by service and time on both sides.")
 
 
 HOWTO = ('<details class="howto" id="howto"><summary>How to read this report</summary><dl>'

@@ -30,6 +30,7 @@ REQ_SCHEMA = pa.schema([
     ("latency_ms", pa.float64()), ("latency_corr_ms", pa.float64()), ("status", pa.string()),
     ("http_status", pa.int32()), ("n_rows", pa.int64()), ("n_bytes", pa.int64()), ("error", pa.string()),
     ("server_query_id", pa.string()), ("client", pa.string()),
+    ("new_conn", pa.bool_()), ("connect_ms", pa.float64()),     # connection opened by the request, connect time
 ])
 
 
@@ -192,7 +193,8 @@ class Requests:
             "t_end_ns": int(res.t_end_ns), "latency_ms": (res.t_end_ns - res.t_start_ns) / 1e6,
             "latency_corr_ms": corr, "status": res.status, "http_status": res.http_status, "n_rows": int(res.n_rows),
             "n_bytes": int(res.n_bytes), "error": (res.error or None) and str(res.error)[:500],
-            "server_query_id": res.server_query_id, "client": self.client})
+            "server_query_id": res.server_query_id, "client": self.client,
+            "new_conn": getattr(res, "new_conn", None), "connect_ms": getattr(res, "connect_ms", None)})
         if self.spill_dir and len(self._mem) >= self.spill_rows:
             self._spill()
 

@@ -1,8 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
-"""TC-ING-01 bulk ingest (and load prerequisites) with the G-03 identity check; TC-STO-01 storage."""
+"""TC-ING-01 bulk ingest (and load prerequisites) with the G-03 identity check; TC-STO-01 storage.
+
+Per target, two times from the last acknowledged write of the load:
+  time to queryable  the first moment the engine's row count equals the manifest. OS-OPT is polled before the
+                     harness's forced `_refresh` (which would hide the natural refresh), every QUERYABLE_POLL_S for
+                     up to QUERYABLE_MAX_S; the forced refresh follows, so later tests start from the same state.
+                     ClickHouse inserts are synchronous: its first count already equals the manifest.
+  time to settled    the first of two consecutive polls with no merge running on the target and the same segment
+                     (OS-OPT, index stats) or active part (ClickHouse, `system.parts` of the local tables on every
+                     node) count. Measured by the conductor in a background thread (start_settle_watch) every
+                     SETTLE_POLL_S, during the wait for background merges that G-04 does before the next unit, for at
+                     most the G-04 settle limit; it never delays a unit. A target not settled by then is recorded as
+                     "not settled after N s".
+"""
 from __future__ import annotations
 
 import os
+import threading
+import time
 
 from .. import backends
 from ..context import dataset, files_for
@@ -10,6 +25,183 @@ from ..rundir import write_json
 
 SIGNAL = {"logs": "logs", "qlogs": "logs", "spans": "spans"}
 DEFAULT_TARGETS = {"os": ["logs", "spans", "qlogs"], "ch": ["logs", "spans"]}
+
+
+QUERYABLE_POLL_S = 1.0
+QUERYABLE_MAX_S = 120.0
+SETTLE_POLL_S = 5.0          # the cadence of the G-04 settle wait (obench.qualify.hooks)
+SETTLE_MAX_S = 600.0         # the G-04 settle limit (env `health_settle_s`)
+
+
+def wait_queryable(counts, want: dict, t_ack: dict, *, clock=time.time, sleep=time.sleep,
+                   poll_s: float = QUERYABLE_POLL_S, max_s: float = QUERYABLE_MAX_S) -> dict:
+    """Poll `counts(targets) -> {target: rows or None}` until every target's count equals want[target].
+    -> {target: {"time_to_queryable_s": s from t_ack[target]} or {"queryable": False, "note": ...}}."""
+    out, todo = {}, [t for t in want]
+    t0 = clock()
+    polls = 0
+    while todo:
+        got = counts(list(todo))
+        polls += 1
+        now = clock()
+        for t in list(todo):
+            if got.get(t) is not None and int(got[t]) == int(want[t]):
+                out[t] = {"time_to_queryable_s": round(max(0.0, now - t_ack[t]), 3), "queryable_polls": polls}
+                todo.remove(t)
+        if not todo:
+            break
+        if now - t0 >= max_s:
+            for t in todo:
+                out[t] = {"queryable": False, "time_to_queryable_s": None, "last_count": got.get(t),
+                          "note": "not queryable after %.0f s without a forced refresh" % (now - t_ack[t])}
+            break
+        sleep(poll_s)
+    return out
+
+
+def watch_settled(read, targets: list, t_ack: dict, *, clock=time.time, sleep=time.sleep,
+                  poll_s: float = SETTLE_POLL_S, max_s: float = SETTLE_MAX_S, stop=None) -> dict:
+    """Poll `read(targets) -> {target: (merges running, segments or parts)}`; a target is settled at the first of
+    two consecutive polls with 0 merges and the same count. -> {target: {"time_to_settled_s", "segments"} or
+    {"settled": False, "note": "not settled after N s"}}."""
+    out, prev = {}, {}
+    todo = list(targets)
+    t0 = clock()
+    while todo:
+        now = clock()
+        try:
+            got = read(list(todo))
+        except Exception as e:  # noqa: BLE001  a failed reading ends the watch for the remaining targets
+            for t in todo:
+                out[t] = {"settled": False, "time_to_settled_s": None,
+                          "note": "not measured: %s: %s" % (type(e).__name__, str(e)[:200])}
+            return out
+        for t in list(todo):
+            m, n = got.get(t) or (None, None)
+            quiet = m is not None and int(m) == 0
+            p = prev.get(t)
+            if quiet and p is not None and p[1] == 0 and p[2] == n:
+                out[t] = {"settled": True, "time_to_settled_s": round(max(0.0, p[0] - t_ack[t]), 3), "segments": n}
+                todo.remove(t)
+            prev[t] = (now, m, n)
+        if not todo or (stop is not None and stop.is_set()):
+            break
+        if now - t0 >= max_s:
+            break
+        sleep(poll_s)
+    for t in todo:
+        p = prev.get(t) or (clock(), None, None)
+        out[t] = {"settled": False, "time_to_settled_s": None, "merges": p[1], "segments": p[2],
+                  "note": "not settled after %.0f s" % (p[0] - t_ack[t])}
+    return out
+
+
+def _want(ds: dict, target: str):
+    c = ((ds.get("manifest") or {}).get("checksums") or {}).get(SIGNAL[target]) or {}
+    return c.get("count")
+
+
+def _os_index(env, target):
+    from ..env import names
+    return names(env)[{"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs"}[target]]
+
+
+def counts_reader(env: dict, system: str):
+    """-> counts(targets) -> {target: rows}: OS-OPT a PPL count (no refresh), ClickHouse count() of the table."""
+    if system == "os":
+        from ..backends.ppl import PplBackend
+        be = PplBackend(env)
+
+        def counts(ts):
+            out = {}
+            for t in ts:
+                r = be.execute("source=%s | stats count() as n" % _os_index(env, t), timeout_s=60,
+                               query_id="queryable-%s" % t)
+                out[t] = int(r.rows[0][0]) if r.ok and r.rows else None
+            return out
+        return counts
+    from ..backends.chhttp import ChHttp
+    from ..env import names
+    from ..loaders.ch_insert import TABLES
+    h, db = ChHttp(env), names(env)["ch_database"]
+
+    def counts(ts):
+        return {t: int(h.query("SELECT count() FROM %s.%s" % (db, TABLES[t][0]))["rows"][0][0]) for t in ts}
+    return counts
+
+
+def settle_reader(env: dict, system: str):
+    """-> read(targets) -> {target: (merges running, segments or active parts)}."""
+    if system == "os":
+        from ..backends.ppl import os_http
+        o = os_http(env)
+
+        def read(ts):
+            out = {}
+            for t in ts:
+                code, j = o.json("GET", "/%s/_stats/merge,segments" % _os_index(env, t), timeout_s=60)
+                if code != 200:
+                    raise RuntimeError("index stats HTTP %s" % code)
+                tot = ((j.get("_all") or {}).get("total") or {})
+                out[t] = (int((tot.get("merges") or {}).get("current", 0)), int((tot.get("segments") or {}).get("count", 0)))
+            return out
+        return read
+    from ..backends.chhttp import ChHttp
+    from ..env import names
+    from ..loaders.ch_insert import TABLES
+    h, db = ChHttp(env), names(env)["ch_database"]
+
+    def read(ts):
+        out = {t: [0, 0] for t in ts}
+        for host in h.hosts:
+            for t in ts:
+                local = TABLES[t][0] + "_local"
+                r = h.query("SELECT (SELECT count() FROM system.merges WHERE database = '%s' AND table = '%s'), "
+                            "(SELECT count() FROM system.parts WHERE database = '%s' AND table = '%s' AND active)"
+                            % (db, local, db, local), host=host, timeout_s=60)
+                m, n = r["rows"][0]
+                out[t][0] += int(m)
+                out[t][1] += int(n)
+        return {t: tuple(v) for t, v in out.items()}
+    return read
+
+
+def queryable(env: dict, system: str, ds: dict, t_ack: dict) -> dict:
+    """Time to queryable of the loaded targets (before any forced refresh). Fake env: nothing measured here."""
+    want = {t: _want(ds, t) for t in t_ack if _want(ds, t) is not None}
+    if not want:
+        return {}
+    return wait_queryable(counts_reader(env, system), want, t_ack,
+                          max_s=float((env.get("loader") or {}).get("queryable_max_s", QUERYABLE_MAX_S)))
+
+
+def start_settle_watch(env: dict, system: str, ad: str, result: dict):
+    """Conductor, after a load unit: watch every loaded target until it settles (background thread; it writes
+    settle.json and the time_to_settled_s of each target into the unit's result.json). -> the thread or None."""
+    from ..rundir import read_json
+    tg = (result or {}).get("targets") or {}
+    t_ack = {t: v["last_ack_wall"] for t, v in tg.items() if isinstance(v, dict) and v.get("last_ack_wall")}
+    if not t_ack or env.get("kind") == "fake" or system not in ("os", "ch"):
+        return None
+    max_s = float(env.get("health_settle_s", SETTLE_MAX_S))
+
+    def go():
+        try:
+            r = watch_settled(settle_reader(env, system), list(t_ack), t_ack, max_s=max_s)
+        except Exception as e:  # noqa: BLE001  recorded, never fatal to the conductor
+            r = {t: {"settled": False, "time_to_settled_s": None, "note": "not measured: %s" % e} for t in t_ack}
+        write_json(os.path.join(ad, "settle.json"), {"system": system, "poll_s": SETTLE_POLL_S, "max_s": max_s,
+                                                     "targets": r})
+        res = read_json(os.path.join(ad, "result.json"), {}) or {}
+        for t, v in r.items():
+            if t in (res.get("targets") or {}):
+                res["targets"][t]["time_to_settled_s"] = v.get("time_to_settled_s")
+                if not v.get("settled"):
+                    res["targets"][t]["settled_note"] = v.get("note")
+        write_json(os.path.join(ad, "result.json"), res)
+    th = threading.Thread(target=go, daemon=True, name="settle-%s" % system)
+    th.start()
+    return th
 
 
 def identity_equal(manifest_checksums: dict, got: dict) -> tuple:
@@ -78,7 +270,7 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
                   "rejected": rej, "requests": len(mine), "concurrent": True, "conc": conc,
                   "bulk_mb": lp["bulk_mb"], "clients": res["clients"], "worker_rc": res["rc"],
                   "prebuilt": lp["path"] == "prebuilt",
-                  "load_path": {k: v for k, v in lp.items() if k != "prebuilt"}}
+                  "load_path": {k: v for k, v in lp.items() if k != "prebuilt"}, "_end": end}
     # every ambiguous request (no response, 5xx) and how it was resolved (D-69)
     for w in res["workers"]:
         for pf in w.get("per_file") or []:
@@ -89,11 +281,17 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
                 per[t].setdefault("ambiguous", []).extend(dict(a, file=pf.get("file")) for a in pf["ambiguous"])
     for t in targets:
         per[t]["ambiguous_requests"] = len(per[t].get("ambiguous") or [])
+        per[t]["last_ack_wall"] = per[t].pop("_end")          # wall time of the target's last acknowledged write
     if system == "os":
-        from ..backends.ppl import os_http
         from ..tuning import os_after_load
         for t in targets:
             os_after_load(env, nm[key[t]])          # T1 load candidates: e.g. refresh_interval back to its default
+    # time to queryable, before the forced refresh on OS-OPT
+    for t, v in queryable(env, system, ds, {t: per[t]["last_ack_wall"] for t in targets}).items():
+        per[t].update(v)
+    if system == "os":
+        from ..backends.ppl import os_http
+        for t in targets:
             os_http(env).json("POST", "/%s/_refresh" % nm[key[t]], timeout_s=600)
     with open(os.path.join(out_dir, "concurrent-load.json"), "w") as f:
         json.dump({"wall_s": wall, "targets": per, "setting": ls,
@@ -132,6 +330,9 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None) -> dict
             tdir = os.path.join(ctx.ad, "load", t)
             os.makedirs(tdir, exist_ok=True)
             st = loader.load(env, ds["manifest"], t, files, tdir)
+            st.setdefault("last_ack_wall", time.time())
+            if env.get("kind") != "fake" and ctx.system == "ch" and "time_to_queryable_s" not in st:
+                st.update(queryable(env, "ch", ds, {t: st["last_ack_wall"]}).get(t) or {})
             per[t] = st
         ident = loader.identity(env, t)
         _normalize_load_stats(st, ident)

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""TC-CAL-01 driver floor: no-op round trips and a cross-check of the driver's timing against an independent HTTP
-client on the same connection settings (optional backend method `independent_ms(text, timeout_s=, query_id=)`)."""
+"""TC-CAL-01 driver floor: no-op round trips on the pooled connection, no-op round trips that each open a new
+connection (a new session per request: TCP connect plus TLS handshake, `fresh_noops`, at least 20), and a cross-check
+of the driver's timing against an independent HTTP client on the same connection settings (optional backend method
+`independent_ms(text, timeout_s=, query_id=)`)."""
 from __future__ import annotations
 
 import statistics
@@ -19,6 +21,26 @@ def run(ctx) -> dict:
         if r.ok:
             lat.append(r.latency_ms)
     out = {"noop": stats.summary(lat), "noop_errors": int(p.get("noops", 1000)) - len(lat), "cross": {}}
+    fresh = getattr(be, "fresh_noop", None)
+    if fresh is not None:
+        n_fresh = max(20, int(p.get("fresh_noops", 50)))
+        fl, conn, opened = [], [], 0
+        for i in range(n_fresh):
+            r = fresh()
+            ctx.rq.add(r, qid="noop", query_id="noop-fresh:%d" % i, purpose="noop-fresh", i=i)
+            if r.ok:
+                fl.append(r.latency_ms)
+            if r.new_conn:
+                opened += 1
+                if r.connect_ms is not None:
+                    conn.append(r.connect_ms)
+        # the handshake cost per system: a request on a new connection minus one on a pooled connection
+        out["noop_fresh"] = stats.summary(fl)
+        out["noop_fresh_errors"] = n_fresh - len(fl)
+        out["noop_fresh_connect"] = stats.summary(conn)
+        out["noop_fresh_opened"] = opened
+        if fl and lat:
+            out["fresh_minus_pooled_p50_ms"] = statistics.median(fl) - statistics.median(lat)
     rc = ctx.rctx()
     tol_pct, tol_ms = float(p.get("agree_pct", 5)) / 100.0, float(p.get("agree_ms", 1))
     agree_all = True

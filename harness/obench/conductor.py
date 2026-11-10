@@ -75,6 +75,7 @@ class Conductor:
         self.lock = threading.Lock()
         self.hooks = dict(DEFAULT_HOOKS, **(plan.doc.get("unit_hooks") or {}))
         self.running = {}                    # unit -> {started, budget_s, step}: read by the progress writer
+        self.settle_watchers = []            # background time-to-settled watches of finished load units
 
     # ---------------------------------------------------------------- setup
     def clock(self, lane):
@@ -258,6 +259,16 @@ class Conductor:
                        requests=remote_n if host else rq.n_rows)
             write_json(os.path.join(ad, "manifest.json"), man)
             write_json(os.path.join(ad, "result.json"), result)
+        if step.test.type == "ingest" and status == "done" and isinstance(result, dict):
+            # time to settled: watched in the background while the next unit's G-04 waits for merges (never blocks)
+            from .drivers.ingest import start_settle_watch
+            try:
+                th = start_settle_watch(env, system, ad, result)
+            except Exception as e:  # noqa: BLE001  the unit stands; the reading is missing
+                th = None
+                result["settle_watch_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
+            if th is not None:
+                self.settle_watchers.append(th)
         gl = gates_mod.evaluate(ad, man, self.run.state())
         write_json(os.path.join(ad, "gates.json"), gl)
         blocking = gates_mod.blocking_failures(gl)
@@ -415,6 +426,8 @@ class Conductor:
         st["state"] = "reporting"
         st.pop("current", None)
         self.run.save_state(st)
+        for th in self.settle_watchers:          # bounded by the G-04 settle limit; finished long before in a round
+            th.join(timeout=float(self.env.get("health_settle_s", 600)) + 120)
         if report:
             from .report import build as report_build
             st["state"] = "reported"          # the report states the run as complete; archiving follows

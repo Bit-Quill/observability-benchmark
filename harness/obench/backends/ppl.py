@@ -12,6 +12,7 @@ import time
 
 import requests
 
+from . import pool
 from .base import Result
 
 REJECT_MARKERS = ("circuit_breaking_exception", "rejected_execution_exception", "too_many_requests")
@@ -30,15 +31,19 @@ def instance_session_creds(tries: int = 10):
 
 
 class OsHttp:
-    """Keep-alive HTTPS session to one domain endpoint with per-request SigV4 signing (service `es`)."""
+    """Pooled HTTPS session to one domain endpoint with per-request SigV4 signing (service `es`). The pool keeps the
+    default 10 connections until `size_pool` grows it to a driver process's in-flight cap (obench.backends.pool)."""
 
     def __init__(self, endpoint: str, region: str, *, session=None, credentials=None, signer=None):
         endpoint = endpoint.rstrip("/")
         self.endpoint = endpoint if endpoint.startswith("http") else "https://" + endpoint
         self.region = region
-        self.s = session or requests.Session()
+        self.s = session or pool.session()
         self._creds = credentials
         self._signer = signer  # test hook: callable(method, url, body, headers) -> headers
+
+    def size_pool(self, inflight: int):
+        return pool.ensure(self.s, inflight, 1)
 
     def _sign(self, method, url, body, headers):
         if self._signer is not None:
@@ -82,16 +87,24 @@ class OsHttp:
         return build
 
     def send_prepared(self, prep, *, timeout_s: float = 60.0):
-        """-> (http status or None, body bytes, t0_ns, t1_ns, error or None); the clock covers send and body read."""
+        """-> (http status or None, body bytes, t0_ns, t1_ns, error or None); the clock covers send and body read.
+        Whether the request opened a connection, and its connect time, are left in pool.last() for this thread."""
+        pool.begin()
         t0 = time.monotonic_ns()
         try:
             r = self.s.send(prep, timeout=timeout_s)
             content = r.content
-            return r.status_code, content, t0, time.monotonic_ns(), None
+            t1 = time.monotonic_ns()
+            pool.end()
+            return r.status_code, content, t0, t1, None
         except requests.Timeout as e:
-            return None, b"", t0, time.monotonic_ns(), "timeout: " + str(e)[:300]
+            t1 = time.monotonic_ns()
+            pool.end()
+            return None, b"", t0, t1, "timeout: " + str(e)[:300]
         except requests.RequestException as e:
-            return None, b"", t0, time.monotonic_ns(), "connection: " + str(e)[:500]
+            t1 = time.monotonic_ns()
+            pool.end()
+            return None, b"", t0, t1, "connection: " + str(e)[:500]
 
     def send(self, method: str, path: str, body=None, *, timeout_s: float = 60.0, headers=None, ndjson=False):
         """-> (http status or None, body bytes, t0_ns, t1_ns, error or None)."""
@@ -206,7 +219,11 @@ class PplBackend:
     def execute(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True) -> Result:
         st, c, t0, t1, err = self.http.send("POST", self.path, {"query": text}, timeout_s=timeout_s,
                                             headers={"X-Opaque-Id": query_id})
-        return os_result(st, c, err, t0, t1, capture)
+        return pool.tag(os_result(st, c, err, t0, t1, capture))
+
+    def size_pool(self, inflight: int):
+        """Keep one pooled connection per in-flight request of this driver process (one endpoint host)."""
+        return self.http.size_pool(inflight)
 
     def prepare(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True):
         """Open-loop drivers: encode now; sign and send later. Returns fire() -> Result (same as execute). fire() signs
@@ -216,12 +233,22 @@ class PplBackend:
 
         def fire() -> Result:
             st, c, t0, t1, err = self.http.send_prepared(build(), timeout_s=timeout_s)
-            return os_result(st, c, err, t0, t1, capture)
+            return pool.tag(os_result(st, c, err, t0, t1, capture))
         return fire
 
     def noop(self) -> Result:
         st, c, t0, t1, err = self.http.send("GET", "/", timeout_s=10.0)
-        return plain_result(st, c, err, t0, t1)
+        return pool.tag(plain_result(st, c, err, t0, t1))
+
+    def fresh_noop(self) -> Result:
+        """TC-CAL-01: the no-op round trip on a new session, so the request opens its own connection (TCP + TLS)."""
+        h = OsHttp(self.http.endpoint, self.http.region, session=pool.session(), credentials=self.http._creds,
+                   signer=self.http._signer)
+        try:
+            st, c, t0, t1, err = h.send("GET", "/", timeout_s=10.0)
+            return pool.tag(plain_result(st, c, err, t0, t1))
+        finally:
+            h.s.close()
 
     def explain(self, text: str) -> Result:
         st, c, t0, t1, err = self.http.send("POST", self.explain_path, {"query": text}, timeout_s=60.0)

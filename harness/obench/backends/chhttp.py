@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""ClickHouse HTTPS backend: password user over TLS (per-run CA), keep-alive, round-robin over the cluster nodes.
+"""ClickHouse HTTPS backend: password user over TLS (per-run CA), pooled connections, round-robin over the cluster
+nodes. The pool keeps the default 10 connections per node until `size_pool` grows it to a driver process's in-flight
+cap (obench.backends.pool).
 
 Responses use JSONCompact with unquoted 64-bit integers and no HTTP compression. The client clock covers send and the
 full body read; parsing happens after the clock stops. `max_execution_time` is set to the client timeout so a query the
@@ -14,6 +16,7 @@ import time
 
 import requests
 
+from . import pool
 from .base import Result
 
 TIMEOUT_CODES = {"159", "160", "209", "210"}      # TIMEOUT_EXCEEDED, TOO_SLOW, SOCKET_TIMEOUT, NETWORK_ERROR
@@ -31,8 +34,13 @@ class ChHttp:
         self.secret_arn = ch.get("secret_arn")
         ca = ch.get("ca_file")
         self.verify = ca if ca else True
-        self.s = session or requests.Session()
+        self.s = session or pool.session(hosts=len(self.hosts))
         self._rr = itertools.count()
+
+    def size_pool(self, inflight: int):
+        """Keep `inflight` pooled connections per node: requests rotate over the nodes, but a slow node can hold
+        every request of the process."""
+        return pool.ensure(self.s, inflight, len(self.hosts))
 
     @property
     def password(self) -> str:
@@ -58,15 +66,22 @@ class ChHttp:
             p["query"] = query
         h = {"X-ClickHouse-User": self.user, "X-ClickHouse-Key": self.password, "Accept-Encoding": "identity"}
         url = f"https://{host}:{self.port}/"
+        pool.begin()
         t0 = time.monotonic_ns()
         try:
             r = self.s.post(url, params=p, data=body, headers=h, timeout=timeout_s, verify=self.verify)
             content = r.content
-            return r.status_code, content, r.headers, t0, time.monotonic_ns(), None
+            t1 = time.monotonic_ns()
+            pool.end()
+            return r.status_code, content, r.headers, t0, t1, None
         except requests.Timeout as e:
-            return None, b"", {}, t0, time.monotonic_ns(), "timeout: " + str(e)[:300]
+            t1 = time.monotonic_ns()
+            pool.end()
+            return None, b"", {}, t0, t1, "timeout: " + str(e)[:300]
         except requests.RequestException as e:
-            return None, b"", {}, t0, time.monotonic_ns(), "connection: " + str(e)[:500]
+            t1 = time.monotonic_ns()
+            pool.end()
+            return None, b"", {}, t0, t1, "connection: " + str(e)[:500]
 
     def prepare_post(self, query: str, *, params: dict | None = None, host: str | None = None):
         """Encoded query request, ready to send (URL, parameters, headers and body built before the send clock)."""
@@ -77,16 +92,24 @@ class ChHttp:
         return self.s.prepare_request(req)
 
     def send_prepared(self, prep, *, timeout_s: float = 60.0):
-        """-> (status, content, headers, t0_ns, t1_ns, error); the clock covers send and body read."""
+        """-> (status, content, headers, t0_ns, t1_ns, error); the clock covers send and body read. Whether the
+        request opened a connection, and its connect time, are left in pool.last() for this thread."""
+        pool.begin()
         t0 = time.monotonic_ns()
         try:
             r = self.s.send(prep, timeout=timeout_s, verify=self.verify)
             content = r.content
-            return r.status_code, content, r.headers, t0, time.monotonic_ns(), None
+            t1 = time.monotonic_ns()
+            pool.end()
+            return r.status_code, content, r.headers, t0, t1, None
         except requests.Timeout as e:
-            return None, b"", {}, t0, time.monotonic_ns(), "timeout: " + str(e)[:300]
+            t1 = time.monotonic_ns()
+            pool.end()
+            return None, b"", {}, t0, t1, "timeout: " + str(e)[:300]
         except requests.RequestException as e:
-            return None, b"", {}, t0, time.monotonic_ns(), "connection: " + str(e)[:500]
+            t1 = time.monotonic_ns()
+            pool.end()
+            return None, b"", {}, t0, t1, "connection: " + str(e)[:500]
 
     def query(self, sql: str, *, host: str | None = None, database: str | None = None, settings: dict | None = None,
               timeout_s: float = 600.0) -> dict:
@@ -180,7 +203,11 @@ class ChBackend:
 
     def execute(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True) -> Result:
         st, c, h, t0, t1, err = self.http.post(text, params=self._params(query_id, timeout_s), timeout_s=timeout_s)
-        return ch_result(st, c, h, t0, t1, err, capture)
+        return pool.tag(ch_result(st, c, h, t0, t1, err, capture))
+
+    def size_pool(self, inflight: int):
+        """Keep one pooled connection per in-flight request of this driver process, per node."""
+        return self.http.size_pool(inflight)
 
     def prepare(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True):
         """Open-loop drivers: build the request now, send later. Returns fire() -> Result (same as execute)."""
@@ -188,12 +215,23 @@ class ChBackend:
 
         def fire() -> Result:
             st, c, h, t0, t1, err = self.http.send_prepared(prep, timeout_s=timeout_s)
-            return ch_result(st, c, h, t0, t1, err, capture)
+            return pool.tag(ch_result(st, c, h, t0, t1, err, capture))
         return fire
 
     def noop(self) -> Result:
         st, c, h, t0, t1, err = self.http.post("SELECT 1", params=self._params(None, 10), timeout_s=10.0)
-        return ch_result(st, c, h, t0, t1, err)
+        return pool.tag(ch_result(st, c, h, t0, t1, err))
+
+    def fresh_noop(self) -> Result:
+        """TC-CAL-01: SELECT 1 on a new session, so the request opens its own connection (TCP + TLS)."""
+        s = pool.session(hosts=len(self.http.hosts))
+        saved, self.http.s = self.http.s, s
+        try:
+            st, c, h, t0, t1, err = self.http.post("SELECT 1", params=self._params(None, 10), timeout_s=10.0)
+            return pool.tag(ch_result(st, c, h, t0, t1, err))
+        finally:
+            self.http.s = saved
+            s.close()
 
     def explain(self, text: str, options: str = "") -> Result:
         """EXPLAIN [options] text: a parse check, or with options="indexes = 1" the index analysis (G-19)."""
