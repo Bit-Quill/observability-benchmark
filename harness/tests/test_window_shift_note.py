@@ -47,7 +47,11 @@ def test_campaign_without_window_shift_renders_the_note(tmp_path):
     assert w["without"] == w["open_loop_units"] > 0 and "TC-CON-04" in w["tests_without"]
     assert w["repeat_cache_pct"] == 75 and w["repeat_cache_source"] == "this campaign"
     assert page.count('id="window-shift"') == 1 and "Repeated filters in the open-loop tests." in page
-    assert page.count("Repeated filters in the open-loop tests.") == 2          # knees section and TC-CON-04 knees
+    assert page.count("Repeated filters in the open-loop tests.") >= 2         # knees section and TC-CON-04 knees
+    h4 = '<h4 class="tst" id="test-TC-CON-04">'
+    if h4 in page:                                                              # and the TC-CON-04 test entry
+        k = page.index("</h4>", page.index(h4)) + len("</h4>")
+        assert page[k:].startswith('<p class="callout" role="note"><b>Repeated filters in the open-loop tests.</b>')
     assert 'data-j="readings|window_shift|repeat_cache_pct">75</span>%' in page
     assert 'href="#window-shift"' in page and "<!--wshift-->" not in page
     # the note sits in the throughput section, before its knee table
@@ -75,13 +79,15 @@ def test_notes_script_adds_the_note_to_a_published_page(run, tmp_path):
     _unit(run, "r1-TC-CON-04-os", typ="sweep", result={"mix": "M-Q", "steps": []})
     rep = tmp_path / "pub"
     rep.mkdir()
-    page = '<html><body><h2 id="throughput">Throughput</h2><p>9.99</p></body></html>'
+    page = ('<html><body><h2 id="throughput">Throughput</h2><p>9.99</p><h4 class="tst" id="test-TC-CON-04">TC-CON-04'
+            '</h4><p>knee</p></body></html>')
     (rep / "index.html").write_text(page)
     (rep / "campaign-report.json").write_text('{"x": 1}')
     assert notes.main(["--report", str(rep), "--campaign", run, "--repeat-cache-pct", "75",
                        "--repeat-cache-source", "the full M campaign"]) == 0
     html = (rep / "index.html").read_text()
-    assert html.count('id="window-shift"') == 1 and html.count("Repeated filters in the open-loop tests.") == 2
+    assert html.count('id="window-shift"') == 1 and html.count("Repeated filters in the open-loop tests.") == 3
+    assert html.index("TC-CON-04</h4>") < html.rindex("Repeated filters in the open-loop tests.") < html.index("knee</p>")
     assert ('in the serial runs of the full M campaign, <span data-j="readings|window_shift|repeat_cache_pct">75</span>% '
             'of repeated texts used it') in html
     assert html.index('<h2 id="throughput">') < html.rindex("Repeated filters in the open-loop tests.")

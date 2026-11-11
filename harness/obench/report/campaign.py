@@ -523,6 +523,13 @@ def finish_readings(body: str, ex) -> str:
     from . import readings_html as RH
     body = body.replace("<!--qscope-->", RH.qscope_note(ex))
     body = body.replace("<!--wshift-->", RH.window_note(ex, anchor=False))
+    wn = RH.window_note(ex, anchor=False)
+    if wn:
+        head = '<h4 class="tst" id="test-TC-CON-04">'
+        i = body.find(head)
+        if i >= 0:
+            j = body.find("</h4>", i) + len("</h4>")
+            body = body[:j] + wn + body[j:]
     for tid in ("TC-ING-01", "TC-STO-01"):
         nc = RH.not_comparable(ex, tid)
         if nc:
