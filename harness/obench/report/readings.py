@@ -407,6 +407,36 @@ def timeouts(units: list) -> dict:
     return out
 
 
+# ------------------------------------------------------------------------------- open-loop window shift (D-94)
+WINDOW_SHIFT_TYPES = ("sweep", "hold", "peak", "dashboard")
+
+
+def window_shift(units: list, repeat_cache: dict | None = None) -> dict | None:
+    """Whether the open-loop units (sweep, hold, peak, dashboard) moved each request's window (D-94: the unit result
+    carries `window_shift`). A unit without it cycled each query's fixed windows, so the same filter values recurred
+    within a step. `repeat_cache` ({"pct", "source"}) is the share of repeated serial texts that ClickHouse's query
+    condition cache served, measured outside the report code (CH query log) and passed in with where it was measured."""
+    n, without, tests = 0, 0, set()
+    for u in units:
+        if u.get("type") not in WINDOW_SHIFT_TYPES or u.get("system") not in SYS:
+            continue
+        r = u.get("result")
+        if not isinstance(r, dict):
+            continue
+        n += 1
+        if not r.get("window_shift"):
+            without += 1
+            tests.add(u.get("test"))
+    if not n:
+        return None
+    out = {"open_loop_units": n, "without": without, "tests_without": sorted(t for t in tests if t)}
+    if without and repeat_cache and repeat_cache.get("pct") is not None:
+        p = float(repeat_cache["pct"])
+        out["repeat_cache_pct"] = int(p) if p.is_integer() else p
+        out["repeat_cache_source"] = repeat_cache.get("source") or "this campaign"
+    return out
+
+
 # --------------------------------------------------------------------------------------- item 6: suite Q scope
 def suite_q_scope(runs: list, units: list) -> dict | None:
     """The window the timed suite Q queries read (union of the TC-VAL-02 suite Q windows: every literal set the
