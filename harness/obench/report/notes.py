@@ -9,7 +9,7 @@ scope, whether ingest and storage compare the same targets) are computed from th
 - to DIR/review-notes.json (the readings, with the command line and the run folders), and
 - into DIR/index.html as a "Notes added on review" section before the first section, a "not comparable" callout
   beside the ingest and storage results when the two systems' scored targets differ, and the suite Q scope beside
-  the suite Q results.
+  the suite Q results, and the open-loop window note (D-94) when the open-loop units cycled fixed windows.
 DIR/campaign-report.json and every published number are left as they are. The previous index.html is kept as
 DIR/index.pre-notes.html (the script refuses to run twice on the same report: it reads the kept copy if present, so
 a rerun rebuilds the notes from the original page). Read-only on the run folders."""
@@ -30,7 +30,7 @@ def _strip_markers(html: str) -> str:
     return re.sub(r"<!--x:[^=>]*=(.*?)-->", r"\1", re.sub(r"<!--x:([^=>]+?)-->", r"\1", html))
 
 
-def build(report: str, mains: list, posts: list = (), vals: list = ()) -> dict:
+def build(report: str, mains: list, posts: list = (), vals: list = (), repeat_cache: dict | None = None) -> dict:
     from . import campaign_tests, readings_html as RH
     from .campaign import readings_doc
     from .explain import Explainer
@@ -45,7 +45,7 @@ def build(report: str, mains: list, posts: list = (), vals: list = ()) -> dict:
         stack = next((os.path.basename(m.rstrip("/")) for m in mains if u["run"].startswith(
             os.path.basename(m.rstrip("/")))), u["run"])
         cur[(stack, u["test"], u["system"])] = u
-    rd = readings_doc(mains, list(vals), list(cur.values()))
+    rd = readings_doc(mains, list(vals), list(cur.values()), repeat_cache)
     doc = {"readings": rd}
     ex = Explainer(REPO_ROOT, json.loads(json.dumps(doc, default=str)), {})
     parts = []
@@ -54,14 +54,15 @@ def build(report: str, mains: list, posts: list = (), vals: list = ()) -> dict:
         if c:
             parts.append('<div class="callout" role="note">%s</div>' % "".join(c))
     parts += ['<div id="readings"></div>' + RH.headline_section(ex), RH.empty_section(ex),
-              '<div id="knees"></div>' + RH.knee_section(ex), RH.timeout_note(ex),
+              '<div id="knees"></div>' + RH.knee_section(ex), RH.window_note(ex), RH.timeout_note(ex),
               RH.qscope_note(ex), RH.not_comparable(ex, "TC-ING-01"), RH.not_comparable(ex, "TC-STO-01")]
     sec = ('%s<h2 id="review-notes">Notes added on review (D-93)</h2><p class="note">Added %s from the same run folders '
            'with <code>python -m obench.report.notes</code>; every number published below is unchanged. These readings '
            'are computed from the archived records by the current report code.</p>%s%s' % (
                MARK, time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "".join(p for p in parts if p), MARK))
     return {"section": _strip_markers(sec), "doc": rd, "qscope": _strip_markers(RH.qscope_note(ex)),
-            "nc": {t: _strip_markers(RH.not_comparable(ex, t)) for t in ("TC-ING-01", "TC-STO-01")}}
+            "nc": {t: _strip_markers(RH.not_comparable(ex, t)) for t in ("TC-ING-01", "TC-STO-01")},
+            "wshift": _strip_markers(RH.window_note(ex, anchor=False))}
 
 
 def apply(report: str, notes: dict) -> str:
@@ -79,6 +80,11 @@ def apply(report: str, notes: dict) -> str:
             m = re.search(r'<h2 id="%s">[^<]*</h2>' % a, html)
             if m:
                 html = html[:m.end()] + notes["qscope"] + html[m.end():]
+    # the open-loop window note beside the TC-CON-04 knees (D-94)
+    if notes.get("wshift"):
+        m = re.search(r'<h2 id="throughput">[^<]*</h2>', html)
+        if m:
+            html = html[:m.end()] + notes["wshift"] + html[m.end():]
     for tid, nc in notes["nc"].items():
         if not nc:
             continue
@@ -99,11 +105,15 @@ def main(argv=None):
     ap.add_argument("--campaign", nargs="+", required=True)
     ap.add_argument("--post", nargs="*", default=[])
     ap.add_argument("--val", nargs="*", default=[])
+    ap.add_argument("--repeat-cache-pct", type=float, default=None,
+                    help="share of repeated serial texts ClickHouse's query condition cache served (from its query log)")
+    ap.add_argument("--repeat-cache-source", default=None, help="where that share was measured (default: this campaign)")
     a = ap.parse_args(argv)
     for d in a.campaign + a.post + a.val:
         if os.path.abspath(a.report).startswith(os.path.abspath(d).rstrip("/") + "/"):
             sys.exit("refusing to write inside a run folder: %s" % a.report)
-    n = build(a.report, a.campaign, a.post, a.val)
+    rc = {"pct": a.repeat_cache_pct, "source": a.repeat_cache_source} if a.repeat_cache_pct is not None else None
+    n = build(a.report, a.campaign, a.post, a.val, rc)
     html = apply(a.report, n)
     tmp = os.path.join(a.report, "index.html.tmp")
     with open(tmp, "w", encoding="utf-8") as f:

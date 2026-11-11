@@ -349,7 +349,7 @@ def answers_html(ans: list) -> str:
 def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, name: str = "campaign",
                    post_paths: list | None = None, val_paths: list | None = None,
                    secondary_paths: list | None = None, deviation: str | None = None,
-                   rerender_rounds: bool = False) -> str:
+                   rerender_rounds: bool = False, repeat_cache: dict | None = None) -> str:
     runs = [run_summary(p) for p in run_paths]
     ans = answer_rows(list(run_paths) + list(val_paths or [])) if (post_paths or val_paths) else []
     reh = run_summary(rehearsal) if rehearsal else None
@@ -370,7 +370,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     ct = campaign_tests.build(run_paths, list(post_paths or []) + list(secondary_paths or []), val_paths or [],
                               out_dir, method=METHOD, overlay=ov, rerender=rerender_rounds)
     tput = throughput_rows(post_paths or [], rederive_d77.overlay_index(ov))
-    rd = readings_doc(run_paths, list(val_paths or []), ct["context"]["current"])
+    rd = readings_doc(run_paths, list(val_paths or []), ct["context"]["current"], repeat_cache)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "rederive-h30.json"), "w") as f:
         json.dump(ov, f, indent=1, sort_keys=True, default=str)
@@ -411,7 +411,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
         secs.append(("throughput", "Throughput: TC-CON-04 knee, hold and peak (D-80 reruns)",
                      ('<p class="note">Rerun on each round\'s loaded data with the knee target below; the round\'s '
                       'earlier attempts are kept, labelled superseded.</p>') + QLAYOUT_NOTE.replace(
-                         "Suite Q (QA*, QB*)", "The M-Q mix (suite Q queries)") + table(
+                         "Suite Q (QA*, QB*)", "The M-Q mix (suite Q queries)") + "<!--wshift-->" + table(
                          ["run", "round", "system", "unit status", "knee target p99 ms", "knee req/s", "knee step",
                           "first saturated", "saturation", "2 s secondary (not scored)", "hold", "peak req/s (OK)",
                           "peak stop"],
@@ -484,14 +484,16 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     return p
 
 
-def readings_doc(run_paths: list, val_paths: list, current: list) -> dict:
-    """The D-93 readings of the campaign (obench.report.readings), rounded for the report JSON."""
+def readings_doc(run_paths: list, val_paths: list, current: list, repeat_cache: dict | None = None) -> dict:
+    """The D-93 readings of the campaign (obench.report.readings), rounded for the report JSON; `window_shift` says
+    whether the open-loop units moved each request's window (D-94)."""
     from . import readings
     from .campaign_tests import rounded
     rd = {"headline": readings.headline(run_paths, val_paths), "empty": readings.empty_answers(run_paths),
           "knees": readings.knees(current), "timeouts": readings.timeouts(current),
           "qscope": readings.suite_q_scope(list(run_paths) + list(val_paths), current),
-          "comparable": readings.comparable(current), "future": readings.future(current)}
+          "comparable": readings.comparable(current), "future": readings.future(current),
+          "window_shift": readings.window_shift(current, repeat_cache)}
     q = rd.get("qscope") or {}
     if q.get("share") is not None:
         q["share_pct"] = 100.0 * q["share"]
@@ -509,17 +511,18 @@ def add_readings(secs: list, ex) -> None:
         i = anchors.index("across") + 1 if "across" in anchors else len(secs)
         secs.insert(i, ("readings", "Latency: published and second reading, empty answers", body))
         anchors = [a for a, _, _ in secs]
-    kb = RH.knee_section(ex) + RH.timeout_note(ex) + RH.future_section(ex)
+    kb = RH.knee_section(ex) + RH.window_note(ex) + RH.timeout_note(ex) + RH.future_section(ex)
     if kb:
         i = next((anchors.index(a) for a in ("mmix", "throughput", "validity") if a in anchors), len(secs))
         secs.insert(i, ("knees", "Throughput: knee per mix at 1, 2, 5 and 10 s (D-93)", kb))
 
 
 def finish_readings(body: str, ex) -> str:
-    """Suite Q scope beside every suite Q layout note; the "not comparable" callout at the ingest and storage
-    results when the two systems' scored targets differ."""
+    """Suite Q scope beside every suite Q layout note; the open-loop window note beside the TC-CON-04 knees; the "not
+    comparable" callout at the ingest and storage results when the two systems' scored targets differ."""
     from . import readings_html as RH
     body = body.replace("<!--qscope-->", RH.qscope_note(ex))
+    body = body.replace("<!--wshift-->", RH.window_note(ex, anchor=False))
     for tid in ("TC-ING-01", "TC-STO-01"):
         nc = RH.not_comparable(ex, tid)
         if nc:

@@ -245,6 +245,24 @@ def knee_glance(ex) -> str:
                "other target"], rows, num=(1,))
 
 
+# ------------------------------------------------------------------------------------- open-loop window shift
+def window_note(ex, anchor: bool = True) -> str:
+    """Shown when open-loop units of the campaign cycled fixed windows (their results lack `window_shift`, D-94)."""
+    w = (ex.doc.get("readings") or {}).get("window_shift") or {}
+    if not w.get("without"):
+        return ""
+    cache = ""
+    if w.get("repeat_cache_pct") is not None:
+        cache = " (in the serial runs of %s, %s%% of repeated texts used it)" % (
+            escape(str(w.get("repeat_cache_source") or "this campaign")), ex.v(_p("window_shift", "repeat_cache_pct")))
+    return ('<p class="callout" role="note"%s><b>Repeated filters in the open-loop tests.</b> Open-loop requests in '
+            'this campaign cycled each query\'s fixed windows (12 for the 15 min and 1 h windows), so the same filter '
+            'values recurred within a step. ClickHouse\'s query condition cache serves a repeated filter%s, so its '
+            'throughput knees partly reflect repeated filters, most for the ERROR-filtered queries; OS-OPT keeps no '
+            'per-query server record, so its reuse of a repeated filter cannot be read from the archive. Later runs '
+            'move each request\'s window (D-94).</p>' % (' id="window-shift"' if anchor else "", cache))
+
+
 # ------------------------------------------------------------------------------------------------ timeouts
 def timeout_note(ex) -> str:
     to = ((ex.doc.get("readings") or {}).get("timeouts") or {}).get("os") or {}
@@ -286,6 +304,10 @@ def caveats(ex) -> list:
            for k in (rr.get("targets") or {}).values()):
         out.append('<p><b>Tool limit (D-93).</b> Where a full in-flight cap, not the system, set a knee, the knee is a '
                    'lower bound, "at least X (tool limit)". <a href="#knees">Knees per target</a>.</p>')
+    if (r.get("window_shift") or {}).get("without"):
+        out.append('<p><b>Repeated filters.</b> Open-loop requests cycled fixed windows, so filter values recurred '
+                   'within a step; ClickHouse\'s query condition cache serves a repeated filter, so its throughput '
+                   'knees partly reflect them. <a href="#window-shift">Details</a>.</p>')
     if ((r.get("timeouts") or {}).get("os") or {}).get("timeouts"):
         out.append('<p><b>OS-OPT timeouts.</b> OS-OPT kept running requests the client had abandoned. <a '
                    'href="#os-timeouts">What the records show</a>.</p>')
