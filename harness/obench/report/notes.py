@@ -80,11 +80,15 @@ def apply(report: str, notes: dict) -> str:
             m = re.search(r'<h2 id="%s">[^<]*</h2>' % a, html)
             if m:
                 html = html[:m.end()] + notes["qscope"] + html[m.end():]
-    # the open-loop window note beside the TC-CON-04 knees (D-94)
+    # the open-loop window note beside the TC-CON-04 knees (D-94): the throughput section and the TC-CON-04 test entry
     if notes.get("wshift"):
         m = re.search(r'<h2 id="throughput">[^<]*</h2>', html)
         if m:
             html = html[:m.end()] + notes["wshift"] + html[m.end():]
+        j = html.find('<h4 class="tst" id="test-TC-CON-04">')
+        if j >= 0:
+            k = html.find("</h4>", j) + len("</h4>")
+            html = html[:k] + notes["wshift"] + html[k:]
     for tid, nc in notes["nc"].items():
         if not nc:
             continue
