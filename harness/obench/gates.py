@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Gate evaluators G-01..G-19 (test-plan section 11). Each reads the files of one unit attempt (and, where the gate
+"""Gate evaluators G-01..G-20 (test-plan section 11). Each reads the files of one unit attempt (and, where the gate
 is run-level, the run directory) and returns {"gate", "status": pass|fail|warn|n/a, "blocking", "detail",
 "evidence"}. Evidence files are written by the conductor's unit hooks and by the executors; the evaluators never
 talk to an engine."""
@@ -10,9 +10,11 @@ import os
 
 import numpy as np
 
+from . import answers
 from .rundir import read_json, read_requests
 
-NON_BLOCKING = {"G-15", "G-16"}   # G-16 decides only whether the cold test (TC-SER-03) runs
+# G-16 decides only whether the cold test (TC-SER-03) runs; G-20 leaves queries out of the scored set (D-98)
+NON_BLOCKING = {"G-15", "G-16", "G-20"}
 OPEN_LOOP = {"sweep", "under_ingest", "dashboard", "alerts", "isolation", "soak", "saturation_probe", "sweep_ingest",
              "hold", "peak"}
 SERIAL = {"serial", "aa", "first_run", "cold", "window", "scaling"}
@@ -23,7 +25,7 @@ TITLES = {"G-01": "Versions as pinned", "G-02": "Answers", "G-03": "Row identity
           "G-09": "Raw data archived", "G-10": "Telemetry present", "G-11": "GA only (CH)",
           "G-12": "Raw data outside git", "G-13": "Result size", "G-14": "OS-OPT settings",
           "G-15": "Template re-test", "G-16": "Cold state", "G-17": "Data invariants", "G-18": "Suite Q source",
-          "G-19": "Text index used (CH)"}
+          "G-19": "Text index used (CH)", "G-20": "Empty answers"}
 
 
 def g(gate, status, detail="", evidence=None, **kw):
@@ -449,6 +451,18 @@ def g13(ad, man, run):
              excluded=bad)
 
 
+def g20(ad, man, run):
+    """D-98: in a validation unit that applies G-20 (TC-VAL-02 with `g20_max_empty`), the queries empty on both
+    systems in more than that share of their literal sets. Not blocking: the unit stays valid, and the reports leave
+    these queries out of the round's scored set."""
+    v = _validation(ad)
+    if v is None or not any("g20" in p for p in (v.get("summary") or {}).values()):
+        return None
+    bad = sorted(answers.g20_failed(v))
+    return g("G-20", "fail" if bad else "pass", ("not scored: " + ", ".join(bad)) if bad else "", "validation.json",
+             excluded=bad)
+
+
 def g17(ad, man, run):
     v = _validation(ad)
     if v is None or not v.get("invariants"):
@@ -467,6 +481,7 @@ EVALUATORS = [
     ("G-13", g13), ("G-14", g14), ("G-15", compat_gate("G-15", "template-retest.json")),
     ("G-16", compat_gate("G-16", "g16-cold.json")), ("G-17", g17), ("G-18", compat_gate("G-18", "g18.json")),
     ("G-19", lambda ad, man, run: _hook_gate("G-19", ad, "compat/g19-text-index.json")),   # D-88, written by textidx
+    ("G-20", g20),
 ]
 
 

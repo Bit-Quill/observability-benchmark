@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+from .. import answers
 from .. import catalog as catalog_mod
 from .. import gates as gates_mod
 from ..rundir import RunDir, read_json, read_jsonl
@@ -110,3 +111,10 @@ class RunModel:
         if not u or not u["dir"]:
             return None
         return read_json(os.path.join(u["dir"], "validation.json"))
+
+    def g20_failed(self, round_no: int) -> set:
+        """D-98: the queries that failed G-20 in the round's TC-VAL-02 (empty on both systems in too many literal sets)."""
+        u = self.units.get("r%d-TC-VAL-02-both" % round_no)
+        if not u or not u["dir"]:
+            return set()
+        return answers.g20_failed(read_json(os.path.join(u["dir"], "validation.json")))

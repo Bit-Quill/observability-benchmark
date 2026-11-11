@@ -23,7 +23,7 @@ import math
 import os
 import statistics
 
-from .. import stats
+from .. import answers, stats
 
 SYS = ("os", "ch")
 EMPTY_LIMIT = 0.25            # a query whose answers are empty in more than this share of its executions is marked
@@ -81,10 +81,13 @@ def _scores(ratios: dict, ids) -> dict:
 
 
 def scored_ids(run: str, rnd: int) -> list:
-    """Queries scored in the round: passed the answer gate (TC-VAL-01 summary), as the round report scores them."""
+    """Queries scored in the round, as the round report scores them: passed the answer gate (TC-VAL-01 summary) and
+    did not fail G-20 in the round's TC-VAL-02 (D-98)."""
     ad = unit_dir(run, "r%d-TC-VAL-01-both" % rnd)
     v = _rj(os.path.join(ad, "validation.json"), {}) if ad else {}
-    return sorted(q for q, p in ((v or {}).get("summary") or {}).items() if p.get("scored"))
+    ad2 = unit_dir(run, "r%d-TC-VAL-02-both" % rnd)
+    empty = answers.g20_failed(_rj(os.path.join(ad2, "validation.json"), {}) if ad2 else {})
+    return sorted(q for q, p in ((v or {}).get("summary") or {}).items() if p.get("scored") and q not in empty)
 
 
 def published_ratios(run: str) -> dict:

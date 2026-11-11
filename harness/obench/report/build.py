@@ -257,15 +257,21 @@ class Report:
         return e["reading"].replace(": os", ": " + NAME["os"]).replace(": ch", ": " + NAME["ch"])
 
     def _scored(self, rounds):
-        vals = [self.m.validation(r) for r in (rounds or [1])]
-        vals = [v for v in vals if v]
+        rounds = rounds or [1]
+        vals = [v for v in (self.m.validation(r) for r in rounds) if v]
         if not vals:
             return None, "The answer gate (TC-VAL-01) did not run in this run: every query is shown and scored provisionally."
         sc = None
         for v in vals:
             s = {q for q, p in (v.get("summary") or {}).items() if p.get("scored")}
             sc = s if sc is None else sc & s
-        return sc, "Scored: queries that passed the answer gate in every round (%d)." % len(sc)
+        empty = set().union(*(self.m.g20_failed(r) for r in rounds)) & sc   # D-98: G-20 in TC-VAL-02
+        sc -= empty
+        note = "Scored: queries that passed the answer gate in every round (%d)." % len(sc)
+        if empty:
+            note += (" Not scored because their answers were empty on both systems in too many parameter sets "
+                     "(G-20, TC-VAL-02): %s." % ", ".join(sorted(empty)))
+        return sc, note
 
     # ------------------------------------------------------------------ first-run, cold
     def first_cold(self):
