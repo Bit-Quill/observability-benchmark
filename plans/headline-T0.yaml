@@ -5,9 +5,10 @@
 # Query sets marked "provisional" are the harness defaults until plan v1.0 fixes them.
 # D-94: serial and validation executions (TC-VAL-01/02, TC-CAL-01 cross-checks, TC-SER-01..05, TC-AA-01, TC-WIN-01,
 # TC-ISO-01 heavy streams, TC-LIM-01, TC-SCL-01/02) never repeat a text on a load: each gets a time window of its own
-# (queries/catalog/params.yaml `unique_texts`). Open-loop mixes (sweeps, holds, peaks, dashboards, alerts, soak, the
-# light streams of TC-MIX-01 and TC-ISO-01) rotate through the 12 unshifted windows and repeat texts by design, as
-# dashboards and alert rules do. Both engines keep their default caches (ClickHouse included).
+# (queries/catalog/params.yaml `unique_texts`). Open-loop requests (sweeps, holds, peaks, dashboards, soak, the light
+# streams of TC-MIX-01 and TC-ISO-01) move their window with their per-query sequence number, so a text rarely recurs
+# within a step; alert evaluations read the window ending at their own time. Both engines keep their default caches
+# (ClickHouse included).
 schema: obench-plan/1
 name: headline-T0
 tier: M
