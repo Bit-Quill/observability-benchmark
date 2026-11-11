@@ -21,6 +21,7 @@ test_overrides:
   TC-CAL-01: {params: {noops: 200, cross_iters: 20}}
   TC-SCL-01: {params: {load_tier: XS, max_iter: 3, min_iter: 3, warmup: 1}}
   TC-VAL-01: {params: {literal_sets: 2}}
+  TC-VAL-02: {params: {literal_sets: 2}}
   TC-SER-03: {rounds: [1], queries: [S6, A1, QA1, L1], params: {post_cold: 1}}
   TC-AA-01: {queries: [S1, A1, L1, QA1]}
   TC-MIX-01: {params: {warmup_s: 10, measure_s: 30}}

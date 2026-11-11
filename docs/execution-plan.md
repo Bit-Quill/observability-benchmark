@@ -58,7 +58,8 @@ signal of the job exists (TC-CON-04 with the two-sided knee search at the 5 s ta
 engine first installs the current code on both clients), then, where a peak unit was judged on warm-up requests,
 TC-PEAK-01 again (`plans/m-core-q-peak.yaml`, D-82), then TC-VAL-02 (`plans/m-core-q-val12.yaml`), then archive
 and teardown. The stacks are kept (`teardown: false`) until the reruns and TC-VAL-02 are archived; the merged report
-is built from the archived run folders (`obench report --campaign ... --post ... --val ...`).
+is built from the archived run folders (`obench report --campaign ... --post ... --val ...`). From D-98,
+`plans/m-core-q.yaml` runs TC-VAL-02 itself, right after TC-VAL-01.
 
 ## 3. Dependencies
 
