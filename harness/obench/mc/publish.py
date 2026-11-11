@@ -69,7 +69,7 @@ SENSITIVE = re.compile(r"(^|_)(ip|ips|public_ip|private_ip|private_dns|host|host
 # addresses, instance and container ids. A matching string value is replaced before writing; a document that still
 # matches after that is refused (not written at all).
 DENY = [re.compile(x) for x in (r"cloud\.account\.id", r"arn:", r"ip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}(?!\d)",
-                                 r"compute\.internal", r"(?<!\d)\d{12}(?!\d)", r"\bi-[0-9a-f]{8,17}\b",
+                                 r"compute\.internal", r"(?<!\d)(?<!\d\.)\d{12}(?!\d)", r"\bi-[0-9a-f]{8,17}\b",
                                  r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")]
 CONTAINER_ID = re.compile(r"\b[0-9a-f]{64}\b")
 HASH_KEY = re.compile(r"(hash|sha256|sha|digest)$", re.I)   # 64-hex values under these keys are content hashes

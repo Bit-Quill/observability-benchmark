@@ -156,6 +156,17 @@ def test_denylist_redacts_and_refuses():
     assert P.denied('{"x":"arn:aws:s3:::b"}') and not P.denied('{"code_hash":"%s"}' % ("a" * 64))
 
 
+def test_report_redaction_keeps_decimal_digits():
+    """Report files are redacted as text: 12 digits after a decimal point are the fraction of a number, not an
+    account id, so the JSON stays valid; a 12-digit id anywhere else is still replaced."""
+    import json
+    pub = object.__new__(P.Publisher)
+    txt = '{"r": 47.378722540024, "e": 1.123456789012e-05, "b": "obench-data-123456789012"}'
+    d = json.loads(pub.redact_report(txt))
+    assert d["r"] == 47.378722540024 and d["e"] == 1.123456789012e-05 and d["b"] == "obench-data-" + P.REDACTED
+    assert not P.denied('{"r": 47.378722540024}') and P.denied('{"n": 123456789012}')
+
+
 def test_campaign_plan_comes_first_with_query_coverage(tmp_path):
     """The explanation of a test names the selected campaign's plan (merged parameters, per-tier values, plan
     defaults) and the queries it runs: planned by the selector, minus the queries one engine cannot run as written."""
