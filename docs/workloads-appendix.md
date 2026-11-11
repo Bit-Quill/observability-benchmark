@@ -8,7 +8,7 @@ Appendices B and C of [workloads.md](workloads.md) (Appendix A, the data, is at 
 
 ### B.0 Request and response envelope (shown once per engine)
 
-Every query execution is one HTTPS request on a keep-alive connection; the latency is the client round trip from sending the request to reading the last response byte (monotonic clock); responses are requested uncompressed. The query id has the form `<unit>:<query>:<purpose>:<literal key>:<iteration>-<sequence>`, for example `r1-TC-SER-01-os:S1:hot:<12 hex>:10-11`; the literal key is the first 12 hex digits of the SHA-256 of the sorted literal set without the target names.
+Every query execution is one HTTPS request on a pooled connection (one per in-flight request and host in each driver process), and every request record says whether it opened a connection and its connect time (D-92); the latency is the client round trip from sending the request to reading the last response byte (monotonic clock); responses are requested uncompressed. The query id has the form `<unit>:<query>:<purpose>:<literal key>:<iteration>-<sequence>`, for example `r1-TC-SER-01-os:S1:hot:<12 hex>:10-11`; the literal key is the first 12 hex digits of the SHA-256 of the sorted literal set without the target names.
 
 **OS-OPT** (PPL; the OpenSearch SQL variant uses `/_plugins/_sql` with the same body and response):
 
@@ -126,7 +126,7 @@ WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND SeverityNumber >= 17
 GROUP BY ServiceName ORDER BY errors DESC, service_name
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
 
 PPL sent to OS-OPT:
 
@@ -219,7 +219,7 @@ WHERE ServiceName = '${err_service}' AND SeverityNumber >= 17 AND Timestamp >= '
 GROUP BY minute ORDER BY minute
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): err_service=`otelcol-contrib`, t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): err_service=`otelcol-contrib`, t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
 
 PPL sent to OS-OPT:
 
@@ -283,7 +283,7 @@ FROM otel_logs
 WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasToken(lower(Body), lower('${term}'))
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, term=`xqpxy6hw3`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, term=`xqpxy6hw3`, window=`1h`
 
 PPL sent to OS-OPT:
 
@@ -348,7 +348,7 @@ WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasPhrase(lower(Body), lo
 ORDER BY Timestamp DESC, RowId DESC LIMIT 100
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): phrase=`hjhzrr8hn s87vqt6h3`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): phrase=`hjhzrr8hn s87vqt6h3`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -416,7 +416,7 @@ WHERE ServiceName = '${err_service}' AND SeverityNumber >= 13 AND Timestamp >= '
 ORDER BY Timestamp DESC, RowId DESC LIMIT 100
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): err_service=`otelcol-contrib`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): err_service=`otelcol-contrib`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -493,7 +493,7 @@ WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND TraceId = '${trace_id}'
 ORDER BY Timestamp, RowId
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, trace_id=`8a1a1ca30298804d840347cf76a93056`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, trace_id=`8a1a1ca30298804d840347cf76a93056`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -597,7 +597,7 @@ WHERE ServiceName = '${err_service}' AND SeverityNumber >= 17 AND Timestamp >= '
 GROUP BY Body ORDER BY n DESC, first_row LIMIT 10
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): err_service=`otelcol-contrib`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): err_service=`otelcol-contrib`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -681,7 +681,7 @@ WHERE SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY ServiceName ORDER BY service_name
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -785,7 +785,7 @@ WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}
 GROUP BY severity_number ORDER BY severity_number
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): service=`product-catalog`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): service=`product-catalog`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -874,7 +874,7 @@ WHERE K8sPodName = '${pod}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 ORDER BY Timestamp DESC, RowId DESC LIMIT 100
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): pod=`checkout-34r64nczpb-t3ulj`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): pod=`checkout-34r64nczpb-t3ulj`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -959,7 +959,7 @@ WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}
 GROUP BY bucket, k8s_pod_name ORDER BY bucket, k8s_pod_name
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): service=`frontend`, t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): service=`frontend`, t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
 
 PPL sent to OS-OPT:
 
@@ -1044,7 +1044,7 @@ WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}
 GROUP BY bucket ORDER BY bucket
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): service=`product-catalog`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, term=`gwqtv2ym6`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): service=`product-catalog`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, term=`gwqtv2ym6`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -1124,7 +1124,7 @@ WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY service_name, span_name ORDER BY service_name, span_name
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
 
 PPL sent to OS-OPT:
 
@@ -1226,7 +1226,7 @@ WHERE SpanKind = 'Server' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY bucket, service_name ORDER BY bucket, service_name
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
 
 PPL sent to OS-OPT:
 
@@ -1318,7 +1318,7 @@ WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND TraceId = '${trace_id}'
 ORDER BY Timestamp, RowId
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, trace_id=`b1425b3a15bf6ec8a5e19127f8422118`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, trace_id=`b1425b3a15bf6ec8a5e19127f8422118`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -1404,7 +1404,7 @@ WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}
 ORDER BY Duration DESC, RowId LIMIT 100
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): route=`/api/cart`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): route=`/api/cart`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -1478,7 +1478,7 @@ WHERE c.Timestamp >= '${t0}' AND c.Timestamp < '${t1}' AND c.ServiceName != p.Se
 GROUP BY `p.service_name`, `c.service_name` ORDER BY `p.service_name`, `c.service_name`
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
 
 PPL sent to OS-OPT:
 
@@ -1580,7 +1580,7 @@ WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}
 GROUP BY service_version ORDER BY service_version
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): service=`cart`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): service=`cart`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -1680,7 +1680,7 @@ WHERE l.SeverityNumber >= 17 AND l.Timestamp >= '${t0}' AND l.Timestamp < '${t1}
 GROUP BY `l.service_name` ORDER BY error_logs DESC, `l.service_name`
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:00:00`, t0_m5=`2026-01-07 22:55:00`, t1=`2026-01-08 00:00:00`, window=`1h-inc`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:00:00`, t0_m5=`2026-01-07 22:55:00`, t1=`2026-01-08 00:00:00`, window=`1h-inc`
 
 PPL sent to OS-OPT:
 
@@ -1772,7 +1772,7 @@ FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY service_name, span_kind ORDER BY service_name, span_kind
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
 
 PPL sent to OS-OPT:
 
@@ -1864,7 +1864,7 @@ WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}
 GROUP BY minute ORDER BY minute
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): route=`/api/data/`, slow_ns=`25000000`, t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): route=`/api/data/`, slow_ns=`25000000`, t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
 
 PPL sent to OS-OPT:
 
@@ -1934,7 +1934,7 @@ WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}
 GROUP BY span_name ORDER BY p99 DESC, span_name LIMIT 10
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): service=`frontend-proxy`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): service=`frontend-proxy`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -2024,7 +2024,7 @@ WHERE ServiceName = '${err_span_service}' AND StatusCode = 'Error' AND Timestamp
 GROUP BY status_message ORDER BY n DESC, first_row LIMIT 10
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): err_span_service=`frontend-proxy`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): err_span_service=`frontend-proxy`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -2097,7 +2097,7 @@ FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY service_name ORDER BY service_name
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
 
 PPL sent to OS-OPT:
 
@@ -2190,7 +2190,7 @@ FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY bucket, service_name ORDER BY bucket, service_name
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -2284,7 +2284,7 @@ WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute IS NOT NULL
 GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -2369,7 +2369,7 @@ WHERE ParentSpanId = '' AND SessionId != '' AND Timestamp >= '${t0}' AND Timesta
 GROUP BY day ORDER BY day
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -2457,7 +2457,7 @@ FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY day, service_name, sev_class ORDER BY day, service_name, sev_class
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -2543,7 +2543,7 @@ SELECT count() AS rare_bodies FROM (
   GROUP BY Body HAVING n < 3)
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): service=`checkout`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): service=`checkout`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -2623,7 +2623,7 @@ WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND lower(Body) LIKE lower('%
 GROUP BY service_name ORDER BY service_name
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): frag=`hy9gj4qh`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): frag=`hy9gj4qh`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -2686,7 +2686,7 @@ SELECT count() AS n FROM otel_logs
 WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND match(Body, '${regex}')
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): regex=`rr74np6js|y9gxw4hp8`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): regex=`rr74np6js|y9gxw4hp8`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
 
 PPL sent to OS-OPT:
 
@@ -2764,7 +2764,7 @@ WHERE SpanKind = 'Server' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY day, service_name ORDER BY day, service_name
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -2849,7 +2849,7 @@ WHERE SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY k8s_pod_name ORDER BY n DESC, k8s_pod_name LIMIT 20
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -2933,7 +2933,7 @@ WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}
 GROUP BY hour ORDER BY hour
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): route=`/api/products/[productId]/index`, t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): route=`/api/products/[productId]/index`, t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -3007,7 +3007,7 @@ FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY day ORDER BY day
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -3097,7 +3097,7 @@ SELECT count() AS total, countIf(SeverityNumber >= 17) AS errors
 FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
@@ -3180,7 +3180,7 @@ SELECT count() AS `count()` FROM otel_logs WHERE ${t_ch}
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3251,7 +3251,7 @@ WHERE ${t_ch} AND hasPhrase(lower(Body), 'logtype=ws:access')
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3310,7 +3310,7 @@ WHERE ${t_ch} GROUP BY ServiceName ORDER BY `count()` DESC LIMIT 10
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3387,7 +3387,7 @@ WHERE ${t_ch} GROUP BY K8sPodName ORDER BY cnt DESC LIMIT 20
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3464,7 +3464,7 @@ WHERE ${t_ch} GROUP BY K8sPodName, SeverityText ORDER BY cnt DESC LIMIT 100
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3540,7 +3540,7 @@ WHERE ${t_ch} GROUP BY 2
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3619,7 +3619,7 @@ FROM otel_logs WHERE ${t_ch} GROUP BY 1, 2
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3682,7 +3682,7 @@ SELECT uniq(K8sPodName) AS pods FROM otel_logs WHERE ${t_ch}
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3755,7 +3755,7 @@ FROM otel_logs WHERE ${t_ch} GROUP BY ServiceName
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3844,7 +3844,7 @@ FROM otel_logs WHERE ${t_ch} AND LogType = 'access'
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3931,7 +3931,7 @@ FROM otel_logs WHERE ${t_ch} GROUP BY K8sNamespaceName ORDER BY error_rate DESC 
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -3998,7 +3998,7 @@ FROM otel_logs WHERE ${t_ch} GROUP BY sev_bucket
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4071,7 +4071,7 @@ SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' ORDER BY
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4145,7 +4145,7 @@ SELECT ${q_all} FROM otel_logs WHERE ${t_ch} LIMIT 10
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4221,7 +4221,7 @@ SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND hasPhrase(lower(Body), 'logtype
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4279,7 +4279,7 @@ SELECT Timestamp AS `@timestamp`, Body AS body, SeverityText AS severityText FRO
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4349,7 +4349,7 @@ SELECT ${q_all} FROM otel_logs WHERE ${t_ch} ORDER BY Timestamp DESC LIMIT ${os_
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): os_size_limit=`10000`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): os_size_limit=`10000`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4426,7 +4426,7 @@ SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' ORDER BY
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4501,7 +4501,7 @@ SELECT ${q_all}, extract(Body, '(\\w+)') AS w FROM otel_logs WHERE ${t_ch} AND S
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4577,7 +4577,7 @@ WHERE ${t_ch} AND SeverityText = 'ERROR' GROUP BY w
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4652,7 +4652,7 @@ GROUP BY httpstatus, `span(\`@timestamp\`,1m)`
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4719,7 +4719,7 @@ WHERE ClusterRegion = 'us-east-1' AND ${t_ch} AND hasPhrase(lower(Body), 'logtyp
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4786,7 +4786,7 @@ WHERE ${t_ch} GROUP BY LOG_LEVEL
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4851,7 +4851,7 @@ SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' LIMIT 1 
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -4924,7 +4924,7 @@ SELECT ${q_all} FROM otel_logs WHERE ${t_ch} LIMIT 1 BY Body LIMIT 50
 
 Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -5010,7 +5010,7 @@ ORDER BY pod_total DESC LIMIT 20
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -5082,7 +5082,7 @@ WHERE ${t_ch} AND lower(Body) LIKE '%error%' GROUP BY ServiceName
 
 Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
 
 PPL sent to OS-OPT:
 
@@ -5219,9 +5219,9 @@ Runs on the ClickHouse hosts and the clients over SSH (OS-OPT is a managed servi
 | Parameters (plan defaults merged) | `{"noops": 1000, "cross_iters": 100, "agree_pct": 5, "agree_ms": 1, "timeout_s": 10}` |
 | Queries | `"set:cal_cross"`: QA1, S6, A3 |
 
-No-op round trips, 1000 per system from the client that drives that system: OS-OPT signed `GET /`; ClickHouse `SELECT 1` with the query parameters of B.0.
+No-op round trips, 1000 per system from the client that drives that system on the pooled connections, then 50 that each open a new connection (TCP connect and TLS handshake; `fresh_noops`, at least 20; D-92): OS-OPT signed `GET /`; ClickHouse `SELECT 1` with the query parameters of B.0.
 
-Cross-check A/B/A on queries QA1, S6, A3 with their round literal set 0: 100 requests by `curl -K <config>` (one process, connection reused, `time_total` per request), then 100 by the driver, then curl again, on the same endpoint (one ClickHouse node for all three passes). Pass when the driver median lies between the two curl medians or within max(5%, 1 ms) of the nearer one.
+Cross-check A/B/A on queries QA1, S6, A3: 100 requests by `curl -K <config>` (one process, connection reused, `time_total` per request), then 100 by the driver, then curl again, on the same endpoint (one ClickHouse node for all three passes), each pass on texts of its own (D-94). Pass when the driver median lies between the two curl medians or within max(5%, 1 ms) of the nearer one.
 
 </details>
 
@@ -5458,7 +5458,7 @@ One execution per query (all 63 except the unsupported ones), in an order shuffl
 | Parameters (plan defaults merged) | `{"timeout_s": 60, "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "shuffle": true}` |
 | Queries | `"all"`: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12 |
 
-Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10). Timeout 60 s; a timeout counts as an error.
+Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10), and every execution moves its window end by its own seconds, so no text repeats on the load (D-94). Timeout 60 s; a timeout counts as an error.
 
 </details>
 
@@ -5475,7 +5475,7 @@ Per query, one at a time, in an order shuffled with a seed derived from the test
 | Parameters (plan defaults merged) | `{"timeout_s": 60, "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "shuffle": true, "ch_settings": {"use_query_condition_cache": 0}}` |
 | Queries | `"all"`: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12 |
 
-Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10). Timeout 60 s; a timeout counts as an error.
+Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10), and every execution moves its window end by its own seconds, so no text repeats on the load (D-94). Timeout 60 s; a timeout counts as an error.
 
 </details>
 
@@ -5492,7 +5492,7 @@ Per query, one at a time, in an order shuffled with a seed derived from the test
 | Parameters (plan defaults merged) | `{"timeout_s": 60, "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "shuffle": true, "os_qlogs_target": "qlogs_tpl"}` |
 | Queries | `"suite:Q"`: QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15 |
 
-Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10). Timeout 60 s; a timeout counts as an error.
+Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10), and every execution moves its window end by its own seconds, so no text repeats on the load (D-94). Timeout 60 s; a timeout counts as an error.
 
 </details>
 
@@ -5558,9 +5558,9 @@ Runs only when G-16 passed (not met on the tested build, D-43). Per query, in a 
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-SRE"}` |
 | Queries | `"mix:M-SRE"`: S1, S2, S3, S5, S6, S9, S10, S11, S12 |
 
-Open-loop Poisson arrivals over mix M-SRE (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence. Capacity estimate = 64 workers / weighted TC-SER-01 hot median; steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; up to 256 concurrent requests; timeout 30 s. If no step meets the SLO, lower steps (half the rate) are added, up to 6, then two bisection steps; the knee step is repeated 3 times in total. Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
+Open-loop Poisson arrivals over mix M-SRE (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence; request n of a query in a step also moves its window end by its sequence number, so a text rarely repeats within a step (D-94). Capacity estimate = 64 workers / weighted TC-SER-01 hot median; planned steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; timeout 30 s. Knee search (D-79): the climb stops after 2 saturated steps in a row; when the lowest step is already saturated the rate is halved, up to 6 times; while no step saturates, steps at 1.5x the rate are added (D-77); then at most 3 bisection steps, until the last good and first bad rates are within 10%; the knee step is repeated 3 times in total. The knee is read at the mix's planned p99 target (D-95), and the knees at 1 s, 5 s, 10 s are then bracketed to the same resolution. A step's in-flight cap is at least ceil(rate x 10 s) and never under 256, with at most 2048 in flight per driver process (D-96); before each step the driver waits until the system runs no query of the previous step, at most 300 s, and records the wait (D-97). Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
 
-Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1% per step up to the knee).
+Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1% per step up to the knee). A full in-flight cap is system backpressure only when the step missed its target with a cap of at least rate x target; otherwise the step is a tool limit, and a knee or saturation it sets is read as a lower bound (D-93).
 
 </details>
 
@@ -5577,9 +5577,9 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-APM"}` |
 | Queries | `"mix:M-APM"`: A1, A2, A3, A4, A6, A8, A9, A12 |
 
-Open-loop Poisson arrivals over mix M-APM (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence. Capacity estimate = 64 workers / weighted TC-SER-01 hot median; steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; up to 256 concurrent requests; timeout 30 s. If no step meets the SLO, lower steps (half the rate) are added, up to 6, then two bisection steps; the knee step is repeated 3 times in total. Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
+Open-loop Poisson arrivals over mix M-APM (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence; request n of a query in a step also moves its window end by its sequence number, so a text rarely repeats within a step (D-94). Capacity estimate = 64 workers / weighted TC-SER-01 hot median; planned steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; timeout 30 s. Knee search (D-79): the climb stops after 2 saturated steps in a row; when the lowest step is already saturated the rate is halved, up to 6 times; while no step saturates, steps at 1.5x the rate are added (D-77); then at most 3 bisection steps, until the last good and first bad rates are within 10%; the knee step is repeated 3 times in total. The knee is read at the mix's planned p99 target (D-95), and the knees at 1 s, 5 s, 10 s are then bracketed to the same resolution. A step's in-flight cap is at least ceil(rate x 10 s) and never under 256, with at most 2048 in flight per driver process (D-96); before each step the driver waits until the system runs no query of the previous step, at most 300 s, and records the wait (D-97). Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
 
-Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1% per step up to the knee).
+Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1% per step up to the knee). A full in-flight cap is system backpressure only when the step missed its target with a cap of at least rate x target; otherwise the step is a tool limit, and a knee or saturation it sets is read as a lower bound (D-93).
 
 </details>
 
@@ -5596,9 +5596,9 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-MIX"}` |
 | Queries | `"mix:M-MIX"`: S1, S2, S3, S5, S6, S9, S10, S11, S12, A1, A2, A3, A4, A6, A8, A9, A12, L4, L12 |
 
-Open-loop Poisson arrivals over mix M-MIX (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence. Capacity estimate = 64 workers / weighted TC-SER-01 hot median; steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; up to 256 concurrent requests; timeout 30 s. If no step meets the SLO, lower steps (half the rate) are added, up to 6, then two bisection steps; the knee step is repeated 3 times in total. Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
+Open-loop Poisson arrivals over mix M-MIX (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence; request n of a query in a step also moves its window end by its sequence number, so a text rarely repeats within a step (D-94). Capacity estimate = 64 workers / weighted TC-SER-01 hot median; planned steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; timeout 30 s. Knee search (D-79): the climb stops after 2 saturated steps in a row; when the lowest step is already saturated the rate is halved, up to 6 times; while no step saturates, steps at 1.5x the rate are added (D-77); then at most 3 bisection steps, until the last good and first bad rates are within 10%; the knee step is repeated 3 times in total. The knee is read at the mix's planned p99 target (D-95), and the knees at 1 s, 5 s, 10 s are then bracketed to the same resolution. A step's in-flight cap is at least ceil(rate x 10 s) and never under 256, with at most 2048 in flight per driver process (D-96); before each step the driver waits until the system runs no query of the previous step, at most 300 s, and records the wait (D-97). Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
 
-Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1% per step up to the knee).
+Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1% per step up to the knee). A full in-flight cap is system backpressure only when the step missed its target with a cap of at least rate x target; otherwise the step is a tool limit, and a knee or saturation it sets is read as a lower bound (D-93).
 
 </details>
 
@@ -5615,9 +5615,9 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-Q"}` |
 | Queries | `"mix:M-Q"`: QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15 |
 
-Open-loop Poisson arrivals over mix M-Q (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence. Capacity estimate = 64 workers / weighted TC-SER-01 hot median; steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; up to 256 concurrent requests; timeout 30 s. If no step meets the SLO, lower steps (half the rate) are added, up to 6, then two bisection steps; the knee step is repeated 3 times in total. Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
+Open-loop Poisson arrivals over mix M-Q (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence; request n of a query in a step also moves its window end by its sequence number, so a text rarely repeats within a step (D-94). Capacity estimate = 64 workers / weighted TC-SER-01 hot median; planned steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; timeout 30 s. Knee search (D-79): the climb stops after 2 saturated steps in a row; when the lowest step is already saturated the rate is halved, up to 6 times; while no step saturates, steps at 1.5x the rate are added (D-77); then at most 3 bisection steps, until the last good and first bad rates are within 10%; the knee step is repeated 3 times in total. The knee is read at the mix's planned p99 target (D-95), and the knees at 1 s, 5 s, 10 s are then bracketed to the same resolution. A step's in-flight cap is at least ceil(rate x 10 s) and never under 256, with at most 2048 in flight per driver process (D-96); before each step the driver waits until the system runs no query of the previous step, at most 300 s, and records the wait (D-97). Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
 
-Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1% per step up to the knee).
+Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1% per step up to the knee). A full in-flight cap is system backpressure only when the step missed its target with a cap of at least rate x target; otherwise the step is a tool limit, and a knee or saturation it sets is read as a lower bound (D-93).
 
 </details>
 
@@ -5731,7 +5731,7 @@ Rules built from the templates (window-only templates once each, per-service tem
 | Parameters (plan defaults merged) | `{"windows": ["15m", "1h", "6h", "24h", "7d"], "warmup": 3, "iters": 10, "timeout_s": 60}` |
 | Queries | `"set:win8"`: QA3, QA8, QB8, QB15, S1, S3, A1, L6 |
 
-Per query and window ['15m', '1h', '6h', '24h', '7d']: 3 warm-up and 10 hot executions with rotated offsets of that window (suite Q texts change only in their time literals); a cell whose warm-up answer reaches the result cap is skipped. Timeout 60 s.
+Per query and window ['15m', '1h', '6h', '24h', '7d']: 3 warm-up and 10 hot executions with rotated offsets of that window, each on a window of its own (D-94; suite Q texts change only in their time literals); a cell whose warm-up answer reaches the result cap is skipped. Timeout 60 s.
 
 </details>
 
@@ -5748,7 +5748,7 @@ Per query and window ['15m', '1h', '6h', '24h', '7d']: 3 warm-up and 10 hot exec
 | Parameters (plan defaults merged) | `{"mix": "M-SRE", "rate_from": "TC-CON-01", "rate_fraction": 0.5, "heavy": "set:heavy", "heavy_window": "24h", "streams": [0, 1, 4], "measure_s": 180, "warmup_s": 30, "timeout_s": 30, "heavy_timeout_s": 300, "workers": 256}` |
 | Queries | `["mix:M-SRE", "set:heavy"]`: S1, S2, S3, S5, S6, S9, S10, S11, S12, L6, L7, QB10 |
 
-Mix M-SRE open-loop at 0.5 of the lower TC-CON-01 knee, 30 s warm-up + 180 s measured, with [0, 1, 4] closed-loop heavy streams; a heavy stream runs set:heavy on 24h windows back to back (timeout 300 s). Reading: mix p99 relative to the case without heavy streams.
+Mix M-SRE open-loop at 0.5 of the lower TC-CON-01 knee, 30 s warm-up + 180 s measured, with [0, 1, 4] closed-loop heavy streams; a heavy stream runs set:heavy on 24h windows back to back (timeout 300 s), each execution on a window of its own, and stops when it has used its share of texts (D-94). Reading: mix p99 relative to the case without heavy streams.
 
 </details>
 
