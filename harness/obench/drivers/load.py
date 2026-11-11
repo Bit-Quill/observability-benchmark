@@ -10,7 +10,7 @@ import numpy as np
 
 from .. import backends, render, stats
 from ..render import parse_duration
-from .common import ClosedStream, Item, poisson_items, run_open_loop, step_stats, ublock, weighted_hot_median_s
+from .common import ClosedStream, Item, open_loop_lit, poisson_items, run_open_loop, step_stats, ublock, weighted_hot_median_s
 
 
 class NeedInput(RuntimeError):
@@ -712,9 +712,9 @@ def _dash_items(ctx, users, p, rc):
                 n = counters.get(qid, 0)
                 counters[qid] = n + 1
                 q = ctx.cat.get(qid)
-                items.append(Item(t=t, qid=qid, lit=render.literals(q, ctx.round, n, "sweep", rc),
-                                  purpose="warmup" if t < warm else "dash", i=n, step="u%d" % users,
-                                  stream="%s.u%d.r%d" % (d, u, k)))
+                lit, sh = open_loop_lit(ctx, q, n, rc)
+                items.append(Item(t=t, qid=qid, lit=lit, purpose="warmup" if t < warm else "dash", i=n,
+                                  step="u%d" % users, stream="%s.u%d.r%d" % (d, u, k), shift_s=sh))
             t += refresh
             k += 1
     return items, warm + meas
@@ -792,7 +792,7 @@ def run_alerts(ctx) -> dict:
                 lit = render.literals(q, ctx.round, j, "sweep", rc, window=win, t1_epoch=min(t1, end),
                                       extra={"service": svc} if svc else None)
                 items.append(Item(t=t, qid=qid, lit=lit, purpose="warmup" if t < warm else "alert", i=j,
-                                  step="n%d" % n, stream="rule%d" % k))
+                                  step="n%d" % n, stream="rule%d" % k, shift_s=0))
                 t += period
                 j += 1
         shift = len(ctx.rq.rows)

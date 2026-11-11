@@ -31,6 +31,7 @@ REQ_SCHEMA = pa.schema([
     ("http_status", pa.int32()), ("n_rows", pa.int64()), ("n_bytes", pa.int64()), ("error", pa.string()),
     ("server_query_id", pa.string()), ("client", pa.string()),
     ("new_conn", pa.bool_()), ("connect_ms", pa.float64()),     # connection opened by the request, connect time
+    ("shift_s", pa.int32()),                                     # D-94: seconds an open-loop window moved
 ])
 
 
@@ -185,7 +186,7 @@ class Requests:
         return _RowsView(self) if self._parts else self._mem
 
     def add(self, res, *, qid: str, query_id: str, purpose: str, i: int = 0, literal_key: str = "",
-            step: str = "", stream: str = "", t_sched_ns: int | None = None):
+            step: str = "", stream: str = "", t_sched_ns: int | None = None, shift_s: int | None = None):
         corr = (res.t_end_ns - t_sched_ns) / 1e6 if t_sched_ns is not None else None
         self._mem.append({
             "query_id": query_id, "qid": qid, "purpose": purpose, "iter": int(i), "literal_key": literal_key,
@@ -194,7 +195,8 @@ class Requests:
             "latency_corr_ms": corr, "status": res.status, "http_status": res.http_status, "n_rows": int(res.n_rows),
             "n_bytes": int(res.n_bytes), "error": (res.error or None) and str(res.error)[:500],
             "server_query_id": res.server_query_id, "client": self.client,
-            "new_conn": getattr(res, "new_conn", None), "connect_ms": getattr(res, "connect_ms", None)})
+            "new_conn": getattr(res, "new_conn", None), "connect_ms": getattr(res, "connect_ms", None),
+            "shift_s": shift_s})
         if self.spill_dir and len(self._mem) >= self.spill_rows:
             self._spill()
 

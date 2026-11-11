@@ -197,12 +197,21 @@ class Item:
     i: int = 0
     step: str = ""
     stream: str = ""
+    shift_s: int | None = None        # D-94: seconds the open-loop window moved (0: an alert's pinned window)
+
+
+WINDOW_SHIFT = "per-request"          # D-94: open-loop unit results carry window_shift = this
+
+
+def open_loop_lit(ctx, q, n: int, rc) -> tuple:
+    """(literals, shift_s) of open-loop request n of query q: the window moves with n (D-94)."""
+    return (render.literals(q, ctx.round, n, "sweep", rc, shift_index=n), render.window_shift_s(q, n, rc))
 
 
 def poisson_items(ctx, weights: dict, rate: float, duration_s: float, warmup_s: float, rc, step: str,
                   seed: int, timeout_window=None) -> list:
-    """Seeded Poisson arrivals; each request draws its query by weight and its literals by the rotation rule.
-    The same seed gives the same sequence on both engines."""
+    """Seeded Poisson arrivals; each request draws its query by weight and its literals by the rotation rule, its
+    window moved by its per-query sequence number (D-94). The same seed gives the same sequence on both engines."""
     rng = random.Random(seed)
     names = list(weights)
     cum, tot = [], 0.0
@@ -223,8 +232,9 @@ def poisson_items(ctx, weights: dict, rate: float, duration_s: float, warmup_s: 
         k = counters.get(qid, 0)
         counters[qid] = k + 1
         q = ctx.cat.get(qid)
-        out.append(Item(t=t, qid=qid, lit=render.literals(q, ctx.round, k, "sweep", rc),
-                        purpose="warmup" if t < warmup_s else "sweep", i=k, step=step))
+        lit, sh = open_loop_lit(ctx, q, k, rc)
+        out.append(Item(t=t, qid=qid, lit=lit, purpose="warmup" if t < warmup_s else "sweep", i=k, step=step,
+                        shift_s=sh))
     return out
 
 
@@ -251,7 +261,8 @@ def run_open_loop(ctx: UnitCtx, be, items: list, timeout_s: float, workers: int,
 
 def _record(ctx, be, it, res, t_sched):
     ctx.rq.add(res, qid=it.qid, query_id="%s:%s:%s" % (it.qid, it.purpose, it.i), purpose=it.purpose, i=it.i,
-               literal_key=render.literal_key(it.lit), step=it.step, stream=it.stream, t_sched_ns=t_sched)
+               literal_key=render.literal_key(it.lit), step=it.step, stream=it.stream, t_sched_ns=t_sched,
+               shift_s=it.shift_s)
 
 
 def _send(ctx, be, it, timeout_s):
