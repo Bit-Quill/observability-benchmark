@@ -236,8 +236,9 @@ def sec_ingest(us, rounds, data):
         if not d:
             continue
         rates = [d[r].get("rows_per_s") for r in rounds if r in d]
-        js[s] = {"rounds": {str(r): {k: d[r].get(k) for k in ("rows", "seconds", "rows_per_s",
-                                                              "all_targets_rows_per_s")} for r in d},
+        js[s] = {"rounds": {str(r): {**{k: d[r].get(k) for k in ("rows", "seconds", "rows_per_s",
+                                                                 "all_targets_rows_per_s")},
+                                     **({"groups": d[r]["groups"]} if d[r].get("groups") else {})} for r in d},
                  "mean_rows_per_s": mean(rates), "spread": spread(rates)}
         rows.append([NAME[s]] + ["%s rows/s (%s rows in %s s; identity %s)" % (
             _f(d[r].get("rows_per_s"), 0), _f(d[r].get("rows"), 0), _f(d[r].get("seconds"), 0),
