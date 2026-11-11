@@ -160,6 +160,11 @@ def empty_answer(e: dict) -> bool:
     return o.get("status") == "ok" and c.get("status") == "ok" and not o.get("n_rows") and not c.get("n_rows")
 
 
+def g20_failed(validation: dict | None) -> set:
+    """Queries of a validation document that failed G-20 (D-98); empty when the unit did not apply the gate."""
+    return {q for q, p in ((validation or {}).get("summary") or {}).items() if p.get("g20") == "fail"}
+
+
 def summarize(entries: list, max_empty: float | None = None) -> dict:
     """Per query: match/approx when every literal set matched; mismatch/error otherwise (G-02). max_empty (G-20,
     D-98): a query whose answers are empty on both systems in more than this share of its literal sets fails

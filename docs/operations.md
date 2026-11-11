@@ -121,7 +121,8 @@ Signal names: `hold-<job>@<tag>`, `hold-all@<tag>`, `release-<job>@<tag>`, `rele
 job's hold and release signals decides), `restart-<job>@<tag>` (abort the running attempt and start the round again
 as attempt n+1, D-68), `repost-<job>@<tag>` (stop a running earlier post-plan after its unit, label it superseded and
 run the spec's post-plan, D-80) and the job's `post_plan_signal`. `<tag>` is any short text that makes the name new.
-TC-VAL-02 (D-81) runs by hand on each kept stack after its post-plan (section 5.3).
+On the archived M-core rounds TC-VAL-02 (D-81) ran by hand on each kept stack after its post-plan (section 5.3);
+`plans/m-core-q.yaml` now runs it right after TC-VAL-01 (D-98).
 
 ## 5. Running tests by hand
 
@@ -162,7 +163,7 @@ $PY -m obench.cli run --plan ../plans/headline-T0.yaml --only TC-SER-01 --round-
   `~/runs/<run id>/progress.json` or with `$PY -m obench.cli watch <run id> --runs ~/runs` (live page).
 - Long runs: start them detached (`nohup ... &`) so an SSH disconnect does not stop them.
 
-TC-VAL-02 on a kept M-core stack, after its post-plan: `$PY -m obench.cli run --plan ../plans/m-core-q-val12.yaml
+TC-VAL-02 again on a kept stack of an archived M-core round (D-81; `plans/m-core-q.yaml` runs it itself since D-98): `$PY -m obench.cli run --plan ../plans/m-core-q-val12.yaml
 --round-index N --reuse-load --results-from <round run id> --env ~/run/env-run.json --run-id <round run id>-val
 --runs ~/runs`. It is read-only and scores no latency.
 
