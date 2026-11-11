@@ -127,11 +127,15 @@ def main(argv=None) -> int:
         cp.add_argument("--name", default="campaign")
         cp.add_argument("--rerender-rounds", action="store_true",
                         help="render the round reports again from their run folders (same numbers) with this code")
+        cp.add_argument("--repeat-cache-pct", type=float, default=None,
+                        help="share of repeated serial texts ClickHouse's query condition cache served (its query log)")
+        cp.add_argument("--repeat-cache-source", default=None, help="where that share was measured")
         cp.add_argument("--out", required=True)
         ca = cp.parse_args(argv[1:])
         from .report.campaign import build_campaign
+        rc = {"pct": ca.repeat_cache_pct, "source": ca.repeat_cache_source} if ca.repeat_cache_pct is not None else None
         print(build_campaign(ca.campaign, ca.out, ca.rehearsal, ca.name, ca.post, ca.val, ca.secondary,
-                             ca.deviation, ca.rerender_rounds))
+                             ca.deviation, ca.rerender_rounds, rc))
         return 0
     if argv and argv[0] == "experiment":
         from .experiments import main as experiment_main
