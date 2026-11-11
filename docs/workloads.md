@@ -98,6 +98,11 @@ written; the only substitutions are the index name and the two time literals (`l
 mapping is used as written plus `row_id` (`schemas/opensearch/obench-qlogs-index.json`). Every query uses a 15-minute
 window ending at a rotated offset; the window is the only literal, so hot iterations rotate the window offset.
 
+Scope: the 25 timed suite Q queries (QA11 and QB11 are not supported on OS-OPT as written) use 15-minute windows
+ending 0 to 165 min before the dataset end, so together they read the last 3 h of the 7 days: 14,562,504 log rows,
+1.45% of the 1,001,805,104 at tier M (D-94 moves each execution's window up to 15 min earlier). TC-WIN-01 runs QA3,
+QA8, QB8 and QB15 at 1 h, 6 h, 24 h and 7 days in the full plan; the M-core plan has no TC-WIN-01.
+
 | ID | Group | Title | Shape | Rule | Mix | PPL features at risk on OS-OPT |
 |---|---|---|---|---|---|---|
 | QA1 | dashboard | Log count | count | exact | Q, D-OPS, alerts | |
@@ -198,8 +203,11 @@ Alert templates for TC-ALR-01: QA1, QA2, QA10, QA12 (window only) and S1, S9, A6
 unsupported on OS-OPT as written and is listed in TC-CAP-01 instead (D-47).
 
 Arrivals are open-loop Poisson with a seeded generator; each request draws its query by weight and its literals by
-the rotation rule, the same sequence on both engines. The SLOs are proposals for review; they decide only where the
-"max rate at SLO" is read, every step is published.
+the rotation rule, the same sequence on both engines. The mixes rotate through the 12 unshifted windows of each query
+and repeat texts by design, as dashboards and alert rules do; serial and validation tests never repeat a text on a
+load (D-94). Each mix is scored at the SLO above, fixed before any run (D-95); every sweep also reads the knees at 1, 5
+and 10 s from the same steps, and each step's in-flight cap is at least ceil(rate x 10 s) (D-96). The SLOs are
+proposals for review; they decide only where the "max rate at SLO" is read, every step is published.
 
 The throughput post-plan (D-71) uses the same mixes and arrival rule. TC-CON-05 sweeps M-MIX while a steady ingest writes scratch targets at 25%, 50% and 75% of the lower TC-ING-01 rate of the round; TC-HOLD-01 holds the knee of M-SRE, M-APM, M-MIX and M-Q (and of M-MIX at the 50% write level) for 20 min; TC-PEAK-01 extends the M-SRE, M-APM, M-MIX and M-Q sweeps past 150% without a latency target. Literals keep rotating by the `sweep` purpose, so the extra minutes do not repeat earlier requests. What each test sends:
 [workloads-appendix.md](workloads-appendix.md#c2-throughput-post-plan-d-71).
@@ -527,6 +535,7 @@ Spans (ClickHouse column names; the OS-OPT field of each is in A.1):
 | `6h` | `6h` | 0h, 6h, 12h, 18h, 24h, 30h, 36h, 42h |
 | `24h` | `24h` | 0d, 1d, 2d, 3d, 4d, 5d |
 | `7d` | `7d` | 0d |
+| `1h-inc` | `1h` | 0m, 5m, 10m, 15m, 20m, 25m, 26h, 1580m, 1600m, 27h, 28h, 29h |
 
 Tier M pools (`hot` = elements used by validation, warm-up, hot and sweep executions):
 
@@ -535,13 +544,15 @@ Tier M pools (`hot` = elements used by validation, warm-up, hot and sweep execut
 | `service` | `pools.json#services_top` | 7 | `frontend-proxy`, `load-generator`, `product-catalog` ... | 1 | 1 | services with >= 1% of records |
 | `term` | `pools.json#fulltext_terms` | 24 | `gy8z67gw8`, `mq4wpkqp2`, `vt9zhm6wr` ... | 3 | 3 | planted [a-z0-9]+ tokens absent from the seed vocabulary; selectivity classes 0.01%, 0.1%, 1% |
 | `phrase` | `pools.json#phrases` | 12 | `yhpngz9ny hj9trqs3g`, `nynkvxjhh v3t5tm59v`, `q3686h3kr mzm29hsvw` ... | 3 | 3 | two planted tokens separated by one space; derived params phrase_t1, phrase_t2 |
-| `trace_id` | `pools.json#trace_ids` | 64 | `3c1a9aac981d9ca1eb4abf42fbc3db71`, `56847831b0d1cf2062569d967065f414`, `92f1633459f2f6a93b472ebba7ae03f9` ... | 4 | 4 | trace ids with 5-50 log records and 5-200 spans inside the window |
-| `pod` | `pools.json#pods` | 24 | `frontend-proxy-z47t45pfhv-uq9pr`, `frontend-proxy-z47t45pfhv-ewgyb`, `frontend-proxy-z47t45pfhv-tg4r6` ... | 1 | 1 |  |
-| `route` | `pools.json#routes` | 2 | `/status`, `/` | 1 | 1 | http.route values of root spans |
+| `trace_id` | `pools.json#trace_ids_by_window_offset` | 64 | `3c1a9aac981d9ca1eb4abf42fbc3db71`, `56847831b0d1cf2062569d967065f414`, `92f1633459f2f6a93b472ebba7ae03f9` ... | 1 | 1 | D-98: trace ids with 5-50 log records and 5-200 spans inside the 24 h window ending at the execution's window offset (0d..5d) |
+| `pod` | `pools.json#pods_alive` | 368 | `cart-urfu1i16bs-g47mc`, `cart-urfu1i16bs-yyf4j`, `cart-urfu1i16bs-zm9jn` ... | 1 | 1 | D-98: pods whose whole life covers the execution's window (generator pod lifetimes), busiest replicas of the top services |
+| `err_service` | `pools.json#error_services` | 5 | `load-generator`, `otelcol-contrib`, `payment` ... | 1 | 1 | D-98: services with log records of severity >= ERROR inside the window (always: load-generator, otelcol-contrib; incident services in their incident's interval) |
+| `err_span_service` | `pools.json#error_span_services` | 4 | `frontend-proxy`, `load-generator`, `payment` ... | 1 | 1 | D-98: services with spans of status Error inside the window |
+| `route` | `pools.json#frontend_routes` | 8 | `/api/products/[productId]/index`, `/api/cart`, `/api/recommendations` ... | 1 | 1 | D-98: http.route values of frontend request (server) spans, which have non-zero durations |
 | `version` | `pools.json#versions` | 2 | `3.1.0`, `3.1.0-r2` | 1 | 1 | service.version values; incident 'bad release' included |
 | `frag` | `pools.json#like_fragments` | 8 | `tgqghwjt`, `v3nq5jym`, `hy9gj4qh` ... | 1 | 1 | lowercase substrings, no % or _ inside; matched case-insensitively on both engines |
 | `regex` | `pools.json#regexes` | 6 | `jt2txjkhg`, `rr74np6js\|y9gxw4hp8`, `j744v[0-9]rswm6` ... | 1 | 1 | portable subset: literals, [a-z0-9] classes, .*, \|; same result in RE2 and Java |
-| `slow_ns` | values in params.yaml | 1 | `250000000` | 1 | 1 |  |
+| `slow_ns` | values in params.yaml | 1 | `25000000` | 1 | 1 | D-98: thresholds inside the frontend request duration distribution |
 
 Query placeholders also include the load's names: `${os_logs}`, `${os_spans}`, `${os_qlogs}` (OS-OPT index names, `obench-logs-<load>` and so on) and the ClickHouse database of the load, sent as the `database` URL parameter. The rendered texts of Appendix B use the load name `r1`.
 

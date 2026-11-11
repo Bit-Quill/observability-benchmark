@@ -13,7 +13,7 @@ queries:
     title: Errors by service, last hour
     intent: First on-call view. Which services log errors right now.
     window: 1h
-    selectivity: medium (ERROR+ is ~2% of logs; incidents raise it)
+    selectivity: "low (ERROR+ is 0.03% of logs at tier M: load-generator and otelcol-contrib throughout, incident services during their incidents; D-98)"
     params: [window]
     translation: verified
     probe: S1
@@ -39,18 +39,18 @@ queries:
     intent: When did the errors start. Drives an incident timeline chart.
     window: 6h
     selectivity: low
-    params: [window, service]
+    params: [window, err_service]
     translation: provisional
     probe: S2
     ppl: |
       source=${os_logs}
-      | where service_name = '${service}' and severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
+      | where service_name = '${err_service}' and severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
       | stats count() as errors by span(timestamp, 1m) as minute
       | sort minute
     clickhouse_sql: |
       SELECT toStartOfMinute(Timestamp) AS minute, count() AS errors
       FROM otel_logs
-      WHERE ServiceName = '${service}' AND SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      WHERE ServiceName = '${err_service}' AND SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       GROUP BY minute ORDER BY minute
     equivalence: {rule: exact_ordered, note: "empty buckets omitted on both sides"}
 
@@ -98,19 +98,19 @@ queries:
     intent: Live tail of a misbehaving service.
     window: 15m
     selectivity: low
-    params: [window, service]
+    params: [window, err_service]
     translation: provisional
     probe: S5
     ppl: |
       source=${os_logs}
-      | where service_name = '${service}' and severity_number >= 13 and timestamp >= '${t0}' and timestamp < '${t1}'
+      | where service_name = '${err_service}' and severity_number >= 13 and timestamp >= '${t0}' and timestamp < '${t1}'
       | sort - timestamp, - row_id
       | head 100
       | fields row_id, timestamp, severity_text, body, trace_id
     clickhouse_sql: |
       SELECT RowId AS row_id, Timestamp AS timestamp, SeverityText AS severity_text, Body AS body, TraceId AS trace_id
       FROM otel_logs
-      WHERE ServiceName = '${service}' AND SeverityNumber >= 13 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      WHERE ServiceName = '${err_service}' AND SeverityNumber >= 13 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       ORDER BY Timestamp DESC, RowId DESC LIMIT 100
     equivalence: {rule: exact_ordered, key: row_id}
 
@@ -145,23 +145,23 @@ queries:
     intent: What are the dominant errors.
     window: 24h
     selectivity: low
-    params: [window, service]
+    params: [window, err_service]
     translation: verified
     probe: S7
     ppl: |
       source=${os_logs}
-      | where service_name = '${service}' and severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
+      | where service_name = '${err_service}' and severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
       | stats count() as n, min(row_id) as first_row by body
       | sort - n, first_row
       | head 10
     opensearch_sql: |
       SELECT body, COUNT(*) AS n, MIN(row_id) AS first_row FROM `${os_logs}`
-      WHERE service_name = '${service}' AND severity_number >= 17 AND timestamp >= '${t0}' AND timestamp < '${t1}'
+      WHERE service_name = '${err_service}' AND severity_number >= 17 AND timestamp >= '${t0}' AND timestamp < '${t1}'
       GROUP BY body ORDER BY n DESC, first_row LIMIT 10
     clickhouse_sql: |
       SELECT Body AS body, count() AS n, min(RowId) AS first_row
       FROM otel_logs
-      WHERE ServiceName = '${service}' AND SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      WHERE ServiceName = '${err_service}' AND SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       GROUP BY Body ORDER BY n DESC, first_row LIMIT 10
     equivalence: {rule: exact_ordered, key: first_row, note: "ties at the cut-off are broken by the first row_id of each message, a number both engines compute identically"}
 
