@@ -203,9 +203,9 @@ Alert templates for TC-ALR-01: QA1, QA2, QA10, QA12 (window only) and S1, S9, A6
 unsupported on OS-OPT as written and is listed in TC-CAP-01 instead (D-47).
 
 Arrivals are open-loop Poisson with a seeded generator; each request draws its query by weight and its literals by
-the rotation rule, the same sequence on both engines. The mixes rotate through the 12 unshifted windows of each query
-and repeat texts by design, as dashboards and alert rules do; serial and validation tests never repeat a text on a
-load (D-94). Each mix is scored at the SLO above, fixed before any run (D-95); every sweep also reads the knees at 1, 5
+the rotation rule, the same sequence on both engines. Each request moves its window with its per-query sequence number,
+so a text can recur across steps but rarely within one; alert evaluations read the window ending at their own time;
+serial and validation tests never repeat a text on a load (D-94). Each mix is scored at the SLO above, fixed before any run (D-95); every sweep also reads the knees at 1, 5
 and 10 s from the same steps, and each step's in-flight cap is at least ceil(rate x 10 s) (D-96). The SLOs are
 proposals for review; they decide only where the "max rate at SLO" is read, every step is published.
 
