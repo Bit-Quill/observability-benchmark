@@ -121,15 +121,16 @@ def test_replay_of_the_tier_s_probe_on_clickhouse_extends():
 
 
 def test_m_core_q_plan_scope():
-    """D-78: the reduced M plan runs suite Q and its throughput tests on the qlogs index and the CH logs table."""
+    """D-78: the reduced M plan runs suite Q and its throughput tests on the qlogs index and the CH logs table; D-98:
+    TC-VAL-02 (with G-20) runs in the round, right after TC-VAL-01."""
     import os
     from obench import catalog
     from obench.cli import load_plan
     plan, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", "m-core-q.yaml"))
     ids = [t.id for t in plan.tests]
     assert set(ids) == {"TC-ENV-01", "TC-ENV-02", "TC-ENV-03", "TC-ENV-04", "TC-CAL-01", "COMPAT", "TC-ING-01",
-                        "TC-STO-01", "TC-VAL-01", "TC-SER-02", "TC-SER-01", "TC-SER-04", "TC-SER-05", "SAT-PROBE",
-                        "TC-CON-04", "TC-CAP-01", "TC-HOLD-01", "TC-PEAK-01"}
+                        "TC-STO-01", "TC-VAL-01", "TC-VAL-02", "TC-SER-02", "TC-SER-01", "TC-SER-04", "TC-SER-05",
+                        "SAT-PROBE", "TC-CON-04", "TC-CAP-01", "TC-HOLD-01", "TC-PEAK-01"}
     t = {x.id: x for x in plan.tests}
     # D-99: logs on both systems scored; D-100: qlogs_tpl loaded beside qlogs
     assert t["TC-ING-01"].params["targets"] == {"os": ["logs", "qlogs", "qlogs_tpl"], "ch": ["logs"]}
