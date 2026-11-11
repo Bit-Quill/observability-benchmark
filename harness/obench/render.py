@@ -7,8 +7,11 @@ executions use reserved pool elements that hot, validation and sweep executions 
 
 Unique texts (D-94, params.yaml `unique_texts`): a serial or validation execution names its block (the test id, or
 `<test id>:<pass>`); its window is then moved (or widened) by a per-execution number of seconds, so no such execution
-repeats a time window, and therefore a text, already run on the load. Open-loop mixes name no block and keep the
-unshifted windows (dashboards repeat their texts by design).
+repeats a time window, and therefore a text, already run on the load. Open-loop requests (sweeps, holds, peaks,
+dashboards, the soak and the light streams) name no block: they pass their per-query sequence number as
+`shift_index`, so request n of a query takes window offset n mod len(offsets) with its end moved 1 + n // len(offsets)
+seconds earlier. A text can recur across steps (about 12 x shift_max_s windows per query) but rarely within one.
+Alert evaluations keep the window end pinned to their evaluation time.
 
 Windowed pools (D-98, pool spec `by`): an element is valid for a time interval, and an execution picks among the
 elements valid for its own window.
@@ -229,12 +232,35 @@ def window_bounds(q, wspec: dict, k: int, u: int | None, ctx) -> tuple:
     return t0, t1
 
 
+def _execution_number(q, i, block, t1_epoch, shift_index, ctx):
+    if t1_epoch is not None:
+        return None
+    if block is not None:
+        return unique_index(q, i, block, ctx)
+    return int(shift_index) if shift_index is not None else None
+
+
+def window_shift_s(q, shift_index: int, ctx: RenderContext, window: str | None = None) -> int:
+    """Seconds an open-loop request's window end moved earlier than its grid window (literals with shift_index);
+    for a window widened at its start instead (offset pools, D-98), the seconds its start moved."""
+    wspec = (ctx.params.get("windows") or {}).get(window or q.window)
+    if wspec is None:
+        raise RenderError("window %r of %s is not in params.yaml" % (window or q.window, q.id))
+    k = int(shift_index) % len(wspec["offsets"])
+    g0, g1 = window_bounds(q, wspec, k, None, ctx)
+    t0, t1 = window_bounds(q, wspec, k, int(shift_index), ctx)
+    return int(g1 - t1) if g1 != t1 else int(g0 - t0)
+
+
 def literals(q, round_no: int, i: int, purpose: str, ctx: RenderContext, window: str | None = None,
-             t1_epoch: int | None = None, extra: dict | None = None, block: str | None = None) -> dict:
+             t1_epoch: int | None = None, extra: dict | None = None, block: str | None = None,
+             shift_index: int | None = None) -> dict:
     """Literal values for one execution. Keys: every ${name} the templates of q can use.
     t1_epoch pins the window end (alert evaluations); extra adds executor-supplied values (freshness markers) over
     the query's own `literals` defaults. block (D-94): the execution's unique-text block; its window is then moved by
-    the execution number so the text is not repeated on the load."""
+    the execution number so the text is not repeated on the load. shift_index (D-94, open-loop requests, used only
+    without block and t1_epoch): the request's sequence number, used as the execution number with no block
+    accounting."""
     if purpose not in PURPOSES:
         raise RenderError("unknown purpose %r" % purpose)
     win = window or q.window
@@ -243,7 +269,7 @@ def literals(q, round_no: int, i: int, purpose: str, ctx: RenderContext, window:
         raise RenderError("window %r of %s is not in params.yaml" % (win, q.id))
     length = parse_duration(wspec["length"])
     offsets = [parse_duration(o) for o in wspec["offsets"]]
-    u = unique_index(q, i, block, ctx) if block is not None and t1_epoch is None else None
+    u = _execution_number(q, i, block, t1_epoch, shift_index, ctx)
     j = i if u is None else u
     # first-run and cold use the offsets from the end of the list, hot/val from the start: disjoint where possible
     # (D-94: an execution number is unique already, so its offset is u mod len(offsets) for every purpose)

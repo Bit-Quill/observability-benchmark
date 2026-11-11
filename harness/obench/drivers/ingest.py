@@ -12,6 +12,14 @@ Per target, two times from the last acknowledged write of the load:
                      SETTLE_POLL_S, during the wait for background merges that G-04 does before the next unit, for at
                      most the G-04 settle limit; it never delays a unit. A target not settled by then is recorded as
                      "not settled after N s".
+
+Load order (D-51): with `concurrent_targets`, the scored targets of the system load first, all at once, then the
+remaining (unscored) targets, all at once. An unscored load running beside the scored one would take part of the
+same requests-in-flight budget, so the scored rate would be diluted on the system that loads more targets. The
+total number of requests is unchanged, so the load takes the same time; `groups` records each group's wall time.
+
+TC-STO-01 reads the storage of a target only once it is settled (the same reading as the settle watch above), or at
+the G-04 settle limit with "not settled after N s"; the wait is recorded per target.
 """
 from __future__ import annotations
 
@@ -300,7 +308,18 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     return per
 
 
-def load_targets(ctx, tier: str, targets: list, env: dict | None = None) -> dict:
+DEFAULT_SCORED = ["logs", "spans"]
+
+
+def load_groups(targets: list, scored: list | None = None) -> list:
+    """D-51: [(targets, scored)] in load order: the scored targets in plan order, then the rest; no empty group."""
+    sc = DEFAULT_SCORED if scored is None else list(scored)
+    g1 = [t for t in targets if t in sc]
+    g2 = [t for t in targets if t not in sc]
+    return [(g, flag) for g, flag in ((g1, True), (g2, False)) if g]
+
+
+def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored: list | None = None) -> dict:
     env = env or ctx.env
     ds = dataset(env, tier)
     env["_dataset_manifest"] = ds["manifest"]
@@ -319,9 +338,21 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None) -> dict
         from ..loaders.multi import rows_by_file
         rb = rows_by_file(ds)
         ctx.live.load(sum(rb.get(f, 0) for t in targets for f in _ff(ds, SIGNAL[t])), os.path.join(ctx.ad, "load"))
+    groups = []
     if ls.get("concurrent_targets") and env.get("kind") != "fake":
-        per = _load_concurrent(env, ctx.system, ds, targets, os.path.join(ctx.ad, "load"), ls)
-    wall = per.pop("_wall_s", None)
+        # D-51: the scored group first (records under load/), then the unscored group (records under load/group2/);
+        # each target's seconds count from its own group's start
+        root = os.path.join(ctx.ad, "load")
+        for k, (g, flag) in enumerate(load_groups(targets, scored)):
+            gp = _load_concurrent(env, ctx.system, ds, g, root if k == 0 else os.path.join(root, "group%d" % (k + 1)),
+                                  ls)
+            gw = gp.pop("_wall_s")
+            per.update(gp)
+            groups.append({"targets": list(g), "wall_s": gw, "scored": flag})
+    wall = None
+    if groups:
+        sc = [g for g in groups if g["scored"]]
+        wall = sc[0]["wall_s"] if sc else sum(g["wall_s"] for g in groups)
     for t in targets:
         if t in per:
             st = per[t]
@@ -340,24 +371,33 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None) -> dict
         checks[t] = {"equal": ok, "engine": ident, "diff": diff}
     write_json(os.path.join(ctx.ad, "load-check.json"), {"tier": tier, "manifest": ds.get("manifest_path"),
                                                           "targets": checks})
-    return {"tier": tier, "targets": per, "identity": {t: c["equal"] for t, c in checks.items()},
-            "loader": loader, "dropped_before_load": dropped, "concurrent_wall_s": wall}
+    for g in groups:
+        g["rows"] = sum(int(per[t].get("rows") or 0) for t in g["targets"])
+        g["rows_per_s"] = g["rows"] / g["wall_s"] if g["wall_s"] else 0.0
+    out = {"tier": tier, "targets": per, "identity": {t: c["equal"] for t, c in checks.items()},
+           "loader": loader, "dropped_before_load": dropped, "concurrent_wall_s": wall}
+    if groups:
+        out["groups"] = groups
+    return out
 
 
 def run_ingest(ctx) -> dict:
     p = ctx.params
     targets = (p.get("targets") or DEFAULT_TARGETS).get(ctx.system, DEFAULT_TARGETS[ctx.system])
     ctx.env["load_params"] = dict(p.get("load_params") or {})
-    r = load_targets(ctx, p.get("tier") or ctx.plan.tier, targets)
+    want = list(p.get("scored_targets") or DEFAULT_SCORED)
+    r = load_targets(ctx, p.get("tier") or ctx.plan.tier, targets, scored=want)
     r.pop("loader")
-    scored = [t for t in (p.get("scored_targets") or ["logs", "spans"]) if t in r["targets"]]
+    scored = [t for t in want if t in r["targets"]]
     rows = sum(r["targets"][t]["rows"] for t in scored)
     if r.get("concurrent_wall_s") is not None:
-        # all targets load at once: the scored rate is the scored rows over the time until the last scored
-        # target finished; the rate over every target (OS-OPT also loads qlogs) is reported beside it
+        # the scored targets load at once, before the unscored ones (D-51): the scored rate is the scored rows over
+        # the time until the last scored target finished; the rate over every target (OS-OPT also loads qlogs and
+        # qlogs_tpl) is every row over the walls of both groups, reported beside it
         secs = max(r["targets"][t]["seconds"] for t in scored) if scored else 0.0
         all_rows = sum(v["rows"] for v in r["targets"].values())
-        r["all_targets_rows_per_s"] = all_rows / r["concurrent_wall_s"] if r["concurrent_wall_s"] else 0.0
+        total = sum(g["wall_s"] for g in r.get("groups") or []) or r["concurrent_wall_s"]
+        r["all_targets_rows_per_s"] = all_rows / total if total else 0.0
         r["loader_setting"] = dict(ctx.env.get("loader") or {})
     else:
         secs = sum(r["targets"][t]["seconds"] for t in scored)
@@ -366,14 +406,49 @@ def run_ingest(ctx) -> dict:
     return r
 
 
+def wait_settled(read, targets: list, *, clock=time.time, sleep=time.sleep, poll_s: float = SETTLE_POLL_S,
+                 max_s: float = SETTLE_MAX_S) -> dict:
+    """TC-STO-01: poll the settle reading (watch_settled's) from now until every target is settled or max_s.
+    -> {target: {"settled": bool, "settle_wait_s": s, ["settle_note": "not settled after N s"]}}."""
+    t0 = clock()
+    got = watch_settled(read, targets, {t: t0 for t in targets}, clock=clock, sleep=sleep, poll_s=poll_s, max_s=max_s)
+    w = round(max(0.0, clock() - t0), 3)          # the delay before the storage read (the same for every target)
+    out = {}
+    for t in targets:
+        v = got.get(t) or {}
+        if v.get("settled"):
+            out[t] = {"settled": True, "settle_wait_s": w}
+        else:
+            out[t] = {"settled": False, "settle_wait_s": w,
+                      "settle_note": v.get("note") if str(v.get("note") or "").startswith("not measured")
+                      else "not settled after %.0f s" % w}
+    return out
+
+
+def storage_settle(env: dict, system: str, targets: list, p: dict, read=None) -> dict:
+    """Wait for every target to settle before TC-STO-01 reads its bytes (both systems; G-04 already leaves
+    ClickHouse settled, so its wait is about 0). Fake env: no wait."""
+    if env.get("kind") == "fake" and read is None:
+        return {}
+    max_s = float(p.get("settle_max_s", env.get("health_settle_s", SETTLE_MAX_S)))
+    try:
+        return wait_settled(read or settle_reader(env, system), list(targets), max_s=max_s)
+    except Exception as e:  # noqa: BLE001  the storage is read anyway; the reason is recorded
+        return {t: {"settled": False, "settle_wait_s": None, "settle_note": "not measured: %s" % str(e)[:200]}
+                for t in targets}
+
+
 def run_storage(ctx) -> dict:
     p = ctx.params
     targets = (p.get("targets") or DEFAULT_TARGETS).get(ctx.system, DEFAULT_TARGETS[ctx.system])
     ds = dataset(ctx.env, p.get("tier") or ctx.plan.tier)
     ctx.env["_dataset_manifest"] = ds["manifest"]
     out = {}
+    settle = storage_settle(ctx.env, ctx.system, targets, p)
     for t in targets:
         s = backends.storage(ctx.env, ctx.system, t)
+        if t in settle:
+            s.update(settle[t])
         sig = SIGNAL[t]
         parquet = sum(f.get("bytes", 0) for f in ds["manifest"].get("files", []) if f.get("signal") == sig)
         rows = s.get("rows") or 0

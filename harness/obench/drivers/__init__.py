@@ -36,6 +36,22 @@ EXECUTORS = {
 }
 
 
+# D-94: unit types whose open-loop requests move their window per request (alert rules keep a pinned window end)
+WINDOW_SHIFT_TYPES = {"sweep", "under_ingest", "dashboard", "isolation", "soak", "saturation_probe", "sweep_ingest",
+                      "hold", "peak", "scaling"}
+
+
 def get(typ: str):
     mod, fn = EXECUTORS[typ].split(":")
-    return getattr(importlib.import_module(mod), fn)
+    run = getattr(importlib.import_module(mod), fn)
+    if typ not in WINDOW_SHIFT_TYPES:
+        return run
+
+    def with_shift(ctx):
+        r = run(ctx)
+        if isinstance(r, dict):
+            r.setdefault("window_shift", "per-request")
+        return r
+    with_shift.__name__ = getattr(run, "__name__", "run")
+    with_shift.__wrapped__ = run
+    return with_shift

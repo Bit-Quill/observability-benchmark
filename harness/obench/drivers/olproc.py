@@ -88,7 +88,8 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
         cname, host = hosts[k % len(hosts)]
         name = "%03d-%02d" % (seq, k)
         spec = {"env": _slim(ctx.env), "system": be.system, "lang": be.lang, "unit": ctx.unit, "proc": k,
-                "items": [[it.t, it.qid, it.lit, it.purpose, it.i, it.step, it.stream] for it in share],
+                "items": [[it.t, it.qid, it.lit, it.purpose, it.i, it.step, it.stream, it.shift_s]
+                          for it in share],
                 "timeout_s": timeout_s, "workers": per_workers, "duration_s": duration_s, "start_wall": start_wall,
                 "client": cname}
         sp, op = os.path.join(root, "spec-%s.json" % name), os.path.join(root, "out-%s.json" % name)
@@ -193,8 +194,8 @@ def worker(spec_path: str, out_path: str) -> int:
         be = backends.make_backend(env, spec["system"], spec["lang"])
         rq = Requests(spec.get("client"))
         ctx = _WCtx(env, cat, spec["unit"], spec["proc"], rq, clk)
-        items = [Item(t=float(x[0]), qid=x[1], lit=x[2], purpose=x[3], i=int(x[4]), step=x[5], stream=x[6])
-                 for x in spec["items"]]
+        items = [Item(t=float(x[0]), qid=x[1], lit=x[2], purpose=x[3], i=int(x[4]), step=x[5], stream=x[6],
+                      shift_s=x[7] if len(x) > 7 else None) for x in spec["items"]]
         t0_ns = time.monotonic_ns() + int((float(spec["start_wall"]) - time.time()) * 1e9)
         info = _threaded(ctx, be, items, float(spec["timeout_s"]), int(spec["workers"]), float(spec["duration_s"]),
                          [], None, t0_ns=t0_ns)
