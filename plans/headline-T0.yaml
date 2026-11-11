@@ -113,6 +113,11 @@ tests:
   # D-100: suite Q is also checked on obench-qlogs-tpl against the exact references (literal sets of its own)
   - {id: TC-VAL-01, title: Answer equivalence, type: validate, phase: validate, queries: all,
      params: {literal_sets: 3, timeout_s: 120, invariants: true, os_variants: [qlogs_tpl]}}
+  # D-81: every query over 12 literal sets: the pool elements and window offsets the serial passes and the mixes
+  # rotate through (D-94: on windows of their own). D-98, G-20: a query empty on both systems in more than 25% of its
+  # literal sets fails validation (a parameter list problem, not a system result)
+  - {id: TC-VAL-02, title: Answer check over every parameter set, type: validate, phase: validate, queries: all,
+     params: {literal_sets: 12, timeout_s: 120, invariants: false, include_sql_variants: false, g20_max_empty: 0.25}}
   # ---------------- serial ----------------
   - {id: TC-SER-02, title: First-run latency, type: first_run, queries: all, params: {timeout_s: 60}}
   - {id: TC-SER-01, title: Serial hot latency, type: serial, queries: all}

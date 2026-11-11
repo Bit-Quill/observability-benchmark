@@ -41,6 +41,7 @@ test_overrides:
   TC-ING-01: {params: {budget_s: {XS: 60, S: 450}}}
   TC-STO-01: {params: {budget_s: 40}}
   TC-VAL-01: {params: {literal_sets: 1, budget_s: 45}}
+  TC-VAL-02: {params: {literal_sets: 2, budget_s: 90}}
   TC-SER-02: {params: {budget_s: 30}}
   TC-SER-01: {params: {budget_s: 40}}
   TC-SER-04: {params: {budget_s: 40}}
