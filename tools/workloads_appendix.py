@@ -551,7 +551,9 @@ def envelope_section(qs, params, pools_doc):
     lit = literals(q, params, pools_doc, 1, 0, "val")
     return "\n".join([
         "### B.0 Request and response envelope (shown once per engine)", "",
-        "Every query execution is one HTTPS request on a keep-alive connection; the latency is the client round trip "
+        "Every query execution is one HTTPS request on a pooled connection (one per in-flight request and host in each "
+        "driver process), and every request record says whether it opened a connection and its connect time (D-92); "
+        "the latency is the client round trip "
         "from sending the request to reading the last response byte (monotonic clock); responses are requested "
         "uncompressed. The query id has the form `<unit>:<query>:<purpose>:<literal key>:<iteration>-<sequence>`, "
         "for example `r1-TC-SER-01-os:S1:hot:<12 hex>:10-11`; the literal key is the first 12 hex digits of the "
@@ -717,7 +719,8 @@ def query_block(q, params, pools_doc, mem, ans):
     shown = {k: v for k, v in lit.items() if k in ("t0", "t1") or k in (q.get("params") or []) or
              ("${%s}" % k in q.get("ppl", "") + q.get("clickhouse_sql", "") and k not in TARGETS)}
     body += ["", "**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 "
-             "set 0 of round 1; serial and validation executions move the window by their own seconds, D-94): "
+             "set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop "
+             "requests by their sequence number in the step, D-94): "
              + ", ".join("%s=%s" % (k, code(v)) for k, v in sorted(shown.items())),
              "", "PPL sent to OS-OPT:", "", fence(expand(q["ppl"], lit, q["_macros"]), "")]
     if q.get("opensearch_sql"):
@@ -863,11 +866,14 @@ TYPE_TEXT = {
                       "slower than the fastest is stopped and started (a new physical host), at most %s times."
                       % (p.get("threads"), p.get("max_slowdown"), p.get("max_moves"))}.get(t["id"], "")],
     "calibrate": lambda t, p, rows: [
-        "No-op round trips, %s per system from the client that drives that system: OS-OPT signed `GET /`; "
-        "ClickHouse `SELECT 1` with the query parameters of B.0." % p.get("noops"),
-        "Cross-check A/B/A on queries %s with their round literal set 0: %s requests by `curl -K <config>` (one "
-        "process, connection reused, `time_total` per request), then %s by the driver, then curl again, on the same "
-        "endpoint (one ClickHouse node for all three passes). Pass when the driver median lies between the two curl "
+        "No-op round trips, %s per system from the client that drives that system on the pooled connections, then %d "
+        "that each open a new connection (TCP connect and TLS handshake; `fresh_noops`, at least 20; D-92): OS-OPT "
+        "signed `GET /`; ClickHouse `SELECT 1` with the query parameters of B.0." % (
+            p.get("noops"), max(20, int(p.get("fresh_noops", 50)))),
+        "Cross-check A/B/A on queries %s: %s requests by `curl -K <config>` (one process, connection reused, "
+        "`time_total` per request), then %s by the driver, then curl again, on the same endpoint (one ClickHouse node "
+        "for all three passes), each pass on texts of its own (D-94). Pass when the driver median lies between the "
+        "two curl "
         "medians or within max(%s%%, %s ms) of the nearer one." % (
             ", ".join(t["_qids"]), p.get("cross_iters"), p.get("cross_iters"), p.get("agree_pct"), p.get("agree_ms"))],
     "compat": lambda t, p, rows: [
@@ -946,8 +952,8 @@ TYPE_TEXT = {
     "serial": lambda t, p, rows: [
         "Per query, one at a time, in an order shuffled with a seed derived from the test id and round: %s warm-up "
         "executions (recorded, not scored), then hot iterations until %s iterations or %s s, at least %s; iteration "
-        "i uses literal set i of the rotation (warm-up 0..%d, hot from %d). Timeout %s s; a timeout counts as an "
-        "error." % (p.get("warmup"), p.get("max_iter"), p.get("max_s"), p.get("min_iter"), int(p.get("warmup", 0)) - 1,
+        "i uses literal set i of the rotation (warm-up 0..%d, hot from %d), and every execution moves its window end "
+        "by its own seconds, so no text repeats on the load (D-94). Timeout %s s; a timeout counts as an error." % (p.get("warmup"), p.get("max_iter"), p.get("max_s"), p.get("min_iter"), int(p.get("warmup", 0)) - 1,
                     int(p.get("warmup", 0)), p.get("timeout_s"))],
     "aa": lambda t, p, rows: [
         "The TC-SER-01 procedure (%s warm-up, %s..%s hot iterations, %s s) run %s times back to back on the same load "
@@ -961,16 +967,28 @@ TYPE_TEXT = {
     "sweep": lambda t, p, rows: [
         "Open-loop Poisson arrivals over mix %s (weights in Appendix B and `mixes.yaml`): each request draws its query "
         "by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, "
-        "round and step, so both engines get the same sequence. Capacity estimate = %s workers / weighted TC-SER-01 "
-        "hot median; steps %s%% of it, each %s s warm-up + %s s measured; up to %s concurrent requests; timeout %s s. "
-        "If no step meets the SLO, lower steps (half the rate) are added, up to 6, then two bisection steps; the knee "
-        "step is repeated %s times in total. Each request is prepared (rendered, encoded, signed) before its "
+        "round and step, so both engines get the same sequence; request n of a query in a step also moves its window "
+        "end by its sequence number, so a text rarely repeats within a step (D-94). Capacity estimate = %s workers / "
+        "weighted TC-SER-01 hot median; planned steps %s%% of it, each %s s warm-up + %s s measured; timeout %s s. "
+        "Knee search (D-79): the climb stops after 2 saturated steps in a row; when the lowest step is already "
+        "saturated the rate is halved, up to 6 times; while no step saturates, steps at 1.5x the rate are added "
+        "(D-77); then at most 3 bisection steps, until the last good and first bad rates are within 10%%; the knee "
+        "step is repeated %s times in total. The knee is read at the mix's planned p99 target (D-95), and the knees "
+        "at %s are then bracketed to the same resolution. A step's in-flight cap is at least ceil(rate x %s s) and "
+        "never under %s, with at most %s in flight per driver process (D-96); before each step the driver waits until "
+        "the system runs no query of the previous step, at most %s s, and records the wait (D-97). Each request is "
+        "prepared (rendered, encoded, signed) before its "
         "scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for "
         "the SLO is measured from the scheduled send time." % (
             p.get("mix"), (p.get("capacity") or {}).get("workers"), p.get("steps_pct"), p.get("warmup_s"),
-            p.get("measure_s"), p.get("workers"), p.get("timeout_s"), p.get("knee_repeats")),
+            p.get("measure_s"), p.get("timeout_s"), p.get("knee_repeats"),
+            ", ".join("%g s" % (float(ms) / 1000) for ms in p.get("bracket_targets_ms") or []),
+            "%g" % (float(p.get("inflight_target_ms") or 0) / 1000), p.get("workers"), p.get("per_proc_inflight"),
+            p.get("drain_max_s")),
         "Gates: G-06 (scheduler lag p99 < %s ms, client CPU p95 < 70%%), G-07 (errors < 0.1%% per step up to the "
-        "knee)." % p.get("lateness_ms")],
+        "knee). A full in-flight cap is system backpressure only when the step missed its target with a cap of at "
+        "least rate x target; otherwise the step is a tool limit, and a knee or saturation it sets is read as a "
+        "lower bound (D-93)." % p.get("lateness_ms")],
     "under_ingest": lambda t, p, rows: [
         "A steady log stream at %s of the lower of the two TC-ING-01 rates (the same absolute rate on both engines) "
         "replays rows of the round's canonical log files with new row ids above 10^12 and the current time: OS-OPT "
@@ -999,12 +1017,14 @@ TYPE_TEXT = {
         "its period." % (p.get("rules"), p.get("workers"), p.get("stop_p99_ms"), p.get("stop_error_rate"),
                          p.get("target_p99_ms"))],
     "window": lambda t, p, rows: [
-        "Per query and window %s: %s warm-up and %s hot executions with rotated offsets of that window (suite Q texts "
-        "change only in their time literals); a cell whose warm-up answer reaches the result cap is skipped. Timeout "
+        "Per query and window %s: %s warm-up and %s hot executions with rotated offsets of that window, each on a "
+        "window of its own (D-94; suite Q texts change only in their time literals); a cell whose warm-up answer "
+        "reaches the result cap is skipped. Timeout "
         "%s s." % (p.get("windows"), p.get("warmup"), p.get("iters"), p.get("timeout_s"))],
     "isolation": lambda t, p, rows: [
         "Mix %s open-loop at %s of the lower TC-CON-01 knee, %s s warm-up + %s s measured, with %s closed-loop heavy "
-        "streams; a heavy stream runs %s on %s windows back to back (timeout %s s). Reading: mix p99 relative to the "
+        "streams; a heavy stream runs %s on %s windows back to back (timeout %s s), each execution on a window of its "
+        "own, and stops when it has used its share of texts (D-94). Reading: mix p99 relative to the "
         "case without heavy streams." % (p.get("mix"), p.get("rate_fraction"), p.get("warmup_s"), p.get("measure_s"),
                                          p.get("streams"), p.get("heavy"), p.get("heavy_window"),
                                          p.get("heavy_timeout_s"))],
