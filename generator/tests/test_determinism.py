@@ -164,6 +164,12 @@ def test_check_invariants_and_pools(ds, seed_dir):
     assert pools["trace_ids"] and all(5 <= x["rows"]["logs"] <= 50 and 5 <= x["rows"]["spans"] <= 200
                                       for x in pools["trace_ids"])
     assert pools["services_top"] and pools["pods"] and pools["routes"] and pools["versions"]
+    # D-98: windowed pools from the generator model, and the severity-based error counts (incident records included)
+    assert pools["pods_alive"] and pools["error_services"] and pools["error_span_services"]
+    assert isinstance(pools["frontend_routes"], list)     # the test seed has no frontend request spans
+    assert all(e["from"] < e["to"] for e in pools["pods_alive"] + pools["error_services"])
+    assert set(pools["severity_error_share"]) == set(pools["error_share"])
+    assert sum(v["error_rows"] for v in pools["severity_error_share"].values()) > 0
     assert set(pools["error_share"]) >= {"payment"}
     for t in pools["fulltext_terms"]:
         assert t["value"].isalnum() and t["value"].islower()

@@ -28,25 +28,25 @@ queries:
     title: Top 20 HTTP routes with count and p99 over 7 days
     intent: Which endpoints carry the load and how slow they are.
     window: 7d
-    selectivity: root spans only (~10% of spans)
+    selectivity: frontend request spans (~13% of spans); D-98, the earlier root-span filter matched 2 health-check routes of duration 0
     params: [window]
     translation: verified
     probe: L2
     ppl: |
       source=${os_spans}
-      | where parent_span_id = '' and isnotnull(http_route) and timestamp >= '${t0}' and timestamp < '${t1}'
+      | where service_name = 'frontend' and span_kind = 'Server' and isnotnull(http_route) and timestamp >= '${t0}' and timestamp < '${t1}'
       | stats count() as n, percentile(duration_ns, 99) as p99 by http_route
       | sort - n, http_route
       | head 20
     opensearch_sql: |
       SELECT http_route, COUNT(*) AS n, PERCENTILE(duration_ns, 99) AS p99
       FROM `${os_spans}`
-      WHERE parent_span_id = '' AND http_route IS NOT NULL AND timestamp >= '${t0}' AND timestamp < '${t1}'
+      WHERE service_name = 'frontend' AND span_kind = 'Server' AND http_route IS NOT NULL AND timestamp >= '${t0}' AND timestamp < '${t1}'
       GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
     clickhouse_sql: |
       SELECT HttpRoute AS http_route, count() AS n, quantile(0.99)(Duration) AS p99
       FROM otel_spans
-      WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute IS NOT NULL AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
     equivalence: {rule: exact_ordered, keys: [http_route], count: n, metrics: {n: exact, p99: percentile}}
 
@@ -199,13 +199,13 @@ queries:
     probe: none (not probed; A1 percentile form with the L1 bucket form)
     ppl: |
       source=${os_spans}
-      | where parent_span_id = '' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
+      | where service_name = 'frontend' and span_kind = 'Server' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
       | stats percentile(duration_ns, 99) as p99, count() as n by span(timestamp, 1h) as hour
       | sort hour
     clickhouse_sql: |
       SELECT toStartOfHour(Timestamp) AS hour, quantile(0.99)(Duration) AS p99, count() AS n
       FROM otel_spans
-      WHERE ParentSpanId = '' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       GROUP BY hour ORDER BY hour
     equivalence: {rule: exact_set_keys, keys: [hour], count: n, metrics: {n: exact, p99: percentile}}
 
