@@ -9,9 +9,9 @@ function frac(j: Doc) {
   return null;
 }
 
-export function Gantt({ jobs, now, onPick, onReport, reportable, reportStatus }: {
+export function Gantt({ jobs, now, onPick, onReport, reportable, reportStatus, stopped }: {
   jobs: Doc[]; now: number; onPick: (s: Sel) => void; onReport?: (j: Doc, p: Doc) => void;
-  reportable?: (j: Doc, p: Doc) => boolean; reportStatus?: Doc | null }) {
+  reportable?: (j: Doc, p: Doc) => boolean; reportStatus?: Doc | null; stopped: string[] }) {
   const t = (v: any) => toDate(v)?.getTime();
   const starts = jobs.flatMap((j) => [...(j.history || []).map((h: Doc) => t(h.t)!), ...((j.parts || []) as Doc[]).map((p) => t(p.started))]).filter(Boolean) as number[];
   const etas = jobs.flatMap((j) => [t(j.eta_utc), ...((j.parts || []) as Doc[]).map((p) => t(p.eta_at))]).filter(Boolean) as number[];
@@ -60,7 +60,7 @@ export function Gantt({ jobs, now, onPick, onReport, reportable, reportStatus }:
         const cur = segs.length ? segs[segs.length - 1] : null;
         const eta = t(j.eta_utc);
         const f = frac(j);
-        const halted = ["halted", "rejected", "failed_deploy", "teardown_unverified"].includes(j.phase);
+        const halted = stopped.includes(j.phase);
         const basis = j.eta_basis || (j.units ? `measured: ${j.units_done || 0} of ${j.units} units done` : `plan estimate ${j.estimate_h ?? "-"} h`);
         const tip = `${j.id} (${j.kind}${j.scored === false ? ", not scored" : ""}) on ${j.stack || "-"} / account ${j.account || "-"}\nphase ${j.phase_label || j.phase}${j.current ? ", unit " + j.current : ""}\n` +
           (eta ? `ETA ${van(eta)} Vancouver time (${utc(eta)})\nbasis: ${basis}\n` : `no ETA: ${basis}\n`) + (j.needs?.length ? `waits for: ${j.needs.join(", ")}\n` : "") +

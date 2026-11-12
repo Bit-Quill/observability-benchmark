@@ -57,7 +57,6 @@ body { font-variant-numeric: tabular-nums; }
 .rp-ready .rp-link { font-weight: 700; font-size: 13px; }
 .ctlbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 11px; padding: 2px 0; }
 .ctl button { font-size: 11px; padding: 0 6px; margin-left: 3px; border: 1px solid #b6bec9; background: #fff; cursor: pointer; }
-.ctl button.danger { border-color: #d91515; color: #d91515; }
 .cmds { display: flex; gap: 10px; font-size: 11px; }
 .lbtn { font-size: 10px; padding: 0 4px; border: 1px solid #b6bec9; background: #fff; cursor: pointer; }
 .audit { max-height: calc(100vh - 260px); overflow: auto; }

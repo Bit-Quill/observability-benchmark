@@ -114,8 +114,6 @@ def handler(app: Path, data: Path, bindings: str):
             if a not in ACT or not isinstance(p, dict) or set(p) - ACT[a] or not CAMP.match(str(c)) or \
                     not ID.match(str(tg)):
                 return self.j(400, {"error": "action not on the allowlist, unknown params, or invalid target"})
-            if a == "teardown" and p.get("confirm") != tg:
-                return self.j(400, {"error": "teardown needs the job id typed again in params.confirm"})
             now = time.time()
             RATE[c] = [x for x in RATE.get(c, []) if now - x < 60]
             if len(RATE[c]) >= 10:

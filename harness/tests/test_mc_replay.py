@@ -808,3 +808,36 @@ def test_report_retention_deletes_every_object_in_batches_and_exact_cache_keys(t
     pub.drop_report_runs(s3, {"run-20260202T000000"})
     assert s3.keys == set(kept) and s3.deletes == [1000, 1000, 500, 1, 1]
     assert set(pub._hash) == {"idx:reports/run-20260202T000000/M/index.html", "report:merged-x-run-20260101T000000.html"}
+
+
+def test_campaign_doc_publishes_the_vocabulary_and_the_actions_each_job_accepts(tmp_path):
+    from obench.campaign import vocab
+    jobs = {"tune-t0": {"kind": "tune", "phase": "trials", "history": []},
+            "pre": {"kind": "tune", "phase": "preflight", "history": []},
+            "r1": {"kind": "round", "phase": "running", "history": [], "run_started": "2026-11-08T03:17:36Z"},
+            "r2": {"kind": "round", "phase": "preparing", "history": [], "held": {"reason": "x", "since": iso(NOW)}},
+            "q": {"kind": "quick", "phase": "done", "history": []}}
+    h = campaign_home(tmp_path, "c1", jobs, [dict(id=k, kind=v["kind"], phase=v["phase"]) for k, v in jobs.items()],
+                      iso(NOW))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "stacks": {}, "accounts": {"a": {"account_id": "000000000000"}},
+                                 "controller": {"account": "a"}}))
+    P.Publisher(str(b), None, str(tmp_path / "out")).cycle()
+    c = json.loads((tmp_path / "out" / "campaign.json").read_text())
+    assert c["vocab"]["final"] == list(vocab.FINAL) and c["vocab"]["stopped"] == list(vocab.STOPPED)
+    assert "teardown" not in c["vocab"]["commands"]
+    a = {j["id"]: j["actions"] for j in c["jobs"]}
+    assert a["tune-t0"] == ["restart", "hold"] and a["pre"] == ["restart", "hold"]     # a running tune restarts
+    assert a["r1"] == ["stop", "restart", "hold"] and a["r2"] == ["release"]           # held, not restartable now
+    assert a["q"] == ["start-campaign", "run-test", "hold"]
+    assert not any("teardown" in x for x in a.values())
+    assert {j["id"]: j["run_id"] for j in c["jobs"]}["r1"] == "run-20261108T031736"
+
+
+def test_job_actions_follow_the_engines_restart_rule():
+    from obench.campaign import vocab
+    for kind in ("round", "tuned_round", "repro", "tune", "quick", "adopt"):
+        for ph in vocab.KNOWN_PHASES + ("preflight",):
+            acts = vocab.job_actions(kind, ph, False)
+            assert ("restart" in acts) == (ph in vocab.restart_phases(kind)), (kind, ph)
+            assert "teardown" not in acts and set(acts) <= set(vocab.COMMANDS)

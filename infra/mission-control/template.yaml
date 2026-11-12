@@ -536,11 +536,10 @@ Resources:
           import base64, hashlib, hmac, json, os, re, time, uuid
           import boto3
           _s3, _sm, _k = boto3.client("s3"), boto3.client("secretsmanager"), {}
-          ACT = {"start-campaign", "hold", "release", "stop", "restart", "run-test", "lease", "unlease", "teardown"}
+          ACT = {"start-campaign", "hold", "release", "stop", "restart", "run-test", "lease", "unlease"}
           ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$")
           PK = {"start-campaign": set(), "hold": {"reason"}, "release": set(), "stop": set(), "restart": set(),
-                "run-test": {"tier", "only", "query", "reuse_load"}, "lease": set(), "unlease": set(),
-                "teardown": {"confirm"}}
+                "run-test": {"tier", "only", "query", "reuse_load"}, "lease": set(), "unlease": set()}
 
           def _r(code, body):
               return {"statusCode": code, "headers": {"Content-Type": "application/json", "Cache-Control": "no-store",
@@ -585,8 +584,6 @@ Resources:
               if a not in ACT or not isinstance(p, dict) or not re.match(r"^[a-z0-9][a-z0-9-]{0,39}$", str(c)) \
                       or not ID.match(str(tg)) or set(p) - PK[a]:
                   return _r(400, {"error": "action not on the allowlist, unknown params, or invalid campaign or target"})
-              if a == "teardown" and p.get("confirm") != tg:
-                  return _r(400, {"error": "teardown needs the job id typed again in params.confirm"})
               if len(json.dumps(p)) > 1500:
                   return _r(400, {"error": "params too large"})
               now = int(time.time() * 1000)

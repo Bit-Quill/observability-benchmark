@@ -742,6 +742,7 @@ class Publisher:
             parts = r.get("parts") or {}
             parts = list(parts.values()) if isinstance(parts, dict) else parts
             out.append({"ended": r.get("ended"), "started": r.get("started"),
+                        "run_id": vocab.run_id(r["started"]) if r.get("started") else None,
                         "parts": [self.part_view(p, now) for p in parts if isinstance(p, dict)]})
         return sorted(out, key=lambda r: r.get("ended") or "", reverse=True)
 
@@ -1333,6 +1334,8 @@ class Publisher:
                 ((js.get("note") or "") if js.get("phase") == "held" else None),
                 "held_since": held.get("since"),
                 "attempt": js.get("attempt"),
+                "run_id": vocab.run_id(js["run_started"]) if js.get("run_started") else None,
+                "actions": vocab.job_actions(j.get("kind") or js.get("kind"), js.get("phase"), bool(js.get("held"))),
                 **self.failures_view(js),
                 **self.plan_view(sj_spec.get(jid) or {}),
                 "observed_at": (sjobs.get(jid) or {}).get("observed_at") or status.get("checked")
@@ -1373,7 +1376,7 @@ class Publisher:
             "campaign_eta": cp, "poll_s": self.poll_s,
             "generated_at": status.get("generated_at") or status.get("checked"),
             "spec_hash": st.get("spec_hash"), **self.spend(st, status),
-            "jobs": jobs, "alerts": status.get("alerts", []), "frozen": st.get("frozen", {}),
+            "jobs": jobs, "alerts": status.get("alerts", []), "frozen": st.get("frozen", {}), "vocab": vocab.doc(),
             "capacity": status.get("capacity"), "signals": st.get("signals", {}), "created": st.get("created")})
 
     @staticmethod

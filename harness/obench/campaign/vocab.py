@@ -50,8 +50,35 @@ def restart_phases(kind: str) -> tuple:
 # ---------------------------------------------------------------------------------------------- commands (D-73)
 # action -> the params it may carry (the engine's reader, the tunnel server and the command Lambda)
 COMMANDS = {"start-campaign": (), "hold": ("reason",), "release": (), "stop": (), "restart": (),
-            "run-test": ("tier", "only", "query", "reuse_load"), "lease": (), "unlease": (), "teardown": ("confirm",)}
+            "run-test": ("tier", "only", "query", "reuse_load"), "lease": (), "unlease": ()}
 ALLOWED = tuple(COMMANDS)
+
+
+def job_actions(kind: str, phase: str, held: bool) -> list:
+    """The commands a job accepts now, by the rules commands.apply and Engine.step apply (Mission Control offers
+    exactly these): `phase` is the engine's own phase (a held job keeps it underneath the hold). Lease and unlease
+    are commands on stacks, not on jobs."""
+    out = []
+    if kind == "quick":
+        if phase in ("done", "pending") or held:
+            out.append("start-campaign")
+        out.append("run-test")
+        if phase == "running":
+            out.append("stop")
+    elif kind in RESTARTABLE:
+        if phase == "running":                     # stop needs a running conductor (commands.apply)
+            out.append("stop")
+        if phase in restart_phases(kind):          # Engine.step takes the restart signal in these phases only
+            out.append("restart")
+    out.append("release" if held else "hold")
+    return out
+
+
+def doc() -> dict:
+    """The vocabulary as published in campaign.json (`vocab`) for the dashboard."""
+    return {"stopped": list(STOPPED), "live": list(LIVE_PHASES), "final": list(FINAL),
+            "restartable": {k: list(restart_phases(k)) for k in RESTARTABLE},
+            "commands": {a: list(p) for a, p in COMMANDS.items()}}
 
 # ---------------------------------------------------------------------------------------------- run ids
 REPORT_BUDGET_S = 900          # quick mode: from the last group's end to a built report, unless params say otherwise

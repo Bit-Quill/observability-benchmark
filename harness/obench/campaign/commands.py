@@ -5,9 +5,9 @@ is untrusted input:
 
 - **Schema:** a JSON object of at most 4 KB with `action`, `target`, `nonce` and `requested_at` (strings) and
   optional `params` (object) and `requested_by_ip` (string); no other keys.
-- **Allowlist:** start-campaign, hold, release, stop, restart, run-test, lease, unlease, teardown. Nothing else runs.
-- **Target and state:** the job or stack exists in this campaign and is in a state the action allows; `teardown`
-  needs `params.confirm` equal to the target and is refused for leased stacks.
+- **Allowlist:** start-campaign, hold, release, stop, restart, run-test, lease, unlease (obench.campaign.vocab).
+  Nothing else runs; a stack is torn down by its job's own plan or by deploy/down.sh, never by a command.
+- **Target and state:** the job or stack exists in this campaign and is in a state the action allows.
 - **Replay:** a nonce is applied once; a command older than `max_age_s` (1 h) is refused.
 
 Each command is applied by writing an operator signal (or, for run-test and stop, by acting on the job), and
@@ -101,7 +101,7 @@ def apply(eng, c: dict) -> str:
     jobs = {j.id: j for j in eng.spec.jobs}
     a, t, prm = c["action"], c["target"], c.get("params") or {}
     tag = "cmd-" + c["nonce"][:12]
-    if a in ("hold", "release", "stop", "restart", "run-test", "teardown"):
+    if a in ("hold", "release", "stop", "restart", "run-test"):
         if t not in jobs:
             raise Rejected("job %s is not in campaign %s" % (t, eng.spec.name))
     js = eng.state["jobs"].get(t) if t in jobs else None
@@ -174,12 +174,6 @@ def apply(eng, c: dict) -> str:
         for s in sigs:
             _signal(eng, "%s@%s" % (s, tag))
         return "start signal written"
-    if a == "teardown":
-        if prm.get("confirm") != t:
-            raise Rejected("teardown needs params.confirm equal to the job id")
-        if jobs[t].kind == "quick" or not eng.bind.get("allow_teardown_commands"):
-            raise Rejected("teardown from commands is not enabled for %s (leased stacks are never torn down)" % t)
-        raise Rejected("teardown from commands is not implemented")
     raise Rejected("action not handled")
 
 

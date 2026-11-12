@@ -298,7 +298,8 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   checks that the update names every template parameter.
 - **Run controls.** Off by default; `up --controls true` (or `deploy/mc-up.sh ... --controls true`) sets
   `ControlsEnabled=true`. The controls are start, hold, release, stop, restart, run one test (quick jobs only),
-  lease, unlease and teardown (the job id typed again). The engine validates every command again and records it in
+  lease and unlease; each job offers only the ones the engine accepts in its current phase (`actions` in
+  campaign.json). Stacks are never torn down by a command. The engine validates every command again and records it in
   the audit log, which the dashboard shows. `mission-control/verify-controls.sh` checks the commands endpoint.
 - **What it shows.** Progress and ETA with its basis, a timeline per job, a test x run matrix with a panel per unit
   (what the test measures, its exact requests, answers, gates, attempts and failures), each finished run's full
