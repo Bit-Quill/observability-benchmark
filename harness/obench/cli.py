@@ -14,6 +14,11 @@
     obench deploy|wait|status|extend|teardown|verify|pull ...  environment commands (obench.env)
     obench ingest-sweep --env E --system os|ch --grid ..        TC-ING-01 loader sweep (obench.sweep)
     obench campaign run|status|signal|plan ...                  campaign engine (obench.campaign)
+    obench prepare --env E --out F                              client env file and datasets (obench.prepare)
+    obench archive RUN_DIR s3://bucket/prefix/                  archive a run folder (obench.archive)
+    obench revalidate RUN_DIR ...                               re-score an archived validation unit (obench.revalidate)
+    obench rederive-d77 ... | rederive-g06 ...                  offline verdicts (obench.rederive_d77, obench.rederive_g06)
+Each of these also runs as `python -m <module>`.
 Runs live in --runs, $OBENCH_RUNS or ~/obench-runs. Every subcommand has --help.
 """
 from __future__ import annotations
@@ -31,7 +36,9 @@ from .env import load_env
 from .select import Selection, build_steps
 
 ENV_COMMANDS = ("deploy", "status", "extend", "teardown", "verify", "wait", "pull")
-MODULE_COMMANDS = {"ingest-sweep": "obench.sweep", "campaign": "obench.campaign.cli"}
+MODULE_COMMANDS = {"ingest-sweep": "obench.sweep", "campaign": "obench.campaign.cli", "prepare": "obench.prepare",
+                   "archive": "obench.archive", "revalidate": "obench.revalidate",
+                   "rederive-d77": "obench.rederive_d77", "rederive-g06": "obench.rederive_g06"}
 
 
 def default_runs_dir() -> str:

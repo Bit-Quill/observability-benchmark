@@ -178,7 +178,7 @@ $PY -m obench.cli report <run id> --runs ~/runs
 the earlier ones (nothing is deleted), runs on the loaded data, updates the run state, archives the run folder again
 and labels every earlier attempt superseded with the reason. Rebuild the report afterwards. Validation units whose
 answers are archived can be compared again without running a query: `$PY -m obench.revalidate ~/runs/<run id>
-<unit> --reason "<why>"` (add `--dry-run` to see the verdicts first; D-81). A whole round is repeated with the
+<unit> --reason "<why>"` (or `$PY -m obench.cli revalidate ...`; add `--dry-run` to see the verdicts first; D-81). A whole round is repeated with the
 `restart-<job>@<tag>` signal, not by hand.
 
 ### 5.3a Recover a halted round on its loaded data (engine rerun support, D-86)

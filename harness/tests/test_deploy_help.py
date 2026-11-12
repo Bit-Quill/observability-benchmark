@@ -38,3 +38,18 @@ def test_archive_without_arguments_prints_usage():
     r = subprocess.run([sys.executable, "-m", "obench.archive"], capture_output=True, text=True,
                        cwd=ROOT / "harness", timeout=60)
     assert r.returncode == 2 and "usage: python -m obench.archive" in r.stderr
+
+
+def test_operator_modules_are_obench_subcommands():
+    """prepare, archive, revalidate, rederive-d77 and rederive-g06 run as `obench <cmd>` and as `python -m`."""
+    from obench import cli
+    assert {"prepare": "obench.prepare", "archive": "obench.archive", "revalidate": "obench.revalidate",
+            "rederive-d77": "obench.rederive_d77", "rederive-g06": "obench.rederive_g06"}.items() <= \
+        cli.MODULE_COMMANDS.items()
+    r = subprocess.run([sys.executable, "-m", "obench.cli", "archive"], capture_output=True, text=True,
+                       cwd=ROOT / "harness", timeout=60)
+    assert r.returncode == 2 and "usage: python -m obench.archive" in r.stderr
+    for cmd in ("prepare", "revalidate", "rederive-d77", "rederive-g06"):
+        r = subprocess.run([sys.executable, "-m", "obench.cli", cmd, "--help"], capture_output=True, text=True,
+                           cwd=ROOT / "harness", timeout=60)
+        assert r.returncode == 0 and "usage:" in r.stdout, (cmd, r.stderr)
