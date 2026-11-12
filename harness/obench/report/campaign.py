@@ -42,16 +42,15 @@ def run_summary(path: str, build_dir: str | None = None) -> dict:
     from .build import build
     from .model import RunModel
     rj = os.path.join(built_report_dir(path, build_dir), "report.json")
-    if not os.path.exists(rj):
-        if build_dir:
+    if not os.path.exists(rj) and not build_dir:
+        with tempfile.TemporaryDirectory() as td:
+            build(path, td)
+            with open(os.path.join(td, "report.json")) as f:
+                rep = json.load(f)
+    else:
+        if not os.path.exists(rj):
             build(path, os.path.dirname(rj))
-        else:
-            with tempfile.TemporaryDirectory() as td:
-                build(path, td)
-                with open(os.path.join(td, "report.json")) as f:
-                    rep = json.load(f)
-    if os.path.exists(rj):
-        with open(rj) as f:
+        with open(rj) as f:                 # a build that wrote no report.json raises here, as before
             rep = json.load(f)
     m = RunModel(path)
     ing = {}

@@ -342,7 +342,7 @@ def test_command_allowlists_are_one_vocabulary(monkeypatch):
     vocab = pytest.importorskip("obench.campaign.vocab")
     commands = pytest.importorskip("obench.campaign.commands")
     tunnel = pytest.importorskip("obench.mc.tunnel_server")
-    m, _ = cmd(monkeypatch)
+    lam = vars(cmd(monkeypatch)[0])                # the Lambda module's own globals
     want = {a: set(p) for a, p in vocab.COMMANDS.items()}
-    assert set(m.ACT) == set(commands.ALLOWED) == set(want) == set(tunnel.ACT)
-    assert m.PK == want == tunnel.ACT
+    assert set(lam["ACT"]) == set(commands.ALLOWED) == set(want) == set(tunnel.ACT)
+    assert lam["PK"] == want == tunnel.ACT
