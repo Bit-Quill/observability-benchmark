@@ -414,3 +414,30 @@ def test_ch_fresh_noop_leaves_the_shared_session_alone(monkeypatch):
     monkeypatch.setattr(chhttp.ChHttp, "post", post)
     r = be.fresh_noop()
     assert seen == [(False, True)] and be.http.s is shared and r.status == "error"
+
+
+def test_ch_post_sends_an_insert_query_as_a_parameter_and_times_the_send(monkeypatch):
+    from obench.backends import chhttp
+    h = chhttp.ChHttp({"ch": {"hosts": [{"private_dns": "h1"}], "password": "p"}})
+    seen = {}
+
+    class R:
+        status_code, content, headers = 200, b"ok", {"X": "1"}
+
+    def post(url, **k):
+        seen.update(k, url=url)
+        return R()
+    monkeypatch.setattr(h.s, "post", post)
+    st, c, hd, t0, t1, err = h.post("INSERT INTO t FORMAT Parquet", params={"a": 1}, data=b"PAR1", host="h1")
+    assert (st, c, hd, err) == (200, b"ok", {"X": "1"}, None) and t1 >= t0
+    assert seen["url"] == "https://h1:8443/" and seen["data"] == b"PAR1"
+    assert seen["params"] == {"a": 1, "query": "INSERT INTO t FORMAT Parquet"}
+    assert seen["headers"]["X-ClickHouse-Key"] == "p" and seen["verify"] is True and seen["timeout"] == 60.0
+
+    def slow(url, **k):
+        raise requests.Timeout("slow")
+    monkeypatch.setattr(h.s, "post", slow)
+    st, c, hd, t0, t1, err = h.post("SELECT 1")
+    assert st is None and c == b"" and hd == {} and err == "timeout: slow"
+    r = chhttp.ch_result(st, c, hd, t0, t1, err)
+    assert r.status == "timeout" and r.http_status is None and r.error == "timeout: slow"

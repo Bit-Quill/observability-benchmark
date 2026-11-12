@@ -13,7 +13,7 @@ import time
 import requests
 
 from . import pool
-from .base import Result
+from .base import Result, transport_error
 
 REJECT_MARKERS = ("circuit_breaking_exception", "rejected_execution_exception", "too_many_requests")
 
@@ -89,22 +89,8 @@ class OsHttp:
     def send_prepared(self, prep, *, timeout_s: float = 60.0):
         """-> (http status or None, body bytes, t0_ns, t1_ns, error or None); the clock covers send and body read.
         Whether the request opened a connection, and its connect time, are left in pool.last() for this thread."""
-        pool.begin()
-        t0 = time.monotonic_ns()
-        try:
-            r = self.s.send(prep, timeout=timeout_s)
-            content = r.content
-            t1 = time.monotonic_ns()
-            pool.end()
-            return r.status_code, content, t0, t1, None
-        except requests.Timeout as e:
-            t1 = time.monotonic_ns()
-            pool.end()
-            return None, b"", t0, t1, "timeout: " + str(e)[:300]
-        except requests.RequestException as e:
-            t1 = time.monotonic_ns()
-            pool.end()
-            return None, b"", t0, t1, "connection: " + str(e)[:500]
+        st, content, _h, t0, t1, err = pool.timed_send(self.s.send, prep, timeout=timeout_s)
+        return st, content, t0, t1, err
 
     def send(self, method: str, path: str, body=None, *, timeout_s: float = 60.0, headers=None, ndjson=False):
         """-> (http status or None, body bytes, t0_ns, t1_ns, error or None)."""
@@ -175,8 +161,7 @@ def flatten_columns(names: list, rows: list):
 def _fail(st, content, err, t0, t1):
     nb = len(content)
     if err is not None:
-        return Result(status="timeout" if err.startswith("timeout") else "error", t_start_ns=t0, t_end_ns=t1,
-                      columns=[], rows=None, n_rows=0, n_bytes=nb, http_status=None, error=err, server_query_id=None)
+        return transport_error(err, t0, t1, nb)
     msg = content[:4000].decode("utf-8", "replace")
     low = msg.lower()
     status = "rejected" if st == 429 or any(m in low for m in REJECT_MARKERS) else "error"

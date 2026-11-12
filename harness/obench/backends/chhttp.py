@@ -12,12 +12,11 @@ from __future__ import annotations
 import itertools
 import json
 import math
-import time
 
 import requests
 
 from . import pool
-from .base import Result
+from .base import Result, transport_error
 
 TIMEOUT_CODES = {"159", "160", "209", "210"}      # TIMEOUT_EXCEEDED, TOO_SLOW, SOCKET_TIMEOUT, NETWORK_ERROR
 REJECT_CODES = {"202"}                             # TOO_MANY_SIMULTANEOUS_QUERIES
@@ -65,29 +64,19 @@ class ChHttp:
             body = query.encode() if isinstance(query, str) else query
         else:
             p["query"] = query
-        h = {"X-ClickHouse-User": self.user, "X-ClickHouse-Key": self.password, "Accept-Encoding": "identity"}
+        h = self._headers()
         url = f"https://{host}:{self.port}/"
-        pool.begin()
-        t0 = time.monotonic_ns()
-        try:
-            r = self.s.post(url, params=p, data=body, headers=h, timeout=timeout_s, verify=self.verify)
-            content = r.content
-            t1 = time.monotonic_ns()
-            pool.end()
-            return r.status_code, content, r.headers, t0, t1, None
-        except requests.Timeout as e:
-            t1 = time.monotonic_ns()
-            pool.end()
-            return None, b"", {}, t0, t1, "timeout: " + str(e)[:300]
-        except requests.RequestException as e:
-            t1 = time.monotonic_ns()
-            pool.end()
-            return None, b"", {}, t0, t1, "connection: " + str(e)[:500]
+        # the request is built inside the timed window, as requests.Session.post does (prepare_post builds it
+        # before the clock starts)
+        return pool.timed_send(self.s.post, url, params=p, data=body, headers=h, timeout=timeout_s, verify=self.verify)
+
+    def _headers(self) -> dict:
+        return {"X-ClickHouse-User": self.user, "X-ClickHouse-Key": self.password, "Accept-Encoding": "identity"}
 
     def prepare_post(self, query: str, *, params: dict | None = None, host: str | None = None):
         """Encoded query request, ready to send (URL, parameters, headers and body built before the send clock)."""
         host = host or self.next_host()
-        h = {"X-ClickHouse-User": self.user, "X-ClickHouse-Key": self.password, "Accept-Encoding": "identity"}
+        h = self._headers()
         req = requests.Request("POST", f"https://{host}:{self.port}/", params=dict(params or {}),
                                data=query.encode() if isinstance(query, str) else query, headers=h)
         return self.s.prepare_request(req)
@@ -95,22 +84,7 @@ class ChHttp:
     def send_prepared(self, prep, *, timeout_s: float = 60.0):
         """-> (status, content, headers, t0_ns, t1_ns, error); the clock covers send and body read. Whether the
         request opened a connection, and its connect time, are left in pool.last() for this thread."""
-        pool.begin()
-        t0 = time.monotonic_ns()
-        try:
-            r = self.s.send(prep, timeout=timeout_s, verify=self.verify)
-            content = r.content
-            t1 = time.monotonic_ns()
-            pool.end()
-            return r.status_code, content, r.headers, t0, t1, None
-        except requests.Timeout as e:
-            t1 = time.monotonic_ns()
-            pool.end()
-            return None, b"", {}, t0, t1, "timeout: " + str(e)[:300]
-        except requests.RequestException as e:
-            t1 = time.monotonic_ns()
-            pool.end()
-            return None, b"", {}, t0, t1, "connection: " + str(e)[:500]
+        return pool.timed_send(self.s.send, prep, timeout=timeout_s, verify=self.verify)
 
     def query(self, sql: str, *, host: str | None = None, database: str | None = None, settings: dict | None = None,
               timeout_s: float = 600.0) -> dict:
@@ -141,8 +115,7 @@ def ch_result(st, content, headers, t0, t1, err, capture=True) -> Result:
     qid = (headers or {}).get("X-ClickHouse-Query-Id")
     nb = len(content)
     if err is not None:
-        return Result(status="timeout" if err.startswith("timeout") else "error", t_start_ns=t0, t_end_ns=t1,
-                      columns=[], rows=None, n_rows=0, n_bytes=nb, http_status=None, error=err, server_query_id=qid)
+        return transport_error(err, t0, t1, nb, qid)
     code = (headers or {}).get("X-ClickHouse-Exception-Code")
     if st == 200 and not code:
         try:
