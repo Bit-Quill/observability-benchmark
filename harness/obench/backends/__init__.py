@@ -43,44 +43,34 @@ def make_backend(env: dict, system: str, lang: str) -> Backend:
     return importlib.import_module(mod).make(env, system, lang)
 
 
-def make_loader(env: dict, system: str) -> Loader:
+def _resolve(env: dict, fake_name: str, module: str, name: str):
+    """The fake's `fake_name` for a fake env, else `module`.`name` (imported on first use)."""
     if _fake(env):
         from . import fake
-        return fake.FakeLoader(env, system)
-    return importlib.import_module("obench.loaders").make_loader(env, system)
+        return getattr(fake, fake_name)
+    return getattr(importlib.import_module(module), name)
+
+
+def make_loader(env: dict, system: str) -> Loader:
+    return _resolve(env, "FakeLoader", "obench.loaders", "make_loader")(env, system)
 
 
 def make_telemetry(env: dict, system: str) -> Telemetry:
-    if _fake(env):
-        from . import fake
-        return fake.FakeTelemetry(env, system)
-    return importlib.import_module("obench.telemetry").make_telemetry(env, system)
+    return _resolve(env, "FakeTelemetry", "obench.telemetry", "make_telemetry")(env, system)
 
 
 def make_cold_cycler(env: dict) -> ColdCycler:
-    if _fake(env):
-        from . import fake
-        return fake.FakeColdCycler(env)
-    return importlib.import_module("obench.cold").make_cycler(env)
+    return _resolve(env, "FakeColdCycler", "obench.cold", "make_cycler")(env)
 
 
 def run_qualify(env: dict, test_id: str, system: str, params: dict, out_dir: str) -> dict:
     """Qualification and compat hooks; returns {"status": "pass"|"fail"|"skip", ...evidence}."""
-    if _fake(env):
-        from . import fake
-        return fake.qualify(env, test_id, system, params, out_dir)
-    return importlib.import_module("obench.qualify").run(env, test_id, system, params, out_dir)
+    return _resolve(env, "qualify", "obench.qualify", "run")(env, test_id, system, params, out_dir)
 
 
 def storage(env: dict, system: str, target: str) -> dict:
-    if _fake(env):
-        from . import fake
-        return fake.storage(env, system, target)
-    return importlib.import_module("obench.loaders").storage(env, system, target)
+    return _resolve(env, "storage", "obench.loaders", "storage")(env, system, target)
 
 
 def make_stream(env: dict, system: str):
-    if _fake(env):
-        from . import fake
-        return fake.FakeStream(env, system)
-    return importlib.import_module("obench.loaders").make_stream(env, system)
+    return _resolve(env, "FakeStream", "obench.loaders", "make_stream")(env, system)
