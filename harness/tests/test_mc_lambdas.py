@@ -335,3 +335,15 @@ def _params_block(text: str) -> str:
             break
         out.append(ln)
     return "\n".join(out)
+
+
+def test_command_allowlists_are_one_vocabulary(monkeypatch):
+    """The command Lambda cannot import obench: its inline ACT and PK equal the engine's allowlist and params
+    (obench.campaign.vocab.COMMANDS), which the engine's reader and the tunnel server use."""
+    vocab = pytest.importorskip("obench.campaign.vocab")
+    commands = pytest.importorskip("obench.campaign.commands")
+    tunnel = pytest.importorskip("obench.mc.tunnel_server")
+    m, _ = cmd(monkeypatch)
+    want = {a: set(p) for a, p in vocab.COMMANDS.items()}
+    assert set(m.ACT) == set(commands.ALLOWED) == set(want) == set(tunnel.ACT)
+    assert m.PK == want == tunnel.ACT

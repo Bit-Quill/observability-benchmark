@@ -35,13 +35,9 @@ import time
 from pathlib import Path
 
 from .spec import STACK_KINDS, load_bindings, load_spec
+from .vocab import HOLD_PASSES, RESTARTABLE, TERMINAL, restart_phases
 
 STACK_VCPU = {"headline": 112, "smoke": 28, "dev": 8}     # EC2 vCPU per stack: CH hosts + 2 clients (OS-OPT is managed)
-RESTARTABLE = ("round", "tuned_round", "repro", "tune")
-# phases in which a held job is still stepped: something of it is in flight (a conductor run, an archive, a teardown)
-HOLD_PASSES = ("running", "trials", "archiving", "tearing_down", "teardown_unverified", "aborting", "deploying",
-               "recovering", "rerunning")
-TERMINAL = ("done", "halted", "failed_deploy", "rejected")
 HOME_ACCT_PROFILE = None
 
 
@@ -482,9 +478,7 @@ class Engine:
         for sig in sorted(self.state["signals"]):
             if not sig.startswith("restart-%s@" % job.id) or sig in rs_done:
                 continue
-            ok_phases = ("halted", "trials", "preflight", "preparing", "pending") if job.kind == "tune" else \
-                ("halted", "running")
-            if job.kind not in RESTARTABLE or js["phase"] not in ok_phases:
+            if js["phase"] not in restart_phases(job.kind):
                 if js.get("restart_ignored") != sig:
                     js["restart_ignored"] = sig
                     self.event(job.id, "restart_ignored", "%s: %s ignored (kind %s, phase %s; only %s jobs that are "

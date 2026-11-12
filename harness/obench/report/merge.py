@@ -26,7 +26,7 @@ import sys
 from ..redact import scrub
 from ..rundir import read_json, read_jsonl, write_json
 
-ENDED = ("done", "invalid", "skipped", "failed")
+from ..campaign.vocab import FINAL as ENDED      # a unit's final status
 
 
 def _status(run_dir: str, unit: str) -> str:

@@ -23,10 +23,10 @@ import time
 import uuid
 from pathlib import Path
 
+from obench.campaign.vocab import COMMANDS  # noqa: E402
 from obench.mc.publish import read_registry  # noqa: E402
 
-ACT = {"start-campaign": set(), "hold": {"reason"}, "release": set(), "stop": set(), "restart": set(),
-       "run-test": {"tier", "only", "query", "reuse_load"}, "lease": set(), "unlease": set(), "teardown": {"confirm"}}
+ACT = {a: set(p) for a, p in COMMANDS.items()}            # action -> allowed params (obench.campaign.vocab)
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$")
 CAMP = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 DOC = re.compile(r"^/api/(?:([a-z0-9][a-z0-9-]{0,39})/)?([a-z0-9_-]{1,40})$")

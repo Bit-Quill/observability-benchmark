@@ -27,6 +27,7 @@ from pathlib import Path
 
 import yaml
 
+from obench.campaign.vocab import FINAL  # noqa: E402
 from obench.mc.publish import read_registry, read_json  # noqa: E402
 
 
@@ -117,7 +118,7 @@ def compare(shown: dict, status: dict, state: dict, fetch_text=None, now=None) -
                     continue
                 units = p.get("units") or []
                 if isinstance(units, list) and units:
-                    done = sum(1 for u in units if u.get("status") in ("done", "invalid", "failed", "skipped"))
+                    done = sum(1 for u in units if u.get("status") in FINAL)
                     if sp.get("units_done") != done or sp.get("units_total") != len(units):
                         out.append("%s %s: units shown %s/%s, engine %s/%s" % (
                             j["id"], sp.get("label"), sp.get("units_done"), sp.get("units_total"), done, len(units)))

@@ -14,6 +14,8 @@ import html
 import json
 from zoneinfo import ZoneInfo
 
+from .vocab import FINAL, HOLDS_STACK, RERUN_PHASES, STOPPED  # noqa: F401  (FINAL, HOLDS_STACK: used by the publisher)
+
 VAN = ZoneInfo("America/Vancouver")
 
 
@@ -42,7 +44,6 @@ DEPLOY_LEAD_S = 1800.0
 POST_LOAD_SHARE = {"round": 0.55, "repro": 0.55, "tuned_round": 0.5}   # docs/test-plan.md section 13 (assumption)
 POST_PLAN_H = 4.0                                                      # throughput post-plan per round (D-71)
 POST_PLAN_KINDS = ("round", "repro", "tuned_round")
-STOPPED = ("halted", "rejected", "failed_deploy", "teardown_unverified")
 
 
 def _h(sec):
@@ -78,7 +79,6 @@ def job_view(j, spec_doc=None) -> dict:
 
 # a job between halts whose failed units are being rerun on the loaded data: the engine phase `rerunning` (engine rerun
 # support), or a halted job with an active recovery record (written by a recovery job on the controller)
-RERUN_PHASES = ("rerunning",)
 RECOVERY_RECENT_S = 2 * 3600
 RERUN_DEFAULT_S = 1800.0
 
@@ -282,11 +282,6 @@ def eta(view, js, now, dep_etas, measured=None, slot=None):
         free = "a free stack when %s ends (%s)" % (slot[1], _fmt(slot[0])[0])
         why = ("after %s and %s" % (", ".join(view["deps"]), free)) if view["deps"] else "after " + free
     return after + lead + est + post, "plan estimate %s: %s lead + %s%s" % (why, _h(lead), _h(est), post_txt)
-
-
-# phases in which a job's stack is deployed and is released again when the job ends (when the job tears it down)
-HOLDS_STACK = ("deploying", "waiting_ready", "recovering", "checking", "preparing", "ready", "running", "trials",
-               "archiving", "tearing_down")
 
 
 def campaign_etas(views, jss, now, measured=None, stacks=None):
@@ -494,8 +489,7 @@ def _row(s, u, role, a, ak, b, bk, status, basis):
 # - when the run halted or ended, every unit that did not finish is `stopped`, with the reason;
 # - when liveness is unknown or older than 2 poll intervals, an unfinished started unit is `unknown` since the last
 #   heartbeat, never the last known value;
-# - a unit with no unit_start is `pending` while the run is live, `stopped` once it ended.
-FINAL = ("done", "invalid", "failed", "skipped")
+# - a unit with no unit_start is `pending` while the run is live, `stopped` once it ended. Final statuses: vocab.FINAL.
 
 # gate titles (obench.gates.TITLES; a copy because importing obench.gates loads numpy and pyarrow into the engine's
 # status build and the publisher, and a test keeps the two equal)
@@ -607,9 +601,6 @@ def _part_units(x) -> list:
     return rows
 
 
-FINISHED = ("done", "invalid", "failed", "skipped")
-
-
 def _part_view(cr, x) -> dict:
     rows = _part_units(x)
     c = dict(x.get("conductor") or {})
@@ -626,7 +617,7 @@ def _part_view(cr, x) -> dict:
             "account": x.get("account"), "conductor_run": cr, "state": x.get("state"), "tests": x.get("tests"),
             "budget_s": x.get("budget_s"), "started": x.get("started"), "ended": x.get("ended"), "exit": x.get("exit"),
             "conductor": cond, "observed_at": x.get("observed_at"), "progress": x.get("progress"),
-            "units_status": rows, "units": len(rows), "units_done": sum(1 for r in rows if r["status"] in FINISHED),
+            "units_status": rows, "units": len(rows), "units_done": sum(1 for r in rows if r["status"] in FINAL),
             "current": [r["unit"] for r in rows if r["status"] == "running"], "eta_at": eta, "eta_basis": basis,
             "report_s3": x.get("report_s3")}
 
@@ -669,7 +660,7 @@ def _quick_fields(js) -> dict:
                      "reports": r.get("reports"), "report": _report_view(r.get("report")),
                      "parts": list((r.get("parts") or {}).values())})
     return {"parts": parts, "partitions": parts, "queue": [q.get("id") for q in js.get("queue") or []],
-            "units": len(rows), "units_done": sum(1 for r in rows if r["status"] in FINISHED),
+            "units": len(rows), "units_done": sum(1 for r in rows if r["status"] in FINAL),
             "current": ", ".join(u for p in live for u in p["current"]) or None,
             "units_status": rows, "progress": (live[0]["progress"] if live else None),
             "eta_at": max(etas) if etas else (js.get("ended")), "eta_basis":

@@ -21,7 +21,7 @@ import re
 import time
 from pathlib import Path
 
-ALLOWED = ("start-campaign", "hold", "release", "stop", "restart", "run-test", "lease", "unlease", "teardown")
+from .vocab import ALLOWED, RESTARTABLE
 KEYS = {"action", "target", "params", "requested_at", "requested_by_ip", "nonce"}
 RX_TARGET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$")
 RX_NONCE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
@@ -114,7 +114,7 @@ def apply(eng, c: dict) -> str:
         _signal(eng, "release-%s@%s" % (t, tag))
         return "release signal written"
     if a == "restart":
-        if jobs[t].kind not in ("round", "tuned_round", "repro", "tune"):
+        if jobs[t].kind not in RESTARTABLE:
             raise Rejected("job kind %s cannot restart" % jobs[t].kind)
         _signal(eng, "restart-%s@%s" % (t, tag))
         return "restart signal written"

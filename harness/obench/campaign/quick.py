@@ -29,6 +29,7 @@ import sys
 import time
 
 from . import registry
+from .vocab import REPORT_BUDGET_S
 from ..redact import scrub
 
 PY = "/opt/obench/venv/bin/python"
@@ -478,7 +479,6 @@ def finish(eng, job, js, plan):
 
 
 # ------------------------------------------------------------------ the merged full report (tracked step)
-REPORT_BUDGET_S = 900
 
 
 def report_budget(p) -> int:

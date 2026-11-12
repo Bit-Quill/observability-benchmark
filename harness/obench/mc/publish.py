@@ -49,12 +49,13 @@ import yaml
 # package the controller venv resolves (its editable install points at the engine's code tree, which can be older).
 from obench.mc import explain as explain_mod
 from obench.campaign import status as cstatus
+from obench.campaign import vocab
 
 KEEP_S = 6 * 3600            # series window kept per host and metric
 RESULTS_EVERY_S = 300        # archived result folders change once per unit at most
 HOSTS_EVERY_S = 600          # host list per stack
 NEW_RUN_GRACE_S = 2 * RESULTS_EVERY_S   # a round's first archived units reach S3 within two results polls
-HISTORY_PHASES = ("halted", "rejected", "failed_deploy")
+HISTORY_PHASES = vocab.HISTORY_PHASES
 SENSITIVE = re.compile(r"(^|_)(ip|ips|public_ip|private_ip|private_dns|host|hosts|ssh|key|intra_key|secret|"
                        r"secret_arn|password|endpoint|role_arn|ca_file|ca_s3|instance_id)$", re.I)
 
@@ -951,7 +952,7 @@ class Publisher:
         for r in runs:
             if not r.get("started"):
                 continue
-            r["run"] = "run-" + re.sub(r"[-:]", "", r["started"])[:15]
+            r["run"] = vocab.run_id(r["started"])
             r["parts"] = [{k: p.get(k) for k in ("id", "tier", "stack", "report_s3", "exit", "state", "ended")}
                           for p in r["parts"] if p.get("report_s3") and p.get("state") in ("ended", "done")]
             if r["parts"]:
@@ -1105,7 +1106,7 @@ class Publisher:
                 for k in [k for k in self._hash if k.split(":", 1)[-1].startswith(folder)]:
                     self._hash.pop(k)
 
-    REPORT_BUDGET_S = 900      # from the last group's end to a published report, when the engine names no budget
+    REPORT_BUDGET_S = vocab.REPORT_BUDGET_S   # last group's end to a published report, when the engine names none
 
     def report_status(self, st, status, listing):
         """The report step of the newest run of a partitioned job: waiting for groups (N/M), building (engine step,
@@ -1119,7 +1120,7 @@ class Publisher:
             parts = list(parts.values()) if isinstance(parts, dict) else parts
             if not parts or not js.get("run_started"):
                 continue
-            run = "run-" + re.sub(r"[-:]", "", js["run_started"])[:15]
+            run = vocab.run_id(js["run_started"])
             ended = [p for p in parts if p.get("state") in ("ended", "done") or p.get("ended")]
             out = {"job": jid, "run": run, "groups_done": len(ended), "groups": len(parts), "tiers": {}}
             eng = sj.get("report") or js.get("report") or {}
@@ -1221,9 +1222,7 @@ class Publisher:
         d = read_json(self.recovery_path())
         return d if isinstance(d, dict) else {}
 
-    KNOWN_PHASES = ("pending", "queued", "deploying", "waiting_ready", "checking", "preparing", "ready", "running",
-                    "trials", "recovering", "rerunning", "reporting", "archiving", "tearing_down", "teardown_unverified",
-                    "aborting", "held", "halted", "done", "failed_deploy", "rejected", "waiting_input")
+    KNOWN_PHASES = vocab.KNOWN_PHASES
 
     def phase_label(self, js) -> str:
         """The label shown for a job: `recovering` while its failed units are rerun (engine phase `rerunning`, or
@@ -2526,8 +2525,7 @@ class Publisher:
                          if v.get("status") in ("failed", "invalid"))
         return n
 
-    LIVE_PHASES = ("deploying", "preflight", "preparing", "running", "trials", "recovering", "rerunning", "reporting",
-                   "archiving", "aborting", "tearing_down")
+    LIVE_PHASES = vocab.LIVE_PHASES
 
     def active_runs(self, st, status):
         """Stacks where work runs now: a job in a live phase (its own stack, or the stacks of its parts that have
