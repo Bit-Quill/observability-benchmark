@@ -9,7 +9,7 @@ numbered `D-xx` ([decisions.md](decisions.md)); `Ex` refers to experiment Ex of 
 
 | Item | Plan |
 |---|---|
-| Question | On the same hardware, how do the two systems compare on ingest, storage and query latency/throughput for observability logs and traces, and what does each cost per hour and per unit of work? (questions Q1-Q10, test strategy section 1) |
+| Question | On the same hardware, how do the two systems compare on query latency for observability logs and traces and, if time permits, on storage, ingest and throughput, and what does each cost per hour and per unit of work? (questions Q1-Q10, test strategy section 1). Serial query latency is P0; storage P1; ingest and throughput P2; scenarios P3 (test strategy section 7, D-101) |
 | Systems | **OS-OPT**: Amazon OpenSearch Service, `OpenSearch_3.7`, engine mode `OPTIMIZED`, use case `OBSERVABILITY` (D-01). **CH**: ClickHouse `v26.10.2.103-stable`, official arm64 release, unmodified (D-03) |
 | Hardware | 3 data nodes each: `or2.4xlarge.search` vs EC2 `r8g.4xlarge` (16 vCPU, 128 GiB), same gp3 per node, one AZ in us-west-2 (D-04, D-05, D-08); OR2 processor class assumed (section 3.1) |
 | Data | Generated only: OpenTelemetry Demo 3.1.0 seed captured under Locust load, amplified by our deterministic generator `obgen` with key=value access-log, JSON and plain-text bodies and pod churn. Headline tier M = 1B log records + 1B spans over a fixed 7-day window (D-13, D-14, D-40) |
@@ -22,7 +22,9 @@ numbered `D-xx` ([decisions.md](decisions.md)); `Ex` refers to experiment Ex of 
 
 ## 1. Scope and non-goals
 
-**In scope:** bulk ingest of logs and spans; storage footprint; single-query latency per persona query; sustained
+**In scope:** in priority order (test strategy section 7, D-101): P0, single-query latency per persona query and suite Q
+(hot, first-run, A/A), the answer checks and the capability table; P1, storage footprint; P2, bulk ingest of logs and
+spans, sustained
 query throughput at a latency SLO; maximum read throughput while writes run, whether that rate holds for 20 min, and the peak rate without a latency target; dashboard refresh and alert-rule evaluation; fields parsed from log bodies at query
 time; latency growth with time range and data volume; query latency under concurrent ingest and next to heavy queries;
 time from ingest to visibility; stability over hours; behaviour at limits; cost and price-performance; functional
