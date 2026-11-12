@@ -8,7 +8,7 @@ import pytest
 from obench import catalog, cli, clock, conductor, watch
 from obench.backends import fake
 from obench.drivers.common import Item, UnitCtx, run_open_loop, step_stats
-from obench.rundir import Requests, RunDir, read_json
+from obench.rundir import Requests, RunDir, read_json, write_json
 from obench.select import Selection
 
 PLANS = os.path.join(catalog.REPO_ROOT, "plans")
@@ -198,6 +198,8 @@ def test_archive_hook(tmp_path):
     assert res["state"] == "archived"
     chk = read_json(os.path.join(runs, "arc", "ARCHIVE-CHECK.json"))
     assert chk["ok"] and chk["files"] and all(len(f["sha256"]) == 64 for f in chk["files"])
+    assert os.path.exists(os.path.join(runs, "arc", "state.lock"))             # the lock is no run data
+    assert "state.lock" not in {f["path"] for f in chk["files"]}
     from obench.report.model import RunModel
     m = RunModel(os.path.join(runs, "arc"))
     assert {g["gate"]: g["status"] for g in m.gates("r1-TC-SER-02-os")}["G-09"] == "pass"
@@ -227,6 +229,46 @@ def test_archive_check_reads_only_changed_files(tmp_path, monkeypatch):
     assert {f["path"]: (f["bytes"], f["sha256"]) for f in chk["files"]} == {
         rel: (os.path.getsize(rd.p(rel)), hashlib.sha256(open(rd.p(rel), "rb").read()).hexdigest())
         for rel in ("run.json", "u/a1/result.json", "u/a1/requests.parquet")}
+
+
+def test_rerun_recounts_failed_units_under_the_state_lock(tmp_path):
+    import subprocess
+    import sys
+    import threading
+    runs = str(tmp_path)
+    cat = catalog.load()
+    plan, _ = cli.load_plan(SMOKE, cat)
+    env = fake.fake_env()
+    env["fake"] = {"qualify_fail": ["G-04"]}
+    conductor.run(plan, cat, env, Selection.from_args(only="TC-SER-01,TC-SER-02", query="Q7", reuse_load=True),
+                  runs, run_id="rc", report=False)
+    rd = RunDir(runs, "rc")
+    st = rd.state()
+    n = st["failed_units"]
+    bad = [u for rec in st["steps"] for u in rec["units"]
+           if rd.attempts(u) and rd.attempts(u)[-1]["status"] in ("failed", "invalid")]
+    assert n >= 1 and bad
+    assert conductor.rerun(runs, "rc", bad[0], env=fake.fake_env())["status"] == "done"
+    assert rd.state()["failed_units"] == n - 1            # the fixed unit no longer counts
+    code = "import fcntl, sys; f = open(sys.argv[1], 'w'); fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)"
+    with rd.state_lock():
+        rd.save_state(rd.state())                         # re-entrant in this process
+        assert subprocess.run([sys.executable, "-c", code, rd.p("state.lock")]).returncode != 0
+    assert subprocess.run([sys.executable, "-c", code, rd.p("state.lock")]).returncode == 0
+    errs = []
+
+    def writer(k):
+        try:
+            for i in range(200):
+                write_json(rd.p("x.json"), {"k": k, "i": i})
+        except Exception as e:  # noqa: BLE001
+            errs.append(e)
+    ths = [threading.Thread(target=writer, args=(k,)) for k in range(2)]
+    for t in ths:
+        t.start()
+    for t in ths:
+        t.join()
+    assert not errs and read_json(rd.p("x.json"))["i"] == 199
 
 
 def test_validation_detects_mismatch(tmp_path):
