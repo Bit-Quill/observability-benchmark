@@ -150,14 +150,16 @@ def prebuilt_for(env, system, ds):
 
 def run_step(env, system, conc, bulk_mb, out_dir, tier="M", ramp_s=120, steady_s=600, settle_s=180,
              log=print) -> dict:
-    ds = dataset(env, tier)
-    pbs, fallback = prebuilt_for(env, system, ds)
+    # the load path needs the tier and its root only, so a finished step is found without reading the manifest
+    info = (env.get("datasets") or {}).get(tier) or {}
+    pbs, fallback = prebuilt_for(env, system, {"tier": tier, "root": info.get("root", "")})
     pb = pbs is not None
     name = "%s-c%d-b%g%s" % (system, conc, bulk_mb, "-pb" if pb else "")
     sd = os.path.join(out_dir, name)
     done = Path(sd, "step.json")
     if done.exists():
         return json.loads(done.read_text())
+    ds = dataset(env, tier)
     os.makedirs(sd, exist_ok=True)
     tg = targets_for(env, 1, "sw%s%d%s%s" % (system, conc, "" if bulk_mb == 10 else "b%g" % bulk_mb,
                                             "pb" if pb else ""), env.get("run_id"))
@@ -255,8 +257,14 @@ def sweep(env, system, grid, out_dir, tier="M", ramp_s=120, steady_s=600, settle
                for s in steps],
            "best": best["step"] if best else None, "setting": setting, "best_at_edge_after_extend": edge,
            "client_cpu_bound": bool(best) and best["summary"]["client_cpu_max_avg_pct"] >= CPU_LIMIT - 10}
-    out["prebuilt"] = system == "os" and bool((env.get("loader") or {}).get("prebuilt"))
-    Path(out_dir, "sweep-%s%s.json" % (system, "-pb" if out["prebuilt"] else "")).write_text(
+    # the path the steps took (a tier without a pre-built set falls back to Parquet, D-70); the file keeps the name of
+    # the loader setting that was asked for, which campaign.engine.finish_sweep reads
+    out["prebuilt"] = system == "os" and bool(steps) and all(s.get("prebuilt") for s in steps)
+    fb = sorted({s["prebuilt_fallback"] for s in steps if s.get("prebuilt_fallback")})
+    if fb:
+        out["prebuilt_fallback"] = fb[0]
+    asked = system == "os" and bool((env.get("loader") or {}).get("prebuilt"))
+    Path(out_dir, "sweep-%s%s.json" % (system, "-pb" if asked else "")).write_text(
         json.dumps(out, indent=1, default=str))
     return out
 

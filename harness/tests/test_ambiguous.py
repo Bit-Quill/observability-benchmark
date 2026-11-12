@@ -263,6 +263,30 @@ def test_sweep_steps_choose_the_load_path_like_the_scored_load(tmp_path, monkeyp
         sweep.run_step(no_fb, "os", 16, 10, str(tmp_path), tier="S", **kw)
 
 
+def test_sweep_result_follows_the_path_its_steps_took_and_a_resume_needs_no_manifest(tmp_path, monkeypatch):
+    """A sweep with loader.prebuilt on a tier without a pre-built set ran its steps on the Parquet path: its result
+    says so (prebuilt false, the fallback note) under the file name the engine reads. A resumed sweep finds its
+    finished steps without the dataset manifest."""
+    import json
+    from obench import sweep
+    from obench.loaders import multi
+    monkeypatch.setattr(multi, "run", lambda *a, **k: {"rc": {"local": 0}, "workers": [], "clients": ["local"]})
+    monkeypatch.setattr(multi, "summarize", lambda *a: {
+        "errors": 0, "client_cpu_max_avg_pct": 10.0, "rows_per_s": 5.0, "throttled_429": 0, "mb_per_s": 1.0,
+        "latency_s": {"p50": 1.0, "p99": 2.0}})
+    for name in ("_drop", "_ensure", "sampler", "engine_summary"):
+        monkeypatch.setattr(sweep, name, lambda *a: {})
+    monkeypatch.setattr(sweep.time, "sleep", lambda s: None)
+    ls = {"prebuilt": True, "os_parquet": {"os_procs": 96, "bulk_mb": 10, "from": "sweep"}}
+    env = {"run_id": "r", "loader": ls, "datasets": {"S": {"manifest_doc": {"files": []}, "root": "/data/S/"}}}
+    kw = {"ramp_s": 0, "steady_s": 0, "settle_s": 0, "log": lambda m: 0}
+    out = sweep.sweep(env, "os", [4], str(tmp_path), tier="S", max_extend=0, bulk_step=False, **kw)
+    assert out["prebuilt"] is False and out["prebuilt_fallback"].startswith("no pre-built set for tier S")
+    assert json.loads((tmp_path / "sweep-os-pb.json").read_text())["prebuilt"] is False
+    gone = dict(env, datasets={"S": {"manifest": str(tmp_path / "no-such-manifest.json"), "root": "/data/S/"}})
+    assert sweep.run_step(gone, "os", 4, 10, str(tmp_path), tier="S", **kw)["step"] == "os-c4-b10"
+
+
 def test_sweep_5mb_setting_keeps_prebuilt(tmp_path, monkeypatch):
     from obench import sweep
 
