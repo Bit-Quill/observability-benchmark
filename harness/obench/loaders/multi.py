@@ -205,6 +205,19 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
     return res
 
 
+def end_children_on_sigterm() -> None:
+    """On SIGTERM, terminate this process's multiprocessing children (the OS-OPT worker's loader processes) and
+    exit 143. A stopped worker would otherwise leave them finishing their bulk files."""
+    import multiprocessing
+    import signal
+
+    def _term(signum, frame):
+        for c in multiprocessing.active_children():
+            c.terminate()
+        os._exit(128 + signum)
+    signal.signal(signal.SIGTERM, _term)
+
+
 def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, host_offset=0) -> dict:
     from ..cli import load_env
     # many processes ask the instance metadata service at once: give boto3 more time and attempts (inherited by the
@@ -285,7 +298,7 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
         rows_of: dict | None = None, prebuilt: dict | None = None) -> dict:
     """Load the files of every target at once from every client. Returns the worker results of all clients.
     `rows_of` ({file: rows} from the manifest) gives a ClickHouse insert its row count."""
-    from ..remote import _rsync, local_client
+    from ..remote import _rsync, local_client, pid_file, stoppable, stop_remote
     names_ = clients or client_names(env) or [None]
     me = local_client(env)
     jobs = [[t, f] + ([rows_of[f]] if rows_of and f in rows_of else []) for t, f in interleave(per_target_files)]
@@ -311,7 +324,9 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
             subprocess.run([*_remote_cmd(env), f"{user}@{host}", "mkdir -p " + cdir], check=True, timeout=120,
                            capture_output=True)
             _rsync(env, cdir + "/", f"{user}@{host}:{cdir}/")
-            cmd = "cd %s && %s %s > %s/worker.log 2>&1" % (code, WORKER_PY, " ".join(args), cdir)
+            # in a session of its own, so an over-budget stop ends it and its loader processes (stop_remote)
+            cmd = "cd %s && %s" % (code, stoppable("%s %s > %s/worker.log 2>&1" % (WORKER_PY, " ".join(args), cdir),
+                                                    pid_file(cdir)))
             p = subprocess.Popen([*_remote_cmd(env), f"{user}@{host}", cmd])
         else:
             py = WORKER_PY if os.path.exists(WORKER_PY) else "python3"
@@ -338,9 +353,11 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
     while stop is not None and any(p.poll() is None for _, _, p, _ in procs):
         if stop.is_set():
             stop_copy.set()
-            for _, _, p, _ in procs:
+            for _, host, p, cdir in procs:
                 if p.poll() is None:
-                    p.terminate()
+                    if host:            # the worker on the other client, with its loader processes
+                        stop_remote(_remote_cmd(env), f"{user}@{host}", pid_file(cdir))
+                    p.terminate()       # a local worker ends its loader processes on SIGTERM (worker_main)
             from ..drivers.common import UnitStopped
             raise UnitStopped("unit stopped by the conductor (over budget): load workers terminated")
         time.sleep(0.5)
@@ -439,6 +456,7 @@ def main(argv=None) -> int:
     w.add_argument("--bulk-mb", type=float, default=10)
     w.add_argument("--host-offset", type=int, default=0)
     a = ap.parse_args(argv)
+    end_children_on_sigterm()
     r = worker(a.env, a.system, a.jobs, a.conc, a.out, a.deadline, a.bulk_mb, a.host_offset)
     print(json.dumps({"files": r["files"], "conc": r["conc"], "failed": r["failed"]}))
     return 1 if r["failed"] else 0

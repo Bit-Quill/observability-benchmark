@@ -98,13 +98,14 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
         args = ["-m", "obench.drivers.olproc", "worker", sp, op]
         if host:
             from ..loaders.multi import _remote_cmd
-            from ..remote import _rsync
+            from ..remote import _rsync, pid_file, stoppable
             user = (ctx.env.get("ssh") or {}).get("user", "ubuntu")
             subprocess.run([*_remote_cmd(ctx.env), "%s@%s" % (user, host), "mkdir -p " + shlex.quote(root)],
                            check=True, timeout=60, capture_output=True)
             _rsync(ctx.env, sp, "%s@%s:%s" % (user, host, sp), timeout=120)
-            cmd = "cd %s && %s %s > %s.log 2>&1" % (shlex.quote(code), PY, " ".join(shlex.quote(a) for a in args),
-                                                    shlex.quote(op))
+            # in a session of its own, so an over-budget stop ends it (remote.stop_remote)
+            cmd = "cd %s && %s" % (shlex.quote(code), stoppable("%s %s > %s.log 2>&1" % (
+                PY, " ".join(shlex.quote(a) for a in args), shlex.quote(op)), pid_file(op)))
             pr = subprocess.Popen([*_remote_cmd(ctx.env), "%s@%s" % (user, host), cmd])
         else:
             py = PY if os.path.exists(PY) else sys.executable
@@ -115,7 +116,7 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
     sched_w = []
     at_cap = 0                          # processes whose own in-flight cap was full at some point
     my_off = time.monotonic_ns() - time.time_ns()
-    _wait_procs(ctx, [pr for _, _, _, pr, _ in running], duration_s + START_MARGIN_S + 600)
+    _wait_procs(ctx, running, duration_s + START_MARGIN_S + 600)
     for k, cname, host, pr, op in running:
         rc = pr.wait(timeout=duration_s + START_MARGIN_S + 600)
         if host:
@@ -161,17 +162,22 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
             "clients": sorted({c for _, c, _, _, _ in running if c})}
 
 
-def _wait_procs(ctx, procs: list, timeout_s: float) -> None:
-    """Wait for the driver processes; when the unit's stop flag is set (over budget), terminate them (a process on
-    the other client ends with its schedule) and stop the unit. A process past `timeout_s` is left to the caller's
-    own wait, which raises as before."""
+def _wait_procs(ctx, running: list, timeout_s: float) -> None:
+    """Wait for the driver processes ((k, client, host, Popen, out path) each); when the unit's stop flag is set
+    (over budget), end them (one on the other client through remote.stop_remote) and stop the unit. A process past
+    `timeout_s` is left to the caller's own wait, which raises as before."""
     if getattr(ctx, "stop", None) is None:
         return
     end = time.monotonic() + timeout_s
-    while any(p.poll() is None for p in procs) and time.monotonic() < end:
+    while any(r[3].poll() is None for r in running) and time.monotonic() < end:
         if stop_requested(ctx):
-            for p in procs:
+            from ..loaders.multi import _remote_cmd
+            from ..remote import pid_file, stop_remote
+            user = (ctx.env.get("ssh") or {}).get("user", "ubuntu")
+            for _, _, host, p, op in running:
                 if p.poll() is None:
+                    if host:
+                        stop_remote(_remote_cmd(ctx.env), "%s@%s" % (user, host), pid_file(op))
                     p.terminate()
             raise UnitStopped("unit stopped by the conductor (over budget): driver processes terminated")
         time.sleep(0.2)

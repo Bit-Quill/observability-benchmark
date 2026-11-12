@@ -14,13 +14,43 @@ env.json path and runs directory.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
+import shlex
 import socket
 import subprocess
 import sys
 
 REMOTE_PY = "/opt/obench/venv/bin/python"
+
+
+# ------------------------------------------------------------------- stoppable processes on the other client
+def pid_file(key: str) -> str:
+    """Where a stoppable process on the other client records its process group id: a file under /tmp on that host,
+    named by `key` (its output path), so the run folder keeps its file set."""
+    return "/tmp/obench-proc-%s.pid" % hashlib.sha256(key.encode()).hexdigest()[:20]
+
+
+def stoppable(cmd: str, pidfile: str) -> str:
+    """`cmd` (a shell command line) run in a session of its own on the remote host, its process group id written to
+    `pidfile` and the file removed when `cmd` ends; the exit status is `cmd`'s. stop_remote ends the group, so every
+    child of `cmd` ends too (closing the ssh session does not: the command's output goes to a file)."""
+    inner = "echo $$ > %s; %s; rc=$?; rm -f %s; exit $rc" % (shlex.quote(pidfile), cmd, shlex.quote(pidfile))
+    return "setsid -w sh -c %s" % shlex.quote(inner)
+
+
+def stop_remote(ssh_argv: list, target: str, pidfile: str, timeout_s: float = 30) -> None:
+    """SIGTERM to the process group a `stoppable` command recorded in `pidfile` on `target` (user@host), waiting up
+    to 5 s for a command that has not written its file yet. Best effort: a host that does not answer within
+    `timeout_s` is left as it is."""
+    q = shlex.quote(pidfile)
+    cmd = ("for i in $(seq 20); do [ -s %s ] && break; sleep 0.25; done; "
+           "[ -s %s ] && kill -TERM -- -$(cat %s) 2>/dev/null; rm -f %s; true" % (q, q, q, q))
+    try:
+        subprocess.run([*ssh_argv, target, cmd], capture_output=True, timeout=timeout_s)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def local_client(env: dict) -> str | None:
