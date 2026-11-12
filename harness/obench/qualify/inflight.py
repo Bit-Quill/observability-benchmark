@@ -10,7 +10,7 @@ under the per-process scheduling rate of the plans (`per_proc_rps`, 150), so the
 what grows. It also reads the host limits that bound the in-flight count of all processes together: open files per
 process, threads, and the kernel's thread and pid limits.
 
-    python -m obench.experiments.inflight --out DIR [--inflight 256,512,1024,2048,4096] [--rate 120] [--measure-s 60]
+    python -m obench.qualify.inflight --out DIR [--inflight 256,512,1024,2048,4096] [--rate 120] [--measure-s 60]
 
 Writes DIR/inflight.json: per in-flight level the scheduling lag p50/p99, achieved rate, errors, the process's peak
 threads and open files, and pass/fail; `ceiling` is the largest level that passed. Run it on the client host type of
@@ -145,7 +145,7 @@ def level(port: int, cert: str, inflight: int, rate: float, measure_s: float, se
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="python -m obench.experiments.inflight")
+    ap = argparse.ArgumentParser(prog="python -m obench.qualify.inflight")
     ap.add_argument("--out", required=True)
     ap.add_argument("--inflight", default="256,512,1024,2048,4096")
     ap.add_argument("--rate", type=float, default=120.0)
@@ -171,11 +171,11 @@ def main(argv=None) -> int:
     res = {"limits": _limits(), "levels": [], "rate_rps": a.rate, "measure_s": a.measure_s}
     for n in [int(x) for x in a.inflight.split(",") if x.strip()]:
         delay = n / a.rate
-        srv = subprocess.Popen([sys.executable, "-m", "obench.experiments.inflight", "--out", a.out, "--port",
+        srv = subprocess.Popen([sys.executable, "-m", "obench.qualify.inflight", "--out", a.out, "--port",
                                 str(a.port), "--serve", str(delay)])
         time.sleep(2.0)
         try:
-            p = subprocess.run([sys.executable, "-m", "obench.experiments.inflight", "--out", a.out, "--port",
+            p = subprocess.run([sys.executable, "-m", "obench.qualify.inflight", "--out", a.out, "--port",
                                 str(a.port), "--level", str(n), "--rate", str(a.rate), "--measure-s",
                                 str(a.measure_s)], capture_output=True, text=True, timeout=delay * 3 + a.measure_s + 300)
             try:

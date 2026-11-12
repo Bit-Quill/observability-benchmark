@@ -62,7 +62,7 @@ def slot_stats(info: dict) -> dict:
 def inflight_cap(rate: float, p: dict) -> dict:
     """D-96: the in-flight cap of one open-loop step: at least ceil(rate x the highest p99 target the step brackets)
     (`inflight_target_ms`, else the step's own target), never below the plan's `workers`. The ceiling is what the
-    driver processes can carry within G-06: `per_proc_inflight` (measured, obench.experiments.inflight) x the most
+    driver processes can carry within G-06: `per_proc_inflight` (measured, obench.qualify.inflight) x the most
     processes the stack runs (`max_procs`). A step that needs more is run at the ceiling and marked tool-limited
     (the D-93 rule then reads a knee or saturation it would set as a lower bound)."""
     from .olproc import MAX_PROCS

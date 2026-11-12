@@ -14,7 +14,6 @@
     obench deploy|wait|status|extend|teardown|verify|pull ...  environment commands (obench.env)
     obench ingest-sweep --env E --system os|ch --grid ..        TC-ING-01 loader sweep (obench.sweep)
     obench campaign run|status|signal|plan ...                  campaign engine (obench.campaign)
-    obench experiment ...                                       pilot-style experiments (obench.experiments)
 Runs live in --runs, $OBENCH_RUNS or ~/obench-runs. Every subcommand has --help.
 """
 from __future__ import annotations
@@ -124,9 +123,6 @@ def main(argv=None) -> int:
         print(build_campaign(ca.campaign, ca.out, ca.rehearsal, ca.name, ca.post, ca.val, ca.secondary,
                              ca.deviation, ca.rerender_rounds, rc))
         return 0
-    if argv and argv[0] == "experiment":
-        from .experiments import main as experiment_main
-        return int(experiment_main(argv[1:]) or 0)
     ap = argparse.ArgumentParser(prog="obench", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
