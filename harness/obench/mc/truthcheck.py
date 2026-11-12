@@ -25,7 +25,6 @@ import time
 import urllib.request
 from pathlib import Path
 
-import yaml
 
 from obench.campaign.vocab import FINAL  # noqa: E402
 from obench.mc.publish import read_registry, read_json  # noqa: E402
@@ -164,7 +163,6 @@ def check(bindings, url, sid, region, out, user="obench", pw=None):
         home = Path(c.get("home"))
         state = read_json(c.get("state_path") or home / "state" / "campaign-state.json") or {}
         status = read_json(c.get("status_path") or home / "www" / "campaign-status.json") or {}
-        poll = float(c.get("poll_s") or 60)
         rec = {"campaign": c["id"], "checked_at": iso()}
         try:
             try:

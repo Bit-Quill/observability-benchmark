@@ -176,10 +176,6 @@ def _rounds(units):
     return sorted({u["round"] for u in units})
 
 
-def _by(units, test):
-    return [u for u in units if u["test"] == test]
-
-
 def _round_cols(rounds):
     return ["round %d" % r for r in rounds]
 

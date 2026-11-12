@@ -1152,9 +1152,8 @@ def appendix_c(qs, params, mixes, plan_t0, plan_t1, plan_trial, rows):
 
 
 # ------------------------------------------------------------------------------------------------- C.2 post-plan
-# The throughput post-plan (D-71, docs/test-plan.md section 7). Until plans/throughput.yaml is committed, the conditions
-# below are the ones the test plan states; when the file exists its tests and parameters are shown as well, and the
-# text marking it pending disappears (so --check fails until the appendix is regenerated).
+# The throughput post-plan (D-71, docs/test-plan.md section 7): the conditions the test plan states, then the tests and
+# parameters of plans/throughput.yaml.
 TPUT_PLAN = os.path.join(ROOT, "plans", "throughput.yaml")
 TPUT = [
     ("TC-CON-05", "Read sweep under ingest, M-MIX", [
@@ -1194,8 +1193,7 @@ TPUT = [
 
 
 def appendix_c_tput(qs, mixes):
-    have = os.path.exists(TPUT_PLAN)
-    tp = load_yaml(TPUT_PLAN) if have else None
+    tp = load_yaml(TPUT_PLAN)
     out = ["### C.2 Throughput post-plan (D-71)", "",
            "Run after the round's own plan, as a second conductor run on the same stack and load (`--reuse-load`, no "
            "reload), before archive and teardown, in every scored job: the three T0 rounds, the reproduction round and "
@@ -1203,13 +1201,8 @@ def appendix_c_tput(qs, mixes):
            "round: knees from its TC-CON-01..04, write levels from its TC-ING-01. Every read request is a B.0 request "
            "with literals rendered by the rotation rule (`sweep` purpose) and the same seeded arrival sequence on both "
            "systems; the C.0 checks run around every unit and the request record has the C.1 columns.", ""]
-    if have:
-        out += ["Plan file: `plans/throughput.yaml` (name `%s`, schema `%s`)." % (tp.get("name"), tp.get("schema")), ""]
-    else:
-        out += ["**`plans/throughput.yaml` is pending** (not yet in this branch). The conditions below are those of "
-                "the test plan (section 7, D-71); the plan's parameter values and the exact form of the ingest, "
-                "scratch-target and disk-headroom requests are added here when the plan file is committed.", ""]
-    plan_tests = {t["id"]: t for t in (tp or {}).get("tests") or []}
+    out += ["Plan file: `plans/throughput.yaml` (name `%s`, schema `%s`)." % (tp.get("name"), tp.get("schema")), ""]
+    plan_tests = {t["id"]: t for t in tp.get("tests") or []}
     for tid, title, rows_, mix_names in TPUT:
         body = [table(["Condition", "Value"], rows_), ""]
         mq = []
@@ -1237,7 +1230,7 @@ def appendix_c_tput(qs, mixes):
         capture("tests", tid, {"id": tid, "title": title, "type": "post_plan", "phase": "post-plan",
                                "queries": [], "facts": rows_, "markdown": "\n".join(body),
                                "conditions": [{"plan": "throughput post-plan", "file": "plans/throughput.yaml",
-                                               "pending": not have, "params": (plan_tests.get(tid) or {}).get("params")}]})
+                                               "pending": False, "params": (plan_tests.get(tid) or {}).get("params")}]})
         out.append(details("<b>%s</b> %s" % (tid, title), "\n".join(body)))
     extra = [t for t in plan_tests.values() if t["id"] not in [x[0] for x in TPUT]]
     for t in extra:

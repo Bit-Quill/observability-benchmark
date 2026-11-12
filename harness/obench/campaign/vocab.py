@@ -30,6 +30,9 @@ KNOWN_PHASES = ("pending", "queued", "deploying", "waiting_ready", "checking", "
                 "running", "trials", "recovering", "rerunning", "reporting", "archiving", "tearing_down",
                 "teardown_unverified", "aborting", "held", "halted", "done", "failed_deploy", "rejected", "waiting_input")
 
+# conductor states in which a run stopped at a gate (qualification, compatibility, answers, preflight)
+CONDUCTOR_GATE_STOPS = ("qual_failed", "compat_blocked", "blocked_answers", "preflight_failed")
+
 # ---------------------------------------------------------------------------------------------- units
 FINAL = ("done", "invalid", "failed", "skipped")          # a unit's final status (from its last unit_end)
 

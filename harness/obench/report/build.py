@@ -7,13 +7,12 @@ scaling, isolation, soak, limits, capability table, answer gate, validity gates,
 from __future__ import annotations
 
 import json
-import math
 import os
 import statistics
 from html import escape
 
 from .. import gates as gates_mod
-from .. import rules, stats
+from .. import stats
 from . import chlayout
 from ..rundir import write_json
 from .html import CSS, NAME, SYS, bar_chart, fmt, hbars, line_chart, ratio_chart, status_span, strip, table

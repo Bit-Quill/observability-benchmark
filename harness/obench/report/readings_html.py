@@ -8,7 +8,6 @@ from html import escape
 from .. import stats
 
 SEC = "|"
-SUITE_NAMES = {"S": "suite S", "A": "suite A", "L": "suite L", "Q": "suite Q"}
 EMPTY_WHY = {
     "A7": "no error log joins a root span with a route in any window",
     "A9": "every root span of the pooled routes has a duration of 0 ns",

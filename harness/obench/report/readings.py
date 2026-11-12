@@ -27,7 +27,6 @@ from .. import answers, stats
 
 SYS = ("os", "ch")
 EMPTY_LIMIT = 0.25            # a query whose answers are empty in more than this share of its executions is marked
-OPEN_LOOP_TYPES = ("sweep", "sweep_ingest", "hold", "peak", "saturation_probe", "dashboard")
 SUITES = ("S", "A", "L", "Q")
 
 

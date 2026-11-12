@@ -15,6 +15,8 @@ import json
 import os
 import sys
 
+from .vocab import CONDUCTOR_GATE_STOPS
+
 
 def _ts(s):
     try:
@@ -86,10 +88,8 @@ def summary(run_dir: str, now: float | None = None) -> dict:
         pass
     try:
         from .status import unit_states
-        ended = bool(done) or st.get("state") in ("archived", "reported", "halted", "qual_failed", "compat_blocked",
-                                                  "blocked_answers", "preflight_failed")
-        cond = {"alive": out["alive"], "heartbeat_at": (prog or {}).get("written_at") if out["alive"] else
-                (prog or {}).get("written_at"), "ended": ended,
+        ended = bool(done) or st.get("state") in ("archived", "reported", "halted") + CONDUCTOR_GATE_STOPS
+        cond = {"alive": out["alive"], "heartbeat_at": (prog or {}).get("written_at"), "ended": ended,
                 "reason": (st.get("halted") or {}).get("reason") if st.get("halted") else None,
                 "ended_at": (prog or {}).get("written_at")}
         out["conductor"] = cond

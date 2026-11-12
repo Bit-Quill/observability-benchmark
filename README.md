@@ -46,7 +46,7 @@ it. The pilot recorded no performance numbers.
 | `infra/` | `infra/deploy/` stack topologies and host bootstrap, `infra/campaign/` controller stack and engine service, `infra/mission-control/` dashboard stack, build and publisher install, `infra/pilot/` pilot scripts |
 | `mission-control/` | the dashboard app (React, Vite) and its gate checks `verify.sh`, `verify-controls.sh` |
 | `mockups/` | mock final report and mock whitepaper (synthetic numbers) |
-| `tools/` | `check_all.sh` (every check), `workloads_appendix.py` (generates Appendix A in [docs/workloads.md](docs/workloads.md) and Appendices B and C in [docs/workloads-appendix.md](docs/workloads-appendix.md); `--check` fails when they are out of date), `mockup/` (mock report generator), `regen/` (data regeneration on a temporary builder host), `treehash.py`, `rotate_keys.py`, `purge_keys.py`, `tpproof.sh` |
+| `tools/` | `check_all.sh` (every check), `workloads_appendix.py` (generates Appendix A in [docs/workloads.md](docs/workloads.md) and Appendices B and C in [docs/workloads-appendix.md](docs/workloads-appendix.md); `--check` fails when they are out of date), `mockup/` (mock report generator), `regen/` (data regeneration on a temporary builder host), `treehash.py`, `rotate_keys.py`, `purge_keys.py` |
 
 ## Quick start (three commands)
 

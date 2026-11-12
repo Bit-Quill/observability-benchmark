@@ -34,11 +34,10 @@ import tarfile
 import time
 from pathlib import Path
 
-from .spec import STACK_KINDS, load_bindings, load_spec
-from .vocab import HOLD_PASSES, RESTARTABLE, TERMINAL, restart_phases
+from .spec import load_bindings, load_spec
+from .vocab import CONDUCTOR_GATE_STOPS, HOLD_PASSES, RESTARTABLE, TERMINAL, restart_phases
 
 STACK_VCPU = {"headline": 112, "smoke": 28, "dev": 8}     # EC2 vCPU per stack: CH hosts + 2 clients (OS-OPT is managed)
-HOME_ACCT_PROFILE = None
 
 
 def now() -> float:
@@ -802,7 +801,7 @@ class Engine:
             return                     # starting: no state file yet
         state = (st or {}).get("state")
         if state not in ("archived", "reported"):
-            gate = state in ("qual_failed", "compat_blocked", "blocked_answers", "preflight_failed")
+            gate = state in CONDUCTOR_GATE_STOPS
             if not gate and js.get("trial_resumes", 0) < int(self.bind.get("auto_resumes", 1)):
                 js["trial_resumes"] = js.get("trial_resumes", 0) + 1
                 self.event(job.id, "auto_resume", "%s slot %d: one automatic resume (state %s, %s)" % (
