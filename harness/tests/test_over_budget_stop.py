@@ -2,7 +2,7 @@
 """An over-budget stop (conductor.bounded) ends the unit's processes on both clients: a load worker or a driver
 process on the other client with its whole process group (remote.stoppable / stop_remote), a local OS-OPT load
 worker with its loader processes (multi.end_children_on_sigterm). The in-budget path keeps its results and its
-files."""
+files. The driver processes share one time limit (olproc)."""
 import os
 import signal
 import subprocess
@@ -141,3 +141,27 @@ def test_a_stopped_open_loop_unit_ends_the_other_clients_driver(tmp_path, monkey
     assert _gone([int(pid.read_text())])
     pr.wait(timeout=10)
 
+
+def test_hung_driver_processes_share_one_time_limit(tmp_path, monkeypatch):
+    """The stop-flag wait and the result wait count against one limit (duration + start margin + 600 s): a hung
+    process raises at that limit, not after twice it."""
+    hang = _script(tmp_path / "hang.py", "#!%s\n" % sys.executable + "import time\ntime.sleep(300)\n")
+    monkeypatch.setattr(olproc, "PY", hang)
+    clock = [0.0]
+
+    def mono():
+        clock[0] += 100.0
+        return clock[0]
+    monkeypatch.setattr(olproc, "time", SimpleNamespace(monotonic=mono, sleep=lambda s: None, time=time.time,
+                                                        monotonic_ns=time.monotonic_ns, time_ns=time.time_ns))
+    ctx = SimpleNamespace(stop=threading.Event(), env={"kind": "fake", "_local_client": "a"}, clock=SimpleNamespace(
+        virtual=False), live=None, ad=str(tmp_path), params={"start_margin_s": 0}, unit="r1-X-os")
+    be = SimpleNamespace(system="os", lang="ppl")
+    items = [Item(t=0.0, qid="S1", lit={}) for _ in range(4)]
+    t0 = time.monotonic()
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            olproc.run_open_loop_mp(ctx, be, items, 5.0, 4, 1.0, 2)
+    finally:
+        subprocess.run(["pkill", "-f", hang], check=False)
+    assert time.monotonic() - t0 < 30

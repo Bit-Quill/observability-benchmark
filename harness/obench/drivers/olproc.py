@@ -116,9 +116,11 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
     sched_w = []
     at_cap = 0                          # processes whose own in-flight cap was full at some point
     my_off = time.monotonic_ns() - time.time_ns()
-    _wait_procs(ctx, running, duration_s + START_MARGIN_S + 600)
+    limit_s = duration_s + START_MARGIN_S + 600
+    deadline = time.monotonic() + limit_s          # one limit for every process, the stop-flag wait included
+    _wait_procs(ctx, running, limit_s)
     for k, cname, host, pr, op in running:
-        rc = pr.wait(timeout=duration_s + START_MARGIN_S + 600)
+        rc = pr.wait(timeout=max(0.0, deadline - time.monotonic()))
         if host:
             from ..remote import _rsync
             user = (ctx.env.get("ssh") or {}).get("user", "ubuntu")
@@ -165,7 +167,7 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
 def _wait_procs(ctx, running: list, timeout_s: float) -> None:
     """Wait for the driver processes ((k, client, host, Popen, out path) each); when the unit's stop flag is set
     (over budget), end them (one on the other client through remote.stop_remote) and stop the unit. A process past
-    `timeout_s` is left to the caller's own wait, which raises as before."""
+    `timeout_s` is left to the caller's wait, which raises at the same limit."""
     if getattr(ctx, "stop", None) is None:
         return
     end = time.monotonic() + timeout_s
