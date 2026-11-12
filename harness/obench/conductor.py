@@ -393,18 +393,7 @@ class Conductor:
         else:
             self.run.clear_stop()
             st["halted"] = None
-            # failed units count from the current attempts: a unit fixed by `obench rerun` no longer counts
-            cur = 0
-            nc = []
-            for rec in st["steps"]:
-                for u in rec.get("units", []):
-                    at = self.run.attempts(u)
-                    if at and at[-1].get("status") in ("failed", "invalid") and not counted_out(at[-1], self.run, u):
-                        cur += 1
-                    elif at and at[-1].get("status") in ("failed", "invalid"):
-                        nc.append(u)
-            st["failed_units"] = cur
-            st["not_counted"] = nc            # results of a test (D-77, knee search without a knee), counted apart
+            recount(self.run, st)
         self.run.save_state(st)
         by_key = {s.key: s for s in steps}
         for rec in st["steps"]:
@@ -489,6 +478,21 @@ def is_test_result(att: dict) -> bool:
     failed. A blocking gate failure (G-04, G-06, G-07, G-10, ...) is a fault of the run even when the unit also
     failed D-77, so the halt rule counts it."""
     return bool((att.get("saturation_failed") or att.get("knee_failed")) and not att.get("gates_failed"))
+
+
+def recount(run, st: dict) -> None:
+    """failed_units and not_counted of a run's state from the current attempts: a unit fixed by `obench rerun` no
+    longer counts; results of a test (D-77, knee search without a knee) are listed apart."""
+    cur, apart = 0, []
+    for rec in st.get("steps", []):
+        for u in rec.get("units", []):
+            at = run.attempts(u)
+            if at and at[-1].get("status") in ("failed", "invalid") and not counted_out(at[-1], run, u):
+                cur += 1
+            elif at and at[-1].get("status") in ("failed", "invalid"):
+                apart.append(u)
+    st["failed_units"] = cur
+    st["not_counted"] = apart
 
 
 def counted_out(att: dict, run=None, unit: str | None = None) -> bool:
@@ -630,7 +634,6 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
     the attempts before the new one are labelled superseded (kept in the run folder and the archive). The run's state
     is updated under a file lock, so reruns of the two systems' units can run at the same time. The run folder is
     archived again when the env has an archive command."""
-    import fcntl
     from . import catalog as catalog_mod, plan as plan_mod
     from .cli import executor_types, load_env
     rd = RunDir(runs_dir, run_id)
@@ -660,8 +663,7 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
     system = unit.rsplit("-", 1)[1]
     r = c.run_unit(target, system, unit)
     c.join_watchers()                       # outside the state lock: the other system's rerun is not held up
-    with open(rd.p("state.lock"), "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
+    with rd.state_lock():
         st = rd.state()
         for rec in st.get("steps", []):
             if unit in rec.get("units", []):
@@ -673,6 +675,8 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
                 if len(res) >= len(rec.get("units", [])):
                     rec["status"] = "done" if sts <= {"done"} else ("skipped" if sts <= {"skipped", "done"} else
                                                                     "invalid")
+        if st.get("steps"):
+            recount(rd, st)                 # the halt counter and not_counted follow the new attempt
         rd.save_state(st)
         try:
             from .report import build as report_build
