@@ -29,6 +29,7 @@ import sys
 import time
 
 from . import registry
+from .vocab import REPORT_BUDGET_S
 from ..redact import scrub
 
 PY = "/opt/obench/venv/bin/python"
@@ -160,11 +161,9 @@ def step_quick(eng, job, js):
         eng.event(job.id, "job_started", "quick run: %d groups (%s), plan %s" % (
             len(js["queue"]), ", ".join("%s %ds" % (x["id"], x["budget_s"]) for x in js["queue"]), job.plan))
     if p.get("deploy"):
-        own = _own_stacks(eng, job, js, p)
+        _own_stacks(eng, job, js, p)
         if js["phase"] == "tearing_down":
             return _teardown_own(eng, job, js)
-        if not own:
-            return
     # leases
     for lg in (p.get("stacks") or []) if not p.get("deploy") else []:
         sb = eng.bind["stacks"].get(lg)
@@ -200,13 +199,11 @@ def step_quick(eng, job, js):
         finish(eng, job, js, plan)
 
 
-def _own_stacks(eng, job, js, p) -> bool:
-    """Deploy the job's own stacks (params.deploy). True when every stack is deployed (or failed to): the groups can
-    run on the ones that are up."""
+def _own_stacks(eng, job, js, p) -> None:
+    """Deploy the job's own stacks (params.deploy); the groups run on the ones that are up."""
     if js["phase"] not in ("running", "reporting"):
-        return True
+        return
     from .engine import STACK_VCPU
-    all_up = True
     for lg in p.get("stacks") or []:
         sb = eng.bind["stacks"].get(lg)
         if not sb:
@@ -215,7 +212,6 @@ def _own_stacks(eng, job, js, p) -> bool:
                                           "own": True})
         env_p = eng.stack_env_path(st["run"])
         if st["state"] == "undeployed":
-            all_up = False
             need = STACK_VCPU.get(eng.spec.doc.get("topology", "smoke"), 36)
             ak = None
             for k in ([sb["account"]] if sb.get("account") else list(sb.get("prefer") or eng.bind["accounts"])):
@@ -236,7 +232,6 @@ def _own_stacks(eng, job, js, p) -> bool:
             eng.event(job.id, "stack_deploying", "%s: deploying %s (%s topology) in account %s" % (
                 lg, st["run"], eng.spec.doc.get("topology"), ak))
         elif st["state"] == "deploying":
-            all_up = False
             rc = eng.bg_rc(st["deploy"])
             if rc is None:
                 continue
@@ -250,7 +245,6 @@ def _own_stacks(eng, job, js, p) -> bool:
                 eng.event(job.id, "quick_stack_failed", "%s: deploy failed: %s" % (lg, st["last_error"]), "alert")
     if all(st.get("state") == "failed" for st in js["stacks"].values()) and js["stacks"]:
         eng.set_phase(job.id, "tearing_down", "every stack failed to deploy")
-    return True
 
 
 def _teardown_own(eng, job, js):
@@ -370,7 +364,7 @@ def _launch(eng, job, js, lg, st, env, part, p):
             "$PY -m obench.campaign.dropattempt --env ~/run/env-run.json --run-id $CR --round 1 "
             "--out ~/runs/$CR.dropped.json >> ~/runs/$CR.log 2>&1\n(exit $RC)" % (
                 cr, job.plan, part["tier"], ",".join(part["tests"]), extra))
-    from .engine import RUN_WRAPPER
+    from .scripts import RUN_WRAPPER
     name = "quick-%d" % n
     sp = eng.home / "stacks" / st["run"] / ("run-%s.sh" % name)
     sp.parent.mkdir(parents=True, exist_ok=True)
@@ -478,7 +472,6 @@ def finish(eng, job, js, plan):
 
 
 # ------------------------------------------------------------------ the merged full report (tracked step)
-REPORT_BUDGET_S = 900
 
 
 def report_budget(p) -> int:

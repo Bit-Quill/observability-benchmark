@@ -444,13 +444,13 @@ def test_capacity_failure_requeues_without_spending_the_retry(eng):
 
 def test_report_merge_and_campaign_page(tmp_path):
     from obench import cli
-    from obench.report.campaign import merge
+    from obench.report.campaign import aggregate_runs
     runs = [{"suites": {"S": {"geomean": 0.5}, "A": {"geomean": 2.0}}, "overall": {"geomean": 1.0},
              "per_query": {"S1": {"ratio": 0.5}}, "ingest": {"os": {"rows_per_s": 100.0}, "ch": {"rows_per_s": 400.0}}},
             {"suites": {"S": {"geomean": 0.8}, "A": {"geomean": 2.0}}, "overall": {"geomean": 1.0},
              "per_query": {"S1": {"ratio": 0.8}, "S2": {"ratio": 1.0}},
              "ingest": {"os": {"rows_per_s": 120.0}, "ch": {"rows_per_s": 380.0}}}]
-    mg = merge(runs)
+    mg = aggregate_runs(runs)
     assert abs(mg["suites"]["S"]["geomean"] - (0.5 * 0.8) ** 0.5) < 1e-9
     assert abs(mg["suites"]["S"]["spread"] - 1.6) < 1e-9 and mg["suites"]["A"]["spread"] == 1.0
     assert mg["queries"]["S2"]["n"] == 1 and mg["queries"]["S2"]["spread"] is None
@@ -667,3 +667,14 @@ def test_full_m_spec_loads():
                                                                     for j in sp.jobs)
     assert by["repro"].needs == ["t0-r1"] and sp.doc["frozen"]["sweep-pb"]["os"]["prebuilt"]
     assert len({j.stack for j in sp.jobs}) == 4
+
+
+def test_engine_tree_hash_is_the_clients_tool():
+    """The engine's treehash and tools/treehash.py (run on the client hosts) give the same hash on this repository."""
+    import subprocess
+    import sys
+    root = Path(eng_mod.__file__).resolve().parents[3]
+    out = subprocess.run([sys.executable, str(root / "tools" / "treehash.py"), str(root)], capture_output=True,
+                         text=True, check=True).stdout.split()
+    h, n = eng_mod.treehash(str(root))
+    assert out == [h, str(n)] and len(h) == 64 and n > 100

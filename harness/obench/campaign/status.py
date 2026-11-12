@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """campaign-status.json and the live page (one table of jobs and stacks) from the engine state.
 
-ETA per job: campaign_etas() below (one rule shared with the Mission Control publisher), each with its basis
+ETA per job: job_views() and campaign_etas() below (one rule and one input path shared with the Mission Control
+publisher; only the publisher adds the measured load projection, which needs CloudWatch), each with its basis
 string; a job that waits for a free stack starts when the earliest-finishing job holding a stack in its account ends;
 the campaign ETA is the latest job ETA, on the critical path. Times are shown in UTC and in Vancouver time. Spend is
 deployed hours x list price per stack (instances and domain nodes; storage and transfer not included), counted from
@@ -13,6 +14,8 @@ import datetime as dt
 import html
 import json
 from zoneinfo import ZoneInfo
+
+from .vocab import FINAL, HOLDS_STACK, RERUN_PHASES, STOPPED  # noqa: F401  (FINAL, HOLDS_STACK: used by the publisher)
 
 VAN = ZoneInfo("America/Vancouver")
 
@@ -31,7 +34,7 @@ def _fmt(t):
 
 
 # ---------------------------------------------------------------------------------------------- ETA
-# One ETA rule for the engine status and the dashboard (obench.mc.publish uses this function from its own copy).
+# One ETA rule for the engine status and the dashboard (obench.mc.publish calls these functions).
 #   running job:  max(run start + estimate_h, measured projection), plus the estimate of later phases (post-plan);
 #                 a measured projection exists only when the current phase has measured progress (a load with its
 #                 rows left and measured rate, or at least half of the units done);
@@ -42,7 +45,6 @@ DEPLOY_LEAD_S = 1800.0
 POST_LOAD_SHARE = {"round": 0.55, "repro": 0.55, "tuned_round": 0.5}   # docs/test-plan.md section 13 (assumption)
 POST_PLAN_H = 4.0                                                      # throughput post-plan per round (D-71)
 POST_PLAN_KINDS = ("round", "repro", "tuned_round")
-STOPPED = ("halted", "rejected", "failed_deploy", "teardown_unverified")
 
 
 def _h(sec):
@@ -78,7 +80,6 @@ def job_view(j, spec_doc=None) -> dict:
 
 # a job between halts whose failed units are being rerun on the loaded data: the engine phase `rerunning` (engine rerun
 # support), or a halted job with an active recovery record (written by a recovery job on the controller)
-RERUN_PHASES = ("rerunning",)
 RECOVERY_RECENT_S = 2 * 3600
 RERUN_DEFAULT_S = 1800.0
 
@@ -162,29 +163,6 @@ def add_recovery(view, js, rv, now):
     return view
 
 
-SECONDARY_ENDED = ("done", "failed", "missed", "skipped")
-
-
-def add_secondary(view, x, sec, now):
-    """D-84: a second post-plan that a separate job runs on the round's stack after the engine's post-plan. Not
-    started yet: its estimate is added to the job's post-plan time. Running: the job ends when it ends (its start +
-    estimate, never before now); the engine's archive and teardown follow as before. Ended: nothing is added."""
-    h = float((sec or {}).get("estimate_h") or 2.0)
-    stage = (x or {}).get("stage") or "wait"
-    rule = (sec or {}).get("rule") or "secondary"
-    if stage in SECONDARY_ENDED:
-        return view
-    view["secondary_rule"] = rule
-    if stage == "wait":
-        view["post_plan_h"] = float(view.get("post_plan_h") or 0.0) + h
-        view["secondary_h"] = h
-        return view
-    t0 = _ts((x or {}).get("leased")) or now
-    view["fixed_eta"] = (max(now, t0 + h * 3600), "%s secondary post-plan running since %s: + %s estimate" % (
-        rule, _fmt(t0)[0], _h(h * 3600)))
-    return view
-
-
 def load_projection(view, now, os_left, os_rate, ch_rows=0, ch_rate=0):
     """Measured projection of a job whose current unit is the bulk load: OpenSearch rows left at the measured rate,
     then the ClickHouse load (the load is exclusive, OpenSearch first), then the post-load share of the estimate."""
@@ -192,7 +170,8 @@ def load_projection(view, now, os_left, os_rate, ch_rows=0, ch_rate=0):
         return None
     t = os_left / os_rate + ((ch_rows / ch_rate) if ch_rate else 0.0)
     after = POST_LOAD_SHARE.get(view["kind"], 0.5) * view["estimate_h"] * 3600
-    return {"t": now + t + after, "basis": "measured %s rows/s, %s rows left (%s), then %s after the load (plan share)" % (
+    return {"t": now + t + after, "basis": "measured on the dashboard (CloudWatch): %s rows/s, %s rows left (%s), then %s "
+                                           "after the load (plan share)" % (
         _count(os_rate), _count(os_left), _h(t), _h(after)),
         # the load itself: OpenSearch ends at os_end, ClickHouse (loaded after it) at load_end
         "os_end": now + os_left / os_rate, "load_end": now + t,
@@ -209,8 +188,6 @@ def eta(view, js, now, dep_etas, measured=None, slot=None):
     est = view["estimate_h"] * 3600
     post = view["post_plan_h"] * 3600
     post_txt = (", + %s post-plan" % _h(post)) if post else ""
-    if view.get("secondary_h") and post:
-        post_txt += " (incl. %s %s secondary)" % (_h(view["secondary_h"] * 3600), view.get("secondary_rule"))
     if ph == "done":
         return _ts(js.get("ended")) or now, "finished"
     if view.get("fixed_eta") and (ph in ("running", "archiving") or view.get("recovering")):
@@ -231,18 +208,15 @@ def eta(view, js, now, dep_etas, measured=None, slot=None):
         pst = _ts((js.get("post") or {}).get("started"))
         if pst and not (js.get("post") or {}).get("ended") and post:
             # the job's post-plan runs now: its conductor's units are the post-plan's, so its progress is measured
-            # from the post-plan's start, and only what follows it (a secondary post-plan) is added
-            sec = float(view.get("secondary_h") or 0.0) * 3600
-            pp = max(0.0, post - sec)
-            t, basis = pst + pp, "post-plan estimate from its start (%s + %s)" % (_fmt(pst)[0], _h(pp))
+            # from the post-plan's start
+            t, basis = pst + post, "post-plan estimate from its start (%s + %s)" % (_fmt(pst)[0], _h(post))
             n, d = c.get("units") or 0, c.get("units_done") or 0
             if n and d and d / n >= 0.5:
                 el = now - pst
                 proj = now + max(0.0, el / (d / n) - el)
                 # half the post-plan's units are done: the measured projection replaces the estimate
                 t, basis = proj, "post-plan measured: %d of %d units done in %s, extrapolated" % (d, n, _h(el))
-            t = max(t, now)
-            return t + sec, basis + ((", + %s %s secondary" % (_h(sec), view.get("secondary_rule"))) if sec else "")
+            return max(t, now), basis
         base = start + est
         t, basis = base, "plan estimate from run start (%s + %s)" % (_fmt(start)[0], _h(est))
         n, d = c.get("units") or 0, c.get("units_done") or 0
@@ -284,9 +258,32 @@ def eta(view, js, now, dep_etas, measured=None, slot=None):
     return after + lead + est + post, "plan estimate %s: %s lead + %s%s" % (why, _h(lead), _h(est), post_txt)
 
 
-# phases in which a job's stack is deployed and is released again when the job ends (when the job tears it down)
-HOLDS_STACK = ("deploying", "waiting_ready", "recovering", "checking", "preparing", "ready", "running", "trials",
-               "archiving", "tearing_down")
+def job_views(jobs, spec_doc, jss, now) -> list:
+    """The ETA views of `jobs` (spec Job objects or spec job dicts, in spec order), one input path for the engine
+    status and the publisher: job_view(), then the job's recovery (add_recovery) from the engine's own rerun record
+    (`js["rerun"]`) or a recovery file record the publisher attached (`js["_recovery"]`)."""
+    out = []
+    for j in jobs:
+        v = job_view(j, spec_doc)
+        js = jss.get(v["id"]) or {}
+        rv = recovery_view(js, js.get("_recovery"), now)
+        if rv:
+            add_recovery(v, js, rv, now)
+        out.append(v)
+    return out
+
+
+def stack_info(spec_jobs, bind, st) -> dict:
+    """campaign_etas() stack info from spec job dicts, the bindings and the engine state: each job's account pool,
+    whether it deploys a new stack (not an existing one, not up now), and whether it tears its stack down."""
+    out = {}
+    for j in spec_jobs:
+        sb = (bind.get("stacks") or {}).get(j.get("stack")) or {}
+        run = sb.get("run_id")
+        up = bool(run and run in (st.get("stacks") or {}) and not st["stacks"][run].get("down"))
+        out[j.get("id")] = {"pool": sb.get("account"), "new": not sb.get("existing") and not up,
+                            "teardown": bool(j.get("teardown", True))}
+    return out
 
 
 def campaign_etas(views, jss, now, measured=None, stacks=None):
@@ -494,11 +491,10 @@ def _row(s, u, role, a, ak, b, bk, status, basis):
 # - when the run halted or ended, every unit that did not finish is `stopped`, with the reason;
 # - when liveness is unknown or older than 2 poll intervals, an unfinished started unit is `unknown` since the last
 #   heartbeat, never the last known value;
-# - a unit with no unit_start is `pending` while the run is live, `stopped` once it ended.
-FINAL = ("done", "invalid", "failed", "skipped")
+# - a unit with no unit_start is `pending` while the run is live, `stopped` once it ended. Final statuses: vocab.FINAL.
 
-# gate titles (obench.gates.TITLES; a copy because this file also runs on its own next to the publisher, and a test
-# keeps the two equal)
+# gate titles (obench.gates.TITLES; a copy because importing obench.gates loads numpy and pyarrow into the engine's
+# status build and the publisher, and a test keeps the two equal)
 GATE_TITLES = {"G-01": "Versions as pinned", "G-02": "Answers", "G-03": "Row identity", "G-04": "Cluster health",
                "G-05": "Host parity (CH)", "G-06": "Client not saturated", "G-07": "Errors", "G-08": "No restart",
                "G-09": "Raw data archived", "G-10": "Telemetry present", "G-11": "GA only (CH)",
@@ -607,26 +603,29 @@ def _part_units(x) -> list:
     return rows
 
 
-FINISHED = ("done", "invalid", "failed", "skipped")
+def part_eta(started, budget_s, now):
+    """(epoch, basis) of a running quick group: its budget from its start, never before now (an upper bound); one
+    rule for the engine status and the dashboard. None when it has not started or has no budget."""
+    t0 = _ts(started)
+    if not t0 or not budget_s:
+        return None, "not started"
+    return max(now, t0 + float(budget_s)), "group budget %ss from its start (upper bound)" % int(float(budget_s))
 
 
-def _part_view(cr, x) -> dict:
+def _part_view(cr, x, now) -> dict:
     rows = _part_units(x)
     c = dict(x.get("conductor") or {})
     cond = {"alive": c.get("alive"), "heartbeat_at": c.get("heartbeat_at"), "state": x.get("run_state")}
-    t0 = _ts(x.get("started"))
     if x.get("ended"):
         eta, basis = x["ended"], "ended"
-    elif t0 and x.get("budget_s"):
-        eta = _fmt(t0 + float(x["budget_s"]))[0]
-        basis = "group budget %ss from its start (upper bound)" % int(float(x["budget_s"]))
     else:
-        eta, basis = None, "not started"
+        t, basis = part_eta(x.get("started"), x.get("budget_s"), now)
+        eta = _fmt(t)[0]
     return {"id": x.get("id"), "tier": x.get("tier"), "stack": x.get("stack"), "run": x.get("stack_run"),
             "account": x.get("account"), "conductor_run": cr, "state": x.get("state"), "tests": x.get("tests"),
             "budget_s": x.get("budget_s"), "started": x.get("started"), "ended": x.get("ended"), "exit": x.get("exit"),
             "conductor": cond, "observed_at": x.get("observed_at"), "progress": x.get("progress"),
-            "units_status": rows, "units": len(rows), "units_done": sum(1 for r in rows if r["status"] in FINISHED),
+            "units_status": rows, "units": len(rows), "units_done": sum(1 for r in rows if r["status"] in FINAL),
             "current": [r["unit"] for r in rows if r["status"] == "running"], "eta_at": eta, "eta_basis": basis,
             "report_s3": x.get("report_s3")}
 
@@ -648,11 +647,11 @@ def _quick_notes() -> list:
     return list(QUICK_NOTES)
 
 
-def _quick_fields(js) -> dict:
+def _quick_fields(js, now) -> dict:
     """Quick job fields of the engine/dashboard contract (BRIEF-quick 3.3): `parts` (one per test group, with its
     conductor liveness, progress.json, unit rows, ETA and report link), job totals, `reports`, `previous_runs` and
     `leases`."""
-    parts = [_part_view(cr, x) for cr, x in sorted((js.get("parts") or {}).items(),
+    parts = [_part_view(cr, x, now) for cr, x in sorted((js.get("parts") or {}).items(),
                                                    key=lambda kv: kv[1].get("n", 0))]
     live = [p for p in parts if p["state"] == "running"]
     by_tier = {}
@@ -668,8 +667,8 @@ def _quick_fields(js) -> dict:
         prev.append({"run": k + 1, "started": r.get("started"), "ended": r.get("ended"),
                      "reports": r.get("reports"), "report": _report_view(r.get("report")),
                      "parts": list((r.get("parts") or {}).values())})
-    return {"parts": parts, "partitions": parts, "queue": [q.get("id") for q in js.get("queue") or []],
-            "units": len(rows), "units_done": sum(1 for r in rows if r["status"] in FINISHED),
+    return {"parts": parts, "queue": [q.get("id") for q in js.get("queue") or []],
+            "units": len(rows), "units_done": sum(1 for r in rows if r["status"] in FINAL),
             "current": ", ".join(u for p in live for u in p["current"]) or None,
             "units_status": rows, "progress": (live[0]["progress"] if live else None),
             "eta_at": max(etas) if etas else (js.get("ended")), "eta_basis":
@@ -688,23 +687,6 @@ def _quick_fields(js) -> dict:
                           "heartbeat_at": max([p["conductor"].get("heartbeat_at") or "" for p in live] or [""]) or None}}
 
 
-def job_eta(eng, j, js, now, etas):
-    """Engine status wrapper of eta(): `etas` maps job id -> (eta, basis)."""
-    return eta(job_view(j, eng.spec.doc), js, now, etas)
-
-
-def engine_stack_info(eng) -> dict:
-    """campaign_etas() stack info from the engine's bindings and state."""
-    out = {}
-    for j in eng.spec.jobs:
-        sb = (eng.bind.get("stacks") or {}).get(j.stack) or {}
-        run = sb.get("run_id")
-        up = bool(run and run in (eng.state.get("stacks") or {}) and not eng.state["stacks"][run].get("down"))
-        out[j.id] = {"pool": sb.get("account"), "new": not sb.get("existing") and not up,
-                     "teardown": bool(getattr(j, "teardown", True))}
-    return out
-
-
 def build(eng):
     import time
     now = time.time()
@@ -715,8 +697,8 @@ def build(eng):
         usd = (now - _ts(ctl["created"])) / 3600 * float(ctl.get("usd_per_h", 0.1445))
         total += usd
     jobs = []
-    views = [job_view(j, eng.spec.doc) for j in eng.spec.jobs]
-    etas, views = campaign_etas(views, st["jobs"], now, stacks=engine_stack_info(eng))
+    views = job_views(eng.spec.jobs, eng.spec.doc, st["jobs"], now)
+    etas, views = campaign_etas(views, st["jobs"], now, stacks=stack_info(eng.spec.doc.get("jobs") or [], eng.bind, st))
     for j in eng.spec.jobs:
         js = st["jobs"][j.id]
         e, basis = etas[j.id]
@@ -739,7 +721,7 @@ def build(eng):
                      **{k: js[k] for k in ("observed_at", "units_status", "reports", "quotas", "started", "ended")
                         if k in js}})
         if j.kind == "quick":
-            jobs[-1].update(_quick_fields(js))
+            jobs[-1].update(_quick_fields(js, now))
     alerts = [e for e in st.get("events", []) if e["level"] in ("alert",)][-20:]
     out = {"campaign": st["campaign"], "checked": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%SZ"), "spec_hash": st.get("spec_hash"), "jobs": jobs, "stacks": stacks,

@@ -121,32 +121,31 @@ def up_other(b, home_profile, k, other_profile) -> str:
     home = b["accounts"][b["controller"]["account"]]
     a = b["accounts"][k]
     ctl_arn = f"arn:aws:iam::{home['account_id']}:role/{CTL % cid}"
-    if True:
-        os_ = boto3.Session(profile_name=other_profile, region_name=region)
-        oiam = os_.client("iam")
-        xn = XACCT % cid
-        trust = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"AWS": ctl_arn},
-                                                          "Action": "sts:AssumeRole"}]}
-        for i in range(6):
+    os_ = boto3.Session(profile_name=other_profile, region_name=region)
+    oiam = os_.client("iam")
+    xn = XACCT % cid
+    trust = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"AWS": ctl_arn},
+                                                      "Action": "sts:AssumeRole"}]}
+    for i in range(6):
+        try:
             try:
-                try:
-                    oiam.create_role(RoleName=xn, AssumeRolePolicyDocument=json.dumps(trust), Tags=tags(b, xn),
-                                     MaxSessionDuration=43200)
-                except oiam.exceptions.EntityAlreadyExistsException:
-                    oiam.update_assume_role_policy(RoleName=xn, PolicyDocument=json.dumps(trust))
-                break
-            except oiam.exceptions.MalformedPolicyDocumentException:
-                time.sleep(10)        # the new controller role is not visible to the other account yet
-        oiam.put_role_policy(RoleName=xn, PolicyName=xn,
-                             PolicyDocument=json.dumps(scoped_policy(a["account_id"], region, [])))
-        # the controller copies datasets into this account's data bucket and mirrors its archive back
-        s3 = os_.client("s3")
-        bk = a["data_bucket"]
-        pol = {"Version": "2012-10-17", "Statement": [
-            {"Sid": "CampaignController", "Effect": "Allow", "Principal": {"AWS": ctl_arn},
-             "Action": ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:GetObjectAttributes"],
-             "Resource": [f"arn:aws:s3:::{bk}", f"arn:aws:s3:::{bk}/*"]}]}
-        s3.put_bucket_policy(Bucket=bk, Policy=json.dumps(pol))
+                oiam.create_role(RoleName=xn, AssumeRolePolicyDocument=json.dumps(trust), Tags=tags(b, xn),
+                                 MaxSessionDuration=43200)
+            except oiam.exceptions.EntityAlreadyExistsException:
+                oiam.update_assume_role_policy(RoleName=xn, PolicyDocument=json.dumps(trust))
+            break
+        except oiam.exceptions.MalformedPolicyDocumentException:
+            time.sleep(10)        # the new controller role is not visible to the other account yet
+    oiam.put_role_policy(RoleName=xn, PolicyName=xn,
+                         PolicyDocument=json.dumps(scoped_policy(a["account_id"], region, [])))
+    # the controller copies datasets into this account's data bucket and mirrors its archive back
+    s3 = os_.client("s3")
+    bk = a["data_bucket"]
+    pol = {"Version": "2012-10-17", "Statement": [
+        {"Sid": "CampaignController", "Effect": "Allow", "Principal": {"AWS": ctl_arn},
+         "Action": ["s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:GetObjectAttributes"],
+         "Resource": [f"arn:aws:s3:::{bk}", f"arn:aws:s3:::{bk}/*"]}]}
+    s3.put_bucket_policy(Bucket=bk, Policy=json.dumps(pol))
     return f"arn:aws:iam::{a['account_id']}:role/{xn}"
 
 

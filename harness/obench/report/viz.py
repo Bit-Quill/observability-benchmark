@@ -222,7 +222,7 @@ def sweep(tid: str, js: dict, rounds: list) -> str:
 
 # ------------------------------------------------------------------------------------------------ step tests
 def steps_xy(tid, pts_by, xlabel, ylabel, target=None, logx=False, logy=True, xcats=None, caption="",
-             line=True, hollow_over=True) -> str:
+             line=True) -> str:
     """Generic per-step chart: pts_by[(system, round)] = [{x, y, label}] (already in the test's JSON)."""
     series, prow = [], []
     rs = sorted({r for _, r in pts_by}, key=lambda r: int(r) if str(r).isdigit() else 999)
@@ -267,12 +267,6 @@ def pts_alr(res):
 def pts_iso(res):
     return [{"x": x["streams"], "y": x["p99_ms"], "label": "%s heavy streams" % x["streams"], "id": x.get("step")}
             for x in res.get("cases") or [] if _r(x.get("streams")) is not None and _r(x.get("p99_ms"))]
-
-
-def pts_scl(res):
-    q = res.get("queries") or {}
-    return [{"x": i, "y": (q[k].get("summary") or {}).get("p50"), "label": k, "id": k}
-            for i, k in enumerate(sorted(q)) if _r((q[k].get("summary") or {}).get("p50"))]
 
 
 WINDOWS = ("15m", "1h", "6h", "24h", "7d")

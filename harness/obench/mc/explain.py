@@ -157,13 +157,11 @@ def resolve(spec, ids, plan_doc, mixes) -> list:
 
 
 def campaign_plans(src: Path, plans: list) -> list:
-    """The selected campaign's plans as the engine resolves them (the engine's own plan reader when it is
-    importable, else this module's chain): per test the merged parameters, the plan defaults of its type, rounds,
-    systems, and its queries before and after the exclusion of queries one engine cannot run as written."""
-    try:
-        from obench.plan import read_doc        # the engine's code tree (read-only)
-    except Exception:  # noqa: BLE001
-        read_doc = None
+    """The selected campaign's plans as the engine resolves them (obench.plan.read_doc, the package deployed with the
+    publisher, on the plan files of the engine's code tree): per test the merged parameters, the plan defaults of its
+    type, rounds, systems, and its queries before and after the exclusion of queries one engine cannot run as
+    written. A plan the reader refuses is left out."""
+    from ..plan import read_doc
     ids, uns = catalog_ids(src)
     try:
         mixes = yaml.safe_load(open(src / "queries" / "catalog" / "mixes.yaml")) or {}
@@ -175,33 +173,9 @@ def campaign_plans(src: Path, plans: list) -> list:
         if not p.exists():
             continue
         try:
-            doc = read_doc(str(p)) if read_doc else None
+            doc = read_doc(str(p))
         except Exception:  # noqa: BLE001
-            doc = None
-        if doc is None:
-            chain = plan_chain(src, rel)
-            if not chain:
-                continue
-            doc = dict(chain[-1])
-            for d in reversed(chain[:-1]):
-                doc.update({k: v for k, v in d.items() if k not in ("tests", "test_overrides", "extends")})
-            over = {}
-            for d in reversed(chain):
-                for tid, ov in (d.get("test_overrides") or {}).items():
-                    o = over.setdefault(tid, {})
-                    o.update({k: v for k, v in ov.items() if k != "params"})
-                    o.setdefault("params", {}).update(ov.get("params") or {})
-            drop = set().union(*[set(d.get("drop_tests") or []) for d in chain])
-            tl = []
-            for t in chain[-1].get("tests") or []:
-                if t["id"] in drop:
-                    continue
-                t = dict(t)
-                o = over.get(t["id"]) or {}
-                t.update({k: v for k, v in o.items() if k != "params"})
-                t["params"] = dict(t.get("params") or {}, **(o.get("params") or {}))
-                tl.append(t)
-            doc["tests"] = tl
+            continue
         defaults = doc.get("defaults") or {}
         tests_out = {}
         for t in doc.get("tests") or []:
@@ -218,5 +192,5 @@ def campaign_plans(src: Path, plans: list) -> list:
         out.append({"name": doc.get("name"), "file": rel, "tier": doc.get("tier"), "tuning": doc.get("tuning"),
                     "rounds": doc.get("rounds"), "budget_factor": doc.get("budget_factor"),
                     "quick_na": doc.get("quick_na"), "tests": tests_out,
-                    "source": "engine plan reader" if read_doc else "explain chain"})
+                    "source": "engine plan reader"})
     return out

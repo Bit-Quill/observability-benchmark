@@ -26,6 +26,7 @@ from html import escape
 
 from . import viz
 from .html import fmt, status_span, table
+from .util import geomean as geo, read_json as _rj, spread
 
 SYS = ("os", "ch")
 NAME = {"os": "OS-OPT", "ch": "CH", "both": "both"}
@@ -42,16 +43,9 @@ ROLE = {"main": "main plan", "tp": "post-plan (D-79, 2 s target)", "tp2": "post-
 
 
 # ---------------------------------------------------------------------------------------------- reading
-def _rj(p, default=None):
-    try:
-        with open(p, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return default
-
-
-def read_run(path: str) -> dict:
-    """{id, path, units: {unit: {...}}, lock, prices, clients, superseded, report, report_mtime} of one run folder."""
+def read_run(path: str, built_dir: str | None = None) -> dict:
+    """{id, path, units: {unit: {...}}, lock, prices, clients, superseded, report, report_mtime} of one run folder.
+    `built_dir`: where the campaign report built the round reports of run folders without one (<dir>/<run id>/)."""
     rid = os.path.basename(path.rstrip("/"))
     units = {}
     for u in sorted(os.listdir(path)) if os.path.isdir(path) else []:
@@ -71,6 +65,8 @@ def read_run(path: str) -> dict:
                     "result": _rj(os.path.join(ad, "result.json"), {}) or {}, "dir": ad}
     env = _rj(os.path.join(path, "env.redacted.json"), {}) or {}
     rep = os.path.join(path, "report", "index.html")
+    if not os.path.exists(rep) and built_dir:
+        rep = os.path.join(built_dir, rid, "index.html")
     return {"id": rid, "path": path, "units": units, "lock": _rj(os.path.join(path, "versions.lock.json"), {}) or {},
             "prices": env.get("prices") or (_rj(os.path.join(path, "run.json"), {}) or {}).get("prices") or {},
             "clients": len(env.get("clients") or []) or 2,
@@ -90,19 +86,9 @@ def _num(x):
     return x if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else None
 
 
-def geo(v):
-    v = [x for x in (_num(y) for y in v) if x and x > 0]
-    return math.exp(sum(math.log(x) for x in v) / len(v)) if v else None
-
-
 def mean(v):
     v = [x for x in (_num(y) for y in v) if x is not None]
     return sum(v) / len(v) if v else None
-
-
-def spread(v):
-    v = [x for x in (_num(y) for y in v) if x and x > 0]
-    return (max(v) / min(v)) if len(v) > 1 else None
 
 
 def _f(x, nd=1):
@@ -127,12 +113,21 @@ def purpose_rows(root: str) -> dict:
     """docs/test-purpose.md section 1: {id: {what, why, pass}}."""
     out = {}
     try:
-        text = open(os.path.join(root, "docs", "test-purpose.md"), encoding="utf-8").read()
+        with open(os.path.join(root, "docs", "test-purpose.md"), encoding="utf-8") as f:
+            text = f.read()
     except OSError:
         return out
+    sec = None
     for ln in text.splitlines():
-        c = [x.strip() for x in ln.strip().strip("|").split("|")]
-        if len(c) == 4 and re.match(r"^(TC-[A-Z]+-\d+|COMPAT|SAT-PROBE)$", c[0]):
+        if ln.startswith("## "):
+            sec = ln[3:5]
+            continue
+        if sec != "1." or not ln.startswith("| ") or ln.startswith("| ID") or ln.startswith("|---"):
+            continue
+        # the rule of tools/workloads_appendix.test_purpose_rows: cells split on unescaped pipes, every row of
+        # section 1 (ids with a letter suffix too, e.g. TC-CON-03S); an escaped pipe is shown as a pipe
+        c = [x.strip().replace("\\|", "|") for x in re.split(r"(?<!\\)\|", ln.strip().strip("|"))]
+        if len(c) >= 4:
             out[c[0]] = {"what": c[1], "why": c[2], "pass": c[3]}
     return out
 
@@ -162,10 +157,6 @@ def plan_tests(root: str, name: str) -> tuple:
 # ---------------------------------------------------------------------------------------------- per test
 def _rounds(units):
     return sorted({u["round"] for u in units})
-
-
-def _by(units, test):
-    return [u for u in units if u["test"] == test]
 
 
 def _round_cols(rounds):
@@ -608,13 +599,13 @@ def _floor_note(u, r) -> str:
 
 
 def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, method=None, overlay=None,
-          rerender=False) -> dict:
+          rerender=False, built_dir=None) -> dict:
     """{sections: [(anchor, title, html)], panels: html, data: {...}}; copies the round reports into out_dir.
     rerender: render each round report again from its run folder with this code (rerender_round) instead of
-    copying the archived one."""
+    copying the archived one. built_dir: see read_run."""
     from .. import catalog
     root = root or catalog.REPO_ROOT
-    mains = [read_run(p) for p in run_paths]
+    mains = [read_run(p, built_dir) for p in run_paths]
     posts = [read_run(p) for p in post_paths or []]
     vals = [read_run(p) for p in val_paths or []]
     by_main = {}

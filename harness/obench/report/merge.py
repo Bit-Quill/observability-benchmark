@@ -26,7 +26,7 @@ import sys
 from ..redact import scrub
 from ..rundir import read_json, read_jsonl, write_json
 
-ENDED = ("done", "invalid", "skipped", "failed")
+from ..campaign.vocab import FINAL as ENDED      # a unit's final status
 
 
 def _status(run_dir: str, unit: str) -> str:
@@ -167,7 +167,7 @@ def merge(out: str, tier: str, groups: list, plan_path: str | None = None, plan_
     for g in groups:
         for e in read_jsonl(os.path.join(g["run_dir"], "events.jsonl")):
             ev.append(dict(e, group=g["id"]))
-    ev.sort(key=lambda e: str(e.get("t") or e.get("at") or e.get("time") or ""))
+    ev.sort(key=lambda e: str(e.get("ts") or ""))      # conductor events carry `ts` (rundir)
     with open(os.path.join(out, "events.jsonl"), "w") as f:
         for e in ev:
             f.write(json.dumps(scrub(e, known), default=str) + "\n")

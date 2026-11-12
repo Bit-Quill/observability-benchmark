@@ -6,7 +6,7 @@ same bytes, whatever the number of workers. Status: v0.3.0 (specification: [docs
 
 ## Pipeline
 
-1. **Capture** (`infra/pilot/demo-capture.sh`): run the demo with its Locust load generator at a fixed user count
+1. **Capture** (`generator/capture/demo-capture.sh`): run the demo with its Locust load generator at a fixed user count
    and write OTLP JSON with the collector `file` exporter.
 2. **Scrub** (`obgen scrub-capture`): copy the capture with every value that describes the capture host (account,
    instance, host name, containers, kernel build, private addresses) replaced by a fixed placeholder or a value of the
@@ -69,7 +69,7 @@ cd generator
 ../venv/bin/python -m pytest -q          # generator tests (synthetic capture, runs in seconds)
 ```
 
-The seed is the 200-user capture (`infra/pilot/demo-capture.sh 200 10 u200`), scrubbed; its seed tables are committed
+The seed is the 200-user capture (`generator/capture/demo-capture.sh 200 10 u200`), scrubbed; its seed tables are committed
 in `seed/v3/u200/` (with `SHA256SUMS`; `seed/v3/u50/` is the 50-user capture of the G-15 sample) and their SHA-256s
 are in every manifest (`seed_sha256`).
 Byte identity also requires the same `obgen` and `pyarrow` versions (both recorded in the manifest).

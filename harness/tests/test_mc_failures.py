@@ -4,6 +4,7 @@ passed, the sweep step reached, a filtered log tail and the run that superseded 
 values only (no run figures, stack names or account ids)."""
 import json
 
+from obench.mc import failures as F
 from obench.mc import publish as P
 
 import test_mc_postplan as PP
@@ -108,7 +109,7 @@ def test_denylist_catches_host_names_inside_file_names():
 def test_size_cap_drops_log_tails_first(tmp_path, monkeypatch):
     pub, st, results, stacks = build(tmp_path)
     full = pub.failures_doc(st, results, stacks)
-    monkeypatch.setattr(P, "FAILURES_CAP", len(json.dumps(full)) - 10)
+    monkeypatch.setattr(F, "FAILURES_CAP", len(json.dumps(full)) - 10)
     doc = pub.failures_doc(st, results, stacks)
     assert any(r.get("log_tail_dropped") for r in doc["records"]) and len(doc["records"]) == len(full["records"])
 
@@ -127,3 +128,21 @@ def test_serial_summary_publishes_the_percentiles_the_result_has():
     q = P.serial_summary(res)["QA1"]
     assert q == {"p50": 11.0, "p90": 11.8, "p99": 11.9, "max": 11.9, "n": 20, "errors": 0}
     assert "p95" not in q                     # the panel shows only the percentiles the result has
+
+
+def test_retried_unit_without_an_end_is_stopped_not_the_first_attempts_outcome():
+    # attempt a1 failed, attempt a2 started and the run ended (aborted or halted) before a2 ended
+    ev = [{"kind": "unit_start", "unit": "r1-TC-X-01-os", "ts": "2026-01-01T00:00:00Z", "attempt_dir": "u/a1"},
+          {"kind": "unit_end", "unit": "r1-TC-X-01-os", "status": "failed", "ts": "2026-01-01T00:10:00Z",
+           "gates_failed": ["G-07"]},
+          {"kind": "unit_start", "unit": "r1-TC-X-01-os", "ts": "2026-01-01T00:20:00Z", "attempt_dir": "u/a2"}]
+    st = {"steps": [{"key": "r1-TC-X-01", "type": "serial", "units": ["r1-TC-X-01-os"],
+                     "units_result": [{"unit": "r1-TC-X-01-os", "status": "failed", "error": "a1 error"}]}]}
+    r = P.unit_status_from_archive(st, ev)["r1-TC-X-01-os"]
+    assert r["status"] == "stopped" and r["attempt"] == "a2" and r["started_at"] == "2026-01-01T00:20:00Z"
+    assert "ended_at" not in r and "error" not in r and not r.get("gates_failed")
+    assert r["step"] == "r1-TC-X-01"
+    # the second attempt ended: its own outcome
+    ev.append({"kind": "unit_end", "unit": "r1-TC-X-01-os", "status": "done", "ts": "2026-01-01T00:30:00Z"})
+    r = P.unit_status_from_archive(st, ev)["r1-TC-X-01-os"]
+    assert r["status"] == "done" and r["ended_at"] == "2026-01-01T00:30:00Z"

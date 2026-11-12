@@ -524,9 +524,6 @@ class Explainer:
         return [u for u in ((self.doc.get("tests") or {}).get("gates") or {}).get("units") or []
                 if tid is None or u.get("test") == tid]
 
-    def _unit_index(self):
-        return {(u["round"], u["test"], u["system"]): i for i, u in enumerate(self._units())}
-
     def unit_key(self, u) -> str:
         return "unit:%s:%s:%s" % (u["round"], u["test"], u["system"])
 

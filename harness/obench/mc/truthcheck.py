@@ -2,7 +2,7 @@
 """Mission Control truth check (no LLM): every 2 minutes, compare what the dashboard serves with a direct read of the
 engine's own files.
 
-    python3 truthcheck.py --bindings B.yaml --url URL --secret-id ID --region R --out DIR
+    python -m obench.mc.truthcheck --bindings B.yaml --url URL --secret-id ID --region R --out DIR
 
 For every campaign of the registry it fetches api/<campaign>/campaign through the gate (allowlisted controller
 address + HTTP Basic, the password read in-process and never printed), reads the engine's state and status files
@@ -25,14 +25,9 @@ import time
 import urllib.request
 from pathlib import Path
 
-import yaml
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-if os.path.exists(os.path.join(HERE, "campaign_status.py")):  # pragma: no cover  installed next to publish.py
-    from publish import read_registry, read_json  # type: ignore  # noqa: E402
-else:
-    from obench.mc.publish import read_registry, read_json  # noqa: E402
+from obench.campaign.vocab import FINAL  # noqa: E402
+from obench.mc.publish import read_registry, read_json  # noqa: E402
 
 
 PUBLISHER_STALE_S = 300
@@ -122,7 +117,7 @@ def compare(shown: dict, status: dict, state: dict, fetch_text=None, now=None) -
                     continue
                 units = p.get("units") or []
                 if isinstance(units, list) and units:
-                    done = sum(1 for u in units if u.get("status") in ("done", "invalid", "failed", "skipped"))
+                    done = sum(1 for u in units if u.get("status") in FINAL)
                     if sp.get("units_done") != done or sp.get("units_total") != len(units):
                         out.append("%s %s: units shown %s/%s, engine %s/%s" % (
                             j["id"], sp.get("label"), sp.get("units_done"), sp.get("units_total"), done, len(units)))
@@ -168,7 +163,6 @@ def check(bindings, url, sid, region, out, user="obench", pw=None):
         home = Path(c.get("home"))
         state = read_json(c.get("state_path") or home / "state" / "campaign-state.json") or {}
         status = read_json(c.get("status_path") or home / "www" / "campaign-status.json") or {}
-        poll = float(c.get("poll_s") or 60)
         rec = {"campaign": c["id"], "checked_at": iso()}
         try:
             try:

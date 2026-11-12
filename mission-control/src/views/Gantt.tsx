@@ -9,9 +9,9 @@ function frac(j: Doc) {
   return null;
 }
 
-export function Gantt({ jobs, now, onPick, onReport, reportable, reportStatus }: {
+export function Gantt({ jobs, now, onPick, onReport, reportable, reportStatus, stopped, path }: {
   jobs: Doc[]; now: number; onPick: (s: Sel) => void; onReport?: (j: Doc, p: Doc) => void;
-  reportable?: (j: Doc, p: Doc) => boolean; reportStatus?: Doc | null }) {
+  reportable?: (j: Doc, p: Doc) => boolean; reportStatus?: Doc | null; stopped: string[]; path: string[] }) {
   const t = (v: any) => toDate(v)?.getTime();
   const starts = jobs.flatMap((j) => [...(j.history || []).map((h: Doc) => t(h.t)!), ...((j.parts || []) as Doc[]).map((p) => t(p.started))]).filter(Boolean) as number[];
   const etas = jobs.flatMap((j) => [t(j.eta_utc), ...((j.parts || []) as Doc[]).map((p) => t(p.eta_at))]).filter(Boolean) as number[];
@@ -19,17 +19,7 @@ export function Gantt({ jobs, now, onPick, onReport, reportable, reportStatus }:
   const t1 = Math.max(now + 3600_000, ...etas);
   const x = (v: number) => `${(100 * (v - t0)) / (t1 - t0)}%`;
   const w = (a: number, b: number) => `${Math.max(0.15, (100 * (b - a)) / (t1 - t0))}%`;
-  const latest = jobs.reduce((m: Doc | null, j) => (t(j.eta_utc) && (!m || t(j.eta_utc)! > t(m.eta_utc)!) ? j : m), null);
-  const crit = new Set<string>();
-  const byId = Object.fromEntries(jobs.map((j) => [j.id, j]));
-  const walk = (id: string) => {
-    if (crit.has(id) || !byId[id]) return;
-    crit.add(id);
-    let best: Doc | null = null;
-    for (const d of byId[id].needs || []) if (byId[d] && (!best || (t(byId[d].eta_utc) || 0) > (t(best.eta_utc) || 0))) best = byId[d];
-    if (best) walk(best.id);
-  };
-  if (latest) walk(latest.id);
+  const crit = new Set<string>(path);     // the critical path as the publisher computed it (campaign_eta.path)
   return (
     <div className="gantt">
       {jobs.flatMap((j): Doc[] => [j, ...((j.parts || []) as Doc[]).map((p): Doc => ({ ...j, _part: p }))]).map((j: Doc) => {
@@ -60,7 +50,7 @@ export function Gantt({ jobs, now, onPick, onReport, reportable, reportStatus }:
         const cur = segs.length ? segs[segs.length - 1] : null;
         const eta = t(j.eta_utc);
         const f = frac(j);
-        const halted = ["halted", "rejected", "failed_deploy", "teardown_unverified"].includes(j.phase);
+        const halted = stopped.includes(j.phase);
         const basis = j.eta_basis || (j.units ? `measured: ${j.units_done || 0} of ${j.units} units done` : `plan estimate ${j.estimate_h ?? "-"} h`);
         const tip = `${j.id} (${j.kind}${j.scored === false ? ", not scored" : ""}) on ${j.stack || "-"} / account ${j.account || "-"}\nphase ${j.phase_label || j.phase}${j.current ? ", unit " + j.current : ""}\n` +
           (eta ? `ETA ${van(eta)} Vancouver time (${utc(eta)})\nbasis: ${basis}\n` : `no ETA: ${basis}\n`) + (j.needs?.length ? `waits for: ${j.needs.join(", ")}\n` : "") +

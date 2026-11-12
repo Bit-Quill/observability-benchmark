@@ -151,3 +151,34 @@ def test_round_reports_are_published_under_the_merged_report_and_relinked(tmp_pa
 
 def test_rounded_floats():
     assert CT.rounded({"a": [1.123456789, math.inf], "b": 2}) == {"a": [1.1235, None], "b": 2}
+
+
+def test_purpose_rows_find_every_id_the_appendix_finds():
+    import importlib.util
+    from pathlib import Path
+    from obench import catalog
+    from obench.report.campaign_tests import purpose_rows
+    root = Path(catalog.REPO_ROOT)
+    spec = importlib.util.spec_from_file_location("workloads_appendix", root / "tools" / "workloads_appendix.py")
+    wa = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wa)
+    ours, theirs = purpose_rows(str(root)), wa.test_purpose_rows()[0]
+    assert set(ours) == set(theirs) and {"TC-CON-03S", "TC-HOLD-01S", "TC-PEAK-01S"} <= set(ours)
+    for tid, p in theirs.items():
+        assert ours[tid]["what"] == p["what"].replace("\\|", "|") and ours[tid]["pass"] == p["pass"].replace("\\|", "|")
+
+
+def test_purpose_rows_split_on_unescaped_pipes_only(tmp_path):
+    from obench.report.campaign_tests import purpose_rows
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "test-purpose.md").write_text(
+        "# x\n\n## 1. Tests\n\n| ID | What | Why | Pass |\n|---|---|---|---|\n"
+        "| TC-CON-03S | runs a \\| b | because | G-06 |\n\n## 2. Gates\n\n| G-01 | a | b | c |\n")
+    assert purpose_rows(str(tmp_path)) == {"TC-CON-03S": {"what": "runs a | b", "why": "because", "pass": "G-06"}}
+
+
+def test_report_aggregates_use_finite_numbers_only():
+    from obench.report import util
+    assert util.geomean([2.0, 8.0, None, 0, float("inf"), float("nan"), True, "x"]) == 4.0
+    assert util.spread([2.0, 8.0, float("inf")]) == 4.0 and util.spread([3.0]) is None
+    assert util.median([3, None, 1, 2.0, float("nan")]) == 2 and util.geomean([]) is None

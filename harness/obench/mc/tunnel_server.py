@@ -2,7 +2,7 @@
 """Mission Control in tunnel mode: the same app on the controller's loopback only (reach it with `ssh -L`), reading
 the publisher's documents, and writing commands into each campaign's local inbox (`<home>/inbox/`) for the engine.
 
-    python3 tunnel_server.py --app DIR --data DIR --bindings B.yaml [--port 8766]
+    python -m obench.mc.tunnel_server --app DIR --data DIR --bindings B.yaml [--port 8766]
 
 It binds 127.0.0.1 only; SSH is the access gate. Commands need the same per-session CSRF token as the API, the same
 action allowlist and params, and are written with exactly the keys the engine's command reader accepts.
@@ -23,15 +23,10 @@ import time
 import uuid
 from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-try:
-    from obench.mc.publish import read_registry  # noqa: E402
-except ImportError:
-    from publish import read_registry  # type: ignore  # noqa: E402
+from obench.campaign.vocab import COMMANDS  # noqa: E402
+from obench.mc.publish import read_registry  # noqa: E402
 
-ACT = {"start-campaign": set(), "hold": {"reason"}, "release": set(), "stop": set(), "restart": set(),
-       "run-test": {"tier", "only", "query", "reuse_load"}, "lease": set(), "unlease": set(), "teardown": {"confirm"}}
+ACT = {a: set(p) for a, p in COMMANDS.items()}            # action -> allowed params (obench.campaign.vocab)
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$")
 CAMP = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 DOC = re.compile(r"^/api/(?:([a-z0-9][a-z0-9-]{0,39})/)?([a-z0-9_-]{1,40})$")
@@ -119,8 +114,6 @@ def handler(app: Path, data: Path, bindings: str):
             if a not in ACT or not isinstance(p, dict) or set(p) - ACT[a] or not CAMP.match(str(c)) or \
                     not ID.match(str(tg)):
                 return self.j(400, {"error": "action not on the allowlist, unknown params, or invalid target"})
-            if a == "teardown" and p.get("confirm") != tg:
-                return self.j(400, {"error": "teardown needs the job id typed again in params.confirm"})
             now = time.time()
             RATE[c] = [x for x in RATE.get(c, []) if now - x < 60]
             if len(RATE[c]) >= 10:

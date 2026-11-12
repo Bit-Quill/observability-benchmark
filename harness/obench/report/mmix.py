@@ -4,9 +4,10 @@ latency floor when no rate meets it, beside the secondary sweep TC-CON-03S at p9
 take its knee (TC-HOLD-01S, TC-PEAK-01S). A secondary run folder is named `<round run>-mm10`."""
 from __future__ import annotations
 
-import json
 import os
 from html import escape
+
+from .util import read_json as _rj
 
 D84_TEXT = ("TC-CON-03 on the M-MIX mix keeps p99 <= 2 s as its primary, scored target. One query of the mix (L4, "
             "severity counts per service per day over the full 7-day window) can take longer than 2 s on its own; "
@@ -18,14 +19,6 @@ D84_TEXT = ("TC-CON-03 on the M-MIX mix keeps p99 <= 2 s as its primary, scored 
             "was added after round 2 had been observed; it applies to both systems and every round, runs on the "
             "loaded data after the throughput post-plan, and is not the scored primary.")
 SYS = {"os": "OS-OPT", "ch": "CH"}
-
-
-def _rj(p):
-    try:
-        with open(p, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
 
 
 def _current(path: str, unit: str):

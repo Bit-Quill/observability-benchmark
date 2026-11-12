@@ -68,12 +68,10 @@ tar -xzf "$APP" -C "$T"
 "${AWS[@]}" s3 sync "$T/" "s3://$BUCKET/app/" --delete --sse AES256 --only-show-errors
 SCP=(scp -F /dev/null -i "$KEY" ${OBENCH_SSH_PROXY:+-o "ProxyCommand=$OBENCH_SSH_PROXY"} -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH")
 SSH=(ssh -F /dev/null -i "$KEY" ${OBENCH_SSH_PROXY:+-o "ProxyCommand=$OBENCH_SSH_PROXY"} -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH" "$HOST")
-"${SCP[@]}" harness/obench/mc/publish.py "$HOST":/tmp/obench-mc-publish.py
-"${SCP[@]}" harness/obench/mc/explain.py "$HOST":/tmp/obench-mc-explain.py
-"${SCP[@]}" harness/obench/mc/truthcheck.py "$HOST":/tmp/obench-mc-truthcheck.py
-"${SCP[@]}" harness/obench/mc/tunnel_server.py "$HOST":/tmp/obench-mc-tunnel_server.py
+# the publisher, truth check and tunnel run from this tree's obench package (installed as /opt/obench-mc/lib/obench)
+tar -czf "$T/obench-lib.tgz" --exclude __pycache__ -C harness obench
+"${SCP[@]}" "$T/obench-lib.tgz" "$HOST":/tmp/obench-mc-lib.tgz
 "${SCP[@]}" "$APP" "$HOST":/tmp/obench-mc-app.tgz
-"${SCP[@]}" harness/obench/campaign/status.py "$HOST":/tmp/obench-mc-campaign_status.py
 # explanations from the repository (the workloads-appendix generator; it refuses environment identifiers)
 python3 tools/workloads_appendix.py --json "$T/explain-static.json" > /dev/null
 "${SCP[@]}" "$T/explain-static.json" "$HOST":/tmp/obench-mc-explain-static.json

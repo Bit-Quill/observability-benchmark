@@ -103,10 +103,10 @@ def test_two_campaigns_registry_leases_held_partitions(tmp_path):
                          [{"id": "t0-r1", "phase": "held", "note": "M work held: XS/S quick-mode phase"}], iso(NOW - 20))
     q = campaign_home(tmp_path, "quick-v1",
                       {"quick-xs": {"kind": "round", "phase": "running", "history": [],
-                                    "partitions": [{"tier": "XS", "stack": "A", "run": "hl1107a",
-                                                    "conductor_run": "hl1107a-q1-xs-p1", "state": "running"},
-                                                   {"tier": "S", "stack": "C", "run": "hv1c",
-                                                    "conductor_run": "hv1c-q1-s-p1", "state": "running"}]}},
+                                    "parts": {"hl1107a-q1-xs-p1": {"tier": "XS", "stack": "A", "run": "hl1107a",
+                                                                   "conductor_run": "hl1107a-q1-xs-p1", "state": "running"},
+                                              "hv1c-q1-s-p1": {"tier": "S", "stack": "C", "run": "hv1c",
+                                                               "conductor_run": "hv1c-q1-s-p1", "state": "running"}}}},
                       [{"id": "quick-xs", "phase": "running", "observed_at": iso(NOW - 10)}], iso(NOW - 10))
     (root / "campaigns.json").write_text(json.dumps({"campaigns": [
         {"id": "headline-v1", "home": str(root), "active": True, "last_poll_at": iso(NOW - 20)},
@@ -444,6 +444,15 @@ def test_report_failed_on_engine_error_or_budget(tmp_path):
     assert r["state"] == "failed" and "budget" in r["error"]
 
 
+def test_report_budget_is_the_engines_own(tmp_path):
+    # the engine's report step carries its budget (params.report_budget_s): the publisher waits that long
+    r = report_state(tmp_path, 2, P.Publisher.REPORT_BUDGET_S + 60, published=False,
+                     engine={"state": "building", "step": "rendering", "budget_s": 3600})
+    assert r["state"] == "building" and r["source"] == "engine"
+    r = report_state(tmp_path / "b", 2, 3700, published=False, engine={"state": "building", "budget_s": 3600})
+    assert r["state"] == "failed" and "budget 3600 s" in r["error"]
+
+
 def test_truth_check_reads_a_ready_report_through_the_gate(tmp_path):
     from obench.mc import truthcheck as T
     shown = {"campaign": "quick-v1", "jobs": [], "report_status": {
@@ -738,3 +747,97 @@ def test_the_engines_current_step_runs_before_its_first_archived_unit_start(tmp_
     u = p.results_doc(st, status)["stacks"]["hv1c"]["runs"]["hv1c-t0-r1-a5"]["unit_status"]
     assert u["r1-TC-ING-01-os"]["status"] == u["r1-TC-ING-01-ch"]["status"] == "running"
     assert u["r1-TC-ENV-02-ch"]["status"] == "done"
+
+
+def test_plan_helper_errors_are_published(tmp_path):
+    h = campaign_home(tmp_path, "c1", {}, [], iso(NOW))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "src": str(tmp_path / "nosrc"), "stacks": {},
+                                 "accounts": {"a": {"account_id": "000000000000"}}, "controller": {"account": "a"}}))
+    pub = P.Publisher(str(b), None, str(tmp_path / "out"))
+    assert pub.planned_steps("plans/missing.yaml", 1, "main") == []
+    assert pub.plan_seconds("plans/missing.yaml") == {}
+    pub.cycle()
+    errs = json.loads((tmp_path / "out" / "campaign.json").read_text())["publisher"]["errors"]
+    assert any(e.startswith("plan plans/missing.yaml (main, round index 1): ") for e in errs)
+    assert any(e.startswith("plan plans/missing.yaml (durations): ") for e in errs)
+
+
+class _PagedS3:
+    """list_objects_v2 pages of at most 1,000 keys (Delimiter supported) and delete_objects, over a key set."""
+
+    def __init__(self, keys):
+        self.keys, self.deletes = set(keys), []
+
+    def get_paginator(self, op):
+        s3 = self
+
+        class Pg:
+            def paginate(self, Bucket, Prefix, Delimiter=None):
+                ks = sorted(k for k in s3.keys if k.startswith(Prefix))
+                if Delimiter:
+                    cps = sorted({Prefix + k[len(Prefix):].split(Delimiter)[0] + Delimiter for k in ks
+                                  if Delimiter in k[len(Prefix):]})
+                    for i in range(0, max(1, len(cps)), 2):
+                        yield {"CommonPrefixes": [{"Prefix": p} for p in cps[i:i + 2]]}
+                    return
+                for i in range(0, max(1, len(ks)), 1000):
+                    yield {"Contents": [{"Key": k} for k in ks[i:i + 1000]]}
+        return Pg()
+
+    def delete_objects(self, Bucket, Delete):
+        assert len(Delete["Objects"]) <= 1000
+        self.deletes.append(len(Delete["Objects"]))
+        for o in Delete["Objects"]:
+            self.keys.discard(o["Key"])
+
+
+def test_report_retention_deletes_every_object_in_batches_and_exact_cache_keys(tmp_path):
+    h = campaign_home(tmp_path, "c1", {}, [], iso(NOW))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "stacks": {}, "accounts": {"a": {"account_id": "000000000000"}},
+                                 "controller": {"account": "a"}}))
+    pub = P.Publisher(str(b), "mcb", str(tmp_path / "out"))
+    old = ["data/reports/run-20260101T000000/M/g%d/f%04d.json" % (i % 3, i) for i in range(2500)]
+    kept = ["data/reports/run-20260202T000000/M/index.html"]
+    other = ["data/reports/run-20260303T000000/M/index.html", "data/reports/run-20260404T000000/S/index.html"]
+    s3 = _PagedS3(old + kept + other)
+    pub._hash.update({"rep:reports/run-20260101T000000/M/g1/": "1", "idx:reports/run-20260101T000000/M/index.html": "h",
+                      "idx:reports/run-20260202T000000/M/index.html": "h",
+                      "report:merged-x-run-20260101T000000.html": "h"})
+    pub.drop_report_runs(s3, {"run-20260202T000000"})
+    assert s3.keys == set(kept) and s3.deletes == [1000, 1000, 500, 1, 1]
+    assert set(pub._hash) == {"idx:reports/run-20260202T000000/M/index.html", "report:merged-x-run-20260101T000000.html"}
+
+
+def test_campaign_doc_publishes_the_vocabulary_and_the_actions_each_job_accepts(tmp_path):
+    from obench.campaign import vocab
+    jobs = {"tune-t0": {"kind": "tune", "phase": "trials", "history": []},
+            "pre": {"kind": "tune", "phase": "preflight", "history": []},
+            "r1": {"kind": "round", "phase": "running", "history": [], "run_started": "2026-11-08T03:17:36Z"},
+            "r2": {"kind": "round", "phase": "preparing", "history": [], "held": {"reason": "x", "since": iso(NOW)}},
+            "q": {"kind": "quick", "phase": "done", "history": []}}
+    h = campaign_home(tmp_path, "c1", jobs, [dict(id=k, kind=v["kind"], phase=v["phase"]) for k, v in jobs.items()],
+                      iso(NOW))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "stacks": {}, "accounts": {"a": {"account_id": "000000000000"}},
+                                 "controller": {"account": "a"}}))
+    P.Publisher(str(b), None, str(tmp_path / "out")).cycle()
+    c = json.loads((tmp_path / "out" / "campaign.json").read_text())
+    assert c["vocab"]["final"] == list(vocab.FINAL) and c["vocab"]["stopped"] == list(vocab.STOPPED)
+    assert "teardown" not in c["vocab"]["commands"]
+    a = {j["id"]: j["actions"] for j in c["jobs"]}
+    assert a["tune-t0"] == ["restart", "hold"] and a["pre"] == ["restart", "hold"]     # a running tune restarts
+    assert a["r1"] == ["stop", "restart", "hold"] and a["r2"] == ["release"]           # held, not restartable now
+    assert a["q"] == ["start-campaign", "run-test", "hold"]
+    assert not any("teardown" in x for x in a.values())
+    assert {j["id"]: j["run_id"] for j in c["jobs"]}["r1"] == "run-20261108T031736"
+
+
+def test_job_actions_follow_the_engines_restart_rule():
+    from obench.campaign import vocab
+    for kind in ("round", "tuned_round", "repro", "tune", "quick", "adopt"):
+        for ph in vocab.KNOWN_PHASES + ("preflight",):
+            acts = vocab.job_actions(kind, ph, False)
+            assert ("restart" in acts) == (ph in vocab.restart_phases(kind)), (kind, ph)
+            assert "teardown" not in acts and set(acts) <= set(vocab.COMMANDS)

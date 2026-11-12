@@ -25,10 +25,10 @@ flowchart LR
 
 | Item | As run in the pilot |
 |---|---|
-| Source | OpenTelemetry Demo (Astronomy Shop) release 3.1.0, Apache-2.0, `docker compose -f compose.yaml -f compose.full.yaml` plus `infra/pilot/demo/compose.capture.yaml`; arm64 images exist for all 22 containers |
+| Source | OpenTelemetry Demo (Astronomy Shop) release 3.1.0, Apache-2.0, `docker compose -f compose.yaml -f compose.full.yaml` plus `generator/capture/demo/compose.capture.yaml`; arm64 images exist for all 22 containers |
 | Host | 1 x `r7g.4xlarge` arm64, Ubuntu 24.04 |
 | Changes to upstream | collector memory limit 4 GiB and load generator 6 GiB (upstream 400 MB / 1500 MB) so the capture is not throttled; the collector overlay adds `file` exporters (OTLP JSON) for traces, logs and metrics (metrics unused) |
-| Load | the demo's Locust load generator, headless, HTTP:browser user weight 9:1; captures at 50 and 200 users, 10 min each (`infra/pilot/demo-capture.sh`) |
+| Load | the demo's Locust load generator, headless, HTTP:browser user weight 9:1; captures at 50 and 200 users, 10 min each (`generator/capture/demo-capture.sh`) |
 | Seed used | the 200-user capture (`u200`), scrubbed (section 3.5); its seed tables are committed in `generator/seed/v3/u200/` (also `s3://<bucket>/seed/v3/u200/`), and their SHA-256s are in every manifest (`seed_sha256`) |
 
 What the captures contain:

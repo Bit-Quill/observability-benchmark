@@ -5,14 +5,14 @@ is untrusted input:
 
 - **Schema:** a JSON object of at most 4 KB with `action`, `target`, `nonce` and `requested_at` (strings) and
   optional `params` (object) and `requested_by_ip` (string); no other keys.
-- **Allowlist:** start-campaign, hold, release, stop, restart, run-test, lease, unlease, teardown. Nothing else runs.
-- **Target and state:** the job or stack exists in this campaign and is in a state the action allows; `teardown`
-  needs `params.confirm` equal to the target and is refused for leased stacks.
+- **Allowlist:** start-campaign, hold, release, stop, restart, run-test, lease, unlease (obench.campaign.vocab).
+  Nothing else runs; a stack is torn down by its job's own plan or by deploy/down.sh, never by a command.
+- **Target and state:** the job or stack exists in this campaign and is in a state the action allows.
 - **Replay:** a nonce is applied once; a command older than `max_age_s` (1 h) is refused.
 
 Each command is applied by writing an operator signal (or, for run-test and stop, by acting on the job), and
-`{command, source, result, reason, applied_at}` is appended to `<home>/state/audit.jsonl` (append-only) and
-published as `www/audit.json`.
+`{command, source, result, reason, applied_at}` (result applied, rejected, or failed when applying it raised) is
+appended to `<home>/state/audit.jsonl` (append-only) and published as `www/audit.json`.
 """
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ import re
 import time
 from pathlib import Path
 
-ALLOWED = ("start-campaign", "hold", "release", "stop", "restart", "run-test", "lease", "unlease", "teardown")
+from .vocab import ALLOWED, RESTARTABLE
 KEYS = {"action", "target", "params", "requested_at", "requested_by_ip", "nonce"}
 RX_TARGET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$")
 RX_NONCE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
@@ -101,7 +101,7 @@ def apply(eng, c: dict) -> str:
     jobs = {j.id: j for j in eng.spec.jobs}
     a, t, prm = c["action"], c["target"], c.get("params") or {}
     tag = "cmd-" + c["nonce"][:12]
-    if a in ("hold", "release", "stop", "restart", "run-test", "teardown"):
+    if a in ("hold", "release", "stop", "restart", "run-test"):
         if t not in jobs:
             raise Rejected("job %s is not in campaign %s" % (t, eng.spec.name))
     js = eng.state["jobs"].get(t) if t in jobs else None
@@ -114,7 +114,7 @@ def apply(eng, c: dict) -> str:
         _signal(eng, "release-%s@%s" % (t, tag))
         return "release signal written"
     if a == "restart":
-        if jobs[t].kind not in ("round", "tuned_round", "repro", "tune"):
+        if jobs[t].kind not in RESTARTABLE:
             raise Rejected("job kind %s cannot restart" % jobs[t].kind)
         _signal(eng, "restart-%s@%s" % (t, tag))
         return "restart signal written"
@@ -174,12 +174,6 @@ def apply(eng, c: dict) -> str:
         for s in sigs:
             _signal(eng, "%s@%s" % (s, tag))
         return "start signal written"
-    if a == "teardown":
-        if prm.get("confirm") != t:
-            raise Rejected("teardown needs params.confirm equal to the job id")
-        if jobs[t].kind == "quick" or not eng.bind.get("allow_teardown_commands"):
-            raise Rejected("teardown from commands is not enabled for %s (leased stacks are never torn down)" % t)
-        raise Rejected("teardown from commands is not implemented")
     raise Rejected("action not handled")
 
 
@@ -195,7 +189,9 @@ def handle(eng, raw: bytes, source: str) -> str:
         if cmd["nonce"] in seen:
             raise Rejected("nonce already used")
         seen[cmd["nonce"]] = _iso()
-        np_.write_text(json.dumps(dict(list(seen.items())[-5000:])))
+        tmp = np_.with_name(".nonces.json.tmp")
+        tmp.write_text(json.dumps(dict(list(seen.items())[-5000:])))
+        tmp.replace(np_)
         res = apply(eng, cmd)
         audit(eng, cmd, source, "applied", res)
         return "applied"
@@ -203,6 +199,10 @@ def handle(eng, raw: bytes, source: str) -> str:
         audit(eng, cmd if cmd is not None else {"raw": raw[:300].decode("utf-8", "replace")}, source, "rejected",
               str(e))
         return "rejected"
+    except Exception as e:  # noqa: BLE001  an action that failed while applied (e.g. ssh timed out) is audited too
+        audit(eng, cmd if cmd is not None else {"raw": raw[:300].decode("utf-8", "replace")}, source, "failed",
+              "%s: %s" % (type(e).__name__, str(e)[:300]))
+        return "failed"
 
 
 def poll(eng):

@@ -245,12 +245,12 @@ def test_commands_need_a_valid_same_address_csrf_token_and_same_origin(monkeypat
     assert not s3.put
 
 
-def test_commands_allowlist_teardown_confirm_rate_limit_and_queue(monkeypatch):
+def test_commands_allowlist_rate_limit_and_queue(monkeypatch):
     m, s3 = cmd(monkeypatch)
     assert creq(m, dict(HOLD, action="rm-rf"))["statusCode"] == 400
     assert creq(m, dict(HOLD, campaign="../x"))["statusCode"] == 400
-    assert creq(m, dict(HOLD, action="teardown"))["statusCode"] == 400
-    assert creq(m, dict(HOLD, action="teardown", params={"confirm": "quick"}))["statusCode"] == 202
+    assert creq(m, dict(HOLD, action="teardown"))["statusCode"] == 400          # not a command
+    assert creq(m, dict(HOLD, action="teardown", params={"confirm": "quick"}))["statusCode"] == 400
     r = creq(m, HOLD, headers={"Origin": "https://x.example", "Sec-Fetch-Site": "same-origin"})
     assert r["statusCode"] == 202
     key = s3.put[-1]["Key"]
@@ -295,8 +295,7 @@ def test_web_serves_reports_with_their_own_sandbox_csp(monkeypatch):
     {"campaign": "quick-v1", "action": "run-test", "target": "quick",
      "params": {"tier": "XS", "only": ["TC-SER-01"], "query": "S1", "reuse_load": True}},
     {"campaign": "quick-v1", "action": "stop", "target": "quick", "params": {}},
-    {"campaign": "headline-v1", "action": "lease", "target": "hv1c", "params": {}},
-    {"campaign": "quick-v1", "action": "teardown", "target": "quick", "params": {"confirm": "quick"}}])
+    {"campaign": "headline-v1", "action": "lease", "target": "hv1c", "params": {}}])
 def test_queued_commands_pass_the_engine_schema(monkeypatch, body):
     """What the API queues must pass the engine's own command validator (obench.campaign.commands.validate)."""
     commands = pytest.importorskip("obench.campaign.commands")
@@ -335,3 +334,15 @@ def _params_block(text: str) -> str:
             break
         out.append(ln)
     return "\n".join(out)
+
+
+def test_command_allowlists_are_one_vocabulary(monkeypatch):
+    """The command Lambda cannot import obench: its inline ACT and PK equal the engine's allowlist and params
+    (obench.campaign.vocab.COMMANDS), which the engine's reader and the tunnel server use."""
+    vocab = pytest.importorskip("obench.campaign.vocab")
+    commands = pytest.importorskip("obench.campaign.commands")
+    tunnel = pytest.importorskip("obench.mc.tunnel_server")
+    m, _ = cmd(monkeypatch)
+    want = {a: set(p) for a, p in vocab.COMMANDS.items()}
+    assert set(m.ACT) == set(commands.ALLOWED) == set(want) == set(tunnel.ACT)
+    assert m.PK == want == tunnel.ACT

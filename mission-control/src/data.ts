@@ -65,14 +65,10 @@ export function toDate(v: string | number | null | undefined): Date | null {
 const vanFmt = new Intl.DateTimeFormat("en-CA", {
   timeZone: VAN, weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
 });
-const vanShort = new Intl.DateTimeFormat("en-CA", { timeZone: VAN, hour: "2-digit", minute: "2-digit", hour12: false });
 
 export function van(v: string | number | null | undefined): string {
   const d = toDate(v);
   return d ? vanFmt.format(d) : "-";
-}
-export function vanHM(d: Date | number): string {
-  return vanShort.format(typeof d === "number" ? new Date(d) : d);
 }
 export function utc(v: string | number | null | undefined): string {
   const d = toDate(v);
@@ -89,51 +85,6 @@ export function ago(ms: number): string {
 export function num(v: any, digits = 0): string {
   if (v === null || v === undefined || Number.isNaN(v)) return "-";
   return Number(v).toLocaleString("en-US", { maximumFractionDigits: digits, minimumFractionDigits: 0 });
-}
-
-export function bytes(v: any): string {
-  if (v === null || v === undefined) return "-";
-  const u = ["B/s", "KB/s", "MB/s", "GB/s"];
-  let x = Number(v);
-  let i = 0;
-  while (x >= 1000 && i < u.length - 1) {
-    x /= 1000;
-    i++;
-  }
-  return `${x.toFixed(x < 10 ? 1 : 0)} ${u[i]}`;
-}
-
-export type PhaseKind = "success" | "error" | "warning" | "in-progress" | "pending" | "stopped" | "info" | "loading";
-export function phaseStatus(p: string | undefined): PhaseKind {
-  switch (p) {
-    case "done":
-      return "success";
-    case "halted":
-    case "rejected":
-    case "failed_deploy":
-    case "teardown_unverified":
-      return "error";
-    case "queued":
-    case "waiting_input":
-    case "recovering":
-    case "held":
-    case "unknown":
-      return "warning";
-    case "stopped":
-      return "stopped";
-    case "running":
-    case "archiving":
-    case "tearing_down":
-      return "in-progress";
-    case "deploying":
-    case "checking":
-    case "preparing":
-      return "loading";
-    case "ready":
-      return "info";
-    default:
-      return "pending";
-  }
 }
 
 // Known, expected outcomes that are not failures. Shown next to the data they explain.

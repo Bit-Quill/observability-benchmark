@@ -137,7 +137,7 @@ def test_quick_job_leases_runs_groups_and_merges_reports(qeng):
     out = build(qeng)
     row = out["jobs"][0]
     assert row["report"]["state"] == "ready" and row["report"]["files"][0]["sha256"] == "0" * 64
-    assert row["partitions"] and row["reports"]["XS"]["counts"] and row["leases"]["A"]["state"] == "idle"
+    assert row["parts"] and row["reports"]["XS"]["counts"] and row["leases"]["A"]["state"] == "idle"
     p0 = row["parts"][0]
     for k in ("id", "tier", "stack", "account", "conductor_run", "budget_s", "started", "ended", "exit", "conductor",
               "observed_at", "progress", "units_status", "units", "units_done", "current", "eta_at", "eta_basis",
@@ -407,3 +407,29 @@ def test_quick_fresh_deploys_runs_reports_and_tears_down(feng):
     assert build(feng)["jobs"][0]["quick_notes"][0].startswith("Sweeps, holds and peaks")
     # a new run deploys again
     assert quick.reset(feng, j, js) == 1 and {st["state"] for st in js["stacks"].values()} == {"undeployed"}
+
+
+def test_command_that_raises_while_applied_is_audited_failed(qeng, monkeypatch):
+    def boom(e, c):
+        raise TimeoutError("ssh timed out")
+    monkeypatch.setattr(commands, "apply", boom)
+    assert commands.handle(qeng, _cmd("stop", "quick", nonce="nonce-fail-0001"), "local") == "failed"
+    last = json.loads((qeng.home / "state" / "audit.jsonl").read_text().splitlines()[-1])
+    assert last["result"] == "failed" and "TimeoutError: ssh timed out" in last["reason"]
+    assert last["command"]["nonce"] == "nonce-fail-0001"
+    assert "nonce-fail-0001" in json.loads((qeng.home / "state" / "nonces.json").read_text())
+    assert not list((qeng.home / "state").glob(".nonces*"))
+
+
+def test_engine_loop_survives_a_status_build_error(qeng, monkeypatch):
+    from obench.campaign import status as status_mod
+    logged = []
+    qeng.log = logged.append
+    qeng.save = lambda upload=False: None
+    qeng.step = lambda job: None
+
+    def bad(e):
+        raise KeyError("phase")
+    monkeypatch.setattr(status_mod, "build", bad)
+    qeng.run(once=True)
+    assert any(m.startswith("status: KeyError") for m in logged)

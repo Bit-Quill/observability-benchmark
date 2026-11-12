@@ -398,7 +398,6 @@ function JobPanel({ id, camp, loading, results }: { id: string; camp: Doc | null
         ["round ends (ETA)", j.eta_utc ? <T v={j.eta_utc} /> : "none"], ["round ETA basis", j.eta_basis],
         ["current step ends", j.step_end ? <><When v={j.step_end.at} kind={j.step_end.kind} basis={j.step_end.basis} /> <span className="k">{(j.step_end.units || []).join(", ")}</span></> : undefined],
         ["waits for", (j.needs || []).join(", ")], ["held", j.hold_reason ? `${j.hold_reason}${j.held_since ? " (since " + van(j.held_since) + ")" : ""}` : undefined],
-        ["partitions", (j.partitions || []).map((p: Doc) => `${p.label} (${p.state || "-"})`).join("; ") || undefined],
         ["reports", j.reports ? Object.entries(j.reports).map(([t, u]) => `${t}: ${u}`).join("; ") : undefined],
         ["conductor", j.conductor_live ? `${j.conductor_live.alive ? "alive" : j.conductor_live.ended ? "ended" : "unknown"} (${j.conductor_live.basis}, ${van(j.conductor_live.heartbeat_at)})` : undefined],
         ["observed", j.observed_at ? <T v={j.observed_at} /> : undefined],

@@ -283,25 +283,33 @@ def test_campaign_spend_is_counted_from_the_campaigns_use(tmp_path):
     assert d["stacks"][0]["up_h"] == 10 and d["stacks"][0]["up_total_h"] == 60
 
 
-def test_installed_publisher_uses_its_own_sibling_modules(tmp_path):
-    """On the controller the publisher's files sit together in one directory; the venv's `obench` package points at
-    an engine code tree that can be older. The installed copy must import its siblings, not that package."""
-    import shutil
+def test_installed_publisher_runs_from_its_deployed_package(tmp_path):
+    """On the controller the publisher, truth check and tunnel run from the obench package deployed with them
+    (deploy/mc-up.sh packs harness/obench, publisher-install.sh unpacks it as /opt/obench-mc/lib/obench and sets
+    PYTHONPATH=/opt/obench-mc/lib); the venv's `obench` (the engine's code tree) is never used."""
     import subprocess
     import sys
+    import tarfile
     from pathlib import Path
-    root = Path(P.__file__).resolve().parents[1]
-    d = tmp_path / "mc"
-    d.mkdir()
-    shutil.copy(root / "mc" / "publish.py", d / "publish.py")
-    shutil.copy(root / "mc" / "explain.py", d / "explain.py")
-    shutil.copy(root / "mc" / "truthcheck.py", d / "truthcheck.py")
-    (d / "campaign_status.py").write_text((root / "campaign" / "status.py").read_text() + "\nSIBLING = True\n")
-    r = subprocess.run([sys.executable, "-c", "import publish, truthcheck; print(publish.cstatus.__file__, "
-                        "getattr(publish.cstatus, 'SIBLING', False), truthcheck.read_json.__module__)"],
-                       cwd=str(tmp_path), env={"PYTHONPATH": str(d)}, capture_output=True, text=True)
+    root = Path(P.__file__).resolve().parents[2]
+    with tarfile.open(tmp_path / "lib.tgz", "w:gz") as t:          # tar -czf ... -C harness obench
+        t.add(str(root / "obench"), arcname="obench", filter=lambda x: None if "__pycache__" in x.name else x)
+    lib = tmp_path / "lib"
+    with tarfile.open(tmp_path / "lib.tgz") as t:
+        t.extractall(lib, filter="data")
+    r = subprocess.run([sys.executable, "-c", "import obench.mc.publish as p, obench.mc.truthcheck as t, "
+                        "obench.mc.tunnel_server as s; print(p.__file__, p.cstatus.__file__, p.explain_mod.__file__, "
+                        "t.__file__, s.__file__)"],
+                       cwd=str(tmp_path), env={"PYTHONPATH": str(lib)}, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
-    assert str(d / "campaign_status.py") in r.stdout and " True " in r.stdout and r.stdout.strip().endswith("publish")
+    assert all(f.startswith(str(lib / "obench") + "/") for f in r.stdout.split()), r.stdout
+    # the deploy scripts agree on that layout
+    up = (root.parent / "deploy" / "mc-up.sh").read_text()
+    inst = (root.parent / "infra" / "mission-control" / "publisher-install.sh").read_text()
+    assert "-C harness obench" in up and "/tmp/obench-mc-lib.tgz" in up and "/tmp/obench-mc-lib.tgz" in inst
+    for mod in ("obench.mc.publish", "obench.mc.truthcheck", "obench.mc.tunnel_server"):
+        assert "ExecStart=$PY -m %s " % mod in inst
+    assert inst.count("Environment=PYTHONPATH=$D/lib") == 3 and "campaign_status" not in up
 
 
 def test_schedule_per_job_derived_start_projection_progress_and_sum(tmp_path):
