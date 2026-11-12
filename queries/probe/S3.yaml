@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+id: S3
+persona: SRE
+title: Count of a full-text term in 1 h
+params:
+  TERM: products
+ppl: |
+  source={OS_LOGS} | where timestamp >= '{E_1h}' and timestamp < '{E}' and match(body, '{TERM}') | stats count() as n
+clickhouse_sql: |
+  SELECT count() AS n FROM obench.otel_logs WHERE Timestamp >= '{E_1h}' AND Timestamp < '{E}' AND hasTokenCaseInsensitive(Body, '{TERM}')
+equivalence:
+  rule: exact
+  ordered: false
+  caveat: tokenizer semantics differ (OS standard analyzer vs CH hasToken non-alphanumeric split); exact only for terms whose
+    occurrences are delimited by whitespace/punctuation that both split on
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+id: A7
+persona: Developer
+title: 'Logs-to-traces correlation: WARN+ logs in 1 h joined to their root span'
+ppl: |
+  source={OS_LOGS} | where severity_number >= 13 and timestamp >= '{E_1h}' and timestamp < '{E}' and trace_id != '' | join left = l right = s ON l.trace_id = s.trace_id [ source={OS_SPANS} | where parent_span_id = '' and timestamp >= '{E_1h_m5}' and timestamp < '{E}' ] | stats count() as n by s.service_name, s.span_name | sort - n, s.service_name, s.span_name
+clickhouse_sql: |
+  SELECT s.ServiceName AS `s.service_name`, s.SpanName AS `s.span_name`, count() AS n FROM obench.otel_logs AS l INNER JOIN (SELECT TraceId, ServiceName, SpanName FROM obench.otel_spans WHERE ParentSpanId = '' AND Timestamp >= '{E_1h_m5}' AND Timestamp < '{E}') AS s ON l.TraceId = s.TraceId WHERE l.SeverityNumber >= 13 AND l.Timestamp >= '{E_1h}' AND l.Timestamp < '{E}' AND l.TraceId != '' GROUP BY `s.service_name`, `s.span_name` ORDER BY n DESC, `s.service_name`, `s.span_name`
+equivalence:
+  rule: exact
+  ordered: true
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works

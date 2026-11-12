@@ -1,0 +1,5107 @@
+{
+ "_meta": {
+  "dataset_note": "captured on a tier S build before the v0.2.0 body formats and suite Q columns: most suite Q answers are empty or zero on it",
+  "dropped": "latencies, sizes, query ids, host and cluster names, index names",
+  "kept": "rule, literals, verdict, column names, JSON value kinds, row count, at most 3 rows per answer; error type and reason for failed executions",
+  "text_hash": "sha256 (16 hex) of the whitespace-normalised catalog PPL and ClickHouse templates at capture time",
+  "what": "answers captured once per query on real engines (tier S, seed 42), literal set 0 of that capture"
+ },
+ "queries": {
+  "A1": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "service_name",
+     "span_name",
+     "n",
+     "p50",
+     "p95",
+     "p99"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer",
+     "float/integer",
+     "float/integer",
+     "float/integer"
+    ],
+    "n_rows": 117,
+    "rows": [
+     [
+      "accounting",
+      "astronomy_db",
+      66,
+      878150,
+      1450550,
+      1945500.0
+     ],
+     [
+      "accounting",
+      "order-consumed",
+      66,
+      370214100,
+      1972854500,
+      2603520000.0
+     ],
+     [
+      "accounting",
+      "receive orders",
+      66,
+      52335950,
+      95380200,
+      99481075
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "n",
+     "p50",
+     "p95",
+     "p99",
+     "service_name",
+     "span_name"
+    ],
+    "degenerate": false,
+    "detail": "within tolerance; worst rel {'p50': 0.010603512389449734, 'p95': 0.0426139127614767, 'p99': 0.05071585036456108}",
+    "kinds": [
+     "integer",
+     "float",
+     "float",
+     "float",
+     "string",
+     "string"
+    ],
+    "n_rows": 117,
+    "rows": [
+     [
+      66,
+      878650.0,
+      1476710.0,
+      2038600.0,
+      "accounting",
+      "astronomy_db"
+     ],
+     [
+      66,
+      367580000.0,
+      2143500000.0,
+      3126370000.0,
+      "accounting",
+      "order-consumed"
+     ],
+     [
+      66,
+      53068600.0,
+      96529900.0,
+      99671400.0,
+      "accounting",
+      "receive orders"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "approx"
+   },
+   "ref": {
+    "columns": [
+     "service_name",
+     "span_name",
+     "n",
+     "p50",
+     "p95",
+     "p99"
+    ],
+    "n_rows": 117,
+    "rows": [
+     [
+      "accounting",
+      "astronomy_db",
+      66,
+      880200,
+      1453200,
+      2069000
+     ],
+     [
+      "accounting",
+      "order-consumed",
+      66,
+      372848200,
+      2088427800,
+      3297102600
+     ],
+     [
+      "accounting",
+      "receive orders",
+      66,
+      54108600,
+      95982600,
+      99733600
+     ]
+    ]
+   },
+   "rule": "exact_set_keys",
+   "text_hash": "8728a1073ee6841d",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "A10": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "span_name",
+     "p99",
+     "n"
+    ],
+    "kinds": [
+     "string",
+     "float/integer",
+     "integer"
+    ],
+    "n_rows": 5,
+    "rows": [
+     [
+      "router flagservice egress",
+      57986408000,
+      3430
+     ],
+     [
+      "POST",
+      23237600000.0,
+      14775
+     ],
+     [
+      "router frontend egress",
+      77165300.0,
+      117343
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "service": "frontend-proxy",
+    "t0": "2026-01-07 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "p99",
+     "n",
+     "span_name"
+    ],
+    "degenerate": false,
+    "detail": "within tolerance; worst rel {'p99': 0.04333529892979462}",
+    "kinds": [
+     "float",
+     "integer",
+     "string"
+    ],
+    "n_rows": 5,
+    "rows": [
+     [
+      60613100000.0,
+      3430,
+      "router flagservice egress"
+     ],
+     [
+      22559700000.0,
+      14775,
+      "POST"
+     ],
+     [
+      77295600.0,
+      117343,
+      "router frontend egress"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "approx"
+   },
+   "ref": {
+    "columns": [
+     "span_name",
+     "p99",
+     "n"
+    ],
+    "n_rows": 5,
+    "rows": [
+     [
+      "router flagservice egress",
+      57986408000,
+      3430
+     ],
+     [
+      "POST",
+      23241319000,
+      14775
+     ],
+     [
+      "router frontend egress",
+      77612000,
+      117343
+     ]
+    ]
+   },
+   "rule": "topn_by_approx_metric",
+   "text_hash": "0bb8a8e1cc265dcf",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "A11": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "status_message",
+     "n",
+     "first_row"
+    ],
+    "kinds": [
+     "string",
+     "integer",
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      "",
+      4,
+      8600398
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "service": "frontend-proxy",
+    "t0": "2026-01-07 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "n",
+     "first_row",
+     "status_message"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "integer",
+     "string"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      4,
+      8600398,
+      ""
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "8be4ec1226f3fd30",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "A12": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "service_name",
+     "traces"
+    ],
+    "kinds": [
+     "string",
+     "integer"
+    ],
+    "n_rows": 19,
+    "rows": [
+     [
+      "accounting",
+      66
+     ],
+     [
+      "ad",
+      138
+     ],
+     [
+      "cart",
+      419
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "traces",
+     "service_name"
+    ],
+    "degenerate": false,
+    "detail": "within tolerance; worst rel {'traces': 0.014492753623188406}",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 19,
+    "rows": [
+     [
+      66,
+      "accounting"
+     ],
+     [
+      136,
+      "ad"
+     ],
+     [
+      420,
+      "cart"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "approx"
+   },
+   "ref": {
+    "columns": [
+     "service_name",
+     "traces"
+    ],
+    "n_rows": 19,
+    "rows": [
+     [
+      "accounting",
+      66
+     ],
+     [
+      "ad",
+      138
+     ],
+     [
+      "cart",
+      419
+     ]
+    ]
+   },
+   "rule": "exact_set_keys",
+   "text_hash": "6f6bcf62a4e8da49",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "A2": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "bucket",
+     "service_name",
+     "calls",
+     "errors",
+     "p95"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer",
+     "integer",
+     "float/integer"
+    ],
+    "n_rows": 359,
+    "rows": [
+     [
+      "2026-01-07 18:00:00",
+      "ad",
+      67,
+      0,
+      2702730.0
+     ],
+     [
+      "2026-01-07 18:00:00",
+      "cart",
+      441,
+      0,
+      1383600
+     ],
+     [
+      "2026-01-07 18:00:00",
+      "checkout",
+      37,
+      0,
+      64901500.0
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 18:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "calls",
+     "errors",
+     "p95",
+     "bucket",
+     "service_name"
+    ],
+    "degenerate": false,
+    "detail": "within tolerance; worst rel {'p95': 0.028408991599175648}",
+    "kinds": [
+     "integer",
+     "integer",
+     "float",
+     "string",
+     "string"
+    ],
+    "n_rows": 359,
+    "rows": [
+     [
+      67,
+      0,
+      2741510.0,
+      "2026-01-07 18:00:00",
+      "ad"
+     ],
+     [
+      441,
+      0,
+      1391520.0,
+      "2026-01-07 18:00:00",
+      "cart"
+     ],
+     [
+      37,
+      0,
+      73955900.0,
+      "2026-01-07 18:00:00",
+      "checkout"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "approx"
+   },
+   "ref": {
+    "columns": [
+     "bucket",
+     "service_name",
+     "calls",
+     "errors",
+     "p95"
+    ],
+    "n_rows": 359,
+    "rows": [
+     [
+      "2026-01-07 18:00:00",
+      "ad",
+      67,
+      0,
+      2711708
+     ],
+     [
+      "2026-01-07 18:00:00",
+      "cart",
+      441,
+      0,
+      1383600
+     ],
+     [
+      "2026-01-07 18:00:00",
+      "checkout",
+      37,
+      0,
+      87743533
+     ]
+    ]
+   },
+   "rule": "exact_set_keys",
+   "text_hash": "dd70afc84a5505e2",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "A3": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "row_id",
+     "timestamp",
+     "span_id",
+     "parent_span_id",
+     "service_name",
+     "span_name",
+     "duration_ns",
+     "status_code"
+    ],
+    "kinds": [
+     "integer",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer",
+     "string"
+    ],
+    "n_rows": 24,
+    "rows": [
+     [
+      9549907,
+      "2026-01-07 17:05:54.372969971",
+      "38b21144bee6f1b4",
+      "",
+      "frontend-web",
+      "GET",
+      1064000000,
+      "Unset"
+     ],
+     [
+      9549908,
+      "2026-01-07 17:05:54.786465971",
+      "eddd46c7ad49d9d7",
+      "38b21144bee6f1b4",
+      "frontend-proxy",
+      "GET",
+      21512000,
+      "Unset"
+     ],
+     [
+      9549909,
+      "2026-01-07 17:05:54.786566971",
+      "791a4d1733ff4a3b",
+      "eddd46c7ad49d9d7",
+      "frontend-proxy",
+      "router frontend egress",
+      21222000,
+      "Unset"
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 00:00:00",
+    "t1": "2026-01-08 00:00:00",
+    "trace_id": "c7acf8bc421f8dadd735a454d25cce01"
+   },
+   "ppl": {
+    "columns": [
+     "row_id",
+     "timestamp",
+     "span_id",
+     "parent_span_id",
+     "service_name",
+     "span_name",
+     "duration_ns",
+     "status_code"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer",
+     "string"
+    ],
+    "n_rows": 24,
+    "rows": [
+     [
+      9549907,
+      "2026-01-07 17:05:54.372969971",
+      "38b21144bee6f1b4",
+      "",
+      "frontend-web",
+      "GET",
+      1064000000,
+      "Unset"
+     ],
+     [
+      9549908,
+      "2026-01-07 17:05:54.786465971",
+      "eddd46c7ad49d9d7",
+      "38b21144bee6f1b4",
+      "frontend-proxy",
+      "GET",
+      21512000,
+      "Unset"
+     ],
+     [
+      9549909,
+      "2026-01-07 17:05:54.786566971",
+      "791a4d1733ff4a3b",
+      "eddd46c7ad49d9d7",
+      "frontend-proxy",
+      "router frontend egress",
+      21222000,
+      "Unset"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "fc0871dc72157a22",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "A4": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "row_id",
+     "timestamp",
+     "trace_id",
+     "duration_ns",
+     "status_code"
+    ],
+    "kinds": [
+     "integer",
+     "string",
+     "string",
+     "integer",
+     "string"
+    ],
+    "n_rows": 100,
+    "rows": [
+     [
+      8558183,
+      "2026-01-07 00:03:59.063709932",
+      "8ee774403576187504248249a4154194",
+      0,
+      "Unset"
+     ],
+     [
+      8565262,
+      "2026-01-07 00:15:14.385972155",
+      "ecea006d277d34526344bb62679a7875",
+      0,
+      "Unset"
+     ],
+     [
+      8565900,
+      "2026-01-07 00:16:38.110117555",
+      "2ada9b6a55cbeeea4e058a3954654f28",
+      0,
+      "Unset"
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "route": "/status",
+    "t0": "2026-01-07 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "row_id",
+     "timestamp",
+     "trace_id",
+     "duration_ns",
+     "status_code"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "string",
+     "string",
+     "integer",
+     "string"
+    ],
+    "n_rows": 100,
+    "rows": [
+     [
+      8558183,
+      "2026-01-07 00:03:59.063709932",
+      "8ee774403576187504248249a4154194",
+      0,
+      "Unset"
+     ],
+     [
+      8565262,
+      "2026-01-07 00:15:14.385972155",
+      "ecea006d277d34526344bb62679a7875",
+      0,
+      "Unset"
+     ],
+     [
+      8565900,
+      "2026-01-07 00:16:38.110117555",
+      "2ada9b6a55cbeeea4e058a3954654f28",
+      0,
+      "Unset"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "3f16037b0d5f79aa",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "A5": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "p.service_name",
+     "c.service_name",
+     "calls"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer"
+    ],
+    "n_rows": 22,
+    "rows": [
+     [
+      "cart",
+      "flagd",
+      81
+     ],
+     [
+      "checkout",
+      "cart",
+      158
+     ],
+     [
+      "checkout",
+      "currency",
+      217
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "calls",
+     "p.service_name",
+     "c.service_name"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "string",
+     "string"
+    ],
+    "n_rows": 22,
+    "rows": [
+     [
+      81,
+      "cart",
+      "flagd"
+     ],
+     [
+      158,
+      "checkout",
+      "cart"
+     ],
+     [
+      217,
+      "checkout",
+      "currency"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "81a07bbd05aee25f",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "A6": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "service_version",
+     "calls",
+     "errors"
+    ],
+    "kinds": [
+     "string",
+     "integer",
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      "3.1.0",
+      284858,
+      4
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "service": "frontend-proxy",
+    "t0": "2026-01-07 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "calls",
+     "errors",
+     "service_version"
+    ],
+    "degenerate": false,
+    "detail": "equal by key",
+    "kinds": [
+     "integer",
+     "integer",
+     "string"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      284858,
+      4,
+      "3.1.0"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_set_keys",
+   "text_hash": "cca91178924bcef3",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "A7": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "s.http_route",
+     "error_logs",
+     "traces"
+    ],
+    "kinds": [
+     "null",
+     "null",
+     "null"
+    ],
+    "n_rows": 0,
+    "rows": [],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "error_logs",
+     "traces",
+     "s.http_route"
+    ],
+    "degenerate": true,
+    "detail": "both empty",
+    "kinds": [
+     "null",
+     "null",
+     "null"
+    ],
+    "n_rows": 0,
+    "rows": [],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "ref": {
+    "columns": [
+     "s.http_route",
+     "error_logs",
+     "traces"
+    ],
+    "n_rows": 0,
+    "rows": []
+   },
+   "rule": "exact_set_keys",
+   "text_hash": "25255c6be43bbbd6",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "A8": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "service_name",
+     "span_kind",
+     "n"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer"
+    ],
+    "n_rows": 39,
+    "rows": [
+     [
+      "accounting",
+      "Client",
+      66
+     ],
+     [
+      "accounting",
+      "Consumer",
+      66
+     ],
+     [
+      "accounting",
+      "Internal",
+      66
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "n",
+     "service_name",
+     "span_kind"
+    ],
+    "degenerate": false,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "integer",
+     "string",
+     "string"
+    ],
+    "n_rows": 39,
+    "rows": [
+     [
+      66,
+      "accounting",
+      "Client"
+     ],
+     [
+      66,
+      "accounting",
+      "Consumer"
+     ],
+     [
+      66,
+      "accounting",
+      "Internal"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_set",
+   "text_hash": "14eef0d9914a0187",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "A9": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "minute",
+     "slow"
+    ],
+    "kinds": [
+     "null",
+     "null"
+    ],
+    "n_rows": 0,
+    "rows": [],
+    "status": "ok"
+   },
+   "literals": {
+    "route": "/status",
+    "slow_ns": 1000000000,
+    "t0": "2026-01-07 06:00:00",
+    "t1": "2026-01-07 12:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "slow",
+     "minute"
+    ],
+    "degenerate": true,
+    "detail": "both empty",
+    "kinds": [
+     "null",
+     "null"
+    ],
+    "n_rows": 0,
+    "rows": [],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "ca52cec50c2b2ba5",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "L1": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "bucket",
+     "service_name",
+     "n"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer"
+    ],
+    "n_rows": 476,
+    "rows": [
+     [
+      "2026-01-01 00:00:00",
+      "accounting",
+      1028
+     ],
+     [
+      "2026-01-01 00:00:00",
+      "ad",
+      2122
+     ],
+     [
+      "2026-01-01 00:00:00",
+      "cart",
+      12843
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-01 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "n",
+     "bucket",
+     "service_name"
+    ],
+    "degenerate": false,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "integer",
+     "string",
+     "string"
+    ],
+    "n_rows": 476,
+    "rows": [
+     [
+      1028,
+      "2026-01-01 00:00:00",
+      "accounting"
+     ],
+     [
+      2122,
+      "2026-01-01 00:00:00",
+      "ad"
+     ],
+     [
+      12843,
+      "2026-01-01 00:00:00",
+      "cart"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_set",
+   "text_hash": "72b302e724deca68",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "L10": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "hour",
+     "p99",
+     "n"
+    ],
+    "kinds": [
+     "string",
+     "integer",
+     "integer"
+    ],
+    "n_rows": 168,
+    "rows": [
+     [
+      "2026-01-01 00:00:00",
+      0,
+      11
+     ],
+     [
+      "2026-01-01 01:00:00",
+      0,
+      13
+     ],
+     [
+      "2026-01-01 02:00:00",
+      0,
+      11
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "route": "/status",
+    "t0": "2026-01-01 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "p99",
+     "n",
+     "hour"
+    ],
+    "degenerate": false,
+    "detail": "within tolerance; worst rel {'p99': 0.0}",
+    "kinds": [
+     "float",
+     "integer",
+     "string"
+    ],
+    "n_rows": 168,
+    "rows": [
+     [
+      0.0,
+      11,
+      "2026-01-01 00:00:00"
+     ],
+     [
+      0.0,
+      13,
+      "2026-01-01 01:00:00"
+     ],
+     [
+      0.0,
+      11,
+      "2026-01-01 02:00:00"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "approx"
+   },
+   "ref": {
+    "columns": [
+     "hour",
+     "p99",
+     "n"
+    ],
+    "n_rows": 168,
+    "rows": [
+     [
+      "2026-01-01 00:00:00",
+      0,
+      11
+     ],
+     [
+      "2026-01-01 01:00:00",
+      0,
+      13
+     ],
+     [
+      "2026-01-01 02:00:00",
+      0,
+      11
+     ]
+    ]
+   },
+   "rule": "exact_set_keys",
+   "text_hash": "d9fd6b8f6854e0b5",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "L11": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "day",
+     "traces"
+    ],
+    "kinds": [
+     "string",
+     "integer"
+    ],
+    "n_rows": 7,
+    "rows": [
+     [
+      "2026-01-01 00:00:00",
+      218222
+     ],
+     [
+      "2026-01-02 00:00:00",
+      218373
+     ],
+     [
+      "2026-01-03 00:00:00",
+      218627
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-01 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "traces",
+     "day"
+    ],
+    "degenerate": false,
+    "detail": "within tolerance; worst rel {'traces': 0.01875302902478864}",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 7,
+    "rows": [
+     [
+      222844,
+      "2026-01-01 00:00:00"
+     ],
+     [
+      221897,
+      "2026-01-02 00:00:00"
+     ],
+     [
+      219262,
+      "2026-01-03 00:00:00"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "approx"
+   },
+   "ref": {
+    "columns": [
+     "day",
+     "traces"
+    ],
+    "n_rows": 7,
+    "rows": [
+     [
+      "2026-01-01 00:00:00",
+      218665
+     ],
+     [
+      "2026-01-02 00:00:00",
+      218664
+     ],
+     [
+      "2026-01-03 00:00:00",
+      218664
+     ]
+    ]
+   },
+   "rule": "exact_set_keys",
+   "text_hash": "3ee90356717a43f3",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "L12": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "total",
+     "errors"
+    ],
+    "kinds": [
+     "integer",
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      9998394,
+      2743
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-01 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "total",
+     "errors"
+    ],
+    "degenerate": false,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "integer",
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      9998394,
+      2743
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact",
+   "text_hash": "5b3a0e58c3a99122",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "L2": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "http_route",
+     "n",
+     "p99"
+    ],
+    "kinds": [
+     "string",
+     "integer",
+     "integer"
+    ],
+    "n_rows": 2,
+    "rows": [
+     [
+      "/status",
+      3191,
+      0
+     ],
+     [
+      "/",
+      2140,
+      0
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-01 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "n",
+     "p99",
+     "http_route"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "float",
+     "string"
+    ],
+    "n_rows": 2,
+    "rows": [
+     [
+      3191,
+      0.0,
+      "/status"
+     ],
+     [
+      2140,
+      0.0,
+      "/"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "ref": {
+    "columns": [
+     "http_route",
+     "n",
+     "p99"
+    ],
+    "n_rows": 2,
+    "rows": [
+     [
+      "/status",
+      3191,
+      0
+     ],
+     [
+      "/",
+      2140,
+      0
+     ]
+    ]
+   },
+   "rule": "exact_ordered",
+   "text_hash": "0227d07ab5fd64ce",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "L3": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "day",
+     "sessions"
+    ],
+    "kinds": [
+     "string",
+     "integer"
+    ],
+    "n_rows": 7,
+    "rows": [
+     [
+      "2026-01-01 00:00:00",
+      54667
+     ],
+     [
+      "2026-01-02 00:00:00",
+      54667
+     ],
+     [
+      "2026-01-03 00:00:00",
+      54666
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-01 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "sessions",
+     "day"
+    ],
+    "degenerate": false,
+    "detail": "within tolerance; worst rel {'sessions': 0.010462485292786677}",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 7,
+    "rows": [
+     [
+      54869,
+      "2026-01-01 00:00:00"
+     ],
+     [
+      54706,
+      "2026-01-02 00:00:00"
+     ],
+     [
+      54353,
+      "2026-01-03 00:00:00"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "approx"
+   },
+   "ref": {
+    "columns": [
+     "day",
+     "sessions"
+    ],
+    "n_rows": 7,
+    "rows": [
+     [
+      "2026-01-01 00:00:00",
+      54667
+     ],
+     [
+      "2026-01-02 00:00:00",
+      54667
+     ],
+     [
+      "2026-01-03 00:00:00",
+      54667
+     ]
+    ]
+   },
+   "rule": "exact_set_keys",
+   "text_hash": "0b03b135900de60a",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "L4": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "day",
+     "service_name",
+     "sev_class",
+     "n"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer",
+     "integer"
+    ],
+    "n_rows": 135,
+    "rows": [
+     [
+      "2026-01-01 00:00:00",
+      "accounting",
+      3,
+      7663
+     ],
+     [
+      "2026-01-01 00:00:00",
+      "ad",
+      3,
+      14762
+     ],
+     [
+      "2026-01-01 00:00:00",
+      "cart",
+      3,
+      94067
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-01 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "n",
+     "day",
+     "service_name",
+     "sev_class"
+    ],
+    "degenerate": false,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "integer",
+     "string",
+     "string",
+     "integer"
+    ],
+    "n_rows": 135,
+    "rows": [
+     [
+      7663,
+      "2026-01-01 00:00:00",
+      "accounting",
+      3
+     ],
+     [
+      14762,
+      "2026-01-01 00:00:00",
+      "ad",
+      3
+     ],
+     [
+      94067,
+      "2026-01-01 00:00:00",
+      "cart",
+      3
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_set",
+   "text_hash": "adda9cd60fc5b94a",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "L5": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "rare_bodies"
+    ],
+    "kinds": [
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      639
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "service": "frontend-proxy",
+    "t0": "2026-01-07 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "rare_bodies"
+    ],
+    "degenerate": false,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      639
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact",
+   "text_hash": "f976339dd3498115",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "L6": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "service_name",
+     "n"
+    ],
+    "kinds": [
+     "string",
+     "integer"
+    ],
+    "n_rows": 3,
+    "rows": [
+     [
+      "frontend",
+      7688
+     ],
+     [
+      "kafka",
+      230
+     ],
+     [
+      "load-generator",
+      4856
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "frag": "successfully",
+    "t0": "2026-01-07 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "n",
+     "service_name"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 3,
+    "rows": [
+     [
+      7688,
+      "frontend"
+     ],
+     [
+      230,
+      "kafka"
+     ],
+     [
+      4856,
+      "load-generator"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "257a2005e88ac2fc",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "L7": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "n"
+    ],
+    "kinds": [
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      12544
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "regex": "successfully",
+    "t0": "2026-01-07 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "n"
+    ],
+    "degenerate": false,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      12544
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact",
+   "text_hash": "f1414ae155666224",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "L8": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "day",
+     "service_name",
+     "n",
+     "mean_ns"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer",
+     "float/integer"
+    ],
+    "n_rows": 105,
+    "rows": [
+     [
+      "2026-01-01 00:00:00",
+      "ad",
+      4737,
+      1196570.0
+     ],
+     [
+      "2026-01-01 00:00:00",
+      "cart",
+      30863,
+      651591.0
+     ],
+     [
+      "2026-01-01 00:00:00",
+      "checkout",
+      2604,
+      33042200.0
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-01 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "n",
+     "mean_ns",
+     "day",
+     "service_name"
+    ],
+    "degenerate": false,
+    "detail": "equal by key",
+    "kinds": [
+     "integer",
+     "float",
+     "string",
+     "string"
+    ],
+    "n_rows": 105,
+    "rows": [
+     [
+      4737,
+      1196570.0,
+      "2026-01-01 00:00:00",
+      "ad"
+     ],
+     [
+      30863,
+      651591.0,
+      "2026-01-01 00:00:00",
+      "cart"
+     ],
+     [
+      2604,
+      33042200.0,
+      "2026-01-01 00:00:00",
+      "checkout"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_set_keys",
+   "text_hash": "f949d58a87f5e44e",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "L9": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "k8s_pod_name",
+     "n"
+    ],
+    "kinds": [
+     "string",
+     "integer"
+    ],
+    "n_rows": 20,
+    "rows": [
+     [
+      "cart-70a7f6d8-d8c607",
+      244
+     ],
+     [
+      "cart-70a7f6d8-cb40e1",
+      190
+     ],
+     [
+      "cart-70a7f6d8-f70009",
+      190
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-01 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "n",
+     "k8s_pod_name"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 20,
+    "rows": [
+     [
+      244,
+      "cart-70a7f6d8-d8c607"
+     ],
+     [
+      190,
+      "cart-70a7f6d8-cb40e1"
+     ],
+     [
+      190,
+      "cart-70a7f6d8-f70009"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "38035e8b5aa5b13b",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QA1": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "count()"
+    ],
+    "kinds": [
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      9699
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "count()"
+    ],
+    "degenerate": false,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      9699
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact",
+   "text_hash": "16f1bb60e75d91e1",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QA10": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "pct2xx",
+     "pct0xx",
+     "pct3xx",
+     "pct4xx",
+     "pct5xx"
+    ],
+    "kinds": [
+     "null",
+     "null",
+     "null",
+     "null",
+     "null"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      null,
+      null,
+      null,
+      null,
+      null
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "pct2xx",
+     "pct0xx",
+     "pct3xx",
+     "pct4xx",
+     "pct5xx"
+    ],
+    "degenerate": true,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "null",
+     "null",
+     "null",
+     "null",
+     "null"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      null,
+      null,
+      null,
+      null,
+      null
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "float_abs",
+   "text_hash": "1b555b67e1a1b0b6",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QA11": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "total",
+     "errors",
+     "resource.attributes.k8s.namespace.name",
+     "error_rate"
+    ],
+    "kinds": [
+     "integer",
+     "integer",
+     "string",
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      9699,
+      0,
+      "astronomy-shop",
+      0
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "degenerate": null,
+    "detail": null,
+    "error": {
+     "reason": "Error occurred in OpenSearch engine: Function [MATCH_PHRASE] is not currently supported as a scalar function",
+     "type": "UnsupportedFunctionException"
+    },
+    "status": "unsupported",
+    "verdict": null
+   },
+   "rule": "exact_set_keys",
+   "text_hash": "d2e5867b42401cf3",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QA12": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "cnt",
+     "sev_bucket"
+    ],
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 2,
+    "rows": [
+     [
+      3,
+      "error"
+     ],
+     [
+      9696,
+      "info"
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "cnt",
+     "sev_bucket"
+    ],
+    "degenerate": false,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 2,
+    "rows": [
+     [
+      9696,
+      "info"
+     ],
+     [
+      3,
+      "error"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_set",
+   "text_hash": "8685294cbd59b4b6",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QA2": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "requests"
+    ],
+    "kinds": [
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      0
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "requests"
+    ],
+    "degenerate": true,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      0
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact",
+   "text_hash": "3344b7ce00261531",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QA3": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "count()",
+     "resource.attributes.service.name"
+    ],
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 10,
+    "rows": [
+     [
+      2876,
+      "frontend-proxy"
+     ],
+     [
+      1639,
+      "load-generator"
+     ],
+     [
+      1562,
+      "product-catalog"
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "count()",
+     "resource.attributes.service.name"
+    ],
+    "degenerate": false,
+    "detail": "rows above the cut-off equal; tied group at the cut-off has the same size",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 10,
+    "rows": [
+     [
+      2876,
+      "frontend-proxy"
+     ],
+     [
+      1639,
+      "load-generator"
+     ],
+     [
+      1562,
+      "product-catalog"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "topn_ties",
+   "text_hash": "40133b7da56590de",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QA4": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "cnt",
+     "resource.attributes.k8s.pod.name"
+    ],
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 20,
+    "rows": [
+     [
+      391,
+      "frontend-proxy-c7ee89d0-cb2b1d"
+     ],
+     [
+      391,
+      "frontend-proxy-c7ee89d0-a74c32"
+     ],
+     [
+      378,
+      "frontend-proxy-c7ee89d0-960338"
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "cnt",
+     "resource.attributes.k8s.pod.name"
+    ],
+    "degenerate": false,
+    "detail": "rows above the cut-off equal; tied group at the cut-off has the same size",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 20,
+    "rows": [
+     [
+      391,
+      "frontend-proxy-c7ee89d0-cb2b1d"
+     ],
+     [
+      391,
+      "frontend-proxy-c7ee89d0-a74c32"
+     ],
+     [
+      378,
+      "frontend-proxy-c7ee89d0-960338"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "topn_ties",
+   "text_hash": "cbf28ec9cc3b2592",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QA5": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "cnt",
+     "resource.attributes.k8s.pod.name",
+     "severityText"
+    ],
+    "kinds": [
+     "integer",
+     "string",
+     "string"
+    ],
+    "n_rows": 100,
+    "rows": [
+     [
+      391,
+      "frontend-proxy-c7ee89d0-a74c32",
+      ""
+     ],
+     [
+      391,
+      "frontend-proxy-c7ee89d0-cb2b1d",
+      ""
+     ],
+     [
+      378,
+      "frontend-proxy-c7ee89d0-960338",
+      ""
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "cnt",
+     "resource.attributes.k8s.pod.name",
+     "severityText"
+    ],
+    "degenerate": false,
+    "detail": "rows above the cut-off equal; tied group at the cut-off has the same size",
+    "kinds": [
+     "integer",
+     "string",
+     "string"
+    ],
+    "n_rows": 100,
+    "rows": [
+     [
+      391,
+      "frontend-proxy-c7ee89d0-cb2b1d",
+      ""
+     ],
+     [
+      391,
+      "frontend-proxy-c7ee89d0-a74c32",
+      ""
+     ],
+     [
+      378,
+      "frontend-proxy-c7ee89d0-960338",
+      ""
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "topn_ties",
+   "text_hash": "21fc5d7675c4c6a7",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QA6": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "count()",
+     "span(`@timestamp`,1m)"
+    ],
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 15,
+    "rows": [
+     [
+      670,
+      "2026-01-07 23:48:00"
+     ],
+     [
+      646,
+      "2026-01-07 23:56:00"
+     ],
+     [
+      613,
+      "2026-01-07 23:55:00"
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "count()",
+     "span(`@timestamp`,1m)"
+    ],
+    "degenerate": false,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 15,
+    "rows": [
+     [
+      607,
+      "2026-01-07 23:45:00"
+     ],
+     [
+      600,
+      "2026-01-07 23:46:00"
+     ],
+     [
+      663,
+      "2026-01-07 23:47:00"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_set",
+   "text_hash": "1b3ace2410eb7748",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QA7": {
+   "captured": true,
+   "ch": {
+    "error": {
+     "code_name": "DISTRIBUTED_IN_JOIN_SUBQUERY_DENIED"
+    },
+    "status": "error"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "@timestamp",
+     "severityText",
+     "count()"
+    ],
+    "degenerate": null,
+    "detail": null,
+    "kinds": [
+     "string",
+     "string",
+     "integer"
+    ],
+    "n_rows": 62,
+    "rows": [
+     [
+      "2026-01-07 23:45:00",
+      "",
+      198
+     ],
+     [
+      "2026-01-07 23:45:00",
+      "INFO",
+      282
+     ],
+     [
+      "2026-01-07 23:45:00",
+      "Information",
+      39
+     ]
+    ],
+    "status": "ok",
+    "verdict": null
+   },
+   "rule": "exact_set",
+   "text_hash": "4cd599426d409097",
+   "texts_equal_catalog": {
+    "ch": false,
+    "ppl": true
+   }
+  },
+  "QA8": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "pods"
+    ],
+    "kinds": [
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      135
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "pods"
+    ],
+    "degenerate": false,
+    "detail": "within tolerance; worst rel {'pods': 0.007352941176470588}",
+    "kinds": [
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      136
+     ]
+    ],
+    "status": "ok",
+    "verdict": "approx"
+   },
+   "ref": {
+    "columns": [
+     "pods"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      135
+     ]
+    ]
+   },
+   "rule": "distinct",
+   "text_hash": "1d867977e000dc67",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QA9": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "dc(`resource.attributes.k8s.pod.name`)",
+     "resource.attributes.service.name"
+    ],
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 17,
+    "rows": [
+     [
+      8,
+      "payment"
+     ],
+     [
+      8,
+      "recommendation"
+     ],
+     [
+      8,
+      "currency"
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "dc(`resource.attributes.k8s.pod.name`)",
+     "resource.attributes.service.name"
+    ],
+    "degenerate": false,
+    "detail": "within tolerance; worst rel {'dc(`resource.attributes.k8s.pod.name`)': 0.0}",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 17,
+    "rows": [
+     [
+      8,
+      "frontend"
+     ],
+     [
+      8,
+      "ad"
+     ],
+     [
+      8,
+      "recommendation"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "approx"
+   },
+   "ref": {
+    "columns": [
+     "dc(`resource.attributes.k8s.pod.name`)",
+     "resource.attributes.service.name"
+    ],
+    "n_rows": 17,
+    "rows": [
+     [
+      8,
+      "payment"
+     ],
+     [
+      8,
+      "recommendation"
+     ],
+     [
+      8,
+      "currency"
+     ]
+    ]
+   },
+   "rule": "exact_set_keys",
+   "text_hash": "7abf46a11a4e7cf4",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB1": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "@timestamp",
+     "severityText",
+     "severityNumber",
+     "body",
+     "resource.attributes.service.name",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "attributes.cluster.region",
+     "attributes.logtype",
+     "attributes.http_status",
+     "row_id"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer"
+    ],
+    "n_rows": 2,
+    "rows": [
+     [
+      "2026-01-07 23:52:13.001556967",
+      "ERROR",
+      17,
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      "load-generator",
+      "astronomy-shop",
+      "load-generator-58b9e8e9-93c773",
+      "",
+      "",
+      "",
+      3211535
+     ],
+     [
+      "2026-01-07 23:52:13.001556967",
+      "ERROR",
+      17,
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      "load-generator",
+      "astronomy-shop",
+      "load-generator-58b9e8e9-93c773",
+      "",
+      "",
+      "",
+      3211536
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "@timestamp",
+     "attributes.cluster.region",
+     "attributes.http_status",
+     "attributes.logtype",
+     "body",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "resource.attributes.service.name",
+     "row_id",
+     "severityNumber",
+     "severityText"
+    ],
+    "degenerate": false,
+    "detail": "sort keys equal; rows equal per key group except the last (predicate not re-checked)",
+    "kinds": [
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer",
+     "integer",
+     "string"
+    ],
+    "n_rows": 2,
+    "rows": [
+     [
+      "2026-01-07 23:52:13.001",
+      "",
+      "",
+      "",
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      "astronomy-shop",
+      "load-generator-58b9e8e9-93c773",
+      "load-generator",
+      3211536,
+      17,
+      "ERROR"
+     ],
+     [
+      "2026-01-07 23:52:13.001",
+      "",
+      "",
+      "",
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      "astronomy-shop",
+      "load-generator-58b9e8e9-93c773",
+      "load-generator",
+      3211535,
+      17,
+      "ERROR"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "sorted_prefix",
+   "text_hash": "1d82c3e0c4fba0da",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB10": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "unique_users"
+    ],
+    "kinds": [
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      0
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "unique_users"
+    ],
+    "degenerate": true,
+    "detail": "within tolerance; worst rel {'unique_users': 0.0}",
+    "kinds": [
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      0
+     ]
+    ],
+    "status": "ok",
+    "verdict": "approx"
+   },
+   "ref": {
+    "columns": [
+     "unique_users"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      0
+     ]
+    ]
+   },
+   "rule": "distinct",
+   "text_hash": "d17fbacd3fb80307",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB11": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "cnt",
+     "LOG_LEVEL"
+    ],
+    "kinds": [
+     "integer",
+     "null"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      9699,
+      null
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "degenerate": null,
+    "detail": null,
+    "error": {
+     "reason": "Field [LOG_LEVEL] not found.",
+     "type": "IllegalArgumentException"
+    },
+    "status": "error",
+    "verdict": null
+   },
+   "rule": "exact_set",
+   "text_hash": "52ecfb7b73a29fa3",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB12": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "@timestamp",
+     "severityText",
+     "severityNumber",
+     "body",
+     "resource.attributes.service.name",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "attributes.cluster.region",
+     "attributes.logtype",
+     "attributes.http_status",
+     "row_id"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      "2026-01-07 23:52:13.001556967",
+      "ERROR",
+      17,
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      "load-generator",
+      "astronomy-shop",
+      "load-generator-58b9e8e9-93c773",
+      "",
+      "",
+      "",
+      3211535
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "@timestamp",
+     "attributes.cluster.region",
+     "attributes.http_status",
+     "attributes.logtype",
+     "body",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "resource.attributes.service.name",
+     "row_id",
+     "severityNumber",
+     "severityText"
+    ],
+    "degenerate": false,
+    "detail": "row count equal; every os row exists on ch with equal values (by row_id)",
+    "kinds": [
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer",
+     "integer",
+     "string"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      "2026-01-07 23:52:13.001",
+      "",
+      "",
+      "",
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      "astronomy-shop",
+      "load-generator-58b9e8e9-93c773",
+      "load-generator",
+      3211535,
+      17,
+      "ERROR"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "any_n",
+   "text_hash": "fe57e06378c2d092",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB13": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "@timestamp",
+     "severityText",
+     "severityNumber",
+     "body",
+     "resource.attributes.service.name",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "attributes.cluster.region",
+     "attributes.logtype",
+     "attributes.http_status",
+     "row_id"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer"
+    ],
+    "n_rows": 50,
+    "rows": [
+     [
+      "2026-01-07 23:46:17.642714312",
+      "Information",
+      9,
+      "Order details: {@OrderResult}.",
+      "accounting",
+      "astronomy-shop",
+      "accounting-9c1ecb58-9adda0",
+      "",
+      "",
+      "",
+      9268462
+     ],
+     [
+      "2026-01-07 23:46:39.895981677",
+      "INFO",
+      9,
+      "Targeted ad request received for [assembly]",
+      "ad",
+      "astronomy-shop",
+      "ad-dd52bbe0-9c331d",
+      "",
+      "",
+      "",
+      9268566
+     ],
+     [
+      "2026-01-07 23:47:21.336237055",
+      "INFO",
+      9,
+      "Targeted ad request received for [travel]",
+      "ad",
+      "astronomy-shop",
+      "ad-dd52bbe0-26b508",
+      "",
+      "",
+      "",
+      9268920
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "@timestamp",
+     "attributes.cluster.region",
+     "attributes.http_status",
+     "attributes.logtype",
+     "body",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "resource.attributes.service.name",
+     "row_id",
+     "severityNumber",
+     "severityText"
+    ],
+    "degenerate": false,
+    "detail": "row count equal; every os row exists on ch with equal values (by row_id)",
+    "kinds": [
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer",
+     "integer",
+     "string"
+    ],
+    "n_rows": 50,
+    "rows": [
+     [
+      "2026-01-07 23:55:32.372",
+      "",
+      "",
+      "",
+      "",
+      "astronomy-shop",
+      "shipping-72359e63-e919fa",
+      "shipping",
+      3212479,
+      9,
+      "INFO"
+     ],
+     [
+      "2026-01-07 23:57:33.236",
+      "",
+      "",
+      "",
+      "API request completed",
+      "astronomy-shop",
+      "frontend-23e30947-0df35e",
+      "frontend",
+      9273097,
+      9,
+      "info"
+     ],
+     [
+      "2026-01-07 23:59:52.821",
+      "",
+      "",
+      "",
+      "Calculated quote",
+      "astronomy-shop",
+      "quote-6999bc01-44b315",
+      "quote",
+      9273932,
+      9,
+      "INFO"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "any_n",
+   "text_hash": "2eb143d75ae5e5ca",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB14": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "@timestamp",
+     "severityText",
+     "severityNumber",
+     "body",
+     "resource.attributes.service.name",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "attributes.cluster.region",
+     "attributes.logtype",
+     "attributes.http_status",
+     "row_id",
+     "pod_total"
+    ],
+    "kinds": [
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null"
+    ],
+    "n_rows": 0,
+    "rows": [],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "@timestamp",
+     "attributes",
+     "body",
+     "resource",
+     "row_id",
+     "severityNumber",
+     "severityText",
+     "pod_total"
+    ],
+    "degenerate": true,
+    "detail": "both empty",
+    "kinds": [
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null"
+    ],
+    "n_rows": 0,
+    "rows": [],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "topn_ties",
+   "text_hash": "b0ab33776d190838",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB15": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "count()",
+     "resource.attributes.service.name"
+    ],
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 2,
+    "rows": [
+     [
+      2,
+      "load-generator"
+     ],
+     [
+      1,
+      "otelcol-contrib"
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "count()",
+     "resource.attributes.service.name"
+    ],
+    "degenerate": false,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 2,
+    "rows": [
+     [
+      2,
+      "load-generator"
+     ],
+     [
+      1,
+      "otelcol-contrib"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_set",
+   "text_hash": "dd14af062e586f62",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB2": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "@timestamp",
+     "severityText",
+     "severityNumber",
+     "body",
+     "resource.attributes.service.name",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "attributes.cluster.region",
+     "attributes.logtype",
+     "attributes.http_status",
+     "row_id"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer"
+    ],
+    "n_rows": 10,
+    "rows": [
+     [
+      "2026-01-07 23:49:45.097805841",
+      "Information",
+      9,
+      "Order details: {@OrderResult}.",
+      "accounting",
+      "astronomy-shop",
+      "accounting-9c1ecb58-b34def",
+      "",
+      "",
+      "",
+      9269862
+     ],
+     [
+      "2026-01-07 23:51:06.032867634",
+      "Information",
+      9,
+      "Order details: {@OrderResult}.",
+      "accounting",
+      "astronomy-shop",
+      "accounting-9c1ecb58-1642d2",
+      "",
+      "",
+      "",
+      9270436
+     ],
+     [
+      "2026-01-07 23:51:12.373080808",
+      "Information",
+      9,
+      "Order details: {@OrderResult}.",
+      "accounting",
+      "astronomy-shop",
+      "accounting-9c1ecb58-d05ddc",
+      "",
+      "",
+      "",
+      9270466
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "@timestamp",
+     "attributes.cluster.region",
+     "attributes.http_status",
+     "attributes.logtype",
+     "body",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "resource.attributes.service.name",
+     "row_id",
+     "severityNumber",
+     "severityText"
+    ],
+    "degenerate": false,
+    "detail": "row count equal; every os row exists on ch with equal values (by row_id)",
+    "kinds": [
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer",
+     "integer",
+     "string"
+    ],
+    "n_rows": 10,
+    "rows": [
+     [
+      "2026-01-07 23:50:59.994",
+      "",
+      "",
+      "",
+      "API request completed",
+      "astronomy-shop",
+      "frontend-23e30947-c3d261",
+      "frontend",
+      9270419,
+      9,
+      "info"
+     ],
+     [
+      "2026-01-07 23:50:59.506",
+      "",
+      "",
+      "",
+      "[2026-11-06T19:38:10.112Z] \"GET /api/products?currencyCode=USD HTTP/1.1\" 200 - via_upstream - \"-\" 0 2635 6 3 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/53 [truncated, 371 chars]",
+      "astronomy-shop",
+      "frontend-proxy-c7ee89d0-a74c32",
+      "frontend-proxy",
+      9270420,
+      0,
+      ""
+     ],
+     [
+      "2026-01-07 23:50:59.509",
+      "",
+      "",
+      "",
+      "Found 10 products from database",
+      "astronomy-shop",
+      "product-catalog-52a6b733-84063a",
+      "product-catalog",
+      9270421,
+      9,
+      "INFO"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "any_n",
+   "text_hash": "13ce9cc230de434f",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB3": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "@timestamp",
+     "severityText",
+     "severityNumber",
+     "body",
+     "resource.attributes.service.name",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "attributes.cluster.region",
+     "attributes.logtype",
+     "attributes.http_status",
+     "row_id"
+    ],
+    "kinds": [
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null"
+    ],
+    "n_rows": 0,
+    "rows": [],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "@timestamp",
+     "attributes",
+     "body",
+     "resource",
+     "row_id",
+     "severityNumber",
+     "severityText"
+    ],
+    "degenerate": true,
+    "detail": "both empty",
+    "kinds": [
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null",
+     "null"
+    ],
+    "n_rows": 0,
+    "rows": [],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "any_n",
+   "text_hash": "4022a156a40813a9",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB4": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "@timestamp",
+     "body",
+     "severityText"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "string"
+    ],
+    "n_rows": 100,
+    "rows": [
+     [
+      "2026-01-07 23:46:17.642714312",
+      "Order details: {@OrderResult}.",
+      "Information"
+     ],
+     [
+      "2026-01-07 23:47:42.791434894",
+      "Order details: {@OrderResult}.",
+      "Information"
+     ],
+     [
+      "2026-01-07 23:49:20.151184079",
+      "Order details: {@OrderResult}.",
+      "Information"
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "@timestamp",
+     "body",
+     "severityText"
+    ],
+    "degenerate": false,
+    "detail": "row count equal (rows not checked by row_id)",
+    "kinds": [
+     "string",
+     "string",
+     "string"
+    ],
+    "n_rows": 100,
+    "rows": [
+     [
+      "2026-01-07 23:45:00.076",
+      "[2026-11-06T19:36:29.016Z] \"GET /images/products/EclipsmartTravelRefractorTelescope.jpg HTTP/1.1\" 200 - via_upstream - \"-\" 0 347245 0 0 \"-\" \"Mozilla/5.0 (X11; L [truncated, 403 chars]",
+      ""
+     ],
+     [
+      "2026-01-07 23:45:02.123",
+      "User browsing product: 1YMWWN1N4O",
+      "INFO"
+     ],
+     [
+      "2026-01-07 23:45:06.343",
+      "[2026-11-06T19:39:33.031Z] \"GET /_next/static/ZEqjageQIim4DQZtdsb0h/_buildManifest.js HTTP/1.1\" 200 - via_upstream - \"-\" 0 919 3 3 \"-\" \"Mozilla/5.0 (X11; Linux  [truncated, 393 chars]",
+      ""
+     ]
+    ],
+    "status": "ok",
+    "verdict": "approx"
+   },
+   "rule": "any_n",
+   "text_hash": "d0d1b88be67d54d1",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB5": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "@timestamp",
+     "severityText",
+     "severityNumber",
+     "body",
+     "resource.attributes.service.name",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "attributes.cluster.region",
+     "attributes.logtype",
+     "attributes.http_status",
+     "row_id"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer"
+    ],
+    "n_rows": 9699,
+    "rows": [
+     [
+      "2026-01-07 23:59:59.808425036",
+      "info",
+      9,
+      "Logs",
+      "otelcol-contrib",
+      "astronomy-shop",
+      "otelcol-contrib-c9ec428a-cd1b54",
+      "",
+      "",
+      "",
+      9998394
+     ],
+     [
+      "2026-01-07 23:59:59.485954773",
+      "",
+      0,
+      "[2026-11-06T19:39:39.773Z] \"GET /_next/static/chunks/12ch15y12__j9.css HTTP/1.1\" 200 - via_upstream - \"-\" 0 279 1 1 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) AppleWe [truncated, 378 chars]",
+      "frontend-proxy",
+      "astronomy-shop",
+      "frontend-proxy-c7ee89d0-0d3db2",
+      "",
+      "",
+      "",
+      3213406
+     ],
+     [
+      "2026-01-07 23:59:59.150693347",
+      "info",
+      9,
+      "API request completed",
+      "frontend",
+      "astronomy-shop",
+      "frontend-23e30947-578943",
+      "",
+      "",
+      "",
+      9273964
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "os_size_limit": 10000,
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "@timestamp",
+     "attributes.cluster.region",
+     "attributes.http_status",
+     "attributes.logtype",
+     "body",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "resource.attributes.service.name",
+     "row_id",
+     "severityNumber",
+     "severityText"
+    ],
+    "degenerate": false,
+    "detail": "sort keys equal; rows equal per key group except the last (predicate not re-checked)",
+    "kinds": [
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer",
+     "integer",
+     "string"
+    ],
+    "n_rows": 9699,
+    "rows": [
+     [
+      "2026-01-07 23:59:59.808",
+      "",
+      "",
+      "",
+      "Logs",
+      "astronomy-shop",
+      "otelcol-contrib-c9ec428a-cd1b54",
+      "otelcol-contrib",
+      9998394,
+      9,
+      "info"
+     ],
+     [
+      "2026-01-07 23:59:59.485",
+      "",
+      "",
+      "",
+      "[2026-11-06T19:39:39.773Z] \"GET /_next/static/chunks/12ch15y12__j9.css HTTP/1.1\" 200 - via_upstream - \"-\" 0 279 1 1 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) AppleWe [truncated, 378 chars]",
+      "astronomy-shop",
+      "frontend-proxy-c7ee89d0-0d3db2",
+      "frontend-proxy",
+      3213406,
+      0,
+      ""
+     ],
+     [
+      "2026-01-07 23:59:59.15",
+      "",
+      "",
+      "",
+      "API request completed",
+      "astronomy-shop",
+      "frontend-23e30947-578943",
+      "frontend",
+      9273964,
+      9,
+      "info"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "sorted_prefix",
+   "text_hash": "a7e11f0e9e1440db",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB6": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "@timestamp",
+     "severityText",
+     "severityNumber",
+     "body",
+     "resource.attributes.service.name",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "attributes.cluster.region",
+     "attributes.logtype",
+     "attributes.http_status",
+     "row_id"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer"
+    ],
+    "n_rows": 2,
+    "rows": [
+     [
+      "2026-01-07 23:52:13.001556967",
+      "ERROR",
+      17,
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      "load-generator",
+      "astronomy-shop",
+      "load-generator-58b9e8e9-93c773",
+      "",
+      "",
+      "",
+      3211535
+     ],
+     [
+      "2026-01-07 23:52:13.001556967",
+      "ERROR",
+      17,
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      "load-generator",
+      "astronomy-shop",
+      "load-generator-58b9e8e9-93c773",
+      "",
+      "",
+      "",
+      3211536
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "@timestamp",
+     "attributes.cluster.region",
+     "attributes.http_status",
+     "attributes.logtype",
+     "body",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "resource.attributes.service.name",
+     "row_id",
+     "severityNumber",
+     "severityText"
+    ],
+    "degenerate": false,
+    "detail": "sort keys equal; rows equal per key group except the last (predicate not re-checked)",
+    "kinds": [
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer",
+     "integer",
+     "string"
+    ],
+    "n_rows": 2,
+    "rows": [
+     [
+      "2026-01-07 23:52:13.001",
+      "",
+      "",
+      "",
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      "astronomy-shop",
+      "load-generator-58b9e8e9-93c773",
+      "load-generator",
+      3211536,
+      17,
+      "ERROR"
+     ],
+     [
+      "2026-01-07 23:52:13.001",
+      "",
+      "",
+      "",
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      "astronomy-shop",
+      "load-generator-58b9e8e9-93c773",
+      "load-generator",
+      3211535,
+      17,
+      "ERROR"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "sorted_prefix",
+   "text_hash": "bab9655eba72ee6a",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB7": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "@timestamp",
+     "severityText",
+     "severityNumber",
+     "body",
+     "resource.attributes.service.name",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "attributes.cluster.region",
+     "attributes.logtype",
+     "attributes.http_status",
+     "row_id",
+     "w"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer",
+     "string"
+    ],
+    "n_rows": 2,
+    "rows": [
+     [
+      "2026-01-07 23:52:13.001556967",
+      "ERROR",
+      17,
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      "load-generator",
+      "astronomy-shop",
+      "load-generator-58b9e8e9-93c773",
+      "",
+      "",
+      "",
+      3211535,
+      "Error"
+     ],
+     [
+      "2026-01-07 23:52:13.001556967",
+      "ERROR",
+      17,
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      "load-generator",
+      "astronomy-shop",
+      "load-generator-58b9e8e9-93c773",
+      "",
+      "",
+      "",
+      3211536,
+      "Error"
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "@timestamp",
+     "attributes.cluster.region",
+     "attributes.http_status",
+     "attributes.logtype",
+     "body",
+     "resource.attributes.k8s.namespace.name",
+     "resource.attributes.k8s.pod.name",
+     "resource.attributes.service.name",
+     "row_id",
+     "severityNumber",
+     "severityText",
+     "w"
+    ],
+    "degenerate": false,
+    "detail": "row count equal; every os row exists on ch with equal values (by row_id)",
+    "kinds": [
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string",
+     "integer",
+     "integer",
+     "string",
+     "string"
+    ],
+    "n_rows": 2,
+    "rows": [
+     [
+      "2026-01-07 23:52:13.001",
+      "",
+      "",
+      "",
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      "astronomy-shop",
+      "load-generator-58b9e8e9-93c773",
+      "load-generator",
+      3211535,
+      17,
+      "ERROR",
+      "Error"
+     ],
+     [
+      "2026-01-07 23:52:13.001",
+      "",
+      "",
+      "",
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      "astronomy-shop",
+      "load-generator-58b9e8e9-93c773",
+      "load-generator",
+      3211536,
+      17,
+      "ERROR",
+      "Error"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "any_n",
+   "text_hash": "d82440655753813b",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB8": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "count()",
+     "w"
+    ],
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      2,
+      "Error"
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "count()",
+     "w"
+    ],
+    "degenerate": false,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      2,
+      "Error"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_set",
+   "text_hash": "32e0e2aa08e64301",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "QB9": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "cnt",
+     "httpstatus",
+     "span(`@timestamp`,1m)"
+    ],
+    "kinds": [
+     "null",
+     "null",
+     "null"
+    ],
+    "n_rows": 0,
+    "rows": [],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "cnt",
+     "span(`@timestamp`,1m)",
+     "httpstatus"
+    ],
+    "degenerate": true,
+    "detail": "both empty",
+    "kinds": [
+     "null",
+     "null",
+     "null"
+    ],
+    "n_rows": 0,
+    "rows": [],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_set",
+   "text_hash": "881d5ffb2dbc3c00",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "S1": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "service_name",
+     "errors"
+    ],
+    "kinds": [
+     "string",
+     "integer"
+    ],
+    "n_rows": 3,
+    "rows": [
+     [
+      "payment",
+      46
+     ],
+     [
+      "load-generator",
+      8
+     ],
+     [
+      "otelcol-contrib",
+      1
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "errors",
+     "service_name"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 3,
+    "rows": [
+     [
+      46,
+      "payment"
+     ],
+     [
+      8,
+      "load-generator"
+     ],
+     [
+      1,
+      "otelcol-contrib"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "e1d2681d07719d13",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "S10": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "row_id",
+     "timestamp",
+     "severity_text",
+     "body"
+    ],
+    "kinds": [
+     "integer",
+     "string",
+     "string",
+     "string"
+    ],
+    "n_rows": 100,
+    "rows": [
+     [
+      9273959,
+      "2026-01-07 23:59:57.412587847",
+      "",
+      "[2026-11-06T19:39:32.892Z] \"GET /_next/static/chunks/04wl69nqxe1_t.js HTTP/1.1\" 200 - via_upstream - \"-\" 0 393 12 11 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) AppleW [truncated, 379 chars]"
+     ],
+     [
+      3213345,
+      "2026-01-07 23:59:57.122773649",
+      "",
+      "[2026-11-06T19:40:45.275Z] \"GET /_next/static/chunks/07ot_ggw__s3q.js HTTP/1.1\" 200 - via_upstream - \"-\" 0 378 12 12 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) AppleW [truncated, 379 chars]"
+     ],
+     [
+      9273954,
+      "2026-01-07 23:59:53.069291614",
+      "",
+      "[2026-11-06T19:44:28.553Z] \"GET /images/products/SolarSystemColorImager.jpg HTTP/1.1\" 200 - via_upstream - \"-\" 0 98549 0 0 \"-\" \"Mozilla/5.0 (X11; Linux x86_64)  [truncated, 390 chars]"
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "pod": "frontend-proxy-c7ee89d0-37afcd",
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "row_id",
+     "timestamp",
+     "severity_text",
+     "body"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "string",
+     "string",
+     "string"
+    ],
+    "n_rows": 100,
+    "rows": [
+     [
+      9273959,
+      "2026-01-07 23:59:57.412587847",
+      "",
+      "[2026-11-06T19:39:32.892Z] \"GET /_next/static/chunks/04wl69nqxe1_t.js HTTP/1.1\" 200 - via_upstream - \"-\" 0 393 12 11 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) AppleW [truncated, 379 chars]"
+     ],
+     [
+      3213345,
+      "2026-01-07 23:59:57.122773649",
+      "",
+      "[2026-11-06T19:40:45.275Z] \"GET /_next/static/chunks/07ot_ggw__s3q.js HTTP/1.1\" 200 - via_upstream - \"-\" 0 378 12 12 \"-\" \"Mozilla/5.0 (X11; Linux x86_64) AppleW [truncated, 379 chars]"
+     ],
+     [
+      9273954,
+      "2026-01-07 23:59:53.069291614",
+      "",
+      "[2026-11-06T19:44:28.553Z] \"GET /images/products/SolarSystemColorImager.jpg HTTP/1.1\" 200 - via_upstream - \"-\" 0 98549 0 0 \"-\" \"Mozilla/5.0 (X11; Linux x86_64)  [truncated, 390 chars]"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "b06f3e0a61ea9059",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "S11": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "bucket",
+     "k8s_pod_name",
+     "n"
+    ],
+    "kinds": [
+     "string",
+     "string",
+     "integer"
+    ],
+    "n_rows": 96,
+    "rows": [
+     [
+      "2026-01-07 23:00:00",
+      "frontend-proxy-c7ee89d0-0d3db2",
+      130
+     ],
+     [
+      "2026-01-07 23:00:00",
+      "frontend-proxy-c7ee89d0-37afcd",
+      142
+     ],
+     [
+      "2026-01-07 23:00:00",
+      "frontend-proxy-c7ee89d0-40db03",
+      120
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "service": "frontend-proxy",
+    "t0": "2026-01-07 23:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "n",
+     "bucket",
+     "k8s_pod_name"
+    ],
+    "degenerate": false,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "integer",
+     "string",
+     "string"
+    ],
+    "n_rows": 96,
+    "rows": [
+     [
+      130,
+      "2026-01-07 23:00:00",
+      "frontend-proxy-c7ee89d0-0d3db2"
+     ],
+     [
+      142,
+      "2026-01-07 23:00:00",
+      "frontend-proxy-c7ee89d0-37afcd"
+     ],
+     [
+      120,
+      "2026-01-07 23:00:00",
+      "frontend-proxy-c7ee89d0-40db03"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_set",
+   "text_hash": "d7c4315f8bf46ef2",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "S12": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "bucket",
+     "n"
+    ],
+    "kinds": [
+     "string",
+     "integer"
+    ],
+    "n_rows": 80,
+    "rows": [
+     [
+      "2026-01-06 00:05:00",
+      2
+     ],
+     [
+      "2026-01-06 00:10:00",
+      2
+     ],
+     [
+      "2026-01-06 00:25:00",
+      2
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "service": "load-generator",
+    "t0": "2026-01-06 00:00:00",
+    "t1": "2026-01-07 00:00:00",
+    "term": "timeout"
+   },
+   "ppl": {
+    "columns": [
+     "n",
+     "bucket"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 80,
+    "rows": [
+     [
+      2,
+      "2026-01-06 00:05:00"
+     ],
+     [
+      2,
+      "2026-01-06 00:10:00"
+     ],
+     [
+      2,
+      "2026-01-06 00:25:00"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "51c7a2c0c2423ddf",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "S2": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "minute",
+     "errors"
+    ],
+    "kinds": [
+     "string",
+     "integer"
+    ],
+    "n_rows": 31,
+    "rows": [
+     [
+      "2026-01-07 12:05:00",
+      2
+     ],
+     [
+      "2026-01-07 12:10:00",
+      2
+     ],
+     [
+      "2026-01-07 12:16:00",
+      2
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "service": "load-generator",
+    "t0": "2026-01-07 12:00:00",
+    "t1": "2026-01-07 18:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "errors",
+     "minute"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 31,
+    "rows": [
+     [
+      2,
+      "2026-01-07 12:05:00"
+     ],
+     [
+      2,
+      "2026-01-07 12:10:00"
+     ],
+     [
+      2,
+      "2026-01-07 12:16:00"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "8e5c2f48cc0207cf",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "S3": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "hits"
+    ],
+    "kinds": [
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      8
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 23:00:00",
+    "t1": "2026-01-08 00:00:00",
+    "term": "waiting"
+   },
+   "ppl": {
+    "columns": [
+     "hits"
+    ],
+    "degenerate": false,
+    "detail": "equal (multiset)",
+    "kinds": [
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      8
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact",
+   "text_hash": "bfd39cc7af389af4",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "S4": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "row_id",
+     "timestamp",
+     "service_name",
+     "severity_text",
+     "body"
+    ],
+    "kinds": [
+     "integer",
+     "string",
+     "string",
+     "string",
+     "string"
+    ],
+    "n_rows": 100,
+    "rows": [
+     [
+      9998387,
+      "2026-01-07 23:59:50.573320648",
+      "kafka",
+      "INFO",
+      "[LocalLog partition=__cluster_metadata-0, dir=/tmp/kafka-logs/__cluster_metadata-0] Deleting segment files LogSegment(baseOffset=0, size=7418, lastModifiedTime= [truncated, 212 chars]"
+     ],
+     [
+      9998192,
+      "2026-01-07 23:55:39.549917860",
+      "kafka",
+      "INFO",
+      "[LocalLog partition=__cluster_metadata-0, dir=/tmp/kafka-logs/__cluster_metadata-0] Rolled new log segment at offset 369 in 1 ms."
+     ],
+     [
+      9998037,
+      "2026-01-07 23:52:22.331402800",
+      "kafka",
+      "INFO",
+      "[LocalLog partition=__cluster_metadata-0, dir=/tmp/kafka-logs/__cluster_metadata-0] Deleting segment files LogSegment(baseOffset=459, size=2160, lastModifiedTim [truncated, 214 chars]"
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "phrase": "locallog partition",
+    "t0": "2026-01-07 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "row_id",
+     "timestamp",
+     "service_name",
+     "severity_text",
+     "body"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "string",
+     "string",
+     "string",
+     "string"
+    ],
+    "n_rows": 100,
+    "rows": [
+     [
+      9998387,
+      "2026-01-07 23:59:50.573320648",
+      "kafka",
+      "INFO",
+      "[LocalLog partition=__cluster_metadata-0, dir=/tmp/kafka-logs/__cluster_metadata-0] Deleting segment files LogSegment(baseOffset=0, size=7418, lastModifiedTime= [truncated, 212 chars]"
+     ],
+     [
+      9998192,
+      "2026-01-07 23:55:39.54991786",
+      "kafka",
+      "INFO",
+      "[LocalLog partition=__cluster_metadata-0, dir=/tmp/kafka-logs/__cluster_metadata-0] Rolled new log segment at offset 369 in 1 ms."
+     ],
+     [
+      9998037,
+      "2026-01-07 23:52:22.3314028",
+      "kafka",
+      "INFO",
+      "[LocalLog partition=__cluster_metadata-0, dir=/tmp/kafka-logs/__cluster_metadata-0] Deleting segment files LogSegment(baseOffset=459, size=2160, lastModifiedTim [truncated, 214 chars]"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "81c260a3b542fcad",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "S5": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "row_id",
+     "timestamp",
+     "severity_text",
+     "body",
+     "trace_id"
+    ],
+    "kinds": [
+     "null",
+     "null",
+     "null",
+     "null",
+     "null"
+    ],
+    "n_rows": 0,
+    "rows": [],
+    "status": "ok"
+   },
+   "literals": {
+    "service": "product-catalog",
+    "t0": "2026-01-07 23:15:00",
+    "t1": "2026-01-07 23:30:00"
+   },
+   "ppl": {
+    "columns": [
+     "row_id",
+     "timestamp",
+     "severity_text",
+     "body",
+     "trace_id"
+    ],
+    "degenerate": true,
+    "detail": "both empty",
+    "kinds": [
+     "null",
+     "null",
+     "null",
+     "null",
+     "null"
+    ],
+    "n_rows": 0,
+    "rows": [],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "94c617fe88834b8e",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "S6": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "row_id",
+     "timestamp",
+     "service_name",
+     "span_id",
+     "severity_text",
+     "body"
+    ],
+    "kinds": [
+     "integer",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string"
+    ],
+    "n_rows": 9,
+    "rows": [
+     [
+      3073863,
+      "2026-01-07 17:05:54.786465971",
+      "frontend-proxy",
+      "eddd46c7ad49d9d7",
+      "",
+      "[2026-11-06T19:42:45.866Z] \"GET /api/recommendations?productIds=2ZYFJ3GM2N&sessionId=8845d6dc-7727-4251-8eed-e3f8c773014a&currencyCode=USD HTTP/1.1\" 200 - via_u [truncated, 449 chars]"
+     ],
+     [
+      3073864,
+      "2026-01-07 17:05:54.792896121",
+      "product-catalog",
+      "8d1e613f94624f8c",
+      "INFO",
+      "Found 10 products from database"
+     ],
+     [
+      3073865,
+      "2026-01-07 17:05:54.794642355",
+      "recommendation",
+      "a0c9bef8bf07bde6",
+      "INFO",
+      "Receive ListRecommendations for product ids:['0PUK6V6EV0', '1YMWWN1N4O', '6E92ZMYYFZ', 'LS4PSXUNUM', 'L9ECAV7KIM']"
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 00:00:00",
+    "t1": "2026-01-08 00:00:00",
+    "trace_id": "c7acf8bc421f8dadd735a454d25cce01"
+   },
+   "ppl": {
+    "columns": [
+     "row_id",
+     "timestamp",
+     "service_name",
+     "span_id",
+     "severity_text",
+     "body"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "string",
+     "string",
+     "string",
+     "string",
+     "string"
+    ],
+    "n_rows": 9,
+    "rows": [
+     [
+      3073863,
+      "2026-01-07 17:05:54.786465971",
+      "frontend-proxy",
+      "eddd46c7ad49d9d7",
+      "",
+      "[2026-11-06T19:42:45.866Z] \"GET /api/recommendations?productIds=2ZYFJ3GM2N&sessionId=8845d6dc-7727-4251-8eed-e3f8c773014a&currencyCode=USD HTTP/1.1\" 200 - via_u [truncated, 449 chars]"
+     ],
+     [
+      3073864,
+      "2026-01-07 17:05:54.792896121",
+      "product-catalog",
+      "8d1e613f94624f8c",
+      "INFO",
+      "Found 10 products from database"
+     ],
+     [
+      3073865,
+      "2026-01-07 17:05:54.794642355",
+      "recommendation",
+      "a0c9bef8bf07bde6",
+      "INFO",
+      "Receive ListRecommendations for product ids:['0PUK6V6EV0', '1YMWWN1N4O', '6E92ZMYYFZ', 'LS4PSXUNUM', 'L9ECAV7KIM']"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "60cc172f709c0388",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "S7": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "body",
+     "n",
+     "first_row"
+    ],
+    "kinds": [
+     "string",
+     "integer",
+     "integer"
+    ],
+    "n_rows": 4,
+    "rows": [
+     [
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n",
+      98,
+      2292348
+     ],
+     [
+      "Error in add to cart task: Timeout 15000ms exceeded while waiting for event \"response\"\n=========================== logs ===========================\nwaiting for  [truncated, 237 chars]",
+      38,
+      2293762
+     ],
+     [
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n    - locator resolved to [truncated, 702 chars]",
+      26,
+      2358007
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "service": "load-generator",
+    "t0": "2026-01-06 00:00:00",
+    "t1": "2026-01-07 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "n",
+     "first_row",
+     "body"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "integer",
+     "string"
+    ],
+    "n_rows": 4,
+    "rows": [
+     [
+      98,
+      2292348,
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n"
+     ],
+     [
+      38,
+      2293762,
+      "Error in add to cart task: Timeout 15000ms exceeded while waiting for event \"response\"\n=========================== logs ===========================\nwaiting for  [truncated, 237 chars]"
+     ],
+     [
+      26,
+      2358007,
+      "Error in add to cart task: Page.click: Timeout 60000ms exceeded.\nCall log:\n  - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\")\n    - locator resolved to [truncated, 702 chars]"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "2b1c11a0f2e30374",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "S8": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "service_name",
+     "pods"
+    ],
+    "kinds": [
+     "string",
+     "integer"
+    ],
+    "n_rows": 3,
+    "rows": [
+     [
+      "load-generator",
+      8
+     ],
+     [
+      "otelcol-contrib",
+      8
+     ],
+     [
+      "payment",
+      7
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "t0": "2026-01-07 00:00:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "pods",
+     "service_name"
+    ],
+    "degenerate": false,
+    "detail": "within tolerance; worst rel {'pods': 0.0}",
+    "kinds": [
+     "integer",
+     "string"
+    ],
+    "n_rows": 3,
+    "rows": [
+     [
+      8,
+      "load-generator"
+     ],
+     [
+      8,
+      "otelcol-contrib"
+     ],
+     [
+      7,
+      "payment"
+     ]
+    ],
+    "status": "ok",
+    "verdict": "approx"
+   },
+   "ref": {
+    "columns": [
+     "service_name",
+     "pods"
+    ],
+    "n_rows": 3,
+    "rows": [
+     [
+      "load-generator",
+      8
+     ],
+     [
+      "otelcol-contrib",
+      8
+     ],
+     [
+      "payment",
+      7
+     ]
+    ]
+   },
+   "rule": "distinct",
+   "text_hash": "2476f9b4ec734095",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  },
+  "S9": {
+   "captured": true,
+   "ch": {
+    "columns": [
+     "severity_number",
+     "n"
+    ],
+    "kinds": [
+     "integer",
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      0,
+      2876
+     ]
+    ],
+    "status": "ok"
+   },
+   "literals": {
+    "service": "frontend-proxy",
+    "t0": "2026-01-07 23:45:00",
+    "t1": "2026-01-08 00:00:00"
+   },
+   "ppl": {
+    "columns": [
+     "n",
+     "severity_number"
+    ],
+    "degenerate": false,
+    "detail": "equal (ordered)",
+    "kinds": [
+     "integer",
+     "integer"
+    ],
+    "n_rows": 1,
+    "rows": [
+     [
+      2876,
+      0
+     ]
+    ],
+    "status": "ok",
+    "verdict": "match"
+   },
+   "rule": "exact_ordered",
+   "text_hash": "4e2b9da38f22a022",
+   "texts_equal_catalog": {
+    "ch": true,
+    "ppl": true
+   }
+  }
+ }
+}

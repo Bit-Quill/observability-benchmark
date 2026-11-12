@@ -1,0 +1,250 @@
+# SPDX-License-Identifier: Apache-2.0
+# Persona: analyst / capacity planning (long ranges, high cardinality, text patterns).
+# Placeholders and table names as in sre-logs.yaml and apm-spans.yaml.
+schema: obench-catalog/2
+persona: analyst
+signal: mixed
+queries:
+  - id: L1
+    title: Log volume by service, 6-hour buckets over 7 days
+    intent: Capacity trend.
+    window: 7d
+    selectivity: full scan of the window (aggregation)
+    params: [window]
+    translation: verified
+    probe: L1 (probe uses 1-hour buckets; 6-hour buckets keep the result below 1,000 rows)
+    ppl: |
+      source=${os_logs}
+      | where timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats count() as n by span(timestamp, 6h) as bucket, service_name
+      | sort bucket, service_name
+    clickhouse_sql: |
+      SELECT toStartOfInterval(Timestamp, INTERVAL 6 HOUR) AS bucket, ServiceName AS service_name, count() AS n
+      FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY bucket, service_name ORDER BY bucket, service_name
+    equivalence: {rule: exact_set, note: "6-hour bucket edges are aligned to 00:00 UTC on both engines; checked in TC-VAL-01"}
+
+  - id: L2
+    title: Top 20 HTTP routes with count and p99 over 7 days
+    intent: Which endpoints carry the load and how slow they are.
+    window: 7d
+    selectivity: frontend request spans (~13% of spans); D-98, the earlier root-span filter matched 2 health-check routes of duration 0
+    params: [window]
+    translation: verified
+    probe: L2
+    ppl: |
+      source=${os_spans}
+      | where service_name = 'frontend' and span_kind = 'Server' and isnotnull(http_route) and timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats count() as n, percentile(duration_ns, 99) as p99 by http_route
+      | sort - n, http_route
+      | head 20
+    opensearch_sql: |
+      SELECT http_route, COUNT(*) AS n, PERCENTILE(duration_ns, 99) AS p99
+      FROM `${os_spans}`
+      WHERE service_name = 'frontend' AND span_kind = 'Server' AND http_route IS NOT NULL AND timestamp >= '${t0}' AND timestamp < '${t1}'
+      GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
+    clickhouse_sql: |
+      SELECT HttpRoute AS http_route, count() AS n, quantile(0.99)(Duration) AS p99
+      FROM otel_spans
+      WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute IS NOT NULL AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
+    equivalence: {rule: exact_ordered, keys: [http_route], count: n, metrics: {n: exact, p99: percentile}}
+
+  - id: L3
+    title: Daily distinct sessions over 7 days
+    intent: User activity, high-cardinality distinct.
+    window: 7d
+    selectivity: root spans
+    params: [window]
+    translation: verified
+    probe: L3 (probe counts users and sessions over all spans)
+    ppl: |
+      source=${os_spans}
+      | where parent_span_id = '' and session_id != '' and timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats distinct_count(session_id) as sessions by span(timestamp, 1d) as day
+      | sort day
+    clickhouse_sql: |
+      SELECT toStartOfDay(Timestamp) AS day, uniq(SessionId) AS sessions
+      FROM otel_spans
+      WHERE ParentSpanId = '' AND SessionId != '' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY day ORDER BY day
+    equivalence: {rule: exact_set_keys, keys: [day], metrics: {sessions: distinct}}
+
+  - id: L4
+    title: Severity class per service per day over 7 days
+    intent: Error budget review.
+    window: 7d
+    selectivity: full scan of the window
+    params: [window]
+    translation: verified
+    probe: L4 (probe groups on severity_text; the catalog groups on the severity class because severity_text is inconsistent across SDKs)
+    ppl: |
+      source=${os_logs}
+      | where timestamp >= '${t0}' and timestamp < '${t1}'
+      | eval sev_class = floor((severity_number + 3) / 4)
+      | stats count() as n by span(timestamp, 1d) as day, service_name, sev_class
+      | sort day, service_name, sev_class
+    clickhouse_sql: |
+      SELECT toStartOfDay(Timestamp) AS day, ServiceName AS service_name, intDiv(SeverityNumber + 3, 4) AS sev_class,
+             count() AS n
+      FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY day, service_name, sev_class ORDER BY day, service_name, sev_class
+    equivalence: {rule: exact_set, note: "sev_class 0 = unset, 1 TRACE, 2 DEBUG, 3 INFO, 4 WARN, 5 ERROR, 6 FATAL (OTel severity number ranges); the eval form is not probed and is checked first in TC-VAL-01"}
+
+  - id: L5
+    title: Number of rare messages (seen fewer than 3 times) of one service, last 24 hours
+    intent: Find unusual log lines (two-level aggregation).
+    window: 24h
+    selectivity: medium, high-cardinality group by body
+    params: [window, service]
+    translation: verified
+    probe: L5 (probe returns the 20 least frequent bodies; ties at the cut-off made the row sets differ, so the catalog uses the count form, which has no cut-off)
+    ppl: |
+      source=${os_logs}
+      | where service_name = '${service}' and timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats count() as n by body
+      | where n < 3
+      | stats count() as rare_bodies
+    clickhouse_sql: |
+      SELECT count() AS rare_bodies FROM (
+        SELECT Body, count() AS n FROM otel_logs
+        WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+        GROUP BY Body HAVING n < 3)
+    equivalence: {rule: exact, note: "the inner group-by can exceed 10,000 groups; the pilot showed such group-bys return complete results when a stats or head follows"}
+
+  - id: L6
+    title: Wildcard (LIKE) match on body, count by service, last 24 hours
+    intent: Substring search without tokens.
+    window: 24h
+    selectivity: "0.1%-5%"
+    params: [window, frag]
+    translation: verified
+    probe: L6
+    ppl: |
+      source=${os_logs}
+      | where timestamp >= '${t0}' and timestamp < '${t1}' and like(body, '%${frag}%')
+      | stats count() as n by service_name
+      | sort service_name
+    clickhouse_sql: |
+      SELECT ServiceName AS service_name, count() AS n FROM otel_logs
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND lower(Body) LIKE lower('%${frag}%')
+      GROUP BY service_name ORDER BY service_name
+    equivalence: {rule: exact_ordered, key: service_name, note: "PPL like() is case-insensitive on OS-OPT, so ClickHouse matches the lowercased pattern against lower(Body), which the text index answers by a dictionary scan (D-88); the same rows as Body ILIKE for ASCII fragments on bodies without U+212A, the one character ILIKE folds onto an ASCII letter (checked by the D-88 identity run)"}
+
+  - id: L7
+    title: Regular expression on body, count, last 24 hours
+    intent: Pattern search.
+    window: 24h
+    selectivity: "0.1%-5%"
+    params: [window, regex]
+    translation: verified
+    probe: none (the PPL regex command works on OS-OPT; its match semantics were not compared with ClickHouse in the pilot)
+    ppl: |
+      source=${os_logs}
+      | where timestamp >= '${t0}' and timestamp < '${t1}'
+      | regex body='${regex}'
+      | stats count() as n
+    clickhouse_sql: |
+      SELECT count() AS n FROM otel_logs
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND match(Body, '${regex}')
+    equivalence: {rule: exact, note: "ClickHouse match() finds the pattern anywhere in the string; if TC-VAL-01 shows that the PPL regex command requires a full match, every pool pattern is wrapped in .* on both sides. A case-sensitive regex on Body cannot use the text index on lower(Body), so this text is unchanged by D-88"}
+
+  - id: L8
+    title: Daily request count and mean duration by service over 7 days
+    intent: Capacity and performance trend.
+    window: 7d
+    selectivity: server spans
+    params: [window]
+    translation: verified
+    probe: none (not probed; avg is used in probe A2 and was equal within 1e-9)
+    ppl: |
+      source=${os_spans}
+      | where span_kind = 'Server' and timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats count() as n, avg(duration_ns) as mean_ns by span(timestamp, 1d) as day, service_name
+      | sort day, service_name
+    clickhouse_sql: |
+      SELECT toStartOfDay(Timestamp) AS day, ServiceName AS service_name, count() AS n, avg(Duration) AS mean_ns
+      FROM otel_spans
+      WHERE SpanKind = 'Server' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY day, service_name ORDER BY day, service_name
+    equivalence: {rule: exact_set_keys, keys: [day, service_name], metrics: {n: exact, mean_ns: float}}
+
+  - id: L9
+    title: Top 20 pods by error log count over 7 days
+    intent: Chronic offenders.
+    window: 7d
+    selectivity: ERROR+ only
+    params: [window]
+    translation: verified
+    probe: none (not probed; S1 form with a pod key and head)
+    ppl: |
+      source=${os_logs}
+      | where severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats count() as n by k8s_pod_name
+      | sort - n, k8s_pod_name
+      | head 20
+    clickhouse_sql: |
+      SELECT K8sPodName AS k8s_pod_name, count() AS n FROM otel_logs
+      WHERE SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY k8s_pod_name ORDER BY n DESC, k8s_pod_name LIMIT 20
+    equivalence: {rule: exact_ordered, key: k8s_pod_name, note: "pod names are ASCII, so the tie-break by name sorts identically on both engines"}
+
+  - id: L10
+    title: Hourly p99 of one endpoint over 7 days
+    intent: Latency trend of a key endpoint.
+    window: 7d
+    selectivity: low
+    params: [window, route]
+    translation: verified
+    probe: none (not probed; A1 percentile form with the L1 bucket form)
+    ppl: |
+      source=${os_spans}
+      | where service_name = 'frontend' and span_kind = 'Server' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats percentile(duration_ns, 99) as p99, count() as n by span(timestamp, 1h) as hour
+      | sort hour
+    clickhouse_sql: |
+      SELECT toStartOfHour(Timestamp) AS hour, quantile(0.99)(Duration) AS p99, count() AS n
+      FROM otel_spans
+      WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY hour ORDER BY hour
+    equivalence: {rule: exact_set_keys, keys: [hour], count: n, metrics: {n: exact, p99: percentile}}
+
+  - id: L11
+    title: Daily distinct traces over 7 days
+    intent: High-cardinality distinct over the full range.
+    window: 7d
+    selectivity: all spans
+    params: [window]
+    translation: verified
+    probe: none (not probed; L3 form on trace_id)
+    ppl: |
+      source=${os_spans}
+      | where timestamp >= '${t0}' and timestamp < '${t1}'
+      | stats distinct_count(trace_id) as traces by span(timestamp, 1d) as day
+      | sort day
+    clickhouse_sql: |
+      SELECT toStartOfDay(Timestamp) AS day, uniq(TraceId) AS traces
+      FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY day ORDER BY day
+    equivalence: {rule: exact_set_keys, keys: [day], metrics: {traces: distinct}}
+
+  - id: L12
+    title: Total and error log count over 7 days
+    intent: Full-range scan baseline with a tiny result.
+    window: 7d
+    selectivity: all logs
+    params: [window]
+    translation: verified
+    probe: none (not probed; the eval/stats form of the load check, which was equal on tier S)
+    ppl: |
+      source=${os_logs}
+      | where timestamp >= '${t0}' and timestamp < '${t1}'
+      | eval err = if(severity_number >= 17, 1, 0)
+      | stats count() as total, sum(err) as errors
+    opensearch_sql: |
+      SELECT COUNT(*) AS total, SUM(CASE WHEN severity_number >= 17 THEN 1 ELSE 0 END) AS errors
+      FROM `${os_logs}` WHERE timestamp >= '${t0}' AND timestamp < '${t1}'
+    clickhouse_sql: |
+      SELECT count() AS total, countIf(SeverityNumber >= 17) AS errors
+      FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+    equivalence: {rule: exact}

@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: Apache-2.0
+# Parameter specification for the query catalog. The harness renders ${name} placeholders from these rules.
+# Pools are materialised per dataset by obgen into pools.json (deterministic for a seed, see docs/data-generation.md).
+schema: obench-catalog-params/1
+dataset_end: "2026-01-08T00:00:00Z"   # fixed; never now()
+dataset_days: 7d                       # the data starts this long before dataset_end
+timestamp_format: "YYYY-MM-DD hh:mm:ss"  # UTC, whole seconds; spans carry nanosecond timestamps, logs millisecond (D-29)
+targets:
+  os_logs: "obench-logs-<load>"      # OS-OPT index names of the current load (new names per load)
+  os_spans: "obench-spans-<load>"
+  os_qlogs: "obench-qlogs-<load>"    # suite Q layout (schemas/opensearch/obench-qlogs-index.json)
+  clickhouse_database: "obench_<load>" # holds otel_logs, otel_spans (Distributed) and *_local tables
+derived:
+  t0_m5: "t0 - 5m"                    # A7: root spans may start before the log window
+  os_size_limit: "plugins.query.size_limit read from the domain before each unit (10000 by default); QB5 only"
+windows:
+  # length: window size; offsets: the window end is dataset_end minus one offset, picked by rotation.
+  # shift_max_s (D-94): serial and validation executions move the window end a further 1..shift_max_s seconds earlier
+  # (and lengthen the window by whole seconds once those are used up), so no such execution repeats a time window
+  # already run on the load; open-loop requests move theirs the same way by their per-query sequence number (no block),
+  # so a text rarely recurs within a step; alert evaluations pin the window end. A 7-day window covers the whole dataset, so
+  # its start moves later instead and both ends stay inside the data.
+  15m: {length: 15m, offsets: [0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m], shift_max_s: 899}
+  1h:  {length: 1h,  offsets: [0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h], shift_max_s: 899}
+  6h:  {length: 6h,  offsets: [0h, 6h, 12h, 18h, 24h, 30h, 36h, 42h], shift_max_s: 899}
+  24h: {length: 24h, offsets: [0d, 1d, 2d, 3d, 4d, 5d], shift_max_s: 899}
+  7d:  {length: 7d,  offsets: [0d], shift_max_s: 3600}
+  # D-98: A7 joins error logs to frontend request spans of the same trace; error logs that belong to such traces
+  # exist only during the scripted incidents (payment error burst 50-35 min, cart bad release 30-26 h before the end)
+  1h-inc: {length: 1h, offsets: [0m, 5m, 10m, 15m, 20m, 25m, 26h, 1580m, 1600m, 27h, 28h, 29h], shift_max_s: 299}
+pools:
+  service:     {source: pools.json#services_top,   size: 12, note: "services with >= 1% of records"}
+  term:        {source: pools.json#fulltext_terms, size: 24, note: "planted [a-z0-9]+ tokens absent from the seed vocabulary; selectivity classes 0.01%, 0.1%, 1%"}
+  phrase:      {source: pools.json#phrases,        size: 12, note: "two planted tokens separated by one space; derived params phrase_t1, phrase_t2"}
+  trace_id:    {source: pools.json#trace_ids_by_window_offset, by: offset, size: 64,
+                note: "D-98: trace ids with 5-50 log records and 5-200 spans inside the 24 h window ending at the execution's window offset (0d..5d)"}
+  pod:         {source: pools.json#pods_alive,     by: within, note: "D-98: pods whose whole life covers the execution's window (generator pod lifetimes), busiest replicas of the top services"}
+  err_service: {source: pools.json#error_services, by: overlap, note: "D-98: services with log records of severity >= ERROR inside the window (always: load-generator, otelcol-contrib; incident services in their incident's interval)"}
+  err_span_service: {source: pools.json#error_span_services, by: overlap, note: "D-98: services with spans of status Error inside the window"}
+  route:       {source: pools.json#frontend_routes, size: 8, note: "D-98: http.route values of frontend request (server) spans, which have non-zero durations"}
+  version:     {source: pools.json#versions,       note: "service.version values; incident 'bad release' included"}
+  frag:        {source: pools.json#like_fragments, size: 8,  note: "lowercase substrings, no % or _ inside; matched case-insensitively on both engines"}
+  regex:       {source: pools.json#regexes,        size: 6,  note: "portable subset: literals, [a-z0-9] classes, .*, |; same result in RE2 and Java"}
+  slow_ns:     {values: [25000000, 50000000, 100000000], note: "D-98: thresholds inside the frontend request duration distribution"}
+rotation:
+  rule: "iteration i of query q uses pool element (h(q, round) + i) mod size for each param and window offset (i) mod len"
+  first_run: "first-run tests (TC-SER-02) use elements reserved for them and never used on that load before (not in TC-VAL-01, not in hot iterations)"
+  same_sequence_both_engines: true
+  windowed_pools: "D-98: a pool marked `by` holds elements valid for a time interval; an execution picks (h(q, r) + i) mod n among the n elements valid for its own window (offset: the pool of the window's offset label; within: the element's interval covers the window; overlap: it overlaps the window)"
+# D-94: every serial and validation execution of a load gets a time window of its own (a distinct pair t0, t1).
+# Execution u of a query: window offset k = u mod len(offsets), then the window end moves 1 + (u div len(offsets))
+# mod shift_max_s seconds earlier, and the window is lengthened by the whole quotient in seconds beyond that.
+# u = (rank of the query among the catalog ids) * slots + base of the block + iteration; blocks are per test.
+# A query whose parameter comes from a window-offset pool (trace ids) is widened at its start instead of moved, so the
+# window still contains every trace of its pool. Both engines render the same text for the same u.
+unique_texts:
+  blocks:            # slots per query per load, in this order
+    TC-VAL-01: 8
+    TC-VAL-02: 16
+    TC-CAL-01: 304
+    TC-SER-02: 2
+    TC-SER-01: 32
+    TC-AA-01:pass1: 32
+    TC-AA-01:pass2: 32
+    TC-SER-03: 4
+    TC-SER-04: 32
+    TC-SER-05: 32
+    TC-WIN-01: 16
+    TC-ISO-01: 512
+    TC-LIM-01: 4
+    TC-SCL-01: 32
+    TC-SCL-02: 32
+    TC-CAP-01: 4

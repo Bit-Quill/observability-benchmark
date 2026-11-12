@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+id: S1
+persona: SRE
+title: Errors by service in the last hour
+ppl: |
+  source={OS_LOGS} | where timestamp >= '{E_1h}' and timestamp < '{E}' and severity_number >= 17 | stats count() as errors by service_name | sort - errors, service_name
+opensearch_sql: |
+  SELECT service_name, COUNT(*) AS errors FROM `{OS_LOGS}` WHERE timestamp >= '{E_1h}' AND timestamp < '{E}' AND severity_number >= 17 GROUP BY service_name ORDER BY errors DESC, service_name
+clickhouse_sql: |
+  SELECT ServiceName AS service_name, count() AS errors FROM obench.otel_logs WHERE Timestamp >= '{E_1h}' AND Timestamp < '{E}' AND SeverityNumber >= 17 GROUP BY ServiceName ORDER BY errors DESC, service_name
+equivalence:
+  rule: exact
+  ordered: true
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works
+  opensearch_sql: works; equal to ClickHouse on tier S

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+id: S4
+persona: SRE
+title: Newest 100 logs matching a phrase (24 h)
+params:
+  PHRASE: card processor timeout
+ppl: |
+  source={OS_LOGS} | where timestamp >= '{E_24h}' and timestamp < '{E}' and match_phrase(body, '{PHRASE}') | sort - timestamp, - row_id | head 100 | fields row_id, timestamp, service_name, severity_text, body
+clickhouse_sql: |
+  SELECT RowId AS row_id, Timestamp AS timestamp, ServiceName AS service_name, SeverityText AS severity_text, Body AS body FROM obench.otel_logs WHERE Timestamp >= '{E_24h}' AND Timestamp < '{E}' AND positionCaseInsensitive(Body, '{PHRASE}') > 0 ORDER BY Timestamp DESC, RowId DESC LIMIT 100
+equivalence:
+  rule: exact
+  ordered: true
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works

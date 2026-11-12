@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-82 rerun of TC-PEAK-01 (plans/m-core-q.yaml) on a loaded M-core round, from the knee of its D-80 TC-CON-04
+# (`obench run --plan plans/m-core-q-peak.yaml --round-index N --system os --reuse-load --results-from <D-80 run>`).
+# The earlier attempt stays in its run folder, labelled superseded.
+schema: obench-plan/1
+extends: m-core-q.yaml
+name: m-core-q-peak
+keep_tests: [TC-PEAK-01]
