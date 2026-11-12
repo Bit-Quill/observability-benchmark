@@ -267,6 +267,7 @@ class Conductor:
             except Exception as e:  # noqa: BLE001  the unit stands; the reading is missing
                 th = None
                 result["settle_watch_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
+                write_json(os.path.join(ad, "result.json"), result)
             if th is not None:
                 self.settle_watchers.append(th)
         gl = gates_mod.evaluate(ad, man, self.run.state())
@@ -359,8 +360,20 @@ class Conductor:
         write_json(self.run.p("ARCHIVE-CHECK.json"), {"ok": ok, "step": key, "files": files, "command": argv[0],
                                                       "detail": detail, "at": now_iso()})
 
+    def join_watchers(self):
+        """Wait for the settle watches of finished load units (each bounded by the G-04 settle limit; finished long
+        before in a round): they write settle.json and time_to_settled_s, and die with the process otherwise."""
+        while self.settle_watchers:
+            self.settle_watchers.pop(0).join(timeout=float(self.env.get("health_settle_s", 600)) + 120)
+
     # ---------------------------------------------------------------- main loop
     def execute(self, steps, resume=False, report=True) -> dict:
+        try:
+            return self._execute(steps, resume, report)
+        finally:
+            self.join_watchers()            # every exit, also a halt or STOP right after a load unit
+
+    def _execute(self, steps, resume, report) -> dict:
         st = self.run.state() if resume else {}
         if not st:
             self.write_header(steps)
@@ -426,8 +439,7 @@ class Conductor:
         st["state"] = "reporting"
         st.pop("current", None)
         self.run.save_state(st)
-        for th in self.settle_watchers:          # bounded by the G-04 settle limit; finished long before in a round
-            th.join(timeout=float(self.env.get("health_settle_s", 600)) + 120)
+        self.join_watchers()                  # the report shows the settle readings
         if report:
             from .report import build as report_build
             st["state"] = "reported"          # the report states the run as complete; archiving follows
@@ -640,6 +652,7 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
     c = Conductor(plan, cat, env, rd, sel)
     system = unit.rsplit("-", 1)[1]
     r = c.run_unit(target, system, unit)
+    c.join_watchers()                       # outside the state lock: the other system's rerun is not held up
     with open(rd.p("state.lock"), "w") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)
         st = rd.state()
