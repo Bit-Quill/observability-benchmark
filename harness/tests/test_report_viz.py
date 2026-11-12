@@ -8,19 +8,18 @@ import re
 from obench.report import charts as C
 from obench.report import viz
 
+from builders import write_unit
+
 MARK = re.compile(r'<(?:circle|rect|path|line|td)\b[^>]*?data-c="([^"]*)" data-k="([^"]*)" data-v="([^"]*)"'
                   r'(?: data-x="([^"]*)")?')
 
 
 def unit(run, name, res, status="done", typ="serial"):
-    d = run / name / "a1"
-    d.mkdir(parents=True)
     parts = name.split("-")
-    (run / name / "manifest.json").write_text(json.dumps({"attempts": [{
-        "attempt": 1, "status": status, "gates_failed": [], "started": "2026-01-01T00:00:00Z",
-        "ended": "2026-01-01T02:00:00Z"}], "current": 1, "unit": name}))
-    (d / "manifest.json").write_text(json.dumps({"type": typ, "test": "-".join(parts[1:-1]), "params": {}}))
-    (d / "result.json").write_text(json.dumps(res))
+    att = {"attempt": 1, "status": status, "gates_failed": [], "started": "2026-01-01T00:00:00Z",
+           "ended": "2026-01-01T02:00:00Z"}
+    write_unit(run, name, {"attempts": [att], "current": 1, "unit": name},
+               {"manifest.json": {"type": typ, "test": "-".join(parts[1:-1]), "params": {}}, "result.json": res})
 
 
 def summ(p50):

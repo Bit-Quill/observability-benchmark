@@ -13,19 +13,9 @@ from obench.cli import load_plan
 from obench.drivers import load, throughput
 from obench.drivers.load import knee_reading, knee_target, secondary_reading
 
+from builders import Clock as _Clock, sweep_step as _step
+
 MIX_SLO, KNEE, ERR = 2000.0, 5000.0, 0.001
-
-
-class _Clock:
-    t = 0
-
-    def now_ns(self):
-        return self.t
-
-
-def _step(name, rate, p99, err=0.0, cap=False):
-    return {"step": name, "offered_rps": rate, "achieved_rps": rate, "p99_ms": p99, "error_rate": err,
-            "lag_p99_ms": 0.3, "inflight_cap_full": cap, "client_cpu_pct": 5.0}
 
 
 def _model(rate):

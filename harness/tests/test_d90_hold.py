@@ -7,6 +7,8 @@ import json
 from obench import rederive_d77, rederive_g06
 from obench.saturation import HOLD_NA, d77_failures, hold_window_verdict, verdict
 
+from builders import write_unit
+
 SLO = 1000.0
 
 
@@ -59,15 +61,12 @@ def test_held_below_the_knee_is_judged_by_the_windows_of_the_step_above():
 
 
 def _unit(run, name, typ, res, status, gates=()):
-    d = run / name / "a1"
-    d.mkdir(parents=True)
     p = name.split("-")
     att = {"attempt": 1, "status": status, "round": int(p[0][1:]), "test": "-".join(p[1:-1]), "system": p[-1],
            "gates_failed": list(gates), "result_status": "ok"}
-    (run / name / "manifest.json").write_text(json.dumps({"attempts": [att], "current": 1, "unit": name}))
-    (d / "manifest.json").write_text(json.dumps({"type": typ, "test": att["test"], "system": att["system"],
-                                                 "round": att["round"]}))
-    (d / "result.json").write_text(json.dumps(res))
+    write_unit(run, name, {"attempts": [att], "current": 1, "unit": name},
+               {"manifest.json": {"type": typ, "test": att["test"], "system": att["system"], "round": att["round"]},
+                "result.json": res})
 
 
 def _sweep(knee_ok, sat_ok):

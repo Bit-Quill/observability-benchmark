@@ -13,6 +13,8 @@ import pytest
 from obench import stats
 from obench.report import notes, readings, readings_html, toollimit
 
+from builders import write_unit
+
 
 def st(step, rps, p99, cap=256, inflight=100, err=0.0, **kw):
     return dict({"step": step, "offered_rps": rps, "achieved_rps": rps, "p99_ms": p99, "error_rate": err,
@@ -85,24 +87,11 @@ def test_toollimit_judge_sweep_and_hold():
 
 # ------------------------------------------------------------------------------------------- fixture runs
 def _unit(run, name, result=None, validation=None, requests=None, gates=None, params=None, typ=None):
-    d = os.path.join(run, name)
-    ad = os.path.join(d, "a1")
-    os.makedirs(ad, exist_ok=True)
     parts = name.split("-")
-    json.dump({"current": 1, "attempts": [{"attempt": 1, "status": "done", "test": "-".join(parts[1:-1]),
-                                           "system": parts[-1], "round": int(parts[0][1:])}]},
-              open(os.path.join(d, "manifest.json"), "w"))
-    json.dump({"type": typ, "params": params or {}, "test": "-".join(parts[1:-1]), "system": parts[-1]},
-              open(os.path.join(ad, "manifest.json"), "w"))
-    if result is not None:
-        json.dump(result, open(os.path.join(ad, "result.json"), "w"))
-    if validation is not None:
-        json.dump(validation, open(os.path.join(ad, "validation.json"), "w"))
-    if gates is not None:
-        json.dump(gates, open(os.path.join(ad, "gates.json"), "w"))
-    if requests is not None:
-        pq.write_table(pa.Table.from_pylist(requests), os.path.join(ad, "requests.parquet"))
-    return ad
+    files = {"manifest.json": {"type": typ, "params": params or {}, "test": "-".join(parts[1:-1]), "system": parts[-1]},
+             "result.json": result, "validation.json": validation, "gates.json": gates, "requests.parquet": requests}
+    att = {"attempt": 1, "status": "done", "test": "-".join(parts[1:-1]), "system": parts[-1], "round": int(parts[0][1:])}
+    return write_unit(run, name, {"current": 1, "attempts": [att]}, {k: v for k, v in files.items() if v is not None})
 
 
 def _entry(q, lk, os_ms, ch_ms, t0="2026-01-07 23:45:00", t1="2026-01-08 00:00:00"):

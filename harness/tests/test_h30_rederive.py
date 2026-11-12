@@ -11,6 +11,8 @@ from obench.drivers.load import knee_reading
 from obench.saturation import d77_failures, verdict
 from obench.stats import merge_samples
 
+from builders import write_unit
+
 SLO = 2000.0
 
 
@@ -80,15 +82,12 @@ def test_merge_samples_is_the_reading_rule_and_single_samples_are_unchanged():
 
 
 def _unit(run, name, typ, res, status, attempt_extra=None):
-    d = run / name / "a1"
-    d.mkdir(parents=True)
     parts = name.split("-")
     att = {"attempt": 1, "status": status, "round": int(parts[0][1:]), "test": "-".join(parts[1:-1]),
            "system": parts[-1], "gates_failed": [], "result_status": "ok", **(attempt_extra or {})}
-    (run / name / "manifest.json").write_text(json.dumps({"attempts": [att], "current": 1, "unit": name}))
-    (d / "manifest.json").write_text(json.dumps({"type": typ, "test": att["test"], "system": att["system"],
-                                                 "round": att["round"]}))
-    (d / "result.json").write_text(json.dumps(res))
+    write_unit(run, name, {"attempts": [att], "current": 1, "unit": name},
+               {"manifest.json": {"type": typ, "test": att["test"], "system": att["system"], "round": att["round"]},
+                "result.json": res})
 
 
 def _tree_hash(root):

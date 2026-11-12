@@ -10,6 +10,8 @@ import pytest
 from obench import answers, catalog, cli, gates, plan
 from obench.report import build, readings
 
+from builders import write_unit
+
 PLANS = os.path.join(catalog.REPO_ROOT, "plans")
 TIMED = {"serial", "first_run", "aa", "sweep", "saturation_probe"}
 
@@ -44,12 +46,8 @@ def _validation(max_empty):
 
 
 def _unit(run, name, validation):
-    ad = os.path.join(run, name, "a1")
-    os.makedirs(ad, exist_ok=True)
-    json.dump({"current": 1, "attempts": [{"attempt": 1, "status": "done"}]},
-              open(os.path.join(run, name, "manifest.json"), "w"))
-    json.dump(validation, open(os.path.join(ad, "validation.json"), "w"))
-    return ad
+    return write_unit(run, name, {"current": 1, "attempts": [{"attempt": 1, "status": "done"}]},
+                      {"validation.json": validation})
 
 
 def test_gate_written_non_blocking_and_only_where_applied(tmp_path):

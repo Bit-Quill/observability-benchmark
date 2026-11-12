@@ -13,19 +13,9 @@ from obench.cli import load_plan
 from obench.drivers import load, throughput
 from obench.drivers.load import knee_target
 
+from builders import Clock as _Clock, sweep_step as _step, write_unit
+
 MIX_SLO, KNEE, ERR = 2000.0, 10000.0, 0.001
-
-
-class _Clock:
-    t = 0
-
-    def now_ns(self):
-        return self.t
-
-
-def _step(name, rate, p99, err=0.0, cap=False):
-    return {"step": name, "offered_rps": rate, "achieved_rps": rate, "p99_ms": p99, "error_rate": err,
-            "lag_p99_ms": 0.3, "inflight_cap_full": cap, "client_cpu_pct": 5.0}
 
 
 def _model(rate):
@@ -189,15 +179,8 @@ def test_a_leased_stack_is_neither_archived_nor_torn_down_until_the_lease_ends(e
 
 # ---------------------------------------------------------------- merged report
 def _unit_dir(run, unit, result, status="done", requests=None):
-    d = run / unit / "a1"
-    d.mkdir(parents=True)
-    (run / unit / "manifest.json").write_text(json.dumps({"attempts": [{"attempt": 1, "status": status}],
-                                                          "current": 1}))
-    (d / "result.json").write_text(json.dumps(result))
-    if requests:
-        import pyarrow as pa
-        import pyarrow.parquet as pq
-        pq.write_table(pa.Table.from_pylist(requests), str(d / "requests.parquet"))
+    write_unit(run, unit, {"attempts": [{"attempt": 1, "status": status}], "current": 1},
+               dict({"result.json": result}, **({"requests.parquet": requests} if requests else {})))
 
 
 def test_report_shows_the_2_s_primary_result_with_its_floor_and_the_10_s_secondary(tmp_path):

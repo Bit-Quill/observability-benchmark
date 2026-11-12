@@ -8,17 +8,17 @@ import yaml
 
 from obench.report import campaign_tests as CT
 
+from builders import write_unit
+
 
 def unit(run, name, res, status="done", typ="serial", attempts=None, params=None, gates_failed=()):
     atts = attempts or [{"attempt": 1, "status": status, "gates_failed": list(gates_failed),
                          "started": "2026-01-01T00:00:00Z", "ended": "2026-01-01T01:00:00Z"}]
     cur = atts[-1]["attempt"]
-    d = run / name / ("a%d" % cur)
-    d.mkdir(parents=True)
     parts = name.split("-")
-    (run / name / "manifest.json").write_text(json.dumps({"attempts": atts, "current": cur, "unit": name}))
-    (d / "manifest.json").write_text(json.dumps({"type": typ, "test": "-".join(parts[1:-1]), "params": params or {}}))
-    (d / "result.json").write_text(json.dumps(res))
+    write_unit(run, name, {"attempts": atts, "current": cur, "unit": name},
+               {"manifest.json": {"type": typ, "test": "-".join(parts[1:-1]), "params": params or {}},
+                "result.json": res}, attempt=cur)
 
 
 def ser(p50):

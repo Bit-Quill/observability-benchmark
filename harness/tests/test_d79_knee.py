@@ -9,23 +9,9 @@ from obench.drivers import throughput
 from obench.drivers.load import knee_reading, knee_search
 from obench.saturation import d77_failures, verdict
 
+from builders import Clock as _Clock, sweep_step as _step
+
 SLO, ERR = 2000.0, 0.001
-
-
-class _Clock:
-    def __init__(self):
-        self.t = 0
-
-    def now_ns(self):
-        return self.t
-
-    def sleep(self, s):
-        self.t += int(s * 1e9)
-
-
-def _step(name, rate, p99, err=0.0, cap=False, ach=None):
-    return {"step": name, "offered_rps": rate, "achieved_rps": rate if ach is None else ach, "p99_ms": p99,
-            "error_rate": err, "lag_p99_ms": 0.3, "inflight_cap_full": cap, "client_cpu_pct": 5.0}
 
 
 def _system(limit_rps):
