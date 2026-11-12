@@ -76,6 +76,7 @@ class Conductor:
         self.hooks = dict(DEFAULT_HOOKS, **(plan.doc.get("unit_hooks") or {}))
         self.running = {}                    # unit -> {started, budget_s, step}: read by the progress writer
         self.settle_watchers = []            # background time-to-settled watches of finished load units
+        self.digests = {}                    # rel path -> {key: size:mtime, sha256, bytes} of the archive check
 
     # ---------------------------------------------------------------- setup
     def clock(self, lane):
@@ -343,13 +344,19 @@ class Conductor:
         cmd = arch.get("command")
         if not cmd:
             return
+        # every file with its SHA-256; a file whose size and mtime did not change since the last check (or since
+        # the archive command's own pass, .archive-state.json) is not read again
+        from .archive import cached_digest, read_state
+        prev = read_state(self.run.path)
         files = []
         for root, _d, fs in os.walk(self.run.path):
             for f in fs:
                 p = os.path.join(root, f)
                 if f.endswith(".tmp") or f == "ARCHIVE-CHECK.json":
                     continue
-                files.append({"path": os.path.relpath(p, self.run.path), "bytes": os.path.getsize(p), "sha256": _sha(p)})
+                rel = os.path.relpath(p, self.run.path)
+                n, sha = cached_digest(p, rel, self.digests, prev)
+                files.append({"path": rel, "bytes": n, "sha256": sha})
         argv = [a.format(run_dir=self.run.path, run_id=self.run.id) for a in shlex.split(cmd)]
         try:
             pr = subprocess.run(argv, capture_output=True, text=True, timeout=float(arch.get("timeout_s", 900)))
