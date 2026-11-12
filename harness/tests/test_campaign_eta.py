@@ -208,3 +208,16 @@ def test_load_projection_gives_the_load_end():
     v = view()
     p = S.load_projection(v, NOW, os_left=1e8, os_rate=1e5, ch_rows=2e8, ch_rate=1e6)
     assert p["os_end"] == NOW + 1000 and p["load_end"] == NOW + 1200 and "rows left" in p["load_basis"]
+
+
+def test_a_part_whose_start_gives_no_time_keeps_its_own_eta():
+    """A part with a budget whose start reads as no time (cstatus.part_eta gives none) keeps its recorded ETA, as
+    before the shared rule; a part with a start gets the budget rule, never before now."""
+    from obench.mc import publish as P
+    pub = P.Publisher.__new__(P.Publisher)
+    pub.poll_s = 60.0
+    base = {"id": "p1", "budget_s": 600, "eta_at": "2026-11-12T10:00:00Z", "eta_basis": "engine", "units": []}
+    v = pub.part_view(dict(base, started="1970-01-01T00:00:00Z"), 1_794_000_000.0)
+    assert (v["eta_at"], v["eta_basis"]) == ("2026-11-12T10:00:00Z", "engine")
+    v = pub.part_view(dict(base, started="2026-11-06T21:00:00Z"), 1_794_000_000.0)
+    assert v["eta_at"] == "2026-11-06T21:20:00Z" and v["eta_basis"].startswith("group budget 600s")

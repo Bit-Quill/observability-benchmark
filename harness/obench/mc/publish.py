@@ -327,8 +327,9 @@ class Publisher(ReportsMixin, SourcesMixin, ScheduleMixin, FailuresMixin):
         running = [k for k, v in ust.items() if v["status"] == "running"]
         eta, basis = p.get("eta_at"), p.get("eta_basis")
         if p.get("started") and p.get("budget_s") and not c.get("ended"):
-            t, basis = cstatus.part_eta(p.get("started"), p["budget_s"], now)     # never before now
-            eta = iso(t)
+            t, b = cstatus.part_eta(p.get("started"), p["budget_s"], now)     # never before now
+            if t is not None:           # a start that gives no time (e.g. epoch 0) keeps the part's own values
+                eta, basis = iso(t), b
         return {k: p.get(k) for k in ("id", "tier", "stack", "account", "conductor_run", "budget_s", "started",
                                        "ended", "exit", "state", "observed_at", "progress", "tests", "halted")} | {
             "stack_run": p.get("stack_run") or p.get("run"), "conductor": c, "unit_status": ust,
