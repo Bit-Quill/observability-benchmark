@@ -175,3 +175,12 @@ def test_truth_check_reports_missing_and_empty_explanations():
     shown.pop("explain_missing")
     shown["explain_state"] = {"ok": True}
     assert T.compare(shown, {}, {}, None) == []
+
+
+def test_campaign_plans_use_the_plan_reader_only(tmp_path):
+    """A plan the plan reader refuses (here: its parent is missing) is left out; no second reader guesses it."""
+    from obench.mc import explain
+    (tmp_path / "plans").mkdir()
+    (tmp_path / "plans" / "x.yaml").write_text("schema: obench-plan/1\nextends: missing.yaml\nname: x\n"
+                                                "tests:\n  - {id: TC-HOLD-01, type: hold}\n")
+    assert explain.campaign_plans(tmp_path, ["plans/x.yaml"]) == []

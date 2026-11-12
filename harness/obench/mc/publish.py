@@ -44,17 +44,11 @@ from pathlib import Path
 
 import yaml
 
-# Installed as files next to each other on the controller (publisher-install.sh): those copies are used, never an
-# `obench` package the Python environment happens to resolve (the controller venv's editable install points at the
-# engine's code tree, which can be older than the deployed publisher). In the repo and the tests: the package.
-_HERE = Path(__file__).resolve().parent
-if (_HERE / "campaign_status.py").exists():  # pragma: no cover
-    sys.path.insert(0, str(_HERE))
-    import explain as explain_mod  # type: ignore
-    import campaign_status as cstatus  # type: ignore
-else:
-    from obench.mc import explain as explain_mod
-    from obench.campaign import status as cstatus
+# On the controller the publisher runs from the obench package deployed with it (publisher-install.sh puts it in
+# /opt/obench-mc/lib and runs `python -m obench.mc.publish` with PYTHONPATH=/opt/obench-mc/lib), never from the
+# package the controller venv resolves (its editable install points at the engine's code tree, which can be older).
+from obench.mc import explain as explain_mod
+from obench.campaign import status as cstatus
 
 KEEP_S = 6 * 3600            # series window kept per host and metric
 RESULTS_EVERY_S = 300        # archived result folders change once per unit at most

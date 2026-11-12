@@ -2,7 +2,7 @@
 """Mission Control in tunnel mode: the same app on the controller's loopback only (reach it with `ssh -L`), reading
 the publisher's documents, and writing commands into each campaign's local inbox (`<home>/inbox/`) for the engine.
 
-    python3 tunnel_server.py --app DIR --data DIR --bindings B.yaml [--port 8766]
+    python -m obench.mc.tunnel_server --app DIR --data DIR --bindings B.yaml [--port 8766]
 
 It binds 127.0.0.1 only; SSH is the access gate. Commands need the same per-session CSRF token as the API, the same
 action allowlist and params, and are written with exactly the keys the engine's command reader accepts.
@@ -23,12 +23,7 @@ import time
 import uuid
 from pathlib import Path
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-try:
-    from obench.mc.publish import read_registry  # noqa: E402
-except ImportError:
-    from publish import read_registry  # type: ignore  # noqa: E402
+from obench.mc.publish import read_registry  # noqa: E402
 
 ACT = {"start-campaign": set(), "hold": {"reason"}, "release": set(), "stop": set(), "restart": set(),
        "run-test": {"tier", "only", "query", "reuse_load"}, "lease": set(), "unlease": set(), "teardown": {"confirm"}}

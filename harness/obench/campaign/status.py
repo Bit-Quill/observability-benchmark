@@ -31,7 +31,7 @@ def _fmt(t):
 
 
 # ---------------------------------------------------------------------------------------------- ETA
-# One ETA rule for the engine status and the dashboard (obench.mc.publish uses this function from its own copy).
+# One ETA rule for the engine status and the dashboard (obench.mc.publish calls these functions).
 #   running job:  max(run start + estimate_h, measured projection), plus the estimate of later phases (post-plan);
 #                 a measured projection exists only when the current phase has measured progress (a load with its
 #                 rows left and measured rate, or at least half of the units done);
@@ -497,8 +497,8 @@ def _row(s, u, role, a, ak, b, bk, status, basis):
 # - a unit with no unit_start is `pending` while the run is live, `stopped` once it ended.
 FINAL = ("done", "invalid", "failed", "skipped")
 
-# gate titles (obench.gates.TITLES; a copy because this file also runs on its own next to the publisher, and a test
-# keeps the two equal)
+# gate titles (obench.gates.TITLES; a copy because importing obench.gates loads numpy and pyarrow into the engine's
+# status build and the publisher, and a test keeps the two equal)
 GATE_TITLES = {"G-01": "Versions as pinned", "G-02": "Answers", "G-03": "Row identity", "G-04": "Cluster health",
                "G-05": "Host parity (CH)", "G-06": "Client not saturated", "G-07": "Errors", "G-08": "No restart",
                "G-09": "Raw data archived", "G-10": "Telemetry present", "G-11": "GA only (CH)",
