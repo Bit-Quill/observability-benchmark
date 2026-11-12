@@ -241,15 +241,16 @@ class ChBackend:
         return pool.tag(ch_result(st, c, h, t0, t1, err))
 
     def fresh_noop(self) -> Result:
-        """TC-CAL-01: SELECT 1 on a new session, so the request opens its own connection (TCP + TLS)."""
-        s = pool.session(hosts=len(self.http.hosts))
-        saved, self.http.s = self.http.s, s
+        """TC-CAL-01: SELECT 1 on a new session, so the request opens its own connection (TCP + TLS). A copy of the
+        HTTP client carries the new session: other users of this backend keep the shared pool."""
+        import copy
+        h = copy.copy(self.http)
+        h.s = pool.session(hosts=len(self.http.hosts))
         try:
-            st, c, h, t0, t1, err = self.http.post("SELECT 1", params=self._params(None, 10), timeout_s=10.0)
-            return pool.tag(ch_result(st, c, h, t0, t1, err))
+            st, c, hd, t0, t1, err = h.post("SELECT 1", params=self._params(None, 10), timeout_s=10.0)
+            return pool.tag(ch_result(st, c, hd, t0, t1, err))
         finally:
-            self.http.s = saved
-            s.close()
+            h.s.close()
 
     def explain(self, text: str, options: str = "") -> Result:
         """EXPLAIN [options] text: a parse check, or with options="indexes = 1" the index analysis (G-19)."""

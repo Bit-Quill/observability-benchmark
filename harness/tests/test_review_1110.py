@@ -402,3 +402,17 @@ def test_a_halted_run_waits_for_the_settle_watch(tmp_path):
     c.run_step = step_run
     st = c.execute([SimpleNamespace(key="s1", test=SimpleNamespace(type="ingest", phase="load"))], resume=True)
     assert st["state"] == "halted" and os.path.exists(rd.p("u", "a1", "settle.json"))
+
+
+def test_ch_fresh_noop_leaves_the_shared_session_alone(monkeypatch):
+    """TC-CAL-01's new-connection probe uses its own session; concurrent users of the backend keep the pool."""
+    from obench.backends import chhttp
+    be = chhttp.ChBackend({"ch": {"hosts": [{"private_dns": "h1"}], "password": "p"}}, database="db")
+    shared, seen = be.http.s, []
+
+    def post(self, sql, **k):
+        seen.append((self.s is shared, be.http.s is shared))
+        return None, b"", {}, 1, 2, "connection reset"
+    monkeypatch.setattr(chhttp.ChHttp, "post", post)
+    r = be.fresh_noop()
+    assert seen == [(False, True)] and be.http.s is shared and r.status == "error"
