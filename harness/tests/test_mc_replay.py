@@ -763,6 +763,27 @@ def test_plan_helper_errors_are_published(tmp_path):
     assert any(e.startswith("plan plans/missing.yaml (durations): ") for e in errs)
 
 
+def test_a_plan_read_error_clears_once_the_plan_reads(tmp_path):
+    """A plan the schedule helpers could not read is read again on the next call; once it reads, its error is no
+    longer published."""
+    import shutil
+    root = Path(__file__).resolve().parents[2]
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "queries").symlink_to(root / "queries")
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(campaign_home(tmp_path, "c1", {}, [], iso(NOW))), "src": str(src),
+                                 "stacks": {}, "accounts": {"a": {"account_id": "000000000000"}},
+                                 "controller": {"account": "a"}}))
+    pub = P.Publisher(str(b), None, str(tmp_path / "out"))
+    assert pub.planned_steps("plans/smoke-S.yaml", 1, "main") == [] and pub.plan_seconds("plans/smoke-S.yaml") == {}
+    assert len(pub.plan_errors()) == 2
+    shutil.copytree(root / "plans", src / "plans")
+    assert pub.planned_steps("plans/smoke-S.yaml", 1, "main") and isinstance(pub.plan_seconds("plans/smoke-S.yaml"),
+                                                                              dict)
+    assert pub.plan_errors() == []
+
+
 class _PagedS3:
     """list_objects_v2 pages of at most 1,000 keys (Delimiter supported) and delete_objects, over a key set."""
 

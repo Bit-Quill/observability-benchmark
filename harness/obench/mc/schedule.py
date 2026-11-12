@@ -70,8 +70,11 @@ class ScheduleMixin:
     TYPICAL_EVERY_S = 3600
 
     def plan_seconds(self, plan_rel) -> dict:
-        """(test, "*") -> seconds from a plan's own duration parameters (duration_s, hold_s, measure_s, budget_s)."""
+        """(test, "*") -> seconds from a plan's own duration parameters (duration_s, hold_s, measure_s, budget_s). A plan
+        that cannot be read gives {} and its error (plan_errors) until a later call reads it."""
         cache = self.__dict__.setdefault("_plan_secs", {})
+        errs = self.__dict__.setdefault("_planned_err", {})
+        ek = (plan_rel, None, "durations")
         if plan_rel in cache:
             return cache[plan_rel]
         out = {}
@@ -87,16 +90,18 @@ class ScheduleMixin:
                 if isinstance(sec, (int, float)) and sec > 0:
                     out[(t["id"], "*")] = float(sec)
         except Exception as e:  # noqa: BLE001  without the plan reader the measured and default durations stand
-            self.__dict__.setdefault("_planned_err", {})[(plan_rel, None, "durations")] = "%s: %s" % (
-                type(e).__name__, str(e)[:200])
-            out = {}
+            errs[ek] = "%s: %s" % (type(e).__name__, str(e)[:200])
+            return {}
+        errs.pop(ek, None)
         cache[plan_rel] = out
         return out
 
     def planned_steps(self, plan_rel, round_no, role) -> list:
         """The steps the conductor will run for a plan on one fresh stack (obench.select.build_steps with the
-        round index), for a round or post-plan that has not started; cached per plan and round."""
+        round index), for a round or post-plan that has not started; cached per plan and round. A plan that cannot
+        be read gives [] and its error (plan_errors) until a later call reads it."""
         cache = self.__dict__.setdefault("_planned", {})
+        errs = self.__dict__.setdefault("_planned_err", {})
         k = (plan_rel, round_no, role)
         if k not in cache:
             try:
@@ -109,9 +114,10 @@ class ScheduleMixin:
                 plan = plan_mod.load(str(src / plan_rel), cat, executor_types())
                 cache[k] = [{"key": s.key, "test": s.test.id, "role": role, "units": s.units()} for s in build_steps(
                     plan, Selection(round_index=round_no, reuse_load=role == "post"))]
+                errs.pop(k, None)
             except Exception as e:  # noqa: BLE001
-                self.__dict__.setdefault("_planned_err", {})[k] = "%s: %s" % (type(e).__name__, str(e)[:200])
-                cache[k] = []
+                errs[k] = "%s: %s" % (type(e).__name__, str(e)[:200])
+                return []
         return cache[k]
 
     def plan_errors(self) -> list:
