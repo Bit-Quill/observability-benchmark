@@ -1081,17 +1081,7 @@ class Publisher:
         # retention: drop published runs that are no longer among the newest
         if self.bucket:
             try:
-                s3 = self.home_s3()
-                pre = self.prefix + "reports/"
-                for cp in s3.list_objects_v2(Bucket=self.bucket, Prefix=pre, Delimiter="/").get("CommonPrefixes", []):
-                    name = cp["Prefix"][len(pre):].rstrip("/")
-                    if name.startswith("run-") and name not in keep:
-                        objs = [{"Key": o["Key"]} for o in s3.list_objects_v2(Bucket=self.bucket,
-                                                                               Prefix=cp["Prefix"]).get("Contents", [])]
-                        if objs:
-                            s3.delete_objects(Bucket=self.bucket, Delete={"Objects": objs[:1000], "Quiet": True})
-                        for k in [k for k in self._hash if name in k]:
-                            self._hash.pop(k)
+                self.drop_report_runs(self.home_s3(), keep)
             except Exception as e:  # noqa: BLE001
                 errs.append("report retention: %s" % type(e).__name__)
         camp["report_runs"] = listing
@@ -1101,6 +1091,25 @@ class Publisher:
             camp.setdefault("alerts", []).append({"t": iso(), "job": rs["job"], "kind": "report_failed", "level": "alert",
                                                   "text": "report failed for %s: %s" % (rs["run"], rs.get("error"))})
         return errs
+
+    def drop_report_runs(self, s3, keep):
+        """Delete the published run folders reports/run-*/ that are not in `keep` (every object, in batches of
+        1,000 keys, the delete_objects limit) and forget their cache entries (keys of exactly that folder)."""
+        pre = self.prefix + "reports/"
+        pg = s3.get_paginator("list_objects_v2")
+        for page in pg.paginate(Bucket=self.bucket, Prefix=pre, Delimiter="/"):
+            for cp in page.get("CommonPrefixes", []):
+                name = cp["Prefix"][len(pre):].rstrip("/")
+                if not name.startswith("run-") or name in keep:
+                    continue
+                keys = [o["Key"] for p2 in pg.paginate(Bucket=self.bucket, Prefix=cp["Prefix"])
+                        for o in p2.get("Contents", [])]
+                for i in range(0, len(keys), 1000):
+                    s3.delete_objects(Bucket=self.bucket, Delete={"Objects": [{"Key": k} for k in keys[i:i + 1000]],
+                                                                  "Quiet": True})
+                folder = "reports/%s/" % name
+                for k in [k for k in self._hash if k.split(":", 1)[-1].startswith(folder)]:
+                    self._hash.pop(k)
 
     REPORT_BUDGET_S = 900      # from the last group's end to a published report, when the engine names no budget
 

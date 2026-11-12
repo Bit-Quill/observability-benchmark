@@ -761,3 +761,50 @@ def test_plan_helper_errors_are_published(tmp_path):
     errs = json.loads((tmp_path / "out" / "campaign.json").read_text())["publisher"]["errors"]
     assert any(e.startswith("plan plans/missing.yaml (main, round index 1): ") for e in errs)
     assert any(e.startswith("plan plans/missing.yaml (durations): ") for e in errs)
+
+
+class _PagedS3:
+    """list_objects_v2 pages of at most 1,000 keys (Delimiter supported) and delete_objects, over a key set."""
+
+    def __init__(self, keys):
+        self.keys, self.deletes = set(keys), []
+
+    def get_paginator(self, op):
+        s3 = self
+
+        class Pg:
+            def paginate(self, Bucket, Prefix, Delimiter=None):
+                ks = sorted(k for k in s3.keys if k.startswith(Prefix))
+                if Delimiter:
+                    cps = sorted({Prefix + k[len(Prefix):].split(Delimiter)[0] + Delimiter for k in ks
+                                  if Delimiter in k[len(Prefix):]})
+                    for i in range(0, max(1, len(cps)), 2):
+                        yield {"CommonPrefixes": [{"Prefix": p} for p in cps[i:i + 2]]}
+                    return
+                for i in range(0, max(1, len(ks)), 1000):
+                    yield {"Contents": [{"Key": k} for k in ks[i:i + 1000]]}
+        return Pg()
+
+    def delete_objects(self, Bucket, Delete):
+        assert len(Delete["Objects"]) <= 1000
+        self.deletes.append(len(Delete["Objects"]))
+        for o in Delete["Objects"]:
+            self.keys.discard(o["Key"])
+
+
+def test_report_retention_deletes_every_object_in_batches_and_exact_cache_keys(tmp_path):
+    h = campaign_home(tmp_path, "c1", {}, [], iso(NOW))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "stacks": {}, "accounts": {"a": {"account_id": "000000000000"}},
+                                 "controller": {"account": "a"}}))
+    pub = P.Publisher(str(b), "mcb", str(tmp_path / "out"))
+    old = ["data/reports/run-20260101T000000/M/g%d/f%04d.json" % (i % 3, i) for i in range(2500)]
+    kept = ["data/reports/run-20260202T000000/M/index.html"]
+    other = ["data/reports/run-20260303T000000/M/index.html", "data/reports/run-20260404T000000/S/index.html"]
+    s3 = _PagedS3(old + kept + other)
+    pub._hash.update({"rep:reports/run-20260101T000000/M/g1/": "1", "idx:reports/run-20260101T000000/M/index.html": "h",
+                      "idx:reports/run-20260202T000000/M/index.html": "h",
+                      "report:merged-x-run-20260101T000000.html": "h"})
+    pub.drop_report_runs(s3, {"run-20260202T000000"})
+    assert s3.keys == set(kept) and s3.deletes == [1000, 1000, 500, 1, 1]
+    assert set(pub._hash) == {"idx:reports/run-20260202T000000/M/index.html", "report:merged-x-run-20260101T000000.html"}
