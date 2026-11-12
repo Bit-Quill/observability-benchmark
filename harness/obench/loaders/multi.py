@@ -239,15 +239,17 @@ def _remote_cmd(env):
     return ["ssh", *_ssh_opts(env)]
 
 
-def prebuilt_of(env: dict, ds: dict, system: str) -> dict | None:
-    """The pre-built bulk set of a dataset (env datasets.<tier>.prebuilt) when the loader setting asks for it."""
-    if system != "os" or not (env.get("loader") or {}).get("prebuilt"):
-        return None
+def prebuilt_set(env: dict, ds: dict) -> dict | None:
+    """The pre-built bulk set of a dataset (env datasets.<tier>.prebuilt or datasets_prebuilt.<tier>), with its
+    root; None when the tier has none."""
     pb = ((env.get("datasets") or {}).get(ds["tier"]) or {}).get("prebuilt") or \
         (env.get("datasets_prebuilt") or {}).get(ds["tier"])
-    if not pb:
-        raise RuntimeError("loader.prebuilt is set but the dataset %s has no pre-built bulk set" % ds["tier"])
-    return dict(pb, root=ds["root"].rstrip("/"))
+    return dict(pb, root=ds["root"].rstrip("/")) if pb else None
+
+
+def no_prebuilt_error(ds: dict) -> RuntimeError:
+    return RuntimeError("loader.prebuilt is set but the dataset %s has no pre-built bulk set and the loader setting "
+                        "has no Parquet-path setting (os_parquet)" % ds["tier"])
 
 
 def load_path(env: dict, ds: dict, system: str, ls: dict | None = None) -> dict:
@@ -262,14 +264,12 @@ def load_path(env: dict, ds: dict, system: str, ls: dict | None = None) -> dict:
            "prebuilt": None, "tier": ds["tier"]}
     if not ls.get("prebuilt"):
         return out
-    pb = ((env.get("datasets") or {}).get(ds["tier"]) or {}).get("prebuilt") or \
-        (env.get("datasets_prebuilt") or {}).get(ds["tier"])
+    pb = prebuilt_set(env, ds)
     if pb:
-        return dict(out, path="prebuilt", prebuilt=dict(pb, root=ds["root"].rstrip("/")))
+        return dict(out, path="prebuilt", prebuilt=pb)
     fb = ls.get("os_parquet")
     if not fb:
-        raise RuntimeError("loader.prebuilt is set but the dataset %s has no pre-built bulk set and the loader "
-                           "setting has no Parquet-path setting (os_parquet)" % ds["tier"])
+        raise no_prebuilt_error(ds)
     return dict(out, conc=int(fb["os_procs"]), bulk_mb=float(fb.get("bulk_mb", 10)), fallback_from=fb.get("from"),
                 reason="no pre-built set for tier %s" % ds["tier"])
 
