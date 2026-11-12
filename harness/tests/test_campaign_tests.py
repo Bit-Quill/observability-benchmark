@@ -175,3 +175,10 @@ def test_purpose_rows_split_on_unescaped_pipes_only(tmp_path):
         "# x\n\n## 1. Tests\n\n| ID | What | Why | Pass |\n|---|---|---|---|\n"
         "| TC-CON-03S | runs a \\| b | because | G-06 |\n\n## 2. Gates\n\n| G-01 | a | b | c |\n")
     assert purpose_rows(str(tmp_path)) == {"TC-CON-03S": {"what": "runs a | b", "why": "because", "pass": "G-06"}}
+
+
+def test_report_aggregates_use_finite_numbers_only():
+    from obench.report import util
+    assert util.geomean([2.0, 8.0, None, 0, float("inf"), float("nan"), True, "x"]) == 4.0
+    assert util.spread([2.0, 8.0, float("inf")]) == 4.0 and util.spread([3.0]) is None
+    assert util.median([3, None, 1, 2.0, float("nan")]) == 2 and util.geomean([]) is None

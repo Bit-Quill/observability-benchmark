@@ -26,6 +26,7 @@ from html import escape
 
 from . import viz
 from .html import fmt, status_span, table
+from .util import geomean as geo, read_json as _rj, spread
 
 SYS = ("os", "ch")
 NAME = {"os": "OS-OPT", "ch": "CH", "both": "both"}
@@ -42,14 +43,6 @@ ROLE = {"main": "main plan", "tp": "post-plan (D-79, 2 s target)", "tp2": "post-
 
 
 # ---------------------------------------------------------------------------------------------- reading
-def _rj(p, default=None):
-    try:
-        with open(p, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return default
-
-
 def read_run(path: str, built_dir: str | None = None) -> dict:
     """{id, path, units: {unit: {...}}, lock, prices, clients, superseded, report, report_mtime} of one run folder.
     `built_dir`: where the campaign report built the round reports of run folders without one (<dir>/<run id>/)."""
@@ -93,19 +86,9 @@ def _num(x):
     return x if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else None
 
 
-def geo(v):
-    v = [x for x in (_num(y) for y in v) if x and x > 0]
-    return math.exp(sum(math.log(x) for x in v) / len(v)) if v else None
-
-
 def mean(v):
     v = [x for x in (_num(y) for y in v) if x is not None]
     return sum(v) / len(v) if v else None
-
-
-def spread(v):
-    v = [x for x in (_num(y) for y in v) if x and x > 0]
-    return (max(v) / min(v)) if len(v) > 1 else None
 
 
 def _f(x, nd=1):

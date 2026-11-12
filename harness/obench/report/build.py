@@ -17,6 +17,7 @@ from . import chlayout
 from ..rundir import write_json
 from .html import CSS, NAME, SYS, bar_chart, fmt, hbars, line_chart, ratio_chart, status_span, strip, table
 from .model import RunModel
+from .util import median as _med
 
 # A p99 over fewer samples than this is close to the largest sample (of 20 samples it is interpolated between the two
 # largest), so it is labelled with its n and "~max", as on Mission Control.
@@ -157,11 +158,6 @@ METHOD = {
     "peak": "Each source sweep continued above 150% of its capacity estimate in +25% steps until the achieved rate "
             "falls under 90% of the offered rate twice, errors pass 1%, p99 passes 10x the target, or 4 steps ran.",
 }
-
-
-def _med(v):
-    v = [x for x in v if x is not None]
-    return statistics.median(v) if v else None
 
 
 def _boot():

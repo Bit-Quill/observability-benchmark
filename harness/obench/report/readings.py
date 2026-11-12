@@ -19,33 +19,15 @@ Read-only on the run folders."""
 from __future__ import annotations
 
 import json
-import math
 import os
 import statistics
 
 from .. import answers, stats
+from .util import geomean as _geo, median as _med, read_json as _rj
 
 SYS = ("os", "ch")
 EMPTY_LIMIT = 0.25            # a query whose answers are empty in more than this share of its executions is marked
 SUITES = ("S", "A", "L", "Q")
-
-
-def _rj(p, default=None):
-    try:
-        with open(p, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return default
-
-
-def _geo(v):
-    v = [x for x in v if isinstance(x, (int, float)) and x > 0 and math.isfinite(x)]
-    return math.exp(sum(math.log(x) for x in v) / len(v)) if v else None
-
-
-def _med(v):
-    v = [x for x in v if isinstance(x, (int, float))]
-    return statistics.median(v) if v else None
 
 
 def unit_dir(run: str, unit: str) -> str | None:

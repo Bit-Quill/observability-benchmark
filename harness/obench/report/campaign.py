@@ -17,23 +17,13 @@ cost per round; every rerun; the tests of the full plan that did not run at this
 from __future__ import annotations
 
 import json
-import math
 import os
 from html import escape
 
 from . import chlayout, charts, panel, viz
 from .campaign_tests import QLAYOUT_NOTE
 from .html import CSS, table
-
-
-def _geo(v):
-    v = [x for x in v if x and x > 0]
-    return math.exp(sum(math.log(x) for x in v) / len(v)) if v else None
-
-
-def _spread(v):
-    v = [x for x in v if x and x > 0]
-    return (max(v) / min(v)) if len(v) > 1 else None
+from .util import geomean as _geo, spread as _spread
 
 
 def built_report_dir(path: str, build_dir: str | None) -> str:
