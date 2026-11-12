@@ -5,11 +5,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .drivers import types_with
 from .plan import PHASES, Plan, TestSpec
 
-JOINT_TYPES = {"validate", "capability"}   # executors that compare or list both systems in one unit
+JOINT_TYPES = types_with("joint")   # executors that compare or list both systems in one unit
 NEEDS_DATA = {"validate", "measure"}
-STACK_TYPES = {"qualify", "calibrate", "compat"}   # run on every fresh stack (--round-index)
+STACK_TYPES = types_with("stack")   # run on every fresh stack (--round-index)
 
 
 @dataclass

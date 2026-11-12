@@ -52,3 +52,24 @@ def test_one_time_stamp_and_json_reader_for_campaign_mc_and_reports(monkeypatch)
     assert quickreport._sha is util.sha256_file
     monkeypatch.setattr(time, "time", lambda: 1_794_000_000.5)     # "now" is time.time(), as the copies read it
     assert util.iso() == helpers.iso() == "2026-11-06T21:20:00Z"
+
+
+def test_executor_type_sets_come_from_one_table():
+    """Every executor type set is derived from drivers.TRAITS and equals the literal set it replaced."""
+    from obench import drivers, gates, saturation, select
+    from obench.campaign import quick
+    from obench.mc import explain, failures
+    from obench.report import readings
+    assert set(drivers.TRAITS) == set(drivers.EXECUTORS)
+    assert gates.OPEN_LOOP == {"sweep", "under_ingest", "dashboard", "alerts", "isolation", "soak", "saturation_probe",
+                               "sweep_ingest", "hold", "peak"}
+    assert gates.SERIAL == {"serial", "aa", "first_run", "cold", "window", "scaling"} and gates.RESTARTS == {"cold"}
+    assert drivers.WINDOW_SHIFT_TYPES == {"sweep", "under_ingest", "dashboard", "isolation", "soak", "saturation_probe",
+                                          "sweep_ingest", "hold", "peak", "scaling"}
+    assert saturation.SAT_TYPES == {"sweep", "sweep_ingest", "hold", "peak", "saturation_probe"}
+    assert select.JOINT_TYPES == {"validate", "capability"} and select.STACK_TYPES == {"qualify", "calibrate", "compat"}
+    assert quick.STACK_TYPES == {"qualify", "calibrate", "compat"}
+    assert failures.SWEEP_TYPES == {"sweep", "hold", "peak"}
+    assert readings.WINDOW_SHIFT_TYPES == {"sweep", "hold", "peak", "dashboard"}
+    assert explain.SERIAL_LIKE == {"first_run": "serial", "aa": "serial", "cold": "serial", "window": "serial",
+                                   "limits": "serial", "scaling": "serial"}

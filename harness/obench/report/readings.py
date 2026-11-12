@@ -23,6 +23,7 @@ import os
 import statistics
 
 from .. import answers, stats
+from ..drivers import types_with
 from .util import geomean as _geo, median as _med
 from ..util import read_json as _rj
 
@@ -393,7 +394,7 @@ def timeouts(units: list) -> dict:
 
 
 # ------------------------------------------------------------------------------- open-loop window shift (D-94)
-WINDOW_SHIFT_TYPES = ("sweep", "hold", "peak", "dashboard")
+WINDOW_SHIFT_TYPES = types_with("shift_note")
 
 
 def window_shift(units: list, repeat_cache: dict | None = None) -> dict | None:

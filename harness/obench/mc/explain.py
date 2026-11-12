@@ -10,6 +10,8 @@ from pathlib import Path
 
 import yaml
 
+from ..drivers import types_with
+
 REQUEST = {
     "os": {"method": "POST", "path": "/_plugins/_ppl", "body": {"query": "<ppl text with literals bound>"},
            "auth": "SigV4 (stripped)", "note": "OpenSearch SQL variants go to POST /_plugins/_sql"},
@@ -117,8 +119,7 @@ def build(src: str, plans: list) -> dict:
                         "every field (docs/data-generation.md section 4)."}}
 
 
-SERIAL_LIKE = {"first_run": "serial", "aa": "serial", "cold": "serial", "window": "serial", "limits": "serial",
-               "scaling": "serial"}
+SERIAL_LIKE = {t: "serial" for t in sorted(types_with("serial_defaults"))}
 D47 = "unsupported on OS-OPT as written (D-47): kept in TC-VAL-01 and listed in TC-CAP-01, not timed on either engine"
 
 

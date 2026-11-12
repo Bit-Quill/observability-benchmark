@@ -12,14 +12,14 @@ import numpy as np
 
 from . import answers
 from .rundir import read_json, read_requests
+from .drivers import types_with
 from .stats import CLIENT_CPU_LIMIT, LATENESS_MS_DEFAULT, cap_full
 
 # G-16 decides only whether the cold test (TC-SER-03) runs; G-20 leaves queries out of the scored set (D-98)
 NON_BLOCKING = {"G-15", "G-16", "G-20"}
-OPEN_LOOP = {"sweep", "under_ingest", "dashboard", "alerts", "isolation", "soak", "saturation_probe", "sweep_ingest",
-             "hold", "peak"}
-SERIAL = {"serial", "aa", "first_run", "cold", "window", "scaling"}
-RESTARTS = {"cold"}
+OPEN_LOOP = types_with("open_loop")
+SERIAL = types_with("serial")
+RESTARTS = types_with("restarts")
 G08_TOL_S = 5.0
 TITLES = {"G-01": "Versions as pinned", "G-02": "Answers", "G-03": "Row identity", "G-04": "Cluster health",
           "G-05": "Host parity (CH)", "G-06": "Client not saturated", "G-07": "Errors", "G-08": "No restart",

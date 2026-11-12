@@ -30,11 +30,12 @@ import time
 
 from . import registry
 from .vocab import REPORT_BUDGET_S
+from ..drivers import types_with
 from ..redact import scrub
 from ..util import iso as _iso
 
 PY = "/opt/obench/venv/bin/python"
-STACK_TYPES = ("qualify", "calibrate", "compat")
+STACK_TYPES = types_with("stack")
 
 
 def _parse(s):

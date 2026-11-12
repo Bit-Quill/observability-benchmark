@@ -7,6 +7,7 @@ import json
 import os
 import re
 
+from ..drivers import types_with
 from .common import RESULTS_EVERY_S, failure_text
 from .redact import redact_text
 from .unitview import (LOG_LINES, bad_gates, decision_of, error_class, log_tail, short_cause, sweep_view,
@@ -21,7 +22,7 @@ FAIL_STATUSES = ("failed", "invalid", "error", "stopped", "unknown")
 ERROR_CAP = 4096             # bytes of error text per record
 FAILURES_CAP = 1_500_000     # bytes per campaign document; log tails are dropped first, then the oldest records
 SUPERSEDED_EVERY_S = 1800    # a superseded or aborted run's archive no longer changes
-SWEEP_TYPES = ("sweep", "hold", "peak")
+SWEEP_TYPES = types_with("stepped")
 
 
 class FailuresMixin:

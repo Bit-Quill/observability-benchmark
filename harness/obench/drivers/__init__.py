@@ -35,10 +35,53 @@ EXECUTORS = {
     "peak": "obench.drivers.throughput:run_peak",
 }
 
+# Executor traits: every set of executor types that other modules test against is derived from this one table.
+#   open_loop        open-loop requests at a target rate (gates G-06, G-07 and the open-loop gate rules)
+#   serial           serial closed-loop passes (gates: serial gate rules)
+#   restarts         restarts hosts or nodes by design (G-08; telemetry gaps are expected)
+#   window_shift     open-loop requests move their window per request (D-94; alert rules keep a pinned end)
+#   shift_note       units the report's window-shift note counts (report.readings, D-94)
+#   saturation       sweep-shaped results judged by the D-77 saturation rule (obench.saturation)
+#   stepped          rate steps the dashboard shows like a sweep (Mission Control failures)
+#   serial_defaults  take the plan's `serial` defaults (Mission Control explain)
+#   joint            one unit compares or lists both systems (obench.select)
+#   stack            runs on every fresh stack (--round-index; obench.select, campaign quick mode)
+TRAITS = {
+    "qualify": {"stack"},
+    "compat": {"stack"},
+    "calibrate": {"stack"},
+    "ingest": set(),
+    "storage": set(),
+    "validate": {"joint"},
+    "serial": {"serial"},
+    "aa": {"serial", "serial_defaults"},
+    "first_run": {"serial", "serial_defaults"},
+    "cold": {"serial", "serial_defaults", "restarts"},
+    "window": {"serial", "serial_defaults"},
+    "limits": {"serial_defaults"},
+    "scaling": {"serial", "serial_defaults", "window_shift"},
+    "sweep": {"open_loop", "window_shift", "shift_note", "saturation", "stepped"},
+    "under_ingest": {"open_loop", "window_shift"},
+    "freshness": set(),
+    "dashboard": {"open_loop", "window_shift", "shift_note"},
+    "alerts": {"open_loop"},
+    "isolation": {"open_loop", "window_shift"},
+    "soak": {"open_loop", "window_shift"},
+    "capability": {"joint"},
+    "saturation_probe": {"open_loop", "window_shift", "saturation"},
+    "sweep_ingest": {"open_loop", "window_shift", "saturation"},
+    "hold": {"open_loop", "window_shift", "shift_note", "saturation", "stepped"},
+    "peak": {"open_loop", "window_shift", "shift_note", "saturation", "stepped"},
+}
+
+
+def types_with(trait: str) -> frozenset:
+    """The executor types that carry `trait` (TRAITS)."""
+    return frozenset(t for t, tr in TRAITS.items() if trait in tr)
+
 
 # D-94: unit types whose open-loop requests move their window per request (alert rules keep a pinned window end)
-WINDOW_SHIFT_TYPES = {"sweep", "under_ingest", "dashboard", "isolation", "soak", "saturation_probe", "sweep_ingest",
-                      "hold", "peak", "scaling"}
+WINDOW_SHIFT_TYPES = types_with("window_shift")
 
 
 def get(typ: str):

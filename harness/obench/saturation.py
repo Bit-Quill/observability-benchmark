@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 import os
 
+from .drivers import types_with
 from .stats import CLIENT_CPU_LIMIT, LATENESS_MS_DEFAULT, cap_full
 
 CPU_LIMIT = 90.0                # D-77 (85% in D-75)
@@ -284,7 +285,7 @@ def hold_window_verdict(sw: dict, sat: dict, lateness_ms: float = LATENESS_MS_DE
                 windows_broken=[x.get("window") for x in bad], engine_label=sat.get("label"))
 
 
-SAT_TYPES = {"sweep", "sweep_ingest", "hold", "peak", "saturation_probe"}
+SAT_TYPES = types_with("saturation")
 
 
 def _parts(result: dict) -> list:
