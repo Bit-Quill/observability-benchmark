@@ -21,7 +21,8 @@ import math
 import numpy as np
 
 from .. import backends, saturation, stats
-from .load import NeedInput, _knee, _lower_of, _mix, _one_step, _stream, knee_reading, ramp, sweep_core
+from .load import (NeedInput, _knee, _lower_of, _mix, _one_step, _stream, knee_reading, lateness_of, ramp,
+                   sweep_core)
 
 
 def _slo(ctx, p, mix):
@@ -59,16 +60,16 @@ def run_probe(ctx) -> dict:
     for k in range(int(p.get("steps", 7))):
         s = _one_step(ctx, be, {qid: 1.0}, rate, p, rc, "probe-%d" % k)
         steps.append(s)
-        if s["p99_ms"] > 10 * slo or s["error_rate"] > 0.05 or s["lag_p99_ms"] >= float(p.get("lateness_ms", 5)) * 4:
+        if s["p99_ms"] > 10 * slo or s["error_rate"] > 0.05 or s["lag_p99_ms"] >= lateness_of(p) * 4:
             break
         rate *= float(p.get("factor", 2.0))
     order = [s["step"] for s in steps]
     rp = ramp(ctx, p, steps, order, lambda r_, name: _one_step(ctx, be, {qid: 1.0}, r_, p, rc, name), slo, max_err,
               prefix="probe-")
-    reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
+    reading = knee_reading(steps, slo, max_err, lateness_of(p))
     return {"status": "ok", "query": qid, "slo_p99_ms": slo, "max_error_rate": max_err, "steps": steps,
             "step_order": order, "reading": reading, "ramp": rp,
-            "lateness_limit_ms": float(p.get("lateness_ms", 5)),
+            "lateness_limit_ms": lateness_of(p),
             "procs_per_step": {s["step"]: s.get("procs", 1) for s in steps}}
 
 
@@ -202,7 +203,7 @@ def run_sweep_ingest(ctx) -> dict:
             elif w["errors"] or w["rejected"]:
                 s["invalid"] = "%d failed and %d rejected writes" % (w["errors"], w["rejected"])
         valid = [s for s in sw["steps"] if not s.get("invalid")]
-        sw["reading"] = knee_reading(sw["steps"], slo, max_err, float(p.get("lateness_ms", 5))) if valid else \
+        sw["reading"] = knee_reading(sw["steps"], slo, max_err, lateness_of(p)) if valid else \
             {"max_rate_at_slo": 0.0, "best": None}
         inv = [s["step"] for s in sw["steps"] if s.get("invalid")]
         sw["ingest_shortfall"] = shortfall_cause(ist, inv)
@@ -217,7 +218,7 @@ def run_sweep_ingest(ctx) -> dict:
             "slo_p99_ms": slo, "max_error_rate": max_err, "ingest_low_rows_s": ing_low, "ingest_inputs": ing_vals,
             "capacity_rps": knee, "capacity_from": p.get("capacity_from", "TC-CON-03"), "levels": levels,
             "frontier": {lv: v["reading"].get("max_rate_at_slo") for lv, v in levels.items()},
-            "step_order": order, "reading": reading, "lateness_limit_ms": float(p.get("lateness_ms", 5))}
+            "step_order": order, "reading": reading, "lateness_limit_ms": lateness_of(p)}
 
 
 # ------------------------------------------------------------------------------------------------ TC-HOLD-01
@@ -328,7 +329,7 @@ def run_hold(ctx) -> dict:
                        "ingest": {k: v for k, v in (ist or {}).items() if k != "log"} or None}
     order, reading = _flat({k: v for k, v in holds.items() if v.get("steps")})
     return {"status": "ok", "holds": holds, "step_order": order, "reading": reading,
-            "lateness_limit_ms": float(p.get("lateness_ms", 5))}
+            "lateness_limit_ms": lateness_of(p)}
 
 
 # ------------------------------------------------------------------------------------------------ TC-PEAK-01
@@ -344,7 +345,7 @@ def _peak_start(r: dict, p: dict) -> tuple:
     me = float(r.get("max_error_rate") or p.get("max_error_rate", 0.001))
     base = sorted((s for s in r.get("steps") or [] if not s.get("repeat")), key=lambda s: s.get("offered_rps") or 0)
     from .load import step_saturation
-    sat = next((s for s in base if step_saturation(s, slo, me, float(p.get("lateness_ms", 5)))[0]), None)
+    sat = next((s for s in base if step_saturation(s, slo, me, lateness_of(p))[0]), None)
     if sat is not None:
         return float(sat["offered_rps"]), "first saturated step %s of the source sweep" % sat["step"]
     if p.get("from_pct") and r.get("capacity_rps"):
@@ -377,7 +378,7 @@ def run_peak(ctx) -> dict:
         t_start = ctx.clock.now_ns()
         rate = est * pct / 100.0
         saturated = False
-        lat = float(p.get("lateness_ms", 5))
+        lat = lateness_of(p)
         k = 0
         while True:
             # D-77: the planned +25% steps, then x1.5 steps until a stop criterion (the system saturated)
@@ -441,6 +442,6 @@ def run_peak(ctx) -> dict:
     order, reading = _flat({k: v for k, v in peaks.items() if v.get("steps") and v["steps"][0]["p99_ms"] <=
                             v["slo_p99_ms"] / 10}, first_only=True)
     return {"status": "ok", "peaks": peaks, "step_order": order, "reading": reading,
-            "lateness_limit_ms": float(p.get("lateness_ms", 5))}
+            "lateness_limit_ms": lateness_of(p)}
 
 

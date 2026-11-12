@@ -115,10 +115,16 @@ def needs_extra_round(per_query_round_medians: dict, cv_limit: float = 0.10, sha
     return {"cv": cvs, "over": over, "extra_round": bool(cvs) and len(over) > share * len(cvs)}
 
 
-def _cap_full_sample(s: dict) -> bool:
-    if "inflight_cap_full" in s:
-        return bool(s["inflight_cap_full"])
-    return bool(s.get("inflight_cap")) and (s.get("max_inflight") or 0) >= s["inflight_cap"]
+CLIENT_CPU_LIMIT = 70.0          # a client this busy is the limit of a step (D-77 verdict, G-06)
+LATENESS_MS_DEFAULT = 5.0        # the scheduling lag limit of an open-loop step (G-06) when the plan names none
+
+
+def cap_full(st: dict) -> bool:
+    """A step's (or one sample's) in-flight cap was full in any driver process: D-76 system backpressure. Read
+    from `inflight_cap_full`, or for records without it from max_inflight against the cap."""
+    if "inflight_cap_full" in st:
+        return bool(st["inflight_cap_full"])
+    return bool(st.get("inflight_cap")) and (st.get("max_inflight") or 0) >= st["inflight_cap"]
 
 
 def merge_samples(samples: list) -> dict:
@@ -141,7 +147,7 @@ def merge_samples(samples: list) -> dict:
             vals = [float(s[k]) for s in ss if isinstance(s.get(k), (int, float)) and not isinstance(s.get(k), bool)]
         if vals:
             out[k] = float(np.median(vals))
-    out["inflight_cap_full"] = sum(_cap_full_sample(s) for s in ss) * 2 > len(ss)
+    out["inflight_cap_full"] = sum(cap_full(s) for s in ss) * 2 > len(ss)
     out["samples"] = len(ss)
     out["sample_p99_ms"] = [s.get("p99_ms") for s in ss]
     return out
@@ -186,7 +192,7 @@ def tool_limited(m: dict, target_ms: float, max_err: float = 0.001) -> bool:
     (b) the cap held fewer requests than a p99 at the target needs: cap < offered rate x target (Little's law),
         so requests waited for a slot before the system could show whether it meets the target.
     Such a step is not a saturation step; a reading it would set is a lower bound."""
-    if not _cap_full_sample(m):
+    if not cap_full(m):
         return False
     if _meets(m, target_ms, max_err):
         return True
@@ -273,7 +279,7 @@ def hold_tool_limit(sat: dict, steps: list, target_ms: float, max_err: float = 0
     if not st:
         return None
     m = merge_samples(st)
-    if not (_cap_full_sample(m) and _meets(m, target_ms, max_err)):
+    if not (cap_full(m) and _meets(m, target_ms, max_err)):
         return None
     out = {k: v for k, v in sat.items() if k != "backpressure"}
     ev = dict(sat.get("backpressure") or {}, note="cap full while within target: tool limit")

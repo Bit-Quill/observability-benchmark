@@ -55,7 +55,7 @@ def _judge(test_type, res, system, sources, ad=None):
     from the stopping step's request records (ad: the attempt folder)."""
     r = copy.deepcopy(res)
     notes = []
-    lim = float(r.get("lateness_limit_ms", 5.0))
+    lim = float(r.get("lateness_limit_ms", saturation.LATENESS_MS_DEFAULT))
     for name, sw in list(saturation._parts(r)):
         if test_type == "hold" and name.startswith("hold ") and not sw.get("skipped"):
             src = sources.get(name[5:])
@@ -64,16 +64,7 @@ def _judge(test_type, res, system, sources, ad=None):
                 notes.append("%s: inherits the re-derived verdict of %s" % (name, name[5:]))
         if not isinstance(sw.get("steps"), list) or not sw.get("steps"):
             continue
-        slo = float(sw.get("slo_p99_ms") or r.get("slo_p99_ms") or 1000)
-        me = float(sw.get("max_error_rate") or r.get("max_error_rate") or 0.001)
-        rs = sw.get("saturation_reading_step") or ((sw.get("reading") or {}).get("best") or {}).get("step")
-        sat = saturation.verdict(sw["steps"], rs, slo, me, lim)
-        inh = sw.get("saturation_inherit")
-        if not sat["saturated"] and sat.get("step_above") is None and isinstance(inh, dict) and inh.get("saturated"):
-            sat = dict(inh, label=inh.get("label", "") + " (from the source sweep)", inherited=True)
-        if not sat["saturated"] and sat.get("step_above") is None and isinstance(sw.get("peak"), dict):
-            sat = saturation.peak_verdict(sw, rs, lim) or sat
-        sat = saturation.hold_window_verdict(sw, sat, lim)
+        sat, rs = saturation.judge_part(sw, r, lim)
         if test_type == "peak" and str((sw.get("ramp") or {}).get("stop") or "").startswith("client limit"):
             from . import driver_pause
             last = sw["steps"][-1]

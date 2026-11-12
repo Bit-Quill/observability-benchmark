@@ -22,8 +22,9 @@ from __future__ import annotations
 import math
 import os
 
+from .stats import CLIENT_CPU_LIMIT, LATENESS_MS_DEFAULT, cap_full
+
 CPU_LIMIT = 90.0                # D-77 (85% in D-75)
-CLIENT_CPU_LIMIT = 70.0
 DISK_UTIL_LIMIT = 90.0
 SEARCH_QUEUE_LIMIT = 100        # OS-OPT search thread pool queue: requests waiting for a search thread
 
@@ -95,12 +96,6 @@ class Telemetry:
         return out
 
 
-def _cap_full(st: dict) -> bool:
-    if "inflight_cap_full" in st:
-        return bool(st["inflight_cap_full"])
-    return bool(st.get("inflight_cap")) and (st.get("max_inflight") or 0) >= st["inflight_cap"]
-
-
 def _bp(st: dict) -> dict:
     """Backpressure evidence of one step (D-76)."""
     return {"note": "cap full: system backpressure", "step": st.get("step"),
@@ -110,7 +105,7 @@ def _bp(st: dict) -> dict:
 
 
 def _client_bad(s: dict, lateness_ms: float) -> bool:
-    return ((s.get("lag_p99_ms") or 0) >= lateness_ms and not _cap_full(s)) or \
+    return ((s.get("lag_p99_ms") or 0) >= lateness_ms and not cap_full(s)) or \
         (s.get("client_cpu_pct") or 0) >= CLIENT_CPU_LIMIT
 
 
@@ -141,7 +136,7 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
     above = merged(above["step"]) if above is not None else None
     if above is None:
         # D-76: the reading step itself had every in-flight slot taken with a healthy client: the system pushed back
-        if cur is not None and _cap_full(cur) and cur["_client_healthy"]:
+        if cur is not None and cap_full(cur) and cur["_client_healthy"]:
             return {"saturated": True, "label": "saturated: backpressure (cap full at the reading step)",
                     "stop_reason": "backpressure", "reading_step": reading_step, "step_above": None,
                     "reading_inflight_cap_hit": True, "backpressure": _bp(cur)}
@@ -164,7 +159,7 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
     # every in-flight slot taken: requests waited for a slot (and timers for a thread) because answers were slow, so
     # the lag is the system's backpressure, not a client limit (a slow system with a full search queue and an idle
     # client looks like this)
-    cap_hit = _cap_full(above)
+    cap_hit = cap_full(above)
     if cap_hit:
         why.append("backpressure")
     client_bad = above["_client_bad"]
@@ -196,7 +191,7 @@ def peak_verdict(sw: dict, reading_step: str | None, lateness_ms: float) -> dict
     last = (sw.get("steps") or [None])[-1]
     if st is None or last is None or st.get("step") != last.get("step"):
         return None
-    cap = _cap_full(st)
+    cap = cap_full(st)
     reason = ", ".join(rp.get("reasons") or []) or str(sw.get("stop"))
     rec = {"reading_step": reading_step, "step_above": None, "stop_reason": reason, "peak_stop_step": st["step"],
            "step_above_inflight_cap_hit": cap}
@@ -220,6 +215,23 @@ def _sweeps(result: dict):
                 yield v
 
 
+def judge_part(sw: dict, result: dict, lateness_ms: float) -> tuple:
+    """(saturation record, reading step) of one sweep-shaped part of `result`: the verdict on its steps, else a
+    hold's inherited source verdict, else the peak's stopping step, then the D-90 hold window rule. Used at run
+    time (annotate) and by the offline re-derivation (rederive_d77)."""
+    slo = float(sw.get("slo_p99_ms") or result.get("slo_p99_ms") or 1000)
+    me = float(sw.get("max_error_rate") or result.get("max_error_rate") or 0.001)
+    rs = sw.get("saturation_reading_step") or ((sw.get("reading") or {}).get("best") or {}).get("step")
+    sat = verdict(sw["steps"], rs, slo, me, lateness_ms)
+    inh = sw.get("saturation_inherit")
+    if not sat["saturated"] and sat.get("step_above") is None and isinstance(inh, dict) and inh.get("saturated"):
+        # a hold sustained at the knee itself: the knee's own evidence (the sweep's step above it) applies
+        sat = dict(inh, label=inh.get("label", "") + " (from the source sweep)", inherited=True)
+    if not sat["saturated"] and sat.get("step_above") is None and isinstance(sw.get("peak"), dict):
+        sat = peak_verdict(sw, rs, lateness_ms) or sat
+    return hold_window_verdict(sw, sat, lateness_ms), rs
+
+
 def annotate(ad: str, system: str, result: dict) -> dict:
     if not isinstance(result, dict) or system not in ("os", "ch"):
         return result
@@ -227,22 +239,12 @@ def annotate(ad: str, system: str, result: dict) -> dict:
     if not parts:
         return result
     tel = Telemetry(ad)
-    lim = float(result.get("lateness_limit_ms", 5.0))
+    lim = float(result.get("lateness_limit_ms", LATENESS_MS_DEFAULT))
     for sw in parts:
         for s in sw["steps"]:
             if s.get("t0_wall") and s.get("t1_wall"):
                 s.update(tel.window(system, s["t0_wall"], s["t1_wall"]))
-        slo = float(sw.get("slo_p99_ms") or result.get("slo_p99_ms") or 1000)
-        me = float(sw.get("max_error_rate") or result.get("max_error_rate") or 0.001)
-        rs = sw.get("saturation_reading_step") or ((sw.get("reading") or {}).get("best") or {}).get("step")
-        sat = verdict(sw["steps"], rs, slo, me, lim)
-        inh = sw.get("saturation_inherit")
-        if not sat["saturated"] and sat.get("step_above") is None and isinstance(inh, dict) and inh.get("saturated"):
-            # a hold sustained at the knee itself: the knee's own evidence (the sweep's step above it) applies
-            sat = dict(inh, label=inh.get("label", "") + " (from the source sweep)", inherited=True)
-        if not sat["saturated"] and sat.get("step_above") is None and isinstance(sw.get("peak"), dict):
-            sat = peak_verdict(sw, rs, lim) or sat
-        sat = hold_window_verdict(sw, sat, lim)
+        sat, _rs = judge_part(sw, result, lim)
         sw["saturation"] = sat
         sw.setdefault("reading", {})["scored"] = bool(sat["saturated"])
         sw["stop_reason"] = sat.get("stop_reason")
@@ -258,7 +260,7 @@ def hold_na(h: dict) -> bool:
     return bool(h.get("na")) or str(h.get("skipped") or "").endswith("has no knee")
 
 
-def hold_window_verdict(sw: dict, sat: dict, lateness_ms: float = 5.0) -> dict:
+def hold_window_verdict(sw: dict, sat: dict, lateness_ms: float = LATENESS_MS_DEFAULT) -> dict:
     """D-90: a hold held below its knee is judged by the step above it (the higher rate it did not sustain). That step
     failed the hold's own rule: a fixed window broke the target or the error limit. Its whole-step p99 can still meet
     the target, so the sweep verdict alone calls the held rate "not saturated". A window of the step above that broke

@@ -12,6 +12,7 @@ import numpy as np
 
 from . import answers
 from .rundir import read_json, read_requests
+from .stats import CLIENT_CPU_LIMIT, LATENESS_MS_DEFAULT, cap_full
 
 # G-16 decides only whether the cold test (TC-SER-03) runs; G-20 leaves queries out of the scored set (D-98)
 NON_BLOCKING = {"G-15", "G-16", "G-20"}
@@ -141,13 +142,6 @@ def _step_records(res: dict) -> dict:
     return out
 
 
-def cap_full(st: dict) -> bool:
-    """The step's in-flight cap was full (any driver process): D-76 system backpressure."""
-    if "inflight_cap_full" in st:
-        return bool(st["inflight_cap_full"])
-    return bool(st.get("inflight_cap")) and (st.get("max_inflight") or 0) >= st["inflight_cap"]
-
-
 HOST_CPU_LIMIT = 95.0       # D-89: a client host this busy delays every thread on it, whoever uses the CPU
 VCPUS = {"c7g.8xlarge": 32, "c7g.4xlarge": 16, "c7g.2xlarge": 8, "c7g.xlarge": 4, "c7g.large": 2,
          "c8g.8xlarge": 32, "m7g.4xlarge": 16, "m7g.large": 2, "r8g.4xlarge": 16}
@@ -222,7 +216,7 @@ def g06(ad, man, run):
     if man.get("type") not in OPEN_LOOP:
         return None
     res = read_json(os.path.join(ad, "result.json"), {}) or {}
-    lim = float(res.get("lateness_limit_ms", 5.0))
+    lim = float(res.get("lateness_limit_ms", LATENESS_MS_DEFAULT))
     reqs = [r for r in _requests(ad) if r["t_sched_ns"] is not None and r["purpose"] != "warmup"]
     upto = scored_steps(res)
     # H-35: requests that one stream schedules at the same time (all panels of a dashboard refresh) are one burst;
@@ -295,7 +289,7 @@ def g06(ad, man, run):
     if host_hot:
         return g("G-06", "fail", "client host CPU p95 %s >= %.0f%% with the ingest senders on it" % (
             {k: round(v, 1) for k, v in host_p95.items()}, HOST_CPU_LIMIT) + bp, "requests.parquet", values=detail)
-    if bad_scored or (cpu is not None and cpu >= 70.0):
+    if bad_scored or (cpu is not None and cpu >= CLIENT_CPU_LIMIT):
         return g("G-06", "fail", "scheduler lag >= %.0f ms in %s or client CPU p95 %s" % (lim, bad_scored, cpu) + bp,
                  "requests.parquet", values=detail)
     if bad_other or cpu is None:
