@@ -29,7 +29,6 @@ from pathlib import Path
 
 from ..util import pct_nearest
 
-SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
 WORKER_PY = "/opt/obench/venv/bin/python"
 LIVE_COPY_S = 20.0
 
@@ -100,7 +99,8 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
     from multiprocessing import get_context
     from ..backends.ppl import os_http
     from ..env import names
-    from .os_bulk import TARGETS, _bulk_file
+    from .os_bulk import _bulk_file
+    from .targets import OS_KEY, shape_of
     o = os_http(env)
     nm = names(env)
     opts = {"progress": out, "deadline": deadline, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024)}
@@ -113,9 +113,7 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
             # D-100: qlogs_tpl takes the same pre-built documents as qlogs (same shape, other index settings)
             ent = entries.get((j[0], rel)) or (entries[("qlogs", rel)] if j[0] == "qlogs_tpl" else entries[(j[0], rel)])
             o_["prebuilt"] = {"entry": ent, "bucket": prebuilt["bucket"], "prefix": prebuilt["prefix"]}
-        work.append((j[1], "qlogs" if j[0] in ("qlogs", "qlogs_tpl") else TARGETS[j[0]][1], nm[TARGETS[j[0]][0]],
-                     o.endpoint,
-                     env["region"], o_))
+        work.append((j[1], shape_of(j[0]), nm[OS_KEY[j[0]]], o.endpoint, env["region"], o_))
     # ProcessPoolExecutor, not multiprocessing.Pool: a loader process that dies (e.g. killed for memory) breaks the
     # executor and is reported, where Pool silently loses the task and waits for it forever
     from concurrent.futures import ProcessPoolExecutor, as_completed

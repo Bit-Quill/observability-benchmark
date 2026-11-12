@@ -9,6 +9,7 @@ from __future__ import annotations
 from .ch_insert import ChLoader
 from .dataset import check_identity, fetch_dataset, files_for
 from .os_bulk import OsLoader
+from .targets import OS_KEY
 
 __all__ = ["ChLoader", "OsLoader", "check_identity", "fetch_dataset", "files_for", "make_loader", "make_stream",
            "storage"]
@@ -33,7 +34,7 @@ def storage(env: dict, system: str, target: str) -> dict:
     nm = names(env)
     if system == "os":
         from ..backends.ppl import os_http
-        idx = nm[{"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs", "qlogs_tpl": "os_qlogs_tpl"}[target]]
+        idx = nm[OS_KEY[target]]
         code, j = os_http(env).json("GET", f"/_cat/indices/{idx}?format=json&bytes=b")
         row = (j or [{}])[0] if isinstance(j, list) else {}
         rows = OsLoader().identity(env, target).get("count")

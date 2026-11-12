@@ -29,10 +29,9 @@ import time
 
 from .. import backends
 from ..context import dataset, files_for
+from ..loaders.targets import DEFAULT_TARGETS, OS_KEY, SIGNAL
 from ..rundir import write_json
 
-SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
-DEFAULT_TARGETS = {"os": ["logs", "spans", "qlogs"], "ch": ["logs", "spans"]}
 
 
 QUERYABLE_POLL_S = 1.0
@@ -111,7 +110,7 @@ def _want(ds: dict, target: str):
 
 def _os_index(env, target):
     from ..env import names
-    return names(env)[{"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs", "qlogs_tpl": "os_qlogs_tpl"}[target]]
+    return names(env)[OS_KEY[target]]
 
 
 def counts_reader(env: dict, system: str):
@@ -261,10 +260,9 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     recs = multi._records(out_dir, system)
     from ..env import names
     nm = names(env)
-    key = {"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs", "qlogs_tpl": "os_qlogs_tpl"}
     per = {}
     for t in targets:
-        mine = [r for r in recs if (r.get("index") == nm[key[t]] if system == "os" else r.get("target") == t)]
+        mine = [r for r in recs if (r.get("index") == nm[OS_KEY[t]] if system == "os" else r.get("target") == t)]
         end = max([r["t"] for r in mine] or [t0])
         if system == "os":
             rows = sum(r["docs"] - r.get("items_429", 0) - r.get("items_err", 0) for r in mine if r.get("code") == 200)
@@ -334,10 +332,9 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
         dropped = []
     ls = env.get("loader") or {}
     if getattr(ctx, "live", None) is not None:
-        from ..context import files_for as _ff
         from ..loaders.multi import rows_by_file
         rb = rows_by_file(ds)
-        ctx.live.load(sum(rb.get(f, 0) for t in targets for f in _ff(ds, SIGNAL[t])), os.path.join(ctx.ad, "load"))
+        ctx.live.load(sum(rb.get(f, 0) for t in targets for f in files_for(ds, SIGNAL[t])), os.path.join(ctx.ad, "load"))
     groups = []
     if ls.get("concurrent_targets") and env.get("kind") != "fake":
         # D-51: the scored group first (records under load/), then the unscored group (records under load/group2/);

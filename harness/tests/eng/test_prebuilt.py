@@ -75,3 +75,13 @@ def test_loader_posts_prebuilt_bodies_to_the_index(tmp_path, monkeypatch):
     assert all(path.startswith("/obench-logs-r1/_bulk?filter_path=") for path, _ in sent)
     assert len(sent) == len(e["bodies"]) + 1
     assert sent[1][1].count(b"\n") == 2                               # the re-sent item only
+
+
+def test_target_tables_agree_with_the_loaders():
+    from obench import sweep
+    from obench.drivers import ingest
+    from obench.loaders import os_bulk, targets
+    for t, (key, sig, _tmpl) in os_bulk.TARGETS.items():
+        assert targets.OS_KEY[t] == key and targets.SIGNAL[t] == sig
+        assert targets.shape_of(t) == ("qlogs" if t in ("qlogs", "qlogs_tpl") else sig)
+    assert ingest.DEFAULT_TARGETS == sweep.TARGETS == {"os": ["logs", "spans", "qlogs"], "ch": ["logs", "spans"]}

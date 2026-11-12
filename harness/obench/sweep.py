@@ -26,10 +26,10 @@ from pathlib import Path
 
 from .context import dataset, files_for, targets_for
 from .loaders import multi
+from .loaders.targets import DEFAULT_TARGETS, SIGNAL
 from .util import iso
 
-TARGETS = {"os": ["logs", "spans", "qlogs"], "ch": ["logs", "spans"]}
-SIGNAL = {"logs": "logs", "qlogs": "logs", "spans": "spans"}
+TARGETS = DEFAULT_TARGETS             # the loader sweep loads the default targets (qlogs_tpl is not swept)
 CPU_LIMIT = 70.0
 POOL_KEYS = ("write", "s3", "transfer", "remote", "refresh", "merge", "flush", "translog", "upload", "download")
 
