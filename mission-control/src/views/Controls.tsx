@@ -10,7 +10,7 @@ import Button from "@cloudscape-design/components/button";
 import SpaceBetween from "@cloudscape-design/components/space-between";
 import Input from "@cloudscape-design/components/input";
 import Select from "@cloudscape-design/components/select";
-import { Doc, utc, van } from "../data";
+import { Doc, legacyActions, utc, van } from "../data";
 
 export type Cmd = { action: string; target: string; params: Doc; label: string };
 type Sent = { nonce: string; action: string; target: string; at: number; error?: string };
@@ -27,9 +27,10 @@ const DESC: Record<string, string> = {
 };
 const LABEL: Record<string, string> = { "start-campaign": "Start run", "run-test": "Run test", stop: "Stop", restart: "Restart", hold: "Hold", release: "Release" };
 
-// The commands the job accepts now, as the publisher derives them from the engine's rules (obench.campaign.vocab).
+// The commands the job accepts now, as the publisher derives them from the engine's rules (obench.campaign.vocab);
+// the client-side rules for a campaign.json of an older publisher without them.
 export function actionsFor(j: Doc, cid: string): Cmd[] {
-  return ((j.actions || []) as string[]).filter((a) => LABEL[a]).map((a) => ({
+  return ((j.actions ?? legacyActions(j)) as string[]).filter((a) => LABEL[a]).map((a) => ({
     action: a, target: a === "start-campaign" ? cid : j.id,
     params: a === "hold" ? { reason: "held from Mission Control" } : {}, label: LABEL[a],
   }));

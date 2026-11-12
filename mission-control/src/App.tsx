@@ -6,7 +6,7 @@ import { applyDensity, Density } from "@cloudscape-design/global-styles";
 import AppLayout from "@cloudscape-design/components/app-layout";
 import SplitPanel from "@cloudscape-design/components/split-panel";
 import Popover from "@cloudscape-design/components/popover";
-import { ago, campaignFromUrl, Doc, num, setCampaignInUrl, staleSince, toDate, useDoc, utc, van } from "./data";
+import { ago, campaignFromUrl, Doc, finalStatuses, jobRunId, num, runIdFrom, setCampaignInUrl, staleSince, stoppedPhases, toDate, useDoc, utc, van } from "./data";
 import { Panel, Sel } from "./views/Panel";
 import { Gantt } from "./views/Gantt";
 import { columns, Matrix } from "./views/Matrix";
@@ -39,7 +39,7 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
   const cpT = toDate(cp.eta_utc)?.getTime();
   const counts: Record<string, number> = {};
   for (const j of jobs) {
-    const k = j.history_label ? "history" : j.phase === "done" ? "done" : j.phase === "pending" ? "pending" : j.phase === "held" ? "held" : j.recovery && ["recovering", "unknown"].includes(j.recovery.state) ? "recovering" : (c.vocab?.stopped || []).includes(j.phase) ? "halted" : "running";
+    const k = j.history_label ? "history" : j.phase === "done" ? "done" : j.phase === "pending" ? "pending" : j.phase === "held" ? "held" : j.recovery && ["recovering", "unknown"].includes(j.recovery.state) ? "recovering" : stoppedPhases(c).includes(j.phase) ? "halted" : "running";
     counts[k] = (counts[k] || 0) + 1;
   }
   const rate = (c.stacks || []).filter((s: Doc) => !s.down).reduce((a: number, s: Doc) => a + (s.usd_per_h || 0), 0);
@@ -211,7 +211,8 @@ function Runs({ c, runSel, setRunSel, onReport }: { c: Doc | null; runSel: numbe
   if (!j) return null;
   const prev: Doc[] = j.previous_runs || [];
   const reps = Object.entries((j.reports || {}) as Doc);
-  const selRun = runSel > 0 ? prev[runSel - 1]?.run_id : j.run_id;     // run ids as the publisher names them
+  // run ids as the publisher names them (from the start time for an older publisher)
+  const selRun = runSel > 0 ? (prev[runSel - 1]?.run_id ?? runIdFrom(prev[runSel - 1]?.started)) : jobRunId(j);
   const has = (c?.report_runs || []).some((r: Doc) => r.run === selRun);
   return (
     <div className="runsel">
@@ -293,7 +294,7 @@ export default function App() {
     const tiers = new Set<string>();
     for (const c of cols) for (const s of Object.values((c.run?.unit_status || {}) as Doc)) {
       n++;
-      if ((camp.data?.vocab?.final || []).includes(s.status)) d++;    // the engine's final statuses
+      if (finalStatuses(camp.data).includes(s.status)) d++;    // the engine's final statuses
       if (s.status === "running" && c.run?.tier) tiers.add(c.run.tier);
     }
     return n ? `units ${d}/${n} (OS + CH)${tiers.size ? ", running " + [...tiers].sort().join("+") : ""}` : "";
@@ -327,9 +328,9 @@ export default function App() {
           {camp.error && !camp.data && <div className="bad">campaign data not available: {camp.error}</div>}
           <div className="sec">Jobs (phases so far, dashed = remaining estimate, blue line = now; click a row)</div>
           <Gantt jobs={camp.data?.jobs || []} now={now} onPick={pick}
-            onReport={(j, p) => { setRep({ run: j.run_id, tier: p.tier, group: String(p.id).toLowerCase() }); setView("report"); }}
-            reportable={(j, p) => !!p.conductor?.ended && (camp.data?.report_runs || []).some((r: Doc) => r.run === j.run_id && r.tiers?.[p.tier])}
-            stopped={camp.data?.vocab?.stopped || []} path={camp.data?.campaign_eta?.path || []}
+            onReport={(j, p) => { setRep({ run: jobRunId(j) || "", tier: p.tier, group: String(p.id).toLowerCase() }); setView("report"); }}
+            reportable={(j, p) => !!p.conductor?.ended && (camp.data?.report_runs || []).some((r: Doc) => r.run === jobRunId(j) && r.tiers?.[p.tier])}
+            stopped={stoppedPhases(camp.data)} path={camp.data?.campaign_eta?.path || []}
             reportStatus={camp.data?.report_status} />
           <div className="sec">
             {view === "report" ? "Run report (sandboxed: its scripts cannot reach the dashboard)" : "Tests x jobs (click a cell for the unit, a test name for its explanation)"}

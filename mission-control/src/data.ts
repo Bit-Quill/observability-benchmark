@@ -24,6 +24,38 @@ const VAN = "America/Vancouver";
 
 export type Doc = Record<string, any>;
 
+// A campaign.json of an older publisher has no `vocab`, `jobs[].actions` or `run_id`: the dashboard then uses the
+// client-side rules it had before those were published. The published values decide whenever they are present.
+export const LEGACY_STOPPED = ["halted", "rejected", "failed_deploy", "teardown_unverified"];
+export const LEGACY_FINAL = ["done", "invalid", "failed", "skipped", "stopped"];
+export function stoppedPhases(c: Doc | null | undefined): string[] {
+  return (c?.vocab?.stopped as string[] | undefined) || LEGACY_STOPPED;
+}
+export function finalStatuses(c: Doc | null | undefined): string[] {
+  return (c?.vocab?.final as string[] | undefined) || LEGACY_FINAL;
+}
+// a run's id from its start time, the rule of the publisher (vocab.run_id)
+export function runIdFrom(started: string | null | undefined): string | null {
+  return started ? "run-" + String(started).replace(/[-:]/g, "").slice(0, 15) : null;
+}
+export function jobRunId(j: Doc): string | null {
+  return j.run_id ?? runIdFrom(j.run_started);
+}
+// the commands a job accepted under the client-side rules (teardown is no longer a command)
+export function legacyActions(j: Doc): string[] {
+  const a: string[] = [];
+  if (j.kind === "quick") {
+    if (["done", "pending"].includes(j.phase) || j.held) a.push("start-campaign");
+    a.push("run-test");
+    if (j.phase === "running") a.push("stop");
+  } else if (["round", "tuned_round", "repro", "tune"].includes(j.kind)) {
+    if (j.phase === "running") a.push("stop");
+    if (["running", "halted"].includes(j.phase)) a.push("restart");
+  }
+  a.push(j.held || j.phase === "held" ? "release" : "hold");
+  return a;
+}
+
 export function useDoc(name: string | null): { data: Doc | null; error: string | null; fetchedAt: number | null } {
   const [data, setData] = useState<Doc | null>(null);
   const [error, setError] = useState<string | null>(null);
