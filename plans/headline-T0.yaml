@@ -76,7 +76,7 @@ defaults:                       # per executor type; a test's params override th
   serial: {timeout_s: 60, warmup: 10, min_iter: 5, max_iter: 20, max_s: 120, shuffle: true}
   # D-95: each mix is scored at its planned target (mixes.yaml: M-SRE 1 s, M-APM, M-MIX and M-Q 2 s); every sweep
   # also brackets the knees at 1, 5 and 10 s. D-96: a step's in-flight cap is at least ceil(rate x 10 s), never under
-  # `workers`; one driver process carries at most `per_proc_inflight` within G-06 (obench.experiments.inflight).
+  # `workers`; one driver process carries at most `per_proc_inflight` within G-06 (obench.qualify.inflight).
   sweep: {timeout_s: 30, warmup_s: 60, measure_s: 180, steps_pct: [10, 25, 40, 55, 70, 85, 100, 120, 150],
           knee_repeats: 3, workers: 256, capacity: {from: TC-SER-01, workers: 64}, max_error_rate: 0.001,
           lateness_ms: 5, bracket_targets_ms: [1000, 5000, 10000], inflight_target_ms: 10000,

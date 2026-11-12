@@ -397,7 +397,6 @@ sequenceDiagram
 |---|---|---|---|---|---|---|
 | `headline` | 3 × `or2.4xlarge.search` | 3 × `m7g.large.search` | 3 × `r8g.4xlarge` | 2 × `c7g.8xlarge` | 1,000 GB · 6,000 IOPS · 500 MiB/s | scored rounds, tuning, reproduction |
 | `smoke` | 3 × `or2.xlarge.search` | 3 × `m7g.large.search` | 3 × `r8g.xlarge` | 2 × `c7g.2xlarge` | 100 GB · 3,000 IOPS · 125 MiB/s | quick mode on fresh stacks, tier S smoke |
-| `exp` | 3 × `or2.xlarge.search` | 3 × `m7g.large.search` | 3 × `r8g.large` | 1 × `c7g.4xlarge` | 100 GB · 3,000 IOPS · 125 MiB/s | load experiments on tier S |
 | `dev` | 3 × `or2.large.search`, 1 replica | none | 3 × `r8g.large` | 1 × `c7g.2xlarge` | 60 GB · 3,000 IOPS · 125 MiB/s | end-to-end and reboot-cycle checks |
 
 Results from the smaller topologies are functional checks only. They are never compared with the `headline` results.
