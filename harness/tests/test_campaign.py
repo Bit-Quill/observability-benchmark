@@ -20,7 +20,7 @@ SPEC_LIVE = ROOT / "campaigns" / "headline-v1.yaml"
 
 def _full_scope_spec() -> Path:
     """The headline spec with the T0 rounds at their full scope (headline-T0 plus the post-plan): the engine tests
-    exercise every phase; the live spec runs the reduced M-core plan (D-78), checked in test_d77_saturation."""
+    exercise every phase; the live spec runs the reduced M-core plan (D-78), checked in test_saturation."""
     import re
     import tempfile
     txt = SPEC_LIVE.read_text()

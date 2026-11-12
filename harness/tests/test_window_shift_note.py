@@ -8,7 +8,7 @@ from obench.report import notes, readings
 from obench.report.campaign import build_campaign
 
 from test_campaign_tests import campaign
-from test_d93_readings import _unit, _units, run  # noqa: F401  (pytest fixture)
+from test_readings import _unit, _units, run  # noqa: F401  (pytest fixture)
 
 OPEN_LOOP = ("sweep", "hold", "peak", "dashboard")
 
