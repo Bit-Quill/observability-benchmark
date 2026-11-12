@@ -159,46 +159,78 @@ class Conductor:
             name = name.replace(".json", "-%s.json" % system)
         write_json(os.path.join(ad, name), ev)
 
+    def _supersedes(self, unit: str):
+        """D-79/D-80: a post-plan unit that the round (or an earlier post-plan of it) ran too supersedes those
+        attempts (kept there and in the archive, labelled here). -> the record for the attempt, or None."""
+        rf = self.env.get("results_from")
+        if not (rf and os.path.isdir(rf)):
+            return None
+        root, name = os.path.dirname(rf.rstrip("/")), os.path.basename(rf.rstrip("/"))
+        sup = []
+        for d in [name] + sorted(x for x in os.listdir(root) if x.startswith(name + "-tp") and x != self.run.id):
+            src = RunDir(root, d)
+            if os.path.exists(src.p(unit, "manifest.json")):
+                prev = [a.get("attempt") for a in src.attempts(unit)]
+                if prev:
+                    sup.append({"run": src.id, "unit": unit, "attempts": prev, "label": "superseded"})
+        if not sup:
+            return None
+        return sup[0] if len(sup) == 1 else {"runs": sup, "label": "superseded"}
+
+    def _requests(self, client, ad: str) -> Requests:
+        return Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
+                        spill_rows=int(self.env.get("spill_rows", 100_000)))
+
+    def _unit_ctx(self, step, system, unit, ad, env, client, rq, live, stop=None) -> UnitCtx:
+        return UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system, unit=unit,
+                       ad=ad, clock=env["_clock"], rq=rq, client=client, live=live, stop=stop)
+
     def run_unit(self, step, system: str, unit: str) -> dict:
         env = self.lane_env("both" if system == "both" else system, step.round)
         client = client_for(self.env, step.round, system) if system != "both" else None
         info = {"test": step.test.id, "round": step.round, "system": system, "client": client, "prereq": step.prereq}
-        rf = self.env.get("results_from")
-        if rf and os.path.isdir(rf):
-            # D-79/D-80: a post-plan unit that the round (or an earlier post-plan of it) ran too supersedes those
-            # attempts (kept there and in the archive, labelled here)
-            root, name = os.path.dirname(rf.rstrip("/")), os.path.basename(rf.rstrip("/"))
-            sup = []
-            for d in [name] + sorted(x for x in os.listdir(root) if x.startswith(name + "-tp") and x != self.run.id):
-                src = RunDir(root, d)
-                if os.path.exists(src.p(unit, "manifest.json")):
-                    prev = [a.get("attempt") for a in src.attempts(unit)]
-                    if prev:
-                        sup.append({"run": src.id, "unit": unit, "attempts": prev, "label": "superseded"})
-            if sup:
-                info["supersedes"] = sup[0] if len(sup) == 1 else {"runs": sup, "label": "superseded"}
+        sup = self._supersedes(unit)
+        if sup:
+            info["supersedes"] = sup
         ad = self.run.new_attempt(unit, info)
         budget, limit = self.unit_budget(step)
         with self.lock:
             self.running[unit] = {"started": now_iso(), "t0": time.time(), "budget_s": budget, "step": step.key,
                                   "rq": None}
         clk = env["_clock"]
-        systems = ["os", "ch"] if system == "both" else [system]
         man = {"unit": unit, "test": step.test.id, "type": step.test.type, "phase": step.test.phase,
                "round": step.round, "system": system, "client": client, "step": step.key, "prereq": step.prereq,
                "queries": step.queries, "params": step.test.params, "targets": env["targets"],
                "t_start_ns": clk.now_ns(), "wall_start_ns": int(clk.wall_s() * 1e9), "started": now_iso()}
         write_json(os.path.join(ad, "manifest.json"), man)
         self.run.event("unit_start", unit=unit, attempt_dir=ad)
-        rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
-                      spill_rows=int(self.env.get("spill_rows", 100_000)))
+        rq = self._requests(client, ad)
         live = UnitLive(rq, clk, ad)
-        result, status, err = {}, "done", None
         host = remote.remote_host(self.env, client) if system != "both" else None
         stop = threading.Event()             # set by bounded() when the unit runs over its budget
         env["_stop"] = stop
         with self.lock:
             self.running[unit].update(live=live, remote_host=host, ad=ad)
+        result, status, err = self._execute_unit(step, system, unit, env, ad, man, client, rq, live, host, stop,
+                                                 budget, limit)
+        if step.test.type == "ingest" and status == "done" and isinstance(result, dict):
+            self._settle(env, system, ad, result)
+        status, err, blocking, rs, sat_fail, knee_fail = self._classify(step, system, ad, man, result, status, err)
+        self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs,
+                                **({"saturation_failed": True} if sat_fail else {}),
+                                **({"knee_failed": True} if knee_fail else {}))
+        with self.lock:
+            self.running.pop(unit, None)
+        self.run.event("unit_end", unit=unit, status=status, gates_failed=blocking)
+        return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err,
+                "saturation_failed": bool(sat_fail), "knee_failed": knee_fail}
+
+    def _execute_unit(self, step, system, unit, env, ad, man, client, rq, live, host, stop, budget, limit) -> tuple:
+        """Hooks before (and G-19), telemetry, the executor here or on the unit's client, then telemetry stop, hooks
+        after, requests.parquet, the D-75 annotation, manifest.json and result.json. -> (result, status, error)."""
+        clk = env["_clock"]
+        systems = ["os", "ch"] if system == "both" else [system]
+        result, status, err = {}, "done", None
         remote_n = 0
         tels = []
         try:
@@ -223,8 +255,7 @@ class Conductor:
                 if out.get("failed"):
                     status, err = "failed", result.get("error")
             else:
-                ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system,
-                              unit=unit, ad=ad, clock=clk, rq=rq, client=client, live=live, stop=stop)
+                ctx = self._unit_ctx(step, system, unit, ad, env, client, rq, live, stop)
                 with self.lock:
                     self.running[unit]["rq"] = rq
                 result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget, stop)
@@ -254,17 +285,25 @@ class Conductor:
                        requests=remote_n if host else rq.n_rows)
             write_json(os.path.join(ad, "manifest.json"), man)
             write_json(os.path.join(ad, "result.json"), result)
-        if step.test.type == "ingest" and status == "done" and isinstance(result, dict):
-            # time to settled: watched in the background while the next unit's G-04 waits for merges (never blocks)
-            from .drivers.ingest import start_settle_watch
-            try:
-                th = start_settle_watch(env, system, ad, result)
-            except Exception as e:  # noqa: BLE001  the unit stands; the reading is missing
-                th = None
-                result["settle_watch_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
-                write_json(os.path.join(ad, "result.json"), result)
-            if th is not None:
-                self.settle_watchers.append(th)
+        return result, status, err
+
+    def _settle(self, env, system, ad, result) -> None:
+        """Time to settled of a load unit: watched in the background while the next unit's G-04 waits for merges
+        (never blocks); joined by join_watchers."""
+        from .drivers.ingest import start_settle_watch
+        try:
+            th = start_settle_watch(env, system, ad, result)
+        except Exception as e:  # noqa: BLE001  the unit stands; the reading is missing
+            th = None
+            result["settle_watch_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
+            write_json(os.path.join(ad, "result.json"), result)
+        if th is not None:
+            self.settle_watchers.append(th)
+
+    def _classify(self, step, system, ad, man, result, status, err) -> tuple:
+        """Gates (gates.json), then the unit's status: skipped, invalid (a result status or a blocking gate), failed
+        by D-77 (not saturated), and whether it is a knee search without a knee (H-32).
+        -> (status, error, blocking gates, result status, D-77 reasons, knee failed)."""
         gl = gates_mod.evaluate(ad, man, self.run.state())
         write_json(os.path.join(ad, "gates.json"), gl)
         blocking = gates_mod.blocking_failures(gl)
@@ -285,26 +324,17 @@ class Conductor:
         # the target) is the test's result, recorded and reported like a D-77 failure, not an infrastructure fault
         knee_fail = bool(status == "invalid" and rs == "fail" and not blocking and isinstance(result, dict)
                          and knee_search_failed(result))
-        self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs,
-                                **({"saturation_failed": True} if sat_fail else {}),
-                                **({"knee_failed": True} if knee_fail else {}))
-        with self.lock:
-            self.running.pop(unit, None)
-        self.run.event("unit_end", unit=unit, status=status, gates_failed=blocking)
-        return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err,
-                "saturation_failed": bool(sat_fail), "knee_failed": knee_fail}
+        return status, err, blocking, rs, sat_fail, knee_fail
 
     def execute_here(self, step, system: str, unit: str, ad: str) -> dict:
         """Executor part of a unit, run on this host for a conductor on another host (obench.remote)."""
         env = self.lane_env(system, step.round)
         client = client_for(self.env, step.round, system)
-        rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
-                      spill_rows=int(self.env.get("spill_rows", 100_000)))
+        rq = self._requests(client, ad)
         failed = False
         live = UnitLive(rq, env["_clock"], ad)
         try:
-            ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system, unit=unit,
-                          ad=ad, clock=env["_clock"], rq=rq, client=client, live=live)
+            ctx = self._unit_ctx(step, system, unit, ad, env, client, rq, live)
             with LiveWriter(live, os.path.join(ad, "live.json")):      # read by the conductor's progress writer
                 result = get_executor(step.test.type)(ctx) or {}
         except Exception as e:  # noqa: BLE001
@@ -408,9 +438,7 @@ class Conductor:
             self.run.event("step_start", step=rec["key"], state=st["state"])
             res = self.run_step(step)
             rec.update(units_result=res, ended=now_iso())
-            statuses = {r["status"] for r in res}
-            rec["status"] = "done" if statuses <= {"done"} else ("skipped" if statuses <= {"skipped", "done"}
-                                                                  else "invalid")
+            rec["status"] = step_status(r["status"] for r in res)
             # a D-77 failure (a throughput test that did not saturate the system) is a result of the test, recorded
             # and reported; it does not count toward the halt rule, which stops a run for infrastructure faults,
             # unless a blocking gate of the unit failed too (is_test_result)
@@ -472,6 +500,13 @@ def is_test_result(att: dict) -> bool:
     failed. A blocking gate failure (G-04, G-06, G-07, G-10, ...) is a fault of the run even when the unit also
     failed D-77, so the halt rule counts it."""
     return bool((att.get("saturation_failed") or att.get("knee_failed")) and not att.get("gates_failed"))
+
+
+def step_status(unit_statuses) -> str:
+    """A step's status from its units' statuses: done when all are done, skipped when the rest are skipped,
+    else invalid."""
+    s = set(unit_statuses)
+    return "done" if s <= {"done"} else ("skipped" if s <= {"skipped", "done"} else "invalid")
 
 
 def recount(run, st: dict) -> None:
@@ -669,10 +704,8 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
                                                      **({"reason": str(reason)[:300]} if reason else {})})
                 res = [x for x in (rec.get("units_result") or []) if x.get("unit") != unit] + [r]
                 rec["units_result"] = res
-                sts = {x["status"] for x in res}
                 if len(res) >= len(rec.get("units", [])):
-                    rec["status"] = "done" if sts <= {"done"} else ("skipped" if sts <= {"skipped", "done"} else
-                                                                    "invalid")
+                    rec["status"] = step_status(x["status"] for x in res)
         if st.get("steps"):
             recount(rd, st)                 # the halt counter and not_counted follow the new attempt
         rd.save_state(st)
