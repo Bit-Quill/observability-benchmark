@@ -350,3 +350,53 @@ def test_suite_q_layout_note_links_its_explanation():
     assert 'href="#ex-layout-Q"' in html
     app = ex.appendix()
     assert "Suite Q layouts" in app and "obench-qlogs" in app and "low_cardinality" in app
+
+
+def _slow_settle_watch(env, system, ad, result):
+    def go():
+        time.sleep(0.5)
+        json.dump({"targets": {"logs": {"settled": True}}}, open(os.path.join(ad, "settle.json"), "w"))
+    th = threading.Thread(target=go, daemon=True)
+    th.start()
+    return th
+
+
+def test_rerun_waits_for_the_settle_watch_and_keeps_its_error(tmp_path, monkeypatch):
+    from obench import catalog, cli, conductor
+    from obench.backends import fake
+    from obench.rundir import RunDir, read_json
+    from obench.select import Selection
+    runs = str(tmp_path)
+    cat = catalog.load()
+    plan, _ = cli.load_plan(os.path.join(catalog.REPO_ROOT, "plans", "smoke-S.yaml"), cat)
+    conductor.run(plan, cat, fake.fake_env(), Selection.from_args(only="TC-ING-01", query="S1", system="os"), runs,
+                  run_id="st1", report=False)
+    rd = RunDir(runs, "st1")
+    monkeypatch.setattr(ingest, "start_settle_watch", _slow_settle_watch)
+    assert conductor.rerun(runs, "st1", "r1-TC-ING-01-os")["status"] == "done"
+    ad = rd.attempt_dir("r1-TC-ING-01-os")
+    assert ad.endswith("a2") and os.path.exists(os.path.join(ad, "settle.json"))      # written before rerun returned
+
+    def boom(*a):
+        raise RuntimeError("no reader")
+    monkeypatch.setattr(ingest, "start_settle_watch", boom)
+    conductor.rerun(runs, "st1", "r1-TC-ING-01-os")
+    res = read_json(os.path.join(rd.attempt_dir("r1-TC-ING-01-os"), "result.json"))
+    assert res["settle_watch_error"] == "RuntimeError: no reader"
+
+
+def test_a_halted_run_waits_for_the_settle_watch(tmp_path):
+    from obench import conductor
+    from obench.rundir import RunDir
+    rd = RunDir(str(tmp_path), "h")
+    os.makedirs(rd.p("u", "a1"))
+    c = conductor.Conductor(SimpleNamespace(doc={}, halt_failed_units=1, name="p"), None, {}, rd, None)
+    rd.save_state({"run_id": "h", "state": "loading", "failed_units": 0, "archive": {},
+                   "steps": [{"key": "s1", "units": [], "status": "pending"}]})
+
+    def step_run(s):
+        c.settle_watchers.append(_slow_settle_watch({}, "os", rd.p("u", "a1"), {}))
+        return [{"unit": "u", "status": "failed", "gates_failed": [], "result_status": "error"}]
+    c.run_step = step_run
+    st = c.execute([SimpleNamespace(key="s1", test=SimpleNamespace(type="ingest", phase="load"))], resume=True)
+    assert st["state"] == "halted" and os.path.exists(rd.p("u", "a1", "settle.json"))
