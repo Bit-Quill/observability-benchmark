@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: Apache-2.0
+"""G-19 (D-88): the CH text index check before timed full-text queries, on synthetic EXPLAIN output."""
+import os
+from types import SimpleNamespace
+
+import pytest
+
+from obench import catalog, gates, textidx
+from obench.backends import fake
+from obench.backends.base import Result
+
+USED = """Expression
+  Filter
+    Filter column: and(Timestamp >= '2026-01-07 23:00:00', __text_index_idx_lower_body_hasToken_0a1b2c)
+    ReadFromMergeTree (db.otel_logs_local)
+      Indexes:
+        Skip
+          Name: idx_lower_body
+          Description: text GRANULARITY 100000000
+          Condition: (mode: All; tokens: ["obterm01"])
+          Parts: 1/7
+          Granules: 3/1222"""
+# the index is listed but answers nothing: the predicate stays a full scan (ILIKE without the dictionary scan)
+LISTED_ONLY = """Expression
+  Filter
+    Filter column: and(Timestamp >= '2026-01-07 23:00:00', Body ILIKE '%frag01%')
+    ReadFromMergeTree (db.otel_logs_local)
+      Indexes:
+        Skip
+          Name: idx_lower_body
+          Condition: (mode: All; tokens: [])
+          Granules: 1222/1222"""
+
+
+class Stub:
+    def __init__(self, plan_for):
+        self.plan_for, self.seen = plan_for, []
+
+    def explain(self, text, options=""):
+        self.seen.append((options, text))
+        plan = self.plan_for(text)
+        return Result(status="ok", t_start_ns=0, t_end_ns=1, columns=["explain"], rows=[[x] for x in plan.split("\n")],
+                      n_rows=plan.count("\n") + 1, n_bytes=len(plan), http_status=200)
+
+
+@pytest.fixture(scope="module")
+def cat():
+    return catalog.load()
+
+
+@pytest.fixture(scope="module")
+def rc(cat):
+    from obench import context, render
+    env = fake.fake_env()
+    return render.RenderContext(cat.params, context.pools(env, cat.params, "S"), context.targets_for(env, 1, run_id="t1"))
+
+
+def test_markers():
+    assert textidx.uses_index(USED) and not textidx.uses_index(LISTED_ONLY) and not textidx.uses_index("")
+
+
+def test_catalog_full_text_queries_filter_on_the_index_expression(cat):
+    ft = sorted(q for q in cat.ids() if textidx.is_fulltext(cat.get(q).text("ch", "chsql")))
+    assert ft == ["L6", "QA2", "QB10", "QB15", "QB3", "S12", "S3", "S4"]
+    for q in cat.ids():
+        t = cat.get(q).text("ch", "chsql") or ""
+        assert "hasTokenCaseInsensitive" not in t and "Body ILIKE" not in t, q
+        if "positionCaseInsensitive(Body" in t:
+            assert q == "QA11", q            # inside countIf over the whole window: no index can narrow it
+
+
+def test_check_passes_for_every_pool_value_and_explains_the_local_table(cat, rc):
+    be = Stub(lambda text: USED)
+    doc = textidx.check(be, cat, ["S1", "S3", "S4", "L7"], rc)
+    assert doc["status"] == "pass"
+    assert {r["query"] for r in doc["checked"]} == {"S3", "S4"}             # S1 and L7 have no lower(Body) predicate
+    terms = {r["literals"]["term"] for r in doc["checked"] if r["query"] == "S3"}
+    assert len(terms) == len(rc.pools.lists("term")["hot"]) + 2             # rotation plus first-run and cold values
+    assert all(o == "indexes = 1" and "otel_logs_local" in t and "FROM otel_logs " not in t for o, t in be.seen)
+
+
+def test_check_fails_naming_query_and_literal(cat, rc):
+    be = Stub(lambda text: LISTED_ONLY if "LIKE" in text else USED)
+    doc = textidx.check(be, cat, ["S3", "L6"], rc)
+    assert doc["status"] == "fail" and doc["detail"].startswith("text index idx_lower_body not used: L6 {'frag': ")
+    assert all(r["used"] for r in doc["checked"] if r["query"] == "S3")
+
+
+def test_require_raises_and_writes_evidence_g19_fails(cat, tmp_path):
+    env = dict(fake.fake_env(), fake={"text_index_unused": True})
+    step = SimpleNamespace(test=SimpleNamespace(type="serial"), queries=["S1", "S3"])
+    plan = SimpleNamespace(tier="S")
+    with pytest.raises(textidx.TextIndexNotUsed, match=r"G-19 \(D-88\): text index idx_lower_body not used: S3"):
+        textidx.require(env, plan, cat, step, 1, str(tmp_path))
+    g = [r for r in gates.evaluate(str(tmp_path), {"type": "serial"}) if r["gate"] == "G-19"]
+    assert g and g[0]["status"] == "fail" and g[0]["blocking"]
+    # the fake's default plan reads the index; untimed units and units without full-text queries are not checked
+    assert textidx.require(fake.fake_env(), plan, cat, step, 1, str(tmp_path / "ok"))["status"] == "pass"
+    assert textidx.require(env, plan, cat, SimpleNamespace(test=SimpleNamespace(type="validate"), queries=["S3"]), 1,
+                           str(tmp_path / "v")) is None
+    assert textidx.require(env, plan, cat, SimpleNamespace(test=SimpleNamespace(type="serial"), queries=["S1"]), 1,
+                           str(tmp_path / "n")) is None
+    assert not os.path.exists(tmp_path / "n" / textidx.FILE)

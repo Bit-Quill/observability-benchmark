@@ -1,0 +1,654 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Conductor: the run state machine of docs/design.md section 3 over the steps of a plan.
+
+States: preflight -> qualifying -> compat -> loading -> validating -> measuring (-> loading for the next round)
+-> reporting -> archived (or reported when no archive is configured). Stops: qual_failed, compat_blocked,
+blocked_answers, halted (STOP file, two failed units, a failed G-01 = version or service update). `--resume`
+continues a halted run from its first unfinished step; a stopped step's units are run again as new attempts.
+
+Every unit: new attempt directory, hooks before (G-01, G-14, G-04, G-08, G-05 as configured), telemetry, executor,
+hooks after (G-04, G-08), requests.parquet, result.json, gates.json. Every step: archive hook when configured."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shlex
+import subprocess
+import threading
+import time
+import traceback
+
+from . import backends, clock as clockmod, gates as gates_mod, remote, saturation, textidx
+from .context import dataset, targets_for
+from .report import chlayout
+from .drivers import get as get_executor
+from .drivers.common import UnitCtx
+from .rundir import RunDir, Requests, now_iso, read_json, write_json
+from .select import Selection, build_steps, client_for
+from .unitlive import LiveWriter, UnitLive
+
+STATE_OF_PHASE = {"qualify": "qualifying", "compat": "compat", "pre_load": "loading", "load": "loading",
+                  "validate": "validating", "measure": "measuring"}
+DEFAULT_HOOKS = {"before": ["G-01", "G-14", "G-04", "G-08", "G-05"], "after": ["G-04", "G-08"]}
+HOOK_SYSTEMS = {"G-14": {"os"}, "G-05": {"ch"}}
+HOOK_FILES = {"G-01": "compat/g01.json", "G-14": "compat/g14.json", "G-05": "env/g05.json",
+              "G-04": "health-%s.json", "G-08": "g08-%s.json"}
+SECRET_WORDS = ("secret", "password", "token", "credential", "private_key")
+TERMINAL_OK = ("archived", "reported")
+
+
+def new_run_id() -> str:
+    return "obr-%s-%s" % (time.strftime("%Y%m%d-%H%M%S", time.gmtime()), os.urandom(2).hex())
+
+
+def redact(obj):
+    """Secrets out (by key name) and account ids out (obench.redact) of the env written as env.redacted.json."""
+    from .redact import scrub
+    from .env import env_accounts
+    return scrub(_redact_secrets(obj), env_accounts(obj) if isinstance(obj, dict) else ())
+
+
+def _redact_secrets(obj):
+    if isinstance(obj, dict):
+        return {k: ("<redacted>" if any(w in k.lower() for w in SECRET_WORDS) else _redact_secrets(v))
+                for k, v in obj.items() if not k.startswith("_")}
+    if isinstance(obj, list):
+        return [_redact_secrets(x) for x in obj]
+    return obj
+
+
+def _sha(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+class Conductor:
+    def __init__(self, plan, cat, env, run: RunDir, sel: Selection):
+        self.plan, self.cat, self.env, self.run, self.sel = plan, cat, env, run, sel
+        self.env.setdefault("_fake_state", {})
+        self.env["_catalog"] = cat
+        self.clocks = {}
+        self.lock = threading.Lock()
+        self.hooks = dict(DEFAULT_HOOKS, **(plan.doc.get("unit_hooks") or {}))
+        self.running = {}                    # unit -> {started, budget_s, step}: read by the progress writer
+        self.settle_watchers = []            # background time-to-settled watches of finished load units
+
+    # ---------------------------------------------------------------- setup
+    def clock(self, lane):
+        if lane not in self.clocks:
+            self.clocks[lane] = clockmod.make(dict(self.env, _clock=None))
+        return self.clocks[lane]
+
+    def lane_env(self, system: str, round_no: int) -> dict:
+        e = dict(self.env)
+        e["_clock"] = self.clock(system)
+        e["_round"] = round_no
+        e["targets"] = targets_for(self.env, round_no, None, self.run.id)
+        e["_targets_key"] = ""
+        e["run_id"] = self.run.id
+        e["round"] = round_no
+        e["system"] = system
+        return e
+
+    def unit_budget(self, step):
+        """(budget_s, hard limit) of a unit: the test's `budget_s` times the plan's `budget_factor` (quick mode);
+        (None, None) when either is unset."""
+        b = step.test.params.get("budget_s")
+        if isinstance(b, dict):                     # per tier: {XS: 60, S: 420}
+            b = b.get(self.plan.tier) or max(b.values())
+        f = self.plan.doc.get("budget_factor")
+        if not b or not f:
+            return (float(b) if b else None), None
+        scale = float(self.env.get("time_scale", 1.0))
+        return float(b) * scale, float(b) * float(f) * scale
+
+    def write_header(self, steps):
+        lock = {"plan": {"name": self.plan.name, "path": self.plan.path, "hash": self.plan.hash,
+                         "tier": self.plan.tier, "tuning": self.plan.tuning},
+                "catalog": {"hash": self.cat.hash, "files": [os.path.basename(f) for f in self.cat.files]},
+                "versions": self.env.get("versions") or {}, "datasets": {},
+                "ch_schema": chlayout.schema_record()}             # D-88: which CH layout this run creates
+        tiers = {self.plan.tier} | {t.params.get("load_tier") for t in self.plan.tests if t.params.get("load_tier")}
+        for tier in sorted(x for x in tiers if x):
+            try:
+                ds = dataset(self.env, tier)
+                lock["datasets"][tier] = {"manifest": ds.get("manifest_path"),
+                                          "sha256": _sha(ds["manifest_path"]) if ds.get("manifest_path") and
+                                          os.path.exists(ds["manifest_path"]) else None,
+                                          "generator_version": (ds.get("manifest") or {}).get("version")}
+            except KeyError:
+                lock["datasets"][tier] = None
+        write_json(self.run.p("versions.lock.json"), lock)
+        write_json(self.run.p("run.json"), {
+            "run_id": self.run.id, "created": now_iso(), "plan": self.plan.path, "plan_name": self.plan.name,
+            "selection": self.sel.__dict__, "env_kind": self.env.get("kind", "aws"),
+            "env_path": self.env.get("_path"), "synthetic": bool(self.env.get("synthetic")),
+            "prices": self.env.get("prices"), "archive_enabled": bool((self.env.get("archive") or {}).get("command")),
+            "results_from": os.path.basename(str(self.env.get("results_from")).rstrip("/"))
+            if self.env.get("results_from") else None})
+        write_json(self.run.p("env.redacted.json"), redact(self.env))
+
+    def init_state(self, steps):
+        return {"run_id": self.run.id, "state": "preflight", "plan": self.plan.name, "failed_units": 0,
+                "halted": None, "archive": {}, "archive_enabled": bool((self.env.get("archive") or {}).get("command")),
+                "steps": [{"key": s.key, "test": s.test.id, "type": s.test.type, "phase": s.test.phase,
+                           "round": s.round, "systems": s.systems, "units": s.units(), "queries": len(s.queries),
+                           "prereq": s.prereq, "status": "pending"} for s in steps]}
+
+    def preflight(self, steps):
+        problems = []
+        for s in steps:
+            try:
+                get_executor(s.test.type)
+            except Exception as e:  # noqa: BLE001
+                problems.append("%s: executor %s: %s" % (s.key, s.test.type, e))
+        try:
+            dataset(self.env, self.plan.tier)
+        except Exception as e:  # noqa: BLE001
+            problems.append("dataset for tier %s: %s" % (self.plan.tier, e))
+        g12 = gates_mod.g12(self.run.path, {}, {})
+        if g12["status"] == "fail":
+            problems.append(g12["detail"])
+        return problems
+
+    # ---------------------------------------------------------------- units
+    def _hook(self, gate, system, phase, env, ad, joint=False):
+        if system not in HOOK_SYSTEMS.get(gate, {"os", "ch"}):
+            return
+        if gate in ("G-01", "G-14", "G-05") and phase == "after":
+            return
+        ev = backends.run_qualify(env, gate, system, {"phase": phase}, ad)
+        name = HOOK_FILES[gate] % phase if "%s" in HOOK_FILES[gate] else HOOK_FILES[gate]
+        if joint:   # a joint unit holds the evidence of both systems: health-before-os.json, ...
+            name = name.replace(".json", "-%s.json" % system)
+        write_json(os.path.join(ad, name), ev)
+
+    def run_unit(self, step, system: str, unit: str) -> dict:
+        env = self.lane_env("both" if system == "both" else system, step.round)
+        client = client_for(self.env, step.round, system) if system != "both" else None
+        info = {"test": step.test.id, "round": step.round, "system": system, "client": client, "prereq": step.prereq}
+        rf = self.env.get("results_from")
+        if rf and os.path.isdir(rf):
+            # D-79/D-80: a post-plan unit that the round (or an earlier post-plan of it) ran too supersedes those
+            # attempts (kept there and in the archive, labelled here)
+            root, name = os.path.dirname(rf.rstrip("/")), os.path.basename(rf.rstrip("/"))
+            sup = []
+            for d in [name] + sorted(x for x in os.listdir(root) if x.startswith(name + "-tp") and x != self.run.id):
+                src = RunDir(root, d)
+                if os.path.exists(src.p(unit, "manifest.json")):
+                    prev = [a.get("attempt") for a in src.attempts(unit)]
+                    if prev:
+                        sup.append({"run": src.id, "unit": unit, "attempts": prev, "label": "superseded"})
+            if sup:
+                info["supersedes"] = sup[0] if len(sup) == 1 else {"runs": sup, "label": "superseded"}
+        ad = self.run.new_attempt(unit, info)
+        budget, limit = self.unit_budget(step)
+        with self.lock:
+            self.running[unit] = {"started": now_iso(), "t0": time.time(), "budget_s": budget, "step": step.key,
+                                  "rq": None}
+        clk = env["_clock"]
+        systems = ["os", "ch"] if system == "both" else [system]
+        man = {"unit": unit, "test": step.test.id, "type": step.test.type, "phase": step.test.phase,
+               "round": step.round, "system": system, "client": client, "step": step.key, "prereq": step.prereq,
+               "queries": step.queries, "params": step.test.params, "targets": env["targets"],
+               "t_start_ns": clk.now_ns(), "wall_start_ns": int(clk.wall_s() * 1e9), "started": now_iso()}
+        write_json(os.path.join(ad, "manifest.json"), man)
+        self.run.event("unit_start", unit=unit, attempt_dir=ad)
+        rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
+                      spill_rows=int(self.env.get("spill_rows", 100_000)))
+        live = UnitLive(rq, clk, ad)
+        result, status, err = {}, "done", None
+        host = remote.remote_host(self.env, client) if system != "both" else None
+        with self.lock:
+            self.running[unit].update(live=live, remote_host=host, ad=ad)
+        remote_n = 0
+        tels = []
+        try:
+            for s in systems:
+                for gate in self.hooks.get("before", []):
+                    self._hook(gate, s, "before", env, ad, system == "both")
+            if "ch" in systems:
+                textidx.require(env, self.plan, self.cat, step, step.round, ad)    # G-19 (D-88), raises on no use
+            # one collector set per unit: a joint unit gets one telemetry for both systems (two would share and
+            # overwrite the same telemetry files)
+            for s in (["both"] if system == "both" else systems):
+                t = backends.make_telemetry(env, s)
+                t.start(env, ad)
+                tels.append(t)
+            if host:
+                out = bounded(lambda: remote.exec_unit(self.env, host, self.run.root, self.run.id, step.key, unit,
+                                                       system, ad, timeout_s=(limit + 60) if limit else 6 * 3600),
+                              limit, budget)
+                result, remote_n = out.get("result") or {}, int(out.get("requests") or 0)
+                man["executed_on"] = host
+                if out.get("failed"):
+                    status, err = "failed", result.get("error")
+            else:
+                ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system,
+                              unit=unit, ad=ad, clock=clk, rq=rq, client=client, live=live)
+                with self.lock:
+                    self.running[unit]["rq"] = rq
+                result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget)
+        except Exception as e:  # noqa: BLE001  a failed unit is recorded, never fatal to the conductor
+            status, err = "failed", "%s: %s" % (type(e).__name__, e)
+            result = {"status": "error", "error": err, "traceback": traceback.format_exc()[-4000:]}
+        finally:
+            for t in tels:
+                try:
+                    t.stop()
+                except Exception as e:  # noqa: BLE001
+                    result.setdefault("telemetry_errors", []).append(str(e))
+            for s in systems:
+                for gate in self.hooks.get("after", []):
+                    try:
+                        self._hook(gate, s, "after", env, ad, system == "both")
+                    except Exception as e:  # noqa: BLE001
+                        result.setdefault("hook_errors", []).append("%s: %s" % (gate, e))
+            if not host or not os.path.exists(os.path.join(ad, "requests.parquet")):
+                rq.write(os.path.join(ad, "requests.parquet"))
+            if step.test.type in saturation.SAT_TYPES and isinstance(result, dict) and system in ("os", "ch"):
+                try:
+                    result = saturation.annotate(ad, system, result)        # D-75, after the unit's telemetry
+                except Exception as e:  # noqa: BLE001  evidence is added when it can be; the unit stands
+                    result["saturation_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
+            man.update(t_end_ns=clk.now_ns(), wall_end_ns=int(clk.wall_s() * 1e9), ended=now_iso(),
+                       requests=remote_n if host else rq.n_rows)
+            write_json(os.path.join(ad, "manifest.json"), man)
+            write_json(os.path.join(ad, "result.json"), result)
+        if step.test.type == "ingest" and status == "done" and isinstance(result, dict):
+            # time to settled: watched in the background while the next unit's G-04 waits for merges (never blocks)
+            from .drivers.ingest import start_settle_watch
+            try:
+                th = start_settle_watch(env, system, ad, result)
+            except Exception as e:  # noqa: BLE001  the unit stands; the reading is missing
+                th = None
+                result["settle_watch_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
+            if th is not None:
+                self.settle_watchers.append(th)
+        gl = gates_mod.evaluate(ad, man, self.run.state())
+        write_json(os.path.join(ad, "gates.json"), gl)
+        blocking = gates_mod.blocking_failures(gl)
+        rs = result.get("status")
+        sat_fail = []
+        if status == "done":
+            if rs == "skipped":
+                status = "skipped"
+            elif rs in ("error", "fail", "blocked") or blocking:
+                status = "invalid"
+        if status in ("done", "invalid") and system in ("os", "ch") and self.plan.doc.get("require_saturation", True):
+            sat_fail = saturation.d77_failures(step.test.type, result)     # D-77: not saturated = FAIL
+            if sat_fail:
+                status, err = "failed", "D-77 not saturated: " + "; ".join(sat_fail)[:1500]
+                result["d77"] = {"failed": True, "reasons": sat_fail}
+                write_json(os.path.join(ad, "result.json"), result)
+        # H-32: a knee search that found no rate meeting the target (D-79: a query of the mix alone is slower than
+        # the target) is the test's result, recorded and reported like a D-77 failure, not an infrastructure fault
+        knee_fail = bool(status == "invalid" and rs == "fail" and not blocking and isinstance(result, dict)
+                         and str(result.get("fail") or "").startswith("D-79 knee search"))
+        self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs,
+                                **({"saturation_failed": True} if sat_fail else {}),
+                                **({"knee_failed": True} if knee_fail else {}))
+        with self.lock:
+            self.running.pop(unit, None)
+        self.run.event("unit_end", unit=unit, status=status, gates_failed=blocking)
+        return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err,
+                "saturation_failed": bool(sat_fail), "knee_failed": knee_fail}
+
+    def execute_here(self, step, system: str, unit: str, ad: str) -> dict:
+        """Executor part of a unit, run on this host for a conductor on another host (obench.remote)."""
+        env = self.lane_env(system, step.round)
+        client = client_for(self.env, step.round, system)
+        rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
+                      spill_rows=int(self.env.get("spill_rows", 100_000)))
+        failed = False
+        live = UnitLive(rq, env["_clock"], ad)
+        try:
+            ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system, unit=unit,
+                          ad=ad, clock=env["_clock"], rq=rq, client=client, live=live)
+            with LiveWriter(live, os.path.join(ad, "live.json")):      # read by the conductor's progress writer
+                result = get_executor(step.test.type)(ctx) or {}
+        except Exception as e:  # noqa: BLE001
+            failed = True
+            result = {"status": "error", "error": "%s: %s" % (type(e).__name__, e),
+                      "traceback": traceback.format_exc()[-4000:]}
+        rq.write(os.path.join(ad, "requests.parquet"))
+        write_json(os.path.join(ad, "result.json"), result)
+        return {"result": result, "requests": rq.n_rows, "failed": failed}
+
+    def run_step(self, step) -> list:
+        if step.joint:
+            return [self.run_unit(step, "both", step.units()[0])]
+        pairs = list(zip(step.systems, step.units()))
+        if self.plan.doc.get("parallel_systems") and len(pairs) > 1 and not step.test.params.get("exclusive"):
+            out = [None] * len(pairs)
+
+            def go(k, s, u):
+                out[k] = self.run_unit(step, s, u)
+            ths = [threading.Thread(target=go, args=(k, s, u)) for k, (s, u) in enumerate(pairs)]
+            for t in ths:
+                t.start()
+            for t in ths:
+                t.join()
+            return out
+        return [self.run_unit(step, s, u) for s, u in pairs]
+
+    # ---------------------------------------------------------------- archive
+    def archive(self, st, key):
+        arch = self.env.get("archive") or {}
+        cmd = arch.get("command")
+        if not cmd:
+            return
+        files = []
+        for root, _d, fs in os.walk(self.run.path):
+            for f in fs:
+                p = os.path.join(root, f)
+                if f.endswith(".tmp") or f == "ARCHIVE-CHECK.json":
+                    continue
+                files.append({"path": os.path.relpath(p, self.run.path), "bytes": os.path.getsize(p), "sha256": _sha(p)})
+        argv = [a.format(run_dir=self.run.path, run_id=self.run.id) for a in shlex.split(cmd)]
+        try:
+            pr = subprocess.run(argv, capture_output=True, text=True, timeout=float(arch.get("timeout_s", 900)))
+            ok, detail = pr.returncode == 0, (pr.stderr or pr.stdout)[-500:]
+        except Exception as e:  # noqa: BLE001
+            ok, detail = False, str(e)
+        st["archive"][key] = {"ok": ok, "detail": detail, "files": len(files), "at": now_iso()}
+        write_json(self.run.p("ARCHIVE-CHECK.json"), {"ok": ok, "step": key, "files": files, "command": argv[0],
+                                                      "detail": detail, "at": now_iso()})
+
+    # ---------------------------------------------------------------- main loop
+    def execute(self, steps, resume=False, report=True) -> dict:
+        st = self.run.state() if resume else {}
+        if not st:
+            self.write_header(steps)
+            st = self.init_state(steps)
+            problems = self.preflight(steps)
+            if problems:
+                st.update(state="preflight_failed", halted={"reason": "; ".join(problems)})
+                self.run.save_state(st)
+                return st
+        else:
+            self.run.clear_stop()
+            st["halted"] = None
+            # failed units count from the current attempts: a unit fixed by `obench rerun` no longer counts
+            cur = 0
+            nc = []
+            for rec in st["steps"]:
+                for u in rec.get("units", []):
+                    at = self.run.attempts(u)
+                    if at and at[-1].get("status") in ("failed", "invalid") and not counted_out(at[-1], self.run, u):
+                        cur += 1
+                    elif at and at[-1].get("status") in ("failed", "invalid"):
+                        nc.append(u)
+            st["failed_units"] = cur
+            st["not_counted"] = nc            # results of a test (D-77, knee search without a knee), counted apart
+        self.run.save_state(st)
+        by_key = {s.key: s for s in steps}
+        for rec in st["steps"]:
+            if rec["status"] in ("done", "skipped", "invalid"):
+                continue
+            step = by_key.get(rec["key"])
+            if step is None:
+                rec["status"] = "missing"
+                continue
+            if self.run.stop_requested():
+                st.update(state="halted", halted={"reason": "STOP file", "before": rec["key"], "at": now_iso()})
+                self.run.save_state(st)
+                return st
+            st["state"] = STATE_OF_PHASE.get(step.test.phase, "measuring")
+            st["current"] = rec["key"]
+            rec.update(status="running", started=now_iso())
+            self.run.save_state(st)
+            self.run.event("step_start", step=rec["key"], state=st["state"])
+            res = self.run_step(step)
+            rec.update(units_result=res, ended=now_iso())
+            statuses = {r["status"] for r in res}
+            rec["status"] = "done" if statuses <= {"done"} else ("skipped" if statuses <= {"skipped", "done"}
+                                                                  else "invalid")
+            # a D-77 failure (a throughput test that did not saturate the system) is a result of the test, recorded
+            # and reported; it does not count toward the halt rule, which stops a run for infrastructure faults
+            bad = [r for r in res if r["status"] in ("failed", "invalid") and not r.get("saturation_failed")
+                   and not r.get("knee_failed")]
+            st.setdefault("not_counted", []).extend(
+                r["unit"] for r in res if r["status"] in ("failed", "invalid") and r not in bad)
+            st["failed_units"] += len(bad)
+            self.archive(st, rec["key"])
+            self.run.save_state(st)
+            halt = self._halt_reason(step, res, st)
+            if halt:
+                st.update(state=halt[0], halted={"reason": halt[1], "step": rec["key"], "at": now_iso()})
+                self.run.save_state(st)
+                self.run.event("halt", state=halt[0], reason=halt[1])
+                return st
+        st["state"] = "reporting"
+        st.pop("current", None)
+        self.run.save_state(st)
+        for th in self.settle_watchers:          # bounded by the G-04 settle limit; finished long before in a round
+            th.join(timeout=float(self.env.get("health_settle_s", 600)) + 120)
+        if report:
+            from .report import build as report_build
+            st["state"] = "reported"          # the report states the run as complete; archiving follows
+            self.run.save_state(st)
+            try:
+                st["report"] = report_build.build(self.run.path)
+            except Exception as e:  # noqa: BLE001
+                st["report_error"] = "%s: %s" % (type(e).__name__, e)
+                st["report_traceback"] = traceback.format_exc()[-3000:]
+        self.archive(st, "final")
+        fin = st["archive"].get("final")
+        st["state"] = "archived" if fin and fin.get("ok") else "reported"
+        self.run.save_state(st)
+        self.run.event("finished", state=st["state"])
+        return st
+
+    def _halt_reason(self, step, res, st):
+        failed_gates = {g for r in res for g in (r.get("gates_failed") or [])}
+        if step.test.type == "qualify" and any(r["status"] in ("invalid", "failed") for r in res):
+            return "qual_failed", "%s did not pass" % step.test.id
+        if step.test.type == "compat" and any(r.get("result_status") == "blocked" for r in res):
+            return "compat_blocked", "a blocking compat gate failed (G-01 or G-11)"
+        if step.test.type == "ingest" and ("G-03" in failed_gates or any(r.get("result_status") == "fail" for r in res)):
+            return "blocked_answers", "row identity (G-03) failed after the load"
+        if "G-01" in failed_gates:
+            return "halted", "engine or service software version changed (G-01)"
+        if st["failed_units"] >= self.plan.halt_failed_units:
+            return "halted", "%d failed units" % st["failed_units"]
+        return None
+
+
+def counted_out(att: dict, run=None, unit: str | None = None) -> bool:
+    """A failed or invalid attempt that the halt rule does not count: a D-77 failure (the system was not saturated)
+    or a D-79 knee search that found no rate meeting the target (H-32; also read from the attempt's result for an
+    attempt recorded before the flag existed). Both are results of the test, not faults of the run."""
+    if att.get("saturation_failed") or att.get("knee_failed"):
+        return True
+    if run is None or unit is None or att.get("result_status") != "fail" or att.get("gates_failed"):
+        return False
+    res = read_json(run.p(unit, "a%s" % att.get("attempt"), "result.json")) or {}
+    return str(res.get("fail") or "").startswith("D-79 knee search")
+
+
+class UnitOverBudget(RuntimeError):
+    pass
+
+
+def bounded(fn, limit, budget=None):
+    """fn() with a hard time limit: past `limit` seconds the unit fails (UnitOverBudget) and the conductor moves on;
+    the abandoned worker thread is a daemon and its results are discarded."""
+    if not limit:
+        return fn()
+    box = {}
+
+    def go():
+        try:
+            box["r"] = fn()
+        except BaseException as e:  # noqa: BLE001
+            box["e"] = e
+    t = threading.Thread(target=go, daemon=True, name="unit")
+    t.start()
+    t.join(limit)
+    if t.is_alive():
+        raise UnitOverBudget("unit exceeded %.0f s (budget %.0f s x factor): stopped" % (limit, budget or 0))
+    if "e" in box:
+        raise box["e"]
+    return box.get("r")
+
+
+class ProgressWriter:
+    """progress.json of a run (the engine/dashboard contract): written atomically every `every_s` seconds by a
+    low-priority daemon thread that only reads the conductor's unit table and the request counters, never on a
+    request or timer path. Unknown values are null."""
+
+    def __init__(self, cond, every_s: float = 10.0):
+        self.c, self.every = cond, every_s
+        self.ev = threading.Event()
+        self.th = threading.Thread(target=self.loop, daemon=True, name="progress")
+
+    def start(self):
+        self.th.start()
+
+    def stop(self):
+        self.ev.set()
+        self.th.join(timeout=5)
+        self.write()
+
+    def loop(self):
+        try:
+            os.nice(5)        # Linux: lowers this thread only (nice is per task)
+        except OSError:
+            pass
+        while not self.ev.wait(self.every):
+            try:
+                self.write()
+            except Exception:  # noqa: BLE001  progress is best effort, never fatal
+                pass
+
+    def doc(self) -> dict:
+        st = read_json(self.c.run.p("state.json"), {}) or {}
+        with self.c.lock:
+            run = {u: dict(v) for u, v in self.c.running.items()}
+        unit = sorted(run, key=lambda u: run[u]["t0"])[0] if run else None
+        cur = run.get(unit) or {}
+        counters = self.counters(cur)
+        eta = None
+        if cur.get("budget_s"):
+            eta = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cur["t0"] + cur["budget_s"]))
+        return {"schema": "obench-progress/1", "run": self.c.run.id, "written_at": now_iso(),
+                "conductor_pid": os.getpid(), "state": st.get("state"), "step": st.get("current"), "unit": unit,
+                "units_running": sorted(run), "unit_started_at": cur.get("started"), "phase_detail": None,
+                "counters": counters, "counters_source": cur.get("_source"),
+                "targets": [], "budget_s": cur.get("budget_s"), "eta_unit_at": eta,
+                "eta_basis": "unit budget from its start" if eta else None, "interim": True}
+
+    def counters(self, cur: dict) -> dict:
+        """The running unit's live counters: its UnitLive here, or the live.json its executor writes on the other
+        client (one ssh read per write)."""
+        from .unitlive import empty
+        host, ad = cur.get("remote_host"), cur.get("ad")
+        if host and ad:
+            cur["_source"] = "remote %s" % host
+            try:
+                user = (self.c.env.get("ssh") or {}).get("user", "ubuntu")
+                r = subprocess.run(["ssh", *remote._ssh_opts(self.c.env), "%s@%s" % (user, host),
+                                    "cat %s/live.json" % shlex.quote(ad)], capture_output=True, text=True, timeout=8)
+                d = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else {}
+                return {k: d.get(k) for k in empty()}
+            except Exception:  # noqa: BLE001
+                return empty()
+        lv = cur.get("live")
+        if lv is None:
+            return empty()
+        cur["_source"] = "local"
+        try:
+            return lv.snapshot()
+        except Exception:  # noqa: BLE001  progress is best effort
+            return empty()
+
+    def write(self):
+        if not os.path.isdir(self.c.run.path):
+            return
+        write_json(self.c.run.p("progress.json"), self.doc())
+
+
+def run(plan, cat, env, sel: Selection, runs_dir: str, run_id: str | None = None, resume: bool = False,
+        report: bool = True) -> dict:
+    run_id = run_id or env.get("run_id") or new_run_id()
+    rd = RunDir(runs_dir, run_id)
+    if rd.exists() and not resume:
+        raise FileExistsError("run %s exists; use --resume or a new --run-id" % run_id)
+    os.makedirs(rd.path, exist_ok=True)
+    if resume and rd.exists():
+        info = read_json(rd.p("run.json"), {})
+        sel = Selection(**info.get("selection", sel.__dict__))
+    if sel.tier:
+        plan.tier = sel.tier
+    c = Conductor(plan, cat, env, rd, sel)
+    pw = ProgressWriter(c)
+    pw.start()
+    try:
+        st = c.execute(build_steps(plan, sel), resume=resume and rd.exists(), report=report)
+    finally:
+        pw.stop()
+    return {"run_id": run_id, "state": st["state"], "path": rd.path, "halted": st.get("halted")}
+
+
+def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason: str | None = None) -> dict:
+    """New attempt of one unit (the old attempt stays); gates are re-evaluated and the report rebuilt. With `reason`
+    the attempts before the new one are labelled superseded (kept in the run folder and the archive). The run's state
+    is updated under a file lock, so reruns of the two systems' units can run at the same time. The run folder is
+    archived again when the env has an archive command."""
+    import fcntl
+    from . import catalog as catalog_mod, plan as plan_mod
+    from .cli import executor_types, load_env
+    rd = RunDir(runs_dir, run_id)
+    info = read_json(rd.p("run.json"))
+    if not info:
+        raise FileNotFoundError("run %s not found under %s" % (run_id, runs_dir))
+    cat = catalog_mod.load()
+    plan = plan_mod.load(info["plan"], cat, executor_types())
+    if env is None:
+        env = load_env(info.get("env_path")) if info.get("env_path") else load_env("fake")
+    sel = Selection(**info.get("selection", {}))
+    sel.reuse_load = True
+    if sel.tier:
+        plan.tier = sel.tier
+    target = None
+    for s in build_steps(plan, Selection(**dict(info.get("selection", {}), reuse_load=False))):
+        if unit in s.units():
+            target = s
+    if target is None:
+        raise KeyError("unit %s is not part of run %s" % (unit, run_id))
+    if reason:
+        um = rd.unit_manifest(unit)
+        for a in um["attempts"]:
+            a.setdefault("superseded", {"label": "superseded", "reason": str(reason)[:300], "at": now_iso()})
+        write_json(rd.p(unit, "manifest.json"), um)
+    c = Conductor(plan, cat, env, rd, sel)
+    system = unit.rsplit("-", 1)[1]
+    r = c.run_unit(target, system, unit)
+    with open(rd.p("state.lock"), "w") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        st = rd.state()
+        for rec in st.get("steps", []):
+            if unit in rec.get("units", []):
+                rec.setdefault("reruns", []).append({"unit": unit, "status": r["status"], "at": now_iso(),
+                                                     **({"reason": str(reason)[:300]} if reason else {})})
+                res = [x for x in (rec.get("units_result") or []) if x.get("unit") != unit] + [r]
+                rec["units_result"] = res
+                sts = {x["status"] for x in res}
+                if len(res) >= len(rec.get("units", [])):
+                    rec["status"] = "done" if sts <= {"done"} else ("skipped" if sts <= {"skipped", "done"} else
+                                                                    "invalid")
+        rd.save_state(st)
+        try:
+            from .report import build as report_build
+            report_build.build(rd.path)
+        except Exception as e:  # noqa: BLE001
+            r["report_error"] = str(e)
+        st.setdefault("archive", {})
+        c.archive(st, "rerun-" + unit)
+        rd.save_state(st)
+    return r

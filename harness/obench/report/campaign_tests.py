@@ -1,0 +1,1066 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Every test of a merged campaign report (obench.report.campaign): per round and merged across rounds.
+
+Input: the main conductor run of each round (`--campaign`), its post-plan runs (`--post`, later replaces earlier) and
+validation runs (`--val`), all read-only. Output: HTML sections and a JSON-safe dict.
+- one block per test that ran, with each round's values and, where a merge makes sense, the geometric mean (latency,
+  rates) or the mean (sizes, ingest) and the spread (largest / smallest round value);
+- an explanation panel per test (what, why, pass from docs/test-purpose.md, the method, the parameters it ran with,
+  every unit with its status and gates), opened by clicking the test name;
+- each round's own report, copied next to the merged report (round-<run>.html) and linked;
+- the tests of the full plan that did not run at this tier, with the reason;
+- the superseded attempts of the throughput tests and every rerun, the validity gates per unit, the cost per round.
+Numbers come from each unit's current attempt (`result.json`). Values that could identify hosts or accounts (host
+names, instance ids, addresses, AMIs) are not read into the report; sizes are given in GB.
+"""
+from __future__ import annotations
+
+import functools
+import json
+import math
+import os
+import re
+import shutil
+import time
+from html import escape
+
+from . import viz
+from .html import fmt, status_span, table
+
+SYS = ("os", "ch")
+NAME = {"os": "OS-OPT", "ch": "CH", "both": "both"}
+SMALL_N = 100
+# where a not-run test's reason is not in the plan file: one line per test (D-78)
+LOGS_SPANS = ("mix:M-SRE", "mix:M-APM", "mix:M-MIX")
+NOT_RUN_SPECIFIC = {
+    "TC-CON-05": "three ingest levels on mix M-Q take about 2.5 h a round with the ramp, over the 1 h allowed (D-78)",
+    "TC-SCL-02": "optional: tier L only",
+}
+ROLE = {"main": "main plan", "tp": "post-plan (D-79, 2 s target)", "tp2": "post-plan (D-80 rerun)",
+        "peak2": "TC-PEAK-01 rerun (D-82)", "val12": "TC-VAL-02 (D-81)",
+        "mm10": "secondary post-plan (D-84, M-MIX at p99 <= 10 s, not scored)"}
+
+
+# ---------------------------------------------------------------------------------------------- reading
+def _rj(p, default=None):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def read_run(path: str) -> dict:
+    """{id, path, units: {unit: {...}}, lock, prices, clients, superseded, report, report_mtime} of one run folder."""
+    rid = os.path.basename(path.rstrip("/"))
+    units = {}
+    for u in sorted(os.listdir(path)) if os.path.isdir(path) else []:
+        top = _rj(os.path.join(path, u, "manifest.json"))
+        if not isinstance(top, dict) or not re.match(r"^r\d+-", u):
+            continue
+        atts = top.get("attempts") or []
+        cur = top.get("current") or (atts[-1].get("attempt") if atts else None)
+        att = next((a for a in atts if a.get("attempt") == cur), atts[-1] if atts else {})
+        ad = os.path.join(path, u, "a%s" % cur)
+        am = _rj(os.path.join(ad, "manifest.json"), {}) or {}
+        parts = u.split("-")
+        units[u] = {"unit": u, "round": int(parts[0][1:]), "test": att.get("test") or am.get("test") or
+                    "-".join(parts[1:-1]), "system": att.get("system") or parts[-1], "type": am.get("type"),
+                    "params": am.get("params") or {}, "status": att.get("status"), "attempts": atts,
+                    "current": cur, "gates_failed": att.get("gates_failed") or [],
+                    "result": _rj(os.path.join(ad, "result.json"), {}) or {}, "dir": ad}
+    env = _rj(os.path.join(path, "env.redacted.json"), {}) or {}
+    rep = os.path.join(path, "report", "index.html")
+    return {"id": rid, "path": path, "units": units, "lock": _rj(os.path.join(path, "versions.lock.json"), {}) or {},
+            "prices": env.get("prices") or (_rj(os.path.join(path, "run.json"), {}) or {}).get("prices") or {},
+            "clients": len(env.get("clients") or []) or 2,
+            "superseded": _rj(os.path.join(path, "SUPERSEDED.json")),
+            "report": rep if os.path.exists(rep) else None,
+            "report_mtime": os.path.getmtime(rep) if os.path.exists(rep) else None}
+
+
+def role_of(main_id: str, rid: str) -> str:
+    if rid == main_id:
+        return "main"
+    return rid[len(main_id) + 1:] if rid.startswith(main_id + "-") else rid
+
+
+# ---------------------------------------------------------------------------------------------- helpers
+def _num(x):
+    return x if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else None
+
+
+def geo(v):
+    v = [x for x in (_num(y) for y in v) if x and x > 0]
+    return math.exp(sum(math.log(x) for x in v) / len(v)) if v else None
+
+
+def mean(v):
+    v = [x for x in (_num(y) for y in v) if x is not None]
+    return sum(v) / len(v) if v else None
+
+
+def spread(v):
+    v = [x for x in (_num(y) for y in v) if x and x > 0]
+    return (max(v) / min(v)) if len(v) > 1 else None
+
+
+def _f(x, nd=1):
+    return fmt(x, nd) if _num(x) is not None else "-"
+
+
+def _p99(s):
+    n = s.get("n")
+    v = _f(s.get("p99"))
+    return v if not n or n >= SMALL_N or v == "-" else "%s (n=%d, ~max)" % (v, n)
+
+
+def _gb(b):
+    return round(b / 1e9, 3) if _num(b) is not None else None
+
+
+def _tlink(tid):
+    return '<a href="#t-%s">%s</a>' % (escape(tid), escape(tid))
+
+
+def purpose_rows(root: str) -> dict:
+    """docs/test-purpose.md section 1: {id: {what, why, pass}}."""
+    out = {}
+    try:
+        text = open(os.path.join(root, "docs", "test-purpose.md"), encoding="utf-8").read()
+    except OSError:
+        return out
+    for ln in text.splitlines():
+        c = [x.strip() for x in ln.strip().strip("|").split("|")]
+        if len(c) == 4 and re.match(r"^(TC-[A-Z]+-\d+|COMPAT|SAT-PROBE)$", c[0]):
+            out[c[0]] = {"what": c[1], "why": c[2], "pass": c[3]}
+    return out
+
+
+def plan_tests(root: str, name: str) -> tuple:
+    """(tests of the campaign's plan {id: doc}, tests of the full plan in order {id: doc}, keep_tests or None)."""
+    from ..plan import read_doc
+    full = {}
+    for f in ("headline-T0.yaml", "throughput.yaml"):
+        try:
+            for t in read_doc(os.path.join(root, "plans", f)).get("tests") or []:
+                full.setdefault(t["id"], t)
+        except Exception:  # noqa: BLE001  the report still builds without titles
+            pass
+    mine, keep = {}, None
+    p = os.path.join(root, "plans", "%s.yaml" % name)
+    if name and os.path.exists(p):
+        try:
+            import yaml
+            keep = (yaml.safe_load(open(p)) or {}).get("keep_tests")
+            mine = {t["id"]: t for t in read_doc(p).get("tests") or []}
+        except Exception:  # noqa: BLE001
+            mine = {}
+    return mine, full, keep
+
+
+# ---------------------------------------------------------------------------------------------- per test
+def _rounds(units):
+    return sorted({u["round"] for u in units})
+
+
+def _by(units, test):
+    return [u for u in units if u["test"] == test]
+
+
+def _round_cols(rounds):
+    return ["round %d" % r for r in rounds]
+
+
+def sec_serial(us, rounds, data):
+    """TC-SER-01: per query and system, p50 / p90 / p99 per round; geomean of the round p50s and their spread."""
+    per = {}
+    for u in us:
+        for q, v in ((u["result"] or {}).get("queries") or {}).items():
+            s = (v or {}).get("summary") or {}
+            if s:
+                per.setdefault((q, u["system"]), {})[u["round"]] = {k: s.get(k) for k in ("p50", "p90", "p99", "n",
+                                                                                            "max")}
+                per[(q, u["system"])][u["round"]]["errors"] = (v or {}).get("errors", 0)
+    rows, js = [], {}
+    for (q, s) in sorted(per, key=lambda k: (_qkey(k[0]), k[1])):
+        d = per[(q, s)]
+        p50 = [d[r]["p50"] for r in rounds if r in d]
+        js.setdefault(q, {})[s] = {"rounds": {str(r): d[r] for r in d}, "geomean_p50": geo(p50),
+                                   "spread_p50": spread(p50)}
+        rows.append([q, NAME.get(s, s)] + ["%s / %s / %s" % (_f(d[r]["p50"]), _f(d[r]["p90"]), _p99(d[r]))
+                                           if r in d else "-" for r in rounds]
+                    + [_f(geo(p50)), _f(spread(p50), 2), sum(int(d[r].get("errors") or 0) for r in d)])
+    data["TC-SER-01"] = js
+    return ('<p class="note">Hot latency per query: p50 / p90 / p99 in ms of each round (one stack each). A p99 of '
+            'fewer than %d samples is close to the largest sample and is labelled with its n. The OS-OPT/CH ratio '
+            'per query and its merge are in <a href="#queries">Latency per query</a>.</p>%s' % (SMALL_N, QLAYOUT_NOTE)
+            + viz.serial(js, rounds, _qkey) + table(["query", "system"] + ["%s p50 / p90 / p99 ms" % c for c in _round_cols(rounds)]
+                    + ["geomean p50 ms", "spread p50", "errors"], rows))
+
+
+QLAYOUT_NOTE = ('<p class="note">Suite Q (QA*, QB*) runs on unequal layouts: OS-OPT on the query set\'s own mapping '
+                '(no index sort, no low_cardinality), CH on the sorted otel_logs table it uses for every suite '
+                '(<!--x:layout:Q=why the layouts differ-->).</p><!--qscope-->')
+
+
+def _qkey(q):
+    m = re.match(r"^([A-Z]+)(\d+)$", q)
+    return (m.group(1), int(m.group(2))) if m else (q, 0)
+
+
+def sec_first(us, rounds, data):
+    per = {}
+    for u in us:
+        for q, v in ((u["result"] or {}).get("queries") or {}).items():
+            per.setdefault((q, u["system"]), {})[u["round"]] = v or {}
+    rows, js = [], {}
+    for (q, s) in sorted(per, key=lambda k: (_qkey(k[0]), k[1])):
+        d = per[(q, s)]
+        ms = [d[r].get("ms") for r in rounds if r in d]
+        js.setdefault(q, {})[s] = {"rounds": {str(r): d[r].get("ms") for r in d}, "geomean_ms": geo(ms),
+                                   "spread": spread(ms)}
+        rows.append([q, NAME.get(s, s)] + [(_f(d[r].get("ms")) if d[r].get("status", "ok") == "ok" else
+                                            status_span(d[r].get("status"))) if r in d else "-" for r in rounds]
+                    + [_f(geo(ms)), _f(spread(ms), 2)])
+    data["TC-SER-02"] = js
+    return ('<p class="note">One execution per query with a literal set not used before on that load (ms).</p>'
+            + viz.first_run(js, rounds, _qkey) + table(["query", "system"] + ["%s ms" % c for c in _round_cols(rounds)] + ["geomean ms", "spread"],
+                    rows))
+
+
+def sec_ingest(us, rounds, data):
+    rows, js, tr = [], {}, []
+    for s in SYS:
+        d = {u["round"]: u["result"] for u in us if u["system"] == s}
+        if not d:
+            continue
+        rates = [d[r].get("rows_per_s") for r in rounds if r in d]
+        js[s] = {"rounds": {str(r): {**{k: d[r].get(k) for k in ("rows", "seconds", "rows_per_s",
+                                                                 "all_targets_rows_per_s")},
+                                     **({"groups": d[r]["groups"]} if d[r].get("groups") else {})} for r in d},
+                 "mean_rows_per_s": mean(rates), "spread": spread(rates)}
+        rows.append([NAME[s]] + ["%s rows/s (%s rows in %s s; identity %s)" % (
+            _f(d[r].get("rows_per_s"), 0), _f(d[r].get("rows"), 0), _f(d[r].get("seconds"), 0),
+            "pass" if d[r].get("identity") and all(bool(x) for x in (d[r].get("identity") or {}).values())
+            else "fail") if r in d else "-" for r in rounds] + [_f(mean(rates), 0), _f(spread(rates), 2)])
+        tim = {}
+        for r in sorted(d):
+            for t, v in sorted((d[r].get("targets") or {}).items()):
+                tq, ts = _timing(v, "time_to_queryable_s", "note"), _timing(v, "time_to_settled_s", "settled_note")
+                if "time_to_queryable_s" in v or "time_to_settled_s" in v:
+                    tim.setdefault(str(r), {})[t] = {"time_to_queryable_s": v.get("time_to_queryable_s"),
+                                                     "time_to_settled_s": v.get("time_to_settled_s"),
+                                                     "note": v.get("settled_note") or v.get("note")}
+                tr.append([NAME[s], r, escape(t), _f(v.get("rows"), 0), _f(v.get("rows_per_s"), 0),
+                           _f(v.get("mb_per_s")), escape(tq), escape(ts), _f(v.get("errors"), 0),
+                           _f(v.get("rejected"), 0)])
+        js[s]["timings"] = tim or NOT_MEASURED
+    data["TC-ING-01"] = js
+    return (viz.ingest(js) + table(["system"] + _round_cols(rounds) + ["mean rows/s", "spread"], rows) + "<h4>Per target</h4>"
+            + '<p class="note">Time to queryable: from the last acknowledged write until the row count equals the '
+              'manifest (OS-OPT before the forced refresh). Time to settled: until no merge runs on the target and its '
+              'segment (OS-OPT) or part (CH) count is stable over two polls, read while the next unit waits for '
+              'background merges.</p>'
+            + table(["system", "round", "target", "rows", "rows/s", "MB/s", "time to queryable s", "time to settled s",
+                     "errors", "429"], tr))
+
+
+NOT_MEASURED = "not measured in this campaign"
+
+
+def _timing(v: dict, key: str, note_key: str) -> str:
+    """A TC-ING-01 time of one target: the seconds, the reason it has none, or "not measured" (older records)."""
+    if key not in v:
+        return NOT_MEASURED
+    if v.get(key) is None:
+        return str(v.get(note_key) or "not measured")
+    return _f(v.get(key))
+
+
+def sec_storage(us, rounds, data):
+    per = {}
+    for u in us:
+        for t, v in ((u["result"] or {}).get("targets") or {}).items():
+            per.setdefault((u["system"], t), {})[u["round"]] = v or {}
+    rows, js = [], {}
+    for (s, t), d in sorted(per.items()):
+        bpr = [d[r].get("bytes_per_row") for r in rounds if r in d]
+        js["%s/%s" % (s, t)] = {"rounds": {str(r): {"gb": _gb(d[r].get("bytes")), "bytes_per_row":
+                                                    d[r].get("bytes_per_row"), "ratio_vs_parquet":
+                                                    d[r].get("ratio_vs_parquet")} for r in d},
+                                "mean_bytes_per_row": mean(bpr), "spread": spread(bpr)}
+        rows.append([NAME.get(s, s), escape(t)] + ["%s GB, %s B/row, %s x Parquet" % (
+            _f(_gb(d[r].get("bytes")), 2), _f(d[r].get("bytes_per_row")), _f(d[r].get("ratio_vs_parquet"), 2))
+            if r in d else "-" for r in rounds] + [_f(mean(bpr)), _f(spread(bpr), 2)])
+    data["TC-STO-01"] = js
+    return viz.storage(js) + table(["system", "target"] + _round_cols(rounds) + ["mean bytes/row", "spread"], rows)
+
+
+def sec_probe(us, rounds, data):
+    rows, js = [], {}
+    for s in SYS:
+        d = {u["round"]: u for u in us if u["system"] == s}
+        if not d:
+            continue
+        rate = [((d[r]["result"] or {}).get("reading") or {}).get("max_rate_at_slo") for r in rounds if r in d]
+        js[s] = {"rounds": {str(r): {"max_rate_at_slo": ((d[r]["result"] or {}).get("reading") or {}).get(
+            "max_rate_at_slo"), "stop_reason": (d[r]["result"] or {}).get("stop_reason"), "status": d[r]["status"],
+            "slo_p99_ms": (d[r]["result"] or {}).get("slo_p99_ms"), "steps": viz.sweep_points(d[r]["result"])}
+            for r in d}, "geomean": geo(rate), "spread": spread(rate)}
+        rows.append([NAME[s]] + ["%s req/s at p99 <= %s ms; stopped by %s (%s)" % (
+            _f(((d[r]["result"] or {}).get("reading") or {}).get("max_rate_at_slo")),
+            _f((d[r]["result"] or {}).get("slo_p99_ms"), 0), escape(str((d[r]["result"] or {}).get("stop_reason"))),
+            status_span(d[r]["status"])) if r in d else "-" for r in rounds] + [_f(geo(rate)), _f(spread(rate), 2)])
+    q = next((((u["result"] or {}).get("query")) for u in us if (u["result"] or {}).get("query")), None)
+    data["SAT-PROBE"] = js
+    sj = {s: {r: {"knee_rps": v["max_rate_at_slo"], "slo_p99_ms": v["slo_p99_ms"], "steps": v["steps"],
+                  "status": v["status"]} for r, v in js[s]["rounds"].items()} for s in js}
+    return ('<p class="note">One light query (%s), open-loop, the rate doubled every short step until the system '
+            'saturates: the highest rate that met the probe\'s p99 target, and what stopped it.</p>' % escape(str(q))
+            + viz.sweep("SAT-PROBE", sj, rounds) + table(["system"] + _round_cols(rounds) + ["geomean req/s", "spread"], rows))
+
+
+def sec_cal(us, rounds, data):
+    rows, js = [], {}
+    for s in SYS:
+        d = {u["round"]: u["result"] for u in us if u["system"] == s}
+        if not d:
+            continue
+        p50 = [(d[r].get("noop") or {}).get("p50") for r in rounds if r in d]
+        js[s] = {"rounds": {str(r): {k: (d[r].get("noop") or {}).get(k) for k in ("p50", "p90", "p99", "n")} | {
+            "agree": d[r].get("agree")} for r in d}, "geomean_p50": geo(p50), "spread": spread(p50)}
+        for r in d:
+            if d[r].get("noop_fresh"):
+                js[s]["rounds"][str(r)]["fresh"] = {k: (d[r]["noop_fresh"] or {}).get(k) for k in ("p50", "p99", "n")}
+                js[s]["rounds"][str(r)]["fresh_connect_p50"] = (d[r].get("noop_fresh_connect") or {}).get("p50")
+        rows.append([NAME[s]] + ["%s / %s ms (n=%s); %s; cross-check %s" % (
+            _f((d[r].get("noop") or {}).get("p50"), 2), _f((d[r].get("noop") or {}).get("p99"), 2),
+            (d[r].get("noop") or {}).get("n"), ("new connection %s / %s ms (n=%s, connect p50 %s ms)" % (
+                _f(d[r]["noop_fresh"].get("p50"), 2), _f(d[r]["noop_fresh"].get("p99"), 2), d[r]["noop_fresh"].get("n"),
+                _f((d[r].get("noop_fresh_connect") or {}).get("p50"), 2)) if d[r].get("noop_fresh")
+                else "new connection: " + NOT_MEASURED), "agrees" if d[r].get("agree") else "differs")
+            if r in d else "-" for r in rounds] + [_f(geo(p50), 2), _f(spread(p50), 2)])
+    data["TC-CAL-01"] = js
+    return ('<p class="note">No-op round trip (p50 / p99) on a pooled connection, the same no-op on a new connection '
+            '(TCP connect and TLS handshake: the cost a request pays when it opens a connection) and the cross-check '
+            'of driver timing against an independent client: the floor under every latency in this report.</p>'
+            + table(["system"] + _round_cols(rounds) + ["geomean p50 ms", "spread"], rows))
+
+
+def _env_summary(tid, res):
+    """Key readings of a qualification unit, without host names, instance ids or images."""
+    ev = (res or {}).get("evidence") or {}
+    if tid == "TC-ENV-01":
+        a = ev.get("audits") or {}
+        cpu = sorted({str((x or {}).get("cpu_model")) for x in a.values()})
+        ty = sorted({str((x or {}).get("instance_type")) for x in a.values()})
+        azs = sorted({str((x or {}).get("az_id")) for x in a.values()})
+        return "%d hosts (ClickHouse nodes and clients); types %s; CPU %s; AZ %s" % (len(a), "/".join(ty), "/".join(cpu), "/".join(azs)), None
+    if tid == "TC-ENV-02":
+        n = ev.get("nodes") or {}
+        sr = [((x or {}).get("seqread") or {}).get("mib_s") for x in n.values()]
+        rr = [((x or {}).get("randread") or {}).get("iops") for x in n.values()]
+        ok = all((ev.get("checks") or {}).values()) if ev.get("checks") else None
+        return "min seq read %s MiB/s, min rand read %s IOPS over %d nodes; checks %s" % (
+            _f(min([x for x in sr if _num(x) is not None], default=None), 0),
+            _f(min([x for x in rr if _num(x) is not None], default=None), 0), len(n),
+            "all pass" if ok else "see the round report"), min([x for x in sr if _num(x) is not None], default=None)
+    if tid == "TC-ENV-03":
+        n = ev.get("nodes") or {}
+        g = [min(_num((x or {}).get("sent_gbps")) or 0, _num((x or {}).get("received_gbps")) or 0) for x in n.values()]
+        rt = sum(int((x or {}).get("retransmits") or 0) for x in n.values())
+        return "min %s Gbit/s per node, %d retransmits, %d nodes" % (_f(min(g, default=None), 2), rt, len(n)), \
+            min(g, default=None)
+    if tid == "TC-ENV-04":
+        n = ev.get("nodes") or {}
+        tn = [(x or {}).get("tn") for x in n.values()]
+        return "multi-thread score mean %s over %d nodes; %d move candidates" % (
+            _f(mean(tn), 0), len(n), len(ev.get("move_candidates") or [])), mean(tn)
+    return str((res or {}).get("status")), None
+
+
+def sec_env(tid, us, rounds, data):
+    rows, vals = [], {}
+    for u in sorted(us, key=lambda x: (x["system"], x["round"])):
+        txt, v = _env_summary(tid, u["result"])
+        q = (u["result"] or {}).get("qualified", (u["result"] or {}).get("pass"))
+        vals[u["round"]] = v
+        rows.append([u["round"], NAME.get(u["system"], u["system"]), status_span(u["status"]),
+                     "qualified" if q else status_span("fail") if q is not None else "-", escape(txt)])
+    v = [vals[r] for r in rounds if r in vals]
+    data[tid] = {"rounds": {str(r): vals[r] for r in vals}, "spread": spread(v)}
+    return table(["round", "system", "status", "outcome", "reading"], rows) + (
+        '<p class="note">Between-stack spread of the reading above: %s.</p>' % _f(spread(v), 3) if spread(v) else "")
+
+
+def sec_compat(us, rounds, data):
+    rows, js = [], {}
+    for u in sorted(us, key=lambda x: (x["system"], x["round"])):
+        r = u["result"] or {}
+        g = r.get("gates") or {}
+        gs = ", ".join("%s %s" % (k, (v.get("status") if isinstance(v, dict) else v)) for k, v in sorted(g.items()))
+        js.setdefault(u["system"], {})[str(u["round"])] = {"status": r.get("status"), "parsed": r.get("parsed"),
+                                                           "deferred": len(r.get("deferred") or []),
+                                                           "blocked_by": len(r.get("blocked_by") or []),
+                                                           "parse_failures": len(r.get("parse_failures") or [])}
+        rows.append([u["round"], NAME.get(u["system"], u["system"]), status_span(u["status"]), _f(r.get("parsed"), 0),
+                     len(r.get("parse_failures") or []), len(r.get("blocked_by") or []),
+                     len(r.get("deferred") or []), escape(gs[:300])])
+    data["COMPAT"] = js
+    return table(["round", "system", "status", "queries parsed", "parse failures", "blocked", "deferred to the run",
+                  "gates"], rows)
+
+
+def sec_val(tid, us, rounds, data):
+    rows, js = [], {}
+    for u in sorted(us, key=lambda x: x["round"]):
+        r = u["result"] or {}
+        c = r.get("counts") or {}
+        js[str(u["round"])] = {"counts": c, "scored": len(r.get("scored") or []), "attempt": u["current"],
+                               "run": u["run"]}
+        rows.append([u["round"], escape(u["run"]), "a%s" % u["current"], status_span(u["status"]),
+                     escape(", ".join("%s %s" % (k, v) for k, v in sorted(c.items()))), len(r.get("scored") or []),
+                     len(r.get("excluded") or [])])
+    data[tid] = js
+    return ('<p class="note">Outcome counts per round; per query and literal set in <a href="#validity">Validity: '
+            'answer checks</a>.</p>' + table(["round", "run", "attempt", "status", "outcomes", "scored", "excluded"],
+                                              rows))
+
+
+def sec_cap(us, rounds, data):
+    rows, js = [], {}
+    for u in us:
+        cnt = {}
+        for x in (u["result"] or {}).get("rows") or []:
+            k = "%s/%s" % (x.get("kind"), x.get("status"))
+            cnt[k] = cnt.get(k, 0) + 1
+        js[str(u["round"])] = cnt
+        rows.append([u["round"], status_span(u["status"]), escape(", ".join("%s %d" % kv for kv in sorted(cnt.items())))])
+    data["TC-CAP-01"] = js
+    return ('<p class="note">Listed, not timed; the rows are in the round\'s own report.</p>'
+            + table(["round", "status", "rows by kind/status"], rows))
+
+
+def sec_generic(tid, us, rounds, data):
+    rows = []
+    for u in sorted(us, key=lambda x: (x["system"], x["round"])):
+        r = u["result"] or {}
+        sc = ", ".join("%s %s" % (k, _f(v) if _num(v) is not None else escape(str(v))[:40])
+                       for k, v in sorted(r.items()) if not isinstance(v, (dict, list)) and k != "traceback")[:300]
+        rows.append([u["round"], NAME.get(u["system"], u["system"]), _ust(u), sc])
+    data[tid] = {"units": len(us)}
+    return chart_generic(tid, us, data) + table(["round", "system", "status", "values"], rows)
+
+
+STEP_CHARTS = {   # test: (points from a result, x label, y label, log x, target key, caption)
+    "TC-DSH-01": (viz.pts_dsh, "concurrent dashboard users", "p99 ms", True, "target_p99_ms",
+                  "Panel-refresh p99 against concurrent users (ms, log scale); outline: a later round."),
+    "TC-ALR-01": (viz.pts_alr, "alert rules", "p99 ms", True, "target_p99_ms",
+                  "Rule evaluation p99 against the number of rules (ms, log scale); outline: a later round."),
+    "TC-ISO-01": (viz.pts_iso, "concurrent heavy streams", "p99 ms", False, None,
+                  "Light-query p99 at the same rate with 0, 1 and 4 heavy query streams beside it (ms, log scale)."),
+}
+
+
+def _pts_json(pts_by):
+    out = {}
+    for (s, r), pts in pts_by.items():
+        out.setdefault(s, {})[r] = [[p["x"], p["y"]] for p in pts]
+    return out
+
+
+def _verdicts(us) -> str:
+    """The verdict of every unit a chart draws, a re-derived one with its rule and the run-time verdict."""
+    out = []
+    for u in sorted(us, key=lambda x: (x["round"], x["system"] != "os")):
+        rd = u.get("rederived")
+        out.append("%s round %s %s%s" % (NAME.get(u["system"], u["system"]), u["round"], u["status"], (
+            " (%s; run time: %s)" % (rd.get("tag") or "re-derived", u.get("engine_status"))) if rd else ""))
+    return '<p class="cap">Verdicts: %s.</p>' % escape("; ".join(out)) if out else ""
+
+
+def chart_generic(tid, us, data) -> str:
+    """The chart of a test without its own table block (and the verdict of each unit it draws); the plotted points
+    go into the test's JSON."""
+    h = _chart_generic(tid, us, data)
+    return h + _verdicts(us) if h else ""
+
+
+def _chart_generic(tid, us, data) -> str:
+    if tid in STEP_CHARTS:
+        fn, xl, yl, lx, tk, cap = STEP_CHARTS[tid]
+        pts_by = viz.rows_from(us, fn)
+        if not pts_by:
+            return ""
+        tgt = next((_num((u["result"] or {}).get(tk)) for u in us if tk and _num((u["result"] or {}).get(tk))), None)
+        data[tid]["points"] = _pts_json(pts_by)
+        return viz.steps_xy(tid, pts_by, xl, yl, target=tgt, logx=lx, caption=cap)
+    if tid == "TC-WIN-01":
+        pq = viz.win_points(us)
+        data[tid]["points"] = {q: _pts_json(v) for q, v in pq.items()}
+        return viz.window(pq)
+    fn = {"TC-FRS-01": viz.freshness, "TC-MIX-01": viz.mix, "TC-CON-05": viz.con05}.get(tid) or (
+        viz.hold if tid.startswith("TC-HOLD-01") else viz.peak if tid.startswith("TC-PEAK-01") else None)
+    if fn is None:
+        return ""
+    html, js = fn(us)
+    if js:
+        data.setdefault(tid, {})["points"] = js
+    return html
+
+
+THROUGHPUT = ("TC-CON-04", "TC-HOLD-01", "TC-PEAK-01", "TC-CON-05")
+
+
+# ---------------------------------------------------------------------------------------------- the whole
+def _ust(u) -> str:
+    """A unit's status; a D-77 verdict re-derived offline (H-30) is shown with the engine's beside it."""
+    rd = u.get("rederived")
+    if not rd:
+        return status_span(u["status"])
+    return '%s <span class="note">%s; engine: %s</span>' % (status_span(rd["status"]),
+                                                            escape(str(rd.get("tag") or "re-derived (H-30)")),
+                                                            escape(str(u.get("engine_status"))))
+
+
+def sec_sweep(us, rounds, data):
+    """TC-CON-01..03 (and other sweeps without their own block): per round and system the knee at the target, the
+    step above it with every sample's p99, the saturation verdict (re-derived when H-30 changed it), the status."""
+    rows, js, floors = [], {}, []
+    drain = any("drain_s" in x for u in us for x in (u["result"] or {}).get("steps") or [])
+    for u in sorted(us, key=lambda x: (x["system"], x["round"])):
+        r = u["result"] or {}
+        rd = u.get("rederived") or {}
+        k93 = (u.get("d93") or {}).get("knee")
+        sat = r.get("saturation") or {}
+        rate = k93["knee_rps"] if k93 else (r.get("reading") or {}).get("max_rate_at_slo")
+        knee_txt = escape(k93["text"]) if k93 else _f(rate)
+        if _num(rate) is None or rate <= 0:      # no step met the target: no knee (never a rate of 0)
+            knee_txt = "no knee"
+            floors.append(_floor_note(u, r))
+        above = rd.get("step_above") or sat.get("step_above")
+        samples = rd.get("step_above_sample_p99_ms") or [x.get("p99_ms") for x in r.get("steps") or []
+                                                          if x.get("step") == above]
+        js.setdefault(u["system"], {})[str(u["round"])] = {
+            "knee_rps": rate, "slo_p99_ms": r.get("slo_p99_ms"), "step_above": above, "step_above_p99_ms": samples,
+            "label": k93["label"] if k93 else (rd.get("label") or sat.get("label")), "engine_label": sat.get("label"),
+            "status": rd.get("status") or u["status"], "engine_status": u.get("engine_status") or u["status"],
+            "tag": rd.get("tag") or (("re-derived (D-93)" if k93 else "re-derived (H-30)") if rd or k93 else None),
+            "first_saturated": (r.get("search") or {}).get("first_saturated_step"),
+            "mix_p99_ms": (r.get("knee_target") or {}).get("mix_p99_ms"), "steps": viz.sweep_points(r)}
+        if k93:
+            js[u["system"]][str(u["round"])].update(knee_lower_bound=True, engine_knee_rps=k93.get("engine_knee_rps"))
+        if drain:
+            js[u["system"]][str(u["round"])]["drain"] = [{"step": x.get("step"), "drain_s": x.get("drain_s"),
+                                                          "drain_capped": bool(x.get("drain_capped"))}
+                                                         for x in r.get("steps") or [] if "drain_s" in x]
+        lab = escape(str(k93["label"] if k93 else (rd.get("label") or sat.get("label") or "-")))
+        if k93:
+            lab += ' <span class="note">re-derived (D-93, tool limit); engine: knee %s req/s, %s</span>' % (
+                _f(k93.get("engine_knee_rps")), escape(str(sat.get("label"))))
+        elif rd and rd.get("label") is not None:
+            lab += ' <span class="note">%s; engine: %s</span>' % (escape(str(rd.get("tag") or "re-derived (H-30)")),
+                                                                 escape(str(sat.get("label"))))
+        row = [u["round"], NAME.get(u["system"], u["system"]), _ust(u), knee_txt, _f(r.get("slo_p99_ms"), 0),
+               escape(str(above or "-")), ", ".join(_f(x, 0) for x in samples) or "-", lab]
+        if drain:
+            ds = [x for x in r.get("steps") or [] if "drain_s" in x]
+            row.append("%s s max, %d capped" % (_f(max(float(x.get("drain_s") or 0) for x in ds)), sum(
+                1 for x in ds if x.get("drain_capped"))) if ds else "-")
+        rows.append(row)
+    for s_ in SYS:
+        v = [js.get(s_, {}).get(str(r), {}).get("knee_rps") for r in rounds]
+        if any(x for x in v):
+            js.setdefault(s_, {})["merged"] = {"geomean_knee_rps": geo(v), "spread": spread(v)}
+            if any(js[s_].get(str(r), {}).get("knee_lower_bound") for r in rounds):
+                js[s_]["merged"]["lower_bound"] = True
+            rows.append([u_ for u_ in ["merged", NAME[s_], "", "%s%s (geomean)" % (
+                "at least " if js[s_]["merged"].get("lower_bound") else "", _f(geo(v))), "", "", "",
+                "spread %s" % _f(spread(v), 2)]] + ([""] if drain else []))
+    data.setdefault("sweeps", {})[us[0]["test"] if us else "?"] = js
+    return (viz.sweep(us[0]["test"] if us else "?", js, rounds) + '<p class="note">Knee: the highest rate whose p99 met the target with errors under the limit; step above: '
+            'the next step up, with the p99 of each of its samples (first run and knee repeats). D-77 judges the step '
+            'above from all its samples, the median rule of the reading (H-30). "At least X (tool limit)": D-93, the '
+            'knee step or the step above it had a full in-flight cap while it met the target or while the cap held '
+            'fewer requests than rate x target, so the knee is a lower bound.%s</p>' % (
+                " Drain: the wait before each step until neither system ran a query of the previous step (at most "
+                "300 s; capped: the wait reached 300 s)." if drain else "")
+            + table(["round", "system", "status", "knee req/s", "target p99 ms", "step above", "its p99 ms per sample",
+                     "saturation"] + (["drain wait"] if drain else []), rows)
+            + ('<p class="note">No knee: %s.</p>' % "; ".join(floors) if floors else ""))
+
+
+def _floor_note(u, r) -> str:
+    """Why a sweep has no knee: no step met the target; when one query alone is slower than the target at the
+    lowest step, that query is the floor (its median and maximum from the request records)."""
+    from .mmix import query_floor
+    slo = _num(r.get("slo_p99_ms"))
+    fl = query_floor(u.get("dir"), r, float(slo or 0)) if slo else None
+    head = "%s round %s: no rate met p99 &lt;= %s ms" % (NAME.get(u["system"], u["system"]), u["round"], _f(slo, 0))
+    if fl and fl.get("over"):
+        q = fl["slowest"][0]
+        return head + (", the floor is query %s alone (p50 %s ms, max %s ms at the lowest step, %s req/s)" % (
+            escape(q["qid"]), _f(q["p50_ms"], 0), _f(q["max_ms"], 0), _f(fl["offered_rps"])))
+    if fl:
+        return head + " (lowest step %s: p99 %s ms)" % (escape(str(fl["step"])), _f(fl.get("step_p99_ms"), 0))
+    return head
+
+
+def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, method=None, overlay=None,
+          rerender=False) -> dict:
+    """{sections: [(anchor, title, html)], panels: html, data: {...}}; copies the round reports into out_dir.
+    rerender: render each round report again from its run folder with this code (rerender_round) instead of
+    copying the archived one."""
+    from .. import catalog
+    root = root or catalog.REPO_ROOT
+    mains = [read_run(p) for p in run_paths]
+    posts = [read_run(p) for p in post_paths or []]
+    vals = [read_run(p) for p in val_paths or []]
+    by_main = {}
+    for m in mains:
+        by_main[m["id"]] = m
+    def owner(r):
+        return next((m["id"] for m in mains if r["id"].startswith(m["id"] + "-")), None)
+    # superseded post-plan runs next to a main run (read-only): e.g. <main>-tp with SUPERSEDED.json
+    sibs = []
+    for m in mains:
+        parent = os.path.dirname(m["path"].rstrip("/"))
+        known = {x["id"] for x in posts + vals}
+        for d in sorted(os.listdir(parent)) if os.path.isdir(parent) else []:
+            if d.startswith(m["id"] + "-") and d not in known and os.path.exists(os.path.join(parent, d,
+                                                                                              "SUPERSEDED.json")):
+                sibs.append(read_run(os.path.join(parent, d)))
+    name = str(((mains[0]["lock"].get("plan") or {}).get("name")) if mains else "")
+    mine, full, keep = plan_tests(root, name)
+    purpose = purpose_rows(root)
+    # current unit per (main run, test, system): main < superseded siblings < posts (given order) < vals
+    order = mains + sibs + posts + vals
+    seq = {}
+    for r in order:
+        mid = r["id"] if r in mains else owner(r)
+        for u in r["units"].values():
+            seq.setdefault((mid, u["test"], u["system"]), []).append(dict(u, run=r["id"], main=mid,
+                                                                          role=role_of(mid or "", r["id"])))
+    rnd = {m["id"]: (min([u["round"] for u in m["units"].values()]) if m["units"] else i + 1)
+           for i, m in enumerate(mains)}
+    sib_ids = {x["id"] for x in sibs}
+    current, superseded = [], []
+    for k, lst in seq.items():
+        cur = next((x for x in reversed(lst) if x["run"] not in sib_ids), None)   # a superseded run is never current
+        if cur is None:
+            continue
+        current.append(dict(cur, round=rnd.get(k[0], cur["round"])))
+        for x in lst:
+            if x is cur:
+                continue
+            sib = next((y for y in sibs if y["id"] == x["run"]), None)
+            superseded.append(dict(x, round=rnd.get(k[0], x["round"]), by=cur["run"], by_role=cur["role"],
+                                   why=(sib["superseded"] or {}).get("reason") if sib else None))
+    # H-30: a D-77 verdict re-derived offline (obench.rederive_d77) replaces the engine's status in this report; the
+    # engine's status stays beside it
+    from .. import rederive_d77
+    ovi = rederive_d77.overlay_index(overlay)
+    from . import toollimit
+    d93 = toollimit.index(overlay)
+    for u in current:
+        rd = ovi.get((u["run"], u["unit"]))
+        if rd:
+            u.update(engine_status=u["status"], status=rd["status"], rederived=rd)
+        if d93.get((u["run"], u["unit"])):
+            u["d93"] = d93[(u["run"], u["unit"])]
+    rounds = sorted(set(rnd.values()))
+    ran = list(dict.fromkeys([t for t in (list(full) + list(mine)) if any(u["test"] == t for u in current)]
+                             + [u["test"] for u in current]))
+    data = {}
+    blocks, panels, titles, methods = [], [], {}, {}
+    secs = {"TC-SER-01": sec_serial, "TC-SER-02": sec_first, "TC-ING-01": sec_ingest, "TC-STO-01": sec_storage,
+            "SAT-PROBE": sec_probe, "TC-CAL-01": sec_cal, "COMPAT": sec_compat, "TC-CAP-01": sec_cap}
+    for tid in ran:
+        us = [u for u in current if u["test"] == tid]
+        title = (mine.get(tid) or full.get(tid) or {}).get("title") or other_titles(root).get(tid) or tid
+        rr = sorted({u["round"] for u in us})
+        if tid in THROUGHPUT:
+            body = ('<p class="note">Current attempts (runs: %s); the superseded attempts are listed in '
+                    '<a href="#attempts">Reruns, attempts and superseded runs</a>.</p>' % escape(", ".join(
+                        sorted({u["run"] for u in us}))))
+            if us and all(u.get("type") == "sweep" for u in us):
+                body += sec_sweep(us, rr, data)
+            else:
+                data.setdefault(tid, {})
+                body += chart_generic(tid, us, data)
+        elif tid in secs:
+            body = secs[tid](us, rr, data)
+        elif us and all(u.get("type") == "sweep" for u in us):
+            body = sec_sweep(us, rr, data)
+        elif tid.startswith("TC-ENV-"):
+            body = sec_env(tid, us, rr, data)
+        elif tid in ("TC-VAL-01", "TC-VAL-02"):
+            body = sec_val(tid, us, rr, data)
+        else:
+            body = sec_generic(tid, us, rr, data)
+        if tid != "TC-SER-01" and any("M-Q" in json.dumps(u.get("params") or {}, default=str) or "TC-CON-04" in (
+                (u.get("params") or {}).get("of") or []) for u in us):
+            body = QLAYOUT_NOTE.replace("Suite Q (QA*, QB*)", "The M-Q mix (suite Q queries)" if all(
+                (u.get("params") or {}).get("mix") == "M-Q" for u in us) else "Its M-Q part (suite Q queries)") + body
+        miss = [r for r in rounds if r not in rr]
+        blocks.append((tid, '<h4 class="tst" id="test-%s">%s: %s</h4><!--xb:%s-->%s%s' % (
+            escape(tid), _tlink(tid), escape(title), escape(tid), ('<p class="note">Not run in round %s (plan: %s).</p>' % (
+                ", ".join(str(x) for x in miss), escape(str((mine.get(tid) or {}).get("rounds") or "per plan")))
+                if miss else ""), body)))
+        titles[tid] = title
+        methods[tid] = (method or {}).get(us[0]["type"] if us else "")
+        panels.append(_panel(tid, title, us, purpose.get(tid), (method or {}).get(us[0]["type"] if us else ""),
+                             mains))
+    # round reports
+    rrows, reports, rerendered = [], [], {}
+    for r in mains + posts + vals:
+        if not r["report"]:
+            continue
+        f = "round-%s.html" % r["id"]
+        if out_dir:
+            os.makedirs(out_dir, exist_ok=True)
+            if not (rerender and rerender_round(r, os.path.join(out_dir, f), rerendered)):
+                shutil.copyfile(r["report"], os.path.join(out_dir, f))
+        mid = r["id"] if r in mains else owner(r)
+        built = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(r["report_mtime"]))
+        reports.append({"run": r["id"], "round": rnd.get(mid), "role": role_of(mid or "", r["id"]), "file": f,
+                        "built": built})
+        rrows.append([rnd.get(mid), '<a href="%s" target="_blank" rel="noopener">%s</a>' % (f, escape(r["id"])),
+                      escape(ROLE.get(role_of(mid or "", r["id"]), role_of(mid or "", r["id"]))), built,
+                      len(r["units"])])
+    # not run at this tier
+    nr = []
+    for tid, t in full.items():
+        if tid in ran:
+            continue
+        nr.append({"test": tid, "title": t.get("title") or tid, "reason": not_run_reason(tid, t, name, keep)})
+    # gates per unit
+    grows = []
+    for u in sorted(current, key=lambda x: (ran.index(x["test"]) if x["test"] in ran else 99, x["system"],
+                                            x["round"])):
+        grows.append([u["round"], _tlink(u["test"]), NAME.get(u["system"], u["system"]), escape(u["run"]),
+                      "a%s of %d" % (u["current"], len(u["attempts"])), _ust(u),
+                      '<span class="fail">%s</span>' % escape(", ".join(u["gates_failed"])) if u["gates_failed"]
+                      else "-"])
+    counts = {}
+    for u in current:
+        counts[u["status"]] = counts.get(u["status"], 0) + 1
+    # attempts: every unit with more than one attempt, and every superseded unit
+    arows = []
+    for u in sorted(current, key=lambda x: (x["round"], x["unit"])):
+        if len(u["attempts"]) > 1:
+            for a in u["attempts"]:
+                arows.append([u["round"], escape(u["unit"]), escape(u["run"]), "a%s" % a.get("attempt"),
+                              status_span(a.get("status")), a.get("started"), a.get("ended"),
+                              escape(", ".join(a.get("gates_failed") or [])) or "-",
+                              "current" if a.get("attempt") == u["current"] else
+                              escape(str((a.get("superseded") or {}).get("reason") or (a.get("superseded") or {})
+                                         .get("label") or "earlier attempt"))])
+    for x in sorted(superseded, key=lambda x: (x["round"], x["unit"], x["run"])):
+        arows.append([x["round"], escape(x["unit"]), escape(x["run"]), "a%s" % x["current"], status_span(x["status"]),
+                      (x["attempts"][0] if x["attempts"] else {}).get("started"),
+                      (x["attempts"][-1] if x["attempts"] else {}).get("ended"),
+                      escape(", ".join(x["gates_failed"])) or "-",
+                      "superseded by %s (%s)%s" % (escape(x["by"]), escape(ROLE.get(x["by_role"], x["by_role"])),
+                                                   (": " + escape(x["why"])) if x.get("why") else "")])
+    # cost per round
+    crows, cost = [], {}
+    tput = {}
+    for x in current:
+        if x["test"] == "TC-CON-04":
+            tput[(x["round"], x["system"])] = ((x["result"] or {}).get("reading") or {}).get("max_rate_at_slo")
+    for m in mains:
+        p = m["prices"] or {}
+        rr = rnd[m["id"]]
+        runs = [m] + [r for r in posts + vals if owner(r) == m["id"]]
+        st = [a.get("started") for r in runs for u in r["units"].values() for a in u["attempts"] if a.get("started")]
+        en = [a.get("ended") for r in runs for u in r["units"].values() for a in u["attempts"] if a.get("ended")]
+        h = (_ts(max(en)) - _ts(min(st))) / 3600 if st and en else None
+        rate = sum(_num(p.get(k)) or 0 for k in ("os", "ch")) + (_num(p.get("client")) or 0) * m["clients"]
+        ing = {s: (next((u["result"].get("rows_per_s") for u in current if u["test"] == "TC-ING-01" and
+                         u["system"] == s and u["main"] == m["id"]), None)) for s in SYS}
+        c = {"hours": h, "usd_per_h": rate, "usd": h * rate if h else None,
+             "sut_usd_per_h": {s: p.get(s) for s in SYS},
+             "ingest_usd_per_1b_rows": {s: (p[s] / 3600 * 1e9 / ing[s]) if _num(p.get(s)) and _num(ing[s]) else None
+                                        for s in SYS},
+             "queries_per_usd_at_knee": {s: (tput[(rr, s)] * 3600 / p[s]) if _num(tput.get((rr, s))) and
+                                         _num(p.get(s)) else None for s in SYS}}
+        cost[str(rr)] = c
+        crows.append([rr, escape(m["id"]), _f(h, 2), "$%s" % _f(rate, 2), "$%s" % _f(c["usd"], 0)]
+                     + ["$%s" % _f(p.get(s), 3) for s in SYS]
+                     + ["$%s" % _f(c["ingest_usd_per_1b_rows"][s], 2) for s in SYS]
+                     + [_f(c["queries_per_usd_at_knee"][s], 0) for s in SYS])
+    if cost:
+        crows.append(["merged", "mean over rounds", _f(mean([c["hours"] for c in cost.values()]), 2), "",
+                      "$%s" % _f(sum(c["usd"] or 0 for c in cost.values()), 0) + " total"]
+                     + ["" for _ in SYS]
+                     + ["$%s" % _f(mean([c["ingest_usd_per_1b_rows"][s] for c in cost.values()]), 2) for s in SYS]
+                     + [_f(mean([c["queries_per_usd_at_knee"][s] for c in cost.values()]), 0) for s in SYS])
+    secs_out = [
+        ("round-reports", "Round reports", '<p class="note">Each round\'s own report, built from its run folder when '
+         'that run ended; a main-plan report does not include the post-plan reruns, which have their own reports. '
+         'Test names there open the same explanations. They show the engine\'s own verdicts; a D-77 verdict '
+         're-derived offline (H-30) is shown in this report only.</p>' + (
+             '<p class="note">Re-rendered with this report\'s page code from the run folders: %s. Each one\'s numbers '
+             '(every value of its report.json) are those of the report built when the run ended; "built" is that date.%s</p>' % (
+                 escape(", ".join(k for k, v in rerendered.items() if v)), (
+                     " Kept as built, because the re-rendered numbers differ: %s." % escape(", ".join(
+                         k for k, v in rerendered.items() if not v))) if not all(rerendered.values()) else "")
+             if rerendered else "") + table(["round", "run", "role", "built", "units"], rrows)),
+        ("tests", "Every test, per round and merged", '<p class="note">Every test this campaign ran, from the current '
+         'attempt of each unit, under its test group. Each block: what the test does, the verdict per round and '
+         'system, the key numbers, the chart and the table; the test id or "Details" opens what it does, why, its '
+         'pass rule, how it ran, its readings and its queries. Merged: geometric mean for latencies and rates, mean '
+         'for sizes and ingest; spread = largest / smallest round value (1.00 = identical rounds).</p>'
+         + grouped(blocks)),
+    ]
+    conns = connections(current)
+    tail = [
+        ("gates", "Validity gates per unit", '<p class="note">The current attempt of every unit: %s. A unit that '
+         'failed a blocking gate is invalid and is not scored; the gates it failed are named.</p>' % escape(
+             ", ".join("%s %d" % kv for kv in sorted(counts.items())))
+         + ('<p class="note">Re-derived offline: %s. Rules: %s. The engine\'s status is kept beside it; the run '
+            'folders are unchanged.</p>' % (escape(", ".join("%s %s -> %s (%s)" % (
+                u["unit"], u["engine_status"], u["status"], ", ".join(u["rederived"].get("rules") or ["H-30"]))
+                for u in current if u.get("rederived"))), escape(rederive_d77.RULE + "; " + (
+                    (overlay or {}).get("rule") if (overlay or {}).get("rule") != rederive_d77.RULE else "")))
+            if any(u.get("rederived") for u in current) else "")
+         + '<h3 id="validity-matrix">Verdict per test, round and system</h3><p class="note">The current attempt of '
+           'each unit; green: done, red: invalid or failed, yellow: other (skipped, partial). An outlined cell was '
+           're-derived offline, with its rule and the verdict recorded at run time beside it.</p>'
+         + viz.validity(current, ran, _tlink)
+         + table(["round", "test", "system", "run", "attempt", "status", "gates failed"], grows)
+         + conn_html(conns)),
+        ("cost", "Cost and price-performance", '<p class="note">On-demand list prices from each stack\'s environment '
+         'file; hours from the first unit start to the last unit end of the round, its post-plans and validation '
+         'run included; $/h = OS-OPT domain + ClickHouse nodes + clients. Ingest $ per 1B rows = system $/h / 3,600 '
+         'x 1e9 / ingest rows/s; queries per $ = the TC-CON-04 knee (req/s) x 3,600 / system $/h.</p>'
+         + viz.cost(rounded(cost)) + table(["round", "run", "hours", "$/h", "$"] + ["%s $/h" % NAME[s] for s in SYS]
+                 + ["%s ingest $/1B rows" % NAME[s] for s in SYS] + ["%s queries per $ at knee" % NAME[s] for s in SYS],
+                 crows)),
+        ("attempts", "Reruns, attempts and superseded runs", '<p class="note">Every attempt is kept. The numbers '
+         'above use the current attempt; superseded runs and attempts are listed here and not scored.</p>'
+         + (table(["round", "unit", "run", "attempt", "status", "started", "ended", "gates failed", ""], arows)
+            if arows else '<p class="note">No unit was rerun.</p>')),
+        ("not-run", "Tests of the full plan not run at this tier", '<p class="note">The full plan (headline-T0 and '
+         'throughput) stays defined; this campaign ran plan %s.</p>' % escape(name)
+         + table(["test", "title", "reason"], [[escape(x["test"]), escape(x["title"]), escape(x["reason"])]
+                                               for x in nr])),
+    ]
+    data_out = {"tests_ran": ran, "per_test": data, "round_reports": reports, "not_run": nr, "connections": conns,
+                "gates": {"counts": counts, "units": [dict({k: u[k] for k in ("round", "test", "system", "run",
+                                                                            "status", "current", "gates_failed")},
+                                                            **({"engine_status": u["engine_status"],
+                                                                "rederived": ", ".join(u["rederived"].get("rules") or
+                                                                                       ["H-30"])}
+                                                               if u.get("rederived") else {}))
+                                                       for u in current]},
+                "rederived_h30": [{k: u["rederived"].get(k) for k in ("run", "unit", "engine_status", "status",
+                                                                     "engine_label", "label", "step_above",
+                                                                     "step_above_sample_p99_ms", "rules", "g06",
+                                                                     "engine_g06")}
+                                  for u in current if u.get("rederived")],
+                "cost": cost, "superseded": [{k: x.get(k) for k in ("round", "unit", "run", "status", "by", "why")}
+                                             for x in superseded]}
+    plans = {r["id"]: str((r["lock"].get("plan") or {}).get("name") or "") for r in mains + sibs + posts + vals}
+    roles = {r["id"]: ROLE.get(role_of(owner(r) or r["id"], r["id"]), role_of(owner(r) or r["id"], r["id"]))
+             for r in mains + sibs + posts + vals}
+    return {"head": secs_out, "tail": tail, "panels": "".join(panels), "data": rounded(data_out), "superseded": superseded,
+            "superseded_html": superseded_tput(superseded),
+            "groups": groups_of(blocks),
+            "context": {"current": current, "plans": plans, "roles": roles, "titles": titles, "methods": methods,
+                        "superseded": superseded}}
+
+
+def connections(current: list) -> dict:
+    """New connections inside the timed window over the current open-loop units (obench.connstats): measured where
+    the records carry the connection telemetry, else the pool-rule model, labelled."""
+    from .. import connstats
+    from ..gates import OPEN_LOOP
+    units = []
+    for u in current:
+        if u.get("type") not in OPEN_LOOP or u.get("system") not in SYS or not u.get("dir"):
+            continue
+        env = _rj(os.path.join(os.path.dirname(os.path.dirname(u["dir"])), "env.redacted.json"), {}) or {}
+        units.append({"run": u["run"], "unit": u["unit"], "test": u["test"], "system": u["system"], "dir": u["dir"],
+                      "hosts": len((env.get("ch") or {}).get("hosts") or []) or 3})
+    out = connstats.summarize(units)
+    model = any("model" in (v.get("source") or "") for v in out["systems"].values())
+    if model:
+        out["model"] = ("pool-rule model over the recorded request start and end times: 10 pooled connections per "
+                        "host per driver process (OS-OPT 1 endpoint, CH one pool per node); server-side idle closes "
+                        "not modelled; the handshake cost was not measured in this campaign")
+    return out
+
+
+CONN_TEXT = ("A driver process keeps a pool of connections per host; a request that finds no idle pooled connection "
+             "opens a new one (TCP connect and TLS handshake) inside its timed window. Shown beside the G-06 client "
+             "check, not a gate: the share of measured requests (warm-up excluded) that opened a connection.")
+
+
+def conn_html(c: dict) -> str:
+    if not (c or {}).get("systems"):
+        return ""
+    head = ('<h3 id="connections">New connections in the timed window (beside G-06, not a gate)</h3><p class="note">%s'
+            '%s</p>' % (escape(CONN_TEXT), (" <b>Model, not measured:</b> these records carry no connection "
+                                             "telemetry; the shares are a %s." % escape(c["model"]))
+                        if c.get("model") else " Measured per request (connection telemetry)."))
+    rows = []
+    for s in SYS:
+        v = c["systems"].get(s)
+        if not v:
+            continue
+        rows.append([NAME[s], "<b>all open-loop tests</b>", v["requests"], v["new"], _f(v["new_pct"], 2),
+                     escape(v["source"])])
+        for t, x in v["tests"].items():
+            rows.append([NAME[s], _tlink(t), x["requests"], x["new"], _f(x["new_pct"], 2), ""])
+    worst = [[NAME[s], escape(w["unit"]), escape(w["run"]), escape(w["step"]), w["requests"], _f(w["new_pct"], 2),
+              _f(w.get("connect_p50_ms"), 2), _f(w.get("connect_p99_ms"), 2)]
+             for s in SYS for w in (c["systems"].get(s) or {}).get("worst_steps") or []]
+    return (head + table(["system", "test", "measured requests", "opened a connection", "% opened", "source"], rows)
+            + "<h4>Steps with the largest share</h4>" + table(
+                ["system", "unit", "run", "step", "measured requests", "% opened", "connect p50 ms", "connect p99 ms"],
+                worst))
+
+
+def grouped(blocks) -> str:
+    """The test blocks under their test group's heading (obench.report.explain.GROUPS), groups in that order and
+    tests in run order inside a group; the heading opens the group's explanation (<!--x:...--> markers, replaced
+    by the explainer)."""
+    from .explain import GROUPS, group_of
+    order = [g[0] for g in GROUPS] + ["other"]
+    titles = dict((g[0], g[1]) for g in GROUPS)
+    out = []
+    for g in order:
+        mine = [h for t, h in blocks if group_of(t) == g]
+        if mine:
+            out.append('<h3 class="grp" id="grp-%s"><!--x:grp:%s=%s--></h3>' % (g, g, escape(titles.get(g, "Other tests")))
+                       + "".join(mine))
+    return ('<p class="note xgroups">Groups: %s; query suites: %s; %s.</p>' % (
+        ", ".join("<!--x:grp:%s=%s-->" % (g, escape(titles[g])) for g in order if g in titles and g != "mixes"),
+        ", ".join("<!--x:suite:%s=%s-->" % (s, s) for s in ("S", "A", "L", "Q")),
+        "<!--x:grp:mixes=query mixes-->") + "".join(out))
+
+
+def rerender_round(r, dest, done) -> bool:
+    """Render a round report again from its run folder (read-only) into a scratch directory, with the gate
+    verdicts each attempt recorded at run time (a round report shows the run's own verdicts; gates evaluated by later
+    code may differ); use it when every value of the archived report.json is unchanged (same numbers), else keep
+    the archived report. done[run] = used."""
+    import tempfile
+    from .build import build as build_round
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            build_round(r["path"], out_dir=d, recorded_gates=True)     # the run's own gate verdicts
+            new = _rj(os.path.join(d, "report.json")) or {}
+            old = _rj(os.path.join(os.path.dirname(r["report"]), "report.json")) or {}
+            # every key of the archived report.json is unchanged (later code may add keys, e.g. ch_layout)
+            same = bool(old) and all(new.get(k) == v for k, v in old.items())
+        except Exception:  # noqa: BLE001  an archived report that cannot be rendered again is kept as built
+            same = False
+        done[r["id"]] = same
+        if same:
+            shutil.copyfile(os.path.join(d, "index.html"), dest)
+        return same
+
+
+def groups_of(blocks) -> list:
+    """The test groups that have a block, in page order (the table of contents lists them)."""
+    from .explain import GROUPS, group_of
+    have = {group_of(t) for t, _ in blocks}
+    return [g for g in [x[0] for x in GROUPS] + ["other"] if g in have]
+
+
+@functools.lru_cache(maxsize=4)
+def other_titles(root: str) -> dict:
+    """Titles of tests defined by any plan file (e.g. the secondary sweeps of a post-plan), {id: title}."""
+    from ..plan import read_doc
+    out = {}
+    d = os.path.join(root, "plans")
+    for f in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        if f.endswith(".yaml"):
+            try:
+                for t in read_doc(os.path.join(d, f)).get("tests") or []:
+                    if t.get("title"):
+                        out.setdefault(t["id"], t["title"])
+            except Exception:  # noqa: BLE001  a plan that does not parse adds no title
+                pass
+    return out
+
+
+def rounded(x):
+    """Floats to 4 decimals: enough for a report, and no long digit runs that read like account ids."""
+    if isinstance(x, float):
+        return round(x, 4) if math.isfinite(x) else None
+    if isinstance(x, dict):
+        return {k: rounded(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [rounded(v) for v in x]
+    return x
+
+
+def _ts(s):
+    import datetime as dt
+    try:
+        return dt.datetime.strptime(str(s)[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def superseded_tput(superseded) -> str:
+    """The superseded attempts of TC-CON-04, TC-HOLD-01 and TC-PEAK-01 (the 2 s target and earlier peaks)."""
+    rows = []
+    for x in sorted((x for x in superseded if x["test"] in THROUGHPUT), key=lambda x: (x["round"], x["test"],
+                                                                                         x["system"], x["run"])):
+        r = x["result"] or {}
+        kt = (r.get("knee_target") or {}).get("knee_p99_ms") or r.get("slo_p99_ms")
+        h = ((r.get("holds") or {}).get("TC-CON-04") or {})
+        p = ((r.get("peaks") or {}).get("TC-CON-04") or {})
+        val = ((r.get("reading") or {}).get("max_rate_at_slo") if x["test"].startswith("TC-CON") else
+               h.get("label") or h.get("skipped") if x["test"] == "TC-HOLD-01" else (p.get("peak") or {}).get(
+                   "achieved_rps"))
+        why = r.get("error") or "; ".join(((r.get("d77") or {}).get("reasons") or [])) or ""
+        rows.append([x["round"], x["test"], NAME.get(x["system"], x["system"]), escape(x["run"]),
+                     status_span(x["status"]), _f(kt, 0), (_f(val) if _num(val) is not None else
+                                                           escape(str(val if val is not None else "-"))[:120]),
+                     escape(str(why))[:160], "superseded by %s (%s)%s" % (
+                         escape(x["by"]), escape(ROLE.get(x["by_role"], x["by_role"])),
+                         (": " + escape(x["why"])) if x.get("why") else "")])
+    if not rows:
+        return ""
+    return ('<h3 id="superseded">Superseded attempts (not scored)</h3><p class="note">The round\'s first attempts at '
+            'the mix\'s 2 s target (main plan, and the D-79 post-plan where it ran) and earlier peaks, kept and '
+            'replaced by the D-80 and D-82 reruns above.</p>' + table(
+                ["round", "test", "system", "run", "status", "target p99 ms", "knee / hold / peak", "error or D-77",
+                 ""], rows))
+
+
+def not_run_reason(tid, t, name, keep) -> str:
+    if tid in NOT_RUN_SPECIFIC:
+        return NOT_RUN_SPECIFIC[tid]
+    q = t.get("queries")
+    qs = q if isinstance(q, list) else [q] if q else []
+    base = "not in plan %s (D-78, reduced tier M scope: the environment's time is limited)" % name if keep else \
+        "not in plan %s" % name
+    if any(str(x) in LOGS_SPANS or re.match(r"^[SAL]\d+$", str(x)) for x in qs):
+        return base + "; it reads the logs and spans targets (%s), which this plan does not load" % ", ".join(
+            str(x) for x in qs if str(x) in LOGS_SPANS or re.match(r"^[SAL]\d+$", str(x)))[:200]
+    return base
+
+
+def _panel(tid, title, us, purpose, method_text, mains) -> str:
+    p = purpose or {}
+    params = next((u["params"] for u in us if u["params"]), {})
+    rows = [[u["round"], NAME.get(u["system"], u["system"]), escape(u["run"]), _ust(u),
+             "a%s of %d" % (u["current"], len(u["attempts"])), escape(", ".join(u["gates_failed"])) or "-",
+             '<a href="round-%s.html#t-%s" target="_blank" rel="noopener">round report</a>' % (
+                 escape(u["main"] or u["run"]), escape(tid))]
+            for u in sorted(us, key=lambda x: (x["round"], x["system"]))]
+    return ('<section class="qp" id="t-%s"><a class="close" href="#test-%s">close &#x2715;</a><h3>%s: %s</h3><dl>'
+            '<dt>What it does</dt><dd>%s</dd><dt>Why it\'s needed</dt><dd>%s</dd><dt>Pass</dt><dd>%s</dd>'
+            '<dt>Method</dt><dd>%s</dd></dl><h4>Parameters it ran with</h4><pre>%s</pre><h4>Units</h4>%s</section>' % (
+                escape(tid), escape(tid), escape(tid), escape(title), escape(p.get("what") or "-"),
+                escape(p.get("why") or "-"), escape(p.get("pass") or "-"), escape(method_text or "-"),
+                escape(json.dumps(params, sort_keys=True, default=str)[:4000]),
+                table(["round", "system", "run", "status", "attempt", "gates failed", ""], rows)))
