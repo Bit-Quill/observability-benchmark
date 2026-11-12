@@ -11,7 +11,10 @@ BUCKET=$1; BINDINGS=$2; PY=$3; URL=${4:-}; SID=${5:-}; REGION=${6:-us-west-2}
 D=/opt/obench-mc
 sudo mkdir -p $D/out
 sudo chown -R "$(id -un)":"$(id -gn)" $D
-sudo systemctl stop obench-mc-publisher.service 2>/dev/null || true
+# stop everything that runs from lib/ before lib/ is swapped (a lazy import from the moved lib would fail); the units
+# are restarted below
+sudo systemctl stop obench-mc-publisher.service obench-mc-tunnel.service obench-mc-truth.timer \
+  obench-mc-truth.service 2>/dev/null || true
 find $D/out -maxdepth 1 -name '*.json' -delete   # the restarted publisher rebuilds every document
 # nothing an earlier publisher wrote survives a redeploy: the new one (with the current denylist) rebuilds it all
 aws s3 rm "s3://$BUCKET/data/" --recursive --only-show-errors
@@ -77,6 +80,10 @@ AccuracySec=5
 [Install]
 WantedBy=timers.target
 U
+else
+  # no URL: no truth check; a unit left from an earlier deploy with URL would run a module of the old install
+  sudo systemctl disable obench-mc-truth.timer > /dev/null 2>&1 || true
+  sudo rm -f /etc/systemd/system/obench-mc-truth.service /etc/systemd/system/obench-mc-truth.timer
 fi
 sudo tee /etc/systemd/system/obench-mc-publisher.service > /dev/null <<U
 [Unit]
