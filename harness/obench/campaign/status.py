@@ -667,7 +667,7 @@ def _quick_fields(js, now) -> dict:
         prev.append({"run": k + 1, "started": r.get("started"), "ended": r.get("ended"),
                      "reports": r.get("reports"), "report": _report_view(r.get("report")),
                      "parts": list((r.get("parts") or {}).values())})
-    return {"parts": parts, "partitions": parts, "queue": [q.get("id") for q in js.get("queue") or []],
+    return {"parts": parts, "queue": [q.get("id") for q in js.get("queue") or []],
             "units": len(rows), "units_done": sum(1 for r in rows if r["status"] in FINAL),
             "current": ", ".join(u for p in live for u in p["current"]) or None,
             "units_status": rows, "progress": (live[0]["progress"] if live else None),

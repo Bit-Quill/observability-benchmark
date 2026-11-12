@@ -595,7 +595,7 @@ class Publisher:
         """Conductor runs of a job: (run id, label, extra). A tune job has one per trial slot, a partitioned quick
         job one per partition (stack and tier); every other job its current conductor run (a restarted job's
         earlier attempts are not shown). extra["stack_run"] names the stack a run is on when it is not the job's."""
-        parts = js.get("parts") or js.get("partitions") or js.get("runs_by_partition")
+        parts = js.get("parts")
         if isinstance(parts, dict):
             parts = list(parts.values())
         if isinstance(parts, list) and parts:
@@ -718,7 +718,7 @@ class Publisher:
         """(parts, source) of a partitioned job: the engine status's `parts` when it has them, else the engine
         state's (read-only; the header says the engine fields are pending)."""
         for src, parts in (("engine status", (sjob or {}).get("parts")),
-                           ("engine state (engine fields pending)", js.get("parts") or js.get("partitions"))):
+                           ("engine state (engine fields pending)", js.get("parts"))):
             if isinstance(parts, dict):
                 parts = list(parts.values())
             if isinstance(parts, list) and parts:
@@ -736,50 +736,13 @@ class Publisher:
                         "parts": [self.part_view(p, now) for p in parts if isinstance(p, dict)]})
         return sorted(out, key=lambda r: r.get("ended") or "", reverse=True)
 
-    def reports_of(self, js, sjob):
-        """Merged per-tier reports the engine wrote into the campaign's www directory; published as
-        data/<campaign>/reports/<file> and served at reports/<campaign>/<file>."""
+    @staticmethod
+    def reports_of(js, sjob):
+        """Per-tier counts of the merged reports the engine built for a partitioned job (the pages themselves are
+        published by publish_full_reports)."""
         rep = (sjob or {}).get("reports") or js.get("reports") or {}
-        out = {}
-        for tier, r in (rep.items() if isinstance(rep, dict) else []):
-            if not isinstance(r, dict):
-                continue
-            f = r.get("html")
-            ok = bool(f and re.match(r"^[A-Za-z0-9._-]{1,80}\.html$", f) and (self.status_path.parent / f).exists())
-            out[tier] = {"counts": r.get("counts"), "wall_s": r.get("wall_s"), "file": f if ok else None,
-                         "runs": len(r.get("runs") or [])}
-        return out
-
-    def publish_reports(self, camp):
-        """Upload each linked report once per change, with every denylisted value replaced first; a report that
-        still matches the denylist is not published."""
-        errs = []
-        for j in camp.get("jobs") or []:
-            for tier, r in (j.get("reports") or {}).items():
-                f = (r or {}).get("file")
-                if not f:
-                    continue
-                try:
-                    txt = (self.status_path.parent / f).read_text()
-                except OSError as e:
-                    errs.append("report %s: %s" % (f, type(e).__name__))
-                    continue
-                for d in DENY:
-                    txt = d.sub(REDACTED, txt)
-                txt = CONTAINER_ID.sub(REDACTED, txt)
-                if denied(txt):
-                    errs.append("report %s refused by the denylist" % f)
-                    r["file"] = None
-                    continue
-                h = hashlib.sha256(txt.encode()).hexdigest()
-                (self.out / "reports").mkdir(parents=True, exist_ok=True)
-                (self.out / "reports" / f).write_text(txt)
-                if self._hash.get("report:" + f) != h and self.bucket:
-                    self.home_s3().put_object(Bucket=self.bucket, Key="%sreports/%s" % (self.prefix, f),
-                                              Body=txt.encode(), ContentType="text/html; charset=utf-8",
-                                              CacheControl="no-store", ServerSideEncryption="AES256")
-                self._hash["report:" + f] = h
-        return errs
+        return {tier: {"counts": r.get("counts"), "wall_s": r.get("wall_s"), "runs": len(r.get("runs") or [])}
+                for tier, r in (rep.items() if isinstance(rep, dict) else []) if isinstance(r, dict)}
 
     MERGED_DIR = re.compile(r"^[A-Za-z0-9._-]{1,60}$")
     campaign_ids: tuple = ()      # every registered campaign id, set by MultiPublisher each cycle
@@ -828,8 +791,7 @@ class Publisher:
 
     def publish_merged_reports(self, camp, st):
         """Publish each built merged report of the campaign (merged_dirs) as reports/<campaign>/merged-<dir>.html and
-        .json, redacted like the run reports; the campaign header links the newest as "Merged report", together with
-        the merged per-tier reports the engine recorded for its jobs (publish_reports)."""
+        .json, redacted like the run reports; the campaign header links the newest as "Merged report"."""
         errs, listing = [], []
         for x in self.merged_dirs(camp, st):
             ent = {"dir": x["dir"], "built": x["built"], "runs": x["runs"], "notes": x["notes"], "source": "built"}
@@ -860,11 +822,6 @@ class Publisher:
             if ent.get("html"):
                 ent["rounds"] = self.publish_round_reports(camp, x)
                 listing.append(ent)
-        for j in camp.get("jobs") or []:
-            for tier, r in (j.get("reports") or {}).items():
-                if (r or {}).get("file"):
-                    listing.append({"dir": "%s %s" % (j["id"], tier), "built": j.get("ended"), "source": "engine",
-                                    "html": "reports/%s/%s" % (camp.get("campaign"), r["file"])})
         camp["merged_reports"] = listing or None
         camp["merged_report"] = listing[0] if listing else None
         return errs
@@ -1297,8 +1254,6 @@ class Publisher:
                 "trials": [dict(x[2], conductor_run=x[0]) for x in self.job_cruns(jid, js, self.bind)]
                 if js.get("kind") == "tune" else None,
                 "run_started": js.get("run_started"),
-                "partitions": [dict(x[2], conductor_run=x[0], label=x[1]) for x in self.job_cruns(jid, js, self.bind)]
-                if (js.get("partitions") or js.get("runs_by_partition")) else None,
                 "tiers": js.get("tiers") or ([js["tier"]] if js.get("tier") else None),
                 "hold_reason": held.get("reason") or js.get("hold_reason") or
                 ((js.get("note") or "") if js.get("phase") == "held" else None),
@@ -1316,7 +1271,6 @@ class Publisher:
                 "progress_live": (sjobs.get(jid) or {}).get("progress") if isinstance(
                     (sjobs.get(jid) or {}).get("progress"), dict) else None,
             })
-            j.pop("partitions", None)
             parts, psrc = self.quick_parts(js, sjobs.get(jid), time.time())
             if parts is not None:
                 j.update({"parts": parts, "parts_source": psrc,
@@ -2531,7 +2485,6 @@ class Publisher:
         except Exception as e:  # noqa: BLE001  the failure detail never stops the other documents
             fails = None
             errors.append("failures: %s: %s" % (type(e).__name__, str(e)[:200]))
-        errors += self.publish_reports(camp)
         errors += self.publish_merged_reports(camp, st)
         errors += self.publish_full_reports(camp, st, status)
         camp["publisher"] = {"generated": iso(), "cycle_s": round(time.time() - t0, 2), "errors": errors[-20:],

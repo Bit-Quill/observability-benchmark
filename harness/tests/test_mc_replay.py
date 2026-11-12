@@ -103,10 +103,10 @@ def test_two_campaigns_registry_leases_held_partitions(tmp_path):
                          [{"id": "t0-r1", "phase": "held", "note": "M work held: XS/S quick-mode phase"}], iso(NOW - 20))
     q = campaign_home(tmp_path, "quick-v1",
                       {"quick-xs": {"kind": "round", "phase": "running", "history": [],
-                                    "partitions": [{"tier": "XS", "stack": "A", "run": "hl1107a",
-                                                    "conductor_run": "hl1107a-q1-xs-p1", "state": "running"},
-                                                   {"tier": "S", "stack": "C", "run": "hv1c",
-                                                    "conductor_run": "hv1c-q1-s-p1", "state": "running"}]}},
+                                    "parts": {"hl1107a-q1-xs-p1": {"tier": "XS", "stack": "A", "run": "hl1107a",
+                                                                   "conductor_run": "hl1107a-q1-xs-p1", "state": "running"},
+                                              "hv1c-q1-s-p1": {"tier": "S", "stack": "C", "run": "hv1c",
+                                                               "conductor_run": "hv1c-q1-s-p1", "state": "running"}}}},
                       [{"id": "quick-xs", "phase": "running", "observed_at": iso(NOW - 10)}], iso(NOW - 10))
     (root / "campaigns.json").write_text(json.dumps({"campaigns": [
         {"id": "headline-v1", "home": str(root), "active": True, "last_poll_at": iso(NOW - 20)},

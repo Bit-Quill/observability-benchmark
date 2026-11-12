@@ -137,7 +137,7 @@ def test_quick_job_leases_runs_groups_and_merges_reports(qeng):
     out = build(qeng)
     row = out["jobs"][0]
     assert row["report"]["state"] == "ready" and row["report"]["files"][0]["sha256"] == "0" * 64
-    assert row["partitions"] and row["reports"]["XS"]["counts"] and row["leases"]["A"]["state"] == "idle"
+    assert row["parts"] and row["reports"]["XS"]["counts"] and row["leases"]["A"]["state"] == "idle"
     p0 = row["parts"][0]
     for k in ("id", "tier", "stack", "account", "conductor_run", "budget_s", "started", "ended", "exit", "conductor",
               "observed_at", "progress", "units_status", "units", "units_done", "current", "eta_at", "eta_basis",
