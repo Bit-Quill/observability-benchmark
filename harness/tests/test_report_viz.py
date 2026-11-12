@@ -247,3 +247,19 @@ def test_a_sweep_without_a_knee_reads_no_knee(tmp_path):
                     "steps": [{"step": "1%", "offered_rps": 1.8, "achieved_rps": 1.8, "p99_ms": 5400.0}]}}
     html = CT.sec_sweep([u], [1], {})
     assert "no knee" in html and ">0.0<" not in html and "no rate met p99 &lt;= 2,000 ms" in html
+
+
+def test_campaign_report_builds_missing_round_reports_outside_the_run_folders(tmp_path):
+    import shutil
+    from obench.report.campaign import build_campaign
+    a = main_run(tmp_path, "rs-a1", 1, 1.0)
+    b = main_run(tmp_path, "rs-b1", 2, 1.5)
+    shutil.rmtree(a[0] / "report")                   # a run folder without a built report (read-only input)
+    before = sorted(str(p.relative_to(a[0])) for p in a[0].rglob("*"))
+    out = tmp_path / "out"
+    build_campaign([str(a[0]), str(b[0])], str(out), name="synthetic", post_paths=[str(a[1]), str(b[1])],
+                   secondary_paths=[str(a[2]), str(b[2])])
+    assert sorted(str(p.relative_to(a[0])) for p in a[0].rglob("*")) == before
+    assert (out / "rounds" / "rs-a1" / "report.json").exists()
+    assert (out / "round-rs-a1.html").read_text() == (out / "rounds" / "rs-a1" / "index.html").read_text()
+    assert not (out / "rounds" / "rs-b1").exists()   # a run with its own report keeps it

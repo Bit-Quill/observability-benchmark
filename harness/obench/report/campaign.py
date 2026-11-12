@@ -36,13 +36,33 @@ def _spread(v):
     return (max(v) / min(v)) if len(v) > 1 else None
 
 
-def run_summary(path: str) -> dict:
+def built_report_dir(path: str, build_dir: str | None) -> str:
+    """The report directory of a run folder: its own report/ when it has one, else <build_dir>/<run id>/ (a report
+    built for the campaign report; the run folder itself is read-only)."""
+    own = os.path.join(path, "report")
+    if os.path.exists(os.path.join(own, "report.json")) or not build_dir:
+        return own
+    return os.path.join(build_dir, os.path.basename(path.rstrip("/")))
+
+
+def run_summary(path: str, build_dir: str | None = None) -> dict:
+    """One run's summary. A run folder without a built report gets one in <build_dir>/<run id>/ (a temporary
+    directory when build_dir is None), never inside the run folder."""
+    import tempfile
     from .build import build
     from .model import RunModel
-    rj = os.path.join(path, "report", "report.json")
+    rj = os.path.join(built_report_dir(path, build_dir), "report.json")
     if not os.path.exists(rj):
-        build(path)
-    rep = json.load(open(rj))
+        if build_dir:
+            build(path, os.path.dirname(rj))
+        else:
+            with tempfile.TemporaryDirectory() as td:
+                build(path, td)
+                with open(os.path.join(td, "report.json")) as f:
+                    rep = json.load(f)
+    if os.path.exists(rj):
+        with open(rj) as f:
+            rep = json.load(f)
     m = RunModel(path)
     ing = {}
     for s in ("os", "ch"):
@@ -52,9 +72,10 @@ def run_summary(path: str) -> dict:
                 ing[s] = {"rows_per_s": res["rows_per_s"], "all_targets_rows_per_s": res.get("all_targets_rows_per_s"),
                           "loader": res.get("loader_setting"), "round": r}
     rec = {}
-    for name in os.listdir(path):
+    for name in sorted(os.listdir(path)):          # the last record*.json by name
         if name.startswith("record") and name.endswith(".json"):
-            rec = json.load(open(os.path.join(path, name)))
+            with open(os.path.join(path, name)) as f:
+                rec = json.load(f)
     env = m.env or {}
     camp = env.get("campaign") or {}
     return {"path": path, "run_id": m.id, "rounds": m.rounds("TC-SER-01"), "suites": rep.get("suites") or {},
@@ -216,10 +237,14 @@ def _unit_result(path: str, unit: str):
     mp = os.path.join(path, unit, "manifest.json")
     if not os.path.exists(mp):
         return None, None
-    man = json.load(open(mp))
+    with open(mp) as f:
+        man = json.load(f)
     att = (man.get("attempts") or [{}])[-1]
     rp = os.path.join(path, unit, "a%s" % att.get("attempt"), "result.json")
-    return (json.load(open(rp)) if os.path.exists(rp) else None), att.get("status")
+    if not os.path.exists(rp):
+        return None, att.get("status")
+    with open(rp) as f:
+        return json.load(f), att.get("status")
 
 
 def throughput_rows(post_paths: list, rederived: dict | None = None) -> list:
@@ -281,12 +306,14 @@ def answer_rows(paths: list) -> list:
             mp = os.path.join(path, u, "manifest.json")
             if not os.path.exists(mp):
                 continue
-            man = json.load(open(mp))
+            with open(mp) as f:
+                man = json.load(f)
             att = (man.get("attempts") or [{}])[-1]
             vp = os.path.join(path, u, "a%s" % att.get("attempt"), "validation.json")
             if not os.path.exists(vp):
                 continue
-            val = json.load(open(vp))
+            with open(vp) as f:
+                val = json.load(f)
             per = {}
             for e in val.get("entries") or []:
                 p = per.setdefault(e["qid"], {"match": 0, "approx": 0, "bad": [], "worst": 0.0, "sets": 0})
@@ -350,9 +377,10 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                    post_paths: list | None = None, val_paths: list | None = None,
                    secondary_paths: list | None = None, deviation: str | None = None,
                    rerender_rounds: bool = False, repeat_cache: dict | None = None) -> str:
-    runs = [run_summary(p) for p in run_paths]
+    rounds_dir = os.path.join(out_dir, "rounds")      # reports built for run folders that have none (read-only)
+    runs = [run_summary(p, rounds_dir) for p in run_paths]
     ans = answer_rows(list(run_paths) + list(val_paths or [])) if (post_paths or val_paths) else []
-    reh = run_summary(rehearsal) if rehearsal else None
+    reh = run_summary(rehearsal, rounds_dir) if rehearsal else None
     mg = merge(runs)
     from . import campaign_tests
     from .. import rederive_d77
@@ -368,7 +396,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     ov = toollimit.rederive(allr, base=ov)
     # D-84: the secondary M-MIX runs are post-plans of their rounds with their own test ids (no unit is superseded)
     ct = campaign_tests.build(run_paths, list(post_paths or []) + list(secondary_paths or []), val_paths or [],
-                              out_dir, method=METHOD, overlay=ov, rerender=rerender_rounds)
+                              out_dir, method=METHOD, overlay=ov, rerender=rerender_rounds, built_dir=rounds_dir)
     tput = throughput_rows(post_paths or [], rederive_d77.overlay_index(ov))
     rd = readings_doc(run_paths, list(val_paths or []), ct["context"]["current"], repeat_cache)
     os.makedirs(out_dir, exist_ok=True)
@@ -478,7 +506,8 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                          len(runs), panel.toc(toc_groups(secs, ct)), body, panel.PANEL, panel.script()))
     os.makedirs(out_dir, exist_ok=True)
     p = os.path.join(out_dir, "index.html")
-    open(p, "w").write(html)
+    with open(p, "w") as f:
+        f.write(html)
     with open(os.path.join(out_dir, "campaign-report.json"), "w") as f:
         f.write(txt)
     return p
