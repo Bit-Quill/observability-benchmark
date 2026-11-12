@@ -43,7 +43,7 @@ it. The pilot recorded no performance numbers.
 | `samples/` | XS sample data, S and M manifests, pools and checks; `samples/appendix/` inputs of the workloads appendix |
 | `harness/` | the `obench` package: CLI, conductor, drivers, loaders, answer checker, gates, telemetry, live page, report, campaign engine, Mission Control publisher (`harness/obench/mc/`); tests in `harness/tests/` |
 | `deploy/` | `up.sh`, `account-add.sh`, `down.sh` (one-command environment, `oneclick.py`), `mc-up.sh`, `mc-allow.sh`, `mc.sh` (Mission Control) |
-| `infra/` | `infra/deploy/` stack topologies and host bootstrap, `infra/campaign/` controller stack and engine service, `infra/mission-control/` dashboard stack, build and publisher install, `infra/pilot/` pilot scripts |
+| `infra/` | `infra/deploy/` stack topologies and host bootstrap, `infra/campaign/` controller stack and engine service, `infra/mission-control/` dashboard stack, build and publisher install |
 | `mission-control/` | the dashboard app (React, Vite) and its gate checks `verify.sh`, `verify-controls.sh` |
 | `mockups/` | mock final report and mock whitepaper (synthetic numbers) |
 | `tools/` | `check_all.sh` (every check), `workloads_appendix.py` (generates Appendix A in [docs/workloads.md](docs/workloads.md) and Appendices B and C in [docs/workloads-appendix.md](docs/workloads-appendix.md); `--check` fails when they are out of date), `mockup/` (mock report generator), `regen/` (data regeneration on a temporary builder host), `treehash.py`, `rotate_keys.py`, `purge_keys.py` |

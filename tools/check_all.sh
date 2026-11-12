@@ -12,7 +12,8 @@
 # and some tests look up the home directory), which matters in a container started with `-u <uid>`.
 # Checks: harness tests (includes the Mission Control publisher, replay and Lambda tests), generator tests,
 # tools/regen tests, tools/workloads_appendix.py --check, the Mission Control app (npm ci, typecheck, build),
-# cfn-lint on the CloudFormation templates, shellcheck on the deploy/, infra/, tools/ and mission-control/ scripts.
+# cfn-lint on the CloudFormation templates, shellcheck on the deploy/, infra/, tools/, mission-control/ and generator/
+# scripts.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PY=${PY:-python3}; CFN_LINT=${CFN_LINT:-cfn-lint}; SHELLCHECK=${SHELLCHECK:-shellcheck}; NPM=${NPM:-npm}
@@ -39,9 +40,9 @@ if [ $SKIP_APP -eq 0 ]; then
 fi
 run cfn-lint  "$CFN_LINT" infra/campaign/base.yaml infra/mission-control/template.yaml
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  mapfile -t SH < <(git ls-files 'deploy/*.sh' 'infra/*.sh' 'tools/*.sh' 'mission-control/*.sh')
+  mapfile -t SH < <(git ls-files 'deploy/*.sh' 'infra/*.sh' 'tools/*.sh' 'mission-control/*.sh' 'generator/*.sh')
 else
-  mapfile -t SH < <(find deploy infra tools mission-control -name '*.sh' -not -path '*/node_modules/*' | sort)
+  mapfile -t SH < <(find deploy infra tools mission-control generator -name '*.sh' -not -path '*/node_modules/*' | sort)
 fi
 run shellcheck "$SHELLCHECK" -S warning "${SH[@]}"
 echo "checks failed: $fails"

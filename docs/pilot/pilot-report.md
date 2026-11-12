@@ -2,8 +2,8 @@
 
 This is a functional pilot that records no performance numbers. It checked that both systems under test can be
 provisioned, loaded with the same generated data, and queried with the probe set, and it recorded what each side
-supports. Placeholders: `<account-id>`, `<bucket>` (`obench-pilot-<account-id>` by default in
-`infra/pilot/provision.sh`), `<domain>` (`obench-pilot`).
+supports. Placeholders: `<account-id>`, `<bucket>` (`obench-pilot-<account-id>` by default in the pilot's
+`provision.sh`), `<domain>` (`obench-pilot`).
 
 ## Environment
 
@@ -15,9 +15,10 @@ supports. Placeholders: `<account-id>`, `<bucket>` (`obench-pilot-<account-id>` 
 | Host | 1x `r7g.4xlarge` (Neoverse-V1, 16 vCPU, 123 GiB), Ubuntu 24.04 arm64, gp3 300 GB, IMDSv2; ran the demo capture, `obgen`, ClickHouse and the OS-OPT client |
 | Data | tier XS (~100 k logs + ~100 k spans) and tier S (~10 M + ~10 M), seed 42, from the 200-user demo capture |
 
-Scripts: `infra/pilot/` (`provision.sh`, `bootstrap-host.sh`, `demo-capture.sh` + `demo/`, `gen-tiers.sh`,
-`ch-load.sh`, `ch-cache.sh`, `osclient.py`, `os_inventory.py`, `os_schema.py`, `os_load.py`, `os_features.py`,
-`os_cache.py`, `os_sortbug.py`, `run_probes.py`, `teardown.sh`). Evidence paths below are relative to the local
+Scripts: the seed capture is `generator/capture/demo-capture.sh` + `demo/`; the other pilot scripts (`provision.sh`,
+`bootstrap-host.sh`, `gen-tiers.sh`, `ch-load.sh`, `ch-cache.sh`, `osclient.py`, `os_inventory.py`, `os_schema.py`,
+`os_load.py`, `os_features.py`, `os_cache.py`, `os_sortbug.py`, `run_probes.py`, `teardown.sh`) were in `infra/pilot/`
+and are kept in the repository history (`git show 11d5356:infra/pilot/<file>`); the harness replaced them. Evidence paths below are relative to the local
 evidence directory of the run (`<evidence>/host/...` is the host's `~/work/evidence`).
 
 ## Summary
@@ -36,7 +37,7 @@ evidence directory of the run (`<evidence>/host/...` is the host's `~/work/evide
 
 ## E1 OS-OPT domain
 
-- Created with the parameters in the environment table (`infra/pilot/provision.sh`). The access policy must be passed
+- Created with the parameters in the environment table (the pilot's `provision.sh`). The access policy must be passed
   as a single-line JSON string; a file with a trailing newline fails `accessPolicies` validation.
 - `or2.xlarge.search` was accepted for 3 data nodes without dedicated masters; OR2 and OM2 sizes from `medium` to
   `16xlarge` are offered for `OpenSearch_3.7` in us-west-2 (`list-instance-type-details`).
@@ -96,7 +97,7 @@ Bulk items routed to the failed shard return `unavailable_shards_exception ... p
 `POST /_cluster/reroute?retry_failed=true` does not recover the shard. PPL `stats count()` on the red index
 returns the rows of the surviving shards without an error or a partial-result flag.
 
-**Reproduction** (domain as in E1, 3 data nodes; scripts in `infra/pilot/`):
+**Reproduction** (domain as in E1, 3 data nodes; the pilot scripts named above, from the repository history):
 
 1. `PUT _index_template/otel-logs-optimized` and `otel-traces-optimized` with `schemas/opensearch/otel-*-template.json`
    (verbatim AWS templates).
@@ -223,7 +224,7 @@ status). Runner: `run_probes.py` (time windows are literals relative to the data
 
 ## E6 Data
 
-- OpenTelemetry Demo 3.1.0 (`docker compose -f compose.yaml -f compose.full.yaml` + `infra/pilot/demo/compose.capture.yaml`),
+- OpenTelemetry Demo 3.1.0 (`docker compose -f compose.yaml -f compose.full.yaml` + `generator/capture/demo/compose.capture.yaml`),
   arm64 images available for all 22 containers. Deviations from upstream: collector memory limit 4 GiB and
   load-generator 6 GiB (upstream 400 MB / 1500 MB) so the capture is not throttled; the collector extras file adds
   `file` exporters (OTLP JSON) for traces, logs and metrics.
