@@ -196,7 +196,7 @@ promoted columns, so no query groups on a `flat_object` sub-field.
 |---|---|---|---|
 | `row_id` | uint64 | `long` | `RowId UInt64` |
 | `timestamp`, `observed_timestamp` | timestamp(ns, UTC) | `date_nanos` | `Timestamp`, `ObservedTimestamp DateTime64(9, 'UTC')` |
-| `trace_id`, `span_id` | string (hex) | `keyword` (bloom filter on `trace_id`) | `TraceId`, `SpanId String` (bloom filter on `TraceId`) |
+| `trace_id`, `span_id` | string (hex) | `keyword` | `TraceId`, `SpanId String` |
 | `trace_flags` | uint8 | `integer` | `TraceFlags UInt8` |
 | `severity_text`, `severity_number` | string, uint8 | `keyword` (`low_cardinality`), `integer` | `SeverityText LowCardinality(String)`, `SeverityNumber UInt8` |
 | `service_name`, `service_version`, `host_name`, `k8s_namespace_name` | string | `keyword` (`low_cardinality`) | `LowCardinality(String)` columns |
@@ -213,7 +213,7 @@ promoted columns, so no query groups on a `flat_object` sub-field.
 | `row_id` | uint64 | `long` | `RowId UInt64` |
 | `timestamp` (span start) | timestamp(ns, UTC) | `date_nanos` | `Timestamp DateTime64(9, 'UTC')` |
 | `duration_ns` | int64 | `long` | `Duration Int64` (minmax skip index) |
-| `trace_id`, `span_id`, `parent_span_id`, `trace_state` | string | `keyword` (bloom filter on `trace_id`) | `String` columns (bloom filter on `TraceId`) |
+| `trace_id`, `span_id`, `parent_span_id`, `trace_state` | string | `keyword` | `String` columns |
 | `span_name`, `span_kind` | string | `keyword`, `keyword` (`low_cardinality`) | `SpanName`, `SpanKind LowCardinality(String)` |
 | `service_name`, `service_version`, `host_name` | string | `keyword` (`low_cardinality`) | `LowCardinality(String)` columns |
 | `k8s_pod_name`, `session_id`, `user_id`, `http_route` | string | `keyword` | `K8sPodName`, `HttpRoute` LowCardinality, `SessionId`, `UserId String` |

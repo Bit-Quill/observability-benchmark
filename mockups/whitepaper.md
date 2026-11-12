@@ -34,7 +34,7 @@ publishes everything needed to repeat it.
 | Version | OpenSearch_3.7, engine mode OPTIMIZED, use case OBSERVABILITY; service software version recorded and frozen | v26.10.2.103-stable, commit c6428eb, official arm64 release, unmodified |
 | Data nodes | 3 x or2.4xlarge.search, plus 3 dedicated cluster-manager nodes | 3 x r8g.4xlarge |
 | Storage per node | gp3 1,000 GB, 6,000 IOPS, 500 MiB/s | same |
-| Layout | settings of the AWS OpenTelemetry index templates (sort by service and time, bloom filter on trace id) with underscore field names; 3 primary shards, 0 replicas (data persisted to S3 by OR instances) | OpenTelemetry Collector exporter tables with the same promoted columns; 3 shards behind a Distributed table, no replication |
+| Layout | settings of the AWS OpenTelemetry index templates (sort by service and time; no bloom filters) with underscore field names; 3 primary shards, 0 replicas (data persisted to S3 by OR instances) | OpenTelemetry Collector exporter tables with the same promoted columns; 3 shards behind a Distributed table, no replication |
 | Access | VPC endpoint, HTTPS, IAM (SigV4) | private IP, HTTPS, password |
 | Region | us-west-2, one AZ | same AZ |
 
