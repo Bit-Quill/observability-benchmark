@@ -179,10 +179,14 @@ class Aws:
         self.calls = []
         self.log = log or (lambda m: print(m, file=sys.stderr, flush=True))
 
-    def __call__(self, *args, check=True, parse=True):
-        cmd = ["aws"] + (["--profile", self.profile] if self.profile else []) + \
-              ["--region", self.region, "--output", "json", *[str(a) for a in args]]
+    def _argv(self, args) -> list:
+        """The CLI command of one call; the call (without profile and region) is recorded in `calls`."""
         self.calls.append([str(a) for a in args])
+        return ["aws"] + (["--profile", self.profile] if self.profile else []) + \
+            ["--region", self.region, "--output", "json", *[str(a) for a in args]]
+
+    def __call__(self, *args, check=True, parse=True):
+        cmd = self._argv(args)
         if self.dry_run:
             return {}
         p = subprocess.run(cmd, capture_output=True, text=True)
@@ -204,17 +208,16 @@ class Aws:
     unknown_delay_s = 20.0
 
     def _raw(self, args):
-        cmd = ["aws"] + (["--profile", self.profile] if self.profile else []) + \
-              ["--region", self.region, "--output", "json", *[str(a) for a in args]]
-        self.calls.append([str(a) for a in args])
+        cmd = self._argv(args)
         if self.dry_run:
             return 0, "{}", ""
         p = subprocess.run(cmd, capture_output=True, text=True)
         return p.returncode, p.stdout, p.stderr
 
-    def exists(self, *args):
-        """Describe one named resource: its description when it exists, None only on a not-found error. Any other
-        failure is retried; if it persists, AwsUnknown is raised (never read as "gone")."""
+    def _retried(self, args, not_found_is_none: bool):
+        """A describe/list call retried while it fails: its parsed output; None on a not-found error when
+        `not_found_is_none`; AwsUnknown when every try failed."""
+        what = " ".join(map(str, args[:3]))
         last = ""
         for i in range(self.unknown_tries):
             rc, out, err = self._raw(args)
@@ -223,31 +226,24 @@ class Aws:
                     return json.loads(out) if out.strip() else {}
                 except ValueError:
                     return out
-            if is_not_found(err):
+            if not_found_is_none and is_not_found(err):
                 return None
             last = err
-            self.log(f"existence of {' '.join(map(str, args[:3]))} unknown ({i + 1}/{self.unknown_tries}): "
-                     f"{err.strip()[:200]}")
+            self.log((f"existence of {what} unknown" if not_found_is_none else f"{what} failed") +
+                     f" ({i + 1}/{self.unknown_tries}): {err.strip()[:200]}")
             if i < self.unknown_tries - 1 and not self.dry_run:
                 time.sleep(self.unknown_delay_s)
-        raise AwsUnknown(f"aws {' '.join(map(str, args[:3]))}: {last.strip()[:500]}")
+        raise AwsUnknown(f"aws {what}: {last.strip()[:500]}")
+
+    def exists(self, *args):
+        """Describe one named resource: its description when it exists, None only on a not-found error. Any other
+        failure is retried; if it persists, AwsUnknown is raised (never read as "gone")."""
+        return self._retried(args, True)
 
     def must(self, *args):
         """A list/describe call whose result must be real (an empty list is "none", a failure is not): retried,
         then AwsUnknown."""
-        last = ""
-        for i in range(self.unknown_tries):
-            rc, out, err = self._raw(args)
-            if rc == 0:
-                try:
-                    return json.loads(out) if out.strip() else {}
-                except ValueError:
-                    return out
-            last = err
-            self.log(f"{' '.join(map(str, args[:3]))} failed ({i + 1}/{self.unknown_tries}): {err.strip()[:200]}")
-            if i < self.unknown_tries - 1 and not self.dry_run:
-                time.sleep(self.unknown_delay_s)
-        raise AwsUnknown(f"aws {' '.join(map(str, args[:3]))}: {last.strip()[:500]}")
+        return self._retried(args, False)
 
 
 def _retry(fn, what, tries=8, delay=10, log=print):
