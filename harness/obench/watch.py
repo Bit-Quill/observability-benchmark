@@ -14,6 +14,8 @@ import subprocess
 import sys
 import time
 
+from .util import iso
+
 from .rundir import read_json, write_json
 
 DONE = ("archived", "reported")
@@ -65,7 +67,7 @@ def main(run_path: str, s3: str | None = None, interval: float = 60.0, timeout: 
                 res["live"] = page.build(run_path)
             except Exception as e:  # noqa: BLE001
                 res["live_error"] = str(e)
-        res["checked"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        res["checked"] = iso()
         code = res.get("code")
         if code is None and (once or (timeout and time.time() - t0 >= timeout)):
             code = 2 if not once else 1

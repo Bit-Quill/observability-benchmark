@@ -17,7 +17,9 @@ import pyarrow.parquet as pq
 
 from ..backends.ppl import OsHttp, os_http
 from ..env import REPO, names
+from ..util import poll_stable
 from .osdocs import docs
+from .targets import QLOGS_SHAPES, SIGNAL, shape_of
 
 BULK_BYTES = 10 * 1024 * 1024
 P = 1000003
@@ -26,7 +28,6 @@ TARGETS = {"logs": ("os_logs", "logs", "obench-logs-index.json"),
            "qlogs": ("os_qlogs", "logs", "obench-qlogs-index.json"),
            # D-100: the suite Q documents in an index with the AWS logs template's settings
            "qlogs_tpl": ("os_qlogs_tpl", "logs", "obench-qlogs-tpl-index.json")}
-QLOGS_SHAPES = ("qlogs", "qlogs_tpl")      # targets whose documents have the suite Q shape
 SCHEMA_DIR = REPO / "schemas" / "opensearch"
 
 
@@ -89,18 +90,13 @@ def resolve_ambiguous(o, index: str, pairs: list, *, settle_s: float = 90.0, pol
     ids = doc_ids(pairs)
     want = set(ids)
     lo, hi = min(ids), max(ids)
-    t0 = clock()
-    prev, reads = None, 0
-    while True:
-        sleep(poll_s)
+
+    def read():
         o.json("POST", "/%s/_refresh" % index, timeout_s=600)
-        got = sorted(x for x in present_ids(o, index, lo, hi) if x in want)
-        reads += 1
-        if prev is not None and got == prev and clock() - t0 >= settle_s:
-            break
-        if clock() - t0 > max_s:
-            raise AmbiguousBulkError("%s: no stable reading of rows %d..%d within %.0f s" % (index, lo, hi, max_s))
-        prev = got
+        return sorted(x for x in present_ids(o, index, lo, hi) if x in want)
+    got, reads, t0 = poll_stable(read, settle_s=settle_s, poll_s=poll_s, max_s=max_s, sleep=sleep, clock=clock,
+                                 fail=lambda: AmbiguousBulkError("%s: no stable reading of rows %d..%d within %.0f s"
+                                                                 % (index, lo, hi, max_s)))
     seen = {}
     for x in got:
         seen[x] = seen.get(x, 0) + 1
@@ -286,12 +282,12 @@ class OsLoader:
         return {"index": idx, "created": True}
 
     def load(self, env: dict, dataset_manifest: dict, target: str, files: list, out_dir: str) -> dict:
-        key, shape, _ = TARGETS[target]
+        key = TARGETS[target][0]
         self.ensure_index(env, target)
         idx = names(env)[key]
         o = os_http(env)
         procs = int(env.get("loader", {}).get("os_procs", 8))
-        jobs = [(f, "qlogs" if target in QLOGS_SHAPES else shape, idx, o.endpoint, env["region"]) for f in files]
+        jobs = [(f, shape_of(target), idx, o.endpoint, env["region"]) for f in files]
         t0 = time.monotonic()
         with get_context("spawn").Pool(min(procs, max(1, len(jobs)))) as pool:
             res = pool.map(_bulk_file, jobs, chunksize=1)
@@ -300,7 +296,7 @@ class OsLoader:
         from ..tuning import os_after_load
         os_after_load(env, idx, o)
         from ..drivers.ingest import queryable
-        sig = "logs" if target in QLOGS_SHAPES else shape
+        sig = SIGNAL[target]
         whole = len(files) == sum(1 for f in (dataset_manifest or {}).get("files", []) if f.get("signal") == sig)
         q = (queryable(env, "os", {"manifest": dataset_manifest}, {target: t_ack}).get(target) or {}) if whole else {}
         rc, rj = o.json("POST", f"/{idx}/_refresh", timeout_s=600)   # after the natural refresh was measured

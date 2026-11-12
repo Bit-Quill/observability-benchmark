@@ -173,3 +173,15 @@ def test_a_peak_stopped_with_a_lagging_client_and_free_slots_is_a_client_limit(t
     sat = r["peaks"]["TC-CON-04"]["saturation"]
     assert not sat["saturated"] and sat["label"] == "not saturated: client limit"
     assert d77_failures("peak", r)
+
+
+def test_one_cap_full_rule_and_shared_limits():
+    """D-76: the in-flight cap counts as full from the recorded flag, or from max_inflight against the cap for a
+    record without it; gates, the D-77 verdict and the sample merge use that one rule and the same limits."""
+    from obench import gates, saturation, stats
+    assert gates.cap_full is saturation.cap_full is stats.cap_full
+    assert stats.cap_full({"inflight_cap_full": False, "inflight_cap": 4, "max_inflight": 9}) is False
+    assert stats.cap_full({"inflight_cap": 4, "max_inflight": 4}) is True
+    assert stats.cap_full({"inflight_cap": 0, "max_inflight": 4}) is False
+    assert stats.cap_full({"max_inflight": 4}) is False
+    assert saturation.CLIENT_CPU_LIMIT == gates.CLIENT_CPU_LIMIT == 70.0 and stats.LATENESS_MS_DEFAULT == 5.0

@@ -37,6 +37,13 @@ class Result:
         return (self.t_end_ns - self.t_start_ns) / 1e6
 
 
+def transport_error(err: str, t0: int, t1: int, n_bytes: int, server_query_id=None) -> "Result":
+    """Result of a request that got no HTTP answer: a timeout, or a transport failure."""
+    return Result(status="timeout" if err.startswith("timeout") else "error", t_start_ns=t0, t_end_ns=t1,
+                  columns=[], rows=None, n_rows=0, n_bytes=n_bytes, http_status=None, error=err,
+                  server_query_id=server_query_id)
+
+
 @runtime_checkable
 class Backend(Protocol):
     system: str                      # "os" | "ch"

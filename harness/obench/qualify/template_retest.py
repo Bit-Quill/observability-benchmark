@@ -17,7 +17,7 @@ TEMPLATES = {"logs": ("otel-logs-optimized", "otel-logs-template.json", "otel-lo
 
 
 def retest(env: dict, out_dir: str, dataset: str, data_dir: str | None = None) -> dict:
-    from ..loaders.dataset import fetch_dataset, files_for
+    from ..loaders.dataset import fetch_dataset, local_files
     from ..loaders.os_bulk import _bulk_file
     http = os_http(env)
     sd = REPO / "schemas" / "opensearch"
@@ -34,7 +34,7 @@ def retest(env: dict, out_dir: str, dataset: str, data_dir: str | None = None) -
                                                              "index.number_of_replicas": 0}})
         rec["create"] = {"status": code, "error": j.get("error") if isinstance(j, dict) else None}
         if code < 300:
-            loads = [_bulk_file((f, shape, idx, http.endpoint, env["region"])) for f in files_for(data_dir, man, sig)]
+            loads = [_bulk_file((f, shape, idx, http.endpoint, env["region"])) for f in local_files(data_dir, man, sig)]
             rec["load"] = {k: sum(x[k] for x in loads) for k in ("docs", "item_errors", "retries_429")}
             rec["flush"] = http.json("POST", f"/{idx}/_flush", timeout_s=300)[0]
             time.sleep(15)

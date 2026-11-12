@@ -29,7 +29,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from .gen import MS, NS, P, Plan, Tier, _sha_file
-from .mix import hex128, khash, unit_float
+from .mix import hex128, khash
 from . import windowed
 from .scrub import arrow_findings
 

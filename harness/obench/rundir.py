@@ -15,13 +15,16 @@ Every attempt is kept: a rerun creates a<k+1> and the unit manifest points at it
 """
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import os
-import time
+import threading
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+from . import util
 
 REQ_SCHEMA = pa.schema([
     ("query_id", pa.string()), ("qid", pa.string()), ("purpose", pa.string()), ("iter", pa.int32()),
@@ -36,12 +39,12 @@ REQ_SCHEMA = pa.schema([
 
 
 def now_iso() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return util.iso()
 
 
 def write_json(path: str, obj) -> str:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = "%s.%d-%d.tmp" % (path, os.getpid(), threading.get_ident())     # two writers never share a temp file
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, indent=1, sort_keys=True, default=str)
         f.write("\n")
@@ -50,11 +53,8 @@ def write_json(path: str, obj) -> str:
 
 
 def read_json(path: str, default=None):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except FileNotFoundError:
-        return default
+    """A missing file gives `default`; a file that is not JSON raises (util.read_json with missing_only)."""
+    return util.read_json(path, default, missing_only=True)
 
 
 def append_jsonl(path: str, obj) -> None:
@@ -64,11 +64,11 @@ def append_jsonl(path: str, obj) -> None:
 
 
 def read_jsonl(path: str) -> list:
-    try:
-        with open(path, encoding="utf-8") as f:
-            return [json.loads(x) for x in f if x.strip()]
-    except FileNotFoundError:
-        return []
+    return util.read_jsonl(path, missing_only=True)
+
+
+_STATE_LOCKS = {}                  # state.lock path -> [RLock, depth, open file]: re-entrant within a process
+_STATE_LOCKS_GUARD = threading.Lock()
 
 
 class RunDir:
@@ -87,9 +87,32 @@ class RunDir:
     def state(self) -> dict:
         return read_json(self.p("state.json"), {})
 
+    @contextlib.contextmanager
+    def state_lock(self):
+        """Exclusive lock on the run's state (an fcntl lock on state.lock), taken by every state write of the
+        conductor and around `obench rerun`'s read-modify-write. Re-entrant within one process."""
+        import fcntl
+        p = self.p("state.lock")
+        with _STATE_LOCKS_GUARD:
+            ent = _STATE_LOCKS.setdefault(p, [threading.RLock(), 0, None])
+        with ent[0]:
+            if ent[1] == 0:
+                os.makedirs(self.path, exist_ok=True)
+                ent[2] = open(p, "w")
+                fcntl.flock(ent[2], fcntl.LOCK_EX)
+            ent[1] += 1
+            try:
+                yield
+            finally:
+                ent[1] -= 1
+                if ent[1] == 0:
+                    ent[2].close()          # releases the lock
+                    ent[2] = None
+
     def save_state(self, st: dict) -> None:
-        st["updated"] = now_iso()
-        write_json(self.p("state.json"), st)
+        with self.state_lock():
+            st["updated"] = now_iso()
+            write_json(self.p("state.json"), st)
 
     def event(self, kind: str, **kw) -> None:
         append_jsonl(self.p("events.jsonl"), dict(kw, kind=kind, ts=now_iso()))

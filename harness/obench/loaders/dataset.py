@@ -7,18 +7,11 @@ checksums of every loaded index/table with the manifest (logs, qlogs and spans o
 """
 from __future__ import annotations
 
-import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-
-def _sha(p: Path) -> str:
-    h = hashlib.sha256()
-    with open(p, "rb") as f:
-        for b in iter(lambda: f.read(1 << 20), b""):
-            h.update(b)
-    return h.hexdigest()
+from ..util import sha256_file
 
 
 def fetch_dataset(env: dict, s3_prefix: str, dest: str, workers: int = 8) -> dict:
@@ -33,9 +26,9 @@ def fetch_dataset(env: dict, s3_prefix: str, dest: str, workers: int = 8) -> dic
     def one(f):
         p = d / f["path"]
         p.parent.mkdir(parents=True, exist_ok=True)
-        if not (p.exists() and p.stat().st_size == f["bytes"] and _sha(p) == f["sha256"]):
+        if not (p.exists() and p.stat().st_size == f["bytes"] and sha256_file(p) == f["sha256"]):
             s3.download_file(bucket, f"{s3_prefix.rstrip('/')}/{f['path']}", str(p))
-        ok = _sha(p) == f["sha256"]
+        ok = sha256_file(p) == f["sha256"]
         return {"path": f["path"], "ok": ok}
     with ThreadPoolExecutor(max_workers=workers) as ex:
         res = list(ex.map(one, man["files"]))
@@ -45,8 +38,9 @@ def fetch_dataset(env: dict, s3_prefix: str, dest: str, workers: int = 8) -> dic
     return {"dir": str(d), "files": len(res), "manifest": man}
 
 
-def files_for(local_dir: str, manifest: dict, signal: str) -> list:
-    """Files of one signal in manifest order (the generator writes them in row and time order)."""
+def local_files(local_dir: str, manifest: dict, signal: str) -> list:
+    """Local paths of one signal's files of a fetched dataset, sorted by path (the generator names them in row and
+    time order). context.files_for gives a dataset's files in manifest order instead."""
     return [str(Path(local_dir) / f["path"]) for f in sorted(manifest["files"], key=lambda f: f["path"])
             if f["signal"] == signal]
 

@@ -26,9 +26,10 @@ from pathlib import Path
 
 from .context import dataset, files_for, targets_for
 from .loaders import multi
+from .loaders.targets import DEFAULT_TARGETS, SIGNAL
+from .util import iso
 
-TARGETS = {"os": ["logs", "spans", "qlogs"], "ch": ["logs", "spans"]}
-SIGNAL = {"logs": "logs", "qlogs": "logs", "spans": "spans"}
+TARGETS = DEFAULT_TARGETS             # the loader sweep loads the default targets (qlogs_tpl is not swept)
 CPU_LIMIT = 70.0
 POOL_KEYS = ("write", "s3", "transfer", "remote", "refresh", "merge", "flush", "translog", "upload", "download")
 
@@ -118,24 +119,35 @@ def engine_summary(path, system, t_from, t_to) -> dict:
 
 # ---------------------------------------------------------------------------------------------- one step
 def _drop(env, system, targets):
-    from .loaders import ChLoader, OsLoader
-    if system == "os":
-        return [OsLoader().drop(env, t) for t in targets]
-    return [ChLoader().drop(env)]
+    from .loaders import drop_targets
+    return drop_targets(env, system, targets)
 
 
 def _ensure(env, system, targets):
-    from .loaders import ChLoader, OsLoader
-    for t in targets:
-        if system == "os":
-            OsLoader().ensure_index(env, t, recreate=True)
-        else:
-            ChLoader().ensure_schema(env, t)
+    from .loaders import ensure_targets
+    ensure_targets(env, system, targets, recreate=True)
+
+
+def prebuilt_for(env, system, ds):
+    """(pre-built set or None, fallback note or None) of a sweep step, by the load path rule of the scored load
+    (D-70, loaders.multi.load_path): with loader.prebuilt, the tier's pre-built set when it has one, else the
+    Parquet path when the loader setting names one (os_parquet), else an error."""
+    ls = env.get("loader") or {}
+    if system != "os" or not ls.get("prebuilt"):
+        return None, None
+    pbs = multi.prebuilt_set(env, ds)
+    if pbs:
+        return pbs, None
+    if not ls.get("os_parquet"):
+        raise multi.no_prebuilt_error(ds)
+    return None, "no pre-built set for tier %s: Parquet path" % ds["tier"]
 
 
 def run_step(env, system, conc, bulk_mb, out_dir, tier="M", ramp_s=120, steady_s=600, settle_s=180,
              log=print) -> dict:
-    pb = system == "os" and bool((env.get("loader") or {}).get("prebuilt"))
+    ds = dataset(env, tier)
+    pbs, fallback = prebuilt_for(env, system, ds)
+    pb = pbs is not None
     name = "%s-c%d-b%g%s" % (system, conc, bulk_mb, "-pb" if pb else "")
     sd = os.path.join(out_dir, name)
     done = Path(sd, "step.json")
@@ -145,7 +157,6 @@ def run_step(env, system, conc, bulk_mb, out_dir, tier="M", ramp_s=120, steady_s
     tg = targets_for(env, 1, "sw%s%d%s%s" % (system, conc, "" if bulk_mb == 10 else "b%g" % bulk_mb,
                                             "pb" if pb else ""), env.get("run_id"))
     env = dict(env, targets=tg)
-    ds = dataset(env, tier)
     targets = TARGETS[system]
     files = {t: files_for(ds, SIGNAL[t]) for t in targets}
     _drop(env, system, targets)
@@ -156,7 +167,7 @@ def run_step(env, system, conc, bulk_mb, out_dir, tier="M", ramp_s=120, steady_s
     deadline = t0 + ramp_s + steady_s
     log("step %s: start, deadline in %d s" % (name, ramp_s + steady_s))
     res = multi.run(env, system, files, conc, sd, deadline=deadline, bulk_mb=bulk_mb, targets=tg,
-                    rows_of=multi.rows_by_file(ds), prebuilt=multi.prebuilt_of(env, ds, system))
+                    rows_of=multi.rows_by_file(ds), prebuilt=pbs)
     t_end = time.time()
     stop.set()
     a, z = t0 + ramp_s, t0 + ramp_s + steady_s
@@ -175,6 +186,8 @@ def run_step(env, system, conc, bulk_mb, out_dir, tier="M", ramp_s=120, steady_s
            "rule_ok": rule_ok, "clients_ok": clients_ok, "drain_s": round(t_end - deadline, 1),
            "worker_failures": [w.get("error") or w.get("failed") for w in res["workers"]
                                if w.get("error") or w.get("failed")]}
+    if fallback:
+        rec["prebuilt_fallback"] = fallback
     done.write_text(json.dumps(rec, indent=1, default=str))
     log("step %s: %.0f rows/s, errors %d, 429 %d, client cpu %.1f%%" % (
         name, summ["rows_per_s"], summ["errors"], summ["throttled_429"], summ["client_cpu_max_avg_pct"]))
@@ -223,7 +236,8 @@ def sweep(env, system, grid, out_dir, tier="M", ramp_s=120, steady_s=600, settle
             s5 = run_step(env, system, best["conc"], 5, out_dir, tier, ramp_s, steady_s, settle_s, log)
             steps.append(s5)
             if s5["rule_ok"] and s5["summary"]["rows_per_s"] >= (1 + bulk_gain) * best["summary"]["rows_per_s"]:
-                setting = {"conc": best["conc"], "bulk_mb": 5, "step": s5["step"]}
+                setting = {"conc": best["conc"], "bulk_mb": 5, "step": s5["step"],
+                           "prebuilt": bool(s5.get("prebuilt"))}
     edge = bool(best) and next_point(steps, gs, n_clients) is not None
     out = {"system": system, "grid": grid, "rule": {"errors": 0, "client_cpu_lt_pct": CPU_LIMIT,
                                                    "objective": "max rows/s over the steady window"},
@@ -263,7 +277,7 @@ def main(argv=None) -> int:
     grid = [int(x) for x in a.grid.split(",") if x.strip()]
 
     def log(m):
-        print("%s %s" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), m), flush=True)
+        print("%s %s" % (iso(), m), flush=True)
     r = sweep(env, a.system, grid, a.out, a.tier, a.ramp_s, a.steady_s, a.settle_s, a.max_extend,
               not a.no_bulk_step, log=log)
     print(json.dumps({"system": r["system"], "best": r["best"], "setting": r["setting"]}))

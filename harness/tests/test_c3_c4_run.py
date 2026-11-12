@@ -8,7 +8,7 @@ import pytest
 from obench import catalog, cli, clock, conductor, watch
 from obench.backends import fake
 from obench.drivers.common import Item, UnitCtx, run_open_loop, step_stats
-from obench.rundir import Requests, RunDir, read_json
+from obench.rundir import Requests, RunDir, read_json, write_json
 from obench.select import Selection
 
 PLANS = os.path.join(catalog.REPO_ROOT, "plans")
@@ -197,6 +197,72 @@ def test_archive_hook(tmp_path):
     from obench.report.model import RunModel
     m = RunModel(os.path.join(runs, "arc"))
     assert {g["gate"]: g["status"] for g in m.gates("r1-TC-SER-02-os")}["G-09"] == "pass"
+
+
+def test_archive_check_reads_only_changed_files(tmp_path, monkeypatch):
+    """ARCHIVE-CHECK.json lists every file with its SHA-256; a file whose size and mtime did not change since the
+    last check is not read again (a round's run folder holds tens of GB)."""
+    import hashlib
+    from types import SimpleNamespace
+    from obench import archive
+    rd = RunDir(str(tmp_path), "a")
+    os.makedirs(rd.p("u", "a1"))
+    for rel, body in (("run.json", "{}"), ("u/a1/result.json", "1"), ("u/a1/requests.parquet", "x" * 100)):
+        open(rd.p(rel), "w").write(body)
+    c = conductor.Conductor(SimpleNamespace(doc={}), None, {"archive": {"command": "true {run_dir}"}}, rd, None)
+    calls, real = [], archive._sha
+    monkeypatch.setattr(archive, "_sha", lambda p: (calls.append(os.path.relpath(p, rd.path)), real(p))[1])
+    st = {"archive": {}}
+    c.archive(st, "s1")
+    assert sorted(calls) == ["run.json", "u/a1/requests.parquet", "u/a1/result.json"]
+    open(rd.p("u", "a1", "result.json"), "w").write("22")
+    c.archive(st, "s2")
+    assert calls[3:] == ["u/a1/result.json"]
+    chk = read_json(rd.p("ARCHIVE-CHECK.json"))
+    assert chk["ok"] and chk["step"] == "s2" and st["archive"]["s2"]["files"] == 3
+    assert {f["path"]: (f["bytes"], f["sha256"]) for f in chk["files"]} == {
+        rel: (os.path.getsize(rd.p(rel)), hashlib.sha256(open(rd.p(rel), "rb").read()).hexdigest())
+        for rel in ("run.json", "u/a1/result.json", "u/a1/requests.parquet")}
+
+
+def test_rerun_recounts_failed_units_under_the_state_lock(tmp_path):
+    import subprocess
+    import sys
+    import threading
+    runs = str(tmp_path)
+    cat = catalog.load()
+    plan, _ = cli.load_plan(SMOKE, cat)
+    env = fake.fake_env()
+    env["fake"] = {"qualify_fail": ["G-04"]}
+    conductor.run(plan, cat, env, Selection.from_args(only="TC-SER-01,TC-SER-02", query="S1", reuse_load=True),
+                  runs, run_id="rc", report=False)
+    rd = RunDir(runs, "rc")
+    st = rd.state()
+    n = st["failed_units"]
+    bad = [u for rec in st["steps"] for u in rec["units"]
+           if rd.attempts(u) and rd.attempts(u)[-1]["status"] in ("failed", "invalid")]
+    assert n >= 1 and bad
+    assert conductor.rerun(runs, "rc", bad[0], env=fake.fake_env())["status"] == "done"
+    assert rd.state()["failed_units"] == n - 1            # the fixed unit no longer counts
+    code = "import fcntl, sys; f = open(sys.argv[1], 'w'); fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)"
+    with rd.state_lock():
+        rd.save_state(rd.state())                         # re-entrant in this process
+        assert subprocess.run([sys.executable, "-c", code, rd.p("state.lock")]).returncode != 0
+    assert subprocess.run([sys.executable, "-c", code, rd.p("state.lock")]).returncode == 0
+    errs = []
+
+    def writer(k):
+        try:
+            for i in range(200):
+                write_json(rd.p("x.json"), {"k": k, "i": i})
+        except Exception as e:  # noqa: BLE001
+            errs.append(e)
+    ths = [threading.Thread(target=writer, args=(k,)) for k in range(2)]
+    for t in ths:
+        t.start()
+    for t in ths:
+        t.join()
+    assert not errs and read_json(rd.p("x.json"))["i"] == 199
 
 
 def test_validation_detects_mismatch(tmp_path):

@@ -10,7 +10,6 @@ Every unit: new attempt directory, hooks before (G-01, G-14, G-04, G-08, G-05 as
 hooks after (G-04, G-08), requests.parquet, result.json, gates.json. Every step: archive hook when configured."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shlex
@@ -27,6 +26,7 @@ from .drivers.common import UnitCtx
 from .rundir import RunDir, Requests, now_iso, read_json, write_json
 from .select import Selection, build_steps, client_for
 from .unitlive import LiveWriter, UnitLive
+from .util import iso, sha256_file as _sha
 
 STATE_OF_PHASE = {"qualify": "qualifying", "compat": "compat", "pre_load": "loading", "load": "loading",
                   "validate": "validating", "measure": "measuring"}
@@ -35,7 +35,6 @@ HOOK_SYSTEMS = {"G-14": {"os"}, "G-05": {"ch"}}
 HOOK_FILES = {"G-01": "compat/g01.json", "G-14": "compat/g14.json", "G-05": "env/g05.json",
               "G-04": "health-%s.json", "G-08": "g08-%s.json"}
 SECRET_WORDS = ("secret", "password", "token", "credential", "private_key")
-TERMINAL_OK = ("archived", "reported")
 
 
 def new_run_id() -> str:
@@ -58,14 +57,6 @@ def _redact_secrets(obj):
     return obj
 
 
-def _sha(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for b in iter(lambda: f.read(1 << 20), b""):
-            h.update(b)
-    return h.hexdigest()
-
-
 class Conductor:
     def __init__(self, plan, cat, env, run: RunDir, sel: Selection):
         self.plan, self.cat, self.env, self.run, self.sel = plan, cat, env, run, sel
@@ -76,6 +67,7 @@ class Conductor:
         self.hooks = dict(DEFAULT_HOOKS, **(plan.doc.get("unit_hooks") or {}))
         self.running = {}                    # unit -> {started, budget_s, step}: read by the progress writer
         self.settle_watchers = []            # background time-to-settled watches of finished load units
+        self.digests = {}                    # rel path -> {key: size:mtime, sha256, bytes} of the archive check
 
     # ---------------------------------------------------------------- setup
     def clock(self, lane):
@@ -167,44 +159,78 @@ class Conductor:
             name = name.replace(".json", "-%s.json" % system)
         write_json(os.path.join(ad, name), ev)
 
+    def _supersedes(self, unit: str):
+        """D-79/D-80: a post-plan unit that the round (or an earlier post-plan of it) ran too supersedes those
+        attempts (kept there and in the archive, labelled here). -> the record for the attempt, or None."""
+        rf = self.env.get("results_from")
+        if not (rf and os.path.isdir(rf)):
+            return None
+        root, name = os.path.dirname(rf.rstrip("/")), os.path.basename(rf.rstrip("/"))
+        sup = []
+        for d in [name] + sorted(x for x in os.listdir(root) if x.startswith(name + "-tp") and x != self.run.id):
+            src = RunDir(root, d)
+            if os.path.exists(src.p(unit, "manifest.json")):
+                prev = [a.get("attempt") for a in src.attempts(unit)]
+                if prev:
+                    sup.append({"run": src.id, "unit": unit, "attempts": prev, "label": "superseded"})
+        if not sup:
+            return None
+        return sup[0] if len(sup) == 1 else {"runs": sup, "label": "superseded"}
+
+    def _requests(self, client, ad: str) -> Requests:
+        return Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
+                        spill_rows=int(self.env.get("spill_rows", 100_000)))
+
+    def _unit_ctx(self, step, system, unit, ad, env, client, rq, live, stop=None) -> UnitCtx:
+        return UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system, unit=unit,
+                       ad=ad, clock=env["_clock"], rq=rq, client=client, live=live, stop=stop)
+
     def run_unit(self, step, system: str, unit: str) -> dict:
         env = self.lane_env("both" if system == "both" else system, step.round)
         client = client_for(self.env, step.round, system) if system != "both" else None
         info = {"test": step.test.id, "round": step.round, "system": system, "client": client, "prereq": step.prereq}
-        rf = self.env.get("results_from")
-        if rf and os.path.isdir(rf):
-            # D-79/D-80: a post-plan unit that the round (or an earlier post-plan of it) ran too supersedes those
-            # attempts (kept there and in the archive, labelled here)
-            root, name = os.path.dirname(rf.rstrip("/")), os.path.basename(rf.rstrip("/"))
-            sup = []
-            for d in [name] + sorted(x for x in os.listdir(root) if x.startswith(name + "-tp") and x != self.run.id):
-                src = RunDir(root, d)
-                if os.path.exists(src.p(unit, "manifest.json")):
-                    prev = [a.get("attempt") for a in src.attempts(unit)]
-                    if prev:
-                        sup.append({"run": src.id, "unit": unit, "attempts": prev, "label": "superseded"})
-            if sup:
-                info["supersedes"] = sup[0] if len(sup) == 1 else {"runs": sup, "label": "superseded"}
+        sup = self._supersedes(unit)
+        if sup:
+            info["supersedes"] = sup
         ad = self.run.new_attempt(unit, info)
         budget, limit = self.unit_budget(step)
         with self.lock:
             self.running[unit] = {"started": now_iso(), "t0": time.time(), "budget_s": budget, "step": step.key,
                                   "rq": None}
         clk = env["_clock"]
-        systems = ["os", "ch"] if system == "both" else [system]
         man = {"unit": unit, "test": step.test.id, "type": step.test.type, "phase": step.test.phase,
                "round": step.round, "system": system, "client": client, "step": step.key, "prereq": step.prereq,
                "queries": step.queries, "params": step.test.params, "targets": env["targets"],
                "t_start_ns": clk.now_ns(), "wall_start_ns": int(clk.wall_s() * 1e9), "started": now_iso()}
         write_json(os.path.join(ad, "manifest.json"), man)
         self.run.event("unit_start", unit=unit, attempt_dir=ad)
-        rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
-                      spill_rows=int(self.env.get("spill_rows", 100_000)))
+        rq = self._requests(client, ad)
         live = UnitLive(rq, clk, ad)
-        result, status, err = {}, "done", None
         host = remote.remote_host(self.env, client) if system != "both" else None
+        stop = threading.Event()             # set by bounded() when the unit runs over its budget
+        env["_stop"] = stop
         with self.lock:
             self.running[unit].update(live=live, remote_host=host, ad=ad)
+        result, status, err = self._execute_unit(step, system, unit, env, ad, man, client, rq, live, host, stop,
+                                                 budget, limit)
+        if step.test.type == "ingest" and status == "done" and isinstance(result, dict):
+            self._settle(env, system, ad, result)
+        status, err, blocking, rs, sat_fail, knee_fail = self._classify(step, system, ad, man, result, status, err)
+        self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs,
+                                **({"saturation_failed": True} if sat_fail else {}),
+                                **({"knee_failed": True} if knee_fail else {}))
+        with self.lock:
+            self.running.pop(unit, None)
+        self.run.event("unit_end", unit=unit, status=status, gates_failed=blocking)
+        return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err,
+                "saturation_failed": bool(sat_fail), "knee_failed": knee_fail}
+
+    def _execute_unit(self, step, system, unit, env, ad, man, client, rq, live, host, stop, budget, limit) -> tuple:
+        """Hooks before (and G-19), telemetry, the executor here or on the unit's client, then telemetry stop, hooks
+        after, requests.parquet, the D-75 annotation, manifest.json and result.json. -> (result, status, error)."""
+        clk = env["_clock"]
+        systems = ["os", "ch"] if system == "both" else [system]
+        result, status, err = {}, "done", None
         remote_n = 0
         tels = []
         try:
@@ -221,18 +247,18 @@ class Conductor:
                 tels.append(t)
             if host:
                 out = bounded(lambda: remote.exec_unit(self.env, host, self.run.root, self.run.id, step.key, unit,
-                                                       system, ad, timeout_s=(limit + 60) if limit else 6 * 3600),
-                              limit, budget)
+                                                       system, ad, timeout_s=(limit + 60) if limit else 6 * 3600,
+                                                       limit_s=limit),
+                              limit, budget, stop)
                 result, remote_n = out.get("result") or {}, int(out.get("requests") or 0)
                 man["executed_on"] = host
                 if out.get("failed"):
                     status, err = "failed", result.get("error")
             else:
-                ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system,
-                              unit=unit, ad=ad, clock=clk, rq=rq, client=client, live=live)
+                ctx = self._unit_ctx(step, system, unit, ad, env, client, rq, live, stop)
                 with self.lock:
                     self.running[unit]["rq"] = rq
-                result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget)
+                result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget, stop)
         except Exception as e:  # noqa: BLE001  a failed unit is recorded, never fatal to the conductor
             status, err = "failed", "%s: %s" % (type(e).__name__, e)
             result = {"status": "error", "error": err, "traceback": traceback.format_exc()[-4000:]}
@@ -259,16 +285,25 @@ class Conductor:
                        requests=remote_n if host else rq.n_rows)
             write_json(os.path.join(ad, "manifest.json"), man)
             write_json(os.path.join(ad, "result.json"), result)
-        if step.test.type == "ingest" and status == "done" and isinstance(result, dict):
-            # time to settled: watched in the background while the next unit's G-04 waits for merges (never blocks)
-            from .drivers.ingest import start_settle_watch
-            try:
-                th = start_settle_watch(env, system, ad, result)
-            except Exception as e:  # noqa: BLE001  the unit stands; the reading is missing
-                th = None
-                result["settle_watch_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
-            if th is not None:
-                self.settle_watchers.append(th)
+        return result, status, err
+
+    def _settle(self, env, system, ad, result) -> None:
+        """Time to settled of a load unit: watched in the background while the next unit's G-04 waits for merges
+        (never blocks); joined by join_watchers."""
+        from .drivers.ingest import start_settle_watch
+        try:
+            th = start_settle_watch(env, system, ad, result)
+        except Exception as e:  # noqa: BLE001  the unit stands; the reading is missing
+            th = None
+            result["settle_watch_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
+            write_json(os.path.join(ad, "result.json"), result)
+        if th is not None:
+            self.settle_watchers.append(th)
+
+    def _classify(self, step, system, ad, man, result, status, err) -> tuple:
+        """Gates (gates.json), then the unit's status: skipped, invalid (a result status or a blocking gate), failed
+        by D-77 (not saturated), and whether it is a knee search without a knee (H-32).
+        -> (status, error, blocking gates, result status, D-77 reasons, knee failed)."""
         gl = gates_mod.evaluate(ad, man, self.run.state())
         write_json(os.path.join(ad, "gates.json"), gl)
         blocking = gates_mod.blocking_failures(gl)
@@ -288,27 +323,18 @@ class Conductor:
         # H-32: a knee search that found no rate meeting the target (D-79: a query of the mix alone is slower than
         # the target) is the test's result, recorded and reported like a D-77 failure, not an infrastructure fault
         knee_fail = bool(status == "invalid" and rs == "fail" and not blocking and isinstance(result, dict)
-                         and str(result.get("fail") or "").startswith("D-79 knee search"))
-        self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs,
-                                **({"saturation_failed": True} if sat_fail else {}),
-                                **({"knee_failed": True} if knee_fail else {}))
-        with self.lock:
-            self.running.pop(unit, None)
-        self.run.event("unit_end", unit=unit, status=status, gates_failed=blocking)
-        return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err,
-                "saturation_failed": bool(sat_fail), "knee_failed": knee_fail}
+                         and knee_search_failed(result))
+        return status, err, blocking, rs, sat_fail, knee_fail
 
     def execute_here(self, step, system: str, unit: str, ad: str) -> dict:
         """Executor part of a unit, run on this host for a conductor on another host (obench.remote)."""
         env = self.lane_env(system, step.round)
         client = client_for(self.env, step.round, system)
-        rq = Requests(client, spill_dir=os.path.join(ad, "requests.parts"),
-                      spill_rows=int(self.env.get("spill_rows", 100_000)))
+        rq = self._requests(client, ad)
         failed = False
         live = UnitLive(rq, env["_clock"], ad)
         try:
-            ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system, unit=unit,
-                          ad=ad, clock=env["_clock"], rq=rq, client=client, live=live)
+            ctx = self._unit_ctx(step, system, unit, ad, env, client, rq, live)
             with LiveWriter(live, os.path.join(ad, "live.json")):      # read by the conductor's progress writer
                 result = get_executor(step.test.type)(ctx) or {}
         except Exception as e:  # noqa: BLE001
@@ -342,13 +368,19 @@ class Conductor:
         cmd = arch.get("command")
         if not cmd:
             return
+        # every file with its SHA-256; a file whose size and mtime did not change since the last check (or since
+        # the archive command's own pass, .archive-state.json) is not read again
+        from .archive import cached_digest, read_state
+        prev = read_state(self.run.path)
         files = []
         for root, _d, fs in os.walk(self.run.path):
             for f in fs:
                 p = os.path.join(root, f)
                 if f.endswith(".tmp") or f == "ARCHIVE-CHECK.json":
                     continue
-                files.append({"path": os.path.relpath(p, self.run.path), "bytes": os.path.getsize(p), "sha256": _sha(p)})
+                rel = os.path.relpath(p, self.run.path)
+                n, sha = cached_digest(p, rel, self.digests, prev)
+                files.append({"path": rel, "bytes": n, "sha256": sha})
         argv = [a.format(run_dir=self.run.path, run_id=self.run.id) for a in shlex.split(cmd)]
         try:
             pr = subprocess.run(argv, capture_output=True, text=True, timeout=float(arch.get("timeout_s", 900)))
@@ -359,8 +391,20 @@ class Conductor:
         write_json(self.run.p("ARCHIVE-CHECK.json"), {"ok": ok, "step": key, "files": files, "command": argv[0],
                                                       "detail": detail, "at": now_iso()})
 
+    def join_watchers(self):
+        """Wait for the settle watches of finished load units (each bounded by the G-04 settle limit; finished long
+        before in a round): they write settle.json and time_to_settled_s, and die with the process otherwise."""
+        while self.settle_watchers:
+            self.settle_watchers.pop(0).join(timeout=float(self.env.get("health_settle_s", 600)) + 120)
+
     # ---------------------------------------------------------------- main loop
     def execute(self, steps, resume=False, report=True) -> dict:
+        try:
+            return self._execute(steps, resume, report)
+        finally:
+            self.join_watchers()            # every exit, also a halt or STOP right after a load unit
+
+    def _execute(self, steps, resume, report) -> dict:
         st = self.run.state() if resume else {}
         if not st:
             self.write_header(steps)
@@ -373,18 +417,7 @@ class Conductor:
         else:
             self.run.clear_stop()
             st["halted"] = None
-            # failed units count from the current attempts: a unit fixed by `obench rerun` no longer counts
-            cur = 0
-            nc = []
-            for rec in st["steps"]:
-                for u in rec.get("units", []):
-                    at = self.run.attempts(u)
-                    if at and at[-1].get("status") in ("failed", "invalid") and not counted_out(at[-1], self.run, u):
-                        cur += 1
-                    elif at and at[-1].get("status") in ("failed", "invalid"):
-                        nc.append(u)
-            st["failed_units"] = cur
-            st["not_counted"] = nc            # results of a test (D-77, knee search without a knee), counted apart
+            recount(self.run, st)
         self.run.save_state(st)
         by_key = {s.key: s for s in steps}
         for rec in st["steps"]:
@@ -405,13 +438,11 @@ class Conductor:
             self.run.event("step_start", step=rec["key"], state=st["state"])
             res = self.run_step(step)
             rec.update(units_result=res, ended=now_iso())
-            statuses = {r["status"] for r in res}
-            rec["status"] = "done" if statuses <= {"done"} else ("skipped" if statuses <= {"skipped", "done"}
-                                                                  else "invalid")
+            rec["status"] = step_status(r["status"] for r in res)
             # a D-77 failure (a throughput test that did not saturate the system) is a result of the test, recorded
-            # and reported; it does not count toward the halt rule, which stops a run for infrastructure faults
-            bad = [r for r in res if r["status"] in ("failed", "invalid") and not r.get("saturation_failed")
-                   and not r.get("knee_failed")]
+            # and reported; it does not count toward the halt rule, which stops a run for infrastructure faults,
+            # unless a blocking gate of the unit failed too (is_test_result)
+            bad = [r for r in res if r["status"] in ("failed", "invalid") and not is_test_result(r)]
             st.setdefault("not_counted", []).extend(
                 r["unit"] for r in res if r["status"] in ("failed", "invalid") and r not in bad)
             st["failed_units"] += len(bad)
@@ -426,8 +457,7 @@ class Conductor:
         st["state"] = "reporting"
         st.pop("current", None)
         self.run.save_state(st)
-        for th in self.settle_watchers:          # bounded by the G-04 settle limit; finished long before in a round
-            th.join(timeout=float(self.env.get("health_settle_s", 600)) + 120)
+        self.join_watchers()                  # the report shows the settle readings
         if report:
             from .report import build as report_build
             st["state"] = "reported"          # the report states the run as complete; archiving follows
@@ -459,25 +489,60 @@ class Conductor:
         return None
 
 
+def knee_search_failed(result: dict) -> bool:
+    """A D-79 knee search that found no rate meeting the target (H-32)."""
+    return str(result.get("fail") or "").startswith("D-79 knee search")
+
+
+def is_test_result(att: dict) -> bool:
+    """A failed or invalid unit (a unit result or an attempt record) that is a result of the test, not a fault of the
+    run: a D-77 failure (the system was not saturated) or a D-79 knee search without a knee, with no blocking gate
+    failed. A blocking gate failure (G-04, G-06, G-07, G-10, ...) is a fault of the run even when the unit also
+    failed D-77, so the halt rule counts it."""
+    return bool((att.get("saturation_failed") or att.get("knee_failed")) and not att.get("gates_failed"))
+
+
+def step_status(unit_statuses) -> str:
+    """A step's status from its units' statuses: done when all are done, skipped when the rest are skipped,
+    else invalid."""
+    s = set(unit_statuses)
+    return "done" if s <= {"done"} else ("skipped" if s <= {"skipped", "done"} else "invalid")
+
+
+def recount(run, st: dict) -> None:
+    """failed_units and not_counted of a run's state from the current attempts: a unit fixed by `obench rerun` no
+    longer counts; results of a test (D-77, knee search without a knee) are listed apart."""
+    cur, apart = 0, []
+    for rec in st.get("steps", []):
+        for u in rec.get("units", []):
+            at = run.attempts(u)
+            if at and at[-1].get("status") in ("failed", "invalid") and not counted_out(at[-1], run, u):
+                cur += 1
+            elif at and at[-1].get("status") in ("failed", "invalid"):
+                apart.append(u)
+    st["failed_units"] = cur
+    st["not_counted"] = apart
+
+
 def counted_out(att: dict, run=None, unit: str | None = None) -> bool:
-    """A failed or invalid attempt that the halt rule does not count: a D-77 failure (the system was not saturated)
-    or a D-79 knee search that found no rate meeting the target (H-32; also read from the attempt's result for an
-    attempt recorded before the flag existed). Both are results of the test, not faults of the run."""
-    if att.get("saturation_failed") or att.get("knee_failed"):
+    """A failed or invalid attempt that the halt rule does not count (is_test_result; a knee search without a knee is
+    also read from the attempt's result for an attempt recorded before the flag existed)."""
+    if is_test_result(att):
         return True
     if run is None or unit is None or att.get("result_status") != "fail" or att.get("gates_failed"):
         return False
-    res = read_json(run.p(unit, "a%s" % att.get("attempt"), "result.json")) or {}
-    return str(res.get("fail") or "").startswith("D-79 knee search")
+    return knee_search_failed(read_json(run.p(unit, "a%s" % att.get("attempt"), "result.json")) or {})
 
 
 class UnitOverBudget(RuntimeError):
     pass
 
 
-def bounded(fn, limit, budget=None):
-    """fn() with a hard time limit: past `limit` seconds the unit fails (UnitOverBudget) and the conductor moves on;
-    the abandoned worker thread is a daemon and its results are discarded."""
+def bounded(fn, limit, budget=None, stop=None):
+    """fn() with a hard time limit: past `limit` seconds the unit fails (UnitOverBudget) and the conductor moves on.
+    `stop` (the unit's threading.Event, UnitCtx.stop) is set then: the open-loop engines, serial passes, driver
+    processes and load workers end at their next check, so the abandoned worker thread stops sending load behind
+    the next unit; it is a daemon and its results are discarded."""
     if not limit:
         return fn()
     box = {}
@@ -491,6 +556,8 @@ def bounded(fn, limit, budget=None):
     t.start()
     t.join(limit)
     if t.is_alive():
+        if stop is not None:
+            stop.set()
         raise UnitOverBudget("unit exceeded %.0f s (budget %.0f s x factor): stopped" % (limit, budget or 0))
     if "e" in box:
         raise box["e"]
@@ -535,7 +602,7 @@ class ProgressWriter:
         counters = self.counters(cur)
         eta = None
         if cur.get("budget_s"):
-            eta = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cur["t0"] + cur["budget_s"]))
+            eta = iso(cur["t0"] + cur["budget_s"])
         return {"schema": "obench-progress/1", "run": self.c.run.id, "written_at": now_iso(),
                 "conductor_pid": os.getpid(), "state": st.get("state"), "step": st.get("current"), "unit": unit,
                 "units_running": sorted(run), "unit_started_at": cur.get("started"), "phase_detail": None,
@@ -600,7 +667,6 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
     the attempts before the new one are labelled superseded (kept in the run folder and the archive). The run's state
     is updated under a file lock, so reruns of the two systems' units can run at the same time. The run folder is
     archived again when the env has an archive command."""
-    import fcntl
     from . import catalog as catalog_mod, plan as plan_mod
     from .cli import executor_types, load_env
     rd = RunDir(runs_dir, run_id)
@@ -629,8 +695,8 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
     c = Conductor(plan, cat, env, rd, sel)
     system = unit.rsplit("-", 1)[1]
     r = c.run_unit(target, system, unit)
-    with open(rd.p("state.lock"), "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
+    c.join_watchers()                       # outside the state lock: the other system's rerun is not held up
+    with rd.state_lock():
         st = rd.state()
         for rec in st.get("steps", []):
             if unit in rec.get("units", []):
@@ -638,10 +704,10 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
                                                      **({"reason": str(reason)[:300]} if reason else {})})
                 res = [x for x in (rec.get("units_result") or []) if x.get("unit") != unit] + [r]
                 rec["units_result"] = res
-                sts = {x["status"] for x in res}
                 if len(res) >= len(rec.get("units", [])):
-                    rec["status"] = "done" if sts <= {"done"} else ("skipped" if sts <= {"skipped", "done"} else
-                                                                    "invalid")
+                    rec["status"] = step_status(x["status"] for x in res)
+        if st.get("steps"):
+            recount(rd, st)                 # the halt counter and not_counted follow the new attempt
         rd.save_state(st)
         try:
             from .report import build as report_build

@@ -7,11 +7,12 @@ Targets are logical names: logs, spans, qlogs (qlogs is OS-OPT only; ClickHouse 
 from __future__ import annotations
 
 from .ch_insert import ChLoader
-from .dataset import check_identity, fetch_dataset, files_for
+from .dataset import check_identity, fetch_dataset, local_files
 from .os_bulk import OsLoader
+from .targets import OS_KEY
 
-__all__ = ["ChLoader", "OsLoader", "check_identity", "fetch_dataset", "files_for", "make_loader", "make_stream",
-           "storage"]
+__all__ = ["ChLoader", "OsLoader", "check_identity", "drop_targets", "ensure_targets", "fetch_dataset", "local_files",
+           "make_loader", "make_stream", "storage"]
 
 
 def make_loader(env: dict, system: str):
@@ -20,6 +21,23 @@ def make_loader(env: dict, system: str):
     if system == "ch":
         return ChLoader()
     raise ValueError(f"no loader for system {system!r}")
+
+
+def ensure_targets(env: dict, system: str, targets: list, recreate: bool = False) -> None:
+    """Create what a load of `targets` writes into: the OS-OPT index of each target (with `recreate`, dropped and
+    created again), or the ClickHouse schema of each target."""
+    for t in targets:
+        if system == "os":
+            OsLoader().ensure_index(env, t, recreate=recreate)
+        else:
+            ChLoader().ensure_schema(env, t)
+
+
+def drop_targets(env: dict, system: str, targets: list) -> list:
+    """Drop the OS-OPT index of each target, or the load's ClickHouse database once."""
+    if system == "os":
+        return [OsLoader().drop(env, t) for t in targets]
+    return [ChLoader().drop(env)]
 
 
 def make_stream(env: dict, system: str):
@@ -33,7 +51,7 @@ def storage(env: dict, system: str, target: str) -> dict:
     nm = names(env)
     if system == "os":
         from ..backends.ppl import os_http
-        idx = nm[{"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs", "qlogs_tpl": "os_qlogs_tpl"}[target]]
+        idx = nm[OS_KEY[target]]
         code, j = os_http(env).json("GET", f"/_cat/indices/{idx}?format=json&bytes=b")
         row = (j or [{}])[0] if isinstance(j, list) else {}
         rows = OsLoader().identity(env, target).get("count")

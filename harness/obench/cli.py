@@ -14,7 +14,6 @@
     obench deploy|wait|status|extend|teardown|verify|pull ...  environment commands (obench.env)
     obench ingest-sweep --env E --system os|ch --grid ..        TC-ING-01 loader sweep (obench.sweep)
     obench campaign run|status|signal|plan ...                  campaign engine (obench.campaign)
-    obench experiment ...                                       pilot-style experiments (obench.experiments)
 Runs live in --runs, $OBENCH_RUNS or ~/obench-runs. Every subcommand has --help.
 """
 from __future__ import annotations
@@ -28,6 +27,7 @@ import sys
 from . import catalog as catalog_mod
 from . import plan as plan_mod
 from . import render
+from .env import load_env
 from .select import Selection, build_steps
 
 ENV_COMMANDS = ("deploy", "status", "extend", "teardown", "verify", "wait", "pull")
@@ -37,20 +37,6 @@ MODULE_COMMANDS = {"ingest-sweep": "obench.sweep", "campaign": "obench.campaign.
 def default_runs_dir() -> str:
     # raw run data never lives in the repository (gate G-12)
     return os.environ.get("OBENCH_RUNS") or os.path.join(os.path.expanduser("~"), "obench-runs")
-
-
-def load_env(spec: str | None) -> dict:
-    from .backends import fake
-    if spec in (None, "fake"):
-        return fake.fake_env()
-    with open(spec, encoding="utf-8") as f:
-        env = json.load(f)
-    env["_path"] = os.path.abspath(spec)
-    if env.get("kind") == "fake":
-        base = fake.fake_env()
-        base.update(env)
-        env = base
-    return env
 
 
 def executor_types() -> set:
@@ -137,9 +123,6 @@ def main(argv=None) -> int:
         print(build_campaign(ca.campaign, ca.out, ca.rehearsal, ca.name, ca.post, ca.val, ca.secondary,
                              ca.deviation, ca.rerender_rounds, rc))
         return 0
-    if argv and argv[0] == "experiment":
-        from .experiments import main as experiment_main
-        return int(experiment_main(argv[1:]) or 0)
     ap = argparse.ArgumentParser(prog="obench", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -209,7 +192,7 @@ def main(argv=None) -> int:
         res = conductor.run(plan, cat, env, _sel(a), runs_dir=runs, run_id=a.run_id, resume=a.resume,
                             report=not a.no_report)
         print(json.dumps({"run_id": res["run_id"], "state": res["state"], "path": res["path"]}))
-        return 0 if res["state"] in ("archived", "reported", "done") else 3
+        return 0 if res["state"] in ("archived", "reported") else 3
     if a.cmd == "rerun":
         from . import conductor
         res = conductor.rerun(runs, a.run_id, a.unit, env=load_env(a.env) if a.env else None, reason=a.reason)

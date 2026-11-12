@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ..backends.chhttp import ChHttp
 from ..env import REPO, names
+from ..util import poll_stable
 
 SCHEMA_DIR = REPO / "schemas" / "clickhouse"
 INSERT_SETTINGS = {"async_insert": 0, "distributed_foreground_insert": 1}
@@ -88,18 +89,10 @@ def resolve_insert(h, db: str, target: str, path: str, rows: int, *, settle_s: f
     lo, hi = file_row_range(path)
     t = TABLES[target][0]
     q = f"SELECT count(), uniqExact(RowId) FROM {db}.{t} WHERE RowId >= {lo} AND RowId <= {hi}"
-    t0 = clock()
-    prev, reads = None, 0
-    while True:
-        sleep(poll_s)
-        r = h.query(q, timeout_s=600)
-        got = tuple(int(x) for x in r["rows"][0])
-        reads += 1
-        if prev is not None and got == prev and clock() - t0 >= settle_s:
-            break
-        if clock() - t0 > max_s:
-            raise AmbiguousInsertError("%s.%s: no stable count of rows %d..%d" % (db, t, lo, hi))
-        prev = got
+    got, reads, t0 = poll_stable(lambda: tuple(int(x) for x in h.query(q, timeout_s=600)["rows"][0]),
+                                 settle_s=settle_s, poll_s=poll_s, max_s=max_s, sleep=sleep, clock=clock,
+                                 fail=lambda: AmbiguousInsertError("%s.%s: no stable count of rows %d..%d"
+                                                                   % (db, t, lo, hi)))
     n, uniq = got
     rec = {"rows": [lo, hi], "expected": rows, "present": n, "distinct": uniq, "reads": reads,
            "waited_s": round(clock() - t0, 1)}

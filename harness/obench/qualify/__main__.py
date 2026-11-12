@@ -41,7 +41,7 @@ def _cross_queries(env, pools):
 
 def e2e(a) -> int:
     from ..cold import EngColdCycler
-    from ..loaders import ChLoader, OsLoader, check_identity, fetch_dataset, files_for
+    from ..loaders import ChLoader, OsLoader, check_identity, fetch_dataset, local_files
     from ..loaders.pools import derive_pools
     from ..telemetry import EngTelemetry, pull_cloudwatch
     from . import cal, compat, hosts
@@ -97,10 +97,10 @@ def e2e(a) -> int:
         res = {}
         ch, os_ = ChLoader(), OsLoader()
         for t in ("logs", "spans"):
-            r = ch.load(env, man, t, files_for(a.data_dir, man, t), str(out / "load"))
+            r = ch.load(env, man, t, local_files(a.data_dir, man, t), str(out / "load"))
             res[f"ch_{t}"] = {"errors": r["errors"], "files": r["files"]}
         for t, sig in (("logs", "logs"), ("spans", "spans"), ("qlogs", "logs")):
-            r = os_.load(env, man, t, files_for(a.data_dir, man, sig), str(out / "load"))
+            r = os_.load(env, man, t, local_files(a.data_dir, man, sig), str(out / "load"))
             res[f"os_{t}"] = r["totals"]
         return res
     step("load", load)

@@ -3,12 +3,10 @@
 conductor and its unit processes raise their open-file limit. H-34: G-06 judges the CPU of the unit's own clients,
 and a request that waited in the driver's thread pool behind requests waiting for an in-flight slot counts as
 system backpressure, not driver lag. All values are synthetic."""
-import json
 import os
 import resource
 import subprocess
 import sys
-import threading
 import time
 from types import SimpleNamespace
 
@@ -56,6 +54,46 @@ def test_a_no_knee_result_is_not_counted_by_the_halt_rule(tmp_path):
         "r1-TC-CON-03-os", "r1-TC-CON-02-os", "r1-TC-DSH-01-os", "r1-TC-CON-04-os", "r1-TC-CON-01-os")}
     assert by == {"r1-TC-CON-03-os": True, "r1-TC-CON-02-os": True, "r1-TC-DSH-01-os": False,
                   "r1-TC-CON-04-os": False, "r1-TC-CON-01-os": True}
+
+
+def test_a_d77_or_knee_failure_with_a_blocking_gate_counts(tmp_path):
+    """D-77 / D-85: a unit that failed a blocking gate is a fault of the run even when it also did not saturate the
+    system (an overloaded client fails G-06 and is judged "not saturated: client limit")."""
+    rd = RunDir(str(tmp_path), "r")
+    os.makedirs(rd.path, exist_ok=True)
+    _attempt(rd, "r1-TC-CON-02-os", "failed", {}, saturation_failed=True, gates_failed=["G-04"])
+    _attempt(rd, "r1-TC-CON-03-os", "invalid", {}, knee_failed=True, gates_failed=["G-06"])
+    _attempt(rd, "r1-TC-CON-01-os", "failed", {}, saturation_failed=True, gates_failed=[])
+    by = {u: conductor.counted_out(rd.attempts(u)[-1], rd, u) for u in (
+        "r1-TC-CON-02-os", "r1-TC-CON-03-os", "r1-TC-CON-01-os")}
+    assert by == {"r1-TC-CON-02-os": False, "r1-TC-CON-03-os": False, "r1-TC-CON-01-os": True}
+    assert conductor.is_test_result({"saturation_failed": True}) is True
+    assert conductor.is_test_result({"saturation_failed": True, "gates_failed": ["G-06"]}) is False
+
+
+def _stub_conductor(rd, units_result, halt_after=1):
+    plan = SimpleNamespace(doc={}, halt_failed_units=halt_after, name="p")
+    c = conductor.Conductor(plan, None, {}, rd, None)
+    step = SimpleNamespace(key="s1", test=SimpleNamespace(type="throughput", phase="measure"))
+    rd.save_state({"run_id": rd.id, "state": "measuring", "failed_units": 0, "archive": {},
+                   "steps": [{"key": "s1", "units": [], "status": "pending"}]})
+    c.run_step = lambda s: units_result
+    return c, step
+
+
+def test_execute_halts_on_a_d77_failure_with_a_blocking_gate(tmp_path):
+    rd = RunDir(str(tmp_path), "r")
+    os.makedirs(rd.path, exist_ok=True)
+    c, step = _stub_conductor(rd, [{"unit": "r1-TC-CON-02-os", "status": "failed", "saturation_failed": True,
+                                    "knee_failed": False, "gates_failed": ["G-06"], "result_status": "ok"}])
+    st = c.execute([step], resume=True, report=False)
+    assert st["state"] == "halted" and st["failed_units"] == 1 and not st.get("not_counted")
+    rd2 = RunDir(str(tmp_path), "r2")
+    os.makedirs(rd2.path, exist_ok=True)
+    c, step = _stub_conductor(rd2, [{"unit": "r1-TC-CON-02-os", "status": "failed", "saturation_failed": True,
+                                     "knee_failed": False, "gates_failed": [], "result_status": "ok"}])
+    st = c.execute([step], resume=True, report=False)
+    assert st["state"] == "reported" and st["failed_units"] == 0 and st["not_counted"] == ["r1-TC-CON-02-os"]
 
 
 def _unit_dir(ad, client, cpu_by_client, clients=None):

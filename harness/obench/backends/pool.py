@@ -41,6 +41,29 @@ def end() -> tuple:
     return out
 
 
+def timed_send(fn, *args, **kw) -> tuple:
+    """One HTTP send: `fn(*args, **kw)` (a requests Session.send or .post) with the send clock started right before
+    the call and stopped after the body is read; the connection accounting of this thread (begin/end) wraps it.
+    -> (status or None, body bytes, headers, t0_ns, t1_ns, error or None); a timeout or transport failure is an
+    error text, never an exception."""
+    begin()
+    t0 = time.monotonic_ns()
+    try:
+        r = fn(*args, **kw)
+        content = r.content
+        t1 = time.monotonic_ns()
+        end()
+        return r.status_code, content, r.headers, t0, t1, None
+    except requests.Timeout as e:
+        t1 = time.monotonic_ns()
+        end()
+        return None, b"", {}, t0, t1, "timeout: " + str(e)[:300]
+    except requests.RequestException as e:
+        t1 = time.monotonic_ns()
+        end()
+        return None, b"", {}, t0, t1, "connection: " + str(e)[:500]
+
+
 def last() -> tuple:
     return getattr(_tl, "last", (None, None))
 

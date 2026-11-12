@@ -11,11 +11,12 @@ result lists what was left out.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
+
+from .util import sha256_file as _sha
 
 
 KEY_EXT = (".pem", ".key", ".crt", ".csr", ".srl", ".p12", ".pfx", ".jks", ".ppk")
@@ -33,12 +34,33 @@ def is_key_material(rel: str) -> bool:
             or any(d in KEY_DIRS for d in parts[:-1]))
 
 
-def _sha(p):
-    h = hashlib.sha256()
-    with open(p, "rb") as f:
-        for b in iter(lambda: f.read(1 << 20), b""):
-            h.update(b)
-    return h.hexdigest()
+def _cache_key(st) -> str:
+    return "%d:%d" % (st.st_size, int(st.st_mtime_ns))
+
+
+def cached_digest(p: str, rel: str, cache: dict, *more) -> tuple:
+    """(bytes, sha256) of one file. A record of the same path in `cache` or in one of `more` (rel -> {"key":
+    "size:mtime_ns", "sha256", "bytes"}, the shape of .archive-state.json) with the file's current size and mtime is
+    used as it is; otherwise the file is hashed and `cache` gets the new record."""
+    st = os.stat(p)
+    key = _cache_key(st)
+    for c in (cache,) + more:
+        rec = c.get(rel)
+        if isinstance(rec, dict) and rec.get("key") == key and rec.get("sha256"):
+            cache[rel] = rec
+            return st.st_size, rec["sha256"]
+    cache[rel] = {"key": key, "sha256": _sha(p), "bytes": st.st_size}
+    return st.st_size, cache[rel]["sha256"]
+
+
+def read_state(run_dir: str) -> dict:
+    """The size+mtime cache of the last archive pass (RUN_DIR/.archive-state.json), {} when there is none."""
+    try:
+        with open(os.path.join(run_dir, ".archive-state.json")) as f:
+            st = json.load(f)
+        return st if isinstance(st, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def archive(run_dir: str, uri: str) -> dict:
@@ -48,10 +70,7 @@ def archive(run_dir: str, uri: str) -> dict:
     prefix = prefix.rstrip("/") + "/"
     s3 = boto3.client("s3", region_name=os.environ.get("AWS_REGION", "us-west-2"))
     sp = os.path.join(run_dir, ".archive-state.json")
-    try:
-        state = json.load(open(sp))
-    except (OSError, ValueError):
-        state = {}
+    state = read_state(run_dir)
     if state.get("_uri") != uri:
         # the cache says what is already under ONE prefix; archiving the same folder to another prefix (an aborted
         # attempt, D-68) must upload every file again
@@ -74,7 +93,7 @@ def archive(run_dir: str, uri: str) -> dict:
     def one(item):
         rel, p = item
         st = os.stat(p)
-        key = "%d:%d" % (st.st_size, int(st.st_mtime_ns))
+        key = _cache_key(st)
         if state.get(rel, {}).get("key") == key:
             return rel, state[rel], False
         sha = _sha(p)

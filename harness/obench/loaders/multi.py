@@ -27,7 +27,8 @@ import threading
 import time
 from pathlib import Path
 
-SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
+from ..util import pct_nearest
+
 WORKER_PY = "/opt/obench/venv/bin/python"
 LIVE_COPY_S = 20.0
 
@@ -98,7 +99,8 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
     from multiprocessing import get_context
     from ..backends.ppl import os_http
     from ..env import names
-    from .os_bulk import TARGETS, _bulk_file
+    from .os_bulk import _bulk_file
+    from .targets import OS_KEY, shape_of
     o = os_http(env)
     nm = names(env)
     opts = {"progress": out, "deadline": deadline, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024)}
@@ -111,9 +113,7 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
             # D-100: qlogs_tpl takes the same pre-built documents as qlogs (same shape, other index settings)
             ent = entries.get((j[0], rel)) or (entries[("qlogs", rel)] if j[0] == "qlogs_tpl" else entries[(j[0], rel)])
             o_["prebuilt"] = {"entry": ent, "bucket": prebuilt["bucket"], "prefix": prebuilt["prefix"]}
-        work.append((j[1], "qlogs" if j[0] in ("qlogs", "qlogs_tpl") else TARGETS[j[0]][1], nm[TARGETS[j[0]][0]],
-                     o.endpoint,
-                     env["region"], o_))
+        work.append((j[1], shape_of(j[0]), nm[OS_KEY[j[0]]], o.endpoint, env["region"], o_))
     # ProcessPoolExecutor, not multiprocessing.Pool: a loader process that dies (e.g. killed for memory) breaks the
     # executor and is reported, where Pool silently loses the task and waits for it forever
     from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -148,7 +148,6 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
     db = names(env)["ch_database"]
     lock = threading.Lock()
     abort = threading.Event()
-    prog = open(os.path.join(out, "inserts.jsonl"), "a", buffering=1)
     ins = insert_settings(env)
 
     def one(k_job):
@@ -200,9 +199,9 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
         with lock:
             prog.write(json.dumps(rec) + "\n")
         return rec
-    with ThreadPoolExecutor(max_workers=max(1, conc)) as ex:
+    with open(os.path.join(out, "inserts.jsonl"), "a", buffering=1) as prog, \
+            ThreadPoolExecutor(max_workers=max(1, conc)) as ex:
         res = list(ex.map(one, list(enumerate(jobs))))
-    prog.close()
     return res
 
 
@@ -239,15 +238,17 @@ def _remote_cmd(env):
     return ["ssh", *_ssh_opts(env)]
 
 
-def prebuilt_of(env: dict, ds: dict, system: str) -> dict | None:
-    """The pre-built bulk set of a dataset (env datasets.<tier>.prebuilt) when the loader setting asks for it."""
-    if system != "os" or not (env.get("loader") or {}).get("prebuilt"):
-        return None
+def prebuilt_set(env: dict, ds: dict) -> dict | None:
+    """The pre-built bulk set of a dataset (env datasets.<tier>.prebuilt or datasets_prebuilt.<tier>), with its
+    root; None when the tier has none."""
     pb = ((env.get("datasets") or {}).get(ds["tier"]) or {}).get("prebuilt") or \
         (env.get("datasets_prebuilt") or {}).get(ds["tier"])
-    if not pb:
-        raise RuntimeError("loader.prebuilt is set but the dataset %s has no pre-built bulk set" % ds["tier"])
-    return dict(pb, root=ds["root"].rstrip("/"))
+    return dict(pb, root=ds["root"].rstrip("/")) if pb else None
+
+
+def no_prebuilt_error(ds: dict) -> RuntimeError:
+    return RuntimeError("loader.prebuilt is set but the dataset %s has no pre-built bulk set and the loader setting "
+                        "has no Parquet-path setting (os_parquet)" % ds["tier"])
 
 
 def load_path(env: dict, ds: dict, system: str, ls: dict | None = None) -> dict:
@@ -262,14 +263,12 @@ def load_path(env: dict, ds: dict, system: str, ls: dict | None = None) -> dict:
            "prebuilt": None, "tier": ds["tier"]}
     if not ls.get("prebuilt"):
         return out
-    pb = ((env.get("datasets") or {}).get(ds["tier"]) or {}).get("prebuilt") or \
-        (env.get("datasets_prebuilt") or {}).get(ds["tier"])
+    pb = prebuilt_set(env, ds)
     if pb:
-        return dict(out, path="prebuilt", prebuilt=dict(pb, root=ds["root"].rstrip("/")))
+        return dict(out, path="prebuilt", prebuilt=pb)
     fb = ls.get("os_parquet")
     if not fb:
-        raise RuntimeError("loader.prebuilt is set but the dataset %s has no pre-built bulk set and the loader "
-                           "setting has no Parquet-path setting (os_parquet)" % ds["tier"])
+        raise no_prebuilt_error(ds)
     return dict(out, conc=int(fb["os_procs"]), bulk_mb=float(fb.get("bulk_mb", 10)), fallback_from=fb.get("from"),
                 reason="no pre-built set for tier %s" % ds["tier"])
 
@@ -335,6 +334,16 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
     if any(h for _, h, _, _ in procs):
         th.start()
     rcs, outs = {}, []
+    stop = env.get("_stop")             # the unit's stop flag (over budget, conductor.bounded)
+    while stop is not None and any(p.poll() is None for _, _, p, _ in procs):
+        if stop.is_set():
+            stop_copy.set()
+            for _, _, p, _ in procs:
+                if p.poll() is None:
+                    p.terminate()
+            from ..drivers.common import UnitStopped
+            raise UnitStopped("unit stopped by the conductor (over budget): load workers terminated")
+        time.sleep(0.5)
     for cname, host, p, cdir in procs:
         rcs[cname or "local"] = p.wait()
     stop_copy.set()
@@ -365,20 +374,6 @@ def _cpu(out_dir: str) -> dict:
     for p in Path(out_dir).glob("client-*/cpu.jsonl"):
         out[p.parent.name[len("client-"):]] = [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
     return out
-
-
-def _pct(vals, q):
-    if not vals:
-        return None
-    v = sorted(vals)
-    return v[min(len(v) - 1, int(round(q / 100.0 * (len(v) - 1))))]
-
-
-def first_last(out_dir: str, system: str) -> tuple:
-    recs = _records(out_dir, system)
-    if not recs:
-        return None, None
-    return min(r.get("t0", r["t"] - r["lat"]) for r in recs), max(r["t"] for r in recs)
 
 
 def summarize(out_dir: str, system: str, t_from: float, t_to: float) -> dict:
@@ -424,11 +419,11 @@ def summarize(out_dir: str, system: str, t_from: float, t_to: float) -> dict:
     return {"window_s": round(win, 1), "rows_per_s": total_rows / win, "mb_per_s": total_bytes / win / 1e6,
             "per_target": {k: {"rows_per_s": v["rows"] / win, "mb_per_s": v["bytes"] / win / 1e6}
                            for k, v in sorted(per.items())},
-            "requests": len(lat), "latency_s": {"p50": _pct(lat, 50), "p90": _pct(lat, 90), "p99": _pct(lat, 99),
+            "requests": len(lat), "latency_s": {"p50": pct_nearest(lat, 50), "p90": pct_nearest(lat, 90), "p99": pct_nearest(lat, 99),
                                                 "max": max(lat) if lat else None},
             "throttled_429": n429, "errors": nerr, "client_cpu_avg_pct": cpu_avg,
             "client_cpu_max_avg_pct": max([v for v in cpu_avg.values() if v is not None] or [0.0]),
-            "client_cpu_p90_pct": {c: _pct(v, 90) for c, v in cpu.items()}}
+            "client_cpu_p90_pct": {c: pct_nearest(v, 90) for c, v in cpu.items()}}
 
 
 def main(argv=None) -> int:

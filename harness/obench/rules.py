@@ -24,7 +24,6 @@ INT = re.compile(r"^-?(0|[1-9]\d*)$")
 FLT = re.compile(r"^-?\d+\.\d+([eE][-+]?\d+)?$")
 RULES = ("exact", "exact_set", "exact_ordered", "exact_set_keys", "topn_by_approx_metric", "topn_ties",
          "sorted_prefix", "any_n", "float_abs", "float", "percentile", "distinct")
-METRIC_RULES = ("exact", "float", "percentile", "distinct", "float_abs")
 
 
 # ------------------------------------------------------------------ normalisation
@@ -95,11 +94,6 @@ def align(a: dict, b: dict):
     idx = [cb.index(c) for c in ca]
     rb = [[r[i] for i in idx] for r in (b.get("rows") or [])]
     return ca, [list(r) for r in (a.get("rows") or [])], rb
-
-
-def _project(cols, rows, names):
-    ix = [cols.index(n) for n in names]
-    return [tuple(r[i] for i in ix) for r in rows]
 
 
 def _rows_equal(ra, rb):

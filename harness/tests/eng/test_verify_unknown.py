@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """A resource counts as gone only on a not-found answer: expired credentials, throttling or network errors leave
-its existence unknown (verify_empty, the secret wait, experiment cleanup)."""
+its existence unknown (verify_empty, the secret wait)."""
 import pytest
 
 from obench import env as envmod
@@ -88,20 +88,3 @@ def test_cli_verify_rc(monkeypatch, tmp_path, capsys):
     for mode, rc in (("gone", 0), ("expired", 4)):
         monkeypatch.setattr(envmod, "Aws", lambda profile, region, dry_run=False, mode=mode: FakeAws(mode))
         assert envmod.main(["verify", "--env", str(p)]) == rc
-
-
-def test_experiment_cleanup_unknown_is_not_empty(monkeypatch, tmp_path):
-    import json
-    from obench.experiments import infra
-    e = env()
-    e["region"] = "us-west-2"
-    e["resources"]["exp"] = {"roles": ["obench-t1-snap"], "host_policies": [["obench-t1-host", "obench-t1-exp"]],
-                             "domains": []}
-    p = tmp_path / "env.json"
-    p.write_text(json.dumps(e))
-    monkeypatch.setattr(infra, "Aws", lambda profile, region: FakeAws("expired"))
-    out = infra.cleanup(str(p), None)
-    assert out["empty"] is False and out["unverified"]
-    monkeypatch.setattr(infra, "Aws", lambda profile, region: FakeAws("gone"))
-    out = infra.cleanup(str(p), None)
-    assert out["empty"] is True

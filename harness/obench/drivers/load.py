@@ -9,7 +9,6 @@ import random
 import numpy as np
 
 from .. import backends, render, stats
-from ..render import parse_duration
 from .common import ClosedStream, Item, open_loop_lit, poisson_items, run_open_loop, step_stats, ublock, weighted_hot_median_s
 
 
@@ -62,7 +61,7 @@ def slot_stats(info: dict) -> dict:
 def inflight_cap(rate: float, p: dict) -> dict:
     """D-96: the in-flight cap of one open-loop step: at least ceil(rate x the highest p99 target the step brackets)
     (`inflight_target_ms`, else the step's own target), never below the plan's `workers`. The ceiling is what the
-    driver processes can carry within G-06: `per_proc_inflight` (measured, obench.experiments.inflight) x the most
+    driver processes can carry within G-06: `per_proc_inflight` (measured, obench.qualify.inflight) x the most
     processes the stack runs (`max_procs`). A step that needs more is run at the ceiling and marked tool-limited
     (the D-93 rule then reads a knee or saturation it would set as a lower bound)."""
     from .olproc import MAX_PROCS
@@ -148,6 +147,11 @@ def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
     return s
 
 
+def lateness_of(p: dict) -> float:
+    """The scheduling lag limit (ms) of a test's open-loop steps: params `lateness_ms`, else the G-06 default."""
+    return float(p.get("lateness_ms", stats.LATENESS_MS_DEFAULT))
+
+
 # ------------------------------------------------------------------------------------------------ D-77 ramp
 RAMP_FACTOR = 1.5
 RAMP_MAX_STEPS = 12
@@ -180,7 +184,7 @@ def ramp(ctx, p, steps: list, order: list, run_step, slo_ms: float, max_err: flo
     after `ramp_max_steps` extra steps or `ramp_max_s` seconds, or at the rate the stack's driver processes can
     offer (`max_procs` x `per_proc_rps`). `run_step(rate, name)` runs one step and returns its record."""
     from .olproc import MAX_PROCS, PER_PROC_RPS
-    lat = float(p.get("lateness_ms", 5))
+    lat = lateness_of(p)
     factor = float(p.get("ramp_factor", RAMP_FACTOR))
     max_steps = int(p.get("ramp_max_steps", RAMP_MAX_STEPS))
     max_s = float(p.get("ramp_max_s", RAMP_MAX_S))
@@ -224,7 +228,8 @@ def ramp(ctx, p, steps: list, order: list, run_step, slo_ms: float, max_err: flo
     return rec
 
 
-def knee_reading(steps: list, slo_ms: float, max_err: float, lateness_ms: float = 5.0) -> dict:
+def knee_reading(steps: list, slo_ms: float, max_err: float,
+                 lateness_ms: float = stats.LATENESS_MS_DEFAULT) -> dict:
     """D-77 knee: the best step meeting the SLO below the lowest step at which the system saturated (that step
     included when it is the SLO or error limit itself, which sweep_reading excludes anyway). Steps marked invalid
     (TC-CON-05 ingest off target) are left out."""
@@ -267,7 +272,7 @@ def knee_search(ctx, p, run_step, est: float, slo_ms: float, max_err: float, pre
     4. Bisect (geometric) between the last good step and the first saturated step above it, until the two rates are
        within `bisect_within` or after `refine_steps` bisection steps.
     -> (steps, order, ramp record, search record). search["fail"] is set when no knee was found."""
-    lat = float(p.get("lateness_ms", 5))
+    lat = lateness_of(p)
     pcts = sorted(float(x) for x in (p.get("steps_pct") or DEFAULT_STEPS_PCT))
     max_down = int(p.get("max_lower_steps", DOWN_MAX_STEPS))
     min_rps = float(p.get("min_rate_rps", DOWN_MIN_RPS))
@@ -381,7 +386,7 @@ def bracket_search(ctx, p, run_step, est: float, steps: list, order: list, targe
     target they were run for; the report reads every target's knee from all the steps (obench.stats).
     -> {"targets": {ms: {last_good_rps, first_bad_rps, stop, steps}}, "climb": [...], "climb_stop": ...}"""
     from .olproc import MAX_PROCS, PER_PROC_RPS
-    lat = float(p.get("lateness_ms", 5))
+    lat = lateness_of(p)
     factor = float(p.get("ramp_factor", RAMP_FACTOR))
     max_climb = int(p.get("bracket_max_steps", BRACKET_MAX_CLIMB))
     max_down = int(p.get("bracket_max_lower_steps", BRACKET_MAX_DOWN))
@@ -524,7 +529,7 @@ def sweep_core(ctx, be, p, rc, prefix=""):
     p = dict(p, _target_ms=slo, _cap_target_ms=max([slo] + brk))   # _target_ms: Mission Control's running line
     steps, order, rp, search = knee_search(
         ctx, p, lambda rate, name: _one_step(ctx, be, weights, rate, p, rc, name), est, slo, max_err, prefix=prefix)
-    reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
+    reading = knee_reading(steps, slo, max_err, lateness_of(p))
     best = (reading.get("best") or {}).get("step")
     reps = int(p.get("knee_repeats", 3))
     if best and reps > 1 and not search["fail"]:
@@ -533,15 +538,15 @@ def sweep_core(ctx, be, p, rc, prefix=""):
             s = _one_step(ctx, be, weights, rate, p, rc, best, seed_salt="repeat%d" % (k + 1))
             s["repeat"] = k + 1
             steps.append(s)
-        reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
+        reading = knee_reading(steps, slo, max_err, lateness_of(p))
     brackets = None
     if brk and not search["fail"]:
         brackets = bracket_search(ctx, p, lambda rate, name: _one_step(ctx, be, weights, rate, p, rc, name), est,
                                   steps, order, brk, max_err, prefix=prefix)
         brackets["scored_target_ms"] = slo
-        reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
+        reading = knee_reading(steps, slo, max_err, lateness_of(p))
     out = {"mix": p["mix"], "slo_p99_ms": slo, "capacity_rps": est, "capacity_from": how, "steps": steps,
-           "step_order": order, "reading": reading, "lateness_limit_ms": float(p.get("lateness_ms", 5)),
+           "step_order": order, "reading": reading, "lateness_limit_ms": lateness_of(p),
            "max_error_rate": max_err, "ramp": rp, "search": search}
     if brackets is not None:
         out["brackets"] = brackets
