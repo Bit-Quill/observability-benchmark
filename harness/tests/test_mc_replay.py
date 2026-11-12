@@ -747,3 +747,17 @@ def test_the_engines_current_step_runs_before_its_first_archived_unit_start(tmp_
     u = p.results_doc(st, status)["stacks"]["hv1c"]["runs"]["hv1c-t0-r1-a5"]["unit_status"]
     assert u["r1-TC-ING-01-os"]["status"] == u["r1-TC-ING-01-ch"]["status"] == "running"
     assert u["r1-TC-ENV-02-ch"]["status"] == "done"
+
+
+def test_plan_helper_errors_are_published(tmp_path):
+    h = campaign_home(tmp_path, "c1", {}, [], iso(NOW))
+    b = tmp_path / "bindings.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "src": str(tmp_path / "nosrc"), "stacks": {},
+                                 "accounts": {"a": {"account_id": "000000000000"}}, "controller": {"account": "a"}}))
+    pub = P.Publisher(str(b), None, str(tmp_path / "out"))
+    assert pub.planned_steps("plans/missing.yaml", 1, "main") == []
+    assert pub.plan_seconds("plans/missing.yaml") == {}
+    pub.cycle()
+    errs = json.loads((tmp_path / "out" / "campaign.json").read_text())["publisher"]["errors"]
+    assert any(e.startswith("plan plans/missing.yaml (main, round index 1): ") for e in errs)
+    assert any(e.startswith("plan plans/missing.yaml (durations): ") for e in errs)

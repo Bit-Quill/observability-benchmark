@@ -1592,7 +1592,9 @@ class Publisher:
                 sec = p.get("duration_s") or p.get("hold_s") or b
                 if isinstance(sec, (int, float)) and sec > 0:
                     out[(t["id"], "*")] = float(sec)
-        except Exception:  # noqa: BLE001  without the plan reader the measured and default durations stand
+        except Exception as e:  # noqa: BLE001  without the plan reader the measured and default durations stand
+            self.__dict__.setdefault("_planned_err", {})[(plan_rel, None, "durations")] = "%s: %s" % (
+                type(e).__name__, str(e)[:200])
             out = {}
         cache[plan_rel] = out
         return out
@@ -1617,6 +1619,11 @@ class Publisher:
                 self.__dict__.setdefault("_planned_err", {})[k] = "%s: %s" % (type(e).__name__, str(e)[:200])
                 cache[k] = []
         return cache[k]
+
+    def plan_errors(self) -> list:
+        """The plans the schedule helpers could not read (plan_seconds, planned_steps), one line each."""
+        return ["plan %s (%s%s): %s" % (k[0], k[2], ", round index %s" % k[1] if k[1] is not None else "", v)
+                for k, v in sorted(self.__dict__.get("_planned_err", {}).items(), key=lambda kv: str(kv[0]))]
 
     def typical(self, runs, extra=None) -> dict:
         """(test, system) -> (seconds, source): the median duration of this campaign's finished units of the test,
@@ -2580,6 +2587,7 @@ class Publisher:
             self.add_schedules(camp, results)
         except Exception as e:  # noqa: BLE001  the per-test times never stop the other documents
             errors.append("schedule: %s: %s" % (type(e).__name__, str(e)[:200]))
+        errors += self.plan_errors()
         try:
             fails = self.failures_doc(st, results, stacks)
         except Exception as e:  # noqa: BLE001  the failure detail never stops the other documents
