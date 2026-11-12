@@ -8,6 +8,7 @@ import re
 
 from . import render
 from .backends import fake
+from .env import qlogs_tpl_name
 
 
 def _short(run_id: str | None) -> str:
@@ -22,7 +23,7 @@ def targets_for(env: dict, round_no: int, suffix: str | None = None, run_id: str
     if key in rt:
         out = dict(rt[key])
         if "os_qlogs" in out:     # D-100: older env files name no template-layout index
-            out.setdefault("os_qlogs_tpl", out["os_qlogs"].replace("obench-qlogs-", "obench-qlogs-tpl-", 1))
+            out.setdefault("os_qlogs_tpl", qlogs_tpl_name(out["os_qlogs"]))
         return out
     tag = "%s-r%d%s" % (_short(run_id or env.get("run_id")), round_no, ("-" + suffix) if suffix else "")
     return {"os_logs": "obench-logs-" + tag, "os_spans": "obench-spans-" + tag, "os_qlogs": "obench-qlogs-" + tag,

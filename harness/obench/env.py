@@ -84,6 +84,18 @@ def save_env(env: dict, path) -> None:
     os.replace(tmp, p)
 
 
+def qlogs_tpl_name(os_qlogs: str) -> str:
+    """D-100: the template-layout qlogs index of a load (env files written before it existed name none)."""
+    return os_qlogs.replace("obench-qlogs-", "obench-qlogs-tpl-", 1)
+
+
+def _from_targets(t: dict, load: str) -> dict:
+    """names() of a target record ({os_logs, os_spans, os_qlogs[, os_qlogs_tpl], clickhouse_database})."""
+    return {"load": load, "os_logs": t["os_logs"], "os_spans": t["os_spans"], "os_qlogs": t["os_qlogs"],
+            "os_qlogs_tpl": t.get("os_qlogs_tpl") or qlogs_tpl_name(t["os_qlogs"]),
+            "ch_database": t["clickhouse_database"]}
+
+
 def names(env: dict, load: str | None = None) -> dict:
     """Index and database names of one load (a unique name per load: no load can read or drop another's data).
 
@@ -92,16 +104,10 @@ def names(env: dict, load: str | None = None) -> dict:
     the run core, e.g. a scaling unit's own suffixed names) wins over both."""
     t = env.get("targets") if load is None else None
     if t and t.get("os_logs") and t.get("clickhouse_database"):
-        return {"load": env.get("_targets_key") or f"r{env.get('round')}", "os_logs": t["os_logs"],
-                "os_spans": t["os_spans"], "os_qlogs": t["os_qlogs"],
-                "os_qlogs_tpl": t.get("os_qlogs_tpl") or t["os_qlogs"].replace("obench-qlogs-", "obench-qlogs-tpl-", 1),
-                "ch_database": t["clickhouse_database"]}
+        return _from_targets(t, env.get("_targets_key") or f"r{env.get('round')}")
     rt = (env.get("round_targets") or {}).get(str(env.get("round"))) if load is None else None
     if rt:
-        return {"load": rt.get("load", f"r{env.get('round')}"), "os_logs": rt["os_logs"], "os_spans": rt["os_spans"],
-                "os_qlogs": rt["os_qlogs"],
-                "os_qlogs_tpl": rt.get("os_qlogs_tpl") or rt["os_qlogs"].replace("obench-qlogs-", "obench-qlogs-tpl-", 1),
-                "ch_database": rt["clickhouse_database"]}
+        return _from_targets(rt, rt.get("load", f"r{env.get('round')}"))
     load = load or env.get("load", "r1")
     if not LOAD_RX.match(load):
         raise ValueError(f"load id {load!r} must match {LOAD_RX.pattern}")

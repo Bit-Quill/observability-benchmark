@@ -91,3 +91,17 @@ def test_one_load_env_for_every_reader(tmp_path):
     assert env == {"run_id": "r1", "kind": "aws", "_path": str(q)}
     E.save_env(dict(env, ttl="x"), str(q))
     assert json.loads(q.read_text()) == {"run_id": "r1", "kind": "aws", "ttl": "x"}
+
+
+def test_names_and_targets_for_agree_on_every_source():
+    from obench.context import targets_for
+    rt = E.round_targets()
+    a, b = E.names({"round": 2, "round_targets": rt}), targets_for({"round_targets": rt}, 2)
+    keys = ("os_logs", "os_spans", "os_qlogs", "os_qlogs_tpl")
+    assert {k: a[k] for k in keys} == {k: b[k] for k in keys} and a["ch_database"] == b["clickhouse_database"]
+    old = {"3": {"os_logs": "a", "os_spans": "b", "os_qlogs": "obench-qlogs-c", "clickhouse_database": "d"}}
+    assert E.names({"round": 3, "round_targets": old})["os_qlogs_tpl"] == \
+        targets_for({"round_targets": old}, 3)["os_qlogs_tpl"] == "obench-qlogs-tpl-c"
+    t = targets_for({}, 1, None, "run1")
+    n = E.names({"targets": t, "round": 1, "_targets_key": "k"})
+    assert n["load"] == "k" and n["os_qlogs_tpl"] == t["os_qlogs_tpl"] and n["ch_database"] == t["clickhouse_database"]
