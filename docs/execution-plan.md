@@ -49,7 +49,7 @@ Quick mode (D-73) runs before and between full-size work: `campaigns/quick-v1.ya
 and S at the same time on the stacks that are already up (leased from the headline campaign while its jobs are
 held), in about 20 minutes, so each harness change is checked end to end before a full-size round uses it.
 `campaigns/quick-fresh.yaml` runs the same check on two smoke stacks it deploys and tears down itself, from a clean
-clone, in about 1.5 h (`docs/operations.md` section 4, added by the harness PR).
+clone, in about 1.5 h ([operations.md](operations.md) section 4).
 
 Reduced tier M scope (D-78 to D-81, supersedes days 7-13 where they differ): the three T0 rounds run
 `plans/m-core-q.yaml` in parallel, each on its own stack, about 6 h; tune, the T1 rounds and the reproduction round

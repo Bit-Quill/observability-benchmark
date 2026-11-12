@@ -15,7 +15,7 @@ while "${A[@]}" opensearch describe-domain --domain-name "$DOMAIN" >/dev/null 2>
 echo "domain gone after $(( $(date -u +%s) - t0 )) s"
 # the domain's VPC ENIs are released asynchronously; retry the SG deletes until they succeed
 for sg in "$DSG" "$HSG"; do
-  for i in $(seq 1 40); do "${A[@]}" ec2 delete-security-group --group-id "$sg" 2>/dev/null && break; sleep 15; done
+  for _ in $(seq 1 40); do "${A[@]}" ec2 delete-security-group --group-id "$sg" 2>/dev/null && break; sleep 15; done
 done
 "${A[@]}" ec2 delete-key-pair --key-name "$TAG"
 "${A[@]}" iam remove-role-from-instance-profile --instance-profile-name "$ROLE" --role-name "$ROLE"

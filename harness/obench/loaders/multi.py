@@ -1,0 +1,453 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Multi-client, multi-target bulk load: the TC-ING-01 load at a frozen loader setting and each step of the loader
+sweep (obench.sweep).
+
+All targets of a system load at the same time: the files of every target are interleaved (logs, spans, qlogs, logs,
+...) and dealt round robin to the clients, and each client runs `conc / clients` loaders over its share. OS-OPT: one
+loader process per file at a time, `_bulk` requests up to `bulk_mb` MB, so `conc` is the number of bulk requests in
+flight. ClickHouse: one `INSERT ... FORMAT Parquet` per file, so `conc` is the number of inserts in flight; inserts
+are spread over the nodes. The other client is driven over SSH with the run's intra key (as obench.remote); both
+clients hold the dataset and the code at the same paths.
+
+Every client writes per-request records (`bulks-*.jsonl` / `inserts.jsonl`) and a 5 s CPU sample of its own host
+(`cpu.jsonl`) into its output directory, which the coordinator copies back. `summarize` turns the records into
+rows/s and MB/s (aggregate and per target) over a steady window, request latency percentiles, 429s, item errors and
+client CPU.
+
+    python -m obench.loaders.multi worker --env ENV --system os|ch --jobs JOBS.json --conc N --out DIR
+                                          [--deadline EPOCH] [--bulk-mb 10] [--host-offset K]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
+WORKER_PY = "/opt/obench/venv/bin/python"
+LIVE_COPY_S = 20.0
+
+
+# ---------------------------------------------------------------------------------------------- planning
+def interleave(per_target: dict) -> list:
+    """[(target, file)] taking one file of each target in turn, so every target loads from the start."""
+    lists = {t: list(fs) for t, fs in per_target.items()}
+    out = []
+    for k in range(max([len(v) for v in lists.values()] or [0])):
+        for t, fs in lists.items():
+            if k < len(fs):
+                out.append((t, fs[k]))
+    return out
+
+
+def deal(jobs: list, n: int) -> list:
+    return [jobs[i::n] for i in range(n)]
+
+
+def split_conc(conc: int, n: int) -> list:
+    base, extra = divmod(int(conc), n)
+    return [base + (1 if i < extra else 0) for i in range(n)]
+
+
+def client_names(env: dict) -> list:
+    return [c["name"] for c in env.get("clients") or [] if isinstance(c, dict) and c.get("name")]
+
+
+# ---------------------------------------------------------------------------------------------- CPU sampler
+def _cpu_times():
+    with open("/proc/stat") as f:
+        v = [int(x) for x in f.readline().split()[1:]]
+    idle = v[3] + (v[4] if len(v) > 4 else 0)
+    return sum(v), idle
+
+
+def cpu_sampler(path: str, stop: threading.Event, every_s: float = 5.0) -> threading.Thread:
+    def run():
+        with open(path, "a", buffering=1) as f:
+            tot0, idle0 = _cpu_times()
+            while not stop.wait(every_s):
+                tot, idle = _cpu_times()
+                dt = tot - tot0
+                if dt > 0:
+                    f.write(json.dumps({"t": round(time.time(), 3),
+                                        "cpu_pct": round(100.0 * (1 - (idle - idle0) / dt), 2)}) + "\n")
+                tot0, idle0 = tot, idle
+    th = threading.Thread(target=run, daemon=True)
+    th.start()
+    return th
+
+
+# ---------------------------------------------------------------------------------------------- worker
+def load_prebuilt_manifest(env, pb: dict) -> dict:
+    """{(target, source parquet path relative to the dataset root): manifest entry} of a pre-built bulk set."""
+    import boto3
+    body = boto3.client("s3", region_name=env["region"]).get_object(
+        Bucket=pb["bucket"], Key=pb["prefix"].rstrip("/") + "/manifest.json")["Body"].read()
+    import hashlib
+    if pb.get("sha256") and hashlib.sha256(body).hexdigest() != pb["sha256"]:
+        raise RuntimeError("pre-built manifest sha256 differs from the pinned value")
+    man = json.loads(body)
+    return {(f["target"], f["source"]): f for f in man["files"]}
+
+
+def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
+    from multiprocessing import get_context
+    from ..backends.ppl import os_http
+    from ..env import names
+    from .os_bulk import TARGETS, _bulk_file
+    o = os_http(env)
+    nm = names(env)
+    opts = {"progress": out, "deadline": deadline, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024)}
+    entries = load_prebuilt_manifest(env, prebuilt) if prebuilt else None
+    work = []
+    for j in jobs:
+        o_ = dict(opts)
+        if entries is not None:
+            rel = os.path.relpath(j[1], prebuilt["root"])
+            # D-100: qlogs_tpl takes the same pre-built documents as qlogs (same shape, other index settings)
+            ent = entries.get((j[0], rel)) or (entries[("qlogs", rel)] if j[0] == "qlogs_tpl" else entries[(j[0], rel)])
+            o_["prebuilt"] = {"entry": ent, "bucket": prebuilt["bucket"], "prefix": prebuilt["prefix"]}
+        work.append((j[1], "qlogs" if j[0] in ("qlogs", "qlogs_tpl") else TARGETS[j[0]][1], nm[TARGETS[j[0]][0]],
+                     o.endpoint,
+                     env["region"], o_))
+    # ProcessPoolExecutor, not multiprocessing.Pool: a loader process that dies (e.g. killed for memory) breaks the
+    # executor and is reported, where Pool silently loses the task and waits for it forever
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from concurrent.futures.process import BrokenProcessPool
+    res = []
+    ex = ProcessPoolExecutor(max_workers=max(1, min(conc, len(work) or 1)), mp_context=get_context("spawn"))
+    futs = [ex.submit(_bulk_file, w) for w in work]
+    try:
+        for f in as_completed(futs):
+            try:
+                res.append(f.result())
+            except BrokenProcessPool as e:
+                res.append({"error": "loader process died: %s" % e, "worker_died": True})
+                break
+            except Exception as e:  # noqa: BLE001
+                res.append({"error": "%s: %s" % (type(e).__name__, e)})
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+    return res
+
+
+def _ch_worker(env, jobs, conc, out, deadline, host_offset):
+    from concurrent.futures import ThreadPoolExecutor
+
+    import pyarrow.parquet as pq
+
+    from ..backends.chhttp import ChHttp
+    from ..env import names
+    from .ch_insert import AmbiguousInsertError, insert_settings, insert_sql, resolve_insert
+    h = ChHttp(env)
+    h.size_pool(max(1, conc))               # one pooled connection per insert thread and node
+    db = names(env)["ch_database"]
+    lock = threading.Lock()
+    abort = threading.Event()
+    prog = open(os.path.join(out, "inserts.jsonl"), "a", buffering=1)
+    ins = insert_settings(env)
+
+    def one(k_job):
+        k, job = k_job
+        t, f = job[0], job[1]
+        manifest_rows = job[2] if len(job) > 2 else None
+        if deadline and time.time() >= deadline:
+            return {"file": os.path.basename(f), "target": t, "skipped": True}
+        if abort.is_set():
+            return {"file": os.path.basename(f), "target": t, "error": "load aborted: an insert of this client could "
+                    "not be resolved exactly"}
+        host = h.hosts[(k + host_offset) % len(h.hosts)]
+        sql = insert_sql(db, t, pq.ParquetFile(f).schema_arrow.names)
+        amb = []
+        for _attempt in range(3):
+            t0 = time.time()
+            with open(f, "rb") as fh:
+                st, c, hdr, _, _, err = h.post(sql, params=ins, host=host, data=fh, timeout_s=3600)
+            t1 = time.time()
+            if not err and st == 200:
+                break
+            # a failed insert may still have written rows on some shards: check before re-sending (D-69)
+            try:
+                r = resolve_insert(h, db, t, f, int(manifest_rows or 0))
+            except AmbiguousInsertError as e:
+                abort.set()
+                return {"file": os.path.basename(f), "target": t, "status": st, "error": "unresolved: %s" % e}
+            r.update(status=st, error=str(err or c[:300].decode("utf-8", "replace"))[:300],
+                     latency_s=round(t1 - t0, 3))
+            amb.append(r)
+            if r["outcome"] == "applied":
+                st, err = 200, None
+                break
+        summ = {}
+        try:
+            summ = json.loads((hdr or {}).get("X-ClickHouse-Summary") or "{}")
+        except ValueError:
+            pass
+        # rows come from the manifest: X-ClickHouse-Summary written_rows of a Distributed insert also counts the
+        # rows written to the local shard tables, so it overstates the rows of the file
+        rec = {"t0": round(t0, 3), "t": round(t1, 3), "lat": round(t1 - t0, 3), "target": t, "host": host,
+               "file": os.path.basename(f), "bytes": os.path.getsize(f), "status": st,
+               "rows": int(manifest_rows if manifest_rows is not None else 0),
+               "written_rows": int(summ.get("written_rows") or 0)}
+        if amb:
+            rec["ambiguous"] = amb
+        if err or st != 200:
+            rec["error"] = str(err or c[:1500].decode("utf-8", "replace"))[:1500]
+        with lock:
+            prog.write(json.dumps(rec) + "\n")
+        return rec
+    with ThreadPoolExecutor(max_workers=max(1, conc)) as ex:
+        res = list(ex.map(one, list(enumerate(jobs))))
+    prog.close()
+    return res
+
+
+def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, host_offset=0) -> dict:
+    from ..cli import load_env
+    # many processes ask the instance metadata service at once: give boto3 more time and attempts (inherited by the
+    # spawned loader processes)
+    os.environ.setdefault("AWS_METADATA_SERVICE_NUM_ATTEMPTS", "10")
+    os.environ.setdefault("AWS_METADATA_SERVICE_TIMEOUT", "5")
+    env = load_env(env_path)
+    spec = json.loads(Path(jobs_path).read_text())
+    if spec.get("targets"):
+        env["targets"] = spec["targets"]
+    jobs = [list(j) for j in spec["jobs"]]
+    os.makedirs(out, exist_ok=True)
+    stop = threading.Event()
+    cpu_sampler(os.path.join(out, "cpu.jsonl"), stop)
+    t0 = time.time()
+    if system == "os":
+        res = _os_worker(env, jobs, conc, out, deadline, bulk_mb, spec.get("prebuilt"))
+    else:
+        res = _ch_worker(env, jobs, conc, out, deadline, host_offset)
+    stop.set()
+    failed = [r for r in res if isinstance(r, dict) and r.get("error")]
+    summ = {"system": system, "conc": conc, "files": len(jobs), "t0": t0, "t1": time.time(), "per_file": res,
+            "failed": len(failed), "worker_died": any(r.get("worker_died") for r in failed)}
+    Path(out, "worker.json").write_text(json.dumps(summ, indent=1, default=str))
+    return summ
+
+
+# ---------------------------------------------------------------------------------------------- coordinator
+def _remote_cmd(env):
+    from ..remote import _ssh_opts
+    return ["ssh", *_ssh_opts(env)]
+
+
+def prebuilt_of(env: dict, ds: dict, system: str) -> dict | None:
+    """The pre-built bulk set of a dataset (env datasets.<tier>.prebuilt) when the loader setting asks for it."""
+    if system != "os" or not (env.get("loader") or {}).get("prebuilt"):
+        return None
+    pb = ((env.get("datasets") or {}).get(ds["tier"]) or {}).get("prebuilt") or \
+        (env.get("datasets_prebuilt") or {}).get(ds["tier"])
+    if not pb:
+        raise RuntimeError("loader.prebuilt is set but the dataset %s has no pre-built bulk set" % ds["tier"])
+    return dict(pb, root=ds["root"].rstrip("/"))
+
+
+def load_path(env: dict, ds: dict, system: str, ls: dict | None = None) -> dict:
+    """Which load path and setting a load of dataset `ds` uses (D-70): {path, conc, bulk_mb, prebuilt, tier}.
+    OS-OPT with `loader.prebuilt`: the pre-built path when the tier has a pre-built set; otherwise the Parquet path
+    at `loader.os_parquet` (the Parquet sweep's frozen setting). Without that fallback a missing set is an error."""
+    ls = ls if ls is not None else (env.get("loader") or {})
+    if system != "os":
+        return {"path": "parquet", "conc": int(ls.get("ch_procs")), "bulk_mb": float(ls.get("bulk_mb", 10)),
+                "prebuilt": None, "tier": ds["tier"]}
+    out = {"path": "parquet", "conc": int(ls.get("os_procs")), "bulk_mb": float(ls.get("bulk_mb", 10)),
+           "prebuilt": None, "tier": ds["tier"]}
+    if not ls.get("prebuilt"):
+        return out
+    pb = ((env.get("datasets") or {}).get(ds["tier"]) or {}).get("prebuilt") or \
+        (env.get("datasets_prebuilt") or {}).get(ds["tier"])
+    if pb:
+        return dict(out, path="prebuilt", prebuilt=dict(pb, root=ds["root"].rstrip("/")))
+    fb = ls.get("os_parquet")
+    if not fb:
+        raise RuntimeError("loader.prebuilt is set but the dataset %s has no pre-built bulk set and the loader "
+                           "setting has no Parquet-path setting (os_parquet)" % ds["tier"])
+    return dict(out, conc=int(fb["os_procs"]), bulk_mb=float(fb.get("bulk_mb", 10)), fallback_from=fb.get("from"),
+                reason="no pre-built set for tier %s" % ds["tier"])
+
+
+def rows_by_file(ds: dict) -> dict:
+    """{local file path: rows} from a dataset (context.dataset) manifest."""
+    root = (ds.get("root") or "").rstrip("/")
+    return {((root + "/" + f["path"]) if root else f["path"]): int(f.get("rows") or 0)
+            for f in ds["manifest"].get("files", [])}
+
+
+def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str, *, deadline: float | None = None,
+        bulk_mb: float = 10, clients: list | None = None, targets: dict | None = None,
+        rows_of: dict | None = None, prebuilt: dict | None = None) -> dict:
+    """Load the files of every target at once from every client. Returns the worker results of all clients.
+    `rows_of` ({file: rows} from the manifest) gives a ClickHouse insert its row count."""
+    from ..remote import _rsync, local_client
+    names_ = clients or client_names(env) or [None]
+    me = local_client(env)
+    jobs = [[t, f] + ([rows_of[f]] if rows_of and f in rows_of else []) for t, f in interleave(per_target_files)]
+    jobs = deal(jobs, len(names_))
+    concs = split_conc(conc, len(names_))
+    code = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    user = (env.get("ssh") or {}).get("user", "ubuntu")
+    procs = []
+    os.makedirs(out_dir, exist_ok=True)
+    for k, (cname, js, c) in enumerate(zip(names_, jobs, concs)):
+        cdir = os.path.join(out_dir, "client-%s" % (cname or "local"))
+        os.makedirs(cdir, exist_ok=True)
+        jp = os.path.join(cdir, "jobs.json")
+        Path(jp).write_text(json.dumps({"targets": targets or env.get("targets"), "jobs": js, "prebuilt": prebuilt}))
+        args = ["-m", "obench.loaders.multi", "worker", "--env", env["_path"], "--system", system, "--jobs", jp,
+                "--conc", str(c), "--out", cdir, "--bulk-mb", str(bulk_mb), "--host-offset", str(k)]
+        if deadline:
+            args += ["--deadline", str(deadline)]
+        host = None
+        if cname and me and cname != me:
+            host = next((x.get("private_dns") for x in env["clients"] if x.get("name") == cname), None)
+        if host:
+            subprocess.run([*_remote_cmd(env), f"{user}@{host}", "mkdir -p " + cdir], check=True, timeout=120,
+                           capture_output=True)
+            _rsync(env, cdir + "/", f"{user}@{host}:{cdir}/")
+            cmd = "cd %s && %s %s > %s/worker.log 2>&1" % (code, WORKER_PY, " ".join(args), cdir)
+            p = subprocess.Popen([*_remote_cmd(env), f"{user}@{host}", cmd])
+        else:
+            py = WORKER_PY if os.path.exists(WORKER_PY) else "python3"
+            with open(os.path.join(cdir, "worker.log"), "w") as wlog:     # the child keeps its own copy
+                p = subprocess.Popen([py, *args], cwd=code, stdout=wlog, stderr=subprocess.STDOUT)
+        procs.append((cname, host, p, cdir))
+    # the other client's request records are copied in every LIVE_COPY_S during the load, so progress.json
+    # (obench.unitlive) counts both clients while it runs; the copy after the load is the authoritative one
+    stop_copy = threading.Event()
+
+    def copy_live():
+        while not stop_copy.wait(LIVE_COPY_S):
+            for cname, host, p, cdir in procs:
+                if host and p.poll() is None:
+                    try:
+                        _rsync(env, f"{user}@{host}:{cdir}/", cdir + "/", timeout=60)
+                    except Exception:  # noqa: BLE001  best effort; the final copy below must succeed
+                        pass
+    th = threading.Thread(target=copy_live, daemon=True, name="load-live-copy")
+    if any(h for _, h, _, _ in procs):
+        th.start()
+    rcs, outs = {}, []
+    for cname, host, p, cdir in procs:
+        rcs[cname or "local"] = p.wait()
+    stop_copy.set()
+    if th.is_alive():
+        th.join(timeout=90)
+    for cname, host, p, cdir in procs:
+        if host:
+            _rsync(env, f"{user}@{host}:{cdir}/", cdir + "/")
+        wj = Path(cdir, "worker.json")
+        outs.append(json.loads(wj.read_text()) if wj.exists()
+                    else {"error": "worker on %s wrote no result (rc=%s)" % (cname, rcs[cname or "local"])})
+    return {"system": system, "conc": conc, "clients": [n or "local" for n in names_], "rc": rcs, "workers": outs,
+            "out_dir": out_dir}
+
+
+# ---------------------------------------------------------------------------------------------- summary
+def _records(out_dir: str, system: str) -> list:
+    recs = []
+    for p in Path(out_dir).glob("client-*/" + ("bulks-*.jsonl" if system == "os" else "inserts.jsonl")):
+        for line in p.read_text().splitlines():
+            if line.strip():
+                recs.append(json.loads(line))
+    return recs
+
+
+def _cpu(out_dir: str) -> dict:
+    out = {}
+    for p in Path(out_dir).glob("client-*/cpu.jsonl"):
+        out[p.parent.name[len("client-"):]] = [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
+    return out
+
+
+def _pct(vals, q):
+    if not vals:
+        return None
+    v = sorted(vals)
+    return v[min(len(v) - 1, int(round(q / 100.0 * (len(v) - 1))))]
+
+
+def first_last(out_dir: str, system: str) -> tuple:
+    recs = _records(out_dir, system)
+    if not recs:
+        return None, None
+    return min(r.get("t0", r["t"] - r["lat"]) for r in recs), max(r["t"] for r in recs)
+
+
+def summarize(out_dir: str, system: str, t_from: float, t_to: float) -> dict:
+    """Throughput, latency, errors and client CPU of the requests inside [t_from, t_to]. OS bulks count at their end
+    time; a ClickHouse insert's rows are spread evenly over its duration (one insert of a file takes tens of
+    seconds)."""
+    recs = _records(out_dir, system)
+    win = max(1e-9, t_to - t_from)
+    per = {}
+    lat, n429, nerr, total_rows, total_bytes = [], 0, 0, 0.0, 0.0
+    for r in recs:
+        if system == "os":
+            if not (t_from <= r["t"] < t_to):
+                continue
+            key = r.get("index")
+            ok = r.get("code") == 200
+            rows = (r["docs"] - r.get("items_429", 0) - r.get("items_err", 0)) if ok else 0
+            b = r["bytes"] * (rows / r["docs"]) if r["docs"] else 0
+            n429 += (1 if r.get("code") == 429 else 0) + r.get("items_429", 0)
+            nerr += r.get("items_err", 0) + (0 if ok or r.get("code") == 429 else 1)
+            lat.append(r["lat"])
+        else:
+            a, z = r.get("t0", r["t"] - r["lat"]), r["t"]
+            ov = max(0.0, min(z, t_to) - max(a, t_from))
+            if ov <= 0:
+                continue
+            frac = ov / max(1e-9, z - a)
+            key = r["target"]
+            good = r.get("status") == 200 and not r.get("error")
+            rows = r.get("rows", 0) * frac if good else 0
+            b = r["bytes"] * frac if good else 0
+            if not good and t_from <= z < t_to:
+                nerr += 1
+            if t_from <= z < t_to:
+                lat.append(r["lat"])
+        p = per.setdefault(key, {"rows": 0.0, "bytes": 0.0})
+        p["rows"] += rows
+        p["bytes"] += b
+        total_rows += rows
+        total_bytes += b
+    cpu = {c: [x["cpu_pct"] for x in v if t_from <= x["t"] < t_to] for c, v in _cpu(out_dir).items()}
+    cpu_avg = {c: (sum(v) / len(v) if v else None) for c, v in cpu.items()}
+    return {"window_s": round(win, 1), "rows_per_s": total_rows / win, "mb_per_s": total_bytes / win / 1e6,
+            "per_target": {k: {"rows_per_s": v["rows"] / win, "mb_per_s": v["bytes"] / win / 1e6}
+                           for k, v in sorted(per.items())},
+            "requests": len(lat), "latency_s": {"p50": _pct(lat, 50), "p90": _pct(lat, 90), "p99": _pct(lat, 99),
+                                                "max": max(lat) if lat else None},
+            "throttled_429": n429, "errors": nerr, "client_cpu_avg_pct": cpu_avg,
+            "client_cpu_max_avg_pct": max([v for v in cpu_avg.values() if v is not None] or [0.0]),
+            "client_cpu_p90_pct": {c: _pct(v, 90) for c, v in cpu.items()}}
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="obench-multi-load")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    w = sub.add_parser("worker")
+    w.add_argument("--env", required=True)
+    w.add_argument("--system", choices=("os", "ch"), required=True)
+    w.add_argument("--jobs", required=True)
+    w.add_argument("--conc", type=int, required=True)
+    w.add_argument("--out", required=True)
+    w.add_argument("--deadline", type=float)
+    w.add_argument("--bulk-mb", type=float, default=10)
+    w.add_argument("--host-offset", type=int, default=0)
+    a = ap.parse_args(argv)
+    r = worker(a.env, a.system, a.jobs, a.conc, a.out, a.deadline, a.bulk_mb, a.host_offset)
+    print(json.dumps({"files": r["files"], "conc": r["conc"], "failed": r["failed"]}))
+    return 1 if r["failed"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

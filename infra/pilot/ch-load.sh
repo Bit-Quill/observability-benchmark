@@ -6,8 +6,8 @@
 set -euo pipefail
 SD="$1"; DATA="$2"; OUT="$3"; mkdir -p "$OUT"
 sudo systemctl start clickhouse-server
-for i in $(seq 1 30); do clickhouse-client -q "SELECT 1" >/dev/null 2>&1 && break; sleep 2; done
-CH=(clickhouse-client --format_csv_delimiter=, )
+for _ in $(seq 1 30); do clickhouse-client -q "SELECT 1" >/dev/null 2>&1 && break; sleep 2; done
+CH=(clickhouse-client "--format_csv_delimiter=,")
 "${CH[@]}" -q "SELECT version()" | tee "$OUT/ch-version.txt"
 "${CH[@]}" -q "CREATE DATABASE IF NOT EXISTS obench"
 "${CH[@]}" -q "DROP TABLE IF EXISTS obench.otel_logs SYNC"

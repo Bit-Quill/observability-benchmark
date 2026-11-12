@@ -1,0 +1,193 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Engine rerun support: recover a halted round on its loaded data.
+
+Operator signal `rerun-<job>@<tag>` (written by `obench campaign rerun <job> <unit,...> --reason TEXT`, its body a
+JSON object {units, reason}): for a job that is `halted`, or `running` with no conductor process alive (between
+steps), whose clients are idle (CPU under IDLE_CPU_PCT on both, no obench run or rerun process), the engine
+
+1. writes a rerun script to client A that runs `obench rerun <run> <unit> --reason ...` for every unit at the same
+   time (each unit on its own client, as in its step) and records each unit's exit code in a done file;
+2. moves the job to `rerunning` and polls the units' attempts (state, start, end) into `js["rerun"]`;
+3. when every rerun unit's current attempt ended `done`, resumes the conductor with `--resume` through the job's own
+   run script (the halt counter is recounted from the attempts there: units fixed by a rerun drop out, results of a
+   test such as a D-77 failure or a knee search without a knee are counted apart) and moves the job to `running`;
+   when a rerun unit did not end `done`, the job goes back to `halted` with the reason, and nothing is resumed.
+
+A request that does not meet these conditions is refused with the reason (event `rerun_refused`) and changes nothing.
+Every unit's attempts are kept in `js["attempt_history"]` (attempt, status, start, end, reason)."""
+from __future__ import annotations
+
+import json
+import shlex
+
+IDLE_CPU_PCT = 10.0
+RERUN_PHASE = "rerunning"
+
+PROBE = r'''
+import json, os, sys, time
+run, units, n = sys.argv[1], sys.argv[2].split(","), sys.argv[3]
+def cpu():
+    def r():
+        v = [int(x) for x in open('/proc/stat').readline().split()[1:]]
+        return sum(v), v[3] + v[4]
+    a = r(); time.sleep(2); b = r()
+    return round(100 * (1 - (b[1] - a[1]) / max(1, b[0] - a[0])), 1)
+out = {"units": {}}
+for u in units:
+    try:
+        m = json.load(open(os.path.expanduser("~/runs/%s/%s/manifest.json" % (run, u))))
+        a = (m.get("attempts") or [{}])[-1]
+        out["units"][u] = {k: a.get(k) for k in ("attempt", "status", "started", "ended", "gates_failed", "error")}
+        out["units"][u]["history"] = [{k: x.get(k) for k in ("attempt", "status", "started", "ended")} |
+                                      {"reason": (x.get("superseded") or {}).get("reason")}
+                                      for x in m.get("attempts") or []]
+    except Exception as e:
+        out["units"][u] = {"error": "%s: %s" % (type(e).__name__, e)}
+d = os.path.expanduser("~/camp/rerun-%s.done" % n)
+out["done"] = open(d).read() if os.path.exists(d) else None
+if "--idle" in sys.argv:
+    out["cpu_a"] = cpu()
+    import subprocess
+    out["busy"] = subprocess.run(["pgrep", "-f", "[o]bench.cli (run|rerun)"], capture_output=True).returncode == 0
+    try:
+        e = json.load(open(os.path.expanduser("~/run/env-run.json")))
+        b = (e.get("clients") or [{}, {}])[1].get("private_dns")
+        o = ["-i", "/opt/obench/keys/intra", "-o", "StrictHostKeyChecking=accept-new", "-o",
+             "UserKnownHostsFile=/opt/obench/keys/known_hosts", "-o", "ConnectTimeout=10"]
+        t = subprocess.run(["ssh", *o, "ubuntu@%s" % b, "head -1 /proc/stat; sleep 2; head -1 /proc/stat; "
+                            "pgrep -f '[o]bench' | wc -l"], capture_output=True, text=True, timeout=40).stdout
+        l1, l2 = [[int(x) for x in ln.split()[1:]] for ln in t.splitlines()[:2]]
+        out["cpu_b"] = round(100 * (1 - (l2[3] + l2[4] - l1[3] - l1[4]) / max(1, sum(l2) - sum(l1))), 1)
+    except Exception as ex:
+        out["cpu_b"] = None
+        out["cpu_b_error"] = str(ex)[:200]
+print(json.dumps(out))
+'''
+
+SCRIPT = """#!/bin/bash
+# Written by the campaign engine (rerun {n} of {job}): the units rerun at the same time on the loaded data.
+PY=/opt/obench/venv/bin/python
+cd ~/obench/harness
+D=~/camp/rerun-{n}.done
+rm -f $D
+{lines}
+wait
+echo "END" >> $D
+"""
+LINE = ("($PY -m obench.cli rerun {run} {unit} --env ~/run/env-run.json --runs ~/runs --reason {reason} "
+        ">> ~/runs/rerun-{n}-{unit}.log 2>&1; echo \"{unit} rc=$?\" >> $D) &")
+
+
+def _probe(eng, env, run, units, n, idle=False):
+    cmd = "/opt/obench/venv/bin/python -c %s %s %s %s%s" % (shlex.quote(PROBE), run, ",".join(units), n,
+                                                           " --idle" if idle else "")
+    r = eng.ssh(env, cmd, timeout=90)
+    if r.returncode != 0 or not r.stdout.strip():
+        return None
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except ValueError:
+        return None
+
+
+def request(eng, job, js, sig) -> bool:
+    """A `rerun-<job>@<tag>` signal: start the reruns, or refuse with the reason. -> True when started."""
+    p = eng.home / "signals" / sig
+    try:
+        body = json.loads(p.read_text()) if p.exists() else {}
+    except ValueError:
+        body = {}
+    units = [u for u in (body.get("units") or []) if isinstance(u, str) and u.startswith("r")]
+    reason = str(body.get("reason") or "")[:300]
+
+    def refuse(why):
+        eng.event(job.id, "rerun_refused", "%s: %s refused: %s" % (js.get("run"), sig, why), "warn")
+        js.setdefault("reruns_refused", []).append({"signal": sig, "why": why, "at": _iso()})
+        return False
+    if job.kind not in ("round", "tuned_round", "repro"):
+        return refuse("job kind %s has no conductor run to recover" % job.kind)
+    if not units or not reason:
+        return refuse("the signal names no units or no reason")
+    if js.get("phase") not in ("halted", "running") or not js.get("conductor_run"):
+        return refuse("phase %s (a halted job, or one between steps)" % js.get("phase"))
+    env = eng.stack_env(js["run"])
+    if env is None:
+        return refuse("no env for stack %s" % js.get("run"))
+    cr = js["conductor_run"]
+    n = len(js.get("reruns") or []) + 1
+    pr = _probe(eng, env, cr, units, n, idle=True)
+    if pr is None:
+        return refuse("client A not reachable")
+    if js.get("phase") == "running" and pr.get("busy"):
+        return refuse("a conductor runs on the stack (only between steps)")
+    if pr.get("busy"):
+        return refuse("an obench run or rerun process is still running on client A")
+    cb = pr.get("cpu_b") if len(env.get("clients") or []) > 1 else 0.0
+    if pr.get("cpu_a") is None or cb is None or pr["cpu_a"] >= IDLE_CPU_PCT or cb >= IDLE_CPU_PCT:
+        return refuse("clients not idle (CPU client A %s%%, client B %s%%, limit %s%%)" % (
+            pr.get("cpu_a"), cb, IDLE_CPU_PCT))
+    bad = [u for u, v in (pr.get("units") or {}).items() if v.get("error") and not v.get("status")]
+    if bad:
+        return refuse("unit(s) not in run %s: %s" % (cr, ", ".join(bad)))
+    script = SCRIPT.format(n=n, job=job.id, lines="\n".join(
+        LINE.format(run=cr, unit=u, reason=shlex.quote(reason), n=n) for u in units))
+    sp = eng.home / "stacks" / js["run"] / ("rerun-%s-%d.sh" % (job.id, n))
+    sp.write_text(script)
+    r = eng.scp_to(env, str(sp), "camp/rerun-%d.sh" % n)
+    if r.returncode != 0:
+        return refuse("copy of the rerun script failed: %s" % r.stderr[-200:])
+    eng.ssh(env, "nohup bash ~/camp/rerun-%d.sh > /dev/null 2>&1 < /dev/null &" % n, timeout=30)
+    rec = {"n": n, "signal": sig, "reason": reason, "requested": _iso(), "from_phase": js["phase"],
+           "units": [{"unit": u, "state": "running", "started_at": _iso(),
+                      "attempt": None} for u in units], "resume": None}
+    js.setdefault("reruns", []).append({"n": n, "signal": sig, "units": units, "reason": reason, "at": _iso()})
+    js["rerun"] = rec
+    eng.set_phase(job.id, RERUN_PHASE, "rerun %d: %s (%s)" % (n, ", ".join(units), reason))
+    eng.event(job.id, "rerun_started", "%s: rerun %d of %s on the loaded data: %s" % (
+        js["run"], n, ", ".join(units), reason))
+    return True
+
+
+def poll(eng, job, js):
+    """A job in `rerunning`: follow the units; when all ended, resume the conductor or go back to halted."""
+    rec = js["rerun"]
+    env = eng.stack_env(js["run"])
+    pr = _probe(eng, env, js["conductor_run"], [u["unit"] for u in rec["units"]], rec["n"])
+    if pr is None:
+        rec["reachable"] = False
+        return
+    rec["reachable"], rec["last_seen"] = True, _iso()
+    hist = js.setdefault("attempt_history", {})
+    for u in rec["units"]:
+        v = (pr.get("units") or {}).get(u["unit"]) or {}
+        if v.get("attempt"):
+            u["attempt"] = "a%s" % v["attempt"]
+        u.update(state=v.get("status") or u["state"], started_at=v.get("started") or u["started_at"],
+                 ended_at=v.get("ended"), gates_failed=v.get("gates_failed"))
+        if v.get("history"):
+            hist[u["unit"]] = v["history"]
+    done = pr.get("done") or ""
+    if "END" not in done:
+        return
+    rcs = {ln.split()[0]: ln.split("rc=")[-1] for ln in done.splitlines() if " rc=" in ln}
+    bad = [u for u in rec["units"] if u["state"] != "done" or rcs.get(u["unit"]) not in ("0", None)]
+    rec["ended"] = _iso()
+    if bad:
+        why = "; ".join("%s %s %s" % (u["unit"], u.get("attempt"), u["state"]) +
+                        (" gates %s" % u["gates_failed"] if u.get("gates_failed") else "") for u in bad)
+        rec["resume"] = {"result": "no", "at": _iso(), "note": why}
+        eng.set_phase(job.id, "halted", "rerun %d did not pass: %s" % (rec["n"], why))
+        eng.event(job.id, "rerun_failed", "%s: rerun %d did not pass: %s; the job stays halted" % (
+            js["run"], rec["n"], why), "alert")
+        return
+    js["resumes"] = 0
+    eng.launch(env, job, resume=True)
+    rec["resume"] = {"result": "yes", "at": _iso()}
+    eng.set_phase(job.id, "running", "rerun %d passed; conductor resumed" % rec["n"])
+    eng.event(job.id, "rerun_resumed", "%s: rerun %d passed (%s); conductor resumed with --resume" % (
+        js["run"], rec["n"], ", ".join(u["unit"] for u in rec["units"])))
+
+
+def _iso():
+    import time
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
