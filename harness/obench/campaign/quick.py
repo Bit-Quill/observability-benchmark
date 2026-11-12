@@ -31,13 +31,10 @@ import time
 from . import registry
 from .vocab import REPORT_BUDGET_S
 from ..redact import scrub
+from ..util import iso as _iso
 
 PY = "/opt/obench/venv/bin/python"
 STACK_TYPES = ("qualify", "calibrate", "compat")
-
-
-def _iso(t=None):
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t if t is not None else time.time()))
 
 
 def _parse(s):

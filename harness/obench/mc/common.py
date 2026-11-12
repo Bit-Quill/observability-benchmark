@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import re
 import time
-from pathlib import Path
+
+from ..util import iso, read_json  # noqa: F401  (part of this module's API)
 
 
 KEEP_S = 6 * 3600            # series window kept per host and metric
@@ -18,10 +18,6 @@ NEW_RUN_GRACE_S = 2 * RESULTS_EVERY_S   # a round's first archived units reach S
 def failure_text(x):
     """A reason as text, or None for an empty value (None, "", "None")."""
     return None if x in (None, "", "None", "null") else str(x)
-
-
-def iso(t=None):
-    return dt.datetime.fromtimestamp(time.time() if t is None else t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 NEW_GROUP_GRACE_S = 180    # a group's first unit reaches the dashboard within one engine poll plus one publish
@@ -44,8 +40,3 @@ def run_number(v):
     return int(m.group(1)) if m else None
 
 
-def read_json(p):
-    try:
-        return json.loads(Path(p).read_text())
-    except (OSError, ValueError):
-        return None

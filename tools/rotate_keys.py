@@ -28,7 +28,6 @@ Nothing is uploaded to S3. The report holds fingerprints only, never key materia
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import shlex
@@ -42,9 +41,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
 
-
-def iso():
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+from obench.util import iso  # noqa: E402
 
 
 class Stack:

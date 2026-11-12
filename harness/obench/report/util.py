@@ -1,20 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Small helpers shared by the report builders: reading a JSON file, and the geometric mean, spread and median of
-the numbers in a list (finite numbers only; None, booleans, strings, NaN and infinities are skipped)."""
+"""Small helpers shared by the report builders: the geometric mean, spread and median of the numbers in a list
+(finite numbers only; None, booleans, strings, NaN and infinities are skipped). obench.util.geomean keeps its own
+filter (it counts True as 1 and refuses strings) and its callers' empty value, so the two stay apart."""
 from __future__ import annotations
 
-import json
 import math
 import statistics
-
-
-def read_json(p, default=None):
-    """The JSON document at `p`, or `default` when it is missing or does not parse."""
-    try:
-        with open(p, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return default
 
 
 def _finite(v):

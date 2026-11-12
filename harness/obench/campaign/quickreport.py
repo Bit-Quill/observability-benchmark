@@ -19,20 +19,15 @@ Any error sets `failed` with the error; nothing falls back to another page. Publ
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
-import time
 import traceback
 
 from ..redact import find
-
-
-def _iso(t=None):
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t if t is not None else time.time()))
+from ..util import iso as _iso, sha256_file as _sha
 
 
 class Progress:
@@ -51,14 +46,6 @@ class Progress:
     def step(self, s):
         self.doc["step"] = s
         self.write()
-
-
-def _sha(p):
-    h = hashlib.sha256()
-    with open(p, "rb") as f:
-        for b in iter(lambda: f.read(1 << 20), b""):
-            h.update(b)
-    return h.hexdigest()
 
 
 def fetch(g: dict, dest: str, timeout=900) -> str:

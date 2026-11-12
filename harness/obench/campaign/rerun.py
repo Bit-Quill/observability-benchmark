@@ -20,6 +20,8 @@ from __future__ import annotations
 import json
 import shlex
 
+from ..util import iso as _iso
+
 IDLE_CPU_PCT = 10.0
 RERUN_PHASE = "rerunning"
 
@@ -186,8 +188,3 @@ def poll(eng, job, js):
     eng.set_phase(job.id, "running", "rerun %d passed; conductor resumed" % rec["n"])
     eng.event(job.id, "rerun_resumed", "%s: rerun %d passed (%s); conductor resumed with --resume" % (
         js["run"], rec["n"], ", ".join(u["unit"] for u in rec["units"])))
-
-
-def _iso():
-    import time
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())

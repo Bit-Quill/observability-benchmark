@@ -16,6 +16,7 @@ import os
 import sys
 
 from .vocab import CONDUCTOR_GATE_STOPS
+from ..util import read_json as _json
 
 
 def _ts(s):
@@ -37,14 +38,6 @@ def alive(run_id: str) -> bool:
         if b"obench.cli" in cmd and run_id.encode() in cmd and b"run" in cmd:
             return True
     return False
-
-
-def _json(p, default=None):
-    try:
-        with open(p) as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return default
 
 
 def summary(run_dir: str, now: float | None = None) -> dict:

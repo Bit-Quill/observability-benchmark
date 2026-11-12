@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Small helpers shared by the run path: UTC time stamps, file digests, JSON readers with a default, the
+"""Small helpers shared by the harness, the campaign engine, Mission Control and the reports: UTC time stamps, file digests, JSON readers with a default, the
 nearest-rank percentile and the geometric mean. Each keeps the exact semantics of the copies it replaced."""
 from __future__ import annotations
 
@@ -13,11 +13,11 @@ ISO_FMT = "%Y-%m-%dT%H:%M:%SZ"
 
 
 def iso(t=None) -> str:
-    """UTC time stamp to the second, YYYY-MM-DDTHH:MM:SSZ: now (None), an epoch time in seconds, or a datetime
-    (formatted as it is: pass a UTC datetime)."""
+    """UTC time stamp to the second, YYYY-MM-DDTHH:MM:SSZ: now (None, read from time.time()), an epoch time in
+    seconds, or a datetime (formatted as it is: pass a UTC datetime)."""
     if isinstance(t, dt.datetime):
         return t.strftime(ISO_FMT)
-    return time.strftime(ISO_FMT, time.gmtime(t))
+    return time.strftime(ISO_FMT, time.gmtime(time.time() if t is None else t))
 
 
 def sha256_file(path) -> str:

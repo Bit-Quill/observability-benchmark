@@ -28,6 +28,7 @@ from pathlib import Path
 
 from obench.campaign.vocab import FINAL  # noqa: E402
 from obench.mc.publish import read_registry, read_json  # noqa: E402
+from obench.util import iso  # noqa: E402
 
 
 PUBLISHER_STALE_S = 300
@@ -36,10 +37,6 @@ PUBLISHER_STALE_S = 300
 def _key(text: str) -> str:
     """A mismatch's identity across checks: its text with numbers (counts, times, ages) removed."""
     return re.sub(r"\d+", "#", str(text))
-
-
-def iso(t=None):
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() if t is None else t))
 
 
 def secret(sid, region):

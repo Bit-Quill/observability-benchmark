@@ -14,9 +14,10 @@ from __future__ import annotations
 import fcntl
 import json
 import os
-import time
 from contextlib import contextmanager
 from pathlib import Path
+
+from ..util import iso as _iso
 
 DEFAULT = "/opt/obench-campaign/campaigns.json"
 
@@ -56,10 +57,6 @@ def _save(p: Path, d: dict):
 
 def read(eng) -> dict:
     return _load(path(eng))
-
-
-def _iso(t=None):
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t if t is not None else time.time()))
 
 
 def upsert(eng):

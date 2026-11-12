@@ -26,7 +26,8 @@ from html import escape
 
 from . import viz
 from .html import fmt, status_span, table
-from .util import geomean as geo, read_json as _rj, spread
+from .util import geomean as geo, spread
+from ..util import read_json as _rj
 
 SYS = ("os", "ch")
 NAME = {"os": "OS-OPT", "ch": "CH", "both": "both"}

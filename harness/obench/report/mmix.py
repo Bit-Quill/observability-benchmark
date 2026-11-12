@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 from html import escape
 
-from .util import read_json as _rj
+from ..util import read_json as _rj
 
 D84_TEXT = ("TC-CON-03 on the M-MIX mix keeps p99 <= 2 s as its primary, scored target. One query of the mix (L4, "
             "severity counts per service per day over the full 7-day window) can take longer than 2 s on its own; "

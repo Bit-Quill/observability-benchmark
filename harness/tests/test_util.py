@@ -38,3 +38,17 @@ def test_nearest_rank_percentile_and_geomean():
     assert util.pct_nearest([], 50) is None
     assert stats.geomean([1, 4, 0, None, math.inf]) == pytest.approx(2.0)
     assert math.isnan(stats.geomean([])) and tuning.geomean([]) is None and tuning.geomean(x for x in [2, 8]) == pytest.approx(4.0)
+
+
+def test_one_time_stamp_and_json_reader_for_campaign_mc_and_reports(monkeypatch):
+    import time
+
+    from obench.campaign import commands, helpers, quick, quickreport, quicksum, registry, rerun
+    from obench.mc import common, truthcheck
+    from obench.report import campaign_tests, mmix, readings
+    assert helpers.iso is common.iso is truthcheck.iso is util.iso
+    assert commands._iso is quick._iso is quickreport._iso is registry._iso is rerun._iso is util.iso
+    assert common.read_json is campaign_tests._rj is mmix._rj is readings._rj is quicksum._json is util.read_json
+    assert quickreport._sha is util.sha256_file
+    monkeypatch.setattr(time, "time", lambda: 1_794_000_000.5)     # "now" is time.time(), as the copies read it
+    assert util.iso() == helpers.iso() == "2026-11-06T21:20:00Z"

@@ -22,16 +22,13 @@ import time
 from pathlib import Path
 
 from .vocab import ALLOWED, RESTARTABLE
+from ..util import iso as _iso
 KEYS = {"action", "target", "params", "requested_at", "requested_by_ip", "nonce"}
 RX_TARGET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$")
 RX_NONCE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 RX_TEST = re.compile(r"^[A-Z][A-Z0-9-]{1,30}$")
 TIERS = ("XS", "S", "M", "L")
 MAX_BYTES = 4096
-
-
-def _iso(t=None):
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t if t is not None else time.time()))
 
 
 def _ts(s):

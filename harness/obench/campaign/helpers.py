@@ -6,13 +6,11 @@ import datetime as dt
 import os
 import time
 
+from ..util import iso  # noqa: F401  (part of this module's API)
+
 
 def now() -> float:
     return time.time()
-
-
-def iso(t: float | None = None) -> str:
-    return dt.datetime.fromtimestamp(t if t is not None else now(), dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def parse_iso(s: str) -> float:

@@ -23,7 +23,8 @@ import os
 import statistics
 
 from .. import answers, stats
-from .util import geomean as _geo, median as _med, read_json as _rj
+from .util import geomean as _geo, median as _med
+from ..util import read_json as _rj
 
 SYS = ("os", "ch")
 EMPTY_LIMIT = 0.25            # a query whose answers are empty in more than this share of its executions is marked
