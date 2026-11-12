@@ -38,8 +38,9 @@ def fetch_dataset(env: dict, s3_prefix: str, dest: str, workers: int = 8) -> dic
     return {"dir": str(d), "files": len(res), "manifest": man}
 
 
-def files_for(local_dir: str, manifest: dict, signal: str) -> list:
-    """Files of one signal in manifest order (the generator writes them in row and time order)."""
+def local_files(local_dir: str, manifest: dict, signal: str) -> list:
+    """Local paths of one signal's files of a fetched dataset, sorted by path (the generator names them in row and
+    time order). context.files_for gives a dataset's files in manifest order instead."""
     return [str(Path(local_dir) / f["path"]) for f in sorted(manifest["files"], key=lambda f: f["path"])
             if f["signal"] == signal]
 

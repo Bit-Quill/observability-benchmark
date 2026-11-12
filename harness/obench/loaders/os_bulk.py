@@ -17,6 +17,7 @@ import pyarrow.parquet as pq
 
 from ..backends.ppl import OsHttp, os_http
 from ..env import REPO, names
+from ..util import poll_stable
 from .osdocs import docs
 from .targets import QLOGS_SHAPES, SIGNAL, shape_of
 
@@ -89,18 +90,13 @@ def resolve_ambiguous(o, index: str, pairs: list, *, settle_s: float = 90.0, pol
     ids = doc_ids(pairs)
     want = set(ids)
     lo, hi = min(ids), max(ids)
-    t0 = clock()
-    prev, reads = None, 0
-    while True:
-        sleep(poll_s)
+
+    def read():
         o.json("POST", "/%s/_refresh" % index, timeout_s=600)
-        got = sorted(x for x in present_ids(o, index, lo, hi) if x in want)
-        reads += 1
-        if prev is not None and got == prev and clock() - t0 >= settle_s:
-            break
-        if clock() - t0 > max_s:
-            raise AmbiguousBulkError("%s: no stable reading of rows %d..%d within %.0f s" % (index, lo, hi, max_s))
-        prev = got
+        return sorted(x for x in present_ids(o, index, lo, hi) if x in want)
+    got, reads, t0 = poll_stable(read, settle_s=settle_s, poll_s=poll_s, max_s=max_s, sleep=sleep, clock=clock,
+                                 fail=lambda: AmbiguousBulkError("%s: no stable reading of rows %d..%d within %.0f s"
+                                                                 % (index, lo, hi, max_s)))
     seen = {}
     for x in got:
         seen[x] = seen.get(x, 0) + 1

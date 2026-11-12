@@ -7,11 +7,11 @@ Targets are logical names: logs, spans, qlogs (qlogs is OS-OPT only; ClickHouse 
 from __future__ import annotations
 
 from .ch_insert import ChLoader
-from .dataset import check_identity, fetch_dataset, files_for
+from .dataset import check_identity, fetch_dataset, local_files
 from .os_bulk import OsLoader
 from .targets import OS_KEY
 
-__all__ = ["ChLoader", "OsLoader", "check_identity", "drop_targets", "ensure_targets", "fetch_dataset", "files_for",
+__all__ = ["ChLoader", "OsLoader", "check_identity", "drop_targets", "ensure_targets", "fetch_dataset", "local_files",
            "make_loader", "make_stream", "storage"]
 
 

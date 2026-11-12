@@ -59,6 +59,22 @@ def pct_nearest(values, q: float):
     return v[min(len(v) - 1, int(round(q / 100.0 * (len(v) - 1))))]
 
 
+def poll_stable(read, *, settle_s: float, poll_s: float, max_s: float, sleep, clock, fail) -> tuple:
+    """Read every `poll_s` until two readings in a row agree and `settle_s` has passed since the start; past
+    `max_s` raise fail(). -> (the reading, number of reads, start time on `clock`)."""
+    t0 = clock()
+    prev, reads = None, 0
+    while True:
+        sleep(poll_s)
+        got = read()
+        reads += 1
+        if prev is not None and got == prev and clock() - t0 >= settle_s:
+            return got, reads, t0
+        if clock() - t0 > max_s:
+            raise fail()
+        prev = got
+
+
 def geomean(values, empty=float("nan")):
     """Geometric mean of the positive finite values (zero, negative, None, inf and nan are left out); `empty` when
     none is left."""
