@@ -288,7 +288,7 @@ class Conductor:
         # H-32: a knee search that found no rate meeting the target (D-79: a query of the mix alone is slower than
         # the target) is the test's result, recorded and reported like a D-77 failure, not an infrastructure fault
         knee_fail = bool(status == "invalid" and rs == "fail" and not blocking and isinstance(result, dict)
-                         and str(result.get("fail") or "").startswith("D-79 knee search"))
+                         and knee_search_failed(result))
         self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs,
                                 **({"saturation_failed": True} if sat_fail else {}),
                                 **({"knee_failed": True} if knee_fail else {}))
@@ -409,9 +409,9 @@ class Conductor:
             rec["status"] = "done" if statuses <= {"done"} else ("skipped" if statuses <= {"skipped", "done"}
                                                                   else "invalid")
             # a D-77 failure (a throughput test that did not saturate the system) is a result of the test, recorded
-            # and reported; it does not count toward the halt rule, which stops a run for infrastructure faults
-            bad = [r for r in res if r["status"] in ("failed", "invalid") and not r.get("saturation_failed")
-                   and not r.get("knee_failed")]
+            # and reported; it does not count toward the halt rule, which stops a run for infrastructure faults,
+            # unless a blocking gate of the unit failed too (is_test_result)
+            bad = [r for r in res if r["status"] in ("failed", "invalid") and not is_test_result(r)]
             st.setdefault("not_counted", []).extend(
                 r["unit"] for r in res if r["status"] in ("failed", "invalid") and r not in bad)
             st["failed_units"] += len(bad)
@@ -459,16 +459,27 @@ class Conductor:
         return None
 
 
+def knee_search_failed(result: dict) -> bool:
+    """A D-79 knee search that found no rate meeting the target (H-32)."""
+    return str(result.get("fail") or "").startswith("D-79 knee search")
+
+
+def is_test_result(att: dict) -> bool:
+    """A failed or invalid unit (a unit result or an attempt record) that is a result of the test, not a fault of the
+    run: a D-77 failure (the system was not saturated) or a D-79 knee search without a knee, with no blocking gate
+    failed. A blocking gate failure (G-04, G-06, G-07, G-10, ...) is a fault of the run even when the unit also
+    failed D-77, so the halt rule counts it."""
+    return bool((att.get("saturation_failed") or att.get("knee_failed")) and not att.get("gates_failed"))
+
+
 def counted_out(att: dict, run=None, unit: str | None = None) -> bool:
-    """A failed or invalid attempt that the halt rule does not count: a D-77 failure (the system was not saturated)
-    or a D-79 knee search that found no rate meeting the target (H-32; also read from the attempt's result for an
-    attempt recorded before the flag existed). Both are results of the test, not faults of the run."""
-    if att.get("saturation_failed") or att.get("knee_failed"):
+    """A failed or invalid attempt that the halt rule does not count (is_test_result; a knee search without a knee is
+    also read from the attempt's result for an attempt recorded before the flag existed)."""
+    if is_test_result(att):
         return True
     if run is None or unit is None or att.get("result_status") != "fail" or att.get("gates_failed"):
         return False
-    res = read_json(run.p(unit, "a%s" % att.get("attempt"), "result.json")) or {}
-    return str(res.get("fail") or "").startswith("D-79 knee search")
+    return knee_search_failed(read_json(run.p(unit, "a%s" % att.get("attempt"), "result.json")) or {})
 
 
 class UnitOverBudget(RuntimeError):
