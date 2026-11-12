@@ -15,9 +15,11 @@ Every attempt is kept: a rerun creates a<k+1> and the unit manifest points at it
 """
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
 import os
+import threading
 import time
 
 import pyarrow as pa
@@ -41,7 +43,7 @@ def now_iso() -> str:
 
 def write_json(path: str, obj) -> str:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = path + ".tmp"
+    tmp = "%s.%d-%d.tmp" % (path, os.getpid(), threading.get_ident())     # two writers never share a temp file
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(obj, f, indent=1, sort_keys=True, default=str)
         f.write("\n")
@@ -71,6 +73,10 @@ def read_jsonl(path: str) -> list:
         return []
 
 
+_STATE_LOCKS = {}                  # state.lock path -> [RLock, depth, open file]: re-entrant within a process
+_STATE_LOCKS_GUARD = threading.Lock()
+
+
 class RunDir:
     def __init__(self, root: str, run_id: str):
         self.root = os.path.abspath(root)
@@ -87,9 +93,32 @@ class RunDir:
     def state(self) -> dict:
         return read_json(self.p("state.json"), {})
 
+    @contextlib.contextmanager
+    def state_lock(self):
+        """Exclusive lock on the run's state (an fcntl lock on state.lock), taken by every state write of the
+        conductor and around `obench rerun`'s read-modify-write. Re-entrant within one process."""
+        import fcntl
+        p = self.p("state.lock")
+        with _STATE_LOCKS_GUARD:
+            ent = _STATE_LOCKS.setdefault(p, [threading.RLock(), 0, None])
+        with ent[0]:
+            if ent[1] == 0:
+                os.makedirs(self.path, exist_ok=True)
+                ent[2] = open(p, "w")
+                fcntl.flock(ent[2], fcntl.LOCK_EX)
+            ent[1] += 1
+            try:
+                yield
+            finally:
+                ent[1] -= 1
+                if ent[1] == 0:
+                    ent[2].close()          # releases the lock
+                    ent[2] = None
+
     def save_state(self, st: dict) -> None:
-        st["updated"] = now_iso()
-        write_json(self.p("state.json"), st)
+        with self.state_lock():
+            st["updated"] = now_iso()
+            write_json(self.p("state.json"), st)
 
     def event(self, kind: str, **kw) -> None:
         append_jsonl(self.p("events.jsonl"), dict(kw, kind=kind, ts=now_iso()))
