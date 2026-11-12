@@ -19,10 +19,10 @@ import argparse
 import json
 import os
 import sys
-import time
 
 from . import gates as gates_mod
 from .gates import OPEN_LOOP
+from .util import iso, read_json
 
 RULES = {"D-85": "G-06 judges the CPU of the clients the unit used",
          "D-87": "G-06 judges each dashboard refresh burst by its first send",
@@ -36,16 +36,8 @@ RULES = {"D-85": "G-06 judges the CPU of the clients the unit used",
 BAD_RESULT = ("error", "fail", "blocked")
 
 
-def _rj(p):
-    try:
-        with open(p, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
-
-
 def _gates(ad):
-    g = _rj(os.path.join(ad, "gates.json"))
+    g = read_json(os.path.join(ad, "gates.json"))
     return g if isinstance(g, list) else (g or {}).get("gates") or []
 
 
@@ -64,7 +56,7 @@ def _rules_used(new, man):
 def judge_attempt(ad, att):
     """{attempt, engine_g06, g06, gates_failed (re-derived), status_hint, values} of one attempt, or None when its
     G-06 did not fail at run time (nothing to re-derive)."""
-    man = _rj(os.path.join(ad, "manifest.json")) or {}
+    man = read_json(os.path.join(ad, "manifest.json")) or {}
     if man.get("type") not in OPEN_LOOP:
         return None
     old = {x.get("gate"): x for x in _gates(ad)}
@@ -91,7 +83,7 @@ def judge_attempt(ad, att):
 
 def rederive(run_dirs: list, base: dict | None = None) -> dict:
     out = {"rule": "; ".join("%s: %s" % kv for kv in RULES.items()), "label": "re-derived",
-           "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "units": {}, "changed": [],
+           "built": iso(), "units": {}, "changed": [],
            "runs": [os.path.basename(d.rstrip("/")) for d in run_dirs], "base": (base or {}).get("built")}
     for k, r in ((base or {}).get("units") or {}).items():
         out["units"][k] = dict(r, rules=r.get("rules") or ["H-30"], tag=r.get("tag") or "re-derived (H-30)")
@@ -100,7 +92,7 @@ def rederive(run_dirs: list, base: dict | None = None) -> dict:
     for d in run_dirs:
         rid = os.path.basename(d.rstrip("/"))
         for u in sorted(os.listdir(d)) if os.path.isdir(d) else []:
-            top = _rj(os.path.join(d, u, "manifest.json"))
+            top = read_json(os.path.join(d, u, "manifest.json"))
             if not isinstance(top, dict) or not u.startswith("r"):
                 continue
             atts = top.get("attempts") or []
@@ -114,7 +106,7 @@ def rederive(run_dirs: list, base: dict | None = None) -> dict:
             if not curj:
                 continue
             att = next(a for a in atts if a.get("attempt") == cur)
-            res = _rj(os.path.join(d, u, "a%s" % cur, "result.json")) or {}
+            res = read_json(os.path.join(d, u, "a%s" % cur, "result.json")) or {}
             key = "%s/%s" % (rid, u)
             prev = out["units"].get(key) or {}
             d77 = prev.get("d77") if prev else ((res.get("d77") or {}).get("reasons") if (res.get("d77") or {}).get(
@@ -161,7 +153,7 @@ def main(argv=None):
         from . import rederive_d77
         base = rederive_d77.rederive(a.runs)
     else:
-        base = _rj(a.base) if a.base else None
+        base = read_json(a.base) if a.base else None
     ov = rederive(a.runs, base)
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     tmp = out + ".tmp"

@@ -21,12 +21,13 @@ from __future__ import annotations
 import argparse
 import copy
 import json
-import math
 import os
 import re
 import sys
 
 import yaml
+
+from . import util
 
 SCHEMA = "obench-tuning/1"
 SYSTEMS = ("os", "ch")
@@ -248,8 +249,8 @@ def metrics(run_dir: str, system: str, round_no: int = 1) -> dict:
 
 # ------------------------------------------------------------------ the selection rule (D-62)
 def geomean(vals) -> float | None:
-    v = [x for x in vals if x and x > 0 and math.isfinite(x)]
-    return math.exp(sum(math.log(x) for x in v) / len(v)) if v else None
+    """Geometric mean of the positive finite values; None when there are none."""
+    return util.geomean(vals, empty=None)
 
 
 def evaluate(rule: dict, cand: dict, base: dict, m: dict | None, preflight_res: dict | None = None) -> dict:

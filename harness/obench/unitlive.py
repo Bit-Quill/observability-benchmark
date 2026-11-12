@@ -21,6 +21,8 @@ import os
 import threading
 import time
 
+from .util import iso, pct_nearest
+
 AMBIGUOUS = (0, 502, 503, 504)
 WINDOW_S = 60.0
 FIELDS = ("rows_done", "rows_total", "rows_per_s_60s", "requests_done", "requests_planned", "errors", "retries",
@@ -33,10 +35,8 @@ def empty() -> dict:
 
 
 def _pct(v, q):
-    if not v:
-        return None
-    v = sorted(v)
-    return round(v[min(len(v) - 1, int(round(q / 100.0 * (len(v) - 1))))], 3)
+    p = pct_nearest(v, q)
+    return None if p is None else round(p, 3)
 
 
 class _CpuStat:
@@ -261,7 +261,7 @@ class LiveWriter:
             pass
         while not self.ev.wait(self.every):
             try:
-                d = dict(self.live.snapshot(), written_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+                d = dict(self.live.snapshot(), written_at=iso())
                 tmp = self.path + ".tmp"
                 with open(tmp, "w") as f:
                     json.dump(d, f)

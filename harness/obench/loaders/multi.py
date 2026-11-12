@@ -27,6 +27,8 @@ import threading
 import time
 from pathlib import Path
 
+from ..util import pct_nearest
+
 SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
 WORKER_PY = "/opt/obench/venv/bin/python"
 LIVE_COPY_S = 20.0
@@ -376,13 +378,6 @@ def _cpu(out_dir: str) -> dict:
     return out
 
 
-def _pct(vals, q):
-    if not vals:
-        return None
-    v = sorted(vals)
-    return v[min(len(v) - 1, int(round(q / 100.0 * (len(v) - 1))))]
-
-
 def summarize(out_dir: str, system: str, t_from: float, t_to: float) -> dict:
     """Throughput, latency, errors and client CPU of the requests inside [t_from, t_to]. OS bulks count at their end
     time; a ClickHouse insert's rows are spread evenly over its duration (one insert of a file takes tens of
@@ -426,11 +421,11 @@ def summarize(out_dir: str, system: str, t_from: float, t_to: float) -> dict:
     return {"window_s": round(win, 1), "rows_per_s": total_rows / win, "mb_per_s": total_bytes / win / 1e6,
             "per_target": {k: {"rows_per_s": v["rows"] / win, "mb_per_s": v["bytes"] / win / 1e6}
                            for k, v in sorted(per.items())},
-            "requests": len(lat), "latency_s": {"p50": _pct(lat, 50), "p90": _pct(lat, 90), "p99": _pct(lat, 99),
+            "requests": len(lat), "latency_s": {"p50": pct_nearest(lat, 50), "p90": pct_nearest(lat, 90), "p99": pct_nearest(lat, 99),
                                                 "max": max(lat) if lat else None},
             "throttled_429": n429, "errors": nerr, "client_cpu_avg_pct": cpu_avg,
             "client_cpu_max_avg_pct": max([v for v in cpu_avg.values() if v is not None] or [0.0]),
-            "client_cpu_p90_pct": {c: _pct(v, 90) for c, v in cpu.items()}}
+            "client_cpu_p90_pct": {c: pct_nearest(v, 90) for c, v in cpu.items()}}
 
 
 def main(argv=None) -> int:

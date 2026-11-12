@@ -20,10 +20,11 @@ import itertools
 import json
 import os
 import threading
-import time
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+from . import util
 
 REQ_SCHEMA = pa.schema([
     ("query_id", pa.string()), ("qid", pa.string()), ("purpose", pa.string()), ("iter", pa.int32()),
@@ -38,7 +39,7 @@ REQ_SCHEMA = pa.schema([
 
 
 def now_iso() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return util.iso()
 
 
 def write_json(path: str, obj) -> str:
@@ -52,11 +53,8 @@ def write_json(path: str, obj) -> str:
 
 
 def read_json(path: str, default=None):
-    try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-    except FileNotFoundError:
-        return default
+    """A missing file gives `default`; a file that is not JSON raises (util.read_json with missing_only)."""
+    return util.read_json(path, default, missing_only=True)
 
 
 def append_jsonl(path: str, obj) -> None:
@@ -66,11 +64,7 @@ def append_jsonl(path: str, obj) -> None:
 
 
 def read_jsonl(path: str) -> list:
-    try:
-        with open(path, encoding="utf-8") as f:
-            return [json.loads(x) for x in f if x.strip()]
-    except FileNotFoundError:
-        return []
+    return util.read_jsonl(path, missing_only=True)
 
 
 _STATE_LOCKS = {}                  # state.lock path -> [RLock, depth, open file]: re-entrant within a process

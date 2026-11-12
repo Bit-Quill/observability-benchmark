@@ -26,6 +26,7 @@ from pathlib import Path
 
 from .context import dataset, files_for, targets_for
 from .loaders import multi
+from .util import iso
 
 TARGETS = {"os": ["logs", "spans", "qlogs"], "ch": ["logs", "spans"]}
 SIGNAL = {"logs": "logs", "qlogs": "logs", "spans": "spans"}
@@ -282,7 +283,7 @@ def main(argv=None) -> int:
     grid = [int(x) for x in a.grid.split(",") if x.strip()]
 
     def log(m):
-        print("%s %s" % (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), m), flush=True)
+        print("%s %s" % (iso(), m), flush=True)
     r = sweep(env, a.system, grid, a.out, a.tier, a.ramp_s, a.steady_s, a.settle_s, a.max_extend,
               not a.no_bulk_step, log=log)
     print(json.dumps({"system": r["system"], "best": r["best"], "setting": r["setting"]}))

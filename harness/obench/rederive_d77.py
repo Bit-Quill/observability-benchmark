@@ -19,21 +19,13 @@ import copy
 import json
 import os
 import sys
-import time
 
 from . import saturation
+from .util import iso, read_json
 
 LABEL = "re-derived (H-30)"
 RULE = "D-77 verdict from every sample of the step above the knee (median, the sweep reading's rule), H-30"
 BAD_RESULT = ("error", "fail", "blocked")
-
-
-def _rj(p):
-    try:
-        with open(p, encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, ValueError):
-        return None
 
 
 PAUSE_LABEL = "not measured: the ramp stopped on a driver pause (D-91)"
@@ -41,7 +33,7 @@ PAUSE_LABEL = "not measured: the ramp stopped on a driver pause (D-91)"
 
 def _units(run_dir):
     for u in sorted(os.listdir(run_dir)) if os.path.isdir(run_dir) else []:
-        top = _rj(os.path.join(run_dir, u, "manifest.json"))
+        top = read_json(os.path.join(run_dir, u, "manifest.json"))
         if not isinstance(top, dict) or not u.startswith("r"):
             continue
         atts = top.get("attempts") or []
@@ -50,8 +42,8 @@ def _units(run_dir):
         if not att:
             continue
         ad = os.path.join(run_dir, u, "a%s" % cur)
-        man = _rj(os.path.join(ad, "manifest.json")) or {}
-        res = _rj(os.path.join(ad, "result.json"))
+        man = read_json(os.path.join(ad, "manifest.json")) or {}
+        res = read_json(os.path.join(ad, "result.json"))
         if man.get("type") not in saturation.SAT_TYPES or not isinstance(res, dict):
             continue
         yield u, att, man, res, ad
@@ -124,7 +116,7 @@ def _holds(old: dict, new: dict) -> tuple:
 
 def rederive(run_dirs: list) -> dict:
     """{"rule", "label", "built", "units": {"<run>/<unit>": {...}}, "changed": [...]} for the given run folders."""
-    out = {"rule": RULE, "label": LABEL, "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "units": {},
+    out = {"rule": RULE, "label": LABEL, "built": iso(), "units": {},
            "changed": [], "runs": [os.path.basename(d.rstrip("/")) for d in run_dirs]}
     sources = {}                                # (round, system) -> {test: re-derived sweep verdict}
     for d in run_dirs:

@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+"""obench.util keeps the semantics of the helper copies it replaced (time stamps, digests, JSON readers,
+nearest-rank percentile, geometric mean)."""
+import datetime as dt
+import hashlib
+import math
+
+import pytest
+
+from obench import rundir, stats, tuning, util
+
+
+def test_iso_formats_now_epoch_and_datetime():
+    assert util.iso(0) == "1970-01-01T00:00:00Z"
+    assert util.iso(dt.datetime(2026, 11, 12, 20, 57, 5, 999, tzinfo=dt.timezone.utc)) == "2026-11-12T20:57:05Z"
+    assert len(util.iso()) == 20 and rundir.now_iso()[:4] == util.iso()[:4]
+
+
+def test_sha256_and_json_readers(tmp_path):
+    p = tmp_path / "f"
+    p.write_bytes(b"x" * (3 << 20))
+    assert util.sha256_file(p) == hashlib.sha256(b"x" * (3 << 20)).hexdigest()
+    bad = tmp_path / "bad.json"
+    bad.write_text("{")
+    assert util.read_json(bad, {}) == {} and util.read_json(tmp_path / "none.json") is None
+    with pytest.raises(ValueError):
+        rundir.read_json(str(bad))                   # the run directory's reader treats a broken file as an error
+    assert rundir.read_json(str(tmp_path / "none.json"), 5) == 5
+    jl = tmp_path / "x.jsonl"
+    jl.write_text('{"a": 1}\n\n{"a": 2}\n')
+    assert util.read_jsonl(jl) == [{"a": 1}, {"a": 2}] == rundir.read_jsonl(str(jl))
+    assert util.read_jsonl(tmp_path / "none.jsonl") == []
+
+
+def test_nearest_rank_percentile_and_geomean():
+    v = [5.0, 1.0, 3.0, 2.0, 4.0]
+    assert [util.pct_nearest(v, q) for q in (0, 50, 90, 99, 100)] == [1.0, 3.0, 5.0, 5.0, 5.0]
+    assert util.pct_nearest([], 50) is None
+    assert stats.geomean([1, 4, 0, None, math.inf]) == pytest.approx(2.0)
+    assert math.isnan(stats.geomean([])) and tuning.geomean([]) is None and tuning.geomean(x for x in [2, 8]) == pytest.approx(4.0)

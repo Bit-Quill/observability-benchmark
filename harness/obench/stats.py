@@ -8,6 +8,8 @@ import math
 
 import numpy as np
 
+from . import util
+
 BOOT = 10_000
 TIE_MIN = 0.05
 
@@ -27,8 +29,8 @@ def summary(values) -> dict:
 
 
 def geomean(values) -> float:
-    v = [x for x in values if x and x > 0 and math.isfinite(x)]
-    return math.exp(sum(math.log(x) for x in v) / len(v)) if v else float("nan")
+    """Geometric mean of the positive finite values; nan when there are none."""
+    return util.geomean(values)
 
 
 def _round_matrix(rounds):

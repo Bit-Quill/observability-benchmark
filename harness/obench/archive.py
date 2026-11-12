@@ -11,11 +11,12 @@ result lists what was left out.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
+
+from .util import sha256_file as _sha
 
 
 KEY_EXT = (".pem", ".key", ".crt", ".csr", ".srl", ".p12", ".pfx", ".jks", ".ppk")
@@ -31,14 +32,6 @@ def is_key_material(rel: str) -> bool:
     return (name.endswith(KEY_EXT) or "key" in name or name.startswith(("id_rsa", "id_ed25519", "id_ecdsa"))
             or name in ("intra", "intra.pub", "known_hosts", "authorized_keys")
             or any(d in KEY_DIRS for d in parts[:-1]))
-
-
-def _sha(p):
-    h = hashlib.sha256()
-    with open(p, "rb") as f:
-        for b in iter(lambda: f.read(1 << 20), b""):
-            h.update(b)
-    return h.hexdigest()
 
 
 def _cache_key(st) -> str:

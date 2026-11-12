@@ -32,6 +32,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from .util import iso
+
 REPO = Path(__file__).resolve().parents[2]
 TOPOLOGIES = REPO / "infra" / "deploy" / "topologies.yaml"
 AMI_PARAM = "/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id"
@@ -128,7 +130,7 @@ def _now():
 
 
 def _iso(t: dt.datetime) -> str:
-    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return iso(t)
 
 
 def parse_ttl(s: str) -> dt.datetime:

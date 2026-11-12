@@ -29,6 +29,8 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from ..util import sha256_file
+
 ACTION = b'{"index":{}}\n'
 SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
 LEVEL = 3
@@ -39,14 +41,6 @@ def code_hash() -> str:
     here = Path(__file__).resolve().parent
     for f in ("osdocs.py", "prebuilt.py"):
         h.update((here / f).read_bytes())
-    return h.hexdigest()
-
-
-def _sha_file(p) -> str:
-    h = hashlib.sha256()
-    with open(p, "rb") as f:
-        for b in iter(lambda: f.read(1 << 20), b""):
-            h.update(b)
     return h.hexdigest()
 
 
@@ -88,7 +82,7 @@ def build_one(job) -> dict:
         flush()
     os.replace(tmp, out)
     return {"target": target, "source": src, "out": out, "docs": ndocs, "raw_bytes": nraw,
-            "raw_sha256": raw_h.hexdigest(), "bodies": bodies, "bytes": os.path.getsize(out), "sha256": _sha_file(out),
+            "raw_sha256": raw_h.hexdigest(), "bodies": bodies, "bytes": os.path.getsize(out), "sha256": sha256_file(out),
             "build_s": round(time.time() - t0, 1)}
 
 
@@ -132,7 +126,7 @@ def build(env_path, tier, targets, part, out_dir, procs=30, bulk_mb=10.0, s3=Non
             print(json.dumps({"done": rel, "docs": e["docs"], "s": e["build_s"], "n": len(entries),
                               "of": len(jobs)}), flush=True)
     res = {"part": part, "files": entries, "seconds": round(time.time() - t0, 1), "code": code_hash(),
-           "bulk_mb": bulk_mb, "parquet_manifest_sha256": _sha_file(ds["manifest_path"])}
+           "bulk_mb": bulk_mb, "parquet_manifest_sha256": sha256_file(ds["manifest_path"])}
     pj = Path(out_dir) / ("part-%d.json" % k)
     pj.parent.mkdir(parents=True, exist_ok=True)
     pj.write_text(json.dumps(res))
@@ -156,7 +150,7 @@ def merge(parts: list, out: str, expect_parts: int | None = None) -> dict:
            "bytes": sum(f["bytes"] for f in files), "raw_bytes": sum(f["raw_bytes"] for f in files)}
     Path(out).write_text(json.dumps(man, indent=1))
     return {k: man[k] for k in ("docs", "bytes", "raw_bytes", "code", "parquet_manifest_sha256")} | {
-        "files": len(files), "sha256": _sha_file(out)}
+        "files": len(files), "sha256": sha256_file(out)}
 
 
 # ---------------------------------------------------------------------------------------------- loading

@@ -10,7 +10,6 @@ Every unit: new attempt directory, hooks before (G-01, G-14, G-04, G-08, G-05 as
 hooks after (G-04, G-08), requests.parquet, result.json, gates.json. Every step: archive hook when configured."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shlex
@@ -27,6 +26,7 @@ from .drivers.common import UnitCtx
 from .rundir import RunDir, Requests, now_iso, read_json, write_json
 from .select import Selection, build_steps, client_for
 from .unitlive import LiveWriter, UnitLive
+from .util import iso, sha256_file as _sha
 
 STATE_OF_PHASE = {"qualify": "qualifying", "compat": "compat", "pre_load": "loading", "load": "loading",
                   "validate": "validating", "measure": "measuring"}
@@ -55,14 +55,6 @@ def _redact_secrets(obj):
     if isinstance(obj, list):
         return [_redact_secrets(x) for x in obj]
     return obj
-
-
-def _sha(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for b in iter(lambda: f.read(1 << 20), b""):
-            h.update(b)
-    return h.hexdigest()
 
 
 class Conductor:
@@ -575,7 +567,7 @@ class ProgressWriter:
         counters = self.counters(cur)
         eta = None
         if cur.get("budget_s"):
-            eta = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cur["t0"] + cur["budget_s"]))
+            eta = iso(cur["t0"] + cur["budget_s"])
         return {"schema": "obench-progress/1", "run": self.c.run.id, "written_at": now_iso(),
                 "conductor_pid": os.getpid(), "state": st.get("state"), "step": st.get("current"), "unit": unit,
                 "units_running": sorted(run), "unit_started_at": cur.get("started"), "phase_detail": None,
