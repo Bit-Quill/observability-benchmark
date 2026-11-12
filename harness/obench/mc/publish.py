@@ -406,22 +406,31 @@ def short_cause(status, error, gates, sweep, d77=None) -> str:
 def unit_status_from_archive(state, events) -> dict:
     """unit -> {status, started_at, ended_at, error, gates_failed, saturation_failed, attempt_dir} from an archived
     conductor folder (state.json and events.jsonl) of a run that has ended. A unit that started and never ended is
-    `stopped`."""
-    out = {}
+    `stopped`; a new attempt starts over (the end of the attempt before it, and the step record's result of that
+    attempt, no longer describe it)."""
+    out, open_ = {}, set()
     for e in events or []:
         u = e.get("unit")
         if not u:
             continue
         r = out.setdefault(u, {})
         if e.get("kind") == "unit_start":
+            for k in ("status", "ended_at", "gates_failed"):
+                r.pop(k, None)
             r["started_at"] = e.get("ts")
             if e.get("attempt_dir"):
                 r["attempt"] = os.path.basename(str(e["attempt_dir"]).rstrip("/"))
+            open_.add(u)
         elif e.get("kind") == "unit_end":
             r.update(status=e.get("status"), ended_at=e.get("ts"), gates_failed=e.get("gates_failed") or [])
+            open_.discard(u)
     for s in (state or {}).get("steps") or []:
         for x in s.get("units_result") or []:
-            if isinstance(x, dict) and x.get("unit"):
+            if isinstance(x, dict) and x.get("unit") and x["unit"] in open_:
+                r = out[x["unit"]]
+                r.setdefault("step", s.get("key"))
+                r.setdefault("type", s.get("type"))
+            elif isinstance(x, dict) and x.get("unit"):
                 r = out.setdefault(x["unit"], {})
                 r.setdefault("status", x.get("status"))
                 for k in ("error", "saturation_failed", "result_status"):
