@@ -319,9 +319,7 @@ def g07(ad, man, run):
                  values={"errors": err, "rejected": rej})
     if typ in OPEN_LOOP:
         res = read_json(os.path.join(ad, "result.json"), {}) or {}
-        best = ((res.get("reading") or {}).get("best") or {}).get("step")
-        order = res.get("step_order") or []
-        upto = scored_steps(res)
+        upto = scored_steps(res)          # every step up to the best step that met the target
         by = {}
         for r in reqs:
             if r["purpose"] != "warmup":
