@@ -41,6 +41,7 @@ class UnitCtx:
     client: str | None = None
     seq: list = field(default_factory=lambda: [0])
     live: object = None               # obench.unitlive.UnitLive of the unit (progress.json counters), or None
+    stop: object = None               # threading.Event set by the conductor when the unit ran over its budget
     _backends: dict = field(default_factory=dict)
 
     @property
@@ -124,8 +125,37 @@ class UnitCtx:
         return float(x) * float(self.env.get("time_scale", 1.0))
 
 
+class UnitStopped(RuntimeError):
+    """The conductor stopped the unit (it ran over its budget, conductor.bounded): the executor ends at its next
+    check instead of sending load behind the next unit."""
+
+
+def stop_requested(ctx_or_env) -> bool:
+    """The unit's stop flag is set (UnitCtx.stop, or env["_stop"] in the unit's lane env)."""
+    ev = ctx_or_env.get("_stop") if isinstance(ctx_or_env, dict) else getattr(ctx_or_env, "stop", None)
+    return ev is not None and ev.is_set()
+
+
+def check_stop(ctx_or_env) -> None:
+    if stop_requested(ctx_or_env):
+        raise UnitStopped("unit stopped by the conductor (over budget)")
+
+
+STOP_POLL_NS = 200_000_000          # how often a long wait looks at the stop flag
+
+
+def _wait_until(ctx, clock, t_ns) -> None:
+    """clock.wait_until_ns(t_ns), ending early when the unit's stop flag is set."""
+    if getattr(ctx, "stop", None) is None:
+        clock.wait_until_ns(t_ns)
+        return
+    while not ctx.stop.is_set() and clock.now_ns() < t_ns:
+        clock.wait_until_ns(min(t_ns, clock.now_ns() + STOP_POLL_NS))
+
+
 # ------------------------------------------------------------------------------------------------ serial
 def execute_one(ctx: UnitCtx, be, q, lit, purpose, i, timeout_s, capture=False, step="", stream="", n=None):
+    check_stop(ctx)
     lang = be.lang
     text = render.render(q, be.system, lang, lit)
     lk = render.literal_key(lit)
@@ -164,6 +194,7 @@ def serial_pass(ctx: UnitCtx, be, qids: list, p: dict, rc=None, step: str = "", 
     tmo = float(p.get("timeout_s", 60))
     out = {}
     for qid in ordered(ctx, qids, bool(p.get("shuffle", True)), step):
+        check_stop(ctx)
         q = ctx.cat.get(qid)
         if q.text(be.system, be.lang) is None:
             out[qid] = {"skipped": "no %s text" % be.lang}
@@ -251,6 +282,7 @@ class ClosedStream:
 def run_open_loop(ctx: UnitCtx, be, items: list, timeout_s: float, workers: int, duration_s: float,
                   streams: list | None = None, on_done=None) -> dict:
     """Run a schedule; returns {"lateness_ms": [...], "completed": n, "max_inflight": k}."""
+    check_stop(ctx)
     items = sorted(items, key=lambda x: x.t)
     if getattr(ctx, "live", None) is not None:
         ctx.live.add_planned(len(items))
@@ -284,6 +316,7 @@ def _simulate(ctx, be, items, timeout_s, workers, duration_s, streams, on_done):
     lateness, done, maxin = [], 0, 0
     sched, slot = [], []                   # the simulated timer wakes on time; any delay is the wait for a worker
     while events:
+        check_stop(ctx)
         t_ev, kind, k, payload = heapq.heappop(events)
         while busy and busy[0] <= t_ev:
             heapq.heappop(busy)
@@ -462,7 +495,7 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
 
     def closed(s):
         n = 0
-        while clock.now_ns() < deadline and (s.wrap or n < len(s.items)):
+        while clock.now_ns() < deadline and (s.wrap or n < len(s.items)) and not stop_requested(ctx):
             qid, lit = s.items[n % len(s.items)]
             it = Item(t=0, qid=qid, lit=lit, purpose=s.purpose, i=n, stream=s.name)
             t = clock.now_ns()
@@ -487,6 +520,8 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
             th.start()
         lead_ns = [int(l * 1e9) for l in leads]
         for k, it in enumerate(items):
+            if stop_requested(ctx):          # over budget: send nothing more
+                break
             ts = t0 + int(it.t * 1e9)
             if k not in pre:
                 clock.wait_until_ns(ts - lead_ns[k])   # never sleeps longer than 50 ms in one wait
@@ -494,9 +529,10 @@ def _threaded(ctx, be, items, timeout_s, workers, duration_s, streams, on_done, 
                 behind = queued[0] >= nthreads and inflight[0] >= max(1, workers)
                 queued[0] += 1
             pool.submit(job, pre.pop(k, None) or _prepare(ctx, be, it, timeout_s), it, ts, behind)
-        clock.wait_until_ns(deadline)
+        _wait_until(ctx, clock, deadline)
     for th in threads:
         th.join(timeout=max(s.timeout_s for s in streams) + 5 if streams else 1)
+    check_stop(ctx)
     return {"lateness_ms": lateness, "completed": len(lateness), "max_inflight": inflight[1], "simulated": False,
             "start_late_ms": start_late_ms, "sched_lag_ms": sched, "sched_lag_warmup_ms": sched_warm,
             "slot_wait_ms": slot, "inflight_cap": max(1, workers)}

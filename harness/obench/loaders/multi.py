@@ -335,6 +335,16 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
     if any(h for _, h, _, _ in procs):
         th.start()
     rcs, outs = {}, []
+    stop = env.get("_stop")             # the unit's stop flag (over budget, conductor.bounded)
+    while stop is not None and any(p.poll() is None for _, _, p, _ in procs):
+        if stop.is_set():
+            stop_copy.set()
+            for _, _, p, _ in procs:
+                if p.poll() is None:
+                    p.terminate()
+            from ..drivers.common import UnitStopped
+            raise UnitStopped("unit stopped by the conductor (over budget): load workers terminated")
+        time.sleep(0.5)
     for cname, host, p, cdir in procs:
         rcs[cname or "local"] = p.wait()
     stop_copy.set()

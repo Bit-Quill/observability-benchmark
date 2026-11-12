@@ -203,6 +203,8 @@ class Conductor:
         live = UnitLive(rq, clk, ad)
         result, status, err = {}, "done", None
         host = remote.remote_host(self.env, client) if system != "both" else None
+        stop = threading.Event()             # set by bounded() when the unit runs over its budget
+        env["_stop"] = stop
         with self.lock:
             self.running[unit].update(live=live, remote_host=host, ad=ad)
         remote_n = 0
@@ -221,18 +223,19 @@ class Conductor:
                 tels.append(t)
             if host:
                 out = bounded(lambda: remote.exec_unit(self.env, host, self.run.root, self.run.id, step.key, unit,
-                                                       system, ad, timeout_s=(limit + 60) if limit else 6 * 3600),
-                              limit, budget)
+                                                       system, ad, timeout_s=(limit + 60) if limit else 6 * 3600,
+                                                       limit_s=limit),
+                              limit, budget, stop)
                 result, remote_n = out.get("result") or {}, int(out.get("requests") or 0)
                 man["executed_on"] = host
                 if out.get("failed"):
                     status, err = "failed", result.get("error")
             else:
                 ctx = UnitCtx(run=self.run, plan=self.plan, cat=self.cat, env=env, step=step, system=system,
-                              unit=unit, ad=ad, clock=clk, rq=rq, client=client, live=live)
+                              unit=unit, ad=ad, clock=clk, rq=rq, client=client, live=live, stop=stop)
                 with self.lock:
                     self.running[unit]["rq"] = rq
-                result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget)
+                result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget, stop)
         except Exception as e:  # noqa: BLE001  a failed unit is recorded, never fatal to the conductor
             status, err = "failed", "%s: %s" % (type(e).__name__, e)
             result = {"status": "error", "error": err, "traceback": traceback.format_exc()[-4000:]}
@@ -498,9 +501,11 @@ class UnitOverBudget(RuntimeError):
     pass
 
 
-def bounded(fn, limit, budget=None):
-    """fn() with a hard time limit: past `limit` seconds the unit fails (UnitOverBudget) and the conductor moves on;
-    the abandoned worker thread is a daemon and its results are discarded."""
+def bounded(fn, limit, budget=None, stop=None):
+    """fn() with a hard time limit: past `limit` seconds the unit fails (UnitOverBudget) and the conductor moves on.
+    `stop` (the unit's threading.Event, UnitCtx.stop) is set then: the open-loop engines, serial passes, driver
+    processes and load workers end at their next check, so the abandoned worker thread stops sending load behind
+    the next unit; it is a daemon and its results are discarded."""
     if not limit:
         return fn()
     box = {}
@@ -514,6 +519,8 @@ def bounded(fn, limit, budget=None):
     t.start()
     t.join(limit)
     if t.is_alive():
+        if stop is not None:
+            stop.set()
         raise UnitOverBudget("unit exceeded %.0f s (budget %.0f s x factor): stopped" % (limit, budget or 0))
     if "e" in box:
         raise box["e"]

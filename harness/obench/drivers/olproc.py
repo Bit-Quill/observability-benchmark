@@ -26,7 +26,7 @@ import subprocess
 import sys
 import time
 
-from .common import Item, run_open_loop
+from .common import Item, UnitStopped, run_open_loop, stop_requested
 
 PER_PROC_RPS = 150.0
 MAX_PROCS = 48                  # D-77: 24 per client of a stack (c7g.8xlarge, 32 vCPU each)
@@ -115,6 +115,7 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
     sched_w = []
     at_cap = 0                          # processes whose own in-flight cap was full at some point
     my_off = time.monotonic_ns() - time.time_ns()
+    _wait_procs(ctx, [pr for _, _, _, pr, _ in running], duration_s + START_MARGIN_S + 600)
     for k, cname, host, pr, op in running:
         rc = pr.wait(timeout=duration_s + START_MARGIN_S + 600)
         if host:
@@ -158,6 +159,22 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
             "completed": done,
             "max_inflight": maxin, "inflight_cap": cap, "procs_at_cap": at_cap, "simulated": False, "procs": procs,
             "clients": sorted({c for _, c, _, _, _ in running if c})}
+
+
+def _wait_procs(ctx, procs: list, timeout_s: float) -> None:
+    """Wait for the driver processes; when the unit's stop flag is set (over budget), terminate them (a process on
+    the other client ends with its schedule) and stop the unit. A process past `timeout_s` is left to the caller's
+    own wait, which raises as before."""
+    if getattr(ctx, "stop", None) is None:
+        return
+    end = time.monotonic() + timeout_s
+    while any(p.poll() is None for p in procs) and time.monotonic() < end:
+        if stop_requested(ctx):
+            for p in procs:
+                if p.poll() is None:
+                    p.terminate()
+            raise UnitStopped("unit stopped by the conductor (over budget): driver processes terminated")
+        time.sleep(0.2)
 
 
 # ------------------------------------------------------------------------------------------------ worker

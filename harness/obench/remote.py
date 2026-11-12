@@ -62,16 +62,19 @@ def _rsync(env: dict, src: str, dst: str, timeout: int = 900) -> None:
 
 
 def exec_unit(env: dict, host: str, runs_root: str, run_id: str, step_key: str, unit: str, system: str,
-              ad: str, timeout_s: float = 6 * 3600) -> dict:
-    """Run one unit on `host`; returns {"result": dict, "requests": n, "host": host}."""
+              ad: str, timeout_s: float = 6 * 3600, limit_s: float | None = None) -> dict:
+    """Run one unit on `host`; returns {"result": dict, "requests": n, "host": host}. With `limit_s` (a unit
+    budget, conductor.bounded) the remote process is ended by `timeout` on that host after the limit: dropping
+    the local ssh client does not stop it."""
     user = env.get("ssh", {}).get("user", "ubuntu")
     run_dir = os.path.join(runs_root, run_id)
     subprocess.run(["ssh", *_ssh_opts(env), f"{user}@{host}", "mkdir -p " + run_dir], check=True,
                    capture_output=True, timeout=120)
     _rsync(env, run_dir + "/", f"{user}@{host}:{run_dir}/")
     code = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    cmd = (f"cd {code} && {REMOTE_PY} -m obench.remote --env {env['_path']} --runs {runs_root} --run-id {run_id} "
-           f"--step {step_key} --unit {unit} --system {system} --attempt-dir {ad}")
+    lim = f"timeout -k 30 {int(limit_s) + 30} " if limit_s else ""
+    cmd = (f"cd {code} && {lim}{REMOTE_PY} -m obench.remote --env {env['_path']} --runs {runs_root} "
+           f"--run-id {run_id} --step {step_key} --unit {unit} --system {system} --attempt-dir {ad}")
     rf = env.get("results_from")
     if rf and os.path.isdir(rf):
         # a post-plan unit (D-71) reads the round's results: copy that run's unit manifests and results (not its

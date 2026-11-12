@@ -228,6 +228,69 @@ def test_bounded_stops_an_overrunning_unit():
         bounded(lambda: (_ for _ in ()).throw(ValueError("x")), 1.0)
 
 
+def test_an_over_budget_unit_is_told_to_stop():
+    """The abandoned executor sees the unit's stop flag and ends: no load behind the next unit."""
+    import threading
+    from obench.conductor import UnitOverBudget, bounded
+    stop, ended = threading.Event(), threading.Event()
+
+    def unit():
+        while not stop.wait(0.01):
+            pass
+        ended.set()
+    assert bounded(lambda: 7, 1.0, 0.5, threading.Event()) == 7          # in budget: unchanged
+    with pytest.raises(UnitOverBudget):
+        bounded(unit, 0.2, 0.1, stop)
+    assert ended.wait(2)
+
+
+def test_open_loop_and_serial_pass_end_on_the_stop_flag():
+    import threading
+    from obench import catalog, cli
+    from obench.backends import fake
+    from obench.clock import RealClock
+    from obench.drivers.common import Item, UnitCtx, UnitStopped, run_open_loop, serial_pass
+    from obench.rundir import Requests, RunDir
+    from obench.select import Selection, build_steps
+    cat = catalog.load()
+    plan, _ = cli.load_plan(os.path.join(catalog.REPO_ROOT, "plans", "smoke-S.yaml"), cat)
+    st = [s for s in build_steps(plan, Selection.from_args(only="TC-CON-01", system="ch")) if not s.prereq][0]
+    env = fake.fake_env()
+    env["fake"] = {"latency_scale": {"ch": 0.01}}
+    clk = RealClock()
+    env = dict(env, _clock=clk, _catalog=cat, targets={"os_logs": "a", "os_spans": "b", "os_qlogs": "c"})
+    stop = threading.Event()
+    ctx = UnitCtx(run=RunDir("/tmp", "x"), plan=plan, cat=cat, env=env, step=st, system="ch", unit="u", ad="/tmp",
+                  clock=clk, rq=Requests(), stop=stop)
+    be = ctx.backend("ch")
+    lit = dict(t0="2026-01-07 23:00:00", t1="2026-01-08 00:00:00", os_logs="a")
+    items = [Item(t=0.05 * k, qid="S1", lit=lit, step="s") for k in range(200)]       # a 10 s schedule
+    threading.Timer(0.5, stop.set).start()
+    t0 = time.monotonic()
+    with pytest.raises(UnitStopped):
+        run_open_loop(ctx, be, items, 5.0, 8, 10.0)
+    assert time.monotonic() - t0 < 4 and ctx.rq.n_rows < 100
+    with pytest.raises(UnitStopped):
+        serial_pass(ctx, be, ["S1"], {"warmup": 1, "min_iter": 1, "max_iter": 2})
+
+
+def test_a_remote_unit_has_a_remote_side_time_limit(monkeypatch, tmp_path):
+    from obench import remote
+    calls = []
+
+    class P:
+        returncode, stdout, stderr = 0, '{"result": {}, "requests": 0}\n', ""
+    monkeypatch.setattr(remote.subprocess, "run", lambda a, **k: (calls.append(a), P())[1])
+    monkeypatch.setattr(remote, "_rsync", lambda *a, **k: None)
+    env = {"_path": "/e.json", "intra_key": {"file": "/k"}}
+    ad = str(tmp_path / "a1")
+    os.makedirs(ad)
+    remote.exec_unit(env, "h", str(tmp_path), "r", "s", "u", "os", ad, timeout_s=160, limit_s=100)
+    assert " && timeout -k 30 130 /opt/obench/venv/bin/python -m obench.remote --env /e.json" in calls[-1][-1]
+    remote.exec_unit(env, "h", str(tmp_path), "r", "s", "u", "os", ad)
+    assert " && /opt/obench/venv/bin/python -m obench.remote --env /e.json --runs " in calls[-1][-1]
+
+
 def test_progress_doc_has_contract_fields(tmp_path):
     from obench.conductor import ProgressWriter
     from obench.rundir import RunDir
