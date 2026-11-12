@@ -199,6 +199,32 @@ def test_archive_hook(tmp_path):
     assert {g["gate"]: g["status"] for g in m.gates("r1-TC-SER-02-os")}["G-09"] == "pass"
 
 
+def test_archive_check_reads_only_changed_files(tmp_path, monkeypatch):
+    """ARCHIVE-CHECK.json lists every file with its SHA-256; a file whose size and mtime did not change since the
+    last check is not read again (a round's run folder holds tens of GB)."""
+    import hashlib
+    from types import SimpleNamespace
+    from obench import archive
+    rd = RunDir(str(tmp_path), "a")
+    os.makedirs(rd.p("u", "a1"))
+    for rel, body in (("run.json", "{}"), ("u/a1/result.json", "1"), ("u/a1/requests.parquet", "x" * 100)):
+        open(rd.p(rel), "w").write(body)
+    c = conductor.Conductor(SimpleNamespace(doc={}), None, {"archive": {"command": "true {run_dir}"}}, rd, None)
+    calls, real = [], archive._sha
+    monkeypatch.setattr(archive, "_sha", lambda p: (calls.append(os.path.relpath(p, rd.path)), real(p))[1])
+    st = {"archive": {}}
+    c.archive(st, "s1")
+    assert sorted(calls) == ["run.json", "u/a1/requests.parquet", "u/a1/result.json"]
+    open(rd.p("u", "a1", "result.json"), "w").write("22")
+    c.archive(st, "s2")
+    assert calls[3:] == ["u/a1/result.json"]
+    chk = read_json(rd.p("ARCHIVE-CHECK.json"))
+    assert chk["ok"] and chk["step"] == "s2" and st["archive"]["s2"]["files"] == 3
+    assert {f["path"]: (f["bytes"], f["sha256"]) for f in chk["files"]} == {
+        rel: (os.path.getsize(rd.p(rel)), hashlib.sha256(open(rd.p(rel), "rb").read()).hexdigest())
+        for rel in ("run.json", "u/a1/result.json", "u/a1/requests.parquet")}
+
+
 def test_validation_detects_mismatch(tmp_path):
     runs = str(tmp_path)
     cat = catalog.load()
