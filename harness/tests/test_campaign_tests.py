@@ -102,6 +102,57 @@ def test_every_test_per_round_merged_with_panels_reports_and_not_run(tmp_path):
     assert not re.search(r"(?<!\d)\d{12}(?!\d)", json.dumps(d))
 
 
+def _set_status(run, name, status, result):
+    p = run / name / "manifest.json"
+    top = json.loads(p.read_text())
+    top["attempts"][-1]["status"] = status
+    p.write_text(json.dumps(top))
+    (run / name / "a1" / "result.json").write_text(json.dumps(result))
+
+
+def test_merged_values_and_cost_use_only_units_that_ended_as_done(tmp_path):
+    from obench.catalog import REPO_ROOT
+    from obench.report.explain import Explainer
+    mains, posts = campaign(tmp_path)
+    # round 2 of CH: the sweep failed (D-77), the ingest and the serial run are invalid, each with an outlier
+    _set_status(mains[1], "r2-TC-CON-04-ch", "failed", {"slo_p99_ms": 2000, "reading": {"max_rate_at_slo": 500.0}})
+    _set_status(mains[1], "r2-TC-ING-01-ch", "invalid", {"rows_per_s": 4000.0, "targets": {}})
+    _set_status(mains[1], "r2-TC-SER-01-ch", "invalid", ser(400.0))
+    # every round of OS-OPT's sweep failed
+    for p, r in zip(posts, (1, 2)):
+        _set_status(p, "r%d-TC-CON-04-os" % r, "failed", {"knee_target": {"knee_p99_ms": 5000},
+                                                         "reading": {"max_rate_at_slo": 12.0}})
+    ct = CT.build([str(m) for m in mains], [str(p) for p in posts], [], str(tmp_path / "out"))
+    pt, cost = ct["data"]["per_test"], ct["data"]["cost"]
+    assert pt["TC-ING-01"]["ch"]["rounds"]["2"]["rows_per_s"] == 4000.0         # still shown per round
+    assert pt["TC-ING-01"]["ch"]["mean_rows_per_s"] == 100.0 and pt["TC-ING-01"]["os"]["mean_rows_per_s"] == 250.0
+    assert pt["TC-SER-01"]["QA1"]["ch"]["geomean_p50"] == 10.0
+    assert pt["sweeps"]["TC-CON-04"]["ch"]["merged"]["geomean_knee_rps"] == 1.0
+    assert "merged" not in pt["sweeps"]["TC-CON-04"]["os"]
+    assert cost["2"]["queries_per_usd_at_knee"]["ch"] is None and cost["2"]["ingest_usd_per_1b_rows"]["ch"] is None
+    knees = Explainer(REPO_ROOT, json.loads(json.dumps({"tests": ct["data"]})), {})._knee_table()
+    assert "not scored: no round ended as done" in knees and "no knee: no rate met the target" not in knees
+
+
+def test_a_knee_from_a_sweep_that_did_not_end_as_done_is_marked_and_not_merged():
+    from obench.catalog import REPO_ROOT
+    from obench.report import readings, readings_html
+    from obench.report.explain import Explainer
+
+    def sweep(rnd, rps, status):
+        steps = [{"step": "25%", "offered_rps": rps, "achieved_rps": rps, "p99_ms": 500.0, "error_rate": 0.0},
+                 {"step": "100%", "offered_rps": 4 * rps, "achieved_rps": 4 * rps, "p99_ms": 5000.0, "error_rate": 0.0}]
+        return {"type": "sweep", "test": "TC-CON-01", "system": "ch", "round": rnd, "status": status, "params": {},
+                "result": {"mix": "M-SRE", "slo_p99_ms": 1000, "steps": steps}}
+    kn = readings.knees([sweep(1, 50.0, "done"), sweep(2, 500.0, "failed")])
+    ch = kn["M-SRE"]["systems"]["ch"]
+    assert ch["1"]["scored"] and not ch["2"]["scored"]
+    assert math.isclose(ch["merged"]["1000"]["geomean_knee_rps"], 50.0)
+    ex = Explainer(REPO_ROOT, json.loads(json.dumps({"readings": {"knees": kn}})), {})
+    cell = re.sub(r"<[^>]+>", "", readings_html.knee_cell(ex, "M-SRE", "ch", "1000"))
+    assert cell == "50.00 / 500 (not scored)"
+
+
 def test_the_merged_report_keeps_its_sections_and_adds_the_new_ones(tmp_path):
     from obench.report.campaign import build_campaign
     mains, posts = campaign(tmp_path)
