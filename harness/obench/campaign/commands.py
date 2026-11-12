@@ -11,8 +11,8 @@ is untrusted input:
 - **Replay:** a nonce is applied once; a command older than `max_age_s` (1 h) is refused.
 
 Each command is applied by writing an operator signal (or, for run-test and stop, by acting on the job), and
-`{command, source, result, reason, applied_at}` is appended to `<home>/state/audit.jsonl` (append-only) and
-published as `www/audit.json`.
+`{command, source, result, reason, applied_at}` (result applied, rejected, or failed when applying it raised) is
+appended to `<home>/state/audit.jsonl` (append-only) and published as `www/audit.json`.
 """
 from __future__ import annotations
 
@@ -195,7 +195,9 @@ def handle(eng, raw: bytes, source: str) -> str:
         if cmd["nonce"] in seen:
             raise Rejected("nonce already used")
         seen[cmd["nonce"]] = _iso()
-        np_.write_text(json.dumps(dict(list(seen.items())[-5000:])))
+        tmp = np_.with_name(".nonces.json.tmp")
+        tmp.write_text(json.dumps(dict(list(seen.items())[-5000:])))
+        tmp.replace(np_)
         res = apply(eng, cmd)
         audit(eng, cmd, source, "applied", res)
         return "applied"
@@ -203,6 +205,10 @@ def handle(eng, raw: bytes, source: str) -> str:
         audit(eng, cmd if cmd is not None else {"raw": raw[:300].decode("utf-8", "replace")}, source, "rejected",
               str(e))
         return "rejected"
+    except Exception as e:  # noqa: BLE001  an action that failed while applied (e.g. ssh timed out) is audited too
+        audit(eng, cmd if cmd is not None else {"raw": raw[:300].decode("utf-8", "replace")}, source, "failed",
+              "%s: %s" % (type(e).__name__, str(e)[:300]))
+        return "failed"
 
 
 def poll(eng):
