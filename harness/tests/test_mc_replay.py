@@ -444,6 +444,15 @@ def test_report_failed_on_engine_error_or_budget(tmp_path):
     assert r["state"] == "failed" and "budget" in r["error"]
 
 
+def test_report_budget_is_the_engines_own(tmp_path):
+    # the engine's report step carries its budget (params.report_budget_s): the publisher waits that long
+    r = report_state(tmp_path, 2, P.Publisher.REPORT_BUDGET_S + 60, published=False,
+                     engine={"state": "building", "step": "rendering", "budget_s": 3600})
+    assert r["state"] == "building" and r["source"] == "engine"
+    r = report_state(tmp_path / "b", 2, 3700, published=False, engine={"state": "building", "budget_s": 3600})
+    assert r["state"] == "failed" and "budget 3600 s" in r["error"]
+
+
 def test_truth_check_reads_a_ready_report_through_the_gate(tmp_path):
     from obench.mc import truthcheck as T
     shown = {"campaign": "quick-v1", "jobs": [], "report_status": {

@@ -1102,7 +1102,7 @@ class Publisher:
                                                   "text": "report failed for %s: %s" % (rs["run"], rs.get("error"))})
         return errs
 
-    REPORT_BUDGET_S = 900      # from the last group's end to a published report
+    REPORT_BUDGET_S = 900      # from the last group's end to a published report, when the engine names no budget
 
     def report_status(self, st, status, listing):
         """The report step of the newest run of a partitioned job: waiting for groups (N/M), building (engine step,
@@ -1138,10 +1138,11 @@ class Publisher:
                 return dict(out, state="ready", ready_at=iso(), text="ready")
             archived = all(p.get("report_s3") for p in parts)
             el = now - last if last else 0
-            if el > self.REPORT_BUDGET_S:
+            budget = float(eng.get("budget_s") or self.REPORT_BUDGET_S)    # the engine's own report budget
+            if el > budget:
                 return dict(out, state="failed", elapsed_s=round(el),
                             error="no published report %d s after the last group ended (budget %d s)" % (
-                                el, self.REPORT_BUDGET_S))
+                                el, budget))
             if eng.get("state") in ("building", "merging", "rendering", "uploading"):
                 return dict(out, state="building", step=eng.get("step") or eng.get("state"), elapsed_s=round(el),
                             source="engine")
