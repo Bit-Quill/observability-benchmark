@@ -667,3 +667,14 @@ def test_full_m_spec_loads():
                                                                     for j in sp.jobs)
     assert by["repro"].needs == ["t0-r1"] and sp.doc["frozen"]["sweep-pb"]["os"]["prebuilt"]
     assert len({j.stack for j in sp.jobs}) == 4
+
+
+def test_engine_tree_hash_is_the_clients_tool():
+    """The engine's treehash and tools/treehash.py (run on the client hosts) give the same hash on this repository."""
+    import subprocess
+    import sys
+    root = Path(eng_mod.__file__).resolve().parents[3]
+    out = subprocess.run([sys.executable, str(root / "tools" / "treehash.py"), str(root)], capture_output=True,
+                         text=True, check=True).stdout.split()
+    h, n = eng_mod.treehash(str(root))
+    assert out == [h, str(n)] and len(h) == 64 and n > 100

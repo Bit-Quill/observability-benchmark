@@ -54,18 +54,13 @@ def parse_iso(s: str) -> float:
 
 
 def treehash(root: str) -> tuple:
-    import hashlib
-    out = []
-    for top in ("harness", "infra", "plans", "queries", "schemas"):
-        for d, dirs, files in os.walk(os.path.join(root, top)):
-            dirs[:] = [x for x in dirs if x not in ("__pycache__", ".pytest_cache")]
-            for f in files:
-                if f.endswith(".pyc"):
-                    continue
-                p = os.path.join(d, f)
-                with open(p, "rb") as fh:
-                    out.append("%s %s" % (os.path.relpath(p, root), hashlib.sha256(fh.read()).hexdigest()))
-    return hashlib.sha256("\n".join(sorted(out)).encode()).hexdigest(), len(out)
+    """(SHA-256, file count) of the code tree at `root`, by that tree's own tools/treehash.py: the rule the client
+    hosts run, so the engine's value and theirs come from one implementation."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("obench_treehash", os.path.join(root, "tools", "treehash.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.tree_hash(root)
 
 
 class Engine:
