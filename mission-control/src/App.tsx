@@ -329,7 +329,7 @@ export default function App() {
           <Gantt jobs={camp.data?.jobs || []} now={now} onPick={pick}
             onReport={(j, p) => { setRep({ run: j.run_id, tier: p.tier, group: String(p.id).toLowerCase() }); setView("report"); }}
             reportable={(j, p) => !!p.conductor?.ended && (camp.data?.report_runs || []).some((r: Doc) => r.run === j.run_id && r.tiers?.[p.tier])}
-            stopped={camp.data?.vocab?.stopped || []}
+            stopped={camp.data?.vocab?.stopped || []} path={camp.data?.campaign_eta?.path || []}
             reportStatus={camp.data?.report_status} />
           <div className="sec">
             {view === "report" ? "Run report (sandboxed: its scripts cannot reach the dashboard)" : "Tests x jobs (click a cell for the unit, a test name for its explanation)"}

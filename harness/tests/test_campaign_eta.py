@@ -31,7 +31,7 @@ def test_measured_load_projection_wins_only_when_later():
     js = {"phase": "running", "run_started": iso(NOW - 2 * H), "conductor": {"units": 43, "units_done": 8}}
     slow = S.load_projection(v, NOW, os_left=3e9, os_rate=1e5)          # 8.3 h of load + 11 h after
     t, basis = S.eta(v, js, NOW, {}, measured=slow)
-    assert t == slow["t"] and "measured 100.0k rows/s" in basis and "3.0B rows left" in basis
+    assert t == slow["t"] and "measured on the dashboard (CloudWatch): 100.0k rows/s" in basis and "3.0B rows left" in basis
     fast = S.load_projection(v, NOW, os_left=1e8, os_rate=4e5)
     t, basis = S.eta(v, js, NOW, {}, measured=fast)
     assert t == NOW + 18 * H and "measured projection is earlier" in basis

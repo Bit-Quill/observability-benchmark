@@ -21,14 +21,14 @@ RERUN_PHASES = ("rerunning",)                                                 # 
 HOLD_PASSES = ("running", "trials", "archiving", "tearing_down", "teardown_unverified", "aborting", "deploying",
                "recovering", "rerunning")
 # a job's stack is deployed in these phases and released again when the job ends (when the job tears it down)
-HOLDS_STACK = ("deploying", "waiting_ready", "recovering", "checking", "preparing", "ready", "running", "trials",
-               "archiving", "tearing_down")
+HOLDS_STACK = ("deploying", "waiting_ready", "recovering", "checking", "preparing", "ready", "preflight", "running",
+               "trials", "rerunning", "archiving", "tearing_down")
 # work runs on the job's stack now (the publisher polls host and domain series only then)
 LIVE_PHASES = ("deploying", "preflight", "preparing", "running", "trials", "recovering", "rerunning", "reporting",
                "archiving", "aborting", "tearing_down")
-KNOWN_PHASES = ("pending", "queued", "deploying", "waiting_ready", "checking", "preparing", "ready", "running",
-                "trials", "recovering", "rerunning", "reporting", "archiving", "tearing_down", "teardown_unverified",
-                "aborting", "held", "halted", "done", "failed_deploy", "rejected", "waiting_input")
+KNOWN_PHASES = ("pending", "queued", "deploying", "waiting_ready", "checking", "preparing", "ready", "preflight",
+                "running", "trials", "recovering", "rerunning", "reporting", "archiving", "tearing_down",
+                "teardown_unverified", "aborting", "held", "halted", "done", "failed_deploy", "rejected", "waiting_input")
 
 # ---------------------------------------------------------------------------------------------- units
 FINAL = ("done", "invalid", "failed", "skipped")          # a unit's final status (from its last unit_end)

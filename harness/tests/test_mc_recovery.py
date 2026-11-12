@@ -191,3 +191,40 @@ def test_overlay_files_that_are_missing_or_corrupt_change_nothing(tmp_path):
     (tmp_path / "overlays" / "recovery").mkdir(parents=True)
     (tmp_path / "overlays" / "recovery" / "c1.json").write_text("")
     assert p.recovery() == {}
+
+
+def test_engine_status_and_dashboard_give_a_rerunning_job_the_same_eta(tmp_path, monkeypatch):
+    """The engine applies its own rerun record (js["rerun"]) through the same job_views() as the publisher."""
+    from obench.campaign.spec import Job
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    own = {"units": [{"unit": "r1-TC-AA-01-os", "attempt": "a3", "state": "running", "started_at": iso(NOW - 60)}]}
+    jss = {"t1": _job("rerunning", rerun=own, run_started=iso(NOW - 9 * 3600)), "t2": {"phase": "queued"}}
+    spec = {"name": "c1", "jobs": [{"id": "t1", "kind": "round", "stack": "A", "estimate_h": 10},
+                                   {"id": "t2", "kind": "round", "stack": "B", "estimate_h": 4}]}
+    bind = {"home": str(tmp_path), "stacks": {"A": {"run_id": "ra", "account": "p"},
+                                              "B": {"run_id": "rb", "account": "p"}}}
+    (tmp_path / "www").mkdir()
+    st = {"campaign": "c1", "jobs": jss, "stacks": {}, "events": []}
+    eng = SimpleNamespace(state=st, bind=bind, home=tmp_path, spec=SimpleNamespace(
+        doc=spec, jobs=[Job(id=j["id"], kind=j["kind"], stack=j["stack"], estimate_h=j["estimate_h"])
+                        for j in spec["jobs"]]))
+    out = cs.build(eng)
+    e = {j["id"]: j for j in out["jobs"]}
+    assert e["t1"]["eta_basis"].startswith("recovering: reruns end")
+    # the queued job waits for the stack the rerunning job holds
+    assert "a free stack when t1 ends" in e["t2"]["eta_basis"]
+    jobs = [{"id": "t1", "kind": "round"}, {"id": "t2", "kind": "round"}]
+    p = SimpleNamespace(bind=bind, measured=lambda v, js, s: None)
+    Publisher.etas(p, spec, st, jobs)
+    d = {j["id"]: j for j in jobs}
+    for jid in ("t1", "t2"):
+        assert d[jid]["eta_basis"] == e[jid]["eta_basis"]
+        assert d[jid]["eta_utc"][:16] == e[jid]["eta_utc"][:16]
+
+
+def test_a_tune_job_in_preflight_holds_its_stack():
+    views = [{"id": "tu", "kind": "tune", "estimate_h": 6.0, "deps": [], "post_plan_h": 0.0},
+             {"id": "q", "kind": "round", "estimate_h": 10.0, "deps": [], "post_plan_h": 0.0}]
+    jss = {"tu": {"phase": "preflight", "prep": {"started": iso(NOW - 600)}}, "q": {"phase": "queued"}}
+    etas, vs = cs.campaign_etas(views, jss, NOW, stacks={k: {"pool": "p", "teardown": True} for k in ("tu", "q")})
+    assert vs[1].get("slot_after") == "tu"

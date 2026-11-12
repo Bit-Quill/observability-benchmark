@@ -701,11 +701,10 @@ class Publisher:
                       "duration_s": m.get("duration_s"), "attempts": m.get("attempts"), "step": m.get("step")})
         done = sum(1 for v in ust.values() if v["status"] in cstatus.FINAL)
         running = [k for k, v in ust.items() if v["status"] == "running"]
-        st = cstatus._ts(p.get("started"))
-        eta = p.get("eta_at")
-        basis = p.get("eta_basis")
-        if not eta and st and p.get("budget_s") and not c.get("ended"):
-            eta, basis = iso(max(now, st + float(p["budget_s"]))), "part budget from its start (%d s)" % p["budget_s"]
+        eta, basis = p.get("eta_at"), p.get("eta_basis")
+        if p.get("started") and p.get("budget_s") and not c.get("ended"):
+            t, basis = cstatus.part_eta(p.get("started"), p["budget_s"], now)     # never before now
+            eta = iso(t)
         return {k: p.get(k) for k in ("id", "tier", "stack", "account", "conductor_run", "budget_s", "started",
                                        "ended", "exit", "state", "observed_at", "progress", "tests", "halted")} | {
             "stack_run": p.get("stack_run") or p.get("run"), "conductor": c, "unit_status": ust,
@@ -1479,21 +1478,18 @@ class Publisher:
         """ETA of every job with its basis, and the campaign ETA on the critical path (one rule with the engine)."""
         sj = {j["id"]: j for j in spec.get("jobs", [])}
         order = {k: i for i, k in enumerate(sj)}
-        now, views, ms = time.time(), [], {}
+        now, ms = time.time(), {}
         jobs.sort(key=lambda x: order.get(x["id"], 999))     # spec order: dependencies come first
         jss = st.get("jobs") or {}
-        for j in jobs:
-            v = cstatus.job_view(dict(sj.get(j["id"]) or {"id": j["id"], "kind": j.get("kind")}), spec)
-            jsr = jss.get(j["id"]) or {}
-            rv = cstatus.recovery_view(jsr, jsr.get("_recovery"), now)
-            if rv:
-                cstatus.add_recovery(v, jsr, rv, now)
-            views.append(v)
+        views = cstatus.job_views([dict(sj.get(j["id"]) or {"id": j["id"], "kind": j.get("kind")}) for j in jobs],
+                                  spec, jss, now)
+        for j, v in zip(jobs, views):
             try:
                 ms[j["id"]] = self.measured(v, jss.get(j["id"]) or {}, spec)
             except Exception:  # noqa: BLE001  no measured progress: the plan estimate stands
                 ms[j["id"]] = None
-        etas, views = cstatus.campaign_etas(views, jss, now, measured=ms, stacks=self.stack_info(sj, st))
+        etas, views = cstatus.campaign_etas(views, jss, now, measured=ms,
+                                            stacks=cstatus.stack_info(sj.values(), self.bind, st))
         vb = {v["id"]: v for v in views}
         for j in jobs:
             t, basis = etas[j["id"]]
@@ -1509,17 +1505,6 @@ class Publisher:
         cp["eta_utc"] = iso(cp["eta"]) if cp.get("eta") else None
         cp.pop("eta", None)
         return cp
-
-    def stack_info(self, sj, st) -> dict:
-        """campaign_etas() stack info: each job's account pool, whether it deploys a new stack, and its teardown."""
-        out = {}
-        for jid, j in sj.items():
-            sb = (self.bind.get("stacks") or {}).get(j.get("stack")) or {}
-            run = sb.get("run_id")
-            up = bool(run and run in (st.get("stacks") or {}) and not st["stacks"][run].get("down"))
-            out[jid] = {"pool": sb.get("account"), "new": not sb.get("existing") and not up,
-                        "teardown": bool(j.get("teardown", True))}
-        return out
 
     # ---------------------------------------------------------------- per-test start and end (status.round_schedule)
     TYPICAL_EVERY_S = 3600

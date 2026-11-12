@@ -9,9 +9,9 @@ function frac(j: Doc) {
   return null;
 }
 
-export function Gantt({ jobs, now, onPick, onReport, reportable, reportStatus, stopped }: {
+export function Gantt({ jobs, now, onPick, onReport, reportable, reportStatus, stopped, path }: {
   jobs: Doc[]; now: number; onPick: (s: Sel) => void; onReport?: (j: Doc, p: Doc) => void;
-  reportable?: (j: Doc, p: Doc) => boolean; reportStatus?: Doc | null; stopped: string[] }) {
+  reportable?: (j: Doc, p: Doc) => boolean; reportStatus?: Doc | null; stopped: string[]; path: string[] }) {
   const t = (v: any) => toDate(v)?.getTime();
   const starts = jobs.flatMap((j) => [...(j.history || []).map((h: Doc) => t(h.t)!), ...((j.parts || []) as Doc[]).map((p) => t(p.started))]).filter(Boolean) as number[];
   const etas = jobs.flatMap((j) => [t(j.eta_utc), ...((j.parts || []) as Doc[]).map((p) => t(p.eta_at))]).filter(Boolean) as number[];
@@ -19,17 +19,7 @@ export function Gantt({ jobs, now, onPick, onReport, reportable, reportStatus, s
   const t1 = Math.max(now + 3600_000, ...etas);
   const x = (v: number) => `${(100 * (v - t0)) / (t1 - t0)}%`;
   const w = (a: number, b: number) => `${Math.max(0.15, (100 * (b - a)) / (t1 - t0))}%`;
-  const latest = jobs.reduce((m: Doc | null, j) => (t(j.eta_utc) && (!m || t(j.eta_utc)! > t(m.eta_utc)!) ? j : m), null);
-  const crit = new Set<string>();
-  const byId = Object.fromEntries(jobs.map((j) => [j.id, j]));
-  const walk = (id: string) => {
-    if (crit.has(id) || !byId[id]) return;
-    crit.add(id);
-    let best: Doc | null = null;
-    for (const d of byId[id].needs || []) if (byId[d] && (!best || (t(byId[d].eta_utc) || 0) > (t(best.eta_utc) || 0))) best = byId[d];
-    if (best) walk(best.id);
-  };
-  if (latest) walk(latest.id);
+  const crit = new Set<string>(path);     // the critical path as the publisher computed it (campaign_eta.path)
   return (
     <div className="gantt">
       {jobs.flatMap((j): Doc[] => [j, ...((j.parts || []) as Doc[]).map((p): Doc => ({ ...j, _part: p }))]).map((j: Doc) => {
