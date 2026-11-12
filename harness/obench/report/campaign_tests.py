@@ -130,12 +130,21 @@ def purpose_rows(root: str) -> dict:
     """docs/test-purpose.md section 1: {id: {what, why, pass}}."""
     out = {}
     try:
-        text = open(os.path.join(root, "docs", "test-purpose.md"), encoding="utf-8").read()
+        with open(os.path.join(root, "docs", "test-purpose.md"), encoding="utf-8") as f:
+            text = f.read()
     except OSError:
         return out
+    sec = None
     for ln in text.splitlines():
-        c = [x.strip() for x in ln.strip().strip("|").split("|")]
-        if len(c) == 4 and re.match(r"^(TC-[A-Z]+-\d+|COMPAT|SAT-PROBE)$", c[0]):
+        if ln.startswith("## "):
+            sec = ln[3:5]
+            continue
+        if sec != "1." or not ln.startswith("| ") or ln.startswith("| ID") or ln.startswith("|---"):
+            continue
+        # the rule of tools/workloads_appendix.test_purpose_rows: cells split on unescaped pipes, every row of
+        # section 1 (ids with a letter suffix too, e.g. TC-CON-03S); an escaped pipe is shown as a pipe
+        c = [x.strip().replace("\\|", "|") for x in re.split(r"(?<!\\)\|", ln.strip().strip("|"))]
+        if len(c) >= 4:
             out[c[0]] = {"what": c[1], "why": c[2], "pass": c[3]}
     return out
 
