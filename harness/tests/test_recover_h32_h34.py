@@ -3,12 +3,10 @@
 conductor and its unit processes raise their open-file limit. H-34: G-06 judges the CPU of the unit's own clients,
 and a request that waited in the driver's thread pool behind requests waiting for an in-flight slot counts as
 system backpressure, not driver lag. All values are synthetic."""
-import json
 import os
 import resource
 import subprocess
 import sys
-import threading
 import time
 from types import SimpleNamespace
 
