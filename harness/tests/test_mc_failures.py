@@ -4,6 +4,7 @@ passed, the sweep step reached, a filtered log tail and the run that superseded 
 values only (no run figures, stack names or account ids)."""
 import json
 
+from obench.mc import failures as F
 from obench.mc import publish as P
 
 import test_mc_postplan as PP
@@ -108,7 +109,7 @@ def test_denylist_catches_host_names_inside_file_names():
 def test_size_cap_drops_log_tails_first(tmp_path, monkeypatch):
     pub, st, results, stacks = build(tmp_path)
     full = pub.failures_doc(st, results, stacks)
-    monkeypatch.setattr(P, "FAILURES_CAP", len(json.dumps(full)) - 10)
+    monkeypatch.setattr(F, "FAILURES_CAP", len(json.dumps(full)) - 10)
     doc = pub.failures_doc(st, results, stacks)
     assert any(r.get("log_tail_dropped") for r in doc["records"]) and len(doc["records"]) == len(full["records"])
 
