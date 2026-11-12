@@ -22,6 +22,10 @@ records an event. A failed unit is never relabelled: the conductor keeps every a
 Guards (every poll, per stack with hosts): AZ ID of every instance and of the domain subnet, instance types,
 ClickHouse tag, OS-OPT ServiceSoftwareOptions (CurrentVersion equal to the campaign's pinned version; an update
 that is available with an automated date inside the job window halts that job's scoring).
+
+Code tree: the engine hashes the code tree it ships to the clients (bindings `src`) with that tree's own
+tools/treehash.py, the rule the client hosts run, so `src` must contain tools/ (deploy/oneclick.py ships the files of
+`git ls-files`, which include it); without it the engine stops at start.
 """
 from __future__ import annotations
 
