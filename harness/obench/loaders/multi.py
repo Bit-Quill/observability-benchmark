@@ -148,7 +148,6 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
     db = names(env)["ch_database"]
     lock = threading.Lock()
     abort = threading.Event()
-    prog = open(os.path.join(out, "inserts.jsonl"), "a", buffering=1)
     ins = insert_settings(env)
 
     def one(k_job):
@@ -200,9 +199,9 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
         with lock:
             prog.write(json.dumps(rec) + "\n")
         return rec
-    with ThreadPoolExecutor(max_workers=max(1, conc)) as ex:
+    with open(os.path.join(out, "inserts.jsonl"), "a", buffering=1) as prog, \
+            ThreadPoolExecutor(max_workers=max(1, conc)) as ex:
         res = list(ex.map(one, list(enumerate(jobs))))
-    prog.close()
     return res
 
 
