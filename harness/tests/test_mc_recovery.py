@@ -109,7 +109,6 @@ def test_half_written_engine_files_keep_the_last_good_snapshot(tmp_path):
 
 def test_recovery_file_attaches_to_its_job_and_bad_files_are_ignored(tmp_path):
     p = _pub(tmp_path)
-    p.secondary = lambda: {}
     (tmp_path / "state.json").write_text(json.dumps({"jobs": {"t1": _job(), "t2": {"phase": "queued"}}}))
     (tmp_path / "status.json").write_text("{}")
     (tmp_path / "overlays" / "recovery").mkdir(parents=True)
@@ -189,9 +188,6 @@ def test_overlay_files_that_are_missing_or_corrupt_change_nothing(tmp_path):
     (tmp_path / "overlays" / "h30").mkdir(parents=True)
     (tmp_path / "overlays" / "h30" / "c1.json").write_text("{not json")
     assert p.rederived("c1-run", "r1-TC-AA-01-os") is None
-    (tmp_path / "overlays" / "postplans").mkdir(parents=True)
-    (tmp_path / "overlays" / "postplans" / "c1.json").write_text("[]")
-    assert p.secondary() == {}
     (tmp_path / "overlays" / "recovery").mkdir(parents=True)
     (tmp_path / "overlays" / "recovery" / "c1.json").write_text("")
     assert p.recovery() == {}

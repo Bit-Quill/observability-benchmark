@@ -162,29 +162,6 @@ def add_recovery(view, js, rv, now):
     return view
 
 
-SECONDARY_ENDED = ("done", "failed", "missed", "skipped")
-
-
-def add_secondary(view, x, sec, now):
-    """D-84: a second post-plan that a separate job runs on the round's stack after the engine's post-plan. Not
-    started yet: its estimate is added to the job's post-plan time. Running: the job ends when it ends (its start +
-    estimate, never before now); the engine's archive and teardown follow as before. Ended: nothing is added."""
-    h = float((sec or {}).get("estimate_h") or 2.0)
-    stage = (x or {}).get("stage") or "wait"
-    rule = (sec or {}).get("rule") or "secondary"
-    if stage in SECONDARY_ENDED:
-        return view
-    view["secondary_rule"] = rule
-    if stage == "wait":
-        view["post_plan_h"] = float(view.get("post_plan_h") or 0.0) + h
-        view["secondary_h"] = h
-        return view
-    t0 = _ts((x or {}).get("leased")) or now
-    view["fixed_eta"] = (max(now, t0 + h * 3600), "%s secondary post-plan running since %s: + %s estimate" % (
-        rule, _fmt(t0)[0], _h(h * 3600)))
-    return view
-
-
 def load_projection(view, now, os_left, os_rate, ch_rows=0, ch_rate=0):
     """Measured projection of a job whose current unit is the bulk load: OpenSearch rows left at the measured rate,
     then the ClickHouse load (the load is exclusive, OpenSearch first), then the post-load share of the estimate."""
@@ -209,8 +186,6 @@ def eta(view, js, now, dep_etas, measured=None, slot=None):
     est = view["estimate_h"] * 3600
     post = view["post_plan_h"] * 3600
     post_txt = (", + %s post-plan" % _h(post)) if post else ""
-    if view.get("secondary_h") and post:
-        post_txt += " (incl. %s %s secondary)" % (_h(view["secondary_h"] * 3600), view.get("secondary_rule"))
     if ph == "done":
         return _ts(js.get("ended")) or now, "finished"
     if view.get("fixed_eta") and (ph in ("running", "archiving") or view.get("recovering")):
@@ -231,18 +206,15 @@ def eta(view, js, now, dep_etas, measured=None, slot=None):
         pst = _ts((js.get("post") or {}).get("started"))
         if pst and not (js.get("post") or {}).get("ended") and post:
             # the job's post-plan runs now: its conductor's units are the post-plan's, so its progress is measured
-            # from the post-plan's start, and only what follows it (a secondary post-plan) is added
-            sec = float(view.get("secondary_h") or 0.0) * 3600
-            pp = max(0.0, post - sec)
-            t, basis = pst + pp, "post-plan estimate from its start (%s + %s)" % (_fmt(pst)[0], _h(pp))
+            # from the post-plan's start
+            t, basis = pst + post, "post-plan estimate from its start (%s + %s)" % (_fmt(pst)[0], _h(post))
             n, d = c.get("units") or 0, c.get("units_done") or 0
             if n and d and d / n >= 0.5:
                 el = now - pst
                 proj = now + max(0.0, el / (d / n) - el)
                 # half the post-plan's units are done: the measured projection replaces the estimate
                 t, basis = proj, "post-plan measured: %d of %d units done in %s, extrapolated" % (d, n, _h(el))
-            t = max(t, now)
-            return t + sec, basis + ((", + %s %s secondary" % (_h(sec), view.get("secondary_rule"))) if sec else "")
+            return max(t, now), basis
         base = start + est
         t, basis = base, "plan estimate from run start (%s + %s)" % (_fmt(start)[0], _h(est))
         n, d = c.get("units") or 0, c.get("units_done") or 0

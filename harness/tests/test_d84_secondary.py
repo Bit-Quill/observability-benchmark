@@ -238,34 +238,3 @@ def test_report_shows_the_2_s_primary_result_with_its_floor_and_the_10_s_seconda
     assert "not the scored primary" in html and "floor set by L4" in html and "L4: 5300 / 5310 (3)" in html
     assert any(k == "D-84" and "not scored" in v for k, v in NOTES)
     assert mmix.section([], table) is None
-
-
-# ---------------------------------------------------------------- Mission Control
-def test_mission_control_eta_and_runs_include_the_secondary_post_plan():
-    from obench.campaign import status as cs
-    from obench.mc.publish import Publisher
-    now = 1_800_000_000.0
-    sec = {"rule": "D-84", "plan": "plans/mmix-secondary.yaml", "estimate_h": 2.0, "kinds": ["round", "repro"]}
-    base = {"id": "t0-r1", "kind": "round", "estimate_h": 10.0, "deps": [], "post_plan_h": 5.5}
-    js = {"phase": "running", "run_started": cs.iso(now - 3600) if hasattr(cs, "iso") else
-          __import__("time").strftime("%Y-%m-%dT%H:%M:%SZ", __import__("time").gmtime(now - 3600))}
-    # not started: + 2 h on the post-plan
-    v = cs.add_secondary(dict(base), None, sec, now)
-    t, basis = cs.eta(v, js, now, {})
-    t0, _ = cs.eta(dict(base), js, now, {})
-    assert v["post_plan_h"] == 7.5 and t - t0 == 2 * 3600 and "incl. 2.0 h D-84 secondary" in basis
-    # running (stack leased 30 min ago): the job ends 2 h after the lease, whatever the plan estimate says
-    lt = __import__("time").strftime("%Y-%m-%dT%H:%M:%SZ", __import__("time").gmtime(now - 1800))
-    v = cs.add_secondary(dict(base), {"stage": "run", "leased": lt}, sec, now)
-    t, basis = cs.eta(v, dict(js, phase="archiving"), now, {})
-    assert t == now - 1800 + 7200 and basis.startswith("D-84 secondary post-plan running since")
-    # ended: nothing added
-    assert cs.add_secondary(dict(base), {"stage": "done"}, sec, now) == base
-    # the run list shows the secondary run after the engine's post-plan, and it is the current one while it runs
-    jst = {"conductor_run": "x-tp", "main_conductor_run": "x", "post": {"run": "x-tp", "plan": "plans/throughput.yaml"},
-           "_secondary": dict(sec, stage="run", run="x-mm10")}
-    cr = Publisher.job_cruns("t0-r1", jst, {})
-    assert [c[0] for c in cr] == ["x", "x-tp", "x-mm10"] and cr[2][2]["current"] and not cr[1][2]["current"]
-    assert "secondary post-plan mmix-secondary.yaml (D-84)" == cr[2][1]
-    jst["_secondary"]["stage"] = "wait"
-    assert [c[0] for c in Publisher.job_cruns("t0-r1", jst, {})] == ["x", "x-tp"]
