@@ -73,3 +73,31 @@ def test_executor_type_sets_come_from_one_table():
     assert readings.WINDOW_SHIFT_TYPES == {"sweep", "hold", "peak", "dashboard"}
     assert explain.SERIAL_LIKE == {"first_run": "serial", "aa": "serial", "cold": "serial", "window": "serial",
                                    "limits": "serial", "scaling": "serial"}
+
+
+def test_one_query_selector_and_one_reader_of_the_document_tables():
+    """catalog.resolve_selector serves the harness (strict), Mission Control explain (lenient) and the appendix tool;
+    obench.repodocs reads test-purpose.md for both the campaign report and the appendix tool."""
+    import os
+
+    from obench import catalog, repodocs
+    from obench.mc import explain as mx
+    from obench.report import campaign_tests
+    ids = ["S1", "S2", "A1", "QA1"]
+    sets = {"two": ["S2", "set:one"], "one": "A1"}
+    mixes = {"M": {"weights": {"S1": 1, "QA1": 2}}}
+    suite = lambda s: [k for k in ids if k[0] == s]          # noqa: E731
+    assert catalog.resolve_selector(["set:two", "suite:S", "mix:M", "X9"], ids, suite, sets, mixes) == \
+        ["S2", "A1", "S1", "QA1", "X9"]
+    assert catalog.resolve_selector(None, ids, suite, sets, mixes) == []
+    with pytest.raises(KeyError):
+        catalog.resolve_selector("set:nope", ids, suite, sets, mixes)
+    with pytest.raises(KeyError):
+        catalog.resolve_selector("mix:nope", ids, suite, sets, mixes)
+    assert mx.resolve(["set:nope", "mix:nope", "all"], ids, {"query_sets": sets}, {"mixes": mixes}) == ids
+    assert mx.resolve("", ids, {}, {}) == [] and mx.resolve("set:two", ids, {"query_sets": sets}, {}) == ["S2", "A1"]
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    tests, gates = repodocs.test_purpose(root)
+    assert "TC-SER-01" in tests and "G-06" in gates
+    assert set(campaign_tests.purpose_rows(root)) == set(tests)
+    assert repodocs.test_plan_gates(root)["G-06"]["name"] and repodocs.decisions(root)["D-77"]["date"]

@@ -36,6 +36,10 @@ import time
 import yaml
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(ROOT, "harness"))      # the harness modules of this tree; no install needed
+from obench import repodocs  # noqa: E402
+from obench.catalog import resolve_selector  # noqa: E402
+from obench.plan import read_doc  # noqa: E402
 WORKLOADS = os.path.join(ROOT, "docs", "workloads.md")
 APPENDIX = os.path.join(ROOT, "docs", "workloads-appendix.md")
 BEGIN = "<!-- BEGIN GENERATED APPENDIX -->"
@@ -90,22 +94,8 @@ def catalog():
 
 
 def plan(name):
-    p = load_yaml(os.path.join(ROOT, "plans", name))
-    if p.get("extends"):
-        base = plan(p["extends"])
-        tests = base["tests"]
-        if p.get("keep_tests"):
-            keep = list(p["keep_tests"])
-            tests = [t for t in tests if t["id"] in keep]
-        if p.get("drop_tests"):
-            tests = [t for t in tests if t["id"] not in p["drop_tests"]]
-        merged = dict(base)
-        merged.update({k: v for k, v in p.items() if k not in ("tests", "extends")})
-        merged["defaults"] = dict(base.get("defaults") or {}, **(p.get("defaults") or {}))
-        merged["tests"] = tests
-        merged["_extends"] = p["extends"]
-        return merged
-    return p
+    """A plan with its `extends` chain resolved by the harness's reader (obench.plan.read_doc)."""
+    return read_doc(os.path.join(ROOT, "plans", name))
 
 
 # ------------------------------------------------------------------------------------------------- renderer
@@ -241,26 +231,11 @@ def text_hash(q):
 
 # ------------------------------------------------------------------------------------------------- selection
 def resolve(spec, qs, plan_doc, mixes):
-    """Expand a plan `queries` selector to catalog ids (same rules as the harness)."""
-    if spec is None:
-        return []
-    out = []
-    for it in spec if isinstance(spec, list) else [spec]:
-        it = str(it)
-        if it == "all":   # catalog order: files sorted by name, queries in file order
-            ids = [k for f in sorted(x[0] for x in SUITE_FILES) for k, v in qs.items() if v["_file"] == f]
-        elif it.startswith("suite:"):
-            ids = [k for k in qs if k[0] == it.split(":", 1)[1]]
-        elif it.startswith("set:"):
-            ids = resolve(plan_doc["query_sets"][it.split(":", 1)[1]], qs, plan_doc, mixes)
-        elif it.startswith("mix:"):
-            ids = list(mixes["mixes"][it.split(":", 1)[1]]["weights"])
-        else:
-            ids = [it]
-        for i in ids:
-            if i not in out:
-                out.append(i)
-    return out
+    """Expand a plan `queries` selector to catalog ids (the harness's obench.catalog.resolve_selector); `all` is the
+    catalog order: files sorted by name, queries in file order."""
+    every = [k for f in sorted(x[0] for x in SUITE_FILES) for k, v in qs.items() if v["_file"] == f]
+    return resolve_selector(spec, every, lambda s: [k for k in qs if k[0] == s], plan_doc.get("query_sets") or {},
+                            mixes.get("mixes") or {})
 
 
 def test_queries(t, qs, plan_doc, mixes):
@@ -1283,36 +1258,12 @@ def hygiene(texts):
 
 def test_plan_rows():
     """Section 7 of docs/test-plan.md: ID | Test | Procedure (summary) | Primary metrics | Tier."""
-    out, on = {}, False
-    for ln in read(os.path.join(ROOT, "docs", "test-plan.md")).splitlines():
-        if ln.startswith("## "):
-            on = ln.startswith("## 7.")
-            continue
-        if on and ln.startswith("| ") and not ln.startswith("| ID"):
-            c = [x.strip() for x in re.split(r"(?<!\\)\|", ln.strip().strip("|"))]
-            if len(c) >= 5 and re.match(r"^[A-Z]", c[0]):
-                out[c[0]] = {"test": c[1], "procedure": c[2], "metrics": c[3], "tier": c[4]}
-    return out
-
-
-GATE_ID = re.compile(r"\bG-\d{2}\b")
+    return repodocs.test_plan_tests(ROOT)
 
 
 def test_purpose_rows():
     """docs/test-purpose.md: section 1 (ID | What it does | Why it's needed | Pass) and section 2 (Gate | Meaning)."""
-    tests, gates, sec = {}, {}, None
-    for ln in read(os.path.join(ROOT, "docs", "test-purpose.md")).splitlines():
-        if ln.startswith("## "):
-            sec = ln[3:5]
-            continue
-        if not ln.startswith("| ") or ln.startswith("| ID") or ln.startswith("| Gate") or ln.startswith("|---"):
-            continue
-        c = [x.strip() for x in re.split(r"(?<!\\)\|", ln.strip().strip("|"))]
-        if sec == "1." and len(c) >= 4:
-            tests[c[0]] = {"what": c[1], "why": c[2], "pass": c[3], "pass_gates": sorted(set(GATE_ID.findall(c[3])))}
-        elif sec == "2." and len(c) >= 2:
-            gates[c[0]] = c[1]
-    return tests, gates
+    return repodocs.test_purpose(ROOT)
 
 
 def main(argv=None):

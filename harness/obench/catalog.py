@@ -91,33 +91,54 @@ class Catalog:
                 self.alerts["templates"][k] = [q for q in v if q not in bad]
 
     def _resolve(self, spec, query_sets: dict | None = None) -> list:
-        if spec is None:
-            return []
+        return resolve_selector(spec, self.ids(), self.ids, query_sets, self.mixes,
+                                group_ids=lambda g: [q for q, v in self.queries.items() if v.group == g],
+                                check=self.get)
+
+
+def resolve_selector(spec, all_ids, suite_ids, query_sets, mixes, *, group_ids=None, check=None,
+                     lenient: bool = False) -> list:
+    """Expand a plan `queries` selector to query ids, in order and without repeats: 'all' (`all_ids`), 'suite:<s>'
+    (suite_ids(s)), 'set:<name>' (query_sets[name], expanded the same way), 'mix:<name>' (the ids weighted in
+    mixes[name]), 'group:<g>' (group_ids(g), when given; otherwise an id), an id (passed to `check` when given), or a
+    list of these. A set or mix that is not defined raises KeyError, or gives no ids with `lenient` (which also reads
+    an empty selector as none). The harness (Catalog.resolve), Mission Control explain and tools/workloads_appendix
+    all expand selectors here."""
+    if lenient:
+        items = spec if isinstance(spec, list) else [spec] if spec else []
+    elif spec is None:
+        return []
+    else:
         items = spec if isinstance(spec, list) else [spec]
-        out = []
-        for it in items:
-            it = str(it)
-            if it == "all":
-                ids = self.ids()
-            elif it.startswith("suite:"):
-                ids = self.ids(it.split(":", 1)[1])
-            elif it.startswith("set:"):
-                name = it.split(":", 1)[1]
-                if not query_sets or name not in query_sets:
+    out = []
+    for it in items:
+        it = str(it)
+        if it == "all":
+            ids = list(all_ids)
+        elif it.startswith("suite:"):
+            ids = suite_ids(it.split(":", 1)[1])
+        elif it.startswith("set:"):
+            name = it.split(":", 1)[1]
+            if not query_sets or name not in query_sets:
+                if not lenient:
                     raise KeyError("query set %r is not defined in the plan" % name)
-                ids = self._resolve(query_sets[name], query_sets)
-            elif it.startswith("mix:"):
-                ids = list(self.mixes[it.split(":", 1)[1]]["weights"])
-            elif it.startswith("group:"):
-                g = it.split(":", 1)[1]
-                ids = [q for q, v in self.queries.items() if v.group == g]
+                ids = []
             else:
-                self.get(it)
-                ids = [it]
-            for i in ids:
-                if i not in out:
-                    out.append(i)
-        return out
+                ids = resolve_selector(query_sets[name], all_ids, suite_ids, query_sets, mixes, group_ids=group_ids,
+                                       check=check, lenient=lenient)
+        elif it.startswith("mix:"):
+            name = it.split(":", 1)[1]
+            ids = list(((mixes or {}).get(name) or {}).get("weights") or {}) if lenient else list(mixes[name]["weights"])
+        elif group_ids is not None and it.startswith("group:"):
+            ids = group_ids(it.split(":", 1)[1])
+        else:
+            if check is not None:
+                check(it)
+            ids = [it]
+        for i in ids:
+            if i not in out:
+                out.append(i)
+    return out
 
 
 def _hash_files(paths):

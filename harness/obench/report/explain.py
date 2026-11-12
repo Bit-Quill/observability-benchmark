@@ -29,6 +29,8 @@ import sys
 import tempfile
 from html import escape
 
+from .. import repodocs
+
 NAME = {"os": "OS-OPT", "ch": "CH", "both": "both"}
 SEP = "|"
 KIND = {"group": "Group", "suite": "Suite", "test": "Test", "query": "Query", "mix": "Mix", "gate": "Gate",
@@ -83,41 +85,14 @@ def _md_plain(s):
     return re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", s)
 
 
-def _cells(ln):
-    return [x.strip() for x in re.split(r"(?<!\\)\|", ln.strip().strip("|"))]
-
-
 def decisions(root) -> dict:
-    out = {}
-    try:
-        text = open(os.path.join(root, "docs", "decisions.md"), encoding="utf-8").read()
-    except OSError:
-        return out
-    for ln in text.splitlines():
-        if ln.startswith("| D-"):
-            c = _cells(ln)
-            if len(c) >= 5:
-                out[c[0]] = {"date": c[1], "decision": c[2], "alternatives": c[3], "reason": c[4]}
-    return out
+    """docs/decisions.md decision rows (obench.repodocs)."""
+    return repodocs.decisions(root)
 
 
 def gate_rows(root) -> dict:
-    """docs/test-plan.md section 11: {G-xx: {name, threshold, evidence}}."""
-    out, on = {}, False
-    try:
-        text = open(os.path.join(root, "docs", "test-plan.md"), encoding="utf-8").read()
-    except OSError:
-        return out
-    for ln in text.splitlines():
-        if ln.startswith("## "):
-            on = ln.startswith("## 11.")
-            continue
-        if on and ln.startswith("| G-"):
-            c = _cells(ln)
-            m = re.match(r"^(G-\d{2})\s*(.*)$", c[0])
-            if m and len(c) >= 3:
-                out[m.group(1)] = {"name": m.group(2), "threshold": c[1], "evidence": c[2]}
-    return out
+    """docs/test-plan.md section 11: {G-xx: {name, threshold, evidence}} (obench.repodocs)."""
+    return repodocs.test_plan_gates(root)
 
 
 @functools.lru_cache(maxsize=2)

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+from ..catalog import resolve_selector
 from ..drivers import types_with
 
 REQUEST = {
@@ -139,22 +140,10 @@ def catalog_ids(src: Path) -> tuple:
 
 
 def resolve(spec, ids, plan_doc, mixes) -> list:
-    """A plan `queries` selector as catalog ids (all, suite:<x>, set:<name>, mix:<name>, explicit ids)."""
-    out = []
-    for it in (spec if isinstance(spec, list) else [spec] if spec else []):
-        it = str(it)
-        if it == "all":
-            got = list(ids)
-        elif it.startswith("suite:"):
-            got = [k for k in ids if k[0] == it.split(":", 1)[1]]
-        elif it.startswith("set:"):
-            got = resolve((plan_doc.get("query_sets") or {}).get(it.split(":", 1)[1]), ids, plan_doc, mixes)
-        elif it.startswith("mix:"):
-            got = list(((mixes.get("mixes") or {}).get(it.split(":", 1)[1]) or {}).get("weights") or {})
-        else:
-            got = [it]
-        out += [x for x in got if x not in out]
-    return out
+    """A plan `queries` selector as catalog ids (all, suite:<x>, set:<name>, mix:<name>, explicit ids); an undefined
+    set or mix gives none (catalog.resolve_selector, lenient)."""
+    return resolve_selector(spec, ids, lambda s: [k for k in ids if k[0] == s], plan_doc.get("query_sets") or {},
+                            mixes.get("mixes") or {}, lenient=True)
 
 
 def campaign_plans(src: Path, plans: list) -> list:
