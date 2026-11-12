@@ -364,7 +364,7 @@ def _launch(eng, job, js, lg, st, env, part, p):
             "$PY -m obench.campaign.dropattempt --env ~/run/env-run.json --run-id $CR --round 1 "
             "--out ~/runs/$CR.dropped.json >> ~/runs/$CR.log 2>&1\n(exit $RC)" % (
                 cr, job.plan, part["tier"], ",".join(part["tests"]), extra))
-    from .engine import RUN_WRAPPER
+    from .scripts import RUN_WRAPPER
     name = "quick-%d" % n
     sp = eng.home / "stacks" / st["run"] / ("run-%s.sh" % name)
     sp.parent.mkdir(parents=True, exist_ok=True)
