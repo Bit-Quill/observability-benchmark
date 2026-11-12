@@ -20,6 +20,27 @@ def cands():
     return tuning.load_candidates(str(CANDS))
 
 
+EXTRA = {"os": {"id": "os-sort-kind", "kind": "layout", "reason": "test only: a second layout candidate",
+                "doc": "index.sort.field / index.sort.order",
+                "settings": {"index_settings": {"spans": {"index.sort.field": ["service_name", "span_kind", "timestamp"],
+                                                          "index.sort.order": ["asc", "asc", "desc"]}}}},
+         "ch": {"id": "ch-order-kind", "kind": "layout", "reason": "test only: a second layout candidate",
+                "doc": "MergeTree ORDER BY",
+                "settings": {"ddl": {"spans": {"order_by": "ServiceName, SpanKind, toDateTime(Timestamp)"}}}}}
+
+
+def cands_two_layouts(tmp_path):
+    """The repo candidates plus one more layout candidate per system at slot 2, so the selection rule can be tested
+    between two layouts (storage limit, tie-break) beside the load candidate."""
+    doc = yaml.safe_load(CANDS.read_text())
+    for s in ("os", "ch"):
+        doc["systems"][s].insert(2, EXTRA[s])
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    p = tmp_path / "two-layouts.yaml"
+    p.write_text(yaml.safe_dump(doc))
+    return tuning.load_candidates(str(p))
+
+
 # ------------------------------------------------------------------ candidates file
 def test_repo_candidates_load_with_equal_effort():
     c = cands()
@@ -99,10 +120,10 @@ def test_ch_candidate_ddl_applied():
     sql = ch_insert.local_ddl("d", "logs", _env({"ch": order}))
     assert "ORDER BY (ServiceName, SeverityNumber, toDateTime(Timestamp), Timestamp)" in sql
     assert sql.count("ORDER BY") == 1 and "d.otel_logs_local" in sql
-    skip = tuning.slot(c, ids.index("ch-skip"))["ch"]
-    sp = ch_insert.local_ddl("d", "spans", _env({"ch": skip}))
-    assert "INDEX idx_duration Duration TYPE minmax GRANULARITY 1,\n    INDEX idx_span_id SpanId" in sp
-    assert "INDEX idx_http_route HttpRoute TYPE bloom_filter(0.01) GRANULARITY 1\n)\nENGINE" in sp
+    add = {"ddl": {"spans": {"add_indexes": ["INDEX idx_http_route HttpRoute TYPE set(100) GRANULARITY 1"]}}}
+    sp = ch_insert.local_ddl("d", "spans", _env({"ch": add}))
+    assert "INDEX idx_duration Duration TYPE minmax GRANULARITY 1,\n    INDEX idx_http_route HttpRoute" in sp
+    assert "INDEX idx_http_route HttpRoute TYPE set(100) GRANULARITY 1\n)\nENGINE" in sp
     ts = tuning.ch_apply_ddl(ch_insert.local_ddl("d", "logs"), {"tuning": {"ch": {"ddl": {"logs": {
         "table_settings": {"min_bytes_for_wide_part": 0}}}}}}, "logs")
     assert "SETTINGS index_granularity = 8192, min_bytes_for_wide_part = 0" in ts
@@ -141,7 +162,7 @@ def test_metrics_reads_trial(tmp_path):
 
 # ------------------------------------------------------------------ the selection rule
 def _trials(tmp_path, per_slot):
-    c = cands()
+    c = cands_two_layouts(tmp_path)
     out = []
     for k, kw in enumerate(per_slot):
         sl = tuning.slot(c, k)
@@ -227,7 +248,7 @@ def test_tune_job_runs_trials_and_freezes_selection(eng, tmp_path):  # noqa: F81
     sh = (eng.home / "stacks" / "ra" / "run-tune-t0.sh").read_text()
     assert "plans/T1-trial.yaml" in sh and "--run-id ra-tune-t0" in sh
     eng.step(t)                                   # running (state file present, process alive)
-    for k, kw in enumerate([BASE, {"p50": {"Q1": 8, "Q2": 16, "Q3": 32}}, BASE, BASE]):
+    for k, kw in enumerate([BASE, {"p50": {"Q1": 8, "Q2": 16, "Q3": 32}}, BASE]):
         rd = _run_dir(tmp_path, "e%d" % k, **kw)
         met = json.dumps({s: tuning.metrics(rd, s) for s in ("os", "ch")})
         eng.remote = {"runs/ra-tune-t%d.done" % k: "EXIT=0\n---\n%s\n---\n" % json.dumps(
@@ -235,7 +256,7 @@ def test_tune_job_runs_trials_and_freezes_selection(eng, tmp_path):  # noqa: F81
         eng.step(t)
         if k == 0:                                # slot 0 finished, slot 1 started
             upd = [x for x in eng.ssh_log if "env-run.json" in x and "tuning" in x][-1]
-            assert '"ch": {}' in upd and "bloom_filter_enabled" in upd       # refused CH slot runs the baseline
+            assert '"ch": {}' in upd and "severity_number" in upd            # refused CH slot runs the baseline
     assert js["phase"] == "archiving"
     sel = eng.state["tuned"]["tune"]
     assert sel["systems"]["os"]["layout"] == c["systems"]["os"][1]["id"]
@@ -253,7 +274,7 @@ def test_tune_job_runs_trials_and_freezes_selection(eng, tmp_path):  # noqa: F81
         eng.step(j)
     assert eng.state["jobs"]["t1-r1"]["phase"] == "running"
     upd = [x for x in eng.ssh_log if "env-run.json" in x and "tuning" in x][-1]
-    assert "bloom_filter_enabled" in upd
+    assert "severity_number" in upd
     rec = eng.state["jobs"]["t1-r1"]["record"]
     assert rec["tuning_selection"]["from"] == "tune" and rec["tuning"]["os"]
 
