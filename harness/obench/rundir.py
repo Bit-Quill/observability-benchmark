@@ -67,6 +67,7 @@ def read_jsonl(path: str) -> list:
     return util.read_jsonl(path, missing_only=True)
 
 
+STATE_LOCK = util.STATE_LOCK
 _STATE_LOCKS = {}                  # state.lock path -> [RLock, depth, open file]: re-entrant within a process
 _STATE_LOCKS_GUARD = threading.Lock()
 
@@ -92,7 +93,7 @@ class RunDir:
         """Exclusive lock on the run's state (an fcntl lock on state.lock), taken by every state write of the
         conductor and around `obench rerun`'s read-modify-write. Re-entrant within one process."""
         import fcntl
-        p = self.p("state.lock")
+        p = self.p(STATE_LOCK)
         with _STATE_LOCKS_GUARD:
             ent = _STATE_LOCKS.setdefault(p, [threading.RLock(), 0, None])
         with ent[0]:

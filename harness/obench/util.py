@@ -10,6 +10,7 @@ import math
 import time
 
 ISO_FMT = "%Y-%m-%dT%H:%M:%SZ"
+STATE_LOCK = "state.lock"     # a run folder's state lock file (rundir): no run data, so never archived
 
 
 def iso(t=None) -> str:

@@ -23,7 +23,7 @@ from .context import dataset, targets_for
 from .report import chlayout
 from .drivers import get as get_executor
 from .drivers.common import UnitCtx
-from .rundir import RunDir, Requests, now_iso, read_json, write_json
+from .rundir import STATE_LOCK, RunDir, Requests, now_iso, read_json, write_json
 from .select import Selection, build_steps, client_for
 from .unitlive import LiveWriter, UnitLive
 from .util import iso, sha256_file as _sha
@@ -379,6 +379,8 @@ class Conductor:
                 if f.endswith(".tmp") or f == "ARCHIVE-CHECK.json":
                     continue
                 rel = os.path.relpath(p, self.run.path)
+                if rel == STATE_LOCK:
+                    continue
                 n, sha = cached_digest(p, rel, self.digests, prev)
                 files.append({"path": rel, "bytes": n, "sha256": sha})
         argv = [a.format(run_dir=self.run.path, run_id=self.run.id) for a in shlex.split(cmd)]

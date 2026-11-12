@@ -194,6 +194,8 @@ def test_archive_hook(tmp_path):
     assert res["state"] == "archived"
     chk = read_json(os.path.join(runs, "arc", "ARCHIVE-CHECK.json"))
     assert chk["ok"] and chk["files"] and all(len(f["sha256"]) == 64 for f in chk["files"])
+    assert os.path.exists(os.path.join(runs, "arc", "state.lock"))             # the lock is no run data
+    assert "state.lock" not in {f["path"] for f in chk["files"]}
     from obench.report.model import RunModel
     m = RunModel(os.path.join(runs, "arc"))
     assert {g["gate"]: g["status"] for g in m.gates("r1-TC-SER-02-os")}["G-09"] == "pass"

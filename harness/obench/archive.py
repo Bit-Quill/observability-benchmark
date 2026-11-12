@@ -5,7 +5,7 @@
 
 Uploads every file whose size or SHA-256 differs from the copy recorded in the previous archive pass (state in
 RUN_DIR/.archive-state.json), then lists the prefix and checks that every local file is present with its size.
-Exit 0 when every file is archived, 1 otherwise. Temporary files (*.tmp) and the spill parts of a unit that is still
+Exit 0 when every file is archived, 1 otherwise. Temporary files (*.tmp), the state lock file and the spill parts of a unit that is still
 running are skipped. Key material (SSH and TLS keys and certificates, `is_key_material`) is never uploaded; the
 result lists what was left out.
 """
@@ -16,7 +16,7 @@ import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-from .util import sha256_file as _sha
+from .util import STATE_LOCK, sha256_file as _sha
 
 
 KEY_EXT = (".pem", ".key", ".crt", ".csr", ".srl", ".p12", ".pfx", ".jks", ".ppk")
@@ -85,6 +85,8 @@ def archive(run_dir: str, uri: str) -> dict:
                 continue
             p = os.path.join(root, f)
             rel = os.path.relpath(p, run_dir)
+            if rel == STATE_LOCK:          # the conductor's lock file, no run data
+                continue
             if is_key_material(rel):
                 excluded.append(rel)
                 continue
