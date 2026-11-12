@@ -275,7 +275,7 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
         for pf in w.get("per_file") or []:
             if not isinstance(pf, dict) or not pf.get("ambiguous"):
                 continue
-            t = pf.get("target") or next((x for x in targets if nm[key[x]] == pf.get("index")), None)
+            t = pf.get("target") or next((x for x in targets if nm[OS_KEY[x]] == pf.get("index")), None)
             if t in per:
                 per[t].setdefault("ambiguous", []).extend(dict(a, file=pf.get("file")) for a in pf["ambiguous"])
     for t in targets:
@@ -284,14 +284,14 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     if system == "os":
         from ..tuning import os_after_load
         for t in targets:
-            os_after_load(env, nm[key[t]])          # T1 load candidates: e.g. refresh_interval back to its default
+            os_after_load(env, nm[OS_KEY[t]])          # T1 load candidates: e.g. refresh_interval back to its default
     # time to queryable, before the forced refresh on OS-OPT
     for t, v in queryable(env, system, ds, {t: per[t]["last_ack_wall"] for t in targets}).items():
         per[t].update(v)
     if system == "os":
         from ..backends.ppl import os_http
         for t in targets:
-            os_http(env).json("POST", "/%s/_refresh" % nm[key[t]], timeout_s=600)
+            os_http(env).json("POST", "/%s/_refresh" % nm[OS_KEY[t]], timeout_s=600)
     with open(os.path.join(out_dir, "concurrent-load.json"), "w") as f:
         json.dump({"wall_s": wall, "targets": per, "setting": ls,
                    "load_path": {k: v for k, v in lp.items() if k != "prebuilt"}}, f, indent=1, default=str)

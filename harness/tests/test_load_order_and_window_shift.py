@@ -233,3 +233,33 @@ def test_fake_storage_has_no_settle_wait(fake_run):
     sto = [r for r in _units(runs).values() if isinstance(r.get("targets"), dict) and
            any(isinstance(v, dict) and "bytes_per_row" in v for v in r["targets"].values())]
     assert sto and all("settle_wait_s" not in v for r in sto for v in r["targets"].values())
+
+
+def test_concurrent_os_load_finds_each_targets_index(tmp_path, monkeypatch):
+    """The concurrent OS-OPT load maps every target to its index (loaders.targets.OS_KEY) for its records, its
+    ambiguous requests, the after-load step and the refresh."""
+    from obench import loaders, tuning
+    from obench.backends import ppl
+    from obench.loaders import multi
+    calls = []
+    monkeypatch.setattr(loaders, "ensure_targets", lambda env, s, t: None)
+    monkeypatch.setattr(multi, "load_path", lambda env, ds, s, ls: {"conc": 2, "bulk_mb": 5, "prebuilt": None,
+                                                                      "path": "parquet"})
+    monkeypatch.setattr(multi, "rows_by_file", lambda ds: {})
+    monkeypatch.setattr(ingest, "files_for", lambda ds, sig: [sig + ".parquet"])
+    monkeypatch.setattr(multi, "run", lambda *a, **k: {
+        "workers": [{"per_file": [{"ambiguous": [{"n": 1}], "index": "obench-logs-r1", "file": "f"}]}],
+        "rc": {"cli-a": 0}, "clients": 1})
+    monkeypatch.setattr(multi, "_records", lambda out, s: [{"index": "obench-logs-r1", "t": 5.0, "docs": 10,
+                                                             "code": 200}])
+    monkeypatch.setattr(tuning, "os_after_load", lambda env, idx: calls.append(("after", idx)))
+    monkeypatch.setattr(ingest, "queryable", lambda env, s, ds, ends: {})
+
+    class _Http:
+        def json(self, method, path, timeout_s=None):
+            calls.append((method, path))
+            return 200, {}
+    monkeypatch.setattr(ppl, "os_http", lambda env: _Http())
+    per = ingest._load_concurrent({"load": "r1"}, "os", {}, ["logs"], str(tmp_path), {})
+    assert per["logs"]["rows"] == 10 and per["logs"]["ambiguous_requests"] == 1
+    assert calls == [("after", "obench-logs-r1"), ("POST", "/obench-logs-r1/_refresh")]
