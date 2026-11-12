@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: Apache-2.0
+# Concurrency mixes for TC-CON-01..03 and TC-MIX-01. Weights are request shares; arrivals are open-loop Poisson.
+schema: obench-catalog-mixes/1
+mixes:
+  M-SRE:
+    persona: sre
+    slo: {p99_ms: 1000, max_error_rate: 0.001}
+    weights: {S1: 15, S2: 10, S3: 10, S5: 15, S6: 10, S9: 15, S10: 10, S11: 5, S12: 10}
+  M-APM:
+    persona: apm
+    slo: {p99_ms: 2000, max_error_rate: 0.001}
+    weights: {A1: 15, A2: 15, A3: 20, A4: 10, A6: 10, A8: 10, A9: 10, A12: 10}
+  M-MIX:
+    persona: blended dashboard
+    slo: {p99_ms: 2000, max_error_rate: 0.001}
+    weights: {S1: 9, S2: 6, S3: 6, S5: 9, S6: 6, S9: 9, S10: 6, S11: 3, S12: 6,
+              A1: 4.5, A2: 4.5, A3: 6, A4: 3, A6: 3, A8: 3, A9: 3, A12: 3,
+              L4: 5, L12: 5}
+  M-Q:
+    persona: sre (suite Q, dashboards 70% and investigation 30%)
+    slo: {p99_ms: 2000, max_error_rate: 0.001}
+    weights: {QA1: 5.833, QA2: 5.833, QA3: 5.833, QA4: 5.833, QA5: 5.833, QA6: 5.833,
+              QA7: 5.833, QA8: 5.833, QA9: 5.833, QA10: 5.833, QA11: 5.833, QA12: 5.837,
+              QB1: 2.143, QB2: 2.143, QB3: 2.143, QB4: 2.143, QB6: 2.143, QB7: 2.143, QB8: 2.143,
+              QB9: 2.143, QB10: 2.143, QB11: 2.143, QB12: 2.143, QB13: 2.143, QB14: 2.143, QB15: 2.141}
+dashboards:   # TC-DSH-01: all panels of a dashboard are sent at once on every 30 s refresh
+  refresh_s: 30
+  target: {dashboard_p99_ms: 2000}
+  users: [10, 25, 50, 100, 200, 400]
+  D-OPS: [QA1, QA3, QA6, QA7, QA10, QA12, S1, S2]
+  D-APM: [A1, A2, A6, A8, A12]
+alerts:       # TC-ALR-01: each rule runs every 60 s at its own fixed phase over the 15-minute window ending then
+  period_s: 60
+  target: {p99_ms: 2000, missed: 0}
+  rules: [250, 1000, 4000, 16000]
+  templates: {window_only: [QA1, QA2, QA10, QA11, QA12], per_service: [S1, S9, A6]}
+sweep:
+  steps: "10, 25, 40, 55, 70, 85, 100, 120, 150 percent of the capacity estimate (serial-derived: workers / weighted hot median)"
+  warmup_s: 60
+  measure_s: 180
+  knee_repeats: 3
+  timeout_s: 30

@@ -1,0 +1,16 @@
+observability-benchmark
+Copyright 2026 Improving
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository does not bundle third-party source code or binaries. It contains:
+- query texts, schemas and documentation written for this benchmark;
+- column naming that follows public OpenTelemetry conventions and the OpenTelemetry
+  Collector ClickHouse exporter table layout (Apache License 2.0,
+  https://github.com/open-telemetry/opentelemetry-collector-contrib);
+- index templates based on the OpenTelemetry templates published in the Amazon OpenSearch
+  Service Developer Guide (attribution in docs/third-party.md).
+
+Software the benchmark downloads or depends on at run time (OpenSearch, ClickHouse,
+OpenTelemetry Demo, Locust, Python libraries, AWS CDK) is listed with its licence in
+docs/third-party.md and is not redistributed here.

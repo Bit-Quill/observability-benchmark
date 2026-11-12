@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: Apache-2.0
+# Quick mode (D-73): every test case of the headline plan, one round, about a minute per test, on any tier given with
+# `--tier` (XS or S). A functional check of the whole framework, never a comparison: every report page says so.
+# `budget_s` is each test's time budget (one value, or one per tier); a unit that runs longer than `budget_factor` x
+# its budget fails and the run continues. Each budget is at least 1.2 x the longest unit of that test (any system,
+# either tier) in quick runs 13-23 of 2026-11-08, rounded up to 5 s; budgets that already had that margin are kept.
+# A unit's time includes the G-04 settle wait before it (ClickHouse background merges after earlier inserts), which
+# is why the short tests have the widest margins.
+# Gates that need full-size data are reported as not applicable (quick_na below).
+schema: obench-plan/1
+extends: smoke-S.yaml
+name: quick
+tier: XS
+tuning: quick
+rounds: 1
+budget_factor: 3
+halt: {failed_units: 1000}       # a functional check reports every unit; only qualification and G-03 halt
+quick_na:
+  G-15: the regenerated template re-test sample is not available yet; COMPAT reads the v3 XS tier instead
+  TC-SER-03: cold test needs G-16 (node reboots), not run on leased stacks
+  TC-SCL-02: tier L step, optional
+# Sweeps use a fixed capacity of 200 req/s (steps 50, 200 and 300 req/s): at XS and S the serial medians are a few ms,
+# so a capacity estimated from them puts the top steps far above what a functional check needs. D-77: every sweep,
+# the probe and the peak then ramp x1.5 a step until the system saturates (the budgets of those tests allow up to 12
+# extra 20 s steps), as in the full plans.
+defaults:
+  serial: {timeout_s: 30, warmup: 1, min_iter: 2, max_iter: 2, max_s: 20, shuffle: true}
+  sweep: {timeout_s: 15, warmup_s: 5, measure_s: 15, steps_pct: [25, 100, 150], knee_repeats: 1, workers: 256,
+          capacity_rps: 200, max_error_rate: 0.001, lateness_ms: 5, max_lower_steps: 1,
+          refine_steps: 0, fail_without_knee: false}
+  dashboard: {timeout_s: 20, refresh_s: 10, warmup_s: 5, measure_s: 20}
+  alerts: {timeout_s: 20, period_s: 30, warmup_s: 5, measure_s: 20, window: 15m}
+test_overrides:
+  TC-ENV-01: {params: {budget_s: 40}}
+  TC-ENV-02: {params: {seconds: 5, budget_s: 80}}
+  TC-ENV-03: {params: {seconds: 5, budget_s: 60}}
+  TC-ENV-04: {params: {max_moves: 0, budget_s: 115}}
+  TC-CAL-01: {params: {noops: 100, cross_iters: 10, budget_s: 40}}
+  COMPAT: {params: {g15_dataset: datasets/v3/XS/42, budget_s: 120}}
+  TC-SCL-01: {params: {load_tier: S, max_iter: 1, min_iter: 1, warmup: 0, budget_s: 455, quick_tiers: [XS]}}
+  TC-ING-01: {params: {budget_s: {XS: 60, S: 450}}}
+  TC-STO-01: {params: {budget_s: 40}}
+  TC-VAL-01: {params: {literal_sets: 1, budget_s: 45}}
+  TC-VAL-02: {params: {literal_sets: 2, budget_s: 90}}
+  TC-SER-02: {params: {budget_s: 30}}
+  TC-SER-01: {params: {budget_s: 40}}
+  TC-SER-04: {params: {budget_s: 40}}
+  TC-SER-05: {params: {budget_s: 40}}
+  TC-AA-01: {params: {budget_s: 40}}
+  TC-SER-03: {params: {budget_s: 30}}
+  TC-CON-01: {params: {budget_s: 330}}
+  TC-CON-02: {params: {budget_s: 330}}
+  TC-CON-03: {params: {budget_s: 330}}
+  TC-CON-04: {params: {budget_s: 330}}
+  TC-MIX-01: {params: {warmup_s: 5, measure_s: 20, budget_s: 80}}
+  TC-FRS-01: {params: {duration_s: 20, give_up_s: 60, budget_s: 70}}
+  TC-DSH-01: {params: {users: [2, 5], extend_until_fail: false, budget_s: 115}}
+  TC-ALR-01: {params: {rules: [25, 100], budget_s: 185}}
+  TC-WIN-01: {params: {windows: [15m, 1h], warmup: 0, iters: 1, budget_s: 35}}
+  TC-ISO-01: {params: {streams: [0, 1], measure_s: 15, warmup_s: 5, budget_s: 85}}
+  TC-SOAK-01: {params: {duration_s: 60, window_s: 20, budget_s: 110}}
+  TC-LIM-01: {params: {windows: [1h], budget_s: 60}}
+  TC-CAP-01: {params: {budget_s: 35}}
+  SAT-PROBE: {params: {start_rps: 50, steps: 6, warmup_s: 3, measure_s: 8, budget_s: 300, quick_tiers: [S]}}
+# D-71 throughput tests, shortened: one write level, one source sweep each, short holds and two peak steps
+tests:
+  - {id: TC-CON-05, title: Read sweep under ingest M-MIX, type: sweep_ingest, queries: mix:M-MIX,
+     # ingest_tolerance 0.12 in quick mode only: each sender posts one batch a second, so a 15 s step counts its
+     # rows with a granularity of about 1/15 (7%); the 180 s steps of the full plan keep the 5% rule
+     params: {mix: M-MIX, levels: [50], ingest_from: TC-ING-01, capacity_from: TC-CON-03, steps_pct: [25, 100, 150],
+              warmup_s: 5, measure_s: 15, knee_repeats: 1, lead_s: 10, ingest_tolerance: 0.12, timeout_s: 15,
+              workers: 256, lateness_ms: 5, budget_s: 380}}
+  - {id: TC-HOLD-01, title: Hold at the knee, type: hold, queries: [mix:M-SRE],
+     params: {of: [TC-CON-01], rate_from: TC-CON-01, hold_s: 40, window_s: 20, warmup_s: 5, step_downs: 1,
+              timeout_s: 15, workers: 256, lateness_ms: 5, budget_s: 120}}
+  - {id: TC-PEAK-01, title: SLO-free peak, type: peak, queries: [mix:M-SRE],
+     params: {of: [TC-CON-01], rate_from: TC-CON-01, from_pct: 150, step_pct: 25, max_steps: 2, warmup_s: 5,
+              measure_s: 15, timeout_s: 15, workers: 1024, lateness_ms: 5, budget_s: 330}}

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+id: A5
+persona: Developer
+title: 'Service dependency: child-to-parent span join, call counts in 1 h'
+ppl: |
+  source={OS_SPANS} | where timestamp >= '{E_1h}' and timestamp < '{E}' | join left = c right = p ON c.parent_span_id = p.span_id AND c.trace_id = p.trace_id [ source={OS_SPANS} | where timestamp >= '{E_1h}' and timestamp < '{E}' ] | where c.service_name != p.service_name | stats count() as calls by p.service_name, c.service_name | sort p.service_name, c.service_name
+clickhouse_sql: |
+  SELECT p.ServiceName AS `p.service_name`, c.ServiceName AS `c.service_name`, count() AS calls FROM obench.otel_spans AS c INNER JOIN (SELECT TraceId, SpanId, ServiceName FROM obench.otel_spans WHERE Timestamp >= '{E_1h}' AND Timestamp < '{E}') AS p ON c.ParentSpanId = p.SpanId AND c.TraceId = p.TraceId WHERE c.Timestamp >= '{E_1h}' AND c.Timestamp < '{E}' AND c.ServiceName != p.ServiceName GROUP BY `p.service_name`, `c.service_name` ORDER BY `p.service_name`, `c.service_name`
+equivalence:
+  rule: exact
+  ordered: true
+notes: plugins.ppl.join.subsearch_maxout (default 50000) caps the right side; result is wrong if the 1 h window holds more
+  spans
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works

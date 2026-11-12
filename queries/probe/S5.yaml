@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+id: S5
+persona: SRE
+title: 'Tail: newest 100 WARN+ logs of one service'
+params:
+  SVC_TAIL: cart
+ppl: |
+  source={OS_LOGS} | where service_name = '{SVC_TAIL}' and severity_number >= 13 | sort - timestamp, - row_id | head 100 | fields row_id, timestamp, severity_text, body
+clickhouse_sql: |
+  SELECT RowId AS row_id, Timestamp AS timestamp, SeverityText AS severity_text, Body AS body FROM obench.otel_logs WHERE ServiceName = '{SVC_TAIL}' AND SeverityNumber >= 13 ORDER BY Timestamp DESC, RowId DESC LIMIT 100
+equivalence:
+  rule: exact
+  ordered: true
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works

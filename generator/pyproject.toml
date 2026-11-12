@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+[project]
+name = "obgen"
+version = "0.2.0"
+description = "Deterministic OpenTelemetry logs/spans generator for the observability benchmark"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"
+dependencies = ["pyarrow>=17", "numpy>=1.26"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,64 @@
+{
+ "settings": {
+  "index.number_of_shards": 3,
+  "index.number_of_replicas": 0,
+  "index.sort.field": [
+   "@timestamp"
+  ],
+  "index.sort.order": [
+   "desc"
+  ]
+ },
+ "mappings": {
+  "properties": {
+   "@timestamp": {
+    "type": "date"
+   },
+   "severityText": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "severityNumber": {
+    "type": "integer"
+   },
+   "body": {
+    "type": "text"
+   },
+   "resource": {
+    "properties": {
+     "attributes": {
+      "properties": {
+       "service.name": {
+        "type": "keyword",
+        "low_cardinality": true
+       },
+       "k8s.namespace.name": {
+        "type": "keyword",
+        "low_cardinality": true
+       },
+       "k8s.pod.name": {
+        "type": "keyword"
+       }
+      }
+     }
+    }
+   },
+   "attributes": {
+    "properties": {
+     "cluster.region": {
+      "type": "keyword"
+     },
+     "logtype": {
+      "type": "keyword"
+     },
+     "http_status": {
+      "type": "keyword"
+     }
+    }
+   },
+   "row_id": {
+    "type": "long"
+   }
+  }
+ }
+}

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+id: S2
+persona: SRE
+title: 1-minute error timeline for one service over 6 h
+params:
+  SVC_ERR: payment
+ppl: |
+  source={OS_LOGS} | where service_name = '{SVC_ERR}' and severity_number >= 17 and timestamp >= '{E_6h}' and timestamp < '{E}' | stats count() as errors by span(timestamp, 1m) as minute | sort minute
+clickhouse_sql: |
+  SELECT toStartOfMinute(Timestamp) AS minute, count() AS errors FROM obench.otel_logs WHERE ServiceName = '{SVC_ERR}' AND SeverityNumber >= 17 AND Timestamp >= '{E_6h}' AND Timestamp < '{E}' GROUP BY minute ORDER BY minute
+equivalence:
+  rule: exact
+  ordered: true
+status:
+  opensearch_ppl: works; equal to ClickHouse on tier S
+  clickhouse: works

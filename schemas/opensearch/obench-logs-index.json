@@ -1,0 +1,100 @@
+{
+ "settings": {
+  "index.sort.field": [
+   "service_name",
+   "timestamp"
+  ],
+  "index.sort.order": [
+   "asc",
+   "desc"
+  ],
+  "index.parquet.bloom_filter_enabled.field": [
+   "trace_id"
+  ],
+  "index.parquet.bloom_filter_enabled.value": [
+   true
+  ]
+ },
+ "mappings": {
+  "dynamic": "strict",
+  "properties": {
+   "row_id": {
+    "type": "long"
+   },
+   "timestamp": {
+    "type": "date_nanos"
+   },
+   "observed_timestamp": {
+    "type": "date_nanos"
+   },
+   "trace_id": {
+    "type": "keyword"
+   },
+   "span_id": {
+    "type": "keyword"
+   },
+   "trace_flags": {
+    "type": "integer"
+   },
+   "severity_text": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "severity_number": {
+    "type": "integer"
+   },
+   "service_name": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "service_version": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "host_name": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "k8s_namespace_name": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "k8s_pod_name": {
+    "type": "keyword"
+   },
+   "session_id": {
+    "type": "keyword"
+   },
+   "user_id": {
+    "type": "keyword"
+   },
+   "cluster_region": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "logtype": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "http_status": {
+    "type": "keyword",
+    "low_cardinality": true
+   },
+   "body": {
+    "type": "text"
+   },
+   "scope_name": {
+    "type": "keyword"
+   },
+   "scope_version": {
+    "type": "keyword"
+   },
+   "resource_attributes": {
+    "type": "flat_object"
+   },
+   "log_attributes": {
+    "type": "flat_object"
+   }
+  }
+ }
+}
