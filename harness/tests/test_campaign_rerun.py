@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Engine rerun support (campaign.rerun): a round halted twice is recovered on its loaded data. The operator signal
+`rerun-<job>@<tag>` starts reruns of the named units (refused while a client is busy), the job is `rerunning`, and
+when every unit ends done the conductor is resumed with --resume and the job runs on: post-plan, a lease of the stack
+by another campaign id (a secondary post-plan), archive and teardown. A rerun that does not pass sends the job back to
+halted. Names and values are synthetic."""
+import json
+
+from obench.campaign import cli as ccli, registry, rerun as rr
+from test_campaign import _to_running, eng  # noqa: F401  (fixture)
+
+
+def _halt(eng, j, units_failed=2):
+    st = json.dumps({"state": "halted", "halted": {"reason": "%d failed units" % units_failed}, "steps": []})
+    eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % st}
+    eng.step(j)                                  # first halt: one automatic resume
+    eng.step(j)                                  # second halt: halted
+    return eng.state["jobs"][j.id]
+
+
+def _signal(eng, job, units, reason="client fault in these units", tag="t1"):
+    d = eng.home / "signals"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / ("rerun-%s@%s" % (job, tag))).write_text(json.dumps({"units": units, "reason": reason}))
+    eng.state["signals"]["rerun-%s@%s" % (job, tag)] = "2026-01-01T00:00:00Z"
+
+
+def _probe(answers):
+    def f(eng, env, run, units, n, idle=False):
+        a = answers[0] if len(answers) == 1 else answers.pop(0)
+        return json.loads(json.dumps(a))
+    return f
+
+
+UNITS = ["r1-TC-AA-01-os", "r1-TC-AA-01-ch"]
+IDLE = {"cpu_a": 1.0, "cpu_b": 0.5, "busy": False, "done": None,
+        "units": {u: {"attempt": 1, "status": "invalid"} for u in UNITS}}
+
+
+def test_tonights_sequence_two_halts_reruns_resume_postplan_lease_archive_teardown(eng, monkeypatch, tmp_path):
+    j = _to_running(eng, "t0-r1")
+    js = _halt(eng, j)
+    assert js["phase"] == "halted" and js["resumes"] == 1
+    _signal(eng, "t0-r1", UNITS)
+    running = {"done": None, "units": {u: {"attempt": 2, "status": "running", "started": "2026-01-01T00:01:00Z"}
+                                       for u in UNITS}}
+    passed = {"done": "%s rc=0\n%s rc=0\nEND\n" % tuple(UNITS),
+              "units": {u: {"attempt": 2, "status": "done", "started": "2026-01-01T00:01:00Z",
+                            "ended": "2026-01-01T00:20:00Z",
+                            "history": [{"attempt": 1, "status": "invalid", "reason": "client fault"},
+                                        {"attempt": 2, "status": "done"}]} for u in UNITS}}
+    monkeypatch.setattr(rr, "_probe", _probe([IDLE, running, passed]))
+    eng.step(j)
+    assert js["phase"] == "rerunning" and [u["unit"] for u in js["rerun"]["units"]] == UNITS
+    sh = (eng.home / "stacks" / js["run"] / "rerun-t0-r1-1.sh").read_text()
+    assert all("obench.cli rerun %s %s" % (js["conductor_run"], u) in sh for u in UNITS) and "--reason" in sh
+    eng.step(j)
+    assert js["phase"] == "rerunning" and js["rerun"]["units"][0]["state"] == "running"
+    eng.step(j)
+    assert js["phase"] == "running" and js["resumes"] == 0 and js["rerun"]["resume"]["result"] == "yes"
+    assert any("RESUME=--resume" in c for c in eng.ssh_log)
+    assert js["attempt_history"][UNITS[0]][0]["status"] == "invalid"
+    assert any(e["kind"] == "rerun_resumed" for e in eng.state["events"])
+    # the round ends: post-plan, a lease (secondary post-plan), archive and teardown as designed
+    eng.remote = {"cat ~/runs/": "EXIT=0\n---\n%s\n---\n" % json.dumps({"state": "archived", "steps": []})}
+    eng.step(j)
+    assert js["phase"] == "running" and js["post"]["run"].endswith("-tp")
+    regp = tmp_path / "reg.json"
+    regp.write_text(json.dumps({"campaigns": [], "leases": []}))
+    eng.bind["registry"] = str(regp)
+    from types import SimpleNamespace as NS
+    other = NS(bind={"registry": str(regp)}, spec=NS(name="t-secondary"))
+    registry.lease(other, js["run"], "a")
+    eng.step(j)
+    assert js["phase"] == "running" and not js["post"].get("ended")
+    registry.unlease(other, js["run"])
+    for _ in range(4):
+        eng.step(j)
+    assert js["phase"] == "done" and eng.state["stacks"]["rc"].get("down")
+
+
+def test_a_failing_rerun_sends_the_job_back_to_halted(eng, monkeypatch):
+    j = _to_running(eng, "t0-r1")
+    js = _halt(eng, j)
+    _signal(eng, "t0-r1", UNITS[:1])
+    failed = {"done": "%s rc=3\nEND\n" % UNITS[0],
+              "units": {UNITS[0]: {"attempt": 2, "status": "invalid", "gates_failed": ["G-06"]}}}
+    monkeypatch.setattr(rr, "_probe", _probe([IDLE, failed]))
+    n0 = sum("RESUME=--resume" in c for c in eng.ssh_log)
+    eng.step(j)
+    assert js["phase"] == "rerunning"
+    eng.step(j)
+    assert js["phase"] == "halted" and js["rerun"]["resume"]["result"] == "no" and "G-06" in js["rerun"]["resume"]["note"]
+    assert sum("RESUME=--resume" in c for c in eng.ssh_log) == n0         # nothing resumed
+    assert any(e["kind"] == "rerun_failed" and e["level"] == "alert" for e in eng.state["events"])
+
+
+def test_a_rerun_while_a_client_is_busy_is_refused(eng, monkeypatch):
+    j = _to_running(eng, "t0-r1")
+    js = _halt(eng, j)
+    _signal(eng, "t0-r1", UNITS, tag="busy")
+    monkeypatch.setattr(rr, "_probe", _probe([dict(IDLE, busy=True)]))
+    eng.step(j)
+    assert js["phase"] == "halted" and "still running" in js["reruns_refused"][-1]["why"]
+    _signal(eng, "t0-r1", UNITS, tag="cpu")
+    monkeypatch.setattr(rr, "_probe", _probe([dict(IDLE, cpu_b=55.0)]))
+    eng.step(j)
+    assert js["phase"] == "halted" and "not idle" in js["reruns_refused"][-1]["why"]
+    _signal(eng, "t0-r1", [], tag="empty")
+    eng.step(j)
+    assert "no units" in js["reruns_refused"][-1]["why"]
+    assert sum(1 for e in eng.state["events"] if e["kind"] == "rerun_refused") == 3
+
+
+def test_cli_writes_the_signal_with_units_and_reason(eng, capsys):
+    rc = ccli.main(["rerun", "--bindings", eng._bp, "t0-r1", "r1-TC-AA-01-os,r1-TC-AA-01-ch", "--reason", "fault",
+                    "--tag", "x1"])
+    assert rc == 0
+    body = json.loads((eng.home / "signals" / "rerun-t0-r1@x1").read_text())
+    assert body == {"units": UNITS, "reason": "fault"}
+    assert ccli.main(["rerun", "--bindings", eng._bp, "t0-r1", "not-a-unit", "--reason", "x"]) == 2
