@@ -361,7 +361,6 @@ def deploy(a) -> dict:
         raise SystemExit(f"run id must match {RUN_RX.pattern}")
     topo = topo_all[a.topology]
     aws = Aws(a.profile, a.region, a.dry_run)
-    log = aws.log
     env_path = Path(a.env)
     if env_path.exists() and not a.dry_run:
         raise SystemExit(f"{env_path} exists: run teardown first or choose another --env")
@@ -400,159 +399,13 @@ def deploy(a) -> dict:
         if not a.dry_run:
             save_env(env, env_path)
     save()
-    res = env["resources"]
-    acct, region = env["account"], env["region"]
     tmp = Path(tempfile.mkdtemp(prefix="obench-deploy-"))
     try:
-        # SSH key pair for the operator, intra-run key for client -> host qualification and cold cycles
-        kp = aws("ec2", "create-key-pair", "--key-name", env["ssh"]["key_name"], "--key-type", "ed25519",
-                 "--tag-specifications", json.dumps([{"ResourceType": "key-pair", "Tags": tag_list(env)}]))
-        res["key_pair"] = env["ssh"]["key_name"]
-        if not a.dry_run:
-            kf = Path(env["ssh"]["key_file"])
-            kf.parent.mkdir(parents=True, exist_ok=True)
-            kf.write_text(kp["KeyMaterial"] if kp["KeyMaterial"].endswith("\n") else kp["KeyMaterial"] + "\n")
-            os.chmod(kf, 0o600)
-        save()
-        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", f"obench-{run}-intra",
-                        "-f", str(tmp / "intra")], check=True)
-        env["intra_key"]["pub"] = (tmp / "intra.pub").read_text().strip()
-        pw = tmp / "pw"
-        pw.write_text(secrets.token_urlsafe(24))
-        os.chmod(pw, 0o600)
-        sec = aws("secretsmanager", "create-secret", "--name", f"obench-{run}-ch",
-                  "--description", "ClickHouse benchmark user password", "--secret-string", f"file://{pw}",
-                  "--tags", json.dumps(tag_list(env)))
-        env["ch"]["secret_arn"] = res["secret_arn"] = sec.get("ARN", "arn:dryrun")
-        save()
-        tls = make_tls(tmp, run, region)
-        for f, p in tls.items():
-            aws("s3", "cp", str(p), f"s3://{a.bucket}/runs/{run}/tls/{f}", "--sse", "AES256", parse=False)
-        for f in ("intra", "intra.pub"):
-            aws("s3", "cp", str(tmp / f), f"s3://{a.bucket}/runs/{run}/keys/{f}", "--sse", "AES256", parse=False)
-
-        # IAM: host role (+ instance profile) and the scheduler role for the TTL guards
-        host_role, sched_role = f"obench-{run}-host", f"obench-{run}-sched"
-        aws("iam", "create-role", "--role-name", host_role, "--assume-role-policy-document",
-            json.dumps(trust("ec2.amazonaws.com")), "--tags", json.dumps(tag_list(env)))
-        res["roles"].append(host_role)
-        save()
-        aws("iam", "put-role-policy", "--role-name", host_role, "--policy-name", host_role,
-            "--policy-document", json.dumps(host_policy(env)))
-        aws("iam", "create-instance-profile", "--instance-profile-name", host_role, "--tags", json.dumps(tag_list(env)))
-        res["instance_profiles"].append(host_role)
-        save()
-        aws("iam", "add-role-to-instance-profile", "--instance-profile-name", host_role, "--role-name", host_role)
-        aws("iam", "create-role", "--role-name", sched_role, "--assume-role-policy-document",
-            json.dumps(trust("scheduler.amazonaws.com")), "--tags", json.dumps(tag_list(env)))
-        res["roles"].append(sched_role)
-        save()
-        aws("iam", "put-role-policy", "--role-name", sched_role, "--policy-name", sched_role,
-            "--policy-document", json.dumps(sched_policy(env)))
-        env["os"]["role_arn"] = f"arn:aws:iam::{acct}:role/{host_role}"
-
-        # Security groups: client (SSH from the operator), ClickHouse, domain
-        def sg(name, desc):
-            g = aws("ec2", "create-security-group", "--group-name", f"obench-{run}-{name}", "--description", desc,
-                    "--vpc-id", env["vpc"] or "vpc-dryrun", "--tag-specifications",
-                    json.dumps([{"ResourceType": "security-group", "Tags": tag_list(env, f"obench-{run}-{name}")}]))
-            res["sgs"][name] = g.get("GroupId", f"sg-{name}")
-            save()
-            return res["sgs"][name]
-        csg = sg("client", "obench client hosts: ssh from operator /32s")
-        hsg = sg("ch", "obench clickhouse hosts: https/ssh/iperf from clients, native tcp between nodes")
-        dsg = sg("domain", "obench domain: 443 from clients")
-
-        def ingress(g, perms):
-            aws("ec2", "authorize-security-group-ingress", "--group-id", g, "--ip-permissions", json.dumps(perms))
-        ssh_ranges = [{"CidrIp": c} for c in a.ssh_cidr]
-        ingress(csg, [{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": ssh_ranges,
-                       "UserIdGroupPairs": [{"GroupId": csg}]},
-                      {"IpProtocol": "tcp", "FromPort": 5201, "ToPort": 5201, "UserIdGroupPairs": [{"GroupId": csg}]}])
-        ingress(hsg, [{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": ssh_ranges,
-                       "UserIdGroupPairs": [{"GroupId": csg}]},
-                      {"IpProtocol": "tcp", "FromPort": 8443, "ToPort": 8443, "UserIdGroupPairs": [{"GroupId": csg}]},
-                      {"IpProtocol": "tcp", "FromPort": 5201, "ToPort": 5201, "UserIdGroupPairs": [{"GroupId": csg}]},
-                      {"IpProtocol": "tcp", "FromPort": 9000, "ToPort": 9000, "UserIdGroupPairs": [{"GroupId": hsg}]}])
-        ingress(dsg, [{"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "UserIdGroupPairs": [{"GroupId": csg}]}])
-
-        # OS-OPT domain first: it takes the longest. The access policy names only the host role.
-        o = env["os"]
-        dom = o["domain"]
-        cc = {"InstanceType": o["instance_type"], "InstanceCount": o["count"], "ZoneAwarenessEnabled": False,
-              "DedicatedMasterEnabled": bool(o["masters"])}
-        if o["masters"]:
-            cc.update({"DedicatedMasterType": o["masters"]["instance_type"],
-                       "DedicatedMasterCount": o["masters"]["count"]})
-        ap = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"AWS": o["role_arn"]},
-                                                       "Action": "es:ESHttp*",
-                                                       "Resource": f"arn:aws:es:{region}:{acct}:domain/{dom}/*"}]}
-        if not a.dry_run:
-            time.sleep(12)  # IAM propagation before the domain validates the policy principal
-        _retry(lambda: aws(
-            "opensearch", "create-domain", "--domain-name", dom, "--engine-version", o["engine_version"],
-            "--engine-mode", o["engine_mode"], "--use-case", o["use_case"], "--cluster-config", json.dumps(cc),
-            "--ebs-options", json.dumps({"EBSEnabled": True, "VolumeType": "gp3", "VolumeSize": o["ebs"]["gb"],
-                                         "Iops": o["ebs"]["iops"], "Throughput": o["ebs"]["throughput"]}),
-            "--vpc-options", json.dumps({"SubnetIds": [a.subnet], "SecurityGroupIds": [dsg]}),
-            "--encryption-at-rest-options", "Enabled=true", "--node-to-node-encryption-options", "Enabled=true",
-            "--domain-endpoint-options", "EnforceHTTPS=true,TLSSecurityPolicy=Policy-Min-TLS-1-2-PFS-2023-10",
-            "--access-policies", json.dumps(ap, separators=(",", ":")),
-            "--software-update-options", "AutoSoftwareUpdateEnabled=false",
-            "--tag-list", json.dumps(tag_list(env, dom))), "create-domain", tries=4, delay=20, log=log)
-        res["domain"] = dom
-        save()
-
-        # Harness code for the hosts
-        tb = code_tarball(tmp / "code.tgz")
-        aws("s3", "cp", str(tb), f"s3://{a.bucket}/runs/{run}/code.tgz", parse=False)
-
-        # EC2 hosts
-        def launch(role, spec, n, sgid, names_):
-            bdm = [{"DeviceName": "/dev/sda1", "Ebs": {"VolumeSize": spec.get("root_gb", 20), "VolumeType": "gp3",
-                                                      "Encrypted": True, "DeleteOnTermination": True}}]
-            if role == "ch":
-                d = spec["data"]
-                bdm.append({"DeviceName": "/dev/sdf", "Ebs": {"VolumeSize": d["gb"], "VolumeType": "gp3",
-                                                              "Iops": d["iops"], "Throughput": d["throughput"],
-                                                              "Encrypted": True, "DeleteOnTermination": True}})
-            udf = tmp / f"ud-{role}.sh"
-            udf.write_text(user_data(env, role))
-            tags = [{"ResourceType": t, "Tags": tag_list(env, f"obench-{run}-{role}")} for t in ("instance", "volume")]
-            r = _retry(lambda: aws(
-                "ec2", "run-instances", "--image-id", ami, "--instance-type", spec["instance_type"], "--count", n,
-                "--key-name", env["ssh"]["key_name"], "--subnet-id", a.subnet, "--security-group-ids", sgid,
-                "--iam-instance-profile", f"Name={host_role}", "--block-device-mappings", json.dumps(bdm),
-                "--metadata-options", "HttpTokens=required,HttpEndpoint=enabled,HttpPutResponseHopLimit=2",
-                "--user-data", f"file://{udf}", "--tag-specifications", json.dumps(tags)),
-                f"run-instances {role}", tries=8, delay=10, log=log)
-            insts = sorted(r.get("Instances", []), key=lambda i: i["AmiLaunchIndex"])
-            ids = [i["InstanceId"] for i in insts]
-            res["instances"] += ids
-            save()
-            for iid, nm in zip(ids, names_):
-                aws("ec2", "create-tags", "--resources", iid, "--tags", json.dumps([{"Key": "Name",
-                                                                                    "Value": f"obench-{run}-{nm}"}]))
-            return ids
-        ch_names = [f"ch-{i + 1}" for i in range(env["ch"]["count"])]
-        cl_names = [f"cli-{chr(97 + i)}" for i in range(env["client_spec"]["count"])]
-        ch_ids = launch("ch", env["ch"], env["ch"]["count"], hsg, ch_names)
-        cl_ids = launch("client", env["client_spec"], env["client_spec"]["count"], csg, cl_names)
-        if not a.dry_run and (ch_ids or cl_ids):
-            aws("ec2", "wait", "instance-running", "--instance-ids", *(ch_ids + cl_ids), parse=False)
-            d = aws("ec2", "describe-instances", "--instance-ids", *(ch_ids + cl_ids))
-            by = {i["InstanceId"]: i for rr in d["Reservations"] for i in rr["Instances"]}
-        else:
-            by = {}
-
-        def hostrec(iid, nm):
-            i = by.get(iid, {})
-            return {"name": nm, "instance_id": iid, "private_dns": i.get("PrivateDnsName"),
-                    "private_ip": i.get("PrivateIpAddress"), "public_ip": i.get("PublicIpAddress"),
-                    "instance_type": i.get("InstanceType")}
-        env["ch"]["hosts"] = [hostrec(i, n) for i, n in zip(ch_ids, ch_names)]
-        env["clients"] = [hostrec(i, n) for i, n in zip(cl_ids, cl_names)]
-        save()
+        _deploy_keys(aws, env, a, tmp, save)
+        host_role = _deploy_iam(aws, env, save)
+        csg, hsg, dsg = _deploy_security_groups(aws, env, a, save)
+        _deploy_domain(aws, env, a, dsg, save)
+        _deploy_hosts(aws, env, a, tmp, ami, host_role, csg, hsg, save)
         envf = tmp / "env.json"
         envf.write_text(json.dumps(env, indent=1, sort_keys=True))
         aws("s3", "cp", str(envf), f"s3://{a.bucket}/runs/{run}/env.json", parse=False)
@@ -566,6 +419,176 @@ def deploy(a) -> dict:
     if a.dry_run:
         print(json.dumps(aws.calls, indent=1))
     return env
+
+
+# deploy phases: each records what it creates in env["resources"] and saves the env right away, so teardown works
+# after a partial deploy
+def _deploy_keys(aws: Aws, env: dict, a, tmp: Path, save) -> None:
+    res, run, region = env["resources"], env["run_id"], env["region"]
+    # SSH key pair for the operator, intra-run key for client -> host qualification and cold cycles
+    kp = aws("ec2", "create-key-pair", "--key-name", env["ssh"]["key_name"], "--key-type", "ed25519",
+             "--tag-specifications", json.dumps([{"ResourceType": "key-pair", "Tags": tag_list(env)}]))
+    res["key_pair"] = env["ssh"]["key_name"]
+    if not a.dry_run:
+        kf = Path(env["ssh"]["key_file"])
+        kf.parent.mkdir(parents=True, exist_ok=True)
+        kf.write_text(kp["KeyMaterial"] if kp["KeyMaterial"].endswith("\n") else kp["KeyMaterial"] + "\n")
+        os.chmod(kf, 0o600)
+    save()
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", f"obench-{run}-intra",
+                    "-f", str(tmp / "intra")], check=True)
+    env["intra_key"]["pub"] = (tmp / "intra.pub").read_text().strip()
+    pw = tmp / "pw"
+    pw.write_text(secrets.token_urlsafe(24))
+    os.chmod(pw, 0o600)
+    sec = aws("secretsmanager", "create-secret", "--name", f"obench-{run}-ch",
+              "--description", "ClickHouse benchmark user password", "--secret-string", f"file://{pw}",
+              "--tags", json.dumps(tag_list(env)))
+    env["ch"]["secret_arn"] = res["secret_arn"] = sec.get("ARN", "arn:dryrun")
+    save()
+    tls = make_tls(tmp, run, region)
+    for f, p in tls.items():
+        aws("s3", "cp", str(p), f"s3://{a.bucket}/runs/{run}/tls/{f}", "--sse", "AES256", parse=False)
+    for f in ("intra", "intra.pub"):
+        aws("s3", "cp", str(tmp / f), f"s3://{a.bucket}/runs/{run}/keys/{f}", "--sse", "AES256", parse=False)
+
+
+def _deploy_iam(aws: Aws, env: dict, save) -> str:
+    res, run, acct = env["resources"], env["run_id"], env["account"]
+    # IAM: host role (+ instance profile) and the scheduler role for the TTL guards
+    host_role, sched_role = f"obench-{run}-host", f"obench-{run}-sched"
+    aws("iam", "create-role", "--role-name", host_role, "--assume-role-policy-document",
+        json.dumps(trust("ec2.amazonaws.com")), "--tags", json.dumps(tag_list(env)))
+    res["roles"].append(host_role)
+    save()
+    aws("iam", "put-role-policy", "--role-name", host_role, "--policy-name", host_role,
+        "--policy-document", json.dumps(host_policy(env)))
+    aws("iam", "create-instance-profile", "--instance-profile-name", host_role, "--tags", json.dumps(tag_list(env)))
+    res["instance_profiles"].append(host_role)
+    save()
+    aws("iam", "add-role-to-instance-profile", "--instance-profile-name", host_role, "--role-name", host_role)
+    aws("iam", "create-role", "--role-name", sched_role, "--assume-role-policy-document",
+        json.dumps(trust("scheduler.amazonaws.com")), "--tags", json.dumps(tag_list(env)))
+    res["roles"].append(sched_role)
+    save()
+    aws("iam", "put-role-policy", "--role-name", sched_role, "--policy-name", sched_role,
+        "--policy-document", json.dumps(sched_policy(env)))
+    env["os"]["role_arn"] = f"arn:aws:iam::{acct}:role/{host_role}"
+    return host_role
+
+
+def _deploy_security_groups(aws: Aws, env: dict, a, save) -> tuple:
+    res, run = env["resources"], env["run_id"]
+
+    # Security groups: client (SSH from the operator), ClickHouse, domain
+    def sg(name, desc):
+        g = aws("ec2", "create-security-group", "--group-name", f"obench-{run}-{name}", "--description", desc,
+                "--vpc-id", env["vpc"] or "vpc-dryrun", "--tag-specifications",
+                json.dumps([{"ResourceType": "security-group", "Tags": tag_list(env, f"obench-{run}-{name}")}]))
+        res["sgs"][name] = g.get("GroupId", f"sg-{name}")
+        save()
+        return res["sgs"][name]
+    csg = sg("client", "obench client hosts: ssh from operator /32s")
+    hsg = sg("ch", "obench clickhouse hosts: https/ssh/iperf from clients, native tcp between nodes")
+    dsg = sg("domain", "obench domain: 443 from clients")
+
+    def ingress(g, perms):
+        aws("ec2", "authorize-security-group-ingress", "--group-id", g, "--ip-permissions", json.dumps(perms))
+    ssh_ranges = [{"CidrIp": c} for c in a.ssh_cidr]
+    ingress(csg, [{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": ssh_ranges,
+                   "UserIdGroupPairs": [{"GroupId": csg}]},
+                  {"IpProtocol": "tcp", "FromPort": 5201, "ToPort": 5201, "UserIdGroupPairs": [{"GroupId": csg}]}])
+    ingress(hsg, [{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": ssh_ranges,
+                   "UserIdGroupPairs": [{"GroupId": csg}]},
+                  {"IpProtocol": "tcp", "FromPort": 8443, "ToPort": 8443, "UserIdGroupPairs": [{"GroupId": csg}]},
+                  {"IpProtocol": "tcp", "FromPort": 5201, "ToPort": 5201, "UserIdGroupPairs": [{"GroupId": csg}]},
+                  {"IpProtocol": "tcp", "FromPort": 9000, "ToPort": 9000, "UserIdGroupPairs": [{"GroupId": hsg}]}])
+    ingress(dsg, [{"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "UserIdGroupPairs": [{"GroupId": csg}]}])
+    return csg, hsg, dsg
+
+
+def _deploy_domain(aws: Aws, env: dict, a, dsg: str, save) -> None:
+    res, acct, region, log = env["resources"], env["account"], env["region"], aws.log
+    # OS-OPT domain first: it takes the longest. The access policy names only the host role.
+    o = env["os"]
+    dom = o["domain"]
+    cc = {"InstanceType": o["instance_type"], "InstanceCount": o["count"], "ZoneAwarenessEnabled": False,
+          "DedicatedMasterEnabled": bool(o["masters"])}
+    if o["masters"]:
+        cc.update({"DedicatedMasterType": o["masters"]["instance_type"],
+                   "DedicatedMasterCount": o["masters"]["count"]})
+    ap = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"AWS": o["role_arn"]},
+                                                   "Action": "es:ESHttp*",
+                                                   "Resource": f"arn:aws:es:{region}:{acct}:domain/{dom}/*"}]}
+    if not a.dry_run:
+        time.sleep(12)  # IAM propagation before the domain validates the policy principal
+    _retry(lambda: aws(
+        "opensearch", "create-domain", "--domain-name", dom, "--engine-version", o["engine_version"],
+        "--engine-mode", o["engine_mode"], "--use-case", o["use_case"], "--cluster-config", json.dumps(cc),
+        "--ebs-options", json.dumps({"EBSEnabled": True, "VolumeType": "gp3", "VolumeSize": o["ebs"]["gb"],
+                                     "Iops": o["ebs"]["iops"], "Throughput": o["ebs"]["throughput"]}),
+        "--vpc-options", json.dumps({"SubnetIds": [a.subnet], "SecurityGroupIds": [dsg]}),
+        "--encryption-at-rest-options", "Enabled=true", "--node-to-node-encryption-options", "Enabled=true",
+        "--domain-endpoint-options", "EnforceHTTPS=true,TLSSecurityPolicy=Policy-Min-TLS-1-2-PFS-2023-10",
+        "--access-policies", json.dumps(ap, separators=(",", ":")),
+        "--software-update-options", "AutoSoftwareUpdateEnabled=false",
+        "--tag-list", json.dumps(tag_list(env, dom))), "create-domain", tries=4, delay=20, log=log)
+    res["domain"] = dom
+    save()
+
+
+def _deploy_hosts(aws: Aws, env: dict, a, tmp: Path, ami: str, host_role: str, csg: str, hsg: str, save) -> None:
+    res, run, log = env["resources"], env["run_id"], aws.log
+    # Harness code for the hosts
+    tb = code_tarball(tmp / "code.tgz")
+    aws("s3", "cp", str(tb), f"s3://{a.bucket}/runs/{run}/code.tgz", parse=False)
+
+    # EC2 hosts
+    def launch(role, spec, n, sgid, names_):
+        bdm = [{"DeviceName": "/dev/sda1", "Ebs": {"VolumeSize": spec.get("root_gb", 20), "VolumeType": "gp3",
+                                                  "Encrypted": True, "DeleteOnTermination": True}}]
+        if role == "ch":
+            d = spec["data"]
+            bdm.append({"DeviceName": "/dev/sdf", "Ebs": {"VolumeSize": d["gb"], "VolumeType": "gp3",
+                                                          "Iops": d["iops"], "Throughput": d["throughput"],
+                                                          "Encrypted": True, "DeleteOnTermination": True}})
+        udf = tmp / f"ud-{role}.sh"
+        udf.write_text(user_data(env, role))
+        tags = [{"ResourceType": t, "Tags": tag_list(env, f"obench-{run}-{role}")} for t in ("instance", "volume")]
+        r = _retry(lambda: aws(
+            "ec2", "run-instances", "--image-id", ami, "--instance-type", spec["instance_type"], "--count", n,
+            "--key-name", env["ssh"]["key_name"], "--subnet-id", a.subnet, "--security-group-ids", sgid,
+            "--iam-instance-profile", f"Name={host_role}", "--block-device-mappings", json.dumps(bdm),
+            "--metadata-options", "HttpTokens=required,HttpEndpoint=enabled,HttpPutResponseHopLimit=2",
+            "--user-data", f"file://{udf}", "--tag-specifications", json.dumps(tags)),
+            f"run-instances {role}", tries=8, delay=10, log=log)
+        insts = sorted(r.get("Instances", []), key=lambda i: i["AmiLaunchIndex"])
+        ids = [i["InstanceId"] for i in insts]
+        res["instances"] += ids
+        save()
+        for iid, nm in zip(ids, names_):
+            aws("ec2", "create-tags", "--resources", iid, "--tags", json.dumps([{"Key": "Name",
+                                                                                "Value": f"obench-{run}-{nm}"}]))
+        return ids
+    ch_names = [f"ch-{i + 1}" for i in range(env["ch"]["count"])]
+    cl_names = [f"cli-{chr(97 + i)}" for i in range(env["client_spec"]["count"])]
+    ch_ids = launch("ch", env["ch"], env["ch"]["count"], hsg, ch_names)
+    cl_ids = launch("client", env["client_spec"], env["client_spec"]["count"], csg, cl_names)
+    if not a.dry_run and (ch_ids or cl_ids):
+        aws("ec2", "wait", "instance-running", "--instance-ids", *(ch_ids + cl_ids), parse=False)
+        d = aws("ec2", "describe-instances", "--instance-ids", *(ch_ids + cl_ids))
+        by = {i["InstanceId"]: i for rr in d["Reservations"] for i in rr["Instances"]}
+    else:
+        by = {}
+
+    def hostrec(iid, nm):
+        i = by.get(iid, {})
+        return {"name": nm, "instance_id": iid, "private_dns": i.get("PrivateDnsName"),
+                "private_ip": i.get("PrivateIpAddress"), "public_ip": i.get("PublicIpAddress"),
+                "instance_type": i.get("InstanceType")}
+    env["ch"]["hosts"] = [hostrec(i, n) for i, n in zip(ch_ids, ch_names)]
+    env["clients"] = [hostrec(i, n) for i, n in zip(cl_ids, cl_names)]
+    save()
 
 
 def put_schedules(aws: Aws, env: dict, update=False) -> None:
