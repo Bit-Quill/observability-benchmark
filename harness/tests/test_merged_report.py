@@ -118,3 +118,19 @@ def test_a_small_sample_p99_is_labelled_close_to_the_max():
     from obench.report.build import p99_label
     assert p99_label([float(x) for x in range(1, 21)]).endswith("(n=20, ~max)")
     assert "~max" not in p99_label([float(x) for x in range(1, 201)])
+
+
+def test_merged_events_are_in_time_order(two_groups, tmp_path):
+    import shutil
+    runs = tmp_path / "runs"
+    shutil.copytree(two_groups, runs)
+    # group g0's events happen a day after g1's: the merged events.jsonl follows `ts`, not the group order
+    p = runs / "g0" / "events.jsonl"
+    evs = [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
+    assert evs and all(e.get("ts") for e in evs)
+    p.write_text("".join(json.dumps(dict(e, ts="2099" + e["ts"][4:])) + "\n" for e in evs))
+    md = str(tmp_path / "merged")
+    merge(md, "XS", _groups(str(runs)), QUICK, known=[ACCT])
+    out = [json.loads(x) for x in Path(md, "events.jsonl").read_text().splitlines()]
+    ts = [e["ts"] for e in out]
+    assert ts == sorted(ts) and out[0]["group"] == "xs-g1" and out[-1]["group"] == "xs-g0"
