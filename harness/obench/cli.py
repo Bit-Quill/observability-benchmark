@@ -28,6 +28,7 @@ import sys
 from . import catalog as catalog_mod
 from . import plan as plan_mod
 from . import render
+from .env import load_env
 from .select import Selection, build_steps
 
 ENV_COMMANDS = ("deploy", "status", "extend", "teardown", "verify", "wait", "pull")
@@ -37,20 +38,6 @@ MODULE_COMMANDS = {"ingest-sweep": "obench.sweep", "campaign": "obench.campaign.
 def default_runs_dir() -> str:
     # raw run data never lives in the repository (gate G-12)
     return os.environ.get("OBENCH_RUNS") or os.path.join(os.path.expanduser("~"), "obench-runs")
-
-
-def load_env(spec: str | None) -> dict:
-    from .backends import fake
-    if spec in (None, "fake"):
-        return fake.fake_env()
-    with open(spec, encoding="utf-8") as f:
-        env = json.load(f)
-    env["_path"] = os.path.abspath(spec)
-    if env.get("kind") == "fake":
-        base = fake.fake_env()
-        base.update(env)
-        env = base
-    return env
 
 
 def executor_types() -> set:

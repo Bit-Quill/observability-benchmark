@@ -71,3 +71,23 @@ def test_ch_config_render(env):
     assert "<listen_host>10.0.0.12</listen_host>" in cfg and "<https_port>8443</https_port>" in cfg
     assert cfg.count("<shard><replica>") == 3 and "<macros><shard>ch-2</shard></macros>" in cfg
     assert "s3cret" not in users and "password_sha256_hex" in users
+
+
+def test_one_load_env_for_every_reader(tmp_path):
+    """Every module reads env files through env.load_env: `_path` is set (the loaders and remote units need it), a
+    fake env file gets the fake defaults, and save_env never writes `_path` back."""
+    from obench import cli
+    from obench.loaders import streamprobe
+    from obench.qualify import __main__ as qmain
+    assert cli.load_env is E.load_env and streamprobe.load_env is E.load_env and qmain.load_env is E.load_env
+    p = tmp_path / "env.json"
+    p.write_text(json.dumps({"kind": "fake", "region": "eu-west-1"}))
+    env = E.load_env(str(p))
+    assert env["_path"] == str(p) and env["region"] == "eu-west-1" and env["clients"] and env["datasets"]
+    assert E.load_env("fake")["kind"] == "fake" and "_path" not in E.load_env(None)
+    q = tmp_path / "aws.json"
+    q.write_text(json.dumps({"run_id": "r1", "kind": "aws"}))
+    env = E.load_env(str(q))
+    assert env == {"run_id": "r1", "kind": "aws", "_path": str(q)}
+    E.save_env(dict(env, ttl="x"), str(q))
+    assert json.loads(q.read_text()) == {"run_id": "r1", "kind": "aws", "ttl": "x"}

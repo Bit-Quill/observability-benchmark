@@ -58,16 +58,27 @@ def env_accounts(env: dict) -> list:
     return sorted(set(out))
 
 
-def load_env(path) -> dict:
-    with open(path) as f:
-        return json.load(f)
+def load_env(spec) -> dict:
+    """An env as every component reads it: None or "fake" is the fake env; a file gets `_path` (its absolute path,
+    read by the loaders and the remote units) and, with `kind: fake`, the fake env's defaults under its own keys."""
+    from .backends import fake
+    if spec in (None, "fake"):
+        return fake.fake_env()
+    with open(spec, encoding="utf-8") as f:
+        env = json.load(f)
+    env["_path"] = os.path.abspath(spec)
+    if env.get("kind") == "fake":
+        base = fake.fake_env()
+        base.update(env)
+        env = base
+    return env
 
 
 def save_env(env: dict, path) -> None:
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(env, indent=1, sort_keys=True))
+    tmp.write_text(json.dumps({k: v for k, v in env.items() if k != "_path"}, indent=1, sort_keys=True))
     os.replace(tmp, p)
 
 
