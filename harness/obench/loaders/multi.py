@@ -383,13 +383,6 @@ def _pct(vals, q):
     return v[min(len(v) - 1, int(round(q / 100.0 * (len(v) - 1))))]
 
 
-def first_last(out_dir: str, system: str) -> tuple:
-    recs = _records(out_dir, system)
-    if not recs:
-        return None, None
-    return min(r.get("t0", r["t"] - r["lat"]) for r in recs), max(r["t"] for r in recs)
-
-
 def summarize(out_dir: str, system: str, t_from: float, t_to: float) -> dict:
     """Throughput, latency, errors and client CPU of the requests inside [t_from, t_to]. OS bulks count at their end
     time; a ClickHouse insert's rows are spread evenly over its duration (one insert of a file takes tens of

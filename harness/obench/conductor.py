@@ -35,7 +35,6 @@ HOOK_SYSTEMS = {"G-14": {"os"}, "G-05": {"ch"}}
 HOOK_FILES = {"G-01": "compat/g01.json", "G-14": "compat/g14.json", "G-05": "env/g05.json",
               "G-04": "health-%s.json", "G-08": "g08-%s.json"}
 SECRET_WORDS = ("secret", "password", "token", "credential", "private_key")
-TERMINAL_OK = ("archived", "reported")
 
 
 def new_run_id() -> str:

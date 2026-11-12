@@ -61,7 +61,7 @@ def _rules_used(new, man):
     return out
 
 
-def judge_attempt(ad, man_unit_attempt, att):
+def judge_attempt(ad, att):
     """{attempt, engine_g06, g06, gates_failed (re-derived), status_hint, values} of one attempt, or None when its
     G-06 did not fail at run time (nothing to re-derive)."""
     man = _rj(os.path.join(ad, "manifest.json")) or {}
@@ -107,7 +107,7 @@ def rederive(run_dirs: list, base: dict | None = None) -> dict:
             cur = top.get("current") or (atts[-1].get("attempt") if atts else None)
             per = []
             for a in atts:
-                j = judge_attempt(os.path.join(d, u, "a%s" % a.get("attempt")), None, a)
+                j = judge_attempt(os.path.join(d, u, "a%s" % a.get("attempt")), a)
                 if j:
                     per.append(dict(j, engine_status=a.get("status"), current=a.get("attempt") == cur))
             curj = next((x for x in per if x["current"]), None)

@@ -15,10 +15,8 @@ import yaml
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_DIR = os.path.join(REPO_ROOT, "queries", "catalog")
-SPECIAL = ("params.yaml", "mixes.yaml")
 # text key in the catalog -> (system, lang)
 TEXT_KEYS = {"ppl": ("os", "ppl"), "opensearch_sql": ("os", "sql"), "clickhouse_sql": ("ch", "chsql")}
-LANG_KEY = {v: k for k, v in TEXT_KEYS.items()}
 
 
 @dataclass

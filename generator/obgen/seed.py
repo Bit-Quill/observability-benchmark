@@ -16,7 +16,6 @@ import os
 import re
 from collections import Counter, defaultdict
 
-import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 

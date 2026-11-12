@@ -9,7 +9,6 @@ import random
 import numpy as np
 
 from .. import backends, render, stats
-from ..render import parse_duration
 from .common import ClosedStream, Item, open_loop_lit, poisson_items, run_open_loop, step_stats, ublock, weighted_hot_median_s
 
 

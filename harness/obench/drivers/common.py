@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from .. import answers, backends, render, stats
 from ..context import render_context
 from ..rundir import Requests, read_json
+from ..select import unit_name
 
 
 @dataclass
@@ -74,7 +75,7 @@ class UnitCtx:
         return answers.query_id(self.unit, qid, purpose, lk, "%s-%d" % ("x" if i is None else i, self.seq[0]))
 
     def result_of(self, test_id: str, system: str, round_no: int | None = None) -> dict | None:
-        unit = "r%d-%s-%s" % (round_no or self.round, test_id, system)
+        unit = unit_name(round_no or self.round, test_id, system)
         for a in reversed(self.run.attempts(unit)):
             # a D-77 failure keeps its measurements: dependants read them (a hold on that knee then fails too)
             if a.get("status") in ("done", "invalid") or a.get("saturation_failed"):
@@ -93,7 +94,7 @@ class UnitCtx:
         the round's run (`results_from`) and the round's other post-plan runs (same `results_from`, or named
         `<round run>-tp...`). Read only for secondary readings; the current attempt is not included."""
         from ..rundir import RunDir
-        unit = "r%d-%s-%s" % (round_no or self.round, test_id, system)
+        unit = unit_name(round_no or self.round, test_id, system)
         runs = [self.run]
         rf = self.env.get("results_from")
         if rf and os.path.isdir(rf):
@@ -240,7 +241,7 @@ def open_loop_lit(ctx, q, n: int, rc) -> tuple:
 
 
 def poisson_items(ctx, weights: dict, rate: float, duration_s: float, warmup_s: float, rc, step: str,
-                  seed: int, timeout_window=None) -> list:
+                  seed: int) -> list:
     """Seeded Poisson arrivals; each request draws its query by weight and its literals by the rotation rule, its
     window moved by its per-query sequence number (D-94). The same seed gives the same sequence on both engines."""
     rng = random.Random(seed)

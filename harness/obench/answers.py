@@ -16,7 +16,6 @@ import re
 from . import render, rules
 
 LIMIT_TAIL = re.compile(r"\s+LIMIT\s+\d+\s*;?\s*$", re.I)
-OS_ROW_CAP_DEFAULT = 10000
 CH_ROW_LIMIT = 1000
 
 

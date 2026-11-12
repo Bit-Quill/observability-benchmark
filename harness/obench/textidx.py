@@ -10,7 +10,6 @@ has the same DDL), so the evidence does not depend on how the Distributed table 
 """
 from __future__ import annotations
 
-import itertools
 import os
 import re
 

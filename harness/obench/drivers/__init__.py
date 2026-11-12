@@ -48,9 +48,10 @@ def get(typ: str):
         return run
 
     def with_shift(ctx):
+        from .common import WINDOW_SHIFT
         r = run(ctx)
         if isinstance(r, dict):
-            r.setdefault("window_shift", "per-request")
+            r.setdefault("window_shift", WINDOW_SHIFT)
         return r
     with_shift.__name__ = getattr(run, "__name__", "run")
     with_shift.__wrapped__ = run

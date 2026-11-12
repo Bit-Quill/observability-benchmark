@@ -192,7 +192,7 @@ def main(argv=None) -> int:
         res = conductor.run(plan, cat, env, _sel(a), runs_dir=runs, run_id=a.run_id, resume=a.resume,
                             report=not a.no_report)
         print(json.dumps({"run_id": res["run_id"], "state": res["state"], "path": res["path"]}))
-        return 0 if res["state"] in ("archived", "reported", "done") else 3
+        return 0 if res["state"] in ("archived", "reported") else 3
     if a.cmd == "rerun":
         from . import conductor
         res = conductor.rerun(runs, a.run_id, a.unit, env=load_env(a.env) if a.env else None, reason=a.reason)

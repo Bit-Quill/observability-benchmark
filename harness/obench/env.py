@@ -737,7 +737,7 @@ def teardown(env_path, aws: Aws, force=False, confirm=None) -> dict:
         g = res["sgs"].get(name)
         if not g:
             continue
-        for i in range(60):
+        for _ in range(60):
             if aws("ec2", "delete-security-group", "--group-id", g, check=False, parse=False) is not None:
                 break
             try:
