@@ -66,7 +66,7 @@ def test_campaign_with_window_shift_renders_no_note(tmp_path):
     assert "Repeated filters" not in page and 'id="window-shift"' not in page and "<!--wshift-->" not in page
 
 
-def test_window_shift_reading_counts_open_loop_units_only(run):
+def test_window_shift_reading_counts_open_loop_units_only(run):  # noqa: F811  (the imported fixture)
     _unit(run, "r1-TC-CON-04-os", typ="sweep", result={"mix": "M-Q", "steps": []})
     _unit(run, "r1-TC-HOLD-01-ch", typ="hold", result={"window_shift": "per-request"})
     w = readings.window_shift(_units(run))
@@ -75,7 +75,7 @@ def test_window_shift_reading_counts_open_loop_units_only(run):
     assert readings.window_shift([u for u in _units(run) if u.get("type") not in OPEN_LOOP]) is None
 
 
-def test_notes_script_adds_the_note_to_a_published_page(run, tmp_path):
+def test_notes_script_adds_the_note_to_a_published_page(run, tmp_path):  # noqa: F811  (the imported fixture)
     _unit(run, "r1-TC-CON-04-os", typ="sweep", result={"mix": "M-Q", "steps": []})
     rep = tmp_path / "pub"
     rep.mkdir()

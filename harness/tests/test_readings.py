@@ -6,8 +6,6 @@ script for published reports (obench.report.notes)."""
 import json
 import os
 
-import pyarrow as pa
-import pyarrow.parquet as pq
 import pytest
 
 from obench import stats

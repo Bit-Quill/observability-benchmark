@@ -11,7 +11,7 @@ import pytest
 from obench import catalog
 from obench.cli import load_plan
 from obench.drivers import load, throughput
-from obench.drivers.load import knee_reading, knee_target, secondary_reading
+from obench.drivers.load import knee_target, secondary_reading
 
 from builders import Clock as _Clock, sweep_step as _step
 

@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 """G-04 phase rule on ClickHouse, sample copy to a stack account, and the engine's restart-<job>@<tag> signal."""
-import json
 import subprocess
 
 import pytest

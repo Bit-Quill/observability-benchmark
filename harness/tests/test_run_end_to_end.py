@@ -271,8 +271,8 @@ def test_validation_detects_mismatch(tmp_path):
     plan, _ = cli.load_plan(SMOKE, cat)
     env = fake.fake_env()
     env["fake"] = {"mismatch": ["S2@os", "QB2@ch"], "fail": {"S9@os": "error"}}
-    res = conductor.run(plan, cat, env, Selection.from_args(only="TC-VAL-01,TC-SER-01", query="S1,S2,S9,QB2"),
-                        runs, run_id="mm")
+    conductor.run(plan, cat, env, Selection.from_args(only="TC-VAL-01,TC-SER-01", query="S1,S2,S9,QB2"), runs,
+                  run_id="mm")
     v = read_json(os.path.join(RunDir(runs, "mm").attempt_dir("r1-TC-VAL-01-both"), "validation.json"))
     assert v["summary"]["S1"]["outcome"] == "match" and v["summary"]["S2"]["outcome"] == "mismatch"
     assert v["summary"]["QB2"]["outcome"] == "mismatch" and v["summary"]["S9"]["outcome"] == "error"

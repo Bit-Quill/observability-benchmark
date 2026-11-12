@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 """C2: equivalence rules (pass and fail cases per rule), answer checker helpers, statistics and gates."""
-import json
 import os
 
 import numpy as np

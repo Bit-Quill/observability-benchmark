@@ -25,7 +25,6 @@ from __future__ import annotations
 
 import argparse
 import calendar
-import glob
 import hashlib
 import json
 import os

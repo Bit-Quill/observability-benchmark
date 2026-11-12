@@ -2,7 +2,6 @@
 """G-20 (D-98): every TC-VAL-02 of the scored plans applies the gate and runs before any timed test, the gate is
 written for the unit, and a query that fails it is left out of the round's scored set (round report and campaign
 readings alike)."""
-import json
 import os
 
 import pytest

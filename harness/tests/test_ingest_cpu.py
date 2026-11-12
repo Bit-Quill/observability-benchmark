@@ -101,7 +101,7 @@ def _attempts(unit_dir, atts):
 def test_offline_rederivation_keeps_other_gates_and_writes_nothing_in_the_run(tmp_path):
     run = tmp_path / "run"
     u = run / "r1-TC-CON-05-ch"
-    man = _unit(str(u / "a1"), host_pct=80.0, sender_cpu_s=0.6 * 32 * 600)
+    _unit(str(u / "a1"), host_pct=80.0, sender_cpu_s=0.6 * 32 * 600)
     write_json(str(u / "a1" / "gates.json"), [{"gate": "G-06", "status": "fail", "blocking": True,
                                                "detail": "client CPU p95 80.0", "values": {"client_cpu_p95": 80.0}}])
     _attempts(str(u), [{"attempt": 1, "status": "invalid", "gates_failed": ["G-06"], "result_status": "ok",
