@@ -263,6 +263,37 @@ Cardinality targets of the suite's mapped fields, as its source states them, and
 | body `uri`, `user_agent`, `true_client_ip` | high | uri with product and session ids; about 3,000 user agents; client IPs from a pool that grows with the tier's users |
 | body `level`, `LOG_LEVEL`, first word | low | 5 levels each; first words from the format prefixes and the seed vocabulary |
 
+### 4.5 Field cardinality
+
+Every column above is loaded into both systems. Low cardinality is a fixed set of values that does not grow with the
+data; high cardinality is a set whose distinct values grow with it (the classes of the suite Q source, section 4.4).
+The class of a field is the same at every tier, because every tier is a function of the seed tables, the tier and the
+seed integer (section 6); numbers are tier M (section 3.4).
+
+| Field (suite Q name) | Signal | Cardinality | Tier M | Read by |
+|---|---|---|---|---|
+| `timestamp` (`@timestamp`) | logs, spans | high | 7-day window ending 2026-01-08 | S, A, L, Q |
+| `service_name` (`resource.attributes.service.name`) | logs, spans | low | 17 log, 19 span services | S, A, L, Q |
+| `severity_number`, `severity_text` (`severityNumber`, `severityText`) | logs | low | 4 numbers, 7 texts | S, A, L, Q |
+| `k8s_pod_name` (`resource.attributes.k8s.pod.name`) | logs, spans | high | 10,142 pods over 7 days, about 558 per 15 min | S, L, Q |
+| `k8s_namespace_name`, `cluster_region`, `logtype`, `http_status` (`attributes.*`) | logs | low | 8 namespaces, 5 regions, 4 log types, 19 statuses | Q |
+| `trace_id` | logs, spans | high | 153,065,115 traces | S, A, L |
+| `span_id`, `parent_span_id` | spans (`span_id` also logs) | high | one per span | S, A, L |
+| `session_id` | logs, spans | high | one per 4 traces | L |
+| `service_version` | logs, spans | low | 2 | A |
+| `span_name`, `span_kind`, `status_code`, `status_message`, `http_route` | spans | low | fixed sets from the seed | A, L |
+| `duration_ns` | spans | high | grows with spans | A, L |
+| `body` | logs | high | grows with logs | S, L, Q |
+| `row_id` | logs, spans | high | unique per row | S, A (tie-breaks), G-03 |
+| from `body` at query time: `logtype=ws:access`, `http_status`, `level`, `LOG_LEVEL`, first word | logs | low | 1, about 19, 5, 5, about 40 | Q |
+| from `body` at query time: `uri`, `true_client_ip` | logs | high | grow with logs and users | Q |
+| from `body` at query time: `user_agent` | logs | low (bounded, about 3,000) | fixed agent pool | Q |
+
+Loaded but read by no timed query (storage and ingest only): `observed_timestamp` and `user_id` (high); `trace_flags`,
+`host_name`, `scope_name`, `scope_version`, `trace_state` and `http_status_code` (low); the resource, log and span
+attribute maps, in which the identifier keys the generator remaps per trace instance are high and every other key is low
+(section 3.1); span events (low).
+
 ## 5. Tiers and volumes
 
 | Tier | Logs | Spans | Window | Pods per service / hosts / users | Rows per file | Parquet size | Status |
