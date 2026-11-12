@@ -237,15 +237,8 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     import json
     import time
 
-    from ..loaders import multi
-    from ..loaders.ch_insert import ChLoader
-    from ..loaders.os_bulk import OsLoader
-    if system == "os":
-        for t in targets:
-            OsLoader().ensure_index(env, t)
-    else:
-        for t in targets:
-            ChLoader().ensure_schema(env, t)
+    from ..loaders import ensure_targets, multi
+    ensure_targets(env, system, targets)
     lp = multi.load_path(env, ds, system, ls)        # pre-built or Parquet path and its setting (D-70)
     conc = lp["conc"]
     files = {t: files_for(ds, SIGNAL[t]) for t in targets}

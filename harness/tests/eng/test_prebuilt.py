@@ -85,3 +85,31 @@ def test_target_tables_agree_with_the_loaders():
         assert targets.OS_KEY[t] == key and targets.SIGNAL[t] == sig
         assert targets.shape_of(t) == ("qlogs" if t in ("qlogs", "qlogs_tpl") else sig)
     assert ingest.DEFAULT_TARGETS == sweep.TARGETS == {"os": ["logs", "spans", "qlogs"], "ch": ["logs", "spans"]}
+
+
+def test_ensure_and_drop_targets(monkeypatch):
+    import obench.loaders as L
+    calls = []
+
+    class Os:
+        def ensure_index(self, env, t, recreate=False):
+            calls.append(("os-ensure", t, recreate))
+
+        def drop(self, env, t):
+            calls.append(("os-drop", t))
+            return t
+
+    class Ch:
+        def ensure_schema(self, env, t):
+            calls.append(("ch-ensure", t))
+
+        def drop(self, env):
+            calls.append(("ch-drop",))
+            return "db"
+    monkeypatch.setattr(L, "OsLoader", Os)
+    monkeypatch.setattr(L, "ChLoader", Ch)
+    L.ensure_targets({}, "os", ["logs", "qlogs"], recreate=True)
+    L.ensure_targets({}, "ch", ["logs", "spans"])
+    assert L.drop_targets({}, "os", ["logs", "spans"]) == ["logs", "spans"] and L.drop_targets({}, "ch", ["logs"]) == ["db"]
+    assert calls == [("os-ensure", "logs", True), ("os-ensure", "qlogs", True), ("ch-ensure", "logs"),
+                     ("ch-ensure", "spans"), ("os-drop", "logs"), ("os-drop", "spans"), ("ch-drop",)]

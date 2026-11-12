@@ -119,19 +119,13 @@ def engine_summary(path, system, t_from, t_to) -> dict:
 
 # ---------------------------------------------------------------------------------------------- one step
 def _drop(env, system, targets):
-    from .loaders import ChLoader, OsLoader
-    if system == "os":
-        return [OsLoader().drop(env, t) for t in targets]
-    return [ChLoader().drop(env)]
+    from .loaders import drop_targets
+    return drop_targets(env, system, targets)
 
 
 def _ensure(env, system, targets):
-    from .loaders import ChLoader, OsLoader
-    for t in targets:
-        if system == "os":
-            OsLoader().ensure_index(env, t, recreate=True)
-        else:
-            ChLoader().ensure_schema(env, t)
+    from .loaders import ensure_targets
+    ensure_targets(env, system, targets, recreate=True)
 
 
 def prebuilt_for(env, system, ds):
