@@ -150,14 +150,20 @@ prevents it here.
 
 ## 7. Priorities
 
+Serial query latency is the P0 target; storage is P1, ingest and query throughput are P2 and the scenarios P3, run
+in that order if time permits (D-101). A round that completes the P0 tests is a complete result.
+
 | Priority | Tests |
 |---|---|
-| Must | TC-VAL-01, TC-VAL-02, TC-ING-01, TC-STO-01, TC-SER-01, TC-SER-02 (all four suites), TC-CON-01..03, TC-MIX-01, TC-FRS-01, 3 T0 rounds, cost |
-| Should | TC-SER-03 (cold; not run on the tested build, D-43), TC-CON-04, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SCL-01, TC-AA-01, TC-CON-05, TC-HOLD-01, TC-PEAK-01, 2 T1 rounds, the reproduction run |
-| Could | TC-SOAK-01, TC-LIM-01, TC-SCL-02 (tier L), the OpenSearch SQL variants |
+| P0 | TC-ENV-01..04, TC-CAL-01, TC-VAL-01, TC-VAL-02, TC-SER-01, TC-SER-02 (all four suites), TC-AA-01, TC-SER-04, TC-SER-05, TC-CAP-01, a tier M load that passes G-03 on both systems, 3 T0 rounds, hourly cost |
+| P1 | TC-STO-01 |
+| P2 | TC-ING-01, SAT-PROBE, TC-CON-01..05, TC-HOLD-01, TC-PEAK-01, queries per dollar, ingest $ per billion rows |
+| P3 | TC-MIX-01, TC-FRS-01, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-LIM-01, TC-SCL-01; TC-SCL-02 (tier L, optional); 2 T1 rounds, the reproduction run, the OpenSearch SQL variants |
+| Not run | TC-SER-03 (cold; not run on the tested build, D-43) |
 
-If time or budget runs short, the Could tests go first, then T1 drops to one round, then the Should scenarios run in
-T0 round 1 only. Must tests and the answer gate are never cut.
+If time or budget runs short, P3 goes first, then P2, then P1. The P0 tests and the answer gate are never cut; every
+round still loads tier M and passes the identity check (G-03), since every test reads loaded data, and only the ingest
+measurement (TC-ING-01) is a stretch goal.
 
 ## 8. Scoring
 
