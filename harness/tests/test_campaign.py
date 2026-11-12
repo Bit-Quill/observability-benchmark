@@ -444,13 +444,13 @@ def test_capacity_failure_requeues_without_spending_the_retry(eng):
 
 def test_report_merge_and_campaign_page(tmp_path):
     from obench import cli
-    from obench.report.campaign import merge
+    from obench.report.campaign import aggregate_runs
     runs = [{"suites": {"S": {"geomean": 0.5}, "A": {"geomean": 2.0}}, "overall": {"geomean": 1.0},
              "per_query": {"S1": {"ratio": 0.5}}, "ingest": {"os": {"rows_per_s": 100.0}, "ch": {"rows_per_s": 400.0}}},
             {"suites": {"S": {"geomean": 0.8}, "A": {"geomean": 2.0}}, "overall": {"geomean": 1.0},
              "per_query": {"S1": {"ratio": 0.8}, "S2": {"ratio": 1.0}},
              "ingest": {"os": {"rows_per_s": 120.0}, "ch": {"rows_per_s": 380.0}}}]
-    mg = merge(runs)
+    mg = aggregate_runs(runs)
     assert abs(mg["suites"]["S"]["geomean"] - (0.5 * 0.8) ** 0.5) < 1e-9
     assert abs(mg["suites"]["S"]["spread"] - 1.6) < 1e-9 and mg["suites"]["A"]["spread"] == 1.0
     assert mg["queries"]["S2"]["n"] == 1 and mg["queries"]["S2"]["spread"] is None

@@ -85,7 +85,9 @@ def run_summary(path: str, build_dir: str | None = None) -> dict:
             "service_software": ((env.get("os") or {}).get("service_software") or {}).get("CurrentVersion")}
 
 
-def merge(runs: list) -> dict:
+def aggregate_runs(runs: list) -> dict:
+    """The cross-round aggregates of run summaries (suites, overall, per query, ingest); not report/merge.merge,
+    which merges conductor runs into one run folder."""
     suites = sorted({su for r in runs for su in r["suites"]})
     out = {"suites": {}, "overall": None, "queries": {}, "ingest": {}}
     for su in suites:
@@ -381,7 +383,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     runs = [run_summary(p, rounds_dir) for p in run_paths]
     ans = answer_rows(list(run_paths) + list(val_paths or [])) if (post_paths or val_paths) else []
     reh = run_summary(rehearsal, rounds_dir) if rehearsal else None
-    mg = merge(runs)
+    mg = aggregate_runs(runs)
     from . import campaign_tests
     from .. import rederive_d77
     from .build import METHOD
@@ -401,8 +403,6 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     rd = readings_doc(run_paths, list(val_paths or []), ct["context"]["current"], repeat_cache)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "rederive-h30.json"), "w") as f:
-        json.dump(ov, f, indent=1, sort_keys=True, default=str)
-    with open(os.path.join(out_dir, "rederive-offline.json"), "w") as f:
         json.dump(ov, f, indent=1, sort_keys=True, default=str)
     head = ["stack", "run", "round", "overall OS-OPT/CH [CI]", "OS-OPT ingest rows/s", "CH ingest rows/s",
             "loader setting", "OS service software", "invalid units (round report)", "code tree"]
