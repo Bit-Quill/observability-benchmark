@@ -232,7 +232,7 @@ vCPU and memory are the AWS-published values for each type. Each run records the
 | | OS-OPT | CH |
 |---|---|---|
 | Cluster | 1 domain, zone awareness off, VPC access, 3 data nodes + 3 dedicated cluster managers | 3 nodes, no Keeper, no replication; DDL run on every node (no `ON CLUSTER`) |
-| Data layout | `obench-logs-<load>` and `obench-spans-<load>` (suites S, A, L), `obench-qlogs-<load>` (suite Q, D-38); 3 primary shards, 0 replicas, refresh 10 s | `otel_logs`, `otel_spans` in database `obench_<load>`: `Distributed` tables over `*_local` MergeTree tables, sharding key `cityHash64(TraceId)` (D-16) |
+| Data layout | `obench-logs-<load>` and `obench-spans-<load>` (suites S, A, L), `obench-qlogs-<load>` (suite Q, D-38); 3 primary shards, 0 replicas, refresh 10 s | `otel_logs`, `otel_spans` in database `obench_<load>`: `Distributed` tables over `*_local` MergeTree tables, sharding key `if(TraceId = '', cityHash64(RowId), cityHash64(TraceId))` (D-16) |
 | Entry point | domain VPC endpoint; the service balances across data nodes | the driver round-robins the 3 nodes |
 | Durability | Parquet and Lucene files persisted to service-managed S3; local EBS holds the working copy | single copy on the node's gp3 volume (D-06) |
 | Auth | IAM (SigV4); the access policy names only the clients' role | per-run random password from Secrets Manager |

@@ -452,7 +452,7 @@ def appendix_a(rows, params):
                   " `dynamic` is `%s`." % mp["mappings"].get("dynamic", "true"),
                 "- ClickHouse: `ENGINE = %s`, `PARTITION BY %s`, `ORDER BY %s`, `SETTINGS %s`; skip indexes: %s. "
                 "Created as `<db>.%s_local` on every node plus a `Distributed` table over it, sharded by "
-                "`cityHash64(TraceId)`." % (eng["ENGINE ="], eng["PARTITION BY"], eng["ORDER BY"], eng["SETTINGS"],
+                "`if(TraceId = '', cityHash64(RowId), cityHash64(TraceId))`." % (eng["ENGINE ="], eng["PARTITION BY"], eng["ORDER BY"], eng["SETTINGS"],
                                              "; ".join(code(i) for i in idx), ch_file[:-4]), ""]
     mq = load_json(os.path.join(S, "opensearch", "obench-qlogs-index.json"))
     qrows = [[code(f), code(t), code(QLOGS_SOURCE[f])] for f, t in os_fields(mq["mappings"])]
@@ -934,7 +934,7 @@ TYPE_TEXT = {
         "`POST /<index>/_refresh`." % (CHECKS["bulk_query"], CHECKS["bulk_query"]),
         "ClickHouse, on every node: `CREATE DATABASE IF NOT EXISTS %s`, the DDL of A.1 with `obench.otel_<t>` "
         "renamed to `%s.otel_<t>_local`, then `CREATE TABLE IF NOT EXISTS %s.otel_<t> AS %s.otel_<t>_local ENGINE = "
-        "Distributed(obench, %s, otel_<t>_local, cityHash64(TraceId))`. One insert per Parquet file, the file as the "
+        "Distributed(obench, %s, otel_<t>_local, if(TraceId = '', cityHash64(RowId), cityHash64(TraceId)))`. One insert per Parquet file, the file as the "
         "request body, the statement in the `query` URL parameter with `async_insert=0` and "
         "`distributed_foreground_insert=1`; inserts are spread over the nodes, the number in flight is the frozen "
         "setting. Logs statement:" % (CH_DB, CH_DB, CH_DB, CH_DB, CH_DB),
