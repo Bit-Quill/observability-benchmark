@@ -81,8 +81,9 @@ def test_index_body_and_identity_texts(env):
 def test_clickhouse_sql():
     ddl = local_ddl("obench_r1", "logs")
     assert "obench_r1.otel_logs_local" in ddl and "obench.otel_logs" not in ddl
-    assert "Distributed(obench, obench_r1, otel_spans_local, cityHash64(TraceId))" in dist_ddl("obench_r1", "spans",
-                                                                                             "obench")
+    key = "if(TraceId = '', cityHash64(RowId), cityHash64(TraceId))"     # D-16: RowId when TraceId is empty
+    assert f"Distributed(obench, obench_r1, otel_spans_local, {key})" in dist_ddl("obench_r1", "spans", "obench")
+    assert f"Distributed(obench, obench_r1, otel_logs_local, {key})" in dist_ddl("obench_r1", "logs", "obench")
     s = insert_sql("obench_r1", "logs", ["row_id", "body"])
     assert "DateTime64(9, ''UTC'')" in s and "ClusterRegion" not in s and s.endswith("FORMAT Parquet")
     assert "ClusterRegion" in insert_sql("obench_r1", "logs", ["cluster_region", "logtype", "http_status"])
