@@ -2,7 +2,7 @@
 """ClickHouse loader: canonical Parquet file -> `INSERT ... SELECT ... FROM input(...) FORMAT Parquet` over HTTPS
 into the Distributed table (foreground distributed insert, synchronous insert), files in manifest order, a few files
 in parallel spread over the nodes. DDL runs on every node: `<db>.<table>_local` MergeTree tables from
-schemas/clickhouse/*.sql plus `<db>.<table>` Distributed over the cluster, sharded by cityHash64(TraceId).
+schemas/clickhouse/*.sql plus `<db>.<table>` Distributed over the cluster, sharded by if(TraceId = '', cityHash64(RowId), cityHash64(TraceId)) (D-16).
 """
 from __future__ import annotations
 
@@ -118,10 +118,15 @@ def insert_settings(env: dict) -> dict:
     return {**INSERT_SETTINGS, **ch_insert_settings(env)}
 
 
+# D-16: shard by TraceId (keeps trace-local joins); a row without trace context (standalone logs, TraceId = '')
+# shards by RowId, so those rows spread over every shard instead of all hashing to cityHash64('') on one shard
+SHARD_KEY = "if(TraceId = '', cityHash64(RowId), cityHash64(TraceId))"
+
+
 def dist_ddl(db: str, target: str, cluster: str) -> str:
     t = TABLES[target][0]
     return (f"CREATE TABLE IF NOT EXISTS {db}.{t} AS {db}.{t}_local "
-            f"ENGINE = Distributed({cluster}, {db}, {t}_local, cityHash64(TraceId))")
+            f"ENGINE = Distributed({cluster}, {db}, {t}_local, {SHARD_KEY})")
 
 
 def insert_sql(db: str, target: str, parquet_columns: list) -> str:
