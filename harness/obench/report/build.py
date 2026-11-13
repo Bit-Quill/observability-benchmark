@@ -14,6 +14,7 @@ from html import escape
 
 from .. import gates as gates_mod
 from .. import rules, stats
+from . import categories as CATS
 from . import chlayout
 from ..rundir import write_json
 from .html import CSS, NAME, SYS, bar_chart, fmt, hbars, line_chart, ratio_chart, status_span, strip, table
@@ -114,7 +115,7 @@ METHOD = {
     "qualify": "Host and network qualification hook run on the ClickHouse hosts and clients; pass/fail with the "
                "evidence file.",
     "compat": "Before measurements: versions (G-01), GA-only ClickHouse settings (G-11), OS-OPT T0 settings read back "
-              "(G-14), AWS template re-test (G-15, reported only), cold mechanism (G-16), suite Q source (G-18); "
+              "(G-14), AWS template re-test (G-15, reported only), cold mechanism (G-16), qlogs source (G-18); "
               "every catalog text parsed by its engine (OS _explain, CH EXPLAIN).",
     "calibrate": "No-op round trips (OS signed GET /, CH SELECT 1) and a cross-check of driver timing against an "
                  "independent HTTP client on the same connection settings.",
@@ -220,13 +221,10 @@ class Report:
         med = {q: {s: _med([x for samples in hot[q].get(s, {}).values() for x in samples]) for s in SYS}
                for q in ids}
         sc_ids = [q for q in ids if q in cmp_ and (scored is None or q in scored)]
-        suites = {}
-        for su in ("S", "A", "L", "Q"):
-            ss = stats.suite_score(cmp_, [q for q in sc_ids if self.cat.queries.get(q) and self.cat.get(q).suite == su])
-            if ss:
-                suites[su] = ss
+        cats = {k: v for k, v in ((k, stats.suite_score(cmp_, self.cat.in_category(sc_ids, k)))
+                                  for k in self.cat.category_keys()) if v}
         overall = stats.suite_score(cmp_, sc_ids)
-        self.data.update(cmp=cmp_, hot=hot, med=med, suites=suites, overall=overall, scored=scored, aa=aa,
+        self.data.update(cmp=cmp_, hot=hot, med=med, categories=cats, overall=overall, scored=scored, aa=aa,
                          warm=warm, ids=ids)
         rows = []
         prev = chlayout.previous(m.lock)
@@ -235,20 +233,29 @@ class Report:
             qq = self.cat.queries.get(q)
             lab = chlayout.label(q) if prev else None
             rows.append(['<a href="#q-%s">%s</a>' % (q, q), escape(qq.title if qq else q) + (
+                ' <span class="note">(%s)</span>' % escape(", ".join(CATS.short(k) for k in self.cat.categories_of(q)))
+                if self.cat.categories_of(q) else "") + (
                 ' <span class="note">(CH: %s)</span>' % escape(lab) if lab else ""), fmt(med[q]["os"]),
                          fmt(med[q]["ch"]), "%.2f [%.2f, %.2f]" % (e["ratio"], e["lo"], e["hi"]) if e else "n/a",
                          escape(self._reading(e)) if e else "n/a",
                          "scored" if scored is None or q in scored else status_span("excluded")])
-        st_rows = [[su, "%.2f [%.2f, %.2f]" % (v["geomean"], v["lo"], v["hi"]), v["n"]] for su, v in suites.items()]
+        def cat_rows(ks):
+            return [[escape(self.cat.category_label(k)), "%.2f [%.2f, %.2f]" % (cats[k]["geomean"], cats[k]["lo"],
+                                                                              cats[k]["hi"]), cats[k]["n"]]
+                    for k in ks if k in cats]
+        lv_rows = cat_rows([k for k in self.cat.category_keys() if k.startswith("lvl")])
+        uc_rows = cat_rows([k for k in self.cat.category_keys() if not k.startswith("lvl")])
         if overall:
-            st_rows.append(["all", "%.2f [%.2f, %.2f]" % (overall["geomean"], overall["lo"], overall["hi"]), overall["n"]])
+            lv_rows.append(["all", "%.2f [%.2f, %.2f]" % (overall["geomean"], overall["lo"], overall["hi"]), overall["n"]])
         note = ('<p class="note">%s Click a query id for its texts, rule, answer gate and per-round numbers. '
                 '<span class="sw os"></span>OS-OPT <span class="sw ch"></span>CH, pooled hot median over %d round(s), '
                 'log scale. Ratio below 1: OS-OPT lower latency. Tie threshold max(5%%, 2 x round spread, A/A p90 '
                 '%.1f%%).</p>' % (gate_state, len(rounds), 100 * aa))
         self.add("queries", "Serial latency per query (TC-SER-01, hot)",
-                 note + "<h3>Suite scores (geomean of OS-OPT/CH ratios, 95% CI)</h3>"
-                 + table(["suite", "ratio [CI]", "queries"], st_rows) + bar_chart(ids, med)
+                 note + "<h3>Category scores (geomean of OS-OPT/CH ratios, 95% CI)</h3>"
+                 + '<p class="note">%s</p>' % CATS.NOTE
+                 + "<h4>By level</h4>" + table(["level", "ratio [CI]", "queries"], lv_rows)
+                 + "<h4>By use case</h4>" + table(["use case", "ratio [CI]", "queries"], uc_rows) + bar_chart(ids, med)
                  + "<h3>Ratio OS-OPT / CH with 95% CI</h3>" + ratio_chart(ids, cmp_)
                  + "<h3>Table</h3>" + table(["id", "query", "OS-OPT ms", "CH ms", "ratio [CI]", "reading", "gate"], rows))
         if aa or m.rounds("TC-AA-01"):
@@ -295,7 +302,7 @@ class Report:
             rows = [[q, fmt(_med(list(fr[q].get("os", {}).values()))), fmt(_med(list(fr[q].get("ch", {}).values()))),
                      len(fr[q].get("os", {}))] for q in self.cat.ids() if q in fr]
             self.add("first", "First-run latency (TC-SER-02)", '<p class="note">One execution per query and round with a '
-                     'reserved literal set after each fresh load; median over rounds; not part of the suite score.</p>'
+                     'reserved literal set after each fresh load; median over rounds; not part of the category scores.</p>'
                      + table(["id", "OS-OPT ms", "CH ms", "rounds"], rows))
         cold, reasons = {}, []
         for r in m.rounds("TC-SER-03"):
@@ -836,17 +843,18 @@ class Report:
             lab = chlayout.label(q) if chlayout.previous(self.m.lock) else None
             if lab:
                 texts += ("<p class=\"note\">CH results of this run: %s. The predicate that ran: <code>%s</code>.</p>"
-                          % (escape(lab), escape(chlayout.PREVIOUS[q])))
+                          % (escape(lab), escape(chlayout.previous_predicate(q) or "")))
             warm = self.data.get("warm", {}).get(q, {})
             self.panels.append(
                 '<section class="qp" id="q-%s"><a class="close" href="#queries">close &#x2715;</a><h3>%s: %s</h3><dl>'
-                '<dt>Persona</dt><dd>%s</dd><dt>Intent</dt><dd>%s</dd><dt>Window</dt><dd>%s, ending at a rotated offset '
+                '<dt>Categories</dt><dd>%s</dd><dt>Intent</dt><dd>%s</dd><dt>Window</dt><dd>%s, ending at a rotated offset '
                 'before the fixed dataset end</dd><dt>Selectivity</dt><dd>%s</dd><dt>Equivalence</dt><dd><code>%s</code> '
                 '%s</dd><dt>Answer gate</dt><dd>%s</dd><dt>Mixes</dt><dd>%s</dd><dt>Ratio OS-OPT/CH</dt><dd>%s</dd>'
                 '<dt>Reading</dt><dd>%s</dd></dl><h4>Hot iterations, round 1 (ms)</h4><p><span class="sw os"></span>'
                 'OS-OPT %s</p><p><span class="sw ch"></span>CH %s</p><h4>Warm-up curve (ms)</h4><p>OS-OPT %s</p>'
                 '<p>CH %s</p><h4>Per round (ms)</h4>%s%s</section>' % (
-                    q, q, escape(qq.title), escape(qq.persona), escape(str(qq.meta.get("intent", ""))), qq.window,
+                    q, q, escape(qq.title), escape("; ".join(self.cat.category_label(k) for k in qq.categories) or "-"),
+                    escape(str(qq.meta.get("intent", ""))), qq.window,
                     escape(str(qq.meta.get("selectivity", ""))), escape(eq.get("rule", "")), escape(eq.get("note", "")),
                     escape(", ".join(val.get(q, ["not run"]))), ", ".join(mixes_of.get(q, [])) or "serial only",
                     "%.2f, 95%% CI [%.2f, %.2f], tie threshold %.0f%%" % (e["ratio"], e["lo"], e["hi"], 100 * e["threshold"])
@@ -857,9 +865,12 @@ class Report:
                     table(["system", "round", "n", "hot median", "p90", "p99", "first-run"], rows), texts))
 
     def appendix(self):
-        rows = [['<a href="#q-%s">%s</a>' % (q, q), escape(self.cat.get(q).persona), escape(self.cat.get(q).title),
-                 self.cat.get(q).window, escape(self.cat.get(q).equivalence.get("rule", ""))] for q in self.cat.ids()]
-        self.add("appendix", "Appendix A: query list", table(["id", "persona", "title", "window", "rule"], rows))
+        rows = [['<a href="#q-%s">%s</a>' % (q, q), "level %d" % self.cat.get(q).level,
+                 escape(", ".join(self.cat.category_label(u) for u in self.cat.get(q).use_cases)),
+                 escape(self.cat.get(q).title), self.cat.get(q).window,
+                 escape(self.cat.get(q).equivalence.get("rule", ""))] for q in self.cat.ids()]
+        self.add("appendix", "Appendix A: query list", table(["id", "level", "use cases", "title", "window", "rule"],
+                                                             rows))
 
     def summary(self):
         m, d = self.m, self.data
@@ -897,8 +908,9 @@ class Report:
             "- Geomean OS-OPT/CH hot latency ratio: %s" % (("%.2f [%.2f, %.2f] over %d queries" % (
                 o["geomean"], o["lo"], o["hi"], o["n"])) if o else "n/a"),
         ]
-        for su, v in (d.get("suites") or {}).items():
-            self.summary_lines.append("  - suite %s: %.2f [%.2f, %.2f] (%d)" % (su, v["geomean"], v["lo"], v["hi"], v["n"]))
+        for k, v in (d.get("categories") or {}).items():
+            self.summary_lines.append("  - %s: %.2f [%.2f, %.2f] (%d)" % (self.cat.category_label(k), v["geomean"], v["lo"],
+                                                                          v["hi"], v["n"]))
         for tid, v in (d.get("sweep_texts") or {}).items():
             self.summary_lines.append("- %s max rate at SLO (req/s): OS-OPT %s, CH %s" % (
                 tid, v.get("os", "n/a"), v.get("ch", "n/a")))
@@ -1004,7 +1016,7 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
     with open(os.path.join(out, "summary.md"), "w", encoding="utf-8") as f:
         f.write(scrub_str("\n".join(r.summary_lines) + "\n", known))
     cmp_ = {q: {k: v for k, v in e.items() if not k.startswith("_")} for q, e in r.data.get("cmp", {}).items()}
-    write_json(os.path.join(out, "report.json"), scrub({"run_id": m.id, "per_query": cmp_, "suites": r.data.get("suites"),
+    write_json(os.path.join(out, "report.json"), scrub({"run_id": m.id, "per_query": cmp_, "categories": r.data.get("categories"),
                                                   "overall": r.data.get("overall"), "sweeps": r.data.get("sweeps"),
                                                   "invalid_units": r.data.get("invalid_units"),
                                                   "synthetic": m.synthetic,

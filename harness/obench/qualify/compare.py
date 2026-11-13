@@ -184,6 +184,18 @@ def compare(eq: dict, os_cols, os_rows, ch_cols, ch_rows, *, ref_cols=None, ref_
         return "unchecked", "no rule"
     if not os_rows and not ch_rows:
         return "match", "both empty"
+    sel = eq.get("columns")
+    if sel:   # D-104: compare on these fields only (a query that returns every field, attribute maps included)
+        for name, cs in (("os", os_cols), ("ch", ch_cols)):
+            miss = [c for c in sel if c not in cs]
+            if miss:
+                return "mismatch", "%s: compared fields missing: %s" % (name, miss)
+        os_rows = [[r[list(os_cols).index(c)] for c in sel] for r in os_rows]
+        ch_rows = [[r[list(ch_cols).index(c)] for c in sel] for r in ch_rows]
+        if ref_rows is not None and all(c in ref_cols for c in sel):
+            ref_rows = [[r[list(ref_cols).index(c)] for c in sel] for r in ref_rows]
+            ref_cols = list(sel)
+        os_cols = ch_cols = list(sel)
     a0, why = align(os_cols, norm_rows(os_rows, ms), ch_cols)
     if a0 is None:
         return "mismatch", why

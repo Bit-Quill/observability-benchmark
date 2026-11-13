@@ -9,7 +9,7 @@ This document says what the benchmark must answer, which situations it covers, a
 |---|---|---|---|
 | Q1 | How fast does each system load the same logs and spans, and when are they queryable and settled? | TC-ING-01 | rows/s; time to queryable; time to settled |
 | Q2 | How much storage does the same data take? | TC-STO-01 | bytes per row |
-| Q3 | How fast are interactive queries of each persona, hot, first-run and cold? | TC-SER-01, TC-SER-02, TC-SER-03 | hot median per query; suite geomean ratio |
+| Q3 | How fast are interactive queries of each persona, hot, first-run and cold? | TC-SER-01, TC-SER-02, TC-SER-03 | hot median per query; geomean ratio per level and per use case (D-104) |
 | Q4 | How much query traffic does each system serve inside a latency target? | TC-CON-01..04, TC-DSH-01, TC-ALR-01 | max rate at the p99 target; dashboards and alert rules served |
 | Q5 | How do queries behave while data streams in, and how fresh are the results? | TC-MIX-01, TC-FRS-01 | p99 under ingest; ingest-to-visible lag |
 | Q6 | Do interactive queries stay fast next to heavy ones, and over hours? | TC-ISO-01, TC-SOAK-01 | p99 inflation; p99 drift per hour |
@@ -30,7 +30,7 @@ This document says what the benchmark must answer, which situations it covers, a
 | P6 | Same cache treatment | hot, first-run and cold are defined once and applied to both (test plan section 8) |
 | P7 | Nothing silent | errors, partial results, truncation and retries are counted; a unit that fails a gate is kept, marked and listed |
 | P8 | Fixed before timing | query texts, rules, tolerances, latency targets and the tie rule are frozen in plan v1.0 (its hash is in every run's lock file); a later change is a logged deviation |
-| P9 | Not only our own queries | suite Q, written independently of the persona suites, runs as written on the layout it specifies, so the result does not rest only on queries chosen for this benchmark |
+| P9 | Not only our own queries | the unified query set merges our persona suites with two sets written independently of them (the OTel logs query set v1.2, run on the layout it specifies, and the engine test queries), so the result does not rest only on queries chosen for this benchmark |
 | P10 | Scoped results | every result holds for this workload, data, hardware and configuration only |
 
 ## 3. Workload sources
@@ -42,7 +42,7 @@ This document says what the benchmark must answer, which situations it covers, a
 | L | 12 | logs, spans | analyst / capacity workflows | same | 7-day ranges, high-cardinality distinct counts, regex and LIKE scans |
 | Q | 27 | logs | OTel logs query set v1.2, written independently (QA dashboard/alerting 12, QB search/investigation 15) | `obench-qlogs` (the mapping the set specifies) | fields parsed from the body at query time (`rex`, `spath`, phrases over key=value and JSON bodies), unsorted `head` (early termination), `dedup`, `eventstats`, `timechart`, conditional `eval`, high-cardinality pod groups, a 10,000-row fetch |
 
-Overlap between suites is intended: for example S1 and QA3 ask a similar question in two forms on two layouts.
+Where source queries asked the same question, the unified set runs one and records the others as covered (D-104): for example Q7 (S1) covers QA3.
 Suite Q may still grow. It is re-synced from its source before the plan is frozen; queries added after the freeze run
 as an addendum, reported separately.
 
@@ -117,8 +117,8 @@ prevents it here.
 | F20 | A forced full merge, not a production practice, favours one engine | no forced merge on either side in T0 |
 | F21 | Volume IOPS or throughput limits cap a load | throttle metrics recorded; the bound resource is named per test (test plan section 9) |
 | F22 | Non-GA features enter a configuration | `Production`-tier check (G-11); only GA managed features on OS-OPT |
-| F23 | The benchmark authors pick queries that favour one engine | suite Q as written (P9) |
-| F24 | One layout favours one engine's queries | each suite runs on the layout written for it; T1 lets each side change its layout |
+| F23 | The benchmark authors pick queries that favour one engine | the OTel-set and engine test queries in the unified set (P9) |
+| F24 | One layout favours one engine's queries | each query runs on the layout written for it (`data`); T1 lets each side change its layout |
 | F25 | Unequal tuning effort | same candidate count and trial plan per system, selection rule committed before any trial, no manual choice (test plan section 6) |
 | F26 | Hidden managed defaults differ from the documentation | defaults read from the domain every unit; deviations listed (G-14) |
 | F27 | Harness defects | unit tests, a checker run on known answers, a dry run, and a driver cross-check against an independent HTTP client (TC-CAL-01) |
@@ -152,7 +152,7 @@ prevents it here.
 
 | Priority | Tests |
 |---|---|
-| Must | TC-VAL-01, TC-VAL-02, TC-ING-01, TC-STO-01, TC-SER-01, TC-SER-02 (all four suites), TC-CON-01..03, TC-MIX-01, TC-FRS-01, 3 T0 rounds, cost |
+| Must | TC-VAL-01, TC-VAL-02, TC-ING-01, TC-STO-01, TC-SER-01, TC-SER-02 (all 41 queries), TC-CON-01..03, TC-MIX-01, TC-FRS-01, 3 T0 rounds, cost |
 | Should | TC-SER-03 (cold; not run on the tested build, D-43), TC-CON-04, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SCL-01, TC-AA-01, TC-CON-05, TC-HOLD-01, TC-PEAK-01, 2 T1 rounds, the reproduction run |
 | Could | TC-SOAK-01, TC-LIM-01, TC-SCL-02 (tier L), the OpenSearch SQL variants |
 
@@ -163,7 +163,7 @@ T0 round 1 only. Must tests and the answer gate are never cut.
 
 | Item | Rule |
 |---|---|
-| Suite scores | geometric mean of per-query OS/CH hot-median ratios, per suite (S, A, L, Q) and over all scored queries; per-query tables always beside them |
+| Category scores | geometric mean of per-query OS/CH hot-median ratios, per level, per use case (overlapping) and over all scored queries (D-104); per-query tables always beside them |
 | Excluded | queries that fail the answer gate or are listed in TC-CAP-01; listed with the reason |
 | Concurrency | max rate at the p99 target per mix; dashboards and alert rules served per system; max read rate at the target per write level (TC-CON-05) and the max sustained rate (TC-HOLD-01) beside the short-step knee |
 | Informational | the SLO-free peak (TC-PEAK-01), warm-up curves, TC-SOAK-01, TC-LIM-01, TC-CAP-01, SQL variants, explain plans, bottleneck classes |

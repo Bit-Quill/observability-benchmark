@@ -6,7 +6,8 @@
 Reads the current attempt's validation.json and answers-{os,ch,ref}.jsonl, compares every entry again with the
 catalog's current equivalence (resolved with the entry's own literals) and writes attempt n+1 with validation.json,
 result.json, the answers (copied) and revalidate.json (per entry: old and new outcome). Entries whose rule needs the
-predicate rows (any_n, sorted_prefix: not archived) and entries that failed to execute keep their verdict. The
+predicate rows (any_n, sorted_prefix: not archived), entries that failed to execute and entries whose query id the
+current catalog no longer has (source ids of runs before D-104, which ran other texts) keep their verdict. The
 earlier attempts stay and are labelled superseded. Prints the outcome changes as JSON."""
 from __future__ import annotations
 
@@ -41,7 +42,12 @@ def rederive(val: dict, ans: dict, cat) -> tuple:
     entries, changes = [], []
     for e in val.get("entries") or []:
         n = dict(e)
-        q = cat.get(e["qid"])
+        q = cat.queries.get(e["qid"])
+        if q is None:
+            n["rederived"] = False
+            n["rederive_note"] = "query id not in the current catalog (D-104): verdict kept"
+            entries.append(n)
+            continue
         if (q.equivalence or {}).get("rule") in KEEP_RULES:
             n["rederived"] = False
             entries.append(n)

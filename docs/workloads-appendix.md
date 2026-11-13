@@ -4,11 +4,11 @@
 
 Appendices B and C of [workloads.md](workloads.md) (Appendix A, the data, is at the end of that document). Generated from the catalog, the plans, the schemas and the sample files; every block is collapsed.
 
-## Appendix B. Exact queries (63: 36 persona + 27 suite Q)
+## Appendix B. Exact queries (41, the unified query set, by level)
 
 ### B.0 Request and response envelope (shown once per engine)
 
-Every query execution is one HTTPS request on a pooled connection (one per in-flight request and host in each driver process), and every request record says whether it opened a connection and its connect time (D-92); the latency is the client round trip from sending the request to reading the last response byte (monotonic clock); responses are requested uncompressed. The query id has the form `<unit>:<query>:<purpose>:<literal key>:<iteration>-<sequence>`, for example `r1-TC-SER-01-os:S1:hot:<12 hex>:10-11`; the literal key is the first 12 hex digits of the SHA-256 of the sorted literal set without the target names.
+Every query execution is one HTTPS request on a pooled connection (one per in-flight request and host in each driver process), and every request record says whether it opened a connection and its connect time (D-92); the latency is the client round trip from sending the request to reading the last response byte (monotonic clock); responses are requested uncompressed. The query id has the form `<unit>:<query>:<purpose>:<literal key>:<iteration>-<sequence>`, for example `r1-TC-SER-01-os:Q7:hot:<12 hex>:10-11`; the literal key is the first 12 hex digits of the SHA-256 of the sorted literal set without the target names.
 
 **OS-OPT** (PPL; the OpenSearch SQL variant uses `/_plugins/_sql` with the same body and response):
 
@@ -54,7 +54,7 @@ X-ClickHouse-Query-Id: <query id>
  "rows": <rows>, ...}
 ```
 
-Example, S1 with the literal set of B.1: OS-OPT body
+Example, Q7 with the literal set of B.1: OS-OPT body
 
 ```json
 {"query":"source=obench-logs-r1\n| where timestamp >= '2026-01-07 23:00:00' and timestamp < '2026-01-08 00:00:00' and severity_number >= 17\n| stats count() as errors by service_name\n| sort - errors, service_name"}
@@ -71,26 +71,478 @@ GROUP BY ServiceName ORDER BY errors DESC, service_name
 
 ### B.1 Queries
 
-Each block: the facts of the catalog entry, which tests and mixes run it (resolved from `plans/headline-T0.yaml`, `plans/T1.yaml` and `queries/catalog/mixes.yaml`; timed tests drop queries marked `unsupported`), the limits that apply, the templates, the same texts rendered with the round-1 literal set 0 of the tier M pools, and a short answer preview. Previews come from answers captured once per query on real engines on tier S (seed 42) on a dataset build that predates the v0.2.0 body formats and suite Q columns, so most suite Q answers there are empty or zero; they show the shape of the answer, not tier M values, and carry no timings. OS-OPT rows are shown only where the answer check matched exactly.
+Each block: the facts of the catalog entry, which tests and mixes run it (resolved from `plans/headline-T0.yaml`, `plans/T1.yaml` and `queries/catalog/mixes.yaml`; timed tests drop queries marked `unsupported`), the limits that apply, the templates, the same texts rendered with the round-1 literal set 0 of the tier M pools, and a short answer preview. Previews come from answers captured once per query on real engines on tier S (seed 42) on a dataset build that predates the v0.2.0 body formats and qlogs columns, so most qlogs answers there are empty or zero; they show the shape of the answer, not tier M values, and carry no timings. OS-OPT rows are shown only where the answer check matched exactly. Previews were captured under the source ids; one is shown only when the text is unchanged.
 
-#### SRE (logs)
+Each query has one level (its complexity) and one or more use cases (who would run it); reports score both, and use cases overlap.
+
+#### Level 1: Filter, then count or fetch rows
 
 <details>
-<summary><b>S1</b> Errors by service, last hour</summary>
+<summary><b>Q1</b> Checkout spans in the last 10 minutes</summary>
 
 | Item | Value |
 |---|---|
-| Persona / file | SRE / `queries/catalog/sre-logs.yaml` |
+| What it measures | Count the spans of one service in a short window. |
+| Level | level 1: Filter, then count or fetch rows |
+| Use cases | Developer / APM |
+| Source | T1-06; Changed: mapped to the benchmark schema; endTime >= a fixed time became a 10-minute window on timestamp (the benchmark spans store start time and duration, not end time). |
+| File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans) |
+| Window | 10m (offsets 0m, 10m, 20m, 30m, 40m, 50m, 60m, 70m, 80m, 90m, 100m, 110m) |
+| Selectivity | checkout spans of 10 minutes |
+| Parameters | `window` |
+| Answer rule | `{"rule": "exact"}` |
+| Translation | provisional |
+| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-CAL-01, TC-VAL-01, TC-SER-02, TC-SER-01 |
+| Mixes | none |
+| Dashboards / alerts | none |
+| Query sets | cal_cross |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source = ${os_spans} | where service_name = 'checkout' and timestamp >= '${t0}' and timestamp < '${t1}' | stats count() as cnt
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT count() AS cnt FROM otel_spans
+WHERE ServiceName = 'checkout' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:50:00`, t1=`2026-01-08 00:00:00`, window=`10m`
+
+PPL sent to OS-OPT:
+
+```
+source = obench-spans-r1 | where service_name = 'checkout' and timestamp >= '2026-01-07 23:50:00' and timestamp < '2026-01-08 00:00:00' | stats count() as cnt
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT count() AS cnt FROM otel_spans
+WHERE ServiceName = 'checkout' AND Timestamp >= '2026-01-07 23:50:00' AND Timestamp < '2026-01-08 00:00:00'
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* No answer was captured for this query.
+
+</details>
+
+<details>
+<summary><b>Q2</b> Tail: newest 100 WARN+ logs of one service, last 15 minutes</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Live tail of a misbehaving service. |
+| Level | level 1: Filter, then count or fetch rows |
+| Use cases | SRE / on-call, Search / investigation |
+| Source | S5 (also covers S10, T1-12, QB1); Changed: row_id removed. |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
+| Selectivity | low |
+| Parameters | `window`, `err_service` |
+| Answer rule | `{"rule": "sorted_prefix", "key": "timestamp", "n": 100}` |
+| Translation | provisional (probe S5) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-01, TC-CON-03, TC-CON-04, TC-MIX-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-CON-04, TC-MIX-01 |
+| Mixes | M-SRE 25%, M-MIX 15%, M-Q 2.143% |
+| Dashboards / alerts | none |
+| Query sets | aa20, win8 |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs}
+| where service_name = '${err_service}' and severity_number >= 13 and timestamp >= '${t0}' and timestamp < '${t1}'
+| sort - timestamp
+| head 100
+| fields timestamp, severity_text, body, trace_id
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT Timestamp AS timestamp, SeverityText AS severity_text, Body AS body, TraceId AS trace_id
+FROM otel_logs
+WHERE ServiceName = '${err_service}' AND SeverityNumber >= 13 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+ORDER BY Timestamp DESC LIMIT 100
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): err_service=`load-generator`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1
+| where service_name = 'load-generator' and severity_number >= 13 and timestamp >= '2026-01-07 23:45:00' and timestamp < '2026-01-08 00:00:00'
+| sort - timestamp
+| head 100
+| fields timestamp, severity_text, body, trace_id
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT Timestamp AS timestamp, SeverityText AS severity_text, Body AS body, TraceId AS trace_id
+FROM otel_logs
+WHERE ServiceName = 'load-generator' AND SeverityNumber >= 13 AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp < '2026-01-08 00:00:00'
+ORDER BY Timestamp DESC LIMIT 100
+```
+
+Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
+
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
+
+</details>
+
+<details>
+<summary><b>Q3</b> Any 10 logs in the window</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | First page of Discover before a sort is applied; measures early termination. |
+| Level | level 1: Filter, then count or fetch rows |
+| Use cases | Search / investigation |
+| Source | QB2 (also covers QB4) |
+| File | `queries/catalog/queries.yaml`; reads logs, OTel v1.2 layout (obench-qlogs / otel_logs) |
+| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
+| Selectivity | high |
+| Parameters | `window` |
+| Answer rule | `{"rule": "any_n", "n": 10}` |
+| Translation | verified |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
+| Mixes | M-Q 4.286% |
+| Dashboards / alerts | none |
+| Query sets | none |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | head 10
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT ${q_all} FROM otel_logs WHERE ${t_ch} LIMIT 10
+```
+
+Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+
+PPL sent to OS-OPT:
+
+```
+source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | head 10
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' LIMIT 10
+```
+
+Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
+
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
+
+Answer check: **match** under rule `any_n`.
+
+ClickHouse answer: 10 rows; columns `@timestamp` (string), `severityText` (string), `severityNumber` (integer), `body` (string), `resource.attributes.service.name` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `attributes.cluster.region` (string), `attributes.logtype` (string), `attributes.http_status` (string), `row_id` (integer)
+
+| @timestamp | severityText | severityNumber | body | resource.attributes.service.name | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | attributes.cluster.region | attributes.logtype | attributes.http_status | row_id |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-01-07 23:49:45.097805841 | Information | 9 | Order details: {@OrderResult}. | accounting | astronomy-shop | accounting-9c1ecb58-b34def |  |  |  | 9269862 |
+| 2026-01-07 23:51:06.032867634 | Information | 9 | Order details: {@OrderResult}. | accounting | astronomy-shop | accounting-9c1ecb58-1642d2 |  |  |  | 9270436 |
+| 2026-01-07 23:51:12.373080808 | Information | 9 | Order details: {@OrderResult}. | accounting | astronomy-shop | accounting-9c1ecb58-d05ddc |  |  |  | 9270466 |
+
+OS-OPT answer (matched exactly): 10 rows; columns `@timestamp` (string), `attributes.cluster.region` (string), `attributes.http_status` (string), `attributes.logtype` (string), `body` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `resource.attributes.service.name` (string), `row_id` (integer), `severityNumber` (integer), `severityText` (string)
+
+| @timestamp | attributes.cluster.region | attributes.http_status | attributes.logtype | body | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | resource.attributes.service.name | row_id | severityNumber | severityText |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 2026-01-07 23:50:59.994 |  |  |  | API request completed | astronomy-shop | frontend-23e30947-c3d261 | frontend | 9270419 | 9 | info |
+| 2026-01-07 23:50:59.506 |  |  |  | [2026-11-06T19:38:10.112Z] "GET /api/products?currencyCode=USD HTTP/1.1" 200 - via_upstream - "-" 0 2635 6 3 "-" "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/53 [truncated, 371 chars] | astronomy-shop | frontend-proxy-c7ee89d0-a74c32 | frontend-proxy | 9270420 | 0 |  |
+| 2026-01-07 23:50:59.509 |  |  |  | Found 10 products from database | astronomy-shop | product-catalog-52a6b733-84063a | product-catalog | 9270421 | 9 | INFO |
+
+</details>
+
+<details>
+<summary><b>Q4</b> All logs of one trace</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Jump from a trace to its logs. |
+| Level | level 1: Filter, then count or fetch rows |
+| Use cases | SRE / on-call, Developer / APM |
+| Source | S6 (also covers T1-09, A3); Changed: row_id removed and head 100 added. |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
+| Selectivity | point lookup (5-50 rows) |
+| Parameters | `window`, `trace_id` |
+| Answer rule | `{"rule": "sorted_prefix", "key": "timestamp", "n": 100, "note": "a pooled trace has 5-50 log records, so head 100 cuts nothing"}` |
+| Translation | provisional (probe S6) |
+| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-CON-01, TC-CON-02, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-CAL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-02, TC-CON-03, TC-MIX-01 |
+| Mixes | M-SRE 10%, M-APM 20%, M-MIX 12% |
+| Dashboards / alerts | none |
+| Query sets | aa20, cold12, cal_cross |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs}
+| where timestamp >= '${t0}' and timestamp < '${t1}' and trace_id = '${trace_id}'
+| sort timestamp
+| head 100
+| fields timestamp, service_name, span_id, severity_text, body
+```
+
+OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
+
+```sql
+SELECT timestamp, service_name, span_id, severity_text, body
+FROM `${os_logs}`
+WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND trace_id = '${trace_id}'
+ORDER BY timestamp LIMIT 100
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT Timestamp AS timestamp, ServiceName AS service_name, SpanId AS span_id,
+       SeverityText AS severity_text, Body AS body
+FROM otel_logs
+WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND TraceId = '${trace_id}'
+ORDER BY Timestamp LIMIT 100
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, trace_id=`c6f63b57205618353e9961f5c2c52400`, window=`24h`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1
+| where timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00' and trace_id = 'c6f63b57205618353e9961f5c2c52400'
+| sort timestamp
+| head 100
+| fields timestamp, service_name, span_id, severity_text, body
+```
+
+OpenSearch SQL sent:
+
+```sql
+SELECT timestamp, service_name, span_id, severity_text, body
+FROM `obench-logs-r1`
+WHERE timestamp >= '2026-01-07 00:00:00' AND timestamp < '2026-01-08 00:00:00' AND trace_id = 'c6f63b57205618353e9961f5c2c52400'
+ORDER BY timestamp LIMIT 100
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT Timestamp AS timestamp, ServiceName AS service_name, SpanId AS span_id,
+       SeverityText AS severity_text, Body AS body
+FROM otel_logs
+WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND TraceId = 'c6f63b57205618353e9961f5c2c52400'
+ORDER BY Timestamp LIMIT 100
+```
+
+Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
+
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
+
+</details>
+
+<details>
+<summary><b>Q5</b> Slowest 100 requests of an endpoint, last 24 hours</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Find example slow requests. |
+| Level | level 1: Filter, then count or fetch rows |
+| Use cases | Developer / APM |
+| Source | A4 (also covers T1-07); Changed: row_id removed. |
+| File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans) |
+| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
+| Selectivity | low |
+| Parameters | `window`, `route` |
+| Answer rule | `{"rule": "sorted_prefix", "key": "duration_ns", "n": 100}` |
+| Translation | provisional (probe A4 (probe filters on service and span name; same sort and tie key)) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03 |
+| Mixes | M-APM 10%, M-MIX 3% |
+| Dashboards / alerts | none |
+| Query sets | aa20 |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_spans}
+| where service_name = 'frontend' and span_kind = 'Server' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
+| sort - duration_ns
+| head 100
+| fields timestamp, trace_id, duration_ns, status_code
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT Timestamp AS timestamp, TraceId AS trace_id, Duration AS duration_ns, StatusCode AS status_code
+FROM otel_spans
+WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+ORDER BY Duration DESC LIMIT 100
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): route=`/api/data`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-spans-r1
+| where service_name = 'frontend' and span_kind = 'Server' and http_route = '/api/data' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| sort - duration_ns
+| head 100
+| fields timestamp, trace_id, duration_ns, status_code
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT Timestamp AS timestamp, TraceId AS trace_id, Duration AS duration_ns, StatusCode AS status_code
+FROM otel_spans
+WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/data' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+ORDER BY Duration DESC LIMIT 100
+```
+
+Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
+
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
+
+</details>
+
+<details>
+<summary><b>Q6</b> Newest 1,000 logs, all fields</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | The first page of a log search with every field. |
+| Level | level 1: Filter, then count or fetch rows |
+| Use cases | Search / investigation |
+| Source | T1-19; Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 7d (offsets 0d) |
+| Selectivity | high (whole window, newest 1,000 rows) |
+| Parameters | `window` |
+| Answer rule | `` {"rule": "sorted_prefix", "key": "timestamp", "n": 1000, "columns": ["row_id", "timestamp", "trace_id", "span_id", "severity_text", "severity_number", "service_name", "k8s_pod_name", "body"], "note": "rows compared on the scalar fields listed in `columns` (the attribute maps are returned but not compared); ties on timestamp at the cut-off are not compared row by row"} `` |
+| Translation | provisional |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
+| Mixes | none |
+| Dashboards / alerts | none |
+| Query sets | none |
+| PPL feature at risk | every field of the logs layout is returned, including the flat_object attribute fields |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs} | where timestamp >= '${t0}' and timestamp < '${t1}' | sort - timestamp | head 1000
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT ${l_all}
+FROM otel_logs
+WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+ORDER BY Timestamp DESC LIMIT 1000
+```
+
+Macros of the file used here: `${l_all}` = `RowId AS row_id, Timestamp AS timestamp, ObservedTimestamp AS observed_timestamp, TraceId AS trace_id, SpanId AS span_id, TraceFlags AS trace_flags, SeverityText AS severity_text, SeverityNumber AS severity_number, ServiceName AS service_name, ServiceVersion AS service_version, HostName AS host_name, K8sNamespaceName AS k8s_namespace_name, K8sPodName AS k8s_pod_name, SessionId AS session_id, UserId AS user_id, ClusterRegion AS cluster_region, LogType AS logtype, HttpStatus AS http_status, Body AS body, ScopeName AS scope_name, ScopeVersion AS scope_version, ResourceAttributes AS resource_attributes, LogAttributes AS log_attributes`
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1 | where timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00' | sort - timestamp | head 1000
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT RowId AS row_id, Timestamp AS timestamp, ObservedTimestamp AS observed_timestamp, TraceId AS trace_id, SpanId AS span_id, TraceFlags AS trace_flags, SeverityText AS severity_text, SeverityNumber AS severity_number, ServiceName AS service_name, ServiceVersion AS service_version, HostName AS host_name, K8sNamespaceName AS k8s_namespace_name, K8sPodName AS k8s_pod_name, SessionId AS session_id, UserId AS user_id, ClusterRegion AS cluster_region, LogType AS logtype, HttpStatus AS http_status, Body AS body, ScopeName AS scope_name, ScopeVersion AS scope_version, ResourceAttributes AS resource_attributes, LogAttributes AS log_attributes
+FROM otel_logs
+WHERE Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+ORDER BY Timestamp DESC LIMIT 1000
+```
+
+Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
+
+*Response preview (illustrative, tier S, seed 42, answers only).* No answer was captured for this query.
+
+</details>
+
+#### Level 2: Group-by count
+
+<details>
+<summary><b>Q7</b> Errors by service, last hour</summary>
+
+| Item | Value |
+|---|---|
 | What it measures | First on-call view. Which services log errors right now. |
+| Level | level 2: Group-by count |
+| Use cases | SRE / on-call, Dashboard / alerting, Developer / APM |
+| Source | S1 (also covers S9, QA3, A8, A11) |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
 | Selectivity | low (ERROR+ is 0.03% of logs at tier M: load-generator and otelcol-contrib throughout, incident services during their incidents; D-98) |
 | Parameters | `window` |
 | Answer rule | `{"rule": "exact_ordered", "key": "service_name"}` |
 | Translation | verified (probe S1) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, SAT-PROBE, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01 |
-| Mixes | M-SRE 15%, M-MIX 9% |
-| Dashboards / alerts | D-OPS, alert template (per_service) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, SAT-PROBE, TC-CON-01, TC-CON-02, TC-CON-03, TC-CON-04, TC-MIX-01, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-02, TC-CON-03, TC-CON-04, TC-MIX-01, TC-DSH-01 |
+| Mixes | M-SRE 30%, M-APM 10%, M-MIX 21%, M-Q 5.833% |
+| Dashboards / alerts | D-OPS, D-APM, alert template (per_service) |
 | Query sets | aa20, win8 |
 
 Limits that apply:
@@ -178,390 +630,25 @@ OS-OPT answer (matched exactly): 3 rows; columns `errors` (integer), `service_na
 </details>
 
 <details>
-<summary><b>S2</b> Error timeline of one service, 1-minute buckets over 6 hours</summary>
+<summary><b>Q8</b> Top 20 pods by error log count over 7 days</summary>
 
 | Item | Value |
 |---|---|
-| Persona / file | SRE / `queries/catalog/sre-logs.yaml` |
-| What it measures | When did the errors start. Drives an incident timeline chart. |
-| Window | 6h (offsets 0h, 6h, 12h, 18h, 24h, 30h, 36h, 42h) |
-| Selectivity | low |
-| Parameters | `window`, `err_service` |
-| Answer rule | `{"rule": "exact_ordered", "note": "empty buckets omitted on both sides"}` |
-| Translation | provisional (probe S2) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-DSH-01 |
-| Mixes | M-SRE 10%, M-MIX 6% |
-| Dashboards / alerts | D-OPS |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
-| where service_name = '${err_service}' and severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
-| stats count() as errors by span(timestamp, 1m) as minute
-| sort minute
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT toStartOfMinute(Timestamp) AS minute, count() AS errors
-FROM otel_logs
-WHERE ServiceName = '${err_service}' AND SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY minute ORDER BY minute
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): err_service=`otelcol-contrib`, t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where service_name = 'otelcol-contrib' and severity_number >= 17 and timestamp >= '2026-01-07 18:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats count() as errors by span(timestamp, 1m) as minute
-| sort minute
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT toStartOfMinute(Timestamp) AS minute, count() AS errors
-FROM otel_logs
-WHERE ServiceName = 'otelcol-contrib' AND SeverityNumber >= 17 AND Timestamp >= '2026-01-07 18:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY minute ORDER BY minute
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
-
-</details>
-
-<details>
-<summary><b>S3</b> Count of a full-text term, last hour</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE / `queries/catalog/sre-logs.yaml` |
-| What it measures | How often does this error string occur. |
-| Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
-| Selectivity | term pool spans 0.01%, 0.1%, 1% |
-| Parameters | `window`, `term` |
-| Answer rule | `{"rule": "exact", "note": "match() lowercases through the standard analyzer, so CH matches the lowercased term against lower(Body), the text index expression (D-88); pool terms are [a-z0-9]+ tokens delimited by characters both tokenizers split on; same rows as hasTokenCaseInsensitive(Body, term)"}` |
-| Translation | verified (probe S3) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-CON-01, TC-CON-03, TC-MIX-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
-| Mixes | M-SRE 10%, M-MIX 6% |
+| What it measures | Chronic offenders. |
+| Level | level 2: Group-by count |
+| Use cases | Analyst / capacity, Developer / APM, Dashboard / alerting |
+| Source | L9 (also covers T1-05, QA4, QA5) |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 7d (offsets 0d) |
+| Selectivity | ERROR+ only |
+| Parameters | `window` |
+| Answer rule | `{"rule": "exact_ordered", "key": "k8s_pod_name", "note": "pod names are ASCII, so the tie-break by name sorts identically on both engines"}` |
+| Translation | verified (probe none (not probed; S1 form with a pod key and head)) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-04, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
+| Mixes | M-Q 11.666% |
 | Dashboards / alerts | none |
-| Query sets | aa20, cold12, win8 |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
-| where timestamp >= '${t0}' and timestamp < '${t1}' and match(body, '${term}')
-| stats count() as hits
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS hits
-FROM otel_logs
-WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasToken(lower(Body), lower('${term}'))
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, term=`xqpxy6hw3`, window=`1h`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where timestamp >= '2026-01-07 23:00:00' and timestamp < '2026-01-08 00:00:00' and match(body, 'xqpxy6hw3')
-| stats count() as hits
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS hits
-FROM otel_logs
-WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-01-08 00:00:00' AND hasToken(lower(Body), lower('xqpxy6hw3'))
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
-
-</details>
-
-<details>
-<summary><b>S4</b> Newest 100 logs matching a phrase, last 24 hours</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE / `queries/catalog/sre-logs.yaml` |
-| What it measures | Find example lines for a known message. |
-| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
-| Selectivity | 0.01%-0.1% |
-| Parameters | `window`, `phrase` |
-| Answer rule | `{"rule": "exact_ordered", "key": "row_id", "note": "match_phrase and hasPhrase both match the phrase tokens adjacent and in order; hasPhrase on lower(Body) uses the text index as a hint and checks each row (D-88); pool phrases are words separated by one space in every occurrence, so the rows equal those of the case-insensitive substring the previous layout used"}` |
-| Translation | verified (probe S4) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
-| where timestamp >= '${t0}' and timestamp < '${t1}' and match_phrase(body, '${phrase}')
-| sort - timestamp, - row_id
-| head 100
-| fields row_id, timestamp, service_name, severity_text, body
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT RowId AS row_id, Timestamp AS timestamp, ServiceName AS service_name, SeverityText AS severity_text, Body AS body
-FROM otel_logs
-WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasPhrase(lower(Body), lower('${phrase}'))
-ORDER BY Timestamp DESC, RowId DESC LIMIT 100
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): phrase=`hjhzrr8hn s87vqt6h3`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00' and match_phrase(body, 'hjhzrr8hn s87vqt6h3')
-| sort - timestamp, - row_id
-| head 100
-| fields row_id, timestamp, service_name, severity_text, body
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT RowId AS row_id, Timestamp AS timestamp, ServiceName AS service_name, SeverityText AS severity_text, Body AS body
-FROM otel_logs
-WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND hasPhrase(lower(Body), lower('hjhzrr8hn s87vqt6h3'))
-ORDER BY Timestamp DESC, RowId DESC LIMIT 100
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
-
-</details>
-
-<details>
-<summary><b>S5</b> Tail: newest 100 WARN+ logs of one service, last 15 minutes</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE / `queries/catalog/sre-logs.yaml` |
-| What it measures | Live tail of a misbehaving service. |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | low |
-| Parameters | `window`, `err_service` |
-| Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
-| Translation | provisional (probe S5) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
-| Mixes | M-SRE 15%, M-MIX 9% |
-| Dashboards / alerts | none |
-| Query sets | aa20 |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
-| where service_name = '${err_service}' and severity_number >= 13 and timestamp >= '${t0}' and timestamp < '${t1}'
-| sort - timestamp, - row_id
-| head 100
-| fields row_id, timestamp, severity_text, body, trace_id
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT RowId AS row_id, Timestamp AS timestamp, SeverityText AS severity_text, Body AS body, TraceId AS trace_id
-FROM otel_logs
-WHERE ServiceName = '${err_service}' AND SeverityNumber >= 13 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-ORDER BY Timestamp DESC, RowId DESC LIMIT 100
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): err_service=`otelcol-contrib`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where service_name = 'otelcol-contrib' and severity_number >= 13 and timestamp >= '2026-01-07 23:45:00' and timestamp < '2026-01-08 00:00:00'
-| sort - timestamp, - row_id
-| head 100
-| fields row_id, timestamp, severity_text, body, trace_id
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT RowId AS row_id, Timestamp AS timestamp, SeverityText AS severity_text, Body AS body, TraceId AS trace_id
-FROM otel_logs
-WHERE ServiceName = 'otelcol-contrib' AND SeverityNumber >= 13 AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp < '2026-01-08 00:00:00'
-ORDER BY Timestamp DESC, RowId DESC LIMIT 100
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
-
-</details>
-
-<details>
-<summary><b>S6</b> All logs of one trace</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE / `queries/catalog/sre-logs.yaml` |
-| What it measures | Jump from a trace to its logs. |
-| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
-| Selectivity | point lookup (5-50 rows) |
-| Parameters | `window`, `trace_id` |
-| Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
-| Translation | verified (probe S6) |
-| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-CAL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
-| Mixes | M-SRE 10%, M-MIX 6% |
-| Dashboards / alerts | none |
-| Query sets | aa20, cold12, cal_cross |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
-| where timestamp >= '${t0}' and timestamp < '${t1}' and trace_id = '${trace_id}'
-| sort timestamp, row_id
-| fields row_id, timestamp, service_name, span_id, severity_text, body
-```
-
-OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
-
-```sql
-SELECT row_id, timestamp, service_name, span_id, severity_text, body
-FROM `${os_logs}`
-WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND trace_id = '${trace_id}'
-ORDER BY timestamp, row_id
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT RowId AS row_id, Timestamp AS timestamp, ServiceName AS service_name, SpanId AS span_id,
-       SeverityText AS severity_text, Body AS body
-FROM otel_logs
-WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND TraceId = '${trace_id}'
-ORDER BY Timestamp, RowId
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, trace_id=`8a1a1ca30298804d840347cf76a93056`, window=`24h`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00' and trace_id = '8a1a1ca30298804d840347cf76a93056'
-| sort timestamp, row_id
-| fields row_id, timestamp, service_name, span_id, severity_text, body
-```
-
-OpenSearch SQL sent:
-
-```sql
-SELECT row_id, timestamp, service_name, span_id, severity_text, body
-FROM `obench-logs-r1`
-WHERE timestamp >= '2026-01-07 00:00:00' AND timestamp < '2026-01-08 00:00:00' AND trace_id = '8a1a1ca30298804d840347cf76a93056'
-ORDER BY timestamp, row_id
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT RowId AS row_id, Timestamp AS timestamp, ServiceName AS service_name, SpanId AS span_id,
-       SeverityText AS severity_text, Body AS body
-FROM otel_logs
-WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND TraceId = '8a1a1ca30298804d840347cf76a93056'
-ORDER BY Timestamp, RowId
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, trace_id=`c7acf8bc421f8dadd735a454d25cce01`.
-
-Answer check: **match** under rule `exact_ordered`.
-
-ClickHouse answer: 9 rows; columns `row_id` (integer), `timestamp` (string), `service_name` (string), `span_id` (string), `severity_text` (string), `body` (string)
-
-| row_id | timestamp | service_name | span_id | severity_text | body |
-|---|---|---|---|---|---|
-| 3073863 | 2026-01-07 17:05:54.786465971 | frontend-proxy | eddd46c7ad49d9d7 |  | [2026-11-06T19:42:45.866Z] "GET /api/recommendations?productIds=2ZYFJ3GM2N&sessionId=8845d6dc-7727-4251-8eed-e3f8c773014a&currencyCode=USD HTTP/1.1" 200 - via_u [truncated, 449 chars] |
-| 3073864 | 2026-01-07 17:05:54.792896121 | product-catalog | 8d1e613f94624f8c | INFO | Found 10 products from database |
-| 3073865 | 2026-01-07 17:05:54.794642355 | recommendation | a0c9bef8bf07bde6 | INFO | Receive ListRecommendations for product ids:['0PUK6V6EV0', '1YMWWN1N4O', '6E92ZMYYFZ', 'LS4PSXUNUM', 'L9ECAV7KIM'] |
-
-OS-OPT answer (matched exactly): 9 rows; columns `row_id` (integer), `timestamp` (string), `service_name` (string), `span_id` (string), `severity_text` (string), `body` (string)
-
-| row_id | timestamp | service_name | span_id | severity_text | body |
-|---|---|---|---|---|---|
-| 3073863 | 2026-01-07 17:05:54.786465971 | frontend-proxy | eddd46c7ad49d9d7 |  | [2026-11-06T19:42:45.866Z] "GET /api/recommendations?productIds=2ZYFJ3GM2N&sessionId=8845d6dc-7727-4251-8eed-e3f8c773014a&currencyCode=USD HTTP/1.1" 200 - via_u [truncated, 449 chars] |
-| 3073864 | 2026-01-07 17:05:54.792896121 | product-catalog | 8d1e613f94624f8c | INFO | Found 10 products from database |
-| 3073865 | 2026-01-07 17:05:54.794642355 | recommendation | a0c9bef8bf07bde6 | INFO | Receive ListRecommendations for product ids:['0PUK6V6EV0', '1YMWWN1N4O', '6E92ZMYYFZ', 'LS4PSXUNUM', 'L9ECAV7KIM'] |
-
-</details>
-
-<details>
-<summary><b>S7</b> Top 10 error messages of one service, last 24 hours</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE / `queries/catalog/sre-logs.yaml` |
-| What it measures | What are the dominant errors. |
-| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
-| Selectivity | low |
-| Parameters | `window`, `err_service` |
-| Answer rule | `{"rule": "exact_ordered", "key": "first_row", "note": "ties at the cut-off are broken by the first row_id of each message, a number both engines compute identically"}` |
-| Translation | verified (probe S7) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-03, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | cold12 |
+| Query sets | aa20, limits |
 
 Limits that apply:
 
@@ -574,356 +661,74 @@ PPL:
 
 ```
 source=${os_logs}
-| where service_name = '${err_service}' and severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
-| stats count() as n, min(row_id) as first_row by body
-| sort - n, first_row
-| head 10
-```
-
-OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
-
-```sql
-SELECT body, COUNT(*) AS n, MIN(row_id) AS first_row FROM `${os_logs}`
-WHERE service_name = '${err_service}' AND severity_number >= 17 AND timestamp >= '${t0}' AND timestamp < '${t1}'
-GROUP BY body ORDER BY n DESC, first_row LIMIT 10
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT Body AS body, count() AS n, min(RowId) AS first_row
-FROM otel_logs
-WHERE ServiceName = '${err_service}' AND SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY Body ORDER BY n DESC, first_row LIMIT 10
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): err_service=`otelcol-contrib`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where service_name = 'otelcol-contrib' and severity_number >= 17 and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats count() as n, min(row_id) as first_row by body
-| sort - n, first_row
-| head 10
-```
-
-OpenSearch SQL sent:
-
-```sql
-SELECT body, COUNT(*) AS n, MIN(row_id) AS first_row FROM `obench-logs-r1`
-WHERE service_name = 'otelcol-contrib' AND severity_number >= 17 AND timestamp >= '2026-01-07 00:00:00' AND timestamp < '2026-01-08 00:00:00'
-GROUP BY body ORDER BY n DESC, first_row LIMIT 10
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT Body AS body, count() AS n, min(RowId) AS first_row
-FROM otel_logs
-WHERE ServiceName = 'otelcol-contrib' AND SeverityNumber >= 17 AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY Body ORDER BY n DESC, first_row LIMIT 10
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
-
-</details>
-
-<details>
-<summary><b>S8</b> Distinct pods with errors per service, last 24 hours</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE / `queries/catalog/sre-logs.yaml` |
-| What it measures | Is the problem one pod or the whole deployment. |
-| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
-| Selectivity | medium |
-| Parameters | `window` |
-| Answer rule | `{"rule": "distinct", "key": "service_name", "note": "default approximate functions on both sides, each compared with the exact reference"}` |
-| Translation | verified (probe S8) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
 | where severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
-| stats distinct_count(k8s_pod_name) as pods by service_name
-| sort service_name
-```
-
-OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
-
-```sql
-SELECT service_name, COUNT(DISTINCT k8s_pod_name) AS pods
-FROM `${os_logs}`
-WHERE severity_number >= 17 AND timestamp >= '${t0}' AND timestamp < '${t1}'
-GROUP BY service_name ORDER BY service_name
+| stats count() as n by k8s_pod_name
+| sort - n, k8s_pod_name
+| head 20
 ```
 
 ClickHouse SQL:
 
 ```sql
-SELECT ServiceName AS service_name, uniq(K8sPodName) AS pods
-FROM otel_logs
+SELECT K8sPodName AS k8s_pod_name, count() AS n FROM otel_logs
 WHERE SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY ServiceName ORDER BY service_name
+GROUP BY k8s_pod_name ORDER BY n DESC, k8s_pod_name LIMIT 20
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
 ```
 source=obench-logs-r1
-| where severity_number >= 17 and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats distinct_count(k8s_pod_name) as pods by service_name
-| sort service_name
-```
-
-OpenSearch SQL sent:
-
-```sql
-SELECT service_name, COUNT(DISTINCT k8s_pod_name) AS pods
-FROM `obench-logs-r1`
-WHERE severity_number >= 17 AND timestamp >= '2026-01-07 00:00:00' AND timestamp < '2026-01-08 00:00:00'
-GROUP BY service_name ORDER BY service_name
+| where severity_number >= 17 and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| stats count() as n by k8s_pod_name
+| sort - n, k8s_pod_name
+| head 20
 ```
 
 ClickHouse SQL sent (database `obench_r1`):
 
 ```sql
-SELECT ServiceName AS service_name, uniq(K8sPodName) AS pods
-FROM otel_logs
-WHERE SeverityNumber >= 17 AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY ServiceName ORDER BY service_name
+SELECT K8sPodName AS k8s_pod_name, count() AS n FROM otel_logs
+WHERE SeverityNumber >= 17 AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY k8s_pod_name ORDER BY n DESC, k8s_pod_name LIMIT 20
 ```
 
-Exact reference, ClickHouse only, never timed (D-25):
-
-```sql
-SELECT ServiceName AS service_name, uniqExact(K8sPodName) AS pods
-FROM otel_logs
-WHERE SeverityNumber >= 17 AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY ServiceName ORDER BY service_name
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **approx** under rule `distinct`.
-
-ClickHouse exact reference (rule `distinct`; both engines' approximate values were within its tolerance): 3 rows; columns `service_name` (string), `pods` (integer)
-
-| service_name | pods |
-|---|---|
-| load-generator | 8 |
-| otelcol-contrib | 8 |
-| payment | 7 |
-
-OS-OPT columns, in response order: `pods`, `service_name`; rows not shown because the check was `approx`, not an exact match.
-
-</details>
-
-<details>
-<summary><b>S9</b> Log count by severity number for one service, last 15 minutes</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE / `queries/catalog/sre-logs.yaml` |
-| What it measures | Dashboard tile. |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | low |
-| Parameters | `window`, `service` |
-| Answer rule | `{"rule": "exact_ordered", "key": "severity_number", "note": "severity_text is inconsistent across the demo's SDKs (INFO, info, Information, empty), so the tile groups on severity_number"}` |
-| Translation | verified (probe none (not probed; checked first in TC-VAL-01)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ALR-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
-| Mixes | M-SRE 15%, M-MIX 9% |
-| Dashboards / alerts | alert template (per_service) |
-| Query sets | aa20 |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
-| where service_name = '${service}' and timestamp >= '${t0}' and timestamp < '${t1}'
-| stats count() as n by severity_number
-| sort severity_number
-```
-
-OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
-
-```sql
-SELECT severity_number, COUNT(*) AS n FROM `${os_logs}`
-WHERE service_name = '${service}' AND timestamp >= '${t0}' AND timestamp < '${t1}'
-GROUP BY severity_number ORDER BY severity_number
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT SeverityNumber AS severity_number, count() AS n
-FROM otel_logs
-WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY severity_number ORDER BY severity_number
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): service=`product-catalog`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where service_name = 'product-catalog' and timestamp >= '2026-01-07 23:45:00' and timestamp < '2026-01-08 00:00:00'
-| stats count() as n by severity_number
-| sort severity_number
-```
-
-OpenSearch SQL sent:
-
-```sql
-SELECT severity_number, COUNT(*) AS n FROM `obench-logs-r1`
-WHERE service_name = 'product-catalog' AND timestamp >= '2026-01-07 23:45:00' AND timestamp < '2026-01-08 00:00:00'
-GROUP BY severity_number ORDER BY severity_number
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT SeverityNumber AS severity_number, count() AS n
-FROM otel_logs
-WHERE ServiceName = 'product-catalog' AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY severity_number ORDER BY severity_number
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with service=`frontend-proxy`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
 
 Answer check: **match** under rule `exact_ordered`.
 
-ClickHouse answer: 1 row; columns `severity_number` (integer), `n` (integer)
+ClickHouse answer: 20 rows; columns `k8s_pod_name` (string), `n` (integer)
 
-| severity_number | n |
+| k8s_pod_name | n |
 |---|---|
-| 0 | 2876 |
+| cart-70a7f6d8-d8c607 | 244 |
+| cart-70a7f6d8-cb40e1 | 190 |
+| cart-70a7f6d8-f70009 | 190 |
 
-OS-OPT answer (matched exactly): 1 row; columns `n` (integer), `severity_number` (integer)
+OS-OPT answer (matched exactly): 20 rows; columns `n` (integer), `k8s_pod_name` (string)
 
-| n | severity_number |
+| n | k8s_pod_name |
 |---|---|
-| 2876 | 0 |
+| 244 | cart-70a7f6d8-d8c607 |
+| 190 | cart-70a7f6d8-cb40e1 |
+| 190 | cart-70a7f6d8-f70009 |
 
 </details>
 
+#### Level 3: Time buckets
+
 <details>
-<summary><b>S10</b> Newest 100 logs of one pod, last 15 minutes</summary>
+<summary><b>Q9</b> Log rate per pod of one service, 5-minute buckets, last hour</summary>
 
 | Item | Value |
 |---|---|
-| Persona / file | SRE / `queries/catalog/sre-logs.yaml` |
-| What it measures | Inspect one pod. |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | very low |
-| Parameters | `window`, `pod` |
-| Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
-| Translation | provisional (probe none (not probed; same form as S5 on a promoted keyword column)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
-| Mixes | M-SRE 10%, M-MIX 6% |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
-| where k8s_pod_name = '${pod}' and timestamp >= '${t0}' and timestamp < '${t1}'
-| sort - timestamp, - row_id
-| head 100
-| fields row_id, timestamp, severity_text, body
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT RowId AS row_id, Timestamp AS timestamp, SeverityText AS severity_text, Body AS body
-FROM otel_logs
-WHERE K8sPodName = '${pod}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-ORDER BY Timestamp DESC, RowId DESC LIMIT 100
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): pod=`checkout-34r64nczpb-t3ulj`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where k8s_pod_name = 'checkout-34r64nczpb-t3ulj' and timestamp >= '2026-01-07 23:45:00' and timestamp < '2026-01-08 00:00:00'
-| sort - timestamp, - row_id
-| head 100
-| fields row_id, timestamp, severity_text, body
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT RowId AS row_id, Timestamp AS timestamp, SeverityText AS severity_text, Body AS body
-FROM otel_logs
-WHERE K8sPodName = 'checkout-34r64nczpb-t3ulj' AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp < '2026-01-08 00:00:00'
-ORDER BY Timestamp DESC, RowId DESC LIMIT 100
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with pod=`frontend-proxy-c7ee89d0-37afcd`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_ordered`.
-
-ClickHouse answer: 100 rows; columns `row_id` (integer), `timestamp` (string), `severity_text` (string), `body` (string)
-
-| row_id | timestamp | severity_text | body |
-|---|---|---|---|
-| 9273959 | 2026-01-07 23:59:57.412587847 |  | [2026-11-06T19:39:32.892Z] "GET /_next/static/chunks/04wl69nqxe1_t.js HTTP/1.1" 200 - via_upstream - "-" 0 393 12 11 "-" "Mozilla/5.0 (X11; Linux x86_64) AppleW [truncated, 379 chars] |
-| 3213345 | 2026-01-07 23:59:57.122773649 |  | [2026-11-06T19:40:45.275Z] "GET /_next/static/chunks/07ot_ggw__s3q.js HTTP/1.1" 200 - via_upstream - "-" 0 378 12 12 "-" "Mozilla/5.0 (X11; Linux x86_64) AppleW [truncated, 379 chars] |
-| 9273954 | 2026-01-07 23:59:53.069291614 |  | [2026-11-06T19:44:28.553Z] "GET /images/products/SolarSystemColorImager.jpg HTTP/1.1" 200 - via_upstream - "-" 0 98549 0 0 "-" "Mozilla/5.0 (X11; Linux x86_64)  [truncated, 390 chars] |
-
-OS-OPT answer (matched exactly): 100 rows; columns `row_id` (integer), `timestamp` (string), `severity_text` (string), `body` (string)
-
-| row_id | timestamp | severity_text | body |
-|---|---|---|---|
-| 9273959 | 2026-01-07 23:59:57.412587847 |  | [2026-11-06T19:39:32.892Z] "GET /_next/static/chunks/04wl69nqxe1_t.js HTTP/1.1" 200 - via_upstream - "-" 0 393 12 11 "-" "Mozilla/5.0 (X11; Linux x86_64) AppleW [truncated, 379 chars] |
-| 3213345 | 2026-01-07 23:59:57.122773649 |  | [2026-11-06T19:40:45.275Z] "GET /_next/static/chunks/07ot_ggw__s3q.js HTTP/1.1" 200 - via_upstream - "-" 0 378 12 12 "-" "Mozilla/5.0 (X11; Linux x86_64) AppleW [truncated, 379 chars] |
-| 9273954 | 2026-01-07 23:59:53.069291614 |  | [2026-11-06T19:44:28.553Z] "GET /images/products/SolarSystemColorImager.jpg HTTP/1.1" 200 - via_upstream - "-" 0 98549 0 0 "-" "Mozilla/5.0 (X11; Linux x86_64)  [truncated, 390 chars] |
-
-</details>
-
-<details>
-<summary><b>S11</b> Log rate per pod of one service, 5-minute buckets, last hour</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE / `queries/catalog/sre-logs.yaml` |
 | What it measures | Spot a pod that floods or goes silent. |
+| Level | level 3: Time buckets |
+| Use cases | SRE / on-call |
+| Source | S11 (also covers T1-11) |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
 | Selectivity | low |
 | Parameters | `window`, `service` |
@@ -1002,22 +807,25 @@ OS-OPT answer (matched exactly): 96 rows; columns `n` (integer), `bucket` (strin
 </details>
 
 <details>
-<summary><b>S12</b> Full-text term in one service, 5-minute buckets over 24 hours</summary>
+<summary><b>Q10</b> Error timeline of one service, 1-minute buckets over 6 hours</summary>
 
 | Item | Value |
 |---|---|
-| Persona / file | SRE / `queries/catalog/sre-logs.yaml` |
-| What it measures | Trend of a specific error message. |
-| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
-| Selectivity | 0.01%-1% |
-| Parameters | `window`, `service`, `term` |
-| Answer rule | `{"rule": "exact_ordered", "note": "term predicate as in S3 (text index on lower(Body), D-88)"}` |
-| Translation | verified (probe none (not probed; S3 predicate with the S2 bucket form)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
-| Mixes | M-SRE 10%, M-MIX 6% |
-| Dashboards / alerts | none |
-| Query sets | none |
+| What it measures | When did the errors start. Drives an incident timeline chart. |
+| Level | level 3: Time buckets |
+| Use cases | SRE / on-call, Dashboard / alerting, Developer / APM |
+| Source | S2 (also covers QA6, A9) |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 6h (offsets 0h, 6h, 12h, 18h, 24h, 30h, 36h, 42h) |
+| Selectivity | low |
+| Parameters | `window`, `err_service` |
+| Answer rule | `{"rule": "exact_ordered", "note": "empty buckets omitted on both sides"}` |
+| Translation | provisional (probe S2) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-01, TC-CON-02, TC-CON-03, TC-CON-04, TC-MIX-01, TC-DSH-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-02, TC-CON-03, TC-CON-04, TC-MIX-01, TC-DSH-01 |
+| Mixes | M-SRE 10%, M-APM 10%, M-MIX 9%, M-Q 5.833% |
+| Dashboards / alerts | D-OPS |
+| Query sets | aa20, win8 |
 
 Limits that apply:
 
@@ -1029,55 +837,594 @@ PPL:
 
 ```
 source=${os_logs}
-| where service_name = '${service}' and timestamp >= '${t0}' and timestamp < '${t1}' and match(body, '${term}')
-| stats count() as n by span(timestamp, 5m) as bucket
-| sort bucket
+| where service_name = '${err_service}' and severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
+| stats count() as errors by span(timestamp, 1m) as minute
+| sort minute
 ```
 
 ClickHouse SQL:
 
 ```sql
-SELECT toStartOfFiveMinutes(Timestamp) AS bucket, count() AS n
+SELECT toStartOfMinute(Timestamp) AS minute, count() AS errors
 FROM otel_logs
-WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-  AND hasToken(lower(Body), lower('${term}'))
-GROUP BY bucket ORDER BY bucket
+WHERE ServiceName = '${err_service}' AND SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+GROUP BY minute ORDER BY minute
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): service=`product-catalog`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, term=`gwqtv2ym6`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): err_service=`payment`, t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
 
 PPL sent to OS-OPT:
 
 ```
 source=obench-logs-r1
-| where service_name = 'product-catalog' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00' and match(body, 'gwqtv2ym6')
-| stats count() as n by span(timestamp, 5m) as bucket
-| sort bucket
+| where service_name = 'payment' and severity_number >= 17 and timestamp >= '2026-01-07 18:00:00' and timestamp < '2026-01-08 00:00:00'
+| stats count() as errors by span(timestamp, 1m) as minute
+| sort minute
 ```
 
 ClickHouse SQL sent (database `obench_r1`):
 
 ```sql
-SELECT toStartOfFiveMinutes(Timestamp) AS bucket, count() AS n
+SELECT toStartOfMinute(Timestamp) AS minute, count() AS errors
 FROM otel_logs
-WHERE ServiceName = 'product-catalog' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-  AND hasToken(lower(Body), lower('gwqtv2ym6'))
-GROUP BY bucket ORDER BY bucket
+WHERE ServiceName = 'payment' AND SeverityNumber >= 17 AND Timestamp >= '2026-01-07 18:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY minute ORDER BY minute
 ```
 
 *Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
 
 </details>
 
-#### Developer / APM (spans)
-
 <details>
-<summary><b>A1</b> p50/p95/p99 duration by service and span name, last hour</summary>
+<summary><b>Q11</b> Log volume by service, 6-hour buckets over 7 days</summary>
 
 | Item | Value |
 |---|---|
-| Persona / file | APM / `queries/catalog/apm-spans.yaml` |
+| What it measures | Capacity trend. |
+| Level | level 3: Time buckets |
+| Use cases | Analyst / capacity, Dashboard / alerting |
+| Source | L1 (also covers T1-10, QA7); Covers QA7 except its timechart command, which no query in the set uses. |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 7d (offsets 0d) |
+| Selectivity | full scan of the window (aggregation) |
+| Parameters | `window` |
+| Answer rule | `{"rule": "exact_set", "note": "6-hour bucket edges are aligned to 00:00 UTC on both engines; checked in TC-VAL-01"}` |
+| Translation | verified (probe L1 (probe uses 1-hour buckets; 6-hour buckets keep the result below 1,000 rows)) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-CON-04, TC-DSH-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
+| Mixes | M-Q 5.833% |
+| Dashboards / alerts | D-OPS |
+| Query sets | aa20, cold12 |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs}
+| where timestamp >= '${t0}' and timestamp < '${t1}'
+| stats count() as n by span(timestamp, 6h) as bucket, service_name
+| sort bucket, service_name
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT toStartOfInterval(Timestamp, INTERVAL 6 HOUR) AS bucket, ServiceName AS service_name, count() AS n
+FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+GROUP BY bucket, service_name ORDER BY bucket, service_name
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1
+| where timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| stats count() as n by span(timestamp, 6h) as bucket, service_name
+| sort bucket, service_name
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT toStartOfInterval(Timestamp, INTERVAL 6 HOUR) AS bucket, ServiceName AS service_name, count() AS n
+FROM otel_logs WHERE Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY bucket, service_name ORDER BY bucket, service_name
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
+
+Answer check: **match** under rule `exact_set`.
+
+ClickHouse answer: 476 rows; columns `bucket` (string), `service_name` (string), `n` (integer)
+
+| bucket | service_name | n |
+|---|---|---|
+| 2026-01-01 00:00:00 | accounting | 1028 |
+| 2026-01-01 00:00:00 | ad | 2122 |
+| 2026-01-01 00:00:00 | cart | 12843 |
+
+OS-OPT answer (matched exactly): 476 rows; columns `n` (integer), `bucket` (string), `service_name` (string)
+
+| n | bucket | service_name |
+|---|---|---|
+| 1028 | 2026-01-01 00:00:00 | accounting |
+| 2122 | 2026-01-01 00:00:00 | ad |
+| 12843 | 2026-01-01 00:00:00 | cart |
+
+</details>
+
+#### Level 4: Several aggregations or eval
+
+<details>
+<summary><b>Q12</b> Error rate by service.version for one service, last 24 hours</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Did the new release break things (scripted bad release). |
+| Level | level 4: Several aggregations or eval |
+| Use cases | Developer / APM |
+| Source | A6 |
+| File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans) |
+| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
+| Selectivity | medium |
+| Parameters | `window`, `service` |
+| Answer rule | `` {"rule": "exact_set_keys", "keys": ["service_version"], "metrics": {"calls": "exact", "errors": "exact"}, "note": "the rate errors / calls is computed by the client, because ClickHouse `/` always returns a float and PPL integer-division semantics were not probed"} `` |
+| Translation | verified (probe A6 (probe groups all services over 48 hours; same expressions)) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-ALR-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
+| Mixes | M-APM 10%, M-MIX 3% |
+| Dashboards / alerts | D-APM, alert template (per_service) |
+| Query sets | aa20 |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_spans}
+| where service_name = '${service}' and timestamp >= '${t0}' and timestamp < '${t1}'
+| eval is_err = if(status_code = 'Error', 1, 0)
+| stats count() as calls, sum(is_err) as errors by service_version
+| sort service_version
+```
+
+OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
+
+```sql
+SELECT service_version, COUNT(*) AS calls,
+       SUM(CASE WHEN status_code = 'Error' THEN 1 ELSE 0 END) AS errors
+FROM `${os_spans}`
+WHERE service_name = '${service}' AND timestamp >= '${t0}' AND timestamp < '${t1}'
+GROUP BY service_version ORDER BY service_version
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT ServiceVersion AS service_version, count() AS calls,
+       countIf(StatusCode = 'Error') AS errors
+FROM otel_spans
+WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+GROUP BY service_version ORDER BY service_version
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): service=`checkout`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-spans-r1
+| where service_name = 'checkout' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| eval is_err = if(status_code = 'Error', 1, 0)
+| stats count() as calls, sum(is_err) as errors by service_version
+| sort service_version
+```
+
+OpenSearch SQL sent:
+
+```sql
+SELECT service_version, COUNT(*) AS calls,
+       SUM(CASE WHEN status_code = 'Error' THEN 1 ELSE 0 END) AS errors
+FROM `obench-spans-r1`
+WHERE service_name = 'checkout' AND timestamp >= '2026-01-07 00:00:00' AND timestamp < '2026-01-08 00:00:00'
+GROUP BY service_version ORDER BY service_version
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT ServiceVersion AS service_version, count() AS calls,
+       countIf(StatusCode = 'Error') AS errors
+FROM otel_spans
+WHERE ServiceName = 'checkout' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY service_version ORDER BY service_version
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with service=`frontend-proxy`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`.
+
+Answer check: **match** under rule `exact_set_keys`.
+
+ClickHouse answer: 1 row; columns `service_version` (string), `calls` (integer), `errors` (integer)
+
+| service_version | calls | errors |
+|---|---|---|
+| 3.1.0 | 284858 | 4 |
+
+OS-OPT answer (matched exactly): 1 row; columns `calls` (integer), `errors` (integer), `service_version` (string)
+
+| calls | errors | service_version |
+|---|---|---|
+| 284858 | 4 | 3.1.0 |
+
+</details>
+
+<details>
+<summary><b>Q13</b> Severity class per service per day over 7 days</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Error budget review. |
+| Level | level 4: Several aggregations or eval |
+| Use cases | Analyst / capacity, Dashboard / alerting |
+| Source | L4 (also covers QA12) |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 7d (offsets 0d) |
+| Selectivity | full scan of the window |
+| Parameters | `window` |
+| Answer rule | `{"rule": "exact_set", "note": "sev_class 0 = unset, 1 TRACE, 2 DEBUG, 3 INFO, 4 WARN, 5 ERROR, 6 FATAL (OTel severity number ranges); the eval form is not probed and is checked first in TC-VAL-01"}` |
+| Translation | verified (probe L4 (probe groups on severity_text; the catalog groups on the severity class because severity_text is inconsistent across SDKs)) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-03, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-03, TC-CON-04, TC-DSH-01 |
+| Mixes | M-MIX 5%, M-Q 5.837% |
+| Dashboards / alerts | D-OPS, alert template (window_only) |
+| Query sets | aa20 |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs}
+| where timestamp >= '${t0}' and timestamp < '${t1}'
+| eval sev_class = floor((severity_number + 3) / 4)
+| stats count() as n by span(timestamp, 1d) as day, service_name, sev_class
+| sort day, service_name, sev_class
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT toStartOfDay(Timestamp) AS day, ServiceName AS service_name, intDiv(SeverityNumber + 3, 4) AS sev_class,
+       count() AS n
+FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+GROUP BY day, service_name, sev_class ORDER BY day, service_name, sev_class
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1
+| where timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| eval sev_class = floor((severity_number + 3) / 4)
+| stats count() as n by span(timestamp, 1d) as day, service_name, sev_class
+| sort day, service_name, sev_class
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT toStartOfDay(Timestamp) AS day, ServiceName AS service_name, intDiv(SeverityNumber + 3, 4) AS sev_class,
+       count() AS n
+FROM otel_logs WHERE Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY day, service_name, sev_class ORDER BY day, service_name, sev_class
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
+
+Answer check: **match** under rule `exact_set`.
+
+ClickHouse answer: 135 rows; columns `day` (string), `service_name` (string), `sev_class` (integer), `n` (integer)
+
+| day | service_name | sev_class | n |
+|---|---|---|---|
+| 2026-01-01 00:00:00 | accounting | 3 | 7663 |
+| 2026-01-01 00:00:00 | ad | 3 | 14762 |
+| 2026-01-01 00:00:00 | cart | 3 | 94067 |
+
+OS-OPT answer (matched exactly): 135 rows; columns `n` (integer), `day` (string), `service_name` (string), `sev_class` (integer)
+
+| n | day | service_name | sev_class |
+|---|---|---|---|
+| 7663 | 2026-01-01 00:00:00 | accounting | 3 |
+| 14762 | 2026-01-01 00:00:00 | ad | 3 |
+| 94067 | 2026-01-01 00:00:00 | cart | 3 |
+
+</details>
+
+<details>
+<summary><b>Q14</b> Daily request count and mean duration by service over 7 days</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Capacity and performance trend. |
+| Level | level 4: Several aggregations or eval |
+| Use cases | Analyst / capacity, Developer / APM |
+| Source | L8 (also covers T1-01) |
+| File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans) |
+| Window | 7d (offsets 0d) |
+| Selectivity | server spans |
+| Parameters | `window` |
+| Answer rule | `{"rule": "exact_set_keys", "keys": ["day", "service_name"], "metrics": {"n": "exact", "mean_ns": "float"}}` |
+| Translation | verified (probe none (not probed; avg is used in probe A2 and was equal within 1e-9)) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
+| Mixes | none |
+| Dashboards / alerts | none |
+| Query sets | aa20 |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_spans}
+| where span_kind = 'Server' and timestamp >= '${t0}' and timestamp < '${t1}'
+| stats count() as n, avg(duration_ns) as mean_ns by span(timestamp, 1d) as day, service_name
+| sort day, service_name
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT toStartOfDay(Timestamp) AS day, ServiceName AS service_name, count() AS n, avg(Duration) AS mean_ns
+FROM otel_spans
+WHERE SpanKind = 'Server' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+GROUP BY day, service_name ORDER BY day, service_name
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-spans-r1
+| where span_kind = 'Server' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| stats count() as n, avg(duration_ns) as mean_ns by span(timestamp, 1d) as day, service_name
+| sort day, service_name
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT toStartOfDay(Timestamp) AS day, ServiceName AS service_name, count() AS n, avg(Duration) AS mean_ns
+FROM otel_spans
+WHERE SpanKind = 'Server' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY day, service_name ORDER BY day, service_name
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
+
+Answer check: **match** under rule `exact_set_keys`.
+
+ClickHouse answer: 105 rows; columns `day` (string), `service_name` (string), `n` (integer), `mean_ns` (float/integer)
+
+| day | service_name | n | mean_ns |
+|---|---|---|---|
+| 2026-01-01 00:00:00 | ad | 4737 | 1196570.0 |
+| 2026-01-01 00:00:00 | cart | 30863 | 651591.0 |
+| 2026-01-01 00:00:00 | checkout | 2604 | 33042200.0 |
+
+OS-OPT answer (matched exactly): 105 rows; columns `n` (integer), `mean_ns` (float), `day` (string), `service_name` (string)
+
+| n | mean_ns | day | service_name |
+|---|---|---|---|
+| 4737 | 1196570.0 | 2026-01-01 00:00:00 | ad |
+| 30863 | 651591.0 | 2026-01-01 00:00:00 | cart |
+| 2604 | 33042200.0 | 2026-01-01 00:00:00 | checkout |
+
+</details>
+
+<details>
+<summary><b>Q15</b> Total and error log count over 7 days</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Full-range scan baseline with a tiny result. |
+| Level | level 4: Several aggregations or eval |
+| Use cases | Analyst / capacity, Dashboard / alerting |
+| Source | L12 (also covers QA1, QA10); Covers QA10 except its table command, which no query in the set uses. |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 7d (offsets 0d) |
+| Selectivity | all logs |
+| Parameters | `window` |
+| Answer rule | `{"rule": "exact"}` |
+| Translation | verified (probe none (not probed; the eval/stats form of the load check, which was equal on tier S)) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-CON-03, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-03, TC-CON-04, TC-DSH-01 |
+| Mixes | M-MIX 5%, M-Q 11.666% |
+| Dashboards / alerts | D-OPS, alert template (window_only) |
+| Query sets | aa20, cold12 |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs}
+| where timestamp >= '${t0}' and timestamp < '${t1}'
+| eval err = if(severity_number >= 17, 1, 0)
+| stats count() as total, sum(err) as errors
+```
+
+OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
+
+```sql
+SELECT COUNT(*) AS total, SUM(CASE WHEN severity_number >= 17 THEN 1 ELSE 0 END) AS errors
+FROM `${os_logs}` WHERE timestamp >= '${t0}' AND timestamp < '${t1}'
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT count() AS total, countIf(SeverityNumber >= 17) AS errors
+FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1
+| where timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| eval err = if(severity_number >= 17, 1, 0)
+| stats count() as total, sum(err) as errors
+```
+
+OpenSearch SQL sent:
+
+```sql
+SELECT COUNT(*) AS total, SUM(CASE WHEN severity_number >= 17 THEN 1 ELSE 0 END) AS errors
+FROM `obench-logs-r1` WHERE timestamp >= '2026-01-01 00:00:00' AND timestamp < '2026-01-08 00:00:00'
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT count() AS total, countIf(SeverityNumber >= 17) AS errors
+FROM otel_logs WHERE Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
+
+Answer check: **match** under rule `exact`.
+
+ClickHouse answer: 1 row; columns `total` (integer), `errors` (integer)
+
+| total | errors |
+|---|---|
+| 9998394 | 2743 |
+
+OS-OPT answer (matched exactly): 1 row; columns `total` (integer), `errors` (integer)
+
+| total | errors |
+|---|---|
+| 9998394 | 2743 |
+
+</details>
+
+#### Level 5: Percentile or distinct count
+
+<details>
+<summary><b>Q16</b> Distinct pods in the window</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Distinct pods in the window |
+| Level | level 5: Percentile or distinct count |
+| Use cases | Dashboard / alerting |
+| Source | QA8 |
+| File | `queries/catalog/queries.yaml`; reads logs, OTel v1.2 layout (obench-qlogs / otel_logs) |
+| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
+| Selectivity | high |
+| Parameters | `window` |
+| Answer rule | `{"rule": "distinct"}` |
+| Translation | verified |
+| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-CAL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
+| Mixes | M-Q 5.833% |
+| Dashboards / alerts | none |
+| Query sets | cal_cross, win8 |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats dc(`resource.attributes.k8s.pod.name`) as pods
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT uniq(K8sPodName) AS pods FROM otel_logs WHERE ${t_ch}
+```
+
+Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+
+PPL sent to OS-OPT:
+
+```
+source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | stats dc(`resource.attributes.k8s.pod.name`) as pods
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT uniq(K8sPodName) AS pods FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00'
+```
+
+Exact reference, ClickHouse only, never timed (D-25):
+
+```sql
+SELECT uniqExact(K8sPodName) AS pods FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00'
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
+
+Answer check: **approx** under rule `distinct`.
+
+ClickHouse exact reference (rule `distinct`; both engines' approximate values were within its tolerance): 1 row; columns `pods` (integer)
+
+| pods |
+|---|
+| 135 |
+
+OS-OPT columns, in response order: `pods`; rows not shown because the check was `approx`, not an exact match.
+
+</details>
+
+<details>
+<summary><b>Q17</b> p50/p95/p99 duration by service and span name, last hour</summary>
+
+| Item | Value |
+|---|---|
 | What it measures | Latency overview per operation. |
+| Level | level 5: Percentile or distinct count |
+| Use cases | Developer / APM, Analyst / capacity |
+| Source | A1 (also covers A10, L2) |
+| File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans) |
 | Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
 | Selectivity | high (all spans in window) |
 | Parameters | `window` |
@@ -1182,12 +1529,116 @@ OS-OPT columns, in response order: `n`, `p50`, `p95`, `p99`, `service_name`, `sp
 </details>
 
 <details>
-<summary><b>A2</b> RED per service (server spans), 15-minute buckets over 6 hours</summary>
+<summary><b>Q18</b> Distinct traces per service, last hour</summary>
 
 | Item | Value |
 |---|---|
-| Persona / file | APM / `queries/catalog/apm-spans.yaml` |
+| What it measures | Request volume in traces, high-cardinality distinct. |
+| Level | level 5: Percentile or distinct count |
+| Use cases | Developer / APM |
+| Source | A12 (also covers T1-04) |
+| File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans) |
+| Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
+| Selectivity | high |
+| Parameters | `window` |
+| Answer rule | `{"rule": "exact_set_keys", "keys": ["service_name"], "metrics": {"traces": "distinct"}}` |
+| Translation | verified (probe none (not probed; distinct_count form of S8 and L3)) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
+| Mixes | M-APM 10%, M-MIX 3% |
+| Dashboards / alerts | D-APM |
+| Query sets | aa20 |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_spans}
+| where timestamp >= '${t0}' and timestamp < '${t1}'
+| stats distinct_count(trace_id) as traces by service_name
+| sort service_name
+```
+
+OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
+
+```sql
+SELECT service_name, COUNT(DISTINCT trace_id) AS traces FROM `${os_spans}`
+WHERE timestamp >= '${t0}' AND timestamp < '${t1}' GROUP BY service_name ORDER BY service_name
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT ServiceName AS service_name, uniq(TraceId) AS traces
+FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+GROUP BY service_name ORDER BY service_name
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-spans-r1
+| where timestamp >= '2026-01-07 23:00:00' and timestamp < '2026-01-08 00:00:00'
+| stats distinct_count(trace_id) as traces by service_name
+| sort service_name
+```
+
+OpenSearch SQL sent:
+
+```sql
+SELECT service_name, COUNT(DISTINCT trace_id) AS traces FROM `obench-spans-r1`
+WHERE timestamp >= '2026-01-07 23:00:00' AND timestamp < '2026-01-08 00:00:00' GROUP BY service_name ORDER BY service_name
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT ServiceName AS service_name, uniq(TraceId) AS traces
+FROM otel_spans WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY service_name ORDER BY service_name
+```
+
+Exact reference, ClickHouse only, never timed (D-25):
+
+```sql
+SELECT ServiceName AS service_name, uniqExact(TraceId) AS traces
+FROM otel_spans WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY service_name ORDER BY service_name
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`.
+
+Answer check: **approx** under rule `exact_set_keys`.
+
+ClickHouse exact reference (rule `exact_set_keys`; both engines' approximate values were within its tolerance): 19 rows; columns `service_name` (string), `traces` (integer)
+
+| service_name | traces |
+|---|---|
+| accounting | 66 |
+| ad | 138 |
+| cart | 419 |
+
+OS-OPT columns, in response order: `traces`, `service_name`; rows not shown because the check was `approx`, not an exact match.
+
+</details>
+
+<details>
+<summary><b>Q19</b> RED per service (server spans), 15-minute buckets over 6 hours</summary>
+
+| Item | Value |
+|---|---|
 | What it measures | Rate, errors, duration dashboard. |
+| Level | level 5: Percentile or distinct count |
+| Use cases | Developer / APM |
+| Source | A2 (also covers T1-02, T1-08) |
+| File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans) |
 | Window | 6h (offsets 0h, 6h, 12h, 18h, 24h, 30h, 36h, 42h) |
 | Selectivity | high |
 | Parameters | `window` |
@@ -1276,22 +1727,133 @@ OS-OPT columns, in response order: `calls`, `errors`, `p95`, `bucket`, `service_
 </details>
 
 <details>
-<summary><b>A3</b> Trace waterfall</summary>
+<summary><b>Q20</b> Distinct pods with errors per service, last 24 hours</summary>
 
 | Item | Value |
 |---|---|
-| Persona / file | APM / `queries/catalog/apm-spans.yaml` |
-| What it measures | Open one trace. |
+| What it measures | Is the problem one pod or the whole deployment. |
+| Level | level 5: Percentile or distinct count |
+| Use cases | SRE / on-call, Dashboard / alerting |
+| Source | S8 (also covers QA9) |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
-| Selectivity | point lookup (5-200 spans) |
-| Parameters | `window`, `trace_id` |
-| Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
-| Translation | verified (probe A3) |
-| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-CAL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03 |
-| Mixes | M-APM 20%, M-MIX 6% |
+| Selectivity | medium |
+| Parameters | `window` |
+| Answer rule | `{"rule": "distinct", "key": "service_name", "note": "default approximate functions on both sides, each compared with the exact reference"}` |
+| Translation | verified (probe S8) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-03, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
+| Mixes | M-Q 5.833% |
 | Dashboards / alerts | none |
-| Query sets | aa20, cold12, cal_cross |
+| Query sets | cold12 |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs}
+| where severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
+| stats distinct_count(k8s_pod_name) as pods by service_name
+| sort service_name
+```
+
+OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
+
+```sql
+SELECT service_name, COUNT(DISTINCT k8s_pod_name) AS pods
+FROM `${os_logs}`
+WHERE severity_number >= 17 AND timestamp >= '${t0}' AND timestamp < '${t1}'
+GROUP BY service_name ORDER BY service_name
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT ServiceName AS service_name, uniq(K8sPodName) AS pods
+FROM otel_logs
+WHERE SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+GROUP BY ServiceName ORDER BY service_name
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1
+| where severity_number >= 17 and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| stats distinct_count(k8s_pod_name) as pods by service_name
+| sort service_name
+```
+
+OpenSearch SQL sent:
+
+```sql
+SELECT service_name, COUNT(DISTINCT k8s_pod_name) AS pods
+FROM `obench-logs-r1`
+WHERE severity_number >= 17 AND timestamp >= '2026-01-07 00:00:00' AND timestamp < '2026-01-08 00:00:00'
+GROUP BY service_name ORDER BY service_name
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT ServiceName AS service_name, uniq(K8sPodName) AS pods
+FROM otel_logs
+WHERE SeverityNumber >= 17 AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY ServiceName ORDER BY service_name
+```
+
+Exact reference, ClickHouse only, never timed (D-25):
+
+```sql
+SELECT ServiceName AS service_name, uniqExact(K8sPodName) AS pods
+FROM otel_logs
+WHERE SeverityNumber >= 17 AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY ServiceName ORDER BY service_name
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`.
+
+Answer check: **approx** under rule `distinct`.
+
+ClickHouse exact reference (rule `distinct`; both engines' approximate values were within its tolerance): 3 rows; columns `service_name` (string), `pods` (integer)
+
+| service_name | pods |
+|---|---|
+| load-generator | 8 |
+| otelcol-contrib | 8 |
+| payment | 7 |
+
+OS-OPT columns, in response order: `pods`, `service_name`; rows not shown because the check was `approx`, not an exact match.
+
+</details>
+
+<details>
+<summary><b>Q21</b> Daily distinct sessions over 7 days</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | User activity, high-cardinality distinct. |
+| Level | level 5: Percentile or distinct count |
+| Use cases | Analyst / capacity |
+| Source | L3 (also covers L11) |
+| File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans) |
+| Window | 7d (offsets 0d) |
+| Selectivity | root spans |
+| Parameters | `window` |
+| Answer rule | `{"rule": "exact_set_keys", "keys": ["day"], "metrics": {"sessions": "distinct"}}` |
+| Translation | verified (probe L3 (probe counts users and sessions over all spans)) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-03, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
+| Mixes | none |
+| Dashboards / alerts | none |
+| Query sets | cold12 |
 
 Limits that apply:
 
@@ -1303,79 +1865,83 @@ PPL:
 
 ```
 source=${os_spans}
-| where timestamp >= '${t0}' and timestamp < '${t1}' and trace_id = '${trace_id}'
-| sort timestamp, row_id
-| fields row_id, timestamp, span_id, parent_span_id, service_name, span_name, duration_ns, status_code
+| where parent_span_id = '' and session_id != '' and timestamp >= '${t0}' and timestamp < '${t1}'
+| stats distinct_count(session_id) as sessions by span(timestamp, 1d) as day
+| sort day
 ```
 
 ClickHouse SQL:
 
 ```sql
-SELECT RowId AS row_id, Timestamp AS timestamp, SpanId AS span_id, ParentSpanId AS parent_span_id,
-       ServiceName AS service_name, SpanName AS span_name, Duration AS duration_ns, StatusCode AS status_code
+SELECT toStartOfDay(Timestamp) AS day, uniq(SessionId) AS sessions
 FROM otel_spans
-WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND TraceId = '${trace_id}'
-ORDER BY Timestamp, RowId
+WHERE ParentSpanId = '' AND SessionId != '' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+GROUP BY day ORDER BY day
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, trace_id=`b1425b3a15bf6ec8a5e19127f8422118`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
 ```
 source=obench-spans-r1
-| where timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00' and trace_id = 'b1425b3a15bf6ec8a5e19127f8422118'
-| sort timestamp, row_id
-| fields row_id, timestamp, span_id, parent_span_id, service_name, span_name, duration_ns, status_code
+| where parent_span_id = '' and session_id != '' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| stats distinct_count(session_id) as sessions by span(timestamp, 1d) as day
+| sort day
 ```
 
 ClickHouse SQL sent (database `obench_r1`):
 
 ```sql
-SELECT RowId AS row_id, Timestamp AS timestamp, SpanId AS span_id, ParentSpanId AS parent_span_id,
-       ServiceName AS service_name, SpanName AS span_name, Duration AS duration_ns, StatusCode AS status_code
+SELECT toStartOfDay(Timestamp) AS day, uniq(SessionId) AS sessions
 FROM otel_spans
-WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND TraceId = 'b1425b3a15bf6ec8a5e19127f8422118'
-ORDER BY Timestamp, RowId
+WHERE ParentSpanId = '' AND SessionId != '' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY day ORDER BY day
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, trace_id=`c7acf8bc421f8dadd735a454d25cce01`.
+Exact reference, ClickHouse only, never timed (D-25):
 
-Answer check: **match** under rule `exact_ordered`.
+```sql
+SELECT toStartOfDay(Timestamp) AS day, uniqExact(SessionId) AS sessions
+FROM otel_spans
+WHERE ParentSpanId = '' AND SessionId != '' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY day ORDER BY day
+```
 
-ClickHouse answer: 24 rows; columns `row_id` (integer), `timestamp` (string), `span_id` (string), `parent_span_id` (string), `service_name` (string), `span_name` (string), `duration_ns` (integer), `status_code` (string)
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
 
-| row_id | timestamp | span_id | parent_span_id | service_name | span_name | duration_ns | status_code |
-|---|---|---|---|---|---|---|---|
-| 9549907 | 2026-01-07 17:05:54.372969971 | 38b21144bee6f1b4 |  | frontend-web | GET | 1064000000 | Unset |
-| 9549908 | 2026-01-07 17:05:54.786465971 | eddd46c7ad49d9d7 | 38b21144bee6f1b4 | frontend-proxy | GET | 21512000 | Unset |
-| 9549909 | 2026-01-07 17:05:54.786566971 | 791a4d1733ff4a3b | eddd46c7ad49d9d7 | frontend-proxy | router frontend egress | 21222000 | Unset |
+Answer check: **approx** under rule `exact_set_keys`.
 
-OS-OPT answer (matched exactly): 24 rows; columns `row_id` (integer), `timestamp` (string), `span_id` (string), `parent_span_id` (string), `service_name` (string), `span_name` (string), `duration_ns` (integer), `status_code` (string)
+ClickHouse exact reference (rule `exact_set_keys`; both engines' approximate values were within its tolerance): 7 rows; columns `day` (string), `sessions` (integer)
 
-| row_id | timestamp | span_id | parent_span_id | service_name | span_name | duration_ns | status_code |
-|---|---|---|---|---|---|---|---|
-| 9549907 | 2026-01-07 17:05:54.372969971 | 38b21144bee6f1b4 |  | frontend-web | GET | 1064000000 | Unset |
-| 9549908 | 2026-01-07 17:05:54.786465971 | eddd46c7ad49d9d7 | 38b21144bee6f1b4 | frontend-proxy | GET | 21512000 | Unset |
-| 9549909 | 2026-01-07 17:05:54.786566971 | 791a4d1733ff4a3b | eddd46c7ad49d9d7 | frontend-proxy | router frontend egress | 21222000 | Unset |
+| day | sessions |
+|---|---|
+| 2026-01-01 00:00:00 | 54667 |
+| 2026-01-02 00:00:00 | 54667 |
+| 2026-01-03 00:00:00 | 54667 |
+
+OS-OPT columns, in response order: `sessions`, `day`; rows not shown because the check was `approx`, not an exact match.
 
 </details>
 
 <details>
-<summary><b>A4</b> Slowest 100 requests of an endpoint, last 24 hours</summary>
+<summary><b>Q22</b> Hourly p99 of one endpoint over 7 days</summary>
 
 | Item | Value |
 |---|---|
-| Persona / file | APM / `queries/catalog/apm-spans.yaml` |
-| What it measures | Find example slow requests. |
-| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
+| What it measures | Latency trend of a key endpoint. |
+| Level | level 5: Percentile or distinct count |
+| Use cases | Analyst / capacity |
+| Source | L10 |
+| File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans) |
+| Window | 7d (offsets 0d) |
 | Selectivity | low |
 | Parameters | `window`, `route` |
-| Answer rule | `{"rule": "exact_ordered", "key": "row_id"}` |
-| Translation | verified (probe A4 (probe filters on service and span name; same sort and tie key)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03 |
-| Mixes | M-APM 10%, M-MIX 3% |
+| Answer rule | `{"rule": "exact_set_keys", "keys": ["hour"], "count": "n", "metrics": {"n": "exact", "p99": "percentile"}}` |
+| Translation | verified (probe none (not probed; A1 percentile form with the L1 bucket form)) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
+| Mixes | none |
 | Dashboards / alerts | none |
 | Query sets | none |
 
@@ -1390,39 +1956,114 @@ PPL:
 ```
 source=${os_spans}
 | where service_name = 'frontend' and span_kind = 'Server' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
-| sort - duration_ns, row_id
-| head 100
-| fields row_id, timestamp, trace_id, duration_ns, status_code
+| stats percentile(duration_ns, 99) as p99, count() as n by span(timestamp, 1h) as hour
+| sort hour
 ```
 
 ClickHouse SQL:
 
 ```sql
-SELECT RowId AS row_id, Timestamp AS timestamp, TraceId AS trace_id, Duration AS duration_ns, StatusCode AS status_code
+SELECT toStartOfHour(Timestamp) AS hour, quantile(0.99)(Duration) AS p99, count() AS n
 FROM otel_spans
 WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-ORDER BY Duration DESC, RowId LIMIT 100
+GROUP BY hour ORDER BY hour
 ```
 
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): route=`/api/cart`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): route=`/api/recommendations`, t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
 
 PPL sent to OS-OPT:
 
 ```
 source=obench-spans-r1
-| where service_name = 'frontend' and span_kind = 'Server' and http_route = '/api/cart' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| sort - duration_ns, row_id
-| head 100
-| fields row_id, timestamp, trace_id, duration_ns, status_code
+| where service_name = 'frontend' and span_kind = 'Server' and http_route = '/api/recommendations' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| stats percentile(duration_ns, 99) as p99, count() as n by span(timestamp, 1h) as hour
+| sort hour
 ```
 
 ClickHouse SQL sent (database `obench_r1`):
 
 ```sql
-SELECT RowId AS row_id, Timestamp AS timestamp, TraceId AS trace_id, Duration AS duration_ns, StatusCode AS status_code
+SELECT toStartOfHour(Timestamp) AS hour, quantile(0.99)(Duration) AS p99, count() AS n
 FROM otel_spans
-WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/cart' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-ORDER BY Duration DESC, RowId LIMIT 100
+WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/recommendations' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY hour ORDER BY hour
+```
+
+Exact reference, ClickHouse only, never timed (D-25):
+
+```sql
+SELECT toStartOfHour(Timestamp) AS hour, quantileExact(0.99)(Duration) AS p99, count() AS n
+FROM otel_spans
+WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/recommendations' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY hour ORDER BY hour
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
+
+</details>
+
+#### Level 6: Text search (match, match_phrase, LIKE, regex)
+
+<details>
+<summary><b>Q23</b> Error rate per namespace (phrase inside eval)</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Error rate per namespace (phrase inside eval) |
+| Level | level 6: Text search (match, match_phrase, LIKE, regex) |
+| Use cases | Dashboard / alerting |
+| Source | QA11; Changed: head 20 in v1.2; head 10 as revised. Not timed: OS-OPT rejects match_phrase inside eval (HTTP 400). |
+| File | `queries/catalog/queries.yaml`; reads logs, OTel v1.2 layout (obench-qlogs / otel_logs) |
+| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
+| Selectivity | high |
+| Parameters | `window` |
+| Answer rule | `{"rule": "exact_set_keys", "metrics": {"total": "exact", "errors": "exact", "error_rate": "float"}, "note": "fewer than 20 namespaces, so no cut-off; invariant I-3. The phrase is counted inside countIf over every row of the window, which no index can narrow, so this text is unchanged by D-88"}` |
+| Translation | provisional |
+| T0 tests | TC-VAL-01, TC-VAL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01 |
+| Mixes | M-Q 5.833% (listed, dropped: unsupported) |
+| Dashboards / alerts | alert template (window_only (listed, dropped: unsupported)) |
+| Query sets | none |
+| PPL feature at risk | match_phrase used inside eval/IF rather than where |
+| Known exclusion | os: PPL on OS-OPT: match_phrase inside eval/IF is refused (UnsupportedFunctionException: MATCH_PHRASE is not supported as a scalar function); kept as written, listed in TC-CAP-01, not timed on either engine |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+- distributed top-N on OS-OPT runs at the service default `analytics.shard_bucket_oversampling_factor` (recorded per unit by G-14); the answer rule compares the top-N with ClickHouse
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eval is_error = IF(match_phrase(body, '"level":"ERROR"'), 1, 0) | stats count() as total, sum(is_error) as errors by resource.attributes.k8s.namespace.name | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT count() AS total, countIf(positionCaseInsensitive(Body, '"level":"error"') > 0) AS errors,
+       K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, errors * 100.0 / total AS error_rate
+FROM otel_logs WHERE ${t_ch} GROUP BY K8sNamespaceName ORDER BY error_rate DESC LIMIT 10
+```
+
+Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+
+PPL sent to OS-OPT:
+
+```
+source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | eval is_error = IF(match_phrase(body, '"level":"ERROR"'), 1, 0) | stats count() as total, sum(is_error) as errors by resource.attributes.k8s.namespace.name | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT count() AS total, countIf(positionCaseInsensitive(Body, '"level":"error"') > 0) AS errors,
+       K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, errors * 100.0 / total AS error_rate
+FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY K8sNamespaceName ORDER BY error_rate DESC LIMIT 10
 ```
 
 *Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
@@ -1430,12 +2071,1143 @@ ORDER BY Duration DESC, RowId LIMIT 100
 </details>
 
 <details>
-<summary><b>A5</b> Service dependency call counts (child to parent join), last hour</summary>
+<summary><b>Q24</b> Count of a full-text term, last hour</summary>
 
 | Item | Value |
 |---|---|
-| Persona / file | APM / `queries/catalog/apm-spans.yaml` |
+| What it measures | How often does this error string occur. |
+| Level | level 6: Text search (match, match_phrase, LIKE, regex) |
+| Use cases | SRE / on-call, Search / investigation, Dashboard / alerting |
+| Source | S3 (also covers T1-14, QA2); Covers QA2 except phrase counting at high selectivity (QA2 matches about a third of records). |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
+| Selectivity | term pool spans 0.01%, 0.1%, 1% |
+| Parameters | `window`, `term` |
+| Answer rule | `{"rule": "exact", "note": "match() lowercases through the standard analyzer, so CH matches the lowercased term against lower(Body), the text index expression (D-88); pool terms are [a-z0-9]+ tokens delimited by characters both tokenizers split on; same rows as hasTokenCaseInsensitive(Body, term)"}` |
+| Translation | verified (probe S3) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-CON-01, TC-CON-03, TC-CON-04, TC-MIX-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-CON-04, TC-MIX-01 |
+| Mixes | M-SRE 10%, M-MIX 6%, M-Q 5.833% |
+| Dashboards / alerts | alert template (window_only) |
+| Query sets | aa20, cold12, win8 |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs}
+| where timestamp >= '${t0}' and timestamp < '${t1}' and match(body, '${term}')
+| stats count() as hits
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT count() AS hits
+FROM otel_logs
+WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasToken(lower(Body), lower('${term}'))
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, term=`rv5n8t6jm`, window=`1h`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1
+| where timestamp >= '2026-01-07 23:00:00' and timestamp < '2026-01-08 00:00:00' and match(body, 'rv5n8t6jm')
+| stats count() as hits
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT count() AS hits
+FROM otel_logs
+WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-01-08 00:00:00' AND hasToken(lower(Body), lower('rv5n8t6jm'))
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
+
+</details>
+
+<details>
+<summary><b>Q25</b> Newest 100 logs with a common token</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Newest rows that contain a common token, every field. |
+| Level | level 6: Text search (match, match_phrase, LIKE, regex) |
+| Use cases | Search / investigation |
+| Source | T1-15; Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window. |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 10h (offsets 0h, 10h, 20h, 30h, 40h, 50h, 60h, 70h, 80h, 90h, 100h, 110h) |
+| Selectivity | about a third of logs (frontend-proxy access lines carry GET) |
+| Parameters | `window` |
+| Answer rule | `` {"rule": "sorted_prefix", "key": "timestamp", "n": 100, "columns": ["row_id", "timestamp", "trace_id", "span_id", "severity_text", "severity_number", "service_name", "k8s_pod_name", "body"], "note": "match on one analysed token and hasToken on lower(Body) (text index, D-88) select the same rows on the generated bodies; rows compared on the scalar fields in `columns`"} `` |
+| Translation | provisional |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
+| Mixes | none |
+| Dashboards / alerts | none |
+| Query sets | none |
+| PPL feature at risk | every field of the logs layout is returned, including the flat_object attribute fields |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs} | where match(body, 'GET') and timestamp >= '${t0}' and timestamp < '${t1}' | sort - timestamp | head 100
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT ${l_all}
+FROM otel_logs
+WHERE hasToken(lower(Body), 'get') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+ORDER BY Timestamp DESC LIMIT 100
+```
+
+Macros of the file used here: `${l_all}` = `RowId AS row_id, Timestamp AS timestamp, ObservedTimestamp AS observed_timestamp, TraceId AS trace_id, SpanId AS span_id, TraceFlags AS trace_flags, SeverityText AS severity_text, SeverityNumber AS severity_number, ServiceName AS service_name, ServiceVersion AS service_version, HostName AS host_name, K8sNamespaceName AS k8s_namespace_name, K8sPodName AS k8s_pod_name, SessionId AS session_id, UserId AS user_id, ClusterRegion AS cluster_region, LogType AS logtype, HttpStatus AS http_status, Body AS body, ScopeName AS scope_name, ScopeVersion AS scope_version, ResourceAttributes AS resource_attributes, LogAttributes AS log_attributes`
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 14:00:00`, t1=`2026-01-08 00:00:00`, window=`10h`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1 | where match(body, 'GET') and timestamp >= '2026-01-07 14:00:00' and timestamp < '2026-01-08 00:00:00' | sort - timestamp | head 100
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT RowId AS row_id, Timestamp AS timestamp, ObservedTimestamp AS observed_timestamp, TraceId AS trace_id, SpanId AS span_id, TraceFlags AS trace_flags, SeverityText AS severity_text, SeverityNumber AS severity_number, ServiceName AS service_name, ServiceVersion AS service_version, HostName AS host_name, K8sNamespaceName AS k8s_namespace_name, K8sPodName AS k8s_pod_name, SessionId AS session_id, UserId AS user_id, ClusterRegion AS cluster_region, LogType AS logtype, HttpStatus AS http_status, Body AS body, ScopeName AS scope_name, ScopeVersion AS scope_version, ResourceAttributes AS resource_attributes, LogAttributes AS log_attributes
+FROM otel_logs
+WHERE hasToken(lower(Body), 'get') AND Timestamp >= '2026-01-07 14:00:00' AND Timestamp < '2026-01-08 00:00:00'
+ORDER BY Timestamp DESC LIMIT 100
+```
+
+Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
+
+*Response preview (illustrative, tier S, seed 42, answers only).* No answer was captured for this query.
+
+</details>
+
+<details>
+<summary><b>Q26</b> Newest 100 logs matching a phrase, last 24 hours</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Find example lines for a known message. |
+| Level | level 6: Text search (match, match_phrase, LIKE, regex) |
+| Use cases | SRE / on-call, Search / investigation |
+| Source | S4 (also covers T1-13, QB3); Changed: row_id removed. |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
+| Selectivity | 0.01%-0.1% |
+| Parameters | `window`, `phrase` |
+| Answer rule | `{"rule": "sorted_prefix", "key": "timestamp", "n": 100, "note": "match_phrase and hasPhrase both match the phrase tokens adjacent and in order; hasPhrase on lower(Body) uses the text index as a hint and checks each row (D-88); pool phrases are words separated by one space in every occurrence, so the rows equal those of the case-insensitive substring the previous layout used"}` |
+| Translation | provisional (probe S4) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
+| Mixes | M-Q 2.143% |
+| Dashboards / alerts | none |
+| Query sets | aa20 |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs}
+| where timestamp >= '${t0}' and timestamp < '${t1}' and match_phrase(body, '${phrase}')
+| sort - timestamp
+| head 100
+| fields timestamp, service_name, severity_text, body
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT Timestamp AS timestamp, ServiceName AS service_name, SeverityText AS severity_text, Body AS body
+FROM otel_logs
+WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasPhrase(lower(Body), lower('${phrase}'))
+ORDER BY Timestamp DESC LIMIT 100
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): phrase=`hnhn7m2wk ykpz7p2tj`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1
+| where timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00' and match_phrase(body, 'hnhn7m2wk ykpz7p2tj')
+| sort - timestamp
+| head 100
+| fields timestamp, service_name, severity_text, body
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT Timestamp AS timestamp, ServiceName AS service_name, SeverityText AS severity_text, Body AS body
+FROM otel_logs
+WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND hasPhrase(lower(Body), lower('hnhn7m2wk ykpz7p2tj'))
+ORDER BY Timestamp DESC LIMIT 100
+```
+
+Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
+
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
+
+</details>
+
+<details>
+<summary><b>Q27</b> Full-text term in one service, 5-minute buckets over 24 hours</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Trend of a specific error message. |
+| Level | level 6: Text search (match, match_phrase, LIKE, regex) |
+| Use cases | SRE / on-call |
+| Source | S12 |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
+| Selectivity | 0.01%-1% |
+| Parameters | `window`, `service`, `term` |
+| Answer rule | `{"rule": "exact_ordered", "note": "term predicate as in S3 (text index on lower(Body), D-88)"}` |
+| Translation | verified (probe none (not probed; S3 predicate with the S2 bucket form)) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-01, TC-CON-03, TC-MIX-01, TC-ISO-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-01, TC-CON-03, TC-MIX-01 |
+| Mixes | M-SRE 10%, M-MIX 6% |
+| Dashboards / alerts | none |
+| Query sets | none |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs}
+| where service_name = '${service}' and timestamp >= '${t0}' and timestamp < '${t1}' and match(body, '${term}')
+| stats count() as n by span(timestamp, 5m) as bucket
+| sort bucket
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT toStartOfFiveMinutes(Timestamp) AS bucket, count() AS n
+FROM otel_logs
+WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+  AND hasToken(lower(Body), lower('${term}'))
+GROUP BY bucket ORDER BY bucket
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): service=`frontend`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, term=`h842sypgz`, window=`24h`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1
+| where service_name = 'frontend' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00' and match(body, 'h842sypgz')
+| stats count() as n by span(timestamp, 5m) as bucket
+| sort bucket
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT toStartOfFiveMinutes(Timestamp) AS bucket, count() AS n
+FROM otel_logs
+WHERE ServiceName = 'frontend' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+  AND hasToken(lower(Body), lower('h842sypgz'))
+GROUP BY bucket ORDER BY bucket
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
+
+</details>
+
+<details>
+<summary><b>Q28</b> Wildcard (LIKE) match on body, count by service, last 24 hours</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Substring search without tokens. |
+| Level | level 6: Text search (match, match_phrase, LIKE, regex) |
+| Use cases | Analyst / capacity, Search / investigation |
+| Source | L6 (also covers QB15) |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
+| Selectivity | 0.1%-5% |
+| Parameters | `window`, `frag` |
+| Answer rule | `{"rule": "exact_ordered", "key": "service_name", "note": "PPL like() is case-insensitive on OS-OPT, so ClickHouse matches the lowercased pattern against lower(Body), which the text index answers by a dictionary scan (D-88); the same rows as Body ILIKE for ASCII fragments on bodies without U+212A, the one character ILIKE folds onto an ASCII letter (checked by the D-88 identity run)"}` |
+| Translation | verified (probe L6) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-CON-04, TC-WIN-01, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
+| Mixes | M-Q 2.141% |
+| Dashboards / alerts | none |
+| Query sets | aa20, cold12, win8, heavy |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs}
+| where timestamp >= '${t0}' and timestamp < '${t1}' and like(body, '%${frag}%')
+| stats count() as n by service_name
+| sort service_name
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT ServiceName AS service_name, count() AS n FROM otel_logs
+WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND lower(Body) LIKE lower('%${frag}%')
+GROUP BY service_name ORDER BY service_name
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): frag=`v3nq5jym`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1
+| where timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00' and like(body, '%v3nq5jym%')
+| stats count() as n by service_name
+| sort service_name
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT ServiceName AS service_name, count() AS n FROM otel_logs
+WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND lower(Body) LIKE lower('%v3nq5jym%')
+GROUP BY service_name ORDER BY service_name
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
+
+</details>
+
+<details>
+<summary><b>Q29</b> Regular expression on body, count, last 24 hours</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Pattern search. |
+| Level | level 6: Text search (match, match_phrase, LIKE, regex) |
+| Use cases | Analyst / capacity |
+| Source | L7 |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
+| Selectivity | 0.1%-5% |
+| Parameters | `window`, `regex` |
+| Answer rule | `{"rule": "exact", "note": "ClickHouse match() finds the pattern anywhere in the string; if TC-VAL-01 shows that the PPL regex command requires a full match, every pool pattern is wrapped in .* on both sides. A case-sensitive regex on Body cannot use the text index on lower(Body), so this text is unchanged by D-88"}` |
+| Translation | verified (probe none (the PPL regex command works on OS-OPT; its match semantics were not compared with ClickHouse in the pilot)) |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
+| Mixes | none |
+| Dashboards / alerts | none |
+| Query sets | aa20, cold12, heavy |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs}
+| where timestamp >= '${t0}' and timestamp < '${t1}'
+| regex body='${regex}'
+| stats count() as n
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT count() AS n FROM otel_logs
+WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND match(Body, '${regex}')
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): regex=`w85v9qhvv`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1
+| where timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| regex body='w85v9qhvv'
+| stats count() as n
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT count() AS n FROM otel_logs
+WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND match(Body, 'w85v9qhvv')
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with regex=`successfully`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`.
+
+Answer check: **match** under rule `exact`.
+
+ClickHouse answer: 1 row; columns `n` (integer)
+
+| n |
+|---|
+| 12544 |
+
+OS-OPT answer (matched exactly): 1 row; columns `n` (integer)
+
+| n |
+|---|
+| 12544 |
+
+</details>
+
+<details>
+<summary><b>Q30</b> Newest 100 logs with an ILIKE substring</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Newest rows with a case-insensitive substring. |
+| Level | level 6: Text search (match, match_phrase, LIKE, regex) |
+| Use cases | Search / investigation |
+| Source | T1-16; Changed: mapped to the benchmark schema; '%redis%', absent from the benchmark data, became the plan's LIKE fragments (${frag}); a 7-day window, the whole dataset, stands in for the missing time filter. |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 7d (offsets 0d) |
+| Selectivity | about 0.1% or 1% of logs (pooled fragment) |
+| Parameters | `window`, `frag` |
+| Answer rule | `{"rule": "sorted_prefix", "key": "ts", "n": 100, "note": "ilike and LIKE on lower(Body) match the same rows (fragments are lowercase ASCII)"}` |
+| Translation | provisional |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
+| Mixes | none |
+| Dashboards / alerts | none |
+| Query sets | none |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs} | where ilike(body, '%${frag}%') and timestamp >= '${t0}' and timestamp < '${t1}' | eval ts = timestamp | sort - ts | head 100 | fields ts, service_name, severity_text, body
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT Timestamp AS ts, ServiceName AS service_name, SeverityText AS severity_text, Body AS body
+FROM otel_logs
+WHERE lower(Body) LIKE lower('%${frag}%') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+ORDER BY Timestamp DESC LIMIT 100
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): frag=`t28s982z`, t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1 | where ilike(body, '%t28s982z%') and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00' | eval ts = timestamp | sort - ts | head 100 | fields ts, service_name, severity_text, body
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT Timestamp AS ts, ServiceName AS service_name, SeverityText AS severity_text, Body AS body
+FROM otel_logs
+WHERE lower(Body) LIKE lower('%t28s982z%') AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+ORDER BY Timestamp DESC LIMIT 100
+```
+
+Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
+
+*Response preview (illustrative, tier S, seed 42, answers only).* No answer was captured for this query.
+
+</details>
+
+#### Level 7: Parsing (rex, parse, spath, patterns)
+
+<details>
+<summary><b>Q31</b> ERROR logs with the first word extracted</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | ERROR logs with the first word extracted |
+| Level | level 7: Parsing (rex, parse, spath, patterns) |
+| Use cases | Search / investigation |
+| Source | QB7; Changed: head 100 in v1.2; head 10 as revised. |
+| File | `queries/catalog/queries.yaml`; reads logs, OTel v1.2 layout (obench-qlogs / otel_logs) |
+| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
+| Selectivity | low |
+| Parameters | `window` |
+| Answer rule | `{"rule": "any_n", "n": 10, "note": "w is also checked per row against the exact extraction"}` |
+| Translation | provisional |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
+| Mixes | M-Q 2.143% |
+| Dashboards / alerts | none |
+| Query sets | none |
+| PPL feature at risk | rex (experimental since 3.3) |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severityText = 'ERROR' | rex field=body '(?<w>\w+)' | head 10
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT ${q_all}, extract(Body, '(\\w+)') AS w FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' LIMIT 10
+```
+
+Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+
+PPL sent to OS-OPT:
+
+```
+source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' and severityText = 'ERROR' | rex field=body '(?<w>\w+)' | head 10
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id, extract(Body, '(\\w+)') AS w FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND SeverityText = 'ERROR' LIMIT 10
+```
+
+Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
+
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
+
+</details>
+
+<details>
+<summary><b>Q32</b> ERROR logs grouped by first word</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | ERROR logs grouped by first word |
+| Level | level 7: Parsing (rex, parse, spath, patterns) |
+| Use cases | Search / investigation |
+| Source | QB8 |
+| File | `queries/catalog/queries.yaml`; reads logs, OTel v1.2 layout (obench-qlogs / otel_logs) |
+| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
+| Selectivity | low |
+| Parameters | `window` |
+| Answer rule | `{"rule": "exact_set", "note": "Java and RE2 \\w are both [A-Za-z0-9_]; every generated body contains a word character"}` |
+| Translation | verified |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-AA-01, TC-SER-03, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
+| Mixes | M-Q 2.143% |
+| Dashboards / alerts | none |
+| Query sets | aa20, cold12, win8 |
+| PPL feature at risk | rex |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severityText = 'ERROR' | rex field=body '(?<w>\w+)' | stats count() by w
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT count() AS `count()`, extract(Body, '(\\w+)') AS w FROM otel_logs
+WHERE ${t_ch} AND SeverityText = 'ERROR' GROUP BY w
+```
+
+Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+
+PPL sent to OS-OPT:
+
+```
+source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' and severityText = 'ERROR' | rex field=body '(?<w>\w+)' | stats count() by w
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT count() AS `count()`, extract(Body, '(\\w+)') AS w FROM otel_logs
+WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND SeverityText = 'ERROR' GROUP BY w
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
+
+Answer check: **match** under rule `exact_set`.
+
+ClickHouse answer: 1 row; columns `count()` (integer), `w` (string)
+
+| count() | w |
+|---|---|
+| 2 | Error |
+
+OS-OPT answer (matched exactly): 1 row; columns `count()` (integer), `w` (string)
+
+| count() | w |
+|---|---|
+| 2 | Error |
+
+</details>
+
+<details>
+<summary><b>Q33</b> Access-log status per minute in us-east regions (rex parsing)</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Access-log status per minute in us-east regions (rex parsing) |
+| Level | level 7: Parsing (rex, parse, spath, patterns) |
+| Use cases | Search / investigation |
+| Source | QB9 (also covers QB10) |
+| File | `queries/catalog/queries.yaml`; reads logs, OTel v1.2 layout (obench-qlogs / otel_logs) |
+| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
+| Selectivity | medium |
+| Parameters | `window` |
+| Answer rule | `{"rule": "exact_set", "note": "uri and user_agent are extracted but unused in the PPL text; the ClickHouse text omits them; whether OS-OPT prunes them is read from the archived explain plan. The filter is on a value extracted from Body (PPL rex), which the text index on lower(Body) cannot answer, so this text is unchanged by D-88"}` |
+| Translation | verified |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-SER-03, TC-CON-04, TC-ISO-01, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
+| Mixes | M-Q 4.286% |
+| Dashboards / alerts | none |
+| Query sets | cold12, heavy, limits |
+| PPL feature at risk | search-command wildcard on a keyword; rex; unused rex outputs (uri, useragent) |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source = ${os_qlogs} attributes.cluster.region=us-east-* | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | rex field=body "logtype=(?<logtype>[^\s]+)" | rex field=body "http_status=(?<httpstatus>\d+)" | rex field=body "uri=\"(?<uri>[^\"]+)\"" | rex field=body "user_agent=\"(?<useragent>[^\"]+)\"" | where LIKE(logtype, 'ws:access') | stats count() as cnt by httpstatus, span(`@timestamp`, 1m)
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT count() AS cnt, extract(Body, 'http_status=(\\d+)') AS httpstatus, toStartOfMinute(Timestamp) AS `span(\`@timestamp\`,1m)`
+FROM otel_logs
+WHERE ClusterRegion LIKE 'us-east-%' AND ${t_ch} AND extract(Body, 'logtype=([^\\s]+)') ILIKE 'ws:access'
+GROUP BY httpstatus, `span(\`@timestamp\`,1m)`
+```
+
+Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+
+PPL sent to OS-OPT:
+
+```
+source = obench-qlogs-r1 attributes.cluster.region=us-east-* | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | rex field=body "logtype=(?<logtype>[^\s]+)" | rex field=body "http_status=(?<httpstatus>\d+)" | rex field=body "uri=\"(?<uri>[^\"]+)\"" | rex field=body "user_agent=\"(?<useragent>[^\"]+)\"" | where LIKE(logtype, 'ws:access') | stats count() as cnt by httpstatus, span(`@timestamp`, 1m)
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT count() AS cnt, extract(Body, 'http_status=(\\d+)') AS httpstatus, toStartOfMinute(Timestamp) AS `span(\`@timestamp\`,1m)`
+FROM otel_logs
+WHERE ClusterRegion LIKE 'us-east-%' AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND extract(Body, 'logtype=([^\\s]+)') ILIKE 'ws:access'
+GROUP BY httpstatus, `span(\`@timestamp\`,1m)`
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
+
+Answer check: **match** under rule `exact_set` (both answers empty or zero, so not informative).
+
+ClickHouse answer: 0 rows; columns `cnt` (null), `httpstatus` (null), `` span(`@timestamp`,1m) `` (null) (empty on the captured data)
+
+OS-OPT answer (matched exactly): 0 rows; columns `cnt` (null), `` span(`@timestamp`,1m) `` (null), `httpstatus` (null) (empty on the captured data)
+
+</details>
+
+<details>
+<summary><b>Q34</b> Count by LOG_LEVEL parsed from JSON bodies (spath)</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Count by LOG_LEVEL parsed from JSON bodies (spath) |
+| Level | level 7: Parsing (rex, parse, spath, patterns) |
+| Use cases | Search / investigation |
+| Source | QB11; Not timed: on OS-OPT, spath input=body doesn't make LOG_LEVEL a field (HTTP 400). |
+| File | `queries/catalog/queries.yaml`; reads logs, OTel v1.2 layout (obench-qlogs / otel_logs) |
+| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
+| Selectivity | high |
+| Parameters | `window` |
+| Answer rule | `{"rule": "exact_set", "note": "bodies that are not JSON or have no LOG_LEVEL key form the null group; the generator never writes an empty LOG_LEVEL value"}` |
+| Translation | provisional |
+| T0 tests | TC-VAL-01, TC-VAL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01 |
+| Mixes | M-Q 2.143% (listed, dropped: unsupported) |
+| Dashboards / alerts | none |
+| Query sets | none |
+| PPL feature at risk | spath (experimental since 3.3) on every row of the window; null group for non-JSON bodies |
+| Known exclusion | os: PPL on OS-OPT: `spath input=body` without a path adds no LOG_LEVEL field (HTTP 400, field not among the index fields), also on JSON bodies; kept as written, listed in TC-CAP-01, not timed on either engine |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | spath input=body | stats count() as cnt by LOG_LEVEL
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT count() AS cnt, nullIf(JSONExtractString(Body, 'LOG_LEVEL'), '') AS LOG_LEVEL FROM otel_logs
+WHERE ${t_ch} GROUP BY LOG_LEVEL
+```
+
+Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+
+PPL sent to OS-OPT:
+
+```
+source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | spath input=body | stats count() as cnt by LOG_LEVEL
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT count() AS cnt, nullIf(JSONExtractString(Body, 'LOG_LEVEL'), '') AS LOG_LEVEL FROM otel_logs
+WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY LOG_LEVEL
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
+
+OS-OPT PPL: error, `IllegalArgumentException`: `Field [LOG_LEVEL] not found.`
+
+ClickHouse answer: 1 row; columns `cnt` (integer), `LOG_LEVEL` (null)
+
+| cnt | LOG_LEVEL |
+|---|---|
+| 9699 | null |
+
+</details>
+
+<details>
+<summary><b>Q35</b> Log patterns for a service</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | The most frequent message shapes of one service. |
+| Level | level 7: Parsing (rex, parse, spath, patterns) |
+| Use cases | SRE / on-call |
+| Source | T1-17; Changed: mapped to the benchmark schema; the `called with userId` exclusion is dropped, because every cart log in the benchmark data contains it; a 7-day window, the whole dataset, stands in for the missing time filter. |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 7d (offsets 0d) |
+| Selectivity | cart logs of 7 days, less the ValkeyCartStore lines |
+| Parameters | `window` |
+| Answer rule | `{"rule": "topn_ties", "key": "n", "note": "simple_pattern (the default method) replaces every run of letters and digits with <*>, as replaceRegexpAll does; PPL like() is case-insensitive, so the exclusion is positionCaseInsensitive, which the text index cannot answer and G-19 does not check"}` |
+| Translation | provisional |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
+| Mixes | none |
+| Dashboards / alerts | none |
+| Query sets | none |
+| PPL feature at risk | OpenSearch runs `patterns` on the coordinator over the rows returned to it (OpenSearch PPL documentation), so with more matching rows than plugins.query.size_limit its counts may cover only part of the window; TC-VAL-01 compares the counts with ClickHouse |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+- distributed top-N on OS-OPT runs at the service default `analytics.shard_bucket_oversampling_factor` (recorded per unit by G-14); the answer rule compares the top-N with ClickHouse
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs} | where service_name = 'cart' and isnotnull(body) and not like(body, '%ValkeyCartStore%') and timestamp >= '${t0}' and timestamp < '${t1}' | patterns body | stats count() as n by patterns_field | sort - n | head 20
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT replaceRegexpAll(Body, '[a-zA-Z0-9]+', '<*>') AS patterns_field, count() AS n
+FROM otel_logs
+WHERE ServiceName = 'cart' AND positionCaseInsensitive(Body, 'ValkeyCartStore') = 0 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+GROUP BY patterns_field ORDER BY n DESC LIMIT 20
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1 | where service_name = 'cart' and isnotnull(body) and not like(body, '%ValkeyCartStore%') and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00' | patterns body | stats count() as n by patterns_field | sort - n | head 20
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT replaceRegexpAll(Body, '[a-zA-Z0-9]+', '<*>') AS patterns_field, count() AS n
+FROM otel_logs
+WHERE ServiceName = 'cart' AND positionCaseInsensitive(Body, 'ValkeyCartStore') = 0 AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+GROUP BY patterns_field ORDER BY n DESC LIMIT 20
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* No answer was captured for this query.
+
+</details>
+
+<details>
+<summary><b>Q36</b> Envoy latency (parse)</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Request duration per method and path from parsed proxy access lines. |
+| Level | level 7: Parsing (rex, parse, spath, patterns) |
+| Use cases | Developer / APM |
+| Source | T1-18; Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 7d (offsets 0d) |
+| Selectivity | frontend-proxy access lines of 7 days |
+| Parameters | `window` |
+| Answer rule | `{"rule": "exact_ordered", "keys": ["method", "path"], "count": "n", "metrics": {"n": "exact", "avg_ms": "float", "p95_ms": "percentile", "max_ms": "exact"}, "note": "the same pattern without group names (RE2); a line that does not match gives empty method and path on both engines"}` |
+| Translation | provisional |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
+| Mixes | none |
+| Dashboards / alerts | none |
+| Query sets | none |
+| PPL feature at risk | OpenSearch may evaluate `parse` and the stats after it on the coordinator over the rows returned to it, which plugins.query.size_limit caps; TC-VAL-01 compares the counts with ClickHouse |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+- distributed top-N on OS-OPT runs at the service default `analytics.shard_bucket_oversampling_factor` (recorded per unit by G-14); the answer rule compares the top-N with ClickHouse
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source = ${os_logs} | where service_name = 'frontend-proxy' and timestamp >= '${t0}' and timestamp < '${t1}' | parse body '^\[(?<ts>[^\]]+)\] "(?<method>\S+) (?<path>\S+) (?<proto>[^"]+)" (?<status>\d{3}) (?<flags>\S+) (?<details>\S+) (?<term>\S+) "(?<ufr>[^"]*)" (?<rx>\d+) (?<tx>\d+) (?<dur>\d+) [\s\S]+' | eval d = cast(dur as int) | stats count() as n, avg(d) as avg_ms, percentile(d, 95) as p95_ms, max(d) as max_ms by method, path | sort - n, method, path | head 20
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT method, path, count() AS n, avg(d) AS avg_ms, quantile(0.95)(d) AS p95_ms, max(d) AS max_ms
+FROM (SELECT extractGroups(Body, '^\\[([^\\]]+)\\] "(\\S+) (\\S+) ([^"]+)" (\\d{3}) (\\S+) (\\S+) (\\S+) "([^"]*)" (\\d+) (\\d+) (\\d+) [\\s\\S]+') AS g,
+             g[2] AS method, g[3] AS path, toInt64OrNull(g[12]) AS d
+      FROM otel_logs WHERE ServiceName = 'frontend-proxy' AND Timestamp >= '${t0}' AND Timestamp < '${t1}')
+GROUP BY method, path ORDER BY n DESC, method, path LIMIT 20
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+
+PPL sent to OS-OPT:
+
+```
+source = obench-logs-r1 | where service_name = 'frontend-proxy' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00' | parse body '^\[(?<ts>[^\]]+)\] "(?<method>\S+) (?<path>\S+) (?<proto>[^"]+)" (?<status>\d{3}) (?<flags>\S+) (?<details>\S+) (?<term>\S+) "(?<ufr>[^"]*)" (?<rx>\d+) (?<tx>\d+) (?<dur>\d+) [\s\S]+' | eval d = cast(dur as int) | stats count() as n, avg(d) as avg_ms, percentile(d, 95) as p95_ms, max(d) as max_ms by method, path | sort - n, method, path | head 20
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT method, path, count() AS n, avg(d) AS avg_ms, quantile(0.95)(d) AS p95_ms, max(d) AS max_ms
+FROM (SELECT extractGroups(Body, '^\\[([^\\]]+)\\] "(\\S+) (\\S+) ([^"]+)" (\\d{3}) (\\S+) (\\S+) (\\S+) "([^"]*)" (\\d+) (\\d+) (\\d+) [\\s\\S]+') AS g,
+             g[2] AS method, g[3] AS path, toInt64OrNull(g[12]) AS d
+      FROM otel_logs WHERE ServiceName = 'frontend-proxy' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00')
+GROUP BY method, path ORDER BY n DESC, method, path LIMIT 20
+```
+
+Exact reference, ClickHouse only, never timed (D-25):
+
+```sql
+SELECT method, path, count() AS n, avg(d) AS avg_ms, quantileExact(0.95)(d) AS p95_ms, max(d) AS max_ms
+FROM (SELECT extractGroups(Body, '^\\[([^\\]]+)\\] "(\\S+) (\\S+) ([^"]+)" (\\d{3}) (\\S+) (\\S+) (\\S+) "([^"]*)" (\\d+) (\\d+) (\\d+) [\\s\\S]+') AS g,
+             g[2] AS method, g[3] AS path, toInt64OrNull(g[12]) AS d
+      FROM otel_logs WHERE ServiceName = 'frontend-proxy' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00')
+GROUP BY method, path ORDER BY n DESC, method, path LIMIT 20
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* No answer was captured for this query.
+
+</details>
+
+#### Level 8: dedup or eventstats
+
+<details>
+<summary><b>Q37</b> One ERROR log per pod, any 10 pods</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | One ERROR log per pod, any 10 pods |
+| Level | level 8: dedup or eventstats |
+| Use cases | Search / investigation |
+| Source | QB12; Changed: head 100 in v1.2; head 10 as revised. |
+| File | `queries/catalog/queries.yaml`; reads logs, OTel v1.2 layout (obench-qlogs / otel_logs) |
+| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
+| Selectivity | low |
+| Parameters | `window` |
+| Answer rule | `{"rule": "any_n", "n": 10, "distinct": "resource.attributes.k8s.pod.name"}` |
+| Translation | provisional |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
+| Mixes | M-Q 2.143% |
+| Dashboards / alerts | none |
+| Query sets | none |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severityText = 'ERROR' | dedup `resource.attributes.k8s.pod.name` | head 10
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' LIMIT 1 BY K8sPodName LIMIT 10
+```
+
+Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+
+PPL sent to OS-OPT:
+
+```
+source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' and severityText = 'ERROR' | dedup `resource.attributes.k8s.pod.name` | head 10
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND SeverityText = 'ERROR' LIMIT 1 BY K8sPodName LIMIT 10
+```
+
+Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
+
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
+
+</details>
+
+<details>
+<summary><b>Q38</b> Busiest pods above 1,000 logs, one sample row each</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Busiest pods above 1,000 logs, one sample row each |
+| Level | level 8: dedup or eventstats |
+| Use cases | Search / investigation |
+| Source | QB14; Changed: head 20 in v1.2; head 10 as revised. |
+| File | `queries/catalog/queries.yaml`; reads logs, OTel v1.2 layout (obench-qlogs / otel_logs) |
+| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
+| Selectivity | high |
+| Parameters | `window` |
+| Answer rule | `{"rule": "topn_ties", "key": "pod_total", "compare": ["resource.attributes.k8s.pod.name", "pod_total"], "sample_time": "@timestamp", "sample_t0": "${t0}", "sample_t1": "${t1}", "note": "(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check)"}` |
+| Translation | provisional |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-AA-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
+| Mixes | M-Q 2.143% |
+| Dashboards / alerts | none |
+| Query sets | aa20 |
+| PPL feature at risk | eventstats (experimental since 3.1) over every row of the window |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eventstats count() as pod_total by resource.attributes.k8s.pod.name | where pod_total > 1000 | dedup resource.attributes.k8s.pod.name | sort - pod_total | head 10
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT tupleElement(r, 1) AS `@timestamp`, tupleElement(r, 2) AS severityText, tupleElement(r, 3) AS severityNumber,
+       tupleElement(r, 4) AS body, tupleElement(r, 5) AS `resource.attributes.service.name`,
+       tupleElement(r, 6) AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`,
+       tupleElement(r, 7) AS `attributes.cluster.region`, tupleElement(r, 8) AS `attributes.logtype`,
+       tupleElement(r, 9) AS `attributes.http_status`, tupleElement(r, 10) AS row_id, pod_total
+FROM (SELECT K8sPodName, count() AS pod_total,
+             argMin((Timestamp, SeverityText, SeverityNumber, Body, ServiceName, K8sNamespaceName, ClusterRegion,
+                     LogType, HttpStatus, RowId), RowId) AS r
+      FROM otel_logs WHERE ${t_ch} GROUP BY K8sPodName HAVING pod_total > 1000)
+ORDER BY pod_total DESC LIMIT 10
+```
+
+Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
+
+PPL sent to OS-OPT:
+
+```
+source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | eventstats count() as pod_total by resource.attributes.k8s.pod.name | where pod_total > 1000 | dedup resource.attributes.k8s.pod.name | sort - pod_total | head 10
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT tupleElement(r, 1) AS `@timestamp`, tupleElement(r, 2) AS severityText, tupleElement(r, 3) AS severityNumber,
+       tupleElement(r, 4) AS body, tupleElement(r, 5) AS `resource.attributes.service.name`,
+       tupleElement(r, 6) AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`,
+       tupleElement(r, 7) AS `attributes.cluster.region`, tupleElement(r, 8) AS `attributes.logtype`,
+       tupleElement(r, 9) AS `attributes.http_status`, tupleElement(r, 10) AS row_id, pod_total
+FROM (SELECT K8sPodName, count() AS pod_total,
+             argMin((Timestamp, SeverityText, SeverityNumber, Body, ServiceName, K8sNamespaceName, ClusterRegion,
+                     LogType, HttpStatus, RowId), RowId) AS r
+      FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY K8sPodName HAVING pod_total > 1000)
+ORDER BY pod_total DESC LIMIT 10
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
+
+</details>
+
+<details>
+<summary><b>Q39</b> Slow operations (eventstats)</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | Share of slow requests per operation against the overall share. |
+| Level | level 8: dedup or eventstats |
+| Use cases | Developer / APM |
+| Source | T1-03; Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. |
+| File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans) |
+| Window | 7d (offsets 0d) |
+| Selectivity | frontend request spans of 7 days |
+| Parameters | `window` |
+| Answer rule | `{"rule": "exact_set_keys", "keys": ["span_name"], "metrics": {"total": "exact", "affected": "exact", "all_total": "exact", "all_affected": "exact", "rate": "float_abs", "overall_rate": "float_abs"}, "tolerance": 0.0001, "note": "eventstats sums over every group before the total >= 20 filter, as the window sums do; frontend has fewer than 20 request span names, so head 20 cuts nothing; rates compared within 0.0001 (rounding of halves can differ)"}` |
+| Translation | provisional |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
+| Mixes | none |
+| Dashboards / alerts | none |
+| Query sets | none |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+- distributed top-N on OS-OPT runs at the service default `analytics.shard_bucket_oversampling_factor` (recorded per unit by G-14); the answer rule compares the top-N with ClickHouse
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_spans} | where service_name = 'frontend' and span_kind = 'Server' and timestamp >= '${t0}' and timestamp < '${t1}' | eval affected = if(duration_ns > 100000000, 1, 0) | stats count() as total, sum(affected) as affected by span_name | eventstats sum(total) as all_total, sum(affected) as all_affected | eval rate = round(cast(affected as double) / total, 4), overall_rate = round(cast(all_affected as double) / all_total, 4) | where total >= 20 | sort - rate | head 20
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT span_name, total, affected, all_total, all_affected, round(affected / total, 4) AS rate,
+       round(all_affected / all_total, 4) AS overall_rate
+FROM (SELECT SpanName AS span_name, count() AS total, countIf(Duration > 100000000) AS affected,
+             sum(count()) OVER () AS all_total, sum(countIf(Duration > 100000000)) OVER () AS all_affected
+      FROM otel_spans
+      WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY SpanName)
+WHERE total >= 20 ORDER BY rate DESC LIMIT 20
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-spans-r1 | where service_name = 'frontend' and span_kind = 'Server' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00' | eval affected = if(duration_ns > 100000000, 1, 0) | stats count() as total, sum(affected) as affected by span_name | eventstats sum(total) as all_total, sum(affected) as all_affected | eval rate = round(cast(affected as double) / total, 4), overall_rate = round(cast(all_affected as double) / all_total, 4) | where total >= 20 | sort - rate | head 20
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT span_name, total, affected, all_total, all_affected, round(affected / total, 4) AS rate,
+       round(all_affected / all_total, 4) AS overall_rate
+FROM (SELECT SpanName AS span_name, count() AS total, countIf(Duration > 100000000) AS affected,
+             sum(count()) OVER () AS all_total, sum(countIf(Duration > 100000000)) OVER () AS all_affected
+      FROM otel_spans
+      WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+      GROUP BY SpanName)
+WHERE total >= 20 ORDER BY rate DESC LIMIT 20
+```
+
+*Response preview (illustrative, tier S, seed 42, answers only).* No answer was captured for this query.
+
+</details>
+
+#### Level 9: Join
+
+<details>
+<summary><b>Q40</b> Service dependency call counts (child to parent join), last hour</summary>
+
+| Item | Value |
+|---|---|
 | What it measures | Service map edges. |
+| Level | level 9: Join |
+| Use cases | Developer / APM |
+| Source | A5; Not timed: at tier M its right side exceeds the join limit, so the answer is truncated. |
+| File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans) |
 | Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
 | Selectivity | high (self-join of all spans in window) |
 | Parameters | `window` |
@@ -1527,116 +3299,15 @@ OS-OPT answer (matched exactly): 22 rows; columns `calls` (integer), `p.service_
 </details>
 
 <details>
-<summary><b>A6</b> Error rate by service.version for one service, last 24 hours</summary>
+<summary><b>Q41</b> Error logs inside checkout requests, by service, one hour</summary>
 
 | Item | Value |
 |---|---|
-| Persona / file | APM / `queries/catalog/apm-spans.yaml` |
-| What it measures | Did the new release break things (scripted bad release). |
-| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
-| Selectivity | medium |
-| Parameters | `window`, `service` |
-| Answer rule | `` {"rule": "exact_set_keys", "keys": ["service_version"], "metrics": {"calls": "exact", "errors": "exact"}, "note": "the rate errors / calls is computed by the client, because ClickHouse `/` always returns a float and PPL integer-division semantics were not probed"} `` |
-| Translation | verified (probe A6 (probe groups all services over 48 hours; same expressions)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-ALR-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
-| Mixes | M-APM 10%, M-MIX 3% |
-| Dashboards / alerts | D-APM, alert template (per_service) |
-| Query sets | aa20 |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_spans}
-| where service_name = '${service}' and timestamp >= '${t0}' and timestamp < '${t1}'
-| eval is_err = if(status_code = 'Error', 1, 0)
-| stats count() as calls, sum(is_err) as errors by service_version
-| sort service_version
-```
-
-OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
-
-```sql
-SELECT service_version, COUNT(*) AS calls,
-       SUM(CASE WHEN status_code = 'Error' THEN 1 ELSE 0 END) AS errors
-FROM `${os_spans}`
-WHERE service_name = '${service}' AND timestamp >= '${t0}' AND timestamp < '${t1}'
-GROUP BY service_version ORDER BY service_version
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT ServiceVersion AS service_version, count() AS calls,
-       countIf(StatusCode = 'Error') AS errors
-FROM otel_spans
-WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY service_version ORDER BY service_version
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): service=`cart`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-spans-r1
-| where service_name = 'cart' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| eval is_err = if(status_code = 'Error', 1, 0)
-| stats count() as calls, sum(is_err) as errors by service_version
-| sort service_version
-```
-
-OpenSearch SQL sent:
-
-```sql
-SELECT service_version, COUNT(*) AS calls,
-       SUM(CASE WHEN status_code = 'Error' THEN 1 ELSE 0 END) AS errors
-FROM `obench-spans-r1`
-WHERE service_name = 'cart' AND timestamp >= '2026-01-07 00:00:00' AND timestamp < '2026-01-08 00:00:00'
-GROUP BY service_version ORDER BY service_version
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT ServiceVersion AS service_version, count() AS calls,
-       countIf(StatusCode = 'Error') AS errors
-FROM otel_spans
-WHERE ServiceName = 'cart' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY service_version ORDER BY service_version
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with service=`frontend-proxy`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_set_keys`.
-
-ClickHouse answer: 1 row; columns `service_version` (string), `calls` (integer), `errors` (integer)
-
-| service_version | calls | errors |
-|---|---|---|
-| 3.1.0 | 284858 | 4 |
-
-OS-OPT answer (matched exactly): 1 row; columns `calls` (integer), `errors` (integer), `service_version` (string)
-
-| calls | errors | service_version |
-|---|---|---|
-| 284858 | 4 | 3.1.0 |
-
-</details>
-
-<details>
-<summary><b>A7</b> Error logs inside checkout requests, by service, one hour</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | APM / `queries/catalog/apm-spans.yaml` |
 | What it measures | Logs-to-traces correlation. Which services log errors inside the traces of checkout requests. |
+| Level | level 9: Join |
+| Use cases | Developer / APM |
+| Source | A7; Not timed until its right side is counted against the join limit. |
+| File | `queries/catalog/queries.yaml`; reads logs and spans (a join) |
 | Window | 1h-inc (offsets 0m, 5m, 10m, 15m, 20m, 25m, 26h, 1580m, 1600m, 27h, 28h, 29h) |
 | Selectivity | medium |
 | Parameters | `window` |
@@ -1718,3383 +3389,6 @@ INNER JOIN (SELECT TraceId FROM otel_spans_local
   ON l.TraceId = s.TraceId
 WHERE l.SeverityNumber >= 17 AND l.Timestamp >= '2026-01-07 23:00:00' AND l.Timestamp < '2026-01-08 00:00:00' AND l.TraceId != ''
 GROUP BY `l.service_name` ORDER BY error_logs DESC, `l.service_name`
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
-
-</details>
-
-<details>
-<summary><b>A8</b> Span count by kind and service, last hour</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | APM / `queries/catalog/apm-spans.yaml` |
-| What it measures | Traffic composition tile. |
-| Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set"}` |
-| Translation | verified (probe none (not probed; S1 form on the spans index)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
-| Mixes | M-APM 10%, M-MIX 3% |
-| Dashboards / alerts | D-APM |
-| Query sets | aa20 |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_spans}
-| where timestamp >= '${t0}' and timestamp < '${t1}'
-| stats count() as n by service_name, span_kind
-| sort service_name, span_kind
-```
-
-OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
-
-```sql
-SELECT service_name, span_kind, COUNT(*) AS n FROM `${os_spans}`
-WHERE timestamp >= '${t0}' AND timestamp < '${t1}' GROUP BY service_name, span_kind ORDER BY service_name, span_kind
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT ServiceName AS service_name, SpanKind AS span_kind, count() AS n
-FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY service_name, span_kind ORDER BY service_name, span_kind
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-spans-r1
-| where timestamp >= '2026-01-07 23:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats count() as n by service_name, span_kind
-| sort service_name, span_kind
-```
-
-OpenSearch SQL sent:
-
-```sql
-SELECT service_name, span_kind, COUNT(*) AS n FROM `obench-spans-r1`
-WHERE timestamp >= '2026-01-07 23:00:00' AND timestamp < '2026-01-08 00:00:00' GROUP BY service_name, span_kind ORDER BY service_name, span_kind
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT ServiceName AS service_name, SpanKind AS span_kind, count() AS n
-FROM otel_spans WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY service_name, span_kind ORDER BY service_name, span_kind
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_set`.
-
-ClickHouse answer: 39 rows; columns `service_name` (string), `span_kind` (string), `n` (integer)
-
-| service_name | span_kind | n |
-|---|---|---|
-| accounting | Client | 66 |
-| accounting | Consumer | 66 |
-| accounting | Internal | 66 |
-
-OS-OPT answer (matched exactly): 39 rows; columns `n` (integer), `service_name` (string), `span_kind` (string)
-
-| n | service_name | span_kind |
-|---|---|---|
-| 66 | accounting | Client |
-| 66 | accounting | Consumer |
-| 66 | accounting | Internal |
-
-</details>
-
-<details>
-<summary><b>A9</b> Slow requests of an endpoint per minute over 6 hours</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | APM / `queries/catalog/apm-spans.yaml` |
-| What it measures | Latency SLO burn chart. |
-| Window | 6h (offsets 0h, 6h, 12h, 18h, 24h, 30h, 36h, 42h) |
-| Selectivity | low |
-| Parameters | `window`, `route`, `slow_ns` |
-| Answer rule | `{"rule": "exact_ordered"}` |
-| Translation | provisional (probe none (not probed; numeric where on a columnar long field, S2 bucket form)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-02, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03 |
-| Mixes | M-APM 10%, M-MIX 3% |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_spans}
-| where service_name = 'frontend' and span_kind = 'Server' and http_route = '${route}' and duration_ns > ${slow_ns}
-    and timestamp >= '${t0}' and timestamp < '${t1}'
-| stats count() as slow by span(timestamp, 1m) as minute
-| sort minute
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT toStartOfMinute(Timestamp) AS minute, count() AS slow
-FROM otel_spans
-WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}' AND Duration > ${slow_ns}
-  AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY minute ORDER BY minute
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): route=`/api/data/`, slow_ns=`25000000`, t0=`2026-01-07 18:00:00`, t1=`2026-01-08 00:00:00`, window=`6h`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-spans-r1
-| where service_name = 'frontend' and span_kind = 'Server' and http_route = '/api/data/' and duration_ns > 25000000
-    and timestamp >= '2026-01-07 18:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats count() as slow by span(timestamp, 1m) as minute
-| sort minute
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT toStartOfMinute(Timestamp) AS minute, count() AS slow
-FROM otel_spans
-WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/data/' AND Duration > 25000000
-  AND Timestamp >= '2026-01-07 18:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY minute ORDER BY minute
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
-
-</details>
-
-<details>
-<summary><b>A10</b> Top 10 span names of one service by p99, last 24 hours</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | APM / `queries/catalog/apm-spans.yaml` |
-| What it measures | Which operations are slowest. |
-| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
-| Selectivity | medium |
-| Parameters | `window`, `service` |
-| Answer rule | `{"rule": "topn_by_approx_metric", "metric": "p99", "count": "n", "tolerance": "percentile"}` |
-| Translation | provisional (probe none (not probed; A1 percentile form with sort and head)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-- distributed top-N on OS-OPT runs at the service default `analytics.shard_bucket_oversampling_factor` (recorded per unit by G-14); the answer rule compares the top-N with ClickHouse
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_spans}
-| where service_name = '${service}' and timestamp >= '${t0}' and timestamp < '${t1}'
-| stats percentile(duration_ns, 99) as p99, count() as n by span_name
-| sort - p99, span_name
-| head 10
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT SpanName AS span_name, quantile(0.99)(Duration) AS p99, count() AS n
-FROM otel_spans
-WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY span_name ORDER BY p99 DESC, span_name LIMIT 10
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): service=`frontend-proxy`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-spans-r1
-| where service_name = 'frontend-proxy' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats percentile(duration_ns, 99) as p99, count() as n by span_name
-| sort - p99, span_name
-| head 10
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT SpanName AS span_name, quantile(0.99)(Duration) AS p99, count() AS n
-FROM otel_spans
-WHERE ServiceName = 'frontend-proxy' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY span_name ORDER BY p99 DESC, span_name LIMIT 10
-```
-
-Exact reference, ClickHouse only, never timed (D-25):
-
-```sql
-SELECT SpanName AS span_name, quantileExact(0.99)(Duration) AS p99, count() AS n
-FROM otel_spans
-WHERE ServiceName = 'frontend-proxy' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY span_name ORDER BY p99 DESC, span_name LIMIT 10
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with service=`frontend-proxy`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **approx** under rule `topn_by_approx_metric`.
-
-ClickHouse exact reference (rule `topn_by_approx_metric`; both engines' approximate values were within its tolerance): 5 rows; columns `span_name` (string), `p99` (float/integer), `n` (integer)
-
-| span_name | p99 | n |
-|---|---|---|
-| router flagservice egress | 57986408000 | 3430 |
-| POST | 23241319000 | 14775 |
-| router frontend egress | 77612000 | 117343 |
-
-OS-OPT columns, in response order: `p99`, `n`, `span_name`; rows not shown because the check was `approx`, not an exact match.
-
-</details>
-
-<details>
-<summary><b>A11</b> Top 10 status messages of error spans of one service, last 24 hours</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | APM / `queries/catalog/apm-spans.yaml` |
-| What it measures | Exception overview. |
-| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
-| Selectivity | low |
-| Parameters | `window`, `err_span_service` |
-| Answer rule | `{"rule": "exact_ordered", "key": "first_row"}` |
-| Translation | provisional (probe none (not probed; S7 form on the spans index)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-- distributed top-N on OS-OPT runs at the service default `analytics.shard_bucket_oversampling_factor` (recorded per unit by G-14); the answer rule compares the top-N with ClickHouse
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_spans}
-| where service_name = '${err_span_service}' and status_code = 'Error' and timestamp >= '${t0}' and timestamp < '${t1}'
-| stats count() as n, min(row_id) as first_row by status_message
-| sort - n, first_row
-| head 10
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT StatusMessage AS status_message, count() AS n, min(RowId) AS first_row
-FROM otel_spans
-WHERE ServiceName = '${err_span_service}' AND StatusCode = 'Error' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY status_message ORDER BY n DESC, first_row LIMIT 10
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): err_span_service=`frontend-proxy`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-spans-r1
-| where service_name = 'frontend-proxy' and status_code = 'Error' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats count() as n, min(row_id) as first_row by status_message
-| sort - n, first_row
-| head 10
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT StatusMessage AS status_message, count() AS n, min(RowId) AS first_row
-FROM otel_spans
-WHERE ServiceName = 'frontend-proxy' AND StatusCode = 'Error' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY status_message ORDER BY n DESC, first_row LIMIT 10
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
-
-</details>
-
-<details>
-<summary><b>A12</b> Distinct traces per service, last hour</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | APM / `queries/catalog/apm-spans.yaml` |
-| What it measures | Request volume in traces, high-cardinality distinct. |
-| Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set_keys", "keys": ["service_name"], "metrics": {"traces": "distinct"}}` |
-| Translation | verified (probe none (not probed; distinct_count form of S8 and L3)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-CON-02, TC-CON-03, TC-DSH-01, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-02, TC-CON-03, TC-DSH-01 |
-| Mixes | M-APM 10%, M-MIX 3% |
-| Dashboards / alerts | D-APM |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_spans}
-| where timestamp >= '${t0}' and timestamp < '${t1}'
-| stats distinct_count(trace_id) as traces by service_name
-| sort service_name
-```
-
-OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
-
-```sql
-SELECT service_name, COUNT(DISTINCT trace_id) AS traces FROM `${os_spans}`
-WHERE timestamp >= '${t0}' AND timestamp < '${t1}' GROUP BY service_name ORDER BY service_name
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT ServiceName AS service_name, uniq(TraceId) AS traces
-FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY service_name ORDER BY service_name
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-spans-r1
-| where timestamp >= '2026-01-07 23:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats distinct_count(trace_id) as traces by service_name
-| sort service_name
-```
-
-OpenSearch SQL sent:
-
-```sql
-SELECT service_name, COUNT(DISTINCT trace_id) AS traces FROM `obench-spans-r1`
-WHERE timestamp >= '2026-01-07 23:00:00' AND timestamp < '2026-01-08 00:00:00' GROUP BY service_name ORDER BY service_name
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT ServiceName AS service_name, uniq(TraceId) AS traces
-FROM otel_spans WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY service_name ORDER BY service_name
-```
-
-Exact reference, ClickHouse only, never timed (D-25):
-
-```sql
-SELECT ServiceName AS service_name, uniqExact(TraceId) AS traces
-FROM otel_spans WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY service_name ORDER BY service_name
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **approx** under rule `exact_set_keys`.
-
-ClickHouse exact reference (rule `exact_set_keys`; both engines' approximate values were within its tolerance): 19 rows; columns `service_name` (string), `traces` (integer)
-
-| service_name | traces |
-|---|---|
-| accounting | 66 |
-| ad | 138 |
-| cart | 419 |
-
-OS-OPT columns, in response order: `traces`, `service_name`; rows not shown because the check was `approx`, not an exact match.
-
-</details>
-
-#### Analyst (long range)
-
-<details>
-<summary><b>L1</b> Log volume by service, 6-hour buckets over 7 days</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | Analyst / `queries/catalog/analyst.yaml` |
-| What it measures | Capacity trend. |
-| Window | 7d (offsets 0d) |
-| Selectivity | full scan of the window (aggregation) |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set", "note": "6-hour bucket edges are aligned to 00:00 UTC on both engines; checked in TC-VAL-01"}` |
-| Translation | verified (probe L1 (probe uses 1-hour buckets; 6-hour buckets keep the result below 1,000 rows)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | aa20, cold12 |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
-| where timestamp >= '${t0}' and timestamp < '${t1}'
-| stats count() as n by span(timestamp, 6h) as bucket, service_name
-| sort bucket, service_name
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT toStartOfInterval(Timestamp, INTERVAL 6 HOUR) AS bucket, ServiceName AS service_name, count() AS n
-FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY bucket, service_name ORDER BY bucket, service_name
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats count() as n by span(timestamp, 6h) as bucket, service_name
-| sort bucket, service_name
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT toStartOfInterval(Timestamp, INTERVAL 6 HOUR) AS bucket, ServiceName AS service_name, count() AS n
-FROM otel_logs WHERE Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY bucket, service_name ORDER BY bucket, service_name
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_set`.
-
-ClickHouse answer: 476 rows; columns `bucket` (string), `service_name` (string), `n` (integer)
-
-| bucket | service_name | n |
-|---|---|---|
-| 2026-01-01 00:00:00 | accounting | 1028 |
-| 2026-01-01 00:00:00 | ad | 2122 |
-| 2026-01-01 00:00:00 | cart | 12843 |
-
-OS-OPT answer (matched exactly): 476 rows; columns `n` (integer), `bucket` (string), `service_name` (string)
-
-| n | bucket | service_name |
-|---|---|---|
-| 1028 | 2026-01-01 00:00:00 | accounting |
-| 2122 | 2026-01-01 00:00:00 | ad |
-| 12843 | 2026-01-01 00:00:00 | cart |
-
-</details>
-
-<details>
-<summary><b>L2</b> Top 20 HTTP routes with count and p99 over 7 days</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | Analyst / `queries/catalog/analyst.yaml` |
-| What it measures | Which endpoints carry the load and how slow they are. |
-| Window | 7d (offsets 0d) |
-| Selectivity | frontend request spans (~13% of spans); D-98, the earlier root-span filter matched 2 health-check routes of duration 0 |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_ordered", "keys": ["http_route"], "count": "n", "metrics": {"n": "exact", "p99": "percentile"}}` |
-| Translation | verified (probe L2) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-- distributed top-N on OS-OPT runs at the service default `analytics.shard_bucket_oversampling_factor` (recorded per unit by G-14); the answer rule compares the top-N with ClickHouse
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_spans}
-| where service_name = 'frontend' and span_kind = 'Server' and isnotnull(http_route) and timestamp >= '${t0}' and timestamp < '${t1}'
-| stats count() as n, percentile(duration_ns, 99) as p99 by http_route
-| sort - n, http_route
-| head 20
-```
-
-OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
-
-```sql
-SELECT http_route, COUNT(*) AS n, PERCENTILE(duration_ns, 99) AS p99
-FROM `${os_spans}`
-WHERE service_name = 'frontend' AND span_kind = 'Server' AND http_route IS NOT NULL AND timestamp >= '${t0}' AND timestamp < '${t1}'
-GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT HttpRoute AS http_route, count() AS n, quantile(0.99)(Duration) AS p99
-FROM otel_spans
-WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute IS NOT NULL AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-spans-r1
-| where service_name = 'frontend' and span_kind = 'Server' and isnotnull(http_route) and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats count() as n, percentile(duration_ns, 99) as p99 by http_route
-| sort - n, http_route
-| head 20
-```
-
-OpenSearch SQL sent:
-
-```sql
-SELECT http_route, COUNT(*) AS n, PERCENTILE(duration_ns, 99) AS p99
-FROM `obench-spans-r1`
-WHERE service_name = 'frontend' AND span_kind = 'Server' AND http_route IS NOT NULL AND timestamp >= '2026-01-01 00:00:00' AND timestamp < '2026-01-08 00:00:00'
-GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT HttpRoute AS http_route, count() AS n, quantile(0.99)(Duration) AS p99
-FROM otel_spans
-WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute IS NOT NULL AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
-```
-
-Exact reference, ClickHouse only, never timed (D-25):
-
-```sql
-SELECT HttpRoute AS http_route, count() AS n, quantileExact(0.99)(Duration) AS p99
-FROM otel_spans
-WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute IS NOT NULL AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY http_route ORDER BY n DESC, http_route LIMIT 20
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
-
-</details>
-
-<details>
-<summary><b>L3</b> Daily distinct sessions over 7 days</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | Analyst / `queries/catalog/analyst.yaml` |
-| What it measures | User activity, high-cardinality distinct. |
-| Window | 7d (offsets 0d) |
-| Selectivity | root spans |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set_keys", "keys": ["day"], "metrics": {"sessions": "distinct"}}` |
-| Translation | verified (probe L3 (probe counts users and sessions over all spans)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_spans}
-| where parent_span_id = '' and session_id != '' and timestamp >= '${t0}' and timestamp < '${t1}'
-| stats distinct_count(session_id) as sessions by span(timestamp, 1d) as day
-| sort day
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT toStartOfDay(Timestamp) AS day, uniq(SessionId) AS sessions
-FROM otel_spans
-WHERE ParentSpanId = '' AND SessionId != '' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY day ORDER BY day
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-spans-r1
-| where parent_span_id = '' and session_id != '' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats distinct_count(session_id) as sessions by span(timestamp, 1d) as day
-| sort day
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT toStartOfDay(Timestamp) AS day, uniq(SessionId) AS sessions
-FROM otel_spans
-WHERE ParentSpanId = '' AND SessionId != '' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY day ORDER BY day
-```
-
-Exact reference, ClickHouse only, never timed (D-25):
-
-```sql
-SELECT toStartOfDay(Timestamp) AS day, uniqExact(SessionId) AS sessions
-FROM otel_spans
-WHERE ParentSpanId = '' AND SessionId != '' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY day ORDER BY day
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **approx** under rule `exact_set_keys`.
-
-ClickHouse exact reference (rule `exact_set_keys`; both engines' approximate values were within its tolerance): 7 rows; columns `day` (string), `sessions` (integer)
-
-| day | sessions |
-|---|---|
-| 2026-01-01 00:00:00 | 54667 |
-| 2026-01-02 00:00:00 | 54667 |
-| 2026-01-03 00:00:00 | 54667 |
-
-OS-OPT columns, in response order: `sessions`, `day`; rows not shown because the check was `approx`, not an exact match.
-
-</details>
-
-<details>
-<summary><b>L4</b> Severity class per service per day over 7 days</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | Analyst / `queries/catalog/analyst.yaml` |
-| What it measures | Error budget review. |
-| Window | 7d (offsets 0d) |
-| Selectivity | full scan of the window |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set", "note": "sev_class 0 = unset, 1 TRACE, 2 DEBUG, 3 INFO, 4 WARN, 5 ERROR, 6 FATAL (OTel severity number ranges); the eval form is not probed and is checked first in TC-VAL-01"}` |
-| Translation | verified (probe L4 (probe groups on severity_text; the catalog groups on the severity class because severity_text is inconsistent across SDKs)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-03 |
-| Mixes | M-MIX 5% |
-| Dashboards / alerts | none |
-| Query sets | aa20 |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
-| where timestamp >= '${t0}' and timestamp < '${t1}'
-| eval sev_class = floor((severity_number + 3) / 4)
-| stats count() as n by span(timestamp, 1d) as day, service_name, sev_class
-| sort day, service_name, sev_class
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT toStartOfDay(Timestamp) AS day, ServiceName AS service_name, intDiv(SeverityNumber + 3, 4) AS sev_class,
-       count() AS n
-FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY day, service_name, sev_class ORDER BY day, service_name, sev_class
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| eval sev_class = floor((severity_number + 3) / 4)
-| stats count() as n by span(timestamp, 1d) as day, service_name, sev_class
-| sort day, service_name, sev_class
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT toStartOfDay(Timestamp) AS day, ServiceName AS service_name, intDiv(SeverityNumber + 3, 4) AS sev_class,
-       count() AS n
-FROM otel_logs WHERE Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY day, service_name, sev_class ORDER BY day, service_name, sev_class
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_set`.
-
-ClickHouse answer: 135 rows; columns `day` (string), `service_name` (string), `sev_class` (integer), `n` (integer)
-
-| day | service_name | sev_class | n |
-|---|---|---|---|
-| 2026-01-01 00:00:00 | accounting | 3 | 7663 |
-| 2026-01-01 00:00:00 | ad | 3 | 14762 |
-| 2026-01-01 00:00:00 | cart | 3 | 94067 |
-
-OS-OPT answer (matched exactly): 135 rows; columns `n` (integer), `day` (string), `service_name` (string), `sev_class` (integer)
-
-| n | day | service_name | sev_class |
-|---|---|---|---|
-| 7663 | 2026-01-01 00:00:00 | accounting | 3 |
-| 14762 | 2026-01-01 00:00:00 | ad | 3 |
-| 94067 | 2026-01-01 00:00:00 | cart | 3 |
-
-</details>
-
-<details>
-<summary><b>L5</b> Number of rare messages (seen fewer than 3 times) of one service, last 24 hours</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | Analyst / `queries/catalog/analyst.yaml` |
-| What it measures | Find unusual log lines (two-level aggregation). |
-| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
-| Selectivity | medium, high-cardinality group by body |
-| Parameters | `window`, `service` |
-| Answer rule | `{"rule": "exact", "note": "the inner group-by can exceed 10,000 groups; the pilot showed such group-bys return complete results when a stats or head follows"}` |
-| Translation | verified (probe L5 (probe returns the 20 least frequent bodies; ties at the cut-off made the row sets differ, so the catalog uses the count form, which has no cut-off)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
-| where service_name = '${service}' and timestamp >= '${t0}' and timestamp < '${t1}'
-| stats count() as n by body
-| where n < 3
-| stats count() as rare_bodies
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS rare_bodies FROM (
-  SELECT Body, count() AS n FROM otel_logs
-  WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-  GROUP BY Body HAVING n < 3)
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): service=`checkout`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where service_name = 'checkout' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats count() as n by body
-| where n < 3
-| stats count() as rare_bodies
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS rare_bodies FROM (
-  SELECT Body, count() AS n FROM otel_logs
-  WHERE ServiceName = 'checkout' AND Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-  GROUP BY Body HAVING n < 3)
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with service=`frontend-proxy`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact`.
-
-ClickHouse answer: 1 row; columns `rare_bodies` (integer)
-
-| rare_bodies |
-|---|
-| 639 |
-
-OS-OPT answer (matched exactly): 1 row; columns `rare_bodies` (integer)
-
-| rare_bodies |
-|---|
-| 639 |
-
-</details>
-
-<details>
-<summary><b>L6</b> Wildcard (LIKE) match on body, count by service, last 24 hours</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | Analyst / `queries/catalog/analyst.yaml` |
-| What it measures | Substring search without tokens. |
-| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
-| Selectivity | 0.1%-5% |
-| Parameters | `window`, `frag` |
-| Answer rule | `{"rule": "exact_ordered", "key": "service_name", "note": "PPL like() is case-insensitive on OS-OPT, so ClickHouse matches the lowercased pattern against lower(Body), which the text index answers by a dictionary scan (D-88); the same rows as Body ILIKE for ASCII fragments on bodies without U+212A, the one character ILIKE folds onto an ASCII letter (checked by the D-88 identity run)"}` |
-| Translation | verified (probe L6) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SER-03, TC-WIN-01, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | aa20, cold12, win8, heavy |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
-| where timestamp >= '${t0}' and timestamp < '${t1}' and like(body, '%${frag}%')
-| stats count() as n by service_name
-| sort service_name
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT ServiceName AS service_name, count() AS n FROM otel_logs
-WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND lower(Body) LIKE lower('%${frag}%')
-GROUP BY service_name ORDER BY service_name
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): frag=`hy9gj4qh`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00' and like(body, '%hy9gj4qh%')
-| stats count() as n by service_name
-| sort service_name
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT ServiceName AS service_name, count() AS n FROM otel_logs
-WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND lower(Body) LIKE lower('%hy9gj4qh%')
-GROUP BY service_name ORDER BY service_name
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
-
-</details>
-
-<details>
-<summary><b>L7</b> Regular expression on body, count, last 24 hours</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | Analyst / `queries/catalog/analyst.yaml` |
-| What it measures | Pattern search. |
-| Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
-| Selectivity | 0.1%-5% |
-| Parameters | `window`, `regex` |
-| Answer rule | `{"rule": "exact", "note": "ClickHouse match() finds the pattern anywhere in the string; if TC-VAL-01 shows that the PPL regex command requires a full match, every pool pattern is wrapped in .* on both sides. A case-sensitive regex on Body cannot use the text index on lower(Body), so this text is unchanged by D-88"}` |
-| Translation | verified (probe none (the PPL regex command works on OS-OPT; its match semantics were not compared with ClickHouse in the pilot)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-03, TC-ISO-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | cold12, heavy |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
-| where timestamp >= '${t0}' and timestamp < '${t1}'
-| regex body='${regex}'
-| stats count() as n
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS n FROM otel_logs
-WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND match(Body, '${regex}')
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): regex=`rr74np6js|y9gxw4hp8`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`, window=`24h`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| regex body='rr74np6js|y9gxw4hp8'
-| stats count() as n
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS n FROM otel_logs
-WHERE Timestamp >= '2026-01-07 00:00:00' AND Timestamp < '2026-01-08 00:00:00' AND match(Body, 'rr74np6js|y9gxw4hp8')
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with regex=`successfully`, t0=`2026-01-07 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact`.
-
-ClickHouse answer: 1 row; columns `n` (integer)
-
-| n |
-|---|
-| 12544 |
-
-OS-OPT answer (matched exactly): 1 row; columns `n` (integer)
-
-| n |
-|---|
-| 12544 |
-
-</details>
-
-<details>
-<summary><b>L8</b> Daily request count and mean duration by service over 7 days</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | Analyst / `queries/catalog/analyst.yaml` |
-| What it measures | Capacity and performance trend. |
-| Window | 7d (offsets 0d) |
-| Selectivity | server spans |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set_keys", "keys": ["day", "service_name"], "metrics": {"n": "exact", "mean_ns": "float"}}` |
-| Translation | verified (probe none (not probed; avg is used in probe A2 and was equal within 1e-9)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | aa20 |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_spans}
-| where span_kind = 'Server' and timestamp >= '${t0}' and timestamp < '${t1}'
-| stats count() as n, avg(duration_ns) as mean_ns by span(timestamp, 1d) as day, service_name
-| sort day, service_name
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT toStartOfDay(Timestamp) AS day, ServiceName AS service_name, count() AS n, avg(Duration) AS mean_ns
-FROM otel_spans
-WHERE SpanKind = 'Server' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY day, service_name ORDER BY day, service_name
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-spans-r1
-| where span_kind = 'Server' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats count() as n, avg(duration_ns) as mean_ns by span(timestamp, 1d) as day, service_name
-| sort day, service_name
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT toStartOfDay(Timestamp) AS day, ServiceName AS service_name, count() AS n, avg(Duration) AS mean_ns
-FROM otel_spans
-WHERE SpanKind = 'Server' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY day, service_name ORDER BY day, service_name
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_set_keys`.
-
-ClickHouse answer: 105 rows; columns `day` (string), `service_name` (string), `n` (integer), `mean_ns` (float/integer)
-
-| day | service_name | n | mean_ns |
-|---|---|---|---|
-| 2026-01-01 00:00:00 | ad | 4737 | 1196570.0 |
-| 2026-01-01 00:00:00 | cart | 30863 | 651591.0 |
-| 2026-01-01 00:00:00 | checkout | 2604 | 33042200.0 |
-
-OS-OPT answer (matched exactly): 105 rows; columns `n` (integer), `mean_ns` (float), `day` (string), `service_name` (string)
-
-| n | mean_ns | day | service_name |
-|---|---|---|---|
-| 4737 | 1196570.0 | 2026-01-01 00:00:00 | ad |
-| 30863 | 651591.0 | 2026-01-01 00:00:00 | cart |
-| 2604 | 33042200.0 | 2026-01-01 00:00:00 | checkout |
-
-</details>
-
-<details>
-<summary><b>L9</b> Top 20 pods by error log count over 7 days</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | Analyst / `queries/catalog/analyst.yaml` |
-| What it measures | Chronic offenders. |
-| Window | 7d (offsets 0d) |
-| Selectivity | ERROR+ only |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_ordered", "key": "k8s_pod_name", "note": "pod names are ASCII, so the tie-break by name sorts identically on both engines"}` |
-| Translation | verified (probe none (not probed; S1 form with a pod key and head)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-- distributed top-N on OS-OPT runs at the service default `analytics.shard_bucket_oversampling_factor` (recorded per unit by G-14); the answer rule compares the top-N with ClickHouse
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
-| where severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
-| stats count() as n by k8s_pod_name
-| sort - n, k8s_pod_name
-| head 20
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT K8sPodName AS k8s_pod_name, count() AS n FROM otel_logs
-WHERE SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY k8s_pod_name ORDER BY n DESC, k8s_pod_name LIMIT 20
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where severity_number >= 17 and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats count() as n by k8s_pod_name
-| sort - n, k8s_pod_name
-| head 20
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT K8sPodName AS k8s_pod_name, count() AS n FROM otel_logs
-WHERE SeverityNumber >= 17 AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY k8s_pod_name ORDER BY n DESC, k8s_pod_name LIMIT 20
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_ordered`.
-
-ClickHouse answer: 20 rows; columns `k8s_pod_name` (string), `n` (integer)
-
-| k8s_pod_name | n |
-|---|---|
-| cart-70a7f6d8-d8c607 | 244 |
-| cart-70a7f6d8-cb40e1 | 190 |
-| cart-70a7f6d8-f70009 | 190 |
-
-OS-OPT answer (matched exactly): 20 rows; columns `n` (integer), `k8s_pod_name` (string)
-
-| n | k8s_pod_name |
-|---|---|
-| 244 | cart-70a7f6d8-d8c607 |
-| 190 | cart-70a7f6d8-cb40e1 |
-| 190 | cart-70a7f6d8-f70009 |
-
-</details>
-
-<details>
-<summary><b>L10</b> Hourly p99 of one endpoint over 7 days</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | Analyst / `queries/catalog/analyst.yaml` |
-| What it measures | Latency trend of a key endpoint. |
-| Window | 7d (offsets 0d) |
-| Selectivity | low |
-| Parameters | `window`, `route` |
-| Answer rule | `{"rule": "exact_set_keys", "keys": ["hour"], "count": "n", "metrics": {"n": "exact", "p99": "percentile"}}` |
-| Translation | verified (probe none (not probed; A1 percentile form with the L1 bucket form)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_spans}
-| where service_name = 'frontend' and span_kind = 'Server' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
-| stats percentile(duration_ns, 99) as p99, count() as n by span(timestamp, 1h) as hour
-| sort hour
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT toStartOfHour(Timestamp) AS hour, quantile(0.99)(Duration) AS p99, count() AS n
-FROM otel_spans
-WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY hour ORDER BY hour
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): route=`/api/products/[productId]/index`, t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-spans-r1
-| where service_name = 'frontend' and span_kind = 'Server' and http_route = '/api/products/[productId]/index' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats percentile(duration_ns, 99) as p99, count() as n by span(timestamp, 1h) as hour
-| sort hour
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT toStartOfHour(Timestamp) AS hour, quantile(0.99)(Duration) AS p99, count() AS n
-FROM otel_spans
-WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/products/[productId]/index' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY hour ORDER BY hour
-```
-
-Exact reference, ClickHouse only, never timed (D-25):
-
-```sql
-SELECT toStartOfHour(Timestamp) AS hour, quantileExact(0.99)(Duration) AS p99, count() AS n
-FROM otel_spans
-WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/products/[productId]/index' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY hour ORDER BY hour
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
-
-</details>
-
-<details>
-<summary><b>L11</b> Daily distinct traces over 7 days</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | Analyst / `queries/catalog/analyst.yaml` |
-| What it measures | High-cardinality distinct over the full range. |
-| Window | 7d (offsets 0d) |
-| Selectivity | all spans |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set_keys", "keys": ["day"], "metrics": {"traces": "distinct"}}` |
-| Translation | verified (probe none (not probed; L3 form on trace_id)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_spans}
-| where timestamp >= '${t0}' and timestamp < '${t1}'
-| stats distinct_count(trace_id) as traces by span(timestamp, 1d) as day
-| sort day
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT toStartOfDay(Timestamp) AS day, uniq(TraceId) AS traces
-FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
-GROUP BY day ORDER BY day
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-spans-r1
-| where timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats distinct_count(trace_id) as traces by span(timestamp, 1d) as day
-| sort day
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT toStartOfDay(Timestamp) AS day, uniq(TraceId) AS traces
-FROM otel_spans WHERE Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY day ORDER BY day
-```
-
-Exact reference, ClickHouse only, never timed (D-25):
-
-```sql
-SELECT toStartOfDay(Timestamp) AS day, uniqExact(TraceId) AS traces
-FROM otel_spans WHERE Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-GROUP BY day ORDER BY day
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **approx** under rule `exact_set_keys`.
-
-ClickHouse exact reference (rule `exact_set_keys`; both engines' approximate values were within its tolerance): 7 rows; columns `day` (string), `traces` (integer)
-
-| day | traces |
-|---|---|
-| 2026-01-01 00:00:00 | 218665 |
-| 2026-01-02 00:00:00 | 218664 |
-| 2026-01-03 00:00:00 | 218664 |
-
-OS-OPT columns, in response order: `traces`, `day`; rows not shown because the check was `approx`, not an exact match.
-
-</details>
-
-<details>
-<summary><b>L12</b> Total and error log count over 7 days</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | Analyst / `queries/catalog/analyst.yaml` |
-| What it measures | Full-range scan baseline with a tiny result. |
-| Window | 7d (offsets 0d) |
-| Selectivity | all logs |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact"}` |
-| Translation | verified (probe none (not probed; the eval/stats form of the load check, which was equal on tier S)) |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-03, TC-SOAK-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-03 |
-| Mixes | M-MIX 5% |
-| Dashboards / alerts | none |
-| Query sets | aa20 |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source=${os_logs}
-| where timestamp >= '${t0}' and timestamp < '${t1}'
-| eval err = if(severity_number >= 17, 1, 0)
-| stats count() as total, sum(err) as errors
-```
-
-OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
-
-```sql
-SELECT COUNT(*) AS total, SUM(CASE WHEN severity_number >= 17 THEN 1 ELSE 0 END) AS errors
-FROM `${os_logs}` WHERE timestamp >= '${t0}' AND timestamp < '${t1}'
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS total, countIf(SeverityNumber >= 17) AS errors
-FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
-```
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`, window=`7d`
-
-PPL sent to OS-OPT:
-
-```
-source=obench-logs-r1
-| where timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| eval err = if(severity_number >= 17, 1, 0)
-| stats count() as total, sum(err) as errors
-```
-
-OpenSearch SQL sent:
-
-```sql
-SELECT COUNT(*) AS total, SUM(CASE WHEN severity_number >= 17 THEN 1 ELSE 0 END) AS errors
-FROM `obench-logs-r1` WHERE timestamp >= '2026-01-01 00:00:00' AND timestamp < '2026-01-08 00:00:00'
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS total, countIf(SeverityNumber >= 17) AS errors
-FROM otel_logs WHERE Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact`.
-
-ClickHouse answer: 1 row; columns `total` (integer), `errors` (integer)
-
-| total | errors |
-|---|---|
-| 9998394 | 2743 |
-
-OS-OPT answer (matched exactly): 1 row; columns `total` (integer), `errors` (integer)
-
-| total | errors |
-|---|---|
-| 9998394 | 2743 |
-
-</details>
-
-#### Suite Q (OTel logs dashboards and investigation)
-
-<details>
-<summary><b>QA1</b> Log count in the window</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Volume tile on a dashboard; the cheapest alert condition. |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high (whole window) |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact"}` |
-| Translation | verified |
-| T0 tests | TC-CAL-01, TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-AA-01, TC-SER-03, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-CAL-01, TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
-| Mixes | M-Q 5.833% |
-| Dashboards / alerts | D-OPS, alert template (window_only) |
-| Query sets | aa20, cold12, cal_cross |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats count()
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS `count()` FROM otel_logs WHERE ${t_ch}
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | stats count()
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS `count()` FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00'
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact`.
-
-ClickHouse answer: 1 row; columns `count()` (integer)
-
-| count() |
-|---|
-| 9699 |
-
-OS-OPT answer (matched exactly): 1 row; columns `count()` (integer)
-
-| count() |
-|---|
-| 9699 |
-
-</details>
-
-<details>
-<summary><b>QA2</b> Access-log requests (phrase in body)</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Request count from raw access-log lines. |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high (access logs are about a third of records) |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact", "note": "match_phrase and hasPhrase on lower(Body) (text index as a hint, each row checked, D-88) both match the tokens logtype ws access adjacent and in order; phrase vs substring agree on the generated bodies (data-generation.md 3.3, invariant I-2)"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 5.833% |
-| Dashboards / alerts | alert template (window_only) |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | where match_phrase(body, 'logtype=ws:access') | stats count() as requests
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS requests FROM otel_logs
-WHERE ${t_ch} AND hasPhrase(lower(Body), 'logtype=ws:access')
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | where match_phrase(body, 'logtype=ws:access') | stats count() as requests
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS requests FROM otel_logs
-WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND hasPhrase(lower(Body), 'logtype=ws:access')
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
-
-</details>
-
-<details>
-<summary><b>QA3</b> Top 10 services by log count</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Top 10 services by log count |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "topn_ties", "key": "count()", "note": "no tie-break in the text: rows tied at the cut-off may differ"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-AA-01, TC-CON-04, TC-DSH-01, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
-| Mixes | M-Q 5.833% |
-| Dashboards / alerts | D-OPS |
-| Query sets | aa20, win8 |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-- distributed top-N on OS-OPT runs at the service default `analytics.shard_bucket_oversampling_factor` (recorded per unit by G-14); the answer rule compares the top-N with ClickHouse
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats count() by `resource.attributes.service.name` | sort - `count()` | head 10
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS `count()`, ServiceName AS `resource.attributes.service.name` FROM otel_logs
-WHERE ${t_ch} GROUP BY ServiceName ORDER BY `count()` DESC LIMIT 10
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | stats count() by `resource.attributes.service.name` | sort - `count()` | head 10
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS `count()`, ServiceName AS `resource.attributes.service.name` FROM otel_logs
-WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY ServiceName ORDER BY `count()` DESC LIMIT 10
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `topn_ties`.
-
-ClickHouse answer: 10 rows; columns `count()` (integer), `resource.attributes.service.name` (string)
-
-| count() | resource.attributes.service.name |
-|---|---|
-| 2876 | frontend-proxy |
-| 1639 | load-generator |
-| 1562 | product-catalog |
-
-OS-OPT answer (matched exactly): 10 rows; columns `count()` (integer), `resource.attributes.service.name` (string)
-
-| count() | resource.attributes.service.name |
-|---|---|
-| 2876 | frontend-proxy |
-| 1639 | load-generator |
-| 1562 | product-catalog |
-
-</details>
-
-<details>
-<summary><b>QA4</b> Top 20 pods by log count</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | High-cardinality group-by (pod names grow with volume). |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "topn_ties", "key": "cnt"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 5.833% |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-- distributed top-N on OS-OPT runs at the service default `analytics.shard_bucket_oversampling_factor` (recorded per unit by G-14); the answer rule compares the top-N with ClickHouse
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats count() as cnt by resource.attributes.k8s.pod.name | sort - cnt | head 20
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS cnt, K8sPodName AS `resource.attributes.k8s.pod.name` FROM otel_logs
-WHERE ${t_ch} GROUP BY K8sPodName ORDER BY cnt DESC LIMIT 20
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | stats count() as cnt by resource.attributes.k8s.pod.name | sort - cnt | head 20
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS cnt, K8sPodName AS `resource.attributes.k8s.pod.name` FROM otel_logs
-WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY K8sPodName ORDER BY cnt DESC LIMIT 20
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `topn_ties`.
-
-ClickHouse answer: 20 rows; columns `cnt` (integer), `resource.attributes.k8s.pod.name` (string)
-
-| cnt | resource.attributes.k8s.pod.name |
-|---|---|
-| 391 | frontend-proxy-c7ee89d0-cb2b1d |
-| 391 | frontend-proxy-c7ee89d0-a74c32 |
-| 378 | frontend-proxy-c7ee89d0-960338 |
-
-OS-OPT answer (matched exactly): 20 rows; columns `cnt` (integer), `resource.attributes.k8s.pod.name` (string)
-
-| cnt | resource.attributes.k8s.pod.name |
-|---|---|
-| 391 | frontend-proxy-c7ee89d0-cb2b1d |
-| 391 | frontend-proxy-c7ee89d0-a74c32 |
-| 378 | frontend-proxy-c7ee89d0-960338 |
-
-</details>
-
-<details>
-<summary><b>QA5</b> Top 100 (pod, severity) pairs by count</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Top 100 (pod, severity) pairs by count |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "topn_ties", "key": "cnt"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 5.833% |
-| Dashboards / alerts | none |
-| Query sets | limits |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-- distributed top-N on OS-OPT runs at the service default `analytics.shard_bucket_oversampling_factor` (recorded per unit by G-14); the answer rule compares the top-N with ClickHouse
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats count() as cnt by resource.attributes.k8s.pod.name, severityText | sort - cnt | head 100
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS cnt, K8sPodName AS `resource.attributes.k8s.pod.name`, SeverityText AS severityText FROM otel_logs
-WHERE ${t_ch} GROUP BY K8sPodName, SeverityText ORDER BY cnt DESC LIMIT 100
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | stats count() as cnt by resource.attributes.k8s.pod.name, severityText | sort - cnt | head 100
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS cnt, K8sPodName AS `resource.attributes.k8s.pod.name`, SeverityText AS severityText FROM otel_logs
-WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY K8sPodName, SeverityText ORDER BY cnt DESC LIMIT 100
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `topn_ties`.
-
-ClickHouse answer: 100 rows; columns `cnt` (integer), `resource.attributes.k8s.pod.name` (string), `severityText` (string)
-
-| cnt | resource.attributes.k8s.pod.name | severityText |
-|---|---|---|
-| 391 | frontend-proxy-c7ee89d0-a74c32 |  |
-| 391 | frontend-proxy-c7ee89d0-cb2b1d |  |
-| 378 | frontend-proxy-c7ee89d0-960338 |  |
-
-OS-OPT answer (matched exactly): 100 rows; columns `cnt` (integer), `resource.attributes.k8s.pod.name` (string), `severityText` (string)
-
-| cnt | resource.attributes.k8s.pod.name | severityText |
-|---|---|---|
-| 391 | frontend-proxy-c7ee89d0-cb2b1d |  |
-| 391 | frontend-proxy-c7ee89d0-a74c32 |  |
-| 378 | frontend-proxy-c7ee89d0-960338 |  |
-
-</details>
-
-<details>
-<summary><b>QA6</b> Log count per minute</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Histogram above the Discover view. |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set", "note": "16 buckets: the inclusive end adds the minute starting at t1; the span column name is taken from the E10 response schema"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-DSH-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
-| Mixes | M-Q 5.833% |
-| Dashboards / alerts | D-OPS |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats count() by span(`@timestamp`, 1m)
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS `count()`, toStartOfMinute(Timestamp) AS `span(\`@timestamp\`,1m)` FROM otel_logs
-WHERE ${t_ch} GROUP BY 2
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | stats count() by span(`@timestamp`, 1m)
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS `count()`, toStartOfMinute(Timestamp) AS `span(\`@timestamp\`,1m)` FROM otel_logs
-WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY 2
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_set`.
-
-ClickHouse answer: 15 rows; columns `count()` (integer), `` span(`@timestamp`,1m) `` (string)
-
-| count() | span(`@timestamp`,1m) |
-|---|---|
-| 670 | 2026-01-07 23:48:00 |
-| 646 | 2026-01-07 23:56:00 |
-| 613 | 2026-01-07 23:55:00 |
-
-OS-OPT answer (matched exactly): 15 rows; columns `count()` (integer), `` span(`@timestamp`,1m) `` (string)
-
-| count() | span(`@timestamp`,1m) |
-|---|---|
-| 607 | 2026-01-07 23:45:00 |
-| 600 | 2026-01-07 23:46:00 |
-| 663 | 2026-01-07 23:47:00 |
-
-</details>
-
-<details>
-<summary><b>QA7</b> Per-minute count by severity text (timechart)</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Per-minute count by severity text (timechart) |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set", "note": "severity text has more than 10 values in the seed (INFO, info, Information, ...), so the OTHER series is exercised; zero-filled cells compared after E10 fixes the shape"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-AA-01, TC-CON-04, TC-DSH-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
-| Mixes | M-Q 5.833% |
-| Dashboards / alerts | D-OPS |
-| Query sets | aa20 |
-| PPL feature at risk | timechart (experimental since 3.3): default limit=10 with an OTHER series; zero-filled buckets; output shape fixed in E10 |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | timechart span=1m count() by severityText
-```
-
-ClickHouse SQL:
-
-```sql
-WITH top AS (SELECT SeverityText FROM otel_logs WHERE ${t_ch} GROUP BY SeverityText ORDER BY count() DESC, SeverityText LIMIT 10)
-SELECT toStartOfMinute(Timestamp) AS `@timestamp`, if(SeverityText GLOBAL IN top, SeverityText, 'OTHER') AS severityText,
-       count() AS `count()`
-FROM otel_logs WHERE ${t_ch} GROUP BY 1, 2
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | timechart span=1m count() by severityText
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-WITH top AS (SELECT SeverityText FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY SeverityText ORDER BY count() DESC, SeverityText LIMIT 10)
-SELECT toStartOfMinute(Timestamp) AS `@timestamp`, if(SeverityText GLOBAL IN top, SeverityText, 'OTHER') AS severityText,
-       count() AS `count()`
-FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY 1, 2
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-ClickHouse: the captured text differs from the current catalog text (fixed after the capture); its answer is not shown.
-
-OS-OPT columns, in response order: `@timestamp`, `severityText`, `count()`; rows not shown because no answer check ran.
-
-</details>
-
-<details>
-<summary><b>QA8</b> Distinct pods in the window</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Distinct pods in the window |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "distinct"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 5.833% |
-| Dashboards / alerts | none |
-| Query sets | win8 |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats dc(`resource.attributes.k8s.pod.name`) as pods
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT uniq(K8sPodName) AS pods FROM otel_logs WHERE ${t_ch}
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | stats dc(`resource.attributes.k8s.pod.name`) as pods
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT uniq(K8sPodName) AS pods FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00'
-```
-
-Exact reference, ClickHouse only, never timed (D-25):
-
-```sql
-SELECT uniqExact(K8sPodName) AS pods FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00'
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **approx** under rule `distinct`.
-
-ClickHouse exact reference (rule `distinct`; both engines' approximate values were within its tolerance): 1 row; columns `pods` (integer)
-
-| pods |
-|---|
-| 135 |
-
-OS-OPT columns, in response order: `pods`; rows not shown because the check was `approx`, not an exact match.
-
-</details>
-
-<details>
-<summary><b>QA9</b> Distinct pods per service</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Distinct pods per service |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `` {"rule": "exact_set_keys", "metrics": {"dc(`resource.attributes.k8s.pod.name`)": "distinct"}} `` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 5.833% |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats dc(`resource.attributes.k8s.pod.name`) by `resource.attributes.service.name`
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT uniq(K8sPodName) AS `dc(\`resource.attributes.k8s.pod.name\`)`, ServiceName AS `resource.attributes.service.name`
-FROM otel_logs WHERE ${t_ch} GROUP BY ServiceName
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | stats dc(`resource.attributes.k8s.pod.name`) by `resource.attributes.service.name`
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT uniq(K8sPodName) AS `dc(\`resource.attributes.k8s.pod.name\`)`, ServiceName AS `resource.attributes.service.name`
-FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY ServiceName
-```
-
-Exact reference, ClickHouse only, never timed (D-25):
-
-```sql
-SELECT uniqExact(K8sPodName) AS `dc(\`resource.attributes.k8s.pod.name\`)`, ServiceName AS `resource.attributes.service.name`
-FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY ServiceName
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **approx** under rule `exact_set_keys`.
-
-ClickHouse exact reference (rule `exact_set_keys`; both engines' approximate values were within its tolerance): 17 rows; columns `` dc(`resource.attributes.k8s.pod.name`) `` (integer), `resource.attributes.service.name` (string)
-
-| dc(`resource.attributes.k8s.pod.name`) | resource.attributes.service.name |
-|---|---|
-| 8 | payment |
-| 8 | recommendation |
-| 8 | currency |
-
-OS-OPT columns, in response order: `` dc(`resource.attributes.k8s.pod.name`) ``, `resource.attributes.service.name`; rows not shown because the check was `approx`, not an exact match.
-
-</details>
-
-<details>
-<summary><b>QA10</b> HTTP status class shares of access logs</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Availability panel and 5xx-rate alert. |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "float_abs", "tolerance": 0.01, "note": "rounding of exact halves can differ (half-up vs half-even)"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
-| Mixes | M-Q 5.833% |
-| Dashboards / alerts | D-OPS, alert template (window_only) |
-| Query sets | none |
-| PPL feature at risk | table (experimental since 3.3); like() on a keyword |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and `attributes.logtype` = "access"
-| stats count() as total, sum(if(like(attributes.http_status, '0%'), 1, 0)) as zero, sum(if(like(attributes.http_status, '2%'), 1, 0)) as twoX, sum(if(like(attributes.http_status, '3%'), 1, 0)) as threeX, sum(if(like(attributes.http_status, '4%'), 1, 0)) as fourX, sum(if(like(attributes.http_status, '5%'), 1, 0)) as fiveX
-| eval pct0xx = round(zero * 100.0 / total, 2)
-| eval pct2xx = round(twoX * 100.0 / total, 2)
-| eval pct3xx = round(threeX * 100.0 / total, 2)
-| eval pct4xx = round(fourX * 100.0 / total, 2)
-| eval pct5xx = round(fiveX * 100.0 / total, 2)
-| table pct2xx, pct0xx, pct3xx, pct4xx, pct5xx
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT round(countIf(HttpStatus LIKE '2%') * 100.0 / count(), 2) AS pct2xx,
-       round(countIf(HttpStatus LIKE '0%') * 100.0 / count(), 2) AS pct0xx,
-       round(countIf(HttpStatus LIKE '3%') * 100.0 / count(), 2) AS pct3xx,
-       round(countIf(HttpStatus LIKE '4%') * 100.0 / count(), 2) AS pct4xx,
-       round(countIf(HttpStatus LIKE '5%') * 100.0 / count(), 2) AS pct5xx
-FROM otel_logs WHERE ${t_ch} AND LogType = 'access'
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' and `attributes.logtype` = "access"
-| stats count() as total, sum(if(like(attributes.http_status, '0%'), 1, 0)) as zero, sum(if(like(attributes.http_status, '2%'), 1, 0)) as twoX, sum(if(like(attributes.http_status, '3%'), 1, 0)) as threeX, sum(if(like(attributes.http_status, '4%'), 1, 0)) as fourX, sum(if(like(attributes.http_status, '5%'), 1, 0)) as fiveX
-| eval pct0xx = round(zero * 100.0 / total, 2)
-| eval pct2xx = round(twoX * 100.0 / total, 2)
-| eval pct3xx = round(threeX * 100.0 / total, 2)
-| eval pct4xx = round(fourX * 100.0 / total, 2)
-| eval pct5xx = round(fiveX * 100.0 / total, 2)
-| table pct2xx, pct0xx, pct3xx, pct4xx, pct5xx
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT round(countIf(HttpStatus LIKE '2%') * 100.0 / count(), 2) AS pct2xx,
-       round(countIf(HttpStatus LIKE '0%') * 100.0 / count(), 2) AS pct0xx,
-       round(countIf(HttpStatus LIKE '3%') * 100.0 / count(), 2) AS pct3xx,
-       round(countIf(HttpStatus LIKE '4%') * 100.0 / count(), 2) AS pct4xx,
-       round(countIf(HttpStatus LIKE '5%') * 100.0 / count(), 2) AS pct5xx
-FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND LogType = 'access'
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `float_abs` (both answers empty or zero, so not informative).
-
-ClickHouse answer: 1 row; columns `pct2xx` (null), `pct0xx` (null), `pct3xx` (null), `pct4xx` (null), `pct5xx` (null)
-
-| pct2xx | pct0xx | pct3xx | pct4xx | pct5xx |
-|---|---|---|---|---|
-| null | null | null | null | null |
-
-OS-OPT answer (matched exactly): 1 row; columns `pct2xx` (null), `pct0xx` (null), `pct3xx` (null), `pct4xx` (null), `pct5xx` (null)
-
-| pct2xx | pct0xx | pct3xx | pct4xx | pct5xx |
-|---|---|---|---|---|
-| null | null | null | null | null |
-
-</details>
-
-<details>
-<summary><b>QA11</b> Error rate per namespace (phrase inside eval)</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Error rate per namespace (phrase inside eval) |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set_keys", "metrics": {"total": "exact", "errors": "exact", "error_rate": "float"}, "note": "fewer than 20 namespaces, so no cut-off; invariant I-3. The phrase is counted inside countIf over every row of the window, which no index can narrow, so this text is unchanged by D-88"}` |
-| Translation | provisional |
-| T0 tests | TC-VAL-01, TC-VAL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01 |
-| Mixes | M-Q 5.833% (listed, dropped: unsupported) |
-| Dashboards / alerts | alert template (window_only (listed, dropped: unsupported)) |
-| Query sets | none |
-| PPL feature at risk | match_phrase used inside eval/IF rather than where |
-| Known exclusion | os: PPL on OS-OPT: match_phrase inside eval/IF is refused (UnsupportedFunctionException: MATCH_PHRASE is not supported as a scalar function); kept as written, listed in TC-CAP-01, not timed on either engine |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-- distributed top-N on OS-OPT runs at the service default `analytics.shard_bucket_oversampling_factor` (recorded per unit by G-14); the answer rule compares the top-N with ClickHouse
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eval is_error = IF(match_phrase(body, '"level":"ERROR"'), 1, 0) | stats count() as total, sum(is_error) as errors by resource.attributes.k8s.namespace.name | eval error_rate = errors * 100.0 / total | sort - error_rate | head 20
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS total, countIf(positionCaseInsensitive(Body, '"level":"error"') > 0) AS errors,
-       K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, errors * 100.0 / total AS error_rate
-FROM otel_logs WHERE ${t_ch} GROUP BY K8sNamespaceName ORDER BY error_rate DESC LIMIT 20
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | eval is_error = IF(match_phrase(body, '"level":"ERROR"'), 1, 0) | stats count() as total, sum(is_error) as errors by resource.attributes.k8s.namespace.name | eval error_rate = errors * 100.0 / total | sort - error_rate | head 20
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS total, countIf(positionCaseInsensitive(Body, '"level":"error"') > 0) AS errors,
-       K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, errors * 100.0 / total AS error_rate
-FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY K8sNamespaceName ORDER BY error_rate DESC LIMIT 20
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-OS-OPT PPL: unsupported, `UnsupportedFunctionException`: `Error occurred in OpenSearch engine: Function [MATCH_PHRASE] is not currently supported as a scalar function`
-
-ClickHouse answer: 1 row; columns `total` (integer), `errors` (integer), `resource.attributes.k8s.namespace.name` (string), `error_rate` (integer)
-
-| total | errors | resource.attributes.k8s.namespace.name | error_rate |
-|---|---|---|---|
-| 9699 | 0 | astronomy-shop | 0 |
-
-</details>
-
-<details>
-<summary><b>QA12</b> Severity buckets from severity number</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Severity buckets from severity number |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-DSH-01, TC-ALR-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04, TC-DSH-01 |
-| Mixes | M-Q 5.837% |
-| Dashboards / alerts | D-OPS, alert template (window_only) |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eval sev_bucket = IF(severityNumber >= 17, 'error', IF(severityNumber >= 13, 'warn', 'info')) | stats count() as cnt by sev_bucket
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS cnt, multiIf(SeverityNumber >= 17, 'error', SeverityNumber >= 13, 'warn', 'info') AS sev_bucket
-FROM otel_logs WHERE ${t_ch} GROUP BY sev_bucket
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | eval sev_bucket = IF(severityNumber >= 17, 'error', IF(severityNumber >= 13, 'warn', 'info')) | stats count() as cnt by sev_bucket
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS cnt, multiIf(SeverityNumber >= 17, 'error', SeverityNumber >= 13, 'warn', 'info') AS sev_bucket
-FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY sev_bucket
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_set`.
-
-ClickHouse answer: 2 rows; columns `cnt` (integer), `sev_bucket` (string)
-
-| cnt | sev_bucket |
-|---|---|
-| 3 | error |
-| 9696 | info |
-
-OS-OPT answer (matched exactly): 2 rows; columns `cnt` (integer), `sev_bucket` (string)
-
-| cnt | sev_bucket |
-|---|---|
-| 9696 | info |
-| 3 | error |
-
-</details>
-
-<details>
-<summary><b>QB1</b> Newest 50 ERROR logs</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Newest 50 ERROR logs |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | low |
-| Parameters | `window` |
-| Answer rule | `{"rule": "sorted_prefix", "key": "@timestamp", "n": 50}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-AA-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 2.143% |
-| Dashboards / alerts | none |
-| Query sets | aa20 |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severityText = 'ERROR' | sort - `@timestamp` | head 50
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' ORDER BY Timestamp DESC LIMIT 50
-```
-
-Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' and severityText = 'ERROR' | sort - `@timestamp` | head 50
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND SeverityText = 'ERROR' ORDER BY Timestamp DESC LIMIT 50
-```
-
-Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `sorted_prefix`.
-
-ClickHouse answer: 2 rows; columns `@timestamp` (string), `severityText` (string), `severityNumber` (integer), `body` (string), `resource.attributes.service.name` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `attributes.cluster.region` (string), `attributes.logtype` (string), `attributes.http_status` (string), `row_id` (integer)
-
-| @timestamp | severityText | severityNumber | body | resource.attributes.service.name | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | attributes.cluster.region | attributes.logtype | attributes.http_status | row_id |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-01-07 23:52:13.001556967 | ERROR | 17 | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | load-generator | astronomy-shop | load-generator-58b9e8e9-93c773 |  |  |  | 3211535 |
-| 2026-01-07 23:52:13.001556967 | ERROR | 17 | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | load-generator | astronomy-shop | load-generator-58b9e8e9-93c773 |  |  |  | 3211536 |
-
-OS-OPT answer (matched exactly): 2 rows; columns `@timestamp` (string), `attributes.cluster.region` (string), `attributes.http_status` (string), `attributes.logtype` (string), `body` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `resource.attributes.service.name` (string), `row_id` (integer), `severityNumber` (integer), `severityText` (string)
-
-| @timestamp | attributes.cluster.region | attributes.http_status | attributes.logtype | body | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | resource.attributes.service.name | row_id | severityNumber | severityText |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-01-07 23:52:13.001 |  |  |  | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | astronomy-shop | load-generator-58b9e8e9-93c773 | load-generator | 3211536 | 17 | ERROR |
-| 2026-01-07 23:52:13.001 |  |  |  | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | astronomy-shop | load-generator-58b9e8e9-93c773 | load-generator | 3211535 | 17 | ERROR |
-
-</details>
-
-<details>
-<summary><b>QB2</b> Any 10 logs in the window</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | First page of Discover before a sort is applied; measures early termination. |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "any_n", "n": 10}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 2.143% |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | head 10
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT ${q_all} FROM otel_logs WHERE ${t_ch} LIMIT 10
-```
-
-Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | head 10
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' LIMIT 10
-```
-
-Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `any_n`.
-
-ClickHouse answer: 10 rows; columns `@timestamp` (string), `severityText` (string), `severityNumber` (integer), `body` (string), `resource.attributes.service.name` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `attributes.cluster.region` (string), `attributes.logtype` (string), `attributes.http_status` (string), `row_id` (integer)
-
-| @timestamp | severityText | severityNumber | body | resource.attributes.service.name | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | attributes.cluster.region | attributes.logtype | attributes.http_status | row_id |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-01-07 23:49:45.097805841 | Information | 9 | Order details: {@OrderResult}. | accounting | astronomy-shop | accounting-9c1ecb58-b34def |  |  |  | 9269862 |
-| 2026-01-07 23:51:06.032867634 | Information | 9 | Order details: {@OrderResult}. | accounting | astronomy-shop | accounting-9c1ecb58-1642d2 |  |  |  | 9270436 |
-| 2026-01-07 23:51:12.373080808 | Information | 9 | Order details: {@OrderResult}. | accounting | astronomy-shop | accounting-9c1ecb58-d05ddc |  |  |  | 9270466 |
-
-OS-OPT answer (matched exactly): 10 rows; columns `@timestamp` (string), `attributes.cluster.region` (string), `attributes.http_status` (string), `attributes.logtype` (string), `body` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `resource.attributes.service.name` (string), `row_id` (integer), `severityNumber` (integer), `severityText` (string)
-
-| @timestamp | attributes.cluster.region | attributes.http_status | attributes.logtype | body | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | resource.attributes.service.name | row_id | severityNumber | severityText |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-01-07 23:50:59.994 |  |  |  | API request completed | astronomy-shop | frontend-23e30947-c3d261 | frontend | 9270419 | 9 | info |
-| 2026-01-07 23:50:59.506 |  |  |  | [2026-11-06T19:38:10.112Z] "GET /api/products?currencyCode=USD HTTP/1.1" 200 - via_upstream - "-" 0 2635 6 3 "-" "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/53 [truncated, 371 chars] | astronomy-shop | frontend-proxy-c7ee89d0-a74c32 | frontend-proxy | 9270420 | 0 |  |
-| 2026-01-07 23:50:59.509 |  |  |  | Found 10 products from database | astronomy-shop | product-catalog-52a6b733-84063a | product-catalog | 9270421 | 9 | INFO |
-
-</details>
-
-<details>
-<summary><b>QB3</b> Any 50 access-log lines</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Any 50 access-log lines |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "any_n", "n": 50, "note": "phrase predicate as in QA2 (D-88)"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 2.143% |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | where match_phrase(body, 'logtype=ws:access') | head 50
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND hasPhrase(lower(Body), 'logtype=ws:access') LIMIT 50
-```
-
-Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | where match_phrase(body, 'logtype=ws:access') | head 50
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND hasPhrase(lower(Body), 'logtype=ws:access') LIMIT 50
-```
-
-Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
-
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
-
-</details>
-
-<details>
-<summary><b>QB4</b> Any 100 logs, three fields</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Any 100 logs, three fields |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "any_n", "n": 100, "note": "row_id is not projected: rows are checked against the predicate by (@timestamp, body)"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 2.143% |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | fields `@timestamp`, body, severityText | head 100
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT Timestamp AS `@timestamp`, Body AS body, SeverityText AS severityText FROM otel_logs WHERE ${t_ch} LIMIT 100
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | fields `@timestamp`, body, severityText | head 100
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT Timestamp AS `@timestamp`, Body AS body, SeverityText AS severityText FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' LIMIT 100
-```
-
-Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **approx** under rule `any_n`.
-
-ClickHouse answer: 100 rows; columns `@timestamp` (string), `body` (string), `severityText` (string)
-
-| @timestamp | body | severityText |
-|---|---|---|
-| 2026-01-07 23:46:17.642714312 | Order details: {@OrderResult}. | Information |
-| 2026-01-07 23:47:42.791434894 | Order details: {@OrderResult}. | Information |
-| 2026-01-07 23:49:20.151184079 | Order details: {@OrderResult}. | Information |
-
-OS-OPT columns, in response order: `@timestamp`, `body`, `severityText`; rows not shown because the check was `approx`, not an exact match.
-
-</details>
-
-<details>
-<summary><b>QB5</b> Window sorted newest first, up to the result cap</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Export-style scroll; the response is the engine's result cap. |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window`, `os_size_limit` |
-| Answer rule | `{"rule": "sorted_prefix", "key": "@timestamp", "n": "${os_size_limit}", "note": "the only query allowed to return the 10,000-row cap (G-13 exception); the ClickHouse LIMIT equals plugins.query.size_limit read from the domain"}` |
-| Translation | provisional |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
-| Mixes | none |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- cap query: must return exactly `plugins.query.size_limit` rows (10,000 by default) on both engines (G-13)
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | sort - `@timestamp`
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT ${q_all} FROM otel_logs WHERE ${t_ch} ORDER BY Timestamp DESC LIMIT ${os_size_limit}
-```
-
-Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): os_size_limit=`10000`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | sort - `@timestamp`
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' ORDER BY Timestamp DESC LIMIT 10000
-```
-
-Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with os_size_limit=`10000`, t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `sorted_prefix`.
-
-ClickHouse answer: 9699 rows; columns `@timestamp` (string), `severityText` (string), `severityNumber` (integer), `body` (string), `resource.attributes.service.name` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `attributes.cluster.region` (string), `attributes.logtype` (string), `attributes.http_status` (string), `row_id` (integer)
-
-| @timestamp | severityText | severityNumber | body | resource.attributes.service.name | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | attributes.cluster.region | attributes.logtype | attributes.http_status | row_id |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-01-07 23:59:59.808425036 | info | 9 | Logs | otelcol-contrib | astronomy-shop | otelcol-contrib-c9ec428a-cd1b54 |  |  |  | 9998394 |
-| 2026-01-07 23:59:59.485954773 |  | 0 | [2026-11-06T19:39:39.773Z] "GET /_next/static/chunks/12ch15y12__j9.css HTTP/1.1" 200 - via_upstream - "-" 0 279 1 1 "-" "Mozilla/5.0 (X11; Linux x86_64) AppleWe [truncated, 378 chars] | frontend-proxy | astronomy-shop | frontend-proxy-c7ee89d0-0d3db2 |  |  |  | 3213406 |
-| 2026-01-07 23:59:59.150693347 | info | 9 | API request completed | frontend | astronomy-shop | frontend-23e30947-578943 |  |  |  | 9273964 |
-
-OS-OPT answer (matched exactly): 9699 rows; columns `@timestamp` (string), `attributes.cluster.region` (string), `attributes.http_status` (string), `attributes.logtype` (string), `body` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `resource.attributes.service.name` (string), `row_id` (integer), `severityNumber` (integer), `severityText` (string)
-
-| @timestamp | attributes.cluster.region | attributes.http_status | attributes.logtype | body | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | resource.attributes.service.name | row_id | severityNumber | severityText |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-01-07 23:59:59.808 |  |  |  | Logs | astronomy-shop | otelcol-contrib-c9ec428a-cd1b54 | otelcol-contrib | 9998394 | 9 | info |
-| 2026-01-07 23:59:59.485 |  |  |  | [2026-11-06T19:39:39.773Z] "GET /_next/static/chunks/12ch15y12__j9.css HTTP/1.1" 200 - via_upstream - "-" 0 279 1 1 "-" "Mozilla/5.0 (X11; Linux x86_64) AppleWe [truncated, 378 chars] | astronomy-shop | frontend-proxy-c7ee89d0-0d3db2 | frontend-proxy | 3213406 | 0 |  |
-| 2026-01-07 23:59:59.15 |  |  |  | API request completed | astronomy-shop | frontend-23e30947-578943 | frontend | 9273964 | 9 | info |
-
-</details>
-
-<details>
-<summary><b>QB6</b> First 50 ERROR logs by body text</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | First 50 ERROR logs by body text |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | low |
-| Parameters | `window` |
-| Answer rule | `{"rule": "sorted_prefix", "key": "body", "n": 50, "note": "byte-order comparison; generated bodies are ASCII"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 2.143% |
-| Dashboards / alerts | none |
-| Query sets | none |
-| PPL feature at risk | sort on a text field |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | where severityText = 'ERROR' | sort body | head 50
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' ORDER BY Body ASC LIMIT 50
-```
-
-Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | where severityText = 'ERROR' | sort body | head 50
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND SeverityText = 'ERROR' ORDER BY Body ASC LIMIT 50
-```
-
-Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `sorted_prefix`.
-
-ClickHouse answer: 2 rows; columns `@timestamp` (string), `severityText` (string), `severityNumber` (integer), `body` (string), `resource.attributes.service.name` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `attributes.cluster.region` (string), `attributes.logtype` (string), `attributes.http_status` (string), `row_id` (integer)
-
-| @timestamp | severityText | severityNumber | body | resource.attributes.service.name | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | attributes.cluster.region | attributes.logtype | attributes.http_status | row_id |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-01-07 23:52:13.001556967 | ERROR | 17 | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | load-generator | astronomy-shop | load-generator-58b9e8e9-93c773 |  |  |  | 3211535 |
-| 2026-01-07 23:52:13.001556967 | ERROR | 17 | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | load-generator | astronomy-shop | load-generator-58b9e8e9-93c773 |  |  |  | 3211536 |
-
-OS-OPT answer (matched exactly): 2 rows; columns `@timestamp` (string), `attributes.cluster.region` (string), `attributes.http_status` (string), `attributes.logtype` (string), `body` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `resource.attributes.service.name` (string), `row_id` (integer), `severityNumber` (integer), `severityText` (string)
-
-| @timestamp | attributes.cluster.region | attributes.http_status | attributes.logtype | body | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | resource.attributes.service.name | row_id | severityNumber | severityText |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-01-07 23:52:13.001 |  |  |  | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | astronomy-shop | load-generator-58b9e8e9-93c773 | load-generator | 3211536 | 17 | ERROR |
-| 2026-01-07 23:52:13.001 |  |  |  | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | astronomy-shop | load-generator-58b9e8e9-93c773 | load-generator | 3211535 | 17 | ERROR |
-
-</details>
-
-<details>
-<summary><b>QB7</b> ERROR logs with the first word extracted</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | ERROR logs with the first word extracted |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | low |
-| Parameters | `window` |
-| Answer rule | `{"rule": "any_n", "n": 100, "note": "w is also checked per row against the exact extraction"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 2.143% |
-| Dashboards / alerts | none |
-| Query sets | none |
-| PPL feature at risk | rex (experimental since 3.3) |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severityText = 'ERROR' | rex field=body '(?<w>\w+)' | head 100
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT ${q_all}, extract(Body, '(\\w+)') AS w FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' LIMIT 100
-```
-
-Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' and severityText = 'ERROR' | rex field=body '(?<w>\w+)' | head 100
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id, extract(Body, '(\\w+)') AS w FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND SeverityText = 'ERROR' LIMIT 100
-```
-
-Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `any_n`.
-
-ClickHouse answer: 2 rows; columns `@timestamp` (string), `severityText` (string), `severityNumber` (integer), `body` (string), `resource.attributes.service.name` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `attributes.cluster.region` (string), `attributes.logtype` (string), `attributes.http_status` (string), `row_id` (integer), `w` (string)
-
-| @timestamp | severityText | severityNumber | body | resource.attributes.service.name | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | attributes.cluster.region | attributes.logtype | attributes.http_status | row_id | w |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-01-07 23:52:13.001556967 | ERROR | 17 | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | load-generator | astronomy-shop | load-generator-58b9e8e9-93c773 |  |  |  | 3211535 | Error |
-| 2026-01-07 23:52:13.001556967 | ERROR | 17 | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | load-generator | astronomy-shop | load-generator-58b9e8e9-93c773 |  |  |  | 3211536 | Error |
-
-OS-OPT answer (matched exactly): 2 rows; columns `@timestamp` (string), `attributes.cluster.region` (string), `attributes.http_status` (string), `attributes.logtype` (string), `body` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `resource.attributes.service.name` (string), `row_id` (integer), `severityNumber` (integer), `severityText` (string), `w` (string)
-
-| @timestamp | attributes.cluster.region | attributes.http_status | attributes.logtype | body | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | resource.attributes.service.name | row_id | severityNumber | severityText | w |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-01-07 23:52:13.001 |  |  |  | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | astronomy-shop | load-generator-58b9e8e9-93c773 | load-generator | 3211535 | 17 | ERROR | Error |
-| 2026-01-07 23:52:13.001 |  |  |  | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | astronomy-shop | load-generator-58b9e8e9-93c773 | load-generator | 3211536 | 17 | ERROR | Error |
-
-</details>
-
-<details>
-<summary><b>QB8</b> ERROR logs grouped by first word</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | ERROR logs grouped by first word |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | low |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set", "note": "Java and RE2 \\w are both [A-Za-z0-9_]; every generated body contains a word character"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-AA-01, TC-SER-03, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 2.143% |
-| Dashboards / alerts | none |
-| Query sets | aa20, cold12, win8 |
-| PPL feature at risk | rex |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severityText = 'ERROR' | rex field=body '(?<w>\w+)' | stats count() by w
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS `count()`, extract(Body, '(\\w+)') AS w FROM otel_logs
-WHERE ${t_ch} AND SeverityText = 'ERROR' GROUP BY w
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' and severityText = 'ERROR' | rex field=body '(?<w>\w+)' | stats count() by w
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS `count()`, extract(Body, '(\\w+)') AS w FROM otel_logs
-WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND SeverityText = 'ERROR' GROUP BY w
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_set`.
-
-ClickHouse answer: 1 row; columns `count()` (integer), `w` (string)
-
-| count() | w |
-|---|---|
-| 2 | Error |
-
-OS-OPT answer (matched exactly): 1 row; columns `count()` (integer), `w` (string)
-
-| count() | w |
-|---|---|
-| 2 | Error |
-
-</details>
-
-<details>
-<summary><b>QB9</b> Access-log status per minute in us-east regions (rex parsing)</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Access-log status per minute in us-east regions (rex parsing) |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | medium |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set", "note": "uri and user_agent are extracted but unused in the PPL text; the ClickHouse text omits them; whether OS-OPT prunes them is read from the archived explain plan. The filter is on a value extracted from Body (PPL rex), which the text index on lower(Body) cannot answer, so this text is unchanged by D-88"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-SER-03, TC-CON-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 2.143% |
-| Dashboards / alerts | none |
-| Query sets | cold12 |
-| PPL feature at risk | search-command wildcard on a keyword; rex; unused rex outputs (uri, useragent) |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} attributes.cluster.region=us-east-* | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | rex field=body "logtype=(?<logtype>[^\s]+)" | rex field=body "http_status=(?<httpstatus>\d+)" | rex field=body "uri=\"(?<uri>[^\"]+)\"" | rex field=body "user_agent=\"(?<useragent>[^\"]+)\"" | where LIKE(logtype, 'ws:access') | stats count() as cnt by httpstatus, span(`@timestamp`, 1m)
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS cnt, extract(Body, 'http_status=(\\d+)') AS httpstatus, toStartOfMinute(Timestamp) AS `span(\`@timestamp\`,1m)`
-FROM otel_logs
-WHERE ClusterRegion LIKE 'us-east-%' AND ${t_ch} AND extract(Body, 'logtype=([^\\s]+)') ILIKE 'ws:access'
-GROUP BY httpstatus, `span(\`@timestamp\`,1m)`
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 attributes.cluster.region=us-east-* | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | rex field=body "logtype=(?<logtype>[^\s]+)" | rex field=body "http_status=(?<httpstatus>\d+)" | rex field=body "uri=\"(?<uri>[^\"]+)\"" | rex field=body "user_agent=\"(?<useragent>[^\"]+)\"" | where LIKE(logtype, 'ws:access') | stats count() as cnt by httpstatus, span(`@timestamp`, 1m)
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS cnt, extract(Body, 'http_status=(\\d+)') AS httpstatus, toStartOfMinute(Timestamp) AS `span(\`@timestamp\`,1m)`
-FROM otel_logs
-WHERE ClusterRegion LIKE 'us-east-%' AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND extract(Body, 'logtype=([^\\s]+)') ILIKE 'ws:access'
-GROUP BY httpstatus, `span(\`@timestamp\`,1m)`
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `exact_set` (both answers empty or zero, so not informative).
-
-ClickHouse answer: 0 rows; columns `cnt` (null), `httpstatus` (null), `` span(`@timestamp`,1m) `` (null) (empty on the captured data)
-
-OS-OPT answer (matched exactly): 0 rows; columns `cnt` (null), `` span(`@timestamp`,1m) `` (null), `httpstatus` (null) (empty on the captured data)
-
-</details>
-
-<details>
-<summary><b>QB10</b> Distinct client IPs of access logs in us-east-1 (rex parsing)</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Distinct client IPs of access logs in us-east-1 (rex parsing) |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | medium |
-| Parameters | `window` |
-| Answer rule | `{"rule": "distinct", "note": "phrase predicate as in QA2 (D-88)"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-ISO-01, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 2.143% |
-| Dashboards / alerts | none |
-| Query sets | heavy, limits |
-| PPL feature at risk | search-command equality on a keyword; rex |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} attributes.cluster.region='us-east-1' | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | where match_phrase(body, 'logtype=ws:access') | rex field=body "http_status=(?<httpstatus>\d+)" | rex field=body "uri=\"(?<uri>[^\"]+)\"" | rex field=body "user_agent=\"(?<useragent>[^\"]+)\"" | rex field=body "true_client_ip=(?<trueclientip>[^\s]+)" | stats dc(trueclientip) as unique_users
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT uniq(extract(Body, 'true_client_ip=([^\\s]+)')) AS unique_users FROM otel_logs
-WHERE ClusterRegion = 'us-east-1' AND ${t_ch} AND hasPhrase(lower(Body), 'logtype=ws:access')
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 attributes.cluster.region='us-east-1' | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | where match_phrase(body, 'logtype=ws:access') | rex field=body "http_status=(?<httpstatus>\d+)" | rex field=body "uri=\"(?<uri>[^\"]+)\"" | rex field=body "user_agent=\"(?<useragent>[^\"]+)\"" | rex field=body "true_client_ip=(?<trueclientip>[^\s]+)" | stats dc(trueclientip) as unique_users
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT uniq(extract(Body, 'true_client_ip=([^\\s]+)')) AS unique_users FROM otel_logs
-WHERE ClusterRegion = 'us-east-1' AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND hasPhrase(lower(Body), 'logtype=ws:access')
-```
-
-Exact reference, ClickHouse only, never timed (D-25):
-
-```sql
-SELECT uniqExact(extract(Body, 'true_client_ip=([^\\s]+)')) AS unique_users FROM otel_logs
-WHERE ClusterRegion = 'us-east-1' AND Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND hasPhrase(lower(Body), 'logtype=ws:access')
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
-
-</details>
-
-<details>
-<summary><b>QB11</b> Count by LOG_LEVEL parsed from JSON bodies (spath)</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Count by LOG_LEVEL parsed from JSON bodies (spath) |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set", "note": "bodies that are not JSON or have no LOG_LEVEL key form the null group; the generator never writes an empty LOG_LEVEL value"}` |
-| Translation | provisional |
-| T0 tests | TC-VAL-01, TC-VAL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01 |
-| Mixes | M-Q 2.143% (listed, dropped: unsupported) |
-| Dashboards / alerts | none |
-| Query sets | none |
-| PPL feature at risk | spath (experimental since 3.3) on every row of the window; null group for non-JSON bodies |
-| Known exclusion | os: PPL on OS-OPT: `spath input=body` without a path adds no LOG_LEVEL field (HTTP 400, field not among the index fields), also on JSON bodies; kept as written, listed in TC-CAP-01, not timed on either engine |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | spath input=body | stats count() as cnt by LOG_LEVEL
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS cnt, nullIf(JSONExtractString(Body, 'LOG_LEVEL'), '') AS LOG_LEVEL FROM otel_logs
-WHERE ${t_ch} GROUP BY LOG_LEVEL
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | spath input=body | stats count() as cnt by LOG_LEVEL
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS cnt, nullIf(JSONExtractString(Body, 'LOG_LEVEL'), '') AS LOG_LEVEL FROM otel_logs
-WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY LOG_LEVEL
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-OS-OPT PPL: error, `IllegalArgumentException`: `Field [LOG_LEVEL] not found.`
-
-ClickHouse answer: 1 row; columns `cnt` (integer), `LOG_LEVEL` (null)
-
-| cnt | LOG_LEVEL |
-|---|---|
-| 9699 | null |
-
-</details>
-
-<details>
-<summary><b>QB12</b> One ERROR log per pod, any 100 pods</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | One ERROR log per pod, any 100 pods |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | low |
-| Parameters | `window` |
-| Answer rule | `{"rule": "any_n", "n": 100, "distinct": "resource.attributes.k8s.pod.name"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 2.143% |
-| Dashboards / alerts | none |
-| Query sets | none |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severityText = 'ERROR' | dedup `resource.attributes.k8s.pod.name` | head 100
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' LIMIT 1 BY K8sPodName LIMIT 100
-```
-
-Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' and severityText = 'ERROR' | dedup `resource.attributes.k8s.pod.name` | head 100
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND SeverityText = 'ERROR' LIMIT 1 BY K8sPodName LIMIT 100
-```
-
-Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `any_n`.
-
-ClickHouse answer: 1 row; columns `@timestamp` (string), `severityText` (string), `severityNumber` (integer), `body` (string), `resource.attributes.service.name` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `attributes.cluster.region` (string), `attributes.logtype` (string), `attributes.http_status` (string), `row_id` (integer)
-
-| @timestamp | severityText | severityNumber | body | resource.attributes.service.name | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | attributes.cluster.region | attributes.logtype | attributes.http_status | row_id |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-01-07 23:52:13.001556967 | ERROR | 17 | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | load-generator | astronomy-shop | load-generator-58b9e8e9-93c773 |  |  |  | 3211535 |
-
-OS-OPT answer (matched exactly): 1 row; columns `@timestamp` (string), `attributes.cluster.region` (string), `attributes.http_status` (string), `attributes.logtype` (string), `body` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `resource.attributes.service.name` (string), `row_id` (integer), `severityNumber` (integer), `severityText` (string)
-
-| @timestamp | attributes.cluster.region | attributes.http_status | attributes.logtype | body | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | resource.attributes.service.name | row_id | severityNumber | severityText |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-01-07 23:52:13.001 |  |  |  | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Add To Cart\")")  | astronomy-shop | load-generator-58b9e8e9-93c773 | load-generator | 3211535 | 17 | ERROR |
-
-</details>
-
-<details>
-<summary><b>QB13</b> Any 50 distinct bodies</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Any 50 distinct bodies |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "any_n", "n": 50, "distinct": "body"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-LIM-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 2.143% |
-| Dashboards / alerts | none |
-| Query sets | limits |
-| PPL feature at risk | dedup on a text field |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | dedup body | head 50
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT ${q_all} FROM otel_logs WHERE ${t_ch} LIMIT 1 BY Body LIMIT 50
-```
-
-Macros of the file used here: `${q_all}` = `` Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id ``; `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | dedup body | head 50
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body, ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`, LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' LIMIT 1 BY Body LIMIT 50
-```
-
-Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `any_n`.
-
-ClickHouse answer: 50 rows; columns `@timestamp` (string), `severityText` (string), `severityNumber` (integer), `body` (string), `resource.attributes.service.name` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `attributes.cluster.region` (string), `attributes.logtype` (string), `attributes.http_status` (string), `row_id` (integer)
-
-| @timestamp | severityText | severityNumber | body | resource.attributes.service.name | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | attributes.cluster.region | attributes.logtype | attributes.http_status | row_id |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-01-07 23:46:17.642714312 | Information | 9 | Order details: {@OrderResult}. | accounting | astronomy-shop | accounting-9c1ecb58-9adda0 |  |  |  | 9268462 |
-| 2026-01-07 23:46:39.895981677 | INFO | 9 | Targeted ad request received for [assembly] | ad | astronomy-shop | ad-dd52bbe0-9c331d |  |  |  | 9268566 |
-| 2026-01-07 23:47:21.336237055 | INFO | 9 | Targeted ad request received for [travel] | ad | astronomy-shop | ad-dd52bbe0-26b508 |  |  |  | 9268920 |
-
-OS-OPT answer (matched exactly): 50 rows; columns `@timestamp` (string), `attributes.cluster.region` (string), `attributes.http_status` (string), `attributes.logtype` (string), `body` (string), `resource.attributes.k8s.namespace.name` (string), `resource.attributes.k8s.pod.name` (string), `resource.attributes.service.name` (string), `row_id` (integer), `severityNumber` (integer), `severityText` (string)
-
-| @timestamp | attributes.cluster.region | attributes.http_status | attributes.logtype | body | resource.attributes.k8s.namespace.name | resource.attributes.k8s.pod.name | resource.attributes.service.name | row_id | severityNumber | severityText |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 2026-01-07 23:55:32.372 |  |  |  |  | astronomy-shop | shipping-72359e63-e919fa | shipping | 3212479 | 9 | INFO |
-| 2026-01-07 23:57:33.236 |  |  |  | API request completed | astronomy-shop | frontend-23e30947-0df35e | frontend | 9273097 | 9 | info |
-| 2026-01-07 23:59:52.821 |  |  |  | Calculated quote | astronomy-shop | quote-6999bc01-44b315 | quote | 9273932 | 9 | INFO |
-
-</details>
-
-<details>
-<summary><b>QB14</b> Busiest pods above 1,000 logs, one sample row each</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Busiest pods above 1,000 logs, one sample row each |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | high |
-| Parameters | `window` |
-| Answer rule | `{"rule": "topn_ties", "key": "pod_total", "compare": ["resource.attributes.k8s.pod.name", "pod_total"], "sample_time": "@timestamp", "sample_t0": "${t0}", "sample_t1": "${t1}", "note": "(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check)"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 2.143% |
-| Dashboards / alerts | none |
-| Query sets | none |
-| PPL feature at risk | eventstats (experimental since 3.1) over every row of the window |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eventstats count() as pod_total by resource.attributes.k8s.pod.name | where pod_total > 1000 | dedup resource.attributes.k8s.pod.name | sort - pod_total | head 20
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT tupleElement(r, 1) AS `@timestamp`, tupleElement(r, 2) AS severityText, tupleElement(r, 3) AS severityNumber,
-       tupleElement(r, 4) AS body, tupleElement(r, 5) AS `resource.attributes.service.name`,
-       tupleElement(r, 6) AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`,
-       tupleElement(r, 7) AS `attributes.cluster.region`, tupleElement(r, 8) AS `attributes.logtype`,
-       tupleElement(r, 9) AS `attributes.http_status`, tupleElement(r, 10) AS row_id, pod_total
-FROM (SELECT K8sPodName, count() AS pod_total,
-             argMin((Timestamp, SeverityText, SeverityNumber, Body, ServiceName, K8sNamespaceName, ClusterRegion,
-                     LogType, HttpStatus, RowId), RowId) AS r
-      FROM otel_logs WHERE ${t_ch} GROUP BY K8sPodName HAVING pod_total > 1000)
-ORDER BY pod_total DESC LIMIT 20
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | eventstats count() as pod_total by resource.attributes.k8s.pod.name | where pod_total > 1000 | dedup resource.attributes.k8s.pod.name | sort - pod_total | head 20
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT tupleElement(r, 1) AS `@timestamp`, tupleElement(r, 2) AS severityText, tupleElement(r, 3) AS severityNumber,
-       tupleElement(r, 4) AS body, tupleElement(r, 5) AS `resource.attributes.service.name`,
-       tupleElement(r, 6) AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`,
-       tupleElement(r, 7) AS `attributes.cluster.region`, tupleElement(r, 8) AS `attributes.logtype`,
-       tupleElement(r, 9) AS `attributes.http_status`, tupleElement(r, 10) AS row_id, pod_total
-FROM (SELECT K8sPodName, count() AS pod_total,
-             argMin((Timestamp, SeverityText, SeverityNumber, Body, ServiceName, K8sNamespaceName, ClusterRegion,
-                     LogType, HttpStatus, RowId), RowId) AS r
-      FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' GROUP BY K8sPodName HAVING pod_total > 1000)
-ORDER BY pod_total DESC LIMIT 20
-```
-
-*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`.
-
-Answer check: **match** under rule `topn_ties` (both answers empty or zero, so not informative).
-
-ClickHouse answer: 0 rows; columns `@timestamp` (null), `severityText` (null), `severityNumber` (null), `body` (null), `resource.attributes.service.name` (null), `resource.attributes.k8s.namespace.name` (null), `resource.attributes.k8s.pod.name` (null), `attributes.cluster.region` (null), `attributes.logtype` (null), `attributes.http_status` (null), `row_id` (null), `pod_total` (null) (empty on the captured data)
-
-OS-OPT answer (matched exactly): 0 rows; columns `@timestamp` (null), `attributes` (null), `body` (null), `resource` (null), `row_id` (null), `severityNumber` (null), `severityText` (null), `pod_total` (null) (empty on the captured data)
-
-</details>
-
-<details>
-<summary><b>QB15</b> Logs containing 'error' (LIKE) by service</summary>
-
-| Item | Value |
-|---|---|
-| Persona / file | SRE (suite Q) / `queries/catalog/logs-q.yaml` |
-| What it measures | Logs containing 'error' (LIKE) by service |
-| Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
-| Selectivity | medium |
-| Parameters | `window` |
-| Answer rule | `{"rule": "exact_set", "note": "PPL like() is case-insensitive on OS-OPT, so ClickHouse matches the lowercase pattern against lower(Body), answered by the text index dictionary scan (D-88); the same rows as Body ILIKE (the pattern has no k, the one ASCII letter ILIKE also matches from a non-ASCII character)"}` |
-| Translation | verified |
-| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-CON-04, TC-WIN-01, TC-SCL-02, TC-CAP-01 |
-| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
-| Mixes | M-Q 2.141% |
-| Dashboards / alerts | none |
-| Query sets | win8 |
-
-Limits that apply:
-
-- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-
-**Templates** (as stored in the catalog):
-
-PPL:
-
-```
-source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and like(body, '%error%') | stats count() by `resource.attributes.service.name`
-```
-
-ClickHouse SQL:
-
-```sql
-SELECT count() AS `count()`, ServiceName AS `resource.attributes.service.name` FROM otel_logs
-WHERE ${t_ch} AND lower(Body) LIKE '%error%' GROUP BY ServiceName
-```
-
-Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <= '${t1}'`
-
-**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 23:45:00`, t1=`2026-01-08 00:00:00`, window=`15m`
-
-PPL sent to OS-OPT:
-
-```
-source = obench-qlogs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' and like(body, '%error%') | stats count() by `resource.attributes.service.name`
-```
-
-ClickHouse SQL sent (database `obench_r1`):
-
-```sql
-SELECT count() AS `count()`, ServiceName AS `resource.attributes.service.name` FROM otel_logs
-WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-01-08 00:00:00' AND lower(Body) LIKE '%error%' GROUP BY ServiceName
 ```
 
 *Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
@@ -5217,11 +3511,11 @@ Runs on the ClickHouse hosts and the clients over SSH (OS-OPT is a managed servi
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"noops": 1000, "cross_iters": 100, "agree_pct": 5, "agree_ms": 1, "timeout_s": 10}` |
-| Queries | `"set:cal_cross"`: QA1, S6, A3 |
+| Queries | `"set:cal_cross"`: Q16, Q4, Q1 |
 
 No-op round trips, 1000 per system from the client that drives that system on the pooled connections, then 50 that each open a new connection (TCP connect and TLS handshake; `fresh_noops`, at least 20; D-92): OS-OPT signed `GET /`; ClickHouse `SELECT 1` with the query parameters of B.0.
 
-Cross-check A/B/A on queries QA1, S6, A3: 100 requests by `curl -K <config>` (one process, connection reused, `time_total` per request), then 100 by the driver, then curl again, on the same endpoint (one ClickHouse node for all three passes), each pass on texts of its own (D-94). Pass when the driver median lies between the two curl medians or within max(5%, 1 ms) of the nearer one.
+Cross-check A/B/A on queries Q16, Q4, Q1: 100 requests by `curl -K <config>` (one process, connection reused, `time_total` per request), then 100 by the driver, then curl again, on the same endpoint (one ClickHouse node for all three passes), each pass on texts of its own (D-94). Pass when the driver median lies between the two curl medians or within max(5%, 1 ms) of the nearer one.
 
 </details>
 
@@ -5247,7 +3541,7 @@ Before the units of each round, per system:
 
 - G-15 template re-test (OS-OPT, reported, not blocking): indices from the unmodified AWS OTel templates (`schemas/opensearch/otel-*-template.json`) are created, loaded with the repro data set, flushed, and their shard states, health and PPL row count recorded; then deleted.
 
-- G-18 suite Q source: each suite Q PPL text, whitespace-normalised, after the three documented substitutions are reversed, equals its SHA-256 in `queries/catalog/logs-q.sha256`.
+- G-18 qlogs source: each PPL text of a query on the OTel v1.2 layout (`data: qlogs`), whitespace-normalised, equals its SHA-256 in `queries/catalog/qlogs.sha256` (the unified set's text).
 
 - Explain of every catalog text (`POST /_plugins/_ppl/_explain` and `/_plugins/_sql/_explain` with `{"query": ...}`; ClickHouse `EXPLAIN <text>`); a text whose target does not exist yet is marked deferred and explained again in TC-CAP-01.
 
@@ -5266,7 +3560,7 @@ Before the units of each round, per system:
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"load_tier": "S", "targets_suffix": "scl", "warmup": 3, "min_iter": 5, "max_iter": 5, "max_s": 120, "timeout_s": 60, "drop_after": true}` |
-| Queries | `"all"`: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q35, Q36, Q37, Q38, Q39, Q40, Q41 |
 
 Loads tier S into its own names (suffix `scl`) with the TC-ING-01 requests, checks identity, runs the TC-SER-01 procedure with 3 warm-up and 5..5 hot iterations (120 s) over the query list, then drops the targets.
 
@@ -5379,7 +3673,7 @@ plus the change of the CloudWatch `RemoteStorageUsedSpace` domain metric over th
 | In T1 | yes |
 | In a T1 trial | yes |
 | Parameters (plan defaults merged) | `{"literal_sets": 3, "timeout_s": 120, "invariants": true, "os_variants": ["qlogs_tpl"]}` |
-| Queries | `"all"`: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA11, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB11, QB12, QB13, QB14, QB15, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41 |
 
 Joint unit, both engines. For every query (all 63) and literal sets 0..2 of the round (`val` purpose): the rendered PPL to OS-OPT and the ClickHouse text, then, by rule, the exact reference, the row-count and row-fetch checks and the join right-side count (Appendix B, each query); queries with an OpenSearch SQL variant also send it and compare it with the ClickHouse answer. Timeout 120 s. Every answer is saved (`answers-os.jsonl`, `answers-ch.jsonl`, `answers-ref.jsonl`).
 
@@ -5409,7 +3703,7 @@ Gates: G-02 (outcome `match` or `approx`), G-13 (result size, join right side), 
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"literal_sets": 12, "timeout_s": 120, "invariants": false, "include_sql_variants": false, "g20_max_empty": 0.25}` |
-| Queries | `"all"`: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA11, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB11, QB12, QB13, QB14, QB15, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41 |
 
 Joint unit, both engines. For every query (all 63) and literal sets 0..11 of the round (`val` purpose): the rendered PPL to OS-OPT and the ClickHouse text, then, by rule, the exact reference, the row-count and row-fetch checks and the join right-side count (Appendix B, each query); queries with an OpenSearch SQL variant also send it and compare it with the ClickHouse answer. Timeout 120 s. Every answer is saved (`answers-os.jsonl`, `answers-ch.jsonl`, `answers-ref.jsonl`).
 
@@ -5439,7 +3733,7 @@ Gates: G-02 (outcome `match` or `approx`), G-13 (result size, join right side), 
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 60}` |
-| Queries | `"all"`: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q35, Q36, Q37, Q38, Q39, Q40, Q41 |
 
 One execution per query (all 63 except the unsupported ones), in an order shuffled with a seed derived from the test id and round, with the reserved `first_run` literal set (never used on that load before). No cache-clear command. Timeout 60 s.
 
@@ -5456,7 +3750,7 @@ One execution per query (all 63 except the unsupported ones), in an order shuffl
 | In T1 | yes |
 | In a T1 trial | yes |
 | Parameters (plan defaults merged) | `{"timeout_s": 60, "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "shuffle": true}` |
-| Queries | `"all"`: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q35, Q36, Q37, Q38, Q39, Q40, Q41 |
 
 Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10), and every execution moves its window end by its own seconds, so no text repeats on the load (D-94). Timeout 60 s; a timeout counts as an error.
 
@@ -5473,14 +3767,14 @@ Per query, one at a time, in an order shuffled with a seed derived from the test
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 60, "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "shuffle": true, "ch_settings": {"use_query_condition_cache": 0}}` |
-| Queries | `"all"`: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q35, Q36, Q37, Q38, Q39, Q40, Q41 |
 
 Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10), and every execution moves its window end by its own seconds, so no text repeats on the load (D-94). Timeout 60 s; a timeout counts as an error.
 
 </details>
 
 <details>
-<summary><b>TC-SER-05</b> Suite Q on the OS-OPT template layout</summary>
+<summary><b>TC-SER-05</b> OTel-layout queries on the OS-OPT template layout</summary>
 
 | Item | Value |
 |---|---|
@@ -5490,7 +3784,7 @@ Per query, one at a time, in an order shuffled with a seed derived from the test
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 60, "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "shuffle": true, "os_qlogs_target": "qlogs_tpl"}` |
-| Queries | `"suite:Q"`: QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15 |
+| Queries | `"data:qlogs"`: Q3, Q16, Q31, Q32, Q33, Q37, Q38 |
 
 Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10), and every execution moves its window end by its own seconds, so no text repeats on the load (D-94). Timeout 60 s; a timeout counts as an error.
 
@@ -5507,7 +3801,7 @@ Per query, one at a time, in an order shuffled with a seed derived from the test
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"passes": 2}` |
-| Queries | `"set:aa20"`: S1, S3, S5, S6, S9, A1, A2, A3, A6, A8, L1, L4, L6, L8, L12, QA1, QA3, QA7, QB1, QB8 |
+| Queries | `"set:aa20"`: Q2, Q4, Q5, Q7, Q8, Q10, Q11, Q12, Q13, Q14, Q15, Q17, Q18, Q19, Q24, Q26, Q28, Q29, Q32, Q38 |
 
 The TC-SER-01 procedure (None warm-up, None..None hot iterations, None s) run 2 times back to back on the same load over the query set; drift per query between the passes, its p90 enters the tie rule.
 
@@ -5524,7 +3818,7 @@ The TC-SER-01 procedure (None warm-up, None..None hot iterations, None s) run 2 
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"requires_gate": "G-16", "env_profile": "cold", "post_cold": 2, "timeout_s": 120, "shuffle": true}` |
-| Queries | `"set:cold12"`: S3, S6, S7, A1, A3, A7, L1, L6, L7, QA1, QB8, QB9 |
+| Queries | `"set:cold12"`: Q24, Q4, Q21, Q17, Q41, Q11, Q28, Q29, Q15, Q32, Q33, Q20 |
 
 Runs only when G-16 passed (not met on the tested build, D-43). Per query, in a shuffled order: reboot every data node (OS-OPT `StartDomainMaintenance REBOOT_NODE` one node at a time; ClickHouse EC2 reboot), check uptimes and a no-op round trip, then one execution with the reserved `cold` literal set and 2 post-cold executions. Timeout 120 s.
 
@@ -5540,8 +3834,8 @@ Runs only when G-16 passed (not met on the tested build, D-43). Per query, in a 
 | Systems | os, ch |
 | In T1 | no |
 | In a T1 trial | no |
-| Parameters (plan defaults merged) | `{"query": "S1", "start_rps": 50, "factor": 2, "steps": 7, "warmup_s": 5, "measure_s": 10, "slo_p99_ms": 1000, "max_error_rate": 0.01, "timeout_s": 15, "workers": 1024, "lateness_ms": 5, "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300}` |
-| Queries | `["S1"]`: S1 |
+| Parameters (plan defaults merged) | `{"query": "Q7", "start_rps": 50, "factor": 2, "steps": 7, "warmup_s": 5, "measure_s": 10, "slo_p99_ms": 1000, "max_error_rate": 0.01, "timeout_s": 15, "workers": 1024, "lateness_ms": 5, "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300}` |
+| Queries | `["Q7"]`: Q7 |
 
 </details>
 
@@ -5556,7 +3850,7 @@ Runs only when G-16 passed (not met on the tested build, D-43). Per query, in a 
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-SRE"}` |
-| Queries | `"mix:M-SRE"`: S1, S2, S3, S5, S6, S9, S10, S11, S12 |
+| Queries | `"mix:M-SRE"`: Q7, Q10, Q24, Q2, Q4, Q9, Q27 |
 
 Open-loop Poisson arrivals over mix M-SRE (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence; request n of a query in a step also moves its window end by its sequence number, so a text rarely repeats within a step (D-94). Capacity estimate = 64 workers / weighted TC-SER-01 hot median; planned steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; timeout 30 s. Knee search (D-79): the climb stops after 2 saturated steps in a row; when the lowest step is already saturated the rate is halved, up to 6 times; while no step saturates, steps at 1.5x the rate are added (D-77); then at most 3 bisection steps, until the last good and first bad rates are within 10%; the knee step is repeated 3 times in total. The knee is read at the mix's planned p99 target (D-95), and the knees at 1 s, 5 s, 10 s are then bracketed to the same resolution. A step's in-flight cap is at least ceil(rate x 10 s) and never under 256, with at most 2048 in flight per driver process (D-96); before each step the driver waits until the system runs no query of the previous step, at most 300 s, and records the wait (D-97). Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
 
@@ -5575,7 +3869,7 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-APM"}` |
-| Queries | `"mix:M-APM"`: A1, A2, A3, A4, A6, A8, A9, A12 |
+| Queries | `"mix:M-APM"`: Q17, Q19, Q4, Q5, Q12, Q7, Q10, Q18 |
 
 Open-loop Poisson arrivals over mix M-APM (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence; request n of a query in a step also moves its window end by its sequence number, so a text rarely repeats within a step (D-94). Capacity estimate = 64 workers / weighted TC-SER-01 hot median; planned steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; timeout 30 s. Knee search (D-79): the climb stops after 2 saturated steps in a row; when the lowest step is already saturated the rate is halved, up to 6 times; while no step saturates, steps at 1.5x the rate are added (D-77); then at most 3 bisection steps, until the last good and first bad rates are within 10%; the knee step is repeated 3 times in total. The knee is read at the mix's planned p99 target (D-95), and the knees at 1 s, 5 s, 10 s are then bracketed to the same resolution. A step's in-flight cap is at least ceil(rate x 10 s) and never under 256, with at most 2048 in flight per driver process (D-96); before each step the driver waits until the system runs no query of the previous step, at most 300 s, and records the wait (D-97). Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
 
@@ -5594,7 +3888,7 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-MIX"}` |
-| Queries | `"mix:M-MIX"`: S1, S2, S3, S5, S6, S9, S10, S11, S12, A1, A2, A3, A4, A6, A8, A9, A12, L4, L12 |
+| Queries | `"mix:M-MIX"`: Q7, Q10, Q24, Q2, Q4, Q9, Q27, Q17, Q19, Q5, Q12, Q18, Q13, Q15 |
 
 Open-loop Poisson arrivals over mix M-MIX (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence; request n of a query in a step also moves its window end by its sequence number, so a text rarely repeats within a step (D-94). Capacity estimate = 64 workers / weighted TC-SER-01 hot median; planned steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; timeout 30 s. Knee search (D-79): the climb stops after 2 saturated steps in a row; when the lowest step is already saturated the rate is halved, up to 6 times; while no step saturates, steps at 1.5x the rate are added (D-77); then at most 3 bisection steps, until the last good and first bad rates are within 10%; the knee step is repeated 3 times in total. The knee is read at the mix's planned p99 target (D-95), and the knees at 1 s, 5 s, 10 s are then bracketed to the same resolution. A step's in-flight cap is at least ceil(rate x 10 s) and never under 256, with at most 2048 in flight per driver process (D-96); before each step the driver waits until the system runs no query of the previous step, at most 300 s, and records the wait (D-97). Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
 
@@ -5613,7 +3907,7 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-Q"}` |
-| Queries | `"mix:M-Q"`: QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15 |
+| Queries | `"mix:M-Q"`: Q15, Q24, Q7, Q8, Q10, Q11, Q16, Q20, Q13, Q2, Q3, Q26, Q31, Q32, Q33, Q37, Q38, Q28 |
 
 Open-loop Poisson arrivals over mix M-Q (weights in Appendix B and `mixes.yaml`): each request draws its query by weight and its literals by the rotation rule (`sweep` purpose), from a seed derived from the test id, round and step, so both engines get the same sequence; request n of a query in a step also moves its window end by its sequence number, so a text rarely repeats within a step (D-94). Capacity estimate = 64 workers / weighted TC-SER-01 hot median; planned steps [10, 25, 40, 55, 70, 85, 100, 120, 150]% of it, each 60 s warm-up + 180 s measured; timeout 30 s. Knee search (D-79): the climb stops after 2 saturated steps in a row; when the lowest step is already saturated the rate is halved, up to 6 times; while no step saturates, steps at 1.5x the rate are added (D-77); then at most 3 bisection steps, until the last good and first bad rates are within 10%; the knee step is repeated 3 times in total. The knee is read at the mix's planned p99 target (D-95), and the knees at 1 s, 5 s, 10 s are then bracketed to the same resolution. A step's in-flight cap is at least ceil(rate x 10 s) and never under 256, with at most 2048 in flight per driver process (D-96); before each step the driver waits until the system runs no query of the previous step, at most 300 s, and records the wait (D-97). Each request is prepared (rendered, encoded, signed) before its scheduled time and sent by its own worker; the scheduler never waits longer than 50 ms at once. Latency for the SLO is measured from the scheduled send time.
 
@@ -5632,7 +3926,7 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"mix": "M-SRE", "ingest_from": "TC-ING-01", "ingest_fraction": 0.5, "rate_from": "TC-CON-01", "rate_fraction": 0.5, "warmup_s": 60, "measure_s": 300, "timeout_s": 30, "workers": 256}` |
-| Queries | `"mix:M-SRE"`: S1, S2, S3, S5, S6, S9, S10, S11, S12 |
+| Queries | `"mix:M-SRE"`: Q7, Q10, Q24, Q2, Q4, Q9, Q27 |
 
 A steady log stream at 0.5 of the lower of the two TC-ING-01 rates (the same absolute rate on both engines) replays rows of the round's canonical log files with new row ids above 10^12 and the current time: OS-OPT `_bulk` NDJSON, ClickHouse `INSERT ... FORMAT JSONEachRow` with `async_insert=0`, one batch every interval at absolute deadlines. At the same time, mix M-SRE open-loop at 0.5 of the lower of the two TC-CON-01 knees, 60 s warm-up + 300 s measured, up to 256 concurrent requests, timeout 30 s.
 
@@ -5695,7 +3989,7 @@ SELECT count() AS n FROM otel_logs WHERE hasToken(Body, 'obm_placeholder')
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "refresh_s": 30, "warmup_s": 60, "measure_s": 180, "dashboards": ["D-OPS", "D-APM"], "users": [10, 25, 50, 100, 200, 400], "extend_until_fail": true, "max_users": 3200, "target_p99_ms": 2000}` |
-| Queries | `["QA1", "QA3", "QA6", "QA7", "QA10", "QA12", "S1", "S2", "A1", "A2", "A6", "A8", "A12"]`: QA1, QA3, QA6, QA7, QA10, QA12, S1, S2, A1, A2, A6, A8, A12 |
+| Queries | `["Q15", "Q7", "Q10", "Q11", "Q13", "Q17", "Q19", "Q12", "Q18"]`: Q15, Q7, Q10, Q11, Q13, Q17, Q19, Q12, Q18 |
 
 Virtual users, half on each of D-OPS, D-APM; each refreshes its dashboard every 30 s from a seeded random start offset, and a refresh sends all panels at once. Steps [10, 25, 50, 100, 200, 400] users (doubling while the last step passes, up to 3200), each 60 s warm-up + 180 s measured; the reading is the time from the scheduled refresh to the last panel's response. Target p99 <= 2000 ms with no failed refresh.
 
@@ -5712,7 +4006,7 @@ Virtual users, half on each of D-OPS, D-APM; each refreshes its dashboard every 
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "period_s": 60, "warmup_s": 60, "measure_s": 180, "window": "15m", "rules": [250, 1000, 4000, 16000], "stop_p99_ms": 10000, "stop_error_rate": 0.01, "target_p99_ms": 2000, "workers": 512}` |
-| Queries | `["QA1", "QA2", "QA10", "QA11", "QA12", "S1", "S9", "A6"]`: QA1, QA2, QA10, QA12, S1, S9, A6 |
+| Queries | `["Q15", "Q24", "Q23", "Q13", "Q7", "Q12"]`: Q15, Q24, Q13, Q7, Q12 |
 
 Rules built from the templates (window-only templates once each, per-service templates once per service of the `service` pool); rule k gets a seeded phase inside the 60 s period and evaluates every period over the 15-minute window ending at its evaluation time. Steps [250, 1000, 4000, 16000] rules, each 60 s warm-up + 180 s measured, up to 512 concurrent requests; stop at p99 > 10000 ms or errors > 0.01. Target p99 <= 2000 ms and no evaluation later than its period.
 
@@ -5729,9 +4023,9 @@ Rules built from the templates (window-only templates once each, per-service tem
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"windows": ["15m", "1h", "6h", "24h", "7d"], "warmup": 3, "iters": 10, "timeout_s": 60}` |
-| Queries | `"set:win8"`: QA3, QA8, QB8, QB15, S1, S3, A1, L6 |
+| Queries | `"set:win8"`: Q7, Q16, Q32, Q28, Q24, Q17, Q2, Q10 |
 
-Per query and window ['15m', '1h', '6h', '24h', '7d']: 3 warm-up and 10 hot executions with rotated offsets of that window, each on a window of its own (D-94; suite Q texts change only in their time literals); a cell whose warm-up answer reaches the result cap is skipped. Timeout 60 s.
+Per query and window ['15m', '1h', '6h', '24h', '7d']: 3 warm-up and 10 hot executions with rotated offsets of that window, each on a window of its own (D-94; qlogs texts change only in their time literals); a cell whose warm-up answer reaches the result cap is skipped. Timeout 60 s.
 
 </details>
 
@@ -5746,7 +4040,7 @@ Per query and window ['15m', '1h', '6h', '24h', '7d']: 3 warm-up and 10 hot exec
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"mix": "M-SRE", "rate_from": "TC-CON-01", "rate_fraction": 0.5, "heavy": "set:heavy", "heavy_window": "24h", "streams": [0, 1, 4], "measure_s": 180, "warmup_s": 30, "timeout_s": 30, "heavy_timeout_s": 300, "workers": 256}` |
-| Queries | `["mix:M-SRE", "set:heavy"]`: S1, S2, S3, S5, S6, S9, S10, S11, S12, L6, L7, QB10 |
+| Queries | `["mix:M-SRE", "set:heavy"]`: Q7, Q10, Q24, Q2, Q4, Q9, Q27, Q28, Q29, Q33 |
 
 Mix M-SRE open-loop at 0.5 of the lower TC-CON-01 knee, 30 s warm-up + 180 s measured, with [0, 1, 4] closed-loop heavy streams; a heavy stream runs set:heavy on 24h windows back to back (timeout 300 s), each execution on a window of its own, and stops when it has used its share of texts (D-94). Reading: mix p99 relative to the case without heavy streams.
 
@@ -5763,7 +4057,7 @@ Mix M-SRE open-loop at 0.5 of the lower TC-CON-01 knee, 30 s warm-up + 180 s mea
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"mix": "M-MIX", "rate_from": "TC-CON-03", "rate_fraction": 0.7, "duration_s": 7200, "window_s": 600, "timeout_s": 30, "workers": 256}` |
-| Queries | `"mix:M-MIX"`: S1, S2, S3, S5, S6, S9, S10, S11, S12, A1, A2, A3, A4, A6, A8, A9, A12, L4, L12 |
+| Queries | `"mix:M-MIX"`: Q7, Q10, Q24, Q2, Q4, Q9, Q27, Q17, Q19, Q5, Q12, Q18, Q13, Q15 |
 
 Mix M-MIX open-loop at 0.7 of the lower TC-CON-03 knee for 7200 s, read in 600 s windows (p99 and errors per window), timeout 30 s.
 
@@ -5780,7 +4074,7 @@ Mix M-MIX open-loop at 0.7 of the lower TC-CON-03 knee for 7200 s, read in 600 s
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"windows": ["1h", "24h", "7d"], "timeout_s": 60}` |
-| Queries | `"set:limits"`: LIM-TOPTRACE, QB13, QA5, A5, QB10 |
+| Queries | `"set:limits"`: LIM-TOPTRACE, LIM-DEDUPBODY, Q8, Q40, Q33 |
 
 Each probe once per window ['1h', '24h', '7d'] with the reserved `probe` literal set, G-04 before and after each; outcome completed, timeout, memory or breaker error, result cap (OS-OPT answer at 10,000 rows), error, plus a node health change. Answers saved; listed, not timed. Timeout 60 s.
 
@@ -5838,7 +4132,7 @@ GROUP BY TraceId ORDER BY n DESC, trace_id LIMIT 10
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"load_tier": "L", "targets_suffix": "scl2", "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "timeout_s": 60, "then_sweep": "TC-CON-03", "drop_after": true}` |
-| Queries | `"all"`: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB12, QB13, QB14, QB15, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q35, Q36, Q37, Q38, Q39, Q40, Q41 |
 | Optional | yes |
 
 Loads tier L into its own names (suffix `scl2`) with the TC-ING-01 requests, checks identity, runs the TC-SER-01 procedure with 10 warm-up and 5..20 hot iterations (120 s) over the query list, then drops the targets.
@@ -5869,7 +4163,7 @@ SELECT count() AS n, sum(RowId % 1000003) AS s1, sum((RowId * 7919) % 1000003) A
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"probes": ["CAP-SQL-MINUS", "CAP-SQL-FILTER"], "include_sql_variants": true}` |
-| Queries | `"all"`: L1, L2, L3, L4, L5, L6, L7, L8, L9, L10, L11, L12, A1, A2, A3, A4, A5, A6, A7, A8, A9, A10, A11, A12, QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA11, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9, QB10, QB11, QB12, QB13, QB14, QB15, S1, S2, S3, S4, S5, S6, S7, S8, S9, S10, S11, S12 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41 |
 
 Explains every catalog text on its engine (B.0 explain endpoints, `EXPLAIN` on ClickHouse); executes the capability probes CAP-SQL-MINUS, CAP-SQL-FILTER once each; lists catalog entries marked `unsupported` with their reason, queries that failed to execute in TC-VAL-01 with the error, and queries not scored by TC-VAL-01 or G-13.
 
@@ -5956,7 +4250,7 @@ Queries (from `queries/catalog/mixes.yaml`; queries one engine cannot run are dr
 
 | Mix | p99 target | Queries and weights |
 |---|---|---|
-| `M-MIX` | 2000 ms | S1 9%, S2 6%, S3 6%, S5 9%, S6 6%, S9 9%, S10 6%, S11 3%, S12 6%, A1 4.5%, A2 4.5%, A3 6%, A4 3%, A6 3%, A8 3%, A9 3%, A12 3%, L4 5%, L12 5% |
+| `M-MIX` | 2000 ms | Q7 21%, Q10 9%, Q24 6%, Q2 15%, Q4 12%, Q9 3%, Q27 6%, Q17 4.5%, Q19 4.5%, Q5 3%, Q12 3%, Q18 3%, Q13 5%, Q15 5% |
 
 Write requests: the TC-ING-01 request forms of C.1 (OS-OPT `_bulk`, ClickHouse `INSERT ... FORMAT Parquet` with `async_insert=0` and `distributed_foreground_insert=1`), sent to the level's scratch targets at the level's rows/s. Scratch targets are created like the scored ones (`PUT /<index>` with the A.1 mapping; the A.1 DDL plus the `Distributed` table) and dropped with the loaders' drop requests (`DELETE /<index>`; `DROP DATABASE IF EXISTS <database> SYNC` with `max_table_size_to_drop=0`). Recorded per write request: end time, latency, rows, bytes, HTTP status, rejected and failed items; per step: achieved ingest against its target.
 
@@ -5986,10 +4280,10 @@ Queries (from `queries/catalog/mixes.yaml`; queries one engine cannot run are dr
 
 | Mix | p99 target | Queries and weights |
 |---|---|---|
-| `M-SRE` | 1000 ms | S1 15%, S2 10%, S3 10%, S5 15%, S6 10%, S9 15%, S10 10%, S11 5%, S12 10% |
-| `M-APM` | 2000 ms | A1 15%, A2 15%, A3 20%, A4 10%, A6 10%, A8 10%, A9 10%, A12 10% |
-| `M-MIX` | 2000 ms | S1 9%, S2 6%, S3 6%, S5 9%, S6 6%, S9 9%, S10 6%, S11 3%, S12 6%, A1 4.5%, A2 4.5%, A3 6%, A4 3%, A6 3%, A8 3%, A9 3%, A12 3%, L4 5%, L12 5% |
-| `M-Q` | 2000 ms | QA1 5.833%, QA2 5.833%, QA3 5.833%, QA4 5.833%, QA5 5.833%, QA6 5.833%, QA7 5.833%, QA8 5.833%, QA9 5.833%, QA10 5.833%, QA12 5.837%, QB1 2.143%, QB2 2.143%, QB3 2.143%, QB4 2.143%, QB6 2.143%, QB7 2.143%, QB8 2.143%, QB9 2.143%, QB10 2.143%, QB12 2.143%, QB13 2.143%, QB14 2.143%, QB15 2.141% |
+| `M-SRE` | 1000 ms | Q7 30%, Q10 10%, Q24 10%, Q2 25%, Q4 10%, Q9 5%, Q27 10% |
+| `M-APM` | 2000 ms | Q17 15%, Q19 15%, Q4 20%, Q5 10%, Q12 10%, Q7 10%, Q10 10%, Q18 10% |
+| `M-MIX` | 2000 ms | Q7 21%, Q10 9%, Q24 6%, Q2 15%, Q4 12%, Q9 3%, Q27 6%, Q17 4.5%, Q19 4.5%, Q5 3%, Q12 3%, Q18 3%, Q13 5%, Q15 5% |
+| `M-Q` | 2000 ms | Q15 11.666%, Q24 5.833%, Q7 5.833%, Q8 11.666%, Q10 5.833%, Q11 5.833%, Q16 5.833%, Q20 5.833%, Q13 5.837%, Q2 2.143%, Q3 4.286%, Q26 2.143%, Q31 2.143%, Q32 2.143%, Q33 4.286%, Q37 2.143%, Q38 2.143%, Q28 2.141% |
 
 From `plans/throughput.yaml`:
 
@@ -6015,10 +4309,10 @@ Queries (from `queries/catalog/mixes.yaml`; queries one engine cannot run are dr
 
 | Mix | p99 target | Queries and weights |
 |---|---|---|
-| `M-SRE` | 1000 ms | S1 15%, S2 10%, S3 10%, S5 15%, S6 10%, S9 15%, S10 10%, S11 5%, S12 10% |
-| `M-APM` | 2000 ms | A1 15%, A2 15%, A3 20%, A4 10%, A6 10%, A8 10%, A9 10%, A12 10% |
-| `M-MIX` | 2000 ms | S1 9%, S2 6%, S3 6%, S5 9%, S6 6%, S9 9%, S10 6%, S11 3%, S12 6%, A1 4.5%, A2 4.5%, A3 6%, A4 3%, A6 3%, A8 3%, A9 3%, A12 3%, L4 5%, L12 5% |
-| `M-Q` | 2000 ms | QA1 5.833%, QA2 5.833%, QA3 5.833%, QA4 5.833%, QA5 5.833%, QA6 5.833%, QA7 5.833%, QA8 5.833%, QA9 5.833%, QA10 5.833%, QA12 5.837%, QB1 2.143%, QB2 2.143%, QB3 2.143%, QB4 2.143%, QB6 2.143%, QB7 2.143%, QB8 2.143%, QB9 2.143%, QB10 2.143%, QB12 2.143%, QB13 2.143%, QB14 2.143%, QB15 2.141% |
+| `M-SRE` | 1000 ms | Q7 30%, Q10 10%, Q24 10%, Q2 25%, Q4 10%, Q9 5%, Q27 10% |
+| `M-APM` | 2000 ms | Q17 15%, Q19 15%, Q4 20%, Q5 10%, Q12 10%, Q7 10%, Q10 10%, Q18 10% |
+| `M-MIX` | 2000 ms | Q7 21%, Q10 9%, Q24 6%, Q2 15%, Q4 12%, Q9 3%, Q27 6%, Q17 4.5%, Q19 4.5%, Q5 3%, Q12 3%, Q18 3%, Q13 5%, Q15 5% |
+| `M-Q` | 2000 ms | Q15 11.666%, Q24 5.833%, Q7 5.833%, Q8 11.666%, Q10 5.833%, Q11 5.833%, Q16 5.833%, Q20 5.833%, Q13 5.837%, Q2 2.143%, Q3 4.286%, Q26 2.143%, Q31 2.143%, Q32 2.143%, Q33 4.286%, Q37 2.143%, Q38 2.143%, Q28 2.141% |
 
 From `plans/throughput.yaml`:
 

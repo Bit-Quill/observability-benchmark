@@ -121,7 +121,7 @@ def test_replay_of_the_tier_s_probe_on_clickhouse_extends():
 
 
 def test_m_core_q_plan_scope():
-    """D-78: the reduced M plan runs suite Q and its throughput tests on the qlogs index and the CH logs table; D-98:
+    """D-78, D-104: the reduced M plan runs the queries that run or cover the OTel set and their throughput tests; D-98:
     TC-VAL-02 (with G-20) runs in the round, right after TC-VAL-01."""
     import os
     from obench import catalog
@@ -135,8 +135,13 @@ def test_m_core_q_plan_scope():
     # D-99: logs on both systems scored; D-100: qlogs_tpl loaded beside qlogs
     assert t["TC-ING-01"].params["targets"] == {"os": ["logs", "qlogs", "qlogs_tpl"], "ch": ["logs"]}
     assert t["TC-ING-01"].params["scored_targets"] == ["logs"]
-    assert t["SAT-PROBE"].params["query"] == "QA1" and t["TC-CON-04"].params["mix"] == "M-Q"
-    assert len(t["TC-SER-01"].queries) >= 25 and all(q.startswith("Q") for q in t["TC-SER-01"].queries)
+    assert t["SAT-PROBE"].params["query"] == "Q7" and t["TC-CON-04"].params["mix"] == "M-Q"
+    cat = catalog.load()
+    covers = {q for q in cat.ids() if any(s[:2] in ("QA", "QB") for s in
+                                          [cat.get(q).meta.get("source", "")] + list(cat.get(q).meta.get("covers") or []))}
+    assert set(t["TC-VAL-01"].queries) == covers and len(covers) == 20
+    assert set(t["TC-SER-01"].queries) == covers - {"Q23", "Q34"}         # unsupported on OS-OPT: not timed
+    assert all(cat.get(q).data in ("logs", "qlogs") for q in covers)     # the plan loads no spans
     assert t["TC-HOLD-01"].params["of"] == ["TC-CON-04"] and t["TC-PEAK-01"].params["of"] == ["TC-CON-04"]
 
 

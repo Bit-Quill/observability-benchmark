@@ -141,7 +141,7 @@ def load(path: str, catalog: Catalog, executors: set | None = None) -> Plan:
         if qid in catalog.queries and not catalog.queries[qid].source_file.startswith("plan:"):
             raise PlanError("extra query %s collides with a catalog query" % qid)
         catalog.queries[qid] = Query(
-            id=qid, suite="X", persona="plan", signal=q.get("signal", ""), title=q.get("title", qid),
+            id=qid, title=q.get("title", qid), data=q.get("signal", ""),
             window=str(q.get("window", "1h")), params=list(q.get("params") or ["window"]),
             texts={sl: q[k] for k, sl in TEXT_KEYS.items() if q.get(k)}, equivalence=dict(q.get("equivalence") or {}),
             meta={k: v for k, v in q.items() if k not in TEXT_KEYS}, source_file="plan:" + os.path.basename(path))

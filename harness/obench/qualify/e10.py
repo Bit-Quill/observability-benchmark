@@ -20,7 +20,11 @@ from ..env import REPO, names
 from .compare import compare, degenerate
 
 CATALOG = REPO / "queries" / "catalog"
-SUITES = {"sre-logs.yaml": "S", "apm-spans.yaml": "A", "analyst.yaml": "L", "logs-q.yaml": "Q"}
+SPECIAL = ("params.yaml", "mixes.yaml")
+
+
+def catalog_files(catalog_dir=CATALOG) -> list:
+    return [p.name for p in sorted(Path(catalog_dir).glob("*.yaml")) if p.name not in SPECIAL]
 UNSUPPORTED_MARKERS = ("unsupported", "not supported", "syntaxcheckexception", "is not allowed",
                        "unsupportedoperation")
 
@@ -33,10 +37,10 @@ def parse_len(s: str) -> dt.timedelta:
 def load_catalog(catalog_dir=CATALOG):
     params = yaml.safe_load((Path(catalog_dir) / "params.yaml").read_text())
     out = []
-    for f, suite in SUITES.items():
+    for f in catalog_files(catalog_dir):
         d = yaml.safe_load((Path(catalog_dir) / f).read_text())
         for q in d["queries"]:
-            out.append({**q, "suite": suite, "file": f, "macros": d.get("macros") or {}})
+            out.append({**q, "file": f, "macros": d.get("macros") or {}})
     return params, out
 
 
@@ -102,7 +106,7 @@ def os_status(r) -> str:
 
 
 def _rec(q, system, lang, text, ex, r):
-    return {"id": q["id"], "suite": q["suite"], "system": system, "lang": lang, "text": text,
+    return {"id": q["id"], "data": q.get("data"), "system": system, "lang": lang, "text": text,
             "explain": {"status": ex.status, "error": (ex.error or "")[:3000] or None},
             "status": os_status(r) if system == "os" else r.status, "error": (r.error or "")[:4000] or None,
             "http_status": r.http_status, "columns": r.columns, "rows": r.rows, "n_rows": r.n_rows,
@@ -136,7 +140,7 @@ def run_e10(env: dict, pools: dict, out_dir: str, *, only=None, timeout_s: float
                 if ch_r.status != "ok" or not degenerate(ch_r.rows):
                     break
             eq = render_eq(q.get("equivalence") or {}, vals)
-            item = {"id": q["id"], "suite": q["suite"], "rule": eq.get("rule"), "literal_set": i,
+            item = {"id": q["id"], "data": q.get("data"), "rule": eq.get("rule"), "literal_set": i,
                     "literals": {k: vals[k] for k in vals if k in (q.get("params") or []) or k in ("t0", "t1")}}
             ch_ex = backends["ch"].explain(ch_text)
             fch.write(json.dumps(_rec(q, "ch", "chsql", ch_text, ch_ex, ch_r), default=str) + "\n")
@@ -166,7 +170,7 @@ def run_e10(env: dict, pools: dict, out_dir: str, *, only=None, timeout_s: float
                     v, d = compare(eq, r.columns, r.rows, ch_r.columns, ch_r.rows,
                                    ref_cols=ref.columns if ref else None, ref_rows=ref.rows if ref else None,
                                    ch_exec=lambda s: backends["ch"].execute(s, timeout_s=timeout_s, query_id=""),
-                                   ch_sql=ch_text, ms=q["suite"] == "Q")
+                                   ch_sql=ch_text, ms=q.get("data") == "qlogs")
                     li.update({"verdict": v, "detail": d[:1500],
                                "degenerate": degenerate(r.rows) and degenerate(ch_r.rows)})
                 item[lang] = li
@@ -196,7 +200,7 @@ def mark_catalog(compare_json: str, catalog_dir=CATALOG) -> dict:
     """Set `translation: verified|provisional` on every catalog query from an E10 compare.json."""
     res = {r["id"]: r for r in json.loads(Path(compare_json).read_text())}
     changed = {}
-    for f in SUITES:
+    for f in catalog_files(catalog_dir):
         p = Path(catalog_dir) / f
         lines = p.read_text().splitlines(keepends=True)
         out, cur, has_tr = [], None, False
