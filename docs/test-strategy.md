@@ -155,7 +155,7 @@ in that order if time permits (D-101). A round that completes the P0 tests is a 
 
 | Priority | Tests |
 |---|---|
-| P0 | TC-ENV-01..04, TC-CAL-01, TC-VAL-01, TC-VAL-02, TC-SER-01, TC-SER-02 (all four suites), TC-AA-01, TC-SER-04, TC-SER-05, TC-CAP-01, a tier M load that passes G-03 on both systems, 3 T0 rounds, hourly cost |
+| P0 | TC-ENV-01..04, TC-CAL-01, TC-VAL-01, TC-VAL-02, TC-SER-01, TC-SER-02 (all 41 queries), TC-AA-01, TC-SER-04, TC-SER-05, TC-CAP-01, a tier M load that passes G-03 on both systems, 3 T0 rounds, hourly cost |
 | P1 | TC-STO-01 |
 | P2 | TC-ING-01, SAT-PROBE, TC-CON-01..05, TC-HOLD-01, TC-PEAK-01, queries per dollar, ingest $ per billion rows |
 | P3 | TC-MIX-01, TC-FRS-01, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-LIM-01, TC-SCL-01; TC-SCL-02 (tier L, optional); 2 T1 rounds, the reproduction run, the OpenSearch SQL variants |
