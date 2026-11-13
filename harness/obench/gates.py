@@ -364,8 +364,9 @@ def _epoch_s(vals, unit):
 
 def g10(ad, man, run):
     """Telemetry present: every time series covers the unit's wall-clock window in 1 s samples with < 1% missing
-    seconds (the last seconds before the unit end may still be in flight: CH log flush, 10 s sampler chunks).
-    Snapshot tables (parts, merges, query_log) have no cadence and are not judged."""
+    seconds (the last seconds before the unit end may still be in flight: CH log flush, 10 s sampler chunks), and the
+    host monitor, when it ran, returned samples. Snapshot tables (parts, merges, query_log) have no cadence and are
+    not judged."""
     files = glob.glob(os.path.join(ad, "telemetry", "*.parquet"))
     if not files:
         return None
@@ -409,6 +410,10 @@ def g10(ad, man, run):
             judged += 1
     if not judged:
         return g("G-10", "fail", "no telemetry time series in telemetry/", "telemetry/")
+    hostmon = cov.get("hostmon")
+    if isinstance(hostmon, dict) and not hostmon.get("samples"):
+        return g("G-10", "fail", "no host monitor samples: %s" % (hostmon.get("error") or "none in the window"),
+                 "telemetry/coverage.json", gaps=per)
     if worst >= 0.01 and man.get("type") in RESTARTS:   # hosts and nodes are rebooted by design: gaps expected
         return g("G-10", "warn", "largest gap share %.2f%% (nodes restarted by this test)" % (100 * worst),
                  "telemetry/", gaps=per)
