@@ -55,8 +55,8 @@ def test_every_id_is_one_link_to_one_entry(tmp_path):
     trig = TRIG.findall(html) + SVG.findall(html)
     assert trig and set(trig) <= entries
     assert entries <= set(trig)                                          # every entry is used
-    for e in ("ex-grp-serial", "ex-grp-throughput", "ex-grp-validity", "ex-grp-cost", "ex-grp-mixes", "ex-suite-Q",
-              "ex-TC-SER-01", "ex-TC-CON-04", "ex-QA1", "ex-A1", "ex-G-06", "ex-D-80", "ex-M-Q", "ex-rotation"):
+    for e in ("ex-grp-serial", "ex-grp-throughput", "ex-grp-validity", "ex-grp-cost", "ex-grp-mixes", "ex-cat-lvl2", "ex-cat-sre",
+              "ex-TC-SER-01", "ex-TC-CON-04", "ex-Q7", "ex-Q17", "ex-G-06", "ex-D-80", "ex-M-Q", "ex-rotation"):
         assert e in entries, e
     assert any(e.startswith("ex-unit-") for e in entries)                # the validity matrix cells open units
     # one element per occurrence: no popover button beside a fallback link, no id written twice in a row

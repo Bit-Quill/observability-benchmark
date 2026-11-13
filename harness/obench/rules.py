@@ -194,9 +194,27 @@ def _compare_keyed(rule, cols, ro, rc, keys, metrics, ref, count_col, ordered=Fa
 
 
 # ------------------------------------------------------------------ rules
+def select_columns(ans: dict | None, names) -> dict | None:
+    """`columns` in the equivalence (D-104): the answer limited to those fields, before the columns are aligned (a
+    query that returns every field, attribute maps included, is compared on its scalar fields). A field missing from
+    the answer raises ValueError."""
+    if ans is None or not names:
+        return ans
+    cols = list(ans.get("columns") or [])
+    if not ans.get("rows"):
+        return {"columns": [c for c in names if c in cols] or list(names), "rows": []}
+    miss = [c for c in names if c not in cols]
+    if miss:
+        raise ValueError("compared fields missing: %s" % miss)
+    ix = [cols.index(c) for c in names]
+    return {"columns": list(names), "rows": [[r[i] for i in ix] for r in ans.get("rows") or []]}
+
+
 def compare(eq: dict, a_os: dict, a_ch: dict, ref: dict | None = None, pred: dict | None = None) -> dict:
     rule = (eq or {}).get("rule", "exact")
     try:
+        sel = (eq or {}).get("columns")
+        a_os, a_ch, ref = select_columns(a_os, sel), select_columns(a_ch, sel), select_columns(ref, sel)
         cols, ro, rc = align(a_os, a_ch)
     except ValueError as e:
         return verdict("mismatch", rule, str(e))
@@ -238,7 +256,9 @@ def _exact_set_keys(eq, cols, ro, rc, ref, pred):
     keys = list(eq.get("keys") or [c for c in cols if c not in metrics])
     if len(ro) != len(rc):
         return verdict("mismatch", "exact_set_keys", "row counts differ: %d vs %d" % (len(ro), len(rc)))
-    return _compare_keyed("exact_set_keys", cols, ro, rc, keys, metrics, ref, eq.get("count"))
+    tol = eq.get("tolerance")      # a number: the bound of its float_abs metrics (Q39: rates rounded to 4 decimals)
+    return _compare_keyed("exact_set_keys", cols, ro, rc, keys, metrics, ref, eq.get("count"),
+                          tol=tol if isinstance(tol, (int, float)) else None)
 
 
 def _distinct(eq, cols, ro, rc, ref, pred):

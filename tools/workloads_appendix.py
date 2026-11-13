@@ -44,8 +44,9 @@ LOAD = "r1"                                   # load name of round 1 (every load
 TARGETS = {"os_logs": "obench-logs-" + LOAD, "os_spans": "obench-spans-" + LOAD, "os_qlogs": "obench-qlogs-" + LOAD,
            "clickhouse_database": "obench_" + LOAD}
 CH_DB = TARGETS["clickhouse_database"]
-SUITE_FILES = [("sre-logs.yaml", "SRE"), ("apm-spans.yaml", "APM"), ("analyst.yaml", "Analyst"),
-               ("logs-q.yaml", "SRE (suite Q)")]
+SPECIAL = ("params.yaml", "mixes.yaml")
+DATA = {"logs": "logs (obench-logs / otel_logs)", "spans": "spans (obench-spans / otel_spans)",
+        "logs+spans": "logs and spans (a join)", "qlogs": "logs, OTel v1.2 layout (obench-qlogs / otel_logs)"}
 MAX_STR = 400                                 # longer strings in shown rows are cut and marked
 PREVIEW_LABEL = "illustrative, tier S, seed 42, answers only"
 
@@ -76,17 +77,29 @@ def load_json(p):
     return json.loads(read(p))
 
 
+LEVELS, USE_CASES = {}, {}   # filled by catalog(): level number -> name, use-case key -> name (D-104)
+
+
 def catalog():
     d = os.path.join(ROOT, "queries", "catalog")
     qs = {}
-    for f, persona in SUITE_FILES:
+    for f in sorted(x for x in os.listdir(d) if x.endswith(".yaml") and x not in SPECIAL):
         doc = load_yaml(os.path.join(d, f))
+        LEVELS.update({int(k): v for k, v in (doc.get("levels") or {}).items()})
+        USE_CASES.update(doc.get("use_cases") or {})
         for q in doc["queries"]:
             q = dict(q)
-            q["_file"], q["_persona"], q["_signal"] = f, persona, doc.get("signal", "")
-            q["_macros"] = doc.get("macros") or {}
+            q["_file"], q["_macros"] = f, doc.get("macros") or {}
             qs[q["id"]] = q
     return qs, load_yaml(os.path.join(d, "params.yaml")), load_yaml(os.path.join(d, "mixes.yaml"))
+
+
+def level_name(q):
+    return "level %d: %s" % (q["level"], LEVELS.get(q["level"], ""))
+
+
+def use_case_names(q):
+    return ", ".join(USE_CASES.get(u, u) for u in q.get("use_cases") or [])
 
 
 def plan(name):
@@ -248,9 +261,12 @@ def resolve(spec, qs, plan_doc, mixes):
     for it in spec if isinstance(spec, list) else [spec]:
         it = str(it)
         if it == "all":   # catalog order: files sorted by name, queries in file order
-            ids = [k for f in sorted(x[0] for x in SUITE_FILES) for k, v in qs.items() if v["_file"] == f]
-        elif it.startswith("suite:"):
-            ids = [k for k in qs if k[0] == it.split(":", 1)[1]]
+            ids = [k for f in sorted({v["_file"] for v in qs.values()}) for k, v in qs.items() if v["_file"] == f]
+        elif it.startswith("data:"):
+            ids = [k for k, v in qs.items() if v.get("data") == it.split(":", 1)[1]]
+        elif it.startswith("cat:"):
+            c = it.split(":", 1)[1]
+            ids = [k for k, v in qs.items() if c == "lvl%s" % v.get("level") or c in (v.get("use_cases") or [])]
         elif it.startswith("set:"):
             ids = resolve(plan_doc["query_sets"][it.split(":", 1)[1]], qs, plan_doc, mixes)
         elif it.startswith("mix:"):
@@ -328,9 +344,9 @@ MEANINGS = {   # short meanings, taken from docs/data-generation.md section 4 an
     "k8s_pod_name": "k8s.pod.name (promoted; pods churn)",
     "session_id": "session id (4 traces per session)",
     "user_id": "user id (log-uniform draw from the tier's user population)",
-    "cluster_region": "cluster region (suite Q attribute)",
-    "logtype": "log type (suite Q attribute)",
-    "http_status": "HTTP status of access-log lines (suite Q attribute)",
+    "cluster_region": "cluster region (OTel v1.2 layout attribute)",
+    "logtype": "log type (OTel v1.2 layout attribute)",
+    "http_status": "HTTP status of access-log lines (OTel v1.2 layout attribute)",
     "body": "log body: access line, two JSON styles or plain text, with planted terms",
     "scope_name": "instrumentation scope name",
     "scope_version": "instrumentation scope version",
@@ -389,7 +405,7 @@ def os_fields(mapping, prefix=""):
     return out
 
 
-QLOGS_SOURCE = {   # suite Q field -> canonical Parquet column (docs/data-generation.md section 4.4)
+QLOGS_SOURCE = {   # qlogs field -> canonical Parquet column (docs/data-generation.md section 4.4)
     "@timestamp": "timestamp", "severityText": "severity_text", "severityNumber": "severity_number", "body": "body",
     "resource.attributes.service.name": "service_name", "resource.attributes.k8s.namespace.name": "k8s_namespace_name",
     "resource.attributes.k8s.pod.name": "k8s_pod_name", "attributes.cluster.region": "cluster_region",
@@ -440,9 +456,9 @@ def appendix_a(rows, params):
                                              "; ".join(code(i) for i in idx), ch_file[:-4]), ""]
     mq = load_json(os.path.join(S, "opensearch", "obench-qlogs-index.json"))
     qrows = [[code(f), code(t), code(QLOGS_SOURCE[f])] for f, t in os_fields(mq["mappings"])]
-    out += ["#### Suite Q logs: `obench-qlogs-index.json` (OS-OPT only)", "",
-            "The same log rows a second time, with the field names of the suite Q query set's own mapping. ClickHouse "
-            "serves suite Q from `otel_logs`. Settings: %s; no index sort." % "; ".join(
+    out += ["#### qlogs: `obench-qlogs-index.json` (OS-OPT only)", "",
+            "The same log rows a second time, with the field names of the OTel logs query set v1.2 mapping (the "
+            "queries with `data: qlogs`). ClickHouse serves them from `otel_logs`. Settings: %s; no index sort." % "; ".join(
                 "%s = %s" % (code(k), code(json.dumps(v))) for k, v in (mq.get("settings") or {}).items()), "",
             table(["Field", "Type", "Parquet column"], qrows), ""]
     # ---- A.2 canonical row
@@ -547,7 +563,7 @@ X-ClickHouse-Query-Id: <query id>
 
 
 def envelope_section(qs, params, pools_doc):
-    q = qs["S1"]
+    q = qs["Q7"]
     lit = literals(q, params, pools_doc, 1, 0, "val")
     return "\n".join([
         "### B.0 Request and response envelope (shown once per engine)", "",
@@ -556,7 +572,7 @@ def envelope_section(qs, params, pools_doc):
         "the latency is the client round trip "
         "from sending the request to reading the last response byte (monotonic clock); responses are requested "
         "uncompressed. The query id has the form `<unit>:<query>:<purpose>:<literal key>:<iteration>-<sequence>`, "
-        "for example `r1-TC-SER-01-os:S1:hot:<12 hex>:10-11`; the literal key is the first 12 hex digits of the "
+        "for example `r1-TC-SER-01-os:Q7:hot:<12 hex>:10-11`; the literal key is the first 12 hex digits of the "
         "SHA-256 of the sorted literal set without the target names.", "",
         "**OS-OPT** (PPL; the OpenSearch SQL variant uses `/_plugins/_sql` with the same body and response):", "",
         fence(OS_ENVELOPE), "",
@@ -573,7 +589,7 @@ def envelope_section(qs, params, pools_doc):
         "159, 160, 209, 210 count as timeout and 202 as rejected. `max_execution_time` equals the client timeout so "
         "the server stops a query the client gave up on.", "",
         fence(CH_RESPONSE), "",
-        "Example, S1 with the literal set of B.1: OS-OPT body", "",
+        "Example, Q7 with the literal set of B.1: OS-OPT body", "",
         fence(jline({"query": expand(q["ppl"], lit, q["_macros"])}), "json"), "",
         "and the ClickHouse body is the SQL text itself:", "",
         fence(expand(q["clickhouse_sql"], lit, q["_macros"]), "sql"), ""])
@@ -629,7 +645,8 @@ def limits_of(q):
 
 
 def render_answer(qid, q, ans):
-    a = (ans.get("queries") or {}).get(qid)
+    # captured before D-104 under the source id; the text hash below shows whether the text is still the same
+    a = (ans.get("queries") or {}).get(qid) or (ans.get("queries") or {}).get(q.get("source") or "")
     lab = "*Response preview (%s).*" % PREVIEW_LABEL
     if not a or not a.get("captured"):
         return lab + " No answer was captured for this query."
@@ -687,8 +704,12 @@ def query_block(q, params, pools_doc, mem, ans):
     lit = literals(q, params, pools_doc, 1, 0, "val")
     eq = q.get("equivalence") or {}
     mm = mem[qid]
-    facts = [["Persona / file", "%s / `queries/catalog/%s`" % (q["_persona"], q["_file"])],
-             ["What it measures", q.get("intent") or q.get("title", "")],
+    facts = [["What it measures", q.get("intent") or q.get("title", "")],
+             ["Level", level_name(q)],
+             ["Use cases", use_case_names(q)],
+             ["Source", q.get("source", "") + ((" (also covers %s)" % ", ".join(q["covers"])) if q.get("covers") else "")
+              + (("; " + " ".join(q["source_notes"])) if q.get("source_notes") else "")],
+             ["File", "`queries/catalog/%s`; reads %s" % (q["_file"], DATA.get(q.get("data"), q.get("data", "")))],
              ["Window", "%s (offsets %s)" % (q["window"], ", ".join(map(str, params["windows"][str(q["window"])]
                                                                          ["offsets"])))],
              ["Selectivity", q.get("selectivity", "")],
@@ -736,7 +757,8 @@ def query_block(q, params, pools_doc, mem, ans):
                  "(or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned)."]
     body += ["", render_answer(qid, q, ans)]
     capture("queries", qid, {
-        "id": qid, "title": q["title"], "persona": q["_persona"], "file": "queries/catalog/" + q["_file"],
+        "id": qid, "title": q["title"], "level": q.get("level"), "use_cases": q.get("use_cases") or [],
+        "data": q.get("data"), "source": q.get("source"), "file": "queries/catalog/" + q["_file"],
         "facts": facts, "limits": limits_of(q),
         "template": {"ppl": q["ppl"], "opensearch_sql": q.get("opensearch_sql"), "clickhouse_sql": q["clickhouse_sql"]},
         "rendered": {"round": 1, "literal_set": 0, "literals": shown, "ppl": expand(q["ppl"], lit, q["_macros"]),
@@ -747,8 +769,7 @@ def query_block(q, params, pools_doc, mem, ans):
 
 
 def appendix_b(qs, params, pools_doc, mem, ans):
-    out = ["## Appendix B. Exact queries (%d: %d persona + %d suite Q)" % (
-        len(qs), sum(1 for k in qs if k[0] != "Q"), sum(1 for k in qs if k[0] == "Q")), ""]
+    out = ["## Appendix B. Exact queries (%d, the unified query set, by level)" % len(qs), ""]
     out += [envelope_section(qs, params, pools_doc)]
     out += ["### B.1 Queries", "",
             "Each block: the facts of the catalog entry, which tests and mixes run it (resolved from "
@@ -756,13 +777,14 @@ def appendix_b(qs, params, pools_doc, mem, ans):
             "marked `unsupported`), the limits that apply, the templates, the same texts rendered with the round-1 "
             "literal set 0 of the tier M pools, and a short answer preview. Previews come from answers captured once "
             "per query on real engines on tier S (seed 42) on a dataset build that predates the v0.2.0 body formats "
-            "and suite Q columns, so most suite Q answers there are empty or zero; they show the shape of the answer, "
+            "and qlogs columns, so most qlogs answers there are empty or zero; they show the shape of the answer, "
             "not tier M values, and carry no timings. OS-OPT rows are shown only where the answer check matched "
-            "exactly.", ""]
-    for suite, name in (("S", "SRE (logs)"), ("A", "Developer / APM (spans)"), ("L", "Analyst (long range)"),
-                        ("Q", "Suite Q (OTel logs dashboards and investigation)")):
-        out += ["#### %s" % name, ""]
-        out += [query_block(qs[k], params, pools_doc, mem, ans) for k in qs if k[0] == suite]
+            "exactly. Previews were captured under the source ids; one is shown only when the text is unchanged.", "",
+            "Each query has one level (its complexity) and one or more use cases (who would run it); reports score "
+            "both, and use cases overlap.", ""]
+    for n in sorted(LEVELS):
+        out += ["#### Level %d: %s" % (n, LEVELS[n]), ""]
+        out += [query_block(qs[k], params, pools_doc, mem, ans) for k in qs if qs[k].get("level") == n]
     return "\n".join(out)
 
 
@@ -891,8 +913,8 @@ TYPE_TEXT = {
         "- G-15 template re-test (OS-OPT, reported, not blocking): indices from the unmodified AWS OTel templates "
         "(`schemas/opensearch/otel-*-template.json`) are created, loaded with the repro data set, flushed, and their "
         "shard states, health and PPL row count recorded; then deleted.",
-        "- G-18 suite Q source: each suite Q PPL text, whitespace-normalised, after the three documented "
-        "substitutions are reversed, equals its SHA-256 in `queries/catalog/logs-q.sha256`.",
+        "- G-18 qlogs source: each PPL text of a query on the OTel v1.2 layout (`data: qlogs`), "
+        "whitespace-normalised, equals its SHA-256 in `queries/catalog/qlogs.sha256` (the unified set's text).",
         "- Explain of every catalog text (`POST /_plugins/_ppl/_explain` and `/_plugins/_sql/_explain` with "
         "`{\"query\": ...}`; ClickHouse `EXPLAIN <text>`); a text whose target does not exist yet is marked "
         "deferred and explained again in TC-CAP-01.",
@@ -1018,7 +1040,7 @@ TYPE_TEXT = {
                          p.get("target_p99_ms"))],
     "window": lambda t, p, rows: [
         "Per query and window %s: %s warm-up and %s hot executions with rotated offsets of that window, each on a "
-        "window of its own (D-94; suite Q texts change only in their time literals); a cell whose warm-up answer "
+        "window of its own (D-94; qlogs texts change only in their time literals); a cell whose warm-up answer "
         "reaches the result cap is skipped. Timeout "
         "%s s." % (p.get("windows"), p.get("warmup"), p.get("iters"), p.get("timeout_s"))],
     "isolation": lambda t, p, rows: [

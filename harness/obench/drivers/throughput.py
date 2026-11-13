@@ -52,7 +52,7 @@ def _flat(parts: dict, first_only: bool = False) -> tuple:
 # ------------------------------------------------------------------------------------------------ probe
 def run_probe(ctx) -> dict:
     p = ctx.params
-    qid = (p.get("query") or {}).get(ctx.system) if isinstance(p.get("query"), dict) else p.get("query", "S1")
+    qid = (p.get("query") or {}).get(ctx.system) if isinstance(p.get("query"), dict) else p.get("query", "Q7")
     slo, max_err = float(p.get("slo_p99_ms", 1000)), float(p.get("max_error_rate", 0.01))
     be, rc = ctx.backend(), ctx.rctx()
     rate, steps = float(p.get("start_rps", 25)), []

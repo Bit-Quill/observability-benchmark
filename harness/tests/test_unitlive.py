@@ -33,7 +33,7 @@ def test_open_loop_counters_while_running():
     clk = clock.RealClock()
     ctx = _ctx(env, clk)
     be = ctx.backend("ch")
-    items = [Item(t=0.02 * k, qid="S1", lit=dict(t0="2026-01-07 23:00:00", t1="2026-01-08 00:00:00", os_logs="a"),
+    items = [Item(t=0.02 * k, qid="Q7", lit=dict(t0="2026-01-07 23:00:00", t1="2026-01-08 00:00:00", os_logs="a"),
                   step="s") for k in range(60)]
     th = threading.Thread(target=run_open_loop, args=(ctx, be, items, 5.0, 32, 1.3))
     th.start()
@@ -50,7 +50,7 @@ def test_open_loop_counters_while_running():
 def test_serial_counters_and_planned():
     clk = clock.VirtualClock()
     ctx = _ctx(fake.fake_env(), clk, "TC-SER-01")
-    serial_pass(ctx, ctx.backend("ch"), ["S1", "S2"], {"warmup": 2, "min_iter": 3, "max_iter": 4, "max_s": 1,
+    serial_pass(ctx, ctx.backend("ch"), ["Q7", "Q10"], {"warmup": 2, "min_iter": 3, "max_iter": 4, "max_s": 1,
                                                         "shuffle": False})
     c = ctx.live.snapshot()
     assert c["requests_planned"] == 2 * (2 + 4) and c["requests_done"] >= 2 * (2 + 3)

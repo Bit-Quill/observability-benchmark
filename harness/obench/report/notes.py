@@ -4,12 +4,12 @@
     python -m obench.report.notes --report DIR --campaign RUN_DIR [...] [--post RUN_DIR ...] [--val RUN_DIR ...]
 
 For a report built by earlier report code that the current code would not render with the same values: the readings
-of obench.report.readings (second latency reading, empty answers, knees at 1, 2, 5 and 10 s, OS-OPT timeouts, suite Q
+of obench.report.readings (second latency reading, empty answers, knees at 1, 2, 5 and 10 s, OS-OPT timeouts, qlogs
 scope, whether ingest and storage compare the same targets) are computed from the same run folders and written
 - to DIR/review-notes.json (the readings, with the command line and the run folders), and
 - into DIR/index.html as a "Notes added on review" section before the first section, a "not comparable" callout
-  beside the ingest and storage results when the two systems' scored targets differ, and the suite Q scope beside
-  the suite Q results, and the open-loop window note (D-94) when the open-loop units cycled fixed windows.
+  beside the ingest and storage results when the two systems' scored targets differ, and the qlogs scope beside
+  the qlogs results, and the open-loop window note (D-94) when the open-loop units cycled fixed windows.
 DIR/campaign-report.json and every published number are left as they are. The previous index.html is kept as
 DIR/index.pre-notes.html (the script refuses to run twice on the same report: it reads the kept copy if present, so
 a rerun rebuilds the notes from the original page). Read-only on the run folders."""
@@ -74,7 +74,7 @@ def apply(report: str, notes: dict) -> str:
     html = open(keep, encoding="utf-8").read()
     i = html.find("<h2 ")
     html = html[:i] + notes["section"] + html[i:] if i >= 0 else html + notes["section"]
-    # suite Q scope beside the suite Q results: the across-rounds and per-query sections and the M-Q throughput
+    # qlogs scope beside the qlogs results: the across-rounds and per-query sections and the M-Q throughput
     if notes["qscope"]:
         for a in ("across", "queries", "throughput"):
             m = re.search(r'<h2 id="%s">[^<]*</h2>' % a, html)

@@ -29,22 +29,31 @@ def load(name, cat):
     return plan.load(os.path.join(PLANS, name), cat, cli.executor_types())
 
 
-def test_catalog_has_63_queries_with_both_texts(cat):
+def test_catalog_has_41_queries_with_both_texts(cat):
     ids = cat.ids()
-    assert len(ids) == 63
-    assert {cat.get(q).suite for q in ids} == {"S", "A", "L", "Q"}
+    assert ids == ["Q%d" % n for n in range(1, 42)]
+    # D-104: one level per query (levels 1-9 all used, in catalog order) and one or more known use cases each
+    assert [cat.get(q).level for q in ids] == sorted(cat.get(q).level for q in ids)
+    assert {cat.get(q).level for q in ids} == set(range(1, 10)) == set(cat.levels)
+    assert all(cat.get(q).use_cases and set(cat.get(q).use_cases) <= set(cat.use_case_names) for q in ids)
+    assert {u for q in ids for u in cat.get(q).use_cases} == set(cat.use_case_names)
     for q in ids:
         qq = cat.get(q)
         assert qq.text("os", "ppl") and qq.text("ch", "chsql"), q
         assert qq.equivalence.get("rule"), q
-    assert sum(1 for q in ids if cat.get(q).text("os", "sql")) >= 11
+    assert sum(1 for q in ids if cat.get(q).text("os", "sql")) == 7
     assert len(cat.hash) == 64
 
 
 def test_resolve_selectors(cat):
-    assert cat.resolve("suite:Q")[:2] == ["QA1", "QA2"] and len(cat.resolve("suite:Q")) == 27
-    assert cat.resolve("mix:M-SRE")[0] == "S1"
-    assert cat.resolve(["S1", "S1", "A1"]) == ["S1", "A1"]
+    assert cat.resolve("data:qlogs") == ["Q3", "Q16", "Q23", "Q31", "Q32", "Q33", "Q34", "Q37", "Q38"]
+    assert cat.resolve("cat:lvl9") == ["Q40", "Q41"] and "Q7" in cat.resolve("cat:dash")
+    # source ids of archived runs take the categories of the query that runs their text; covered ids have none
+    assert cat.categories_of("S1") == cat.categories_of("Q7") and cat.categories_of("QB8") == cat.categories_of("Q32")
+    assert cat.categories_of("S9") == [] and cat.categories_of("QA1") == []           # covered by Q7, Q15
+    assert cat.categories_of("S7") == [] and cat.categories_of("NOPE") == []
+    assert cat.resolve("mix:M-SRE")[0] == "Q7"
+    assert cat.resolve(["Q7", "Q7", "Q17"]) == ["Q7", "Q17"]
     with pytest.raises(KeyError):
         cat.resolve("NOPE")
 
@@ -71,7 +80,7 @@ def test_render_all_queries_all_purposes(cat, ctx):
 
 
 def test_rotation_is_deterministic_and_shared(cat, ctx):
-    q = cat.get("S9")
+    q = cat.get("Q9")
     a = [render.literals(q, 1, i, "hot", ctx(1)) for i in range(5)]
     b = [render.literals(q, 1, i, "hot", ctx(1)) for i in range(5)]
     assert a == b
@@ -85,7 +94,7 @@ def test_rotation_is_deterministic_and_shared(cat, ctx):
 
 
 def test_reserved_literals_disjoint(cat, ctx):
-    q = cat.get("S9")
+    q = cat.get("Q9")
     hot = {render.literals(q, 1, i, "hot", ctx())["service"] for i in range(50)}
     first = {render.literals(q, 1, i, "first_run", ctx())["service"] for i in range(5)}
     cold = {render.literals(q, 1, i, "cold", ctx())["service"] for i in range(5)}
@@ -93,7 +102,7 @@ def test_reserved_literals_disjoint(cat, ctx):
 
 
 def test_window_math(cat, ctx):
-    q = cat.get("QA1")
+    q = cat.get("Q16")
     lit = render.literals(q, 1, 0, "hot", ctx())
     assert lit["t1"] == "2026-01-08 00:00:00" and lit["t0"] == "2026-01-07 23:45:00"
     lit = render.literals(q, 1, 0, "hot", ctx(), window="7d")
@@ -120,7 +129,7 @@ def test_headline_plan_covers_section7(cat):
     assert p.rounds == 3 and p.tier == "M" and p.tuning == "T0"
     assert p.test("TC-SCL-02").optional
     assert p.test("TC-SOAK-01").rounds == [3] and p.test("TC-AA-01").rounds == [1]
-    assert len(p.test("TC-SER-01").queries) == 61     # QA11 and QB11 are marked unsupported: not timed
+    assert len(p.test("TC-SER-01").queries) == 39     # Q23 and Q34 are marked unsupported: not timed
     assert len(p.test("TC-AA-01").queries) == 20 and len(p.test("TC-SER-03").queries) == 12
     assert p.test("TC-SER-01").params["max_iter"] == 20
 
@@ -141,11 +150,11 @@ def test_smoke_and_t1_plans(cat):
 
 def test_selection_single_query(cat):
     p = load("smoke-S.yaml", cat)
-    steps = build_steps(p, Selection.from_args(only="TC-SER-01", query="QA7", system="os"))
+    steps = build_steps(p, Selection.from_args(only="TC-SER-01", query="Q11", system="os"))
     assert [s.key for s in steps] == ["r1-LOAD", "r1-TC-SER-01"]
-    assert steps[1].units() == ["r1-TC-SER-01-os"] and steps[1].queries == ["QA7"]
+    assert steps[1].units() == ["r1-TC-SER-01-os"] and steps[1].queries == ["Q11"]
     assert steps[0].prereq and steps[0].systems == ["os"]
-    steps = build_steps(p, Selection.from_args(only="TC-SER-01", query="QA7", system="os", reuse_load=True))
+    steps = build_steps(p, Selection.from_args(only="TC-SER-01", query="Q11", system="os", reuse_load=True))
     assert [s.key for s in steps] == ["r1-TC-SER-01"]
     full = build_steps(p, Selection())
     assert not any(s.prereq for s in full)
@@ -165,7 +174,7 @@ def test_dry_run_renders_everything(cat, tmp_path):
     p = load("headline-T0.yaml", cat)
     buf = io.StringIO()
     out = cli.dry_run(p, cat, Selection(include_optional=True), fake.fake_env(), str(tmp_path), buf)
-    assert len(out["texts"]) > 63 * 2 * 3
+    assert len(out["texts"]) > 41 * 2 * 3
     assert os.path.exists(tmp_path / "plan.txt") and len(os.listdir(tmp_path / "queries")) == len(out["texts"])
     assert "TC-CAP-01" in buf.getvalue()
 
@@ -173,5 +182,5 @@ def test_dry_run_renders_everything(cat, tmp_path):
 def test_cli_dry_run_and_plan(capsys, tmp_path):
     assert cli.main(["run", "--plan", os.path.join(PLANS, "smoke-S.yaml"), "--env", "fake", "--dry-run",
                      "--out", str(tmp_path)]) == 0
-    assert cli.main(["plan", os.path.join(PLANS, "smoke-S.yaml"), "--only", "TC-SER-01", "--query", "QA7"]) == 0
+    assert cli.main(["plan", os.path.join(PLANS, "smoke-S.yaml"), "--only", "TC-SER-01", "--query", "Q11"]) == 0
     assert "r1-TC-SER-01-os" in capsys.readouterr().out

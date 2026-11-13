@@ -74,7 +74,7 @@ def test_merged_full_report(two_groups, tmp_path):
     build(md, out, known_accounts=[ACCT])
     html = open(os.path.join(out, "index.html")).read()
     for a in ('id="summary"', 'id="queries"', 'id="sweeps"', 'id="ingest"', 'id="answers"', 'id="validity"',
-              'id="method"', 'id="origins"', 'id="q-S1"', 'id="t-TC-CON-01"', 'id="t-TC-ING-01"', "<svg",
+              'id="method"', 'id="origins"', 'id="q-Q7"', 'id="t-TC-CON-01"', 'id="t-TC-ING-01"', "<svg",
               "QUICK MODE: functional check", "Where each unit ran", "conductor runs of tier XS"):
         assert a in html, a
     assert "r1-TC-ING-01-os</a> <span class=\"note\">(D)</span>" in html

@@ -53,8 +53,8 @@ def main_run(tmp, rid, rnd, k):
     (run / "report").mkdir()
     (run / "report" / "index.html").write_text("<p>round %s</p>" % rid)
     (run / "report" / "report.json").write_text(json.dumps({
-        "suites": {"A": {"geomean": 2.0 * k, "lo": 1.5 * k, "hi": 2.5 * k}, "Q": {"geomean": 0.5 * k, "lo": 0.4 * k,
-                                                                                  "hi": 0.6 * k}},
+        "categories": {"lvl5": {"geomean": 2.0 * k, "lo": 1.5 * k, "hi": 2.5 * k},
+                       "dash": {"geomean": 0.5 * k, "lo": 0.4 * k, "hi": 0.6 * k}},
         "overall": {"geomean": 1.0 * k, "lo": 0.9 * k, "hi": 1.1 * k},
         "per_query": {"A1": {"ratio": 2.0 * k}, "QA1": {"ratio": 0.5 * k}}}))
     for s, f in (("os", 2.0), ("ch", 1.0)):
@@ -195,17 +195,18 @@ def test_every_chart_point_equals_the_table_data_and_the_source(tmp_path):
             for i, st in enumerate(src(mm, "r%d-TC-PEAK-01S-%s" % (rnd, s))["peaks"]["TC-CON-03S"]["steps"]):
                 assert m["TC-PEAK-01S/%s/%d/TC-CON-03S/%d" % (s, rnd, i)] == (r4(st["achieved_rps"]),
                                                                              r4(st["offered_rps"]))
-    # ratios and suites = the across-stacks tables (campaign-report.json merged)
+    # ratios and categories = the across-stacks tables (campaign-report.json merged)
     mg = doc["merged"]
     for q, v in mg["queries"].items():
         for i, x in enumerate(v["per_stack"]):
             assert m["ratio/%s/r%d" % (q, i + 1)][0] == r4(x)
         assert m["ratio/%s/merged" % q][0] == r4(v["geomean"])
-    for su, v in mg["suites"].items():
-        assert m["suite/%s/merged" % su][0] == r4(v["geomean"])
+    assert list(mg["categories"]) == ["lvl5", "dash"]
+    for su, v in mg["categories"].items():
+        assert m["cat/%s/merged" % su][0] == r4(v["geomean"])
         for i, run in enumerate(doc["runs"]):
-            assert m["suite/%s/r%d" % (su, i + 1)][0] == r4(run["suites"][su]["geomean"])
-    assert m["suite/all/merged"][0] == r4(mg["overall"]["geomean"])
+            assert m["cat/%s/r%d" % (su, i + 1)][0] == r4(run["categories"][su]["geomean"])
+    assert m["cat/all/merged"][0] == r4(mg["overall"]["geomean"])
     # cost = the cost table
     for r, c in doc["tests"]["cost"].items():
         assert m["cost/%s/usd" % r][0] == r4(c["usd"])

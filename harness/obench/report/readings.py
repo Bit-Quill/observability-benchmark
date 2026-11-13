@@ -7,14 +7,14 @@
   against CH TC-SER-04 (the ClickHouse query condition cache off) when the round ran TC-SER-04. With the CH query
   log archived, also a model: each CH per-query ratio scaled by the median server-time ratio of CH's repeats of a
   text to its first execution (ClickHouse only has a server-side record; a model, not a measurement).
-- `empty_answers`: per query the share of timed TC-SER-01 executions that returned no row, and the suite and
+- `empty_answers`: per query the share of timed TC-SER-01 executions that returned no row, and the category and
   overall ratios without the queries over EMPTY_LIMIT.
 - `knees`: per mix, system and round the knee at 1, 2, 5 and 10 s and at the mix's planned target, from the step
   records of every sweep of that mix (stats.knee_at, with the D-93 tool-limit rule).
 - `timeouts`: OS-OPT and CH client timeouts per open-loop step and when the next step started.
-- `suite_q_scope`: the time range the timed suite Q queries read and its row count.
+- `qlogs_scope`: the time range the timed qlogs queries (OTel v1.2 layout) read and its row count.
 - `comparable`: whether the two systems' scored ingest and storage targets are the same.
-- `future`: TC-SER-05 (suite Q on the OS-OPT template layout), the drain wait before each open-loop step, gate G-20.
+- `future`: TC-SER-05 (the qlogs queries on the OS-OPT template layout), the drain wait before each open-loop step, gate G-20.
 Read-only on the run folders."""
 from __future__ import annotations
 
@@ -24,11 +24,11 @@ import os
 import statistics
 
 from .. import answers, stats
+from . import categories as CATS
 
 SYS = ("os", "ch")
 EMPTY_LIMIT = 0.25            # a query whose answers are empty in more than this share of its executions is marked
 OPEN_LOOP_TYPES = ("sweep", "sweep_ingest", "hold", "peak", "saturation_probe", "dashboard")
-SUITES = ("S", "A", "L", "Q")
 
 
 def _rj(p, default=None):
@@ -66,18 +66,16 @@ def _round_of(run: str) -> int | None:
     return None
 
 
-def suite_of(q: str) -> str:
-    return q[0] if q and q[0] in SUITES else "?"
-
-
 def _scores(ratios: dict, ids) -> dict:
     ids = [q for q in ids if ratios.get(q)]
-    out = {"overall": _geo([ratios[q] for q in ids]), "n": len(ids), "suites": {}}
-    for su in SUITES:
-        s = [q for q in ids if suite_of(q) == su]
-        if s:
-            out["suites"][su] = {"geomean": _geo([ratios[q] for q in s]), "n": len(s)}
-    return out
+    return {"overall": _geo([ratios[q] for q in ids]), "n": len(ids),
+            "categories": CATS.scores(lambda s: {"geomean": _geo([ratios[q] for q in s]), "n": len(s)}, ids)}
+
+
+def _merge_categories(lst) -> dict:
+    """Geomean over rounds of each category's per-round geomean."""
+    ks = CATS.ordered({k for x in lst for k in (x.get("categories") or {})})
+    return {k: _geo([(x.get("categories") or {}).get(k, {}).get("geomean") for x in lst]) for k in ks}
 
 
 def scored_ids(run: str, rnd: int) -> list:
@@ -207,8 +205,7 @@ def headline(main_runs: list, extra_runs: list = ()) -> dict:
             continue
         out["merged"][key] = {"overall": _geo([v["overall"] for v in vals]),
                               "per_round": [v["overall"] for v in vals],
-                              "suites": {su: _geo([v["suites"].get(su, {}).get("geomean") for v in vals])
-                                         for su in SUITES if any(su in v["suites"] for v in vals)},
+                              "categories": _merge_categories(vals),
                               "label": vals[0].get("label") or "published: every timed execution (TC-SER-01)",
                               "source": vals[0].get("source")}
     return out
@@ -259,8 +256,7 @@ def empty_answers(main_runs: list) -> dict:
     def merged(lst):
         return {"overall": _geo([x["overall"] for x in lst]), "per_round": [x["overall"] for x in lst],
                 "n": [x["n"] for x in lst],
-                "suites": {su: _geo([x["suites"].get(su, {}).get("geomean") for x in lst]) for su in SUITES
-                           if any(su in x["suites"] for x in lst)}}
+                "categories": _merge_categories(lst)}
     out["with"], out["without"] = merged(with_), merged(without)
     out["ranges"] = {q: {s: [min(v), max(v)] for s in SYS for v in [[out["rounds"][r].get(s, {}).get(q, {}).get(
         "share") for r in out["rounds"] if out["rounds"][r].get(s, {}).get(q)]] if v} for q in sorted(fl)}
@@ -440,11 +436,26 @@ def window_shift(units: list, repeat_cache: dict | None = None) -> dict | None:
     return out
 
 
-# --------------------------------------------------------------------------------------- item 6: suite Q scope
-def suite_q_scope(runs: list, units: list) -> dict | None:
-    """The window the timed suite Q queries read (union of the TC-VAL-02 suite Q windows: every literal set the
-    serial passes and the M-Q mix rotate through) and its rows (QA1, a count over the window, summed over its
-    distinct windows), against the logs rows loaded (TC-ING-01)."""
+# --------------------------------------------------------------------------------------- item 6: qlogs scope
+def _is_qlogs(e: dict) -> bool:
+    """A validation entry of a query on the OTel v1.2 layout: `data` (D-104), `suite` Q (entries before D-104), a QA/QB
+    source id (archived runs) or a catalog query with `data: qlogs`."""
+    q = str(e.get("qid") or "")
+    if e.get("data") == "qlogs" or e.get("suite") == "Q" or q[:2] in ("QA", "QB"):
+        return True
+    try:
+        from .. import catalog
+        cq = catalog.default().queries.get(q)
+    except Exception:  # noqa: BLE001
+        return False
+    return cq is not None and cq.data == "qlogs"
+
+
+def qlogs_scope(runs: list, units: list) -> dict | None:
+    """The window the timed qlogs queries read (union of the TC-VAL-02 windows of the queries on the OTel v1.2
+    layout: every literal set the serial passes and the M-Q mix rotate through) and, in an archived run that has
+    it, its rows (QA1, a count over the window, summed over its distinct windows), against the logs rows loaded
+    (TC-ING-01). The unified set has no count over the qlogs window, so a current run reports the window only."""
     import datetime as dt
     span, qa1 = [], {}
     for run in runs:
@@ -452,7 +463,7 @@ def suite_q_scope(runs: list, units: list) -> dict | None:
         ad = unit_dir(run, "r%d-TC-VAL-02-both" % rnd) if rnd else None
         v = _rj(os.path.join(ad, "validation.json"), {}) if ad else {}
         for e in (v or {}).get("entries") or []:
-            if suite_of(e.get("qid", "")) != "Q":
+            if not _is_qlogs(e):
                 continue
             lit = e.get("literals") or {}
             if lit.get("t0") and lit.get("t1"):
@@ -518,7 +529,7 @@ def comparable(units: list) -> dict:
 
 # ------------------------------------------------------------------------------------------ item 8: future runs
 def future(units: list) -> dict:
-    """TC-SER-05 (suite Q on obench-qlogs-tpl, OS-OPT) against CH TC-SER-01, its target's ingest and storage, the
+    """TC-SER-05 (the qlogs queries on obench-qlogs-tpl, OS-OPT) against CH TC-SER-01, its target's ingest and storage, the
     drain wait per open-loop step and gate G-20, when the runs have them."""
     out = {}
     s5 = [u for u in units if u.get("test") == "TC-SER-05"]

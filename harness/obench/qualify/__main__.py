@@ -23,7 +23,7 @@ from ..env import load_env, names
 
 ALL_STEPS = ("configure", "compat", "envqual", "cal", "fetch", "load", "identity", "pools", "e10", "cold",
              "cloudwatch")
-CAL_QUERIES = ("QA1", "S6", "A3")
+CAL_QUERIES = ("Q16", "Q4", "Q1")   # plans/headline-T0.yaml set cal_cross
 
 
 def _cross_queries(env, pools):

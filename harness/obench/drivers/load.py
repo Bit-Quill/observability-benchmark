@@ -821,7 +821,7 @@ def run_isolation(ctx) -> dict:
     be, rc = ctx.backend(), ctx.rctx()
     rate, src = _target_rate(ctx, p)
     weights = _mix(ctx, p["mix"])["weights"]
-    heavy_ids = ctx.cat.resolve(p.get("heavy") or ["L6", "L7", "QB10"], ctx.plan.query_sets, timed=True)
+    heavy_ids = ctx.cat.resolve(p.get("heavy") or ["Q28", "Q29", "Q33"], ctx.plan.query_sets, timed=True)
     hw = p.get("heavy_window", "24h")
     cases, order = [], []
     ub = ublock(ctx)

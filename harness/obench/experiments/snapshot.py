@@ -20,7 +20,7 @@ from pathlib import Path
 from .common import save
 
 REPO = "obench-exp"
-LAT_QUERIES = ("S1", "S3", "S6", "A1", "A3", "L1", "QA1")
+LAT_QUERIES = ("Q7", "Q24", "Q4", "Q17", "Q11", "Q15", "Q16")   # D-104: the unified ids of the earlier set
 
 
 def _req(http, method, path, body=None, timeout_s=120.0):

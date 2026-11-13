@@ -44,10 +44,10 @@ def test_a_sample_row_outside_the_window_or_a_different_total_is_a_mismatch():
 
 
 def test_qb14_in_the_catalog_uses_the_projection():
-    q = catalog.load().get("QB14")
+    q = catalog.load().get("Q38")                     # D-104: QB14 of the OTel set
     eq = resolved_eq(q.equivalence, LIT)
     assert eq["compare"] == ["resource.attributes.k8s.pod.name", "pod_total"] and eq["sample_t1"] == LIT["t1"]
-    assert os.path.exists(os.path.join(catalog.REPO_ROOT, "queries", "catalog", "logs-q.yaml"))
+    assert q.meta["source"] == "QB14" and "head 10" in q.text("os", "ppl") and "LIMIT 10" in q.text("ch", "chsql")
 
 
 def test_offline_rederivation_flips_only_the_projected_query():
@@ -55,15 +55,20 @@ def test_offline_rederivation_flips_only_the_projected_query():
     good = _pods([("2026-01-01 10:01:00", 1), ("2026-01-01 10:02:00", 2), ("2026-01-01 10:03:00", 3)])
     other = _pods([("2026-01-01 10:05:00", 7), ("2026-01-01 10:06:00", 8), ("2026-01-01 10:07:00", 9)])
     val = {"entries": [
-        {"qid": "QB14", "literal_set": 0, "literals": LIT, "outcome": "mismatch", "reason": "rows above the cut-off differ",
+        {"qid": "Q38", "literal_set": 0, "literals": LIT, "outcome": "mismatch", "reason": "rows above the cut-off differ",
          "rule": "topn_ties"},
-        {"qid": "QB13", "literal_set": 0, "literals": LIT, "outcome": "match", "reason": "", "rule": "x"},
-        {"qid": "QA9", "literal_set": 0, "literals": LIT, "outcome": "error", "reason": "execution failed"}]}
-    ans = {("QB14", 0, "os"): _ans(good), ("QB14", 0, "ch"): _ans(other)}
+        {"qid": "Q32", "literal_set": 0, "literals": LIT, "outcome": "match", "reason": "", "rule": "x"},
+        {"qid": "Q16", "literal_set": 0, "literals": LIT, "outcome": "error", "reason": "execution failed"},
+        {"qid": "QB13", "literal_set": 0, "literals": LIT, "outcome": "match", "reason": "", "rule": "any_n"}]}
+    ans = {("Q38", 0, "os"): _ans(good), ("Q38", 0, "ch"): _ans(other),
+           ("QB13", 0, "os"): _ans(good), ("QB13", 0, "ch"): _ans(other)}
     new, changes = rederive(val, ans, catalog.load())
-    assert [c["qid"] for c in changes] == ["QB14"] and changes[0]["new"] == "match"
-    assert new["summary"]["QB14"]["scored"] and new["summary"]["QA9"]["outcome"] == "error"
+    assert [c["qid"] for c in changes] == ["Q38"] and changes[0]["new"] == "match"
+    assert new["summary"]["Q38"]["scored"] and new["summary"]["Q16"]["outcome"] == "error"
     assert new["entries"][1]["rederived"] is False                  # no archived answers: verdict kept
+    # a source id of a run before D-104 that the catalog no longer has keeps its verdict
+    assert new["entries"][3]["rederived"] is False and new["entries"][3]["outcome"] == "match"
+    assert "D-104" in new["entries"][3]["rederive_note"]
 
 
 def test_val12_plan_and_the_campaign_answer_rows(tmp_path):
@@ -74,7 +79,7 @@ def test_val12_plan_and_the_campaign_answer_rows(tmp_path):
     plan, _ = load_plan(os.path.join(catalog.REPO_ROOT, "plans", "m-core-q-val12.yaml"))
     steps = build_steps(plan, Selection.from_args(round_index=2, reuse_load=True))
     assert [s.key for s in steps] == ["r2-TC-VAL-02"] and steps[0].units() == ["r2-TC-VAL-02-both"]
-    assert plan.tests[0].params["literal_sets"] == 12 and len(steps[0].queries) == 27
+    assert plan.tests[0].params["literal_sets"] == 12 and len(steps[0].queries) == 20
     d = tmp_path / "rx-val12" / "r2-TC-VAL-02-both"
     (d / "a1").mkdir(parents=True)
     (d / "manifest.json").write_text(json.dumps({"attempts": [{"attempt": 1, "status": "done"}]}))

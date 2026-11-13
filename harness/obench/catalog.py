@@ -3,6 +3,10 @@
 
 Nothing here knows which queries exist: every list comes from the catalog files, so adding or changing a query is a
 catalog edit only.
+
+Categories (D-104): every query has one complexity level (1-9) and one or more use cases. Reports score each level
+(levels partition the queries) and each use case (use cases overlap: a query counts in every use case it serves).
+Category keys are `lvl<n>` and the use-case keys of the catalog (`sre`, `apm`, ...).
 """
 from __future__ import annotations
 
@@ -24,9 +28,6 @@ LANG_KEY = {v: k for k, v in TEXT_KEYS.items()}
 @dataclass
 class Query:
     id: str
-    suite: str                       # S | A | L | Q (first letter of the id)
-    persona: str
-    signal: str
     title: str
     window: str
     params: list
@@ -35,13 +36,21 @@ class Query:
     macros: dict = field(default_factory=dict)
     meta: dict = field(default_factory=dict)  # every other catalog field, kept for the report
     source_file: str = ""
+    level: int = 0                   # complexity level 1-9 (catalog `levels`); 0 for a plan-local extra query
+    use_cases: list = field(default_factory=list)   # use-case keys (catalog `use_cases`)
+    data: str = ""                   # layout read: logs | spans | qlogs | logs+spans
 
     def text(self, system: str, lang: str) -> str | None:
         return self.texts.get((system, lang))
 
     @property
-    def group(self) -> str:
-        return self.meta.get("group", "")
+    def extra(self) -> bool:
+        """A plan-local query (limits, freshness markers, capability probes): never part of `all` or a category."""
+        return self.source_file.startswith("plan:")
+
+    @property
+    def categories(self) -> list:
+        return (["lvl%d" % self.level] if self.level else []) + list(self.use_cases)
 
 
 @dataclass
@@ -54,10 +63,34 @@ class Catalog:
     sweep: dict
     hash: str
     files: list
+    levels: dict = field(default_factory=dict)      # level number -> name
+    use_case_names: dict = field(default_factory=dict)  # use-case key -> name
+    aliases: dict = field(default_factory=dict)     # source or covered query id (S1, QA3, T1-06, ...) -> query id
+    sources: dict = field(default_factory=dict)     # source query id -> the query that runs its text
 
-    def ids(self, suite: str | None = None) -> list:
-        # plan-local extra queries (suite X) are never part of "all"
-        return [q for q, v in self.queries.items() if (v.suite != "X" if suite is None else v.suite == suite)]
+    def ids(self) -> list:
+        """Every catalog query, in catalog order; plan-local extra queries are never part of "all"."""
+        return [q for q, v in self.queries.items() if not v.extra]
+
+    # ---- categories (D-104)
+    def category_keys(self) -> list:
+        """Every category key in report order: the levels, then the use cases."""
+        return ["lvl%d" % n for n in sorted(self.levels)] + list(self.use_case_names)
+
+    def category_label(self, key: str) -> str:
+        if key.startswith("lvl") and key[3:].isdigit() and int(key[3:]) in self.levels:
+            return "Level %s: %s" % (key[3:], self.levels[int(key[3:])])
+        return self.use_case_names.get(key, key)
+
+    def categories_of(self, qid: str) -> list:
+        """Category keys of a query id. A source id of an archived run (S1, QB8, ...) takes the categories of the
+        query that runs its text (`source`); an id the catalog only covers (S9, QA1, ...) ran other work, so it has
+        none, nor has an id the catalog does not know."""
+        q = self.queries.get(qid) or self.queries.get(self.sources.get(qid, ""))
+        return q.categories if q is not None else []
+
+    def in_category(self, ids, key: str) -> list:
+        return [q for q in ids if key in self.categories_of(q)]
 
     def get(self, qid: str) -> Query:
         try:
@@ -66,8 +99,8 @@ class Catalog:
             raise KeyError("query %r is not in the catalog" % qid) from None
 
     def resolve(self, spec, query_sets: dict | None = None, timed: bool = False) -> list:
-        """Expand a query selector: 'all', a suite letter ('suite:Q'), a named set ('set:aa20'), a mix
-        ('mix:M-SRE'), a group ('group:dashboard'), an id, or a list of any of these. Order is preserved, no duplicates.
+        """Expand a query selector: 'all', a data layout ('data:qlogs'), a category ('cat:lvl6', 'cat:dash'), a named
+        set ('set:aa20'), a mix ('mix:M-SRE'), an id, or a list of any of these. Order is preserved, no duplicates.
         timed=True drops queries marked `unsupported` (TC-CAP-01) on either engine, so timed tests compare the same
         query set on both."""
         out = self._resolve(spec, query_sets)
@@ -101,8 +134,11 @@ class Catalog:
             it = str(it)
             if it == "all":
                 ids = self.ids()
-            elif it.startswith("suite:"):
-                ids = self.ids(it.split(":", 1)[1])
+            elif it.startswith("data:"):
+                d = it.split(":", 1)[1]
+                ids = [q for q in self.ids() if self.queries[q].data == d]
+            elif it.startswith("cat:"):
+                ids = self.in_category(self.ids(), it.split(":", 1)[1])
             elif it.startswith("set:"):
                 name = it.split(":", 1)[1]
                 if not query_sets or name not in query_sets:
@@ -110,9 +146,6 @@ class Catalog:
                 ids = self._resolve(query_sets[name], query_sets)
             elif it.startswith("mix:"):
                 ids = list(self.mixes[it.split(":", 1)[1]]["weights"])
-            elif it.startswith("group:"):
-                g = it.split(":", 1)[1]
-                ids = [q for q, v in self.queries.items() if v.group == g]
             else:
                 self.get(it)
                 ids = [it]
@@ -138,6 +171,7 @@ def load(catalog_dir: str | None = None) -> Catalog:
         raise FileNotFoundError("no catalog files in %s" % d)
     queries = {}
     params = mixes_doc = None
+    levels, use_cases, aliases, sources = {}, {}, {}, {}
     for path in files:
         base = os.path.basename(path)
         with open(path, encoding="utf-8") as f:
@@ -149,6 +183,8 @@ def load(catalog_dir: str | None = None) -> Catalog:
             mixes_doc = doc
             continue
         macros = doc.get("macros") or {}
+        levels.update({int(k): v for k, v in (doc.get("levels") or {}).items()})
+        use_cases.update(doc.get("use_cases") or {})
         for q in doc.get("queries") or []:
             qid = q["id"]
             if qid in queries:
@@ -157,17 +193,35 @@ def load(catalog_dir: str | None = None) -> Catalog:
             for key, sl in TEXT_KEYS.items():
                 if q.get(key):
                     texts[sl] = q[key]
-            known = {"id", "title", "window", "params", "equivalence"} | set(TEXT_KEYS)
+            known = {"id", "title", "window", "params", "equivalence", "level", "use_cases", "data"} | set(TEXT_KEYS)
+            bad = [u for u in q.get("use_cases") or [] if u not in use_cases]
+            if not q.get("level") or not q.get("use_cases") or bad:
+                raise ValueError("query %s in %s needs a level and known use cases (%s)" % (qid, base, bad))
             queries[qid] = Query(
-                id=qid, suite=qid[0], persona=doc.get("persona", ""), signal=doc.get("signal", ""),
-                title=q.get("title", ""), window=str(q.get("window", "")), params=list(q.get("params") or []),
+                id=qid, title=q.get("title", ""), window=str(q.get("window", "")), params=list(q.get("params") or []),
                 texts=texts, equivalence=dict(q.get("equivalence") or {}), macros=dict(macros),
-                meta={k: v for k, v in q.items() if k not in known} | ({"suite_file": base}),
-                source_file=base)
+                meta={k: v for k, v in q.items() if k not in known}, source_file=base, level=int(q["level"]),
+                use_cases=list(q["use_cases"]), data=str(q.get("data", "")))
+            for a in [q.get("source")] + list(q.get("covers") or []):
+                if a:
+                    aliases[a] = qid
+            if q.get("source"):
+                sources[q["source"]] = qid
     if params is None or mixes_doc is None:
         raise FileNotFoundError("params.yaml and mixes.yaml are required in %s" % d)
     cat = Catalog(queries=queries, params=params, mixes=mixes_doc.get("mixes") or {},
                   dashboards=mixes_doc.get("dashboards") or {}, alerts=mixes_doc.get("alerts") or {},
-                  sweep=mixes_doc.get("sweep") or {}, hash=_hash_files(files), files=files)
+                  sweep=mixes_doc.get("sweep") or {}, hash=_hash_files(files), files=files, levels=levels,
+                  use_case_names=use_cases, aliases=aliases, sources=sources)
     cat.drop_unsupported()
     return cat
+
+
+_DEFAULT = {}
+
+
+def default() -> Catalog:
+    """The repository catalog, loaded once (report modules that only need categories and titles)."""
+    if "cat" not in _DEFAULT:
+        _DEFAULT["cat"] = load()
+    return _DEFAULT["cat"]

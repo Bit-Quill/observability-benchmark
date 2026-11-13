@@ -1,14 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-# M-core, suite Q (D-78): the reduced tier M round. Suite Q (27 queries) on the OS-OPT qlogs index and the ClickHouse
-# logs table, plus the throughput tests on the same queries (mix M-Q), under the D-77 rule (every throughput test
+# M-core, OTel set (D-78, D-104): the reduced tier M round. The 20 queries of the unified set that run or cover a query
+# of the OTel logs query set v1.2 (set otel20: 9 on the OS-OPT qlogs index, 11 on the logs index; ClickHouse serves
+# both from its logs table), plus the throughput tests on the same queries (mix M-Q), under the D-77 rule (every throughput test
 # ramps until each system saturates, or the unit fails). The full plan stays defined in plans/headline-T0.yaml and
 # plans/throughput.yaml; this plan runs because the environment's time is limited.
 # D-99: TC-ING-01 and TC-STO-01 score the logs target on both systems (OS-OPT obench-logs, 51 fields, against the
-# ClickHouse logs table); qlogs (and D-100 qlogs_tpl) still load on OS-OPT for suite Q and are reported, not scored.
-# Suite Q scope: the 25 timed queries (QA11, QB11 are not supported on OS-OPT) use 15-minute windows ending 0 to
-# 165 min before the dataset end, so together they read the last 3 h of the 7 days (about 1.45% of the log rows at
-# tier M); D-94 moves each execution's window up to 15 min earlier. This plan has no TC-WIN-01 (wider windows).
-# Not run here: the spans target and every test that reads it or the logs suites (S, A, L), TC-SCL-01, TC-AA-01,
+# ClickHouse logs table); qlogs (and D-100 qlogs_tpl) still load on OS-OPT for the qlogs queries and are reported,
+# not scored. Scope: 18 of the 20 queries are timed (Q23, Q34 are not supported on OS-OPT); the qlogs queries use
+# 15-minute windows near the dataset end, the logs queries their own windows (15 min to 7 days). This plan has no
+# TC-WIN-01 (wider windows).
+# Not run here: the spans target and every test that reads it, the other unified queries, TC-SCL-01, TC-AA-01,
 # TC-SER-03, TC-CON-01..03, TC-MIX-01, TC-FRS-01, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SOAK-01, TC-LIM-01,
 # and TC-CON-05 (three ingest levels on M-Q are about 2.5 h a round with the ramp, over the 1 h allowed here).
 # D-98: TC-VAL-02 runs right after TC-VAL-01, as in the full plan, so a query that fails G-20 is left out of the
@@ -17,9 +18,9 @@ schema: obench-plan/1
 extends: headline-T0.yaml
 name: m-core-q
 query_sets:
-  q27: [QA1, QA2, QA3, QA4, QA5, QA6, QA7, QA8, QA9, QA10, QA11, QA12, QB1, QB2, QB3, QB4, QB5, QB6, QB7, QB8, QB9,
-        QB10, QB11, QB12, QB13, QB14, QB15]
-  qcal: [QA1, QA3, QA6]
+  # D-104: every unified query whose `source` or `covers` is an OTel-set query (QA*, QB*); none reads spans
+  otel20: [Q2, Q3, Q7, Q8, Q10, Q11, Q13, Q15, Q16, Q20, Q23, Q24, Q26, Q28, Q31, Q32, Q33, Q34, Q37, Q38]
+  qcal: [Q16, Q3, Q7]
 keep_tests: [TC-ENV-01, TC-ENV-02, TC-ENV-03, TC-ENV-04, TC-CAL-01, COMPAT, TC-ING-01, TC-STO-01, TC-VAL-01,
              TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, SAT-PROBE, TC-CON-04, TC-CAP-01]
 test_overrides:
@@ -27,14 +28,14 @@ test_overrides:
   TC-ING-01: {params: {targets: {os: [logs, qlogs, qlogs_tpl], ch: [logs]}, scored_targets: [logs]}}
   TC-STO-01: {params: {targets: {os: [logs, qlogs, qlogs_tpl], ch: [logs]}}}
   # G-17 data invariants read the spans table, which this plan does not load
-  TC-VAL-01: {queries: set:q27, params: {invariants: false}}
-  TC-VAL-02: {queries: set:q27}
-  TC-SER-02: {queries: set:q27}
-  TC-SER-01: {queries: set:q27}
-  TC-SER-04: {queries: set:q27}
-  # the probe's light query: QA1 (log count in a 15-minute window) on qlogs / the CH logs table; S1 needs the logs index
-  SAT-PROBE: {queries: [QA1], params: {query: QA1}}
-  TC-CAP-01: {queries: set:q27, params: {probes: []}}
+  TC-VAL-01: {queries: set:otel20, params: {invariants: false}}
+  TC-VAL-02: {queries: set:otel20}
+  TC-SER-02: {queries: set:otel20}
+  TC-SER-01: {queries: set:otel20}
+  TC-SER-04: {queries: set:otel20}
+  # the probe's light query, as in the full plan: Q7 (errors by service over 1 h, logs index on both)
+  SAT-PROBE: {queries: [Q7], params: {query: Q7}}
+  TC-CAP-01: {queries: set:otel20, params: {probes: []}}
   # D-95 (replaces D-80): the M-Q sweep is scored at the mix's planned 2 s target and brackets 1, 5 and 10 s;
   # TC-HOLD-01 holds at the scored knee against 2 s, TC-PEAK-01 starts at its first saturated step
 tests:
