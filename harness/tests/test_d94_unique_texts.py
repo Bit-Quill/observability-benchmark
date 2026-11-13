@@ -66,7 +66,7 @@ def test_same_text_on_both_systems_for_the_same_execution():
     rc = render.RenderContext(cat.params, render.Pools(cat.params["pools"], fake.make_pools(cat.params)),
                               {"os_logs": "l", "os_spans": "s", "os_qlogs": "q", "os_qlogs_tpl": "qt",
                                "clickhouse_database": "d"}, ranks=query_ranks(cat))
-    q = cat.get("S9")
+    q = cat.get("Q9")
     a = render.literals(q, 1, 3, "hot", rc, block="TC-SER-01")
     b = render.literals(q, 1, 3, "hot", rc, block="TC-SER-01")
     assert a == b and a["t0"] in render.render(q, "os", "ppl", a) and a["t0"] in render.render(q, "ch", "chsql", a)

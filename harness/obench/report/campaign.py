@@ -6,9 +6,9 @@
 --post: the rounds' throughput post-plan runs (D-80 reruns), shown in their own section.
 --secondary: the rounds' secondary M-MIX runs (D-84, <round run>-mm10), shown beside TC-CON-03's primary result.
 
-Per stack: suite and overall geomean ratios OS-OPT/CH (with each run's 95% CI), ingest rows/s per system and the
-sweep knees. Across stacks: the geometric mean of the per-stack ratios and the between-stack spread (max/min of the
-per-stack ratios), per suite and per query. The rehearsal (a full-size round that is not scored) is shown in its own,
+Per stack: category (level and use case, D-104) and overall geomean ratios OS-OPT/CH (with each run's 95% CI),
+ingest rows/s per system and the sweep knees. Across stacks: the geometric mean of the per-stack ratios and the
+between-stack spread (max/min of the per-stack ratios), per category and per query. The rehearsal (a full-size round that is not scored) is shown in its own,
 labelled section and never enters the across-stack numbers. Each run's own report is built first when missing.
 Every test that ran (obench.report.campaign_tests): per round and merged, each name opening its explanation; each
 round's own report copied next to this one and linked; the superseded throughput attempts; validity gates per unit;
@@ -21,6 +21,7 @@ import math
 import os
 from html import escape
 
+from . import categories as CATS
 from . import chlayout, charts, panel, viz
 from .campaign_tests import QLAYOUT_NOTE
 from .html import CSS, table
@@ -57,7 +58,12 @@ def run_summary(path: str) -> dict:
             rec = json.load(open(os.path.join(path, name)))
     env = m.env or {}
     camp = env.get("campaign") or {}
-    return {"path": path, "run_id": m.id, "rounds": m.rounds("TC-SER-01"), "suites": rep.get("suites") or {},
+    cats = rep.get("categories")
+    if cats is None:   # a report.json written before D-104: categories from its per-query results
+        pq = rep.get("per_query") or {}   # report.json keeps no bootstrap replicates: geomeans without a CI
+        cats = CATS.scores(lambda ids: {"geomean": _geo([(pq[q] or {}).get("ratio") for q in ids]), "n": len(ids)},
+                           [q for q in pq if (pq[q] or {}).get("ratio")])
+    return {"path": path, "run_id": m.id, "rounds": m.rounds("TC-SER-01"), "categories": cats or {},
             "overall": rep.get("overall"), "per_query": rep.get("per_query") or {}, "sweeps": rep.get("sweeps"),
             "invalid_units": rep.get("invalid_units"), "ingest": ing, "record": rec or camp,
             "stack": env.get("deploy_run_id") or env.get("run_id"), "ch_layout_previous": chlayout.previous(m.lock),
@@ -65,11 +71,10 @@ def run_summary(path: str) -> dict:
 
 
 def merge(runs: list) -> dict:
-    suites = sorted({su for r in runs for su in r["suites"]})
-    out = {"suites": {}, "overall": None, "queries": {}, "ingest": {}}
-    for su in suites:
-        v = [r["suites"].get(su, {}).get("geomean") for r in runs]
-        out["suites"][su] = {"geomean": _geo(v), "spread": _spread(v), "per_stack": v}
+    out = {"categories": {}, "overall": None, "queries": {}, "ingest": {}}
+    for k in CATS.ordered({k for r in runs for k in (r.get("categories") or {})}):
+        v = [(r.get("categories") or {}).get(k, {}).get("geomean") for r in runs]
+        out["categories"][k] = {"geomean": _geo(v), "spread": _spread(v), "per_stack": v}
     ov = [(r["overall"] or {}).get("geomean") for r in runs]
     out["overall"] = {"geomean": _geo(ov), "spread": _spread(ov), "per_stack": ov}
     qids = sorted({q for r in runs for q in r["per_query"]})
@@ -382,14 +387,18 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     secs.append(("stacks", "Scored rounds, one stack each", '<p class="note">Ratio above 1: CH lower latency. '
                  'Each row is one T0 round on its own fresh stack; "code tree" is the client code each round ran '
                  '(rounds that started after a change run the later tree, D-85).</p>' + table(head, _stack_rows(runs))))
-    srows = [["<!--x:suite:%s=%s-->" % (su, su), _f(v["geomean"]), _f(v["spread"]), ", ".join(_f(x) for x in v["per_stack"])]
-             for su, v in mg["suites"].items()]
+    def crows(ks):
+        return [["<!--x:cat:%s=%s-->" % (k, CATS.label(k)), _f(v["geomean"]), _f(v["spread"]),
+                 ", ".join(_f(x) for x in v["per_stack"])] for k, v in mg["categories"].items() if k in ks]
     o = mg["overall"]
-    srows.append(["all", _f(o["geomean"]), _f(o["spread"]), ", ".join(_f(x) for x in o["per_stack"])])
-    secs.append(("across", "Latency across rounds", '<p class="note">OS-OPT/CH hot latency ratio per suite: the '
-                 'geometric mean of the per-round (one stack each) suite ratios; above 1: CH lower latency. Spread = '
-                 'largest / smallest per-round ratio (1.00 = identical rounds).</p>' + QLAYOUT_NOTE
-                 + viz.suites(runs, mg) + table(["suite", "OS-OPT/CH geomean", "between-round spread", "per round"], srows)
+    lrows = crows(CATS.levels()) + [["all", _f(o["geomean"]), _f(o["spread"]), ", ".join(_f(x) for x in o["per_stack"])]]
+    urows = crows(CATS.use_cases())
+    chead = ["OS-OPT/CH geomean", "between-round spread", "per round"]
+    secs.append(("across", "Latency across rounds", '<p class="note">OS-OPT/CH hot latency ratio per category: the '
+                 'geometric mean of the per-round (one stack each) category ratios; above 1: CH lower latency. Spread = '
+                 'largest / smallest per-round ratio (1.00 = identical rounds). %s</p>' % CATS.NOTE + QLAYOUT_NOTE
+                 + viz.categories(runs, mg) + "<h3>By level</h3>" + table(["level"] + chead, lrows)
+                 + "<h3>By use case</h3>" + table(["use case"] + chead, urows)
                  + "<h3>Ingest</h3>" + ('<p class="note">CH: %s.</p>' % escape(chlayout.load_label()) if any(
                      r.get("ch_layout_previous") for r in runs) else "") + table(["system", "mean rows/s", "spread", "per round"], [
                      [s, _f(v["mean"], 0), _f(v["spread"]), ", ".join(_f(x, 0) for x in v["per_stack"])]
@@ -399,11 +408,12 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     qrows = [['<span id="qrow-%s">%s</span>' % (q, q) + ((' <span class="note">(CH: %s)</span>' % escape(
         chlayout.label(q))) if prev and chlayout.label(q) else "") + readings_html.empty_mark({"readings": rd}, q), _ratio_cell(v["geomean"]), _f(v["spread"]), v["n"],
               ", ".join(_f(x) for x in v["per_stack"])] for q, v in mg["queries"].items()]
-    secs.append(("queries", "Latency per query", '<p class="note">Suites: %s. OS-OPT/CH ratio of the hot medians per '
-                 'query; above 1: CH lower latency (the coloured edge of a ratio cell marks the system with the lower '
+    secs.append(("queries", "Latency per query", '<p class="note">Levels: %s. OS-OPT/CH ratio of the hot medians per '
+                 'query, by level; above 1: CH lower latency (the coloured edge of a ratio cell marks the system with the lower '
                  'latency). Each query id opens its texts on both systems, its latency per round and its answer '
                  'check. Click a column heading to sort.</p>' % ", ".join(
-                     "<!--x:suite:%s=%s-->" % (su, su) for su in mg["suites"]) + viz.ratios(mg["queries"], campaign_tests._qkey)
+                     "<!--x:cat:%s=%s-->" % (k, CATS.short(k)) for k in mg["categories"] if k.startswith("lvl"))
+                 + viz.ratios(mg["queries"], campaign_tests._qkey)
                  + '<div class="sortable">' + table(["query", "OS-OPT/CH geomean", "between-round spread", "rounds",
                                                      "per round"], qrows) + "</div>"))
     secs += ct["head"]
@@ -411,7 +421,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
         secs.append(("throughput", "Throughput: TC-CON-04 knee, hold and peak (D-80 reruns)",
                      ('<p class="note">Rerun on each round\'s loaded data with the knee target below; the round\'s '
                       'earlier attempts are kept, labelled superseded.</p>') + QLAYOUT_NOTE.replace(
-                         "Suite Q (QA*, QB*)", "The M-Q mix (suite Q queries)") + "<!--wshift-->" + table(
+                         "The qlogs queries", "The qlogs queries of the M-Q mix") + "<!--wshift-->" + table(
                          ["run", "round", "system", "unit status", "knee target p99 ms", "knee req/s", "knee step",
                           "first saturated", "saturation", "2 s secondary (not scored)", "hold", "peak req/s (OK)",
                           "peak stop"],
@@ -491,7 +501,7 @@ def readings_doc(run_paths: list, val_paths: list, current: list, repeat_cache: 
     from .campaign_tests import rounded
     rd = {"headline": readings.headline(run_paths, val_paths), "empty": readings.empty_answers(run_paths),
           "knees": readings.knees(current), "timeouts": readings.timeouts(current),
-          "qscope": readings.suite_q_scope(list(run_paths) + list(val_paths), current),
+          "qscope": readings.qlogs_scope(list(run_paths) + list(val_paths), current),
           "comparable": readings.comparable(current), "future": readings.future(current),
           "window_shift": readings.window_shift(current, repeat_cache)}
     q = rd.get("qscope") or {}
@@ -518,7 +528,7 @@ def add_readings(secs: list, ex) -> None:
 
 
 def finish_readings(body: str, ex) -> str:
-    """Suite Q scope beside every suite Q layout note; the open-loop window note beside the TC-CON-04 knees; the "not
+    """qlogs scope beside every qlogs layout note; the open-loop window note beside the TC-CON-04 knees; the "not
     comparable" callout at the ingest and storage results when the two systems' scored targets differ."""
     from . import readings_html as RH
     body = body.replace("<!--qscope-->", RH.qscope_note(ex))

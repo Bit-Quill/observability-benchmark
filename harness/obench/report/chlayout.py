@@ -50,10 +50,28 @@ def previous(lock: dict | None) -> bool:
     return not ((lock or {}).get("ch_schema") or {}).get("text_index")
 
 
+def _source(qid: str) -> str:
+    """The id PREVIOUS names: the query id itself (archived runs), or the source query a unified-set query runs
+    (D-104); a query that only covers a source ran another text, so it is not relabelled."""
+    if qid in PREVIOUS:
+        return qid
+    try:
+        from .. import catalog
+        q = catalog.default().queries.get(qid)
+    except Exception:  # noqa: BLE001  no catalog: archived ids only
+        return qid
+    return str((q.meta.get("source") if q is not None else "") or qid)
+
+
+def previous_predicate(qid: str) -> str | None:
+    return PREVIOUS.get(_source(qid))
+
+
 def label(qid: str) -> str | None:
-    if qid not in PREVIOUS:
+    src = _source(qid)
+    if src not in PREVIOUS:
         return None
-    return "%s, %s" % (TRACE_LABEL if qid == "S6" else FULLTEXT_LABEL, DECISION)
+    return "%s, %s" % (TRACE_LABEL if src == "S6" else FULLTEXT_LABEL, DECISION)
 
 
 def load_label() -> str:

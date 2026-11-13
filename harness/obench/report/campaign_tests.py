@@ -199,8 +199,8 @@ def sec_serial(us, rounds, data):
                     + ["geomean p50 ms", "spread p50", "errors"], rows))
 
 
-QLAYOUT_NOTE = ('<p class="note">Suite Q (QA*, QB*) runs on unequal layouts: OS-OPT on the query set\'s own mapping '
-                '(no index sort, no low_cardinality), CH on the sorted otel_logs table it uses for every suite '
+QLAYOUT_NOTE = ('<p class="note">The qlogs queries run on unequal layouts: OS-OPT on the OTel set\'s own mapping '
+                '(no index sort, no low_cardinality), CH on the sorted otel_logs table it uses for every logs query '
                 '(<!--x:layout:Q=why the layouts differ-->).</p><!--qscope-->')
 
 
@@ -701,8 +701,8 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
             body = sec_generic(tid, us, rr, data)
         if tid != "TC-SER-01" and any("M-Q" in json.dumps(u.get("params") or {}, default=str) or "TC-CON-04" in (
                 (u.get("params") or {}).get("of") or []) for u in us):
-            body = QLAYOUT_NOTE.replace("Suite Q (QA*, QB*)", "The M-Q mix (suite Q queries)" if all(
-                (u.get("params") or {}).get("mix") == "M-Q" for u in us) else "Its M-Q part (suite Q queries)") + body
+            body = QLAYOUT_NOTE.replace("The qlogs queries", "The qlogs queries of the M-Q mix" if all(
+                (u.get("params") or {}).get("mix") == "M-Q" for u in us) else "The qlogs queries of its M-Q part") + body
         miss = [r for r in rounds if r not in rr]
         blocks.append((tid, '<h4 class="tst" id="test-%s">%s: %s</h4><!--xb:%s-->%s%s' % (
             escape(tid), _tlink(tid), escape(title), escape(tid), ('<p class="note">Not run in round %s (plan: %s).</p>' % (
@@ -937,9 +937,11 @@ def grouped(blocks) -> str:
         if mine:
             out.append('<h3 class="grp" id="grp-%s"><!--x:grp:%s=%s--></h3>' % (g, g, escape(titles.get(g, "Other tests")))
                        + "".join(mine))
-    return ('<p class="note xgroups">Groups: %s; query suites: %s; %s.</p>' % (
+    from . import categories as CATS
+    return ('<p class="note xgroups">Groups: %s; query levels: %s; use cases: %s; %s.</p>' % (
         ", ".join("<!--x:grp:%s=%s-->" % (g, escape(titles[g])) for g in order if g in titles and g != "mixes"),
-        ", ".join("<!--x:suite:%s=%s-->" % (s, s) for s in ("S", "A", "L", "Q")),
+        ", ".join("<!--x:cat:%s=%s-->" % (s, s[3:]) for s in CATS.levels()),
+        ", ".join("<!--x:cat:%s=%s-->" % (s, escape(CATS.label(s))) for s in CATS.use_cases()),
         "<!--x:grp:mixes=query mixes-->") + "".join(out))
 
 

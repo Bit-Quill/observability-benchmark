@@ -6,10 +6,10 @@ from __future__ import annotations
 from html import escape
 
 from .. import stats
+from . import categories as CATS
 
 SEC = "|"
-SUITE_NAMES = {"S": "suite S", "A": "suite A", "L": "suite L", "Q": "suite Q"}
-EMPTY_WHY = {
+EMPTY_WHY = {   # archived runs (source ids before D-104)
     "A7": "no error log joins a root span with a route in any window",
     "A9": "every root span of the pooled routes has a duration of 0 ns",
     "S10": "the pooled pod has no logs in the window (pods live hours; the pool is the top pods by 7-day volume)",
@@ -57,7 +57,7 @@ def headline_card(ex) -> str:
     n = len(sec.get("per_round") or [])
     return ('<div class="gc"><div class="gl">Hot latency, second reading</div><div class="gv">%s</div>'
             '<div class="gd">OS-OPT/CH, all queries: %s; per round %s. Published (every timed execution): %s. '
-            '<a href="#readings">Both readings per suite</a>.</div></div>') % (
+            '<a href="#readings">Both readings per category</a>.</div></div>') % (
         ex.better(_p("headline", "merged", "second", "overall"), None, "p50_ms"), escape(sec["label"]),
         ", ".join(ex.v(_p("headline", "merged", "second", "per_round", i)) for i in range(n)),
         ex.v(_p("headline", "merged", "published", "overall")))
@@ -101,18 +101,19 @@ def headline_section(ex) -> str:
     if "model" in m:
         cols.append(("model", "CH-only model"))
     emp = emp if emp.get("flagged") else {}
-    head = ["suite"] + [c[1] for c in cols] + (["published, without the empty-answer queries"] if emp.get(
+    head = ["category"] + [c[1] for c in cols] + (["published, without the empty-answer queries"] if emp.get(
         "without") else [])
     rows = []
-    for su in ("S", "A", "L", "Q", "all"):
-        r = ["<!--x:suite:%s=%s-->" % (su, su) if su != "all" else "all"]
+    for su in CATS.keys() + ["all"]:
+        r = ["<!--x:cat:%s=%s-->" % (su, CATS.label(su)) if su != "all" else "all"]
         ok = False
         for k, _ in cols:
-            p = _p("headline", "merged", k, "overall") if su == "all" else _p("headline", "merged", k, "suites", su)
+            p = _p("headline", "merged", k, "overall") if su == "all" else _p("headline", "merged", k, "categories", su)
             r.append(ex.v(p))
             ok = ok or r[-1] != "-"
         if emp.get("without"):
-            r.append(ex.v(_p("empty", "without", "overall") if su == "all" else _p("empty", "without", "suites", su)))
+            r.append(ex.v(_p("empty", "without", "overall") if su == "all" else _p("empty", "without", "categories",
+                                                                                     su)))
         if ok:
             rows.append(r)
     sec = m.get("second") or {}
@@ -317,17 +318,18 @@ def caveats(ex) -> list:
             out.append('<p><b>%s not comparable.</b> The systems scored different targets (OS-OPT %s, CH %s).</p>' % (
                 tid, escape(", ".join(c["targets"].get("os") or [])), escape(", ".join(c["targets"].get("ch") or []))))
     if (r.get("qscope") or {}).get("t1"):
-        out.append('<p><b>Suite Q scope.</b> The timed suite Q queries read the last %s h (%s%% of the rows).</p>' % (
-            ex.v(_p("qscope", "hours")), ex.v(_p("qscope", "share_pct"))))
+        out.append('<p><b>qlogs scope.</b> The timed queries on the OTel v1.2 layout read the last %s h%s.</p>' % (
+            ex.v(_p("qscope", "hours")), (" (%s%% of the rows)" % ex.v(_p("qscope", "share_pct")))
+            if (r.get("qscope") or {}).get("rows") else ""))
     return out
 
 
-# --------------------------------------------------------------------------------------------- suite Q scope
+# --------------------------------------------------------------------------------------------- qlogs scope
 def qscope_note(ex) -> str:
     q = (ex.doc.get("readings") or {}).get("qscope") or {}
     if not q.get("t1"):
         return ""
-    return ('<p class="note qscope">Suite Q scope: the timed suite Q queries read the last %s h of the data (%s to %s, '
+    return ('<p class="note qscope">qlogs scope: the timed queries on the OTel v1.2 layout read the last %s h of the data (%s to %s, '
             '%s windows of 15 min)%s.%s</p>' % (
                 ex.v(_p("qscope", "hours")), escape(q["t0"]), escape(q["t1"]), ex.v(_p("qscope", "windows")),
                 (": %s rows, %s%% of %s" % (ex.v(_p("qscope", "rows")), ex.v(_p("qscope", "share_pct")),
@@ -369,8 +371,8 @@ def future_section(ex) -> str:
             for r, v in sorted(rr.items()):
                 ing.append([tid, r] + [ex.v(_p("future", "TC-SER-05", "qlogs_tpl", tid, r, k), k, unit=True)
                                        for k in ("rows", "rows_per_s", "bytes_per_row", "ratio_vs_parquet")])
-        out.append('<h3 id="ser05">Suite Q on the OS-OPT template layout (TC-SER-05, addendum, not '
-                   'scored)</h3><p class="note">OS-OPT serves suite Q from obench-qlogs-tpl, the qlogs mapping with the '
+        out.append('<h3 id="ser05">The qlogs queries on the OS-OPT template layout (TC-SER-05, addendum, not '
+                   'scored)</h3><p class="note">OS-OPT serves the qlogs queries from obench-qlogs-tpl, the qlogs mapping with the '
                    'AWS template\'s index settings; hot p50 per query beside OS-OPT on obench-qlogs (TC-SER-01) and CH '
                    '(TC-SER-01). Geomean OS-OPT template / CH: %s (OS-OPT qlogs / CH: %s).</p>' % (
                        ex.v(_p("future", "TC-SER-05", "ratio_tpl_ch")), ex.v(_p("future", "TC-SER-05", "ratio_os_ch")))

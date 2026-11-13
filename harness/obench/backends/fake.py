@@ -127,16 +127,39 @@ def _shape(q):
     return rule, keys, metrics, count
 
 
+BASE_COLS = ["row_id", "@timestamp", "body", "resource.attributes.k8s.pod.name"]
+
+
+def _fetch_cols(q):
+    """Columns of a row-fetch answer: the base columns, the rule's sort key and its `columns` (D-104)."""
+    eq = q.equivalence or {}
+    out = list(BASE_COLS)
+    for c in [eq.get("key")] + list(eq.get("columns") or []):
+        if c and c not in out:
+            out.append(c)
+    return out
+
+
 def _universe(q, lk, n_hint=100):
     """Shared row universe for row-fetch rules: rows (row_id, ts, body, sortkey) that satisfy the query's predicate."""
     r = _rng(q.id, lk, "universe")
     m = r.randint(n_hint, n_hint * 2)
     base = 1767225600000
+    extra = [c for c in _fetch_cols(q) if c not in BASE_COLS]
     rows = []
     for k in range(m):
         rid = r.randint(0, 10**9)
-        rows.append({"row_id": rid, "@timestamp": base + r.randint(0, 900000), "body": "body %08d %s" % (rid, q.id),
-                     "resource.attributes.k8s.pod.name": "pod-%03d" % (k % max(3, m // 3))})
+        ts = base + r.randint(0, 900000)
+        row = {"row_id": rid, "@timestamp": ts, "body": "body %08d %s" % (rid, q.id),
+               "resource.attributes.k8s.pod.name": "pod-%03d" % (k % max(3, m // 3))}
+        for c in extra:   # timestamps and numbers as ints (sorted descending), other fields as text
+            if c in ("timestamp", "ts"):
+                row[c] = ts
+            elif c.endswith("_ns") or c.endswith("number"):
+                row[c] = r.randint(0, 10**6)
+            else:
+                row[c] = "%s-%d" % (c, k % 7)
+        rows.append(row)
     return rows
 
 
@@ -170,7 +193,7 @@ def answer(q, system, purpose, lk, os_size_limit=10000):
                 rows = dd
             noise.shuffle(rows)
             rows = rows[:n]
-        cols = ["row_id", "@timestamp", "body", "resource.attributes.k8s.pod.name"]
+        cols = _fetch_cols(q)
         return cols, [[x[c] for c in cols] for x in rows]
     if rule in ("exact", "float_abs") and not keys:
         ncol = 1 if rule == "exact" else 5
@@ -303,7 +326,7 @@ class FakeBackend:
             return ["n"], [[0]]
         if purpose == "pred":
             uni = _universe(q, lk, min(_n_of(q, size_limit), 200))
-            cols = ["row_id", "@timestamp", "body", "resource.attributes.k8s.pod.name"]
+            cols = _fetch_cols(q)
             ids = set(int(x) for x in re.findall(r"\b\d{1,15}\b", text.rsplit(" IN ", 1)[-1]))
             return cols, [[x[c] for c in cols] for x in uni if x["row_id"] in ids or x["@timestamp"] in ids]
         cols, rows = answer(q, self.system, purpose, lk, size_limit)
@@ -492,7 +515,7 @@ def fake_env(catalog_dir=None, manifest_path=None) -> dict:
     man = manifest_path or os.path.join(root, "samples", "S.manifest.json")
     xs = os.path.join(root, "samples", "xs", "manifest.json")
     return {"kind": "fake", "clock": "virtual", "run_id": None, "account": "000000000000", "region": "us-west-2",
-            "os_size_limit": 200, "clients": [{"name": "cli-a"}, {"name": "cli-b"}],
+            "os_size_limit": 2000, "clients": [{"name": "cli-a"}, {"name": "cli-b"}],
             "datasets": {"S": {"manifest": man, "root": "fake://datasets/S"},
                          "M": {"manifest": man, "root": "fake://datasets/M"},
                          "L": {"manifest": man, "root": "fake://datasets/L"},

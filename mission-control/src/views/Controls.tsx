@@ -106,7 +106,7 @@ export function ControlButtons({ j, cid, ctl, plan }: { j: Doc; cid: string; ctl
               options={((plan?.tiers as string[]) || ["XS", "S"]).map((t) => ({ value: t, label: "tier " + t }))} />
             <Select selectedOption={test ? { value: test, label: test } : null} placeholder="test" onChange={(e) => setTest(e.detail.selectedOption.value!)}
               options={tests.map((t) => ({ value: t, label: t }))} filteringType="auto" />
-            <Input value={query} onChange={(e) => setQuery(e.detail.value)} placeholder="queries (optional, e.g. S1,QA7)" />
+            <Input value={query} onChange={(e) => setQuery(e.detail.value)} placeholder="queries (optional, e.g. Q7,Q11)" />
           </>}
         </SpaceBetween>
       </Modal>

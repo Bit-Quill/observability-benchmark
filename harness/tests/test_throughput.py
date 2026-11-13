@@ -54,7 +54,7 @@ def test_open_loop_in_several_processes(tmp_path):
     ctx = UnitCtx(run=RunDir(str(tmp_path), "x"), plan=plan, cat=cat, env=env, step=st, system="ch", unit="u", ad=ad,
                   clock=clk, rq=Requests())
     be = ctx.backend("ch")
-    items = [Item(t=0.01 * k, qid="S1", lit=dict(t0="2026-01-07 23:00:00", t1="2026-01-08 00:00:00", os_logs="a"),
+    items = [Item(t=0.01 * k, qid="Q7", lit=dict(t0="2026-01-07 23:00:00", t1="2026-01-08 00:00:00", os_logs="a"),
                   step="s", purpose="sweep", i=k) for k in range(90)]
     info = run_open_loop_mp(ctx, be, items, 5.0, 32, 1.0, 3)
     assert info["procs"] == 3 and info["completed"] == 90 and len(ctx.rq.rows) == 90
@@ -124,9 +124,11 @@ def test_throughput_units_run_with_evidence(quick_runs):
     ho, _ = _res(runs, "q1", "r1-TC-HOLD-01-ch")
     h = ho["holds"]["TC-CON-01"]
     assert h["knee_rps"] > 0 and h["steps"][0]["windows"] and h["label"] and "saturation" in h
-    pk, _ = _res(runs, "q1", "r1-TC-PEAK-01-os")
-    p = pk["peaks"]["TC-CON-01"]
-    assert 1 <= len(p["steps"]) <= 2 and p["peak"]["achieved_rps"] > 0 and p["stop"]
+    # the fake draws each query's latency from its id, so which system it saturates first at the quick rates
+    # depends on the catalog ids; each peak unit records its steps and stop, and at least one carries load
+    peaks = [_res(runs, "q1", "r1-TC-PEAK-01-%s" % s)[0]["peaks"]["TC-CON-01"] for s in ("os", "ch")]
+    assert all(1 <= len(p["steps"]) <= 2 and p["stop"] for p in peaks)
+    assert max(p["peak"]["achieved_rps"] for p in peaks) > 0
     sw, _ = _res(runs, "q1", "r1-TC-CON-01-os")
     assert sw["saturation"]["label"] and "stop_reason" in sw and "t0_wall" in sw["steps"][0]
     rd = RunDir(runs, "q1")
