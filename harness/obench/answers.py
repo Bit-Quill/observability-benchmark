@@ -83,8 +83,13 @@ def g13(q, eq, os_res, ch_res, size_limit: int, right: dict | None = None) -> di
         ok = os_res.n_rows == size_limit and ch_res.n_rows == size_limit
         out["reason"] = "" if ok else "the cap query must return exactly the size limit on both engines"
     else:
-        ok = os_res.n_rows < size_limit and ch_res.n_rows < CH_ROW_LIMIT
+        # a query whose head returns `max_rows` rows by design (Q6: newest 1,000 logs, D-104) may reach that count
+        cap_rows = int((getattr(q, "meta", None) or {}).get("max_rows") or 0)
+        ch_ok = ch_res.n_rows <= cap_rows if cap_rows else ch_res.n_rows < CH_ROW_LIMIT
+        ok = os_res.n_rows < size_limit and (os_res.n_rows <= cap_rows if cap_rows else True) and ch_ok
         out["reason"] = "" if ok else "answer at or above the row limit (OS-OPT truncates silently at the size limit)"
+        if cap_rows:
+            out["max_rows"] = cap_rows
     if right is not None:
         out["join_right"] = right
         if right.get("rows") is None or right["rows"] >= right["maxout"]:
@@ -108,7 +113,7 @@ def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_
 
     os_text, ch_text = render.render(q, "os", "ppl", lit), render.render(q, "ch", "chsql", lit)
     ro, rc = run(os_be, os_text, purpose), run(ch_be, ch_text, purpose)
-    entry = {"qid": q.id, "suite": q.suite, "literal_set": i, "literal_key": lk, "rule": eq.get("rule"),
+    entry = {"qid": q.id, "data": q.data, "literal_set": i, "literal_key": lk, "rule": eq.get("rule"),
              "rules": rules.rules_used(eq), "literals": {k: v for k, v in lit.items() if not k.startswith("os_")},
              "os": _side(ro), "ch": _side(rc)}
     answers = {"os": _ans(ro), "ch": _ans(rc)}
@@ -171,7 +176,7 @@ def summarize(entries: list, max_empty: float | None = None) -> dict:
     validation and is not scored."""
     per = {}
     for e in entries:
-        p = per.setdefault(e["qid"], {"qid": e["qid"], "suite": e.get("suite"), "sets": 0, "outcomes": [],
+        p = per.setdefault(e["qid"], {"qid": e["qid"], "data": e.get("data"), "sets": 0, "outcomes": [],
                                       "reasons": [], "g13": "pass", "worst_rel_err": {"os": 0.0, "ch": 0.0},
                                       "empty_sets": 0})
         p["sets"] += 1

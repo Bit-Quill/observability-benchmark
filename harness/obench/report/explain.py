@@ -31,7 +31,7 @@ from html import escape
 
 NAME = {"os": "OS-OPT", "ch": "CH", "both": "both"}
 SEP = "|"
-KIND = {"group": "Group", "suite": "Suite", "test": "Test", "query": "Query", "mix": "Mix", "gate": "Gate",
+KIND = {"group": "Group", "cat": "Category", "test": "Test", "query": "Query", "mix": "Mix", "gate": "Gate",
         "decision": "Decision", "rule": "Rule", "rotation": "Rule", "unit": "Unit"}
 
 CSS = """
@@ -254,7 +254,6 @@ GROUPS = (
      "The weighted query mixes the sweeps, holds and peaks draw their requests from (queries/catalog/mixes.yaml).",
      ()),
 )
-SUITES = ("S", "A", "L", "Q")
 # the sweeps of the headline throughput comparison, in the order the summary lists them
 KNEES = ("TC-CON-01", "TC-CON-02", "TC-CON-03", "TC-CON-04", "TC-CON-03S")
 
@@ -466,19 +465,20 @@ class Explainer:
             for k in todo:
                 done.add(k)
                 html[k] = self.entry(k)
-        order = {"group": 0, "suite": 1, "layout": 1, "test": 2, "query": 3, "mix": 4, "gate": 5, "decision": 6,
+        order = {"group": 0, "cat": 1, "layout": 1, "test": 2, "query": 3, "mix": 4, "gate": 5, "decision": 6,
                  "rule": 7, "rotation": 8, "unit": 9}
         gi = {"grp:" + g[0]: i for i, g in enumerate(GROUPS)}
-        si = {"suite:" + s: i for i, s in enumerate(SUITES)}
+        from . import categories as CATS
+        si = {"cat:" + s: i for i, s in enumerate(CATS.keys())}
         keys = sorted(html, key=lambda k: (order.get(self.kind(k), 10), gi.get(k, si.get(k, 0)), _natural(k)))
-        return ('<p class="note">One entry per id used on this page: test groups, suites, tests, queries, mixes, '
+        return ('<p class="note">One entry per id used on this page: test groups, query categories, tests, queries, mixes, '
                 'gates, decisions, rules and units. Every id on the page opens its entry beside the page; in print '
                 'and without script the id links here. Texts come from the repository at build time; numbers from '
                 'this report\'s %s.</p>' % ("own tables" if self.round else "campaign-report.json")
                 + "".join(html[k] for k in keys))
 
     def kind(self, key):
-        for p in ("group", "suite", "unit"):
+        for p in ("group", "cat", "unit"):
             if key.startswith({"group": "grp"}.get(p, p) + ":"):
                 return p
         if key.startswith("layout:"):
@@ -492,7 +492,7 @@ class Explainer:
             return self.homes[key]
         k = self.kind(key)
         return {"test": "test-" + key, "query": "qrow-" + key, "group": "grp-" + key.split(":", 1)[-1],
-                "suite": "across", "gate": "gates", "decision": "note-" + key, "unit": "validity-matrix",
+                "cat": "across", "gate": "gates", "decision": "note-" + key, "unit": "validity-matrix",
                 "layout": "across",
                 "mix": "mmix" if key == "M-MIX" else "grp-throughput"}.get(k)
 
@@ -514,7 +514,7 @@ class Explainer:
 
     def entry(self, key) -> str:
         k = self.kind(key)
-        fn = {"group": self.e_group, "suite": self.e_suite, "test": self.e_test, "query": self.e_query,
+        fn = {"group": self.e_group, "cat": self.e_cat, "test": self.e_test, "query": self.e_query,
               "mix": self.e_mix, "gate": self.e_gate, "decision": self.e_decision, "rule": self.e_rule,
               "rotation": self.e_rotation, "unit": self.e_unit, "layout": self.e_layout}.get(k)
         return fn(key) if fn else self._wrap(key, escape(key), "unknown id", "")
@@ -591,13 +591,14 @@ class Explainer:
         pt = (self.doc.get("tests") or {}).get("per_test") or {}
         out = []
         if g == "serial":
+            from . import categories as CATS
             out.append("<h4>OS-OPT/CH hot latency ratio (TC-SER-01 medians)</h4>" + _t(
-                ["suite", "geomean", "between-round spread", "per round", ""],
-                [[self.trig("suite:" + su, su) if su != "all" else "all", self.v(p + "|geomean"),
+                ["category", "geomean", "between-round spread", "per round", ""],
+                [[self.trig("cat:" + su, CATS.label(su)) if su != "all" else "all", self.v(p + "|geomean"),
                   self.v(p + "|spread"), ", ".join(self.v(p + "|per_stack|%d" % i) for i in range(len(
                       self._list(p + "|per_stack")))), self.better(p + "|geomean", None, "p50_ms")]
-                 for su, p in [(su, "merged|suites|" + su) for su in sorted((self.doc.get("merged") or {}).get(
-                     "suites") or {})] + [("all", "merged|overall")]], num=(1, 2)))
+                 for su, p in [(su, "merged|categories|" + su) for su in CATS.ordered((self.doc.get("merged") or {}).get(
+                     "categories") or {})] + [("all", "merged|overall")]], num=(1, 2)))
             if pt.get("TC-CAL-01"):
                 b = "tests|per_test|TC-CAL-01|%s|geomean_p50"
                 out.append("<h4>Round-trip floor (TC-CAL-01)</h4>" + _t(
@@ -686,23 +687,25 @@ class Explainer:
             '<p class="note">Queries per $ = the %s knee (M-Q mix, req/s) x 3,600 / the system\'s $/h.</p>'
             % self.trig("TC-CON-04")) if rows else ""
 
-    # ---- suite
-    def e_suite(self, key):
+    # ---- category (D-104)
+    def e_cat(self, key):
+        from . import categories as CATS
         su = key.split(":", 1)[1]
-        qs = [q for q in (self.wa.get("queries") or {}) if q[0] == su]
-        qs.sort(key=_natural)
-        persona = sorted({(self.wa["queries"][q].get("persona") or "") for q in qs})
-        body = "<p>Persona: %s. %d queries.</p>" % (escape(", ".join(persona)), len(qs))
+        qs = sorted((q for q in (self.wa.get("queries") or {}) if su in CATS.of(q)), key=_natural)
+        body = "<p>%s %d queries. %s</p>" % (
+            "Complexity level of the unified query set: each query has exactly one." if su.startswith("lvl") else
+            "Use case of the unified query set: a query can serve several.", len(qs), CATS.NOTE)
         body += _t(["query", "title"], [[self.trig(q), escape(self.wa["queries"][q].get("title") or "")] for q in qs])
-        if su in ((self.doc.get("merged") or {}).get("suites") or {}):
-            p = "merged|suites|%s" % su
+        if su in ((self.doc.get("merged") or {}).get("categories") or {}):
+            p = "merged|categories|%s" % su
             body = ("<h4>Result</h4><dl><dt>OS-OPT/CH hot latency ratio</dt><dd>%s (between-round spread %s; per "
                     "round %s) %s</dd></dl><p class=\"note\">Geomean of the per-query ratios of the TC-SER-01 hot "
                     "medians; above 1: CH lower latency.</p>" % (
                         self.v(p + "|geomean"), self.v(p + "|spread"), ", ".join(
                             self.v(p + "|per_stack|%d" % i) for i in range(len(self._list(p + "|per_stack")))),
                         self.better(p + "|geomean", None, "p50_ms"))) + body
-        return self._wrap(key, "Suite %s" % escape(su), "query suite", body)
+        return self._wrap(key, escape(CATS.label(su)), "query category (%s)" % (
+            "level" if su.startswith("lvl") else "use case"), body)
 
     # ---- test
     def e_test(self, tid):
@@ -1068,7 +1071,7 @@ class Explainer:
         w = (self.wa.get("queries") or {}).get(q) or {}
         facts = dict(w.get("facts") or [])
         ov = ["<dl>"]
-        for lab in ("What it measures", "Persona / file", "Window", "Selectivity", "Parameters", "Answer rule",
+        for lab in ("What it measures", "Level", "Use cases", "Source", "File", "Window", "Selectivity", "Parameters", "Answer rule",
                     "Translation", "Mixes", "Dashboards / alerts", "T0 tests", "Query sets"):
             if facts.get(lab):
                 ov.append("<dt>%s</dt><dd>%s</dd>" % (escape(lab), self.md(facts[lab])))
@@ -1114,8 +1117,9 @@ class Explainer:
                   'different element; both engines get the same sequence.</p>' % self.trig("rotation",
                                                                                           "the rotation rule"))
         res = "" if self.round else self._query_latency(q) + self._query_answers(q)
+        from . import categories as CATS
         return self._wrap(q, "%s: %s" % (escape(q), escape(w.get("title") or "")), "query, %s" % (
-            self.trig("suite:" + q[0], "suite " + q[0]) + (", persona " + escape(w.get("persona") or ""))),
+            ", ".join(self.trig("cat:" + k, CATS.short(k)) for k in CATS.of(q)) or "plan-local"),
             [("Overview", "".join(ov)), ("Texts", "".join(tx)), ("Results", res)])
 
     @staticmethod
@@ -1247,7 +1251,7 @@ class Explainer:
 
     # ---- layout
     def e_layout(self, key):
-        return self._wrap(key, "Suite Q layouts", "test plan sections 3.1 and 3.2", "<p>%s</p>" % self.text(
+        return self._wrap(key, "qlogs layouts", "test plan sections 3.1 and 3.2", "<p>%s</p>" % self.text(
             escape(QLAYOUT_TEXT)))
 
     # ---- rotation
@@ -1291,13 +1295,15 @@ class Explainer:
         hc = RH.headline_card(self)
         if hc:
             cards.append(hc)
-        if mg.get("suites"):
-            rows = [[self.trig("suite:" + su, "suite " + su), self.v("merged|suites|%s|geomean" % su),
-                     self.better("merged|suites|%s|geomean" % su, None, "p50_ms")]
-                    for su in sorted(mg["suites"], key=lambda x: (SUITES.index(x) if x in SUITES else 9, x))]
-            cards.append('<div class="gc"><div class="gl">Hot latency per suite</div>%s<div class="gd">S logs (SRE), '
-                         'A spans (APM), L long range (analyst), Q both targets. Suite Q runs on unequal layouts: '
-                         'OS-OPT on the query set\'s own mapping, CH on its sorted otel_logs table (%s).</div></div>' % (
+        if mg.get("categories"):
+            from . import categories as CATS
+            rows = [[self.trig("cat:" + su, CATS.short(su)), self.v("merged|categories|%s|geomean" % su),
+                     self.better("merged|categories|%s|geomean" % su, None, "p50_ms")]
+                    for su in CATS.ordered(mg["categories"])]
+            cards.append('<div class="gc"><div class="gl">Hot latency per level and use case</div>%s<div class="gd">'
+                         'Levels 1 (filter and count) to 9 (join) partition the queries; use cases overlap. The qlogs '
+                         'queries run on unequal layouts: OS-OPT on the OTel set\'s own mapping, CH on its sorted '
+                         'otel_logs table (%s).</div></div>' % (
                              _t(["", "OS-OPT/CH", "comparison"], rows, num=(1,)),
                              self.trig("layout:Q", "why the layouts differ")))
         if pt.get("TC-ING-01") or pt.get("TC-STO-01"):
@@ -1309,13 +1315,13 @@ class Explainer:
             cards.append('<div class="gc wide"><div class="gl">Throughput: knee per mix at its planned target (highest '
                          'rate whose p99 meets the target)</div>%s<div class="gd">Per round; open-loop rate sweeps. '
                          '"At least X (tool limit)": the in-flight cap, not the system, set the reading (D-93). '
-                         '<a href="#knees">Knees at 1, 2, 5 and 10 s</a>; %s. M-Q (suite Q queries) runs on unequal '
+                         '<a href="#knees">Knees at 1, 2, 5 and 10 s</a>; %s. M-Q (its qlogs queries) runs on unequal '
                          'layouts (%s).</div></div>' % (RH.knee_glance(self), self.trig("grp:throughput",
                                                                                          "Throughput group"),
                                                          self.trig("layout:Q", "why the layouts differ")))
         elif sw:
             cards.append('<div class="gc wide"><div class="gl">Throughput: knee per mix (highest rate whose p99 meets '
-                         'the target)</div>%s<div class="gd">Geomean over rounds; open-loop rate sweeps. %s. M-Q (suite Q '
+                         'the target)</div>%s<div class="gd">Geomean over rounds; open-loop rate sweeps. %s. M-Q (its qlogs '
                          'queries) runs on unequal layouts (%s).</div></div>'
                          % (self._knee_table(), self.trig("grp:throughput", "Throughput group"),
                             self.trig("layout:Q", "why the layouts differ")))
@@ -1353,14 +1359,15 @@ class Explainer:
         return '<div class="glance">%s</div>' % "".join(out)
 
 
-QLAYOUT_TEXT = ("Suite Q does not run on equal layouts. OS-OPT serves it from obench-qlogs, the mapping the suite's "
+QLAYOUT_TEXT = ("The qlogs queries (the queries of the unified set that read the OTel logs query set v1.2 layout, catalog "
+                "data: qlogs) do not run on equal layouts. OS-OPT serves them from obench-qlogs, the mapping that "
                 "query set specifies, as written, plus row_id (D-38): no index sort and no low_cardinality field. CH "
-                "serves it from the same otel_logs table as suites S, A and L: sorted by service and time "
-                "(ORDER BY ServiceName, toDateTime(Timestamp), Timestamp), with LowCardinality columns. Suite Q "
+                "serves them from the same otel_logs table as every other logs query: sorted by service and time "
+                "(ORDER BY ServiceName, toDateTime(Timestamp), Timestamp), with LowCardinality columns. Their "
                 "results therefore compare OS-OPT on the layout the query set specifies with CH on its exporter "
-                "layout, for the serial suite Q queries and for the M-Q mix (TC-CON-04, its hold and peak). Applying "
-                "the AWS template settings (index sort, low_cardinality) to obench-qlogs is a T1 option. Suites S, A "
-                "and L sort by service and time on both sides.")
+                "layout, serially and in the M-Q mix (TC-CON-04, its hold and peak). Applying the AWS template "
+                "settings (index sort, low_cardinality) to obench-qlogs is a T1 option. Every other query sorts by "
+                "service and time on both sides.")
 
 
 HOWTO = ('<details class="howto" id="howto"><summary>How to read this report</summary><dl>'

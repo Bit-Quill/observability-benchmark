@@ -52,9 +52,9 @@ def queries(src: Path, plan_docs: list) -> dict:
             if isinstance(q, dict) and q.get("id"):
                 out[q["id"]] = {k: q.get(k) for k in ("id", "title", "intent", "window", "selectivity", "ppl",
                                                       "opensearch_sql", "clickhouse_sql", "equivalence",
-                                                      "translation", "params")}
-                out[q["id"]].update({"persona": d.get("persona"), "signal": d.get("signal"),
-                                     "file": "queries/catalog/" + Path(f).name})
+                                                      "translation", "params", "level", "use_cases", "data",
+                                                      "source", "covers")}
+                out[q["id"]].update({"file": "queries/catalog/" + Path(f).name})
     for pd in plan_docs:
         for qid, q in (pd.get("extra_queries") or {}).items():
             out.setdefault(qid, dict(q, id=qid, file="plans/" + pd.get("_file", "")))
@@ -123,29 +123,34 @@ D47 = "unsupported on OS-OPT as written (D-47): kept in TC-VAL-01 and listed in 
 
 
 def catalog_ids(src: Path) -> tuple:
-    """(ids in catalog order: files sorted by name, queries in file order; {id: {system: reason}} unsupported)."""
-    ids, uns = [], {}
+    """(ids in catalog order: files sorted by name, queries in file order, as a dict id -> {data, level, use_cases};
+    {id: {system: reason}} unsupported)."""
+    ids, uns = {}, {}
     for f in sorted(glob.glob(str(src / "queries" / "catalog" / "*.yaml"))):
         if Path(f).name in ("params.yaml", "mixes.yaml"):
             continue
         d = yaml.safe_load(open(f)) or {}
         for q in d.get("queries") or []:
             if isinstance(q, dict) and q.get("id"):
-                ids.append(q["id"])
+                ids[q["id"]] = {"data": q.get("data"), "level": q.get("level"), "use_cases": q.get("use_cases") or []}
                 if q.get("unsupported"):
                     uns[q["id"]] = q["unsupported"]
     return ids, uns
 
 
 def resolve(spec, ids, plan_doc, mixes) -> list:
-    """A plan `queries` selector as catalog ids (all, suite:<x>, set:<name>, mix:<name>, explicit ids)."""
+    """A plan `queries` selector as catalog ids (all, data:<layout>, cat:<lvlN|use case>, set:<name>, mix:<name>,
+    explicit ids). ids: catalog_ids()[0]."""
     out = []
     for it in (spec if isinstance(spec, list) else [spec] if spec else []):
         it = str(it)
         if it == "all":
             got = list(ids)
-        elif it.startswith("suite:"):
-            got = [k for k in ids if k[0] == it.split(":", 1)[1]]
+        elif it.startswith("data:"):
+            got = [k for k in ids if (ids[k] or {}).get("data") == it.split(":", 1)[1]]
+        elif it.startswith("cat:"):
+            c = it.split(":", 1)[1]
+            got = [k for k in ids if c == "lvl%s" % (ids[k] or {}).get("level") or c in (ids[k] or {}).get("use_cases", [])]
         elif it.startswith("set:"):
             got = resolve((plan_doc.get("query_sets") or {}).get(it.split(":", 1)[1]), ids, plan_doc, mixes)
         elif it.startswith("mix:"):

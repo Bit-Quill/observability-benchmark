@@ -8,11 +8,11 @@ timestamp_format: "YYYY-MM-DD hh:mm:ss"  # UTC, whole seconds; spans carry nanos
 targets:
   os_logs: "obench-logs-<load>"      # OS-OPT index names of the current load (new names per load)
   os_spans: "obench-spans-<load>"
-  os_qlogs: "obench-qlogs-<load>"    # suite Q layout (schemas/opensearch/obench-qlogs-index.json)
+  os_qlogs: "obench-qlogs-<load>"    # OTel v1.2 layout, queries with data: qlogs (schemas/opensearch/obench-qlogs-index.json)
   clickhouse_database: "obench_<load>" # holds otel_logs, otel_spans (Distributed) and *_local tables
 derived:
-  t0_m5: "t0 - 5m"                    # A7: root spans may start before the log window
-  os_size_limit: "plugins.query.size_limit read from the domain before each unit (10000 by default); QB5 only"
+  t0_m5: "t0 - 5m"                    # Q41: root spans may start before the log window
+  os_size_limit: "plugins.query.size_limit read from the domain before each unit (10000 by default)"
 windows:
   # length: window size; offsets: the window end is dataset_end minus one offset, picked by rotation.
   # shift_max_s (D-94): serial and validation executions move the window end a further 1..shift_max_s seconds earlier
@@ -20,12 +20,14 @@ windows:
   # already run on the load; open-loop requests move theirs the same way by their per-query sequence number (no block),
   # so a text rarely recurs within a step; alert evaluations pin the window end. A 7-day window covers the whole dataset, so
   # its start moves later instead and both ends stay inside the data.
+  10m: {length: 10m, offsets: [0m, 10m, 20m, 30m, 40m, 50m, 60m, 70m, 80m, 90m, 100m, 110m], shift_max_s: 599}
   15m: {length: 15m, offsets: [0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m], shift_max_s: 899}
   1h:  {length: 1h,  offsets: [0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h], shift_max_s: 899}
   6h:  {length: 6h,  offsets: [0h, 6h, 12h, 18h, 24h, 30h, 36h, 42h], shift_max_s: 899}
+  10h: {length: 10h, offsets: [0h, 10h, 20h, 30h, 40h, 50h, 60h, 70h, 80h, 90h, 100h, 110h], shift_max_s: 899}  # Q25 (D-104)
   24h: {length: 24h, offsets: [0d, 1d, 2d, 3d, 4d, 5d], shift_max_s: 899}
   7d:  {length: 7d,  offsets: [0d], shift_max_s: 3600}
-  # D-98: A7 joins error logs to frontend request spans of the same trace; error logs that belong to such traces
+  # D-98: Q41 (A7) joins error logs to frontend request spans of the same trace; error logs that belong to such traces
   # exist only during the scripted incidents (payment error burst 50-35 min, cart bad release 30-26 h before the end)
   1h-inc: {length: 1h, offsets: [0m, 5m, 10m, 15m, 20m, 25m, 26h, 1580m, 1600m, 27h, 28h, 29h], shift_max_s: 299}
 pools:

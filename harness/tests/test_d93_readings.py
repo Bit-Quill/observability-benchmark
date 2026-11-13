@@ -168,7 +168,7 @@ def test_empty_answers_and_ratios_without_them(run):
 
 def test_scope_comparable_and_notes(run, tmp_path):
     units = _units(run)
-    q = readings.suite_q_scope([run], units)
+    q = readings.qlogs_scope([run], units)
     assert (q["t0"], q["t1"], q["hours"], q["rows"], q["windows"]) == (
         "2026-01-07 23:30:00", "2026-01-08 00:00:00", 0.5, 1000, 2)
     c = readings.comparable(units)

@@ -94,7 +94,7 @@ results. When the job shows `done` (its stacks are torn down and verified), run 
 the round jobs deploy, check and prepare their stacks meanwhile and start once the setting is frozen. The full
 scope (`plans/headline-T0.yaml` with the throughput post-plan `plans/throughput.yaml`) takes about 20 h per round.
 
-**Reduced M scope (D-78 to D-81).** The round jobs of `headline-v1.yaml` run `plans/m-core-q.yaml`: suite Q and its
+**Reduced M scope (D-78 to D-81).** The round jobs of `headline-v1.yaml` run `plans/m-core-q.yaml`: the OTel-set queries (D-104) and their
 throughput tests in three rounds in parallel, about 6 h. The keys that control it are in the job entries:
 
 | Key | Effect |

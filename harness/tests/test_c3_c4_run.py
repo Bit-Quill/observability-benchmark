@@ -48,11 +48,11 @@ def test_smoke_unit_contents(smoke_run):
     rd = RunDir(runs, "smoke1")
     val = read_json(os.path.join(rd.attempt_dir("r1-TC-VAL-01-both"), "validation.json"))
     outs = {p["outcome"] for p in val["summary"].values()}
-    assert len(val["summary"]) == 63 and outs <= {"match", "approx"}, [
+    assert len(val["summary"]) == 41 and outs <= {"match", "approx"}, [
         (q, p["outcome"], p["reasons"]) for q, p in val["summary"].items() if p["outcome"] not in ("match", "approx")]
-    assert all(p["scored"] for p in val["summary"].values())      # incl. the cap query QB5 (G-13 exception)
+    assert all(p["scored"] for p in val["summary"].values())      # incl. Q6, whose head returns max_rows (G-13 exception)
     ser = read_json(os.path.join(rd.attempt_dir("r1-TC-SER-01-os"), "result.json"))
-    assert len(ser["queries"]) == 61 and all(len(v["hot"]) >= 3 for v in ser["queries"].values())
+    assert len(ser["queries"]) == 39 and all(len(v["hot"]) >= 3 for v in ser["queries"].values())
     sw = read_json(os.path.join(rd.attempt_dir("r1-TC-CON-01-ch"), "result.json"))
     sr = sw["search"]                   # D-79: the planned climb, then bisection between the last good and first bad step
     nb = sum(1 for x in sw["steps"] if x.get("search") == "bracket")     # D-95 bracket steps
@@ -79,13 +79,17 @@ def test_report_built(smoke_run):
     runs, _ = smoke_run
     p = os.path.join(runs, "smoke1", "report", "index.html")
     html = open(p).read()
-    for a in ('id="queries"', 'id="q-QA7"', 'id="q-S1"', 'id="t-TC-SER-01"', 'id="method"', 'id="appendix"',
-              'id="sweeps"', 'id="validity"', 'id="reruns"', "SYNTHETIC DATA", 'href="#q-A3"'):
+    for a in ('id="queries"', 'id="q-Q11"', 'id="q-Q7"', 'id="t-TC-SER-01"', 'id="method"', 'id="appendix"',
+              'id="sweeps"', 'id="validity"', 'id="reruns"', "SYNTHETIC DATA", 'href="#q-Q4"', "By level", "By use case"):
         assert a in html, a
     s = open(os.path.join(runs, "smoke1", "report", "summary.md")).read()
     assert "Geomean" in s and "SYNTHETIC" in s
     rj = json.load(open(os.path.join(runs, "smoke1", "report", "report.json")))
-    assert len(rj["per_query"]) == 61 and set(rj["suites"]) == {"S", "A", "L", "Q"}
+    assert len(rj["per_query"]) == 39
+    # D-104: every level and every use case is scored; a query counts in each use case it serves
+    assert set(rj["categories"]) == set(catalog.load().category_keys())
+    assert rj["categories"]["lvl9"]["n"] == 2 and rj["categories"]["apm"]["n"] >= rj["categories"]["lvl9"]["n"]
+    assert sum(rj["categories"]["lvl%d" % n]["n"] for n in range(1, 10)) == rj["overall"]["n"]
 
 
 def test_rerun_keeps_old_attempt(smoke_run):
@@ -118,13 +122,13 @@ def test_live_and_watch(smoke_run):
 def test_single_query_run(tmp_path):
     runs = str(tmp_path)
     rc = cli.main(["run", "--plan", SMOKE, "--env", "fake", "--runs", runs, "--run-id", "one", "--only", "TC-SER-01",
-                   "--query", "QA7", "--system", "os", "--no-report"])
+                   "--query", "Q11", "--system", "os", "--no-report"])
     rd = RunDir(runs, "one")
     assert rc == 0 and rd.units() == ["r1-LOAD-os", "r1-TC-SER-01-os"]
     res = read_json(os.path.join(rd.attempt_dir("r1-TC-SER-01-os"), "result.json"))
-    assert list(res["queries"]) == ["QA7"]
+    assert list(res["queries"]) == ["Q11"]
     assert cli.main(["run", "--plan", SMOKE, "--env", "fake", "--runs", runs, "--run-id", "two", "--only",
-                     "TC-SER-01", "--query", "QA7", "--system", "os", "--reuse-load"]) == 0
+                     "TC-SER-01", "--query", "Q11", "--system", "os", "--reuse-load"]) == 0
     assert RunDir(runs, "two").units() == ["r1-TC-SER-01-os"]
     assert os.path.exists(os.path.join(runs, "two", "report", "index.html"))
 
@@ -133,7 +137,7 @@ def test_stop_and_resume(tmp_path):
     runs = str(tmp_path)
     cat = catalog.load()
     plan, _ = cli.load_plan(SMOKE, cat)
-    sel = Selection.from_args(only="TC-ING-01,TC-SER-01,TC-SER-02", query="S1,A1")
+    sel = Selection.from_args(only="TC-ING-01,TC-SER-01,TC-SER-02", query="Q7,Q17")
     res = conductor.run(plan, cat, fake.fake_env(), sel, runs, run_id="stop2", report=False)
     assert res["state"] == "reported"
     with pytest.raises(FileExistsError):
@@ -169,7 +173,7 @@ def test_halts_on_failed_units_and_blocks(tmp_path):
     plan, _ = cli.load_plan(SMOKE, cat)
     env = fake.fake_env()
     env["fake"] = {"identity_fail": ["logs@ch"]}
-    res = conductor.run(plan, cat, env, Selection.from_args(only="TC-ING-01,TC-SER-01", query="S1"), runs,
+    res = conductor.run(plan, cat, env, Selection.from_args(only="TC-ING-01,TC-SER-01", query="Q7"), runs,
                         run_id="blk", report=False)
     assert res["state"] == "blocked_answers"
     env = fake.fake_env()
@@ -178,7 +182,7 @@ def test_halts_on_failed_units_and_blocks(tmp_path):
     assert res["state"] == "compat_blocked"
     env = fake.fake_env()
     env["fake"] = {"qualify_fail": ["G-04"]}
-    res = conductor.run(plan, cat, env, Selection.from_args(only="TC-SER-01,TC-SER-02", query="S1", reuse_load=True),
+    res = conductor.run(plan, cat, env, Selection.from_args(only="TC-SER-01,TC-SER-02", query="Q7", reuse_load=True),
                         runs, run_id="h2", report=False)
     assert res["state"] == "halted" and "failed units" in res["halted"]["reason"]
 
@@ -189,7 +193,7 @@ def test_archive_hook(tmp_path):
     env["archive"] = {"command": "true {run_dir} s3://bucket/runs/{run_id}/"}
     cat = catalog.load()
     plan, _ = cli.load_plan(SMOKE, cat)
-    res = conductor.run(plan, cat, env, Selection.from_args(only="TC-SER-02", query="S1", reuse_load=True), runs,
+    res = conductor.run(plan, cat, env, Selection.from_args(only="TC-SER-02", query="Q7", reuse_load=True), runs,
                         run_id="arc")
     assert res["state"] == "archived"
     chk = read_json(os.path.join(runs, "arc", "ARCHIVE-CHECK.json"))
@@ -204,16 +208,16 @@ def test_validation_detects_mismatch(tmp_path):
     cat = catalog.load()
     plan, _ = cli.load_plan(SMOKE, cat)
     env = fake.fake_env()
-    env["fake"] = {"mismatch": ["S2@os", "QB2@ch"], "fail": {"S9@os": "error"}}
-    res = conductor.run(plan, cat, env, Selection.from_args(only="TC-VAL-01,TC-SER-01", query="S1,S2,S9,QB2"),
+    env["fake"] = {"mismatch": ["Q10@os", "Q3@ch"], "fail": {"Q12@os": "error"}}
+    res = conductor.run(plan, cat, env, Selection.from_args(only="TC-VAL-01,TC-SER-01", query="Q7,Q10,Q12,Q3"),
                         runs, run_id="mm")
     v = read_json(os.path.join(RunDir(runs, "mm").attempt_dir("r1-TC-VAL-01-both"), "validation.json"))
-    assert v["summary"]["S1"]["outcome"] == "match" and v["summary"]["S2"]["outcome"] == "mismatch"
-    assert v["summary"]["QB2"]["outcome"] == "mismatch" and v["summary"]["S9"]["outcome"] == "error"
+    assert v["summary"]["Q7"]["outcome"] == "match" and v["summary"]["Q10"]["outcome"] == "mismatch"
+    assert v["summary"]["Q3"]["outcome"] == "mismatch" and v["summary"]["Q12"]["outcome"] == "error"
     rj = json.load(open(os.path.join(runs, "mm", "report", "report.json")))
-    assert "S2" in rj["per_query"]
+    assert "Q10" in rj["per_query"]
     s = open(os.path.join(runs, "mm", "report", "summary.md")).read()
-    assert "Excluded by the answer gate: S2" in s or "S2" in s.split("Excluded")[1]
+    assert "Excluded by the answer gate: Q10" in s or "Q10" in s.split("Excluded")[1]
 
 
 # --------------------------------------------------------------------------- scheduler
@@ -240,7 +244,7 @@ def test_threaded_open_loop_is_on_time():
     clk = clock.RealClock()
     ctx = _ctx(env, clk)
     be = ctx.backend("ch")
-    items = [Item(t=0.02 * k, qid="S1", lit=dict(t0="2026-01-07 23:00:00", t1="2026-01-08 00:00:00", os_logs="a"),
+    items = [Item(t=0.02 * k, qid="Q7", lit=dict(t0="2026-01-07 23:00:00", t1="2026-01-08 00:00:00", os_logs="a"),
                   step="s") for k in range(50)]
     info = run_open_loop(ctx, be, items, 5.0, 32, 1.1)
     assert info["completed"] == 50 and not info["simulated"]
@@ -254,7 +258,7 @@ def test_simulated_open_loop_queues_when_saturated():
     clk = clock.VirtualClock()
     ctx = _ctx(fake.fake_env(), clk)
     be = ctx.backend("ch")
-    items = [Item(t=0.001 * k, qid="L1", lit=dict(t0="2026-01-01 00:00:00", t1="2026-01-08 00:00:00"), step="s")
+    items = [Item(t=0.001 * k, qid="Q11", lit=dict(t0="2026-01-01 00:00:00", t1="2026-01-08 00:00:00"), step="s")
              for k in range(200)]
     info = run_open_loop(ctx, be, items, 600.0, 4, 1.0)
     assert info["simulated"] and info["completed"] == 200 and max(info["lateness_ms"]) > 100

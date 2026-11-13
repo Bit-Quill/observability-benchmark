@@ -132,19 +132,19 @@ def rc():
 def test_open_loop_builder_never_repeats_a_window_within_a_step(rc):
     cat, r = rc
     ctx = SimpleNamespace(cat=cat, round=1)
-    items = common.poisson_items(ctx, {"QB1": 1.0}, 100.0, 4.0, 0.0, r, "s1", 7)
+    items = common.poisson_items(ctx, {"Q16": 1.0}, 100.0, 4.0, 0.0, r, "s1", 7)
     assert len(items) >= 200
     wins = [(it.lit["t0"], it.lit["t1"]) for it in items[:200]]
     assert len(set(wins)) == 200
     assert all(isinstance(it.shift_s, int) and it.shift_s >= 1 for it in items)
     # the same seed gives the same sequence (both engines)
-    again = common.poisson_items(ctx, {"QB1": 1.0}, 100.0, 4.0, 0.0, r, "s1", 7)
+    again = common.poisson_items(ctx, {"Q16": 1.0}, 100.0, 4.0, 0.0, r, "s1", 7)
     assert [(a.lit, a.shift_s) for a in again] == [(b.lit, b.shift_s) for b in items]
 
 
 def test_shift_index_moves_the_end_and_keeps_the_grid_offset(rc):
     cat, r = rc
-    q = cat.get("QB1")
+    q = cat.get("Q16")
     offs = [render.parse_duration(o) for o in cat.params["windows"][q.window]["offsets"]]
     for n in (0, 5, 12, 13, 200):
         lit = render.literals(q, 1, n, "sweep", r, shift_index=n)
@@ -174,7 +174,7 @@ def test_dashboard_builder_never_repeats_a_window_within_a_step(rc):
 
 def test_alert_evaluation_keeps_its_pinned_window(rc):
     cat, r = rc
-    q = cat.get("QB1")
+    q = cat.get("Q16")
     t1 = r.dataset_end - 3600 + 17
     a = render.literals(q, 1, 4, "sweep", r, window="15m", t1_epoch=t1)
     b = render.literals(q, 1, 4, "sweep", r, window="15m", t1_epoch=t1, shift_index=4)

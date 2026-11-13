@@ -141,7 +141,8 @@ def test_explain_from_the_repository():
     assert t["code"]["path"] == "harness/obench/drivers/serial.py" and t["code"]["line"]
     assert t["plans"]["smoke-S"]["tier"] == "S"
     assert "TC-SCL-02" not in d["tests"]
-    assert d["queries"]["S1"]["clickhouse_sql"] and d["queries"]["S1"]["ppl"]
+    assert d["queries"]["Q7"]["clickhouse_sql"] and d["queries"]["Q7"]["ppl"]
+    assert d["queries"]["Q7"]["level"] == 2 and d["queries"]["Q7"]["source"] == "S1"
     assert any(k.startswith("schemas/clickhouse/") for k in d["schemas"])
 
 
@@ -183,8 +184,8 @@ def test_campaign_plan_comes_first_with_query_coverage(tmp_path):
     t = cp["tests"]["TC-SER-01"]
     assert cp["name"] == "quick" and cp["tier"] == "XS" and cp["budget_factor"] == 3
     assert t["params"]["budget_s"] == {"XS": 40, "S": 60} and t["defaults"]["max_iter"] == 2
-    assert set(t["excluded"]) == {"QA11", "QB11"} and "D-47" in t["excluded"]["QA11"]
-    assert len(t["queries_run"]) == len(t["queries_planned"]) - 2 and "QA11" not in t["queries_run"]
+    assert set(t["excluded"]) == {"Q23", "Q34"} and "D-47" in t["excluded"]["Q23"]
+    assert len(t["queries_run"]) == len(t["queries_planned"]) - 2 and "Q23" not in t["queries_run"]
     v = cp["tests"].get("TC-VAL-01")
     assert v is None or not v["excluded"]                  # validation keeps every query
     assert cp["tests"]["TC-SER-03"]["quick_na"] == "needs G-16"

@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""G-18 suite Q source: every suite Q PPL text equals its pinned text (source query set v1.2 after the three
-documented substitutions), checked by SHA-256 against queries/catalog/logs-q.sha256, and uses no placeholder other
-than ${os_qlogs}, ${t0} and ${t1}.
+"""G-18 qlogs source: every query on the OTel v1.2 layout (catalog `data: qlogs`) runs its pinned PPL text, the
+text the unified query set gives (the v1.2 text after the three documented substitutions, with the set's revisions),
+checked by SHA-256 against queries/catalog/qlogs.sha256, and uses no placeholder other than ${os_qlogs}, ${t0} and
+${t1}.
 
     python -m obench.qualify.g18 --write     # pin the current texts (only when the source version changes)
 """
@@ -17,15 +18,15 @@ import yaml
 
 from ..env import REPO
 
-CAT = REPO / "queries" / "catalog" / "logs-q.yaml"
-PIN = REPO / "queries" / "catalog" / "logs-q.sha256"
+CAT = REPO / "queries" / "catalog" / "queries.yaml"
+PIN = REPO / "queries" / "catalog" / "qlogs.sha256"
 ALLOWED = {"os_qlogs", "t0", "t1"}
 PH = re.compile(r"\$\{([A-Za-z0-9_]+)\}")
 
 
 def _texts() -> dict:
     doc = yaml.safe_load(CAT.read_text())
-    return {q["id"]: q["ppl"].strip() for q in doc["queries"] if q.get("ppl")}
+    return {q["id"]: q["ppl"].strip() for q in doc["queries"] if q.get("ppl") and q.get("data") == "qlogs"}
 
 
 def digest(text: str) -> str:

@@ -101,7 +101,7 @@ def test_threaded_open_loop_sizes_the_backend_pool(monkeypatch):
     monkeypatch.setattr(common, "_prepare", prep)
     be = SimpleNamespace(size_pool=lambda n: sized.append(n))
     ctx = SimpleNamespace(clock=RealClock(), live=None)
-    items = [common.Item(t=k * 0.005, qid="S1", lit=None, purpose="sweep", i=k) for k in range(5)]
+    items = [common.Item(t=k * 0.005, qid="Q7", lit=None, purpose="sweep", i=k) for k in range(5)]
     common._threaded(ctx, be, items, 5.0, 96, 0.1, [], None)
     assert sized == [96]
 
@@ -152,7 +152,7 @@ def test_requests_record_whether_they_opened_a_connection(server, tmp_path):
     assert fresh.ok and fresh.new_conn is True
     rq = Requests("cli-a")
     for k, r in enumerate((first, second)):
-        rq.add(r, qid="S1", query_id="S1:sweep:%d" % k, purpose="sweep", i=k, step="s1", t_sched_ns=r.t_start_ns)
+        rq.add(r, qid="Q7", query_id="Q7:sweep:%d" % k, purpose="sweep", i=k, step="s1", t_sched_ns=r.t_start_ns)
     p = rq.write(str(tmp_path / "requests.parquet"))
     rows = pq.read_table(p).to_pylist()
     assert [r["new_conn"] for r in rows] == [True, False]
@@ -162,7 +162,7 @@ def test_requests_record_whether_they_opened_a_connection(server, tmp_path):
 
 def test_records_from_another_process_without_telemetry_still_merge(tmp_path):
     rq = Requests()
-    rq.extend([{"query_id": "a", "qid": "S1", "purpose": "sweep", "iter": 0, "t_start_ns": 1, "t_end_ns": 2,
+    rq.extend([{"query_id": "a", "qid": "Q7", "purpose": "sweep", "iter": 0, "t_start_ns": 1, "t_end_ns": 2,
                 "latency_ms": 0.0, "status": "ok"}])
     rows = pq.read_table(rq.write(str(tmp_path / "r.parquet"))).to_pylist()
     assert rows[0]["new_conn"] is None and rows[0]["connect_ms"] is None
@@ -215,7 +215,7 @@ def test_measured_step_readings_and_summary(tmp_path):
     for k in range(200):
         r = Result(status="ok", t_start_ns=k * 10, t_end_ns=k * 10 + 5)
         r.new_conn, r.connect_ms = (k < 10), (2.0 + k * 0.1 if k < 10 else None)
-        rq.add(r, qid="S1", query_id="S1:sweep:%d" % k, purpose="warmup" if k < 5 else "sweep", i=k, step="s1",
+        rq.add(r, qid="Q7", query_id="Q7:sweep:%d" % k, purpose="warmup" if k < 5 else "sweep", i=k, step="s1",
                t_sched_ns=k * 10)
     rq.write(os.path.join(ad, "requests.parquet"))
     assert connstats.has_telemetry(ad)
@@ -349,4 +349,4 @@ def test_suite_q_layout_note_links_its_explanation():
     html = ex.linkify(ct.QLAYOUT_NOTE)
     assert 'href="#ex-layout-Q"' in html
     app = ex.appendix()
-    assert "Suite Q layouts" in app and "obench-qlogs" in app and "low_cardinality" in app
+    assert "qlogs layouts" in app and "obench-qlogs" in app and "low_cardinality" in app

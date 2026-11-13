@@ -9,16 +9,16 @@ from __future__ import annotations
 
 from html import escape
 
+from . import categories as CATS
 from . import charts as C
 
 NAME = C.NAME
 SYS = ("os", "ch")
-SUITES = (("S", "suite S (spans)"), ("A", "suite A (APM)"), ("L", "suite L (logs)"), ("Q", "suite Q"))
-
-
-def suite_of(q: str) -> str:
-    """The catalog's suite of a query id: its first letter (obench.catalog)."""
-    return q[:1]
+def _by_level(qids):
+    """[(level key, title, [ids])] in level order (D-104); ids the catalog does not categorise go under 'other'."""
+    out = [(k, CATS.label(k), [q for q in qids if CATS.level_of(q) == k]) for k in CATS.levels()]
+    rest = [q for q in qids if CATS.level_of(q) is None]
+    return [x for x in out if x[2]] + ([("other", "other queries", rest)] if rest else [])
 
 
 def _r(x):
@@ -39,10 +39,10 @@ def _sys_legend(rounds=None):
 
 # ------------------------------------------------------------------------------------------------ serial
 def serial(js: dict, rounds: list, qkey) -> str:
-    """TC-SER-01: per query p50 (marker) with p90 and p99 ticks, OS-OPT and CH, every round, by suite (log axis)."""
+    """TC-SER-01: per query p50 (marker) with p90 and p99 ticks, OS-OPT and CH, every round, by level (log axis)."""
     out = []
-    for su, title in SUITES:
-        qs = sorted((q for q in js if suite_of(q) == su), key=qkey)
+    for su, title, members in _by_level(list(js)):
+        qs = sorted(members, key=qkey)
         rows = []
         for q in qs:
             for s in SYS:
@@ -62,9 +62,9 @@ def serial(js: dict, rounds: list, qkey) -> str:
 def first_run(js: dict, rounds: list, qkey) -> str:
     """TC-SER-02: the single first execution per query and system, each round (log axis)."""
     out = []
-    for su, title in SUITES:
+    for su, title, members in _by_level(list(js)):
         rows = []
-        for q in sorted((q for q in js if suite_of(q) == su), key=qkey):
+        for q in sorted(members, key=qkey):
             for s in SYS:
                 d = ((js[q].get(s) or {}).get("rounds") or {})
                 for i, r in enumerate(_sorted_rounds(d)):
@@ -78,11 +78,11 @@ def first_run(js: dict, rounds: list, qkey) -> str:
 
 
 def ratios(mq: dict, qkey) -> str:
-    """Per query OS-OPT/CH: each round's ratio and the geometric mean over rounds, a line at 1, by suite."""
+    """Per query OS-OPT/CH: each round's ratio and the geometric mean over rounds, a line at 1, by level."""
     out = []
-    for su, title in SUITES:
+    for su, title, members in _by_level(list(mq)):
         rows = []
-        for q in sorted((q for q in mq if suite_of(q) == su), key=qkey):
+        for q in sorted(members, key=qkey):
             v = mq[q]
             rows.append({"label": q, "k": "ratio/%s" % q, "per": [{"r": i + 1, "v": x} for i, x in
                                                                    enumerate(v.get("per_stack") or [])],
@@ -96,20 +96,22 @@ def ratios(mq: dict, qkey) -> str:
     return "".join(out)
 
 
-def suites(runs: list, mg: dict) -> str:
-    """Suite and overall geomean ratios: each round's value with its 95% CI, and the geomean over rounds."""
+def categories(runs: list, mg: dict) -> str:
+    """Category (D-104) and overall geomean ratios: each round's value with its 95% CI, and the geomean over rounds.
+    Levels first, then use cases."""
     rows = []
-    for su in list(mg["suites"]) + ["all"]:
+    for su in list(mg["categories"]) + ["all"]:
         per = []
         for i, r in enumerate(runs):
-            v = (r["overall"] or {}) if su == "all" else (r["suites"].get(su) or {})
+            v = (r["overall"] or {}) if su == "all" else ((r.get("categories") or {}).get(su) or {})
             per.append({"r": i + 1, "v": v.get("geomean"), "lo": v.get("lo"), "hi": v.get("hi")})
-        m = mg["overall"] if su == "all" else mg["suites"][su]
-        rows.append({"label": "overall" if su == "all" else "suite %s" % su, "k": "suite/%s" % su, "per": per,
+        m = mg["overall"] if su == "all" else mg["categories"][su]
+        rows.append({"label": "overall" if su == "all" else CATS.short(su), "k": "cat/%s" % su, "per": per,
                      "merged": m.get("geomean"), "merged_label": "geomean over rounds"})
-    svg = C.ratio_rows("suites", rows, "suite geomean OS-OPT / CH", ref_note="1 = equal")
-    return C.wrap(svg, "Geometric-mean OS-OPT / CH ratio per suite: each round with its 95% confidence interval "
-                       "(whisker), and the geometric mean over rounds (log scale).",
+    svg = C.ratio_rows("categories", rows, "category geomean OS-OPT / CH", ref_note="1 = equal")
+    return C.wrap(svg, "Geometric-mean OS-OPT / CH ratio per level and per use case: each round with its 95% "
+                       "confidence interval (whisker), and the geometric mean over rounds (log scale). "
+                       + CATS.NOTE,
                   C.legend([("neu", True, "one round (whisker: 95% CI)"), ("neu", False, "geomean over rounds")])) \
         if svg else ""
 

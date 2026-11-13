@@ -18,8 +18,8 @@ NAMES = {"os_logs": "obench-logs-r1", "os_spans": "obench-spans-r1", "os_qlogs":
 
 def test_every_query_renders_on_every_engine():
     params, qs = load_catalog()
-    assert len(qs) == 63 and len({q["id"] for q in qs}) == 63
-    assert {q["suite"] for q in qs} == {"S", "A", "L", "Q"}
+    assert len(qs) == 41 and len({q["id"] for q in qs}) == 41
+    assert {q["level"] for q in qs} == set(range(1, 10)) and all(q["use_cases"] for q in qs)
     for q in qs:
         vals = {**literals(params, POOLS, q), **NAMES}
         for key in ("ppl", "clickhouse_sql", "opensearch_sql"):
@@ -32,10 +32,10 @@ def test_every_query_renders_on_every_engine():
 
 def test_window_literals():
     params, qs = load_catalog()
-    q = next(q for q in qs if q["id"] == "S1")
+    q = next(q for q in qs if q["id"] == "Q7")         # 1 h window
     vals = literals(params, POOLS, q)
     assert vals["t1"] == "2026-01-08 00:00:00" and vals["t0"] == "2026-01-07 23:00:00"
-    q = next(q for q in qs if q["id"] == "QA1")
+    q = next(q for q in qs if q["id"] == "Q16")        # 15 min window
     assert literals(params, POOLS, q, i=1)["t1"] == "2026-01-07 23:45:00"
 
 
@@ -50,14 +50,13 @@ def test_mark_catalog(tmp_path):
     cat = tmp_path / "catalog"
     shutil.copytree(REPO / "queries" / "catalog", cat)
     cmp = tmp_path / "compare.json"
-    cmp.write_text('[{"id": "S1", "verified": true}, {"id": "QA1", "verified": false}]')
+    cmp.write_text('[{"id": "Q7", "verified": true}, {"id": "Q16", "verified": false}]')
     ch = mark_catalog(str(cmp), cat)
-    assert ch == {"S1": "verified", "QA1": "provisional"}
-    s = (cat / "sre-logs.yaml").read_text()
-    blk = s[s.index("- id: S1"):s.index("- id: S2")]
+    assert ch == {"Q7": "verified", "Q16": "provisional"}
+    s = (cat / "queries.yaml").read_text()
+    blk = s[s.index("- id: Q7\n"):s.index("- id: Q8\n")]
     assert re.search(r"\n    params: \[window\]\n    translation: verified\n", blk)
-    q = (cat / "logs-q.yaml").read_text()
-    blk = q[q.index("- id: QA1"):q.index("- id: QA2")]
+    blk = s[s.index("- id: Q16\n"):s.index("- id: Q17\n")]
     assert "translation: provisional" in blk and "translation: verified" not in blk
     import yaml
     for f in cat.glob("*.yaml"):

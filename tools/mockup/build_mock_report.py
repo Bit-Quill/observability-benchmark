@@ -90,12 +90,12 @@ overflow:auto;z-index:10;background:var(--panel);border-left:2px solid var(--bor
 
 def load_catalog():
     qs = []
-    for f in ("sre-logs.yaml", "apm-spans.yaml", "analyst.yaml", "logs-q.yaml"):
+    for f in ("queries.yaml",):
         d = yaml.safe_load(open(os.path.join(ROOT, "queries", "catalog", f)))
         for q in d["queries"]:
-            for k, v in (d.get("macros") or {}).items():  # suite Q: expand shared ClickHouse fragments for display
+            for k, v in (d.get("macros") or {}).items():  # expand shared ClickHouse fragments for display
                 q["clickhouse_sql"] = q["clickhouse_sql"].replace("${%s}" % k, v)
-            q["persona"] = d["persona"] + (" (suite Q, %s)" % q["group"] if d.get("suite") == "Q" else "")
+            q["persona"] = "level %d; %s" % (q["level"], ", ".join(d["use_cases"][u] for u in q["use_cases"]))
             qs.append(q)
     mixes = yaml.safe_load(open(os.path.join(ROOT, "queries", "catalog", "mixes.yaml")))["mixes"]
     return qs, mixes
