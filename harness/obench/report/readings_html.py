@@ -169,18 +169,19 @@ def _kcell(ex, mix, s, r, t) -> str:
     k = ((rec.get(r) or {}).get("targets") or {}).get(t)
     if not k:
         return "-"
+    note = "" if rec[r]["scored"] else " (not scored)"
     if k.get("knee_rps") is None:
-        return "no step met"
+        return "no step met" + note
     v = ex.v(_p("knees", mix, "systems", s, r, "targets", t, "knee_rps"))
     kind = k.get("kind")
     if kind == stats.TOOL_LIMIT:
-        return "at least %s (tool limit)" % v
+        return "at least %s (tool limit)" % v + note
     if kind == "highest":
-        return "&gt;= %s (highest step run)" % v
+        return "&gt;= %s (highest step run)" % v + note
     if kind == "gap":
         return "between %s and %s (the next step run)" % (v, ex.v(_p("knees", mix, "systems", s, r, "targets", t,
-                                                                       "next_rps")))
-    return v
+                                                                       "next_rps"))) + note
+    return v + note
 
 
 def _rounds(ex, mix, s):

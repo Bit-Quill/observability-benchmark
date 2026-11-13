@@ -168,6 +168,12 @@ def _by(units, test):
     return [u for u in units if u["test"] == test]
 
 
+def _scored_rounds(us, system) -> set:
+    """The rounds whose unit of this system enters the merged values and the cost: it ended as done, after any
+    offline re-derivation of its verdict. Invalid, failed and skipped units are shown per round, not merged."""
+    return {u["round"] for u in us if u["system"] == system and u["status"] == "done"}
+
+
 def _round_cols(rounds):
     return ["round %d" % r for r in rounds]
 
@@ -185,7 +191,8 @@ def sec_serial(us, rounds, data):
     rows, js = [], {}
     for (q, s) in sorted(per, key=lambda k: (_qkey(k[0]), k[1])):
         d = per[(q, s)]
-        p50 = [d[r]["p50"] for r in rounds if r in d]
+        ok = _scored_rounds(us, s)
+        p50 = [d[r]["p50"] for r in rounds if r in d and r in ok]
         js.setdefault(q, {})[s] = {"rounds": {str(r): d[r] for r in d}, "geomean_p50": geo(p50),
                                    "spread_p50": spread(p50)}
         rows.append([q, NAME.get(s, s)] + ["%s / %s / %s" % (_f(d[r]["p50"]), _f(d[r]["p90"]), _p99(d[r]))
@@ -217,7 +224,8 @@ def sec_first(us, rounds, data):
     rows, js = [], {}
     for (q, s) in sorted(per, key=lambda k: (_qkey(k[0]), k[1])):
         d = per[(q, s)]
-        ms = [d[r].get("ms") for r in rounds if r in d]
+        ok = _scored_rounds(us, s)
+        ms = [d[r].get("ms") for r in rounds if r in d and r in ok]
         js.setdefault(q, {})[s] = {"rounds": {str(r): d[r].get("ms") for r in d}, "geomean_ms": geo(ms),
                                    "spread": spread(ms)}
         rows.append([q, NAME.get(s, s)] + [(_f(d[r].get("ms")) if d[r].get("status", "ok") == "ok" else
@@ -235,7 +243,8 @@ def sec_ingest(us, rounds, data):
         d = {u["round"]: u["result"] for u in us if u["system"] == s}
         if not d:
             continue
-        rates = [d[r].get("rows_per_s") for r in rounds if r in d]
+        ok = _scored_rounds(us, s)
+        rates = [d[r].get("rows_per_s") for r in rounds if r in d and r in ok]
         js[s] = {"rounds": {str(r): {**{k: d[r].get(k) for k in ("rows", "seconds", "rows_per_s",
                                                                  "all_targets_rows_per_s")},
                                      **({"groups": d[r]["groups"]} if d[r].get("groups") else {})} for r in d},
@@ -285,7 +294,8 @@ def sec_storage(us, rounds, data):
             per.setdefault((u["system"], t), {})[u["round"]] = v or {}
     rows, js = [], {}
     for (s, t), d in sorted(per.items()):
-        bpr = [d[r].get("bytes_per_row") for r in rounds if r in d]
+        ok = _scored_rounds(us, s)
+        bpr = [d[r].get("bytes_per_row") for r in rounds if r in d and r in ok]
         js["%s/%s" % (s, t)] = {"rounds": {str(r): {"gb": _gb(d[r].get("bytes")), "bytes_per_row":
                                                     d[r].get("bytes_per_row"), "ratio_vs_parquet":
                                                     d[r].get("ratio_vs_parquet")} for r in d},
@@ -303,7 +313,9 @@ def sec_probe(us, rounds, data):
         d = {u["round"]: u for u in us if u["system"] == s}
         if not d:
             continue
-        rate = [((d[r]["result"] or {}).get("reading") or {}).get("max_rate_at_slo") for r in rounds if r in d]
+        ok = _scored_rounds(us, s)
+        rate = [((d[r]["result"] or {}).get("reading") or {}).get("max_rate_at_slo") for r in rounds
+                if r in d and r in ok]
         js[s] = {"rounds": {str(r): {"max_rate_at_slo": ((d[r]["result"] or {}).get("reading") or {}).get(
             "max_rate_at_slo"), "stop_reason": (d[r]["result"] or {}).get("stop_reason"), "status": d[r]["status"],
             "slo_p99_ms": (d[r]["result"] or {}).get("slo_p99_ms"), "steps": viz.sweep_points(d[r]["result"])}
@@ -327,7 +339,8 @@ def sec_cal(us, rounds, data):
         d = {u["round"]: u["result"] for u in us if u["system"] == s}
         if not d:
             continue
-        p50 = [(d[r].get("noop") or {}).get("p50") for r in rounds if r in d]
+        ok = _scored_rounds(us, s)
+        p50 = [(d[r].get("noop") or {}).get("p50") for r in rounds if r in d and r in ok]
         js[s] = {"rounds": {str(r): {k: (d[r].get("noop") or {}).get(k) for k in ("p50", "p90", "p99", "n")} | {
             "agree": d[r].get("agree")} for r in d}, "geomean_p50": geo(p50), "spread": spread(p50)}
         for r in d:
@@ -570,7 +583,8 @@ def sec_sweep(us, rounds, data):
                 1 for x in ds if x.get("drain_capped"))) if ds else "-")
         rows.append(row)
     for s_ in SYS:
-        v = [js.get(s_, {}).get(str(r), {}).get("knee_rps") for r in rounds]
+        ok = _scored_rounds(us, s_)
+        v = [js.get(s_, {}).get(str(r), {}).get("knee_rps") for r in rounds if r in ok]
         if any(x for x in v):
             js.setdefault(s_, {})["merged"] = {"geomean_knee_rps": geo(v), "spread": spread(v)}
             if any(js[s_].get(str(r), {}).get("knee_lower_bound") for r in rounds):
@@ -768,7 +782,7 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
     crows, cost = [], {}
     tput = {}
     for x in current:
-        if x["test"] == "TC-CON-04":
+        if x["test"] == "TC-CON-04" and x["status"] == "done":
             tput[(x["round"], x["system"])] = ((x["result"] or {}).get("reading") or {}).get("max_rate_at_slo")
     for m in mains:
         p = m["prices"] or {}
@@ -779,7 +793,7 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
         h = (_ts(max(en)) - _ts(min(st))) / 3600 if st and en else None
         rate = sum(_num(p.get(k)) or 0 for k in ("os", "ch")) + (_num(p.get("client")) or 0) * m["clients"]
         ing = {s: (next((u["result"].get("rows_per_s") for u in current if u["test"] == "TC-ING-01" and
-                         u["system"] == s and u["main"] == m["id"]), None)) for s in SYS}
+                         u["system"] == s and u["main"] == m["id"] and u["status"] == "done"), None)) for s in SYS}
         c = {"hours": h, "usd_per_h": rate, "usd": h * rate if h else None,
              "sut_usd_per_h": {s: p.get(s) for s in SYS},
              "ingest_usd_per_1b_rows": {s: (p[s] / 3600 * 1e9 / ing[s]) if _num(p.get(s)) and _num(ing[s]) else None
@@ -811,8 +825,9 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
         ("tests", "Every test, per round and merged", '<p class="note">Every test this campaign ran, from the current '
          'attempt of each unit, under its test group. Each block: what the test does, the verdict per round and '
          'system, the key numbers, the chart and the table; the test id or "Details" opens what it does, why, its '
-         'pass rule, how it ran, its readings and its queries. Merged: geometric mean for latencies and rates, mean '
-         'for sizes and ingest; spread = largest / smallest round value (1.00 = identical rounds).</p>'
+         'pass rule, how it ran, its readings and its queries. Merged, over the rounds whose unit ended as done: '
+         'geometric mean for latencies and rates, mean for sizes and ingest; spread = largest / smallest round value '
+         '(1.00 = identical rounds).</p>'
          + grouped(blocks)),
     ]
     conns = connections(current)
@@ -835,7 +850,8 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
         ("cost", "Cost and price-performance", '<p class="note">On-demand list prices from each stack\'s environment '
          'file; hours from the first unit start to the last unit end of the round, its post-plans and validation '
          'run included; $/h = OS-OPT domain + ClickHouse nodes + clients. Ingest $ per 1B rows = system $/h / 3,600 '
-         'x 1e9 / ingest rows/s; queries per $ = the TC-CON-04 knee (req/s) x 3,600 / system $/h.</p>'
+         'x 1e9 / ingest rows/s; queries per $ = the TC-CON-04 knee (req/s) x 3,600 / system $/h; both only from units '
+         'that ended as done.</p>'
          + viz.cost(rounded(cost)) + table(["round", "run", "hours", "$/h", "$"] + ["%s $/h" % NAME[s] for s in SYS]
                  + ["%s ingest $/1B rows" % NAME[s] for s in SYS] + ["%s queries per $ at knee" % NAME[s] for s in SYS],
                  crows)),

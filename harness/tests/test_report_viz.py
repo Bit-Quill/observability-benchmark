@@ -211,7 +211,8 @@ def test_every_chart_point_equals_the_table_data_and_the_source(tmp_path):
     for r, c in doc["tests"]["cost"].items():
         assert m["cost/%s/usd" % r][0] == r4(c["usd"])
         for s in ("os", "ch"):
-            assert m["cost/%s/qpd/%s" % (r, s)][0] == r4(c["queries_per_usd_at_knee"][s])
+            if c["queries_per_usd_at_knee"][s] is not None:      # None: the knee's unit did not end as done
+                assert m["cost/%s/qpd/%s" % (r, s)][0] == r4(c["queries_per_usd_at_knee"][s])
     # the validity matrix = the gates table: every current unit, its verdict
     for u in doc["tests"]["gates"]["units"]:
         assert m["valid/%s/%s/%s" % (u["test"], u["system"], u["round"])][0] == u["status"]

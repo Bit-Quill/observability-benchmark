@@ -642,8 +642,11 @@ class Explainer:
                          "p99_ms", unit=True) if r1 else "-"
             cells = []
             for s in ("os", "ch"):
+                rounds = [v for k, v in (sw[t].get(s) or {}).items() if k != "merged"]
                 if "merged" in (sw[t].get(s) or {}):
                     cells.append(self.v(b % s, "knee_rps", unit=True))
+                elif rounds and not any(v.get("status") == "done" for v in rounds):
+                    cells.append("not scored: no round ended as done")
                 elif s in sw[t]:
                     cells.append('no knee: no rate met the target%s' % (
                         ' (<a href="#mmix">why</a>)' if why_link and t == "TC-CON-03" else ""))
