@@ -272,27 +272,31 @@ seed integer (section 6); numbers are tier M (section 3.4).
 
 | Field (suite Q name) | Signal | Cardinality | Tier M | Read by |
 |---|---|---|---|---|
-| `timestamp` (`@timestamp`) | logs, spans | high | 7-day window ending 2026-01-08 | S, A, L, Q |
-| `service_name` (`resource.attributes.service.name`) | logs, spans | low | 17 log, 19 span services | S, A, L, Q |
-| `severity_number`, `severity_text` (`severityNumber`, `severityText`) | logs | low | 4 numbers, 7 texts | S, A, L, Q |
-| `k8s_pod_name` (`resource.attributes.k8s.pod.name`) | logs, spans | high | 10,142 pods over 7 days, about 558 per 15 min | S, L, Q |
-| `k8s_namespace_name`, `cluster_region`, `logtype`, `http_status` (`attributes.*`) | logs | low | 8 namespaces, 5 regions, 4 log types, 19 statuses | Q |
-| `trace_id` | logs, spans | high | 153,065,115 traces | S, A, L |
-| `span_id`, `parent_span_id` | spans (`span_id` also logs) | high | one per span | S, A, L |
-| `session_id` | logs, spans | high | one per 4 traces | L |
-| `service_version` | logs, spans | low | 2 | A |
-| `span_name`, `span_kind`, `status_code`, `status_message`, `http_route` | spans | low | fixed sets from the seed | A, L |
-| `duration_ns` | spans | high | grows with spans | A, L |
-| `body` | logs | high | grows with logs | S, L, Q |
-| `row_id` | logs, spans | high | unique per row | S, A (tie-breaks), G-03 |
-| from `body` at query time: `logtype=ws:access`, `http_status`, `level`, `LOG_LEVEL`, first word | logs | low | 1, about 19, 5, 5, about 40 | Q |
-| from `body` at query time: `uri`, `true_client_ip` | logs | high | grow with logs and users | Q |
-| from `body` at query time: `user_agent` | logs | low (bounded, about 3,000) | fixed agent pool | Q |
+| `timestamp` (`@timestamp`) | logs, spans | high | 7-day window ending 2026-01-08 | every query |
+| `service_name` (`resource.attributes.service.name`) | logs, spans | low | 17 log, 19 span services | all except Q8, Q15, Q16, Q21, Q23, Q24, Q29, Q32 to Q34 |
+| `severity_number`, `severity_text` (`severityNumber`, `severityText`) | logs | low | 4 numbers, 7 texts | Q2 to Q4, Q6 to Q8, Q10, Q13, Q15, Q20, Q25, Q26, Q30 to Q32, Q37, Q38, Q41 |
+| `k8s_pod_name` (`resource.attributes.k8s.pod.name`) | logs, spans | high | 10,142 pods over 7 days, about 558 per 15 min | Q3, Q6, Q8, Q9, Q16, Q20, Q25, Q31, Q37, Q38 |
+| `k8s_namespace_name`, `cluster_region`, `logtype`, `http_status` (`attributes.*`) | logs | low | 8 namespaces, 5 regions, 4 log types, 19 statuses | Q3, Q6, Q23, Q25, Q31, Q33, Q37, Q38 |
+| `trace_id` | logs, spans | high | 153,065,115 traces | Q2, Q4 to Q6, Q18, Q25, Q40, Q41 |
+| `span_id`, `parent_span_id` | spans (`span_id` also logs) | high | one per span | Q4, Q6, Q25 (`span_id`); Q21 (`parent_span_id`); Q40 (both) |
+| `session_id` | logs, spans | high | one per 4 traces | Q6, Q21, Q25 |
+| `service_version` | logs, spans | low | 2 | Q6, Q12, Q25 |
+| `span_name`, `span_kind`, `status_code`, `http_route` | spans | low | fixed sets from the seed | Q5, Q12, Q14, Q17, Q19, Q22, Q39, Q41 |
+| `duration_ns` | spans | high | grows with spans | Q5, Q14, Q17, Q19, Q22, Q39 |
+| `body` | logs | high | grows with logs | Q2 to Q4, Q6, Q23 to Q38 |
+| `row_id` | logs, spans | high | unique per row | Q3, Q6, Q25, Q31, Q37, Q38 (returned, not sorted on), G-03 |
+| from `body` at query time: `logtype=ws:access`, `http_status`, `level`, `LOG_LEVEL`, first word | logs | low | 1, about 19, 5, 5, about 40 | Q33 (`logtype`, `http_status`), Q23 (`level`), Q34 (`LOG_LEVEL`), Q31, Q32 (first word) |
+| from `body` at query time: `uri`, `true_client_ip` | logs | high | grow with logs and users | Q33 (`uri`, extracted, not used); `true_client_ip`: none |
+| from `body` at query time: `user_agent` | logs | low (bounded, about 3,000) | fixed agent pool | Q33 (extracted, not used) |
 
-Loaded but read by no timed query (storage and ingest only): `observed_timestamp` and `user_id` (high); `trace_flags`,
-`host_name`, `scope_name`, `scope_version`, `trace_state` and `http_status_code` (low); the resource, log and span
-attribute maps, in which the identifier keys the generator remaps per trace instance are high and every other key is low
-(section 3.1); span events (low).
+Query ids are those of the unified set (`queries/catalog/queries.yaml`, D-104); Q23 and Q34 are unsupported on
+OS-OPT and not timed, and Q40 and Q41 are not timed while their join right side exceeds the limit (D-35). Q6 and Q25
+return every field of the logs layout, so on logs `observed_timestamp` and `user_id` (high), `trace_flags`, `host_name`,
+`scope_name` and `scope_version` (low) and the resource and log attribute maps are fetched but filtered, grouped and
+sorted by no query (D-103). Read by no query (storage and ingest only): on spans, `user_id` (high), `host_name`,
+`k8s_pod_name`, `scope_name`, `scope_version`, `trace_state`, `status_message` and `http_status_code` (low), the
+resource and span attribute maps, in which the identifier keys the generator remaps per trace instance are high and
+every other key is low (section 3.1), and span events (low).
 
 ## 5. Tiers and volumes
 
