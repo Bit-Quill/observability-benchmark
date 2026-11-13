@@ -8,7 +8,7 @@
                            system.parts / system.merges snapshots at stop, per node (column `node`)
   cloudwatch.parquet       AWS/ES metrics of the domain, 60 s period (pull_cloudwatch; CloudWatch lags a few minutes,
                            so it is usually called once after a round)
-  coverage.json            samples expected vs present per source, largest gap (G-10)
+  coverage.json            samples expected vs present per source, largest gap, the host monitor's read error (G-10)
 """
 from __future__ import annotations
 
@@ -125,7 +125,10 @@ class EngTelemetry:
         if self.ch_logs and self.env.get("ch", {}).get("hosts"):
             cov["ch"] = self._ch_logs()
         if self.hostmon:
-            cov["hostmon"] = self._hostmon()
+            try:
+                cov["hostmon"] = self._hostmon()
+            except Exception as e:  # noqa: BLE001  G-10 fails the unit on it; the collectors' window is still recorded
+                cov["hostmon"] = {"error": "%s: %s" % (type(e).__name__, str(e)[:300])}
         (self.dir / "coverage.json").write_text(json.dumps(cov, indent=1))
 
     def _ch_logs(self):
