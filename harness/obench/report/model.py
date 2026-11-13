@@ -66,9 +66,21 @@ class RunModel:
         return self.units.get("r%d-%s-%s" % (round_no, test, system))
 
     def result(self, test: str, system: str, round_no: int) -> dict | None:
+        """The result of a unit that ended, scored or not: the per-test tables show invalid, skipped and D-77-failed
+        units too. Scores use scored_result()."""
         u = self.unit(test, system, round_no)
         if not u or (u["status"] not in ("done", "invalid", "skipped") and
                      not ((u.get("result") or {}).get("d77") or {}).get("failed")):
+            return None
+        return u["result"]
+
+    def scored_result(self, test: str, system: str, round_no: int) -> dict | None:
+        """The result of a unit whose numbers enter the scores, else None. A unit that fails a blocking gate is
+        excluded from scoring (test plan section 11), and so is one that did not end as done."""
+        u = self.unit(test, system, round_no)
+        if not u or u["status"] != "done":
+            return None
+        if any(g["status"] == "fail" and g.get("blocking", True) for g in self.gates(u["unit"])):
             return None
         return u["result"]
 

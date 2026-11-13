@@ -48,7 +48,7 @@ def run_summary(path: str) -> dict:
     ing = {}
     for s in ("os", "ch"):
         for r in m.rounds("TC-ING-01"):
-            res = m.result("TC-ING-01", s, r) or {}
+            res = m.scored_result("TC-ING-01", s, r) or {}
             if res.get("rows_per_s"):
                 ing[s] = {"rows_per_s": res["rows_per_s"], "all_targets_rows_per_s": res.get("all_targets_rows_per_s"),
                           "loader": res.get("loader_setting"), "round": r}

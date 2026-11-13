@@ -94,6 +94,13 @@ CONN_TEXT = ("Each driver process keeps one pooled connection per in-flight slot
              "the handshake cost per system (no-op on a new connection).")
 
 
+def rate_text(rate) -> str:
+    """A sweep's max rate at its target, as shown. The driver records 0.0 when no step met the target."""
+    if rate is None:
+        return "n/a"
+    return fmt(rate) if rate > 0 else "no step met"
+
+
 def bp_note(sat: dict | None) -> str:
     """The D-76 note of a saturation record: where the in-flight cap was full."""
     b = (sat or {}).get("backpressure")
@@ -190,27 +197,29 @@ class Report:
     def serial(self):
         m = self.m
         rounds = m.rounds("TC-SER-01")
-        hot = {}       # qid -> sys -> [round lists]
+        hot = {}       # qid -> sys -> {round: hot samples}
         warm = {}
         for r in rounds:
             for s in SYS:
-                res = m.result("TC-SER-01", s, r) or {}
+                res = m.scored_result("TC-SER-01", s, r) or {}
                 for q, v in (res.get("queries") or {}).items():
                     if v.get("hot"):
-                        hot.setdefault(q, {}).setdefault(s, []).append(v["hot"])
+                        hot.setdefault(q, {}).setdefault(s, {})[r] = v["hot"]
                     if r == rounds[0] and v.get("warmup"):
                         warm.setdefault(q, {})[s] = v["warmup"]
         scored, gate_state = self._scored(rounds)
         aa = 0.0
         for s in SYS:
-            res = m.result("TC-AA-01", s, 1) or {}
+            res = m.scored_result("TC-AA-01", s, 1) or {}
             aa = max(aa, float(res.get("drift_p90") or 0.0))
         cmp_ = {}
         for i, (q, d) in enumerate(hot.items()):
             if all(d.get(s) for s in SYS):
-                cmp_[q] = stats.compare_query(d["os"], d["ch"], B=_boot(), seed=i, aa_p90=aa)
+                cmp_[q] = stats.compare_query(list(d["os"].values()), list(d["ch"].values()), B=_boot(), seed=i,
+                                              aa_p90=aa)
         ids = [q for q in self.cat.ids() if q in hot] + [q for q in hot if q not in self.cat.queries]
-        med = {q: {s: _med([x for r in hot[q].get(s, []) for x in r]) for s in SYS} for q in ids}
+        med = {q: {s: _med([x for samples in hot[q].get(s, {}).values() for x in samples]) for s in SYS}
+               for q in ids}
         sc_ids = [q for q in ids if q in cmp_ and (scored is None or q in scored)]
         cats = {k: v for k, v in ((k, stats.suite_score(cmp_, self.cat.in_category(sc_ids, k)))
                                   for k in self.cat.category_keys()) if v}
@@ -252,7 +261,7 @@ class Report:
         if aa or m.rounds("TC-AA-01"):
             dr = []
             for s in SYS:
-                res = m.result("TC-AA-01", s, 1) or {}
+                res = m.scored_result("TC-AA-01", s, 1) or {}
                 for q, d in sorted((res.get("drift") or {}).items()):
                     dr.append([NAME[s], q, "%.2f%%" % (100 * d)])
             self.add("aa", "A/A noise floor (TC-AA-01)", '<p class="note">p90 drift %.2f%% enters the tie rule.</p>'
@@ -283,15 +292,15 @@ class Report:
     # ------------------------------------------------------------------ first-run, cold
     def first_cold(self):
         m = self.m
-        fr = {}
+        fr = {}        # qid -> sys -> {round: ms}
         for r in m.rounds("TC-SER-02"):
             for s in SYS:
                 for q, v in ((m.result("TC-SER-02", s, r) or {}).get("queries") or {}).items():
-                    fr.setdefault(q, {}).setdefault(s, []).append(v.get("ms"))
+                    fr.setdefault(q, {}).setdefault(s, {})[r] = v.get("ms")
         self.data["first"] = fr
         if fr:
-            rows = [[q, fmt(_med(fr[q].get("os", []))), fmt(_med(fr[q].get("ch", []))),
-                     len(fr[q].get("os", []))] for q in self.cat.ids() if q in fr]
+            rows = [[q, fmt(_med(list(fr[q].get("os", {}).values()))), fmt(_med(list(fr[q].get("ch", {}).values()))),
+                     len(fr[q].get("os", {}))] for q in self.cat.ids() if q in fr]
             self.add("first", "First-run latency (TC-SER-02)", '<p class="note">One execution per query and round with a '
                      'reserved literal set after each fresh load; median over rounds; not part of the category scores.</p>'
                      + table(["id", "OS-OPT ms", "CH ms", "rounds"], rows))
@@ -315,7 +324,7 @@ class Report:
     # ------------------------------------------------------------------ open loop
     def sweeps(self):
         m = self.m
-        html_, kpis = "", {}
+        html_, kpis, texts = "", {}, {}
         for tid in [t for t in m.tests() if t.startswith("TC-CON") and t != "TC-CON-05"]:
             for r in m.rounds(tid):
                 series, read, slo = {}, {}, None
@@ -325,8 +334,12 @@ class Report:
                         continue
                     slo = res.get("slo_p99_ms")
                     series[s] = [(x["achieved_rps"], x["p99_ms"]) for x in res.get("steps", []) if not x.get("repeat")]
-                    read[s] = (res.get("reading") or {}).get("max_rate_at_slo")
-                    kpis.setdefault(tid, {})[s] = read[s]
+                    rate = (res.get("reading") or {}).get("max_rate_at_slo")
+                    scored = m.scored_result(tid, s, r) is not None
+                    read[s] = rate_text(rate) + ("" if scored else " (not scored)")
+                    is_knee = rate is not None and rate > 0
+                    kpis.setdefault(tid, {})[s] = rate if scored and is_knee else None
+                    texts.setdefault(tid, {})[s] = read[s]
                 mix = (m.test_params(tid) or {}).get("mix", "")
                 labs = {}
                 for s in SYS:
@@ -338,12 +351,13 @@ class Report:
                     escape((sec.get("os") or {}).get("label") or "n/a"),
                     escape((sec.get("ch") or {}).get("label") or "n/a"))) if any(sec.values()) else ""
                 html_ += ('<div class="kpi"><b>%s %s</b> round %d (%s p99 %s ms)<br/>%s<div class="l">max rate at the '
-                          'target: OS-OPT %s, CH %s req/s<br/>OS-OPT %s; CH %s%s</div></div>' % (
+                          'target (req/s): OS-OPT %s, CH %s<br/>OS-OPT %s; CH %s%s</div></div>' % (
                               tid, mix, r, "knee target (D-80)" if any(sec.values()) else "SLO", fmt(slo, 0),
                               line_chart(series, slo, "achieved rate (req/s, log)"),
-                              fmt(read.get("os")), fmt(read.get("ch")), labs["os"] or "n/a", labs["ch"] or "n/a",
+                              read.get("os", "n/a"), read.get("ch", "n/a"), labs["os"] or "n/a", labs["ch"] or "n/a",
                               sec_html))
         self.data["sweeps"] = kpis
+        self.data["sweep_texts"] = texts
         if html_:
             self.add("sweeps", "Rate sweeps (TC-CON-01..04)", '<div class="kpis">%s</div>' % html_)
 
@@ -370,18 +384,20 @@ class Report:
 
     def ingest_storage(self):
         m = self.m
-        rows, bars = [], []
+        rows, bars, scored_rates = [], [], {s: [] for s in SYS}
         for r in m.rounds("TC-ING-01"):
             for s in SYS:
                 res = m.result("TC-ING-01", s, r)
                 if not res:
                     continue
                 bars.append(("%s round %d" % (NAME[s], r), s, res.get("rows_per_s")))
+                if m.scored_result("TC-ING-01", s, r):
+                    scored_rates[s].append(res.get("rows_per_s"))
                 for t, v in (res.get("targets") or {}).items():
                     rows.append([NAME[s], r, t, v.get("rows"), fmt(v.get("rows_per_s")), fmt(v.get("mb_per_s")),
                                  fmt(v.get("time_to_queryable_s")), fmt(v.get("time_to_settled_s")), v.get("errors"),
                                  v.get("rejected"), status_span("pass" if (res.get("identity") or {}).get(t) else "fail")])
-        self.data["ingest"] = {s: [b[2] for b in bars if b[1] == s] for s in SYS}
+        self.data["ingest"] = scored_rates
         st_rows = []
         for r in m.rounds("TC-STO-01"):
             for s in SYS:
@@ -589,8 +605,8 @@ class Report:
                               float(res.get("max_error_rate") or 0.001)) if res.get("slo_p99_ms") else None
             if k and k["kind"] == stats.TOOL_LIMIT:
                 return "%s <span class=\"note\">(D-93; engine: %s)</span>" % (
-                    escape(stats.knee_text(k)), fmt((res.get("reading") or {}).get("max_rate_at_slo")))
-            return fmt((res.get("reading") or {}).get("max_rate_at_slo"))
+                    escape(stats.knee_text(k)), rate_text((res.get("reading") or {}).get("max_rate_at_slo")))
+            return rate_text((res.get("reading") or {}).get("max_rate_at_slo"))
         rows = []
         for tid in [t for t in m.tests() if t.startswith("TC-CON-0") and t != "TC-CON-05"]:
             for r in m.rounds(tid):
@@ -806,16 +822,17 @@ class Report:
         for r in self.m.rounds("TC-VAL-01"):
             for q, p in ((self.m.validation(r) or {}).get("summary") or {}).items():
                 val.setdefault(q, []).append("round %d: %s" % (r, p["outcome"]))
+        round1 = (self.m.rounds("TC-SER-01") or [None])[0]
         for q in self.cat.ids():
             qq = self.cat.get(q)
             e = cmp_.get(q)
             eq = qq.equivalence or {}
             rows = []
             for s in SYS:
-                for k, r in enumerate((hot.get(q) or {}).get(s, [])):
-                    fr = ((self.data.get("first") or {}).get(q) or {}).get(s) or []
-                    rows.append([NAME[s], "round %d" % (k + 1), len(r), fmt(statistics.median(r)),
-                                 fmt(stats.pct(r, 90)), p99_label(r), fmt(fr[k] if k < len(fr) else None)])
+                first = ((self.data.get("first") or {}).get(q) or {}).get(s) or {}
+                for rnd, r in sorted(((hot.get(q) or {}).get(s) or {}).items()):
+                    rows.append([NAME[s], "round %d" % rnd, len(r), fmt(statistics.median(r)),
+                                 fmt(stats.pct(r, 90)), p99_label(r), fmt(first.get(rnd))])
             texts = "<h4>PPL (OS-OPT)</h4><pre>%s</pre>" % escape(qq.text("os", "ppl") or "")
             if qq.text("os", "sql"):
                 texts += "<h4>OpenSearch SQL (reported, not scored)</h4><pre>%s</pre>" % escape(qq.text("os", "sql"))
@@ -842,8 +859,8 @@ class Report:
                     escape(", ".join(val.get(q, ["not run"]))), ", ".join(mixes_of.get(q, [])) or "serial only",
                     "%.2f, 95%% CI [%.2f, %.2f], tie threshold %.0f%%" % (e["ratio"], e["lo"], e["hi"], 100 * e["threshold"])
                     if e else "n/a", escape(self._reading(e)) if e else "n/a",
-                    strip(((hot.get(q) or {}).get("os") or [[]])[0], "os"),
-                    strip(((hot.get(q) or {}).get("ch") or [[]])[0], "ch"),
+                    strip(((hot.get(q) or {}).get("os") or {}).get(round1) or [], "os"),
+                    strip(((hot.get(q) or {}).get("ch") or {}).get(round1) or [], "ch"),
                     ", ".join(fmt(x) for x in warm.get("os", [])), ", ".join(fmt(x) for x in warm.get("ch", [])),
                     table(["system", "round", "n", "hot median", "p90", "p99", "first-run"], rows), texts))
 
@@ -858,7 +875,7 @@ class Report:
     def summary(self):
         m, d = self.m, self.data
         o = d.get("overall")
-        sw = d.get("sweeps", {}).get("TC-CON-01", {})
+        sw = d.get("sweep_texts", {}).get("TC-CON-01", {})
         cmps = list(d.get("cmp", {}).values())
         n_os = sum(1 for e in cmps if e["called"] and e["ratio"] < 1)
         n_ch = sum(1 for e in cmps if e["called"] and e["ratio"] > 1)
@@ -867,7 +884,8 @@ class Report:
                "geomean hot latency ratio OS-OPT/CH over %d scored queries" % (o["n"] if o else 0)),
               ("%d / %d / %d" % (n_os, n_ch, n_tie),
                "queries with lower latency on OS-OPT / on CH / no measurable difference"),
-              ("%s / %s req/s" % (fmt(sw.get("os")), fmt(sw.get("ch"))), "M-SRE max rate at p99 SLO, OS-OPT / CH"),
+              ("%s / %s" % (sw.get("os", "n/a"), sw.get("ch", "n/a")),
+               "M-SRE max rate at p99 SLO (req/s), OS-OPT / CH"),
               ("%s" % m.state.get("state"), "run state; %d invalid unit(s), %d rerun attempt row(s)" % (
                   len(d.get("invalid_units", [])), d.get("reruns", 0)))]
         body = '<div class="kpis">' + "".join('<div class="kpi"><div class="v">%s</div><div class="l">%s</div></div>'
@@ -893,8 +911,9 @@ class Report:
         for k, v in (d.get("categories") or {}).items():
             self.summary_lines.append("  - %s: %.2f [%.2f, %.2f] (%d)" % (self.cat.category_label(k), v["geomean"], v["lo"],
                                                                           v["hi"], v["n"]))
-        for tid, v in (d.get("sweeps") or {}).items():
-            self.summary_lines.append("- %s max rate at SLO: OS-OPT %s, CH %s req/s" % (tid, fmt(v.get("os")), fmt(v.get("ch"))))
+        for tid, v in (d.get("sweep_texts") or {}).items():
+            self.summary_lines.append("- %s max rate at SLO (req/s): OS-OPT %s, CH %s" % (
+                tid, v.get("os", "n/a"), v.get("ch", "n/a")))
         self.summary_lines.append("- Invalid units: %s" % (", ".join(d.get("invalid_units", [])) or "none"))
         if d.get("scored") is not None:
             ex = [q for q in d.get("ids", []) if q not in d["scored"]]

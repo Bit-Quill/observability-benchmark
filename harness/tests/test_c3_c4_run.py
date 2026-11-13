@@ -215,7 +215,8 @@ def test_validation_detects_mismatch(tmp_path):
     assert v["summary"]["Q7"]["outcome"] == "match" and v["summary"]["Q10"]["outcome"] == "mismatch"
     assert v["summary"]["Q3"]["outcome"] == "mismatch" and v["summary"]["Q12"]["outcome"] == "error"
     rj = json.load(open(os.path.join(runs, "mm", "report", "report.json")))
-    assert "Q10" in rj["per_query"]
+    # Q12's errors fail G-07, so the OS-OPT serial unit is invalid and no query is scored (test plan section 11)
+    assert rj["invalid_units"] == ["r1-TC-SER-01-os"] and rj["per_query"] == {}
     s = open(os.path.join(runs, "mm", "report", "summary.md")).read()
     assert "Excluded by the answer gate: Q10" in s or "Q10" in s.split("Excluded")[1]
 
