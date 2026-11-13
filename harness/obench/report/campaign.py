@@ -403,7 +403,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     ct = campaign_tests.build(run_paths, list(post_paths or []) + list(secondary_paths or []), val_paths or [],
                               out_dir, method=METHOD, overlay=ov, rerender=rerender_rounds, built_dir=rounds_dir)
     tput = throughput_rows(post_paths or [], rederive_d77.overlay_index(ov))
-    rd = readings_doc(run_paths, list(val_paths or []), ct["context"]["current"], repeat_cache)
+    rd = readings_doc(run_paths, list(val_paths or []), ct["context"]["current"], repeat_cache, built_dir=rounds_dir)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "rederive-h30.json"), "w") as f:
         json.dump(ov, f, indent=1, sort_keys=True, default=str)
@@ -523,12 +523,15 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     return p
 
 
-def readings_doc(run_paths: list, val_paths: list, current: list, repeat_cache: dict | None = None) -> dict:
+def readings_doc(run_paths: list, val_paths: list, current: list, repeat_cache: dict | None = None,
+                 built_dir: str | None = None) -> dict:
     """The D-93 readings of the campaign (obench.report.readings), rounded for the report JSON; `window_shift` says
-    whether the open-loop units moved each request's window (D-94)."""
+    whether the open-loop units moved each request's window (D-94). built_dir: where the campaign report built the
+    round reports of run folders without one (<dir>/<run id>/), read by the published readings."""
     from . import readings
     from .campaign_tests import rounded
-    rd = {"headline": readings.headline(run_paths, val_paths), "empty": readings.empty_answers(run_paths),
+    rd = {"headline": readings.headline(run_paths, val_paths, built_dir),
+          "empty": readings.empty_answers(run_paths, built_dir),
           "knees": readings.knees(current), "timeouts": readings.timeouts(current),
           "qscope": readings.qlogs_scope(list(run_paths) + list(val_paths), current),
           "comparable": readings.comparable(current), "future": readings.future(current),
