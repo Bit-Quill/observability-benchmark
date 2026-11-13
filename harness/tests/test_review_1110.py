@@ -333,6 +333,8 @@ def test_ingest_report_shows_both_times_or_not_measured():
                                                                        "settled_note": "not settled after 600 s"}}}},
           {"round": 1, "system": "ch", "result": {"rows_per_s": 1.0, "rows": 1, "seconds": 1, "identity": {"logs": 1},
                                                   "targets": {"logs": {"rows": 1}}}}]
+    for u in us:
+        u["status"] = "done"
     h = ct.sec_ingest(us, [1], data)
     assert "11.2" in h and "not settled after 600 s" in h and ct.NOT_MEASURED in h
     assert data["TC-ING-01"]["ch"]["timings"] == ct.NOT_MEASURED

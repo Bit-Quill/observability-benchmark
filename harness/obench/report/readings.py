@@ -276,8 +276,9 @@ def _mix_steps(units: list) -> dict:
             continue
         k = (u["round"], u["system"], mix)
         d = out.setdefault(k, {"tests": [], "steps": [], "planned_ms": None, "slo_ms": {}, "engine": {},
-                               "max_err": float(r.get("max_error_rate") or 0.001)})
+                               "max_err": float(r.get("max_error_rate") or 0.001), "scored": True})
         d["tests"].append(u["test"])
+        d["scored"] = d["scored"] and u.get("status") == "done"
         planned = (r.get("knee_target") or {}).get("mix_p99_ms") or r.get("slo_p99_ms")
         if not u["test"].endswith("S") or d["planned_ms"] is None:
             d["planned_ms"] = float(planned) if planned else d["planned_ms"]
@@ -289,7 +290,8 @@ def _mix_steps(units: list) -> dict:
 
 
 def knees(units: list, targets=stats.KNEE_TARGETS_MS) -> dict:
-    """{mix: {system: {round: {target_ms: knee_at record}}, "planned_ms", "tests"}} over the current sweep units."""
+    """{mix: {system: {round: {target_ms: knee_at record}}, "planned_ms", "tests"}} over the current sweep units. A
+    round is `scored` when every sweep unit of the mix in it ended as done; only scored rounds are merged."""
     out = {}
     for (rnd, s, mix), d in sorted(_mix_steps(units).items(), key=lambda kv: (kv[0][2], kv[0][1], kv[0][0])):
         m = out.setdefault(mix, {"planned_ms": d["planned_ms"], "tests": sorted(set(d["tests"])), "systems": {}})
@@ -302,10 +304,11 @@ def knees(units: list, targets=stats.KNEE_TARGETS_MS) -> dict:
                 k["kind"] = "knee"          # a sweep's own target: its knee search resolved the knee (D-79)
             k["text"] = stats.knee_text(k)
             rec[str(int(t))] = k
-        m["systems"].setdefault(s, {})[str(rnd)] = {"targets": rec, "slo_ms": d["slo_ms"], "engine_knee": d["engine"]}
+        m["systems"].setdefault(s, {})[str(rnd)] = {"targets": rec, "slo_ms": d["slo_ms"], "engine_knee": d["engine"],
+                                                   "scored": d["scored"]}
     for mix, m in out.items():
         for s, rr in m["systems"].items():
-            rounds = [r for k, r in rr.items() if k != "merged"]
+            rounds = [r for k, r in rr.items() if k != "merged" and r["scored"]]
             for t in {t for r in rounds for t in r["targets"]}:
                 v = [r["targets"].get(t, {}).get("knee_rps") for r in rounds]
                 if all(x for x in v):
