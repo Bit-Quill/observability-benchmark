@@ -952,11 +952,27 @@ class Publisher:
                 return k
         return None
 
+    def round_part(self, js) -> list:
+        """A round job (one conductor run, no parts) as the single part report_runs lists: its archived run report,
+        once the conductor has archived (the job is archiving, tearing down or done)."""
+        cr, run = js.get("conductor_run"), js.get("run")
+        a = (self.bind.get("accounts") or {}).get(js.get("account") or "a") or {}
+        bucket = a.get("data_bucket") or a.get("bucket")
+        if js.get("kind") != "round" or not (cr and run and bucket):
+            return []
+        if js.get("phase") not in ("archiving", "tearing_down", "done", "held"):
+            return []
+        return [{"id": "round", "tier": js.get("tier") or "-", "stack": js.get("stack"), "exit": 0, "state": "done",
+                 "ended": js.get("ended"),
+                 "report_s3": "s3://%s/runs/%s/conductor/%s/report/index.html" % (bucket, run, cr)}]
+
     def report_runs(self, js, sjob):
         """Finished runs of a partitioned job, newest first: {run, started, ended, parts:[{id, tier, stack,
         report_s3, exit, state}]}. The current run counts once its parts have archived reports."""
         runs = []
         cur = [p for p in ((sjob or {}).get("parts") or list((js.get("parts") or {}).values())) if isinstance(p, dict)]
+        if not cur:
+            cur = self.round_part(js)
         prev = (sjob or {}).get("previous_runs") or js.get("previous_runs") or []
         nums = [run_number(r.get("run")) for r in prev if run_number(r.get("run"))]
         if cur and js.get("run_started"):
