@@ -5,13 +5,15 @@
 # Every resource is tagged Project/Owner/TTL. No secrets. Inbound SSH only from the given /32 addresses.
 #
 # Usage: ACCOUNT=<account-id> SUBNET=subnet-... SSH_CIDRS="1.2.3.4/32 5.6.7.8/32" bash provision.sh
-# Optional: REGION (us-west-2) PROFILE (obb) DOMAIN (obench-pilot) OS_VERSION (OpenSearch_3.7)
+# Optional: REGION (us-west-2) PROFILE (obb) DOMAIN (obench-pilot)
+#           OS_VERSION (default: os_engine_version in infra/deploy/targets.yaml)
 #           OS_TYPE (or2.xlarge.search) OS_COUNT (3) OS_GB (100) HOST_TYPE (r7g.4xlarge) HOST_GB (300)
 #           OWNER TTL TAG
 set -euo pipefail
 : "${ACCOUNT:?}" "${SUBNET:?}" "${SSH_CIDRS:?}"
 REGION="${REGION:-us-west-2}"; PROFILE="${PROFILE:-obb}"; DOMAIN="${DOMAIN:-obench-pilot}"
-OS_VERSION="${OS_VERSION:-OpenSearch_3.7}"; OS_TYPE="${OS_TYPE:-or2.xlarge.search}"; OS_COUNT="${OS_COUNT:-3}"
+OS_VERSION="${OS_VERSION:-$(sed -n 's/^os_engine_version: *\([^ #]*\).*/\1/p' "$(dirname "$0")/../deploy/targets.yaml")}"
+OS_TYPE="${OS_TYPE:-or2.xlarge.search}"; OS_COUNT="${OS_COUNT:-3}"
 OS_GB="${OS_GB:-100}"; HOST_TYPE="${HOST_TYPE:-r7g.4xlarge}"; HOST_GB="${HOST_GB:-300}"
 OWNER="${OWNER:-$USER}"; TTL="${TTL:-$(date -u -d '+1 day' +%Y-%m-%dT%H:00Z)}"; TAG="${TAG:-obench-pilot}"
 BUCKET="${BUCKET:-obench-pilot-$ACCOUNT}"; ROLE="${ROLE:-obench-pilot-host}"

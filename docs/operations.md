@@ -86,6 +86,12 @@ A campaign spec (`campaigns/*.yaml`) lists the jobs, their stacks, plans, depend
 campaign plan --spec campaigns/<spec>.yaml` (from `harness/`) prints them without AWS. The engine on the controller
 steps every job through its phases ([design.md](design.md) section 9) and writes `www/campaign-status.json`.
 
+**Target versions.** A spec pins the ClickHouse release (`pins.ch_tag`, deployed by the engine) and the OpenSearch
+service-software build (`pins.os_service_software`, checked by G-01); defaults for everything else are in
+`infra/deploy/targets.yaml`. `$PY -m obench.cli targets --profile P` (read-only) prints the defaults and pins next to
+the newest ClickHouse release, the OpenSearch versions offered and each domain's build; [design.md](design.md)
+section 4 gives the procedure for moving a pin.
+
 | Spec | What it runs | Stacks | About |
 |---|---|---|---|
 | `campaigns/quick-fresh.yaml` | quick mode (D-73): every test case of `plans/quick.yaml` once on tiers XS and S, about a minute each, one merged report per tier, then teardown | 2 smoke stacks it deploys itself (`stacks: [Q1]` uses one, about twice as long) | 1.5 h |
