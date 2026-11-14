@@ -9,7 +9,7 @@ estimate_h: 2
 pins:
   az_id: usw2-az2
   os_service_software: OpenSearch_3_7_R20261023-P2
-  ch_tag: v26.10.2.103-stable
+  ch_tag: v26.10.4.207-stable
   types: {os: or2.xlarge.search, ch: r8g.xlarge, client: c7g.2xlarge}
 dataset:
   tier: S
