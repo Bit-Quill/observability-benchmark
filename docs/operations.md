@@ -317,6 +317,17 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   --known-hosts <state>/known_hosts` and open `http://127.0.0.1:8766/`. The same dashboard served on the controller's
   loopback; its controls write to the engine's local inbox. Nothing is exposed beyond the SSH connection, so it works
   without an allowlist entry.
+- **Publisher code.** The publisher does not run from the engine's code tree. `deploy/mc-up.sh` (step 3) copies
+  `harness/obench/mc/{publish,explain,truthcheck,tunnel_server}.py` and `harness/obench/campaign/status.py` from the
+  checkout it runs in to `/opt/obench-mc/` on the controller (`infra/mission-control/publisher-install.sh`), and the
+  `obench-mc-publisher`, `obench-mc-tunnel` and `obench-mc-truth` units run that copy. Installing new code in
+  `/opt/obench-campaign/src` changes the engine only. To update the publisher, run `deploy/mc-up.sh` again from a
+  checkout of the new code with the arguments `up` used and `--app <state>/build/app-dist.tgz` (the app `up` built;
+  rebuild it with `infra/mission-control/build.sh` when `mission-control/` changed). It runs the deny checks again,
+  replaces the files, restarts the units and runs the allow check. The dashboard's data is rebuilt from the engine's
+  files on the first cycle.
+- **Reports.** A quick job lists one report per tier and test group; a round job lists its run's archived report once
+  the conductor has archived, with the tier of the job's dataset in the campaign spec.
 
 ## 7. Regenerating and verifying the data
 
