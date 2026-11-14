@@ -302,8 +302,8 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   printed `aws secretsmanager get-secret-value ...` command, run by you).
 - **Allowlist.** `deploy/mc-allow.sh --campaign-id <id> --cidrs-file <file> --ssh-key <state>/keys/obench-<id>-ctl.pem
   --ssh-host ubuntu@<controller> --known-hosts <state>/known_hosts --profile P` (one CIDR per line, `#` comments)
-  replaces the list, redeploys the API stage and runs the deny checks again; it fails loudly when a denial no longer
-  holds. Every other stack parameter keeps its value (`UsePreviousValue`), `ControlsEnabled` included; a test
+  replaces the list, redeploys the API stage and runs the deny checks again, every 15 s for up to about 3 minutes
+  while the policy change takes effect; it fails loudly when a denial still does not hold. Every other stack parameter keeps its value (`UsePreviousValue`), `ControlsEnabled` included; a test
   checks that the update names every template parameter.
 - **Run controls.** Off by default; `up --controls true` (or `deploy/mc-up.sh ... --controls true`) sets
   `ControlsEnabled=true`. The controls are start, hold, release, stop, restart, run one test (quick jobs only),
