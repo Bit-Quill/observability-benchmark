@@ -78,3 +78,12 @@ def test_curl_times_only_2xx_responses(monkeypatch, tmp_path):
     bodies = cal._bodies(str(tmp_path), ["a", "b", "c"], ".sql")
     ms, bad = cal._curl(["url = \"https://h\""], bodies)
     assert ms == [2.0] and bad == 2          # one 400, one request with no answer
+
+
+def test_ppl_search_queue_full_is_a_rejection():
+    from obench.backends import ppl
+    body = (b'{"error": {"reason": "There was internal problem at backend", "details": "rejected execution of '
+            b'org.opensearch.common.util.concurrent.TimedRunnable@1 on QueueResizableOpenSearchThreadPoolExecutor'
+            b'[name = n/search, queue capacity = 1000]"}, "status": 500}')
+    assert ppl._fail(500, body, None, 0, 1).status == "rejected"
+    assert ppl._fail(500, b'{"error": {"reason": "Invalid Query"}}', None, 0, 1).status == "error"
