@@ -133,9 +133,25 @@ def ch_cycle(env: dict, timeout_s: int = 1200) -> dict:
             "total_s": round(time.time() - t0, 1), "g16_pass": ok}
 
 
+def contract(r: dict) -> dict:
+    """Add the ColdCycler contract fields that the cold driver (`drivers/serial.run_cold`) reads to a cycle record:
+    `uptime_reset` (every node process restarted) and `cache_dropped` (the page cache emptied; None where it cannot
+    be observed, as on OS-OPT)."""
+    if r.get("system") == "os":
+        restarted = r.get("restarted") or {}
+        up = bool(restarted) and len(restarted) == int(r.get("data_nodes") or 0) and all(restarted.values())
+        cache = None
+    else:
+        before, after = r.get("before") or {}, r.get("after") or {}
+        up = bool(before) and set(after) == set(before) and all(
+            after[n]["uptime_s"] < before[n]["uptime_s"] for n in after)
+        cache = up and all(after[n]["os_memory_cached"] < before[n]["os_memory_cached"] for n in after)
+    return dict(r, uptime_reset=up, cache_dropped=cache)
+
+
 class EngColdCycler:
     def cycle(self, env: dict, system: str, out_dir: str) -> dict:
-        r = os_cycle(env) if system == "os" else ch_cycle(env)
+        r = contract(os_cycle(env) if system == "os" else ch_cycle(env))
         d = Path(out_dir) / "cold"
         d.mkdir(parents=True, exist_ok=True)
         (d / f"cycle-{system}-{int(time.time())}.json").write_text(json.dumps(r, indent=1, default=str))

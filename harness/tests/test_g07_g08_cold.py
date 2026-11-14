@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""G-08 restart detail and the host bootstrap's upgrade policy."""
+"""G-08 restart detail, the cold-cycle contract and the host bootstrap's upgrade policy."""
+import json
 import os
 import re
+from types import SimpleNamespace
 
-from obench import gates
+from obench import cold, gates
 from obench.catalog import REPO_ROOT
+from obench.drivers import serial
 from obench.rundir import write_json
 
 
@@ -15,6 +18,34 @@ def test_g08_names_the_restarted_host(tmp_path):
     r = {x["gate"]: x for x in gates.evaluate(ad, {"type": "dashboard"})}["G-08"]
     assert r["status"] == "fail" and r["detail"] == "process start times changed: h2"
     assert r["changed"] == {"h2": {"before": 1000, "after": 9000}}
+
+
+def test_cold_contract_ch():
+    before = {"ch-1": {"uptime_s": 9000, "os_memory_cached": 5e9}, "ch-2": {"uptime_s": 9000, "os_memory_cached": 5e9}}
+    after = {"ch-1": {"uptime_s": 30, "os_memory_cached": 1e8}, "ch-2": {"uptime_s": 31, "os_memory_cached": 2e8}}
+    r = cold.contract({"system": "ch", "before": before, "after": after, "g16_pass": True})
+    assert r["uptime_reset"] is True and r["cache_dropped"] is True and r["g16_pass"] is True
+    r = cold.contract({"system": "ch", "before": before, "after": {"ch-1": after["ch-1"]}})   # ch-2 never came back
+    assert r["uptime_reset"] is False and r["cache_dropped"] is False
+
+
+def test_cold_contract_os():
+    r = cold.contract({"system": "os", "data_nodes": 2, "restarted": {"a": True, "b": True}})
+    assert r["uptime_reset"] is True and r["cache_dropped"] is None
+    assert cold.contract({"system": "os", "data_nodes": 2, "restarted": {"a": True, "b": False}})["uptime_reset"] is False
+    assert cold.contract({"system": "os", "data_nodes": 3, "restarted": {"a": True, "b": True}})["uptime_reset"] is False
+
+
+def test_cold_skip_reason_carries_a_pre_recorded_gate_detail(tmp_path):
+    p = tmp_path / "r1-COMPAT-ch" / "a1" / "compat" / "g16-cold.json"
+    p.parent.mkdir(parents=True)
+    p.write_text(json.dumps({"status": "fail", "pre_recorded": True, "detail": "no cold test on this build"}))
+    run = SimpleNamespace(attempts=lambda unit: [{"attempt": 1}] if unit == "r1-COMPAT-ch" else [],
+                          p=lambda *parts: str(tmp_path.joinpath(*parts)))
+    ctx = SimpleNamespace(plan=SimpleNamespace(tests=[SimpleNamespace(type="compat", params={})]), round=1,
+                          system="ch", run=run, env={})
+    ok, why = serial._gate_passed(ctx, "G-16")
+    assert not ok and why == "G-16 in r1-COMPAT-ch: fail (recorded before the run: no cold test on this build)"
 
 
 def test_bootstrap_turns_off_automatic_upgrades_before_the_package_step():
