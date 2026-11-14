@@ -1,14 +1,41 @@
 # SPDX-License-Identifier: Apache-2.0
-"""G-08 restart detail, the cold-cycle contract and the host bootstrap's upgrade policy."""
+"""G-07 rejections above the knee, G-08 restart detail, the cold-cycle contract and the host bootstrap's upgrade policy."""
 import json
 import os
 import re
 from types import SimpleNamespace
 
 from obench import cold, gates
+from obench.backends.base import Result
 from obench.catalog import REPO_ROOT
 from obench.drivers import serial
-from obench.rundir import write_json
+from obench.rundir import Requests, write_json
+
+
+def _res(status="ok"):
+    return Result(status=status, t_start_ns=1_000_000, t_end_ns=2_000_000, columns=[], rows=None, n_rows=0, n_bytes=0)
+
+
+def _sweep(ad, rejected_in):
+    rq = Requests()
+    for step in ("s1", "s2", "s3"):
+        for i in range(200):
+            st = "rejected" if step in rejected_in and i < 50 else "ok"
+            rq.add(_res(st), qid="Q7", query_id="%s-%d" % (step, i), purpose="sweep", step=step, t_sched_ns=1_000_000)
+    rq.write(os.path.join(ad, "requests.parquet"))
+    write_json(os.path.join(ad, "result.json"), {"step_order": ["s1", "s2", "s3"], "reading": {"best": {"step": "s2"}}})
+    return {x["gate"]: x for x in gates.evaluate(ad, {"type": "sweep"})}["G-07"]
+
+
+def test_g07_rejections_above_the_knee_are_counted_not_warned(tmp_path):
+    r = _sweep(str(tmp_path), {"s3"})
+    assert r["status"] == "pass" and r["values"] == {"rejected": 50, "rejected_scored": 0}
+    assert "50 rejected" in r["detail"]
+
+
+def test_g07_rejections_in_a_scored_step_warn(tmp_path):
+    r = _sweep(str(tmp_path), {"s2"})
+    assert r["status"] == "warn" and r["values"]["rejected_scored"] == 50
 
 
 def test_g08_names_the_restarted_host(tmp_path):
