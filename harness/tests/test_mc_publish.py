@@ -338,3 +338,18 @@ def test_schedule_per_job_derived_start_projection_progress_and_sum(tmp_path):
     assert by["r1-TC-SER-01-os"]["start"] == P.iso(now + 900) and by["r1-TC-SER-01-os"]["end"] == P.iso(eta)
     assert "tier M" in by["r1-TC-SER-01-ch"]["basis"]
     assert j["schedule_check"]["adds_up"] and j["schedule_check"]["round_start_kind"] == "actual"
+
+
+def test_round_job_lists_its_archived_run_report(tmp_path):
+    """A round job has no parts: once its conductor has archived, report_runs lists the run's own report so the
+    dashboard shows it (operations.md 6.4); a running round lists nothing."""
+    b, h = home(tmp_path)
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    p.bind["accounts"]["a"]["data_bucket"] = "data-bkt"
+    js = {"kind": "round", "account": "a", "run": "s1run", "stack": "S1", "conductor_run": "s1run-smoke-a3",
+          "run_started": "2026-01-01T08:00:00Z", "ended": "2026-01-01T10:00:00Z", "phase": "done"}
+    runs = p.report_runs(js, None)
+    assert len(runs) == 1 and runs[0]["parts"][0]["report_s3"] == \
+        "s3://data-bkt/runs/s1run/conductor/s1run-smoke-a3/report/index.html"
+    assert p.report_runs(dict(js, phase="running"), None) == []
+    assert p.report_runs(dict(js, kind="quick"), None) == []
