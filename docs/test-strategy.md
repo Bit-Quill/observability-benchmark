@@ -152,7 +152,7 @@ prevents it here.
 
 | Priority | Tests |
 |---|---|
-| Must | TC-VAL-01, TC-VAL-02, TC-ING-01, TC-STO-01, TC-SER-01, TC-SER-02 (all 41 queries), TC-CON-01..03, TC-MIX-01, TC-FRS-01, 3 T0 rounds, cost |
+| Must | TC-VAL-01, TC-VAL-02, TC-ING-01, TC-STO-01, TC-SER-01, TC-SER-02 (all 43 queries), TC-CON-01..03, TC-MIX-01, TC-FRS-01, 3 T0 rounds, cost |
 | Should | TC-SER-03 (cold; not run on the tested build, D-43), TC-CON-04, TC-DSH-01, TC-ALR-01, TC-WIN-01, TC-ISO-01, TC-SCL-01, TC-AA-01, TC-CON-05, TC-HOLD-01, TC-PEAK-01, 2 T1 rounds, the reproduction run |
 | Could | TC-SOAK-01, TC-LIM-01, TC-SCL-02 (tier L), the OpenSearch SQL variants |
 

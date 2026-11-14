@@ -50,7 +50,7 @@ def test_open_loop_counters_while_running():
 def test_serial_counters_and_planned():
     clk = clock.VirtualClock()
     ctx = _ctx(fake.fake_env(), clk, "TC-SER-01")
-    serial_pass(ctx, ctx.backend("ch"), ["Q7", "Q10"], {"warmup": 2, "min_iter": 3, "max_iter": 4, "max_s": 1,
+    serial_pass(ctx, ctx.backend("ch"), ["Q7", "Q11"], {"warmup": 2, "min_iter": 3, "max_iter": 4, "max_s": 1,
                                                         "shuffle": False})
     c = ctx.live.snapshot()
     assert c["requests_planned"] == 2 * (2 + 4) and c["requests_done"] >= 2 * (2 + 3)

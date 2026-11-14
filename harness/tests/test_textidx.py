@@ -61,45 +61,45 @@ def test_markers():
 
 def test_catalog_full_text_queries_filter_on_the_index_expression(cat):
     ft = sorted(q for q in cat.ids() if textidx.is_fulltext(cat.get(q).text("ch", "chsql")))
-    assert ft == ["Q24", "Q25", "Q26", "Q27", "Q28", "Q30"]
-    # an exclusion (Q35) is not a full-text filter the index can answer: it must not name the index expression
-    assert "lower(Body)" not in cat.get("Q35").text("ch", "chsql")
+    assert ft == ["Q26", "Q27", "Q28", "Q29", "Q30", "Q32"]
+    # an exclusion (Q37) is not a full-text filter the index can answer: it must not name the index expression
+    assert "lower(Body)" not in cat.get("Q37").text("ch", "chsql")
     for q in cat.ids():
         t = cat.get(q).text("ch", "chsql") or ""
         assert "hasTokenCaseInsensitive" not in t and "Body ILIKE" not in t, q
         if "positionCaseInsensitive(Body" in t:
-            # Q23: inside countIf over the whole window; Q35: an exclusion. No index can narrow either
-            assert q in ("Q23", "Q35"), q
+            # Q25: inside countIf over the whole window; Q37: an exclusion. No index can narrow either
+            assert q in ("Q25", "Q37"), q
 
 
 def test_check_passes_for_every_pool_value_and_explains_the_local_table(cat, rc):
     be = Stub(lambda text: USED)
-    doc = textidx.check(be, cat, ["Q7", "Q24", "Q26", "Q29"], rc)
+    doc = textidx.check(be, cat, ["Q7", "Q26", "Q28", "Q31"], rc)
     assert doc["status"] == "pass"
-    assert {r["query"] for r in doc["checked"]} == {"Q24", "Q26"}           # Q7 and Q29 have no lower(Body) predicate
-    terms = {r["literals"]["term"] for r in doc["checked"] if r["query"] == "Q24"}
+    assert {r["query"] for r in doc["checked"]} == {"Q26", "Q28"}           # Q7 and Q31 have no lower(Body) predicate
+    terms = {r["literals"]["term"] for r in doc["checked"] if r["query"] == "Q26"}
     assert len(terms) == len(rc.pools.lists("term")["hot"]) + 2             # rotation plus first-run and cold values
     assert all(o == "indexes = 1" and "otel_logs_local" in t and "FROM otel_logs " not in t for o, t in be.seen)
 
 
 def test_check_fails_naming_query_and_literal(cat, rc):
     be = Stub(lambda text: LISTED_ONLY if "LIKE" in text else USED)
-    doc = textidx.check(be, cat, ["Q24", "Q28"], rc)
-    assert doc["status"] == "fail" and doc["detail"].startswith("text index idx_lower_body not used: Q28 {'frag': ")
-    assert all(r["used"] for r in doc["checked"] if r["query"] == "Q24")
+    doc = textidx.check(be, cat, ["Q26", "Q30"], rc)
+    assert doc["status"] == "fail" and doc["detail"].startswith("text index idx_lower_body not used: Q30 {'frag': ")
+    assert all(r["used"] for r in doc["checked"] if r["query"] == "Q26")
 
 
 def test_require_raises_and_writes_evidence_g19_fails(cat, tmp_path):
     env = dict(fake.fake_env(), fake={"text_index_unused": True})
-    step = SimpleNamespace(test=SimpleNamespace(type="serial"), queries=["Q7", "Q24"])
+    step = SimpleNamespace(test=SimpleNamespace(type="serial"), queries=["Q7", "Q26"])
     plan = SimpleNamespace(tier="S")
-    with pytest.raises(textidx.TextIndexNotUsed, match=r"G-19 \(D-88\): text index idx_lower_body not used: Q24"):
+    with pytest.raises(textidx.TextIndexNotUsed, match=r"G-19 \(D-88\): text index idx_lower_body not used: Q26"):
         textidx.require(env, plan, cat, step, 1, str(tmp_path))
     g = [r for r in gates.evaluate(str(tmp_path), {"type": "serial"}) if r["gate"] == "G-19"]
     assert g and g[0]["status"] == "fail" and g[0]["blocking"]
     # the fake's default plan reads the index; untimed units and units without full-text queries are not checked
     assert textidx.require(fake.fake_env(), plan, cat, step, 1, str(tmp_path / "ok"))["status"] == "pass"
-    assert textidx.require(env, plan, cat, SimpleNamespace(test=SimpleNamespace(type="validate"), queries=["Q24"]), 1,
+    assert textidx.require(env, plan, cat, SimpleNamespace(test=SimpleNamespace(type="validate"), queries=["Q26"]), 1,
                            str(tmp_path / "v")) is None
     assert textidx.require(env, plan, cat, SimpleNamespace(test=SimpleNamespace(type="serial"), queries=["Q7"]), 1,
                            str(tmp_path / "n")) is None

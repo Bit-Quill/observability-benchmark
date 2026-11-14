@@ -48,11 +48,11 @@ def test_smoke_unit_contents(smoke_run):
     rd = RunDir(runs, "smoke1")
     val = read_json(os.path.join(rd.attempt_dir("r1-TC-VAL-01-both"), "validation.json"))
     outs = {p["outcome"] for p in val["summary"].values()}
-    assert len(val["summary"]) == 41 and outs <= {"match", "approx"}, [
+    assert len(val["summary"]) == 43 and outs <= {"match", "approx"}, [
         (q, p["outcome"], p["reasons"]) for q, p in val["summary"].items() if p["outcome"] not in ("match", "approx")]
     assert all(p["scored"] for p in val["summary"].values())      # incl. Q6, whose head returns max_rows (G-13 exception)
     ser = read_json(os.path.join(rd.attempt_dir("r1-TC-SER-01-os"), "result.json"))
-    assert len(ser["queries"]) == 39 and all(len(v["hot"]) >= 3 for v in ser["queries"].values())
+    assert len(ser["queries"]) == 41 and all(len(v["hot"]) >= 3 for v in ser["queries"].values())
     sw = read_json(os.path.join(rd.attempt_dir("r1-TC-CON-01-ch"), "result.json"))
     sr = sw["search"]                   # D-79: the planned climb, then bisection between the last good and first bad step
     nb = sum(1 for x in sw["steps"] if x.get("search") == "bracket")     # D-95 bracket steps
@@ -79,13 +79,13 @@ def test_report_built(smoke_run):
     runs, _ = smoke_run
     p = os.path.join(runs, "smoke1", "report", "index.html")
     html = open(p).read()
-    for a in ('id="queries"', 'id="q-Q11"', 'id="q-Q7"', 'id="t-TC-SER-01"', 'id="method"', 'id="appendix"',
+    for a in ('id="queries"', 'id="q-Q12"', 'id="q-Q7"', 'id="t-TC-SER-01"', 'id="method"', 'id="appendix"',
               'id="sweeps"', 'id="validity"', 'id="reruns"', "SYNTHETIC DATA", 'href="#q-Q4"', "By level", "By use case"):
         assert a in html, a
     s = open(os.path.join(runs, "smoke1", "report", "summary.md")).read()
     assert "Geomean" in s and "SYNTHETIC" in s
     rj = json.load(open(os.path.join(runs, "smoke1", "report", "report.json")))
-    assert len(rj["per_query"]) == 39
+    assert len(rj["per_query"]) == 41
     # D-104: every level and every use case is scored; a query counts in each use case it serves
     assert set(rj["categories"]) == set(catalog.load().category_keys())
     assert rj["categories"]["lvl9"]["n"] == 2 and rj["categories"]["apm"]["n"] >= rj["categories"]["lvl9"]["n"]
@@ -122,13 +122,13 @@ def test_live_and_watch(smoke_run):
 def test_single_query_run(tmp_path):
     runs = str(tmp_path)
     rc = cli.main(["run", "--plan", SMOKE, "--env", "fake", "--runs", runs, "--run-id", "one", "--only", "TC-SER-01",
-                   "--query", "Q11", "--system", "os", "--no-report"])
+                   "--query", "Q12", "--system", "os", "--no-report"])
     rd = RunDir(runs, "one")
     assert rc == 0 and rd.units() == ["r1-LOAD-os", "r1-TC-SER-01-os"]
     res = read_json(os.path.join(rd.attempt_dir("r1-TC-SER-01-os"), "result.json"))
-    assert list(res["queries"]) == ["Q11"]
+    assert list(res["queries"]) == ["Q12"]
     assert cli.main(["run", "--plan", SMOKE, "--env", "fake", "--runs", runs, "--run-id", "two", "--only",
-                     "TC-SER-01", "--query", "Q11", "--system", "os", "--reuse-load"]) == 0
+                     "TC-SER-01", "--query", "Q12", "--system", "os", "--reuse-load"]) == 0
     assert RunDir(runs, "two").units() == ["r1-TC-SER-01-os"]
     assert os.path.exists(os.path.join(runs, "two", "report", "index.html"))
 
@@ -137,7 +137,7 @@ def test_stop_and_resume(tmp_path):
     runs = str(tmp_path)
     cat = catalog.load()
     plan, _ = cli.load_plan(SMOKE, cat)
-    sel = Selection.from_args(only="TC-ING-01,TC-SER-01,TC-SER-02", query="Q7,Q17")
+    sel = Selection.from_args(only="TC-ING-01,TC-SER-01,TC-SER-02", query="Q7,Q19")
     res = conductor.run(plan, cat, fake.fake_env(), sel, runs, run_id="stop2", report=False)
     assert res["state"] == "reported"
     with pytest.raises(FileExistsError):
@@ -276,17 +276,17 @@ def test_validation_detects_mismatch(tmp_path):
     cat = catalog.load()
     plan, _ = cli.load_plan(SMOKE, cat)
     env = fake.fake_env()
-    env["fake"] = {"mismatch": ["Q10@os", "Q3@ch"], "fail": {"Q12@os": "error"}}
-    res = conductor.run(plan, cat, env, Selection.from_args(only="TC-VAL-01,TC-SER-01", query="Q7,Q10,Q12,Q3"),
+    env["fake"] = {"mismatch": ["Q11@os", "Q3@ch"], "fail": {"Q14@os": "error"}}
+    res = conductor.run(plan, cat, env, Selection.from_args(only="TC-VAL-01,TC-SER-01", query="Q7,Q11,Q14,Q3"),
                         runs, run_id="mm")
     v = read_json(os.path.join(RunDir(runs, "mm").attempt_dir("r1-TC-VAL-01-both"), "validation.json"))
-    assert v["summary"]["Q7"]["outcome"] == "match" and v["summary"]["Q10"]["outcome"] == "mismatch"
-    assert v["summary"]["Q3"]["outcome"] == "mismatch" and v["summary"]["Q12"]["outcome"] == "error"
+    assert v["summary"]["Q7"]["outcome"] == "match" and v["summary"]["Q11"]["outcome"] == "mismatch"
+    assert v["summary"]["Q3"]["outcome"] == "mismatch" and v["summary"]["Q14"]["outcome"] == "error"
     rj = json.load(open(os.path.join(runs, "mm", "report", "report.json")))
-    # Q12's errors fail G-07, so the OS-OPT serial unit is invalid and no query is scored (test plan section 11)
+    # Q14's errors fail G-07, so the OS-OPT serial unit is invalid and no query is scored (test plan section 11)
     assert rj["invalid_units"] == ["r1-TC-SER-01-os"] and rj["per_query"] == {}
     s = open(os.path.join(runs, "mm", "report", "summary.md")).read()
-    assert "Excluded by the answer gate: Q10" in s or "Q10" in s.split("Excluded")[1]
+    assert "Excluded by the answer gate: Q11" in s or "Q11" in s.split("Excluded")[1]
 
 
 # --------------------------------------------------------------------------- scheduler
@@ -327,7 +327,7 @@ def test_simulated_open_loop_queues_when_saturated():
     clk = clock.VirtualClock()
     ctx = _ctx(fake.fake_env(), clk)
     be = ctx.backend("ch")
-    items = [Item(t=0.001 * k, qid="Q11", lit=dict(t0="2026-01-01 00:00:00", t1="2026-01-08 00:00:00"), step="s")
+    items = [Item(t=0.001 * k, qid="Q12", lit=dict(t0="2026-01-01 00:00:00", t1="2026-01-08 00:00:00"), step="s")
              for k in range(200)]
     info = run_open_loop(ctx, be, items, 600.0, 4, 1.0)
     assert info["simulated"] and info["completed"] == 200 and max(info["lateness_ms"]) > 100

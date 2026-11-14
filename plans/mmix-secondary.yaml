@@ -4,7 +4,7 @@
 # D-84: the secondary knee target of the M-MIX sweep, run as a second post-plan of each scored round and of the
 # reproduction round, on the same stack and load, after the throughput post-plan (plans/throughput.yaml):
 #   obench run --plan plans/mmix-secondary.yaml --round-index N --reuse-load --results-from <round run>
-# TC-CON-03 keeps p99 <= 2 s as its primary, scored target and verdict. The slowest M-MIX query (L4, now Q13, severity counts
+# TC-CON-03 keeps p99 <= 2 s as its primary, scored target and verdict. The slowest M-MIX query (L4, now Q15, severity counts
 # per service per day over the full 7-day window) can take longer than 2 s on its own; a 2 s p99 over a mix that
 # includes it is then unreachable at any rate, and the sweep measures that query's single-query latency, not
 # throughput. That outcome is reported as the primary result, with the query that sets the floor.
