@@ -154,6 +154,26 @@ def test_headline_second_reading_from_first_executions(run):
     assert "model" not in rec                      # no CH query log in the fixture
 
 
+def test_published_readings_find_a_round_report_the_campaign_built(run, tmp_path):
+    # a run folder without report/: the campaign report builds the round report in <out>/rounds/<run id>/ (the run
+    # folder is read-only), and the published readings must read it there, or the round drops out of the headline
+    from obench.report import campaign
+    rounds = str(tmp_path / "out" / "rounds")
+    os.makedirs(os.path.join(rounds, "x-t0-r1"))
+    os.replace(os.path.join(run, "report", "report.json"), os.path.join(rounds, "x-t0-r1", "report.json"))
+    os.rmdir(os.path.join(run, "report"))
+    assert readings.published_ratios(run) == {}
+    assert readings.published_ratios(run, rounds) == {"S1": 4.0, "QA1": 9.0, "A9": 2.0}
+    h = readings.headline([run], built_dir=rounds)
+    assert h["rounds"]["x-t0-r1"]["published"]["overall"] == pytest.approx((4.0 * 9.0 * 2.0) ** (1 / 3))
+    assert h["merged"]["published"]["per_round"] == [pytest.approx((4.0 * 9.0 * 2.0) ** (1 / 3))]
+    assert readings.empty_answers([run], rounds)["without"]["overall"] == pytest.approx((4.0 * 9.0) ** 0.5)
+    rd = campaign.readings_doc([run], [], _units(run), built_dir=rounds)
+    assert rd["headline"]["rounds"]["x-t0-r1"]["published"]["overall"] == pytest.approx(
+        (4.0 * 9.0 * 2.0) ** (1 / 3), rel=1e-3)
+    assert rd["empty"]["without"]["overall"] == pytest.approx((4.0 * 9.0) ** 0.5, rel=1e-3)
+
+
 def test_headline_uses_tc_ser_04_when_the_round_ran_it(run):
     _unit(run, "r1-TC-SER-04-ch", result={"queries": {"QA1": {"hot": [20.0, 20.0]}}})
     rec = readings.headline([run])["rounds"]["x-t0-r1"]

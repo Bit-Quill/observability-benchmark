@@ -409,8 +409,11 @@ class Engine:
                         self.set_phase(j.id, "halted", "repeated engine errors: " + js["last_error"])
                         self.event(j.id, "halted", "repeated engine errors: " + js["last_error"], "alert")
                 self.save()
-            from .status import build as build_status
-            build_status(self)
+            try:
+                from .status import build as build_status
+                build_status(self)
+            except Exception as e:  # noqa: BLE001  the status page is for people; never stops the engine
+                self.log("status: %s: %s" % (type(e).__name__, e))
             self.save()
             try:
                 from . import registry

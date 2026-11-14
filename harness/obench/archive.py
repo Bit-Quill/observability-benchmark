@@ -5,7 +5,7 @@
 
 Uploads every file whose size or SHA-256 differs from the copy recorded in the previous archive pass (state in
 RUN_DIR/.archive-state.json), then lists the prefix and checks that every local file is present with its size.
-Exit 0 when every file is archived, 1 otherwise. Temporary files (*.tmp) and the spill parts of a unit that is still
+Exit 0 when every file is archived, 1 otherwise. Temporary files (*.tmp), the state lock file and the spill parts of a unit that is still
 running are skipped. Key material (SSH and TLS keys and certificates, `is_key_material`) is never uploaded; the
 result lists what was left out.
 """
@@ -16,6 +16,8 @@ import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
+
+STATE_LOCK = "state.lock"     # a run folder's state lock file (rundir.RunDir.state_lock): no run data, never archived
 
 
 KEY_EXT = (".pem", ".key", ".crt", ".csr", ".srl", ".p12", ".pfx", ".jks", ".ppk")
@@ -41,6 +43,35 @@ def _sha(p):
     return h.hexdigest()
 
 
+def _cache_key(st) -> str:
+    return "%d:%d" % (st.st_size, int(st.st_mtime_ns))
+
+
+def cached_digest(p: str, rel: str, cache: dict, *more) -> tuple:
+    """(bytes, sha256) of one file. A record of the same path in `cache` or in one of `more` (rel -> {"key":
+    "size:mtime_ns", "sha256", "bytes"}, the shape of .archive-state.json) with the file's current size and mtime is
+    used as it is; otherwise the file is hashed and `cache` gets the new record."""
+    st = os.stat(p)
+    key = _cache_key(st)
+    for c in (cache,) + more:
+        rec = c.get(rel)
+        if isinstance(rec, dict) and rec.get("key") == key and rec.get("sha256"):
+            cache[rel] = rec
+            return st.st_size, rec["sha256"]
+    cache[rel] = {"key": key, "sha256": _sha(p), "bytes": st.st_size}
+    return st.st_size, cache[rel]["sha256"]
+
+
+def read_state(run_dir: str) -> dict:
+    """The size+mtime cache of the last archive pass (RUN_DIR/.archive-state.json), {} when there is none."""
+    try:
+        with open(os.path.join(run_dir, ".archive-state.json")) as f:
+            st = json.load(f)
+        return st if isinstance(st, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
 def archive(run_dir: str, uri: str) -> dict:
     import boto3
     assert uri.startswith("s3://")
@@ -48,10 +79,7 @@ def archive(run_dir: str, uri: str) -> dict:
     prefix = prefix.rstrip("/") + "/"
     s3 = boto3.client("s3", region_name=os.environ.get("AWS_REGION", "us-west-2"))
     sp = os.path.join(run_dir, ".archive-state.json")
-    try:
-        state = json.load(open(sp))
-    except (OSError, ValueError):
-        state = {}
+    state = read_state(run_dir)
     if state.get("_uri") != uri:
         # the cache says what is already under ONE prefix; archiving the same folder to another prefix (an aborted
         # attempt, D-68) must upload every file again
@@ -66,6 +94,8 @@ def archive(run_dir: str, uri: str) -> dict:
                 continue
             p = os.path.join(root, f)
             rel = os.path.relpath(p, run_dir)
+            if rel == STATE_LOCK:          # the conductor's lock file, no run data
+                continue
             if is_key_material(rel):
                 excluded.append(rel)
                 continue
@@ -74,7 +104,7 @@ def archive(run_dir: str, uri: str) -> dict:
     def one(item):
         rel, p = item
         st = os.stat(p)
-        key = "%d:%d" % (st.st_size, int(st.st_mtime_ns))
+        key = _cache_key(st)
         if state.get(rel, {}).get("key") == key:
             return rel, state[rel], False
         sha = _sha(p)

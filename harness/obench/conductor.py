@@ -24,7 +24,7 @@ from .context import dataset, targets_for
 from .report import chlayout
 from .drivers import get as get_executor
 from .drivers.common import UnitCtx
-from .rundir import RunDir, Requests, now_iso, read_json, write_json
+from .rundir import STATE_LOCK, RunDir, Requests, now_iso, read_json, write_json
 from .select import Selection, build_steps, client_for
 from .unitlive import LiveWriter, UnitLive
 
@@ -76,6 +76,7 @@ class Conductor:
         self.hooks = dict(DEFAULT_HOOKS, **(plan.doc.get("unit_hooks") or {}))
         self.running = {}                    # unit -> {started, budget_s, step}: read by the progress writer
         self.settle_watchers = []            # background time-to-settled watches of finished load units
+        self.digests = {}                    # rel path -> {key: size:mtime, sha256, bytes} of the archive check
 
     # ---------------------------------------------------------------- setup
     def clock(self, lane):
@@ -267,6 +268,7 @@ class Conductor:
             except Exception as e:  # noqa: BLE001  the unit stands; the reading is missing
                 th = None
                 result["settle_watch_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
+                write_json(os.path.join(ad, "result.json"), result)
             if th is not None:
                 self.settle_watchers.append(th)
         gl = gates_mod.evaluate(ad, man, self.run.state())
@@ -288,7 +290,7 @@ class Conductor:
         # H-32: a knee search that found no rate meeting the target (D-79: a query of the mix alone is slower than
         # the target) is the test's result, recorded and reported like a D-77 failure, not an infrastructure fault
         knee_fail = bool(status == "invalid" and rs == "fail" and not blocking and isinstance(result, dict)
-                         and str(result.get("fail") or "").startswith("D-79 knee search"))
+                         and knee_search_failed(result))
         self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs,
                                 **({"saturation_failed": True} if sat_fail else {}),
                                 **({"knee_failed": True} if knee_fail else {}))
@@ -342,13 +344,21 @@ class Conductor:
         cmd = arch.get("command")
         if not cmd:
             return
+        # every file with its SHA-256; a file whose size and mtime did not change since the last check (or since
+        # the archive command's own pass, .archive-state.json) is not read again
+        from .archive import cached_digest, read_state
+        prev = read_state(self.run.path)
         files = []
         for root, _d, fs in os.walk(self.run.path):
             for f in fs:
                 p = os.path.join(root, f)
                 if f.endswith(".tmp") or f == "ARCHIVE-CHECK.json":
                     continue
-                files.append({"path": os.path.relpath(p, self.run.path), "bytes": os.path.getsize(p), "sha256": _sha(p)})
+                rel = os.path.relpath(p, self.run.path)
+                if rel == STATE_LOCK:
+                    continue
+                n, sha = cached_digest(p, rel, self.digests, prev)
+                files.append({"path": rel, "bytes": n, "sha256": sha})
         argv = [a.format(run_dir=self.run.path, run_id=self.run.id) for a in shlex.split(cmd)]
         try:
             pr = subprocess.run(argv, capture_output=True, text=True, timeout=float(arch.get("timeout_s", 900)))
@@ -359,8 +369,20 @@ class Conductor:
         write_json(self.run.p("ARCHIVE-CHECK.json"), {"ok": ok, "step": key, "files": files, "command": argv[0],
                                                       "detail": detail, "at": now_iso()})
 
+    def join_watchers(self):
+        """Wait for the settle watches of finished load units (each bounded by the G-04 settle limit; finished long
+        before in a round): they write settle.json and time_to_settled_s, and die with the process otherwise."""
+        while self.settle_watchers:
+            self.settle_watchers.pop(0).join(timeout=float(self.env.get("health_settle_s", 600)) + 120)
+
     # ---------------------------------------------------------------- main loop
     def execute(self, steps, resume=False, report=True) -> dict:
+        try:
+            return self._execute(steps, resume, report)
+        finally:
+            self.join_watchers()            # every exit, also a halt or STOP right after a load unit
+
+    def _execute(self, steps, resume, report) -> dict:
         st = self.run.state() if resume else {}
         if not st:
             self.write_header(steps)
@@ -373,18 +395,7 @@ class Conductor:
         else:
             self.run.clear_stop()
             st["halted"] = None
-            # failed units count from the current attempts: a unit fixed by `obench rerun` no longer counts
-            cur = 0
-            nc = []
-            for rec in st["steps"]:
-                for u in rec.get("units", []):
-                    at = self.run.attempts(u)
-                    if at and at[-1].get("status") in ("failed", "invalid") and not counted_out(at[-1], self.run, u):
-                        cur += 1
-                    elif at and at[-1].get("status") in ("failed", "invalid"):
-                        nc.append(u)
-            st["failed_units"] = cur
-            st["not_counted"] = nc            # results of a test (D-77, knee search without a knee), counted apart
+            recount(self.run, st)
         self.run.save_state(st)
         by_key = {s.key: s for s in steps}
         for rec in st["steps"]:
@@ -409,9 +420,9 @@ class Conductor:
             rec["status"] = "done" if statuses <= {"done"} else ("skipped" if statuses <= {"skipped", "done"}
                                                                   else "invalid")
             # a D-77 failure (a throughput test that did not saturate the system) is a result of the test, recorded
-            # and reported; it does not count toward the halt rule, which stops a run for infrastructure faults
-            bad = [r for r in res if r["status"] in ("failed", "invalid") and not r.get("saturation_failed")
-                   and not r.get("knee_failed")]
+            # and reported; it does not count toward the halt rule, which stops a run for infrastructure faults,
+            # unless a blocking gate of the unit failed too (is_test_result)
+            bad = [r for r in res if r["status"] in ("failed", "invalid") and not is_test_result(r)]
             st.setdefault("not_counted", []).extend(
                 r["unit"] for r in res if r["status"] in ("failed", "invalid") and r not in bad)
             st["failed_units"] += len(bad)
@@ -426,8 +437,7 @@ class Conductor:
         st["state"] = "reporting"
         st.pop("current", None)
         self.run.save_state(st)
-        for th in self.settle_watchers:          # bounded by the G-04 settle limit; finished long before in a round
-            th.join(timeout=float(self.env.get("health_settle_s", 600)) + 120)
+        self.join_watchers()                  # the report shows the settle readings
         if report:
             from .report import build as report_build
             st["state"] = "reported"          # the report states the run as complete; archiving follows
@@ -459,16 +469,42 @@ class Conductor:
         return None
 
 
+def knee_search_failed(result: dict) -> bool:
+    """A D-79 knee search that found no rate meeting the target (H-32)."""
+    return str(result.get("fail") or "").startswith("D-79 knee search")
+
+
+def is_test_result(att: dict) -> bool:
+    """A failed or invalid unit (a unit result or an attempt record) that is a result of the test, not a fault of the
+    run: a D-77 failure (the system was not saturated) or a D-79 knee search without a knee, with no blocking gate
+    failed. A blocking gate failure (G-04, G-06, G-07, G-10, ...) is a fault of the run even when the unit also
+    failed D-77, so the halt rule counts it."""
+    return bool((att.get("saturation_failed") or att.get("knee_failed")) and not att.get("gates_failed"))
+
+
+def recount(run, st: dict) -> None:
+    """failed_units and not_counted of a run's state from the current attempts: a unit fixed by `obench rerun` no
+    longer counts; results of a test (D-77, knee search without a knee) are listed apart."""
+    cur, apart = 0, []
+    for rec in st.get("steps", []):
+        for u in rec.get("units", []):
+            at = run.attempts(u)
+            if at and at[-1].get("status") in ("failed", "invalid") and not counted_out(at[-1], run, u):
+                cur += 1
+            elif at and at[-1].get("status") in ("failed", "invalid"):
+                apart.append(u)
+    st["failed_units"] = cur
+    st["not_counted"] = apart
+
+
 def counted_out(att: dict, run=None, unit: str | None = None) -> bool:
-    """A failed or invalid attempt that the halt rule does not count: a D-77 failure (the system was not saturated)
-    or a D-79 knee search that found no rate meeting the target (H-32; also read from the attempt's result for an
-    attempt recorded before the flag existed). Both are results of the test, not faults of the run."""
-    if att.get("saturation_failed") or att.get("knee_failed"):
+    """A failed or invalid attempt that the halt rule does not count (is_test_result; a knee search without a knee is
+    also read from the attempt's result for an attempt recorded before the flag existed)."""
+    if is_test_result(att):
         return True
     if run is None or unit is None or att.get("result_status") != "fail" or att.get("gates_failed"):
         return False
-    res = read_json(run.p(unit, "a%s" % att.get("attempt"), "result.json")) or {}
-    return str(res.get("fail") or "").startswith("D-79 knee search")
+    return knee_search_failed(read_json(run.p(unit, "a%s" % att.get("attempt"), "result.json")) or {})
 
 
 class UnitOverBudget(RuntimeError):
@@ -600,7 +636,6 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
     the attempts before the new one are labelled superseded (kept in the run folder and the archive). The run's state
     is updated under a file lock, so reruns of the two systems' units can run at the same time. The run folder is
     archived again when the env has an archive command."""
-    import fcntl
     from . import catalog as catalog_mod, plan as plan_mod
     from .cli import executor_types, load_env
     rd = RunDir(runs_dir, run_id)
@@ -629,8 +664,8 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
     c = Conductor(plan, cat, env, rd, sel)
     system = unit.rsplit("-", 1)[1]
     r = c.run_unit(target, system, unit)
-    with open(rd.p("state.lock"), "w") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
+    c.join_watchers()                       # outside the state lock: the other system's rerun is not held up
+    with rd.state_lock():
         st = rd.state()
         for rec in st.get("steps", []):
             if unit in rec.get("units", []):
@@ -642,6 +677,8 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
                 if len(res) >= len(rec.get("units", [])):
                     rec["status"] = "done" if sts <= {"done"} else ("skipped" if sts <= {"skipped", "done"} else
                                                                     "invalid")
+        if st.get("steps"):
+            recount(rd, st)                 # the halt counter and not_counted follow the new attempt
         rd.save_state(st)
         try:
             from .report import build as report_build

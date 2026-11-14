@@ -328,7 +328,7 @@ effect can only be removed by not repeating texts; the harness records the same 
 
 A unit that fails a gate is kept and marked `invalid` with the gate id; it is excluded from scoring and listed.
 
-Halt rule: a run halts after the number of failed units its plan sets (`halt: failed_units`, 2 in the full plan), counting faults of the run only; a D-77 failure and a D-79 knee search with no rate meeting the target are results of the test and do not count (D-85). A halted run keeps its loaded data: its failed units can be rerun on the same load (`obench rerun --reason`, earlier attempts labelled superseded) and the run resumed (`--resume`).
+Halt rule: a run halts after the number of failed units its plan sets (`halt: failed_units`, 2 in the full plan), counting faults of the run only; a D-77 failure and a D-79 knee search with no rate meeting the target are results of the test and do not count, unless a blocking gate of the unit also failed (D-85). A halted run keeps its loaded data: its failed units can be rerun on the same load (`obench rerun --reason`, earlier attempts labelled superseded) and the run resumed (`--resume`).
 
 Throughput post-plan (D-71): G-01, G-04, G-06, G-07, G-08, G-09 and G-10 apply to every unit as above. In TC-CON-05 a step also needs achieved ingest within 5% of its target and 0 rejected or failed writes, or it is invalid (the ingest runs in as many sender processes as its rate needs, D-75); the scratch targets are not identity-checked (G-03) and are dropped at the end of their level. In TC-HOLD-01 and TC-PEAK-01 an error or p99 above the stated limit ends the test, as its procedure says; it is a result, not a gate failure.
 

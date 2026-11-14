@@ -88,8 +88,11 @@ def scored_ids(run: str, rnd: int) -> list:
     return sorted(q for q, p in ((v or {}).get("summary") or {}).items() if p.get("scored") and q not in empty)
 
 
-def published_ratios(run: str) -> dict:
-    rep = _rj(os.path.join(run, "report", "report.json"), {}) or {}
+def published_ratios(run: str, built_dir: str | None = None) -> dict:
+    """{qid: published ratio} from the round's report.json: the run folder's own report/, else the one the campaign
+    report built for it in <built_dir>/<run id>/ (campaign.built_report_dir; the run folder itself is read-only)."""
+    from .campaign import built_report_dir
+    rep = _rj(os.path.join(built_report_dir(run, built_dir), "report.json"), {}) or {}
     return {q: v.get("ratio") for q, v in (rep.get("per_query") or {}).items() if v.get("ratio")}
 
 
@@ -167,15 +170,16 @@ def ch_repeat_model(run: str, rnd: int) -> dict | None:
     return {q: statistics.median(v) for q, v in per.items()}
 
 
-def headline(main_runs: list, extra_runs: list = ()) -> dict:
-    """Per round {published, second, model} and the merged readings (geomean over rounds)."""
+def headline(main_runs: list, extra_runs: list = (), built_dir: str | None = None) -> dict:
+    """Per round {published, second, model} and the merged readings (geomean over rounds). built_dir: see
+    published_ratios."""
     out = {"rounds": {}, "merged": {}}
     for run in main_runs:
         rnd = _round_of(run)
         if rnd is None:
             continue
         rid = os.path.basename(run.rstrip("/"))
-        pub = published_ratios(run)
+        pub = published_ratios(run, built_dir)
         ids = [q for q in scored_ids(run, rnd) if q in pub] or sorted(pub)
         rec = {"round": rnd, "published": _scores(pub, ids)}
         ser4 = _hot_medians(run, rnd, "TC-SER-04", "ch")
@@ -212,7 +216,7 @@ def headline(main_runs: list, extra_runs: list = ()) -> dict:
 
 
 # --------------------------------------------------------------------------------------- item 4: empty answers
-def empty_answers(main_runs: list) -> dict:
+def empty_answers(main_runs: list, built_dir: str | None = None) -> dict:
     """{rounds: {run: {system: {qid: {timed, empty, share}}}}, flagged: {qid: max share}, without: scores}."""
     try:
         import pyarrow.parquet as pq
@@ -249,7 +253,7 @@ def empty_answers(main_runs: list) -> dict:
     fl = set(out["flagged"])
     with_, without = [], []
     for rid, (run, rnd) in pubs.items():
-        pub = published_ratios(run)
+        pub = published_ratios(run, built_dir)
         ids = [q for q in scored_ids(run, rnd) if q in pub] or sorted(pub)
         with_.append(_scores(pub, ids))
         without.append(_scores(pub, [q for q in ids if q not in fl]))

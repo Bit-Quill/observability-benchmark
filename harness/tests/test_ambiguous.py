@@ -234,6 +234,72 @@ def test_load_path_prebuilt_for_m_parquet_fallback_for_s():
         multi.load_path(no_fb, {"tier": "S", "root": "/data/S"}, "os")
 
 
+def test_sweep_steps_choose_the_load_path_like_the_scored_load(tmp_path, monkeypatch):
+    """D-70 in the loader sweep: the tier's pre-built set when it has one, else the Parquet path when the loader
+    setting names one (os_parquet), else an error."""
+    from obench import sweep
+    from obench.loaders import multi
+    seen = []
+
+    def fake_run(env, system, files, conc, out_dir, **k):
+        seen.append(k["prebuilt"])
+        return {"rc": {"local": 0}, "workers": [], "clients": ["local"]}
+    monkeypatch.setattr(multi, "run", fake_run)
+    monkeypatch.setattr(multi, "summarize", lambda *a: {"errors": 0, "client_cpu_max_avg_pct": 10.0,
+                                                        "rows_per_s": 5.0, "throttled_429": 0})
+    for name in ("_drop", "_ensure", "sampler", "engine_summary"):
+        monkeypatch.setattr(sweep, name, lambda *a: {})
+    monkeypatch.setattr(sweep.time, "sleep", lambda s: None)
+    ls = {"prebuilt": True, "os_parquet": {"os_procs": 96, "bulk_mb": 10, "from": "sweep"}}
+    env = {"run_id": "r", "loader": ls, "datasets_prebuilt": {"M": {"bucket": "d", "prefix": "datasets/M/os-bulk"}},
+           "datasets": {t: {"manifest_doc": {"files": []}, "root": "/data/%s/" % t} for t in ("M", "S")}}
+    kw = {"ramp_s": 0, "steady_s": 0, "settle_s": 0, "log": lambda m: 0}
+    m = sweep.run_step(env, "os", 8, 10, str(tmp_path), tier="M", **kw)
+    assert m["prebuilt"] and m["step"].endswith("-pb") and seen[-1]["root"] == "/data/M"
+    s = sweep.run_step(env, "os", 8, 10, str(tmp_path), tier="S", **kw)
+    assert s["prebuilt"] is False and seen[-1] is None and s["prebuilt_fallback"].startswith("no pre-built set")
+    no_fb = dict(env, loader={"prebuilt": True})
+    with pytest.raises(RuntimeError, match="no pre-built bulk set"):
+        sweep.run_step(no_fb, "os", 16, 10, str(tmp_path), tier="S", **kw)
+
+
+def test_sweep_result_follows_the_path_its_steps_took_and_a_resume_needs_no_manifest(tmp_path, monkeypatch):
+    """A sweep with loader.prebuilt on a tier without a pre-built set ran its steps on the Parquet path: its result
+    says so (prebuilt false, the fallback note) under the file name the engine reads. A resumed sweep finds its
+    finished steps without the dataset manifest."""
+    import json
+    from obench import sweep
+    from obench.loaders import multi
+    monkeypatch.setattr(multi, "run", lambda *a, **k: {"rc": {"local": 0}, "workers": [], "clients": ["local"]})
+    monkeypatch.setattr(multi, "summarize", lambda *a: {
+        "errors": 0, "client_cpu_max_avg_pct": 10.0, "rows_per_s": 5.0, "throttled_429": 0, "mb_per_s": 1.0,
+        "latency_s": {"p50": 1.0, "p99": 2.0}})
+    for name in ("_drop", "_ensure", "sampler", "engine_summary"):
+        monkeypatch.setattr(sweep, name, lambda *a: {})
+    monkeypatch.setattr(sweep.time, "sleep", lambda s: None)
+    ls = {"prebuilt": True, "os_parquet": {"os_procs": 96, "bulk_mb": 10, "from": "sweep"}}
+    env = {"run_id": "r", "loader": ls, "datasets": {"S": {"manifest_doc": {"files": []}, "root": "/data/S/"}}}
+    kw = {"ramp_s": 0, "steady_s": 0, "settle_s": 0, "log": lambda m: 0}
+    out = sweep.sweep(env, "os", [4], str(tmp_path), tier="S", max_extend=0, bulk_step=False, **kw)
+    assert out["prebuilt"] is False and out["prebuilt_fallback"].startswith("no pre-built set for tier S")
+    assert json.loads((tmp_path / "sweep-os-pb.json").read_text())["prebuilt"] is False
+    gone = dict(env, datasets={"S": {"manifest": str(tmp_path / "no-such-manifest.json"), "root": "/data/S/"}})
+    assert sweep.run_step(gone, "os", 4, 10, str(tmp_path), tier="S", **kw)["step"] == "os-c4-b10"
+
+
+def test_sweep_5mb_setting_keeps_prebuilt(tmp_path, monkeypatch):
+    from obench import sweep
+
+    def step(env, system, conc, bulk_mb, out_dir, *a, **k):
+        return {"step": "os-c%d-b%g-pb" % (conc, bulk_mb), "conc": conc, "bulk_mb": bulk_mb, "rule_ok": True,
+                "prebuilt": True, "summary": {"rows_per_s": float(conc * (2 if bulk_mb == 5 else 1)), "mb_per_s": 1.0,
+                                              "errors": 0, "throttled_429": 0, "client_cpu_max_avg_pct": 10.0,
+                                              "latency_s": {"p50": 1.0, "p99": 2.0}}}
+    monkeypatch.setattr(sweep, "run_step", step)
+    out = sweep.sweep({"loader": {"prebuilt": True}}, "os", [4, 8], str(tmp_path), log=lambda m: 0)
+    assert out["setting"]["bulk_mb"] == 5 and out["setting"]["prebuilt"] is True
+
+
 def test_engine_writes_parquet_fallback_setting(eng):  # noqa: F811
     from test_campaign import _to_running
     _to_running(eng, "t0-r1")
