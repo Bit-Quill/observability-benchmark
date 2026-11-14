@@ -2,7 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # Regenerate every dataset from the stored captures on a data builder host (tools/regen/builder.py, D-72).
 #   regen.sh DATA_BUCKET PILOT_BUCKET WORKERS
+# PILOT_BUCKET holds the stored captures; with SEED=repo nothing is read from it or written to it: pass - instead.
 # Environment (all optional):
+#   TIERS="XS S" the tiers to generate, a subset of XS S M (default: all three). A smoke or quick campaign needs XS and
+#                S only (a few minutes on an 8-vCPU host with 60 GB of disk); M needs a 64+ vCPU host and about 140 GB.
+#                The pre-built bodies of step 4 are built only when M is in TIERS;
 #   PREBUILT=0   skip step 4 (the pre-built bodies are rebuilt when they are needed);
 #   REUSE=1      keep the stored seed tables and the generated tiers already in ~/regen (a dataset is reused only if
 #                its manifest.json and gen-report.json exist) and start at the first missing step: a rerun after a
@@ -12,14 +16,18 @@
 # Expects the repository tree in ~/obench. Steps, each logged to ~/regen/regen.log:
 #   1. scrub the captures (obgen scrub-capture) and store the scrubbed captures under capture/v3/;
 #   2. seed tables from the scrubbed captures (u200: tiers XS, S, M; u50: the G-15 sample) under seed/v3/;
-#   3. generate + check XS, S and M (seed 42) to datasets/v3/<tier>/42/, the G-15 sample to samples/v3/XS-sortbug-repro/;
+#   3. generate + check each of TIERS (seed 42) to datasets/v3/<tier>/42/, the G-15 sample to
+#      samples/v3/XS-sortbug-repro/;
 #   4. pre-built OS-OPT bulk bodies of M to datasets/v3/M/42/os-bulk/;
 #   5. every upload verified (object count and sizes against its manifest), then `_VERIFIED` (not `_READY`: the
 #      campaign marks the data ready once the spec pins these manifests) and datasets/v3/regen-summary.json.
 # Done file ~/regen/regen.done: EXIT=0 or EXIT=<step>.
 set -uo pipefail
-B=$1; PB=$2; W=$3
-PREBUILT=${PREBUILT:-1}; REUSE=${REUSE:-0}; SEED=${SEED:-capture}
+B=${1:?DATA_BUCKET}; PB=${2:?PILOT_BUCKET (- with SEED=repo)}; W=${3:?WORKERS}
+PREBUILT=${PREBUILT:-1}; REUSE=${REUSE:-0}; SEED=${SEED:-capture}; TIERS=${TIERS:-XS S M}
+for T in $TIERS; do case $T in XS|S|M) ;; *) echo "TIERS: unknown tier $T (XS, S, M)" >&2; exit 2;; esac; done
+if [ "$SEED" != repo ] && [ "$PB" = - ]; then echo "PILOT_BUCKET is needed unless SEED=repo" >&2; exit 2; fi
+case " $TIERS " in *" M "*) ;; *) PREBUILT=0;; esac     # the pre-built bodies are those of tier M
 R=~/regen; mkdir -p $R; L=$R/regen.log; D=$R/regen.done; rm -f $D
 PY=~/venv/bin/python
 fail() { echo "EXIT=$1" > $D; echo "FAILED $1 $(date -u +%FT%TZ)" >> $L; exit 1; }
@@ -48,7 +56,7 @@ upload_ds() {   # upload_ds LOCAL_DIR S3_URI
   aws s3 cp --only-show-errors --sse AES256 "$1/_VERIFIED" "$2_VERIFIED"
 }
 {
-echo "start $(date -u +%FT%TZ) workers $W"
+echo "start $(date -u +%FT%TZ) workers $W tiers $TIERS seed $SEED"
 cd ~/obench/generator || fail cd
 for c in u200 u50; do
   if [ "$SEED" = repo ]; then
@@ -67,7 +75,7 @@ for c in u200 u50; do
   aws s3 sync --only-show-errors --sse AES256 $R/seed/$c s3://$PB/seed/v3/$c/ || fail up-seed-$c
   echo "seed $c $(sha256sum $R/seed/$c/* | tr '\n' ' ')"
 done
-for T in XS S M; do
+for T in $TIERS; do
   echo "$(date -u +%FT%TZ) generate $T"
   if [ "$REUSE" = 1 ] && [ -f $R/out/$T/manifest.json ] && [ -f $R/out/$T/gen-report.json ]; then
     echo "$T generated data reused"
@@ -111,12 +119,12 @@ sha256sum $R/pb/manifest.json | cut -d' ' -f1 > $R/pb/.manifest.sha256
 printf '{"manifest_sha256":"%s","verified_utc":"%s"}\n' "$(cat $R/pb/.manifest.sha256)" "$(date -u +%FT%TZ)" > $R/pb/_VERIFIED
 aws s3 cp --only-show-errors --sse AES256 $R/pb/_VERIFIED s3://$B/datasets/v3/M/42/os-bulk/_VERIFIED || fail pb-verified
 fi
-$PY - $R > $R/regen-summary.json <<'P'
+$PY - $R "$TIERS" > $R/regen-summary.json <<'P'
 import json, os, sys, hashlib
-r = sys.argv[1]
+r, tiers = sys.argv[1], sys.argv[2].split()
 def sha(p): return hashlib.sha256(open(p, "rb").read()).hexdigest()
-out = {"datasets": {}, "seeds": {}}
-for t, d in (("XS", "out/XS"), ("S", "out/S"), ("M", "out/M"), ("XS-sortbug-repro", "out/XSR")):
+out = {"datasets": {}, "seeds": {}, "tiers": tiers}
+for t, d in [(t, "out/" + t) for t in tiers] + [("XS-sortbug-repro", "out/XSR")]:
     m = json.load(open(os.path.join(r, d, "manifest.json")))
     out["datasets"][t] = {"manifest_sha256": sha(os.path.join(r, d, "manifest.json")),
                           "pools_sha256": sha(os.path.join(r, d, "pools.json")), "rows": m["rows"],

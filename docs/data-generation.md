@@ -354,6 +354,10 @@ tier into a bucket of the new account on a temporary builder host: `tools/regen/
 group, a role limited to the named buckets and one instance, all tagged; `--profile P` selects a named AWS profile, and
 `--ssh-from <your address>/32` is needed when it does not run on an EC2 host in that account: without it, off EC2, it
 stops and says so), copy the checkout to the host, run
-`tools/regen/boot.sh` and then `SEED=repo PREBUILT=0 bash tools/regen/regen.sh <data bucket> <seed bucket> <workers>`,
+`tools/regen/boot.sh` and then `SEED=repo PREBUILT=0 bash tools/regen/regen.sh <data bucket> - <workers>`,
 and finish with `tools/regen/builder.py down`, which fails unless every resource is verified gone. With `SEED=repo`
-the script starts from the committed seed tables instead of a stored capture.
+the script starts from the committed seed tables instead of a stored capture, and the second argument (the bucket of
+the stored captures) is unused: pass `-`. `TIERS="XS S"` builds only those tiers (enough for smoke-v1 and quick
+campaigns; a `c7g.2xlarge` builder (`--type c7g.2xlarge --root-gb 60`) generates both in under a minute) plus the G-15 sample; the default is
+`XS S M`, and tier M needs a 64+ vCPU host and about 140 GB of disk. The builder role only needs the buckets it writes
+(`--bucket <data bucket>`).
