@@ -209,9 +209,9 @@ its stacks are torn down and verified empty):**
 
 1. `tools/check_all.sh` on a fresh clone of the commit to deploy passes (output to a file, check the exit code).
 2. Stop the engine between two polls: wait until `<home>/www/campaign-status.json` changes, then
-   `sudo systemctl stop obench-campaign@<campaign>`; copy `<home>/state/campaign-state.json` to a timestamped backup.
+   `sudo systemctl stop obench-campaign.service`; copy `<home>/state/campaign-state.json` to a timestamped backup.
 3. Install the new tree as the engine's code directory (the `src` of the bindings), keeping the old one beside it.
-4. `sudo systemctl start obench-campaign@<campaign>`; the event log shows `engine started` with the new tree hash.
+4. `sudo systemctl start obench-campaign.service`; the event log shows `engine started` with the new tree hash.
 5. Verify: `$PY -m obench.cli campaign rerun --help` lists the command; every job keeps its phase (compare with the
    backup); on a quick or smoke campaign on fresh stacks, halt a run on purpose (a unit with a failing gate), request a
    rerun while a unit runs (it is refused: client busy), then on idle clients (the job goes `rerunning`, then `running`

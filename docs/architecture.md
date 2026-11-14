@@ -52,7 +52,7 @@ flowchart TB
       subgraph CTLG["Campaign controller"]
         direction TB
         CTL["<b>obench controller</b><br/>c7g.large · 2 vCPU · 4 GiB<br/>Ubuntu 24.04 arm64 · Elastic IP"]
-        ENG["<b>Campaign engine</b><br/>obench-campaign@&lt;campaign&gt; · systemd<br/>job state machines · ETAs · audit log"]
+        ENG["<b>Campaign engine</b><br/>obench-campaign.service · systemd<br/>job state machines · ETAs · audit log"]
         PUB["<b>Publisher + truth check</b><br/>status JSON · engine vs dashboard"]
       end
       subgraph MCG["Mission Control · one CloudFormation stack per campaign"]
