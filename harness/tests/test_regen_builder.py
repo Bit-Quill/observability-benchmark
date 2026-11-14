@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+"""tools/regen/builder.py: a named AWS profile, and a clear error off EC2 without --ssh-from (no AWS calls)."""
+import argparse
+import importlib.util
+import sys
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(scope="module")
+def bld():
+    pytest.importorskip("boto3")
+    spec = importlib.util.spec_from_file_location("regen_builder", ROOT / "tools" / "regen" / "builder.py")
+    m = importlib.util.module_from_spec(spec)
+    sys.modules["regen_builder"] = m
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_ssh_source_off_ec2_needs_ssh_from(bld, monkeypatch):
+    def no_imds(path):
+        raise urllib.error.URLError("timed out")
+    monkeypatch.setattr(bld, "_imds", no_imds)
+    with pytest.raises(SystemExit) as e:
+        bld.ssh_source(argparse.Namespace(ssh_from=None))
+    assert "--ssh-from" in str(e.value) and "instance metadata" in str(e.value)
+    assert bld.ssh_source(argparse.Namespace(ssh_from="203.0.113.7/32")) == "203.0.113.7/32"
+    monkeypatch.setattr(bld, "_imds", lambda path: "10.0.0.5")
+    assert bld.ssh_source(argparse.Namespace(ssh_from=None)) == "10.0.0.5/32"
+
+
+def test_profile_option_selects_the_session(bld, monkeypatch):
+    seen = []
+    monkeypatch.setattr(bld.boto3, "Session", lambda **kw: seen.append(kw) or object())
+    bld._session(argparse.Namespace(profile="bench", region="us-west-2"))
+    bld._session(argparse.Namespace(profile=None, region="us-west-2"))
+    assert seen == [{"profile_name": "bench", "region_name": "us-west-2"},
+                    {"profile_name": None, "region_name": "us-west-2"}]
+    called = []
+    monkeypatch.setattr(bld, "down", lambda a: called.append(a))
+    bld.main(["down", "--state", "/nonexistent", "--profile", "bench"])
+    assert called[0].profile == "bench"
