@@ -18,8 +18,9 @@ NODE_IMAGE=node:22.11.0-bookworm-slim@sha256:f035ba7ffee18f67200e2eb8018e0f13c95
 PY_IMAGE=python:3.12.7-slim-bookworm@sha256:60d9996b6a8a3689d36db740b49f4327be3be09a21122bd02fb8895abb38b50d
 SSH=(ssh -F /dev/null -i "$KEY" ${PROXY:+-o "ProxyCommand=$PROXY"} -o ConnectTimeout=10 -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts" ubuntu@"$IP")
 SCP=(scp -F /dev/null -i "$KEY" ${PROXY:+-o "ProxyCommand=$PROXY"} -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$STATE/known_hosts")
-tar -czf "$OUT/src.tgz" --exclude node_modules --exclude dist mission-control infra/mission-control deploy/mc-allow.sh harness/obench plans queries schemas \
-  harness/tests/test_mc_publish.py harness/tests/test_mc_lambdas.py harness/tests/test_campaign_eta.py harness/tests/test_mc_replay.py harness/tests/fixtures harness/pyproject.toml
+# the tracked tree (as deploy/oneclick.py ships it to the controller), so a test that reads or imports another file of
+# the repository finds it on the build host too; node_modules and dist are not tracked
+git ls-files -z | tar --null --ignore-failed-read -T - -czf "$OUT/src.tgz"
 "${SCP[@]}" "$OUT/src.tgz" ubuntu@"$IP":src.tgz
 "${SSH[@]}" bash -s -- "$NODE_IMAGE" "$PY_IMAGE" "$LOCK" > "$OUT/build.log" 2>&1 <<'R' || { tail -40 "$OUT/build.log"; exit 1; }
 set -euo pipefail
