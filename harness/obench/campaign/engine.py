@@ -64,18 +64,28 @@ def parse_iso(s: str) -> float:
     return dt.datetime.fromisoformat(s).timestamp()
 
 
+# The code tree the engine ships to the clients and checks there (tools/treehash.py hashes the same list): everything
+# a client runs, including what the round report reads through tools/workloads_appendix.py (docs/ and samples/).
+CODE_TREE = ("harness", "infra", "plans", "queries", "schemas", "tools", "generator", "docs", "samples", "README.md")
+
+
 def treehash(root: str) -> tuple:
     import hashlib
     out = []
-    for top in ("harness", "infra", "plans", "queries", "schemas"):
+
+    def add(p):
+        with open(p, "rb") as fh:
+            out.append("%s %s" % (os.path.relpath(p, root), hashlib.sha256(fh.read()).hexdigest()))
+    for top in CODE_TREE:
+        if os.path.isfile(os.path.join(root, top)):
+            add(os.path.join(root, top))
+            continue
         for d, dirs, files in os.walk(os.path.join(root, top)):
             dirs[:] = [x for x in dirs if x not in ("__pycache__", ".pytest_cache")]
             for f in files:
                 if f.endswith(".pyc"):
                     continue
-                p = os.path.join(d, f)
-                with open(p, "rb") as fh:
-                    out.append("%s %s" % (os.path.relpath(p, root), hashlib.sha256(fh.read()).hexdigest()))
+                add(os.path.join(d, f))
     return hashlib.sha256("\n".join(sorted(out)).encode()).hexdigest(), len(out)
 
 
@@ -1332,7 +1342,7 @@ class Engine:
         tb = self.home / "state" / ("code-%s.tgz" % h[:16])
         if not tb.exists():
             with tarfile.open(tb, "w:gz") as t:
-                for d in ("harness", "infra", "plans", "queries", "schemas", "tools", "generator", "README.md"):
+                for d in CODE_TREE:
                     p = self.src / d
                     if p.exists():
                         t.add(p, arcname=d, filter=lambda ti: None if ("__pycache__" in ti.name or
