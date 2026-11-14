@@ -112,14 +112,36 @@ starts no load (D-71, D-79, D-80, D-81, D-82).
 
 ## 4. Target selection
 
+The default targets are set in one file, `infra/deploy/targets.yaml` (`ch_version`, `ch_channel`, `os_engine_version`,
+`os_service_software`). `obench.env deploy` takes its `--ch-version`, `--ch-channel` and `--os-version` defaults from
+it, and so do the pilot scripts (`infra/pilot/bootstrap-host.sh`, `provision.sh`) and the fake backend. A campaign spec
+pins its own targets (`pins.ch_tag`, `pins.os_service_software`): the campaign engine deploys the pinned ClickHouse
+release and guards every stack against both pins (G-01 rejects a stack whose service software differs).
+
 | Target | Source | Command |
 |---|---|---|
-| ClickHouse release | GitHub Releases API for `ClickHouse/ClickHouse` (GitHub is allowed; no access to ClickHouse websites), filtered to `-stable` and `-lts` tags, newest first, with asset names and `.sha512` files | `obench targets ch` |
-| OS-OPT engine version | `aws opensearch list-versions` and `list-instance-type-details` per version (the pilot found OR2 and OM2 from `medium` to `16xlarge` offered for `OpenSearch_3.7` in us-west-2), plus a dry-run `CreateDomain` validation for `OPTIMIZED` support in the region; a version newer than the lock is reported, and the plan moves to it only before the runs start (D-01) | `obench targets os` |
-| External OS endpoint | operator supplies endpoint URL and IAM role (another OS-OPT build); the harness records `GET /` | `obench lock --os-endpoint ...` |
+| ClickHouse release | GitHub `releases/latest` of `ClickHouse/ClickHouse` (GitHub is allowed; no access to ClickHouse websites); the release assets and their `.sha512` files are fetched by the host bootstrap | `obench targets` |
+| OS-OPT engine version | `aws opensearch list-versions` in the region; a version newer than the default is reported, and a campaign moves to it only before its runs start (D-01) | `obench targets` |
+| OS-OPT service software | `ServiceSoftwareOptions` of each OpenSearch domain in the account (`describe-domains`); a new domain's build is known only once a domain of that version exists | `obench targets` |
 
-`obench lock` writes `versions.lock.json` (section 2 of the test plan). A run with a version other than the pinned
-one is labelled with that version and never pooled with others, because results from different builds are not comparable.
+`obench targets [--profile P] [--region R] [--offline]` is read-only: it prints the defaults and every spec's pins,
+then the newest ClickHouse release, the offered OpenSearch versions and each domain's service-software build. The
+conductor records what a run used in `versions.lock.json` (section 2 of the test plan). A run with a version other
+than the pinned one is labelled with that version and never pooled with others, because results from different
+builds are not comparable.
+
+Moving a pin, before a campaign starts:
+
+1. `obench targets` shows a newer ClickHouse release or OpenSearch version, or a domain reports a newer
+   service-software build (`update available`).
+2. ClickHouse: set `pins.ch_tag` in the campaign spec (and `ch_version` in `targets.yaml` to move the default).
+3. Service software: AWS gives a new domain the newest build of its engine version, so once AWS ships a build every
+   new stack of a spec that pins the old one is rejected by G-01. Create a one-node probe domain of the pinned engine
+   version (for example `aws opensearch create-domain --domain-name obench-probe --engine-version OpenSearch_3.7
+   --engine-mode OPTIMIZED --cluster-config InstanceType=or2.large.search,InstanceCount=1 ...`), read its build with
+   `obench targets`, delete the domain, and set `pins.os_service_software` (and `os_service_software` in
+   `targets.yaml`) to that build. A changed pin starts a new comparison: results of the old and new build are not
+   pooled.
 
 ## 5. Security
 

@@ -862,9 +862,11 @@ def main(argv=None) -> int:
     d.add_argument("--ttl", required=True)
     d.add_argument("--key-dir", required=True)
     d.add_argument("--owner", default=os.environ.get("USER", "obench"))
-    d.add_argument("--ch-version", default="26.10.2.103")
-    d.add_argument("--ch-channel", default="stable")
-    d.add_argument("--os-version", default="OpenSearch_3.7")
+    from .targets import defaults as target_defaults      # infra/deploy/targets.yaml
+    tg = target_defaults()
+    d.add_argument("--ch-version", default=tg["ch_version"])
+    d.add_argument("--ch-channel", default=tg["ch_channel"])
+    d.add_argument("--os-version", default=tg["os_engine_version"])
     d.add_argument("--no-schedules", action="store_true")
     d.add_argument("--dry-run", action="store_true")
     for c in ("wait", "status"):
