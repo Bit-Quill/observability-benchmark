@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+CTL = "203.0.113.5"          # the controller (--ssh-host); the allowed checks run from it
 
 FAKE_AWS = """#!/bin/sh
 echo "$*" >> "$LOG/aws.log"
@@ -49,7 +50,7 @@ def run_allow(tmp_path, cidrs, **env):
     e = dict(os.environ, PATH="%s%s%s" % (bin_, os.pathsep, os.environ["PATH"]), LOG=str(log), MC_ALLOW_POLL_S="0",
              OBENCH_PROBE_IP="198.51.100.200", **env)
     r = subprocess.run(["bash", str(tree / "deploy" / "mc-allow.sh"), "--campaign-id", "c1", "--cidrs-file", str(cf),
-                        "--ssh-key", "k", "--ssh-host", "u@h", "--known-hosts", "kh"], capture_output=True, text=True,
+                        "--ssh-key", "k", "--ssh-host", "u@" + CTL, "--known-hosts", "kh"], capture_output=True, text=True,
                        env=e, timeout=60)
     calls = (log / "verify.log").read_text().split()
     lists = [ln.split("ParameterValue='")[1].split("'")[0] for ln in (log / "aws.log").read_text().splitlines()
@@ -86,24 +87,39 @@ def test_allowlist_split_and_check():
     assert al.main(["split", "198.51.100.7", "0.0.0.0/0"]) == 2
 
 
-def test_mc_allow_proves_the_deny_before_adding_the_probing_hosts_entry(tmp_path):
-    """The operator's own address is in the new list: the deny check (probing from here) runs on the list without
-    it, then the full list is applied and this host is checked to be allowlisted. Nothing is weakened: the proven
-    list and the final one differ only by entries that contain the probing address."""
-    r, calls, lists = run_allow(tmp_path, ["203.0.113.5/32", "198.51.100.200/32"], FAIL_deny="1", FAIL_listed="1")
+def test_mc_allow_proves_the_deny_on_the_controllers_entries_before_adding_the_others(tmp_path):
+    """The operator's own address is in the new list: the deny check (probing from here) runs on the controller's
+    entries alone, then the full list is applied and this host is checked to be allowlisted."""
+    r, calls, lists = run_allow(tmp_path, [CTL + "/32", "198.51.100.200/32"], FAIL_deny="1", FAIL_listed="1")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert lists == ["203.0.113.5/32", "203.0.113.5/32,198.51.100.200/32"]
+    assert lists == [CTL + "/32", CTL + "/32,198.51.100.200/32"]
     assert calls == ["deny", "deny", "listed", "listed"]
-    assert "this host (198.51.100.200) is in 198.51.100.200/32" in r.stdout
+    assert "proven on the controller's entries (%s/32)" % CTL in r.stdout
 
 
-def test_mc_allow_refuses_when_every_entry_holds_the_probing_host(tmp_path):
+def test_mc_allow_with_a_nat_pool_proves_the_deny_without_any_pool_address(tmp_path):
+    """Behind a NAT pool the probe can leave through any pool address: every pool entry is held back during the deny
+    check, not only the one checkip reports."""
+    pool = ["198.51.100.200/32", "198.51.100.201/32", "198.51.100.202/32"]
+    r, calls, lists = run_allow(tmp_path, [CTL + "/32"] + pool)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert lists == [CTL + "/32", ",".join([CTL + "/32"] + pool)]
+    assert calls == ["deny", "listed"]
+
+
+def test_mc_allow_skips_the_listed_check_when_this_host_is_not_on_the_list(tmp_path):
+    r, calls, lists = run_allow(tmp_path, [CTL + "/32", "192.0.2.10/32"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert lists == [CTL + "/32", CTL + "/32,192.0.2.10/32"] and calls == ["deny"]
+
+
+def test_mc_allow_refuses_a_list_without_the_controller(tmp_path):
     r, calls, lists = run_allow(tmp_path, ["198.51.100.0/24"])
-    assert r.returncode == 2 and calls == [] and lists == [] and "controller's /32" in r.stderr
+    assert r.returncode == 2 and calls == [] and lists == [] and "controller's address" in r.stderr
 
 
-def test_mc_up_deploys_without_the_probing_hosts_entries_and_adds_them_last():
+def test_mc_up_deploys_the_controllers_entries_first_and_adds_the_others_last():
     sh = (ROOT / "deploy" / "mc-up.sh").read_text()
-    assert '"AllowedCidrs=$DEPLOYED"' in sh and "DEPLOYED=$OUTSIDE" in sh
+    assert '"AllowedCidrs=$DEPLOYED"' in sh and "DEPLOYED=$KEEP" in sh and 'split "$CTL_IP"' in sh
     deny, allow, add = sh.index('"${V[0]}" deny'), sh.index('"${V[0]}" allow'), sh.index("deploy/mc-allow.sh --campaign-id")
     assert deny < allow < add

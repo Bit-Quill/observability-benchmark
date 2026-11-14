@@ -5,11 +5,11 @@
 #   2. verify the denials (mission-control/verify.sh deny); on any failure stop here, nothing is uploaded;
 #   3. upload the built app and install/start the publisher on the controller;
 #   4. verify the correct credentials give 200 (mission-control/verify.sh allow).
-# The same checks run on every deploy. The deny check probes from this host: when this host's public address is in the
-# allowlist (the operator's browser and shell share an egress address), the stack is first deployed with the entries
-# that do not contain it, the gate is proven on those, and the remaining entries are added at the end with
-# deploy/mc-allow.sh, which checks that this host is then allowlisted (deploy/allowlist.py). OBENCH_PROBE_IP overrides
-# the address this host is seen with (default: https://checkip.amazonaws.com).
+# The same checks run on every deploy. The deny check probes from this host and the allowed checks run from the
+# controller (--ssh-host). Behind a NAT pool this host's requests may leave through any of several addresses, so when
+# the allowlist holds entries other than the controller's, the stack is first deployed with the controller's entries
+# alone, the gate is proven on those, and the other entries are added at the end with deploy/mc-allow.sh
+# (deploy/allowlist.py). The allowlist must contain the controller's address.
 #   deploy/mc-up.sh --campaign-id ID (--cidrs-file F | --allow-cidr CIDR ...) --ttl ISO --app APP.tgz \
 #       --ssh-key K --ssh-host USER@IP --known-hosts F --bindings-remote PATH --python-remote PATH \
 #       [--profile P] [--region R] [--user U] [--state DIR] [--controls true|false]
@@ -35,15 +35,15 @@ if [ -n "$CF" ]; then while read -r l; do l=${l%%#*}; l=$(echo "$l" | tr -d '[:s
 [ ${#CIDRS[@]} -gt 0 ] || { echo "no allowlist CIDR given (the allowlist is mandatory)" >&2; exit 2; }
 python3 deploy/allowlist.py check "${CIDRS[@]}" || exit 2
 JOINED=$(IFS=,; echo "${CIDRS[*]}")
-export OBENCH_PROBE_IP=${OBENCH_PROBE_IP:-$(curl -s -m 10 https://checkip.amazonaws.com | tr -d '[:space:]')}
-[ -n "$OBENCH_PROBE_IP" ] || { echo "cannot tell this host's public address (set OBENCH_PROBE_IP)" >&2; exit 2; }
-S=$(python3 deploy/allowlist.py split "$OBENCH_PROBE_IP" "${CIDRS[@]}") || exit 2
-OUTSIDE=$(sed -n 1p <<< "$S"); HOLDING=$(sed -n 2p <<< "$S")
+export OBENCH_PROBE_IP=${OBENCH_PROBE_IP:-$(curl -s -m 10 https://checkip.amazonaws.com | tr -d '[:space:]' || true)}
+CTL_IP=${HOST#*@}
+S=$(python3 deploy/allowlist.py split "$CTL_IP" "${CIDRS[@]}") || exit 2
+REST=$(sed -n 1p <<< "$S"); KEEP=$(sed -n 2p <<< "$S")
+[ -n "$KEEP" ] || { echo "the allowlist must contain the controller's address $CTL_IP: the allowed checks run from it" >&2; exit 2; }
 DEPLOYED=$JOINED
-if [ -n "$HOLDING" ]; then
-  [ -n "$OUTSIDE" ] || { echo "every allowlist entry contains this host's address $OBENCH_PROBE_IP, so the deny check cannot run from here; include the controller's /32" >&2; exit 2; }
-  DEPLOYED=$OUTSIDE
-  echo "this host ($OBENCH_PROBE_IP) is in $HOLDING: the gate is proven without those entries, which are added at the end"
+if [ -n "$REST" ]; then
+  DEPLOYED=$KEEP
+  echo "the gate is proven on the controller's entries ($KEEP); $REST are added at the end"
 fi
 AWS=(aws --region "$REGION"); [ -n "$PROFILE" ] && AWS+=(--profile "$PROFILE")
 STACK=obench-mc-$ID
@@ -90,11 +90,11 @@ sleep 75   # first publisher cycle
 
 echo "[4/4] correct credentials from the allowlisted host"
 "${V[0]}" allow "${V[@]:1}" || { echo "MC-UP=fail: correct credentials did not get 200" >&2; exit 1; }
-if [ -n "$HOLDING" ]; then
-  echo "adding the entries that contain this host: $HOLDING"
+if [ -n "$REST" ]; then
+  echo "adding the other entries: $REST"
   tr ',' '\n' <<< "$JOINED" > "$T/cidrs"
   deploy/mc-allow.sh --campaign-id "$ID" --cidrs-file "$T/cidrs" --ssh-key "$KEY" --ssh-host "$HOST" --known-hosts "$KH" \
-    --region "$REGION" ${PROFILE:+--profile "$PROFILE"} || { echo "MC-UP=fail: adding $HOLDING failed" >&2; exit 1; }
+    --region "$REGION" ${PROFILE:+--profile "$PROFILE"} || { echo "MC-UP=fail: adding $REST failed" >&2; exit 1; }
 fi
 echo "MC-UP=ok"
 echo "URL=$URL"

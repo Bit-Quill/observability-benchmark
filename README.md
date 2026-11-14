@@ -102,8 +102,8 @@ load client, and a timer checks every 2 minutes that what the dashboard shows ma
 `deploy/mc-up.sh` proves the gate denies before it uploads anything (`mission-control/verify.sh`);
 `deploy/mc-allow.sh --cidrs-file F` changes the allowlist and runs the checks again. The denial is probed from the
 host that runs the script, so your own browser address can be on the list (`up --allow-cidr <browser /32>`) even when
-your shell shares it: the scripts then prove the denial on the list without the entries that contain this host's
-address, add those afterwards and check that this host is allowlisted. Run controls are on only with
+your shell shares it, or shares a NAT pool with it: the scripts prove the denial on the controller's entries alone,
+then add the other entries, and check that this host is allowlisted when its address is on the list. Run controls are on only with
 `--controls true` (`ControlsEnabled`); `mission-control/verify-controls.sh` checks the commands endpoint.
 `deploy/mc.sh` opens the same dashboard through an SSH tunnel to the controller's loopback, where its controls write
 to the engine's local inbox. Template: `infra/mission-control/template.yaml`; app: `mission-control/`; decisions

@@ -46,19 +46,25 @@ poll() {   # verify.sh phase: until it passes or the attempts run out
   done
   cat "$log"; rm -f "$log"; return 1
 }
-# The deny check probes from this host. When this host's address is in the new list, prove the deny on the entries
-# that do not contain it first, then add the rest and check that this host is allowlisted (deploy/allowlist.py).
-PROBE_IP=${OBENCH_PROBE_IP:-$(curl -s -m 10 https://checkip.amazonaws.com | tr -d '[:space:]')}
-[ -n "$PROBE_IP" ] || { echo "cannot tell this host's public address (set OBENCH_PROBE_IP)" >&2; exit 2; }
-S=$(python3 deploy/allowlist.py split "$PROBE_IP" "${CIDRS[@]}") || exit 2
-OUTSIDE=$(sed -n 1p <<< "$S"); HOLDING=$(sed -n 2p <<< "$S")
-if [ -n "$HOLDING" ]; then
-  [ -n "$OUTSIDE" ] || { echo "every entry contains this host's address $PROBE_IP, so the deny check cannot run from here; keep the controller's /32 in the list" >&2; exit 2; }
-  echo "this host ($PROBE_IP) is in $HOLDING: the denial is proven on the other entries first, then those are added"
-  apply "$OUTSIDE"
+# The deny check probes from this host, and the allowed checks run from the controller (--ssh-host). This host's
+# address cannot be told reliably (behind a NAT pool each request may leave through another address), so the denial
+# is proven on the controller's entries alone; the other entries are added afterwards. When this host's address
+# (https://checkip.amazonaws.com, or OBENCH_PROBE_IP) is in the final list, the script checks that it is allowlisted.
+CTL_IP=${HOST#*@}
+S=$(python3 deploy/allowlist.py split "$CTL_IP" "${CIDRS[@]}") || exit 2
+REST=$(sed -n 1p <<< "$S"); KEEP=$(sed -n 2p <<< "$S")
+[ -n "$KEEP" ] || { echo "the allowlist must contain the controller's address $CTL_IP: the allowed checks run from it" >&2; exit 2; }
+PROBE_IP=${OBENCH_PROBE_IP:-$(curl -s -m 10 https://checkip.amazonaws.com | tr -d '[:space:]' || true)}
+LISTED=""
+if [ -n "$PROBE_IP" ]; then LISTED=$(python3 deploy/allowlist.py split "$PROBE_IP" "${CIDRS[@]}" | sed -n 2p) || exit 2; fi
+if [ -n "$REST" ]; then
+  echo "the denial is proven on the controller's entries ($KEEP) first, then $REST are added"
+  apply "$KEEP"
   poll deny || { echo "MC-ALLOW=fail: the gate did not deny as required" >&2; exit 1; }
   apply "$JOINED"
-  poll listed || { echo "MC-ALLOW=fail: this host is not allowlisted after the update" >&2; exit 1; }
+  if [ -n "$LISTED" ]; then
+    poll listed || { echo "MC-ALLOW=fail: this host ($PROBE_IP) is not allowlisted after the update" >&2; exit 1; }
+  fi
 else
   apply "$JOINED"
   poll deny || { echo "MC-ALLOW=fail: the gate did not deny as required" >&2; exit 1; }
