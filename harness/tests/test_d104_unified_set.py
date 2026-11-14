@@ -48,10 +48,10 @@ def test_levels_partition_and_use_cases_overlap(cat):
 
 
 def test_category_scores_in_a_report(cat):
-    ratios = {"Q7": 2.0, "Q10": 0.5, "Q17": 4.0}
+    ratios = {"Q7": 2.0, "Q11": 0.5, "Q19": 4.0}
     sc = CATS.scores(lambda ids: {"n": len(ids), "ids": ids}, list(ratios))
-    assert sc["lvl2"]["ids"] == ["Q7"] and sc["lvl3"]["ids"] == ["Q10"] and sc["lvl5"]["ids"] == ["Q17"]
-    assert set(sc["sre"]["ids"]) == {"Q7", "Q10"} and set(sc["apm"]["ids"]) == {"Q7", "Q10", "Q17"}
+    assert sc["lvl2"]["ids"] == ["Q7"] and sc["lvl3"]["ids"] == ["Q11"] and sc["lvl5"]["ids"] == ["Q19"]
+    assert set(sc["sre"]["ids"]) == {"Q7", "Q11"} and set(sc["apm"]["ids"]) == {"Q7", "Q11", "Q19"}
     assert "lvl9" not in sc                                      # a category without a scored query is left out
 
 
@@ -64,7 +64,7 @@ def test_archived_report_gets_categories_from_its_source_ids(tmp_path):
         "suites": {"Q": {"geomean": 1.0}}, "overall": {"geomean": 1.0},
         "per_query": {"QB8": {"ratio": 4.0}, "QB12": {"ratio": 1.0}, "QA1": {"ratio": 7.0}, "QB13": {"ratio": 9.0}}}))
     s = run_summary(str(run))
-    # QB8 runs as Q32 (level 7), QB12 as Q37 (level 8), both search / investigation; QA1 is only covered by Q15 (it
+    # QB8 runs as Q34 (level 7), QB12 as Q39 (level 8), both search / investigation; QA1 is only covered by Q17 (it
     # ran other work) and QB13 is left out of the set, so neither has a category
     assert s["categories"]["lvl7"] == {"geomean": pytest.approx(4.0), "n": 1}
     assert s["categories"]["search"] == {"geomean": pytest.approx(2.0), "n": 2}
@@ -103,7 +103,7 @@ def test_g13_accepts_a_head_of_max_rows_and_nothing_more(cat):
 def test_mixes_dashboards_alerts_and_query_sets_name_catalog_queries(cat):
     for name, m in cat.mixes.items():
         assert m["weights"] and set(m["weights"]) <= set(cat.ids()), name
-    assert "Q23" not in cat.mixes["M-Q"]["weights"]             # unsupported queries are dropped at load
+    assert "Q25" not in cat.mixes["M-Q"]["weights"]             # unsupported queries are dropped at load
     for name in ("D-OPS", "D-APM"):
         assert set(cat.dashboards[name]) <= set(cat.ids()) and len(set(cat.dashboards[name])) == len(
             cat.dashboards[name])

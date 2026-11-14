@@ -6,7 +6,7 @@
 # plans/throughput.yaml; this plan runs because the environment's time is limited.
 # D-99: TC-ING-01 and TC-STO-01 score the logs target on both systems (OS-OPT obench-logs, 51 fields, against the
 # ClickHouse logs table); qlogs (and D-100 qlogs_tpl) still load on OS-OPT for the qlogs queries and are reported,
-# not scored. Scope: 18 of the 20 queries are timed (Q23, Q34 are not supported on OS-OPT); the qlogs queries use
+# not scored. Scope: 18 of the 20 queries are timed (Q25, Q36 are not supported on OS-OPT); the qlogs queries use
 # 15-minute windows near the dataset end, the logs queries their own windows (15 min to 7 days). This plan has no
 # TC-WIN-01 (wider windows).
 # Not run here: the spans target and every test that reads it, the other unified queries, TC-SCL-01, TC-AA-01,
@@ -19,8 +19,8 @@ extends: headline-T0.yaml
 name: m-core-q
 query_sets:
   # D-104: every unified query whose `source` or `covers` is an OTel-set query (QA*, QB*); none reads spans
-  otel20: [Q2, Q3, Q7, Q8, Q10, Q11, Q13, Q15, Q16, Q20, Q23, Q24, Q26, Q28, Q31, Q32, Q33, Q34, Q37, Q38]
-  qcal: [Q16, Q3, Q7]
+  otel20: [Q2, Q3, Q7, Q8, Q11, Q12, Q15, Q17, Q18, Q22, Q25, Q26, Q28, Q30, Q33, Q34, Q35, Q36, Q39, Q40]
+  qcal: [Q18, Q3, Q7]
 keep_tests: [TC-ENV-01, TC-ENV-02, TC-ENV-03, TC-ENV-04, TC-CAL-01, COMPAT, TC-ING-01, TC-STO-01, TC-VAL-01,
              TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, SAT-PROBE, TC-CON-04, TC-CAP-01]
 test_overrides:

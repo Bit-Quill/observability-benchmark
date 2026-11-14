@@ -38,12 +38,12 @@ def test_previous_layout_is_labelled_and_numbers_unchanged(runs):
     build(str(runs / "prev"))
     cur, prev = (json.loads((runs / k / "report" / "report.json").read_text()) for k in ("cur", "prev"))
     assert cur["ch_layout"] == {"previous": False} and prev["ch_layout"]["previous"] is True
-    # D-104: a unified query that runs a relabelled source text carries its label (Q24 runs S3, Q4 runs S6)
-    assert prev["ch_layout"]["labels"]["Q24"] == FULL and prev["ch_layout"]["labels"]["Q4"].startswith(
+    # D-104: a unified query that runs a relabelled source text carries its label (Q26 runs S3, Q4 runs S6)
+    assert prev["ch_layout"]["labels"]["Q26"] == FULL and prev["ch_layout"]["labels"]["Q4"].startswith(
         "previous CH layout (bloom_filter on TraceId)")
-    assert "Q7" not in prev["ch_layout"]["labels"] and "Q29" not in prev["ch_layout"]["labels"]
+    assert "Q7" not in prev["ch_layout"]["labels"] and "Q31" not in prev["ch_layout"]["labels"]
     assert chlayout.label("S3") == FULL and chlayout.label("QA2") == FULL      # archived ids keep their labels
-    assert chlayout.label("Q33") is None        # Q33 only covers QB10: it ran its own text
+    assert chlayout.label("Q35") is None        # Q35 only covers QB10: it ran its own text
     assert cur["per_query"] == prev["per_query"] and cur["categories"] == prev["categories"]
     h_cur, h_prev = (re.sub(r'<a class="xref[^"]*" href="#[^"]*">([^<]*)</a>', r"\1", (
         runs / k / "report" / "index.html").read_text()) for k in ("cur", "prev"))      # ids are links

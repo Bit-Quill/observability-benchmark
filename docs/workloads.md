@@ -1,6 +1,6 @@
 # Workloads: query set, categories, equivalence rules, mixes
 
-Query texts: [queries/catalog/queries.yaml](../queries/catalog/queries.yaml) (the unified query set, 41 queries),
+Query texts: [queries/catalog/queries.yaml](../queries/catalog/queries.yaml) (the unified query set, 43 queries),
 parameters [`params.yaml`](../queries/catalog/params.yaml), mixes [`mixes.yaml`](../queries/catalog/mixes.yaml). Field
 names of the logs and spans layouts are the `obench` naming of [data-generation.md](data-generation.md) section 4
 (D-15); the queries on the OTel v1.2 layout (`data: qlogs`) use the field names of its own mapping (section 2.2, D-38).
@@ -15,7 +15,7 @@ rendered) with a short answer preview and every test's requests in [workloads-ap
 The query set merges four sources: the persona suites S (SRE, logs), A (developer / APM, spans) and L (analyst, long
 ranges), the OTel logs query set v1.2 (QA dashboards and alerting, QB search and investigation) and the engine test
 queries T1. Where several source queries ask for the same work, one query runs and lists the others under `covers`;
-five source queries that no query covers are left out (section 5). Queries are numbered Q1 to Q41 from simplest to most
+five source queries that no query covers are left out (section 5). Queries are numbered Q1 to Q43 from simplest to most
 complex, and each carries two categories:
 
 - **Level** (one per query): its complexity class. Levels partition the queries, so per-level scores add up to the
@@ -26,22 +26,22 @@ complex, and each carries two categories:
 | Level | Name | Queries |
 |---|---|---|
 | 1 | Filter, then count or fetch rows | Q1, Q2, Q3, Q4, Q5, Q6 |
-| 2 | Group-by count | Q7, Q8 |
-| 3 | Time buckets | Q9, Q10, Q11 |
-| 4 | Several aggregations or eval | Q12, Q13, Q14, Q15 |
-| 5 | Percentile or distinct count | Q16, Q17, Q18, Q19, Q20, Q21, Q22 |
-| 6 | Text search (match, match_phrase, LIKE, regex) | Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30 |
-| 7 | Parsing (rex, parse, spath, patterns) | Q31, Q32, Q33, Q34, Q35, Q36 |
-| 8 | dedup or eventstats | Q37, Q38, Q39 |
-| 9 | Join | Q40, Q41 |
+| 2 | Group-by count | Q7, Q8, Q9 |
+| 3 | Time buckets | Q10, Q11, Q12 |
+| 4 | Several aggregations or eval | Q13, Q14, Q15, Q16, Q17 |
+| 5 | Percentile or distinct count | Q18, Q19, Q20, Q21, Q22, Q23, Q24 |
+| 6 | Text search (match, match_phrase, LIKE, regex) | Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32 |
+| 7 | Parsing (rex, parse, spath, patterns) | Q33, Q34, Q35, Q36, Q37, Q38 |
+| 8 | dedup or eventstats | Q39, Q40, Q41 |
+| 9 | Join | Q42, Q43 |
 
 | Use case | Who | Queries |
 |---|---|---|
-| sre | SRE / on-call | Q2, Q4, Q7, Q9, Q10, Q20, Q24, Q26, Q27, Q35 |
-| apm | Developer / APM | Q1, Q4, Q5, Q7, Q8, Q10, Q12, Q14, Q17, Q18, Q19, Q36, Q39, Q40, Q41 |
-| search | Search / investigation | Q2, Q3, Q6, Q24, Q25, Q26, Q28, Q30, Q31, Q32, Q33, Q34, Q37, Q38 |
-| dash | Dashboard / alerting | Q7, Q8, Q10, Q11, Q13, Q15, Q16, Q20, Q23, Q24 |
-| analyst | Analyst / capacity | Q8, Q11, Q13, Q14, Q15, Q17, Q21, Q22, Q28, Q29 |
+| sre | SRE / on-call | Q2, Q4, Q7, Q10, Q11, Q22, Q26, Q28, Q29, Q37 |
+| apm | Developer / APM | Q1, Q4, Q5, Q7, Q9, Q11, Q13, Q14, Q16, Q19, Q20, Q21, Q38, Q41, Q42, Q43 |
+| search | Search / investigation | Q2, Q3, Q6, Q26, Q27, Q28, Q30, Q32, Q33, Q34, Q35, Q36, Q39, Q40 |
+| dash | Dashboard / alerting | Q7, Q8, Q11, Q12, Q13, Q15, Q17, Q18, Q22, Q25, Q26 |
+| analyst | Analyst / capacity | Q8, Q12, Q15, Q16, Q17, Q19, Q23, Q24, Q30, Q31 |
 
 Latency targets of the mixes (section 4): interactive SRE work p99 <= 1 s (M-SRE); every other mix p99 <= 2 s.
 
@@ -49,7 +49,7 @@ The OpenSearch observability playground example
 `| where severityNumber >= 17 | stats count() as errors by resource.attributes.service.name | sort - errors`
 is query Q7 (source S1); in the catalog it reads `| where severity_number >= 17 | stats count() as errors by service_name | sort - errors, service_name`.
 
-## 2. Query catalog (41 queries)
+## 2. Query catalog (43 queries)
 
 Selectivity classes: **point** (< 1k rows match), **low** (< 0.1% of the window), **medium** (0.1-5%), **high** (> 5% or full window).
 Windows end at the fixed dataset end `2026-01-08T00:00:00Z` minus a rotated offset (`params.yaml`). Data: `logs`
@@ -67,52 +67,54 @@ source queries it covers in brackets. "Text changed": the unified set changed th
 | Q5 | 1 | Developer / APM | A4 (+ T1-07) | Slowest 100 requests of an endpoint, last 24 hours | 24h | spans | sorted_prefix | APM, MIX | text changed |
 | Q6 | 1 | Search / investigation | T1-19 | Newest 1,000 logs, all fields | 7d | logs | sorted_prefix |  | text changed |
 | Q7 | 2 | SRE / on-call, Dashboard / alerting, Developer / APM | S1 (+ S9, QA3, A8, A11) | Errors by service, last hour | 1h | logs | exact_ordered | SRE, APM, MIX, Q, D-OPS, D-APM, alerts |  |
-| Q8 | 2 | Analyst / capacity, Developer / APM, Dashboard / alerting | L9 (+ T1-05, QA4, QA5) | Top 20 pods by error log count over 7 days | 7d | logs | exact_ordered | Q |  |
-| Q9 | 3 | SRE / on-call | S11 (+ T1-11) | Log rate per pod of one service, 5-minute buckets, last hour | 1h | logs | exact_set | SRE, MIX |  |
-| Q10 | 3 | SRE / on-call, Dashboard / alerting, Developer / APM | S2 (+ QA6, A9) | Error timeline of one service, 1-minute buckets over 6 hours | 6h | logs | exact_ordered | SRE, APM, MIX, Q, D-OPS |  |
-| Q11 | 3 | Analyst / capacity, Dashboard / alerting | L1 (+ T1-10, QA7) | Log volume by service, 6-hour buckets over 7 days | 7d | logs | exact_set | Q, D-OPS |  |
-| Q12 | 4 | Developer / APM | A6 | Error rate by service.version for one service, last 24 hours | 24h | spans | exact_set_keys | APM, MIX, D-APM, alerts |  |
-| Q13 | 4 | Analyst / capacity, Dashboard / alerting | L4 (+ QA12) | Severity class per service per day over 7 days | 7d | logs | exact_set | MIX, Q, D-OPS, alerts |  |
-| Q14 | 4 | Analyst / capacity, Developer / APM | L8 (+ T1-01) | Daily request count and mean duration by service over 7 days | 7d | spans | exact_set_keys |  |  |
-| Q15 | 4 | Analyst / capacity, Dashboard / alerting | L12 (+ QA1, QA10) | Total and error log count over 7 days | 7d | logs | exact | MIX, Q, D-OPS, alerts |  |
-| Q16 | 5 | Dashboard / alerting | QA8 | Distinct pods in the window | 15m | qlogs | distinct | Q |  |
-| Q17 | 5 | Developer / APM, Analyst / capacity | A1 (+ A10, L2) | p50/p95/p99 duration by service and span name, last hour | 1h | spans | exact_set_keys | APM, MIX, D-APM |  |
-| Q18 | 5 | Developer / APM | A12 (+ T1-04) | Distinct traces per service, last hour | 1h | spans | exact_set_keys | APM, MIX, D-APM |  |
-| Q19 | 5 | Developer / APM | A2 (+ T1-02, T1-08) | RED per service (server spans), 15-minute buckets over 6 hours | 6h | spans | exact_set_keys | APM, MIX, D-APM |  |
-| Q20 | 5 | SRE / on-call, Dashboard / alerting | S8 (+ QA9) | Distinct pods with errors per service, last 24 hours | 24h | logs | distinct | Q |  |
-| Q21 | 5 | Analyst / capacity | L3 (+ L11) | Daily distinct sessions over 7 days | 7d | spans | exact_set_keys |  |  |
-| Q22 | 5 | Analyst / capacity | L10 | Hourly p99 of one endpoint over 7 days | 7d | spans | exact_set_keys |  |  |
-| Q23 | 6 | Dashboard / alerting | QA11 | Error rate per namespace (phrase inside eval) | 15m | qlogs | exact_set_keys | Q, alerts | not timed: unsupported on OS-OPT; text changed |
-| Q24 | 6 | SRE / on-call, Search / investigation, Dashboard / alerting | S3 (+ T1-14, QA2) | Count of a full-text term, last hour | 1h | logs | exact | SRE, MIX, Q, alerts |  |
-| Q25 | 6 | Search / investigation | T1-15 | Newest 100 logs with a common token | 10h | logs | sorted_prefix |  | text changed |
-| Q26 | 6 | SRE / on-call, Search / investigation | S4 (+ T1-13, QB3) | Newest 100 logs matching a phrase, last 24 hours | 24h | logs | sorted_prefix | Q | text changed |
-| Q27 | 6 | SRE / on-call | S12 | Full-text term in one service, 5-minute buckets over 24 hours | 24h | logs | exact_ordered | SRE, MIX |  |
-| Q28 | 6 | Analyst / capacity, Search / investigation | L6 (+ QB15) | Wildcard (LIKE) match on body, count by service, last 24 hours | 24h | logs | exact_ordered | Q |  |
-| Q29 | 6 | Analyst / capacity | L7 | Regular expression on body, count, last 24 hours | 24h | logs | exact |  |  |
-| Q30 | 6 | Search / investigation | T1-16 | Newest 100 logs with an ILIKE substring | 7d | logs | sorted_prefix |  | text changed |
-| Q31 | 7 | Search / investigation | QB7 | ERROR logs with the first word extracted | 15m | qlogs | any_n | Q | text changed |
-| Q32 | 7 | Search / investigation | QB8 | ERROR logs grouped by first word | 15m | qlogs | exact_set | Q |  |
-| Q33 | 7 | Search / investigation | QB9 (+ QB10) | Access-log status per minute in us-east regions (rex parsing) | 15m | qlogs | exact_set | Q |  |
-| Q34 | 7 | Search / investigation | QB11 | Count by LOG_LEVEL parsed from JSON bodies (spath) | 15m | qlogs | exact_set | Q | not timed: unsupported on OS-OPT |
-| Q35 | 7 | SRE / on-call | T1-17 | Log patterns for a service | 7d | logs | topn_ties |  | text changed |
-| Q36 | 7 | Developer / APM | T1-18 | Envoy latency (parse) | 7d | logs | exact_ordered |  | text changed |
-| Q37 | 8 | Search / investigation | QB12 | One ERROR log per pod, any 10 pods | 15m | qlogs | any_n | Q | text changed |
-| Q38 | 8 | Search / investigation | QB14 | Busiest pods above 1,000 logs, one sample row each | 15m | qlogs | topn_ties | Q | text changed |
-| Q39 | 8 | Developer / APM | T1-03 | Slow operations (eventstats) | 7d | spans | exact_set_keys |  | text changed |
-| Q40 | 9 | Developer / APM | A5 | Service dependency call counts (child to parent join), last hour | 1h | spans | exact_ordered |  |  |
-| Q41 | 9 | Developer / APM | A7 | Error logs inside checkout requests, by service, one hour | 1h-inc | logs+spans | exact_set_keys |  |  |
+| Q8 | 2 | Analyst / capacity, Dashboard / alerting | L9 (+ QA4, QA5) | Top 20 pods by error log count over 7 days | 7d | logs | exact_ordered | Q |  |
+| Q9 | 2 | Developer / APM | T1-05 | Biggest traces | 7d | spans | exact_ordered |  | text changed |
+| Q10 | 3 | SRE / on-call | S11 (+ T1-11) | Log rate per pod of one service, 5-minute buckets, last hour | 1h | logs | exact_set | SRE, MIX |  |
+| Q11 | 3 | SRE / on-call, Dashboard / alerting, Developer / APM | S2 (+ QA6, A9) | Error timeline of one service, 1-minute buckets over 6 hours | 6h | logs | exact_ordered | SRE, APM, MIX, Q, D-OPS |  |
+| Q12 | 3 | Analyst / capacity, Dashboard / alerting | L1 (+ T1-10, QA7) | Log volume by service, 6-hour buckets over 7 days | 7d | logs | exact_set | Q, D-OPS |  |
+| Q13 | 4 | Developer / APM, Dashboard / alerting | T1-02 | Apdex per service, last hour | 1h | spans | exact_ordered |  |  |
+| Q14 | 4 | Developer / APM | A6 | Error rate by service.version for one service, last 24 hours | 24h | spans | exact_set_keys | APM, MIX, D-APM, alerts |  |
+| Q15 | 4 | Analyst / capacity, Dashboard / alerting | L4 (+ QA12) | Severity class per service per day over 7 days | 7d | logs | exact_set | MIX, Q, D-OPS, alerts |  |
+| Q16 | 4 | Analyst / capacity, Developer / APM | L8 (+ T1-01) | Daily request count and mean duration by service over 7 days | 7d | spans | exact_set_keys |  |  |
+| Q17 | 4 | Analyst / capacity, Dashboard / alerting | L12 (+ QA1, QA10) | Total and error log count over 7 days | 7d | logs | exact | MIX, Q, D-OPS, alerts |  |
+| Q18 | 5 | Dashboard / alerting | QA8 | Distinct pods in the window | 15m | qlogs | distinct | Q |  |
+| Q19 | 5 | Developer / APM, Analyst / capacity | A1 (+ A10, L2) | p50/p95/p99 duration by service and span name, last hour | 1h | spans | exact_set_keys | APM, MIX, D-APM |  |
+| Q20 | 5 | Developer / APM | A12 (+ T1-04) | Distinct traces per service, last hour | 1h | spans | exact_set_keys | APM, MIX, D-APM |  |
+| Q21 | 5 | Developer / APM | A2 (+ T1-08) | RED per service (server spans), 15-minute buckets over 6 hours | 6h | spans | exact_set_keys | APM, MIX, D-APM |  |
+| Q22 | 5 | SRE / on-call, Dashboard / alerting | S8 (+ QA9) | Distinct pods with errors per service, last 24 hours | 24h | logs | distinct | Q |  |
+| Q23 | 5 | Analyst / capacity | L3 (+ L11) | Daily distinct sessions over 7 days | 7d | spans | exact_set_keys |  |  |
+| Q24 | 5 | Analyst / capacity | L10 | Hourly p99 of one endpoint over 7 days | 7d | spans | exact_set_keys |  |  |
+| Q25 | 6 | Dashboard / alerting | QA11 | Error rate per namespace (phrase inside eval) | 15m | qlogs | exact_set_keys | Q, alerts | not timed: unsupported on OS-OPT; text changed |
+| Q26 | 6 | SRE / on-call, Search / investigation, Dashboard / alerting | S3 (+ T1-14, QA2) | Count of a full-text term, last hour | 1h | logs | exact | SRE, MIX, Q, alerts |  |
+| Q27 | 6 | Search / investigation | T1-15 | Newest 100 logs with a common token | 10h | logs | sorted_prefix |  | text changed |
+| Q28 | 6 | SRE / on-call, Search / investigation | S4 (+ T1-13, QB3) | Newest 100 logs matching a phrase, last 24 hours | 24h | logs | sorted_prefix | Q | text changed |
+| Q29 | 6 | SRE / on-call | S12 | Full-text term in one service, 5-minute buckets over 24 hours | 24h | logs | exact_ordered | SRE, MIX |  |
+| Q30 | 6 | Analyst / capacity, Search / investigation | L6 (+ QB15) | Wildcard (LIKE) match on body, count by service, last 24 hours | 24h | logs | exact_ordered | Q |  |
+| Q31 | 6 | Analyst / capacity | L7 | Regular expression on body, count, last 24 hours | 24h | logs | exact |  |  |
+| Q32 | 6 | Search / investigation | T1-16 | Newest 100 logs with an ILIKE substring | 7d | logs | sorted_prefix |  | text changed |
+| Q33 | 7 | Search / investigation | QB7 | ERROR logs with the first word extracted | 15m | qlogs | any_n | Q | text changed |
+| Q34 | 7 | Search / investigation | QB8 | ERROR logs grouped by first word | 15m | qlogs | exact_set | Q |  |
+| Q35 | 7 | Search / investigation | QB9 (+ QB10) | Access-log status per minute in us-east regions (rex parsing) | 15m | qlogs | exact_set | Q |  |
+| Q36 | 7 | Search / investigation | QB11 | Count by LOG_LEVEL parsed from JSON bodies (spath) | 15m | qlogs | exact_set | Q | not timed: unsupported on OS-OPT |
+| Q37 | 7 | SRE / on-call | T1-17 | Log patterns for a service | 7d | logs | topn_ties |  | text changed |
+| Q38 | 7 | Developer / APM | T1-18 | Envoy latency (parse) | 7d | logs | exact_ordered |  | text changed |
+| Q39 | 8 | Search / investigation | QB12 | One ERROR log per pod, any 10 pods | 15m | qlogs | any_n | Q | text changed |
+| Q40 | 8 | Search / investigation | QB14 | Busiest pods above 1,000 logs, one sample row each | 15m | qlogs | topn_ties | Q | text changed |
+| Q41 | 8 | Developer / APM | T1-03 | Slow operations (eventstats) | 7d | spans | exact_set_keys |  | text changed |
+| Q42 | 9 | Developer / APM | A5 | Service dependency call counts (child to parent join), last hour | 1h | spans | exact_ordered |  |  |
+| Q43 | 9 | Developer / APM | A7 | Error logs inside checkout requests, by service, one hour | 1h-inc | logs+spans | exact_set_keys |  |  |
 
 ### 2.1 Forms the probes settled
 
 | Topic | Pilot result (E4) | Catalog form |
 |---|---|---|
-| `like` | PPL `like()` is case-insensitive on OS-OPT | ClickHouse matches the lowercased pattern against `lower(Body)` (`ILIKE` until D-88) (Q28, Q30); the exclusion in Q35 uses `positionCaseInsensitive`, which no index answers |
-| Full-text term | `match()` (standard analyzer, lowercasing) equals ClickHouse `hasTokenCaseInsensitive` for terms delimited by characters both split on | `hasToken(lower(Body), lower(term))`, the same rows, answered by the text index (D-88) (Q24, Q25, Q27) |
-| Phrase | `match_phrase()` equals ClickHouse `positionCaseInsensitive() > 0` for single-space phrases | `hasPhrase(lower(Body), phrase)`, the same rows, the text index narrowing them (D-88) (Q26) |
-| Ties at a cut-off | sorting by count then by the text value still gave different top-N sets on text keys (L5) | ASCII keyword keys sort by count, then by name (Q7, Q8, Q36); the sources that grouped by text (S7, L5, QB6, QB13) are not in the unified set; row fetches without a tie-break use `sorted_prefix` (section 3) |
-| Joins | PPL `join left = a right = b ON ... [ subsearch ]` works and equalled ClickHouse on tier S (Q40, Q41); the right side is capped at `plugins.ppl.join.subsearch_maxout` (50,000 on the tested build) without an error | ClickHouse joins the shard-local right side (D-16); the right-side row count is checked per literal set (D-35, gate G-13) |
+| `like` | PPL `like()` is case-insensitive on OS-OPT | ClickHouse matches the lowercased pattern against `lower(Body)` (`ILIKE` until D-88) (Q30, Q32); the exclusion in Q37 uses `positionCaseInsensitive`, which no index answers |
+| Full-text term | `match()` (standard analyzer, lowercasing) equals ClickHouse `hasTokenCaseInsensitive` for terms delimited by characters both split on | `hasToken(lower(Body), lower(term))`, the same rows, answered by the text index (D-88) (Q26, Q27, Q29) |
+| Phrase | `match_phrase()` equals ClickHouse `positionCaseInsensitive() > 0` for single-space phrases | `hasPhrase(lower(Body), phrase)`, the same rows, the text index narrowing them (D-88) (Q28) |
+| Ties at a cut-off | sorting by count then by the text value still gave different top-N sets on text keys (L5) | ASCII keyword keys sort by count, then by name (Q7, Q8, Q38); the sources that grouped by text (S7, L5, QB6, QB13) are not in the unified set; row fetches without a tie-break use `sorted_prefix` (section 3) |
+| Joins | PPL `join left = a right = b ON ... [ subsearch ]` works and equalled ClickHouse on tier S (Q42, Q43); the right side is capped at `plugins.ppl.join.subsearch_maxout` (50,000 on the tested build) without an error | ClickHouse joins the shard-local right side (D-16); the right-side row count is checked per literal set (D-35, gate G-13) |
 | Percentiles | `percentile`, `percentile_approx`, `p99` and SQL `PERCENTILE` return the same approximate values | `percentile` on OS-OPT, `quantile` on ClickHouse, both checked against an exact reference (section 3) |
-| Distinct counts | `distinct_count` is approximate at high cardinality (-1.07% for 1.5M traces on tier S, up to 1.84% for QB10 (now covered by Q33) at full size, exact at 17,919 on XS) | `distinct_count` on OS-OPT, `uniq` on ClickHouse, both checked against an exact reference |
+| Distinct counts | `distinct_count` is approximate at high cardinality (-1.07% for 1.5M traces on tier S, up to 1.84% for QB10 (now covered by Q35) at full size, exact at 17,919 on XS) | `distinct_count` on OS-OPT, `uniq` on ClickHouse, both checked against an exact reference |
 | Column order | PPL `stats` returns aggregates before group-by keys | both texts alias every output to the same name; the checker matches columns by name |
 | Filters | `search` cannot filter `low_cardinality`/`index: false` fields; `where` works on every field | all filters use `where` |
 | Attributes | `flat_object` key access works without backticks; `lookup` against an index with `flat_object` fields fails | the attributes queries group or filter on are promoted columns (`service_name`, `service_version`, `k8s_pod_name`, `http_route`, `session_id`, `user_id`) |
@@ -122,9 +124,9 @@ source queries it covers in brackets. "Text changed": the unified set changed th
 ### 2.2 Queries on the OTel v1.2 layout (9)
 
 Source: the OTel logs PPL query set, version 1.2, with its index mapping and field cardinalities. The unified set keeps
-nine of its 27 queries as their own rows (Q3 (QB2), Q16 (QA8), Q23 (QA11), Q31 (QB7), Q32 (QB8), Q33 (QB9), Q34 (QB11), Q37 (QB12), Q38 (QB14)) and covers 13 more with other rows; five are left out
+nine of its 27 queries as their own rows (Q3 (QB2), Q18 (QA8), Q25 (QA11), Q33 (QB7), Q34 (QB8), Q35 (QB9), Q36 (QB11), Q39 (QB12), Q40 (QB14)) and covers 13 more with other rows; five are left out
 (section 5). The PPL texts run as the unified set gives them: the v1.2 text with the index name and the two time
-literals substituted, and `head` reduced to 10 in Q23, Q31, Q37 and Q38 (gate G-18 pins each text in `qlogs.sha256`).
+literals substituted, and `head` reduced to 10 in Q25, Q33, Q39 and Q40 (gate G-18 pins each text in `qlogs.sha256`).
 The mapping is used as written plus `row_id` (`schemas/opensearch/obench-qlogs-index.json`). Every one of these queries
 uses a 15-minute window ending at a rotated offset; the window is the only literal, so hot iterations rotate the window
 offset.
@@ -132,14 +134,14 @@ offset.
 | ID | Source | Title | Shape | Rule | PPL features at risk on OS-OPT |
 |---|---|---|---|---|---|
 | Q3 | QB2 (+ QB4) | Any 10 logs in the window | unsorted head | any_n | |
-| Q16 | QA8 | Distinct pods in the window | distinct | distinct | |
-| Q23 | QA11 | Error rate per namespace | phrase in `eval` | exact_set_keys | `match_phrase` inside `eval`; unsupported on OS-OPT as written (D-47) |
-| Q31 | QB7 | ERROR logs with first word | `rex` + head | any_n | `rex` |
-| Q32 | QB8 | ERROR logs by first word | `rex` + group | exact_set | `rex` |
-| Q33 | QB9 (+ QB10) | Status per minute, us-east regions | 4 x `rex`, wildcard search | exact_set | `rex`; `search` wildcard |
-| Q34 | QB11 | Count by JSON LOG_LEVEL | `spath` on every row | exact_set | `spath`; unsupported on OS-OPT as written (D-47) |
-| Q37 | QB12 | One ERROR log per pod | `dedup` + head | any_n (distinct pod) | |
-| Q38 | QB14 | Busiest pods, sample row | `eventstats` + dedup + top-N | topn_ties | `eventstats` |
+| Q18 | QA8 | Distinct pods in the window | distinct | distinct | |
+| Q25 | QA11 | Error rate per namespace | phrase in `eval` | exact_set_keys | `match_phrase` inside `eval`; unsupported on OS-OPT as written (D-47) |
+| Q33 | QB7 | ERROR logs with first word | `rex` + head | any_n | `rex` |
+| Q34 | QB8 | ERROR logs by first word | `rex` + group | exact_set | `rex` |
+| Q35 | QB9 (+ QB10) | Status per minute, us-east regions | 4 x `rex`, wildcard search | exact_set | `rex`; `search` wildcard |
+| Q36 | QB11 | Count by JSON LOG_LEVEL | `spath` on every row | exact_set | `spath`; unsupported on OS-OPT as written (D-47) |
+| Q39 | QB12 | One ERROR log per pod | `dedup` + head | any_n (distinct pod) | |
+| Q40 | QB14 | Busiest pods, sample row | `eventstats` + dedup + top-N | topn_ties | `eventstats` |
 
 `rex`, `spath`, `patterns`, `parse` and `eventstats` are experimental PPL commands in open-source OpenSearch 3.3-3.7;
 whether OS-OPT runs each of them is checked in E10 and TC-VAL-01.
@@ -148,11 +150,11 @@ ClickHouse forms that need care:
 
 | Form | ClickHouse text | Why |
 |---|---|---|
-| `match_phrase(body, '"level":"ERROR"')` | `positionCaseInsensitive()` on the literal inside `countIf` (Q23, not timed, D-47) | the generator writes this token sequence only in that literal form (invariant I-3), so phrase and substring agree; G-17 checks it on the loaded data |
+| `match_phrase(body, '"level":"ERROR"')` | `positionCaseInsensitive()` on the literal inside `countIf` (Q25, not timed, D-47) | the generator writes this token sequence only in that literal form (invariant I-3), so phrase and substring agree; G-17 checks it on the loaded data |
 | `dedup` + `head`, `eventstats` + `dedup` | `LIMIT 1 BY`; `GROUP BY` with `argMin(tuple(...), RowId)` | one arbitrary row per key is what both texts ask for; `argMin` keeps the row consistent without a window function over every row |
-| `patterns body` (Q35) | `replaceRegexpAll(Body, '[a-zA-Z0-9]+', '<*>')` | the default `simple_pattern` method replaces every run of letters and digits with `<*>` |
-| `parse body '<regex>'` (Q36) | `extractGroups(Body, '<the same regex, groups unnamed>')` | RE2 takes the pattern without group names; a line that does not match gives empty fields on both engines |
-| `eventstats sum(...)` after `stats` (Q39) | `sum(...) OVER ()` over the grouped rows | eventstats adds the totals of every group before the filter that follows it |
+| `patterns body` (Q37) | `replaceRegexpAll(Body, '[a-zA-Z0-9]+', '<*>')` | the default `simple_pattern` method replaces every run of letters and digits with `<*>` |
+| `parse body '<regex>'` (Q38) | `extractGroups(Body, '<the same regex, groups unnamed>')` | RE2 takes the pattern without group names; a line that does not match gives empty fields on both engines |
+| `eventstats sum(...)` after `stats` (Q41) | `sum(...) OVER ()` over the grouped rows | eventstats adds the totals of every group before the filter that follows it |
 
 ### 2.3 How the texts differ from their sources
 
@@ -166,31 +168,39 @@ The unified set changes some source texts and notes how each query is run. The n
 | Q4 | S6 | Changed: row_id removed and head 100 added. |
 | Q5 | A4 | Changed: row_id removed. |
 | Q6 | T1-19 | Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. |
-| Q11 | L1 | Covers QA7 except its timechart command, which no query in the set uses. |
-| Q15 | L12 | Covers QA10 except its table command, which no query in the set uses. |
-| Q23 | QA11 | Changed: head 20 in v1.2; head 10 as revised. |
-| Q23 | QA11 | Not timed: OS-OPT rejects match_phrase inside eval (HTTP 400). |
-| Q24 | S3 | Covers QA2 except phrase counting at high selectivity (QA2 matches about a third of records). |
-| Q25 | T1-15 | Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window. |
-| Q26 | S4 | Changed: row_id removed. |
-| Q30 | T1-16 | Changed: mapped to the benchmark schema; '%redis%' , absent from the benchmark data, became the plan's LIKE fragments ( ${frag} ); a 7-day window, the whole dataset, stands in for the missing time filter. |
-| Q31 | QB7 | Changed: head 100 in v1.2; head 10 as revised. |
-| Q34 | QB11 | Not timed: on OS-OPT, spath input=body doesn't make LOG_LEVEL a field (HTTP 400). |
-| Q35 | T1-17 | Changed: mapped to the benchmark schema; the called with userId exclusion is dropped, because every cart log in the benchmark data contains it; a 7-day window, the whole dataset, stands in for the missing time filter. |
-| Q36 | T1-18 | Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. |
-| Q37 | QB12 | Changed: head 100 in v1.2; head 10 as revised. |
-| Q38 | QB14 | Changed: head 20 in v1.2; head 10 as revised. |
-| Q39 | T1-03 | Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. |
-| Q40 | A5 | Not timed: at tier M its right side exceeds the join limit, so the answer is truncated. |
-| Q41 | A7 | Not timed until its right side is counted against the join limit. |
+| Q9 | T1-05 | Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter; trace_id added as a second sort key, because many traces share the largest span count (at tier S, 1,545 traces have 169 spans), so without it the top 20 is not one fixed answer. |
+| Q12 | L1 | Covers QA7 except its timechart command, which no query in the set uses. |
+| Q17 | L12 | Covers QA10 except its table command, which no query in the set uses. |
+| Q25 | QA11 | Changed: head 20 in v1.2; head 10 as revised. |
+| Q25 | QA11 | Not timed: OS-OPT rejects match_phrase inside eval (HTTP 400). |
+| Q26 | S3 | Covers QA2 except phrase counting at high selectivity (QA2 matches about a third of records). |
+| Q27 | T1-15 | Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window. |
+| Q28 | S4 | Changed: row_id removed. |
+| Q32 | T1-16 | Changed: mapped to the benchmark schema; '%redis%' , absent from the benchmark data, became the plan's LIKE fragments ( ${frag} ); a 7-day window, the whole dataset, stands in for the missing time filter. |
+| Q33 | QB7 | Changed: head 100 in v1.2; head 10 as revised. |
+| Q36 | QB11 | Not timed: on OS-OPT, spath input=body doesn't make LOG_LEVEL a field (HTTP 400). |
+| Q37 | T1-17 | Changed: mapped to the benchmark schema; the called with userId exclusion is dropped, because every cart log in the benchmark data contains it; a 7-day window, the whole dataset, stands in for the missing time filter. |
+| Q38 | T1-18 | Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. |
+| Q39 | QB12 | Changed: head 100 in v1.2; head 10 as revised. |
+| Q40 | QB14 | Changed: head 20 in v1.2; head 10 as revised. |
+| Q41 | T1-03 | Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. |
+| Q42 | A5 | Not timed: at tier M its right side exceeds the join limit, so the answer is truncated. |
+| Q43 | A7 | Not timed until its right side is counted against the join limit. |
 
-Removing the `row_id` tie-break from Q2, Q4, Q5 and Q26 leaves rows with equal sort keys in any order, so their rule is
+Removing the `row_id` tie-break from Q2, Q4, Q5 and Q28 leaves rows with equal sort keys in any order, so their rule is
 `sorted_prefix` on the sort key (section 3) instead of `exact_ordered` on `row_id`. The engine test queries (T1) are
 written for the benchmark schema and have provisional ClickHouse texts until E10 and TC-VAL-01 confirm them. Two of them
-run their aggregation after a coordinator-side command (`patterns` in Q35, `parse` in Q36); if OS-OPT caps the rows it
-processes there at `plugins.query.size_limit`, TC-VAL-01 reports a mismatch and the query is not scored. Q40's right
-side is counted against `plugins.ppl.join.subsearch_maxout` in every answer check, as Q41's is (G-13): a join whose
+run their aggregation after a coordinator-side command (`patterns` in Q37, `parse` in Q38); if OS-OPT caps the rows it
+processes there at `plugins.query.size_limit`, TC-VAL-01 reports a mismatch and the query is not scored. Q42's right
+side is counted against `plugins.ppl.join.subsearch_maxout` in every answer check, as Q43's is (G-13): a join whose
 right side reaches it is excluded from scoring.
+
+Q13 (T1-02, Apdex) counts server and consumer spans per service as satisfied (at most 0.5 s) or tolerating (more
+than 0.5 s, at most 2 s) and sorts by the rounded score, then by service. Its answer check compares the order and
+the three counts exactly, and the score within 0.0001, because ClickHouse `round` takes a float half to even. On
+tier S, in all 12 rotated windows, no server or consumer span lasts more than 0.5 s and at most 2 s, so `t` is 0; the
+score is below 1 only for `flagd` and `frontend-proxy`, whose streaming spans last more than 2 s, and the product-catalog
+latency incident (INC2, slowest server span 0.44 s) does not lower it.
 
 ## 3. Answer-equivalence rules
 
@@ -203,10 +213,10 @@ Applied in TC-VAL-01 with 3 literal sets per query before any timing, and again 
 | exact_ordered | same rows in the same order; ties broken by the stated `key`, which both texts return, so the order is total |
 | exact_set_keys | same set of group keys; each metric by its own rule |
 | topn_by_approx_metric | item sets equal except items whose exact metric is within the metric's tolerance of the cut-off value |
-| topn_ties | for a text without a tie-break: rows ranked strictly above the cut-off value are equal on both engines; rows at the cut-off value come from the same tied group, and the row count is the same. With `compare`, only the named columns are compared, and with `sample_time` (plus `sample_t0`, `sample_t1`) every row's sample timestamp must lie inside the query window: a query that returns one sample row per group (Q38) may return any row of that group (D-81) |
-| sorted_prefix | for sorted row fetches without a tie-break (Q2, Q4, Q5, Q6, Q25, Q26, Q30): with `columns`, only the named fields are compared (Q6, Q25 return every field, attribute maps included); the sequence of sort-key values is equal; rows with equal keys may come in any order; the last tied group at the cut-off may hold different rows of that group; every returned row satisfies the predicate |
-| any_n | for unsorted `head` (Q3, Q31, Q37): the row count is min(n, number of matching rows); every row exists in the load and satisfies the query's predicate (checked by `row_id`, or by `(@timestamp, body)` when `row_id` is not projected); extracted fields equal their exact value for that row; with `distinct`, the key values are distinct |
-| float_abs | absolute difference <= the stated tolerance (Q39: 0.0001, for rates rounded to 4 decimals) |
+| topn_ties | for a text without a tie-break: rows ranked strictly above the cut-off value are equal on both engines; rows at the cut-off value come from the same tied group, and the row count is the same. With `compare`, only the named columns are compared, and with `sample_time` (plus `sample_t0`, `sample_t1`) every row's sample timestamp must lie inside the query window: a query that returns one sample row per group (Q40) may return any row of that group (D-81) |
+| sorted_prefix | for sorted row fetches without a tie-break (Q2, Q4, Q5, Q6, Q27, Q28, Q32): with `columns`, only the named fields are compared (Q6, Q27 return every field, attribute maps included); the sequence of sort-key values is equal; rows with equal keys may come in any order; the last tied group at the cut-off may hold different rows of that group; every returned row satisfies the predicate |
+| any_n | for unsorted `head` (Q3, Q33, Q39): the row count is min(n, number of matching rows); every row exists in the load and satisfies the query's predicate (checked by `row_id`, or by `(@timestamp, body)` when `row_id` is not projected); extracted fields equal their exact value for that row; with `distinct`, the key values are distinct |
+| float_abs | absolute difference <= the stated tolerance (Q13: 0.0001, for Apdex rounded to 4 decimals; Q41: 0.0001, for rates rounded to 4 decimals) |
 | float | relative difference <= 1e-9 (summation order); the pilot's `avg` values were equal within it |
 | percentile | each engine's value is compared with the exact reference of the same group: relative difference <= 10% for groups with n >= 1,000; groups with n < 1,000 are not compared (their `n` still is, exactly) |
 | distinct | each engine's value is compared with the exact reference: relative difference <= 2% |
@@ -235,25 +245,25 @@ before timed units that the text index answers them.
 D-104: each source query of the earlier mixes is replaced by the query that runs or covers it, and the weights of
 sources that land on one query are added (M-Q drops QB6 and QB13, which no query covers; its weights sum to 95.714 and
 are normalised). Covering changes what some mixes read: M-APM now sends 40% of its requests to logs queries (Q4 covers
-the span waterfall A3, Q7 and Q10 cover A8 and A9), and M-Q and the dashboards include 7-day queries (Q15 covers QA1
-and QA10, Q8 covers QA4 and QA5, Q11 covers QA7, Q13 covers QA12). The targets below were set for the earlier mixes;
+the span waterfall A3, Q7 and Q11 cover A8 and A9), and M-Q and the dashboards include 7-day queries (Q17 covers QA1
+and QA10, Q8 covers QA4 and QA5, Q12 covers QA7, Q15 covers QA12). The targets below were set for the earlier mixes;
 review them before the throughput tests run again.
 
 | Mix | Queries (weight %) | SLO | Test |
 |---|---|---|---|
-| M-SRE | Q7 30, Q10 10, Q24 10, Q2 25, Q4 10, Q9 5, Q27 10 | p99 <= 1 s, errors < 0.1% | TC-CON-01, TC-MIX-01 |
-| M-APM | Q17 15, Q19 15, Q4 20, Q5 10, Q12 10, Q7 10, Q10 10, Q18 10 | p99 <= 2 s | TC-CON-02 |
-| M-MIX | Q7 21, Q10 9, Q24 6, Q2 15, Q4 12, Q9 3, Q27 6, Q17 4.5, Q19 4.5, Q5 3, Q12 3, Q18 3, Q13 5, Q15 5 | p99 <= 2 s | TC-CON-03 |
-| M-Q | Q15 11.666, Q24 5.833, Q7 5.833, Q8 11.666, Q10 5.833, Q11 5.833, Q16 5.833, Q20 5.833, Q23 5.833, Q13 5.837, Q2 2.143, Q3 4.286, Q26 2.143, Q31 2.143, Q32 2.143, Q33 4.286, Q34 2.143, Q37 2.143, Q38 2.143, Q28 2.141 | p99 <= 2 s | TC-CON-04 |
+| M-SRE | Q7 30, Q11 10, Q26 10, Q2 25, Q4 10, Q10 5, Q29 10 | p99 <= 1 s, errors < 0.1% | TC-CON-01, TC-MIX-01 |
+| M-APM | Q19 15, Q21 15, Q4 20, Q5 10, Q14 10, Q7 10, Q11 10, Q20 10 | p99 <= 2 s | TC-CON-02 |
+| M-MIX | Q7 21, Q11 9, Q26 6, Q2 15, Q4 12, Q10 3, Q29 6, Q19 4.5, Q21 4.5, Q5 3, Q14 3, Q20 3, Q15 5, Q17 5 | p99 <= 2 s | TC-CON-03 |
+| M-Q | Q17 11.666, Q26 5.833, Q7 5.833, Q8 11.666, Q11 5.833, Q12 5.833, Q18 5.833, Q22 5.833, Q25 5.833, Q15 5.837, Q2 2.143, Q3 4.286, Q28 2.143, Q33 2.143, Q34 2.143, Q35 4.286, Q36 2.143, Q39 2.143, Q40 2.143, Q30 2.141 | p99 <= 2 s | TC-CON-04 |
 
 Dashboards for TC-DSH-01 (all panels of a dashboard are sent at once on each refresh):
 
 | Dashboard | Panels | Target |
 |---|---|---|
-| D-OPS | Q15, Q7, Q10, Q11, Q13 | dashboard p99 <= 2 s |
-| D-APM | Q17, Q19, Q12, Q7, Q18 | dashboard p99 <= 2 s |
+| D-OPS | Q17, Q7, Q11, Q12, Q15 | dashboard p99 <= 2 s |
+| D-APM | Q19, Q21, Q14, Q7, Q20 | dashboard p99 <= 2 s |
 
-Alert templates for TC-ALR-01: Q15, Q24, Q13 (window only) and Q7, Q12 (one rule per service). Q23 is unsupported on OS-OPT
+Alert templates for TC-ALR-01: Q17, Q26, Q15 (window only) and Q7, Q14 (one rule per service). Q25 is unsupported on OS-OPT
 as written and is listed in TC-CAP-01 instead (D-47).
 
 Arrivals are open-loop Poisson with a seeded generator; each request draws its query by weight and its literals by
