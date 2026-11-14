@@ -353,3 +353,21 @@ def test_round_job_lists_its_archived_run_report(tmp_path):
         "s3://data-bkt/runs/s1run/conductor/s1run-smoke-a3/report/index.html"
     assert p.report_runs(dict(js, phase="running"), None) == []
     assert p.report_runs(dict(js, kind="quick"), None) == []
+
+
+def test_round_job_report_shows_the_spec_tier(tmp_path):
+    """A round job's state has no tier: the report list takes the job's dataset tier from the campaign spec
+    (publish_full_reports passes it), so the list shows "S", not "-"."""
+    b, h = home(tmp_path)
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    p.bind["accounts"]["a"]["data_bucket"] = "data-bkt"
+    js = {"kind": "round", "account": "a", "run": "s1run", "stack": "S1", "conductor_run": "s1run-smoke-a3",
+          "run_started": "2026-01-01T08:00:00Z", "ended": "2026-01-01T10:00:00Z", "phase": "done"}
+    assert p.report_runs(js, None, "S")[0]["parts"][0]["tier"] == "S"
+    assert p.report_runs(js, None)[0]["parts"][0]["tier"] == "-"
+    assert p.report_runs(dict(js, tier="M"), None, "S")[0]["parts"][0]["tier"] == "M"
+    (tmp_path / "src" / "campaigns").mkdir(parents=True)
+    (tmp_path / "src" / "campaigns" / "c.yaml").write_text(yaml.safe_dump(
+        {"name": "c1", "dataset": {"tier": "S"}, "jobs": [{"id": "smoke", "kind": "round"}]}))
+    p.bind["src"] = str(tmp_path / "src")
+    assert (p.spec("c1").get("dataset") or {}).get("tier") == "S"
