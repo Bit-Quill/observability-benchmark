@@ -448,20 +448,20 @@ def test_report_merge_and_campaign_page(tmp_path):
     runs = [{"categories": {"sre": {"geomean": 0.5}, "lvl2": {"geomean": 2.0}}, "overall": {"geomean": 1.0},
              "per_query": {"Q7": {"ratio": 0.5}}, "ingest": {"os": {"rows_per_s": 100.0}, "ch": {"rows_per_s": 400.0}}},
             {"categories": {"sre": {"geomean": 0.8}, "lvl2": {"geomean": 2.0}}, "overall": {"geomean": 1.0},
-             "per_query": {"Q7": {"ratio": 0.8}, "Q10": {"ratio": 1.0}},
+             "per_query": {"Q7": {"ratio": 0.8}, "Q11": {"ratio": 1.0}},
              "ingest": {"os": {"rows_per_s": 120.0}, "ch": {"rows_per_s": 380.0}}}]
     mg = merge(runs)
     assert list(mg["categories"]) == ["lvl2", "sre"]                  # report order: levels, then use cases
     assert abs(mg["categories"]["sre"]["geomean"] - (0.5 * 0.8) ** 0.5) < 1e-9
     assert abs(mg["categories"]["sre"]["spread"] - 1.6) < 1e-9 and mg["categories"]["lvl2"]["spread"] == 1.0
-    assert mg["queries"]["Q10"]["n"] == 1 and mg["queries"]["Q10"]["spread"] is None
+    assert mg["queries"]["Q11"]["n"] == 1 and mg["queries"]["Q11"]["spread"] is None
     assert abs(mg["ingest"]["ratio_os_over_ch"] - 110.0 / 390.0) < 1e-9
     # end to end on two fake one-round runs and a fake rehearsal
     plan = str(ROOT / "plans" / "smoke-S.yaml")
     rr = str(tmp_path / "runs")
     for rid in ("s1", "s2", "reh"):
         assert cli.main(["run", "--plan", plan, "--env", "fake", "--runs", rr, "--run-id", rid,
-                         "--only", "TC-ING-01,TC-SER-01", "--query", "Q7,Q24,Q17"]) == 0
+                         "--only", "TC-ING-01,TC-SER-01", "--query", "Q7,Q26,Q19"]) == 0
     out = tmp_path / "camp"
     assert cli.main(["report", "--campaign", rr + "/s1", rr + "/s2", "--rehearsal", rr + "/reh", "--out",
                      str(out), "--post", rr + "/s2"]) == 0

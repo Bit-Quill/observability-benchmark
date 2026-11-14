@@ -4,39 +4,39 @@
 # D-104: the mixes, dashboards and alert templates name queries of the unified query set. Each source query of the
 # earlier mixes is replaced by the query that runs it or covers it (catalog `source` and `covers`), and the weights
 # of sources that land on the same query are added; a source no query covers (QB6, QB13) is dropped, so M-Q's weights
-# sum to 95.714. Queries one engine cannot run (Q23, Q34) stay listed and are dropped at load, as before.
+# sum to 95.714. Queries one engine cannot run (Q25, Q36) stay listed and are dropped at load, as before.
 schema: obench-catalog-mixes/1
 mixes:
   M-SRE:
     persona: sre
     slo: {p99_ms: 1000, max_error_rate: 0.001}
-    weights: {Q7: 30, Q10: 10, Q24: 10, Q2: 25, Q4: 10, Q9: 5, Q27: 10}
+    weights: {Q7: 30, Q11: 10, Q26: 10, Q2: 25, Q4: 10, Q10: 5, Q29: 10}
   M-APM:
     persona: apm
     slo: {p99_ms: 2000, max_error_rate: 0.001}
-    weights: {Q17: 15, Q19: 15, Q4: 20, Q5: 10, Q12: 10, Q7: 10, Q10: 10, Q18: 10}
+    weights: {Q19: 15, Q21: 15, Q4: 20, Q5: 10, Q14: 10, Q7: 10, Q11: 10, Q20: 10}
   M-MIX:
     persona: blended dashboard
     slo: {p99_ms: 2000, max_error_rate: 0.001}
-    weights: {Q7: 21, Q10: 9, Q24: 6, Q2: 15, Q4: 12, Q9: 3, Q27: 6, Q17: 4.5, Q19: 4.5, Q5: 3, Q12: 3, Q18: 3,
-              Q13: 5, Q15: 5}
+    weights: {Q7: 21, Q11: 9, Q26: 6, Q2: 15, Q4: 12, Q10: 3, Q29: 6, Q19: 4.5, Q21: 4.5, Q5: 3, Q14: 3, Q20: 3,
+              Q15: 5, Q17: 5}
   M-Q:
     persona: OTel set (dashboards 70% and investigation 30% of its source weights)
     slo: {p99_ms: 2000, max_error_rate: 0.001}
-    weights: {Q15: 11.666, Q24: 5.833, Q7: 5.833, Q8: 11.666, Q10: 5.833, Q11: 5.833, Q16: 5.833, Q20: 5.833,
-              Q23: 5.833, Q13: 5.837, Q2: 2.143, Q3: 4.286, Q26: 2.143, Q31: 2.143, Q32: 2.143, Q33: 4.286,
-              Q34: 2.143, Q37: 2.143, Q38: 2.143, Q28: 2.141}
+    weights: {Q17: 11.666, Q26: 5.833, Q7: 5.833, Q8: 11.666, Q11: 5.833, Q12: 5.833, Q18: 5.833, Q22: 5.833,
+              Q25: 5.833, Q15: 5.837, Q2: 2.143, Q3: 4.286, Q28: 2.143, Q33: 2.143, Q34: 2.143, Q35: 4.286,
+              Q36: 2.143, Q39: 2.143, Q40: 2.143, Q30: 2.141}
 dashboards:   # TC-DSH-01: all panels of a dashboard are sent at once on every 30 s refresh
   refresh_s: 30
   target: {dashboard_p99_ms: 2000}
   users: [10, 25, 50, 100, 200, 400]
-  D-OPS: [Q15, Q7, Q10, Q11, Q13]
-  D-APM: [Q17, Q19, Q12, Q7, Q18]
+  D-OPS: [Q17, Q7, Q11, Q12, Q15]
+  D-APM: [Q19, Q21, Q14, Q7, Q20]
 alerts:       # TC-ALR-01: each rule runs every 60 s at its own fixed phase over the 15-minute window ending then
   period_s: 60
   target: {p99_ms: 2000, missed: 0}
   rules: [250, 1000, 4000, 16000]
-  templates: {window_only: [Q15, Q24, Q23, Q13], per_service: [Q7, Q12]}
+  templates: {window_only: [Q17, Q26, Q25, Q15], per_service: [Q7, Q14]}
 sweep:
   steps: "10, 25, 40, 55, 70, 85, 100, 120, 150 percent of the capacity estimate (serial-derived: workers / weighted hot median)"
   warmup_s: 60

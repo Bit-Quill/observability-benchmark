@@ -10,11 +10,11 @@
 
 We compared Amazon OpenSearch Service with the Optimized engine for log analytics (OpenSearch 3.7) and open-source
 ClickHouse (v26.10.2.103-stable) on equal hardware: three data nodes with 16 vCPU and 128 GiB each and identical gp3
-volumes, in one AWS Availability Zone. The workload is 41 queries over 1 billion generated log records and 1 billion
+volumes, in one AWS Availability Zone. The workload is 43 queries over 1 billion generated log records and 1 billion
 spans: 36 for three observability personas and 27 from an independently written OTel logs dashboard and investigation
 query set, run as written. It also covers bulk ingest, storage, sustained throughput, dashboards, alert rules,
 freshness and isolation tests. Each
-system ran in its documented baseline configuration and, separately, with equal-effort tuning. Across the 41 queries
+system ran in its documented baseline configuration and, separately, with equal-effort tuning. Across the 43 queries
 the geometric mean of hot-latency ratios (OpenSearch/ClickHouse) was 1.19 [SYN] (95% CI 1.18-1.20 [SYN]); 17 [SYN]
 queries had lower latency on OpenSearch, 32 [SYN] on ClickHouse, and 14 [SYN] showed no measurable difference. We report
 per-query results, cost at on-demand list prices, and the conditions under which these results hold. The results are
