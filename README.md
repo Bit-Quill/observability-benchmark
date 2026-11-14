@@ -13,7 +13,7 @@ for observability personas (SRE/on-call, developer/APM, analyst/capacity), with 
 |---|---|
 | [docs/test-strategy.md](docs/test-strategy.md) | Questions answered, fairness principles, workload sources, scenarios, known failure modes and controls, test levels, priorities, scoring |
 | [docs/test-plan.md](docs/test-plan.md) | Scope, systems under test, hardware parity, data, test cases, protocol, statistics, gates, cost model, run matrix, reporting rules |
-| [docs/workloads.md](docs/workloads.md) + [queries/catalog/](queries/catalog/) | The unified query set: 41 queries in 9 complexity levels, each with its use cases (D-104) in PPL and ClickHouse SQL, equivalence rules, concurrency mixes, dashboards and alert rules; [queries/probe/](queries/probe/) holds the 21 pilot probes with per-engine status |
+| [docs/workloads.md](docs/workloads.md) + [queries/catalog/](queries/catalog/) | The unified query set: 43 queries in 9 complexity levels, each with its use cases (D-104, D-105) in PPL and ClickHouse SQL, equivalence rules, concurrency mixes, dashboards and alert rules; [queries/probe/](queries/probe/) holds the 21 pilot probes with per-engine status |
 | [docs/data-generation.md](docs/data-generation.md) | Seed capture (OpenTelemetry Demo + Locust), `obgen` amplifier, schemas, tiers, determinism, dumps |
 | [docs/architecture.md](docs/architecture.md) | Where everything runs: accounts, region and AZ, the test stack's hosts and nodes (types, vCPU, memory, storage, versions), network rules, data path and run control, drawn as diagrams |
 | [docs/design.md](docs/design.md) | The deployable benchmark system: CLI, provisioning, conductor, driver, telemetry, live page, report, campaign engine, Mission Control |
@@ -34,7 +34,7 @@ it. The pilot recorded no performance numbers.
 | Path | Content |
 |---|---|
 | `docs/` | strategy, plan, design, architecture, operations, decisions, workloads and appendix, data generation, third-party; `docs/pilot/` pilot report |
-| `queries/catalog/` | query catalog (YAML: `queries.yaml`, the 41 queries with their levels and use cases; `params.yaml`; `mixes.yaml`; `qlogs.sha256`, the G-18 pins) |
+| `queries/catalog/` | query catalog (YAML: `queries.yaml`, the 43 queries with their levels and use cases; `params.yaml`; `mixes.yaml`; `qlogs.sha256`, the G-18 pins) |
 | `queries/probe/` | pilot probe set with per-engine status |
 | `plans/` | test plans: `headline-T0.yaml` (full T0 round), `throughput.yaml` (its post-plan), `T1.yaml`, `T1-candidates.yaml`, `T1-trial.yaml` (tuning), `m-core-q.yaml` and its post-plans `m-core-q-d79.yaml`, `m-core-q-d80.yaml`, `m-core-q-peak.yaml`, `m-core-q-val12.yaml` (reduced tier M scope), `quick.yaml` (quick mode), `smoke-S.yaml` |
 | `campaigns/` | campaign specs: `headline-v1.yaml`, `quick-fresh.yaml`, `quick-v1.yaml`, `smoke-v1.yaml` |

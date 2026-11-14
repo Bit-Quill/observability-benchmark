@@ -23,12 +23,12 @@ query_sets:
   # D-104: the sets name queries of the unified query set; a source query that set used is replaced by the query
   # that runs or covers it (catalog `source`, `covers`). Where that leaves duplicates, the set is refilled to its size
   # with verified queries of the levels it lacked (aa20, cold12, win8); a set of light queries keeps light ones (cal_cross)
-  aa20: [Q2, Q4, Q5, Q7, Q8, Q10, Q11, Q12, Q13, Q14, Q15, Q17, Q18, Q19, Q24, Q26, Q28, Q29, Q32, Q38]   # provisional
-  cold12: [Q24, Q4, Q21, Q17, Q41, Q11, Q28, Q29, Q15, Q32, Q33, Q20]                                    # provisional
-  cal_cross: [Q16, Q4, Q1]        # a qlogs aggregate, a logs trace lookup, a spans count (all short)
-  win8: [Q7, Q16, Q32, Q28, Q24, Q17, Q2, Q10]
-  heavy: [Q28, Q29, Q33]          # Q34 (spath) is unsupported on OS-OPT; Q33 is the heavy body-parsing case
-  limits: [LIM-TOPTRACE, LIM-DEDUPBODY, Q8, Q40, Q33]
+  aa20: [Q2, Q4, Q5, Q7, Q8, Q11, Q12, Q14, Q15, Q16, Q17, Q19, Q20, Q21, Q26, Q28, Q30, Q31, Q34, Q40]   # provisional
+  cold12: [Q26, Q4, Q23, Q19, Q43, Q12, Q30, Q31, Q17, Q34, Q35, Q22]                                    # provisional
+  cal_cross: [Q18, Q4, Q1]        # a qlogs aggregate, a logs trace lookup, a spans count (all short)
+  win8: [Q7, Q18, Q34, Q30, Q26, Q19, Q2, Q11]
+  heavy: [Q30, Q31, Q35]          # Q36 (spath) is unsupported on OS-OPT; Q35 is the heavy body-parsing case
+  limits: [LIM-TOPTRACE, LIM-DEDUPBODY, Q8, Q42, Q35]
 
 extra_queries:
   LIM-TOPTRACE:
@@ -166,10 +166,10 @@ tests:
   - {id: TC-FRS-01, title: Freshness lag, type: freshness, queries: [FRS-MARKER],
      params: {markers_per_s: 1, duration_s: 600, poll_s: 0.25, give_up_s: 120, ingest_from: TC-ING-01,
               ingest_fraction: 0.5, timeout_s: 10}}
-  - {id: TC-DSH-01, title: Dashboard refresh, type: dashboard, queries: [Q15, Q7, Q10, Q11, Q13, Q17, Q19, Q12, Q18],
+  - {id: TC-DSH-01, title: Dashboard refresh, type: dashboard, queries: [Q17, Q7, Q11, Q12, Q15, Q19, Q21, Q14, Q20],
      params: {dashboards: [D-OPS, D-APM], users: [10, 25, 50, 100, 200, 400], extend_until_fail: true, max_users: 3200, target_p99_ms: 2000}}
   - {id: TC-ALR-01, title: Alert-rule evaluation, type: alerts,
-     queries: [Q15, Q24, Q23, Q13, Q7, Q12],
+     queries: [Q17, Q26, Q25, Q15, Q7, Q14],
      params: {rules: [250, 1000, 4000, 16000], stop_p99_ms: 10000, stop_error_rate: 0.01, target_p99_ms: 2000,
               workers: 512}}
   - {id: TC-WIN-01, title: Time-range scaling, type: window, queries: set:win8,

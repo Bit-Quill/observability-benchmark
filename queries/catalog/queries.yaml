@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Query catalog: the unified query set (41 queries, Q1 to Q41), ordered from simplest (level 1) to most complex
+# Query catalog: the unified query set (43 queries, Q1 to Q43), ordered from simplest (level 1) to most complex
 # (level 9). Each query carries two categories, and reports score both:
 #   level      the complexity class of the query (exactly one per query), names under `levels`;
 #   use_cases  who would run it (one or more per query, so use-case groups overlap), names under `use_cases`.
@@ -31,7 +31,7 @@
 # ${os_qlogs} = OS-OPT indexes of this load; ClickHouse tables otel_logs and otel_spans (Distributed over *_local) in the
 # load's database; ${t0}, ${t1} = window start and end; other ${...} from params.yaml.
 schema: obench-catalog/3
-source_version: "unified query set v1.19"
+source_version: "unified query set v1.21"
 levels:
   1: Filter, then count or fetch rows
   2: Group-by count
@@ -254,10 +254,10 @@ queries:
   - id: Q8
     title: Top 20 pods by error log count over 7 days
     level: 2
-    use_cases: [analyst, apm, dash]
+    use_cases: [analyst, dash]
     data: logs
     source: L9
-    covers: [T1-05, QA4, QA5]
+    covers: [QA4, QA5]
     intent: Chronic offenders.
     window: 7d
     selectivity: ERROR+ only
@@ -276,8 +276,28 @@ queries:
       GROUP BY k8s_pod_name ORDER BY n DESC, k8s_pod_name LIMIT 20
     equivalence: {rule: exact_ordered, key: k8s_pod_name, note: 'pod names are ASCII, so the tie-break by name sorts identically on both engines'}
 
-  # ---------------- level 3: Time buckets ----------------
   - id: Q9
+    title: Biggest traces
+    level: 2
+    use_cases: [apm]
+    data: spans
+    source: T1-05
+    intent: The traces with the most spans.
+    window: 7d
+    selectivity: every span of 7 days, grouped by trace (high cardinality)
+    params: [window]
+    translation: provisional
+    ppl: |
+      source = ${os_spans} | where timestamp >= '${t0}' and timestamp < '${t1}' | stats count() as span_count by trace_id | sort - span_count, trace_id | head 20
+    clickhouse_sql: |
+      SELECT TraceId AS trace_id, count() AS span_count FROM otel_spans
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY trace_id ORDER BY span_count DESC, trace_id LIMIT 20
+    equivalence: {rule: exact_ordered, key: trace_id, note: 'many traces share the largest span count, so the trace_id tie-break decides the top 20; trace ids are lowercase hex, which sorts identically on both engines'}
+    source_notes: ['Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter; trace_id added as a second sort key, because many traces share the largest span count (at tier S, 1,545 traces have 169 spans), so without it the top 20 is not one fixed answer.']
+
+  # ---------------- level 3: Time buckets ----------------
+  - id: Q10
     title: Log rate per pod of one service, 5-minute buckets, last hour
     level: 3
     use_cases: [sre]
@@ -302,7 +322,7 @@ queries:
       GROUP BY bucket, k8s_pod_name ORDER BY bucket, k8s_pod_name
     equivalence: {rule: exact_set, note: '12 buckets x up to 32 pods per service at tier M stays below 1,000 rows'}
 
-  - id: Q10
+  - id: Q11
     title: Error timeline of one service, 1-minute buckets over 6 hours
     level: 3
     use_cases: [sre, dash, apm]
@@ -327,7 +347,7 @@ queries:
       GROUP BY minute ORDER BY minute
     equivalence: {rule: exact_ordered, note: empty buckets omitted on both sides}
 
-  - id: Q11
+  - id: Q12
     title: Log volume by service, 6-hour buckets over 7 days
     level: 3
     use_cases: [analyst, dash]
@@ -353,7 +373,34 @@ queries:
     source_notes: ['Covers QA7 except its timechart command, which no query in the set uses.']
 
   # ---------------- level 4: Several aggregations or eval ----------------
-  - id: Q12
+  - id: Q13
+    title: Apdex per service, last hour
+    level: 4
+    use_cases: [apm, dash]
+    data: spans
+    source: T1-02
+    intent: Application performance index per service; requests within 0.5 s count fully, within 2 s half.
+    window: 1h
+    selectivity: server and consumer spans of 1 hour
+    params: [window]
+    translation: provisional
+    ppl: |
+      source=${os_spans}
+      | where (span_kind = 'Server' or span_kind = 'Consumer') and timestamp >= '${t0}' and timestamp < '${t1}'
+      | eval satisfied = if(duration_ns <= 500000000, 1, 0),
+             tolerating = if(duration_ns > 500000000 and duration_ns <= 2000000000, 1, 0)
+      | stats count() as total, sum(satisfied) as s, sum(tolerating) as t by service_name
+      | eval apdex = round((s + t * 0.5) / total, 4)
+      | sort apdex, service_name
+    clickhouse_sql: |
+      SELECT ServiceName AS service_name, count() AS total, countIf(Duration <= 500000000) AS s,
+             countIf(Duration > 500000000 AND Duration <= 2000000000) AS t, round((s + t * 0.5) / total, 4) AS apdex
+      FROM otel_spans
+      WHERE SpanKind IN ('Server', 'Consumer') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      GROUP BY service_name ORDER BY apdex, service_name
+    equivalence: {rule: exact_ordered, keys: [service_name], metrics: {total: exact, s: exact, t: exact, apdex: float_abs}, tolerance: 0.0001, note: 'sorted by the rounded apdex, then by service_name, which is unique per row, so the order is total; apdex compared within 0.0001, because ClickHouse rounds a float half to even and PPL may round it up'}
+
+  - id: Q14
     title: Error rate by service.version for one service, last 24 hours
     level: 4
     use_cases: [apm]
@@ -385,7 +432,7 @@ queries:
       GROUP BY service_version ORDER BY service_version
     equivalence: {rule: exact_set_keys, keys: [service_version], metrics: {calls: exact, errors: exact}, note: 'the rate errors / calls is computed by the client, because ClickHouse `/` always returns a float and PPL integer-division semantics were not probed'}
 
-  - id: Q13
+  - id: Q15
     title: Severity class per service per day over 7 days
     level: 4
     use_cases: [analyst, dash]
@@ -411,7 +458,7 @@ queries:
       GROUP BY day, service_name, sev_class ORDER BY day, service_name, sev_class
     equivalence: {rule: exact_set, note: 'sev_class 0 = unset, 1 TRACE, 2 DEBUG, 3 INFO, 4 WARN, 5 ERROR, 6 FATAL (OTel severity number ranges); the eval form is not probed and is checked first in TC-VAL-01'}
 
-  - id: Q14
+  - id: Q16
     title: Daily request count and mean duration by service over 7 days
     level: 4
     use_cases: [analyst, apm]
@@ -436,7 +483,7 @@ queries:
       GROUP BY day, service_name ORDER BY day, service_name
     equivalence: {rule: exact_set_keys, keys: [day, service_name], metrics: {n: exact, mean_ns: float}}
 
-  - id: Q15
+  - id: Q17
     title: Total and error log count over 7 days
     level: 4
     use_cases: [analyst, dash]
@@ -464,7 +511,7 @@ queries:
     source_notes: ['Covers QA10 except its table command, which no query in the set uses.']
 
   # ---------------- level 5: Percentile or distinct count ----------------
-  - id: Q16
+  - id: Q18
     title: Distinct pods in the window
     level: 5
     use_cases: [dash]
@@ -480,7 +527,7 @@ queries:
       SELECT uniq(K8sPodName) AS pods FROM otel_logs WHERE ${t_ch}
     equivalence: {rule: distinct}
 
-  - id: Q17
+  - id: Q19
     title: p50/p95/p99 duration by service and span name, last hour
     level: 5
     use_cases: [apm, analyst]
@@ -512,7 +559,7 @@ queries:
       GROUP BY service_name, span_name ORDER BY service_name, span_name
     equivalence: {rule: exact_set_keys, keys: [service_name, span_name], count: n, metrics: {n: exact, p50: percentile, p95: percentile, p99: percentile}}
 
-  - id: Q18
+  - id: Q20
     title: Distinct traces per service, last hour
     level: 5
     use_cases: [apm]
@@ -539,13 +586,13 @@ queries:
       GROUP BY service_name ORDER BY service_name
     equivalence: {rule: exact_set_keys, keys: [service_name], metrics: {traces: distinct}}
 
-  - id: Q19
+  - id: Q21
     title: RED per service (server spans), 15-minute buckets over 6 hours
     level: 5
     use_cases: [apm]
     data: spans
     source: A2
-    covers: [T1-02, T1-08]
+    covers: [T1-08]
     intent: Rate, errors, duration dashboard.
     window: 6h
     selectivity: high
@@ -567,7 +614,7 @@ queries:
       GROUP BY bucket, service_name ORDER BY bucket, service_name
     equivalence: {rule: exact_set_keys, keys: [bucket, service_name], count: calls, metrics: {calls: exact, errors: exact, p95: percentile}}
 
-  - id: Q20
+  - id: Q22
     title: Distinct pods with errors per service, last 24 hours
     level: 5
     use_cases: [sre, dash]
@@ -597,7 +644,7 @@ queries:
       GROUP BY ServiceName ORDER BY service_name
     equivalence: {rule: distinct, key: service_name, note: 'default approximate functions on both sides, each compared with the exact reference'}
 
-  - id: Q21
+  - id: Q23
     title: Daily distinct sessions over 7 days
     level: 5
     use_cases: [analyst]
@@ -622,7 +669,7 @@ queries:
       GROUP BY day ORDER BY day
     equivalence: {rule: exact_set_keys, keys: [day], metrics: {sessions: distinct}}
 
-  - id: Q22
+  - id: Q24
     title: Hourly p99 of one endpoint over 7 days
     level: 5
     use_cases: [analyst]
@@ -647,7 +694,7 @@ queries:
     equivalence: {rule: exact_set_keys, keys: [hour], count: n, metrics: {n: exact, p99: percentile}}
 
   # ---------------- level 6: Text search (match, match_phrase, LIKE, regex) ----------------
-  - id: Q23
+  - id: Q25
     title: Error rate per namespace (phrase inside eval)
     level: 6
     use_cases: [dash]
@@ -668,7 +715,7 @@ queries:
     equivalence: {rule: exact_set_keys, metrics: {total: exact, errors: exact, error_rate: float}, note: 'fewer than 20 namespaces, so no cut-off; invariant I-3. The phrase is counted inside countIf over every row of the window, which no index can narrow, so this text is unchanged by D-88'}
     source_notes: ['Changed: head 20 in v1.2; head 10 as revised.', 'Not timed: OS-OPT rejects match_phrase inside eval (HTTP 400).']
 
-  - id: Q24
+  - id: Q26
     title: Count of a full-text term, last hour
     level: 6
     use_cases: [sre, search, dash]
@@ -692,7 +739,7 @@ queries:
     equivalence: {rule: exact, note: 'match() lowercases through the standard analyzer, so CH matches the lowercased term against lower(Body), the text index expression (D-88); pool terms are [a-z0-9]+ tokens delimited by characters both tokenizers split on; same rows as hasTokenCaseInsensitive(Body, term)'}
     source_notes: [Covers QA2 except phrase counting at high selectivity (QA2 matches about a third of records).]
 
-  - id: Q25
+  - id: Q27
     title: Newest 100 logs with a common token
     level: 6
     use_cases: [search]
@@ -714,7 +761,7 @@ queries:
     equivalence: {rule: sorted_prefix, key: timestamp, n: 100, columns: [row_id, timestamp, trace_id, span_id, severity_text, severity_number, service_name, k8s_pod_name, body], note: 'match on one analysed token and hasToken on lower(Body) (text index, D-88) select the same rows on the generated bodies; rows compared on the scalar fields in `columns`'}
     source_notes: ['Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window.']
 
-  - id: Q26
+  - id: Q28
     title: Newest 100 logs matching a phrase, last 24 hours
     level: 6
     use_cases: [sre, search]
@@ -741,7 +788,7 @@ queries:
     equivalence: {rule: sorted_prefix, key: timestamp, n: 100, note: 'match_phrase and hasPhrase both match the phrase tokens adjacent and in order; hasPhrase on lower(Body) uses the text index as a hint and checks each row (D-88); pool phrases are words separated by one space in every occurrence, so the rows equal those of the case-insensitive substring the previous layout used'}
     source_notes: ['Changed: row_id removed.']
 
-  - id: Q27
+  - id: Q29
     title: Full-text term in one service, 5-minute buckets over 24 hours
     level: 6
     use_cases: [sre]
@@ -766,7 +813,7 @@ queries:
       GROUP BY bucket ORDER BY bucket
     equivalence: {rule: exact_ordered, note: 'term predicate as in S3 (text index on lower(Body), D-88)'}
 
-  - id: Q28
+  - id: Q30
     title: Wildcard (LIKE) match on body, count by service, last 24 hours
     level: 6
     use_cases: [analyst, search]
@@ -790,7 +837,7 @@ queries:
       GROUP BY service_name ORDER BY service_name
     equivalence: {rule: exact_ordered, key: service_name, note: 'PPL like() is case-insensitive on OS-OPT, so ClickHouse matches the lowercased pattern against lower(Body), which the text index answers by a dictionary scan (D-88); the same rows as Body ILIKE for ASCII fragments on bodies without U+212A, the one character ILIKE folds onto an ASCII letter (checked by the D-88 identity run)'}
 
-  - id: Q29
+  - id: Q31
     title: Regular expression on body, count, last 24 hours
     level: 6
     use_cases: [analyst]
@@ -812,7 +859,7 @@ queries:
       WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND match(Body, '${regex}')
     equivalence: {rule: exact, note: 'ClickHouse match() finds the pattern anywhere in the string; if TC-VAL-01 shows that the PPL regex command requires a full match, every pool pattern is wrapped in .* on both sides. A case-sensitive regex on Body cannot use the text index on lower(Body), so this text is unchanged by D-88'}
 
-  - id: Q30
+  - id: Q32
     title: Newest 100 logs with an ILIKE substring
     level: 6
     use_cases: [search]
@@ -834,7 +881,7 @@ queries:
     source_notes: ['Changed: mapped to the benchmark schema; ''%redis%'', absent from the benchmark data, became the plan''s LIKE fragments (${frag}); a 7-day window, the whole dataset, stands in for the missing time filter.']
 
   # ---------------- level 7: Parsing (rex, parse, spath, patterns) ----------------
-  - id: Q31
+  - id: Q33
     title: ERROR logs with the first word extracted
     level: 7
     use_cases: [search]
@@ -852,7 +899,7 @@ queries:
     equivalence: {rule: any_n, n: 10, note: w is also checked per row against the exact extraction}
     source_notes: ['Changed: head 100 in v1.2; head 10 as revised.']
 
-  - id: Q32
+  - id: Q34
     title: ERROR logs grouped by first word
     level: 7
     use_cases: [search]
@@ -870,7 +917,7 @@ queries:
       WHERE ${t_ch} AND SeverityText = 'ERROR' GROUP BY w
     equivalence: {rule: exact_set, note: 'Java and RE2 \w are both [A-Za-z0-9_]; every generated body contains a word character'}
 
-  - id: Q33
+  - id: Q35
     title: Access-log status per minute in us-east regions (rex parsing)
     level: 7
     use_cases: [search]
@@ -891,7 +938,7 @@ queries:
       GROUP BY httpstatus, `span(\`@timestamp\`,1m)`
     equivalence: {rule: exact_set, note: 'uri and user_agent are extracted but unused in the PPL text; the ClickHouse text omits them; whether OS-OPT prunes them is read from the archived explain plan. The filter is on a value extracted from Body (PPL rex), which the text index on lower(Body) cannot answer, so this text is unchanged by D-88'}
 
-  - id: Q34
+  - id: Q36
     title: Count by LOG_LEVEL parsed from JSON bodies (spath)
     level: 7
     use_cases: [search]
@@ -911,7 +958,7 @@ queries:
     equivalence: {rule: exact_set, note: bodies that are not JSON or have no LOG_LEVEL key form the null group; the generator never writes an empty LOG_LEVEL value}
     source_notes: ['Not timed: on OS-OPT, spath input=body doesn''t make LOG_LEVEL a field (HTTP 400).']
 
-  - id: Q35
+  - id: Q37
     title: Log patterns for a service
     level: 7
     use_cases: [sre]
@@ -933,7 +980,7 @@ queries:
     equivalence: {rule: topn_ties, key: n, note: 'simple_pattern (the default method) replaces every run of letters and digits with <*>, as replaceRegexpAll does; PPL like() is case-insensitive, so the exclusion is positionCaseInsensitive, which the text index cannot answer and G-19 does not check'}
     source_notes: ['Changed: mapped to the benchmark schema; the `called with userId` exclusion is dropped, because every cart log in the benchmark data contains it; a 7-day window, the whole dataset, stands in for the missing time filter.']
 
-  - id: Q36
+  - id: Q38
     title: Envoy latency (parse)
     level: 7
     use_cases: [apm]
@@ -957,7 +1004,7 @@ queries:
     source_notes: ['Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter.']
 
   # ---------------- level 8: dedup or eventstats ----------------
-  - id: Q37
+  - id: Q39
     title: One ERROR log per pod, any 10 pods
     level: 8
     use_cases: [search]
@@ -974,7 +1021,7 @@ queries:
     equivalence: {rule: any_n, n: 10, distinct: resource.attributes.k8s.pod.name}
     source_notes: ['Changed: head 100 in v1.2; head 10 as revised.']
 
-  - id: Q38
+  - id: Q40
     title: Busiest pods above 1,000 logs, one sample row each
     level: 8
     use_cases: [search]
@@ -1001,7 +1048,7 @@ queries:
     equivalence: {rule: topn_ties, key: pod_total, compare: [resource.attributes.k8s.pod.name, pod_total], sample_time: '@timestamp', sample_t0: '${t0}', sample_t1: '${t1}', note: '(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check)'}
     source_notes: ['Changed: head 20 in v1.2; head 10 as revised.']
 
-  - id: Q39
+  - id: Q41
     title: Slow operations (eventstats)
     level: 8
     use_cases: [apm]
@@ -1027,7 +1074,7 @@ queries:
     source_notes: ['Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter.']
 
   # ---------------- level 9: Join ----------------
-  - id: Q40
+  - id: Q42
     title: Service dependency call counts (child to parent join), last hour
     level: 9
     use_cases: [apm]
@@ -1059,7 +1106,7 @@ queries:
     notes: the right side holds every span of the window; its row count (measured on CH per literal set) must stay below plugins.ppl.join.subsearch_maxout, otherwise the PPL join silently drops rows (D-35)
     source_notes: ['Not timed: at tier M its right side exceeds the join limit, so the answer is truncated.']
 
-  - id: Q41
+  - id: Q43
     title: Error logs inside checkout requests, by service, one hour
     level: 9
     use_cases: [apm]

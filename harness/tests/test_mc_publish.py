@@ -184,8 +184,8 @@ def test_campaign_plan_comes_first_with_query_coverage(tmp_path):
     t = cp["tests"]["TC-SER-01"]
     assert cp["name"] == "quick" and cp["tier"] == "XS" and cp["budget_factor"] == 3
     assert t["params"]["budget_s"] == {"XS": 40, "S": 60} and t["defaults"]["max_iter"] == 2
-    assert set(t["excluded"]) == {"Q23", "Q34"} and "D-47" in t["excluded"]["Q23"]
-    assert len(t["queries_run"]) == len(t["queries_planned"]) - 2 and "Q23" not in t["queries_run"]
+    assert set(t["excluded"]) == {"Q25", "Q36"} and "D-47" in t["excluded"]["Q25"]
+    assert len(t["queries_run"]) == len(t["queries_planned"]) - 2 and "Q25" not in t["queries_run"]
     v = cp["tests"].get("TC-VAL-01")
     assert v is None or not v["excluded"]                  # validation keeps every query
     assert cp["tests"]["TC-SER-03"]["quick_na"] == "needs G-16"

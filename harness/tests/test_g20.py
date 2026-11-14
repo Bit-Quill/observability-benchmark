@@ -19,7 +19,7 @@ def cat():
     return catalog.load()
 
 
-@pytest.mark.parametrize("name,queries", [("headline-T0.yaml", 41), ("m-core-q.yaml", 20)])
+@pytest.mark.parametrize("name,queries", [("headline-T0.yaml", 43), ("m-core-q.yaml", 20)])
 def test_scored_plans_run_tc_val_02_with_g20_before_timing(cat, name, queries):
     p = plan.load(os.path.join(PLANS, name), cat, cli.executor_types())
     ids = [t.id for t in p.tests]
@@ -38,7 +38,7 @@ def _entry(qid, rows, lk):
 
 def _validation(max_empty):
     # QA1 answers nothing in 3 of 4 literal sets (75%), QA2 in 1 of 4 (25%, at the limit, passes)
-    ents = [_entry("Q16", 0, "a"), _entry("Q16", 0, "b"), _entry("Q16", 0, "c"), _entry("Q16", 5, "d"),
+    ents = [_entry("Q18", 0, "a"), _entry("Q18", 0, "b"), _entry("Q18", 0, "c"), _entry("Q18", 5, "d"),
             _entry("Q3", 0, "a"), _entry("Q3", 3, "b"), _entry("Q3", 3, "c"), _entry("Q3", 3, "d")]
     return {"entries": ents, "summary": answers.summarize(ents, max_empty)}
 
@@ -55,7 +55,7 @@ def _unit(run, name, validation):
 def test_gate_written_non_blocking_and_only_where_applied(tmp_path):
     ad = _unit(str(tmp_path), "r1-TC-VAL-02-both", _validation(0.25))
     g = [r for r in gates.evaluate(ad, {"type": "validate"}) if r["gate"] == "G-20"]
-    assert len(g) == 1 and g[0]["status"] == "fail" and g[0]["excluded"] == ["Q16"] and not g[0]["blocking"]
+    assert len(g) == 1 and g[0]["status"] == "fail" and g[0]["excluded"] == ["Q18"] and not g[0]["blocking"]
     assert gates.blocking_failures(g) == []
     ad1 = _unit(str(tmp_path), "r1-TC-VAL-01-both", _validation(None))   # TC-VAL-01 does not apply G-20
     assert not [r for r in gates.evaluate(ad1, {"type": "validate"}) if r["gate"] == "G-20"]
@@ -64,7 +64,7 @@ def test_gate_written_non_blocking_and_only_where_applied(tmp_path):
 def test_g20_failure_leaves_the_scored_set(tmp_path):
     run = str(tmp_path)
     _unit(run, "r1-TC-VAL-01-both", _validation(None))
-    assert readings.scored_ids(run, 1) == ["Q16", "Q3"]
+    assert readings.scored_ids(run, 1) == ["Q18", "Q3"]
     _unit(run, "r1-TC-VAL-02-both", _validation(0.25))
     assert readings.scored_ids(run, 1) == ["Q3"]
 
@@ -73,11 +73,11 @@ def test_g20_failure_leaves_the_scored_set(tmp_path):
             return _validation(None)
 
         def g20_failed(self, r):
-            return {"Q16"} if r == 2 else set()
+            return {"Q18"} if r == 2 else set()
 
     rep = build.Report.__new__(build.Report)
     rep.m = M()
     sc, note = rep._scored([1, 2])
-    assert sc == {"Q3"} and "G-20" in note and "Q16" in note
+    assert sc == {"Q3"} and "G-20" in note and "Q18" in note
     sc, note = rep._scored([1])
-    assert sc == {"Q16", "Q3"} and "G-20" not in note
+    assert sc == {"Q18", "Q3"} and "G-20" not in note

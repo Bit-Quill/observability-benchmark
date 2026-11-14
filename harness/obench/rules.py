@@ -242,7 +242,9 @@ def _exact_set(eq, cols, ro, rc, ref, pred):
 def _exact_ordered(eq, cols, ro, rc, ref, pred):
     if eq.get("metrics"):
         keys = list(eq.get("keys") or [c for c in cols if c not in eq["metrics"]])
-        return _compare_keyed("exact_ordered", cols, ro, rc, keys, dict(eq["metrics"]), ref, eq.get("count"), ordered=True)
+        tol = eq.get("tolerance")  # a number: the bound of its float_abs metrics (Q13: apdex rounded to 4 decimals)
+        return _compare_keyed("exact_ordered", cols, ro, rc, keys, dict(eq["metrics"]), ref, eq.get("count"), ordered=True,
+                              tol=tol if isinstance(tol, (int, float)) else None)
     if len(ro) != len(rc):
         return verdict("mismatch", "exact_ordered", "row counts differ: %d vs %d" % (len(ro), len(rc)))
     for i, (x, y) in enumerate(zip(ro, rc)):
@@ -256,7 +258,7 @@ def _exact_set_keys(eq, cols, ro, rc, ref, pred):
     keys = list(eq.get("keys") or [c for c in cols if c not in metrics])
     if len(ro) != len(rc):
         return verdict("mismatch", "exact_set_keys", "row counts differ: %d vs %d" % (len(ro), len(rc)))
-    tol = eq.get("tolerance")      # a number: the bound of its float_abs metrics (Q39: rates rounded to 4 decimals)
+    tol = eq.get("tolerance")      # a number: the bound of its float_abs metrics (Q41: rates rounded to 4 decimals)
     return _compare_keyed("exact_set_keys", cols, ro, rc, keys, metrics, ref, eq.get("count"),
                           tol=tol if isinstance(tol, (int, float)) else None)
 
