@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import os
 import shlex
 import subprocess
@@ -870,10 +871,14 @@ class Engine:
         ttl = self.bind.get("ttl") or iso(now() + 4 * 86400)
         cidrs = " ".join("--ssh-cidr %s" % c for c in self.bind["ssh_cidrs"])
         prof = ("--profile %s" % a["profile"]) if a.get("profile") else ""
+        # the spec's pinned ClickHouse release (pins.ch_tag, e.g. v26.10.4.207-stable) selects the release deployed
+        tag = (self.spec.doc.get("pins") or {}).get("ch_tag") or ""
+        m = re.match(r"^v(\d+(?:\.\d+){3})-(\w+)$", tag)
+        chv = ("--ch-version %s --ch-channel %s " % (m.group(1), m.group(2))) if m else ""
         return ("%s -m obench.env deploy --topology %s --run-id %s --env %s %s --bucket %s --data-bucket %s "
-                "--subnet %s %s --ttl %s --key-dir %s && %s -m obench.env wait --env %s %s" % (
+                "--subnet %s %s --ttl %s --key-dir %s %s&& %s -m obench.env wait --env %s %s" % (
                     self.py(), self.spec.doc.get("topology", "headline"), run, env_p, prof, a["bucket"],
-                    a["data_bucket"], a["subnet"], cidrs, ttl, self.bind["key_dir"], self.py(), env_p, prof))
+                    a["data_bucket"], a["subnet"], cidrs, ttl, self.bind["key_dir"], chv, self.py(), env_p, prof))
 
     def teardown_cmd(self, acct_key, env_p, run) -> str:
         a = self.acct(acct_key)

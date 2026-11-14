@@ -668,3 +668,17 @@ def test_full_m_spec_loads():
                                                                     for j in sp.jobs)
     assert by["repro"].needs == ["t0-r1"] and sp.doc["frozen"]["sweep-pb"]["os"]["prebuilt"]
     assert len({j.stack for j in sp.jobs}) == 4
+
+
+def test_deploy_passes_the_specs_clickhouse_release(eng):
+    """The spec's pins.ch_tag selects the ClickHouse release deployed; the stack guard then compares the same tag."""
+    pins = eng.spec.doc.setdefault("pins", {})
+    old = pins.get("ch_tag")
+    try:
+        pins["ch_tag"] = "v26.10.4.207-stable"
+        cmd = eng.deploy_cmd("a", "r9", "/x/env.json")
+        assert "--ch-version 26.10.4.207 --ch-channel stable " in cmd and cmd.index("--ch-version") < cmd.index("&&")
+        pins["ch_tag"] = "latest"                    # not v<version>-<channel>: the env.py default applies
+        assert "--ch-version" not in eng.deploy_cmd("a", "r9", "/x/env.json")
+    finally:
+        pins["ch_tag"] = old
