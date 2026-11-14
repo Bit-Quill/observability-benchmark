@@ -43,6 +43,11 @@ RESTARTABLE = ("round", "tuned_round", "repro", "tune")
 HOLD_PASSES = ("running", "trials", "archiving", "tearing_down", "teardown_unverified", "aborting", "deploying",
                "recovering", "rerunning")
 TERMINAL = ("done", "halted", "failed_deploy", "rejected")
+# phases after which nothing of the job can happen any more. `halted` is terminal for the job's own stepping but
+# waits for an operator (a restart or rerun signal, a Mission Control command): the engine keeps polling for those
+FINISHED = ("done", "failed_deploy", "rejected")
+# the conductor's halt rule "N failed units" (obench.conductor._halt_reason)
+FAILED_UNITS_HALT = re.compile(r"^\d+ failed units?$")
 HOME_ACCT_PROFILE = None
 
 
@@ -427,11 +432,15 @@ class Engine:
             except Exception as e:  # noqa: BLE001
                 self.log("commands: %s" % e)
             persistent = bool(self.bind.get("persistent"))
-            if once or (not persistent and all(self.state["jobs"][j.id]["phase"] in TERMINAL
-                                               for j in self.spec.jobs)):
+            if once or (not persistent and self.finished()):
                 self.save(upload=True)
                 return
             time.sleep(max(5.0, poll_s - (now() - t0)))
+
+    def finished(self) -> bool:
+        """Every job is finished, so the engine may exit. A halted job is not finished: its documented recoveries
+        (`restart-<job>@<tag>`, `rerun-<job>@<tag>`, the dashboard's controls) are read only by a running engine."""
+        return all(self.state["jobs"][j.id]["phase"] in FINISHED for j in self.spec.jobs)
 
     def leased_away(self, job) -> dict | None:
         """The registry lease of this job's stack to another campaign (the owner does nothing on it meanwhile)."""
@@ -1651,6 +1660,16 @@ class Engine:
         if st.get("state") in gate_states or "G-01" in str(h.get("reason")):
             self.set_phase(job.id, "halted", reason)
             self.event(job.id, "halted", "%s: gate decision, not resumed: %s" % (js["run"], reason), "alert")
+            return
+        if st.get("state") == "halted" and FAILED_UNITS_HALT.match(str(h.get("reason") or "").strip()) and \
+                not self.bind.get("resume_failed_units_halt"):
+            # a resume does not rerun the failed units (the conductor recounts them and skips their steps), so the
+            # halt rule fires again after the next step whatever it does: halt now and name the recovery
+            units = ", ".join((js.get("conductor") or {}).get("failed_units") or []) or "see the run's state"
+            self.set_phase(job.id, "halted", "%s; failed: %s; not resumed: a resume does not rerun failed units "
+                                            "(rerun-%s@<tag> reruns them, then resumes)" % (reason, units, job.id))
+            self.event(job.id, "halted", "%s halted on failed units, not resumed: %s (failed: %s)" % (
+                js["run"], reason, units), "alert")
             return
         if js["resumes"] >= int(self.bind.get("auto_resumes", 1)):
             self.set_phase(job.id, "halted", "second halt: " + reason)

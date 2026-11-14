@@ -13,8 +13,8 @@ from test_campaign import _to_running, eng  # noqa: F401  (fixture)
 def _halt(eng, j, units_failed=2):
     st = json.dumps({"state": "halted", "halted": {"reason": "%d failed units" % units_failed}, "steps": []})
     eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % st}
-    eng.step(j)                                  # first halt: one automatic resume
-    eng.step(j)                                  # second halt: halted
+    eng.step(j)                                  # a failed-units halt is not resumed: halted at once
+    eng.step(j)                                  # a halted job stays halted until an operator signal
     return eng.state["jobs"][j.id]
 
 
@@ -40,7 +40,7 @@ IDLE = {"cpu_a": 1.0, "cpu_b": 0.5, "busy": False, "done": None,
 def test_tonights_sequence_two_halts_reruns_resume_postplan_lease_archive_teardown(eng, monkeypatch, tmp_path):
     j = _to_running(eng, "t0-r1")
     js = _halt(eng, j)
-    assert js["phase"] == "halted" and js["resumes"] == 1
+    assert js["phase"] == "halted" and js["resumes"] == 0
     _signal(eng, "t0-r1", UNITS)
     running = {"done": None, "units": {u: {"attempt": 2, "status": "running", "started": "2026-01-01T00:01:00Z"}
                                        for u in UNITS}}

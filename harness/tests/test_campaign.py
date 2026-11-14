@@ -323,16 +323,58 @@ def _to_running(eng, jid):
 
 
 def test_one_auto_resume_then_halt(eng):
+    """A conductor that ended without a halt decision of its own (it crashed mid-step) is resumed once."""
     j = _to_running(eng, "t0-r1")
-    halted = json.dumps({"state": "halted", "halted": {"reason": "2 failed units"}, "steps": []})
-    eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % halted}
+    crashed = json.dumps({"state": "measuring", "halted": None, "current": "r1-TC-SER-01", "steps": []})
+    eng.remote = {"cat ~/runs/": "EXIT=1\n---\n%s\n---\n" % crashed}
     eng.step(j)
     js = eng.state["jobs"]["t0-r1"]
     assert js["phase"] == "running" and js["resumes"] == 1
     assert any("RESUME=--resume" in c for c in eng.ssh_log)
     eng.step(j)
-    assert js["phase"] == "halted"
+    assert js["phase"] == "halted" and js["history"][-1]["note"].startswith("second halt")
     assert any(e["kind"] == "halted" for e in eng.state["events"])
+
+
+def test_failed_units_halt_is_not_resumed(eng):
+    """The halt rule "N failed units" fires again after the next step of a resume (failed units are not rerun):
+    the job halts at once, names the failed units and the rerun signal, and nothing is launched."""
+    j = _to_running(eng, "t0-r1")
+    st = json.dumps({"state": "halted", "halted": {"reason": "2 failed units", "step": "r1-TC-DSH-01"},
+                     "failed_units": 2, "steps": [
+                         {"key": "r1-TC-CAL-01", "round": 1, "status": "invalid", "units": ["r1-TC-CAL-01-ch"],
+                          "units_result": [{"unit": "r1-TC-CAL-01-ch", "status": "failed"}]},
+                         {"key": "r1-TC-DSH-01", "round": 1, "status": "invalid", "units": ["r1-TC-DSH-01-ch"],
+                          "units_result": [{"unit": "r1-TC-DSH-01-ch", "status": "invalid",
+                                            "gates_failed": ["G-08"]}]}]})
+    eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % st}
+    n0 = sum("RESUME=--resume" in c for c in eng.ssh_log)
+    eng.step(j)
+    js = eng.state["jobs"]["t0-r1"]
+    assert js["phase"] == "halted" and js["resumes"] == 0
+    note = js["history"][-1]["note"]
+    assert "r1-TC-CAL-01-ch, r1-TC-DSH-01-ch" in note and "rerun-t0-r1@" in note
+    assert sum("RESUME=--resume" in c for c in eng.ssh_log) == n0
+    assert not any(e["kind"] == "auto_resume" for e in eng.state["events"])
+    # an explicit binding keeps the old behaviour (one automatic resume)
+    j2 = _to_running(eng, "t0-r2")
+    eng.bind["resume_failed_units_halt"] = True
+    eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % st}
+    eng.step(j2)
+    assert eng.state["jobs"]["t0-r2"]["phase"] == "running" and eng.state["jobs"]["t0-r2"]["resumes"] == 1
+
+
+def test_engine_keeps_running_while_a_job_is_halted(eng):
+    """A halted job waits for an operator (restart or rerun signal, dashboard command), so the engine does not exit
+    while one is halted; it exits once every job is done, failed to deploy or was rejected."""
+    for j in eng.spec.jobs:
+        eng.state["jobs"][j.id]["phase"] = "done"
+    assert eng.finished()
+    eng.state["jobs"]["t0-r1"]["phase"] = "halted"
+    assert not eng.finished()
+    eng.state["jobs"]["t0-r1"]["phase"] = "rejected"
+    eng.state["jobs"]["t0-r2"]["phase"] = "failed_deploy"
+    assert eng.finished()
 
 
 def test_gate_halt_is_not_resumed(eng):
