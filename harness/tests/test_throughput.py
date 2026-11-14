@@ -180,3 +180,20 @@ def test_spec_post_plan_applies_to_scored_round_kinds():
     assert by["t0-r2"].plan == "plans/m-core-q.yaml" and by["t0-r2"].estimate_h == 7 + 4
     assert by["t1-r1"].estimate_h == 14 + 4
     assert json.dumps(sp.doc["post_plan"])
+
+
+def test_a_one_process_step_on_a_real_clock_runs_in_a_worker():
+    """The conductor runs the other system's unit in a thread of its own process; a schedule that shares that
+    interpreter stops when the other unit's post-processing holds the lock (an idle client read as a client limit).
+    So on a real clock every step, one process included, runs in worker processes; only the simulation runs here."""
+    from types import SimpleNamespace
+    from obench.drivers.olproc import in_process
+    real, virt = SimpleNamespace(virtual=False), SimpleNamespace(virtual=True)
+    items = [object()]
+    assert not in_process(SimpleNamespace(clock=real, params={}), items, 1)
+    assert not in_process(SimpleNamespace(clock=real, params={}), items, 3)
+    assert not in_process(SimpleNamespace(clock=real), items, 1)                  # no params at all
+    assert in_process(SimpleNamespace(clock=real, params={"driver_in_process": True}), items, 1)
+    assert not in_process(SimpleNamespace(clock=real, params={"driver_in_process": True}), items, 2)
+    assert in_process(SimpleNamespace(clock=virt, params={}), items, 4)
+    assert in_process(SimpleNamespace(clock=real, params={}), [], 1)
