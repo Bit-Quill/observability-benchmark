@@ -6,7 +6,12 @@ JSON object {units, reason}): for a job that is `halted`, or `running` with no c
 steps), whose clients are idle (CPU under IDLE_CPU_PCT on both, no obench run or rerun process), the engine
 
 1. writes a rerun script to client A that runs `obench rerun <run> <unit> --reason ...` for every unit at the same
-   time (each unit on its own client, as in its step) and records each unit's exit code in a done file;
+   time (each unit on its own client, as in its step) and records each unit's exit code in a done file. When the
+   engine's code tree differs from the one on the clients (a fix installed in the engine's `src`), the script first
+   installs the engine's tree on both clients through the engine's code-only install (CODE_SCRIPT: untar, tree hash
+   on client A, copy to client B, tree hash there; data and run env stay), so the reruns and the resumed conductor
+   run the fixed code on the loaded data. A failed install ends the rerun with `CODE=fail` and the job halted. The
+   binding `rerun_refresh_code: false` keeps the clients' code;
 2. moves the job to `rerunning` and polls the units' attempts (state, start, end) into `js["rerun"]`;
 3. when every rerun unit's current attempt ended `done`, resumes the conductor with `--resume` through the job's own
    run script (the halt counter is recounted from the attempts there: units fixed by a rerun drop out, results of a
@@ -67,12 +72,17 @@ print(json.dumps(out))
 SCRIPT = """#!/bin/bash
 # Written by the campaign engine (rerun {n} of {job}): the units rerun at the same time on the loaded data.
 PY=/opt/obench/venv/bin/python
-cd ~/obench/harness
 D=~/camp/rerun-{n}.done
 rm -f $D
+{code}cd ~/obench/harness
 {lines}
 wait
 echo "END" >> $D
+"""
+CODE = """bash ~/camp/code-rerun-{n}.sh
+if ! grep -q '^CODE=ok' ~/camp/code-{tag}.done 2>/dev/null; then
+  echo "CODE=fail $(cat ~/camp/code-{tag}.done 2>/dev/null)" >> $D; echo "END" >> $D; exit 1
+fi
 """
 LINE = ("($PY -m obench.cli rerun {run} {unit} --env ~/run/env-run.json --runs ~/runs --reason {reason} "
         ">> ~/runs/rerun-{n}-{unit}.log 2>&1; echo \"{unit} rc=$?\" >> $D) &")
@@ -129,7 +139,22 @@ def request(eng, job, js, sig) -> bool:
     bad = [u for u, v in (pr.get("units") or {}).items() if v.get("error") and not v.get("status")]
     if bad:
         return refuse("unit(s) not in run %s: %s" % (cr, ", ".join(bad)))
-    script = SCRIPT.format(n=n, job=job.id, lines="\n".join(
+    code, install = "", None
+    if eng.bind.get("rerun_refresh_code", True):
+        tb, h, nfiles = eng.code_tarball()
+        if h != js.get("code_hash"):
+            from .engine import CODE_SCRIPT
+            cli_b = env["clients"][1]["private_dns"] if len(env.get("clients") or []) > 1 else ""
+            cs = eng.home / "stacks" / js["run"] / ("code-rerun-%s-%d.sh" % (job.id, n))
+            cs.write_text(CODE_SCRIPT.format(tb=tb.name, hash=h, tag=h[:16], cli_b=cli_b))
+            eng.ssh(env, "mkdir -p ~/camp && rm -f ~/camp/code-%s.done" % h[:16])
+            for local, remote in ((str(tb), "camp/" + tb.name), (str(cs), "camp/code-rerun-%d.sh" % n)):
+                r = eng.scp_to(env, local, remote)
+                if r.returncode != 0:
+                    return refuse("copy of the code tree failed: %s" % r.stderr[-200:])
+            code = CODE.format(n=n, tag=h[:16])
+            install = {"hash": h, "files": nfiles, "was": js.get("code_hash")}
+    script = SCRIPT.format(n=n, job=job.id, code=code, lines="\n".join(
         LINE.format(run=cr, unit=u, reason=shlex.quote(reason), n=n) for u in units))
     sp = eng.home / "stacks" / js["run"] / ("rerun-%s-%d.sh" % (job.id, n))
     sp.write_text(script)
@@ -139,12 +164,13 @@ def request(eng, job, js, sig) -> bool:
     eng.ssh(env, "nohup bash ~/camp/rerun-%d.sh > /dev/null 2>&1 < /dev/null &" % n, timeout=30)
     rec = {"n": n, "signal": sig, "reason": reason, "requested": _iso(), "from_phase": js["phase"],
            "units": [{"unit": u, "state": "running", "started_at": _iso(),
-                      "attempt": None} for u in units], "resume": None}
+                      "attempt": None} for u in units], "resume": None, **({"code": install} if install else {})}
     js.setdefault("reruns", []).append({"n": n, "signal": sig, "units": units, "reason": reason, "at": _iso()})
     js["rerun"] = rec
     eng.set_phase(job.id, RERUN_PHASE, "rerun %d: %s (%s)" % (n, ", ".join(units), reason))
-    eng.event(job.id, "rerun_started", "%s: rerun %d of %s on the loaded data: %s" % (
-        js["run"], n, ", ".join(units), reason))
+    eng.event(job.id, "rerun_started", "%s: rerun %d of %s on the loaded data%s: %s" % (
+        js["run"], n, ", ".join(units), (", code %s installed on both clients first (was %s)" % (
+            install["hash"][:12], str(install["was"])[:12])) if install else "", reason))
     return True
 
 
@@ -169,9 +195,18 @@ def poll(eng, job, js):
     done = pr.get("done") or ""
     if "END" not in done:
         return
+    rec["ended"] = _iso()
+    fail = next((ln for ln in done.splitlines() if ln.startswith("CODE=fail")), None)
+    if fail:
+        rec["resume"] = {"result": "no", "at": _iso(), "note": fail[:400]}
+        eng.set_phase(job.id, "halted", "rerun %d: code install failed: %s" % (rec["n"], fail[:300]))
+        eng.event(job.id, "rerun_failed", "%s: rerun %d: code install failed, no unit ran: %s" % (
+            js["run"], rec["n"], fail[:300]), "alert")
+        return
+    if rec.get("code"):
+        js["code_hash"] = rec["code"]["hash"]          # the clients now hold the engine's tree
     rcs = {ln.split()[0]: ln.split("rc=")[-1] for ln in done.splitlines() if " rc=" in ln}
     bad = [u for u in rec["units"] if u["state"] != "done" or rcs.get(u["unit"]) not in ("0", None)]
-    rec["ended"] = _iso()
     if bad:
         why = "; ".join("%s %s %s" % (u["unit"], u.get("attempt"), u["state"]) +
                         (" gates %s" % u["gates_failed"] if u.get("gates_failed") else "") for u in bad)

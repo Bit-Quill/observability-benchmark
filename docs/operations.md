@@ -195,6 +195,15 @@ attempt, start and estimated end), and resumes the conductor with `--resume` whe
 counter is recounted there from the current attempts. A rerun that does not pass leaves the job halted with the reason
 (event `rerun_failed`). An engine without this support needs the manual path in section 9 (a run halts a second time).
 
+**Rerunning with a code fix.** The reruns use the engine's code tree. When it differs from the tree on the clients
+(the job's `code_hash`), for example after a harness fix was installed in the engine's code directory (the bindings'
+`src`, steps 2 to 4 below), the rerun first installs the engine's tree on both clients: the same code-only install as
+before a post-plan (tree hash checked on both clients; the loaded data, datasets and run env stay). The `rerun_started`
+event names the installed tree, the reruns and the resumed conductor run on it, and the job's `code_hash` is updated
+once the install has passed. A failed install leaves the job halted with `CODE=fail` and the reason, and no unit runs.
+So a fix can be tested on a loaded stack without a new attempt (`restart-<job>@<tag>`), which archives the attempt and
+loads the data again. Set `rerun_refresh_code: false` in the bindings to keep the clients' code for a rerun.
+
 **Deploying engine rerun support to a controller (only when no campaign of that engine is running, for example after
 its stacks are torn down and verified empty):**
 
