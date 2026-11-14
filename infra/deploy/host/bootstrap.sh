@@ -22,6 +22,18 @@ finish() {
 trap finish EXIT
 export DEBIAN_FRONTEND=noninteractive
 
+# No package changes while a run measures (G-08). Ubuntu's apt-daily-upgrade timer fires daily between 06:00 and
+# 07:00 host time; unattended-upgrades then installs security updates, and after a libc upgrade needrestart restarts
+# every service that maps the old library, clickhouse-server and obench-hostmon included. A host keeps the image's
+# packages plus those the package step below installs for its whole life; needrestart only lists what it would restart.
+STEP=no-auto-upgrades
+systemctl disable --now apt-daily.timer apt-daily-upgrade.timer >/dev/null 2>&1 || true
+systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service >/dev/null 2>&1 || true
+systemctl disable unattended-upgrades.service >/dev/null 2>&1 || true
+printf 'APT::Periodic::Update-Package-Lists "0";\nAPT::Periodic::Unattended-Upgrade "0";\n' > /etc/apt/apt.conf.d/99obench-no-auto
+mkdir -p /etc/needrestart/conf.d
+echo "\$nrconf{restart} = 'l';" > /etc/needrestart/conf.d/90-obench.conf
+
 STEP=packages
 for _ in 1 2 3; do
   apt-get update -qq && apt-get install -y -qq chrony fio sysbench iperf3 sysstat jq zstd xfsprogs python3-venv curl \
