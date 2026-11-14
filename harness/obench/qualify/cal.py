@@ -3,8 +3,11 @@
 cross-check of the driver clock against curl (`time_total`) for a few queries on reused connections.
 
 The cross-check runs curl, then the driver, then curl again on the same endpoint (one ClickHouse node for both), so
-a server drift between passes shows in the two curl passes instead of being blamed on the driver. The driver agrees
-when its median lies between the two curl medians or within max(5%, 1 ms) of the nearer one.
+a server drift between passes shows in the two curl passes instead of being blamed on the driver. The rule is
+one-sided: the driver agrees unless its median is above the slower curl median by more than max(5%, 1 ms) (the plan's
+`agree_pct`/`agree_ms`). A driver faster than curl agrees, and the difference is recorded: the check exists to catch a
+driver that adds time of its own, and curl's own per-request overhead (a new process reading its config, writing its
+report) is not the driver's.
 """
 from __future__ import annotations
 
@@ -118,34 +121,57 @@ def curl_ch(env, chhttp, host, sqls: list, database) -> tuple[list, int]:
         return _curl(blocks, _bodies(td, sqls, ".sql"))
 
 
-def agree(d, c1, c2=None):
+def agree(d, c1, c2=None, pct: float = 0.05, ms: float = 1.0):
+    """(agrees, driver median, curl medians): one-sided, the driver fails only when its median is above the slower
+    curl median by more than max(pct of the larger median, ms)."""
+    md = statistics.median(d)
+    cs = [statistics.median(c1)] + ([statistics.median(c2)] if c2 else [])
+    hi = max(cs)
+    return md - hi <= max(pct * max(md, hi), ms), round(md, 3), [round(x, 3) for x in cs]
+
+
+def difference(d, c1, c2=None) -> dict:
+    """Where the driver median lies against the curl medians: `side` slower (above both), faster (below both) or
+    between, and `driver_minus_curl_ms` against the nearer curl median (0 when between)."""
     md = statistics.median(d)
     cs = [statistics.median(c1)] + ([statistics.median(c2)] if c2 else [])
     lo, hi = min(cs), max(cs)
-    if lo <= md <= hi:
-        return True, round(md, 3), [round(x, 3) for x in cs]
-    near = lo if md < lo else hi
-    return abs(md - near) <= max(0.05 * max(md, near), 1.0), round(md, 3), [round(x, 3) for x in cs]
+    if md > hi:
+        return {"side": "slower", "driver_minus_curl_ms": round(md - hi, 3)}
+    if md < lo:
+        return {"side": "faster", "driver_minus_curl_ms": round(md - lo, 3)}
+    return {"side": "between", "driver_minus_curl_ms": 0.0}
 
 
-def cal01(env: dict, out_dir: str, *, n_noop: int = 1000, n_cross: int = 100, cross: dict | None = None) -> dict:
-    """cross: {"os": [(query_id, ppl_text), ...], "ch": [(query_id, sql), ...]}"""
+def cal01(env: dict, out_dir: str, *, n_noop: int = 1000, n_cross: int = 100, cross: dict | None = None,
+          agree_pct: float = 5.0, agree_ms: float = 1.0) -> dict:
+    """cross: {"os": [(query_id, ppl_text), ...], "ch": [(query_id, sql), ...]}; agree_pct/agree_ms: the tolerance
+    of the one-sided rule (agree())."""
     from ..backends.chhttp import ChBackend
     from ..backends.ppl import PplBackend
     osb, chb = PplBackend(env), ChBackend(env)
-    out = {"test": "TC-CAL-01", "noop": {}, "cross": []}
+    out = {"test": "TC-CAL-01", "noop": {}, "cross": [], "rule": "one-sided: driver p50 - slower curl p50 <= "
+           "max(%g%%, %g ms)" % (agree_pct, agree_ms)}
     for name, b in (("os", osb), ("ch", chb)):
         ms, err = _driver(b, lambda i, b=b: b.noop(), n_noop)
         out["noop"][name] = {**summarize(ms), "errors": err}
+
+    def entry(system, qid, dms, err, c1, e1, c2, e2, **extra):
+        compared = bool(dms and c1 and c2) and not (err or e1 or e2)
+        e = {"system": system, "query": qid, **extra, "driver": summarize(dms), "curl_before": summarize(c1),
+             "curl_after": summarize(c2), "errors": err, "curl_errors": e1 + e2,
+             "agree": agree(dms, c1, c2, agree_pct / 100.0, agree_ms)[0] if compared else False}
+        if dms and c1 and c2:
+            e.update(difference(dms, c1, c2))
+        return e
+
     for qid, text in (cross or {}).get("os", []):
         before, drv, after = passes(text, n_cross)
         c1, e1 = curl_os(env, osb.http, osb.path, [json.dumps({"query": t}).encode() for t in before])
         dms, err = _driver(osb, lambda i: osb.execute(drv[i], timeout_s=60, query_id=f"cal-{qid}-{i}",
                                                       capture=False), n_cross)
         c2, e2 = curl_os(env, osb.http, osb.path, [json.dumps({"query": t}).encode() for t in after])
-        ok = agree(dms, c1, c2)[0] if dms and c1 and c2 and not (err or e1 or e2) else False
-        out["cross"].append({"system": "os", "query": qid, "driver": summarize(dms), "curl_before": summarize(c1),
-                             "curl_after": summarize(c2), "errors": err, "curl_errors": e1 + e2, "agree": ok})
+        out["cross"].append(entry("os", qid, dms, err, c1, e1, c2, e2))
     for qid, sql in (cross or {}).get("ch", []):
         before, drv, after = passes(sql, n_cross)
         host = chb.http.hosts[0]
@@ -154,10 +180,7 @@ def cal01(env: dict, out_dir: str, *, n_noop: int = 1000, n_cross: int = 100, cr
         dms, err = _driver(pinned, lambda i: pinned.execute(drv[i], timeout_s=60, query_id=f"cal-{qid}-{i}",
                                                             capture=False), n_cross)
         c2, e2 = curl_ch(env, chb.http, host, after, chb.database)
-        ok = agree(dms, c1, c2)[0] if dms and c1 and c2 and not (err or e1 or e2) else False
-        out["cross"].append({"system": "ch", "query": qid, "host": host, "driver": summarize(dms),
-                             "curl_before": summarize(c1), "curl_after": summarize(c2), "errors": err,
-                             "curl_errors": e1 + e2, "agree": ok})
+        out["cross"].append(entry("ch", qid, dms, err, c1, e1, c2, e2, host=host))
     out["pass"] = all(c["agree"] for c in out["cross"]) and all(v.get("errors") == 0 for v in out["noop"].values())
     d = Path(out_dir) / "env"
     d.mkdir(parents=True, exist_ok=True)

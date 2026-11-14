@@ -87,3 +87,25 @@ def test_ppl_search_queue_full_is_a_rejection():
             b'[name = n/search, queue capacity = 1000]"}, "status": 500}')
     assert ppl._fail(500, body, None, 0, 1).status == "rejected"
     assert ppl._fail(500, b'{"error": {"reason": "Invalid Query"}}', None, 0, 1).status == "error"
+
+
+def test_rule_is_one_sided_a_faster_driver_agrees():
+    # driver below both curl passes: agrees, the difference to the nearer curl median is recorded
+    assert cal.agree([17.5] * 20, [20.0] * 20, [19.1] * 20)[0]
+    assert cal.difference([17.5] * 20, [20.0] * 20, [19.1] * 20) == {"side": "faster", "driver_minus_curl_ms": -1.6}
+    # driver above the slower curl pass: fails beyond max(5%, 1 ms), agrees within it
+    assert not cal.agree([35.2] * 20, [33.3] * 20, [30.1] * 20)[0]
+    assert cal.agree([34.9] * 20, [33.3] * 20, [30.1] * 20)[0]
+    assert cal.difference([35.2] * 20, [33.3] * 20, [30.1] * 20) == {"side": "slower", "driver_minus_curl_ms": 1.9}
+    assert cal.difference([31.0] * 20, [33.3] * 20, [30.1] * 20)["side"] == "between"
+    # the plan's tolerance is applied (agree_pct, agree_ms)
+    assert cal.agree([35.2] * 20, [33.3] * 20, [30.1] * 20, pct=0.06)[0]
+    assert cal.agree([12.9] * 20, [10.0] * 20, None, pct=0.05, ms=3.0)[0]
+
+
+def test_cross_check_records_the_difference(stub, monkeypatch, tmp_path):
+    monkeypatch.setattr(cal, "curl_ch", lambda env, http, host, sqls, db: ([3.0] * len(sqls), 0))
+    r = cal.cal01({}, str(tmp_path), n_noop=0, n_cross=2, cross={"ch": [("Q4", ["SELECT %d" % i for i in range(6)])]})
+    c = r["cross"][0]
+    assert c["agree"] and c["side"] == "faster" and c["driver_minus_curl_ms"] == -1.0
+    assert "one-sided" in r["rule"]

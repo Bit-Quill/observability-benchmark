@@ -2,7 +2,10 @@
 """TC-CAL-01 driver floor: no-op round trips on the pooled connection, no-op round trips that each open a new
 connection (a new session per request: TCP connect plus TLS handshake, `fresh_noops`, at least 20), and a cross-check
 of the driver's timing against an independent HTTP client on the same connection settings (optional backend method
-`independent_ms(text, timeout_s=, query_id=)`)."""
+`independent_ms(text, timeout_s=, query_id=)`).
+
+The cross-check rule is one-sided (qualify/cal.py): the driver agrees unless its median is slower than the independent
+client's by more than max(`agree_pct`, `agree_ms`); a faster driver agrees and the difference is recorded."""
 from __future__ import annotations
 
 import statistics
@@ -61,11 +64,13 @@ def run(ctx) -> dict:
                     texts.append((qid, [render.render(q, be.system, be.lang,
                                                       render.literals(q, ctx.round, j, "hot", rc, block=ub))
                                         for j in range(3 * n)]))
-        r = cal.cal01(ctx.env, ctx.ad, n_noop=0, n_cross=n, cross={be.system: texts})
+        r = cal.cal01(ctx.env, ctx.ad, n_noop=0, n_cross=n, cross={be.system: texts},
+                      agree_pct=float(p.get("agree_pct", 5)), agree_ms=tol_ms)
         for c in r["cross"]:
             out["cross"][c["query"]] = c
             agree_all &= bool(c["agree"])
         out["agree"] = agree_all and bool(r["cross"])
+        out["rule"] = r["rule"]
         out["status"] = "ok" if out["agree"] else "warn"
         out["method"] = "A/B/A: curl, driver, curl"
         return out
@@ -90,7 +95,7 @@ def run(ctx) -> dict:
             agree_all = False
             continue
         md, mi = statistics.median(drv), statistics.median(ind)
-        ok = abs(md - mi) <= max(tol_pct * mi, tol_ms)
+        ok = md - mi <= max(tol_pct * mi, tol_ms)          # one-sided: a faster driver agrees
         agree_all &= ok
         out["cross"][qid] = {"driver": stats.summary(drv), "independent": stats.summary(ind),
                              "diff_ms": md - mi, "agree": ok}
