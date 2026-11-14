@@ -448,6 +448,8 @@ class Conductor:
             except Exception as e:  # noqa: BLE001
                 st["report_error"] = "%s: %s" % (type(e).__name__, e)
                 st["report_traceback"] = traceback.format_exc()[-3000:]
+                self.run.event("report_failed", error=st["report_error"])
+            self.run.save_state(st)           # the final archive carries the report outcome
         self.archive(st, "final")
         fin = st["archive"].get("final")
         st["state"] = "archived" if fin and fin.get("ok") else "reported"

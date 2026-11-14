@@ -1538,6 +1538,11 @@ class Engine:
                 return self.conductor_stopped(job, js, env, st, "conductor process gone without a done file")
             return
         if st and st.get("state") in ("archived", "reported"):
+            if st.get("report_error") and js.get("report_error") != st["report_error"]:
+                # the run is complete but has no report: say so instead of showing a plain done
+                js["report_error"] = st["report_error"]
+                self.event(job.id, "report_failed", "%s: the run report was not built: %s" % (
+                    js.get("conductor_run"), str(st["report_error"])[:300]))
             if job.post_plan and not js.get("post"):
                 return self.post_plan_gate(job, js, env)
             if js.get("post"):

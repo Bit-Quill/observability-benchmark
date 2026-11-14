@@ -333,3 +333,28 @@ def test_simulated_open_loop_queues_when_saturated():
     assert info["simulated"] and info["completed"] == 200 and max(info["lateness_ms"]) > 100
     info2 = run_open_loop(ctx, be, items[:3], 600.0, 64, 1.0)
     assert max(info2["lateness_ms"]) == 0
+
+
+def test_failed_report_is_archived_with_its_error_and_leaves_no_empty_page(tmp_path, monkeypatch):
+    """A report that fails while rendering leaves no truncated index.html, and the final archive already holds the
+    error in state.json (the archive copy is all that is left once the stack is torn down)."""
+    from obench.report import build as report_build
+    seen = {}
+
+    def boom(self):
+        raise RuntimeError("render failed")
+    monkeypatch.setattr(report_build.Report, "render", boom)
+    runs = str(tmp_path)
+    env = fake.fake_env()
+    snap = os.path.join(runs, "snap.json")
+    env["archive"] = {"command": "cp {run_dir}/state.json %s" % snap}
+    cat = catalog.load()
+    plan, _ = cli.load_plan(SMOKE, cat)
+    res = conductor.run(plan, cat, env, Selection.from_args(only="TC-SER-02", query="Q7", reuse_load=True), runs,
+                        run_id="rf")
+    assert res["state"] == "archived"
+    assert not os.path.exists(os.path.join(runs, "rf", "report", "index.html"))
+    archived = read_json(snap)
+    assert archived["report_error"] == "RuntimeError: render failed"
+    seen["kinds"] = [json.loads(l)["kind"] for l in open(os.path.join(runs, "rf", "events.jsonl"))]
+    assert "report_failed" in seen["kinds"]
