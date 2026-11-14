@@ -63,6 +63,10 @@ Prerequisites, checked by `up` before it creates anything:
   start when less than N would be left for other work.
 - A default subnet in the AZ ID of the spec (`usw2-az2`), a dataset bucket that holds the spec's tiers under their
   spec paths, and your SSH source address (/32).
+- The OpenSearch service-linked role `AWSServiceRoleForAmazonOpenSearchService`, which a VPC domain needs. The
+  stack deploy creates it when it is missing (`iam create-service-linked-role`, idempotent; the controller's role may
+  create only this one), so a fresh account needs no step; with an account policy that denies that call, create it
+  once by hand: `aws iam create-service-linked-role --aws-service-name opensearchservice.amazonaws.com`.
 - When new public addresses are not reachable from your network, set `OBENCH_SSH_PROXY` to an SSH ProxyCommand
   through a host that can reach them, and add that host's address with `--ssh-cidr`. `up` then uses it for the
   controller and for the temporary build host. Most networks do not need it: it is for operator networks whose

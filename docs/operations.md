@@ -41,6 +41,10 @@ it `<stack-run>-<job>-a<attempt>`, and a post-plan of that run `<run>-tp`, `<run
   bucket you can read: either copied from an existing data bucket or built from the committed seed (section 7).
 - Your SSH source address as a /32 (`--ssh-cidr`) and the browser address(es) for the dashboard (`--allow-cidr`,
   IPv4 /24 to /32).
+- The OpenSearch service-linked role (`AWSServiceRoleForAmazonOpenSearchService`). A fresh account has none, and its
+  first `create-domain` with VPC options fails until it exists. `obench.env deploy` creates it before the domain
+  (idempotent; the controller's role may create only this service-linked role). Where an account policy denies that,
+  create it once: `aws iam create-service-linked-role --aws-service-name opensearchservice.amazonaws.com`.
 
 ## 3. Deploy and tear down
 
