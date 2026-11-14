@@ -35,9 +35,10 @@ def build(report: str, mains: list, posts: list = (), vals: list = (), repeat_ca
     from .campaign import readings_doc
     from .explain import Explainer
     from ..catalog import REPO_ROOT
+    rounds_dir = os.path.join(report, "rounds")     # round reports the campaign report built for run folders without one
     units = []
     for p in list(mains) + list(posts) + list(vals):
-        r = campaign_tests.read_run(p)
+        r = campaign_tests.read_run(p, rounds_dir)
         units += [dict(u, run=r["id"]) for u in r["units"].values()]
     # current unit per (stack, test, system): the later run in the order given wins, as the report's own rule
     cur = {}
@@ -45,7 +46,7 @@ def build(report: str, mains: list, posts: list = (), vals: list = (), repeat_ca
         stack = next((os.path.basename(m.rstrip("/")) for m in mains if u["run"].startswith(
             os.path.basename(m.rstrip("/")))), u["run"])
         cur[(stack, u["test"], u["system"])] = u
-    rd = readings_doc(mains, list(vals), list(cur.values()), repeat_cache)
+    rd = readings_doc(mains, list(vals), list(cur.values()), repeat_cache, built_dir=rounds_dir)
     doc = {"readings": rd}
     ex = Explainer(REPO_ROOT, json.loads(json.dumps(doc, default=str)), {})
     parts = []

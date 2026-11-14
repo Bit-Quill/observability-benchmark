@@ -39,6 +39,7 @@ class _S3:
 def test_archive_never_uploads_key_material(tmp_path, monkeypatch):
     rd = tmp_path / "run"
     files = {"r1-X-os/a1/result.json": "{}", "env/qualified-audit.json": "{}", "keys/intra": "PRIVATE",
+             "state.lock": "",                                     # the conductor's lock file: not archived either
              "tls/server.key": "PRIVATE", "r1-X-os/a1/ca.pem": "CERT", "r1-X-os/a1/my_key.txt": "k"}
     for rel, txt in files.items():
         (rd / rel).parent.mkdir(parents=True, exist_ok=True)

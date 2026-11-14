@@ -7,7 +7,7 @@ import os
 from .. import answers
 from .. import catalog as catalog_mod
 from .. import gates as gates_mod
-from ..rundir import RunDir, read_json, read_jsonl
+from ..rundir import RunDir, read_json
 
 
 class RunModel:
@@ -24,7 +24,6 @@ class RunModel:
         self.state = self.rd.state() or {}
         self.lock = read_json(self.rd.p("versions.lock.json"), {}) or {}
         self.env = read_json(self.rd.p("env.redacted.json"), {}) or {}
-        self.events = read_jsonl(self.rd.p("events.jsonl"))
         self.cat = catalog_mod.load() if load_catalog else None
         self.plan = None
         if load_catalog and self.run.get("plan") and os.path.exists(self.run["plan"]):
