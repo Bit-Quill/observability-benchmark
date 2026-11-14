@@ -103,9 +103,65 @@ def test_rule_is_one_sided_a_faster_driver_agrees():
     assert cal.agree([12.9] * 20, [10.0] * 20, None, pct=0.05, ms=3.0)[0]
 
 
-def test_cross_check_records_the_difference(stub, monkeypatch, tmp_path):
+def test_cross_check_records_driver_requests_and_the_difference(stub, monkeypatch, tmp_path):
     monkeypatch.setattr(cal, "curl_ch", lambda env, http, host, sqls, db: ([3.0] * len(sqls), 0))
-    r = cal.cal01({}, str(tmp_path), n_noop=0, n_cross=2, cross={"ch": [("Q4", ["SELECT %d" % i for i in range(6)])]})
+    seen = []
+    r = cal.cal01({}, str(tmp_path), n_noop=0, n_cross=2, cross={"ch": [("Q4", ["SELECT %d" % i for i in range(6)])]},
+                  record=lambda qid, i, res: seen.append((qid, i, res.status)))
     c = r["cross"][0]
-    assert c["agree"] and c["side"] == "faster" and c["driver_minus_curl_ms"] == -1.0
-    assert "one-sided" in r["rule"]
+    assert seen == [("Q4", 0, "ok"), ("Q4", 1, "ok")]
+    assert c["agree"] and c["side"] == "faster" and c["driver_minus_curl_ms"] == -1.0 and c["request_errors"] == 0
+    assert r["request_errors"] == 0 and "one-sided" in r["rule"]
+
+
+class _Rq:
+    def __init__(self):
+        self.rows = []
+
+    def add(self, res, **kw):
+        self.rows.append(dict(kw, status=res.status))
+
+
+class _Noop:
+    status = "ok"
+    ok = True
+    latency_ms = 2.0
+
+
+def _cal_ctx(system="ch"):
+    be = SimpleNamespace(system=system, lang="sql", noop=lambda: _Noop())
+    return SimpleNamespace(params={"noops": 1, "cross_iters": 2, "agree_pct": 5, "agree_ms": 1}, backend=lambda: be,
+                           rq=_Rq(), env={"kind": "aws"}, ad="/nonexistent", step=SimpleNamespace(queries=[]),
+                           rctx=lambda: None, round=1, test_id="TC-CAL-01")
+
+
+def test_calibrate_fails_when_cross_check_requests_fail(monkeypatch):
+    """A cross-check whose requests failed compared nothing: the unit ends `error` (invalid), never done or warn, and
+    its driver requests are in requests.parquet, where G-07 sees them."""
+    from obench.drivers import calibrate
+
+    def fake_cal01(env, ad, n_noop, n_cross, cross, agree_pct, agree_ms, record):
+        assert (agree_pct, agree_ms) == (5.0, 1.0)
+        bad = SimpleNamespace(status="error")
+        record("Q1", 0, bad)
+        record("Q1", 1, bad)
+        return {"rule": "one-sided", "request_errors": 4, "cross": [
+            {"query": "Q1", "agree": False, "errors": 2, "curl_errors": 2, "request_errors": 4}]}
+    monkeypatch.setattr(cal, "cal01", fake_cal01)
+    ctx = _cal_ctx()
+    out = calibrate.run(ctx)
+    assert out["status"] == "error" and out["cross_request_errors"] == 4
+    assert out["error"] == "4 cross-check requests failed (Q1: driver 2, curl 2)"
+    assert [r for r in ctx.rq.rows if r["purpose"] == "cal"] == [
+        {"qid": "Q1", "query_id": "cal-Q1-0", "purpose": "cal", "i": 0, "status": "error"},
+        {"qid": "Q1", "query_id": "cal-Q1-1", "purpose": "cal", "i": 1, "status": "error"}]
+
+
+def test_calibrate_warns_only_on_disagreement_without_errors(monkeypatch):
+    from obench.drivers import calibrate
+    monkeypatch.setattr(cal, "cal01", lambda env, ad, **kw: {"rule": "one-sided", "request_errors": 0, "cross": [
+        {"query": "Q1", "agree": False, "errors": 0, "curl_errors": 0, "request_errors": 0}]})
+    assert calibrate.run(_cal_ctx())["status"] == "warn"
+    monkeypatch.setattr(cal, "cal01", lambda env, ad, **kw: {"rule": "one-sided", "request_errors": 0, "cross": [
+        {"query": "Q1", "agree": True, "errors": 0, "curl_errors": 0, "request_errors": 0}]})
+    assert calibrate.run(_cal_ctx())["status"] == "ok"
