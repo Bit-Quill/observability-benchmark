@@ -203,6 +203,9 @@ def run_scaling(ctx) -> dict:
     env["_targets_key"] = suffix
     ld = load_targets(ctx, tier, DEFAULT_TARGETS[ctx.system], env=env)
     loader = ld.pop("loader")
+    if ctx.system == "ch":      # G-19 (D-88) on this unit's own targets, now that they exist
+        from .. import textidx
+        textidx.require(env, ctx.plan, ctx.cat, ctx.step, ctx.round, ctx.ad, suffix=suffix, tier=tier)
     be = ctx.backend(env=env)
     rc = ctx.rctx(suffix=suffix, tier=tier)
     q = serial_pass(ctx, be, ctx.step.queries, p, rc=rc, step="tier-" + tier, block=ublock(ctx))
