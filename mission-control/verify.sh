@@ -3,15 +3,19 @@
 # Mission Control gate checks. Exit 0 only when every check of the phase passes.
 #   mission-control/verify.sh deny  --url URL --secret-id ID --ssh-key K --ssh-host USER@IP --known-hosts F [--region R] [--profile P] [--user U]
 #   mission-control/verify.sh allow --url URL --secret-id ID --ssh-key K --ssh-host USER@IP --known-hosts F [--region R] [--user U]
+#   mission-control/verify.sh listed --url URL --secret-id ID --ssh-key K --ssh-host USER@IP --known-hosts F
 # deny  (before any content is uploaded):
 #   on the allowlisted host (over SSH): no credentials -> 401 with WWW-Authenticate: Basic; wrong password -> 401;
 #   here (an address outside the allowlist): no credentials -> 403 from the resource policy (its explicit-deny
 #   message identifies it); correct credentials -> the same 403.
 # allow (after the upload): on the allowlisted host, correct credentials -> 200 on / and on /api/campaigns (the campaign list).
+# listed: here, no credentials -> 401 with WWW-Authenticate: Basic, i.e. this host is now in the allowlist (used by
+#   deploy/mc-allow.sh after it added an entry that contains this host's address; the deny phase ran before that).
 # The password is read in-process from Secrets Manager and handed to curl on stdin; it is never printed or put on a
 # command line.
 set -uo pipefail
-PHASE=${1:?deny|allow}; shift
+PHASE=${1:?deny|allow|listed}; shift
+case "$PHASE" in deny|allow|listed) ;; *) echo "phase must be deny, allow or listed" >&2; exit 2;; esac
 URL=""; SID=""; KEY=""; HOST=""; KH=""; REGION=${AWS_REGION:-us-west-2}; PROFILE=""; USER_=obench
 while [ $# -gt 0 ]; do
   case $1 in
@@ -46,6 +50,15 @@ else
 fi
 R
 )
+if [ "$PHASE" = listed ]; then
+  h=$(mktemp); trap 'rm -f "$h"' EXIT
+  c=$(curl -s -m 20 -o /dev/null -D "$h" -w '%{http_code}' "${URL}api/campaigns")
+  check "this host allowlisted, no credentials -> 401 + WWW-Authenticate: Basic" 401 "$c" \
+    "$([ "$(grep -ci '^www-authenticate: basic' "$h")" -ge 1 ] && echo 1 || echo 0)"
+  [ "$fails" = 0 ] && echo "VERIFY listed=ok" || echo "VERIFY listed=fail ($fails)"
+  [ "$fails" = 0 ]
+  exit
+fi
 SSH=(ssh -F /dev/null -i "$KEY" ${OBENCH_SSH_PROXY:+-o "ProxyCommand=$OBENCH_SSH_PROXY"} -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH" "$HOST")
 out=$("${SSH[@]}" bash -s -- "$PHASE" "$URL" "$SID" "$REGION" "$USER_" <<< "$REMOTE") || { echo "FAIL remote checks did not run"; exit 1; }
 while read -r name c hdr; do

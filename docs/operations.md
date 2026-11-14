@@ -303,7 +303,15 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
 - **Allowlist.** `deploy/mc-allow.sh --campaign-id <id> --cidrs-file <file> --ssh-key <state>/keys/obench-<id>-ctl.pem
   --ssh-host ubuntu@<controller> --known-hosts <state>/known_hosts --profile P` (one CIDR per line, `#` comments)
   replaces the list, redeploys the API stage and runs the deny checks again, every 15 s for up to about 3 minutes
-  while the policy change takes effect; it fails loudly when a denial still does not hold. Every other stack parameter keeps its value (`UsePreviousValue`), `ControlsEnabled` included; a test
+  while the policy change takes effect; it fails loudly when a denial still does not hold.
+- **Your own address on the allowlist.** The deny check ("an address outside the allowlist gets 403") runs from the
+  host that runs `up`, `mc-up.sh` or `mc-allow.sh`. When that host's public address (`https://checkip.amazonaws.com`,
+  or `OBENCH_PROBE_IP`) is inside an entry, for example because your browser and shell share an egress address, the
+  scripts deploy or apply the list without those entries first, prove the denial and the allowlisted host's checks on
+  it, then add the entries and check that this host now gets the authorizer's 401 (`verify.sh listed`). The proven
+  list and the final one differ only by entries that contain the probing address. A list whose every entry contains
+  that address is refused (keep the controller's /32 in it; `up` always adds it). The deny check can be repeated
+  later from any address outside the list. Every other stack parameter keeps its value (`UsePreviousValue`), `ControlsEnabled` included; a test
   checks that the update names every template parameter.
 - **Run controls.** Off by default; `up --controls true` (or `deploy/mc-up.sh ... --controls true`) sets
   `ControlsEnabled=true`. The controls are start, hold, release, stop, restart, run one test (quick jobs only),
