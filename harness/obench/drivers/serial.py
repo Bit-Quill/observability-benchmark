@@ -75,8 +75,14 @@ def _gate_passed(ctx, gate: str) -> tuple:
             p = ctx.run.p(unit, "a%d" % a["attempt"], "compat", "g16-cold.json")
             if os.path.exists(p):
                 with open(p) as f:
-                    st = json.load(f).get("status")
-                return st == "pass", "%s in %s: %s" % (gate, unit, st)
+                    ev = json.load(f)
+                st = ev.get("status")
+                why = "%s in %s: %s" % (gate, unit, st)
+                if st != "pass" and ev.get("detail"):
+                    # a gate recorded before the run (pre_recorded) carries its reason; say it, so a skipped cold
+                    # unit does not read as a check that ran on this stack and failed
+                    why += " (%s%s)" % ("recorded before the run: " if ev.get("pre_recorded") else "", ev["detail"])
+                return st == "pass", why
     if (ctx.env.get("gates_passed") or {}).get(gate):
         return True, "%s recorded as passed in env.json" % gate
     return False, "%s has no passing evidence in this run" % gate
