@@ -3,7 +3,7 @@ import { Doc, num, toDate, van } from "../data";
 import { campaignTest, coverage, Sel, unitRan } from "./Panel";
 import { cellRecords, supText } from "./Failures";
 
-export type Cell = { status: string; steps: Doc[]; units: Doc[]; fill?: number; tip: string; rederived?: boolean };
+export type Cell = { status: string; notStarted?: boolean; steps: Doc[]; units: Doc[]; fill?: number; tip: string; rederived?: boolean };
 // One matrix column pair (OS, CH): a job's conductor run. A tune job has one per trial slot.
 export type Col = { key: string; job: Doc; cr: string; label: string; title: string; steps: Doc[]; run: Doc; part?: Doc; sub?: string };
 
@@ -83,13 +83,14 @@ export function cellFor(col: Col, cols: Col[], test: string, side: "os" | "ch", 
       const r: Doc = us[u] || { status: "pending" };     // obench.campaign.status.unit_states, computed by the publisher
       // an offline re-derivation (H-30 overlay) of a D-77 verdict: shown instead of the engine's, which stays in `engine`
       const rd: Doc | null = r.rederived && r.status !== "superseded" ? r.rederived : null;
-      units.push({ unit: u, step: s, status: rd ? rd.status : r.status, gates_failed: r.gates_failed, error: rd ? null : r.reason, since: r.since,
+      units.push({ unit: u, step: s, status: rd ? rd.status : r.status, not_started: !!r.not_started, gates_failed: r.gates_failed, error: rd ? null : r.reason, since: r.since,
         started_at: r.started_at, ended_at: r.ended_at, was: r.was, superseded_by: r.superseded_by, rederived: rd, engine: r.status });
     }
   }
   const pt: string[] | undefined = col.job.plan_tests;
   if (!steps.length && pt && !pt.includes(test)) {
-    return { status: "np", steps, units, tip: `${test}: not in plan ${col.job.plan_name || ""}${col.job.plan_decision ? " (" + col.job.plan_decision + ")" : ""}` };
+    const dropped = (col.job.plan_dropped || []).includes(test);
+    return { status: "np", steps, units, tip: `${test}: ${dropped ? "dropped by" : "not in"} plan ${col.job.plan_name || ""}${dropped ? " (drop_tests)" : ""}${col.job.plan_decision ? " (" + col.job.plan_decision + ")" : ""}` };
   }
   if (!steps.length || !units.length) {
     const skipped = SKIP_REASON[test];
@@ -105,6 +106,8 @@ export function cellFor(col: Col, cols: Col[], test: string, side: "os" | "ch", 
   else if (st.every((x) => x === "done")) status = "done";
   else if (st.every((x) => x === "skipped")) status = "skipped";
   else if (st.some((x) => x === "stopped")) status = "stopped";
+  // stopped before it started: the run halted or ended before this step (not skipped, not interrupted)
+  const notStarted = status === "stopped" && units.every((u) => u.status !== "stopped" || u.not_started) && units.some((u) => u.not_started);
   let fill: number | undefined;
   const ru = units.find((u) => u.status === "running");
   if (status === "running" && ru?.started_at) {
@@ -118,9 +121,9 @@ export function cellFor(col: Col, cols: Col[], test: string, side: "os" | "ch", 
   const sup = units.find((u) => u.superseded_by)?.superseded_by;
   const head = status === "superseded" && sup
     ? `superseded by the ${sup.decision || ""} post-plan ${sup.conductor_run}${sup.running ? " (running)" : ""}; this attempt ${units.map((u) => u.was).join(", ")} does not count`
-    : status;
+    : notStarted ? "not started: the run halted or ended before this step" : status;
   const live = status === "running" && col.run?.current !== false && col.job.current_detail ? `\nnow: ${col.job.current_detail}` : "";
-  const tip = `${col.label}${col.sub ? " " + col.sub : ""} ${test} ${side.toUpperCase()}: ${head}\n` + units.map((u) => `${u.unit}: ${u.status === "superseded" ? "superseded (was " + u.was + ")" : u.status}${u.gates_failed?.length ? " gates " + u.gates_failed.join(",") : ""}${u.error && u.error !== "None" ? " (" + String(u.error).slice(0, 220) + ")" : ""}${u.since && ["stopped", "unknown"].includes(u.status) ? " since " + van(u.since) : ""}`).join("\n") + live +
+  const tip = `${col.label}${col.sub ? " " + col.sub : ""} ${test} ${side.toUpperCase()}: ${head}\n` + units.map((u) => `${u.unit}: ${u.status === "superseded" ? "superseded (was " + u.was + ")" : u.not_started ? "not started" : u.status}${u.gates_failed?.length ? " gates " + u.gates_failed.join(",") : ""}${u.error && u.error !== "None" ? " (" + String(u.error).slice(0, 220) + ")" : ""}${u.since && ["stopped", "unknown"].includes(u.status) ? " since " + van(u.since) : ""}`).join("\n") + live +
     (col.run?.steps_source && status !== "superseded" ? `\nsteps from the ${col.run.steps_source}` : "") +
     (sup?.earlier?.length ? `\nearlier post-plans: ${sup.earlier.join("; ")}` : "") +
     (t0 ? `\nstarted ${van(t0)}${t1 ? ", ended " + van(t1) : ""}${dur !== null ? `, ${dur.toFixed(1)} min` : ""}` : "") +
@@ -129,7 +132,7 @@ export function cellFor(col: Col, cols: Col[], test: string, side: "os" | "ch", 
       ? `\n${u.unit}: ${u.rederived.label_tag || "re-derived"}: ${u.rederived.status} (G-06 ${u.rederived.g06.status}, client CPU p95 ${num(u.rederived.g06.client_cpu_p95, 1)}%); engine: ${u.engine} (G-06 ${u.rederived.engine_g06?.status || "-"}, ${u.rederived.engine_g06?.detail || "-"})`
       : `\n${u.unit}: ${u.rederived.label_tag || "re-derived (H-30)"}: ${u.rederived.status} (${u.rederived.label || "-"}; step above ${u.rederived.step_above || "-"}, p99 median ${num(u.rederived.step_above_p99_ms, 0)} ms of ${(u.rederived.step_above_sample_p99_ms || []).map((x: number) => num(x, 0)).join(", ")}); engine: ${u.engine} (${u.rederived.engine_label || "-"})`).join("");
   void s0;
-  return { status, steps, units, fill, tip, rederived: units.some((u) => u.rederived) };
+  return { status, notStarted, steps, units, fill, tip, rederived: units.some((u) => u.rederived) };
 }
 
 export function Matrix({ cols, explain, results, sel, onPick }: { cols: Col[]; explain: Doc | null; results: Doc | null; sel: Sel | null; onPick: (s: Sel) => void }) {
@@ -172,10 +175,10 @@ export function Matrix({ cols, explain, results, sel, onPick }: { cols: Col[]; e
                 const isSel = sel?.kind === "unit" && sel.col === col.key && sel.test === t && sel.side === side;
                 return (
                   <td key={col.key + side}>
-                    <span className={`c c-${c.status}${isSel ? " c-sel" : ""}${earlier ? " c-earlier" : ""}${c.rederived ? " c-rd" : ""}`} title={c.tip}
+                    <span className={`c c-${c.status}${c.notStarted ? " c-ns" : ""}${isSel ? " c-sel" : ""}${earlier ? " c-earlier" : ""}${c.rederived ? " c-rd" : ""}`} title={c.tip}
                       onClick={() => onPick({ kind: "unit", job: col.job.id, col: col.key, test: t, side, title: `${t} ${side.toUpperCase()} on ${col.label}` })}>
                       {c.status === "running" && <i style={{ height: `${Math.round(100 * (c.fill ?? 0.5))}%` }} />}
-                      {c.rederived ? "r" : c.status === "failed" ? "x" : c.status === "superseded" ? "~" : c.status === "skipped" ? "-" : c.status === "stopped" ? "s" : c.status === "unknown" ? "?" : ""}
+                      {c.rederived ? "r" : c.status === "failed" ? "x" : c.status === "superseded" ? "~" : c.status === "skipped" ? "-" : c.status === "stopped" ? (c.notStarted ? "n" : "s") : c.status === "unknown" ? "?" : ""}
                     </span>
                   </td>
                 );
@@ -187,9 +190,9 @@ export function Matrix({ cols, explain, results, sel, onPick }: { cols: Col[]; e
       <div className="legend">
         <span><span className="c c-done" /> done</span><span><span className="c c-running"><i style={{ height: "40%" }} /></span> running (fill = elapsed vs typical)</span>
         <span><span className="c c-pending" /> pending</span><span><span className="c c-failed">x</span> failed or invalid (gate on hover)</span>
-        <span><span className="c c-skipped">-</span> skipped or expected not run (reason on hover)</span><span><span className="c c-stopped">s</span> stopped: the run ended or halted first</span>
+        <span><span className="c c-skipped">-</span> skipped or expected not run (reason on hover)</span><span><span className="c c-stopped">s</span> stopped while running: the run ended or halted</span><span><span className="c c-stopped c-ns">n</span> not started: the run halted or ended before this step (reason on hover)</span>
         <span><span className="c c-unknown">?</span> unknown: no current heartbeat</span><span><span className="c c-na" style={{ border: "1px dotted #b6bec9" }} /> not in this run</span>
-        <span><span className="c c-np">np</span> not in the job's plan (the decision on hover, e.g. D-78)</span>
+        <span><span className="c c-np">np</span> not in the job's plan or dropped by it (drop_tests; the decision on hover, e.g. D-78)</span>
         <span><span className="c c-superseded">~</span> superseded: rerun by a later post-plan (decision on hover; does not count)</span>
         <span>main / D-80 = a round's main plan run and its post-plan run</span>
         <span><span className="c c-done c-earlier" /> corner dot: an earlier attempt failed (superseded; cause on hover)</span>

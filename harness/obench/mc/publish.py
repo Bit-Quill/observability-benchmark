@@ -441,6 +441,29 @@ def unit_status_from_archive(state, events) -> dict:
     return out
 
 
+def resolve_plan_tests(path, _depth: int = 0) -> tuple:
+    """(test ids, dropped test ids) of a plan file with its `extends` chain resolved the way obench.plan.read_doc
+    does (`drop_tests` and `keep_tests` filter the base plan's tests, `tests` adds or replaces by id). (None, [])
+    when the chain cannot be read."""
+    if _depth > 4:
+        return None, []
+    try:
+        d = yaml.safe_load(Path(path).read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        return None, []
+    own = [t["id"] for t in d.get("tests") or [] if isinstance(t, dict) and t.get("id")]
+    if not d.get("extends"):
+        return own, []
+    base, dropped = resolve_plan_tests(Path(path).parent / d["extends"], _depth + 1)
+    if base is None:
+        return None, []
+    drop = [t for t in d.get("drop_tests") or [] if t in base]
+    keep = d.get("keep_tests")
+    tests = [t for t in base if t not in drop and (keep is None or t in keep)]
+    dropped = dropped + drop + ([t for t in base if t not in drop and t not in keep] if keep is not None else [])
+    return tests + [t for t in own if t not in tests], [t for t in dropped if t not in own]
+
+
 class Publisher:
     def __init__(self, bindings: str, bucket: str, out: str | None = None, region: str | None = None,
                  explain_static: str | None = None, entry: dict | None = None, prefix: str = "data/"):
@@ -1428,6 +1451,12 @@ class Publisher:
             out["plan_name"] = d.get("name") or out["plan_name"]
             if d.get("keep_tests") is not None:
                 out["plan_tests"] = list(d["keep_tests"]) + [t["id"] for t in d.get("tests") or [] if t.get("id")]
+            elif d.get("extends") or d.get("drop_tests"):
+                tests, dropped = resolve_plan_tests(Path(self.bind.get("src") or "") / f)
+                if tests is not None:
+                    out["plan_tests"] = tests
+                if dropped:
+                    out["plan_dropped"] = dropped
             head = "\n".join(x for x in txt.splitlines()[:6] if x.startswith("#"))
             m = re.search(r"\((D-\d+)\)", head)
             if m:
