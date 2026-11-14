@@ -2086,9 +2086,16 @@ class Publisher:
                 eu = (sjobs.get(meta["job"]) or {}).get("units_status") or (sjobs.get(meta["job"]) or {}).get("unit_status")
                 if isinstance(eu, dict):
                     eu = [dict(v, unit=k) for k, v in eu.items() if isinstance(v, dict)]
+                last = {}                    # each unit's newest archived event
+                for e in evs:
+                    if e.get("unit") and e.get("kind") in ("unit_start", "unit_end"):
+                        last[e["unit"]] = e
                 for x in eu if isinstance(eu, list) and meta.get("current") is not False else []:
                     if x.get("conductor_run") not in (None, cr) or not x.get("unit"):
                         continue
+                    a = last.get(x["unit"])
+                    if a is not None and str(a.get("ts") or "") >= str(x.get("ended_at") or x.get("started_at") or ""):
+                        continue             # the archive already has this unit as new as the engine's record
                     if x.get("started_at"):
                         evs.append({"kind": "unit_start", "unit": x["unit"], "ts": x["started_at"]})
                     if x.get("status") in cstatus.FINAL:

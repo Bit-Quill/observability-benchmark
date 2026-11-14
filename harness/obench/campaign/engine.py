@@ -1526,6 +1526,8 @@ class Engine:
             pass
         if st:
             js["conductor"] = summarize_conductor(st)
+            # the publisher's units_status contract: the engine's own per-unit records, newer than the archived events
+            js["units_status"] = round_units_status(st, js.get("conductor_run"))
         if js.get("repost"):
             # D-80: switch to the spec's post-plan once the running unit of the current post-plan has ended
             if "EXIT=" not in done and "ALIVE" in alive:
@@ -1778,6 +1780,30 @@ def summarize_conductor(st: dict) -> dict:
             "units": sum(len(s.get("units") or []) for s in steps), "failed_units": failed,
             "fault_count": st.get("failed_units"), "not_counted": st.get("not_counted") or [],
             "first_start": min((s["started"] for s in steps if s.get("started")), default=None)}
+
+
+def round_units_status(st: dict, conductor_run: str | None) -> list:
+    """Per-unit records of a round's conductor from its state.json, for the job status (`units_status`, read by the
+    Mission Control publisher at each engine poll): every unit of a finished step with its status and blocking
+    gates. The conductor writes a step's unit results when the step ends, so a finished step's units are given the
+    step's start and end (a unit rerun by `obench rerun` gets its rerun time as its end). Units of the running step
+    are left out: the publisher marks them from the engine's `current` step. The publisher prefers its archived
+    events for a unit whenever they are as new as this record."""
+    out = []
+    for s in st.get("steps") or []:
+        if not s.get("ended"):
+            continue
+        res = {r.get("unit"): r for r in s.get("units_result") or [] if isinstance(r, dict) and r.get("unit")}
+        rerun_at = {r.get("unit"): r.get("at") for r in s.get("reruns") or [] if isinstance(r, dict)}
+        for u in s.get("units") or []:
+            r = res.get(u)
+            if r is None or not r.get("status"):
+                continue
+            out.append({"unit": u, "conductor_run": conductor_run, "status": r["status"],
+                        "started_at": None if u in rerun_at else s.get("started"),
+                        "ended_at": rerun_at.get(u) or s["ended"], "gates_failed": r.get("gates_failed") or [],
+                        "error": r.get("error"), "step": s.get("key")})
+    return out
 
 
 ARCHIVE_EXCLUDE = "--exclude '*/prebuilt/*' --exclude 'prebuilt/*'"
