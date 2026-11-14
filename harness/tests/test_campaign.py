@@ -377,6 +377,29 @@ def test_engine_keeps_running_while_a_job_is_halted(eng):
     assert eng.finished()
 
 
+def test_round_units_status_from_the_conductor_state():
+    """The engine publishes a round's finished units at each poll (from state.json), so the dashboard does not
+    wait for the archived events. The running step is left to the engine's `current`; a rerun unit ends at its
+    rerun time."""
+    st = {"steps": [
+        {"key": "r1-TC-ENV-02", "status": "done", "started": "2026-01-01T04:50:43Z", "ended": "2026-01-01T04:52:22Z",
+         "units": ["r1-TC-ENV-02-ch"], "units_result": [{"unit": "r1-TC-ENV-02-ch", "status": "done",
+                                                          "gates_failed": []}]},
+        {"key": "r1-TC-CAL-01", "status": "done", "started": "2026-01-01T05:26:52Z", "ended": "2026-01-01T05:27:15Z",
+         "units": ["r1-TC-CAL-01-os", "r1-TC-CAL-01-ch"],
+         "units_result": [{"unit": "r1-TC-CAL-01-os", "status": "done"}, {"unit": "r1-TC-CAL-01-ch", "status": "done"}],
+         "reruns": [{"unit": "r1-TC-CAL-01-ch", "status": "done", "at": "2026-01-01T07:00:00Z"}]},
+        {"key": "r1-COMPAT", "status": "running", "started": "2026-01-01T05:30:00Z",
+         "units": ["r1-COMPAT-os", "r1-COMPAT-ch"]},
+        {"key": "r1-TC-WIN-01", "status": "pending", "units": ["r1-TC-WIN-01-os"]}]}
+    rows = {r["unit"]: r for r in eng_mod.round_units_status(st, "cr1")}
+    assert set(rows) == {"r1-TC-ENV-02-ch", "r1-TC-CAL-01-os", "r1-TC-CAL-01-ch"}
+    assert rows["r1-TC-ENV-02-ch"] == {"unit": "r1-TC-ENV-02-ch", "conductor_run": "cr1", "status": "done",
+                                       "started_at": "2026-01-01T04:50:43Z", "ended_at": "2026-01-01T04:52:22Z",
+                                       "gates_failed": [], "error": None, "step": "r1-TC-ENV-02"}
+    assert rows["r1-TC-CAL-01-ch"]["ended_at"] == "2026-01-01T07:00:00Z" and rows["r1-TC-CAL-01-ch"]["started_at"] is None
+
+
 def test_gate_halt_is_not_resumed(eng):
     j = _to_running(eng, "t0-r1")
     st = json.dumps({"state": "qual_failed", "halted": {"reason": "TC-ENV-04 did not pass"}, "steps": []})
