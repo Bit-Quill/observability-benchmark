@@ -153,7 +153,7 @@ ClickHouse forms that need care:
 | `match_phrase(body, '"level":"ERROR"')` | `positionCaseInsensitive()` on the literal inside `countIf` (Q25, not timed, D-47) | the generator writes this token sequence only in that literal form (invariant I-3), so phrase and substring agree; G-17 checks it on the loaded data |
 | `dedup` + `head`, `eventstats` + `dedup` | `LIMIT 1 BY`; `GROUP BY` with `argMin(tuple(...), RowId)` | one arbitrary row per key is what both texts ask for; `argMin` keeps the row consistent without a window function over every row |
 | `patterns body` (Q37) | `replaceRegexpAll(Body, '[a-zA-Z0-9]+', '<*>')` | the default `simple_pattern` method replaces every run of letters and digits with `<*>` |
-| `parse body '<regex>'` (Q38) | `extractGroups(Body, '<the same regex, groups unnamed>')` | RE2 takes the pattern without group names; a line that does not match gives empty fields on both engines |
+| `parse body '<regex>'` (Q38) | `extractGroups(Body, '<the same regex, groups unnamed>')` | RE2 takes the pattern without group names; the pattern is anchored at the start and ends in `[\s\S]*`, so a whole-string match and a search take the same lines; a line that does not match gives an empty method, and `where method != ''` drops it on both engines |
 | `eventstats sum(...)` after `stats` (Q41) | `sum(...) OVER ()` over the grouped rows | eventstats adds the totals of every group before the filter that follows it |
 
 ### 2.3 How the texts differ from their sources
@@ -180,7 +180,7 @@ The unified set changes some source texts and notes how each query is run. The n
 | Q33 | QB7 | Changed: head 100 in v1.2; head 10 as revised. |
 | Q36 | QB11 | Not timed: on OS-OPT, spath input=body doesn't make LOG_LEVEL a field (HTTP 400). |
 | Q37 | T1-17 | Changed: mapped to the benchmark schema; the called with userId exclusion is dropped, because every cart log in the benchmark data contains it; a 7-day window, the whole dataset, stands in for the missing time filter. |
-| Q38 | T1-18 | Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. |
+| Q38 | T1-18 | Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter; the pattern parses the key=value access lines the generator writes (logtype=ws:access ... method= uri="..." bytes= duration_ms=) instead of the Envoy access-log format of the source, which no generated line has; path is the uri up to its query string; lines the pattern does not match are dropped. |
 | Q39 | QB12 | Changed: head 100 in v1.2; head 10 as revised. |
 | Q40 | QB14 | Changed: head 20 in v1.2; head 10 as revised. |
 | Q41 | T1-03 | Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. |
