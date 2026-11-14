@@ -87,8 +87,16 @@ def g08(ad, man, run):
     sa = [x[0].get("start_times") or {} for x in a]
     sb = [x[0].get("start_times") or {} for x in b]
     same = len(sa) == len(sb) and all(_same(x, y) for x, y in zip(sa, sb))
-    return g("G-08", "pass" if same else "fail", "" if same else "process start times changed",
-             [e for _, e in a + b])
+    if same:
+        return g("G-08", "pass", "", [e for _, e in a + b])
+    changed = {}
+    for x, y in zip(sa, sb):
+        for k in sorted(set(x) | set(y)):
+            if k not in x or k not in y or abs(float(x[k]) - float(y[k])) > G08_TOL_S:
+                changed[k] = {"before": x.get(k), "after": y.get(k)}
+    return g("G-08", "fail", "process start times changed: " + (", ".join(sorted(changed)) or
+                                                                 "before and after evidence do not pair up"),
+             [e for _, e in a + b], changed=changed)
 
 
 def g14(ad, man, run):
