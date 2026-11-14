@@ -25,10 +25,16 @@ it `<stack-run>-<job>-a<attempt>`, and a post-plan of that run `<run>-tp`, `<run
 - AWS CLI v2, python3 3.9+ (3.11+ for the test suites), git, ssh and curl on the workstation. `up` installs its own
   Python packages (boto3, PyYAML) into a venv in the state directory.
 - An administrator profile for the home account in us-west-2, and one for each extra account.
-- On-demand standard vCPU quota (`L-1216C47A`): the controller (2 vCPU), a temporary build host for the dashboard
-  (4 vCPU, unless `--app` passes a pre-built archive), and the campaign's stacks: 36 vCPU per smoke stack, 112 vCPU
-  per headline stack, plus the OpenSearch domain of each stack. `up` refuses to start when the quota does not cover
-  them; `--keep-free-vcpu N` also keeps N vCPU free for other work.
+- On-demand standard vCPU quota (`L-1216C47A`). The preflight needs `per stack x stacks + 8` vCPU free: per stack the
+  ClickHouse nodes and the load clients of the spec's topology (smoke 28: 3 x `r8g.xlarge` + 2 x `c7g.2xlarge`;
+  headline 112: 3 x `r8g.4xlarge` + 2 x `c7g.8xlarge`; OpenSearch domains do not count against this quota), every stack
+  the spec names, and 8 for the controller (2), the temporary dashboard build host (4) and 2 spare. Free is the quota
+  minus the vCPU of every pending or running instance in the account and region, unrelated instances included.
+  smoke-v1 therefore needs 36 free. The preflight logs this breakdown and refuses to start when it does not fit;
+  `--keep-free-vcpu N` also keeps N vCPU free for other work. In a new account, check the quota first
+  (`aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A`) and request an increase
+  (`aws service-quotas request-service-quota-increase ... --desired-value <n>`) before `up`: the default is often 32
+  or less, and a request can close before the new value is in effect.
 - A default subnet in the spec's AZ ID (`usw2-az2`; the AZ ID, not the AZ name, fixes the physical zone across
   accounts).
 - The datasets the spec names, under their spec paths (`datasets/v3/<tier>/<seed>/` with `manifest.json`) in a
