@@ -8,6 +8,10 @@ one-sided: the driver agrees unless its median is above the slower curl median b
 `agree_pct`/`agree_ms`). A driver faster than curl agrees, and the difference is recorded: the check exists to catch a
 driver that adds time of its own, and curl's own per-request overhead (a new process reading its config, writing its
 report) is not the driver's.
+
+Any request of the cross-check that fails (a driver error, a curl request with a non-2xx answer or none) makes it
+disagree and is counted in `request_errors`; TC-CAL-01 then ends with status `error` (drivers/calibrate.py), so a
+cross-check that never compared answers can not end done.
 """
 from __future__ import annotations
 
@@ -33,10 +37,14 @@ def summarize(ms):
             "min_ms": round(min(ms), 3), "max_ms": round(max(ms), 3)} if ms else {"n": 0}
 
 
-def _driver(backend, fn, n):
+def _driver(backend, fn, n, record=None):
+    """n driver requests fn(0..n-1) -> (latencies in ms of the ok ones, number of the others). record(i, result), when
+    given, gets every result (TC-CAL-01 writes them to requests.parquet, where G-07 counts them)."""
     ms, errors = [], 0
     for i in range(n):
         r = fn(i)
+        if record is not None:
+            record(i, r)
         if r.status == "ok":
             ms.append((r.t_end_ns - r.t_start_ns) / 1e6)
         else:
@@ -144,9 +152,9 @@ def difference(d, c1, c2=None) -> dict:
 
 
 def cal01(env: dict, out_dir: str, *, n_noop: int = 1000, n_cross: int = 100, cross: dict | None = None,
-          agree_pct: float = 5.0, agree_ms: float = 1.0) -> dict:
+          agree_pct: float = 5.0, agree_ms: float = 1.0, record=None) -> dict:
     """cross: {"os": [(query_id, ppl_text), ...], "ch": [(query_id, sql), ...]}; agree_pct/agree_ms: the tolerance
-    of the one-sided rule (agree())."""
+    of the one-sided rule (agree()); record(query_id, i, result) gets every driver request of the cross-check."""
     from ..backends.chhttp import ChBackend
     from ..backends.ppl import PplBackend
     osb, chb = PplBackend(env), ChBackend(env)
@@ -159,17 +167,20 @@ def cal01(env: dict, out_dir: str, *, n_noop: int = 1000, n_cross: int = 100, cr
     def entry(system, qid, dms, err, c1, e1, c2, e2, **extra):
         compared = bool(dms and c1 and c2) and not (err or e1 or e2)
         e = {"system": system, "query": qid, **extra, "driver": summarize(dms), "curl_before": summarize(c1),
-             "curl_after": summarize(c2), "errors": err, "curl_errors": e1 + e2,
+             "curl_after": summarize(c2), "errors": err, "curl_errors": e1 + e2, "request_errors": err + e1 + e2,
              "agree": agree(dms, c1, c2, agree_pct / 100.0, agree_ms)[0] if compared else False}
         if dms and c1 and c2:
             e.update(difference(dms, c1, c2))
         return e
 
+    def rec(qid):
+        return None if record is None else (lambda i, r: record(qid, i, r))
+
     for qid, text in (cross or {}).get("os", []):
         before, drv, after = passes(text, n_cross)
         c1, e1 = curl_os(env, osb.http, osb.path, [json.dumps({"query": t}).encode() for t in before])
         dms, err = _driver(osb, lambda i: osb.execute(drv[i], timeout_s=60, query_id=f"cal-{qid}-{i}",
-                                                      capture=False), n_cross)
+                                                      capture=False), n_cross, rec(qid))
         c2, e2 = curl_os(env, osb.http, osb.path, [json.dumps({"query": t}).encode() for t in after])
         out["cross"].append(entry("os", qid, dms, err, c1, e1, c2, e2))
     for qid, sql in (cross or {}).get("ch", []):
@@ -178,9 +189,10 @@ def cal01(env: dict, out_dir: str, *, n_noop: int = 1000, n_cross: int = 100, cr
         pinned = ChBackend(env, database=chb.database, pin_host=host)
         c1, e1 = curl_ch(env, chb.http, host, before, chb.database)
         dms, err = _driver(pinned, lambda i: pinned.execute(drv[i], timeout_s=60, query_id=f"cal-{qid}-{i}",
-                                                            capture=False), n_cross)
+                                                            capture=False), n_cross, rec(qid))
         c2, e2 = curl_ch(env, chb.http, host, after, chb.database)
         out["cross"].append(entry("ch", qid, dms, err, c1, e1, c2, e2, host=host))
+    out["request_errors"] = sum(c["request_errors"] for c in out["cross"])
     out["pass"] = all(c["agree"] for c in out["cross"]) and all(v.get("errors") == 0 for v in out["noop"].values())
     d = Path(out_dir) / "env"
     d.mkdir(parents=True, exist_ok=True)
