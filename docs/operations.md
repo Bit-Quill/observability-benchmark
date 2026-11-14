@@ -321,12 +321,13 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   replaces the list, redeploys the API stage and runs the deny checks again, every 15 s for up to about 3 minutes
   while the policy change takes effect; it fails loudly when a denial still does not hold.
 - **Your own address on the allowlist.** The deny check ("an address outside the allowlist gets 403") runs from the
-  host that runs `up`, `mc-up.sh` or `mc-allow.sh`. When that host's public address (`https://checkip.amazonaws.com`,
-  or `OBENCH_PROBE_IP`) is inside an entry, for example because your browser and shell share an egress address, the
-  scripts deploy or apply the list without those entries first, prove the denial and the allowlisted host's checks on
-  it, then add the entries and check that this host now gets the authorizer's 401 (`verify.sh listed`). The proven
-  list and the final one differ only by entries that contain the probing address. A list whose every entry contains
-  that address is refused (keep the controller's /32 in it; `up` always adds it). The deny check can be repeated
+  host that runs `up`, `mc-up.sh` or `mc-allow.sh`; the allowed checks run from the controller. When the list holds
+  entries other than the controller's, for example your browser address, which your shell may share, or every address
+  of a NAT pool your shell leaves through, the scripts deploy or apply the controller's entries alone first, prove the
+  denial and the allowlisted host's checks on them, then add the other entries. When this host's address
+  (`https://checkip.amazonaws.com`, or `OBENCH_PROBE_IP`) is on the final list, `mc-allow.sh` also checks that it now
+  gets the authorizer's 401 (`verify.sh listed`). A list without the controller's address is refused (`up` always
+  adds it). The deny check can be repeated
   later from any address outside the list. Every other stack parameter keeps its value (`UsePreviousValue`), `ControlsEnabled` included; a test
   checks that the update names every template parameter.
 - **Run controls.** Off by default; `up --controls true` (or `deploy/mc-up.sh ... --controls true`) sets

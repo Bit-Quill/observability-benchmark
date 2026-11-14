@@ -7,10 +7,11 @@
                                        empty), then those that do
 
 The gate's deny check proves from the host that runs it (the probing host) that an address outside the allowlist
-gets 403. When the operator's browser and shell share an egress address, that address is in the list, so the probe
-would get 401 from the authorizer instead. The scripts then apply the entries that do not contain the probing address
-first, prove the deny on that list, and add the rest afterwards: the only difference between the proven list and the
-final one is entries that contain the probing address, and the final check proves that address is allowlisted.
+gets 403; the allowed checks run from the controller. When the probing host's requests leave through an allowlisted
+address (the operator's browser and shell share an egress address, or one of a NAT pool's addresses is listed), the
+probe gets 401 from the authorizer instead, and with a NAT pool the address it leaves through cannot be told in
+advance. The scripts therefore split the list by the controller's address: they apply the entries that contain it
+first, prove the deny on that list, and add the other entries afterwards.
 """
 from __future__ import annotations
 
