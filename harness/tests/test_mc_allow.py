@@ -43,6 +43,7 @@ def run_allow(tmp_path, cidrs, **env):
     log = tmp_path / "log"
     log.mkdir()
     (log / "verify.log").write_text("")
+    (log / "aws.log").write_text("")
     cf = tmp_path / "cidrs.txt"
     cf.write_text("\n".join(cidrs) + "\n")
     e = dict(os.environ, PATH="%s%s%s" % (bin_, os.pathsep, os.environ["PATH"]), LOG=str(log), MC_ALLOW_POLL_S="0",
@@ -66,3 +67,43 @@ def test_mc_allow_polls_the_deny_check_until_the_policy_applies(tmp_path):
 def test_mc_allow_fails_when_the_deny_check_never_passes(tmp_path):
     r, calls, _ = run_allow(tmp_path, ["203.0.113.5/32"], FAIL_deny="99", MC_ALLOW_POLL_N="4")
     assert r.returncode == 1 and calls == ["deny"] * 4 and "MC-ALLOW=fail" in r.stderr
+
+
+def test_allowlist_split_and_check():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("allowlist", ROOT / "deploy" / "allowlist.py")
+    al = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(al)
+    assert al.split("198.51.100.7", ["203.0.113.5/32", "198.51.100.0/24", "198.51.100.7/32"]) == (
+        ["203.0.113.5/32"], ["198.51.100.0/24", "198.51.100.7/32"])
+    assert al.split("192.0.2.1", ["203.0.113.5/32"]) == (["203.0.113.5/32"], [])
+    for bad in ("0.0.0.0/0", "10.0.0.0/16", "10.0.0.1/24"):
+        try:
+            al.check([bad])
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    assert al.main(["split", "198.51.100.7", "0.0.0.0/0"]) == 2
+
+
+def test_mc_allow_proves_the_deny_before_adding_the_probing_hosts_entry(tmp_path):
+    """The operator's own address is in the new list: the deny check (probing from here) runs on the list without
+    it, then the full list is applied and this host is checked to be allowlisted. Nothing is weakened: the proven
+    list and the final one differ only by entries that contain the probing address."""
+    r, calls, lists = run_allow(tmp_path, ["203.0.113.5/32", "198.51.100.200/32"], FAIL_deny="1", FAIL_listed="1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert lists == ["203.0.113.5/32", "203.0.113.5/32,198.51.100.200/32"]
+    assert calls == ["deny", "deny", "listed", "listed"]
+    assert "this host (198.51.100.200) is in 198.51.100.200/32" in r.stdout
+
+
+def test_mc_allow_refuses_when_every_entry_holds_the_probing_host(tmp_path):
+    r, calls, lists = run_allow(tmp_path, ["198.51.100.0/24"])
+    assert r.returncode == 2 and calls == [] and lists == [] and "controller's /32" in r.stderr
+
+
+def test_mc_up_deploys_without_the_probing_hosts_entries_and_adds_them_last():
+    sh = (ROOT / "deploy" / "mc-up.sh").read_text()
+    assert '"AllowedCidrs=$DEPLOYED"' in sh and "DEPLOYED=$OUTSIDE" in sh
+    deny, allow, add = sh.index('"${V[0]}" deny'), sh.index('"${V[0]}" allow'), sh.index("deploy/mc-allow.sh --campaign-id")
+    assert deny < allow < add

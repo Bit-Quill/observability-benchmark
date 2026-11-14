@@ -93,7 +93,10 @@ allowlisted source address (`AllowedCidrs`, IPv4 /24 to /32, no default) and HTT
 the controller writes precomputed JSON to a private bucket; it never contacts the engine, a system under test or a
 load client, and a timer checks every 2 minutes that what the dashboard shows matches the engine's files.
 `deploy/mc-up.sh` proves the gate denies before it uploads anything (`mission-control/verify.sh`);
-`deploy/mc-allow.sh --cidrs-file F` changes the allowlist and runs the checks again. Run controls are on only with
+`deploy/mc-allow.sh --cidrs-file F` changes the allowlist and runs the checks again. The denial is probed from the
+host that runs the script, so your own browser address can be on the list (`up --allow-cidr <browser /32>`) even when
+your shell shares it: the scripts then prove the denial on the list without the entries that contain this host's
+address, add those afterwards and check that this host is allowlisted. Run controls are on only with
 `--controls true` (`ControlsEnabled`); `mission-control/verify-controls.sh` checks the commands endpoint.
 `deploy/mc.sh` opens the same dashboard through an SSH tunnel to the controller's loopback, where its controls write
 to the engine's local inbox. Template: `infra/mission-control/template.yaml`; app: `mission-control/`; decisions

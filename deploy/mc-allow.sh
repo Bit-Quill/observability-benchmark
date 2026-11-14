@@ -16,13 +16,7 @@ done
 [ -n "$ID" ] && [ -n "$CF" ] && [ -n "$KEY" ] && [ -n "$HOST" ] && [ -n "$KH" ] || { echo "missing arguments" >&2; exit 2; }
 CIDRS=(); while read -r l; do l=${l%%#*}; l=$(echo "$l" | tr -d '[:space:]'); [ -n "$l" ] && CIDRS+=("$l"); done < "$CF"
 [ ${#CIDRS[@]} -gt 0 ] || { echo "the allowlist file is empty (the allowlist is mandatory)" >&2; exit 2; }
-python3 - "${CIDRS[@]}" <<'P' || exit 2
-import ipaddress, sys
-for c in sys.argv[1:]:
-    n = ipaddress.ip_network(c, strict=True)
-    if n.version != 4 or n.prefixlen < 24 or n.network_address == ipaddress.ip_address("0.0.0.0"):
-        sys.exit("refusing allowlist entry %s: IPv4 /24 or narrower only" % c)
-P
+python3 deploy/allowlist.py check "${CIDRS[@]}" || exit 2
 JOINED=$(IFS=,; echo "${CIDRS[*]}")
 AWS=(aws --region "$REGION"); [ -n "$PROFILE" ] && AWS+=(--profile "$PROFILE")
 STACK=obench-mc-$ID
@@ -52,6 +46,21 @@ poll() {   # verify.sh phase: until it passes or the attempts run out
   done
   cat "$log"; rm -f "$log"; return 1
 }
-apply "$JOINED"
-poll deny || { echo "MC-ALLOW=fail: the gate did not deny as required" >&2; exit 1; }
+# The deny check probes from this host. When this host's address is in the new list, prove the deny on the entries
+# that do not contain it first, then add the rest and check that this host is allowlisted (deploy/allowlist.py).
+PROBE_IP=${OBENCH_PROBE_IP:-$(curl -s -m 10 https://checkip.amazonaws.com | tr -d '[:space:]')}
+[ -n "$PROBE_IP" ] || { echo "cannot tell this host's public address (set OBENCH_PROBE_IP)" >&2; exit 2; }
+S=$(python3 deploy/allowlist.py split "$PROBE_IP" "${CIDRS[@]}") || exit 2
+OUTSIDE=$(sed -n 1p <<< "$S"); HOLDING=$(sed -n 2p <<< "$S")
+if [ -n "$HOLDING" ]; then
+  [ -n "$OUTSIDE" ] || { echo "every entry contains this host's address $PROBE_IP, so the deny check cannot run from here; keep the controller's /32 in the list" >&2; exit 2; }
+  echo "this host ($PROBE_IP) is in $HOLDING: the denial is proven on the other entries first, then those are added"
+  apply "$OUTSIDE"
+  poll deny || { echo "MC-ALLOW=fail: the gate did not deny as required" >&2; exit 1; }
+  apply "$JOINED"
+  poll listed || { echo "MC-ALLOW=fail: this host is not allowlisted after the update" >&2; exit 1; }
+else
+  apply "$JOINED"
+  poll deny || { echo "MC-ALLOW=fail: the gate did not deny as required" >&2; exit 1; }
+fi
 echo "MC-ALLOW=ok (${#CIDRS[@]} CIDR(s))"
