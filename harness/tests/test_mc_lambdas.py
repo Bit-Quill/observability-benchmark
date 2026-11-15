@@ -159,7 +159,7 @@ def test_web_is_read_only_and_redirects_the_stage_root(monkeypatch):
 
 
 def test_inline_code_fits_the_zipfile_limit():
-    for n in ("AuthFunction", "WebFunction", "CmdFunction"):
+    for n in ("AuthFunction", "WebFunction", "CmdFunction", "IndexFunction"):
         assert len(T["Resources"][n]["Properties"]["Code"]["ZipFile"]) < 4096
 
 
@@ -194,18 +194,23 @@ def test_api_policy_is_ip_conditioned_and_gateway_responses():
 
 
 class FakeS3W:
-    def __init__(self, n=0):
-        self.put, self.n = [], n
+    def __init__(self, n=0, open_=("quick-v1", "headline-v1")):
+        self.put, self.n, self.open = [], n, set(open_)
 
     def list_objects_v2(self, **kw):
         return {"KeyCount": self.n}
+
+    def head_object(self, Bucket, Key):
+        if Key not in {"data/%s/controls.json" % c for c in self.open}:
+            raise RuntimeError("Not Found")
+        return {}
 
     def put_object(self, **kw):
         self.put.append(kw)
 
 
-def cmd(monkeypatch, controls="1", n=0):
-    s3 = FakeS3W(n)
+def cmd(monkeypatch, controls="1", n=0, open_=("quick-v1", "headline-v1")):
+    s3 = FakeS3W(n, open_)
     clients = {"s3": s3, "secretsmanager": FakeSM("k" * 48)}
     m = load_fn("CmdFunction", types.SimpleNamespace(client=lambda name: clients[name]))
     monkeypatch.setenv("BUCKET", "b")
@@ -347,3 +352,114 @@ def test_mc_build_ships_the_tracked_tree_and_runs_the_tests_as_root():
     dr = next(ln for ln in sh.splitlines() if ln.startswith("DR="))
     assert "docker run" in dr and " -u " not in dr
     assert next(ln for ln in sh.splitlines() if "pytest==" in ln).startswith("$DR ")
+
+
+def test_commands_are_refused_for_a_campaign_whose_controls_are_closed(monkeypatch):
+    """D-109: without data/<campaign>/controls.json (the campaign ended, or its engine does not read
+    commands/<campaign>/ of this bucket) a command is refused instead of being queued where nothing reads it."""
+    m, s3 = cmd(monkeypatch, open_=())
+    r = creq(m, HOLD)
+    assert r["statusCode"] == 409 and not s3.put
+    m, s3 = cmd(monkeypatch, open_=("quick-v1",))
+    assert creq(m, HOLD)["statusCode"] == 202 and s3.put[-1]["Key"].startswith("commands/quick-v1/")
+    assert creq(m, dict(HOLD, campaign="d1-other"))["statusCode"] == 409
+
+
+def test_commands_role_reads_only_the_controls_markers():
+    pol = json.dumps(T["Resources"]["CmdRole"]["Properties"]["Policies"])
+    assert "data/*/controls.json" in pol and "data/*\"" not in pol
+
+
+class FakeS3I:
+    def __init__(self, objs):
+        self.objs, self.lists = objs, []
+
+    def list_objects_v2(self, Bucket, Prefix, **kw):
+        self.lists.append(Prefix)
+        return {"Contents": [{"Key": k} for k in sorted(self.objs) if k.startswith(Prefix)]}
+
+    def get_object(self, Bucket, Key):
+        if Key not in self.objs:
+            raise RuntimeError("NoSuchKey")
+        return {"Body": types.SimpleNamespace(read=lambda: self.objs[Key])}
+
+
+def index(monkeypatch, objs):
+    s3 = FakeS3I({k: (v if isinstance(v, bytes) else json.dumps(v).encode()) for k, v in objs.items()})
+    m = load_fn("IndexFunction", types.SimpleNamespace(client=lambda name: s3))
+    monkeypatch.setenv("BUCKET", "b")
+    r = m.handler({"path": "/api/campaigns", "httpMethod": "GET"}, None)
+    return r, (json.loads(r["body"]) if r["statusCode"] == 200 else None), s3
+
+
+def _iso(t):
+    import time as _t
+    return _t.strftime("%Y-%m-%dT%H:%M:%SZ", _t.gmtime(t))
+
+
+def test_index_merges_every_deployments_file_current_first_then_past_newest_first(monkeypatch):
+    import time as _t
+    now = _iso(_t.time())
+    objs = {
+        "data/index/d1.json": {"generated": now, "campaigns": [
+            {"id": "d1-smoke-v1", "deployment": "d1", "status": "running", "last_poll_at": now}]},
+        "data/index/d2.json": {"generated": now, "final": True, "campaigns": [
+            {"id": "d2-smoke-v1", "deployment": "d2", "status": "ended", "ended_at": "2026-11-01T00:00:00Z"}]},
+        "data/index/d3.json": {"generated": now, "final": True, "campaigns": [
+            {"id": "d3-full-s-v1", "deployment": "d3", "status": "ended", "ended_at": "2026-11-10T00:00:00Z"}]},
+        "data/index/d4.json": {"generated": "2026-01-01T00:00:00Z", "campaigns": [
+            {"id": "d4-quick-v1", "deployment": "d4", "status": "done", "last_poll_at": "2026-01-01T00:00:00Z"}],
+            "leases": [{"stack": "s1", "leased_to": "quick-v1", "leased_to_key": "d4-quick-v1"}]},
+        "data/campaigns.json": {"campaigns": [{"id": "legacy"}]},
+    }
+    r, d, s3 = index(monkeypatch, objs)
+    assert r["statusCode"] == 200 and s3.lists == ["data/index/"]
+    assert r["headers"]["Cache-Control"] == "no-store" and r["headers"]["X-Content-Type-Options"] == "nosniff"
+    ids = [x["id"] for x in d["campaigns"]]
+    assert ids == ["d1-smoke-v1", "d4-quick-v1", "d3-full-s-v1", "d2-smoke-v1"]       # the same campaign id twice
+    assert d["default"] == "d1-smoke-v1" and d["refused"] == [] and d["deployments"] == ["d1", "d2", "d3", "d4"]
+    st = {x["id"]: x["stale"] for x in d["campaigns"]}
+    assert st == {"d1-smoke-v1": False, "d4-quick-v1": True, "d3-full-s-v1": False, "d2-smoke-v1": False}
+    assert d["leases"] == [{"stack": "s1", "leased_to": "quick-v1", "leased_to_key": "d4-quick-v1", "deployment": "d4"}]
+
+
+def test_index_refuses_key_collisions_and_keys_of_another_deployment(monkeypatch):
+    objs = {
+        "data/index/d1.json": {"campaigns": [{"id": "d1-x", "deployment": "d1", "status": "running"},
+                                             {"id": "d2-y", "deployment": "d1", "status": "running"},
+                                             {"id": "d1-ok", "deployment": "d1", "status": "running"}]},
+        "data/index/d1-x.json": {"campaigns": [{"id": "d1-x-a", "deployment": "d1-x", "status": "running"}]},
+        "data/index/d1-y.json": {"campaigns": [{"id": "d1-y-a", "deployment": "d1-y", "status": "running"}]},
+        "data/index/d1y.json": {"campaigns": [{"id": "d1-y-a", "deployment": "d1", "status": "running"}]},
+        "data/index/BAD.json": {"campaigns": [{"id": "BAD-a", "deployment": "BAD"}]},
+        "data/index/d5.json": b"{not json",
+    }
+    # two files claiming one key: both refused
+    objs["data/index/d6.json"] = {"campaigns": [{"id": "d6-a-b", "deployment": "d6", "status": "running"}]}
+    objs["data/index/d6-a.json"] = {"campaigns": [{"id": "d6-a-b", "deployment": "d6-a", "status": "running"}]}
+    r, d, _ = index(monkeypatch, objs)
+    ids = {x["id"] for x in d["campaigns"]}
+    assert ids == {"d1-x", "d1-ok", "d1-x-a", "d1-y-a"}
+    why = {(x["id"], x["deployment"]): x["why"] for x in d["refused"]}
+    assert why[("d2-y", "d1")] == "not a key of this deployment" and why[("d1-y-a", "d1y")]
+    assert why[("d6-a-b", "d6")] == why[("d6-a-b", "d6-a")] == "key listed twice"
+    assert "BAD" not in json.dumps(d["deployments"])
+
+
+def test_index_falls_back_to_the_single_controller_list(monkeypatch):
+    r, d, _ = index(monkeypatch, {"data/campaigns.json": {"campaigns": [{"id": "c1"}], "default": "c1"}})
+    assert r["statusCode"] == 200 and d["default"] == "c1"
+    r, d, _ = index(monkeypatch, {})
+    assert r["statusCode"] == 404
+
+
+def test_index_role_lists_only_the_index_prefix_and_reads_only_index_files():
+    st = T["Resources"]["IndexRole"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"]
+    lst = [x for x in st if x["Action"] == "s3:ListBucket"][0]
+    assert lst["Condition"] == {"StringEquals": {"s3:prefix": "data/index/"}}
+    get = [x for x in st if x["Action"] == "s3:GetObject"][0]
+    assert json.dumps(get["Resource"]).count("data/index/*") == 1 and "data/campaigns.json" in json.dumps(get["Resource"])
+    assert "PutObject" not in json.dumps(st)
+    m = T["Resources"]["CampaignsGet"]["Properties"]
+    assert m["AuthorizationType"] == "CUSTOM" and m["HttpMethod"] == "GET"
+    assert "CampaignsGet" in T["Resources"]["Deployment"]["DependsOn"]

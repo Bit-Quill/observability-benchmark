@@ -4,7 +4,9 @@ Description: >-
   obench Mission Control: a read-only campaign dashboard. Private S3 bucket (app + precomputed JSON written by the
   controller's publisher), a REGIONAL REST API whose resource policy admits only AllowedCidrs, a Lambda REQUEST
   authorizer that verifies HTTP Basic credentials against a generated Secrets Manager secret, and a Lambda that
-  serves the bucket's objects read-only. One stack per campaign. Deploy with deploy/mc-up.sh (gate checks first).
+  serves the bucket's objects read-only. One stack per account and region, obench-mc-hub (D-109), that every
+  deployment's publisher feeds (deploy/mc-hub.sh), or a legacy stack per deployment. Deploy with deploy/mc-up.sh (gate
+  checks first).
 
 Parameters:
   CampaignId:
@@ -469,6 +471,139 @@ Resources:
       Principal: apigateway.amazonaws.com
       SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/*/api/*"
 
+  # GET /api/campaigns: the campaign list, merged from every deployment's index file (D-109)
+  CampaignsResource:
+    Type: AWS::ApiGateway::Resource
+    Properties: {RestApiId: !Ref Api, ParentId: !Ref ApiResource, PathPart: campaigns}
+  CampaignsGet:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      RestApiId: !Ref Api
+      ResourceId: !Ref CampaignsResource
+      HttpMethod: GET
+      AuthorizationType: CUSTOM
+      AuthorizerId: !Ref Authorizer
+      Integration:
+        Type: AWS_PROXY
+        IntegrationHttpMethod: POST
+        Uri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${IndexFunction.Arn}/invocations"
+  IndexPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref IndexFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/*/GET/api/campaigns"
+  IndexLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/obench-mc-${CampaignId}-index"
+      RetentionInDays: 30
+  IndexRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "obench-mc-${CampaignId}-index"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: "sts:AssumeRole"}]
+      Policies:
+        - PolicyName: read-index-and-log
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: "s3:GetObject"
+                Resource: [!Sub "${Bucket.Arn}/data/index/*", !Sub "${Bucket.Arn}/data/campaigns.json"]
+              - Effect: Allow
+                Action: "s3:ListBucket"
+                Resource: !GetAtt Bucket.Arn
+                Condition: {StringEquals: {"s3:prefix": "data/index/"}}
+              - Effect: Allow
+                Action: ["logs:CreateLogStream", "logs:PutLogEvents"]
+                Resource: !Sub "${IndexLogs.Arn}:*"
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: TTL, Value: !Ref Ttl}
+  IndexFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub "obench-mc-${CampaignId}-index"
+      Runtime: python3.12
+      Architectures: [arm64]
+      Handler: index.handler
+      Role: !GetAtt IndexRole.Arn
+      Timeout: 10
+      MemorySize: 128
+      Environment:
+        Variables:
+          BUCKET: !Ref Bucket
+      Code:
+        ZipFile: |
+          # GET /api/campaigns. Every deployment's publisher writes data/index/<deployment>.json (D-109); this merges
+          # them. A row whose key is invalid, does not start with its file's deployment or is listed by two files is
+          # refused (listed in `refused`). Rows of an index not updated for 15 min (and not final) are marked stale.
+          # Current campaigns first (running first, then by last poll), then ended ones newest first. Without index
+          # files: data/campaigns.json (one controller's list, legacy stack).
+          import calendar, json, os, re, time
+          import boto3
+          _s3 = boto3.client("s3")
+          KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+          DEP = re.compile(r"^data/index/([a-z0-9][a-z0-9-]{1,20})\.json$")
+          SEC = {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store",
+                 "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+                 "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+                 "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"}
+
+          def _t(s):
+              try:
+                  return calendar.timegm(time.strptime(str(s)[:19], "%Y-%m-%dT%H:%M:%S"))
+              except (TypeError, ValueError):
+                  return 0
+
+          def merge(files, now):
+              by, leases, refused = {}, [], []
+              for dep, d in sorted(files.items()):
+                  stale = not d.get("final") and now - _t(d.get("generated")) > 900
+                  for r in d.get("campaigns") or []:
+                      k = str(r.get("id"))
+                      if not KEY.match(k) or not k.startswith(dep + "-") or r.get("deployment") != dep:
+                          refused.append({"id": k, "deployment": dep, "why": "not a key of this deployment"})
+                          continue
+                      by.setdefault(k, []).append(dict(r, stale=stale, generated=d.get("generated")))
+                  leases += [dict(x, deployment=dep) for x in d.get("leases") or []]
+              rows = []
+              for k, rs in sorted(by.items()):
+                  if len(rs) == 1:
+                      rows.append(rs[0])
+                  else:
+                      refused += [{"id": k, "deployment": r["deployment"], "why": "key listed twice"} for r in rs]
+              cur = sorted([r for r in rows if r.get("status") != "ended"], reverse=True,
+                           key=lambda r: (r.get("status") == "running" and not r["stale"], r.get("last_poll_at") or ""))
+              past = sorted([r for r in rows if r.get("status") == "ended"], key=lambda r: r.get("ended_at") or "",
+                            reverse=True)
+              rows = cur + past
+              return {"generated": max([d.get("generated") or "" for d in files.values()] or [""]), "hub": True,
+                      "campaigns": rows, "default": rows[0]["id"] if rows else None, "leases": leases,
+                      "refused": refused, "deployments": sorted(files)}
+
+          def handler(event, context):
+              b, files = os.environ["BUCKET"], {}
+              for o in _s3.list_objects_v2(Bucket=b, Prefix="data/index/", MaxKeys=500).get("Contents", []):
+                  m = DEP.match(o["Key"])
+                  if m:
+                      try:
+                          files[m.group(1)] = json.loads(_s3.get_object(Bucket=b, Key=o["Key"])["Body"].read())
+                      except Exception:
+                          pass        # being replaced: the next request reads it
+              if files:
+                  body = json.dumps(merge(files, time.time()))
+              else:
+                  try:
+                      body = _s3.get_object(Bucket=b, Key="data/campaigns.json")["Body"].read().decode()
+                  except Exception:
+                      return {"statusCode": 404, "headers": SEC, "body": '{"error": "not found"}'}
+              return {"statusCode": 200, "headers": SEC, "body": body}
+
   CsrfKey:
     Type: AWS::SecretsManager::Secret
     Properties:
@@ -506,6 +641,7 @@ Resources:
               Version: "2012-10-17"
               Statement:
                 - {Effect: Allow, Action: "s3:PutObject", Resource: !Sub "${Bucket.Arn}/commands/*"}
+                - {Effect: Allow, Action: "s3:GetObject", Resource: !Sub "${Bucket.Arn}/data/*/controls.json"}
                 - Effect: Allow
                   Action: "s3:ListBucket"
                   Resource: !GetAtt Bucket.Arn
@@ -514,6 +650,10 @@ Resources:
       Tags:
         - {Key: Project, Value: obench}
         - {Key: TTL, Value: !Ref Ttl}
+  # GET /api/session: a CSRF token bound to the caller's address (10 min). POST /api/commands: {campaign, action,
+  # target, params} queued under commands/<campaign>/ with the engine reader's keys only. Needs ControlsEnabled and
+  # data/<campaign>/controls.json, which the publisher keeps while the campaign's engine reads commands/<campaign>/
+  # of this bucket and the campaign has not ended (D-109); otherwise 409.
   CmdFunction:
     Type: AWS::Lambda::Function
     Properties:
@@ -531,12 +671,10 @@ Resources:
           CONTROLS: !If [Controls, "1", "0"]
       Code:
         ZipFile: |
-          # GET /api/session: CSRF token (caller address, 10 min). POST /api/commands: {campaign, action, target,
-          # params} queued under commands/<campaign>/ with the engine reader's keys only. Needs CONTROLS=1.
+          # GET /api/session: CSRF token. POST /api/commands -> commands/<c>/ if CONTROLS=1 and data/<c>/controls.json
           import base64, hashlib, hmac, json, os, re, time, uuid
           import boto3
           _s3, _sm, _k = boto3.client("s3"), boto3.client("secretsmanager"), {}
-          ACT = {"start-campaign", "hold", "release", "stop", "restart", "run-test", "lease", "unlease", "teardown"}
           ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,79}$")
           PK = {"start-campaign": set(), "hold": {"reason"}, "release": set(), "stop": set(), "restart": set(),
                 "run-test": {"tier", "only", "query", "reuse_load"}, "lease": set(), "unlease": set(),
@@ -557,7 +695,7 @@ Resources:
           def handler(event, context):
               h = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
               ip = ((event.get("requestContext") or {}).get("identity") or {}).get("sourceIp") or ""
-              path, m = event.get("path") or "", event.get("httpMethod")
+              path, m, B = event.get("path") or "", event.get("httpMethod"), os.environ["BUCKET"]
               if path.endswith("/session") and m == "GET":
                   return _r(200, {"token": _tok(ip, int(time.time())), "controls": os.environ["CONTROLS"] == "1"})
               if not path.endswith("/commands") or m != "POST":
@@ -582,30 +720,35 @@ Resources:
               except Exception:
                   return _r(400, {"error": "invalid JSON"})
               c, a, tg, p = b.get("campaign"), b.get("action"), b.get("target"), b.get("params") or {}
-              if a not in ACT or not isinstance(p, dict) or not re.match(r"^[a-z0-9][a-z0-9-]{0,39}$", str(c)) \
+              if a not in PK or not isinstance(p, dict) or not re.match(r"^[a-z0-9][a-z0-9-]{0,39}$", str(c)) \
                       or not ID.match(str(tg)) or set(p) - PK[a]:
                   return _r(400, {"error": "action not on the allowlist, unknown params, or invalid campaign or target"})
               if a == "teardown" and p.get("confirm") != tg:
                   return _r(400, {"error": "teardown needs the job id typed again in params.confirm"})
               if len(json.dumps(p)) > 1500:
                   return _r(400, {"error": "params too large"})
+              try:
+                  _s3.head_object(Bucket=B, Key="data/%s/controls.json" % c)
+              except Exception:
+                  return _r(409, {"error": "controls off: the campaign ended or its engine does not read them"})
               now = int(time.time() * 1000)
               pre = "commands/%s/" % c
-              lst = _s3.list_objects_v2(Bucket=os.environ["BUCKET"], Prefix=pre, StartAfter=pre + str(now - 60000))
+              lst = _s3.list_objects_v2(Bucket=B, Prefix=pre, StartAfter=pre + str(now - 60000))
               if lst.get("KeyCount", 0) >= 10:
                   return _r(429, {"error": "rate limit: 10 commands a minute"})
               n = uuid.uuid4().hex
               cmd = {"action": a, "target": tg, "params": p, "nonce": n, "requested_by_ip": ip,
                      "requested_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
               key = "%s%d-%s.json" % (pre, now, n)
-              _s3.put_object(Bucket=os.environ["BUCKET"], Key=key, Body=json.dumps(cmd).encode(),
+              _s3.put_object(Bucket=B, Key=key, Body=json.dumps(cmd).encode(),
                              ContentType="application/json", ServerSideEncryption="AES256")
               print(json.dumps({"queued": key, "action": a, "target": tg, "src": ip}))
               return _r(202, {"queued": key, "nonce": n})
 
   Deployment:
     Type: AWS::ApiGateway::Deployment
-    DependsOn: [RootGet, ProxyGet, ApiProxyGet, SessionGet, CommandsPost, Unauthorized, AccessDenied, AuthFailure]
+    DependsOn: [RootGet, ProxyGet, ApiProxyGet, SessionGet, CommandsPost, CampaignsGet, Unauthorized, AccessDenied,
+                AuthFailure]
     Properties:
       RestApiId: !Ref Api
       Description: initial deployment (deploy/mc-up.sh redeploys after every stack update so policy changes apply)

@@ -2871,16 +2871,19 @@ class MultiPublisher:
                    "started_at": c.get("started_at"), "last_poll_at": c.get("last_poll_at") or st.get("checked"),
                    "engine_checked": st.get("checked") or st.get("generated_at"), "jobs": len(jobs),
                    "running": sum(1 for j in jobs if j.get("phase") in ("running", "trials"))}
+            # the run controls are open while the campaign's engine reads commands/<key>/ of this bucket
+            open_ = bool(self.bucket) and not self.final and \
+                self.engine_commands(c) == "s3://%s/commands/%s/" % (self.bucket, k)
+            row["controls"] = open_
             if self.deployment:
                 status = campaign_state(jobs, c.get("active", True), self.final)
                 ends = [str(j.get("ended")) for j in jobs if j.get("ended")]
-                open_ = not self.final and self.engine_commands(c) == "s3://%s/commands/%s/" % (self.bucket, k)
-                row.update(campaign=c["id"], deployment=self.deployment, status=status, controls=open_,
+                row.update(campaign=c["id"], deployment=self.deployment, status=status,
                            ended_at=now if self.final else (max(ends) if status == "done" and ends else None))
-                try:
-                    self.set_controls(p, k, open_)
-                except Exception as e:  # noqa: BLE001  retried next cycle
-                    errors.append("controls marker %s: %s: %s" % (k, type(e).__name__, str(e)[:200]))
+            try:
+                self.set_controls(p, k, open_)
+            except Exception as e:  # noqa: BLE001  retried next cycle
+                errors.append("controls marker %s: %s: %s" % (k, type(e).__name__, str(e)[:200]))
             rows.append(row)
         live = [r for r in rows if r["active"]] or rows
         default = max(live, key=lambda r: (r["running"] > 0, r["last_poll_at"] or ""))["id"] if live else None
