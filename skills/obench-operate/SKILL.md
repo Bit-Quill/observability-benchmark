@@ -152,8 +152,10 @@ targets, start attempt n+1 as conductor run `<stack-run>-<job>-a<n+1>`; the firs
 4. Rerun or restart. A rerun's `rerun_started` event and a new attempt's `ready` note name the code hash installed on
    both clients. Rollback: stop the engine, restore the old tree and the state backup, start it.
 
-The Mission Control publisher runs its own copy (`/opt/obench-mc/`); a dashboard or publisher change needs
-`deploy/mc-up.sh` (`skills/obench-run/references/up-options.md`).
+The Mission Control publisher runs its own copy (`/opt/obench-mc/`) and feeds the account's hub (D-109) under the
+keys `<campaign-id>-<campaign>`; a dashboard or publisher change needs `deploy/mc-hub.sh attach` with the arguments
+`up` used (`skills/obench-run/references/up-options.md`). It never touches the engine, and cleans only this
+deployment's own documents in the hub.
 
 **Host-level fixes on a live stack:** hold the job first. Reach the hosts as in section 1, keep each change small and
 record it, and release the job afterwards. Do not restart `clickhouse-server` or reboot a host while a unit runs: G-08
