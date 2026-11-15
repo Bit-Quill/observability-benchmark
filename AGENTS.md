@@ -15,9 +15,9 @@ next one.
 
 | Skill | Load it when |
 |---|---|
-| [skills/obench-run/SKILL.md](skills/obench-run/SKILL.md) | deploying a campaign: prerequisites, target versions, datasets, `deploy/up.sh`, Mission Control access, confirming the run started |
+| [skills/obench-run/SKILL.md](skills/obench-run/SKILL.md) | deploying a campaign: prerequisites, target versions, datasets, `deploy/up.sh`, Mission Control access (the account's hub, `deploy/mc-hub.sh`), confirming the run started |
 | [skills/obench-operate/SKILL.md](skills/obench-operate/SKILL.md) | a campaign is running: watching it without polling turns, what each phase means, what is expected and not an error, triage, recovery (rerun, restart, hold, stop) |
-| [skills/obench-results/SKILL.md](skills/obench-results/SKILL.md) | a job is done or halted for good: where the reports are, checking or rebuilding them, pulling evidence, `deploy/down.sh` and the verify-empty check, another round |
+| [skills/obench-results/SKILL.md](skills/obench-results/SKILL.md) | a job is done or halted for good: where the reports are, checking or rebuilding them, pulling evidence, `deploy/down.sh` (final publish into the hub) and the verify-empty check, another round |
 | [skills/obench-develop/SKILL.md](skills/obench-develop/SKILL.md) | changing harness, engine, dashboard or deploy code: running the checks remotely, shipping a fix to a live stack, data hygiene |
 
 ## Hard rules
@@ -25,7 +25,9 @@ next one.
 1. **Never leave a stack running.** Every stack costs money per hour whether or not it runs tests. A campaign ends
    with `deploy/down.sh` printing `DOWN=ok verified empty`. A halted job keeps its stack: recover it, or tear it
    down. Everything `up` creates carries a `TTL` tag (default: now + 2 days); the EC2 hosts of a stack stop at its TTL,
-   its OS-OPT domain is deleted 12 hours later, and nothing deletes the controller except `down`.
+   its OS-OPT domain is deleted 12 hours later, and nothing deletes the controller except `down`. The account's
+   Mission Control hub (`obench-mc-hub`, D-109) is the one long-lived exception: it costs under $1 a month at rest,
+   keeps every past run, `down` never deletes it, and only the operator decides to (`deploy/mc-hub.sh down`).
 2. **Credentials come only from the operator's named AWS profile** (`--profile <profile>` on every script, `aws ...
    --profile <profile>`). Do not read, copy or print credential files, private keys or the dashboard password. The
    scripts print the command that reads the password; hand it to the operator.

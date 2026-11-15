@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "build": "tsc -b && vite build",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "test": "node --experimental-strip-types --test src/campaigns.test.ts"
   },
   "dependencies": {
     "@cloudscape-design/components": "3.0.1410",
