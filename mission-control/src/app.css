@@ -67,6 +67,7 @@ body { font-variant-numeric: tabular-nums; }
 .ph-held { background: #d3a10d; }
 .ph-stopped { background: #5f6b7a; }
 .c-stopped { background: #e9ebed; border-color: #5f6b7a; color: #414d5c; }
+.c-ns { background: #fff; border-style: dashed; }
 .c-unknown { background: #fff; border: 1px dashed #d3a10d; color: #8d6605; }
 .g-crit .g-lab { font-weight: 700; }
 .ph-done { background: #037f0c; }

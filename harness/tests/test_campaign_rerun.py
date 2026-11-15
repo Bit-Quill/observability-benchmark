@@ -5,6 +5,7 @@ when every unit ends done the conductor is resumed with --resume and the job run
 by another campaign id (a secondary post-plan), archive and teardown. A rerun that does not pass sends the job back to
 halted. Names and values are synthetic."""
 import json
+import subprocess
 
 from obench.campaign import cli as ccli, registry, rerun as rr
 from test_campaign import _to_running, eng  # noqa: F401  (fixture)
@@ -13,8 +14,8 @@ from test_campaign import _to_running, eng  # noqa: F401  (fixture)
 def _halt(eng, j, units_failed=2):
     st = json.dumps({"state": "halted", "halted": {"reason": "%d failed units" % units_failed}, "steps": []})
     eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % st}
-    eng.step(j)                                  # first halt: one automatic resume
-    eng.step(j)                                  # second halt: halted
+    eng.step(j)                                  # a failed-units halt is not resumed: halted at once
+    eng.step(j)                                  # a halted job stays halted until an operator signal
     return eng.state["jobs"][j.id]
 
 
@@ -40,7 +41,7 @@ IDLE = {"cpu_a": 1.0, "cpu_b": 0.5, "busy": False, "done": None,
 def test_tonights_sequence_two_halts_reruns_resume_postplan_lease_archive_teardown(eng, monkeypatch, tmp_path):
     j = _to_running(eng, "t0-r1")
     js = _halt(eng, j)
-    assert js["phase"] == "halted" and js["resumes"] == 1
+    assert js["phase"] == "halted" and js["resumes"] == 0
     _signal(eng, "t0-r1", UNITS)
     running = {"done": None, "units": {u: {"attempt": 2, "status": "running", "started": "2026-01-01T00:01:00Z"}
                                        for u in UNITS}}
@@ -119,3 +120,61 @@ def test_cli_writes_the_signal_with_units_and_reason(eng, capsys):
     body = json.loads((eng.home / "signals" / "rerun-t0-r1@x1").read_text())
     assert body == {"units": UNITS, "reason": "fault"}
     assert ccli.main(["rerun", "--bindings", eng._bp, "t0-r1", "not-a-unit", "--reason", "x"]) == 2
+
+
+def _code_rerun(eng, monkeypatch, answers):
+    j = _to_running(eng, "t0-r1")
+    js = _halt(eng, j)
+    h = eng.code_tarball()[1]
+    js["code_hash"] = "0" * 64                   # the clients hold an older tree than the engine's src
+    copied = []
+    monkeypatch.setattr(eng, "scp_to", lambda env, local, remote, timeout=600: (
+        copied.append(remote), subprocess.CompletedProcess([], 0, "", ""))[1])
+    _signal(eng, "t0-r1", UNITS)
+    monkeypatch.setattr(rr, "_probe", _probe(answers))
+    eng.step(j)
+    return j, js, h, copied
+
+
+def test_a_rerun_installs_the_engines_code_tree_first_when_the_clients_hold_another(eng, monkeypatch):
+    """A harness fix installed in the engine's src is rerun on the loaded data without a new attempt: the rerun
+    script first installs the engine's tree on both clients (the code-only install of a post-plan), and once the
+    reruns pass the job records the new tree as the clients' code."""
+    passed = {"done": "%s rc=0\n%s rc=0\nEND\n" % tuple(UNITS),
+              "units": {u: {"attempt": 2, "status": "done", "started": "2026-01-01T00:01:00Z",
+                            "ended": "2026-01-01T00:20:00Z"} for u in UNITS}}
+    j, js, h, copied = _code_rerun(eng, monkeypatch, [IDLE, passed])
+    assert js["phase"] == "rerunning" and js["rerun"]["code"] == {"hash": h, "files": js["rerun"]["code"]["files"],
+                                                                  "was": "0" * 64}
+    assert "camp/code-%s.tgz" % h[:16] in copied and "camp/code-rerun-1.sh" in copied
+    sh = (eng.home / "stacks" / js["run"] / "rerun-t0-r1-1.sh").read_text()
+    assert sh.index("bash ~/camp/code-rerun-1.sh") < sh.index("cd ~/obench/harness") < sh.index("obench.cli rerun")
+    code = (eng.home / "stacks" / js["run"] / "code-rerun-t0-r1-1.sh").read_text()
+    assert "tree hash cli-a" in code and h in code and "code-%s.done" % h[:16] in code
+    assert any("code %s installed on both clients first" % h[:12] in e["text"] for e in eng.state["events"]
+               if e["kind"] == "rerun_started")
+    eng.step(j)
+    assert js["phase"] == "running" and js["code_hash"] == h
+
+
+def test_a_failed_code_install_halts_the_rerun_before_any_unit(eng, monkeypatch):
+    failed = {"done": "CODE=fail CODE=fail tree hash cli-b abc != def\nEND\n",
+              "units": {u: {"attempt": 1, "status": "invalid"} for u in UNITS}}
+    j, js, h, _ = _code_rerun(eng, monkeypatch, [IDLE, failed])
+    n0 = sum("RESUME=--resume" in c for c in eng.ssh_log)
+    eng.step(j)
+    assert js["phase"] == "halted" and "code install failed" in js["history"][-1]["note"]
+    assert js["code_hash"] == "0" * 64 and sum("RESUME=--resume" in c for c in eng.ssh_log) == n0
+
+
+def test_a_rerun_keeps_the_clients_code_when_it_is_current_or_refresh_is_off(eng, monkeypatch):
+    j, js, h, copied = _code_rerun(eng, monkeypatch, [IDLE])
+    assert copied                                   # differs: installed
+    js.pop("rerun")
+    js["phase"] = "halted"
+    eng.bind["rerun_refresh_code"] = False
+    copied.clear()
+    _signal(eng, "t0-r1", UNITS, tag="t2")
+    eng.step(j)
+    sh = (eng.home / "stacks" / js["run"] / "rerun-t0-r1-2.sh").read_text()
+    assert "code-rerun" not in sh and copied == ["camp/rerun-2.sh"]

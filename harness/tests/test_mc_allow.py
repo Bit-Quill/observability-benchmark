@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: Apache-2.0
+"""deploy/mc-allow.sh against a fake `aws` and a fake gate check (no network): the deny check is polled until the
+resource-policy change has taken effect."""
+import os
+import shutil
+import stat
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+CTL = "203.0.113.5"          # the controller (--ssh-host); the allowed checks run from it
+
+FAKE_AWS = """#!/bin/sh
+echo "$*" >> "$LOG/aws.log"
+case "$*" in *describe-stacks*) echo "https://mc.example/";; esac
+exit 0
+"""
+# fails the first $FAIL_<phase> calls of each phase, then passes
+FAKE_VERIFY = """#!/bin/sh
+echo "$1" >> "$LOG/verify.log"
+n=$(grep -c "^$1$" "$LOG/verify.log")
+eval "f=\\${FAIL_$1:-0}"
+[ "$n" -gt "$f" ] && { echo "VERIFY $1=ok"; exit 0; }
+echo "VERIFY $1=fail"; exit 1
+"""
+
+
+def _exe(p: Path, text: str):
+    p.write_text(text)
+    p.chmod(p.stat().st_mode | stat.S_IEXEC)
+
+
+def run_allow(tmp_path, cidrs, **env):
+    tree = tmp_path / "tree"
+    (tree / "deploy").mkdir(parents=True)
+    (tree / "mission-control").mkdir()
+    for f in ("mc-allow.sh", "allowlist.py"):
+        if (ROOT / "deploy" / f).exists():
+            shutil.copy(ROOT / "deploy" / f, tree / "deploy" / f)
+    _exe(tree / "mission-control" / "verify.sh", FAKE_VERIFY)
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    _exe(bin_ / "aws", FAKE_AWS)
+    log = tmp_path / "log"
+    log.mkdir()
+    (log / "verify.log").write_text("")
+    (log / "aws.log").write_text("")
+    cf = tmp_path / "cidrs.txt"
+    cf.write_text("\n".join(cidrs) + "\n")
+    e = dict(os.environ, PATH="%s%s%s" % (bin_, os.pathsep, os.environ["PATH"]), LOG=str(log), MC_ALLOW_POLL_S="0",
+             OBENCH_PROBE_IP="198.51.100.200", **env)
+    r = subprocess.run(["bash", str(tree / "deploy" / "mc-allow.sh"), "--campaign-id", "c1", "--cidrs-file", str(cf),
+                        "--ssh-key", "k", "--ssh-host", "u@" + CTL, "--known-hosts", "kh"], capture_output=True, text=True,
+                       env=e, timeout=60)
+    calls = (log / "verify.log").read_text().split()
+    lists = [ln.split("ParameterValue='")[1].split("'")[0] for ln in (log / "aws.log").read_text().splitlines()
+             if "update-stack" in ln]
+    return r, calls, lists
+
+
+def test_mc_allow_polls_the_deny_check_until_the_policy_applies(tmp_path):
+    r, calls, lists = run_allow(tmp_path, ["203.0.113.5/32"], FAIL_deny="3")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert calls == ["deny"] * 4 and "attempt 3 of 12" in r.stdout and "MC-ALLOW=ok" in r.stdout
+    assert lists == ["203.0.113.5/32"]
+
+
+def test_mc_allow_fails_when_the_deny_check_never_passes(tmp_path):
+    r, calls, _ = run_allow(tmp_path, ["203.0.113.5/32"], FAIL_deny="99", MC_ALLOW_POLL_N="4")
+    assert r.returncode == 1 and calls == ["deny"] * 4 and "MC-ALLOW=fail" in r.stderr
+
+
+def test_allowlist_split_and_check():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("allowlist", ROOT / "deploy" / "allowlist.py")
+    al = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(al)
+    assert al.split("198.51.100.7", ["203.0.113.5/32", "198.51.100.0/24", "198.51.100.7/32"]) == (
+        ["203.0.113.5/32"], ["198.51.100.0/24", "198.51.100.7/32"])
+    assert al.split("192.0.2.1", ["203.0.113.5/32"]) == (["203.0.113.5/32"], [])
+    for bad in ("0.0.0.0/0", "10.0.0.0/16", "10.0.0.1/24"):
+        try:
+            al.check([bad])
+            raise AssertionError(bad)
+        except ValueError:
+            pass
+    assert al.main(["split", "198.51.100.7", "0.0.0.0/0"]) == 2
+
+
+def test_mc_allow_proves_the_deny_on_the_controllers_entries_before_adding_the_others(tmp_path):
+    """The operator's own address is in the new list: the deny check (probing from here) runs on the controller's
+    entries alone, then the full list is applied and this host is checked to be allowlisted."""
+    r, calls, lists = run_allow(tmp_path, [CTL + "/32", "198.51.100.200/32"], FAIL_deny="1", FAIL_listed="1")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert lists == [CTL + "/32", CTL + "/32,198.51.100.200/32"]
+    assert calls == ["deny", "deny", "listed", "listed"]
+    assert "proven on the controller's entries (%s/32)" % CTL in r.stdout
+
+
+def test_mc_allow_with_a_nat_pool_proves_the_deny_without_any_pool_address(tmp_path):
+    """Behind a NAT pool the probe can leave through any pool address: every pool entry is held back during the deny
+    check, not only the one checkip reports."""
+    pool = ["198.51.100.200/32", "198.51.100.201/32", "198.51.100.202/32"]
+    r, calls, lists = run_allow(tmp_path, [CTL + "/32"] + pool)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert lists == [CTL + "/32", ",".join([CTL + "/32"] + pool)]
+    assert calls == ["deny", "listed"]
+
+
+def test_mc_allow_skips_the_listed_check_when_this_host_is_not_on_the_list(tmp_path):
+    r, calls, lists = run_allow(tmp_path, [CTL + "/32", "192.0.2.10/32"])
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert lists == [CTL + "/32", CTL + "/32,192.0.2.10/32"] and calls == ["deny"]
+
+
+def test_mc_allow_refuses_a_list_without_the_controller(tmp_path):
+    r, calls, lists = run_allow(tmp_path, ["198.51.100.0/24"])
+    assert r.returncode == 2 and calls == [] and lists == [] and "controller's address" in r.stderr
+
+
+def test_mc_up_deploys_the_controllers_entries_first_and_adds_the_others_last():
+    sh = (ROOT / "deploy" / "mc-up.sh").read_text()
+    assert '"AllowedCidrs=$DEPLOYED"' in sh and "DEPLOYED=$KEEP" in sh and 'split "$CTL_IP"' in sh
+    deny, allow, add = sh.index('"${V[0]}" deny'), sh.index('"${V[0]}" allow'), sh.index("deploy/mc-allow.sh --campaign-id")
+    assert deny < allow < add

@@ -3050,15 +3050,15 @@ GROUP BY patterns_field ORDER BY n DESC LIMIT 20
 
 | Item | Value |
 |---|---|
-| What it measures | Request duration per method and path from parsed proxy access lines. |
+| What it measures | Request duration per method and path from parsed proxy access lines (method, uri path without its query string, duration_ms). |
 | Level | level 7: Parsing (rex, parse, spath, patterns) |
 | Use cases | Developer / APM |
-| Source | T1-18; Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. |
+| Source | T1-18; Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter; the pattern parses the key=value access lines the generator writes (logtype=ws:access ... method= uri="..." bytes= duration_ms=) instead of the Envoy access-log format of the source, which no generated line has; path is the uri up to its query string; lines the pattern does not match are dropped. |
 | File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 7d (offsets 0d) |
-| Selectivity | frontend-proxy access lines of 7 days |
+| Selectivity | frontend-proxy access lines of 7 days (every frontend-proxy line is one) |
 | Parameters | `window` |
-| Answer rule | `{"rule": "exact_ordered", "keys": ["method", "path"], "count": "n", "metrics": {"n": "exact", "avg_ms": "float", "p95_ms": "percentile", "max_ms": "exact"}, "note": "the same pattern without group names (RE2); a line that does not match gives empty method and path on both engines"}` |
+| Answer rule | `{"rule": "exact_ordered", "keys": ["method", "path"], "count": "n", "metrics": {"n": "exact", "avg_ms": "float", "p95_ms": "percentile", "max_ms": "exact"}, "note": "the same pattern without group names (RE2); it is anchored at the start and ends in [\\s\\S]*, so a whole-string match (Java) and a search (RE2) take the same lines and groups; lines it does not match give an empty method and are dropped on both engines (where method != '')"}` |
 | Translation | provisional |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
@@ -3077,16 +3077,17 @@ Limits that apply:
 PPL:
 
 ```
-source = ${os_logs} | where service_name = 'frontend-proxy' and timestamp >= '${t0}' and timestamp < '${t1}' | parse body '^\[(?<ts>[^\]]+)\] "(?<method>\S+) (?<path>\S+) (?<proto>[^"]+)" (?<status>\d{3}) (?<flags>\S+) (?<details>\S+) (?<term>\S+) "(?<ufr>[^"]*)" (?<rx>\d+) (?<tx>\d+) (?<dur>\d+) [\s\S]+' | eval d = cast(dur as int) | stats count() as n, avg(d) as avg_ms, percentile(d, 95) as p95_ms, max(d) as max_ms by method, path | sort - n, method, path | head 20
+source = ${os_logs} | where service_name = 'frontend-proxy' and timestamp >= '${t0}' and timestamp < '${t1}' | parse body '^logtype=ws:access http_status=\d+ method=(?<method>\S+) uri="(?<path>[^"?]+)[^"]*" bytes=\d+ duration_ms=(?<dur>\d+)[\s\S]*' | where method != '' | eval d = cast(dur as int) | stats count() as n, avg(d) as avg_ms, percentile(d, 95) as p95_ms, max(d) as max_ms by method, path | sort - n, method, path | head 20
 ```
 
 ClickHouse SQL:
 
 ```sql
 SELECT method, path, count() AS n, avg(d) AS avg_ms, quantile(0.95)(d) AS p95_ms, max(d) AS max_ms
-FROM (SELECT extractGroups(Body, '^\\[([^\\]]+)\\] "(\\S+) (\\S+) ([^"]+)" (\\d{3}) (\\S+) (\\S+) (\\S+) "([^"]*)" (\\d+) (\\d+) (\\d+) [\\s\\S]+') AS g,
-             g[2] AS method, g[3] AS path, toInt64OrNull(g[12]) AS d
+FROM (SELECT extractGroups(Body, '^logtype=ws:access http_status=\\d+ method=(\\S+) uri="([^"?]+)[^"]*" bytes=\\d+ duration_ms=(\\d+)[\\s\\S]*') AS g,
+             g[1] AS method, g[2] AS path, toInt64OrNull(g[3]) AS d
       FROM otel_logs WHERE ServiceName = 'frontend-proxy' AND Timestamp >= '${t0}' AND Timestamp < '${t1}')
+WHERE method != ''
 GROUP BY method, path ORDER BY n DESC, method, path LIMIT 20
 ```
 
@@ -3095,16 +3096,17 @@ GROUP BY method, path ORDER BY n DESC, method, path LIMIT 20
 PPL sent to OS-OPT:
 
 ```
-source = obench-logs-r1 | where service_name = 'frontend-proxy' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00' | parse body '^\[(?<ts>[^\]]+)\] "(?<method>\S+) (?<path>\S+) (?<proto>[^"]+)" (?<status>\d{3}) (?<flags>\S+) (?<details>\S+) (?<term>\S+) "(?<ufr>[^"]*)" (?<rx>\d+) (?<tx>\d+) (?<dur>\d+) [\s\S]+' | eval d = cast(dur as int) | stats count() as n, avg(d) as avg_ms, percentile(d, 95) as p95_ms, max(d) as max_ms by method, path | sort - n, method, path | head 20
+source = obench-logs-r1 | where service_name = 'frontend-proxy' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00' | parse body '^logtype=ws:access http_status=\d+ method=(?<method>\S+) uri="(?<path>[^"?]+)[^"]*" bytes=\d+ duration_ms=(?<dur>\d+)[\s\S]*' | where method != '' | eval d = cast(dur as int) | stats count() as n, avg(d) as avg_ms, percentile(d, 95) as p95_ms, max(d) as max_ms by method, path | sort - n, method, path | head 20
 ```
 
 ClickHouse SQL sent (database `obench_r1`):
 
 ```sql
 SELECT method, path, count() AS n, avg(d) AS avg_ms, quantile(0.95)(d) AS p95_ms, max(d) AS max_ms
-FROM (SELECT extractGroups(Body, '^\\[([^\\]]+)\\] "(\\S+) (\\S+) ([^"]+)" (\\d{3}) (\\S+) (\\S+) (\\S+) "([^"]*)" (\\d+) (\\d+) (\\d+) [\\s\\S]+') AS g,
-             g[2] AS method, g[3] AS path, toInt64OrNull(g[12]) AS d
+FROM (SELECT extractGroups(Body, '^logtype=ws:access http_status=\\d+ method=(\\S+) uri="([^"?]+)[^"]*" bytes=\\d+ duration_ms=(\\d+)[\\s\\S]*') AS g,
+             g[1] AS method, g[2] AS path, toInt64OrNull(g[3]) AS d
       FROM otel_logs WHERE ServiceName = 'frontend-proxy' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00')
+WHERE method != ''
 GROUP BY method, path ORDER BY n DESC, method, path LIMIT 20
 ```
 
@@ -3112,9 +3114,10 @@ Exact reference, ClickHouse only, never timed (D-25):
 
 ```sql
 SELECT method, path, count() AS n, avg(d) AS avg_ms, quantileExact(0.95)(d) AS p95_ms, max(d) AS max_ms
-FROM (SELECT extractGroups(Body, '^\\[([^\\]]+)\\] "(\\S+) (\\S+) ([^"]+)" (\\d{3}) (\\S+) (\\S+) (\\S+) "([^"]*)" (\\d+) (\\d+) (\\d+) [\\s\\S]+') AS g,
-             g[2] AS method, g[3] AS path, toInt64OrNull(g[12]) AS d
+FROM (SELECT extractGroups(Body, '^logtype=ws:access http_status=\\d+ method=(\\S+) uri="([^"?]+)[^"]*" bytes=\\d+ duration_ms=(\\d+)[\\s\\S]*') AS g,
+             g[1] AS method, g[2] AS path, toInt64OrNull(g[3]) AS d
       FROM otel_logs WHERE ServiceName = 'frontend-proxy' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00')
+WHERE method != ''
 GROUP BY method, path ORDER BY n DESC, method, path LIMIT 20
 ```
 

@@ -323,16 +323,81 @@ def _to_running(eng, jid):
 
 
 def test_one_auto_resume_then_halt(eng):
+    """A conductor that ended without a halt decision of its own (it crashed mid-step) is resumed once."""
     j = _to_running(eng, "t0-r1")
-    halted = json.dumps({"state": "halted", "halted": {"reason": "2 failed units"}, "steps": []})
-    eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % halted}
+    crashed = json.dumps({"state": "measuring", "halted": None, "current": "r1-TC-SER-01", "steps": []})
+    eng.remote = {"cat ~/runs/": "EXIT=1\n---\n%s\n---\n" % crashed}
     eng.step(j)
     js = eng.state["jobs"]["t0-r1"]
     assert js["phase"] == "running" and js["resumes"] == 1
     assert any("RESUME=--resume" in c for c in eng.ssh_log)
     eng.step(j)
-    assert js["phase"] == "halted"
+    assert js["phase"] == "halted" and js["history"][-1]["note"].startswith("second halt")
     assert any(e["kind"] == "halted" for e in eng.state["events"])
+
+
+def test_failed_units_halt_is_not_resumed(eng):
+    """The halt rule "N failed units" fires again after the next step of a resume (failed units are not rerun):
+    the job halts at once, names the failed units and the rerun signal, and nothing is launched."""
+    j = _to_running(eng, "t0-r1")
+    st = json.dumps({"state": "halted", "halted": {"reason": "2 failed units", "step": "r1-TC-DSH-01"},
+                     "failed_units": 2, "steps": [
+                         {"key": "r1-TC-CAL-01", "round": 1, "status": "invalid", "units": ["r1-TC-CAL-01-ch"],
+                          "units_result": [{"unit": "r1-TC-CAL-01-ch", "status": "failed"}]},
+                         {"key": "r1-TC-DSH-01", "round": 1, "status": "invalid", "units": ["r1-TC-DSH-01-ch"],
+                          "units_result": [{"unit": "r1-TC-DSH-01-ch", "status": "invalid",
+                                            "gates_failed": ["G-08"]}]}]})
+    eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % st}
+    n0 = sum("RESUME=--resume" in c for c in eng.ssh_log)
+    eng.step(j)
+    js = eng.state["jobs"]["t0-r1"]
+    assert js["phase"] == "halted" and js["resumes"] == 0
+    note = js["history"][-1]["note"]
+    assert "r1-TC-CAL-01-ch, r1-TC-DSH-01-ch" in note and "rerun-t0-r1@" in note
+    assert sum("RESUME=--resume" in c for c in eng.ssh_log) == n0
+    assert not any(e["kind"] == "auto_resume" for e in eng.state["events"])
+    # an explicit binding keeps the old behaviour (one automatic resume)
+    j2 = _to_running(eng, "t0-r2")
+    eng.bind["resume_failed_units_halt"] = True
+    eng.remote = {"cat ~/runs/": "EXIT=3\n---\n%s\n---\n" % st}
+    eng.step(j2)
+    assert eng.state["jobs"]["t0-r2"]["phase"] == "running" and eng.state["jobs"]["t0-r2"]["resumes"] == 1
+
+
+def test_engine_keeps_running_while_a_job_is_halted(eng):
+    """A halted job waits for an operator (restart or rerun signal, dashboard command), so the engine does not exit
+    while one is halted; it exits once every job is done, failed to deploy or was rejected."""
+    for j in eng.spec.jobs:
+        eng.state["jobs"][j.id]["phase"] = "done"
+    assert eng.finished()
+    eng.state["jobs"]["t0-r1"]["phase"] = "halted"
+    assert not eng.finished()
+    eng.state["jobs"]["t0-r1"]["phase"] = "rejected"
+    eng.state["jobs"]["t0-r2"]["phase"] = "failed_deploy"
+    assert eng.finished()
+
+
+def test_round_units_status_from_the_conductor_state():
+    """The engine publishes a round's finished units at each poll (from state.json), so the dashboard does not
+    wait for the archived events. The running step is left to the engine's `current`; a rerun unit ends at its
+    rerun time."""
+    st = {"steps": [
+        {"key": "r1-TC-ENV-02", "status": "done", "started": "2026-01-01T04:50:43Z", "ended": "2026-01-01T04:52:22Z",
+         "units": ["r1-TC-ENV-02-ch"], "units_result": [{"unit": "r1-TC-ENV-02-ch", "status": "done",
+                                                          "gates_failed": []}]},
+        {"key": "r1-TC-CAL-01", "status": "done", "started": "2026-01-01T05:26:52Z", "ended": "2026-01-01T05:27:15Z",
+         "units": ["r1-TC-CAL-01-os", "r1-TC-CAL-01-ch"],
+         "units_result": [{"unit": "r1-TC-CAL-01-os", "status": "done"}, {"unit": "r1-TC-CAL-01-ch", "status": "done"}],
+         "reruns": [{"unit": "r1-TC-CAL-01-ch", "status": "done", "at": "2026-01-01T07:00:00Z"}]},
+        {"key": "r1-COMPAT", "status": "running", "started": "2026-01-01T05:30:00Z",
+         "units": ["r1-COMPAT-os", "r1-COMPAT-ch"]},
+        {"key": "r1-TC-WIN-01", "status": "pending", "units": ["r1-TC-WIN-01-os"]}]}
+    rows = {r["unit"]: r for r in eng_mod.round_units_status(st, "cr1")}
+    assert set(rows) == {"r1-TC-ENV-02-ch", "r1-TC-CAL-01-os", "r1-TC-CAL-01-ch"}
+    assert rows["r1-TC-ENV-02-ch"] == {"unit": "r1-TC-ENV-02-ch", "conductor_run": "cr1", "status": "done",
+                                       "started_at": "2026-01-01T04:50:43Z", "ended_at": "2026-01-01T04:52:22Z",
+                                       "gates_failed": [], "error": None, "step": "r1-TC-ENV-02"}
+    assert rows["r1-TC-CAL-01-ch"]["ended_at"] == "2026-01-01T07:00:00Z" and rows["r1-TC-CAL-01-ch"]["started_at"] is None
 
 
 def test_gate_halt_is_not_resumed(eng):
@@ -668,3 +733,17 @@ def test_full_m_spec_loads():
                                                                     for j in sp.jobs)
     assert by["repro"].needs == ["t0-r1"] and sp.doc["frozen"]["sweep-pb"]["os"]["prebuilt"]
     assert len({j.stack for j in sp.jobs}) == 4
+
+
+def test_deploy_passes_the_specs_clickhouse_release(eng):
+    """The spec's pins.ch_tag selects the ClickHouse release deployed; the stack guard then compares the same tag."""
+    pins = eng.spec.doc.setdefault("pins", {})
+    old = pins.get("ch_tag")
+    try:
+        pins["ch_tag"] = "v26.10.4.207-stable"
+        cmd = eng.deploy_cmd("a", "r9", "/x/env.json")
+        assert "--ch-version 26.10.4.207 --ch-channel stable " in cmd and cmd.index("--ch-version") < cmd.index("&&")
+        pins["ch_tag"] = "latest"                    # not v<version>-<channel>: the env.py default applies
+        assert "--ch-version" not in eng.deploy_cmd("a", "r9", "/x/env.json")
+    finally:
+        pins["ch_tag"] = old

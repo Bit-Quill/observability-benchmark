@@ -2,13 +2,15 @@
 """Temporary data builder host for regenerating the datasets (tools/regen/regen.sh, D-72).
 
     python tools/regen/builder.py up   --name NAME --subnet SUBNET --type r8g.32xlarge --ttl ISO --state DIR \
-                                        --bucket DATA_BUCKET --bucket PILOT_BUCKET [--ssh-from CIDR]
-    python tools/regen/builder.py down --state DIR
+                                        --bucket DATA_BUCKET [--bucket PILOT_BUCKET] [--ssh-from CIDR] [--profile P]
+    python tools/regen/builder.py down --state DIR [--profile P]
     python tools/regen/builder.py ip   --state DIR
 
-Runs where the campaign controller runs (its instance role). Creates, all named `obench-<NAME>-*` and tagged
+Runs where the campaign controller runs (its instance role), or anywhere with `--profile` (a named AWS profile, as
+the deploy/*.sh scripts take) and `--ssh-from` (your public address /32: off EC2 there is no instance metadata to read
+a private address from). Creates, all named `obench-<NAME>-*` and tagged
 Project=obench, Run=NAME, TTL: a key pair (private key written to DIR, mode 0600), a security group that allows SSH
-only from `--ssh-from` (default: this host's private address /32), a role and instance profile that may read and
+only from `--ssh-from` (default: this host's private address /32, from the instance metadata), a role and instance profile that may read and
 write only the named buckets, and one Ubuntu 24.04 arm64 instance with a gp3 root volume. `down` deletes all of it and
 fails unless every resource is verified gone.
 """
@@ -34,6 +36,21 @@ def _imds(path: str) -> str:
                                   timeout=5).read().decode()
 
 
+def ssh_source(a) -> str:
+    """The CIDR the builder's security group admits SSH from: --ssh-from, else this EC2 host's private address."""
+    if a.ssh_from:
+        return a.ssh_from
+    try:
+        return _imds("local-ipv4") + "/32"
+    except OSError as e:
+        raise SystemExit("--ssh-from not given, and this host's private address cannot be read from the EC2 instance "
+                         "metadata service (%s): off EC2, pass --ssh-from <your public address>/32" % e)
+
+
+def _session(a):
+    return boto3.Session(profile_name=getattr(a, "profile", None) or None, region_name=a.region)
+
+
 def _tags(name, ttl):
     return [{"Key": "Project", "Value": "obench"}, {"Key": "Run", "Value": name}, {"Key": "TTL", "Value": ttl},
             {"Key": "Name", "Value": "obench-%s-builder" % name}]
@@ -44,7 +61,8 @@ def up(a):
     sp = os.path.join(a.state, "builder.json")
     st = json.load(open(sp)) if os.path.exists(sp) else {"name": a.name}
     region = a.region
-    ec2, iam, ssm = (boto3.client(x, region_name=region) for x in ("ec2", "iam", "ssm"))
+    sess = _session(a)
+    ec2, iam, ssm = (sess.client(x, region_name=region) for x in ("ec2", "iam", "ssm"))
     base = "obench-%s" % a.name
     tags = _tags(a.name, a.ttl)
     sub = ec2.describe_subnets(SubnetIds=[a.subnet])["Subnets"][0]
@@ -58,7 +76,7 @@ def up(a):
         st["key"] = {"name": base, "file": kp}
         json.dump(st, open(sp, "w"), indent=1)
     if "sg" not in st:
-        src = a.ssh_from or (_imds("local-ipv4") + "/32")
+        src = ssh_source(a)
         g = ec2.create_security_group(GroupName=base + "-sg", Description="obench data builder: SSH from the "
                                       "controller only", VpcId=sub["VpcId"],
                                       TagSpecifications=[{"ResourceType": "security-group", "Tags": tags}])
@@ -116,7 +134,8 @@ def down(a):
     sp = os.path.join(a.state, "builder.json")
     st = json.load(open(sp))
     region = a.region
-    ec2, iam = boto3.client("ec2", region_name=region), boto3.client("iam", region_name=region)
+    sess = _session(a)
+    ec2, iam = sess.client("ec2", region_name=region), sess.client("iam", region_name=region)
     if st.get("instance"):
         ec2.terminate_instances(InstanceIds=[st["instance"]])
         ec2.get_waiter("instance_terminated").wait(InstanceIds=[st["instance"]])
@@ -183,6 +202,7 @@ def main(argv=None):
         if p is not u:
             p.add_argument("--state", required=True)
         p.add_argument("--region", default="us-west-2")
+        p.add_argument("--profile", help="named AWS profile (default: the default credential chain)")
     a = ap.parse_args(argv)
     if a.cmd == "up":
         up(a)

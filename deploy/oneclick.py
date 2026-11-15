@@ -45,6 +45,39 @@ def run(cmd, **kw):
     return subprocess.run(cmd, check=True, **kw)
 
 
+VCPU_QUOTA = "L-1216C47A"          # EC2 Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances, in vCPU
+VCPU_OF = {"large": 2, "xlarge": 4, "2xlarge": 8, "4xlarge": 16, "8xlarge": 32}
+# besides the stacks: the controller (c7g.large, 2 vCPU) and the temporary dashboard build host (c7g.xlarge, 4 vCPU),
+# which runs while the controller is up, plus 2 spare
+VCPU_EXTRA = 8
+
+
+def vcpu_check(topo: dict, stacks: int, quota: float, used: int, instances: int, keep_free: int = 0) -> dict:
+    """The preflight's vCPU arithmetic: need = per stack x stacks + VCPU_EXTRA, where per stack = the ClickHouse nodes
+    plus the load clients of the topology (an OpenSearch domain does not count against the EC2 quota), and every
+    stack the spec names may be up at once. free = the account's quota minus the vCPU of every pending or running
+    instance in the region, those of unrelated work included. -> {ok, need, free, lines (the breakdown), error}."""
+    parts = [(k, t["instance_type"], int(t["count"]), VCPU_OF[t["instance_type"].split(".")[1]])
+             for k, t in (("ClickHouse", topo["ch"]), ("clients", topo["clients"]))]
+    per_stack = sum(n * v for _, _, n, v in parts)
+    need = per_stack * stacks + VCPU_EXTRA
+    free = int(quota) - used
+    lines = ["vCPU per stack %d = %s" % (per_stack, " + ".join("%s %d x %s (%d)" % (k, n, it, n * v)
+                                                               for k, it, n, v in parts)),
+             "vCPU need %d = %d x %d stack(s) + %d (controller 2, dashboard build host 4, spare 2)" % (
+                 need, per_stack, stacks, VCPU_EXTRA),
+             "vCPU free %d = quota %s %d - %d in use by %d pending or running instance(s) in the account%s" % (
+                 free, VCPU_QUOTA, int(quota), used, instances,
+                 ", keep %d free" % keep_free if keep_free else "")]
+    ok = free >= need + keep_free
+    err = None if ok else (
+        "not enough on-demand vCPU: need %d + keep %d free, have %d. Request an increase of quota %s (EC2 Running "
+        "On-Demand Standard instances) to at least %d, e.g. aws service-quotas request-service-quota-increase "
+        "--service-code ec2 --quota-code %s --desired-value %d, and wait until it is applied" % (
+            need, keep_free, free, VCPU_QUOTA, used + need + keep_free, VCPU_QUOTA, used + need + keep_free))
+    return {"ok": ok, "need": need, "free": free, "per_stack": per_stack, "lines": lines, "error": err}
+
+
 def spec_stacks(spec) -> list:
     """Every stack the campaign deploys: each job's `stack`, and a quick job's own stacks (`params.stacks` with
     `params.deploy`). Stacks a quick job leases from another campaign are not this campaign's."""
@@ -100,22 +133,20 @@ class Env:
                 raise SystemExit("no default subnet in %s; pass --subnet" % self.a.az_id)
             subnet = s[0]["SubnetId"]
         topo = yaml.safe_load(open(ROOT / "infra" / "deploy" / "topologies.yaml"))[topology]
-        vcpu = {"large": 2, "xlarge": 4, "2xlarge": 8, "4xlarge": 16, "8xlarge": 32}
-        per_stack = sum(vcpu[t["instance_type"].split(".")[1]] * t["count"] for t in (topo["ch"], topo["clients"]))
-        need = per_stack * len(self.stack_names()) + 8      # every stack the spec names may be up at once, + controller
-        q = self.sess.client("service-quotas").get_service_quota(ServiceCode="ec2", QuotaCode="L-1216C47A")
-        used = 0
+        q = self.sess.client("service-quotas").get_service_quota(ServiceCode="ec2", QuotaCode=VCPU_QUOTA)
+        used, n_inst = 0, 0
         for r in ec2.get_paginator("describe_instances").paginate(Filters=[
                 {"Name": "instance-state-name", "Values": ["pending", "running"]}]):
             for res in r["Reservations"]:
                 for i in res["Instances"]:
                     used += i["CpuOptions"]["CoreCount"] * i["CpuOptions"].get("ThreadsPerCore", 1)
-        free = q["Quota"]["Value"] - used
-        log("preflight: account ok, AZ %s = %s, subnet %s, vCPU need %d, free %d" % (
-            self.a.az_id, az[self.a.az_id], subnet, need, free))
-        if free < need + self.a.keep_free_vcpu:
-            raise SystemExit("not enough on-demand vCPU: need %d + keep %d free, have %d" % (
-                need, self.a.keep_free_vcpu, free))
+                    n_inst += 1
+        v = vcpu_check(topo, len(self.stack_names()), q["Quota"]["Value"], used, n_inst, self.a.keep_free_vcpu)
+        log("preflight: account ok, AZ %s = %s, subnet %s" % (self.a.az_id, az[self.a.az_id], subnet))
+        for line in v["lines"]:
+            log("preflight: " + line)
+        if not v["ok"]:
+            raise SystemExit(v["error"])
         return subnet
 
     # ------------------------------------------------------------ CloudFormation helpers

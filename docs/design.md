@@ -112,14 +112,36 @@ starts no load (D-71, D-79, D-80, D-81, D-82).
 
 ## 4. Target selection
 
+The default targets are set in one file, `infra/deploy/targets.yaml` (`ch_version`, `ch_channel`, `os_engine_version`,
+`os_service_software`). `obench.env deploy` takes its `--ch-version`, `--ch-channel` and `--os-version` defaults from
+it, and so do the pilot scripts (`infra/pilot/bootstrap-host.sh`, `provision.sh`) and the fake backend. A campaign spec
+pins its own targets (`pins.ch_tag`, `pins.os_service_software`): the campaign engine deploys the pinned ClickHouse
+release and guards every stack against both pins (G-01 rejects a stack whose service software differs).
+
 | Target | Source | Command |
 |---|---|---|
-| ClickHouse release | GitHub Releases API for `ClickHouse/ClickHouse` (GitHub is allowed; no access to ClickHouse websites), filtered to `-stable` and `-lts` tags, newest first, with asset names and `.sha512` files | `obench targets ch` |
-| OS-OPT engine version | `aws opensearch list-versions` and `list-instance-type-details` per version (the pilot found OR2 and OM2 from `medium` to `16xlarge` offered for `OpenSearch_3.7` in us-west-2), plus a dry-run `CreateDomain` validation for `OPTIMIZED` support in the region; a version newer than the lock is reported, and the plan moves to it only before the runs start (D-01) | `obench targets os` |
-| External OS endpoint | operator supplies endpoint URL and IAM role (another OS-OPT build); the harness records `GET /` | `obench lock --os-endpoint ...` |
+| ClickHouse release | GitHub `releases/latest` of `ClickHouse/ClickHouse` (GitHub is allowed; no access to ClickHouse websites); the release assets and their `.sha512` files are fetched by the host bootstrap | `obench targets` |
+| OS-OPT engine version | `aws opensearch list-versions` in the region; a version newer than the default is reported, and a campaign moves to it only before its runs start (D-01) | `obench targets` |
+| OS-OPT service software | `ServiceSoftwareOptions` of each OpenSearch domain in the account (`describe-domains`); a new domain's build is known only once a domain of that version exists | `obench targets` |
 
-`obench lock` writes `versions.lock.json` (section 2 of the test plan). A run with a version other than the pinned
-one is labelled with that version and never pooled with others, because results from different builds are not comparable.
+`obench targets [--profile P] [--region R] [--offline]` is read-only: it prints the defaults and every spec's pins,
+then the newest ClickHouse release, the offered OpenSearch versions and each domain's service-software build. The
+conductor records what a run used in `versions.lock.json` (section 2 of the test plan). A run with a version other
+than the pinned one is labelled with that version and never pooled with others, because results from different
+builds are not comparable.
+
+Moving a pin, before a campaign starts:
+
+1. `obench targets` shows a newer ClickHouse release or OpenSearch version, or a domain reports a newer
+   service-software build (`update available`).
+2. ClickHouse: set `pins.ch_tag` in the campaign spec (and `ch_version` in `targets.yaml` to move the default).
+3. Service software: AWS gives a new domain the newest build of its engine version, so once AWS ships a build every
+   new stack of a spec that pins the old one is rejected by G-01. Create a one-node probe domain of the pinned engine
+   version (for example `aws opensearch create-domain --domain-name obench-probe --engine-version OpenSearch_3.7
+   --engine-mode OPTIMIZED --cluster-config InstanceType=or2.large.search,InstanceCount=1 ...`), read its build with
+   `obench targets`, delete the domain, and set `pins.os_service_software` (and `os_service_software` in
+   `targets.yaml`) to that build. A changed pin starts a new comparison: results of the old and new build are not
+   pooled.
 
 ## 5. Security
 
@@ -183,8 +205,8 @@ buckets, subnets and SSH ranges. A second account is used through a role that tr
 | deploying | `obench deploy` + `obench wait` as detached processes (an engine restart does not stop them) |
 | checking | dataset `_READY` in the account's data bucket; guards (AZ ID, instance types, CH tag, OS-OPT service software); a G-01 mismatch rejects the stack for scored use |
 | preparing | code tree (tarball of the engine's checkout) and the dataset on both clients, SHA-256 per file against the manifest, manifest hash against the pinned value, tree hash on both clients |
-| ready / running | waits for the frozen loader setting, writes it and the job record into the run env, starts the conductor (`obench run --round-index N`) or the sweep under nohup; polls state; guards every poll; one automatic `--resume` on a halt that is not a gate decision |
-| rerunning (D-86) | `rerun-<job>@<tag>` (`obench campaign rerun <job> <unit,...> --reason`): for a job that is halted or between steps, with both clients idle and no obench run on them, the engine runs `obench rerun` for the named units on the loaded data (one script on client A, each unit on its own client), follows their attempts, and when every unit ends done resumes the conductor with `--resume` and the job runs on; a unit that does not pass sends the job back to halted with the reason. A request that does not meet the conditions is refused and recorded. The units' attempts are kept in the job record; Mission Control shows the job `recovering` |
+| ready / running | waits for the frozen loader setting, writes it and the job record into the run env, starts the conductor (`obench run --round-index N`) or the sweep under nohup; polls state; guards every poll; one automatic `--resume` on a halt that is not a gate decision or the failed-units rule (a resume does not rerun failed units, so that rule would fire again after the next step; the job halts at once, naming the units and `rerun-<job>@<tag>`); a halted job keeps the engine running, waiting for a restart, rerun or dashboard command |
+| rerunning (D-86) | `rerun-<job>@<tag>` (`obench campaign rerun <job> <unit,...> --reason`): for a job that is halted or between steps, with both clients idle and no obench run on them, the engine runs `obench rerun` for the named units on the loaded data (one script on client A, each unit on its own client; when the engine's code tree differs from the clients', the script first installs it on both, as before a post-plan), follows their attempts, and when every unit ends done resumes the conductor with `--resume` and the job runs on; a unit that does not pass sends the job back to halted with the reason. A request that does not meet the conditions is refused and recorded. The units' attempts are kept in the job record; Mission Control shows the job `recovering` |
 | archiving / tearing_down | mirrors the stack's archive prefix to the central campaign prefix, then `teardown` and `verify` empty |
 | hold / release (D-73) | operator signals `hold-<job>@<tag>` or `hold-all@<tag>` (the signal text is the reason) and `release-...`; the newest decides; a held job shows phase `held` and is not stepped unless a process of it is in flight |
 | quick (D-73) | leases stacks through the registry `/opt/obench-campaign/campaigns.json` (`{campaigns, leases}`; the owner skips a leased stack), installs the code tree and the tiers' data, runs budget-packed test groups (one per stack at a time, own target names, dropped after each run), polls each stack with one ssh call, merges one report per tier |

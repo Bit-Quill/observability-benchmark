@@ -95,12 +95,14 @@ def check(be, cat, qids, rc) -> dict:
             "method": "EXPLAIN indexes = 1 on otel_logs_local; used = the plan reads %s*" % MARKER}
 
 
-def require(env, plan, cat, step, round_no: int, ad: str) -> dict | None:
-    """Run the check for one CH unit, write its evidence; raise TextIndexNotUsed when an explain shows no use."""
+def require(env, plan, cat, step, round_no: int, ad: str, suffix: str | None = None,
+            tier: str | None = None) -> dict | None:
+    """Run the check for one CH unit, write its evidence; raise TextIndexNotUsed when an explain shows no use.
+    `suffix`/`tier` name the targets a unit loads itself (TC-SCL-01): it is checked on those, after its load."""
     if step.test.type in UNTIMED or not any(is_fulltext(_ch_text(cat, q)) for q in step.queries):
         return None
     be = backends.make_backend(env, "ch", "chsql")
-    doc = check(be, cat, step.queries, render_context(env, plan, cat, round_no))
+    doc = check(be, cat, step.queries, render_context(env, plan, cat, round_no, suffix=suffix, tier=tier))
     write_json(os.path.join(ad, FILE), doc)
     if doc["status"] == "fail":
         raise TextIndexNotUsed("G-19 (D-88): " + doc["detail"])

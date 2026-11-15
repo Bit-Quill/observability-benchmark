@@ -56,10 +56,13 @@ def test_deploy_dry_run(tmp_path):
     creates = [c for c in aws.calls if c[1].startswith(("create-", "run-instances"))
                and c[0] in ("ec2", "opensearch", "iam", "secretsmanager")]
     for c in creates:
-        if c[1] in ("create-tags",):
+        if c[1] in ("create-tags", "create-service-linked-role"):     # neither takes tags
             continue
         assert "Project" in " ".join(c) and "TTL" in " ".join(c), c[:2]
     assert sum(c[:2] == ["ec2", "run-instances"] for c in aws.calls) == 2
+    slr = [i for i, c in enumerate(aws.calls) if c[:2] == ["iam", "create-service-linked-role"]]
+    dom = [i for i, c in enumerate(aws.calls) if c[:2] == ["opensearch", "create-domain"]]
+    assert len(slr) == 1 and slr[0] < dom[0]
     assert sum(c[:2] == ["scheduler", "create-schedule"] for c in aws.calls) == 2
 
 
@@ -71,3 +74,25 @@ def test_ch_config_render(env):
     assert "<listen_host>10.0.0.12</listen_host>" in cfg and "<https_port>8443</https_port>" in cfg
     assert cfg.count("<shard><replica>") == 3 and "<macros><shard>ch-2</shard></macros>" in cfg
     assert "s3cret" not in users and "password_sha256_hex" in users
+
+
+class _RawAws:
+    def __init__(self, rc, err=""):
+        self.rc, self.err, self.calls = rc, err, []
+
+    def _raw(self, args):
+        self.calls.append(args)
+        return self.rc, "", self.err
+
+
+def test_os_service_linked_role_is_created_idempotently():
+    msgs = []
+    assert E.ensure_os_service_linked_role(_RawAws(0), msgs.append) == "created" and msgs
+    taken = "An error occurred (InvalidInput): Service role name AWSServiceRoleForAmazonOpenSearchService has been taken"
+    assert E.ensure_os_service_linked_role(_RawAws(254, taken)) == "exists"
+    msgs = []
+    assert E.ensure_os_service_linked_role(_RawAws(254, "AccessDenied"), msgs.append) == "unknown"
+    assert "AccessDenied" in msgs[0]
+    r = _RawAws(0)
+    E.ensure_os_service_linked_role(r)
+    assert r.calls == [["iam", "create-service-linked-role", "--aws-service-name", "opensearchservice.amazonaws.com"]]

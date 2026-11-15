@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import os
 import shlex
 import subprocess
@@ -42,6 +43,11 @@ RESTARTABLE = ("round", "tuned_round", "repro", "tune")
 HOLD_PASSES = ("running", "trials", "archiving", "tearing_down", "teardown_unverified", "aborting", "deploying",
                "recovering", "rerunning")
 TERMINAL = ("done", "halted", "failed_deploy", "rejected")
+# phases after which nothing of the job can happen any more. `halted` is terminal for the job's own stepping but
+# waits for an operator (a restart or rerun signal, a Mission Control command): the engine keeps polling for those
+FINISHED = ("done", "failed_deploy", "rejected")
+# the conductor's halt rule "N failed units" (obench.conductor._halt_reason)
+FAILED_UNITS_HALT = re.compile(r"^\d+ failed units?$")
 HOME_ACCT_PROFILE = None
 
 
@@ -58,18 +64,28 @@ def parse_iso(s: str) -> float:
     return dt.datetime.fromisoformat(s).timestamp()
 
 
+# The code tree the engine ships to the clients and checks there (tools/treehash.py hashes the same list): everything
+# a client runs, including what the round report reads through tools/workloads_appendix.py (docs/ and samples/).
+CODE_TREE = ("harness", "infra", "plans", "queries", "schemas", "tools", "generator", "docs", "samples", "README.md")
+
+
 def treehash(root: str) -> tuple:
     import hashlib
     out = []
-    for top in ("harness", "infra", "plans", "queries", "schemas"):
+
+    def add(p):
+        with open(p, "rb") as fh:
+            out.append("%s %s" % (os.path.relpath(p, root), hashlib.sha256(fh.read()).hexdigest()))
+    for top in CODE_TREE:
+        if os.path.isfile(os.path.join(root, top)):
+            add(os.path.join(root, top))
+            continue
         for d, dirs, files in os.walk(os.path.join(root, top)):
             dirs[:] = [x for x in dirs if x not in ("__pycache__", ".pytest_cache")]
             for f in files:
                 if f.endswith(".pyc"):
                     continue
-                p = os.path.join(d, f)
-                with open(p, "rb") as fh:
-                    out.append("%s %s" % (os.path.relpath(p, root), hashlib.sha256(fh.read()).hexdigest()))
+                add(os.path.join(d, f))
     return hashlib.sha256("\n".join(sorted(out)).encode()).hexdigest(), len(out)
 
 
@@ -426,11 +442,15 @@ class Engine:
             except Exception as e:  # noqa: BLE001
                 self.log("commands: %s" % e)
             persistent = bool(self.bind.get("persistent"))
-            if once or (not persistent and all(self.state["jobs"][j.id]["phase"] in TERMINAL
-                                               for j in self.spec.jobs)):
+            if once or (not persistent and self.finished()):
                 self.save(upload=True)
                 return
             time.sleep(max(5.0, poll_s - (now() - t0)))
+
+    def finished(self) -> bool:
+        """Every job is finished, so the engine may exit. A halted job is not finished: its documented recoveries
+        (`restart-<job>@<tag>`, `rerun-<job>@<tag>`, the dashboard's controls) are read only by a running engine."""
+        return all(self.state["jobs"][j.id]["phase"] in FINISHED for j in self.spec.jobs)
 
     def leased_away(self, job) -> dict | None:
         """The registry lease of this job's stack to another campaign (the owner does nothing on it meanwhile)."""
@@ -870,10 +890,14 @@ class Engine:
         ttl = self.bind.get("ttl") or iso(now() + 4 * 86400)
         cidrs = " ".join("--ssh-cidr %s" % c for c in self.bind["ssh_cidrs"])
         prof = ("--profile %s" % a["profile"]) if a.get("profile") else ""
+        # the spec's pinned ClickHouse release (pins.ch_tag, e.g. v26.10.4.207-stable) selects the release deployed
+        tag = (self.spec.doc.get("pins") or {}).get("ch_tag") or ""
+        m = re.match(r"^v(\d+(?:\.\d+){3})-(\w+)$", tag)
+        chv = ("--ch-version %s --ch-channel %s " % (m.group(1), m.group(2))) if m else ""
         return ("%s -m obench.env deploy --topology %s --run-id %s --env %s %s --bucket %s --data-bucket %s "
-                "--subnet %s %s --ttl %s --key-dir %s && %s -m obench.env wait --env %s %s" % (
+                "--subnet %s %s --ttl %s --key-dir %s %s&& %s -m obench.env wait --env %s %s" % (
                     self.py(), self.spec.doc.get("topology", "headline"), run, env_p, prof, a["bucket"],
-                    a["data_bucket"], a["subnet"], cidrs, ttl, self.bind["key_dir"], self.py(), env_p, prof))
+                    a["data_bucket"], a["subnet"], cidrs, ttl, self.bind["key_dir"], chv, self.py(), env_p, prof))
 
     def teardown_cmd(self, acct_key, env_p, run) -> str:
         a = self.acct(acct_key)
@@ -1318,7 +1342,7 @@ class Engine:
         tb = self.home / "state" / ("code-%s.tgz" % h[:16])
         if not tb.exists():
             with tarfile.open(tb, "w:gz") as t:
-                for d in ("harness", "infra", "plans", "queries", "schemas", "tools", "generator", "README.md"):
+                for d in CODE_TREE:
                     p = self.src / d
                     if p.exists():
                         t.add(p, arcname=d, filter=lambda ti: None if ("__pycache__" in ti.name or
@@ -1512,6 +1536,8 @@ class Engine:
             pass
         if st:
             js["conductor"] = summarize_conductor(st)
+            # the publisher's units_status contract: the engine's own per-unit records, newer than the archived events
+            js["units_status"] = round_units_status(st, js.get("conductor_run"))
         if js.get("repost"):
             # D-80: switch to the spec's post-plan once the running unit of the current post-plan has ended
             if "EXIT=" not in done and "ALIVE" in alive:
@@ -1522,6 +1548,11 @@ class Engine:
                 return self.conductor_stopped(job, js, env, st, "conductor process gone without a done file")
             return
         if st and st.get("state") in ("archived", "reported"):
+            if st.get("report_error") and js.get("report_error") != st["report_error"]:
+                # the run is complete but has no report: say so instead of showing a plain done
+                js["report_error"] = st["report_error"]
+                self.event(job.id, "report_failed", "%s: the run report was not built: %s" % (
+                    js.get("conductor_run"), str(st["report_error"])[:300]))
             if job.post_plan and not js.get("post"):
                 return self.post_plan_gate(job, js, env)
             if js.get("post"):
@@ -1647,6 +1678,16 @@ class Engine:
             self.set_phase(job.id, "halted", reason)
             self.event(job.id, "halted", "%s: gate decision, not resumed: %s" % (js["run"], reason), "alert")
             return
+        if st.get("state") == "halted" and FAILED_UNITS_HALT.match(str(h.get("reason") or "").strip()) and \
+                not self.bind.get("resume_failed_units_halt"):
+            # a resume does not rerun the failed units (the conductor recounts them and skips their steps), so the
+            # halt rule fires again after the next step whatever it does: halt now and name the recovery
+            units = ", ".join((js.get("conductor") or {}).get("failed_units") or []) or "see the run's state"
+            self.set_phase(job.id, "halted", "%s; failed: %s; not resumed: a resume does not rerun failed units "
+                                            "(rerun-%s@<tag> reruns them, then resumes)" % (reason, units, job.id))
+            self.event(job.id, "halted", "%s halted on failed units, not resumed: %s (failed: %s)" % (
+                js["run"], reason, units), "alert")
+            return
         if js["resumes"] >= int(self.bind.get("auto_resumes", 1)):
             self.set_phase(job.id, "halted", "second halt: " + reason)
             self.event(job.id, "halted", "%s halted a second time: %s" % (js["run"], reason), "alert")
@@ -1754,6 +1795,30 @@ def summarize_conductor(st: dict) -> dict:
             "units": sum(len(s.get("units") or []) for s in steps), "failed_units": failed,
             "fault_count": st.get("failed_units"), "not_counted": st.get("not_counted") or [],
             "first_start": min((s["started"] for s in steps if s.get("started")), default=None)}
+
+
+def round_units_status(st: dict, conductor_run: str | None) -> list:
+    """Per-unit records of a round's conductor from its state.json, for the job status (`units_status`, read by the
+    Mission Control publisher at each engine poll): every unit of a finished step with its status and blocking
+    gates. The conductor writes a step's unit results when the step ends, so a finished step's units are given the
+    step's start and end (a unit rerun by `obench rerun` gets its rerun time as its end). Units of the running step
+    are left out: the publisher marks them from the engine's `current` step. The publisher prefers its archived
+    events for a unit whenever they are as new as this record."""
+    out = []
+    for s in st.get("steps") or []:
+        if not s.get("ended"):
+            continue
+        res = {r.get("unit"): r for r in s.get("units_result") or [] if isinstance(r, dict) and r.get("unit")}
+        rerun_at = {r.get("unit"): r.get("at") for r in s.get("reruns") or [] if isinstance(r, dict)}
+        for u in s.get("units") or []:
+            r = res.get(u)
+            if r is None or not r.get("status"):
+                continue
+            out.append({"unit": u, "conductor_run": conductor_run, "status": r["status"],
+                        "started_at": None if u in rerun_at else s.get("started"),
+                        "ended_at": rerun_at.get(u) or s["ended"], "gates_failed": r.get("gates_failed") or [],
+                        "error": r.get("error"), "step": s.get("key")})
+    return out
 
 
 ARCHIVE_EXCLUDE = "--exclude '*/prebuilt/*' --exclude 'prebuilt/*'"

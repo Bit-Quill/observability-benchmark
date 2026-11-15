@@ -104,3 +104,26 @@ def test_require_raises_and_writes_evidence_g19_fails(cat, tmp_path):
     assert textidx.require(env, plan, cat, SimpleNamespace(test=SimpleNamespace(type="serial"), queries=["Q7"]), 1,
                            str(tmp_path / "n")) is None
     assert not os.path.exists(tmp_path / "n" / textidx.FILE)
+
+
+def test_g19_on_a_scaling_unit_runs_after_its_own_load(tmp_path, monkeypatch):
+    """TC-SCL-01 loads its own targets inside the unit: the conductor does not run the G-19 text-index check on the
+    round's targets before it (they do not exist yet on a fresh stack); the unit checks its own after the load."""
+    from obench import cli, conductor
+    from obench.rundir import RunDir
+    from obench.select import Selection
+    calls, orig = [], textidx.require
+
+    def spy(env, plan, cat, step, round_no, ad, suffix=None, tier=None):
+        calls.append((step.key, suffix, tier))
+        return orig(env, plan, cat, step, round_no, ad, suffix=suffix, tier=tier)
+    monkeypatch.setattr(textidx, "require", spy)
+    runs = str(tmp_path)
+    cat = catalog.load()
+    plan, _ = cli.load_plan(os.path.join(catalog.REPO_ROOT, "plans", "smoke-S.yaml"), cat)
+    res = conductor.run(plan, cat, fake.fake_env(), Selection.from_args(only="TC-SCL-01"), runs, run_id="g19s")
+    rd = RunDir(runs, "g19s")
+    units = {u: rd.attempts(u)[-1]["status"] for u in ("r1-TC-SCL-01-os", "r1-TC-SCL-01-ch")}
+    assert units == {"r1-TC-SCL-01-os": "done", "r1-TC-SCL-01-ch": "done"}, (units, res.get("state"))
+    assert calls and all(s is not None for _, s, _ in calls), calls        # never on the round's targets
+    assert os.path.exists(rd.p("r1-TC-SCL-01-ch", "a1", "compat", "g19-text-index.json"))

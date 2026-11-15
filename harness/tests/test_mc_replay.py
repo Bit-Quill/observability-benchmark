@@ -738,3 +738,35 @@ def test_the_engines_current_step_runs_before_its_first_archived_unit_start(tmp_
     u = p.results_doc(st, status)["stacks"]["hv1c"]["runs"]["hv1c-t0-r1-a5"]["unit_status"]
     assert u["r1-TC-ING-01-os"]["status"] == u["r1-TC-ING-01-ch"]["status"] == "running"
     assert u["r1-TC-ENV-02-ch"]["status"] == "done"
+
+
+def test_units_never_started_before_a_halt_are_marked_not_started():
+    """A round halted at TC-ALR-01: the steps after it never started. They are `stopped` (the run ended) with
+    `not_started`, so the matrix labels them "not started" rather than as interrupted or skipped."""
+    ev = [{"kind": "unit_start", "unit": "r1-TC-ALR-01-os", "ts": "2026-11-07T06:06:22Z"},
+          {"kind": "unit_end", "unit": "r1-TC-ALR-01-os", "status": "done", "ts": "2026-11-07T06:10:39Z"},
+          {"kind": "unit_start", "unit": "r1-TC-DSH-01-os", "ts": "2026-11-07T06:00:53Z"},
+          {"kind": "halt", "reason": "2 failed units", "ts": "2026-11-07T06:10:46Z"}]
+    cond = S.conductor_view({"phase": "halted", "note": "conductor halted: 2 failed units", "observed_at": iso(NOW)},
+                            NOW)
+    u = S.unit_states(["r1-TC-ALR-01-os", "r1-TC-DSH-01-os", "r1-TC-WIN-01-os"], ev, cond, NOW)
+    assert u["r1-TC-ALR-01-os"]["status"] == "done" and not u["r1-TC-ALR-01-os"].get("not_started")
+    assert u["r1-TC-DSH-01-os"]["status"] == "stopped" and not u["r1-TC-DSH-01-os"].get("not_started")
+    assert u["r1-TC-WIN-01-os"]["status"] == "stopped" and u["r1-TC-WIN-01-os"]["not_started"] is True
+
+
+def test_plan_tests_of_a_plan_that_extends_and_drops(tmp_path):
+    """smoke-S extends headline-T0 and drops TC-SCL-02: the matrix shows TC-SCL-02 as "np" (dropped by the plan)
+    instead of an empty cell, and every other headline test as part of the plan."""
+    root = Path(__file__).resolve().parents[2]
+    tests, dropped = P.resolve_plan_tests(root / "plans" / "smoke-S.yaml")
+    base, _ = P.resolve_plan_tests(root / "plans" / "headline-T0.yaml")
+    assert dropped == ["TC-SCL-02"] and "TC-SCL-02" not in tests
+    assert tests == [t for t in base if t != "TC-SCL-02"]
+    q, qd = P.resolve_plan_tests(root / "plans" / "quick.yaml")         # extends smoke-S: the drop is inherited
+    assert "TC-SCL-02" in qd and "TC-SCL-02" not in q
+    (tmp_path / "base.yaml").write_text(yaml.safe_dump({"tests": [{"id": "A"}, {"id": "B"}, {"id": "C"}]}))
+    (tmp_path / "k.yaml").write_text(yaml.safe_dump({"extends": "base.yaml", "keep_tests": ["A"],
+                                                     "tests": [{"id": "D"}]}))
+    assert P.resolve_plan_tests(tmp_path / "k.yaml") == (["A", "D"], ["B", "C"])
+    assert P.resolve_plan_tests(tmp_path / "missing.yaml") == (None, [])
