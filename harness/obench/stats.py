@@ -147,9 +147,12 @@ def merge_samples(samples: list) -> dict:
 
 def sweep_reading(steps: list, slo_p99_ms: float, max_error_rate: float = 0.001) -> dict:
     """Max achieved rate whose p99 meets the SLO with errors below the limit. steps: [{achieved_rps, p99_ms,
-    error_rate, step}] (knee repeats appear as several entries of the same step; merge_samples: their median)."""
+    error_rate, step}] (knee repeats appear as several entries of the same step; merge_samples: their median). A
+    first attempt replaced by its rerun (D-108, `superseded`) is left out."""
     by = {}
     for s in steps:
+        if s.get("superseded"):
+            continue
         by.setdefault(s["step"], []).append(s)
     best = None
     knee = None
@@ -207,7 +210,7 @@ def knee_at(steps: list, target_ms: float, max_err: float = 0.001) -> dict:
     Returns {target_ms, kind, knee_rps, step, next_rps, next_step, lower_bound, tool_limited_steps}."""
     by = {}
     for s in steps:
-        if s.get("invalid") or (s.get("p99_ms") is None and s.get("achieved_rps") is None):
+        if s.get("invalid") or s.get("superseded") or (s.get("p99_ms") is None and s.get("achieved_rps") is None):
             continue
         by.setdefault(s["step"], []).append(s)
     merged = []
