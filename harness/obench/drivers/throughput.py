@@ -329,7 +329,10 @@ def run_hold(ctx) -> dict:
                        "reading": {"best": {"step": held} if held else None, "max_rate_at_slo": sustained or 0.0},
                        "saturation_reading_step": held, "saturation_inherit": r.get("saturation"),
                        "ingest": {k: v for k, v in (ist or {}).items() if k != "log"} or None}
-    order, reading = _flat({k: v for k, v in holds.items() if v.get("steps")})
+    # A hold steps DOWN in rate, so in time order its first level is its highest. The gates judge each
+    # hold's read level and the levels below it by rate, as a sweep's steps are judged up to its knee: a level
+    # above the sustained one overloads the system by design, and its errors and queueing are part of the reading
+    order, reading = _flat({k: dict(v, step_order=_order(v["steps"])) for k, v in holds.items() if v.get("steps")})
     return {"status": "ok", "holds": holds, "step_order": order, "reading": reading,
             "lateness_limit_ms": float(p.get("lateness_ms", 5))}
 
