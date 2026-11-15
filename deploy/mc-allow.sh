@@ -23,12 +23,14 @@ STACK=obench-mc-$ID
 ERR=$(mktemp); trap 'rm -f "$ERR"' EXIT
 out() { "${AWS[@]}" cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 apply() {   # comma-separated CIDRs: update the stack's allowlist, then redeploy the API stage so the policy applies
-  "${AWS[@]}" cloudformation update-stack --stack-name "$STACK" --use-previous-template --capabilities CAPABILITY_NAMED_IAM \
+  if "${AWS[@]}" cloudformation update-stack --stack-name "$STACK" --use-previous-template --capabilities CAPABILITY_NAMED_IAM \
     --parameters "ParameterKey=AllowedCidrs,ParameterValue='$1'" ParameterKey=CampaignId,UsePreviousValue=true \
     ParameterKey=Ttl,UsePreviousValue=true ParameterKey=BasicAuthUser,UsePreviousValue=true ParameterKey=RateLimit,UsePreviousValue=true ParameterKey=ControlsEnabled,UsePreviousValue=true \
-    > /dev/null 2> "$ERR" || grep -q "No updates are to be performed" "$ERR" \
-    || { cat "$ERR" >&2; exit 1; }
-  "${AWS[@]}" cloudformation wait stack-update-complete --stack-name "$STACK" 2> /dev/null || true
+    > /dev/null 2> "$ERR"; then
+    "${AWS[@]}" cloudformation wait stack-update-complete --stack-name "$STACK" 2> /dev/null || true
+  elif ! grep -q "No updates are to be performed" "$ERR"; then
+    cat "$ERR" >&2; exit 1
+  fi   # no update started: waiting for one would block until the waiter gives up (about an hour)
   "${AWS[@]}" apigateway create-deployment --rest-api-id "$(out ApiId)" --stage-name mc --description "mc-allow: apply the allowlist" > /dev/null
 }
 # The resource-policy change takes effect some time after the stage deployment (30 s was not always enough, 90 s
