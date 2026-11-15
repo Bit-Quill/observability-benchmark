@@ -232,3 +232,24 @@ def test_tunnel_commands_for_a_key_reach_that_campaigns_inbox(tmp_path):
     assert TS.inbox_home(str(b), "d1-c1", "d1") == str(h)
     assert TS.inbox_home(str(b), "c1", "d1") is None
     assert TS.inbox_home(str(b), "c1") == str(h)
+
+
+def test_the_placeholder_campaign_goes_once_the_engine_registers(tmp_path, s3):
+    """Before the engine first registers, the bindings' campaign is published (the deny and allow checks need a list);
+    when the registry names the real campaign, the placeholder's documents are deleted, and nothing else."""
+    b, h = home(tmp_path)
+    reg = h / "campaigns.json"
+    reg.unlink()
+    bd = yaml.safe_load(b.read_text())
+    bd["campaign_id"] = "d1"
+    b.write_text(yaml.safe_dump(bd))
+    (h / "state" / "campaign-state.json").unlink()
+    s3.objs["data/d1-d1x/campaign.json"] = b"{}"
+    mp = P.MultiPublisher(str(b), "hubb", str(tmp_path / "out"), deployment="d1")
+    mp.cycle()
+    assert "data/d1-d1/campaign.json" in s3.objs
+    reg.write_text(json.dumps({"campaigns": [{"id": "c1", "home": str(h), "active": True}]}))
+    mp.cycle()
+    assert not any(k.startswith("data/d1-d1/") for k in s3.objs) and "data/d1-c1/campaign.json" in s3.objs
+    assert "data/d1-d1x/campaign.json" in s3.objs
+    assert [r["id"] for r in json.loads(s3.objs["data/index/d1.json"])["campaigns"]] == ["d1-c1"]
