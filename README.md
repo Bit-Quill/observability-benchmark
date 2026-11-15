@@ -46,7 +46,8 @@ it. The pilot recorded no performance numbers.
 | `infra/` | `infra/deploy/` stack topologies and host bootstrap, `infra/campaign/` controller stack and engine service, `infra/mission-control/` dashboard stack, build and publisher install, `infra/pilot/` pilot scripts |
 | `mission-control/` | the dashboard app (React, Vite) and its gate checks `verify.sh`, `verify-controls.sh` |
 | `mockups/` | mock final report and mock whitepaper (synthetic numbers) |
-| `tools/` | `check_all.sh` (every check), `workloads_appendix.py` (generates Appendix A in [docs/workloads.md](docs/workloads.md) and Appendices B and C in [docs/workloads-appendix.md](docs/workloads-appendix.md); `--check` fails when they are out of date), `mockup/` (mock report generator), `regen/` (data regeneration on a temporary builder host), `treehash.py`, `rotate_keys.py`, `purge_keys.py`, `tpproof.sh` |
+| `skills/`, `AGENTS.md` | skills for coding agents (deploy, operate, results, develop) and the agent guide |
+| `tools/` | `check_all.sh` (every check), `run_status.py` (one-line status of a campaign or of a run's units), `workloads_appendix.py` (generates Appendix A in [docs/workloads.md](docs/workloads.md) and Appendices B and C in [docs/workloads-appendix.md](docs/workloads-appendix.md); `--check` fails when they are out of date), `mockup/` (mock report generator), `regen/` (data regeneration on a temporary builder host), `treehash.py`, `rotate_keys.py`, `purge_keys.py`, `tpproof.sh` |
 
 ## Quick start (three commands)
 
@@ -108,6 +109,14 @@ then add the other entries, and check that this host is allowlisted when its add
 `deploy/mc.sh` opens the same dashboard through an SSH tunnel to the controller's loopback, where its controls write
 to the engine's local inbox. Template: `infra/mission-control/template.yaml`; app: `mission-control/`; decisions
 D-64 to D-67 and D-74.
+
+## Using with coding agents
+
+[AGENTS.md](AGENTS.md) is the entry point for LLM-based coding agents: what the repository is, the skills under
+`skills/` (`obench-run`, `obench-operate`, `obench-results`, `obench-develop`, in the Agent Skills layout) and when to
+load each, and the rules every agent follows (no stack left running, credentials only from the operator's profile,
+heavy work off the operator machine, no environment identifiers in the repository). An agent watches a campaign with
+`tools/run_status.py` instead of polling: one call prints the state, and `--wait` returns when something needs a look.
 
 ## How to reproduce
 
