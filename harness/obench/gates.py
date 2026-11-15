@@ -113,8 +113,8 @@ def g03(ad, man, run):
     return g("G-03", "fail" if bad else "pass", ("identity differs: " + ", ".join(bad)) if bad else "", ev)
 
 
-def _requests(ad):
-    return read_requests(os.path.join(ad, "requests.parquet"))
+def _requests(ad, columns=None):
+    return read_requests(os.path.join(ad, "requests.parquet"), columns)   # Only what a gate reads
 
 
 def scored_steps(res: dict) -> set:
@@ -233,7 +233,8 @@ def g06(ad, man, run):
         return None
     res = read_json(os.path.join(ad, "result.json"), {}) or {}
     lim = float(res.get("lateness_limit_ms", 5.0))
-    reqs = [r for r in _requests(ad) if r["t_sched_ns"] is not None and r["purpose"] != "warmup"]
+    reqs = [r for r in _requests(ad, ["step", "purpose", "stream", "t_sched_ns", "t_start_ns"])
+            if r["t_sched_ns"] is not None and r["purpose"] != "warmup"]
     upto = scored_steps(res)
     # H-35: requests that one stream schedules at the same time (all panels of a dashboard refresh) are one burst;
     # one driver process sends them one after another, so the burst's later sends trail its first by the process's
@@ -317,7 +318,7 @@ def g06(ad, man, run):
 
 def g07(ad, man, run):
     typ = man.get("type")
-    reqs = _requests(ad)
+    reqs = _requests(ad, ["step", "purpose", "status"])
     if not reqs:
         return None
     rej = sum(1 for r in reqs if r["status"] == "rejected")

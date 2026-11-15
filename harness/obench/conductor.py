@@ -273,6 +273,8 @@ class Conductor:
             if th is not None:
                 self.settle_watchers.append(th)
         gl = gates_mod.evaluate(ad, man, self.run.state())
+        from . import memtrim
+        memtrim.release()                 # The gates' and the unit's records are returned to the OS
         write_json(os.path.join(ad, "gates.json"), gl)
         blocking = gates_mod.blocking_failures(gl)
         rs = result.get("status")

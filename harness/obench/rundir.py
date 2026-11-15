@@ -276,10 +276,10 @@ class Requests:
         return path
 
 
-def read_requests(path: str) -> list:
+def read_requests(path: str, columns: list | None = None) -> list:
     if not os.path.exists(path):
         return []
-    return pq.read_table(path).to_pylist()
+    return pq.read_table(path, columns=columns).to_pylist()
 
 
 NOFILE_TARGET = 65536
