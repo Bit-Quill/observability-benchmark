@@ -11,7 +11,9 @@ function of result.json. Every sweep, probe, sweep-with-ingest, hold and peak un
 attempt) is judged; a hold inherits the re-derived verdict of its source sweep (same round and system, from any of
 the given runs, given in run order: main plan first, post-plans after). The overlay records, per unit, the engine's
 verdict and status beside the re-derived ones; a reader shows the re-derived status labelled "re-derived (H-30)"
-and keeps the engine's beside it. Prints a summary as JSON."""
+and keeps the engine's beside it. D-108: the step above the knee is checked for a driver stall per process when the
+attempt's request records name their process (archives without them are judged as before, and a unit that is not
+saturated says so), and a step the sweep ran again is judged from its rerun. Prints a summary as JSON."""
 from __future__ import annotations
 
 import argparse
@@ -37,6 +39,34 @@ def _rj(p):
 
 
 PAUSE_LABEL = "not measured: the ramp stopped on a driver pause (D-91)"
+NO_PROCS = "no per-process driver records (written before D-108)"
+
+
+def _stall_check(ad, sw, step, cache) -> str | None:
+    """D-108 for the step above of one sweep part: the records of that step that carry no stall check get one from
+    the attempt's request records when those name their driver process. -> what was checked: "per process" (the
+    step records now carry the result), NO_PROCS (judged as before), or None (nothing to check: the step records
+    already carry it, several samples, or no request records)."""
+    recs = [x for x in sw.get("steps") or [] if x.get("step") == step and not x.get("superseded")]
+    if not recs or all(x.get("stall_check") for x in recs):
+        return None
+    rp = os.path.join(ad or "", "requests.parquet")
+    if not os.path.exists(rp):
+        return None
+    from . import driver_pause
+    if "procs" not in cache:
+        cache["procs"] = driver_pause.has_procs(rp)
+    if not cache["procs"]:
+        return NO_PROCS
+    if len(recs) != 1:
+        return None
+    rows = driver_pause.read_rows(rp, {step})
+    chk, stall = driver_pause.step_stall(rows, recs[0])
+    recs[0]["stall_check"] = chk
+    if stall:
+        recs[0]["driver_stall"] = stall
+    return "per process"
+
 
 
 def _units(run_dir):
@@ -63,6 +93,7 @@ def _judge(test_type, res, system, sources, ad=None):
     from the stopping step's request records (ad: the attempt folder)."""
     r = copy.deepcopy(res)
     notes = []
+    cache = {}
     lim = float(r.get("lateness_limit_ms", 5.0))
     for name, sw in list(saturation._parts(r)):
         if test_type == "hold" and name.startswith("hold ") and not sw.get("skipped"):
@@ -76,12 +107,26 @@ def _judge(test_type, res, system, sources, ad=None):
         me = float(sw.get("max_error_rate") or r.get("max_error_rate") or 0.001)
         rs = sw.get("saturation_reading_step") or ((sw.get("reading") or {}).get("best") or {}).get("step")
         sat = saturation.verdict(sw["steps"], rs, slo, me, lim)
+        chk = _stall_check(ad, sw, sat.get("step_above"), cache) if ad and sat.get("step_above") else None
+        if chk == "per process":
+            sat = saturation.verdict(sw["steps"], rs, slo, me, lim)
+        if chk:
+            sw["stall_check"] = chk
+        for x in sw["steps"]:
+            if x.get("rerun_of") and not x.get("repeat"):
+                notes.append("%s: step %s was run again as %s (D-108: %s); judged from the rerun" % (
+                    name or "sweep", x["rerun_of"], x["step"], x.get("rerun_reason")))
         inh = sw.get("saturation_inherit")
         if not sat["saturated"] and sat.get("step_above") is None and isinstance(inh, dict) and inh.get("saturated"):
             sat = dict(inh, label=inh.get("label", "") + " (from the source sweep)", inherited=True)
         if not sat["saturated"] and sat.get("step_above") is None and isinstance(sw.get("peak"), dict):
             sat = saturation.peak_verdict(sw, rs, lim) or sat
         sat = saturation.hold_window_verdict(sw, sat, lim)
+        if chk == NO_PROCS and not sat.get("saturated"):
+            notes.append("%s: %s; the step above %s is judged as before, without the per-process stall check" % (
+                name or "sweep", NO_PROCS, sat.get("step_above")))
+        if str(sat.get("label") or "").startswith("not measured: driver stall"):
+            notes.append("%s: %s" % (name or "sweep", sat["label"]))
         if ad:
             from . import overload_first
             sat = overload_first.apply(ad, sw, sat, slo, me, lim, saturation.CLIENT_CPU_LIMIT)
@@ -167,6 +212,8 @@ def rederive(run_dirs: list) -> dict:
                    "reading_step": sat_new.get("reading_step"),
                    "knee_rps": (new.get("reading") or {}).get("max_rate_at_slo"),
                    "slo_p99_ms": new.get("slo_p99_ms"), "notes": notes,
+                   "stall_check": sorted({p["stall_check"] for _, p in saturation._parts(new)
+                                          if isinstance(p, dict) and p.get("stall_check")}),
                    "changed": new_status != status or old_fail != new_fail}
             if man["type"] == "hold":
                 rec["holds"], hr = _holds(res, new)
@@ -179,6 +226,9 @@ def rederive(run_dirs: list) -> dict:
                                        if isinstance(p, dict) and p.get("driver_pause")}
             elif any(isinstance(p, dict) and p.get("overload_first") for _, p in saturation._parts(new)):
                 rec["rules"] = ["D-107"]
+            elif any(isinstance(p, dict) and ((p.get("saturation") or {}).get("rule") == "D-108" or any(
+                    x.get("rerun_of") for x in p.get("steps") or [])) for _, p in saturation._parts(new)):
+                rec["rules"] = ["D-108"]
             else:
                 rec["rules"] = ["H-30"]
             rec["tag"] = "re-derived (%s)" % ", ".join(rec["rules"])

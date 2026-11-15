@@ -123,9 +123,11 @@ def scored_steps(res: dict) -> set:
     queueing they cause in the client is part of the reading, not a fault of the run."""
     order = res.get("step_order") or []
     best = ((res.get("reading") or {}).get("best") or {}).get("step")
+    # D-108: a first attempt replaced by its rerun is not part of the reading, so its client health decides nothing
+    gone = {n for n, st in _step_records(res).items() if st.get("superseded")}
     if best in order:
-        return set(order[: order.index(best) + 1])
-    return set(order[:1])
+        return set(order[: order.index(best) + 1]) - gone
+    return set(order[:1]) - gone
 
 
 def _step_records(res: dict) -> dict:

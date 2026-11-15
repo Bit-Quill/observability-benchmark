@@ -333,8 +333,18 @@ def sweep_view(result, gates=None, manifest=None, unit_error=None) -> dict | Non
         out["last_step"] = {"label": s.get("step"), "offered_rps": s.get("offered_rps"),
                             "achieved_rps": s.get("achieved_rps"), "p99_ms": s.get("p99_ms"),
                             "error_rate": s.get("error_rate"), "inflight_cap_full": s.get("inflight_cap_full"),
-                            "search": s.get("search"), "repeat": s.get("repeat")}
+                            "search": s.get("search"), "repeat": s.get("repeat"), "rerun_of": s.get("rerun_of"),
+                            "driver_stall": bool(s.get("driver_stall"))}
         out["steps_run"] = len(steps)
+        # D-108: the steps run again (attempt 1 replaced by attempt 2) and the steps not measured (a driver stall)
+        rr = [{"step": x.get("rerun_of"), "rerun_step": x.get("step"), "reason": redact_text(str(
+            x.get("rerun_reason") or ""))[:300]} for x in steps if x.get("rerun_of") and not x.get("repeat")]
+        if rr:
+            out["reruns"] = rr
+        ns = [{"step": x.get("step"), "stall": redact_text(", ".join(str(p) for p in (x.get("driver_stall") or {}).get(
+            "processes") or []))[:200]} for x in steps if x.get("driver_stall")]
+        if ns:
+            out["not_measured"] = ns
     else:
         g6 = next((g for g in gates or [] if isinstance(g, dict) and g.get("gate") == "G-06"), None)
         lag = ((g6 or {}).get("values") or {}).get("lag_p99_ms")

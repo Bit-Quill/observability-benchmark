@@ -344,7 +344,8 @@ def _peak_start(r: dict, p: dict) -> tuple:
             sr.get("first_saturated_step"))
     slo = float(r.get("slo_p99_ms") or p.get("slo_p99_ms", 1000))
     me = float(r.get("max_error_rate") or p.get("max_error_rate", 0.001))
-    base = sorted((s for s in r.get("steps") or [] if not s.get("repeat")), key=lambda s: s.get("offered_rps") or 0)
+    base = sorted((s for s in r.get("steps") or [] if not s.get("repeat") and not s.get("superseded")),
+                  key=lambda s: s.get("offered_rps") or 0)
     from .load import step_saturation
     sat = next((s for s in base if step_saturation(s, slo, me, float(p.get("lateness_ms", 5)))[0]), None)
     if sat is not None:

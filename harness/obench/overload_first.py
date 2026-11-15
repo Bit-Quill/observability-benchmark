@@ -13,6 +13,9 @@ on schedule in that window and in the window before it (lag p99 under the latene
 due time to the send, so the wait for an in-flight slot is included), the system broke the limit first and the step
 counts as saturated by the system. A client whose CPU reached the client limit stays a client limit, as does a step
 whose lag came first. A step run several times (knee repeats) is judged per sample; most samples must show it.
+D-108: a step above that is not measured because a driver process stalled is judged the same way, with one more
+condition: every stall began after the end of the window in which the system broke the limit (a stall that follows
+the overload, like the lag, does not explain it). It applies to a step with one sample only.
 """
 from __future__ import annotations
 
@@ -80,10 +83,11 @@ def judge(attempt_dir: str, sat: dict, steps: list, slo_ms: float, max_err: floa
           client_cpu_limit: float, rows: list | None = None) -> dict | None:
     """D-107 record for a sweep whose verdict is a client limit at a step above the knee that broke a system limit,
     when the system broke the limit first in most samples of that step; else None."""
-    if sat.get("label") != CLIENT_LIMIT_LABEL or not sat.get("step_above") or \
+    stall = sat.get("driver_stall")
+    if not (sat.get("label") == CLIENT_LIMIT_LABEL or stall) or not sat.get("step_above") or \
             sat.get("stop_reason") in (None, "", "none"):
         return None
-    recs = [s for s in steps if s.get("step") == sat["step_above"]]
+    recs = [s for s in steps if s.get("step") == sat["step_above"] and not s.get("superseded")]
     if not recs or any((s.get("client_cpu_pct") or 0) >= client_cpu_limit for s in recs):
         return None
     if rows is None:
@@ -98,6 +102,13 @@ def judge(attempt_dir: str, sat: dict, steps: list, slo_ms: float, max_err: floa
     if len(ss) != len(recs):
         return None
     judged = [first_break(s, slo_ms, max_err, lateness_ms) for s in ss]
+    if stall:
+        # D-108: the system broke the limit, with the client on schedule, before any driver process stalled
+        if len(judged) != 1 or not judged[0]["on_schedule"] or any(
+                (w.get("start_s") or 0) < judged[0]["window_s"][1] for w in stall.get("windows") or [{}]):
+            return None
+        return {"rule": RULE, "step": sat["step_above"], "window_s": WINDOW_S, "lateness_ms": lateness_ms,
+                "samples": judged, "stall_after_break": True}
     if sum(1 for j in judged if j["on_schedule"]) * 2 <= len(judged):
         return None
     return {"rule": RULE, "step": sat["step_above"], "window_s": WINDOW_S, "lateness_ms": lateness_ms,
@@ -111,8 +122,10 @@ def apply(attempt_dir: str, sw: dict, sat: dict, slo_ms: float, max_err: float, 
     if rec is None:
         return sat
     first = next(j for j in rec["samples"] if j["on_schedule"])
+    later = "a driver stall that began later (D-108)" if rec.get("stall_after_break") else "the step's later " \
+        "client lag"
     return dict(sat, saturated=True, rule=RULE, engine_label=sat["label"], overload_first=rec,
                 label="saturated: %s (the system broke the %s at %s-%s s of the step above with the client on "
-                      "schedule, lag p99 %.2f ms; the step's later client lag came from the overload, D-107)" % (
+                      "schedule, lag p99 %.2f ms; %s came from the overload, D-107)" % (
                           sat["stop_reason"], "SLO" if first["broke"] == "slo" else "error limit",
-                          first["window_s"][0], first["window_s"][1], first["lag_p99_ms"]))
+                          first["window_s"][0], first["window_s"][1], first["lag_p99_ms"], later))
