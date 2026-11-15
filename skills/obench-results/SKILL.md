@@ -20,7 +20,8 @@ aws s3 ls s3://<data-bucket>/runs/<stack-run>/conductor/<run>/report/ --profile 
 `done` means the engine archived the run, mirrored it to the central prefix, tore the stack down and verified it
 gone. For a smoke round also expect 53 units, none `failed` or `invalid`, and the 2 TC-SER-03 units `skipped`
 (`skills/obench-operate` section 4). Mission Control lists the round's report with its tier once the conductor has
-archived it.
+archived it. The hub keeps the campaign's dashboard documents and published reports after `down` (a past run in its
+picker, "ended ..., data frozen"); the run archives themselves go with the data bucket (section 3).
 
 ## 2. Where everything is
 
@@ -84,7 +85,10 @@ Renew the profile's credentials first: a describe call that fails is counted as 
     > down-<campaign-id>.log 2>&1; echo rc=$?; tail -n 5 down-<campaign-id>.log
 ```
 
-Success is `DOWN=ok verified empty` and `~/.obench/<campaign-id>/verify-empty.json` with empty `left` and `unknown`.
+`down` first publishes the campaign's final state into the Mission Control hub and removes the controller's allowlist
+entry (`[2/5]`, `deploy/mc-hub.sh detach`); if that fails it stops and keeps the controller, so run it again. It
+never deletes the hub. Success is `DOWN=ok verified empty` and `~/.obench/<campaign-id>/verify-empty.json` with
+empty `left` and `unknown`.
 On any other result read the log, fix the cause (often credentials) and run `down` again: it continues from what is
 left. Each CloudFormation delete waits up to 30 minutes. Do not delete the state directory before `DOWN=ok`; it holds
 the bindings and the controller key that `down` uses.
@@ -92,7 +96,7 @@ the bindings and the controller key that `down` uses.
 ## 6. Another round
 
 A new round after a finished job is a new environment: `deploy/up.sh` with a new `--campaign-id` and its own state
-directory (`--state`, default `~/.obench/<campaign-id>`), which gives a new controller, dashboard and build host. Pass
-`--app ~/.obench/<old-campaign-id>/build/app-dist.tgz` to reuse the dashboard app when `mission-control/` did not
-change (the old state directory keeps it after `down`). Results of different service-software builds or ClickHouse
+directory (`--state`, default `~/.obench/<campaign-id>`), which gives a new controller attached to the same hub
+dashboard, where the earlier round stays selectable as a past run. The hub reuses its own app; pass `--app <archive>`
+only to update it. Results of different service-software builds or ClickHouse
 releases are never pooled.

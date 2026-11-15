@@ -12,8 +12,8 @@ description: Change observability-benchmark code safely (harness, campaign engin
 | your checkout | `deploy/*.sh` | git |
 | controller `/opt/obench-campaign/src` | the campaign engine (`obench-campaign.service`); it ships this tree to the clients | `up` [3/7], or by hand (`skills/obench-operate` section 5) |
 | client A and B `~/obench` | conductor, drivers, loaders, report | the engine: `preparing`, a rerun when the engine's tree differs (`rerun_refresh_code`, default on), a post-plan with `params.post_plan_code: true`; the tree hash is checked on both clients |
-| controller `/opt/obench-mc/` | Mission Control publisher, truth check, tunnel server (copies of `harness/obench/mc/{publish,explain,truthcheck,tunnel_server}.py` and `harness/obench/campaign/status.py`) | `deploy/mc-up.sh` only |
-| dashboard bucket | the app built from `mission-control/` | `up` [5/7] or `deploy/mc-up.sh --app <archive>` |
+| controller `/opt/obench-mc/` | Mission Control publisher, truth check, tunnel server (copies of `harness/obench/mc/{publish,explain,truthcheck,tunnel_server}.py` and `harness/obench/campaign/status.py`) | `deploy/mc-hub.sh attach` (it runs `deploy/mc-up.sh`) |
+| dashboard bucket | the app built from `mission-control/` | `up` [5/7] (when it creates the hub) or `deploy/mc-hub.sh attach --app <archive>` |
 
 Before changing behaviour, read the section of [docs/design.md](../../docs/design.md) and the decisions in
 [docs/decisions.md](../../docs/decisions.md) that cover it; a change of method gets a new `D-xx` entry there.
@@ -73,11 +73,12 @@ backends and writes a full run folder and report.
 2. Harness or engine code: install the tree as the engine's code directory (`skills/obench-operate` section 5,
    "Install a code fix in the engine"), then `campaign rerun` for the affected units (installs the tree on both
    clients first, data kept) or `restart-<job>@<tag>` when the data must be loaded again.
-3. Publisher (`harness/obench/mc/`, `harness/obench/campaign/status.py`): rerun `deploy/mc-up.sh` from a checkout of
-   the new code with the arguments `up` used (shown in the `up` log at `[5/7]`) and `--app
-   ~/.obench/<campaign-id>/build/app-dist.tgz`.
+3. Publisher (`harness/obench/mc/`, `harness/obench/campaign/status.py`): rerun `deploy/mc-hub.sh attach` from a
+   checkout of the new code with the arguments `up` used (shown in the `up` log at `[5/7]`); the hub's own app is
+   reused. It cleans and republishes only that deployment's documents.
 4. Dashboard app (`mission-control/`): rebuild it on a temporary build host (`infra/mission-control/builder.sh up`,
    `infra/mission-control/build.sh`, `infra/mission-control/builder.sh down`, with the arguments `up` logs at `[5/7]`),
-   then `deploy/mc-up.sh --app <new archive>`.
+   then `deploy/mc-hub.sh attach ... --app <new archive>` (one controller is enough: the app is shared). Its tests:
+   `npm test` in `mission-control/`.
 5. Check the result: the `ready` or `rerun_started` event names the new code hash; `run_status.py units` shows the
    new attempts; the truth check stays ok.

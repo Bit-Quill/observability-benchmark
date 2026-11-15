@@ -55,13 +55,14 @@ flowchart TB
         ENG["<b>Campaign engine</b><br/>obench-campaign.service · systemd<br/>job state machines · ETAs · audit log"]
         PUB["<b>Publisher + truth check</b><br/>status JSON · engine vs dashboard"]
       end
-      subgraph MCG["Mission Control · one CloudFormation stack per campaign"]
+      subgraph MCG["Mission Control hub · one CloudFormation stack per account and region (D-109)"]
         direction TB
         API["<b>API Gateway REST · regional</b><br/>resource policy: allowed source IPs<br/>throttled per stage"]
         AUTH["<b>Lambda authorizer</b><br/>HTTP Basic"]
         READ["<b>Lambda · read API</b><br/>serves app + published JSON"]
+        IDX["<b>Lambda · campaign index</b><br/>merges every deployment's index file"]
         CMD["<b>Lambda · commands</b><br/>CSRF token · allowlisted actions<br/>off unless enabled"]
-        MCB[("<b>S3 · Mission Control bucket</b><br/>app · published/ · commands/")]
+        MCB[("<b>S3 · Mission Control bucket</b><br/>app · data/ per campaign key · data/index/ · commands/")]
         SECM["<b>Secrets Manager</b><br/>dashboard password · CSRF key"]
       end
       DBA[("<b>S3 · data bucket A</b><br/>datasets/ · samples/ · artifacts/ · runs/")]
@@ -79,8 +80,10 @@ flowchart TB
   API --> AUTH
   AUTH -.-> SECM
   API --> READ
+  API --> IDX
   API --> CMD
   READ --> MCB
+  IDX --> MCB
   CMD -- "queue command" --> MCB
   CMD -.-> SECM
   CLI -- "SSH 22 · operator /32" --> CTL
@@ -105,7 +108,7 @@ flowchart TB
   classDef stack fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px,color:#1b1f24
   class BR,CLI op
   class CTL,ENG,PUB ctl
-  class API,AUTH,READ,CMD mc
+  class API,AUTH,READ,IDX,CMD mc
   class MCB,DBA,DBB s3
   class SECM,XR sec
   class STA,STB stack
@@ -358,7 +361,7 @@ sequenceDiagram
 
   opt run control, when enabled
     U->>MC: action with CSRF token, after confirming
-    MC->>MB: queue commands/<campaign>/<command>
+    MC->>MB: queue commands/<key>/<command> (key = <deployment>-<campaign>)
     E->>MB: read new commands
     Note right of E: allowlist and state check,<br/>then apply and write the audit log
   end
@@ -379,12 +382,16 @@ sequenceDiagram
   Note over E,MB: A mismatch, a failed report, a stale status or<br/>a job with no unit data raises an alert
 ```
 
+- **One dashboard for every deployment.** Each controller's publisher writes its campaigns under their keys
+  `<deployment>-<campaign>` and its own index file; the index function merges the files, so past runs (their
+  deployment torn down, documents frozen) and current runs are picked in the same app.
 - **The dashboard never talks to a stack.** It reads only what the publisher wrote to its bucket. Each panel shows the
   time its data is from, and anything older than two polls is marked stale.
 - **Access:**
   - the API's resource policy admits only listed source addresses;
   - every request needs the dashboard password;
-  - run controls are off unless the stack is deployed with them turned on;
+  - run controls are off unless the stack is deployed with them turned on, and refused for a campaign whose engine
+    does not read its `commands/<key>/` prefix or that ended;
   - the commands function can write only under `commands/`, and the engine accepts only actions from its fixed
     list.
 - **Without the dashboard:** the same page opens over an SSH tunnel to the controller.

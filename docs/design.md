@@ -242,6 +242,10 @@ A read-only web dashboard of every campaign the controller runs, with optional r
   basis.
 - **Reports.** The full report of every finished run (the merged report per tier, and each test group's report) is
   copied with account identifiers removed and shown in a sandboxed frame; the newest 5 runs per campaign are kept.
+- **Hub (D-109).** One Mission Control per account and region. Each deployment's publisher writes its campaigns under
+  `data/<deployment>-<campaign>/` and its own index file `data/index/<deployment>.json`; the index function merges
+  the files (collisions refused, stale files marked) and the picker shows current runs, then past runs. A
+  deployment's teardown publishes once more with its campaigns ended and leaves their documents in the hub.
   A run counts as complete only when its report is published and readable through the gate.
 - **Failures.** `failures.json` per campaign holds one record per unit attempt that did not end `done` (failed,
   invalid, error, stopped, unknown), in the current conductor runs and in the runs they superseded (aborted

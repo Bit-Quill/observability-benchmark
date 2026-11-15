@@ -63,10 +63,12 @@ against its manifest, then against the pin in the spec), Mission Control (sectio
 that reads the engine status without the dashboard. With `--no-start` it stops after Mission Control.
 
 `account-add` creates, in the extra account, a private data bucket and a role that only the controller's role may
-assume, and adds the account to the bindings; the spec's jobs can then place stacks there. `down` stops the engine
-and the publisher, tears down and verifies every stack the engine deployed, removes Mission Control, the controller
-and the base stack, then checks that every resource named for the campaign answers not-found in every account
-(`DOWN=ok verified empty`; the report is `verify-empty.json` in the state directory). All three scripts can be run
+assume, and adds the account to the bindings; the spec's jobs can then place stacks there. `down` stops the engine,
+tears down and verifies every stack the engine deployed, detaches the controller from the Mission Control hub (a
+final publish marks its campaigns ended and keeps their documents in the hub; the publisher stops; the controller's
+allowlist entry is removed and the denial proven from it) or deletes a per-deployment Mission Control stack, removes
+the controller and the base stack, then checks that every resource named for the campaign answers not-found in every
+account (`DOWN=ok verified empty`; the report is `verify-empty.json` in the state directory). All three scripts can be run
 again: they continue from what exists. Pass every `--account-profile` again to `down`.
 
 **TTL.** `--ttl` (default: now + 2 days) is the `TTL` tag of everything `up` creates, the dashboard stack's `Ttl`, and
@@ -314,10 +316,30 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
 
 ### 6.4 Mission Control
 
-- **Access.** The URL from `up`. Two checks apply: the source address must be in the allowlist (`AllowedCidrs`, IPv4
+- **The hub (D-109).** One stack per account and region, `obench-mc-hub`, that every deployment feeds, so one URL
+  shows every run, past and current. `up` creates it when it is missing (building the app) and otherwise attaches
+  the new controller with `deploy/mc-hub.sh attach`; the hub keeps its app, TTL (180 days when created) and controls
+  setting. Each campaign is published under `<deployment>-<campaign>`; the picker lists current runs, then past runs
+  newest first. `down` detaches the controller (`mc-hub.sh detach`): a last publish marks its campaigns ended and
+  leaves their documents and reports frozen in the hub. Other commands, each with `--profile P`:
+  `mc-hub.sh status` (URL, allowlist, every deployment's index), `mc-hub.sh backfill --deployment <id> --ssh-key K
+  --ssh-host ubuntu@<controller> --known-hosts F --bindings-remote /opt/obench-campaign/bindings.yaml
+  --python-remote /opt/obench-campaign/venv/bin/python [--final]` (one publish from an existing controller, nothing
+  installed or changed there), `mc-hub.sh attach` with the same options (switch an existing controller's publisher
+  to the hub; the engine is not touched), `mc-hub.sh forget --deployment <id> --confirm <id>` (delete an ended
+  deployment's documents, needed to reuse its id) and `mc-hub.sh down --confirm obench-mc-hub` (delete the hub and
+  every past run in it; refused while a deployment that has not ended feeds it). `up --mc own` deploys a stack for
+  one deployment instead (`obench-mc-<id>`, deleted by `down`).
+- **Access.** The URL from `up` (with `#c=<deployment>-<campaign>`). Two checks apply: the source address must be in the allowlist (`AllowedCidrs`, IPv4
   /24 to /32, no default; other addresses get 403) and HTTP Basic credentials (user from `up`, password from the
   printed `aws secretsmanager get-secret-value ...` command, run by you).
-- **Allowlist.** `deploy/mc-allow.sh --campaign-id <id> --cidrs-file <file> --ssh-key <state>/keys/obench-<id>-ctl.pem
+- **Hub allowlist.** `deploy/mc-hub.sh allow --add <cidr> [--remove <cidr>] --ssh-key K --ssh-host ubuntu@<any
+  attached controller> --known-hosts F` changes the operator entries; controllers are added and removed by
+  `attach` and `detach`. The kept list, with each entry's kind, is `admin/allowlist.txt` in the hub bucket (read by
+  no Lambda), written after the checks passed. An addition is proven like `mc-allow.sh` below, keeping the other
+  controllers' entries during the deny check; a removal is proven from the removed controller
+  (`mission-control/verify.sh revoked`: 403 with and without credentials). `detach` refuses to empty the list.
+- **Allowlist (a per-deployment stack).** `deploy/mc-allow.sh --campaign-id <id> --cidrs-file <file> --ssh-key <state>/keys/obench-<id>-ctl.pem
   --ssh-host ubuntu@<controller> --known-hosts <state>/known_hosts --profile P` (one CIDR per line, `#` comments)
   replaces the list, redeploys the API stage and runs the deny checks again, every 15 s for up to about 3 minutes
   while the policy change takes effect; it fails loudly when a denial still does not hold.
@@ -331,8 +353,11 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   adds it). The deny check can be repeated
   later from any address outside the list. Every other stack parameter keeps its value (`UsePreviousValue`), `ControlsEnabled` included; a test
   checks that the update names every template parameter.
-- **Run controls.** Off by default; `up --controls true` (or `deploy/mc-up.sh ... --controls true`) sets
-  `ControlsEnabled=true`. The controls are start, hold, release, stop, restart, run one test (quick jobs only),
+- **Run controls.** Off by default; `up --controls true` writes the engine's `commands_s3` (the hub's
+  `commands/<deployment>-<campaign>/`) and, when it creates the hub, sets `ControlsEnabled=true` (an existing hub
+  keeps its setting: `mc-hub.sh attach ... --controls true` changes it). The publisher keeps
+  `data/<key>/controls.json` while the engine reads that prefix; the commands function refuses (409) a campaign
+  without it, so an ended campaign, or one whose engine does not read the hub, shows "controls off". The controls are start, hold, release, stop, restart, run one test (quick jobs only),
   lease, unlease and teardown (the job id typed again). The engine validates every command again and records it in
   the audit log, which the dashboard shows. `mission-control/verify-controls.sh` checks the commands endpoint.
 - **What it shows.** Progress and ETA with its basis, a timeline per job, a test x run matrix with a panel per unit
