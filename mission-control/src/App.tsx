@@ -13,6 +13,7 @@ import { columns, Matrix } from "./views/Matrix";
 import { defaultRep, ReportView, RepSel } from "./views/Report";
 import { AuditView, CommandStates, ControlButtons, LeaseButton, useControls } from "./views/Controls";
 import { QuickNotes } from "./views/QuickNotes";
+import { campaignLabel, controlsOff, orderCampaigns } from "./campaigns";
 
 applyDensity(Density.Compact);
 
@@ -28,8 +29,24 @@ export function progressOf(j: Doc): number {
   return 0;
 }
 
+// The campaign picker (D-109): one dashboard for every run of the account. Current runs first, then past runs (their
+// deployment was torn down, the data is frozen) newest first; the choice is kept in the URL hash.
+function Picker({ index, cid }: { index: Doc | null; cid: string | null }) {
+  const rows: Doc[] = index?.campaigns || [];
+  const { current, past } = orderCampaigns(rows);
+  const opt = (x: Doc) => <option key={x.id} value={x.id}>{campaignLabel(x, van)}</option>;
+  return (
+    <select className="csel" value={cid || ""} onChange={(e) => setCampaignInUrl(e.target.value)} title="campaign (kept in the URL)">
+      {current.length > 0 && <optgroup label="Current">{current.map(opt)}</optgroup>}
+      {past.length > 0 && <optgroup label="Past (ended, data frozen)">{past.map(opt)}</optgroup>}
+    </select>
+  );
+}
+
 function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; index: Doc | null; cid: string | null; running: string }) {
-  if (!c) return <div className="strip">Loading{cid ? " " + cid : ""}</div>;
+  const row: Doc | undefined = (index?.campaigns || []).find((x: Doc) => x.id === cid);
+  const many = (index?.campaigns || []).length > 1;
+  if (!c) return <div className="strip">{many && <Picker index={index} cid={cid} />}Loading{cid ? " " + cid : ""}</div>;
   const jobs: Doc[] = c.jobs || [];
   const w = jobs.map((j) => ({ id: j.id, w: Number(j.estimate_h) || 1, p: progressOf(j) }));
   const tw = w.reduce((a, x) => a + x.w, 0) || 1;
@@ -50,11 +67,9 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
   const alerts: Doc[] = c.alerts || [];
   return (
     <div className="strip">
-      {(index?.campaigns || []).length > 1 ? (
-        <select className="csel" value={cid || ""} onChange={(e) => setCampaignInUrl(e.target.value)} title="campaign (kept in the URL)">
-          {(index!.campaigns as Doc[]).map((x) => <option key={x.id} value={x.id}>{x.id}{x.running ? ` (${x.running} running)` : ""}</option>)}
-        </select>
-      ) : <span><b>{c.campaign}</b></span>}
+      {many ? <Picker index={index} cid={cid} /> : <span><b>{c.campaign}</b>{row?.deployment ? <span className="k"> {row.deployment}</span> : null}</span>}
+      {row?.status === "ended" && <span className="warn" title="the deployment was torn down; the documents and reports are kept as they were at its end">ended {van(row.ended_at)}, data frozen</span>}
+      {row?.stale && row.status !== "ended" && <span className="warn" title="its publisher has not written the campaign list for 15 minutes">no update since {van(row.generated)}</span>}
       {running && <span><span className="k">quick</span><b>{running}</b></span>}
       <Popover triggerType="text" size="large" header="Overall progress" content={<div className="mono">
         {"progress = sum(estimate_h x fraction done) / sum(estimate_h)\nfraction done = units done / units (running), 1 (done), 0 (not started)\n\n"}
@@ -246,10 +261,17 @@ function History({ camp, cols, explain, results, sel, onPick }: { camp: Doc | nu
   );
 }
 
-function Leases({ index, ctl }: { index: Doc | null; ctl: ReturnType<typeof useControls> }) {
-  const ls: Doc[] = index?.leases || [];
+// Stack leases of the selected campaign's deployment (in a hub every deployment lists its own).
+function Leases({ index, cid, ctl }: { index: Doc | null; cid: string | null; ctl: ReturnType<typeof useControls> }) {
+  const rows: Doc[] = index?.campaigns || [];
+  const dep = rows.find((x) => x.id === cid)?.deployment;
+  const ls: Doc[] = (index?.leases || []).filter((l: Doc) => !l.deployment || l.deployment === dep);
   if (!ls.length) return null;
-  return <div className="k leases">stack leases: {ls.map((l, i) => <span key={i} title={utc(l.since)}>{l.stack} held by <b>{l.leased_to}</b> since {van(l.since)} <LeaseButton stack={l.stack} campaign={l.leased_to} leased ctl={ctl} /></span>)}</div>;
+  return <div className="k leases">stack leases: {ls.map((l, i) => {
+    const key = l.leased_to_key || l.leased_to;
+    const off = controlsOff(rows.find((x) => x.id === key), ctl.tunnel);
+    return <span key={i} title={utc(l.since)}>{l.stack} held by <b>{l.leased_to}</b> since {van(l.since)} {!off && <LeaseButton stack={l.stack} campaign={key} label={l.leased_to} leased ctl={ctl} />}</span>;
+  })}</div>;
 }
 
 export default function App() {
@@ -261,6 +283,7 @@ export default function App() {
     return () => window.removeEventListener("hashchange", f);
   }, []);
   const cid = urlC || index.data?.default || null;
+  const row: Doc | undefined = (index.data?.campaigns || []).find((x: Doc) => x.id === cid);
   // wait for the campaign list (or its failure) before fetching: every document lives under its campaign
   const ready = !!cid || !!index.error;
   const pre = cid ? `${cid}/` : "";
@@ -313,16 +336,16 @@ export default function App() {
       </SplitPanel>}
       content={
         <div className="mc">
-          <Strip c={camp.data} now={now} index={index.data} cid={cid} running={(cid || "").startsWith("quick") ? running : ""} />
+          <Strip c={camp.data} now={now} index={index.data} cid={cid} running={String(camp.data?.campaign || cid || "").startsWith("quick") ? running : ""} />
           <Health c={camp.data} />
           <ReportPhase c={camp.data} now={now} onOpen={(tier) => { const rs: Doc = camp.data?.report_status || {}; setRep({ run: rs.run, tier, group: null }); setView("report"); }} />
           <Running jobs={camp.data?.jobs || []} now={now} pollS={camp.data?.poll_s} onPick={pick} />
           <Recovering jobs={camp.data?.jobs || []} onPick={pick} />
           <Runs c={camp.data} runSel={runSel} setRunSel={setRunSel} onReport={(run) => { const d = defaultRep(camp.data); if (d) { setRep({ ...d, run: run || d.run }); setView("report"); } }} />
-          <Leases index={index.data} ctl={ctl} />
+          <Leases index={index.data} cid={cid} ctl={ctl} />
           {cid && <div className="ctlbar">
             <span className="k">controls</span>
-            {(camp.data?.jobs || []).map((j: Doc) => <span key={j.id} className="ctljob"><b>{j.id}</b> <ControlButtons j={j} cid={cid} ctl={ctl} plan={explain.data ? { tests: (j.parts || []).flatMap((p: Doc) => p.tests || []).filter((x: string, i: number, a: string[]) => a.indexOf(x) === i), tiers: [...new Set((j.parts || []).map((p: Doc) => p.tier))] } : null} /></span>)}
+            {(camp.data?.jobs || []).map((j: Doc) => <span key={j.id} className="ctljob"><b>{j.id}</b> <ControlButtons j={j} cid={cid} name={camp.data?.campaign || row?.campaign || cid} off={controlsOff(row, ctl.tunnel)} ctl={ctl} plan={explain.data ? { tests: (j.parts || []).flatMap((p: Doc) => p.tests || []).filter((x: string, i: number, a: string[]) => a.indexOf(x) === i), tiers: [...new Set((j.parts || []).map((p: Doc) => p.tier))] } : null} /></span>)}
             <CommandStates ctl={ctl} audit={audit.data} />
           </div>}
           {camp.error && !camp.data && <div className="bad">campaign data not available: {camp.error}</div>}
