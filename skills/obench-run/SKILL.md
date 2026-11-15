@@ -28,6 +28,7 @@ verifies it is gone. [docs/architecture.md](../../docs/architecture.md) has the 
 | Spec | Runs | Wall time (about) |
 |---|---|---|
 | `campaigns/smoke-v1.yaml` | one round of `plans/smoke-S.yaml` on tier S, 53 units, 1 smoke stack | 7 min `up`, 15 min stack deploy, 1 h 30 min round, 16 min archive and teardown |
+| `campaigns/full-s-v1.yaml` | the tier M campaign's jobs on tier S: three full rounds of `plans/full-S.yaml`, each with the throughput post-plan, then the reproduction round; 4 smoke stacks (needs 4 x 28 + 8 = 120 free vCPU to run them at once) | about 15 h per job; 30 h with the reproduction round after round 1 |
 | `campaigns/quick-fresh.yaml` | quick mode (D-73) on tiers XS and S, 2 smoke stacks; reports are functional checks only | 1.5 h |
 | `campaigns/quick-v1.yaml` | quick mode on stacks leased from another campaign on the same controller | 20 min |
 | `campaigns/headline-v1.yaml` | the scored tier M campaign (sweeps, rounds, tuning) on headline stacks | days |

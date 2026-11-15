@@ -37,7 +37,7 @@ it. The pilot recorded no performance numbers.
 | `queries/catalog/` | query catalog (YAML: `queries.yaml`, the 43 queries with their levels and use cases; `params.yaml`; `mixes.yaml`; `qlogs.sha256`, the G-18 pins) |
 | `queries/probe/` | pilot probe set with per-engine status |
 | `plans/` | test plans: `headline-T0.yaml` (full T0 round), `throughput.yaml` (its post-plan), `T1.yaml`, `T1-candidates.yaml`, `T1-trial.yaml` (tuning), `m-core-q.yaml` and its post-plans `m-core-q-d79.yaml`, `m-core-q-d80.yaml`, `m-core-q-peak.yaml`, `m-core-q-val12.yaml` (reduced tier M scope), `quick.yaml` (quick mode), `smoke-S.yaml` |
-| `campaigns/` | campaign specs: `headline-v1.yaml`, `quick-fresh.yaml`, `quick-v1.yaml`, `smoke-v1.yaml` |
+| `campaigns/` | campaign specs: `full-m-v1.yaml`, `full-s-v1.yaml`, `headline-v1.yaml`, `quick-fresh.yaml`, `quick-v1.yaml`, `smoke-v1.yaml` |
 | `generator/` | `obgen` data amplifier, its tests and the committed scrubbed seed tables (`generator/seed/v3/`) |
 | `schemas/` | ClickHouse DDL and OpenSearch index templates as validated |
 | `samples/` | XS sample data, S and M manifests, pools and checks; `samples/appendix/` inputs of the workloads appendix |
