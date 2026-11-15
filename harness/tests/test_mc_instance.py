@@ -41,13 +41,13 @@ def test_default_install_keeps_its_paths_and_the_tunnel(tmp_path):
 
 
 def test_extra_instance_gets_its_own_directory_and_units_and_no_tunnel(tmp_path):
-    r, log = _install(tmp_path, "fr834r4")
+    r, log = _install(tmp_path, "extra1")
     assert r.returncode == 0, r.stderr
-    assert "TEE /etc/systemd/system/obench-mc-publisher-fr834r4.service" in log
-    assert "TEE /etc/systemd/system/obench-mc-truth-fr834r4.service" in log
-    assert "TEE /etc/systemd/system/obench-mc-truth-fr834r4.timer" in log
-    assert "--out /opt/obench-mc-fr834r4/out" in log
-    assert "--out /opt/obench-mc-fr834r4/truth" in log
+    assert "TEE /etc/systemd/system/obench-mc-publisher-extra1.service" in log
+    assert "TEE /etc/systemd/system/obench-mc-truth-extra1.service" in log
+    assert "TEE /etc/systemd/system/obench-mc-truth-extra1.timer" in log
+    assert "--out /opt/obench-mc-extra1/out" in log
+    assert "--out /opt/obench-mc-extra1/truth" in log
     assert "obench-mc-tunnel.service" not in log
     # the controller's own publisher is never stopped or rewritten by an extra instance
     assert "stop obench-mc-publisher.service" not in log

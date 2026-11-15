@@ -41,14 +41,14 @@ if [ "$LOCK" = 1 ]; then
     npm install --no-audit --no-fund --save-exact --save-dev @types/react@18.3.12 @types/react-dom@18.3.1 \
     @vitejs/plugin-react@4.3.4 typescript@5.6.3 vite@5.4.11'
 fi
-$D -v ~/b/mission-control:/w -w /w "$NODE_IMAGE" sh -c 'npm ci --no-audit --no-fund && npm run build'
+$D -v ~/b/mission-control:/w -w /w "$NODE_IMAGE" sh -c 'npm ci --no-audit --no-fund && npm run build && npm test'
 echo "BUILD=ok"
 $D -v ~/b:/w -w /w "$PY_IMAGE" sh -c 'pip install -q --no-cache-dir cfn-lint==1.20.0 > /dev/null && PATH=/tmp/.local/bin:$PATH cfn-lint infra/mission-control/template.yaml'
 echo "CFNLINT=ok"
 # as root: a test runs a child interpreter with only PYTHONPATH set, which sees system site-packages, not a user site
 DR="sudo nice -n 19 docker run --rm -e HOME=/tmp -e PIP_DISABLE_PIP_VERSION_CHECK=1 -e PIP_ROOT_USER_ACTION=ignore -e PYTHONDONTWRITEBYTECODE=1"
 $DR -v ~/b:/w -w /w/harness "$PY_IMAGE" sh -c 'pip install -q --no-cache-dir pytest==8.3.4 PyYAML==6.0.2 boto3==1.35.99 numpy==2.1.3 pyarrow==18.1.0 requests==2.32.3 > /dev/null && \
-  python -m pytest -q -p no:cacheprovider tests/test_mc_publish.py tests/test_mc_lambdas.py tests/test_campaign_eta.py tests/test_mc_replay.py'
+  python -m pytest -q -p no:cacheprovider tests/test_mc_publish.py tests/test_mc_lambdas.py tests/test_campaign_eta.py tests/test_mc_replay.py tests/test_mc_hub_publish.py'
 echo "TESTS=ok"
 tar -czf ~/app-dist.tgz -C ~/b/mission-control/dist .
 R

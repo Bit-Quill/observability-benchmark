@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+// npm test: node --experimental-strip-types --test (no dependencies)
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { campaignLabel, controlsOff, orderCampaigns } from "./campaigns.ts";
+
+const rows = [
+  { id: "d2-smoke-v1", campaign: "smoke-v1", deployment: "d2", status: "ended", started_at: "2026-10-30T00:00:00Z", ended_at: "2026-11-01T00:00:00Z" },
+  { id: "d4-quick-v1", campaign: "quick-v1", deployment: "d4", status: "done", last_poll_at: "2026-11-14T00:00:00Z" },
+  { id: "d1-smoke-v1", campaign: "smoke-v1", deployment: "d1", status: "running", running: 1, last_poll_at: "2026-11-15T00:00:00Z", started_at: "2026-11-15T00:00:00Z" },
+  { id: "d3-full-s-v1", campaign: "full-s-v1", deployment: "d3", status: "ended", ended_at: "2026-11-10T00:00:00Z" },
+  { id: "d5-x", campaign: "x", deployment: "d5", status: "running", stale: true, last_poll_at: "2026-11-15T01:00:00Z" },
+];
+
+test("current runs first (live running first), then past runs newest first", () => {
+  const { current, past } = orderCampaigns(rows);
+  assert.deepEqual(current.map((r) => r.id), ["d1-smoke-v1", "d5-x", "d4-quick-v1"]);
+  assert.deepEqual(past.map((r) => r.id), ["d3-full-s-v1", "d2-smoke-v1"]);
+});
+
+test("each option names the campaign, deployment, status and dates", () => {
+  assert.equal(campaignLabel(rows[2]), "smoke-v1 · d1 · running (1 job) · since 2026-11-15");
+  assert.equal(campaignLabel(rows[0]), "smoke-v1 · d2 · ended · 2026-10-30 to 2026-11-01");
+  assert.equal(campaignLabel(rows[4]), "x · d5 · running · no update");
+  assert.equal(campaignLabel({ id: "c1", running: 2 }), "c1 · 2 running");     // a single controller's list
+});
+
+test("controls are off for ended runs and engines that do not read the hub", () => {
+  assert.match(controlsOff(rows[0], false) || "", /ended/);
+  assert.match(controlsOff({ status: "running", controls: false }, false) || "", /does not read/);
+  assert.equal(controlsOff({ status: "running", controls: true }, false), null);
+  assert.equal(controlsOff(rows[0], true), null);
+  assert.equal(controlsOff(undefined, false), null);
+});

@@ -821,6 +821,13 @@ class Publisher:
 
     MERGED_DIR = re.compile(r"^[A-Za-z0-9._-]{1,60}$")
     campaign_ids: tuple = ()      # every registered campaign id, set by MultiPublisher each cycle
+    key: str | None = None        # the campaign's key in the dashboard (hub: <deployment>-<campaign>), set by MultiPublisher
+    deployment: str | None = None  # the deployment the campaign belongs to (hub mode)
+    ended_at: str | None = None   # set by the final publish of a deployment that is torn down (D-109)
+
+    def url_id(self, camp) -> str:
+        """The campaign segment of the dashboard URLs (api/<id>/..., reports/<id>/...): its key in a hub, else its id."""
+        return str(self.key or camp.get("campaign") or "")
 
     def merged_dirs(self, camp, st) -> list:
         """Built merged report directories (www/reports/<dir>/index.html + campaign-report.json, in the controller's
@@ -894,7 +901,7 @@ class Publisher:
                                                   Body=txt.encode(), ContentType=ctype, CacheControl="no-store",
                                                   ServerSideEncryption="AES256")
                     self._hash["report:" + f] = h
-                ent[ext] = "reports/%s/%s" % (camp.get("campaign"), f)
+                ent[ext] = "reports/%s/%s" % (self.url_id(camp), f)
             if ent.get("html"):
                 ent["rounds"] = self.publish_round_reports(camp, x)
                 listing.append(ent)
@@ -902,7 +909,7 @@ class Publisher:
             for tier, r in (j.get("reports") or {}).items():
                 if (r or {}).get("file"):
                     listing.append({"dir": "%s %s" % (j["id"], tier), "built": j.get("ended"), "source": "engine",
-                                    "html": "reports/%s/%s" % (camp.get("campaign"), r["file"])})
+                                    "html": "reports/%s/%s" % (self.url_id(camp), r["file"])})
         camp["merged_reports"] = listing or None
         camp["merged_report"] = listing[0] if listing else None
         return errs
@@ -936,7 +943,7 @@ class Publisher:
                                               Body=txt.encode(), ContentType="text/html; charset=utf-8",
                                               CacheControl="no-store", ServerSideEncryption="AES256")
                 self._hash["report:" + f] = h
-            out.append("reports/%s/%s" % (camp.get("campaign"), f))
+            out.append("reports/%s/%s" % (self.url_id(camp), f))
         return out
 
     # ---------------------------------------------------------------- full run reports (report/ folder per group)
@@ -1409,7 +1416,7 @@ class Publisher:
         cp = self.etas(spec, st, jobs)
         truth = read_json(self.truth_path) if getattr(self, "truth_path", None) else None
         return scrub({
-            "truth": truth,
+            "truth": truth, "dashboard_id": self.key, "deployment": self.deployment, "ended_at": self.ended_at,
             "campaign": status.get("campaign") or st.get("campaign"), "engine_checked": status.get("checked"),
             "campaign_eta": cp, "poll_s": self.poll_s,
             "generated_at": status.get("generated_at") or status.get("checked"),
@@ -2704,35 +2711,181 @@ def read_registry(primary_bindings: str) -> dict:
     return {"campaigns": out, "leases": leases, "registry": reg is not None}
 
 
+# Hub mode (D-109): one Mission Control stack per account and region that every deployment's publisher feeds.
+DEPLOYMENT = re.compile(r"^[a-z0-9][a-z0-9-]{1,20}$")     # deploy/oneclick.py --campaign-id (the base stack's pattern)
+KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")             # the API's campaign segment (api/<key>/..., reports/<key>/...)
+INDEX_PREFIX = "data/index/"                               # one index file per deployment: data/index/<deployment>.json
+HALTED = ("halted", "rejected", "failed_deploy", "teardown_unverified")
+
+
+def campaign_key(deployment: str, cid: str) -> str:
+    """A campaign's key in the hub, unique in the account: <deployment>-<campaign id>. A key longer than 40 characters
+    keeps its first 33 and gets 6 hex digits of the whole one's SHA-256, so it stays valid for the API's campaign
+    segment and still starts with <deployment>-."""
+    k = "%s-%s" % (deployment, cid)
+    if len(k) > 40:
+        k = k[:33].rstrip("-") + "-" + hashlib.sha256(k.encode()).hexdigest()[:6]
+    if not KEY.match(k):
+        raise ValueError("not a valid campaign key: %r" % k)
+    return k
+
+
+def campaign_state(jobs, active=True, final=False) -> str:
+    """The status of a campaign in the index: ended (its deployment was torn down; the documents are frozen), running
+    (a job in a live phase, or an active engine with work left), done (every job done), halted (a job halted, or an
+    engine that stopped with work left)."""
+    if final:
+        return "ended"
+    ph = [str((j or {}).get("phase") or "") for j in jobs or []]
+    if any(x in Publisher.LIVE_PHASES for x in ph):
+        return "running"
+    if ph and all(x == "done" for x in ph):
+        return "done"
+    if any(x in HALTED for x in ph):
+        return "halted"
+    if active:
+        return "running"
+    return "done" if not ph else "halted"
+
+
+def _s3_json(s3, bucket, key):
+    """An S3 JSON object, or None when it does not exist."""
+    try:
+        return json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
+    except Exception as e:  # noqa: BLE001
+        if "NoSuchKey" in type(e).__name__ or "NoSuchKey" in str(e) or "Not Found" in str(e):
+            return None
+        raise
+
+
 class MultiPublisher:
     """One Publisher per registered campaign, each writing data/<campaign>/<doc>.json, plus data/campaigns.json:
-    the campaign list (the default is the most recently active one) and the stack leases."""
+    the campaign list (the default is the most recently active one) and the stack leases.
 
-    def __init__(self, bindings, bucket, out, explain_static=None):
+    Hub mode (`deployment` set, D-109): every campaign is published under its key <deployment>-<campaign>
+    (data/<key>/...), the campaign list goes to this deployment's own index file data/index/<deployment>.json (the
+    hub's index function merges every deployment's file), and this publisher writes nothing else in the bucket. A
+    key that another deployment's index already lists is not published (refused, reported in the cycle's errors).
+    `final` is the last publish of a deployment that is torn down: every campaign is marked ended and its run
+    controls are closed; the documents stay in the hub, frozen. data/<key>/controls.json exists while the campaign's
+    engine reads its commands from commands/<key>/ in this bucket (bindings `commands_s3`); the hub's commands
+    function refuses a campaign without it."""
+
+    OTHERS_EVERY_S = 600          # how often the other deployments' index files are read (key collisions)
+
+    def __init__(self, bindings, bucket, out, explain_static=None, deployment=None, final=False):
+        if deployment is not None and (not DEPLOYMENT.match(str(deployment)) or deployment == "hub"):
+            raise ValueError("bad deployment id %r (2 to 21 of a-z 0-9 -, not 'hub')" % deployment)
         self.bindings, self.bucket, self.explain_static = bindings, bucket, explain_static
+        self.deployment, self.final = deployment, bool(final)
         self.out = Path(out) if out else Path(yaml.safe_load(open(bindings))["home"]) / "mc" / "out"
         self.pubs = {}
-        self.index = Publisher(bindings, bucket, str(self.out), explain_static=None, prefix="data/")
+        self.index = Publisher(bindings, bucket, str(self.out), explain_static=None,
+                               prefix=INDEX_PREFIX if deployment else "data/")
+        self._others = (0.0, {})
+        self._closed = set()      # keys whose controls marker this process has removed
+        self._placeholder = set()  # hub keys published for the bindings' campaign before the engine registered one
+
+    def key(self, cid) -> str:
+        return campaign_key(self.deployment, cid) if self.deployment else cid
+
+    def engine_commands(self, c) -> str | None:
+        """`commands_s3` of the bindings file the campaign's engine reads: its own (an engine instance), else the
+        controller's."""
+        try:
+            root = yaml.safe_load(open(self.bindings)) or {}
+            ob = Publisher.own_bindings(c, root)
+            b = (yaml.safe_load(open(ob)) or {}) if ob else root
+        except (OSError, yaml.YAMLError):
+            return None
+        return b.get("commands_s3")
+
+    def claimed_elsewhere(self) -> dict:
+        """key -> deployment for every campaign another deployment's index file lists (read every 10 minutes)."""
+        if not (self.deployment and self.bucket):
+            return {}
+        t, have = self._others
+        if have is not None and time.time() - t < self.OTHERS_EVERY_S and t:
+            return have
+        s3, out = self.index.home_s3(), {}
+        for pg in s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=INDEX_PREFIX):
+            for o in pg.get("Contents", []):
+                dep = o["Key"][len(INDEX_PREFIX):]
+                if not dep.endswith(".json") or dep[:-5] == self.deployment:
+                    continue
+                doc = _s3_json(s3, self.bucket, o["Key"]) or {}
+                for r in doc.get("campaigns") or []:
+                    out[str(r.get("id"))] = dep[:-5]
+        self._others = (time.time(), out)
+        return out
+
+    def set_controls(self, p, key, open_):
+        """data/<key>/controls.json while the campaign's run controls are open, removed otherwise."""
+        if open_:
+            self._closed.discard(key)
+            p.put("controls", {"open": True, "commands": "commands/%s/" % key})
+            return
+        if key in self._closed:
+            return
+        (p.out / "controls.json").unlink(missing_ok=True)
+        p._hash.pop("controls", None)
+        p._hash.pop("raw:controls", None)
+        if self.bucket:
+            p.home_s3().delete_object(Bucket=self.bucket, Key="data/%s/controls.json" % key)
+        self._closed.add(key)
 
     def cycle(self):
         t0 = time.time()
         reg = read_registry(self.bindings)
-        res, rows = {}, []
+        res, rows, errors = {}, [], []
+        try:
+            others = self.claimed_elsewhere()
+        except Exception as e:  # noqa: BLE001  the other index files are checked again next cycle
+            others = self._others[1] or {}
+            errors.append("index files of other deployments: %s: %s" % (type(e).__name__, str(e)[:200]))
+        now = iso()
+        keys_now = set()
         for c in reg["campaigns"]:
-            p = self.pubs.get(c["id"])
-            stable = {k: v for k, v in c.items() if k not in ("last_poll_at", "active")}
+            try:
+                keys_now.add(self.key(c["id"]))
+            except ValueError:
+                pass
+        for k in sorted(self._placeholder - keys_now):
+            # before its engine first registers, a controller publishes its bindings' campaign id; once the
+            # registry names the real campaign, that placeholder's documents go (in the hub only its own prefix)
+            try:
+                self.drop_key(k)
+                self._placeholder.discard(k)
+            except Exception as e:  # noqa: BLE001  retried next cycle
+                errors.append("placeholder %s: %s: %s" % (k, type(e).__name__, str(e)[:200]))
+        for c in reg["campaigns"]:
+            try:
+                k = self.key(c["id"])
+            except ValueError as e:
+                errors.append(str(e))
+                continue
+            if k in others:
+                res[c["id"]] = {"errors": ["refused: key %s is listed by deployment %s" % (k, others[k])]}
+                errors.append("campaign %s not published: key %s is listed by deployment %s" % (c["id"], k, others[k]))
+                continue
+            p = self.pubs.get(k)
+            stable = {kk: v for kk, v in c.items() if kk not in ("last_poll_at", "active")}
             if p is not None and p.entry_key == stable:
                 p.entry = c                       # only the poll time or the active flag moved
             if p is None or p.entry_key != stable:
                 old = p
-                p = Publisher(self.bindings, self.bucket, str(self.out / c["id"]), explain_static=self.explain_static,
-                              entry=c, prefix="data/%s/" % c["id"])
+                p = Publisher(self.bindings, self.bucket, str(self.out / k), explain_static=self.explain_static,
+                              entry=c, prefix="data/%s/" % k)
                 if old is not None:          # keep the series and caches across registry updates
-                    for k in ("series", "domain", "hosts", "last_key", "results", "_totals", "_hash", "_explain_at",
-                              "_fails", "_unsent", "_explain_missing"):
-                        setattr(p, k, getattr(old, k))
+                    for kk in ("series", "domain", "hosts", "last_key", "results", "_totals", "_hash", "_explain_at",
+                               "_fails", "_unsent", "_explain_missing"):
+                        setattr(p, kk, getattr(old, kk))
                 p.entry_key = stable
-                self.pubs[c["id"]] = p
+                self.pubs[k] = p
+            if self.deployment:
+                p.key, p.deployment, p.ended_at = k, self.deployment, now if self.final else None
+                if c.get("source"):
+                    self._placeholder.add(k)
             p.truth_path = self.out.parent / "truth" / ("%s.json" % c["id"])
             p.campaign_ids = tuple(x["id"] for x in reg["campaigns"])
             try:
@@ -2740,16 +2893,84 @@ class MultiPublisher:
             except Exception as e:  # noqa: BLE001  one campaign's error never stops the others
                 res[c["id"]] = {"errors": ["%s: %s" % (type(e).__name__, str(e)[:200])]}
             st = read_json(p.status_path) or {}
-            rows.append({"id": c["id"], "active": c.get("active", True), "engine_unit": c.get("engine_unit"),
-                         "started_at": c.get("started_at"), "last_poll_at": c.get("last_poll_at") or st.get("checked"),
-                         "engine_checked": st.get("checked") or st.get("generated_at"),
-                         "jobs": len(st.get("jobs") or []),
-                         "running": sum(1 for j in st.get("jobs") or [] if j.get("phase") in ("running", "trials"))})
+            jobs = st.get("jobs") or []
+            row = {"id": k, "active": c.get("active", True), "engine_unit": c.get("engine_unit"),
+                   "started_at": c.get("started_at"), "last_poll_at": c.get("last_poll_at") or st.get("checked"),
+                   "engine_checked": st.get("checked") or st.get("generated_at"), "jobs": len(jobs),
+                   "running": sum(1 for j in jobs if j.get("phase") in ("running", "trials"))}
+            # the run controls are open while the campaign's engine reads commands/<key>/ of this bucket
+            open_ = bool(self.bucket) and not self.final and \
+                self.engine_commands(c) == "s3://%s/commands/%s/" % (self.bucket, k)
+            row["controls"] = open_
+            if self.deployment:
+                status = campaign_state(jobs, c.get("active", True), self.final)
+                ends = [str(j.get("ended")) for j in jobs if j.get("ended")]
+                row.update(campaign=c["id"], deployment=self.deployment, status=status,
+                           ended_at=now if self.final else (max(ends) if status == "done" and ends else None))
+            try:
+                self.set_controls(p, k, open_)
+            except Exception as e:  # noqa: BLE001  retried next cycle
+                errors.append("controls marker %s: %s: %s" % (k, type(e).__name__, str(e)[:200]))
+            rows.append(row)
         live = [r for r in rows if r["active"]] or rows
         default = max(live, key=lambda r: (r["running"] > 0, r["last_poll_at"] or ""))["id"] if live else None
-        self.index.put("campaigns", {"generated": iso(), "campaigns": rows, "default": default,
-                                     "leases": reg["leases"], "registry": reg["registry"]})
-        return {"campaigns": res, "seconds": round(time.time() - t0, 2)}
+        leases = reg["leases"]
+        if self.deployment:
+            leases = []
+            for le in reg["leases"]:
+                le = dict(le)
+                try:
+                    le["leased_to_key"] = self.key(le.get("leased_to"))
+                except (ValueError, TypeError):
+                    le["leased_to_key"] = None
+                leases.append(le)
+        doc = {"generated": now, "campaigns": rows, "default": default, "leases": leases, "registry": reg["registry"]}
+        if self.deployment:
+            doc.update(deployment=self.deployment, final=self.final)
+            self.index.put(self.deployment, doc)
+            # the controller's tunnel mode reads the list locally (deploy/mc.sh): commands go to the local inbox
+            self.index.write_atomic("campaigns", json.dumps(dict(doc, campaigns=[
+                dict(r, controls=r["status"] != "ended") for r in rows]), default=str, sort_keys=True))
+        else:
+            self.index.put("campaigns", doc)
+        return {"campaigns": res, "seconds": round(time.time() - t0, 2), "errors": errors or None}
+
+    def drop_key(self, k):
+        """Delete every object under data/<k>/ (one of this deployment's own keys) and its local documents."""
+        s3 = self.index.home_s3()
+        for pg in s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix="data/%s/" % k):
+            objs = [{"Key": o["Key"]} for o in pg.get("Contents", [])]
+            for i in range(0, len(objs), 1000):
+                s3.delete_objects(Bucket=self.bucket, Delete={"Objects": objs[i:i + 1000], "Quiet": True})
+        self.pubs.pop(k, None)
+
+    def clean(self, replace_ended=False) -> dict:
+        """Delete this deployment's own documents from the hub before a (re)install: every key its index file lists
+        and every key of the campaigns registered now, then its index file. Keys another deployment lists are kept.
+        An index file marked final (a deployment of the same id that was torn down) is kept unless replace_ended."""
+        if not self.deployment or not self.bucket:
+            raise ValueError("clean needs --deployment and --bucket")
+        s3 = self.index.home_s3()
+        own = _s3_json(s3, self.bucket, INDEX_PREFIX + self.deployment + ".json")
+        if (own or {}).get("final") and not replace_ended:
+            return {"refused": "deployment %s has ended runs kept in the hub (data/index/%s.json is final); use "
+                               "another deployment id or remove them with deploy/mc-hub.sh forget"
+                               % (self.deployment, self.deployment)}
+        keys = {str(r.get("id")) for r in (own or {}).get("campaigns") or []
+                if KEY.match(str(r.get("id"))) and str(r.get("id")).startswith(self.deployment + "-")}
+        for c in read_registry(self.bindings)["campaigns"]:
+            keys.add(self.key(c["id"]))
+        self._others = (0.0, {})
+        others = self.claimed_elsewhere()
+        n, kept = 0, sorted(k for k in keys if k in others)
+        for k in sorted(keys - set(kept)):
+            for pg in s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix="data/%s/" % k):
+                objs = [{"Key": o["Key"]} for o in pg.get("Contents", [])]
+                for i in range(0, len(objs), 1000):
+                    s3.delete_objects(Bucket=self.bucket, Delete={"Objects": objs[i:i + 1000], "Quiet": True})
+                n += len(objs)
+        s3.delete_object(Bucket=self.bucket, Key=INDEX_PREFIX + self.deployment + ".json")
+        return {"deleted_objects": n, "keys": sorted(keys - set(kept)), "kept_listed_elsewhere": kept or None}
 
 
 def main(argv=None) -> int:
@@ -2760,16 +2981,32 @@ def main(argv=None) -> int:
     ap.add_argument("--explain-static", help="tools/workloads_appendix.py --json output")
     ap.add_argument("--interval", type=float, default=60)
     ap.add_argument("--once", action="store_true")
+    ap.add_argument("--deployment", help="hub mode (D-109): publish under <deployment>-<campaign> keys and the "
+                    "deployment's own index file data/index/<deployment>.json")
+    ap.add_argument("--final", action="store_true", help="hub mode: one last publish that marks every campaign "
+                    "ended and closes its run controls (deploy/down.sh); implies --once")
+    ap.add_argument("--clean-only", action="store_true", help="hub mode: delete this deployment's own documents "
+                    "and index file, then exit (publisher-install.sh, before the publisher starts)")
+    ap.add_argument("--replace-ended", action="store_true", help="with --clean-only: also when the index is final")
     a = ap.parse_args(argv)
-    p = MultiPublisher(a.bindings, a.bucket, a.out, explain_static=a.explain_static)
+    if (a.final or a.clean_only) and not a.deployment:
+        ap.error("--final and --clean-only need --deployment")
+    p = MultiPublisher(a.bindings, a.bucket, a.out, explain_static=a.explain_static, deployment=a.deployment,
+                       final=a.final)
+    if a.clean_only:
+        r = p.clean(a.replace_ended)
+        print("%s clean %s" % (iso(), json.dumps(r)), flush=True)
+        return 3 if r.get("refused") else 0
     while True:
         t0 = time.time()
         try:
             r = p.cycle()
             print("%s publish %s" % (iso(), json.dumps(r)), flush=True)
         except Exception as e:  # noqa: BLE001  keep publishing; the dashboard shows the data age
+            if a.final:
+                raise
             print("%s publish error %s: %s" % (iso(), type(e).__name__, e), flush=True)
-        if a.once:
+        if a.once or a.final:
             return 0
         time.sleep(max(5.0, a.interval - (time.time() - t0)))
 
