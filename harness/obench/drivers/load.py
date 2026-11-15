@@ -143,6 +143,13 @@ def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
              t0_wall=(min(r["t_sched_ns"] for r in meas_rows) / 1e9 - off) if meas_rows else None,
              t1_wall=(max(r["t_end_ns"] for r in meas_rows) / 1e9 - off) if meas_rows else None,
              **cap, **drain)
+    # D-108: a stall of one driver process (its timers stopped while the others kept sending), from the step's own
+    # records; such a step is not measured and is never read as a client limit or as saturated (obench.saturation)
+    from .. import driver_pause
+    chk, stall = driver_pause.step_stall(rows, s)
+    s["stall_check"] = chk
+    if stall:
+        s["driver_stall"] = stall
     if live is not None and hasattr(live, "step_end"):
         live.step_end(s)
     return s
@@ -227,8 +234,8 @@ def ramp(ctx, p, steps: list, order: list, run_step, slo_ms: float, max_err: flo
 def knee_reading(steps: list, slo_ms: float, max_err: float, lateness_ms: float = 5.0) -> dict:
     """D-77 knee: the best step meeting the SLO below the lowest step at which the system saturated (that step
     included when it is the SLO or error limit itself, which sweep_reading excludes anyway). Steps marked invalid
-    (TC-CON-05 ingest off target) are left out."""
-    ok = [x for x in steps if not x.get("invalid")]
+    (TC-CON-05 ingest off target) and first attempts replaced by their rerun (D-108, `superseded`) are left out."""
+    ok = [x for x in steps if not x.get("invalid") and not x.get("superseded")]
     base = sorted((x for x in ok if not x.get("repeat")), key=lambda x: x.get("offered_rps") or 0)
     limit = next((x for x in base if step_saturation(x, slo_ms, max_err, lateness_ms)[0]), None)
     if limit is not None:
@@ -474,6 +481,92 @@ def bracket_search(ctx, p, run_step, est: float, steps: list, order: list, targe
     return rec
 
 
+# ------------------------------------------------------------------------------------------------ D-108 rerun
+RERUN_SUFFIX = "-rerun"
+
+
+def rerun_reason(steps: list, reading_step: str | None, slo_ms: float, max_err: float, lateness_ms: float,
+                 rows_for=None) -> tuple:
+    """D-108: why the step above the reading needs its one rerun, from what the steps measured -> (reason or None,
+    the saturation verdict judged now). A rerun is due when that step reads as a client limit (D-77, the lag p99 over
+    the lateness limit with a free in-flight slot) that D-107 does not explain as the system breaking a limit first,
+    or as not measured because a driver process stalled. Client CPU comes from the unit's telemetry after the unit,
+    so a client that is the limit by its CPU alone is not rerun. rows_for(step) gives the step's request records
+    (None: D-107 is not judged)."""
+    from .. import driver_pause, overload_first, saturation
+    sat = saturation.verdict(steps, reading_step, slo_ms, max_err, lateness_ms)
+    above = sat.get("step_above")
+    label = str(sat.get("label") or "")
+    stall = label.startswith(driver_pause.STALL_LABEL)
+    if not above or sat.get("saturated") or not (stall or label == saturation.CLIENT_LIMIT_LABEL):
+        return None, sat
+    rows = rows_for(above) if rows_for else None
+    if rows:
+        sat2 = overload_first.apply(None, {"steps": steps}, sat, slo_ms, max_err, lateness_ms,
+                                    saturation.CLIENT_CPU_LIMIT, rows)
+        if sat2.get("saturated"):
+            return None, sat2
+    if stall:
+        return "driver stall (%s)" % driver_pause.describe(sat.get("driver_stall") or {}), sat
+    return "client limit (scheduling lag p99 %.1f ms over the %.0f ms limit)" % (
+        sat.get("step_above_lag_p99_ms") or 0.0, lateness_ms), sat
+
+
+def rerun_above(ctx, p, steps: list, order: list, run_step, slo_ms: float, max_err: float, rows_for=None,
+                repeat_step=None) -> list:
+    """D-108: the step above the reading decides whether the system saturated (D-77). When it reads as a client limit
+    or as not measured because of a driver stall (rerun_reason), it runs once more, at once, at the same offered rate
+    and with the same warm-up and measure window, as `<step>-rerun`; the verdict comes from the rerun. The first
+    attempt stays in the steps (attempt 1, `superseded`, `rerun_by`, the reason), the rerun carries attempt 2,
+    `rerun_of` and the reason; every reading and verdict skips the superseded attempt. At most one rerun per step: a
+    rerun that again reads as a client limit or a stall fails the unit as before, with both attempts kept. When the
+    rerun meets the target and becomes the knee, it gets the knee repeats (D-77) and the new step above is judged
+    the same way. `p["step_rerun"] = False` turns the rule off. -> the rerun records (also the time each took)."""
+    lat = float(p.get("lateness_ms", 5))
+    out = []
+    if p.get("step_rerun") is False:
+        return out
+    reps = int(p.get("knee_repeats", 3))
+    for _ in range(2 * len(steps) + 2):
+        reading = knee_reading(steps, slo_ms, max_err, lat)
+        best = (reading.get("best") or {}).get("step")
+        if best and best.endswith(RERUN_SUFFIX) and repeat_step is not None and reps > 1:
+            have = sum(1 for s in steps if s["step"] == best)
+            if have < reps:
+                rate = next(s["offered_rps"] for s in steps if s["step"] == best)
+                t0 = ctx.clock.now_ns()
+                for k in range(have, reps):
+                    s = repeat_step(rate, best, k)
+                    s["repeat"] = k
+                    steps.append(s)
+                rec = next((r for r in out if r["rerun_step"] == best), None)
+                if rec is not None:
+                    rec.update(repeats_added=reps - have,
+                               repeats_extra_s=round((ctx.clock.now_ns() - t0) / 1e9, 1))
+                continue
+        why, sat = rerun_reason(steps, best, slo_ms, max_err, lat, rows_for)
+        above = sat.get("step_above")
+        if not why or above.endswith(RERUN_SUFFIX) or any(s.get("rerun_by") for s in steps if s["step"] == above):
+            break
+        first = [s for s in steps if s["step"] == above and not s.get("superseded")]
+        rate = float(first[0]["offered_rps"])
+        name = above + RERUN_SUFFIX
+        t0 = ctx.clock.now_ns()
+        s2 = run_step(rate, name)
+        extra = round((ctx.clock.now_ns() - t0) / 1e9, 1)
+        for k in ("search", "pct_of_estimate", "bracket_kind", "bracket_target_ms", "ramp"):
+            if first[0].get(k) is not None and k not in s2:
+                s2[k] = first[0][k]
+        s2.update(attempt=2, rerun_of=above, rerun_reason=why, rerun_extra_s=extra)
+        for s in first:
+            s.update(attempt=1, superseded=True, rerun_by=name, rerun_reason=why)
+        steps.append(s2)
+        order.insert(order.index(above) + 1 if above in order else len(order), name)
+        out.append({"rule": "D-108", "step": above, "rerun_step": name, "offered_rps": rate, "reason": why,
+                    "attempt1_label": sat.get("label"), "extra_s": extra})
+    return out
+
+
 def knee_target(p: dict, mix: str, mix_slo_ms: float) -> tuple:
     """D-80: the p99 target the knee is searched against. `knee_p99_ms` (a test parameter, set only on TC-CON-04 of
     the M-core plan; D-84: TC-CON-03S, the secondary M-MIX sweep) replaces the mix's own target for the knee, the
@@ -540,9 +633,23 @@ def sweep_core(ctx, be, p, rc, prefix=""):
                                   steps, order, brk, max_err, prefix=prefix)
         brackets["scored_target_ms"] = slo
         reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
+    reruns = []
+    if not search["fail"]:
+        # D-108: the step above the knee runs once more when it read as a client limit or a driver stall
+        rq = getattr(ctx, "rq", None)
+        reruns = rerun_above(
+            ctx, p, steps, order, lambda rate, name: _one_step(ctx, be, weights, rate, p, rc, name), slo, max_err,
+            rows_for=(lambda name: [r for r in rq.rows if r.get("step") == name]) if rq is not None else None,
+            repeat_step=lambda rate, name, k: _one_step(ctx, be, weights, rate, p, rc, name,
+                                                        seed_salt="repeat%d" % k))
+        if reruns:
+            reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
     out = {"mix": p["mix"], "slo_p99_ms": slo, "capacity_rps": est, "capacity_from": how, "steps": steps,
            "step_order": order, "reading": reading, "lateness_limit_ms": float(p.get("lateness_ms", 5)),
            "max_error_rate": max_err, "ramp": rp, "search": search}
+    if reruns:
+        out["reruns"] = reruns
+        out["rerun_extra_s"] = round(sum(r["extra_s"] + (r.get("repeats_extra_s") or 0.0) for r in reruns), 1)
     if brackets is not None:
         out["brackets"] = brackets
         out["bracket_targets_ms"] = brk
@@ -586,7 +693,8 @@ def _knee(r):
     v = (r.get("reading") or {}).get("max_rate_at_slo")
     if v:
         return v
-    steps = sorted((s for s in r.get("steps", []) if not s.get("repeat")), key=lambda s: s.get("offered_rps") or 0)
+    steps = sorted((s for s in r.get("steps", []) if not s.get("repeat") and not s.get("superseded")),
+                   key=lambda s: s.get("offered_rps") or 0)
     return steps[0]["achieved_rps"] if steps and steps[0].get("achieved_rps") else None
 
 

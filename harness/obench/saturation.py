@@ -15,6 +15,9 @@ and to every sweep a `saturation` record:
   that step (scheduler lag p99 under the lateness limit, client CPU < 70%); D-107: a client whose lag passed the
   limit only after the system had broken the SLO or the error limit in that step is healthy (obench.overload_first);
 - D-76: a reading step whose own in-flight cap was full, with a healthy client, is `saturated: backpressure`;
+- D-108: a step above in which a driver process stalled (obench.driver_pause.process_stalls) is
+  `not measured: driver stall`, never a client limit or saturated, unless D-107 shows that the system broke the
+  limit before the first stall began; a first attempt replaced by its rerun (`superseded`) is not judged;
 - otherwise the reading is `not saturated: <reason>` (`client limit`, `no step above the reading`,
   `the step above met every limit`) and `scored` is false.
 The stop reason of the sweep is recorded either way (`stop_reason`)."""
@@ -24,6 +27,7 @@ import math
 import os
 
 CPU_LIMIT = 90.0                # D-77 (85% in D-75)
+CLIENT_LIMIT_LABEL = "not saturated: client limit"
 CLIENT_CPU_LIMIT = 70.0
 DISK_UTIL_LIMIT = 90.0
 SEARCH_QUEUE_LIMIT = 100        # OS-OPT search thread pool queue: requests waiting for a search thread
@@ -120,7 +124,9 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
     A step is judged from all its samples (first run and knee repeats) with stats.merge_samples, the rule the
     sweep reading uses (H-30: judging the first sample alone of a step whose repeats broke the SLO called a
     saturated system not saturated). The client is the limit when it was on most samples."""
+    from .driver_pause import STALL_LABEL, describe
     from .stats import merge_samples
+    steps = [s for s in steps if not s.get("superseded")]        # D-108: a first attempt replaced by its rerun
     base = sorted((s for s in steps if not s.get("repeat")), key=lambda s: s.get("offered_rps") or 0)
     if not base:
         return {"saturated": False, "label": "not saturated: no steps", "stop_reason": None}
@@ -131,6 +137,8 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
         m["_client_bad"] = sum(_client_bad(s, lateness_ms) for s in ss) * 2 > len(ss)
         m["_client_healthy"] = sum((s.get("lag_p99_ms") or 0) < lateness_ms and
                                    (s.get("client_cpu_pct") or 0) < CLIENT_CPU_LIMIT for s in ss) * 2 > len(ss)
+        m["_stall"] = next((s["driver_stall"] for s in ss if s.get("driver_stall")), None) \
+            if sum(bool(s.get("driver_stall")) for s in ss) * 2 > len(ss) else None
         return m
     cur = next((s for s in base if s["step"] == reading_step), None) if reading_step else None
     if cur is None:                      # no step met the target: the lowest step itself must show the limit
@@ -176,8 +184,14 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
            "step_above_sample_p99_ms": above.get("sample_p99_ms"), "rule": "median of all samples (H-30)"}
     if cap_hit:
         rec["backpressure"] = _bp(above)
-    if client_bad:
-        rec.update(saturated=False, label="not saturated: client limit")
+    if above.get("rerun_of"):
+        rec["rerun_of"] = above["rerun_of"]
+    if above["_stall"]:
+        # D-108: a driver process stalled in the step above: what it measured is not the system's reading
+        rec.update(saturated=False, label="%s (D-108: %s)" % (STALL_LABEL, describe(above["_stall"])),
+                   driver_stall=above["_stall"], rule="D-108")
+    elif client_bad:
+        rec.update(saturated=False, label=CLIENT_LIMIT_LABEL)
     elif why:
         rec.update(saturated=True, label="saturated: " + ",".join(why))
     else:
@@ -266,7 +280,7 @@ def hold_window_verdict(sw: dict, sat: dict, lateness_ms: float = 5.0) -> dict:
     failed the hold's own rule: a fixed window broke the target or the error limit. Its whole-step p99 can still meet
     the target, so the sweep verdict alone calls the held rate "not saturated". A window of the step above that broke
     the target is the saturation evidence (with a healthy client at that step)."""
-    if sat.get("saturated") or not sat.get("step_above"):
+    if sat.get("saturated") or not sat.get("step_above") or sat.get("driver_stall"):
         return sat
     st = next((s for s in sw.get("steps") or [] if s.get("step") == sat["step_above"] and s.get("windows")), None)
     if st is None or _client_bad(st, lateness_ms):
