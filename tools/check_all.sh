@@ -35,7 +35,7 @@ if [ $SKIP_APP -eq 0 ]; then
   # in a scratch copy, so the checkout gets no node_modules or dist
   APPDIR=$(mktemp -d)
   cp -r mission-control/. "$APPDIR/"
-  run app bash -c "cd '$APPDIR' && $NPM ci --no-audit --no-fund >/dev/null && $NPM run --silent typecheck && $NPM run --silent build >/dev/null && test -f dist/index.html && echo 'typecheck and build ok'"
+  run app bash -c "cd '$APPDIR' && $NPM ci --no-audit --no-fund >/dev/null && $NPM run --silent typecheck && $NPM run --silent build >/dev/null && test -f dist/index.html && $NPM test >/dev/null && echo 'typecheck, build and tests ok'"
 fi
 run cfn-lint  "$CFN_LINT" infra/campaign/base.yaml infra/mission-control/template.yaml
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
