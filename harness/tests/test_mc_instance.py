@@ -19,12 +19,12 @@ exit 0
 def _install(tmp_path, *extra):
     bin_ = tmp_path / "bin"
     bin_.mkdir()
-    for n in ("sudo", "aws", "systemctl", "install", "tar", "find", "mkdir", "mv", "rm", "sleep", "chown", "id"):
+    for n in ("sudo", "aws", "systemctl", "install", "tar", "find", "mkdir", "mv", "rm", "sleep", "chown", "id", "python"):
         (bin_ / n).write_text(STUB)
         (bin_ / n).chmod(0o755)
     log = tmp_path / "log"
     env = dict(os.environ, PATH="%s:%s" % (bin_, os.environ["PATH"]), LOG=str(log))
-    r = subprocess.run(["bash", str(INSTALL), "obench-mc-x-1", "/opt/c/bindings.yaml", "/opt/c/venv/bin/python",
+    r = subprocess.run(["bash", str(INSTALL), "obench-mc-x-1", "/opt/c/bindings.yaml", str(bin_ / "python"),
                         "https://example.invalid/mc/", "obench-mc-x-basic", "us-west-2", *extra],
                        env=env, capture_output=True, text=True)
     return r, log.read_text() if log.exists() else ""
@@ -67,3 +67,26 @@ def test_mc_up_refuses_controls_on_an_extra_instance():
                         "--instance", "x2", "--controls", "true"], capture_output=True, text=True)
     assert r.returncode == 2
     assert "read-only" in r.stderr
+
+
+def test_dash_stands_for_an_empty_instance_so_the_hub_deployment_is_not_shifted(tmp_path):
+    """ssh joins its arguments into one command line, so an empty INSTANCE would vanish and the deployment id would
+    become the instance name. mc-up.sh sends "-" for empty values; the installer reads "-" as empty."""
+    r, log = _install(tmp_path, "-", "dep1")
+    assert r.returncode == 0, r.stderr
+    assert "TEE /etc/systemd/system/obench-mc-publisher.service" in log
+    assert "--out /opt/obench-mc/out" in log and "--deployment dep1" in log
+    assert "obench-mc-publisher-dep1" not in log
+
+
+def test_too_many_installer_arguments_are_refused(tmp_path):
+    r, log = _install(tmp_path, "-", "dep1", "extra")
+    assert r.returncode == 2 and "too many arguments" in r.stderr
+    assert "TEE" not in log
+
+
+def test_mc_up_never_sends_an_empty_argument_over_ssh():
+    sh = (ROOT / "deploy" / "mc-up.sh").read_text()
+    line = [x for x in sh.splitlines() if "publisher-install.sh" in x and "bash -s --" in x]
+    assert len(line) == 1
+    assert '"${INSTANCE:--}" "${DEP:--}"' in line[0]

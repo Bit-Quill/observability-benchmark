@@ -103,7 +103,9 @@ SSH=(ssh -F /dev/null -i "$KEY" ${OBENCH_SSH_PROXY:+-o "ProxyCommand=$OBENCH_SSH
 # explanations from the repository (the workloads-appendix generator; it refuses environment identifiers)
 python3 tools/workloads_appendix.py --json "$T/explain-static.json" > /dev/null
 "${SCP[@]}" "$T/explain-static.json" "$HOST":/tmp/obench-mc-explain-static.json
-"${SSH[@]}" bash -s -- "$BUCKET" "$BR" "$PYR" "$URL" "$SID" "$REGION" "$INSTANCE" "$DEP" < infra/mission-control/publisher-install.sh
+# ssh joins its arguments into one command line, so an empty argument would vanish and shift the ones after it:
+# empty optional values travel as "-"
+"${SSH[@]}" bash -s -- "$BUCKET" "$BR" "$PYR" "$URL" "$SID" "$REGION" "${INSTANCE:--}" "${DEP:--}" < infra/mission-control/publisher-install.sh
 sleep 75   # first publisher cycle
 
 echo "[4/4] correct credentials from the allowlisted host"
