@@ -2,9 +2,10 @@
 """Mission Control truth check (no LLM): every 2 minutes, compare what the dashboard serves with a direct read of the
 engine's own files.
 
-    python3 truthcheck.py --bindings B.yaml --url URL --secret-id ID --region R --out DIR
+    python3 truthcheck.py --bindings B.yaml --url URL --secret-id ID --region R --out DIR [--deployment D]
 
-For every campaign of the registry it fetches api/<campaign>/campaign through the gate (allowlisted controller
+For every campaign of the registry it fetches api/<campaign>/campaign (in a hub, D-109: api/<deployment>-<campaign>/
+campaign, the campaign's key) through the gate (allowlisted controller
 address + HTTP Basic, the password read in-process and never printed), reads the engine's state and status files
 directly, and checks each job: the displayed phase equals the engine's, a running job's current unit equals the
 engine's, and its units done equal the engine's. A difference that persists past one poll interval of the engine
@@ -30,9 +31,9 @@ import yaml
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 if os.path.exists(os.path.join(HERE, "campaign_status.py")):  # pragma: no cover  installed next to publish.py
-    from publish import read_registry, read_json  # type: ignore  # noqa: E402
+    from publish import campaign_key, read_registry, read_json  # type: ignore  # noqa: E402
 else:
-    from obench.mc.publish import read_registry, read_json  # noqa: E402
+    from obench.mc.publish import campaign_key, read_registry, read_json  # noqa: E402
 
 
 PUBLISHER_STALE_S = 300
@@ -75,18 +76,19 @@ def compare(shown: dict, status: dict, state: dict, fetch_text=None, now=None) -
     now = time.time() if now is None else now
     out = []
     rs = shown.get("report_status") or {}
+    cid = shown.get("dashboard_id") or shown.get("campaign")      # the URL segment: the key in a hub
     if rs.get("state") == "failed":
         out.append("report failed for %s: %s" % (rs.get("run"), rs.get("error")))
     if rs.get("state") == "ready" and fetch_text is not None:
         for tier, t in (rs.get("tiers") or {}).items():
-            body = fetch_text("reports/%s/%s" % (shown.get("campaign"), str(t.get("index", "")).replace("reports/", "", 1)))
+            body = fetch_text("reports/%s/%s" % (cid, str(t.get("index", "")).replace("reports/", "", 1)))
             if not body:
                 out.append("report %s %s marked ready but does not load through the gate" % (rs.get("run"), tier))
                 continue
             if str(shown.get("campaign", "")).startswith("quick") and "QUICK MODE" not in body:
                 # the per-tier index lists the groups; the stamp is in each group's full report
                 grp = re.search(r'href="([a-z0-9-]{1,20})/index\.html"', body)
-                sub = fetch_text("reports/%s/%s" % (shown.get("campaign"), str(t["index"]).replace("reports/", "", 1)
+                sub = fetch_text("reports/%s/%s" % (cid, str(t["index"]).replace("reports/", "", 1)
                                                     .replace("index.html", grp.group(1) + "/index.html"))) if grp else ""
                 if "QUICK MODE" not in (sub or ""):
                     out.append("report %s %s has no QUICK MODE stamp" % (rs.get("run"), tier))
@@ -101,7 +103,7 @@ def compare(shown: dict, status: dict, state: dict, fetch_text=None, now=None) -
     es = shown.get("explain_state")
     if isinstance(es, dict) and not es.get("ok"):
         # the explanations document itself: empty or not uploaded leaves every test panel without its text
-        out.append("EXPLANATION MISSING: api/%s/explain is %s" % (shown.get("campaign"), es.get("why") or "not published"))
+        out.append("EXPLANATION MISSING: api/%s/explain is %s" % (cid, es.get("why") or "not published"))
     for jid in shown.get("no_unit_data") or []:
         out.append("NO UNIT DATA for %s: the dashboard has no unit for a job that is running or done" % jid)
     sj = {j["id"]: j for j in status.get("jobs") or []}
@@ -159,7 +161,7 @@ def fetch_text_fn(url, user, pw):
     return get
 
 
-def check(bindings, url, sid, region, out, user="obench", pw=None):
+def check(bindings, url, sid, region, out, user="obench", pw=None, deployment=None):
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     pw = pw if pw is not None else secret(sid, region)
@@ -170,12 +172,13 @@ def check(bindings, url, sid, region, out, user="obench", pw=None):
         status = read_json(c.get("status_path") or home / "www" / "campaign-status.json") or {}
         poll = float(c.get("poll_s") or 60)
         rec = {"campaign": c["id"], "checked_at": iso()}
+        seg = campaign_key(deployment, c["id"]) if deployment else c["id"]
         try:
             try:
-                shown = fetch("%sapi/%s/campaign" % (url, c["id"]), user, pw)
+                shown = fetch("%sapi/%s/campaign" % (url, seg), user, pw)
             except Exception:  # noqa: BLE001  one retry: a single edge error is not a dashboard outage
                 time.sleep(5)
-                shown = fetch("%sapi/%s/campaign" % (url, c["id"]), user, pw)
+                shown = fetch("%sapi/%s/campaign" % (url, seg), user, pw)
         except Exception as e:  # noqa: BLE001  an unreachable dashboard is a failed check, not a pass
             problem = "dashboard not readable: %s %s" % (type(e).__name__, getattr(e, "code", "") or "")
             prev = read_json(out / ("%s.json" % c["id"])) or {}
@@ -234,8 +237,9 @@ def main(argv=None):
     ap.add_argument("--secret-id", required=True)
     ap.add_argument("--region", default="us-west-2")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--deployment", help="hub mode (D-109): the campaigns are served under <deployment>-<campaign>")
     a = ap.parse_args(argv)
-    r = check(a.bindings, a.url, a.secret_id, a.region, a.out)
+    r = check(a.bindings, a.url, a.secret_id, a.region, a.out, deployment=a.deployment)
     print(json.dumps({k: {"ok": v["ok"], "problems": v.get("problems")} for k, v in r.items()}))
     return 0 if all(v["ok"] for v in r.values()) else 3
 
