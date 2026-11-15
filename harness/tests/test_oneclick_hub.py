@@ -90,10 +90,11 @@ def test_up_creates_the_hub_with_a_built_app_when_it_is_missing(oc, tmp_path, mo
     assert built and cmd[cmd.index("--app") + 1] == "/b/app-dist.tgz" and cmd[cmd.index("--controls") + 1] == "true"
 
 
-def _down(oc, tmp_path, monkeypatch, hub=True, detach_fails=False):
+def _down(oc, tmp_path, monkeypatch, hub=True, detach_fails=False, index=None):
     e = env(oc, tmp_path)
     e.bpath.write_text(yaml.safe_dump({"campaign_id": "d1", "mc_hub": hub, "controller": {"account": "a"},
                                        "accounts": {"a": {"account_id": ACCT}}}))
+    e.stack_exists = lambda name: index is not None
     ssh, runs, deleted = [], [], []
 
     def run(cmd, **k):
@@ -113,7 +114,10 @@ def _down(oc, tmp_path, monkeypatch, hub=True, detach_fails=False):
     e.delete_stack = lambda name: deleted.append(name)
     e.verify_empty = lambda *a: 0
     sm = mock.MagicMock()
-    e.sess = types.SimpleNamespace(client=lambda n: sm)
+    s3 = mock.MagicMock()
+    if index is not None:
+        s3.get_object.return_value = {"Body": types.SimpleNamespace(read=lambda: index.encode())}
+    e.sess = types.SimpleNamespace(client=lambda n: s3 if n == "s3" else sm)
     monkeypatch.setattr(oc.provision, "down", lambda *a: {})
     return e, ssh, runs, deleted
 
@@ -169,3 +173,12 @@ def test_verify_empty_does_not_count_the_hub(oc, tmp_path):
     rc = e.verify_empty()
     rep = yaml.safe_load((e.state / "verify-empty.json").read_text())
     assert rep["left"] == ["buckets: ['obench-m-left']"] and rep["unknown"] == [] and rc == 4
+
+
+def test_down_of_a_controller_made_before_the_hub_detaches_when_the_hub_lists_it(oc, tmp_path, monkeypatch):
+    """A deployment from before D-109 (no mc_hub in its bindings) that was attached or backfilled into the hub gets the
+    final publish too; one whose index is already final, or that the hub does not list, does not."""
+    e, ssh, runs, deleted = _down(oc, tmp_path, monkeypatch, hub=False, index='{"final": false}')
+    assert e.down() == 0 and [c for c in runs if "detach" in c]
+    e, ssh, runs, deleted = _down(oc, tmp_path / "f", monkeypatch, hub=False, index='{"final": true}')
+    assert e.down() == 0 and not [c for c in runs if "detach" in c]

@@ -427,6 +427,20 @@ class Env:
         cf.delete_stack(StackName=name)
         cf.get_waiter("stack_delete_complete").wait(StackName=name, WaiterConfig={"Delay": 15, "MaxAttempts": 120})
 
+    def hub_fed(self, b) -> bool:
+        """Whether this deployment feeds the hub: its bindings say so (up with --mc hub), or the hub has a live (not
+        final) index file for it, written by deploy/mc-hub.sh attach or backfill on a controller made before."""
+        if (b or {}).get("mc_hub"):
+            return True
+        try:
+            if not self.stack_exists(HUB):
+                return False
+            d = json.loads(self.sess.client("s3").get_object(Bucket="%s-%s" % (HUB, self.account),
+                                                             Key="data/index/%s.json" % self.cid)["Body"].read())
+            return not d.get("final")
+        except Exception:  # noqa: BLE001  no index for it (or no access): a deployment without the hub
+            return False
+
     def mc_hub_detach(self, ip, reachable):
         """deploy/mc-hub.sh detach: the final publish (every campaign ended, frozen in the hub), the hub publisher
         stopped, the controller's allowlist entry removed and the denial proven from it. The hub stays."""
@@ -447,7 +461,7 @@ class Env:
 
     def down(self):
         b = yaml.safe_load(open(self.bpath)) if self.bpath.exists() else None
-        hub = bool((b or {}).get("mc_hub"))
+        hub = self.hub_fed(b)
         reachable = False
         ip = None
         try:
