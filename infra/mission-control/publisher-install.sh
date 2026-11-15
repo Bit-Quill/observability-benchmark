@@ -13,6 +13,9 @@
 # (publish.py --clean-only; refused when the hub keeps ended runs of a deployment with this id).
 set -euo pipefail
 BUCKET=$1; BINDINGS=$2; PY=$3; URL=${4:-}; SID=${5:-}; REGION=${6:-us-west-2}; INSTANCE=${7:-}; DEP=${8:-}
+# "-" stands for an empty value (ssh drops empty arguments; deploy/mc-up.sh sends "-" instead)
+[ "$INSTANCE" != - ] || INSTANCE=""; [ "$DEP" != - ] || DEP=""
+if [ $# -gt 8 ]; then echo "too many arguments ($#): a value with a space or a shifted argument" >&2; exit 2; fi
 if [ -n "$INSTANCE" ] && ! [[ $INSTANCE =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]]; then echo "bad instance name $INSTANCE" >&2; exit 2; fi
 if [ -n "$DEP" ] && { ! [[ $DEP =~ ^[a-z0-9][a-z0-9-]{1,20}$ ]] || [ "$DEP" = hub ]; }; then echo "bad deployment id $DEP" >&2; exit 2; fi
 DA=${DEP:+ --deployment $DEP}
