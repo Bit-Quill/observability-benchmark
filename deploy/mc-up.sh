@@ -12,25 +12,32 @@
 # (deploy/allowlist.py). The allowlist must contain the controller's address.
 #   deploy/mc-up.sh --campaign-id ID (--cidrs-file F | --allow-cidr CIDR ...) --ttl ISO --app APP.tgz \
 #       --ssh-key K --ssh-host USER@IP --known-hosts F --bindings-remote PATH --python-remote PATH \
-#       [--profile P] [--region R] [--user U] [--state DIR] [--controls true|false]
+#       [--profile P] [--region R] [--user U] [--state DIR] [--controls true|false] [--instance NAME]
 # --controls true enables the run controls (POST /api/commands); the default false keeps the dashboard read-only.
+# --instance NAME feeds this stack from an extra publisher on the controller (infra/mission-control/publisher-install.sh),
+# for example to keep one dashboard URL for the campaigns of a newer controller. Such a stack is read-only: the engine
+# reads its commands from its own Mission Control bucket, so --controls true is refused.
 # Prints the URL and the command a human runs to read the password; the password itself is never printed.
 set -euo pipefail
 for a in "$@"; do case $a in -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0;; esac; done
 cd "$(dirname "$0")/.."
 ID=""; CF=""; CIDRS=(); TTL=""; APP=""; KEY=""; HOST=""; KH=""; BR=""; PYR=""; PROFILE=""; REGION=${AWS_REGION:-us-west-2}
-USER_=obench; STATE=""; CONTROLS=false
+USER_=obench; STATE=""; CONTROLS=false; INSTANCE=""
 while [ $# -gt 0 ]; do
   case $1 in
     --campaign-id) ID=$2; shift 2;; --cidrs-file) CF=$2; shift 2;; --allow-cidr) CIDRS+=("$2"); shift 2;;
     --ttl) TTL=$2; shift 2;; --app) APP=$2; shift 2;; --ssh-key) KEY=$2; shift 2;; --ssh-host) HOST=$2; shift 2;;
     --known-hosts) KH=$2; shift 2;; --bindings-remote) BR=$2; shift 2;; --python-remote) PYR=$2; shift 2;;
-    --profile) PROFILE=$2; shift 2;; --region) REGION=$2; shift 2;; --user) USER_=$2; shift 2;; --state) STATE=$2; shift 2;; --controls) CONTROLS=$2; shift 2;;
+    --profile) PROFILE=$2; shift 2;; --region) REGION=$2; shift 2;; --user) USER_=$2; shift 2;; --state) STATE=$2; shift 2;; --controls) CONTROLS=$2; shift 2;; --instance) INSTANCE=$2; shift 2;;
     *) echo "unknown $1" >&2; exit 2;;
   esac
 done
 for v in ID TTL APP KEY HOST KH BR PYR; do [ -n "${!v}" ] || { echo "missing --${v,,}" >&2; exit 2; }; done
 case "$CONTROLS" in true|false) ;; *) echo "--controls must be true or false" >&2; exit 2;; esac
+if [ -n "$INSTANCE" ]; then
+  [[ $INSTANCE =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] || { echo "bad --instance $INSTANCE" >&2; exit 2; }
+  [ "$CONTROLS" = false ] || { echo "--instance stacks are read-only: the engine reads commands from its own Mission Control bucket" >&2; exit 2; }
+fi
 if [ -n "$CF" ]; then while read -r l; do l=${l%%#*}; l=$(echo "$l" | tr -d '[:space:]'); [ -n "$l" ] && CIDRS+=("$l"); done < "$CF"; fi
 [ ${#CIDRS[@]} -gt 0 ] || { echo "no allowlist CIDR given (the allowlist is mandatory)" >&2; exit 2; }
 python3 deploy/allowlist.py check "${CIDRS[@]}" || exit 2
@@ -85,7 +92,7 @@ SSH=(ssh -F /dev/null -i "$KEY" ${OBENCH_SSH_PROXY:+-o "ProxyCommand=$OBENCH_SSH
 # explanations from the repository (the workloads-appendix generator; it refuses environment identifiers)
 python3 tools/workloads_appendix.py --json "$T/explain-static.json" > /dev/null
 "${SCP[@]}" "$T/explain-static.json" "$HOST":/tmp/obench-mc-explain-static.json
-"${SSH[@]}" bash -s -- "$BUCKET" "$BR" "$PYR" "$URL" "$SID" "$REGION" < infra/mission-control/publisher-install.sh
+"${SSH[@]}" bash -s -- "$BUCKET" "$BR" "$PYR" "$URL" "$SID" "$REGION" "$INSTANCE" < infra/mission-control/publisher-install.sh
 sleep 75   # first publisher cycle
 
 echo "[4/4] correct credentials from the allowlisted host"
