@@ -26,10 +26,11 @@ const DESC: Record<string, string> = {
   teardown: "Tear down the job's stack. Irreversible.",
 };
 
-export function actionsFor(j: Doc, cid: string): Cmd[] {
+// name: the campaign's own id (the engine's start-campaign target); in a hub the dashboard key differs from it.
+export function actionsFor(j: Doc, name: string): Cmd[] {
   const a: Cmd[] = [];
   if (j.kind === "quick") {
-    if (["done", "pending"].includes(j.phase) || j.held) a.push({ action: "start-campaign", target: cid, params: {}, label: "Start run" });
+    if (["done", "pending"].includes(j.phase) || j.held) a.push({ action: "start-campaign", target: name, params: {}, label: "Start run" });
     a.push({ action: "run-test", target: j.id, params: {}, label: "Run test" });
     if (j.phase === "running") a.push({ action: "stop", target: j.id, params: {}, label: "Stop" });
   } else if (["round", "tuned_round", "repro", "tune"].includes(j.kind)) {
@@ -43,12 +44,12 @@ export function actionsFor(j: Doc, cid: string): Cmd[] {
 }
 
 export function useControls(cid: string | null) {
-  const [session, setSession] = useState<{ token: string; controls: boolean; at: number } | null>(null);
+  const [session, setSession] = useState<{ token: string; controls: boolean; tunnel: boolean; at: number } | null>(null);
   const [sent, setSent] = useState<Sent[]>([]);
   const refresh = () =>
     fetch("api/session", { cache: "no-store", credentials: "same-origin" })
       .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && setSession({ token: d.token, controls: !!d.controls, at: Date.now() }))
+      .then((d) => d && setSession({ token: d.token, controls: !!d.controls, tunnel: d.mode === "tunnel", at: Date.now() }))
       .catch(() => setSession(null));
   useEffect(() => { refresh(); const t = setInterval(refresh, 5 * 60_000); return () => clearInterval(t); }, []);
   const send = async (c: Cmd, campaign?: string) => {
@@ -67,10 +68,12 @@ export function useControls(cid: string | null) {
       setSent((s) => [{ nonce: "", action: c.action, target: c.target, at: Date.now(), error: String(e) }, ...s]);
     }
   };
-  return { enabled: !!session?.controls, ready: !!session, send, sent };
+  return { enabled: !!session?.controls, tunnel: !!session?.tunnel, ready: !!session, send, sent };
 }
 
-export function ControlButtons({ j, cid, ctl, plan }: { j: Doc; cid: string; ctl: ReturnType<typeof useControls>; plan?: Doc | null }) {
+// cid: the campaign's key in the dashboard (commands are queued under it); name: its own id; off: why the campaign
+// has no controls (ended, or its engine does not read this dashboard's commands), from the campaign list.
+export function ControlButtons({ j, cid, name, off, ctl, plan }: { j: Doc; cid: string; name: string; off: string | null; ctl: ReturnType<typeof useControls>; plan?: Doc | null }) {
   const [pending, setPending] = useState<Cmd | null>(null);
   const [typed, setTyped] = useState("");
   const [tier, setTier] = useState<string>("XS");
@@ -78,6 +81,7 @@ export function ControlButtons({ j, cid, ctl, plan }: { j: Doc; cid: string; ctl
   const [query, setQuery] = useState("");
   if (!ctl.ready) return <span className="k">controls: session not available</span>;
   if (!ctl.enabled) return <span className="k" title="this deployment has ControlsEnabled=false">controls off</span>;
+  if (off) return <span className="k" title={off}>controls off</span>;
   const tests: string[] = (plan?.tests || []) as string[];
   const go = () => {
     if (!pending) return;
@@ -92,14 +96,14 @@ export function ControlButtons({ j, cid, ctl, plan }: { j: Doc; cid: string; ctl
     : pending.action === "run-test" ? !!test : true;
   return (
     <span className="ctl">
-      {actionsFor(j, cid).map((c) => <button key={c.action} className={c.action === "teardown" ? "danger" : ""} onClick={() => setPending(c)}>{c.label}</button>)}
+      {actionsFor(j, name).map((c) => <button key={c.action} className={c.action === "teardown" ? "danger" : ""} onClick={() => setPending(c)}>{c.label}</button>)}
       <Modal visible={!!pending} onDismiss={() => setPending(null)} header={pending ? `${pending.label}: ${pending.target}` : ""}
         footer={<Box float="right"><SpaceBetween direction="horizontal" size="xs">
           <Button variant="link" onClick={() => setPending(null)}>Cancel</Button>
           <Button variant="primary" disabled={!okToSend} onClick={go}>Send command</Button></SpaceBetween></Box>}>
         <SpaceBetween size="s">
           <div>{pending ? DESC[pending.action] : ""}</div>
-          <div className="k">Campaign {cid}. The engine validates the command and records the result in the audit log.</div>
+          <div className="k">Campaign {name}{name !== cid ? ` (${cid})` : ""}. The engine validates the command and records the result in the audit log.</div>
           {pending?.action === "teardown" && <Input value={typed} onChange={(e) => setTyped(e.detail.value)} placeholder={`type ${pending.target} to confirm`} />}
           {pending?.action === "run-test" && <>
             <Select selectedOption={{ value: tier, label: tier }} onChange={(e) => setTier(e.detail.selectedOption.value!)}
@@ -144,12 +148,13 @@ export function AuditView({ audit }: { audit: Doc | null }) {
 }
 
 // Lease and unlease: sent to the campaign that leases (or would lease) the stack, after a confirmation.
-export function LeaseButton({ stack, campaign, leased, ctl }: { stack: string; campaign: string; leased: boolean; ctl: ReturnType<typeof useControls> }) {
+// campaign: the key commands go to; label: the campaign's own id, shown in the confirmation.
+export function LeaseButton({ stack, campaign, label, leased, ctl }: { stack: string; campaign: string; label?: string; leased: boolean; ctl: ReturnType<typeof useControls> }) {
   if (!ctl.enabled) return null;
   const action = leased ? "unlease" : "lease";
   return (
     <button className="lbtn" onClick={() => {
-      if (window.confirm(`${leased ? "End the lease of" : "Lease"} stack ${stack} ${leased ? "held by" : "to"} ${campaign}?\n${DESC[action]}`))
+      if (window.confirm(`${leased ? "End the lease of" : "Lease"} stack ${stack} ${leased ? "held by" : "to"} ${label || campaign}?\n${DESC[action]}`))
         ctl.send({ action, target: stack, params: {}, label: action }, campaign);
     }}>{leased ? "Unlease" : "Lease"}</button>
   );
