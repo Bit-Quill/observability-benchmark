@@ -4,6 +4,7 @@
 #   mission-control/verify.sh deny  --url URL --secret-id ID --ssh-key K --ssh-host USER@IP --known-hosts F [--region R] [--profile P] [--user U]
 #   mission-control/verify.sh allow --url URL --secret-id ID --ssh-key K --ssh-host USER@IP --known-hosts F [--region R] [--user U]
 #   mission-control/verify.sh listed --url URL --secret-id ID --ssh-key K --ssh-host USER@IP --known-hosts F
+#   mission-control/verify.sh revoked --url URL --secret-id ID --ssh-key K --ssh-host USER@IP --known-hosts F [--region R] [--user U]
 # deny  (before any content is uploaded):
 #   on the allowlisted host (over SSH): no credentials -> 401 with WWW-Authenticate: Basic; wrong password -> 401;
 #   here (an address outside the allowlist): no credentials -> 403 from the resource policy (its explicit-deny
@@ -11,11 +12,13 @@
 # allow (after the upload): on the allowlisted host, correct credentials -> 200 on / and on /api/campaigns (the campaign list).
 # listed: here, no credentials -> 401 with WWW-Authenticate: Basic, i.e. this host is now in the allowlist (used by
 #   deploy/mc-allow.sh after it added an entry that contains this host's address; the deny phase ran before that).
+# revoked: on --ssh-host, a controller whose entry was just removed (deploy/mc-hub.sh detach, D-109): no credentials
+#   -> 403 from the resource policy, correct credentials -> the same 403. It proves the denial after a removal.
 # The password is read in-process from Secrets Manager and handed to curl on stdin; it is never printed or put on a
 # command line.
 set -uo pipefail
-PHASE=${1:?deny|allow|listed}; shift
-case "$PHASE" in deny|allow|listed) ;; *) echo "phase must be deny, allow or listed" >&2; exit 2;; esac
+PHASE=${1:?deny|allow|listed|revoked}; shift
+case "$PHASE" in deny|allow|listed|revoked) ;; *) echo "phase must be deny, allow, listed or revoked" >&2; exit 2;; esac
 URL=""; SID=""; KEY=""; HOST=""; KH=""; REGION=${AWS_REGION:-us-west-2}; PROFILE=""; USER_=obench
 while [ $# -gt 0 ]; do
   case $1 in
@@ -41,6 +44,11 @@ if [ "$PHASE" = deny ]; then
   echo "nocreds $(code "$h") $(grep -ci '^www-authenticate: basic' "$h")"
   printf 'user = "%s:%s"\n' "$U" "wrong-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')" | curl -s -m 20 -K - -o /dev/null -D "$h" "${URL}api/campaigns"
   echo "wrong $(code "$h") $(grep -ci '^www-authenticate: basic' "$h")"
+elif [ "$PHASE" = revoked ]; then
+  echo "rnone $(curl -s -m 20 -o "$h" -w '%{http_code}' "${URL}api/campaigns") $(grep -c 'explicit deny in a resource-based policy' "$h")"
+  c=$(printf 'user = "%s:%s"\n' "$U" "$(aws secretsmanager get-secret-value --region "$REGION" --secret-id "$SID" --query SecretString --output text)" \
+    | curl -s -m 20 -K - -o "$h" -w '%{http_code}' "${URL}api/campaigns")
+  echo "rok $c $(grep -c 'explicit deny in a resource-based policy' "$h")"
 else
   for p in "" "api/campaigns"; do
     printf 'user = "%s:%s"\n' "$U" "$(aws secretsmanager get-secret-value --region "$REGION" --secret-id "$SID" --query SecretString --output text)" \
@@ -66,8 +74,13 @@ while read -r name c hdr; do
     nocreds) check "allowlisted, no credentials -> 401 + WWW-Authenticate: Basic" 401 "$c" "$([ "${hdr:-0}" -ge 1 ] && echo 1 || echo 0)";;
     wrong) check "allowlisted, wrong password -> 401" 401 "$c";;
     ok:*) check "allowlisted, correct credentials ${name#ok:} -> 200 (with CSP)" 200 "$c" "$([ "${hdr:-0}" -ge 1 ] && echo 1 || echo 0)";;
+    rnone) check "removed host, no credentials -> 403 from the allowlist" 403 "$c" "$([ "${hdr:-0}" -ge 1 ] && echo 1 || echo 0)";;
+    rok) check "removed host, correct credentials -> 403 from the allowlist" 403 "$c" "$([ "${hdr:-0}" -ge 1 ] && echo 1 || echo 0)";;
   esac
 done <<< "$out"
+if [ "$PHASE" = revoked ] && ! { grep -q '^rnone ' <<< "$out" && grep -q '^rok ' <<< "$out"; }; then
+  echo "FAIL revoked checks did not run"; fails=$((fails+1))
+fi
 
 if [ "$PHASE" = deny ]; then
   AWS=(aws --region "$REGION"); [ -n "$PROFILE" ] && AWS+=(--profile "$PROFILE")
