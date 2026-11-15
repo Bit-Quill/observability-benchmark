@@ -96,6 +96,7 @@ section 4 gives the procedure for moving a pin.
 |---|---|---|---|
 | `campaigns/quick-fresh.yaml` | quick mode (D-73): every test case of `plans/quick.yaml` once on tiers XS and S, about a minute each, one merged report per tier, then teardown | 2 smoke stacks it deploys itself (`stacks: [Q1]` uses one, about twice as long) | 1.5 h |
 | `campaigns/smoke-v1.yaml` | one round of `plans/smoke-S.yaml` on tier S | 1 smoke stack | 2 h |
+| `campaigns/full-s-v1.yaml` | the job structure of `full-m-v1.yaml` on tier S: three rounds of `plans/full-S.yaml` (the headline plan's tests and parameters), each followed by `plans/throughput-S.yaml`, then the reproduction round | 4 smoke stacks (120 free vCPU for all at once; fewer queue) | 30 h |
 | `campaigns/quick-v1.yaml` | quick mode on stacks leased from another campaign of the same controller | none of its own | 20 min |
 | `campaigns/headline-v1.yaml` | the scored tier M campaign: loader sweeps, three T0 rounds, reproduction, T1 tuning and rounds | headline stacks | days |
 

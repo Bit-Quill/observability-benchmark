@@ -735,6 +735,18 @@ def test_full_m_spec_loads():
     assert len({j.stack for j in sp.jobs}) == 4
 
 
+def test_full_s_spec_has_the_full_m_job_structure():
+    """full-s-v1 runs the jobs of full-m-v1 (same ids, kinds, rounds, needs, post-plan kinds) on tier S."""
+    from obench.campaign.spec import load_spec
+    m = load_spec(str(ROOT / "campaigns" / "full-m-v1.yaml"))
+    s = load_spec(str(ROOT / "campaigns" / "full-s-v1.yaml"))
+    assert [(j.id, j.kind, j.round, j.needs) for j in s.jobs] == [(j.id, j.kind, j.round, j.needs) for j in m.jobs]
+    assert all(j.plan == "plans/full-S.yaml" and j.post_plan == "plans/throughput-S.yaml" for j in s.jobs)
+    assert s.doc["post_plan"]["kinds"] == m.doc["post_plan"]["kinds"]
+    assert len({j.stack for j in s.jobs}) == 4 and s.doc["topology"] == "smoke" and s.doc["dataset"]["tier"] == "S"
+    assert set(s.doc["dataset"]["tiers"]) == {"S", "XS"} and not any(j.loader_from for j in s.jobs)
+
+
 def test_deploy_passes_the_specs_clickhouse_release(eng):
     """The spec's pins.ch_tag selects the ClickHouse release deployed; the stack guard then compares the same tag."""
     pins = eng.spec.doc.setdefault("pins", {})

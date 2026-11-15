@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# Throughput post-plan (D-71) on tier S: plans/throughput.yaml with the tier of plans/full-S.yaml, run after each round
+# of that plan on the same stack and load.
+schema: obench-plan/1
+extends: throughput.yaml
+name: throughput-S
+tier: S
