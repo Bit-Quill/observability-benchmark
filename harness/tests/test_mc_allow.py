@@ -13,6 +13,10 @@ CTL = "203.0.113.5"          # the controller (--ssh-host); the allowed checks r
 FAKE_AWS = """#!/bin/sh
 echo "$*" >> "$LOG/aws.log"
 case "$*" in *describe-stacks*) echo "https://mc.example/";; esac
+case "$*" in *update-stack*"ParameterValue='$NOOP_LIST'"*)
+  echo "An error occurred (ValidationError) when calling the UpdateStack operation: No updates are to be performed." >&2
+  exit 254;; esac
+case "$*" in *update-stack*) [ -n "$UPDATE_ERR" ] && { echo "$UPDATE_ERR" >&2; exit 254; };; esac
 exit 0
 """
 # fails the first $FAIL_<phase> calls of each phase, then passes
@@ -123,3 +127,20 @@ def test_mc_up_deploys_the_controllers_entries_first_and_adds_the_others_last():
     assert '"AllowedCidrs=$DEPLOYED"' in sh and "DEPLOYED=$KEEP" in sh and 'split "$CTL_IP"' in sh
     deny, allow, add = sh.index('"${V[0]}" deny'), sh.index('"${V[0]}" allow'), sh.index("deploy/mc-allow.sh --campaign-id")
     assert deny < allow < add
+
+
+def test_mc_allow_does_not_wait_for_an_update_that_did_not_start(tmp_path):
+    """The stack already holds the controller's entries (the state mc-up.sh creates it in): update-stack reports no
+    updates, so no update is waited for (the waiter would block until it gives up, about an hour)."""
+    r, calls, lists = run_allow(tmp_path, [CTL + "/32", "192.0.2.10/32"], NOOP_LIST=CTL + "/32")
+    assert r.returncode == 0, r.stdout + r.stderr
+    log = (tmp_path / "log" / "aws.log").read_text().splitlines()
+    ups = [i for i, ln in enumerate(log) if "update-stack" in ln]
+    waits = [i for i, ln in enumerate(log) if "stack-update-complete" in ln]
+    assert len(ups) == 2 and waits == [ups[1] + 1]          # only the update that started is waited for
+    assert lists == [CTL + "/32", CTL + "/32,192.0.2.10/32"]
+
+
+def test_mc_allow_stops_on_any_other_update_error(tmp_path):
+    r, calls, _ = run_allow(tmp_path, [CTL + "/32"], UPDATE_ERR="AccessDenied")
+    assert r.returncode == 1 and "AccessDenied" in r.stderr and calls == []
