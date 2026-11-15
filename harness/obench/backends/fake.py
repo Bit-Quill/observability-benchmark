@@ -462,7 +462,10 @@ def qualify(env, test_id, system, params, out_dir):
     st = "fail" if test_id in bad else "pass"
     ev = {"status": st, "test": test_id, "system": system, "synthetic": True}
     if test_id == "G-01":
-        ev.update(versions={"os": "OpenSearch_3.7 (fake)", "ch": "26.10.2.103 (fake)"}, update_pending=False)
+        from ..targets import defaults as target_defaults
+        t = target_defaults()
+        ev.update(versions={"os": "%s (fake)" % t["os_engine_version"], "ch": "%s (fake)" % t["ch_version"]},
+                  update_pending=False)
     elif test_id == "G-04":
         ev.update(health="green", nodes=3, primaries_started=True)
     elif test_id == "G-08":

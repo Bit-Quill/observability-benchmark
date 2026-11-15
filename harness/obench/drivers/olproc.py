@@ -10,7 +10,8 @@ own client runs its share locally, the other client over SSH with the run's intr
 
 `procs_for(rate, p)`: `p.procs` when it is a number, else ceil(rate / `per_proc_rps`) (default 150 req/s, well
 under what one process schedules within the 5 ms lateness limit), capped at `max_procs` (default 16). A virtual clock
-(the fake backend's simulation) or one process runs in this process as before.
+(the fake backend's simulation) runs in this process; on a real clock a one-process step runs in one worker process
+too (`in_process`), so the conductor's other work never shares its interpreter.
 
 Record times are monotonic per host. Each worker reports its monotonic - wall offset, and the merge moves every
 record onto this process's monotonic clock through wall time (clients are kept within a few ms by chrony); lateness
@@ -68,8 +69,21 @@ def _client_hosts(env: dict) -> list:
     return out
 
 
+def in_process(ctx, items: list, procs: int) -> bool:
+    """Whether a step's schedule runs in this process rather than in worker processes. A virtual clock (the fake
+    backend's simulation) and an empty schedule always run here. On a real clock even a one-process step runs in a
+    worker: the conductor process runs the other system's unit in a thread at the same time (`parallel_systems`)
+    and does that unit's post-processing (requests.parquet, telemetry, saturation, gates) there, which holds the
+    interpreter lock for long enough to stop this step's timers and socket reads together. That reads as a client
+    limit (G-06, D-77) on a client that is idle. `driver_in_process: true` keeps the old in-process path."""
+    if ctx.clock.virtual or not items:
+        return True
+    return procs <= 1 and bool((getattr(ctx, "params", None) or {}).get("driver_in_process", False))
+
+
 def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, duration_s: float, procs: int) -> dict:
-    if procs <= 1 or ctx.clock.virtual or not items:
+    procs = max(1, int(procs))
+    if in_process(ctx, items, procs):
         r = run_open_loop(ctx, be, items, timeout_s, workers, duration_s)
         r["procs"] = 1
         return r

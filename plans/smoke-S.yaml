@@ -18,7 +18,7 @@ defaults:
 test_overrides:
   TC-ENV-02: {params: {seconds: 10}}
   TC-ENV-03: {params: {seconds: 10}}
-  TC-CAL-01: {params: {noops: 200, cross_iters: 20}}
+  TC-CAL-01: {params: {noops: 200, cross_iters: 100}}   # as headline-T0: 20 texts per pass is too noisy for the 5% rule
   TC-SCL-01: {params: {load_tier: XS, max_iter: 3, min_iter: 3, warmup: 1}}
   TC-VAL-01: {params: {literal_sets: 2}}
   TC-VAL-02: {params: {literal_sets: 2}}

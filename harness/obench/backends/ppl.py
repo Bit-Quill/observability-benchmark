@@ -15,7 +15,10 @@ import requests
 from . import pool
 from .base import Result
 
-REJECT_MARKERS = ("circuit_breaking_exception", "rejected_execution_exception", "too_many_requests")
+# "rejected execution of": PPL wraps a full search thread-pool queue in an HTTP 500 "internal problem" whose details
+# carry the executor's own text, not the exception type
+REJECT_MARKERS = ("circuit_breaking_exception", "rejected_execution_exception", "too_many_requests",
+                  "rejected execution of")
 
 
 def instance_session_creds(tries: int = 10):

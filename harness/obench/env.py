@@ -158,6 +158,25 @@ def is_not_found(stderr: str) -> bool:
     return any(c in (stderr or "") for c in NOT_FOUND)
 
 
+OS_SERVICE = "opensearchservice.amazonaws.com"
+
+
+def ensure_os_service_linked_role(aws, log=None) -> str:
+    """The OpenSearch service-linked role (AWSServiceRoleForAmazonOpenSearchService), which a VPC domain needs. A
+    fresh account has none: its first `create-domain` with VPC options fails ("you must enable a service-linked role")
+    and only creates the role as a side effect. Creating it first is idempotent: an existing role is fine. ->
+    "created", "exists" or "unknown" (any other failure is logged and left to create-domain, which reports it)."""
+    log = log or (lambda m: None)
+    rc, _out, err = aws._raw(["iam", "create-service-linked-role", "--aws-service-name", OS_SERVICE])
+    if rc == 0:
+        log("OpenSearch service-linked role created")
+        return "created"
+    if "has been taken" in err or "already exists" in err:
+        return "exists"
+    log("OpenSearch service-linked role not created (create-domain will report it): %s" % err.strip()[:300])
+    return "unknown"
+
+
 class Aws:
     """Thin AWS CLI runner (JSON output). `dry_run` records commands without running them."""
 
@@ -472,6 +491,7 @@ def deploy(a) -> dict:
         ap = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"AWS": o["role_arn"]},
                                                        "Action": "es:ESHttp*",
                                                        "Resource": f"arn:aws:es:{region}:{acct}:domain/{dom}/*"}]}
+        ensure_os_service_linked_role(aws, log)
         if not a.dry_run:
             time.sleep(12)  # IAM propagation before the domain validates the policy principal
         _retry(lambda: aws(
@@ -842,9 +862,11 @@ def main(argv=None) -> int:
     d.add_argument("--ttl", required=True)
     d.add_argument("--key-dir", required=True)
     d.add_argument("--owner", default=os.environ.get("USER", "obench"))
-    d.add_argument("--ch-version", default="26.10.2.103")
-    d.add_argument("--ch-channel", default="stable")
-    d.add_argument("--os-version", default="OpenSearch_3.7")
+    from .targets import defaults as target_defaults      # infra/deploy/targets.yaml
+    tg = target_defaults()
+    d.add_argument("--ch-version", default=tg["ch_version"])
+    d.add_argument("--ch-channel", default=tg["ch_channel"])
+    d.add_argument("--os-version", default=tg["os_engine_version"])
     d.add_argument("--no-schedules", action="store_true")
     d.add_argument("--dry-run", action="store_true")
     for c in ("wait", "status"):

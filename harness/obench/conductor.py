@@ -212,7 +212,8 @@ class Conductor:
             for s in systems:
                 for gate in self.hooks.get("before", []):
                     self._hook(gate, s, "before", env, ad, system == "both")
-            if "ch" in systems:
+            # a scaling unit (TC-SCL-01) loads its own targets inside the unit: its driver runs G-19 after that load
+            if "ch" in systems and step.test.type != "scaling":
                 textidx.require(env, self.plan, self.cat, step, step.round, ad)    # G-19 (D-88), raises on no use
             # one collector set per unit: a joint unit gets one telemetry for both systems (two would share and
             # overwrite the same telemetry files)
@@ -447,6 +448,8 @@ class Conductor:
             except Exception as e:  # noqa: BLE001
                 st["report_error"] = "%s: %s" % (type(e).__name__, e)
                 st["report_traceback"] = traceback.format_exc()[-3000:]
+                self.run.event("report_failed", error=st["report_error"])
+            self.run.save_state(st)           # the final archive carries the report outcome
         self.archive(st, "final")
         fin = st["archive"].get("final")
         st["state"] = "archived" if fin and fin.get("ok") else "reported"

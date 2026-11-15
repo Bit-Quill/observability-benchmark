@@ -441,6 +441,29 @@ def unit_status_from_archive(state, events) -> dict:
     return out
 
 
+def resolve_plan_tests(path, _depth: int = 0) -> tuple:
+    """(test ids, dropped test ids) of a plan file with its `extends` chain resolved the way obench.plan.read_doc
+    does (`drop_tests` and `keep_tests` filter the base plan's tests, `tests` adds or replaces by id). (None, [])
+    when the chain cannot be read."""
+    if _depth > 4:
+        return None, []
+    try:
+        d = yaml.safe_load(Path(path).read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        return None, []
+    own = [t["id"] for t in d.get("tests") or [] if isinstance(t, dict) and t.get("id")]
+    if not d.get("extends"):
+        return own, []
+    base, dropped = resolve_plan_tests(Path(path).parent / d["extends"], _depth + 1)
+    if base is None:
+        return None, []
+    drop = [t for t in d.get("drop_tests") or [] if t in base]
+    keep = d.get("keep_tests")
+    tests = [t for t in base if t not in drop and (keep is None or t in keep)]
+    dropped = dropped + drop + ([t for t in base if t not in drop and t not in keep] if keep is not None else [])
+    return tests + [t for t in own if t not in tests], [t for t in dropped if t not in own]
+
+
 class Publisher:
     def __init__(self, bindings: str, bucket: str, out: str | None = None, region: str | None = None,
                  explain_static: str | None = None, entry: dict | None = None, prefix: str = "data/"):
@@ -929,11 +952,28 @@ class Publisher:
                 return k
         return None
 
-    def report_runs(self, js, sjob):
+    def round_part(self, js, tier: str | None = None) -> list:
+        """A round job (one conductor run, no parts) as the single part report_runs lists: its archived run report,
+        once the conductor has archived (the job is archiving, tearing down or done). tier: the job's dataset tier
+        from the campaign spec (a round job's state has none of its own)."""
+        cr, run = js.get("conductor_run"), js.get("run")
+        a = (self.bind.get("accounts") or {}).get(js.get("account") or "a") or {}
+        bucket = a.get("data_bucket") or a.get("bucket")
+        if js.get("kind") != "round" or not (cr and run and bucket):
+            return []
+        if js.get("phase") not in ("archiving", "tearing_down", "done", "held"):
+            return []
+        return [{"id": "round", "tier": js.get("tier") or tier or "-", "stack": js.get("stack"), "exit": 0, "state": "done",
+                 "ended": js.get("ended"),
+                 "report_s3": "s3://%s/runs/%s/conductor/%s/report/index.html" % (bucket, run, cr)}]
+
+    def report_runs(self, js, sjob, tier: str | None = None):
         """Finished runs of a partitioned job, newest first: {run, started, ended, parts:[{id, tier, stack,
         report_s3, exit, state}]}. The current run counts once its parts have archived reports."""
         runs = []
         cur = [p for p in ((sjob or {}).get("parts") or list((js.get("parts") or {}).values())) if isinstance(p, dict)]
+        if not cur:
+            cur = self.round_part(js, tier)
         prev = (sjob or {}).get("previous_runs") or js.get("previous_runs") or []
         nums = [run_number(r.get("run")) for r in prev if run_number(r.get("run"))]
         if cur and js.get("run_started"):
@@ -998,8 +1038,11 @@ class Publisher:
         and list what exists in camp["report_runs"]."""
         errs, listing = [], []
         sjobs = {j["id"]: j for j in (status or {}).get("jobs") or []}
+        spec = self.spec((status or {}).get("campaign") or st.get("campaign"))
+        tiers_of = {j.get("id"): j.get("tier") or (spec.get("dataset") or {}).get("tier")
+                    for j in spec.get("jobs") or [] if isinstance(j, dict)}
         for jid, js in (st.get("jobs") or {}).items():
-            runs = self.report_runs(js, sjobs.get(jid))
+            runs = self.report_runs(js, sjobs.get(jid), tiers_of.get(jid))
             for r in runs:
                 tiers = {}
                 for p in r["parts"]:
@@ -1428,6 +1471,12 @@ class Publisher:
             out["plan_name"] = d.get("name") or out["plan_name"]
             if d.get("keep_tests") is not None:
                 out["plan_tests"] = list(d["keep_tests"]) + [t["id"] for t in d.get("tests") or [] if t.get("id")]
+            elif d.get("extends") or d.get("drop_tests"):
+                tests, dropped = resolve_plan_tests(Path(self.bind.get("src") or "") / f)
+                if tests is not None:
+                    out["plan_tests"] = tests
+                if dropped:
+                    out["plan_dropped"] = dropped
             head = "\n".join(x for x in txt.splitlines()[:6] if x.startswith("#"))
             m = re.search(r"\((D-\d+)\)", head)
             if m:
@@ -2086,9 +2135,16 @@ class Publisher:
                 eu = (sjobs.get(meta["job"]) or {}).get("units_status") or (sjobs.get(meta["job"]) or {}).get("unit_status")
                 if isinstance(eu, dict):
                     eu = [dict(v, unit=k) for k, v in eu.items() if isinstance(v, dict)]
+                last = {}                    # each unit's newest archived event
+                for e in evs:
+                    if e.get("unit") and e.get("kind") in ("unit_start", "unit_end"):
+                        last[e["unit"]] = e
                 for x in eu if isinstance(eu, list) and meta.get("current") is not False else []:
                     if x.get("conductor_run") not in (None, cr) or not x.get("unit"):
                         continue
+                    a = last.get(x["unit"])
+                    if a is not None and str(a.get("ts") or "") >= str(x.get("ended_at") or x.get("started_at") or ""):
+                        continue             # the archive already has this unit as new as the engine's record
                     if x.get("started_at"):
                         evs.append({"kind": "unit_start", "unit": x["unit"], "ts": x["started_at"]})
                     if x.get("status") in cstatus.FINAL:

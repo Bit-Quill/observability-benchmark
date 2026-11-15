@@ -2,9 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Bootstrap an Ubuntu 24.04 (arm64 or x86_64) pilot host: Docker + compose, Python venv for obgen and the
 # OpenSearch/ClickHouse probe clients, and the official ClickHouse release (sha512-verified, unmodified).
-# Usage: CH_VERSION=26.10.2.103 bash bootstrap-host.sh      (idempotent; last log line is EXIT=<code>)
+# Usage: [CH_VERSION=<version>] bash bootstrap-host.sh      (idempotent; last log line is EXIT=<code>)
+# CH_VERSION defaults to ch_version in infra/deploy/targets.yaml (next to this script in a checkout).
 set -euo pipefail
-CH_VERSION="${CH_VERSION:-26.10.2.103}"
+TARGETS="$(dirname "$0")/../deploy/targets.yaml"
+CH_VERSION="${CH_VERSION:-$(sed -n 's/^ch_version: *\([^ #]*\).*/\1/p' "$TARGETS" 2>/dev/null)}"
+[ -n "$CH_VERSION" ] || { echo "CH_VERSION not set and $TARGETS not readable" >&2; exit 2; }
 CH_TAG="v${CH_VERSION}-stable"
 ARCH="$(dpkg --print-architecture)"   # arm64 | amd64
 WORK="${WORK:-$HOME/work}"

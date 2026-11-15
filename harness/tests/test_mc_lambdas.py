@@ -335,3 +335,15 @@ def _params_block(text: str) -> str:
             break
         out.append(ln)
     return "\n".join(out)
+
+
+def test_mc_build_ships_the_tracked_tree_and_runs_the_tests_as_root():
+    """infra/mission-control/build.sh ships every tracked file (a hand-kept list missed files the tests read, such as
+    deploy/mc-allow.sh and obench.gates), and runs the Python tests as root: a test starts a child interpreter with only
+    PYTHONPATH set, which sees system site-packages but not a non-root user's site."""
+    sh = (ROOT / "infra" / "mission-control" / "build.sh").read_text()
+    tar = next(ln for ln in sh.splitlines() if "src.tgz" in ln and "tar " in ln)
+    assert tar.startswith("git ls-files -z | tar --null") and "-T -" in tar
+    dr = next(ln for ln in sh.splitlines() if ln.startswith("DR="))
+    assert "docker run" in dr and " -u " not in dr
+    assert next(ln for ln in sh.splitlines() if "pytest==" in ln).startswith("$DR ")

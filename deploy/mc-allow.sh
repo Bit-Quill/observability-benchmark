@@ -16,24 +16,57 @@ done
 [ -n "$ID" ] && [ -n "$CF" ] && [ -n "$KEY" ] && [ -n "$HOST" ] && [ -n "$KH" ] || { echo "missing arguments" >&2; exit 2; }
 CIDRS=(); while read -r l; do l=${l%%#*}; l=$(echo "$l" | tr -d '[:space:]'); [ -n "$l" ] && CIDRS+=("$l"); done < "$CF"
 [ ${#CIDRS[@]} -gt 0 ] || { echo "the allowlist file is empty (the allowlist is mandatory)" >&2; exit 2; }
-python3 - "${CIDRS[@]}" <<'P' || exit 2
-import ipaddress, sys
-for c in sys.argv[1:]:
-    n = ipaddress.ip_network(c, strict=True)
-    if n.version != 4 or n.prefixlen < 24 or n.network_address == ipaddress.ip_address("0.0.0.0"):
-        sys.exit("refusing allowlist entry %s: IPv4 /24 or narrower only" % c)
-P
+python3 deploy/allowlist.py check "${CIDRS[@]}" || exit 2
+JOINED=$(IFS=,; echo "${CIDRS[*]}")
 AWS=(aws --region "$REGION"); [ -n "$PROFILE" ] && AWS+=(--profile "$PROFILE")
 STACK=obench-mc-$ID
-"${AWS[@]}" cloudformation update-stack --stack-name "$STACK" --use-previous-template --capabilities CAPABILITY_NAMED_IAM \
-  --parameters "ParameterKey=AllowedCidrs,ParameterValue='$(IFS=,; echo "${CIDRS[*]}")'" ParameterKey=CampaignId,UsePreviousValue=true \
-  ParameterKey=Ttl,UsePreviousValue=true ParameterKey=BasicAuthUser,UsePreviousValue=true ParameterKey=RateLimit,UsePreviousValue=true ParameterKey=ControlsEnabled,UsePreviousValue=true \
-  > /dev/null 2> "${TMPDIR:-/tmp}/mc-allow.err" || grep -q "No updates are to be performed" "${TMPDIR:-/tmp}/mc-allow.err" \
-  || { cat "${TMPDIR:-/tmp}/mc-allow.err" >&2; exit 1; }
-"${AWS[@]}" cloudformation wait stack-update-complete --stack-name "$STACK" 2> /dev/null || true
+ERR=$(mktemp); trap 'rm -f "$ERR"' EXIT
 out() { "${AWS[@]}" cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
-"${AWS[@]}" apigateway create-deployment --rest-api-id "$(out ApiId)" --stage-name mc --description "mc-allow: apply the allowlist" > /dev/null
-sleep 30
-mission-control/verify.sh deny --url "$(out Url)" --secret-id "$(out SecretId)" --ssh-key "$KEY" --ssh-host "$HOST" \
-  --known-hosts "$KH" --region "$REGION" ${PROFILE:+--profile "$PROFILE"}
+apply() {   # comma-separated CIDRs: update the stack's allowlist, then redeploy the API stage so the policy applies
+  "${AWS[@]}" cloudformation update-stack --stack-name "$STACK" --use-previous-template --capabilities CAPABILITY_NAMED_IAM \
+    --parameters "ParameterKey=AllowedCidrs,ParameterValue='$1'" ParameterKey=CampaignId,UsePreviousValue=true \
+    ParameterKey=Ttl,UsePreviousValue=true ParameterKey=BasicAuthUser,UsePreviousValue=true ParameterKey=RateLimit,UsePreviousValue=true ParameterKey=ControlsEnabled,UsePreviousValue=true \
+    > /dev/null 2> "$ERR" || grep -q "No updates are to be performed" "$ERR" \
+    || { cat "$ERR" >&2; exit 1; }
+  "${AWS[@]}" cloudformation wait stack-update-complete --stack-name "$STACK" 2> /dev/null || true
+  "${AWS[@]}" apigateway create-deployment --rest-api-id "$(out ApiId)" --stage-name mc --description "mc-allow: apply the allowlist" > /dev/null
+}
+# The resource-policy change takes effect some time after the stage deployment (30 s was not always enough, 90 s
+# was): each check is retried every POLL_S seconds, up to POLL_N times (about 3 minutes by default).
+POLL_S=${MC_ALLOW_POLL_S:-15}; POLL_N=${MC_ALLOW_POLL_N:-12}
+poll() {   # verify.sh phase: until it passes or the attempts run out
+  local i log; log=$(mktemp)
+  for i in $(seq 1 "$POLL_N"); do
+    sleep "$POLL_S"
+    if mission-control/verify.sh "$1" --url "$(out Url)" --secret-id "$(out SecretId)" --ssh-key "$KEY" --ssh-host "$HOST" \
+         --known-hosts "$KH" --region "$REGION" ${PROFILE:+--profile "$PROFILE"} > "$log" 2>&1; then
+      cat "$log"; rm -f "$log"; return 0
+    fi
+    echo "verify $1 not passed yet (attempt $i of $POLL_N)"
+  done
+  cat "$log"; rm -f "$log"; return 1
+}
+# The deny check probes from this host, and the allowed checks run from the controller (--ssh-host). This host's
+# address cannot be told reliably (behind a NAT pool each request may leave through another address), so the denial
+# is proven on the controller's entries alone; the other entries are added afterwards. When this host's address
+# (https://checkip.amazonaws.com, or OBENCH_PROBE_IP) is in the final list, the script checks that it is allowlisted.
+CTL_IP=${HOST#*@}
+S=$(python3 deploy/allowlist.py split "$CTL_IP" "${CIDRS[@]}") || exit 2
+REST=$(sed -n 1p <<< "$S"); KEEP=$(sed -n 2p <<< "$S")
+[ -n "$KEEP" ] || { echo "the allowlist must contain the controller's address $CTL_IP: the allowed checks run from it" >&2; exit 2; }
+PROBE_IP=${OBENCH_PROBE_IP:-$(curl -s -m 10 https://checkip.amazonaws.com | tr -d '[:space:]' || true)}
+LISTED=""
+if [ -n "$PROBE_IP" ]; then LISTED=$(python3 deploy/allowlist.py split "$PROBE_IP" "${CIDRS[@]}" | sed -n 2p) || exit 2; fi
+if [ -n "$REST" ]; then
+  echo "the denial is proven on the controller's entries ($KEEP) first, then $REST are added"
+  apply "$KEEP"
+  poll deny || { echo "MC-ALLOW=fail: the gate did not deny as required" >&2; exit 1; }
+  apply "$JOINED"
+  if [ -n "$LISTED" ]; then
+    poll listed || { echo "MC-ALLOW=fail: this host ($PROBE_IP) is not allowlisted after the update" >&2; exit 1; }
+  fi
+else
+  apply "$JOINED"
+  poll deny || { echo "MC-ALLOW=fail: the gate did not deny as required" >&2; exit 1; }
+fi
 echo "MC-ALLOW=ok (${#CIDRS[@]} CIDR(s))"

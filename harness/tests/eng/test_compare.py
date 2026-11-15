@@ -113,3 +113,4 @@ def test_metric_prefix_and_cal_agree():
     assert v(eq, cols, [[101, "a"]], cols, [[100, "a"]], ref_cols=cols, ref_rows=[[100, "a"]]) == "approx"
     assert agree([10.0] * 5, [9.0] * 5, [11.0] * 5)[0]
     assert agree([10.4] * 5, [10.0] * 5)[0] and not agree([20.0] * 5, [10.0] * 5, [11.0] * 5)[0]
+    assert agree([8.0] * 5, [10.0] * 5, [11.0] * 5)[0]          # one-sided: a faster driver agrees

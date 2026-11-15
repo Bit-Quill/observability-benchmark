@@ -1010,11 +1010,16 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
     r.summary()
     out = out_dir or os.path.join(m.path, "report")
     os.makedirs(out, exist_ok=True)
+    # render everything first, then replace the files: a failure leaves the previous report (or none), never a
+    # truncated index.html that the archive would publish as the run's report
+    html = scrub_str(r.render(), known)
+    summary = scrub_str("\n".join(r.summary_lines) + "\n", known)
     p = os.path.join(out, "index.html")
-    with open(p, "w", encoding="utf-8") as f:
-        f.write(scrub_str(r.render(), known))
-    with open(os.path.join(out, "summary.md"), "w", encoding="utf-8") as f:
-        f.write(scrub_str("\n".join(r.summary_lines) + "\n", known))
+    for name, body in (("index.html", html), ("summary.md", summary)):
+        tmp = os.path.join(out, name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(body)
+        os.replace(tmp, os.path.join(out, name))
     cmp_ = {q: {k: v for k, v in e.items() if not k.startswith("_")} for q, e in r.data.get("cmp", {}).items()}
     write_json(os.path.join(out, "report.json"), scrub({"run_id": m.id, "per_query": cmp_, "categories": r.data.get("categories"),
                                                   "overall": r.data.get("overall"), "sweeps": r.data.get("sweeps"),

@@ -25,16 +25,26 @@ it `<stack-run>-<job>-a<attempt>`, and a post-plan of that run `<run>-tp`, `<run
 - AWS CLI v2, python3 3.9+ (3.11+ for the test suites), git, ssh and curl on the workstation. `up` installs its own
   Python packages (boto3, PyYAML) into a venv in the state directory.
 - An administrator profile for the home account in us-west-2, and one for each extra account.
-- On-demand standard vCPU quota (`L-1216C47A`): the controller (2 vCPU), a temporary build host for the dashboard
-  (4 vCPU, unless `--app` passes a pre-built archive), and the campaign's stacks: 36 vCPU per smoke stack, 112 vCPU
-  per headline stack, plus the OpenSearch domain of each stack. `up` refuses to start when the quota does not cover
-  them; `--keep-free-vcpu N` also keeps N vCPU free for other work.
+- On-demand standard vCPU quota (`L-1216C47A`). The preflight needs `per stack x stacks + 8` vCPU free: per stack the
+  ClickHouse nodes and the load clients of the spec's topology (smoke 28: 3 x `r8g.xlarge` + 2 x `c7g.2xlarge`;
+  headline 112: 3 x `r8g.4xlarge` + 2 x `c7g.8xlarge`; OpenSearch domains do not count against this quota), every stack
+  the spec names, and 8 for the controller (2), the temporary dashboard build host (4) and 2 spare. Free is the quota
+  minus the vCPU of every pending or running instance in the account and region, unrelated instances included.
+  smoke-v1 therefore needs 36 free. The preflight logs this breakdown and refuses to start when it does not fit;
+  `--keep-free-vcpu N` also keeps N vCPU free for other work. In a new account, check the quota first
+  (`aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A`) and request an increase
+  (`aws service-quotas request-service-quota-increase ... --desired-value <n>`) before `up`: the default is often 32
+  or less, and a request can close before the new value is in effect.
 - A default subnet in the spec's AZ ID (`usw2-az2`; the AZ ID, not the AZ name, fixes the physical zone across
   accounts).
 - The datasets the spec names, under their spec paths (`datasets/v3/<tier>/<seed>/` with `manifest.json`) in a
   bucket you can read: either copied from an existing data bucket or built from the committed seed (section 7).
 - Your SSH source address as a /32 (`--ssh-cidr`) and the browser address(es) for the dashboard (`--allow-cidr`,
   IPv4 /24 to /32).
+- The OpenSearch service-linked role (`AWSServiceRoleForAmazonOpenSearchService`). A fresh account has none, and its
+  first `create-domain` with VPC options fails until it exists. `obench.env deploy` creates it before the domain
+  (idempotent; the controller's role may create only this service-linked role). Where an account policy denies that,
+  create it once: `aws iam create-service-linked-role --aws-service-name opensearchservice.amazonaws.com`.
 
 ## 3. Deploy and tear down
 
@@ -75,6 +85,12 @@ run (`teardown: false`, a held job) costs the same per hour as one that runs tes
 A campaign spec (`campaigns/*.yaml`) lists the jobs, their stacks, plans, dependencies and dataset pins; `obench
 campaign plan --spec campaigns/<spec>.yaml` (from `harness/`) prints them without AWS. The engine on the controller
 steps every job through its phases ([design.md](design.md) section 9) and writes `www/campaign-status.json`.
+
+**Target versions.** A spec pins the ClickHouse release (`pins.ch_tag`, deployed by the engine) and the OpenSearch
+service-software build (`pins.os_service_software`, checked by G-01); defaults for everything else are in
+`infra/deploy/targets.yaml`. `$PY -m obench.cli targets --profile P` (read-only) prints the defaults and pins next to
+the newest ClickHouse release, the OpenSearch versions offered and each domain's build; [design.md](design.md)
+section 4 gives the procedure for moving a pin.
 
 | Spec | What it runs | Stacks | About |
 |---|---|---|---|
@@ -195,14 +211,23 @@ attempt, start and estimated end), and resumes the conductor with `--resume` whe
 counter is recounted there from the current attempts. A rerun that does not pass leaves the job halted with the reason
 (event `rerun_failed`). An engine without this support needs the manual path in section 9 (a run halts a second time).
 
+**Rerunning with a code fix.** The reruns use the engine's code tree. When it differs from the tree on the clients
+(the job's `code_hash`), for example after a harness fix was installed in the engine's code directory (the bindings'
+`src`, steps 2 to 4 below), the rerun first installs the engine's tree on both clients: the same code-only install as
+before a post-plan (tree hash checked on both clients; the loaded data, datasets and run env stay). The `rerun_started`
+event names the installed tree, the reruns and the resumed conductor run on it, and the job's `code_hash` is updated
+once the install has passed. A failed install leaves the job halted with `CODE=fail` and the reason, and no unit runs.
+So a fix can be tested on a loaded stack without a new attempt (`restart-<job>@<tag>`), which archives the attempt and
+loads the data again. Set `rerun_refresh_code: false` in the bindings to keep the clients' code for a rerun.
+
 **Deploying engine rerun support to a controller (only when no campaign of that engine is running, for example after
 its stacks are torn down and verified empty):**
 
 1. `tools/check_all.sh` on a fresh clone of the commit to deploy passes (output to a file, check the exit code).
 2. Stop the engine between two polls: wait until `<home>/www/campaign-status.json` changes, then
-   `sudo systemctl stop obench-campaign@<campaign>`; copy `<home>/state/campaign-state.json` to a timestamped backup.
+   `sudo systemctl stop obench-campaign.service`; copy `<home>/state/campaign-state.json` to a timestamped backup.
 3. Install the new tree as the engine's code directory (the `src` of the bindings), keeping the old one beside it.
-4. `sudo systemctl start obench-campaign@<campaign>`; the event log shows `engine started` with the new tree hash.
+4. `sudo systemctl start obench-campaign.service`; the event log shows `engine started` with the new tree hash.
 5. Verify: `$PY -m obench.cli campaign rerun --help` lists the command; every job keeps its phase (compare with the
    backup); on a quick or smoke campaign on fresh stacks, halt a run on purpose (a unit with a failing gate), request a
    rerun while a unit runs (it is refused: client busy), then on idle clients (the job goes `rerunning`, then `running`
@@ -293,8 +318,17 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   printed `aws secretsmanager get-secret-value ...` command, run by you).
 - **Allowlist.** `deploy/mc-allow.sh --campaign-id <id> --cidrs-file <file> --ssh-key <state>/keys/obench-<id>-ctl.pem
   --ssh-host ubuntu@<controller> --known-hosts <state>/known_hosts --profile P` (one CIDR per line, `#` comments)
-  replaces the list, redeploys the API stage and runs the deny checks again; it fails loudly when a denial no longer
-  holds. Every other stack parameter keeps its value (`UsePreviousValue`), `ControlsEnabled` included; a test
+  replaces the list, redeploys the API stage and runs the deny checks again, every 15 s for up to about 3 minutes
+  while the policy change takes effect; it fails loudly when a denial still does not hold.
+- **Your own address on the allowlist.** The deny check ("an address outside the allowlist gets 403") runs from the
+  host that runs `up`, `mc-up.sh` or `mc-allow.sh`; the allowed checks run from the controller. When the list holds
+  entries other than the controller's, for example your browser address, which your shell may share, or every address
+  of a NAT pool your shell leaves through, the scripts deploy or apply the controller's entries alone first, prove the
+  denial and the allowlisted host's checks on them, then add the other entries. When this host's address
+  (`https://checkip.amazonaws.com`, or `OBENCH_PROBE_IP`) is on the final list, `mc-allow.sh` also checks that it now
+  gets the authorizer's 401 (`verify.sh listed`). A list without the controller's address is refused (`up` always
+  adds it). The deny check can be repeated
+  later from any address outside the list. Every other stack parameter keeps its value (`UsePreviousValue`), `ControlsEnabled` included; a test
   checks that the update names every template parameter.
 - **Run controls.** Off by default; `up --controls true` (or `deploy/mc-up.sh ... --controls true`) sets
   `ControlsEnabled=true`. The controls are start, hold, release, stop, restart, run one test (quick jobs only),
@@ -308,6 +342,17 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   --known-hosts <state>/known_hosts` and open `http://127.0.0.1:8766/`. The same dashboard served on the controller's
   loopback; its controls write to the engine's local inbox. Nothing is exposed beyond the SSH connection, so it works
   without an allowlist entry.
+- **Publisher code.** The publisher does not run from the engine's code tree. `deploy/mc-up.sh` (step 3) copies
+  `harness/obench/mc/{publish,explain,truthcheck,tunnel_server}.py` and `harness/obench/campaign/status.py` from the
+  checkout it runs in to `/opt/obench-mc/` on the controller (`infra/mission-control/publisher-install.sh`), and the
+  `obench-mc-publisher`, `obench-mc-tunnel` and `obench-mc-truth` units run that copy. Installing new code in
+  `/opt/obench-campaign/src` changes the engine only. To update the publisher, run `deploy/mc-up.sh` again from a
+  checkout of the new code with the arguments `up` used and `--app <state>/build/app-dist.tgz` (the app `up` built;
+  rebuild it with `infra/mission-control/build.sh` when `mission-control/` changed). It runs the deny checks again,
+  replaces the files, restarts the units and runs the allow check. The dashboard's data is rebuilt from the engine's
+  files on the first cycle.
+- **Reports.** A quick job lists one report per tier and test group; a round job lists its run's archived report once
+  the conductor has archived, with the tier of the job's dataset in the campaign spec.
 
 ## 7. Regenerating and verifying the data
 
@@ -330,10 +375,18 @@ cmp ../out/XS/manifest.json ../samples/xs/manifest.json && echo identical
 - On the engines, gate G-03 runs the identity check after every load: per index or table, `count`, `sum(row_id %
   1000003)`, `sum((row_id * 7919) % 1000003)` and a body or duration sum must equal the manifest
   ([data-generation.md](data-generation.md) section 6). A mismatch blocks the run before any timing.
-- Tier M needs a 64+ vCPU host and about 140 GB of disk: build it on a temporary host with `tools/regen/builder.py
-  up`, `tools/regen/boot.sh`, `SEED=repo PREBUILT=0 bash tools/regen/regen.sh <data bucket> <seed bucket> <workers>`
-  and `tools/regen/builder.py down` (data-generation.md section 10). `--dataset-root` of `up` then points at that
-  bucket.
+- Building the datasets into a bucket of a fresh account uses a temporary host: `tools/regen/builder.py up` (with
+  `--profile P` and `--ssh-from <your address>/32` when it does not run on an EC2 host there), copy the checkout to
+  `~/obench` on it, `tools/regen/boot.sh`, then `regen.sh`, and `tools/regen/builder.py down`
+  (data-generation.md section 10). `--dataset-root` of `up` then points at that bucket.
+  - **Only the tiers a smoke or quick campaign needs (XS and S):** a `c7g.2xlarge` builder with `--root-gb 60` is
+    enough (XS and S generate in under a minute with 8 workers), and nothing needs a seed or pilot bucket:
+    `SEED=repo TIERS="XS S" bash tools/regen/regen.sh <data bucket> - 8`. It also writes the G-15 sample to
+    `samples/v3/XS-sortbug-repro/`; smoke-v1 does not need it, since it copies its sample from `datasets/v3/XS/42`
+    (the spec's `source`).
+  - **Tier M** needs a 64+ vCPU host and about 140 GB of disk (the builder's default `r8g.32xlarge`, 800 GB):
+    `SEED=repo PREBUILT=0 bash tools/regen/regen.sh <data bucket> - <workers>` (all three tiers; `PREBUILT=1` also
+    builds M's pre-built bulk bodies).
 
 ## 8. Checks
 
@@ -378,4 +431,4 @@ Without AWS: `obench plan <plan>` lists the steps of any plan and selection, `ob
 | SSH to a new controller or client times out | new public addresses are not reachable from networks that allow only known destinations | set `OBENCH_SSH_PROXY` to an SSH ProxyCommand through a host that can reach them and add its address with `--ssh-cidr` |
 | a unit is shown `unknown` | its conductor's heartbeat is older than 2 poll intervals | check the conductor process and `~/runs/<run id>.log` on client A; the engine resumes a halted run once automatically |
 | units fail with `OSError: [Errno 24] Too many open files` or many requests fail with `EMFILE` | the process's soft open-file limit (often 1,024) is lower than the sockets a large dashboard or open-loop step needs, plus the conductor's pipes | obench raises its own limit to 65,536 (D-85); for processes started over ssh also set it for the login sessions of both clients (`/etc/security/limits.d/`), then rerun the failed units with `obench rerun --reason` |
-| a run halts a second time and the engine does not resume it | after one automatic resume a second halt is final for the engine | rerun the failed units on the same load (`obench rerun <run id> <unit> --reason ...`, the earlier attempts are labelled superseded), then resume the conductor with the job's own run script (`RESUME=--resume`); the engine follows the job again only after its job record is set back to running, with the engine stopped between two polls and the state file backed up |
+| a run halts a second time and the engine does not resume it | after one automatic resume a second halt is final for the engine; a halt on the failed-units rule is not resumed at all (a resume does not rerun failed units) | rerun the failed units on the same load (`obench rerun <run id> <unit> --reason ...`, the earlier attempts are labelled superseded), then resume the conductor with the job's own run script (`RESUME=--resume`); the engine follows the job again only after its job record is set back to running, with the engine stopped between two polls and the state file backed up |

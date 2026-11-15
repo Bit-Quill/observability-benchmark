@@ -15,6 +15,7 @@
     obench ingest-sweep --env E --system os|ch --grid ..        TC-ING-01 loader sweep (obench.sweep)
     obench campaign run|status|signal|plan ...                  campaign engine (obench.campaign)
     obench experiment ...                                       pilot-style experiments (obench.experiments)
+    obench targets [--profile P] [--region R] [--offline]       default targets, spec pins, newest releases (read-only)
 Runs live in --runs, $OBENCH_RUNS or ~/obench-runs. Every subcommand has --help.
 """
 from __future__ import annotations
@@ -31,7 +32,7 @@ from . import render
 from .select import Selection, build_steps
 
 ENV_COMMANDS = ("deploy", "status", "extend", "teardown", "verify", "wait", "pull")
-MODULE_COMMANDS = {"ingest-sweep": "obench.sweep", "campaign": "obench.campaign.cli"}
+MODULE_COMMANDS = {"ingest-sweep": "obench.sweep", "campaign": "obench.campaign.cli", "targets": "obench.targets"}
 
 
 def default_runs_dir() -> str:

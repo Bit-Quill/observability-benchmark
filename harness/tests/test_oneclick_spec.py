@@ -38,3 +38,17 @@ def test_every_pinned_tier_is_copied_against_its_pin(oc):
     one = {"tier": "S", "manifest_sha256": "m", "tiers": {"S": "x", "XS": "y"}}
     assert oc.tier_pin(one, "S") == "m"
     assert oc.tier_pin(one, "XS") == ""
+
+
+def test_vcpu_preflight_formula_and_breakdown(oc):
+    topos = yaml.safe_load(open(ROOT / "infra" / "deploy" / "topologies.yaml"))
+    # smoke: ClickHouse 3 x r8g.xlarge + clients 2 x c7g.2xlarge = 28 per stack; one stack needs 36
+    v = oc.vcpu_check(topos["smoke"], 1, 32, 18, 3)
+    assert (v["per_stack"], v["need"], v["free"], v["ok"]) == (28, 36, 14, False)
+    assert v["lines"][0] == "vCPU per stack 28 = ClickHouse 3 x r8g.xlarge (12) + clients 2 x c7g.2xlarge (16)"
+    assert "in use by 3 pending or running instance(s)" in v["lines"][2]
+    assert "L-1216C47A" in v["error"] and "--desired-value 54" in v["error"]
+    assert oc.vcpu_check(topos["smoke"], 1, 128, 18, 3)["ok"]
+    assert not oc.vcpu_check(topos["smoke"], 1, 128, 18, 3, keep_free=80)["ok"]
+    # headline: ClickHouse 3 x r8g.4xlarge + clients 2 x c7g.8xlarge = 112 per stack
+    assert oc.vcpu_check(topos["headline"], 1, 1000, 0, 0)["need"] == 120

@@ -5,7 +5,11 @@
 #   2. verify the denials (mission-control/verify.sh deny); on any failure stop here, nothing is uploaded;
 #   3. upload the built app and install/start the publisher on the controller;
 #   4. verify the correct credentials give 200 (mission-control/verify.sh allow).
-# The same checks run on every deploy.
+# The same checks run on every deploy. The deny check probes from this host and the allowed checks run from the
+# controller (--ssh-host). Behind a NAT pool this host's requests may leave through any of several addresses, so when
+# the allowlist holds entries other than the controller's, the stack is first deployed with the controller's entries
+# alone, the gate is proven on those, and the other entries are added at the end with deploy/mc-allow.sh
+# (deploy/allowlist.py). The allowlist must contain the controller's address.
 #   deploy/mc-up.sh --campaign-id ID (--cidrs-file F | --allow-cidr CIDR ...) --ttl ISO --app APP.tgz \
 #       --ssh-key K --ssh-host USER@IP --known-hosts F --bindings-remote PATH --python-remote PATH \
 #       [--profile P] [--region R] [--user U] [--state DIR] [--controls true|false]
@@ -29,21 +33,25 @@ for v in ID TTL APP KEY HOST KH BR PYR; do [ -n "${!v}" ] || { echo "missing --$
 case "$CONTROLS" in true|false) ;; *) echo "--controls must be true or false" >&2; exit 2;; esac
 if [ -n "$CF" ]; then while read -r l; do l=${l%%#*}; l=$(echo "$l" | tr -d '[:space:]'); [ -n "$l" ] && CIDRS+=("$l"); done < "$CF"; fi
 [ ${#CIDRS[@]} -gt 0 ] || { echo "no allowlist CIDR given (the allowlist is mandatory)" >&2; exit 2; }
-python3 - "${CIDRS[@]}" <<'P' || exit 2
-import ipaddress, sys
-for c in sys.argv[1:]:
-    n = ipaddress.ip_network(c, strict=True)
-    if n.version != 4 or n.prefixlen < 24 or n.network_address == ipaddress.ip_address("0.0.0.0"):
-        sys.exit("refusing allowlist entry %s: IPv4 /24 or narrower only, never 0.0.0.0/0 or ::/0" % c)
-P
+python3 deploy/allowlist.py check "${CIDRS[@]}" || exit 2
 JOINED=$(IFS=,; echo "${CIDRS[*]}")
+export OBENCH_PROBE_IP=${OBENCH_PROBE_IP:-$(curl -s -m 10 https://checkip.amazonaws.com | tr -d '[:space:]' || true)}
+CTL_IP=${HOST#*@}
+S=$(python3 deploy/allowlist.py split "$CTL_IP" "${CIDRS[@]}") || exit 2
+REST=$(sed -n 1p <<< "$S"); KEEP=$(sed -n 2p <<< "$S")
+[ -n "$KEEP" ] || { echo "the allowlist must contain the controller's address $CTL_IP: the allowed checks run from it" >&2; exit 2; }
+DEPLOYED=$JOINED
+if [ -n "$REST" ]; then
+  DEPLOYED=$KEEP
+  echo "the gate is proven on the controller's entries ($KEEP); $REST are added at the end"
+fi
 AWS=(aws --region "$REGION"); [ -n "$PROFILE" ] && AWS+=(--profile "$PROFILE")
 STACK=obench-mc-$ID
 
-echo "[1/4] stack $STACK (allowlist: ${#CIDRS[@]} CIDR(s))"
+echo "[1/4] stack $STACK (allowlist: $DEPLOYED)"
 "${AWS[@]}" cloudformation deploy --stack-name "$STACK" --template-file infra/mission-control/template.yaml \
   --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset \
-  --parameter-overrides "CampaignId=$ID" "AllowedCidrs=$JOINED" "Ttl=$TTL" "BasicAuthUser=$USER_" "ControlsEnabled=$CONTROLS" \
+  --parameter-overrides "CampaignId=$ID" "AllowedCidrs=$DEPLOYED" "Ttl=$TTL" "BasicAuthUser=$USER_" "ControlsEnabled=$CONTROLS" \
   --tags Project=obench "TTL=$TTL" "Run=${ID}mc" > /dev/null
 out() { "${AWS[@]}" cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 URL=$(out Url); API=$(out ApiId); BUCKET=$(out Bucket); SID=$(out SecretId); PWCMD=$(out PasswordCommand)
@@ -82,6 +90,12 @@ sleep 75   # first publisher cycle
 
 echo "[4/4] correct credentials from the allowlisted host"
 "${V[0]}" allow "${V[@]:1}" || { echo "MC-UP=fail: correct credentials did not get 200" >&2; exit 1; }
+if [ -n "$REST" ]; then
+  echo "adding the other entries: $REST"
+  tr ',' '\n' <<< "$JOINED" > "$T/cidrs"
+  deploy/mc-allow.sh --campaign-id "$ID" --cidrs-file "$T/cidrs" --ssh-key "$KEY" --ssh-host "$HOST" --known-hosts "$KH" \
+    --region "$REGION" ${PROFILE:+--profile "$PROFILE"} || { echo "MC-UP=fail: adding $REST failed" >&2; exit 1; }
+fi
 echo "MC-UP=ok"
 echo "URL=$URL"
 echo "User: $USER_. Read the password yourself with: $PWCMD${PROFILE:+ --profile $PROFILE}"

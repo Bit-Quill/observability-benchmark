@@ -561,7 +561,10 @@ def unit_states(units, events, conductor, now, poll_s=60.0):
                 out[u] = {"status": "unknown", "since": c.get("heartbeat_at"), "started_at": start[u],
                           "reason": "no current heartbeat from the conductor"}
         else:
-            out[u] = ({"status": "stopped", "since": c.get("ended_at") or c.get("heartbeat_at"), "reason": reason}
+            # never started: the run halted or ended before this unit's step. `not_started` tells it apart from a
+            # unit stopped while it ran (the dashboard labels it so, never as skipped)
+            out[u] = ({"status": "stopped", "since": c.get("ended_at") or c.get("heartbeat_at"), "reason": reason,
+                       "not_started": True}
                       if ended else {"status": "pending"})
     return out
 

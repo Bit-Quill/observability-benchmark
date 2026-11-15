@@ -87,8 +87,16 @@ def g08(ad, man, run):
     sa = [x[0].get("start_times") or {} for x in a]
     sb = [x[0].get("start_times") or {} for x in b]
     same = len(sa) == len(sb) and all(_same(x, y) for x, y in zip(sa, sb))
-    return g("G-08", "pass" if same else "fail", "" if same else "process start times changed",
-             [e for _, e in a + b])
+    if same:
+        return g("G-08", "pass", "", [e for _, e in a + b])
+    changed = {}
+    for x, y in zip(sa, sb):
+        for k in sorted(set(x) | set(y)):
+            if k not in x or k not in y or abs(float(x[k]) - float(y[k])) > G08_TOL_S:
+                changed[k] = {"before": x.get(k), "after": y.get(k)}
+    return g("G-08", "fail", "process start times changed: " + (", ".join(sorted(changed)) or
+                                                                 "before and after evidence do not pair up"),
+             [e for _, e in a + b], changed=changed)
 
 
 def g14(ad, man, run):
@@ -328,9 +336,13 @@ def g07(ad, man, run):
                 by.setdefault(r["step"], []).append(r["status"])
         bad = {s: sum(1 for x in v if x == "error") / len(v) for s, v in by.items() if s in upto and v}
         bad = {s: e for s, e in bad.items() if e >= 0.001}
-        return g("G-07", "fail" if bad else ("warn" if rej else "pass"),
-                 ("error rate >= 0.1%% at %s" % sorted(bad)) if bad else "%d rejected (429/breaker) counted" % rej,
-                 "requests.parquet", values={"rejected": rej})
+        # rejections (CH TOO_MANY_SIMULTANEOUS_QUERIES, OS-OPT 429 or breaker) in the steps beyond the scored ones are
+        # the engine pushing back above its knee, which those steps exist to find: counted and reported, no warning
+        rej_scored = sum(1 for r in reqs if r["status"] == "rejected" and r["purpose"] != "warmup" and r["step"] in upto)
+        detail = ("error rate >= 0.1%% at %s" % sorted(bad)) if bad else \
+            "%d rejected (429/breaker) counted, %d in the scored steps" % (rej, rej_scored)
+        return g("G-07", "fail" if bad else ("warn" if rej_scored else "pass"), detail, "requests.parquet",
+                 values={"rejected": rej, "rejected_scored": rej_scored})
     err = sum(1 for r in reqs if r["status"] not in ("ok",))
     return g("G-07", "warn" if err else "pass", "%d non-ok requests (listed, not timed)" % err, "requests.parquet")
 
