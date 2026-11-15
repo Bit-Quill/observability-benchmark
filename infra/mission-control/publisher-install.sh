@@ -4,13 +4,18 @@
 # by deploy/mc-up.sh) as the controller user, with sudo for the systemd unit. It does not touch the engine, its
 # service, its code tree or its venv packages: the publisher is two files under /opt/obench-mc, run by the venv's
 # python with the lowest CPU and IO priority and hard CPU and memory caps.
-#   publisher-install.sh BUCKET BINDINGS PYTHON [URL SECRET_ID REGION]
+#   publisher-install.sh BUCKET BINDINGS PYTHON [URL SECRET_ID REGION [INSTANCE]]
+# INSTANCE installs an extra publisher that feeds another Mission Control stack's bucket from this controller
+# (/opt/obench-mc-INSTANCE, units obench-mc-publisher-INSTANCE and obench-mc-truth-INSTANCE). An extra instance gets
+# no tunnel unit: the controller's own instance serves the local inbox.
 set -euo pipefail
-BUCKET=$1; BINDINGS=$2; PY=$3; URL=${4:-}; SID=${5:-}; REGION=${6:-us-west-2}
-D=/opt/obench-mc
+BUCKET=$1; BINDINGS=$2; PY=$3; URL=${4:-}; SID=${5:-}; REGION=${6:-us-west-2}; INSTANCE=${7:-}
+if [ -n "$INSTANCE" ] && ! [[ $INSTANCE =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]]; then echo "bad instance name $INSTANCE" >&2; exit 2; fi
+SFX=${INSTANCE:+-$INSTANCE}
+D=/opt/obench-mc$SFX
 sudo mkdir -p $D/out
 sudo chown -R "$(id -un)":"$(id -gn)" $D
-sudo systemctl stop obench-mc-publisher.service 2>/dev/null || true
+sudo systemctl stop obench-mc-publisher$SFX.service 2>/dev/null || true
 find $D/out -maxdepth 1 -name '*.json' -delete   # the restarted publisher rebuilds every document
 # nothing an earlier publisher wrote survives a redeploy: the new one (with the current denylist) rebuilds it all
 aws s3 rm "s3://$BUCKET/data/" --recursive --only-show-errors
@@ -25,6 +30,7 @@ if [ -d "$D/app" ]; then mv "$D/app" "$D/app.old.$(date +%s)"; fi
 mv $D/app.new $D/app
 find $D -maxdepth 1 -name 'app.old.*' -mmin +1 -exec rm -r {} + 2>/dev/null || true
 rm -f /tmp/obench-mc-tunnel_server.py
+if [ -z "$INSTANCE" ]; then
 # tunnel mode: the same app on 127.0.0.1:8766 only, commands into each campaign's local inbox (reach it with ssh -L)
 sudo tee /etc/systemd/system/obench-mc-tunnel.service > /dev/null <<U
 [Unit]
@@ -44,11 +50,12 @@ StandardError=append:$D/tunnel.log
 [Install]
 WantedBy=multi-user.target
 U
+fi
 mkdir -p $D/truth
 rm -f /tmp/obench-mc-publish.py /tmp/obench-mc-explain.py /tmp/obench-mc-campaign_status.py /tmp/obench-mc-explain-static.json /tmp/obench-mc-truthcheck.py
 if [ -n "$URL" ]; then
   # truth check every 2 minutes: the dashboard through the gate against the engine's own files (no LLM)
-  sudo tee /etc/systemd/system/obench-mc-truth.service > /dev/null <<U
+  sudo tee /etc/systemd/system/obench-mc-truth$SFX.service > /dev/null <<U
 [Unit]
 Description=obench Mission Control truth check (dashboard through the gate vs the engine files)
 [Service]
@@ -64,7 +71,7 @@ NoNewPrivileges=true
 StandardOutput=append:$D/truth.log
 StandardError=append:$D/truth.log
 U
-  sudo tee /etc/systemd/system/obench-mc-truth.timer > /dev/null <<U
+  sudo tee /etc/systemd/system/obench-mc-truth$SFX.timer > /dev/null <<U
 [Unit]
 Description=obench Mission Control truth check every 2 minutes
 [Timer]
@@ -75,7 +82,7 @@ AccuracySec=5
 WantedBy=timers.target
 U
 fi
-sudo tee /etc/systemd/system/obench-mc-publisher.service > /dev/null <<U
+sudo tee /etc/systemd/system/obench-mc-publisher$SFX.service > /dev/null <<U
 [Unit]
 Description=obench Mission Control publisher (read-only: engine files and S3 in, dashboard JSON out)
 After=network-online.target
@@ -100,11 +107,13 @@ StandardError=append:$D/publisher.log
 WantedBy=multi-user.target
 U
 sudo systemctl daemon-reload
-sudo systemctl enable obench-mc-publisher.service > /dev/null 2>&1
-sudo systemctl restart obench-mc-publisher.service
-sudo systemctl enable obench-mc-tunnel.service > /dev/null 2>&1
-sudo systemctl restart obench-mc-tunnel.service
-if [ -n "$URL" ]; then sudo systemctl enable --now obench-mc-truth.timer > /dev/null 2>&1; fi
+sudo systemctl enable obench-mc-publisher$SFX.service > /dev/null 2>&1
+sudo systemctl restart obench-mc-publisher$SFX.service
+if [ -z "$INSTANCE" ]; then
+  sudo systemctl enable obench-mc-tunnel.service > /dev/null 2>&1
+  sudo systemctl restart obench-mc-tunnel.service
+fi
+if [ -n "$URL" ]; then sudo systemctl enable --now obench-mc-truth$SFX.timer > /dev/null 2>&1; fi
 sleep 5
-systemctl is-active obench-mc-publisher.service
+systemctl is-active obench-mc-publisher$SFX.service
 echo PUBLISHER=ok
