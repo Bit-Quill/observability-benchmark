@@ -2774,6 +2774,7 @@ class MultiPublisher:
                                prefix=INDEX_PREFIX if deployment else "data/")
         self._others = (0.0, {})
         self._closed = set()      # keys whose controls marker this process has removed
+        self._placeholder = set()  # hub keys published for the bindings' campaign before the engine registered one
 
     def key(self, cid) -> str:
         return campaign_key(self.deployment, cid) if self.deployment else cid
@@ -2833,6 +2834,20 @@ class MultiPublisher:
             others = self._others[1] or {}
             errors.append("index files of other deployments: %s: %s" % (type(e).__name__, str(e)[:200]))
         now = iso()
+        keys_now = set()
+        for c in reg["campaigns"]:
+            try:
+                keys_now.add(self.key(c["id"]))
+            except ValueError:
+                pass
+        for k in sorted(self._placeholder - keys_now):
+            # before its engine first registers, a controller publishes its bindings' campaign id; once the
+            # registry names the real campaign, that placeholder's documents go (in the hub only its own prefix)
+            try:
+                self.drop_key(k)
+                self._placeholder.discard(k)
+            except Exception as e:  # noqa: BLE001  retried next cycle
+                errors.append("placeholder %s: %s: %s" % (k, type(e).__name__, str(e)[:200]))
         for c in reg["campaigns"]:
             try:
                 k = self.key(c["id"])
@@ -2859,6 +2874,8 @@ class MultiPublisher:
                 self.pubs[k] = p
             if self.deployment:
                 p.key, p.deployment, p.ended_at = k, self.deployment, now if self.final else None
+                if c.get("source"):
+                    self._placeholder.add(k)
             p.truth_path = self.out.parent / "truth" / ("%s.json" % c["id"])
             p.campaign_ids = tuple(x["id"] for x in reg["campaigns"])
             try:
@@ -2907,6 +2924,15 @@ class MultiPublisher:
         else:
             self.index.put("campaigns", doc)
         return {"campaigns": res, "seconds": round(time.time() - t0, 2), "errors": errors or None}
+
+    def drop_key(self, k):
+        """Delete every object under data/<k>/ (one of this deployment's own keys) and its local documents."""
+        s3 = self.index.home_s3()
+        for pg in s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix="data/%s/" % k):
+            objs = [{"Key": o["Key"]} for o in pg.get("Contents", [])]
+            for i in range(0, len(objs), 1000):
+                s3.delete_objects(Bucket=self.bucket, Delete={"Objects": objs[i:i + 1000], "Quiet": True})
+        self.pubs.pop(k, None)
 
     def clean(self, replace_ended=False) -> dict:
         """Delete this deployment's own documents from the hub before a (re)install: every key its index file lists
