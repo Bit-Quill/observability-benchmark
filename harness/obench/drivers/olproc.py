@@ -37,6 +37,9 @@ START_MARGIN_S = 4.0
 PY = "/opt/obench/venv/bin/python"
 
 
+MERGE_BATCH = 50_000      # Records merged from a worker at a time
+
+
 def procs_for(rate: float, p: dict, inflight: int | None = None) -> int:
     """Driver processes of one step: enough for its rate (`per_proc_rps`) and, D-96, for its in-flight cap
     (`per_proc_inflight`, the measured ceiling of one process within G-06), capped at `max_procs`."""
@@ -152,15 +155,17 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
         shift = my_off - int(out["mono_minus_wall_ns"])
         import pyarrow.parquet as pq
         if os.path.exists(op + ".parquet"):
-            rows = pq.read_table(op + ".parquet").to_pylist()
-            for r in rows:
-                for c in ("t_sched_ns", "t_start_ns", "t_end_ns"):
-                    if r.get(c) is not None:
-                        r[c] = int(r[c]) + shift
-                r["client"] = cname
-                r["proc"] = k               # D-108: stalls are judged per driver process
-            ctx.rq.extend(rows)
-            done += len(rows)
+            for batch in pq.ParquetFile(op + ".parquet").iter_batches(batch_size=MERGE_BATCH):
+                rows = batch.to_pylist()
+                for r in rows:
+                    for c in ("t_sched_ns", "t_start_ns", "t_end_ns"):
+                        if r.get(c) is not None:
+                            r[c] = int(r[c]) + shift
+                    r["client"] = cname
+                    r["proc"] = k               # D-108: stalls are judged per driver process
+                ctx.rq.extend(rows)
+                done += len(rows)
+            rows = None
         lateness += out.get("lateness_ms") or []
         sched += out.get("sched_lag_ms") or []
         sched_w += out.get("sched_lag_warmup_ms") or []

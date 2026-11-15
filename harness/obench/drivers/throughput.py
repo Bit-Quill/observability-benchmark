@@ -295,6 +295,7 @@ def run_hold(ctx) -> dict:
                 t0 = min((x["t_sched_ns"] for x in rows if x["step"] == name and x["purpose"] != "warmup"
                           and x["t_sched_ns"] is not None), default=0)
                 s["windows"] = _windows(rows, name, t0, win_s, nwin)
+                del rows                  # Not kept alive while the next hold level runs
                 s["sustained"] = all(w["requests"] and w["p99_ms"] is not None and w["p99_ms"] <= slo and
                                      w["error_rate"] < max_err for w in s["windows"])
                 attempts.append(s)

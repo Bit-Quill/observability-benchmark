@@ -112,7 +112,9 @@ def drain_wait(ctx, be, p, prev_prefix: str | None) -> dict:
 
 
 def _one_step(ctx, be, weights, rate, p, rc, step, seed_salt=""):
+    from .. import memtrim
     from .olproc import procs_for, run_open_loop_mp
+    memtrim.release()             # The previous step's records are gone before this one is merged
     warm, meas = ctx.scale(p.get("warmup_s", 60)), ctx.scale(p.get("measure_s", 180))
     # D-97: no query of an earlier step of this round may still run on the system (the harness's query ids start
     # with the unit name, r<round>-<test>-<system>)
