@@ -12,7 +12,8 @@ and to every sweep a `saturation` record:
 - the step above the reading (the knee for a sweep and a probe, the last held rate for a hold, the peak) must break
   the SLO, exceed the error limit, or reach a system resource limit (CPU >= 90%, search thread pool rejections or
   a full queue, disk utilisation >= 90%, or backpressure: every in-flight slot taken), with the client healthy at
-  that step (scheduler lag p99 under the lateness limit, client CPU < 70%);
+  that step (scheduler lag p99 under the lateness limit, client CPU < 70%); D-107: a client whose lag passed the
+  limit only after the system had broken the SLO or the error limit in that step is healthy (obench.overload_first);
 - D-76: a reading step whose own in-flight cap was full, with a healthy client, is `saturated: backpressure`;
 - otherwise the reading is `not saturated: <reason>` (`client limit`, `no step above the reading`,
   `the step above met every limit`) and `scored` is false.
@@ -243,6 +244,8 @@ def annotate(ad: str, system: str, result: dict) -> dict:
         if not sat["saturated"] and sat.get("step_above") is None and isinstance(sw.get("peak"), dict):
             sat = peak_verdict(sw, rs, lim) or sat
         sat = hold_window_verdict(sw, sat, lim)
+        from . import overload_first
+        sat = overload_first.apply(ad, sw, sat, slo, me, lim, CLIENT_CPU_LIMIT)      # D-107
         sw["saturation"] = sat
         sw.setdefault("reading", {})["scored"] = bool(sat["saturated"])
         sw["stop_reason"] = sat.get("stop_reason")

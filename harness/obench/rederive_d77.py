@@ -82,6 +82,12 @@ def _judge(test_type, res, system, sources, ad=None):
         if not sat["saturated"] and sat.get("step_above") is None and isinstance(sw.get("peak"), dict):
             sat = saturation.peak_verdict(sw, rs, lim) or sat
         sat = saturation.hold_window_verdict(sw, sat, lim)
+        if ad:
+            from . import overload_first
+            sat = overload_first.apply(ad, sw, sat, slo, me, lim, saturation.CLIENT_CPU_LIMIT)
+            if sat.get("rule") == overload_first.RULE:
+                sw["overload_first"] = sat["overload_first"]
+                notes.append("%s: %s" % (name or "sweep", sat["label"]))
         if test_type == "peak" and str((sw.get("ramp") or {}).get("stop") or "").startswith("client limit"):
             from . import driver_pause
             last = sw["steps"][-1]
@@ -171,6 +177,8 @@ def rederive(run_dirs: list) -> dict:
                 rec["rules"] = ["D-91"]
                 rec["driver_pause"] = {k: p["driver_pause"] for k, p in (new.get("peaks") or {}).items()
                                        if isinstance(p, dict) and p.get("driver_pause")}
+            elif any(isinstance(p, dict) and p.get("overload_first") for _, p in saturation._parts(new)):
+                rec["rules"] = ["D-107"]
             else:
                 rec["rules"] = ["H-30"]
             rec["tag"] = "re-derived (%s)" % ", ".join(rec["rules"])
