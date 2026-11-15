@@ -333,7 +333,8 @@ class Report:
                     if not res:
                         continue
                     slo = res.get("slo_p99_ms")
-                    series[s] = [(x["achieved_rps"], x["p99_ms"]) for x in res.get("steps", []) if not x.get("repeat")]
+                    series[s] = [(x["achieved_rps"], x["p99_ms"]) for x in res.get("steps", []) if not x.get("repeat")
+                                 and not x.get("superseded")]
                     rate = (res.get("reading") or {}).get("max_rate_at_slo")
                     scored = m.scored_result(tid, s, r) is not None
                     read[s] = rate_text(rate) + ("" if scored else " (not scored)")
