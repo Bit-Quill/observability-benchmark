@@ -34,6 +34,7 @@ REQ_SCHEMA = pa.schema([
     ("server_query_id", pa.string()), ("client", pa.string()),
     ("new_conn", pa.bool_()), ("connect_ms", pa.float64()),     # connection opened by the request, connect time
     ("shift_s", pa.int32()),                                     # D-94: seconds an open-loop window moved
+    ("proc", pa.int32()),                                        # D-108: driver process that sent it (olproc)
 ])
 
 
@@ -204,6 +205,7 @@ class Requests:
         self._parts = []              # (path, n_rows)
         self._spilled = 0
         self.client = client
+        self.proc = None              # D-108: set by a driver worker process (obench.drivers.olproc)
         self.spill_dir = spill_dir
         self.spill_rows = int(spill_rows)
 
@@ -226,7 +228,7 @@ class Requests:
             "n_bytes": int(res.n_bytes), "error": (res.error or None) and str(res.error)[:500],
             "server_query_id": res.server_query_id, "client": self.client,
             "new_conn": getattr(res, "new_conn", None), "connect_ms": getattr(res, "connect_ms", None),
-            "shift_s": shift_s})
+            "shift_s": shift_s, "proc": self.proc})
         if self.spill_dir and len(self._mem) >= self.spill_rows:
             self._spill()
 
