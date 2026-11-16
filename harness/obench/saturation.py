@@ -50,14 +50,19 @@ class Telemetry:
         self.osn = {}
         p = os.path.join(ad, "telemetry", "os_nodes_stats.parquet")
         if os.path.exists(p):
+            # The file has one row per node, metric and second (40.6M rows for a 5 h hold, about 16 GB as Python
+            # rows); only os.cpu.percent and thread_pool.search.* (about 1.5%) are read, so rows are filtered in Arrow,
+            # batch by batch, before any Python row is built
+            import pyarrow.compute as pc
             try:
-                t = pq.read_table(p, columns=["t", "node", "metric", "value"]).to_pylist()
+                pf = pq.ParquetFile(p)
+                for b in pf.iter_batches(batch_size=500_000, columns=["t", "node", "metric", "value"]):
+                    m = b.column(b.schema.get_field_index("metric"))
+                    keep = pc.or_(pc.equal(m, "os.cpu.percent"), pc.starts_with(m, "thread_pool.search."))
+                    for r in b.filter(pc.fill_null(keep, False)).to_pylist():
+                        self.osn.setdefault((r["node"], r["metric"]), []).append((r["t"], r["value"]))
             except Exception:  # noqa: BLE001  a damaged file is no evidence
-                t = []
-            for r in t:
-                m = r["metric"]
-                if m == "os.cpu.percent" or m.startswith("thread_pool.search."):
-                    self.osn.setdefault((r["node"], m), []).append((r["t"], r["value"]))
+                self.osn = {}
 
     def window(self, system: str, t0: float, t1: float) -> dict:
         out = {"sys_cpu_pct": None, "client_cpu_pct": None, "os_search_rejected": None, "os_search_queue_max": None,
