@@ -201,6 +201,32 @@ def load_projection(view, now, os_left, os_rate, ch_rows=0, ch_rate=0):
                 _count(ch_rows), _count(ch_rate))) if ch_rate else "")}
 
 
+def unit_projection(c, js, t0, now):
+    """The measured projection of a conductor run once half its units are done: (eta, basis) or None.
+
+    The time per unit is the time from `t0` to the end of the last finished step (`last_step_end`), divided by the
+    units done. Dividing the time up to NOW instead made the ETA slip while a long unit ran (with half the units done,
+    by 2 h per hour of a hold), because the running unit's elapsed time was spread over the units done. The running
+    units end at their own ETA when progress.json has one (a unit budget, or the worst case of a hold's plan), else
+    no earlier than now; the units after them take the measured time per unit."""
+    n, d = c.get("units") or 0, c.get("units_done") or 0
+    if not n or not d or d / n < 0.5:
+        return None
+    last = _ts(c.get("last_step_end"))
+    upto = min(now, last) if last and last >= t0 else now
+    per = max(0.0, upto - t0) / d
+    pg = js.get("progress") or {}
+    running = [u for u in pg.get("units_running") or [] if u]
+    ru_end = _ts(pg.get("eta_unit_at")) if running else None
+    if ru_end:
+        left = max(0, n - d - len(running))
+        t = max(now, ru_end) + per * left
+        return t, "measured: %d of %d units done, %s per unit; running %s ends %s (%s), then %d unit(s)" % (
+            d, n, _h(per), ", ".join(running), _fmt(ru_end)[0], pg.get("eta_basis") or "unit ETA", left)
+    t = max(now, upto + per * (n - d))
+    return t, "measured: %d of %d units done, %s per unit up to %s, extrapolated" % (d, n, _h(per), _fmt(upto)[0])
+
+
 def eta(view, js, now, dep_etas, measured=None, slot=None):
     """(epoch seconds or None, basis). `dep_etas` maps job id -> (eta, basis) for jobs computed earlier. `slot`
     (epoch seconds, job id): a job that waits for a free stack starts no earlier than when that job ends."""
@@ -235,12 +261,10 @@ def eta(view, js, now, dep_etas, measured=None, slot=None):
             sec = float(view.get("secondary_h") or 0.0) * 3600
             pp = max(0.0, post - sec)
             t, basis = pst + pp, "post-plan estimate from its start (%s + %s)" % (_fmt(pst)[0], _h(pp))
-            n, d = c.get("units") or 0, c.get("units_done") or 0
-            if n and d and d / n >= 0.5:
-                el = now - pst
-                proj = now + max(0.0, el / (d / n) - el)
+            pr = unit_projection(c, js, pst, now)
+            if pr:
                 # half the post-plan's units are done: the measured projection replaces the estimate
-                t, basis = proj, "post-plan measured: %d of %d units done in %s, extrapolated" % (d, n, _h(el))
+                t, basis = pr[0], "post-plan " + pr[1]
             t = max(t, now)
             return t + sec, basis + ((", + %s %s secondary" % (_h(sec), view.get("secondary_rule"))) if sec else "")
         base = start + est
@@ -256,10 +280,9 @@ def eta(view, js, now, dep_etas, measured=None, slot=None):
             else:
                 basis += "; measured projection is earlier (%s)" % measured["basis"]
         elif n and d / n >= 0.5 and "ING" not in str(c.get("current") or ""):
-            el = now - start
-            proj = now + max(0.0, el / (d / n) - el)
-            if proj > t:
-                t, basis = proj, "measured: %d of %d units done in %s, extrapolated" % (d, n, _h(el))
+            pr = unit_projection(dict(c, units=n, units_done=d), js, start, now)
+            if pr and pr[0] > t:
+                t, basis = pr
         t = max(t, now)
         return t + post, basis + post_txt
     # not running yet: after the jobs it waits for. A dependency named in start_after_terminal is met by any end of
