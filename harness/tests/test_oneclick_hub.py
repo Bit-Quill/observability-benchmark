@@ -99,11 +99,18 @@ def test_up_without_allow_cidr_notes_that_only_controllers_reach_the_hub(oc, tmp
     assert "no --allow-cidr" not in capsys.readouterr().out
 
 
-def _down(oc, tmp_path, monkeypatch, hub=True, detach_fails=False, index=None):
+class NoSuchKey(Exception):
+    response = {"Error": {"Code": "NoSuchKey"}}
+
+
+ATTACHED = "203.0.113.5/32 # controller d1\n"
+
+
+def _down(oc, tmp_path, monkeypatch, hub=True, detach_fails=False, index=None, allowlist=ATTACHED, hub_exists=True):
     e = env(oc, tmp_path)
     e.bpath.write_text(yaml.safe_dump({"campaign_id": "d1", "mc_hub": hub, "controller": {"account": "a"},
                                        "accounts": {"a": {"account_id": ACCT}}}))
-    e.stack_exists = lambda name: index is not None
+    e.stack_exists = lambda name: hub_exists
     ssh, runs, deleted = [], [], []
 
     def run(cmd, **k):
@@ -124,8 +131,14 @@ def _down(oc, tmp_path, monkeypatch, hub=True, detach_fails=False, index=None):
     e.verify_empty = lambda *a: 0
     sm = mock.MagicMock()
     s3 = mock.MagicMock()
-    if index is not None:
-        s3.get_object.return_value = {"Body": types.SimpleNamespace(read=lambda: index.encode())}
+    objs = {"admin/allowlist.txt": allowlist, "data/index/d1.json": index}
+
+    def get_object(Bucket, Key):
+        assert Bucket == "obench-mc-hub-" + ACCT
+        if objs.get(Key) is None:
+            raise NoSuchKey(Key)
+        return {"Body": types.SimpleNamespace(read=lambda: objs[Key].encode())}
+    s3.get_object.side_effect = get_object
     e.sess = types.SimpleNamespace(client=lambda n: s3 if n == "s3" else sm)
     monkeypatch.setattr(oc.provision, "down", lambda *a: {})
     return e, ssh, runs, deleted
@@ -149,7 +162,7 @@ def test_down_stops_before_the_controller_when_the_detach_fails(oc, tmp_path, mo
 
 
 def test_legacy_down_stops_the_publisher_and_does_not_detach(oc, tmp_path, monkeypatch):
-    e, ssh, runs, deleted = _down(oc, tmp_path, monkeypatch, hub=False)
+    e, ssh, runs, deleted = _down(oc, tmp_path, monkeypatch, hub=False, allowlist=None)
     assert e.down() == 0
     assert "obench-mc-publisher.service" in ssh[1] and not [c for c in runs if "detach" in c]
 
@@ -187,7 +200,32 @@ def test_verify_empty_does_not_count_the_hub(oc, tmp_path):
 def test_down_of_a_controller_made_before_the_hub_detaches_when_the_hub_lists_it(oc, tmp_path, monkeypatch):
     """A deployment from before D-109 (no mc_hub in its bindings) that was attached or backfilled into the hub gets the
     final publish too; one whose index is already final, or that the hub does not list, does not."""
-    e, ssh, runs, deleted = _down(oc, tmp_path, monkeypatch, hub=False, index='{"final": false}')
+    e, ssh, runs, deleted = _down(oc, tmp_path, monkeypatch, hub=False, index='{"final": false}', allowlist=None)
     assert e.down() == 0 and [c for c in runs if "detach" in c]
-    e, ssh, runs, deleted = _down(oc, tmp_path / "f", monkeypatch, hub=False, index='{"final": true}')
+    e, ssh, runs, deleted = _down(oc, tmp_path / "f", monkeypatch, hub=False, index='{"final": true}', allowlist=None)
     assert e.down() == 0 and not [c for c in runs if "detach" in c]
+
+
+def test_down_skips_the_detach_when_the_hub_does_not_exist(oc, tmp_path, monkeypatch, capsys):
+    """The bindings say mc_hub from the first step of up, but up stopped before the hub was created, or the hub was
+    removed with mc-hub.sh down --force: there is nothing to detach, and the teardown goes on."""
+    e, ssh, runs, deleted = _down(oc, tmp_path, monkeypatch, hub_exists=False)
+    assert e.down() == 0 and not [c for c in runs if "detach" in c]
+    assert deleted == ["obench-mc-d1", "obench-d1-base"]
+    assert "nothing to detach (the hub obench-mc-hub does not exist)" in capsys.readouterr().out
+
+
+def test_down_skips_the_detach_when_the_hub_never_had_this_deployment(oc, tmp_path, monkeypatch, capsys):
+    e, ssh, runs, deleted = _down(oc, tmp_path, monkeypatch, allowlist="198.51.100.9/32 # controller d0\n")
+    assert e.down() == 0 and not [c for c in runs if "detach" in c]
+    assert deleted == ["obench-mc-d1", "obench-d1-base"]
+    assert "no allowlist entry for this controller and no live index file" in capsys.readouterr().out
+    e, ssh, runs, deleted = _down(oc, tmp_path / "f", monkeypatch, allowlist=None, index='{"final": true}')
+    assert e.down() == 0 and not [c for c in runs if "detach" in c]       # ended and its entry already removed
+
+
+def test_down_detaches_when_the_hub_lists_this_controller_or_a_live_index(oc, tmp_path, monkeypatch):
+    for i, (lst, idx) in enumerate((("203.0.113.5/32 # controller\n", None), (None, '{"final": false}'),
+                                    (ATTACHED, '{"final": true}'))):
+        e, ssh, runs, deleted = _down(oc, tmp_path / str(i), monkeypatch, allowlist=lst, index=idx)
+        assert e.down() == 0 and [c for c in runs if "detach" in c], (lst, idx)

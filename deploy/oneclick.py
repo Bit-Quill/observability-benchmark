@@ -479,19 +479,45 @@ class Env:
         cf.delete_stack(StackName=name)
         cf.get_waiter("stack_delete_complete").wait(StackName=name, WaiterConfig={"Delay": 15, "MaxAttempts": 120})
 
-    def hub_fed(self, b) -> bool:
-        """Whether this deployment feeds the hub: its bindings say so (up with --mc hub), or the hub has a live (not
-        final) index file for it, written by deploy/mc-hub.sh attach or backfill on a controller made before."""
-        if (b or {}).get("mc_hub"):
-            return True
+    def hub_object(self, key):
+        """The body of an object in the hub bucket, or None when it does not exist."""
         try:
-            if not self.stack_exists(HUB):
-                return False
-            d = json.loads(self.sess.client("s3").get_object(Bucket="%s-%s" % (HUB, self.account),
-                                                             Key="data/index/%s.json" % self.cid)["Body"].read())
-            return not d.get("final")
-        except Exception:  # noqa: BLE001  no index for it (or no access): a deployment without the hub
-            return False
+            return self.sess.client("s3").get_object(Bucket="%s-%s" % (HUB, self.account), Key=key)["Body"].read()
+        except Exception as e:  # noqa: BLE001  only not-found means absent; any other error is raised
+            if ((getattr(e, "response", None) or {}).get("Error") or {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
+                return None
+            raise
+
+    def hub_attached(self, b, ip) -> bool:
+        """Whether `down` detaches this deployment from the hub (deploy/mc-hub.sh detach): the hub stack exists and
+        this deployment was attached to it, i.e. the hub's kept allowlist (admin/allowlist.txt) has its controller's
+        entry, or the hub has a live (not final) index file for it (written by the publisher that attach or backfill
+        installed, also for a controller made before the hub). `mc_hub` in the bindings is written in the first step
+        of `up`, before the hub is created or the controller attached, so it proves neither; it only decides whether
+        a skipped detach is logged."""
+        why = None
+        if not self.stack_exists(HUB):
+            why = "the hub %s does not exist" % HUB
+        else:
+            try:
+                lst = self.hub_object("admin/allowlist.txt")
+                idx = self.hub_object("data/index/%s.json" % self.cid)
+            except Exception as e:  # noqa: BLE001  cannot tell: detach decides (and reports) when the bindings name the hub
+                log("WARNING: cannot read the hub bucket (%s: %s)" % (type(e).__name__, str(e)[:200]))
+                return bool((b or {}).get("mc_hub"))
+            for line in (lst or b"").decode().splitlines():
+                body, _, note = line.partition("#")
+                w = note.split()
+                if w[:1] == ["controller"] and (w[1:2] == [self.cid] or (ip and body.strip() == ip + "/32"
+                                                                          and len(w) == 1)):
+                    return True
+            if idx is not None and not json.loads(idx).get("final"):
+                return True
+            why = "the hub has no allowlist entry for this controller and no live index file for %s" % self.cid
+        if (b or {}).get("mc_hub"):
+            log("Mission Control: nothing to detach (%s): this deployment was never attached, or the hub was removed"
+                % why)
+        return False
 
     def mc_hub_detach(self, ip, reachable):
         """deploy/mc-hub.sh detach: the final publish (every campaign ended, frozen in the hub), the hub publisher
@@ -513,13 +539,13 @@ class Env:
 
     def down(self):
         b = yaml.safe_load(open(self.bpath)) if self.bpath.exists() else None
-        hub = self.hub_fed(b)
         reachable = False
         ip = None
         try:
             ip = self.stack_outputs("obench-%s-base" % self.cid)["ControllerIp"]
         except Exception:  # noqa: BLE001
             pass
+        hub = self.hub_attached(b, ip)
         if ip and self.key.exists():
             log("[1/5] stop the engine%s; tear down every stack the engine deployed"
                 % ("" if hub else " and the publisher"))
