@@ -1527,8 +1527,10 @@ class Engine:
         # D-79: the conductor's progress.json (step label, offered rate, OK and error counts, interim p99 of the
         # running unit), for Mission Control's running line
         js["progress"] = {k: pg.get(k) for k in ("written_at", "state", "step", "unit", "units_running", "counters",
-                                                  "counters_source", "budget_s", "eta_unit_at", "interim")} \
+                                                  "counters_source", "budget_s", "eta_unit_at", "eta_basis",
+                                                  "unit_started_at", "interim", "memory")} \
             if isinstance(pg, dict) else None
+        self.memory_guard(job, js)
         st = None
         try:
             st = json.loads(sj) if sj.strip() else None
@@ -1669,6 +1671,20 @@ class Engine:
         self.launch(env, job, resume=False)
         self.event(job.id, "post_plan_started", "%s: %s finished; post-plan %s started as %s" % (
             js["run"], main, job.post_plan, cr))
+
+    def memory_guard(self, job, js):
+        """D-110: the conductor's memory reading from its progress.json. An alert when its resident size crosses the
+        guard's limit (once per crossing); the last reading is kept as the job's `memory` (an OOM record uses it)."""
+        from .. import memguard
+        mem = (js.get("progress") or {}).get("memory")
+        if not isinstance(mem, dict):
+            return
+        js["memory"] = dict(mem, conductor_run=js.get("conductor_run"))
+        over = bool(mem.get("over"))
+        if over and not js.get("mem_over"):
+            self.event(job.id, "memory", "%s: %s; the kernel kills the conductor when the host runs out of memory" % (
+                js.get("conductor_run"), memguard.line(mem)), "alert")
+        js["mem_over"] = over
 
     def conductor_stopped(self, job, js, env, st, why):
         h = st.get("halted") or {}
