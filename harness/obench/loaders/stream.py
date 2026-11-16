@@ -9,6 +9,15 @@ rows_per_s * batch_s, at absolute deadlines. Markers are single rows written in 
 carries the marker id, so a poller can look them up.
 
 OS-OPT writes `_bulk` NDJSON; ClickHouse writes `INSERT ... FORMAT JSONEachRow` with `async_insert=0`.
+
+D-111 sender liveness: every sender process writes a heartbeat (time of its last answered bulk, bulks, rows) into a
+shared array, and a watcher thread of the parent reads it once a second. A sender with no answered bulk for
+`stall_s` (default max(30 s, 10 x batch_s, bulk deadline + 10 s)), counted from its start for the first bulk, is
+stalled: its Python stacks are dumped (faulthandler on SIGUSR1) to `stream-<system>-child<k>.traceback.txt` in the
+out dir, it is terminated, and it is restarted once with the upper half of its own row-id range. A second stall of the
+same sender fails the stream: `check()` raises StreamStalled, which the driver calls before every step. Every bulk has
+a total deadline (`stream_bulk_deadline_s`, default 60 s): a bulk not answered by then counts as a failed write and
+frees its in-flight slot. The intervals in which a sender was down are in `senders_down`.
 """
 from __future__ import annotations
 
@@ -27,18 +36,110 @@ PER_PROC_ROWS_S = {"os": 2000.0, "ch": 4000.0}
 MAX_PROCS = 48
 INFLIGHT = 4                    # bulks in flight per sender
 CPU_LOG_S = 10.0                # senders log their CPU seconds this often (D-89)
+BULK_DEADLINE_S = 60.0          # total time a bulk may take before it counts as a failed write (D-111)
+STALL_MIN_S = 30.0              # a sender with no answered bulk for this long (at least) is stalled (D-111)
+SLOT_POLL_S = 0.25              # a sender waiting for a free in-flight slot rechecks stop and deadlines this often
+WATCH_S = 1.0                   # the parent reads the senders' heartbeats this often
+STOP_JOIN_S = 90.0              # stop(): time all senders together get to end before they are terminated
+DUMP_WAIT_S = 2.0               # time a stalled sender gets to write its stacks
+PROG_W = 5                      # heartbeat per sender: last answered bulk (wall s), bulks, rows, up, first answer
 
 
-def _child(env, system, files, rows_per_s, batch_s, first_id, stop_ev, stats_path):
+class _StopFlag:
+    """Stop flag shared with the sender processes: one byte in shared memory, no lock. multiprocessing.Event takes a
+    lock shared by every process in is_set() and wait(), and its set() waits until every waiting process has woken: a
+    sender terminated inside wait(), or while it holds that lock, would hang set() in the parent and every other
+    sender at its next check (D-111). wait() polls every 50 ms, the sender loop's own wait slice."""
+
+    def __init__(self, ctx):
+        self._v = ctx.RawValue("b", 0)
+
+    def set(self):
+        self._v.value = 1
+
+    def is_set(self):
+        return bool(self._v.value)
+
+    def wait(self, timeout=None):
+        end = None if timeout is None else time.monotonic() + timeout
+        while not self._v.value:
+            left = 0.05 if end is None else end - time.monotonic()
+            if left <= 0:
+                return False
+            time.sleep(min(0.05, left))
+        return True
+
+
+class StreamStalled(RuntimeError):
+    """A stream sender stalled again after its restart: the level cannot keep its ingest rate."""
+
+
+def bulk_deadline(env: dict) -> float:
+    return float(env.get("stream_bulk_deadline_s") or BULK_DEADLINE_S)
+
+
+def stall_after(env: dict, batch_s: float) -> float:
+    """Seconds without an answered bulk after which a sender counts as stalled. Longer than the bulk deadline, so a
+    slow server that still answers every bulk is never taken for a stalled sender."""
+    return float(env.get("stream_stall_s") or max(STALL_MIN_S, 10.0 * batch_s, bulk_deadline(env) + 10.0))
+
+
+def _stream_class(env: dict):
+    """The sender class: Stream, or `module:Class` from env `stream_class` (tests replace the network with it)."""
+    ref = env.get("stream_class")
+    if not ref:
+        return Stream
+    import importlib
+    mod, _, name = ref.partition(":")
+    return getattr(importlib.import_module(mod), name)
+
+
+def _tb_top(text: str, n: int = 3) -> str:
+    """The innermost frame of each thread in a faulthandler dump (first n threads), for an error message."""
+    out, take = [], False
+    for ln in (text or "").splitlines():
+        if ln.startswith(("Thread ", "Current thread ")):
+            take = True
+        elif take and ln.strip().startswith("File "):
+            out.append(ln.strip())
+            take = False
+            if len(out) >= n:
+                break
+    return " | ".join(out) or "no traceback written"
+
+
+def _child(env, system, files, rows_per_s, batch_s, first_id, stop_ev, stats_path, prog=None, slot=0, tb_path=None):
     """Sender process: the same loop as the in-process sender, stopped by an mp.Event; stats go to a JSON file. Its
     CPU seconds are logged every CPU_LOG_S at aligned times, so a reader can subtract the senders' CPU from the client
-    host's CPU sample by sample (D-89)."""
+    host's CPU sample by sample (D-89). D-111: its heartbeat goes to `prog[slot]`, SIGUSR1 dumps every thread's stack
+    to `tb_path`, and the batch log is appended to `<stats_path>.log` every CPU_LOG_S, so a sender terminated while
+    stalled still leaves the batches it sent."""
+    import multiprocessing as mp
     import resource
-    st = Stream(env, system, source_files=files, batch_s=batch_s)
+    tbf = None
+    if tb_path:
+        import faulthandler
+        import signal
+        tbf = open(tb_path, "w")
+        faulthandler.register(signal.SIGUSR1, file=tbf, all_threads=True)
+    st = _stream_class(env)(env, system, source_files=files, batch_s=batch_s)
     st._next_id = first_id
     st._stop = stop_ev
+    st._prog, st._slot = prog, slot
+    if prog is not None:
+        prog[slot * PROG_W + 3] = time.time()
     t0 = time.monotonic()
     cpu_log = []
+    side = Path(str(stats_path) + ".log")
+    wrote = [0]
+
+    def flush(cpu=None):
+        with st._lock:
+            new = st.stats["log"][wrote[0]:]
+            wrote[0] += len(new)
+        if new or cpu:
+            with side.open("a") as f:
+                f.write(json.dumps({"log": new, "cpu": cpu}) + "\n")
 
     def sample():
         while True:
@@ -47,6 +148,10 @@ def _child(env, system, files, rows_per_s, batch_s, first_id, stop_ev, stats_pat
                 break
             ru_ = resource.getrusage(resource.RUSAGE_SELF)
             cpu_log.append([nxt, round(ru_.ru_utime + ru_.ru_stime, 3)])
+            try:
+                flush(cpu_log[-1])
+            except OSError:
+                pass
     th = threading.Thread(target=sample, daemon=True)
     th.start()
     st._loop(rows_per_s)
@@ -55,6 +160,11 @@ def _child(env, system, files, rows_per_s, batch_s, first_id, stop_ev, stats_pat
     st.stats["wall_s"] = round(time.monotonic() - t0, 2)
     st.stats["cpu_log"] = cpu_log
     Path(stats_path).write_text(json.dumps({k: v for k, v in st.stats.items() if k != "markers"}))
+    if tbf is not None:
+        tbf.close()
+    if mp.parent_process() is not None:
+        # a bulk abandoned at its deadline may still hold a pool thread; the interpreter's exit would wait for it
+        os._exit(0)
 
 
 class Stream:
@@ -63,13 +173,20 @@ class Stream:
         self.source_files = source_files or env.get("stream_source_files") or []
         self._stop = threading.Event()
         self.stats = {"batches": 0, "rows": 0, "errors": 0, "rejected": 0, "late_batches": 0, "markers": [],
-                      "batch_ms": [], "log": [], "took_ms": [], "slot_wait_ms": [], "build_ms": []}
+                      "batch_ms": [], "log": [], "took_ms": [], "slot_wait_ms": [], "build_ms": [],
+                      "deadline_errors": 0, "late_answers": 0}
         # bulks a sender keeps in flight: the next batch is built and sent on schedule while earlier ones are still
         # answered, so a slow answer (OS-OPT waits for its translog upload on every `_bulk`) does not slow the sender
         self.inflight = max(1, int(env.get("stream_inflight", INFLIGHT)))
         self._tl = threading.local()
         self._lock = threading.Lock()
         self._next_id = int(env.get("stream_row_id_base", ROW_ID_BASE))
+        self.deadline_s = bulk_deadline(env)
+        self.stall_s = stall_after(env, batch_s)
+        self.stop_join_s = float(env.get("stream_stop_join_s") or STOP_JOIN_S)
+        self._inflight = {}             # bulks sent and not yet answered: seq -> {"t0", "abandoned"}
+        self._prog, self._slot = None, 0
+        self._fail = None
 
     # ---- row source
     def _rows(self):
@@ -132,40 +249,90 @@ class Stream:
         except Exception as e:  # noqa: BLE001  reported by stop(); the unit fails on it
             self.stats["error"] = "%s: %s" % (type(e).__name__, str(e)[:500])
 
-    def _post(self, docs_, per, sem):
+    def _beat(self, rows):
+        """Heartbeat of an answered bulk (called under self._lock)."""
+        p = self._prog
+        if p is not None:
+            b = self._slot * PROG_W
+            p[b] = time.time()
+            p[b + 1] += 1
+            p[b + 2] += rows
+            if not p[b + 4]:
+                p[b + 4] = p[b]
+
+    def _post(self, docs_, per, sem, rec=None):
         try:
             ok, rej = self._send(docs_)
         except Exception as e:  # noqa: BLE001  a failed post is a failed write, counted
             ok, rej = False, False
             self.stats["post_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
-        finally:
-            sem.release()
         with self._lock:
+            if rec is not None:
+                if rec["abandoned"]:
+                    # answered after its deadline: already counted as a failed write, its slot already freed
+                    self.stats["late_answers"] += 1
+                    return
+                self._inflight.pop(rec["id"], None)
             self.stats["batches"] += 1
             self.stats["rows"] += per if ok else 0
             self.stats["errors"] += 0 if ok else 1
             self.stats["rejected"] += 1 if rej else 0
             # per batch: wall time at its end, rows written, error, rejected (TC-CON-05 judges each step by it)
             self.stats["log"].append((round(time.time(), 3), per if ok else 0, 0 if ok else 1, 1 if rej else 0))
+            self._beat(per if ok else 0)
+        sem.release()
+
+    def _reap(self, sem):
+        """D-111: a bulk not answered within its deadline counts as a failed write and frees its in-flight slot (the
+        `requests` timeout bounds each socket operation, not the whole bulk). Its late answer is ignored."""
+        now = time.monotonic()
+        freed = 0
+        with self._lock:
+            for k, rec in list(self._inflight.items()):
+                if now - rec["t0"] > self.deadline_s:
+                    rec["abandoned"] = True
+                    del self._inflight[k]
+                    self.stats["batches"] += 1
+                    self.stats["errors"] += 1
+                    self.stats["deadline_errors"] += 1
+                    self.stats["post_error"] = "deadline: bulk not answered within %.0f s" % self.deadline_s
+                    self.stats["log"].append((round(time.time(), 3), 0, 1, 0))
+                    freed += 1
+        for _ in range(freed):
+            sem.release()
+        return freed
 
     def _loop_inner(self, rows_per_s):
         from concurrent.futures import ThreadPoolExecutor
         it = self._rows()
         per = max(1, int(round(rows_per_s * self.batch_s)))
         sem = threading.Semaphore(self.inflight)
-        pool = ThreadPoolExecutor(self.inflight)
+        # room for bulks abandoned at their deadline whose threads still wait for an answer
+        pool = ThreadPoolExecutor(2 * self.inflight)
         nxt = time.monotonic()
+        seq = 0
         try:
             while not self._stop.is_set():
                 ts = _now_iso()
                 b0 = time.monotonic()
                 docs_ = self._next_docs(it, per, ts)
                 b1 = time.monotonic()
-                sem.acquire()                  # every in-flight slot busy: the server answers slower than we send
+                got = False
+                while not self._stop.is_set():  # every in-flight slot busy: the server answers slower than we send
+                    if sem.acquire(timeout=SLOT_POLL_S):
+                        got = True
+                        break
+                    self._reap(sem)
+                if not got:
+                    break
                 b2 = time.monotonic()
                 self.stats["build_ms"].append(round((b1 - b0) * 1e3, 1))
                 self.stats["slot_wait_ms"].append(round((b2 - b1) * 1e3, 1))
-                pool.submit(self._post, docs_, per, sem)
+                rec = {"id": seq, "t0": b2, "abandoned": False}
+                seq += 1
+                with self._lock:
+                    self._inflight[rec["id"]] = rec
+                pool.submit(self._post, docs_, per, sem, rec)
                 nxt += self.batch_s
                 lag = time.monotonic() - nxt
                 if lag > self.batch_s:
@@ -173,8 +340,17 @@ class Stream:
                     nxt = time.monotonic()
                 while not self._stop.is_set() and time.monotonic() < nxt:
                     self._stop.wait(min(0.05, nxt - time.monotonic()))
+                self._reap(sem)
         finally:
-            pool.shutdown(wait=True)
+            # the bulks still in flight get their answer or their deadline, not longer
+            while True:
+                with self._lock:
+                    left = len(self._inflight)
+                if not left:
+                    break
+                time.sleep(0.05)
+                self._reap(sem)
+            pool.shutdown(wait=False)
 
     # ---- contract
     def start(self, target: str, rows_per_s: float, out_dir: str) -> None:
@@ -183,6 +359,7 @@ class Stream:
         self.target, self.rows_per_s, self.out_dir = target, rows_per_s, out_dir
         self.t0 = time.time()
         self._procs = []
+        self._fail = None
         if rows_per_s > 0:
             # the senders run in their own processes: building and posting thousands of documents per second in a
             # thread of the driver process would hold the interpreter lock and delay the query scheduler (G-06). One
@@ -193,17 +370,116 @@ class Stream:
             per = float(self.env.get("stream_per_proc_rows_s") or PER_PROC_ROWS_S.get(self.system, 2000.0))
             n = int(self.env.get("stream_procs") or min(MAX_PROCS, max(1, math.ceil(rows_per_s / per))))
             self.procs = n
-            self._mp_stop = ctx.Event()
-            slim = {k: v for k, v in self.env.items() if not k.startswith("_")}
+            self._ctx = ctx
+            self._mp_stop = _StopFlag(ctx)
+            self._prog_arr = ctx.Array("d", PROG_W * n, lock=False)
+            self._slim = {k: v for k, v in self.env.items() if not k.startswith("_")}
+            self._base_id = self._next_id
+            self._rate_each = rows_per_s / n
+            self._stalls, self._down = [], []
+            Path(out_dir).mkdir(parents=True, exist_ok=True)
             for k in range(n):
-                sp = str(Path(out_dir) / f".stream-{self.system}-child{k}.json")
-                pr = ctx.Process(target=_child, args=(slim, self.system, self.source_files, rows_per_s / n,
-                                                      self.batch_s, self._next_id + k * PROC_ID_SPAN, self._mp_stop,
-                                                      sp), daemon=True)
-                pr.start()
-                self._procs.append((pr, sp))
+                self._procs.append(self._launch(k, 0))
+            self._watch_stop = threading.Event()
+            self._wd = threading.Thread(target=self._watch, name="stream-watch", daemon=True)
+            self._wd.start()
         # markers use their own id range so they never collide with the sender's rows
         self._next_id += MARKER_ID_OFFSET
+
+    def _launch(self, k: int, gen: int) -> dict:
+        """Start sender k (gen 1 = its restart, writing the upper half of the sender's own row-id range)."""
+        sfx = "-r%d" % gen if gen else ""
+        sp = str(Path(self.out_dir) / f".stream-{self.system}-child{k}{sfx}.json")
+        tb = str(Path(self.out_dir) / f"stream-{self.system}-child{k}{sfx}.traceback.txt")
+        first = self._base_id + k * PROC_ID_SPAN + gen * (PROC_ID_SPAN // 2)
+        for j in range(PROG_W):
+            self._prog_arr[k * PROG_W + j] = 0.0
+        pr = self._ctx.Process(target=_child, args=(self._slim, self.system, self.source_files, self._rate_each,
+                                                    self.batch_s, first, self._mp_stop, sp, self._prog_arr, k, tb),
+                               daemon=True)
+        pr.start()
+        return {"k": k, "gen": gen, "proc": pr, "stats": sp, "tb": tb, "launched": time.time(), "first_id": first,
+                "dead": False, "down": None}
+
+    def _watch(self):
+        """D-111: read the senders' heartbeats; a sender with no answered bulk for stall_s is stalled."""
+        while not self._watch_stop.wait(WATCH_S):
+            if self._fail:
+                continue
+            for c in list(self._procs):
+                if c["dead"]:
+                    continue
+                b = c["k"] * PROG_W
+                done, last = self._prog_arr[b + 1], self._prog_arr[b]
+                if c["down"] is not None and done:
+                    c["down"][1] = round(self._prog_arr[b + 4] or last, 3)    # the restart's first answer
+                    c["down"] = None
+                # before its first answer: from the time the sender process was up (its imports done), else its launch
+                ref = last if done else (self._prog_arr[b + 3] or c["launched"])
+                idle = time.time() - ref
+                if idle > self.stall_s:
+                    self._on_stall(c, idle, not done, ref)
+
+    def _dump(self, c) -> str:
+        """Ask a sender for its stacks (faulthandler on SIGUSR1) -> the dump's text ("" when none was written)."""
+        import signal
+        pr = c["proc"]
+        if pr.is_alive() and pr.pid:
+            try:
+                os.kill(pr.pid, signal.SIGUSR1)
+            except OSError:
+                pass
+            end = time.time() + DUMP_WAIT_S
+            while time.time() < end:
+                time.sleep(0.1)
+                try:
+                    if Path(c["tb"]).stat().st_size > 0:
+                        time.sleep(0.2)            # let it finish writing every thread
+                        break
+                except OSError:
+                    pass
+        try:
+            return Path(c["tb"]).read_text()
+        except OSError:
+            return ""
+
+    @staticmethod
+    def _kill(c):
+        pr = c["proc"]
+        if pr.is_alive():
+            pr.terminate()
+            pr.join(5)
+        if pr.is_alive():
+            pr.kill()
+            pr.join(5)
+
+    def _on_stall(self, c, idle, no_first, since):
+        tb = self._dump(c)
+        self._kill(c)
+        c["dead"] = True
+        k = c["k"]
+        ev = {"child": k, "gen": c["gen"], "t": round(time.time(), 3), "idle_s": round(idle, 1),
+              "no_first_batch": bool(no_first), "exitcode": c["proc"].exitcode,
+              "traceback": c["tb"] if tb else None, "traceback_top": _tb_top(tb)}
+        self._stalls.append(ev)
+        down = c["down"]
+        if down is None:
+            down = [round(since, 3), None, k]
+            self._down.append(down)
+        what = "sent no first bulk in %.0f s" % idle if no_first else "answered no bulk for %.0f s" % idle
+        if c["gen"] == 0:
+            nc = self._launch(k, 1)
+            nc["down"] = down
+            ev["restarted"] = True
+            self._procs.append(nc)
+        else:
+            self._fail = ("stream sender %d stalled again after its restart (%s); traceback top: %s"
+                          % (k, what, ev["traceback_top"]))
+
+    def check(self) -> None:
+        """Raise StreamStalled when a sender stalled twice (D-111); the driver calls it before every step."""
+        if self._fail:
+            raise StreamStalled(self._fail)
 
     def marker(self, target: str, marker_id: str, ts: str) -> None:
         self.target = target
@@ -214,36 +490,117 @@ class Stream:
         ok, _ = self._send(d)
         self.stats["markers"].append({"id": marker_id, "row_id": d[0]["row_id"], "sent": t, "ok": ok})
 
+    @staticmethod
+    def _read_child(c) -> dict | None:
+        """A sender's final stats, else what its batch-log sidecar holds (None when neither exists)."""
+        sp, side = Path(c["stats"]), Path(c["stats"] + ".log")
+        child = None
+        try:
+            child = json.loads(sp.read_text())
+            sp.unlink()
+        except (OSError, ValueError):
+            child = None
+        if child is None and side.exists():
+            log, cpu = [], []
+            for ln in side.read_text().splitlines():
+                try:
+                    j = json.loads(ln)
+                except ValueError:
+                    continue                      # a line cut by the terminate
+                log += [tuple(x) for x in j.get("log") or []]
+                if j.get("cpu"):
+                    cpu.append(j["cpu"])
+            child = {"batches": len(log), "rows": sum(x[1] for x in log), "errors": sum(x[2] for x in log),
+                     "rejected": sum(x[3] for x in log), "log": log, "cpu_log": cpu, "partial": True,
+                     "cpu_s": cpu[-1][1] if cpu else 0.0}
+        try:
+            side.unlink()
+        except OSError:
+            pass
+        return child
+
     def stop(self) -> dict:
         self._stop.set()
         if getattr(self, "_th", None):
             self._th.join(timeout=30)
         if getattr(self, "_procs", None):
+            self._watch_stop.set()
+            self._wd.join(timeout=30)
             self._mp_stop.set()
+            t_stop = time.time()
+            end = t_stop + self.stop_join_s
+            for c in self._procs:
+                if not c["dead"]:
+                    c["proc"].join(timeout=max(0.1, end - time.time()))
             merged = {}
             seen = {}
-            for pr, sp in self._procs:
-                pr.join(timeout=90)
+            errs = []
+            for c in self._procs:
+                pr = c["proc"]
+                tb = None
+                if not c["dead"] and pr.is_alive():
+                    # D-111: still running after the stop: its stacks are kept, then it is terminated
+                    tb = self._dump(c)
+                    self._kill(c)
+                    c["killed_at_stop"] = True
+                child = self._read_child(c)
                 try:
-                    child = json.loads(Path(sp).read_text())
-                    Path(sp).unlink()
-                except (OSError, ValueError):
-                    child = {"error": "stream process ended without stats (exit code %s)" % pr.exitcode}
-                for t, c in child.get("cpu_log") or []:
-                    merged[t] = merged.get(t, 0.0) + float(c)
+                    if Path(c["tb"]).stat().st_size == 0:
+                        Path(c["tb"]).unlink()    # a sender that was never dumped leaves no file
+                except OSError:
+                    pass
+                stall = next((e for e in self._stalls if e["child"] == c["k"] and e["gen"] == c["gen"]), None)
+                err = None
+                if child is None:
+                    child = {}
+                    if not stall:
+                        err = "stream process ended without stats (exit code %s)" % pr.exitcode
+                if c.get("killed_at_stop"):
+                    err = "stream sender %d did not end within %.0f s of the stop (terminated, exit code %s); " \
+                          "traceback top: %s" % (c["k"], self.stop_join_s, pr.exitcode, _tb_top(tb))
+                    if child.get("log"):
+                        down_from = max(x[0] for x in child["log"])
+                    else:
+                        down_from = c["launched"]
+                    self._down.append([round(down_from, 3), round(t_stop, 3), c["k"]])
+                err = err or child.get("error")
+                if stall:
+                    errs.append({"child": c["k"], "gen": c["gen"], "exitcode": pr.exitcode,
+                                 "error": "stalled: " + ("no first bulk" if stall["no_first_batch"] else
+                                                         "no answered bulk for %.0f s" % stall["idle_s"]),
+                                 "traceback": stall["traceback"],
+                                 # recovered: restarted, and the restart did not stall in turn
+                                 "recovered": c["gen"] == 0 and not any(e["child"] == c["k"] and e["gen"]
+                                                                        for e in self._stalls)})
+                if err:
+                    errs.append({"child": c["k"], "gen": c["gen"], "exitcode": pr.exitcode, "error": err,
+                                 "traceback": c["tb"] if tb else None, "recovered": False})
+                for t, cc in child.get("cpu_log") or []:
+                    merged[t] = merged.get(t, 0.0) + float(cc)
                     seen[t] = seen.get(t, 0) + 1
-                for k in ("batches", "rows", "errors", "rejected", "late_batches"):
-                    self.stats[k] += int(child.get(k) or 0)
+                for k in ("batches", "rows", "errors", "rejected", "late_batches", "deadline_errors",
+                          "late_answers"):
+                    self.stats[k] = self.stats.get(k, 0) + int(child.get(k) or 0)
                 for k in ("batch_ms", "log", "took_ms", "slot_wait_ms", "build_ms"):
-                    self.stats[k] += child.get(k) or []
+                    self.stats[k] += [tuple(x) for x in child.get(k) or []] if k == "log" else child.get(k) or []
                 self.stats["cpu_s"] = round(self.stats.get("cpu_s", 0.0) + float(child.get("cpu_s") or 0), 2)
                 self.stats["wall_s"] = max(self.stats.get("wall_s", 0.0), float(child.get("wall_s") or 0))
-                if child.get("error"):
-                    self.stats["error"] = child["error"]
+            for d in self._down:
+                if d[1] is None:
+                    d[1] = round(t_stop, 3)       # never sent again before the stop
             self.stats["log"].sort()
-            self.stats["procs"] = len(self._procs)
-            # the senders' summed CPU seconds at the times every child logged
-            n = len(self._procs)
+            n = self.procs
+            self.stats["procs"] = n
+            self.stats["restarts"] = sum(1 for c in self._procs if c["gen"])
+            self.stats["stalls"] = self._stalls
+            self.stats["senders_down"] = sorted(self._down)
+            self.stats["child_errors"] = errs
+            # every sender's own error, after the stall that failed the stream (a recovered stall is no error)
+            hard = ["sender %d: %s" % (e["child"], e["error"]) for e in errs
+                    if not e["recovered"] and not (self._fail and e["error"].startswith("stalled"))]
+            if self._fail or hard:
+                self.stats["error"] = "; ".join(([self._fail] if self._fail else []) + hard)
+            # the senders' summed CPU seconds at the times every sender slot logged
             self.stats["cpu_log"] = sorted([t, round(c, 3)] for t, c in merged.items() if seen.get(t) == n)
         bm = sorted(self.stats["batch_ms"])
 
@@ -268,7 +625,8 @@ class Stream:
             "build_ms_p50": pct(self.stats["build_ms"], 0.5),
             "build_ms_p99": pct(self.stats["build_ms"], 0.99), "inflight_per_sender": self.inflight,
             "sender_cpu_pct_mean": round(100.0 * self.stats.get("cpu_s", 0.0) / max(1e-9, secs) /
-                                         max(1, len(getattr(self, "_procs", []) or [1])), 1)
+                                         max(1, getattr(self, "procs", 1) if getattr(self, "_procs", None)
+                                             else 1), 1)
             if self.stats.get("cpu_s") else None})
         if getattr(self, "out_dir", None):
             Path(self.out_dir).mkdir(parents=True, exist_ok=True)
