@@ -91,26 +91,49 @@ def _ingest_in(log, t0, t1):
 
 
 SENDER_CPU_LIMIT = 70.0
+SLOT_WAIT_SHARE = 0.01          # D-111: slot waits are the server's limit when at least this share of batches waited
+STALLED = "client: stream sender stalled"
+
+
+def _sender_down(ist: dict, t0: float, t1: float) -> bool:
+    """D-111: whether a stream sender was down (stalled, restarting, or never sending) in [t0, t1]."""
+    return any(a <= t1 and b >= t0 for a, b, *_ in (ist or {}).get("senders_down") or [])
+
+
+def _stalled(ist: dict) -> bool:
+    return bool(ist.get("senders_down") or ist.get("stalls") or
+                "stream process ended without stats" in str(ist.get("error") or ""))
 
 
 def shortfall_cause(ist: dict, invalid: list) -> dict | None:
     """Why a level's ingest missed its target, from the senders' own evidence (D-75): a sender that had to wait for a
     free in-flight slot sent on time but the server answered slower than the target rate (the system's limit, failure
-    mode F30, a result); a sender over the CPU limit, or late without waiting for a slot, is the harness's limit."""
+    mode F30, a result); a sender over the CPU limit, or late without waiting for a slot, is the harness's limit.
+    D-111: a sender that stalled or ended without stats is the client's limit, and so is a level short of its rate
+    while the senders had free slots: a few waits of a few ms in thousands of batches are not the server's limit."""
     if not invalid or not ist or ist.get("synthetic"):
         return None
     ev = {k: ist.get(k) for k in ("procs", "inflight_per_sender", "slot_waits", "slot_wait_ms_max", "late_batches",
                                   "sender_cpu_pct_mean", "batch_ms_p50", "batch_ms_p99", "took_ms_p50", "took_ms_p99",
-                                  "build_ms_p99", "errors", "rejected")}
+                                  "build_ms_p99", "errors", "rejected", "batches", "restarts")}
+    ev["senders_down"] = len(ist.get("senders_down") or [])
     cpu = ist.get("sender_cpu_pct_mean") or 0.0
-    if ist.get("errors") or ist.get("rejected"):
+    waits = ist.get("slot_waits") or 0
+    busy = waits > 0 and waits >= SLOT_WAIT_SHARE * max(1, int(ist.get("batches") or 0))
+    sent = ist.get("rows") or 0
+    short = bool(ist.get("rows_per_s") and ist.get("seconds") and sent < 0.95 * ist["rows_per_s"] * ist["seconds"])
+    if _stalled(ist):
+        cause = STALLED
+    elif ist.get("errors") or ist.get("rejected"):
         cause = "system: failed or rejected writes"
     elif cpu >= SENDER_CPU_LIMIT:
         cause = "harness: sender CPU %.0f%% >= %.0f%%" % (cpu, SENDER_CPU_LIMIT)
-    elif (ist.get("slot_waits") or 0) > 0:
+    elif busy:
         cause = "system: every in-flight bulk slot was busy (the server answered slower than the target rate)"
     elif ist.get("late_batches"):
         cause = "harness: senders late without waiting for the server"
+    elif short:
+        cause = "client: senders under their share with free in-flight slots"
     else:
         cause = "unclassified"
     return {"cause": cause, "by_rule": cause.startswith("system"), "evidence": ev}
@@ -175,11 +198,13 @@ def run_sweep_ingest(ctx) -> dict:
         stream = _stream(ctx)
         stream.env = env2                   # writes go to the level's scratch targets
         stream.start("logs", rate, ctx.ad)
+        ctx.stream_check = getattr(stream, "check", None)    # D-111: a sender stalled twice ends the level
         try:
             ctx.clock.sleep(ctx.scale(p.get("lead_s", 120)))
             q = dict(p, capacity_rps=knee, steps_pct=steps_pct, mix=p.get("mix", "M-MIX"), max_lower_steps=0)
             sw = sweep_core(ctx, be, q, rc, prefix="L%d-" % int(lvl))
         finally:
+            ctx.stream_check = None
             ist = stream.stop()
             drop = getattr(loader, "drop", None)
             dropped = None
@@ -198,7 +223,9 @@ def run_sweep_ingest(ctx) -> dict:
                 continue
             w = _ingest_in(log, s["t0_wall"], s["t1_wall"])
             s["ingest"] = dict(w, target_rows_s=rate)
-            if abs(w["rows_per_s"] - rate) > tol * rate:
+            if _sender_down(ist, s["t0_wall"], s["t1_wall"]):
+                s["invalid"] = STALLED
+            elif abs(w["rows_per_s"] - rate) > tol * rate:
                 s["invalid"] = "ingest %.0f rows/s, target %.0f" % (w["rows_per_s"], rate)
             elif w["errors"] or w["rejected"]:
                 s["invalid"] = "%d failed and %d rejected writes" % (w["errors"], w["rejected"])
@@ -284,6 +311,7 @@ def run_hold(ctx) -> dict:
             stream = _stream(ctx)
             stream.env = env2
             stream.start("logs", r["ingest_rows_s"], ctx.ad)
+            ctx.stream_check = getattr(stream, "check", None)    # D-111
             ctx.clock.sleep(ctx.scale(p.get("lead_s", 120)))
         try:
             for k in range(int(p.get("step_downs", 2)) + 1):
@@ -304,6 +332,7 @@ def run_hold(ctx) -> dict:
                     break
                 rate *= 0.9
         finally:
+            ctx.stream_check = None
             ist = stream.stop() if stream else None
             if stream and ctx.env.get("kind") != "fake":
                 try:
@@ -315,7 +344,10 @@ def run_hold(ctx) -> dict:
                 if s.get("t0_wall"):
                     w = _ingest_in(ist["log"], s["t0_wall"], s["t1_wall"])
                     s["ingest"] = w
-                    if abs(w["rows_per_s"] - r["ingest_rows_s"]) > 0.05 * r["ingest_rows_s"] or w["errors"]:
+                    if _sender_down(ist, s["t0_wall"], s["t1_wall"]):
+                        s["sustained"] = False
+                        s["invalid"] = STALLED
+                    elif abs(w["rows_per_s"] - r["ingest_rows_s"]) > 0.05 * r["ingest_rows_s"] or w["errors"]:
                         s["sustained"] = False
                         s["invalid"] = "ingest off target"
             ok = [s["offered_rps"] for s in attempts if s.get("sustained")]
