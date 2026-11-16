@@ -33,3 +33,23 @@ export function controlsOff(r: Row | undefined, tunnel: boolean): string | null 
   if (r.controls === false) return "this campaign's engine does not read commands from this dashboard";
   return null;
 }
+
+// The status strip's class of a job. A job whose units are being rerun on its loaded data (engine phase
+// `rerunning`, or a recovery record that is recovering) is in progress, as a running job is, and counted apart as
+// `recovering`; it was counted nowhere before.
+const STOPPED = ["halted", "rejected", "failed_deploy", "teardown_unverified"];
+
+export function stripKind(j: Row): string {
+  if (j.history_label) return "history";
+  if (j.phase === "done" || j.phase === "pending" || j.phase === "held") return j.phase;
+  if (j.phase === "rerunning" || (j.recovery && ["recovering", "unknown"].includes(j.recovery.state))) return "recovering";
+  return STOPPED.includes(j.phase) ? "halted" : "running";
+}
+
+// counts per class, plus `in_progress` = running + recovering
+export function stripCounts(jobs: Row[]): Record<string, number> {
+  const c: Record<string, number> = {};
+  for (const j of jobs) c[stripKind(j)] = (c[stripKind(j)] || 0) + 1;
+  c.in_progress = (c.running || 0) + (c.recovering || 0);
+  return c;
+}

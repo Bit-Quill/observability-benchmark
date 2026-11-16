@@ -413,6 +413,35 @@ def short_cause(status, error, gates, sweep, d77=None) -> str:
     return "%s: the conductor recorded no error text and no failed gate" % status
 
 
+def rerun_overlay(ust: dict, jst: dict, cr: str) -> dict:
+    """A job in phase `rerunning` reruns units of its current conductor run on the loaded data. The engine keeps
+    their live state in `rerun.units` ([{unit, state, started_at, ended_at, attempt, gates_failed}], from each
+    unit's manifest at every poll); the archive and the engine's `units_status` still hold the previous attempt
+    (failed or invalid). This record is newer than both: a rerun unit shows `running` from its rerun start, then the
+    status the engine recorded when the rerun attempt ended. Changes `ust` in place and returns it."""
+    rec = jst.get("rerun") if isinstance(jst.get("rerun"), dict) else None
+    if jst.get("phase") != "rerunning" or not rec or cr != jst.get("conductor_run"):
+        return ust
+    for u in rec.get("units") or []:
+        if not isinstance(u, dict) or not u.get("unit") or not u.get("started_at"):
+            continue
+        old = ust.get(u["unit"]) or {}
+        prev = old.get("ended_at") or old.get("since") or ""
+        if prev and str(prev) > str(u["started_at"]):
+            continue                          # the archive already holds something newer than this rerun's start
+        base = {"started_at": u["started_at"], "attempt": u.get("attempt"), "rerun": rec.get("n"),
+                "was": old.get("status")}
+        if u.get("state") == "running":
+            ust[u["unit"]] = dict(base, status="running", since=u["started_at"])
+        elif u.get("state") in cstatus.FINAL and u.get("ended_at"):
+            v = dict(base, status=u["state"], since=u["ended_at"], ended_at=u["ended_at"],
+                     gates_failed=u.get("gates_failed") or [])
+            if u["state"] in ("failed", "invalid"):
+                v["reason"] = cstatus.failure_reason(u["state"], None, u.get("gates_failed"))
+            ust[u["unit"]] = v
+    return ust
+
+
 def unit_status_from_archive(state, events) -> dict:
     """unit -> {status, started_at, ended_at, error, gates_failed, saturation_failed, attempt_dir} from an archived
     conductor folder (state.json and events.jsonl) of a run that has ended. A unit that started and never ended is
@@ -2178,6 +2207,7 @@ class Publisher:
                                 evs.append({"kind": "unit_start", "unit": u, "ts": x.get("started") or
                                             js.get("observed_at")})
                 ust = cstatus.unit_states(plan_units, evs, cond, now, self.poll_s)
+                rerun_overlay(ust, jst, cr)          # Units being rerun now, from the engine's live state
                 arch = {"r%s-%s-%s" % (str(u["round"]).lstrip("r"), u["test"], u["side"]): u
                         for u in c["units"].values() if u.get("crun") == cr}
                 # the conductor's own per-unit error (state.json units_result), e.g. a hold with no knee to hold

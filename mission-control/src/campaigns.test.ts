@@ -2,7 +2,7 @@
 // npm test: node --experimental-strip-types --test (no dependencies)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { campaignLabel, controlsOff, orderCampaigns } from "./campaigns.ts";
+import { campaignLabel, controlsOff, orderCampaigns, stripCounts, stripKind } from "./campaigns.ts";
 
 const rows = [
   { id: "d2-smoke-v1", campaign: "smoke-v1", deployment: "d2", status: "ended", started_at: "2026-10-30T00:00:00Z", ended_at: "2026-11-01T00:00:00Z" },
@@ -31,4 +31,20 @@ test("controls are off for ended runs and engines that do not read the hub", () 
   assert.equal(controlsOff({ status: "running", controls: true }, false), null);
   assert.equal(controlsOff(rows[0], true), null);
   assert.equal(controlsOff(undefined, false), null);
+});
+
+test("a job whose units are rerun counts as in progress (recovering) in the strip", () => {
+  const jobs = [
+    { id: "a", phase: "running" },
+    { id: "b", phase: "rerunning", recovery: { state: "recovering" } },
+    { id: "c", phase: "halted", recovery: { state: "recovering" } },
+    { id: "d", phase: "rerunning" },
+    { id: "e", phase: "halted" },
+    { id: "f", phase: "done" },
+  ];
+  assert.deepEqual(jobs.map(stripKind), ["running", "recovering", "recovering", "recovering", "halted", "done"]);
+  const c = stripCounts(jobs);
+  assert.equal(c.in_progress, 4);
+  assert.equal(c.recovering, 3);
+  assert.equal(c.halted, 1);
 });
