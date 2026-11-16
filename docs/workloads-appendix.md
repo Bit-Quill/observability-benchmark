@@ -4357,11 +4357,9 @@ One trial per candidate slot on one stack: slot k loads OS-OPT candidate k and C
 | System | Candidate | Kind | Settings |
 |---|---|---|---|
 | os | `os-t0` | baseline | `{}` |
-| os | `os-bloom` | layout | `{"index_settings": {"logs": {"index.parquet.bloom_filter_enabled.field": ["trace_id", "span_id"], "index.parquet.bloom_filter_enabled.value": [true, true]}, "spans": {"index.parquet.bloom_filter_enabled.field": ["trace_id", "span_id", "http_route"], "index.parquet.bloom_filter_enabled.value": [true, true, true]}}}` |
 | os | `os-sort` | layout | `{"index_settings": {"logs": {"index.sort.field": ["service_name", "severity_number", "timestamp"], "index.sort.order": ["asc", "asc", "desc"]}, "spans": {"index.sort.field": ["service_name", "span_name", "timestamp"], "index.sort.order": ["asc", "asc", "desc"]}}}` |
 | os | `os-refresh-off` | load | `{"load_settings": {"index.refresh_interval": "-1"}, "after_load_settings": {"index.refresh_interval": null}}` |
 | ch | `ch-t0` | baseline | `{}` |
-| ch | `ch-skip` | layout | `{"ddl": {"logs": {"add_indexes": ["INDEX idx_span_id SpanId TYPE bloom_filter(0.001) GRANULARITY 1"]}, "spans": {"add_indexes": ["INDEX idx_span_id SpanId TYPE bloom_filter(0.001) GRANULARITY 1", "INDEX idx_http_route HttpRoute TYPE bloom_filter(0.01) GRANULARITY 1"]}}}` |
 | ch | `ch-order` | layout | `{"ddl": {"logs": {"order_by": "ServiceName, SeverityNumber, toDateTime(Timestamp), Timestamp"}}}` |
 | ch | `ch-insert-blocks` | load | `{"insert_settings": {"min_insert_block_size_rows": 4194304, "min_insert_block_size_bytes": 1073741824}}` |
 

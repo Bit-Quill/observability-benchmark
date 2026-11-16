@@ -125,9 +125,9 @@ def test_restarted_job_shows_only_its_current_conductor_run(tmp_path):
 def test_tune_trials_are_their_own_conductor_runs():
     js = {"kind": "tune", "trials": [{"slot": 0, "conductor_run": "hl-tune-t0", "ids": {"os": "os-t0", "ch": "ch-t0"},
                                       "state": "done"}],
-          "current_trial": {"slot": 1, "conductor_run": "hl-tune-t1", "ids": {"os": "os-bloom", "ch": "ch-skip"}}}
+          "current_trial": {"slot": 1, "conductor_run": "hl-tune-t1", "ids": {"os": "os-sort", "ch": "ch-order"}}}
     r = P.Publisher.job_cruns("tune", js, {})
-    assert [x[0] for x in r] == ["hl-tune-t0", "hl-tune-t1"] and r[1][2]["ids"]["os"] == "os-bloom"
+    assert [x[0] for x in r] == ["hl-tune-t0", "hl-tune-t1"] and r[1][2]["ids"]["os"] == "os-sort"
     assert P.Publisher.job_cruns("rehearsal", {"kind": "adopt", "stack": "A"},
                                  {"stacks": {"A": {"conductor_run": "hl"}}})[0][0] == "hl"
 

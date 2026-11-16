@@ -7,12 +7,6 @@
   "index.sort.order": [
    "asc",
    "desc"
-  ],
-  "index.parquet.bloom_filter_enabled.field": [
-   "trace_id"
-  ],
-  "index.parquet.bloom_filter_enabled.value": [
-   true
   ]
  },
  "mappings": {
