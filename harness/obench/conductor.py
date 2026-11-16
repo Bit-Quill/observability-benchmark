@@ -651,6 +651,9 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
     plan = plan_mod.load(info["plan"], cat, executor_types())
     if env is None:
         env = load_env(info.get("env_path")) if info.get("env_path") else load_env("fake")
+    if info.get("results_from") and not env.get("results_from"):
+        # A post-plan run reads the round's own results (D-71); its rerun needs the same source
+        env = dict(env, results_from=os.path.join(runs_dir, info["results_from"]))
     sel = Selection(**info.get("selection", {}))
     sel.reuse_load = True
     if sel.tier:
