@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """One-command campaign environment: `deploy/up.sh` and `deploy/down.sh` call this module.
 
-up:   preflight (identity, region, AZ ID, subnet, vCPU quota) -> base stack (data bucket + controller Elastic IP)
+up:   preflight (identity, region, AZ ID, subnet, vCPU, EIP quotas) -> base stack (data bucket + controller Elastic IP)
       -> bindings file (written to the operator's state directory, never to the repository) -> controller role,
       security group, key and instance (obench.campaign.provision) -> code, bindings and bootstrap on the controller
       -> dataset copy with the per-file manifest check (obench.campaign.dscopy, run on the controller) -> Mission
@@ -86,6 +86,30 @@ def vcpu_check(topo: dict, stacks: int, quota: float, used: int, instances: int,
     return {"ok": ok, "need": need, "free": free, "per_stack": per_stack, "lines": lines, "error": err}
 
 
+EIP_QUOTA = "L-0263D0A3"           # EC2-VPC Elastic IPs (per region)
+
+
+def eip_check(quota: float, allocated: int, wanted: list, existing: set) -> dict:
+    """The preflight's Elastic IP arithmetic: need = the addresses `up` allocates that do not exist yet (`wanted`:
+    [(what, Name tag)]; an address with that Name tag in `existing` is reused, as a rerun of `up` does), free = the
+    account's quota minus every address allocated in the region, those of unrelated work included.
+    -> {ok, need, free, lines, error}."""
+    new = [(w, n) for w, n in wanted if n not in existing]
+    need = len(new)
+    free = int(quota) - allocated
+    lines = ["Elastic IPs need %d = %s" % (need, " + ".join("%s 1" % w for w, _ in new) or "none new") +
+             ("; reused: %s" % ", ".join(w for w, n in wanted if n in existing) if need < len(wanted) else ""),
+             "Elastic IPs free %d = quota %s %d - %d allocated in the region" % (free, EIP_QUOTA, int(quota),
+                                                                               allocated)]
+    ok = free >= need
+    err = None if ok else (
+        "not enough Elastic IPs: need %d, have %d. Release unused addresses or request an increase of quota %s "
+        "(EC2-VPC Elastic IPs) to at least %d, e.g. aws service-quotas request-service-quota-increase "
+        "--service-code ec2 --quota-code %s --desired-value %d, and wait until it is applied" % (
+            need, free, EIP_QUOTA, allocated + need, EIP_QUOTA, allocated + need))
+    return {"ok": ok, "need": need, "free": free, "lines": lines, "error": err}
+
+
 def spec_stacks(spec) -> list:
     """Every stack the campaign deploys: each job's `stack`, and a quick job's own stacks (`params.stacks` with
     `params.deploy`). Stacks a quick job leases from another campaign are not this campaign's."""
@@ -155,7 +179,29 @@ class Env:
             log("preflight: " + line)
         if not v["ok"]:
             raise SystemExit(v["error"])
+        self.eip_preflight(ec2)
         return subnet
+
+    def eip_wanted(self) -> list:
+        """The Elastic IPs `up` allocates, [(what, Name tag)]: the controller's (base stack) and, when the dashboard
+        app is built here, the temporary build host's (infra/mission-control/builder.sh), which is allocated while
+        the controller's is held. Benchmark stacks allocate none."""
+        out = [("controller", "obench-%s-ctl" % self.cid)]
+        builds = not self.a.app and (self.a.mc != "hub" or not self.stack_exists(HUB))
+        if builds:
+            out.append(("dashboard build host", "obench-%s-mcbuild" % self.cid))
+        return out
+
+    def eip_preflight(self, ec2) -> dict:
+        q = self.sess.client("service-quotas").get_service_quota(ServiceCode="ec2", QuotaCode=EIP_QUOTA)
+        addrs = ec2.describe_addresses()["Addresses"]
+        names = {t["Value"] for a in addrs for t in a.get("Tags") or [] if t.get("Key") == "Name"}
+        v = eip_check(q["Quota"]["Value"], len(addrs), self.eip_wanted(), names)
+        for line in v["lines"]:
+            log("preflight: " + line)
+        if not v["ok"]:
+            raise SystemExit(v["error"])
+        return v
 
     # ------------------------------------------------------------ CloudFormation helpers
     def stack_outputs(self, name):
