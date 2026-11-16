@@ -178,6 +178,13 @@ kill of the same unit in the same conductor run halts the job at once with the n
 resume would run into the same kill. Recover with a code fix installed in the engine (above), then `campaign rerun`
 of the unit: a rerun installs the engine's current tree on both clients before it starts, so the clients run the fix.
 
+**Ingest sender stalls (D-111).** The sender processes of an ingest stream (TC-CON-05 levels, TC-HOLD-01 under
+ingest) report a heartbeat to the conductor. A sender that answers no bulk for 70 s is dumped (its stacks go to
+`stream-<system>-child<k>.traceback.txt` in the attempt directory), terminated and restarted once; the steps measured
+while it was down are invalid with `client: stream sender stalled`. A second stall of the same sender fails the unit
+at the next step with `stream sender <k> stalled again after its restart (...)` and the top of its traceback. Read the
+traceback before a `campaign rerun`; a stall is a client fault, never a system result.
+
 `run_status.py campaign` lists the failed units of every conductor run of a job (`run <conductor run> (main|post)
 unit ... failed`), every automatic resume (`auto_resume ...`) and every kill, so a post-plan failure shows even while
 the post-plan's step still runs.
