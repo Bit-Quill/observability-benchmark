@@ -188,11 +188,55 @@ def test_detach_publishes_final_then_removes_the_entry_and_proves_the_denial_fro
     assert CTL not in kept(log) and "%s/32 # controller d0" % OTHER in kept(log)
 
 
-def test_detach_refuses_to_empty_the_allowlist(tmp_path):
+def test_detach_of_the_last_controller_closes_the_hub_with_the_placeholder(tmp_path):
     r, log = run_detach(tmp_path, "%s/32 # controller d1\n" % CTL)
-    assert r.returncode == 1 and "empty" in r.stderr
-    assert CTL in kept(log)
-    assert "update-stack" not in (log / "aws.log").read_text()
+    assert r.returncode == 0, r.stdout + r.stderr
+    lists = [ln.split("ParameterValue='")[1].split("'")[0] for ln in (log / "aws.log").read_text().splitlines()
+             if "update-stack" in ln]
+    assert lists == ["192.0.2.1/32"]                                  # never empty: the never-routed placeholder
+    assert (log / "verify.log").read_text().split() == ["revoked"]    # the denial is proven from the removed host
+    assert kept(log) == "192.0.2.1/32 # closed\n"
+    assert "the hub is closed" in r.stdout and "deploy/mc-hub.sh allow --add <your /32>" in r.stdout
+    assert "MC-HUB=ok detached d1" in r.stdout
+
+
+def test_allow_add_on_a_closed_hub_drops_the_placeholder(tmp_path):
+    t, b, log = tree(tmp_path)
+    (log / "s3" / "hubb" / "admin").mkdir(parents=True)
+    (log / "s3" / "hubb" / "admin" / "allowlist.txt").write_text("192.0.2.1/32 # closed\n")
+    r = hub(tmp_path, t, b, log, "allow", "--add", "198.51.100.200/32", "--add", CTL + "/32", "--ssh-key", "k",
+            "--ssh-host", "ubuntu@" + CTL, "--known-hosts", "kh")
+    assert r.returncode == 0, r.stdout + r.stderr
+    lists = [ln.split("ParameterValue='")[1].split("'")[0] for ln in (log / "aws.log").read_text().splitlines()
+             if "update-stack" in ln]
+    assert lists[0] == CTL + "/32" and set(lists[1].split(",")) == {CTL + "/32", "198.51.100.200/32"}
+    assert "192.0.2.1" not in kept(log) and "198.51.100.200/32 # operator" in kept(log)
+
+
+def test_attach_to_a_closed_hub_drops_the_placeholder(tmp_path):
+    t, b, log = tree(tmp_path)
+    (log / "s3" / "hubb" / "admin").mkdir(parents=True)
+    (log / "s3" / "hubb" / "admin" / "allowlist.txt").write_text("192.0.2.1/32 # closed\n")
+    r = hub(tmp_path, t, b, log, "attach", "--deployment", "d2", "--app", "a.tgz", *CTL_ARGS)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (log / "mcup-cidrs.txt").read_text().split() == [CTL + "/32"]
+    assert kept(log) == "%s/32 # controller d2\n" % CTL
+
+
+def test_the_allowlist_edit_closes_only_an_emptied_list(tmp_path):
+    f = tmp_path / "l.txt"
+    py = ["python3", str(ROOT / "deploy" / "allowlist.py"), "edit", str(f)]
+    f.write_text("%s/32 # controller d1\n198.51.100.0/24 # operator\n" % CTL)
+    assert subprocess.run(py + ["--remove", CTL + "/32", "--close"], capture_output=True).returncode == 0
+    assert f.read_text() == "198.51.100.0/24 # operator\n"                     # not closed: an entry is left
+    assert subprocess.run(py + ["--remove", "198.51.100.0/24"], capture_output=True).returncode == 0
+    assert f.read_text() == ""                                                 # without --close it stays empty
+    f.write_text("%s/32 # controller d1\n" % CTL)
+    assert subprocess.run(py + ["--remove", CTL + "/32", "--close"], capture_output=True).returncode == 0
+    assert f.read_text() == "192.0.2.1/32 # closed\n"
+    assert subprocess.run(["python3", str(ROOT / "deploy" / "allowlist.py"), "check", "192.0.2.1/32"]).returncode == 0
+    assert subprocess.run(py + ["--operator", "198.51.100.7/32"], capture_output=True).returncode == 0
+    assert f.read_text() == "198.51.100.7/32 # operator\n"
 
 
 def test_detach_keeps_the_entry_when_the_removed_host_is_not_denied(tmp_path):
