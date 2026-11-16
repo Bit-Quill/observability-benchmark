@@ -100,6 +100,20 @@ def _sender_down(ist: dict, t0: float, t1: float) -> bool:
     return any(a <= t1 and b >= t0 for a, b, *_ in (ist or {}).get("senders_down") or [])
 
 
+def ingest_check(ist: dict, t0: float, t1: float, target: float, tol: float) -> tuple:
+    """D-111: the ingest stream's evidence for a measurement made in [t0, t1] under `target` rows/s -> (the window's
+    ingest, why the measurement is invalid or None): a sender was down in the window (STALLED), the window's rate is
+    off the target by more than `tol`, or writes failed or were rejected in it."""
+    w = dict(_ingest_in(ist.get("log"), t0, t1), target_rows_s=target)
+    if _sender_down(ist, t0, t1):
+        return w, STALLED
+    if abs(w["rows_per_s"] - target) > tol * target:
+        return w, "ingest %.0f rows/s, target %.0f" % (w["rows_per_s"], target)
+    if w["errors"] or w["rejected"]:
+        return w, "%d failed and %d rejected writes" % (w["errors"], w["rejected"])
+    return w, None
+
+
 def _stalled(ist: dict) -> bool:
     return bool(ist.get("senders_down") or ist.get("stalls") or
                 "stream process ended without stats" in str(ist.get("error") or ""))
@@ -221,14 +235,9 @@ def run_sweep_ingest(ctx) -> dict:
             if not (s.get("t0_wall") and s.get("t1_wall")):
                 s["invalid"] = "no step window"
                 continue
-            w = _ingest_in(log, s["t0_wall"], s["t1_wall"])
-            s["ingest"] = dict(w, target_rows_s=rate)
-            if _sender_down(ist, s["t0_wall"], s["t1_wall"]):
-                s["invalid"] = STALLED
-            elif abs(w["rows_per_s"] - rate) > tol * rate:
-                s["invalid"] = "ingest %.0f rows/s, target %.0f" % (w["rows_per_s"], rate)
-            elif w["errors"] or w["rejected"]:
-                s["invalid"] = "%d failed and %d rejected writes" % (w["errors"], w["rejected"])
+            s["ingest"], why = ingest_check(ist, s["t0_wall"], s["t1_wall"], rate, tol)
+            if why:
+                s["invalid"] = why
         valid = [s for s in sw["steps"] if not s.get("invalid")]
         sw["reading"] = knee_reading(sw["steps"], slo, max_err, float(p.get("lateness_ms", 5))) if valid else \
             {"max_rate_at_slo": 0.0, "best": None}

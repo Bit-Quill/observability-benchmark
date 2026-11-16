@@ -737,7 +737,22 @@ def _stream_failure(ist: dict, rate: float) -> str | None:
     return None
 
 
+def _measured_under_ingest(ist: dict, t0, t1, target: float, tol: float) -> tuple:
+    """D-111: (the ingest in the measured window [t0, t1], why the measurement is invalid or None), with the rule
+    TC-CON-05 applies to its steps (throughput.ingest_check): a sender down in the window, the window's ingest rate
+    off the target by more than the tolerance, or failed or rejected writes. A synthetic stream has no evidence."""
+    if not ist or ist.get("synthetic") or ist.get("log") is None:
+        return {"synthetic": True}, None
+    if not (t0 and t1):
+        return None, "no measured window"
+    from .throughput import ingest_check
+    return ingest_check(ist, t0, t1, target, tol)
+
+
 def run_under_ingest(ctx) -> dict:
+    """TC-MIX-01: one open-loop step under a steady ingest stream. The step is the unit's only measurement: when a
+    stream sender was down in its measured window, or the window's ingest missed the target (D-111), the step is
+    invalid with the reason TC-CON-05 gives its steps, and the unit has no reading (status error, an invalid unit)."""
     p = ctx.params
     rate, rate_src = _target_rate(ctx, p)
     ing, ing_src = _ingest_target(ctx, p)
@@ -754,13 +769,24 @@ def run_under_ingest(ctx) -> dict:
         if cand:
             ref = min(cand, key=lambda x: abs(x["offered_rps"] - rate))
     bad = None if ctx.env.get("kind") == "fake" else _stream_failure(ist, ing)
+    w, why = _measured_under_ingest(ist, s.get("t0_wall"), s.get("t1_wall"), ing,
+                                    float(p.get("ingest_tolerance", 0.05)))
+    if w is not None:
+        s["ingest"] = w
+    if why:
+        s["invalid"] = why
+        bad = bad or "measurement invalid: " + why
     return {"status": "error" if bad else "ok", "error": bad, "rate_rps": rate, "rate_inputs": rate_src,
             "ingest_rows_s": ing, "ingest_inputs": ing_src,
             "step": s, "ingest": ist, "reference_step": ref, "step_order": ["under-ingest"],
-            "reading": {"best": {"step": "under-ingest"}}}
+            "invalid_steps": ["under-ingest"] if why else [],
+            "reading": {"best": None if why else {"step": "under-ingest"}}}
 
 
 def run_freshness(ctx) -> dict:
+    """TC-FRS-01: freshness markers written under a steady ingest stream. The marker window (first marker written to
+    the last poll) is the unit's only measurement: a stream sender down in it, or its ingest off the target (D-111),
+    makes it invalid (`invalid`, the reason TC-CON-05 gives its steps) and the unit has no reading (status error)."""
     p = ctx.params
     ing, ing_src = _ingest_target(ctx, p)
     be = ctx.backend()
@@ -772,6 +798,7 @@ def run_freshness(ctx) -> dict:
     poll, give_up = float(p.get("poll_s", 0.25)), float(p.get("give_up_s", 120))
     clock = ctx.clock
     t0 = clock.now_ns()
+    w0 = clock.wall_s()
     pending, lags, lost = {}, {}, []
     k = 0
     tag = "obm%s%d" % (ctx.run.id.lower().replace("-", "")[-6:], ctx.round)
@@ -800,13 +827,17 @@ def run_freshness(ctx) -> dict:
                     del pending[mid]
             clock.sleep(poll)
     finally:
+        w1 = clock.wall_s()
         ist = stream.stop()
     v = list(lags.values())
     bad = None if ctx.env.get("kind") == "fake" else (_stream_failure(ist, ing) or
                                                      (None if v else "no marker became visible"))
+    w, why = _measured_under_ingest(ist, w0, w1, ing, float(p.get("ingest_tolerance", 0.05)))
+    if why:
+        bad = bad or "measurement invalid: " + why
     return {"status": "error" if bad else "ok", "error": bad, "markers": k, "visible": len(v), "lost": len(lost),
-            "lag_s": stats.summary(v),
-            "ingest_rows_s": ing, "ingest_inputs": ing_src, "ingest": ist, "poll_s": poll}
+            "lag_s": stats.summary(v), "marker_window": [round(w0, 3), round(w1, 3)], "window_ingest": w,
+            "invalid": why, "ingest_rows_s": ing, "ingest_inputs": ing_src, "ingest": ist, "poll_s": poll}
 
 
 def _dash_items(ctx, users, p, rc):
