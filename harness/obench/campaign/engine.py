@@ -1873,7 +1873,9 @@ def summarize_conductor(st: dict) -> dict:
             "units_done": sum(len(s.get("units") or []) for s in done),
             "units": sum(len(s.get("units") or []) for s in steps), "failed_units": failed,
             "fault_count": st.get("failed_units"), "not_counted": st.get("not_counted") or [],
-            "first_start": min((s["started"] for s in steps if s.get("started")), default=None)}
+            "first_start": min((s["started"] for s in steps if s.get("started")), default=None),
+            # When the last finished step ended (the measured projection counts time up to it, not to now)
+            "last_step_end": max((s["ended"] for s in done if s.get("ended")), default=None)}
 
 
 def round_units_status(st: dict, conductor_run: str | None) -> list:

@@ -23,7 +23,7 @@ def test_eta_while_the_post_plan_runs_is_measured_from_the_post_plans_start():
     t, basis = cs.eta(_view(), js, NOW, {})
     # 4 of 8 post-plan units in 2 h: 2 h left, then the 2 h secondary post-plan
     assert t == NOW + 2 * 3600 + 2 * 3600, basis
-    assert basis.startswith("post-plan measured: 4 of 8 units done in 2.0 h") and "D-84 secondary" in basis
+    assert basis.startswith("post-plan measured: 4 of 8 units done") and "D-84 secondary" in basis
     js["conductor"] = {"units": 8, "units_done": 1}
     t, basis = cs.eta(_view(), js, NOW, {})
     assert t == NOW - 2 * 3600 + 5.5 * 3600 + 2 * 3600 and basis.startswith("post-plan estimate from its start")

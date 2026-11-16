@@ -188,9 +188,13 @@ class Conductor:
                 info["supersedes"] = sup[0] if len(sup) == 1 else {"runs": sup, "label": "superseded"}
         ad = self.run.new_attempt(unit, info)
         budget, limit = self.unit_budget(step)
+        from .unitplan import planned_s
         with self.lock:
             self.running[unit] = {"started": now_iso(), "t0": time.time(), "budget_s": budget, "step": step.key,
-                                  "rq": None}
+                                  "rq": None,
+                                  # The worst case of the unit's plan (a hold's levels), for its ETA
+                                  "planned_s": planned_s(step.test.type, step.test.params,
+                                                         float(self.env.get("time_scale", 1.0)))}
         clk = env["_clock"]
         systems = ["os", "ch"] if system == "both" else [system]
         man = {"unit": unit, "test": step.test.id, "type": step.test.type, "phase": step.test.phase,
@@ -580,15 +584,20 @@ class ProgressWriter:
         mem = self.memory()
         counters["conductor_rss_mb"] = (mem or {}).get("rss_mb")
         counters["mem_available_mb"] = (mem or {}).get("mem_available_mb")
-        eta = None
+        eta = basis = None
         if cur.get("budget_s"):
             eta = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cur["t0"] + cur["budget_s"]))
+            basis = "unit budget from its start"
+        elif cur.get("planned_s"):
+            # A hold's levels are known when it starts (its requests_planned grows level by level)
+            eta = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cur["t0"] + cur["planned_s"]))
+            basis = "worst case of the unit's plan from its start (%.0f s)" % cur["planned_s"]
         return {"schema": "obench-progress/1", "run": self.c.run.id, "written_at": now_iso(),
                 "conductor_pid": os.getpid(), "state": st.get("state"), "step": st.get("current"), "unit": unit,
                 "units_running": sorted(run), "unit_started_at": cur.get("started"), "phase_detail": None,
                 "counters": counters, "counters_source": cur.get("_source"),
                 "targets": [], "budget_s": cur.get("budget_s"), "eta_unit_at": eta,
-                "eta_basis": "unit budget from its start" if eta else None, "interim": True, "memory": mem}
+                "eta_basis": basis, "interim": True, "memory": mem}
 
     def memory(self) -> dict | None:
         """D-110: one reading of the memory guard; a crossing of its limit is logged as a `memory_warning` event."""
