@@ -167,6 +167,22 @@ def test_legacy_down_stops_the_publisher_and_does_not_detach(oc, tmp_path, monke
     assert "obench-mc-publisher.service" in ssh[1] and not [c for c in runs if "detach" in c]
 
 
+def test_up_refuses_a_hub_deployment_id_with_a_dash_before_touching_the_account(oc, tmp_path, monkeypatch):
+    class Reached(Exception):
+        pass
+
+    def no_env(a):
+        raise Reached(a.mc)
+    monkeypatch.setattr(oc, "Env", no_env)
+    base = ["up", "--state", str(tmp_path / "s"), "--ssh-cidr", "198.51.100.7/32", "--dataset-root", "s3://b/"]
+    with pytest.raises(SystemExit, match="no '-'.*prod-full \\+ s-v1"):
+        oc.main(base + ["--campaign-id", "prod-full"])
+    with pytest.raises(Reached):                       # --mc own keeps the base stack's pattern
+        oc.main(base + ["--campaign-id", "prod-full", "--mc", "own"])
+    with pytest.raises(Reached):
+        oc.main(base + ["--campaign-id", "prod1"])
+
+
 def test_the_hub_names_are_reserved(oc, tmp_path):
     for cid in ("hub", "mc-hub2"):
         with pytest.raises(SystemExit, match="reserved"):

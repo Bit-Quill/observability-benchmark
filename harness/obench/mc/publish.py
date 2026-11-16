@@ -2742,16 +2742,23 @@ def read_registry(primary_bindings: str) -> dict:
 
 
 # Hub mode (D-109): one Mission Control stack per account and region that every deployment's publisher feeds.
-DEPLOYMENT = re.compile(r"^[a-z0-9][a-z0-9-]{1,20}$")     # deploy/oneclick.py --campaign-id (the base stack's pattern)
+# A hub deployment id has letters and digits only (no '-'): campaign ids do contain '-' (full-s-v1), so the key
+# <deployment>-<campaign> is unambiguous only when the deployment is everything before its first '-'.
+DEPLOYMENT = re.compile(r"^[a-z0-9]{2,21}$")
 KEY = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")             # the API's campaign segment (api/<key>/..., reports/<key>/...)
 INDEX_PREFIX = "data/index/"                               # one index file per deployment: data/index/<deployment>.json
 HALTED = ("halted", "rejected", "failed_deploy", "teardown_unverified")
 
 
 def campaign_key(deployment: str, cid: str) -> str:
-    """A campaign's key in the hub, unique in the account: <deployment>-<campaign id>. A key longer than 40 characters
-    keeps its first 33 and gets 6 hex digits of the whole one's SHA-256, so it stays valid for the API's campaign
-    segment and still starts with <deployment>-."""
+    """A campaign's key in the hub, unique in the account: <deployment>-<campaign id>. The deployment id has no '-'
+    (DEPLOYMENT), so the deployment is everything before the key's first '-'; with a '-' in both, two pairs could
+    give one key (prod + full-s-v1 and prod-full + s-v1). A key longer than 40 characters keeps its first 33 and gets
+    6 hex digits of the whole one's SHA-256, so it stays valid for the API's campaign segment and still starts with
+    <deployment>-."""
+    if not DEPLOYMENT.match(str(deployment)):
+        raise ValueError("bad hub deployment id %r: 2 to 21 of a-z 0-9, no '-' (the key <deployment>-<campaign> "
+                         "must split at its first '-')" % (deployment,))
     k = "%s-%s" % (deployment, cid)
     if len(k) > 40:
         k = k[:33].rstrip("-") + "-" + hashlib.sha256(k.encode()).hexdigest()[:6]
@@ -2815,7 +2822,7 @@ class MultiPublisher:
 
     def __init__(self, bindings, bucket, out, explain_static=None, deployment=None, final=False):
         if deployment is not None and (not DEPLOYMENT.match(str(deployment)) or deployment == "hub"):
-            raise ValueError("bad deployment id %r (2 to 21 of a-z 0-9 -, not 'hub')" % deployment)
+            raise ValueError("bad deployment id %r (2 to 21 of a-z 0-9, no '-', not 'hub')" % deployment)
         self.bindings, self.bucket, self.explain_static = bindings, bucket, explain_static
         self.deployment, self.final = deployment, bool(final)
         self.out = Path(out) if out else Path(yaml.safe_load(open(bindings))["home"]) / "mc" / "out"

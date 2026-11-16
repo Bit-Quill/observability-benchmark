@@ -89,10 +89,24 @@ def s3(monkeypatch):
 
 def test_campaign_key_is_unique_valid_and_keeps_the_deployment_prefix():
     assert P.campaign_key("d1", "smoke-v1") == "d1-smoke-v1"
-    k = P.campaign_key("dep-with-21-chars-abc", "a-campaign-id-that-is-long")
-    assert len(k) <= 40 and P.KEY.match(k) and k.startswith("dep-with-21-chars-abc-")
-    assert k != P.campaign_key("dep-with-21-chars-abc", "a-campaign-id-that-is-lonh")
+    k = P.campaign_key("depwith21charsabcdefg", "a-campaign-id-that-is-long")
+    assert len(k) <= 40 and P.KEY.match(k) and k.startswith("depwith21charsabcdefg-")
+    assert k != P.campaign_key("depwith21charsabcdefg", "a-campaign-id-that-is-lonh")
     assert P.campaign_key("d1", "x") != P.campaign_key("d2", "x")
+
+
+@pytest.mark.parametrize("dep", ["prod-full", "a-b", "d1-", "-d1", "Prod", "x"])
+def test_campaign_key_refuses_a_deployment_id_with_a_dash_or_outside_the_pattern(dep):
+    with pytest.raises(ValueError, match="no '-'"):
+        P.campaign_key(dep, "s-v1")
+
+
+def test_the_key_splits_at_its_first_dash_so_two_pairs_cannot_share_it():
+    assert P.campaign_key("prod", "full-s-v1") == "prod-full-s-v1"
+    with pytest.raises(ValueError):
+        P.campaign_key("prod-full", "s-v1")              # the other pair that would give prod-full-s-v1
+    k = P.campaign_key("prod", "full-s-v1")
+    assert k.split("-", 1) == ["prod", "full-s-v1"]
 
 
 @pytest.mark.parametrize("phases,active,final,want", [
@@ -223,7 +237,7 @@ def test_legacy_mode_keeps_its_layout(tmp_path, s3):
         P.main(["--bindings", str(b), "--bucket", "mcb", "--final"])
 
 
-@pytest.mark.parametrize("dep", ["hub", "A", "x", "a_b", "-a"])
+@pytest.mark.parametrize("dep", ["hub", "A", "x", "a_b", "-a", "prod-full"])
 def test_bad_deployment_ids_are_refused(tmp_path, dep):
     b, h = home(tmp_path)
     with pytest.raises(ValueError):
