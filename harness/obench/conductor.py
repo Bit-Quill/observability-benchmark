@@ -4,7 +4,8 @@
 States: preflight -> qualifying -> compat -> loading -> validating -> measuring (-> loading for the next round)
 -> reporting -> archived (or reported when no archive is configured). Stops: qual_failed, compat_blocked,
 blocked_answers, halted (STOP file, two failed units, a failed G-01 = version or service update). `--resume`
-continues a halted run from its first unfinished step; a stopped step's units are run again as new attempts.
+continues a halted run from its first unfinished step; a stopped step's units are run again as new attempts, except
+units whose latest attempt ended done (D-112: a step interrupted mid-way keeps them, and closes when all are done).
 
 Every unit: new attempt directory, hooks before (G-01, G-14, G-04, G-08, G-05 as configured), telemetry, executor,
 hooks after (G-04, G-08), requests.parquet, result.json, gates.json. Every step: archive hook when configured."""
@@ -334,10 +335,12 @@ class Conductor:
         write_json(os.path.join(ad, "result.json"), result)
         return {"result": result, "requests": rq.n_rows, "failed": failed}
 
-    def run_step(self, step) -> list:
+    def run_step(self, step, only=None) -> list:
+        """The step's units (joint: one unit for both systems). `only`: run just these units of the step (a resumed
+        step whose other units already ended done, D-112)."""
         if step.joint:
             return [self.run_unit(step, "both", step.units()[0])]
-        pairs = list(zip(step.systems, step.units()))
+        pairs = [(s, u) for s, u in zip(step.systems, step.units()) if only is None or u in only]
         if self.plan.doc.get("parallel_systems") and len(pairs) > 1 and not step.test.params.get("exclusive"):
             out = [None] * len(pairs)
 
@@ -422,12 +425,29 @@ class Conductor:
                 st.update(state="halted", halted={"reason": "STOP file", "before": rec["key"], "at": now_iso()})
                 self.run.save_state(st)
                 return st
+            # D-112: a step interrupted mid-way (its record still `running`: the conductor was killed inside it)
+            # keeps the units whose latest attempt ended `done` (in the step or in an `obench rerun` since); only the
+            # other units run again, and a step with every unit done is closed with those results
+            kept = finished_units(self.run, rec.get("units") or []) if resume and rec["status"] == "running" else {}
+            units = rec.get("units") or []
             st["state"] = STATE_OF_PHASE.get(step.test.phase, "measuring")
             st["current"] = rec["key"]
-            rec.update(status="running", started=now_iso())
-            self.run.save_state(st)
-            self.run.event("step_start", step=rec["key"], state=st["state"])
-            res = self.run_step(step)
+            if kept and all(u in kept for u in units):
+                res = [kept[u] for u in units]
+                rec.update(resumed_from_attempts=sorted(kept))
+                self.run.event("step_closed", step=rec["key"], units=sorted(kept),
+                               reason="every unit's latest attempt ended done")
+            else:
+                rec.update(status="running", started=now_iso(), **({"resumed_from_attempts": sorted(kept)}
+                                                                   if kept else {}))
+                self.run.save_state(st)
+                self.run.event("step_start", step=rec["key"], state=st["state"],
+                               **({"kept": sorted(kept)} if kept else {}))
+                if kept:
+                    new = {r["unit"]: r for r in self.run_step(step, only=[u for u in units if u not in kept])}
+                    res = [kept.get(u) or new[u] for u in units if u in kept or u in new]
+                else:
+                    res = self.run_step(step)
             rec.update(units_result=res, ended=now_iso())
             statuses = {r["status"] for r in res}
             rec["status"] = "done" if statuses <= {"done"} else ("skipped" if statuses <= {"skipped", "done"}
@@ -520,6 +540,59 @@ def counted_out(att: dict, run=None, unit: str | None = None) -> bool:
     if run is None or unit is None or att.get("result_status") != "fail" or att.get("gates_failed"):
         return False
     return knee_search_failed(read_json(run.p(unit, "a%s" % att.get("attempt"), "result.json")) or {})
+
+
+def unit_result_of(att: dict, unit: str) -> dict:
+    """A step's unit result (the shape run_unit returns) from a finished attempt record."""
+    return {"unit": unit, "status": att.get("status"), "gates_failed": att.get("gates_failed") or [],
+            "result_status": att.get("result_status"), "error": att.get("error"),
+            "saturation_failed": bool(att.get("saturation_failed")), "knee_failed": bool(att.get("knee_failed")),
+            "attempt": att.get("attempt")}
+
+
+def _ended_in_events(run) -> dict:
+    """unit -> (attempt directory name of its last `unit_start`, status of the `unit_end` after it or None). A torn
+    line (the conductor killed while writing it) is skipped."""
+    out = {}
+    try:
+        with open(run.p("events.jsonl"), encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError:
+        return out
+    for ln in lines:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        u = e.get("unit") if isinstance(e, dict) else None
+        if not u:
+            continue
+        if e.get("kind") == "unit_start":
+            out[u] = (os.path.basename(str(e.get("attempt_dir") or "").rstrip("/")), None)
+        elif e.get("kind") == "unit_end" and u in out:
+            out[u] = (out[u][0], e.get("status"))
+    return out
+
+
+def finished_units(run, units, statuses=("done",)) -> dict:
+    """D-112: unit -> unit result, for each of `units` whose latest attempt ended with one of `statuses`: the attempt
+    record says so (status and end time), its result.json exists, and the run's events.jsonl has the attempt's
+    `unit_start` followed by a `unit_end` with the same status. An attempt left `running` by a killed conductor, or
+    one whose end was not recorded in both places, is not finished."""
+    ev = _ended_in_events(run)
+    out = {}
+    for u in units:
+        at = run.attempts(u)
+        if not at:
+            continue
+        a = at[-1]
+        name = "a%s" % a.get("attempt")
+        if a.get("status") not in statuses or not a.get("ended") or not os.path.isfile(run.p(u, name, "result.json")):
+            continue
+        if ev.get(u) != (name, a.get("status")):
+            continue
+        out[u] = unit_result_of(a, u)
+    return out
 
 
 class UnitOverBudget(RuntimeError):
@@ -714,11 +787,20 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
                 rec.setdefault("reruns", []).append({"unit": unit, "status": r["status"], "at": now_iso(),
                                                      **({"reason": str(reason)[:300]} if reason else {})})
                 res = [x for x in (rec.get("units_result") or []) if x.get("unit") != unit] + [r]
+                # D-112: a step interrupted mid-way has no units_result; its other units' latest attempts that ended
+                # done complete it, so a passing rerun of the last open unit closes the step and a resume skips it
+                # (a unit that did not end done keeps the step open: the resume runs that unit again)
+                have = {x.get("unit") for x in res}
+                more = finished_units(rd, [u for u in rec.get("units", []) if u not in have])
+                res += [more[u] for u in rec.get("units", []) if u in more]
+                order = {u: k for k, u in enumerate(rec.get("units", []))}
+                res.sort(key=lambda x: order.get(x.get("unit"), len(order)))
                 rec["units_result"] = res
                 sts = {x["status"] for x in res}
                 if len(res) >= len(rec.get("units", [])):
                     rec["status"] = "done" if sts <= {"done"} else ("skipped" if sts <= {"skipped", "done"} else
                                                                     "invalid")
+                    rec.setdefault("ended", now_iso())
         if st.get("steps"):
             recount(rd, st)                 # the halt counter and not_counted follow the new attempt
         rd.save_state(st)
