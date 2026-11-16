@@ -163,6 +163,27 @@ def test_final_publish_marks_ended_and_closes_controls(tmp_path, s3):
     assert camp["ended_at"] == row["ended_at"]
 
 
+def test_final_publish_shows_when_the_campaign_ended_not_when_it_was_published(tmp_path, s3):
+    b, h = home(tmp_path, phase="done")
+    sp = h / "state" / "campaign-state.json"
+    st = json.loads(sp.read_text())
+    st["jobs"] = {"j1": {"kind": "round", "phase": "done", "history": [], "ended": "2026-01-01T05:00:00Z"},
+                  "j2": {"kind": "round", "phase": "done", "history": [], "ended": "2026-01-01T07:30:00Z"},
+                  "j3": {"kind": "round", "phase": "skipped", "history": []}}
+    sp.write_text(json.dumps(st))
+    assert P.campaign_end(sp) == "2026-01-01T07:30:00Z"
+    assert P.main(["--bindings", str(b), "--bucket", "hubb", "--out", str(tmp_path / "out"), "--deployment", "d1",
+                   "--final"]) == 0
+    row = json.loads(s3.objs["data/index/d1.json"])["campaigns"][0]
+    assert row["status"] == "ended" and row["ended_at"] == "2026-01-01T07:30:00Z"
+    assert json.loads(s3.objs["data/d1-c1/campaign.json"])["ended_at"] == "2026-01-01T07:30:00Z"
+    # no job ended (or no readable state): the time of the final publish, as before
+    for j in st["jobs"].values():
+        j.pop("ended", None)
+    sp.write_text(json.dumps(st))
+    assert P.campaign_end(sp) is None and P.campaign_end(tmp_path / "missing.json") is None
+
+
 def test_clean_only_deletes_this_deployments_prefixes_and_nothing_else(tmp_path, s3):
     s3.objs.update({k: b"{}" for k in (
         "data/d1-c1/campaign.json", "data/d1-c1/reports/r.html", "data/d1-old/campaign.json",

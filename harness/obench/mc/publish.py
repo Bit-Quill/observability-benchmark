@@ -2760,6 +2760,16 @@ def campaign_key(deployment: str, cid: str) -> str:
     return k
 
 
+def campaign_end(state_path) -> str | None:
+    """When a campaign finished: the latest `ended` of the jobs in the engine's own state file, or None when no job
+    has ended (or the file cannot be read). The final publish of a deployment shows it as the campaign's end time,
+    not the time of that publish, which can be much later (a backfill of past runs)."""
+    st = read_json(state_path) or {}
+    jobs = st.get("jobs") if isinstance(st, dict) else None
+    ends = [str(j["ended"]) for j in (jobs or {}).values() if isinstance(j, dict) and j.get("ended")]
+    return max(ends) if ends else None
+
+
 def campaign_state(jobs, active=True, final=False) -> str:
     """The status of a campaign in the index: ended (its deployment was torn down; the documents are frozen), running
     (a job in a live phase, or an active engine with work left), done (every job done), halted (a job halted, or an
@@ -2913,7 +2923,8 @@ class MultiPublisher:
                 p.entry_key = stable
                 self.pubs[k] = p
             if self.deployment:
-                p.key, p.deployment, p.ended_at = k, self.deployment, now if self.final else None
+                p.key, p.deployment = k, self.deployment
+                p.ended_at = (campaign_end(p.state_path) or now) if self.final else None
                 if c.get("source"):
                     self._placeholder.add(k)
             p.truth_path = self.out.parent / "truth" / ("%s.json" % c["id"])
@@ -2936,7 +2947,7 @@ class MultiPublisher:
                 status = campaign_state(jobs, c.get("active", True), self.final)
                 ends = [str(j.get("ended")) for j in jobs if j.get("ended")]
                 row.update(campaign=c["id"], deployment=self.deployment, status=status,
-                           ended_at=now if self.final else (max(ends) if status == "done" and ends else None))
+                           ended_at=p.ended_at if self.final else (max(ends) if status == "done" and ends else None))
             try:
                 self.set_controls(p, k, open_)
             except Exception as e:  # noqa: BLE001  retried next cycle
