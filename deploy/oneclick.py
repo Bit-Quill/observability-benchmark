@@ -38,7 +38,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
 from obench.campaign import provision  # noqa: E402
-from obench.mc.publish import campaign_key  # noqa: E402
+from obench.mc.publish import DEPLOYMENT as HUB_DEPLOYMENT, campaign_key  # noqa: E402
 
 HOME = "/opt/obench-campaign"
 HUB = "obench-mc-hub"             # the account's Mission Control stack (D-109); deploy/down.sh never deletes it
@@ -756,6 +756,12 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.campaign_id == "hub" or a.campaign_id.startswith("mc-hub"):
         raise SystemExit("--campaign-id %s is reserved for the Mission Control hub" % a.campaign_id)
+    if a.cmd == "up" and a.mc == "hub" and not HUB_DEPLOYMENT.match(a.campaign_id):
+        raise SystemExit("--campaign-id %s: with the Mission Control hub (--mc hub, the default) a deployment id is 2 "
+                         "to 21 of a-z 0-9 with no '-': each campaign is published under <deployment>-<campaign id>, "
+                         "campaign ids contain '-', and the key must split at its first '-' (else prod + full-s-v1 "
+                         "and prod-full + s-v1 give the same key). Choose such an id, or pass --mc own"
+                         % a.campaign_id)
     a.state = a.state or os.path.expanduser("~/.obench/" + a.campaign_id)
     e = Env(a)
     if a.cmd == "account-add":

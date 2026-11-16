@@ -439,10 +439,12 @@ def test_index_refuses_key_collisions_and_keys_of_another_deployment(monkeypatch
     objs["data/index/d6-a.json"] = {"campaigns": [{"id": "d6-a-b", "deployment": "d6-a", "status": "running"}]}
     r, d, _ = index(monkeypatch, objs)
     ids = {x["id"] for x in d["campaigns"]}
-    assert ids == {"d1-x", "d1-ok", "d1-x-a", "d1-y-a"}
+    assert ids == {"d1-x", "d1-ok", "d6-a-b"}
     why = {(x["id"], x["deployment"]): x["why"] for x in d["refused"]}
     assert why[("d2-y", "d1")] == "not a key of this deployment" and why[("d1-y-a", "d1y")]
-    assert why[("d6-a-b", "d6")] == why[("d6-a-b", "d6-a")] == "key listed twice"
+    # a hub deployment id has no '-': the files named d1-x, d1-y and d6-a are not read, so no key can be claimed by
+    # two deployments (d6-a-b belongs to d6, the part before its first '-')
+    assert d["deployments"] == ["d1", "d1y", "d6"] and not [x for x in d["refused"] if "-" in x["deployment"]]
     assert "BAD" not in json.dumps(d["deployments"])
 
 

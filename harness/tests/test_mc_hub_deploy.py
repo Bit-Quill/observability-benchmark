@@ -165,6 +165,25 @@ def test_attach_creates_a_missing_hub_only_with_an_app(tmp_path):
     assert r.returncode == 2 and "bad --deployment" in r.stderr
 
 
+def test_a_hub_deployment_id_with_a_dash_is_refused_everywhere(tmp_path):
+    """The key <deployment>-<campaign> splits at its first '-', so a hub deployment id has none."""
+    t, b, log = tree(tmp_path)
+    for cmd in (["attach", "--app", "a.tgz", *CTL_ARGS], ["backfill", *CTL_ARGS], ["detach", *CTL_ARGS],
+                ["forget", "--confirm", "prod-full"]):
+        r = hub(tmp_path, t, b, log, cmd[0], "--deployment", "prod-full", *cmd[1:])
+        assert r.returncode == 2 and "no '-'" in r.stderr, cmd
+    assert not (log / "aws.log").read_text() and not (log / "mcup.log").read_text()
+    args = ["--allow-cidr", "10.0.0.1/32", "--ttl", "2030-01-01T00:00:00Z", "--app", "a.tgz", "--ssh-key", "k",
+            "--ssh-host", "u@10.0.0.1", "--known-hosts", "kh", "--bindings-remote", "b", "--python-remote", "p"]
+    r = subprocess.run(["bash", str(ROOT / "deploy" / "mc-up.sh"), "--campaign-id", "hub", "--deployment", "prod-full",
+                        *args], capture_output=True, text=True)
+    assert r.returncode == 2 and "bad --deployment" in r.stderr
+    f = tmp_path / "l.txt"
+    r = subprocess.run(["python3", str(ROOT / "deploy" / "allowlist.py"), "edit", str(f), "--controller", "prod-full",
+                        CTL + "/32"], capture_output=True, text=True)
+    assert r.returncode == 2 and "bad deployment id" in r.stderr
+
+
 def run_detach(tmp_path, listed, **env):
     t, b, log = tree(tmp_path)
     (log / "s3" / "hubb" / "admin").mkdir(parents=True)
@@ -363,4 +382,7 @@ def test_plain_install_still_clears_its_own_bucket(tmp_path):
 
 def test_install_refuses_a_bad_deployment_id(tmp_path):
     r, log = _install(tmp_path, "", "hub")
+    assert r.returncode == 2 and "TEE" not in log
+    (tmp_path / "dash").mkdir()
+    r, log = _install(tmp_path / "dash", "", "prod-full")
     assert r.returncode == 2 and "TEE" not in log

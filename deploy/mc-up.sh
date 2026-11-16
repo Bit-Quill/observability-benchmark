@@ -45,7 +45,7 @@ if [ -n "$INSTANCE" ]; then
   [ "$CONTROLS" = false ] || { echo "--instance stacks are read-only: the engine reads commands from its own Mission Control bucket" >&2; exit 2; }
 fi
 if [ -n "$DEP" ]; then
-  [[ $DEP =~ ^[a-z0-9][a-z0-9-]{1,20}$ ]] && [ "$DEP" != hub ] || { echo "bad --deployment $DEP" >&2; exit 2; }
+  [[ $DEP =~ ^[a-z0-9]{2,21}$ ]] && [ "$DEP" != hub ] || { echo "bad --deployment $DEP (2 to 21 of a-z 0-9, no '-')" >&2; exit 2; }
   [ "$ID" = hub ] || { echo "--deployment feeds the hub: use --campaign-id hub (deploy/mc-hub.sh)" >&2; exit 2; }
 fi
 [ "$ID" != hub ] || [ -n "$DEP" ] || { echo "the hub needs --deployment (the plain publisher would clear all of data/)" >&2; exit 2; }

@@ -57,7 +57,8 @@ STACK=obench-mc-hub
 AWS=(aws --region "$REGION"); [ -n "$PROFILE" ] && AWS+=(--profile "$PROFILE")
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 need() { for v in "$@"; do n=${v%%:*}; [ -n "${!n}" ] || { echo "missing --${v#*:}" >&2; exit 2; }; done; }
-dep_ok() { [[ $DEP =~ ^[a-z0-9][a-z0-9-]{1,20}$ ]] && [ "$DEP" != hub ] || { echo "bad --deployment $DEP (2 to 21 of a-z 0-9 -, not hub)" >&2; exit 2; }; }
+# A hub deployment id has no '-': the key <deployment>-<campaign> is split at its first '-' (campaign ids have '-').
+dep_ok() { [[ $DEP =~ ^[a-z0-9]{2,21}$ ]] && [ "$DEP" != hub ] || { echo "bad --deployment $DEP (2 to 21 of a-z 0-9, no '-', not hub)" >&2; exit 2; }; }
 exists() { "${AWS[@]}" cloudformation describe-stacks --stack-name "$STACK" > /dev/null 2>&1; }
 out() { "${AWS[@]}" cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 param() { "${AWS[@]}" cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Parameters[?ParameterKey=='$1'].ParameterValue" --output text; }

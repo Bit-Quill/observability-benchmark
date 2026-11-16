@@ -325,7 +325,10 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   shows every run, past and current. `up` creates it when it is missing (building the app) and otherwise attaches
   the new controller with `deploy/mc-hub.sh attach`; the hub keeps its app, TTL (180 days when created) and controls
   setting. Each campaign is published under `<deployment>-<campaign>`; the picker lists current runs, then past runs
-  newest first. `down` detaches the controller (`mc-hub.sh detach`): a last publish marks its campaigns ended and
+  newest first. A deployment id used with the hub (`--campaign-id`) is 2 to 21 lowercase letters and digits with no
+  `-`: campaign ids contain `-` (`full-s-v1`), so the key is split at its first `-`, and with a `-` in both,
+  `prod` + `full-s-v1` and `prod-full` + `s-v1` would give the same key. `up` refuses another id in hub mode before it
+  creates anything; `--mc own` keeps the base stack's pattern (`-` allowed). `down` detaches the controller (`mc-hub.sh detach`): a last publish marks its campaigns ended and
   leaves their documents and reports frozen in the hub. Other commands, each with `--profile P`:
   `mc-hub.sh status` (URL, allowlist, every deployment's index), `mc-hub.sh backfill --deployment <id> --ssh-key K
   --ssh-host ubuntu@<controller> --known-hosts F --bindings-remote /opt/obench-campaign/bindings.yaml

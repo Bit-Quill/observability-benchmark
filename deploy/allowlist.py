@@ -58,7 +58,7 @@ def hold(probe_ip: str, held: list, cidrs: list) -> tuple[list, list]:
         [c for c in cidrs if c in holding or str(ipaddress.ip_network(c)) in hs]
 
 
-DEPLOYMENT = re.compile(r"^[a-z0-9][a-z0-9-]{1,20}$")
+DEPLOYMENT = re.compile(r"^[a-z0-9]{2,21}$")     # a hub deployment id (no '-', harness/obench/mc/publish.py)
 # The entry of a closed hub (D-109): the allowlist is mandatory, so when its last entry is removed it holds this one
 # instead. 192.0.2.0/24 is TEST-NET-1 (RFC 5737), reserved for documentation and never routed on the internet, so
 # no request can come from it and every request to the hub gets 403.
