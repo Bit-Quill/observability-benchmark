@@ -390,6 +390,12 @@ class Env:
             cmd += ["--controls", self.a.controls]
         for c in self.a.allow_cidr:
             cmd += ["--allow-cidr", c]
+        if not self.a.allow_cidr:
+            log("note: no --allow-cidr: this deployment adds only its controller to the hub's allowlist, so unless the "
+                "hub already lists your address the dashboard is reachable only from the attached controllers; add "
+                "yours with deploy/mc-hub.sh allow --add <your /32> --ssh-key %s --ssh-host ubuntu@%s --known-hosts %s"
+                " --region %s%s" % (self.key, ip, self.state / "known_hosts", self.region,
+                                    (" --profile " + self.a.profile) if self.a.profile else ""))
         if self.a.profile:
             cmd += ["--profile", self.a.profile]
         run(cmd)

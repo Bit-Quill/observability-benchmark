@@ -342,7 +342,14 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   `attach` and `detach`. The kept list, with each entry's kind, is `admin/allowlist.txt` in the hub bucket (read by
   no Lambda), written after the checks passed. An addition is proven like `mc-allow.sh` below, keeping the other
   controllers' entries during the deny check; a removal is proven from the removed controller
-  (`mission-control/verify.sh revoked`: 403 with and without credentials). `detach` refuses to empty the list.
+  (`mission-control/verify.sh revoked`: 403 with and without credentials). When `detach` removes the last entry
+  (a hub whose deployments were made without `--allow-cidr`, or its last controller), the hub is closed instead:
+  the allowlist is mandatory, so it then holds only `192.0.2.1/32`, from TEST-NET-1 (RFC 5737), which is never
+  routed, and nobody can reach the hub. `detach` logs this and the command that reopens it: `allow --add <your
+  /32> [--add <H>/32] ... --ssh-host USER@<H>`, where H is a host you reach over SSH whose address is on the new
+  list and is not the host the command runs on (the allowed checks run from H, the deny check from here); an
+  `attach` reopens it too. Either drops the placeholder. `up` without `--allow-cidr` logs that the dashboard is
+  then reachable only from the attached controllers unless the hub already lists your address.
 - **Allowlist (a per-deployment stack).** `deploy/mc-allow.sh --campaign-id <id> --cidrs-file <file> --ssh-key <state>/keys/obench-<id>-ctl.pem
   --ssh-host ubuntu@<controller> --known-hosts <state>/known_hosts --profile P` (one CIDR per line, `#` comments)
   replaces the list, redeploys the API stage and runs the deny checks again, every 15 s for up to about 3 minutes

@@ -90,6 +90,15 @@ def test_up_creates_the_hub_with_a_built_app_when_it_is_missing(oc, tmp_path, mo
     assert built and cmd[cmd.index("--app") + 1] == "/b/app-dist.tgz" and cmd[cmd.index("--controls") + 1] == "true"
 
 
+def test_up_without_allow_cidr_notes_that_only_controllers_reach_the_hub(oc, tmp_path, monkeypatch, capsys):
+    _attach(oc, tmp_path, monkeypatch, True)
+    out = capsys.readouterr().out
+    assert "no --allow-cidr" in out and "reachable only from the attached controllers" in out
+    assert "deploy/mc-hub.sh allow --add <your /32>" in out and "--ssh-host ubuntu@203.0.113.5" in out
+    _attach(oc, tmp_path / "w", monkeypatch, True, allow_cidr=["198.51.100.0/24"])
+    assert "no --allow-cidr" not in capsys.readouterr().out
+
+
 def _down(oc, tmp_path, monkeypatch, hub=True, detach_fails=False, index=None):
     e = env(oc, tmp_path)
     e.bpath.write_text(yaml.safe_dump({"campaign_id": "d1", "mc_hub": hub, "controller": {"account": "a"},

@@ -8,9 +8,12 @@
   allowlist.py hold PROBE_IP HOLD CIDR...
                                        as split, but the entries in HOLD (comma-separated, may be empty) go to the
                                        second line too (the hub's other controllers, D-109)
-  allowlist.py edit FILE [--controller DEPLOYMENT CIDR] [--operator CIDR] [--remove CIDR] ...
+  allowlist.py edit FILE [--controller DEPLOYMENT CIDR] [--operator CIDR] [--remove CIDR] ... [--close]
                                        the hub's annotated list (deploy/mc-hub.sh): adds or removes entries, writes
-                                       FILE again and prints it ("CIDR # controller DEPLOYMENT" or "CIDR # operator")
+                                       FILE again and prints it ("CIDR # controller DEPLOYMENT" or "CIDR # operator").
+                                       --close: when the edit leaves no entry, the hub is closed instead: the list
+                                       holds only CLOSED ("192.0.2.1/32 # closed"). The closed entry is dropped as
+                                       soon as the list holds any other entry.
 
 The gate's deny check proves from the host that runs it (the probing host) that an address outside the allowlist
 gets 403; the allowed checks run from the controller. When the probing host's requests leave through an allowlisted
@@ -56,6 +59,10 @@ def hold(probe_ip: str, held: list, cidrs: list) -> tuple[list, list]:
 
 
 DEPLOYMENT = re.compile(r"^[a-z0-9][a-z0-9-]{1,20}$")
+# The entry of a closed hub (D-109): the allowlist is mandatory, so when its last entry is removed it holds this one
+# instead. 192.0.2.0/24 is TEST-NET-1 (RFC 5737), reserved for documentation and never routed on the internet, so
+# no request can come from it and every request to the hub gets 403.
+CLOSED = "192.0.2.1/32"
 
 
 def read_entries(text: str) -> list:
@@ -68,7 +75,7 @@ def read_entries(text: str) -> list:
             continue
         check([c])
         w = note.split()
-        kind = w[0] if w and w[0] in ("controller", "operator") else "operator"
+        kind = w[0] if w and w[0] in ("controller", "operator", "closed") else "operator"
         owner = w[1] if kind == "controller" and len(w) > 1 and DEPLOYMENT.match(w[1]) else ""
         out.append((str(ipaddress.ip_network(c)), kind, owner))
     return out
@@ -76,8 +83,10 @@ def read_entries(text: str) -> list:
 
 def edit(entries: list, args: list) -> list:
     """Apply --controller DEPLOYMENT CIDR, --operator CIDR and --remove CIDR in order; one entry per CIDR (a later
-    addition replaces the kind and owner of an earlier one)."""
+    addition replaces the kind and owner of an earlier one). The closed entry goes once any other entry is listed;
+    with --close, a list the edit leaves empty gets it."""
     cur = {c: (k, o) for c, k, o in entries}
+    close = False
     i = 0
     while i < len(args):
         a = args[i]
@@ -92,8 +101,15 @@ def edit(entries: list, args: list) -> list:
         elif a == "--remove" and i + 1 < len(args):
             cur.pop(str(check([args[i + 1]])[0]), None)
             i += 2
+        elif a == "--close":
+            close = True
+            i += 1
         else:
             raise ValueError("bad edit argument %s" % a)
+    if any(k != "closed" for k, _ in cur.values()):
+        cur = {c: v for c, v in cur.items() if v[0] != "closed"}
+    elif close and not cur:
+        cur = {CLOSED: ("closed", "")}
     return [(c, k, o) for c, (k, o) in sorted(cur.items(), key=lambda x: (x[1][0], x[0]))]
 
 

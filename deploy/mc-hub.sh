@@ -13,7 +13,9 @@
 #     denial is proven on the controllers' entries before the operator entries are added. An existing hub keeps its
 #     app (read from its bucket), TTL and controls setting unless they are given.
 #   deploy/mc-hub.sh allow (--add CIDR | --remove CIDR) ... --ssh-key K --ssh-host USER@IP --known-hosts F
-#     Adds or removes operator entries (IPv4, /24 or narrower). --ssh-host is any controller attached to the hub.
+#     Adds or removes operator entries (IPv4, /24 or narrower). --ssh-host is any controller attached to the hub; on
+#     a closed hub (below), a host whose address is on the new list and is not the host this runs on (the allowed
+#     checks run from it, the deny check from here). An addition reopens a closed hub.
 #   deploy/mc-hub.sh backfill --deployment D --ssh-key K --ssh-host USER@IP --known-hosts F --bindings-remote P \
 #       --python-remote P [--final]
 #     One publish from an existing controller into the hub, run from a temporary directory at the lowest CPU and IO
@@ -23,7 +25,10 @@
 #       --python-remote P
 #     The end of a deployment (deploy/down.sh): stops the hub publisher and truth check on the controller, publishes
 #     once more with every campaign ended (the documents and reports stay in the hub, frozen), then removes the
-#     controller's address from the allowlist and proves from that controller that it is denied.
+#     controller's address from the allowlist and proves from that controller that it is denied. When that was the
+#     last entry, the hub is closed: the allowlist (mandatory) holds only 192.0.2.1/32, from the never-routed
+#     documentation range TEST-NET-1 (RFC 5737), so nobody can reach the hub until `allow --add` or `attach` adds an
+#     entry, which drops the placeholder.
 #   deploy/mc-hub.sh forget --deployment D --confirm D
 #     Deletes an ended deployment's documents and index file from the hub (to reuse its deployment id).
 #   deploy/mc-hub.sh status
@@ -162,13 +167,20 @@ case "$CMD" in
     if ! cidrs | grep -qx "$CTL_IP/32"; then
       echo "$CTL_IP/32 is not on the allowlist"
     else
-      python3 deploy/allowlist.py edit "$T/list.txt" --remove "$CTL_IP/32" > /dev/null || exit 2
-      [ -s "$T/list.txt" ] || { echo "removing $CTL_IP/32 would leave the allowlist empty: add an operator entry first" \
-        "(deploy/mc-hub.sh allow --add CIDR ...)" >&2; exit 1; }
+      python3 deploy/allowlist.py edit "$T/list.txt" --remove "$CTL_IP/32" --close > /dev/null || exit 2
+      CLOSED=$(awk '$3 == "closed" {print $1}' "$T/list.txt")
+      [ -z "$CLOSED" ] || echo "$CTL_IP/32 is the last entry: the hub is closed (its allowlist holds only $CLOSED)"
       cidrs > "$T/cidrs"
       bash deploy/mc-allow.sh --campaign-id hub --cidrs-file "$T/cidrs" --ssh-key "$KEY" --removed-host "$HOST" \
         --known-hosts "$KH" --region "$REGION" ${PROFILE:+--profile "$PROFILE"}
       save_list "$BUCKET"
+      if [ -n "$CLOSED" ]; then
+        echo "the hub is closed: its allowlist holds only $CLOSED (TEST-NET-1, RFC 5737, never routed), so nobody can" \
+          "reach it. Reopen it with: deploy/mc-hub.sh allow --add <your /32> [--add <H>/32] --ssh-key K" \
+          "--ssh-host USER@<H> --known-hosts F --region $REGION${PROFILE:+ --profile $PROFILE}, where H is a host" \
+          "you reach over SSH whose address is on the new list and is not this host; attaching a controller" \
+          "(deploy/up.sh) reopens it too"
+      fi
     fi
     echo "MC-HUB=ok detached $DEP"
     ;;
@@ -198,6 +210,7 @@ PY
     BUCKET=$(out Bucket); load_list "$BUCKET"
     echo "URL=$(out Url)"; echo "controls=$(param ControlsEnabled) ttl=$(param Ttl)"
     echo "allowlist (stack now): $(param AllowedCidrs)"; echo "allowlist (kept):"; sed 's/^/  /' "$T/list.txt"
+    if grep -q ' # closed$' "$T/list.txt"; then echo "the hub is closed (no controller or operator entry): reopen it with allow --add"; fi
     mkdir -p "$T/idx" && "${AWS[@]}" s3 sync "s3://$BUCKET/data/index/" "$T/idx/" --only-show-errors
     python3 - "$T/idx" <<'PY'
 import json, pathlib, sys
