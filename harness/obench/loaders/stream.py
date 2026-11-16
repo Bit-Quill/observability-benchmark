@@ -18,6 +18,12 @@ out dir, it is terminated, and it is restarted once with the upper half of its o
 same sender fails the stream: `check()` raises StreamStalled, which the driver calls before every step. Every bulk has
 a total deadline (`stream_bulk_deadline_s`, default 60 s): a bulk not answered by then counts as a failed write and
 frees its in-flight slot. The intervals in which a sender was down are in `senders_down`.
+
+Orphaned senders: a sender process records its parent's pid at start. When the parent is gone (it was SIGKILLed,
+for example by the OOM killer, and the sender was reparented), a guard thread of the sender ends it within
+ORPHAN_CHECK_S, and the send loop stops posting at its next batch: an orphaned sender would otherwise keep loading the
+system with nobody reading its results. PR_SET_PDEATHSIG is not used: Linux sends it when the launching thread
+exits, and senders are launched (and restarted) from threads that end before the process does.
 """
 from __future__ import annotations
 
@@ -42,6 +48,8 @@ SLOT_POLL_S = 0.25              # a sender waiting for a free in-flight slot rec
 WATCH_S = 1.0                   # the parent reads the senders' heartbeats this often
 STOP_JOIN_S = 90.0              # stop(): time all senders together get to end before they are terminated
 DUMP_WAIT_S = 2.0               # time a stalled sender gets to write its stacks
+ORPHAN_CHECK_S = 0.5            # a sender checks this often that its parent process still exists
+ORPHAN_EXIT = 3                 # exit code of a sender that ended because its parent was gone
 PROG_W = 5                      # heartbeat per sender: last answered bulk (wall s), bulks, rows, up, first answer
 
 
@@ -108,14 +116,28 @@ def _tb_top(text: str, n: int = 3) -> str:
     return " | ".join(out) or "no traceback written"
 
 
-def _child(env, system, files, rows_per_s, batch_s, first_id, stop_ev, stats_path, prog=None, slot=0, tb_path=None):
+def _orphan_guard(parent_pid: int, every_s: float = ORPHAN_CHECK_S) -> None:
+    """End this sender process when its parent is gone: getppid() no longer returns the pid recorded at start (the
+    sender was reparented to init or a subreaper, which never has the old parent's pid)."""
+    while True:
+        if os.getppid() != parent_pid:
+            os._exit(ORPHAN_EXIT)
+        time.sleep(every_s)
+
+
+def _child(env, system, files, rows_per_s, batch_s, first_id, stop_ev, stats_path, prog=None, slot=0, tb_path=None,
+           parent_pid=None):
     """Sender process: the same loop as the in-process sender, stopped by an mp.Event; stats go to a JSON file. Its
     CPU seconds are logged every CPU_LOG_S at aligned times, so a reader can subtract the senders' CPU from the client
     host's CPU sample by sample (D-89). D-111: its heartbeat goes to `prog[slot]`, SIGUSR1 dumps every thread's stack
     to `tb_path`, and the batch log is appended to `<stats_path>.log` every CPU_LOG_S, so a sender terminated while
-    stalled still leaves the batches it sent."""
+    stalled still leaves the batches it sent. With `parent_pid` the sender ends when that process is gone."""
     import multiprocessing as mp
     import resource
+    if parent_pid:
+        if os.getppid() != parent_pid:
+            os._exit(ORPHAN_EXIT)
+        threading.Thread(target=_orphan_guard, args=(parent_pid,), name="orphan-guard", daemon=True).start()
     tbf = None
     if tb_path:
         import faulthandler
@@ -126,6 +148,7 @@ def _child(env, system, files, rows_per_s, batch_s, first_id, stop_ev, stats_pat
     st._next_id = first_id
     st._stop = stop_ev
     st._prog, st._slot = prog, slot
+    st._parent_pid = parent_pid
     if prog is not None:
         prog[slot * PROG_W + 3] = time.time()
     t0 = time.monotonic()
@@ -186,6 +209,7 @@ class Stream:
         self.stop_join_s = float(env.get("stream_stop_join_s") or STOP_JOIN_S)
         self._inflight = {}             # bulks sent and not yet answered: seq -> {"t0", "abandoned"}
         self._prog, self._slot = None, 0
+        self._parent_pid = None         # a sender process: the pid of the process that started it
         self._fail = None
 
     # ---- row source
@@ -242,6 +266,10 @@ class Stream:
             self._next_id += 1
             out.append(d)
         return out
+
+    def _orphaned(self) -> bool:
+        """A sender process whose parent is gone (the guard thread ends the process; the send loop stops first)."""
+        return bool(self._parent_pid) and os.getppid() != self._parent_pid
 
     def _loop(self, rows_per_s):
         try:
@@ -313,6 +341,9 @@ class Stream:
         seq = 0
         try:
             while not self._stop.is_set():
+                if self._orphaned():
+                    self.stats["error"] = "parent process gone: sender stopped"
+                    break
                 ts = _now_iso()
                 b0 = time.monotonic()
                 docs_ = self._next_docs(it, per, ts)
@@ -395,7 +426,8 @@ class Stream:
         for j in range(PROG_W):
             self._prog_arr[k * PROG_W + j] = 0.0
         pr = self._ctx.Process(target=_child, args=(self._slim, self.system, self.source_files, self._rate_each,
-                                                    self.batch_s, first, self._mp_stop, sp, self._prog_arr, k, tb),
+                                                    self.batch_s, first, self._mp_stop, sp, self._prog_arr, k, tb,
+                                                    os.getpid()),
                                daemon=True)
         pr.start()
         return {"k": k, "gen": gen, "proc": pr, "stats": sp, "tb": tb, "launched": time.time(), "first_id": first,
