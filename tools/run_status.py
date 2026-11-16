@@ -7,15 +7,17 @@
     tools/run_status.py units STACK_RUN [--run RUN_ID] [--home /opt/obench-campaign]
 
 campaign  one line per job of the engine's status file (default /opt/obench-campaign/www/campaign-status.json):
-          phase, units done/total, failed units, current unit, ETA, note, last error and guard problems, then the
-          newest alerts. Run it on the controller.
+          phase, units done/total, failed units, current unit, ETA, note, last error and guard problems, the
+          conductor's memory reading, the failed units of every conductor run of the job (main and post-plan), its
+          automatic resumes and out-of-memory kills, then the newest alerts. Run it on the controller.
 run       one line per unit of a conductor run folder (~/runs/<run id>/ on client A): the current attempt's status,
           result status, every gate that did not pass, the error, and how many attempts there are.
 units     on the controller: `run` on client A of a stack (env, key and known_hosts from the engine's stack folder),
           for the newest run folder there or --run RUN_ID. One ssh call.
 
 The last line is STATE=<running|attention|done>. Exit codes: 0 running, 1 attention (a halted, rejected or
-unverified job, failed units, a failed current attempt, a status file older than --stale-s, or a new alert), 2 the
+unverified job, failed units, a failed current attempt, a status file older than --stale-s, a conductor over its
+memory guard or killed out of memory, or a new alert), 2 the
 input could not be read, 3 done (every job done, or the run archived). With --wait S, `campaign` re-reads the file
 every --poll S seconds and returns as soon as the state is not `running` or S seconds have passed, so one call
 waits for the next thing that needs a look. Python 3.9+, standard library only.
