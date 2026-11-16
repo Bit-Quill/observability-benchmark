@@ -70,9 +70,10 @@ that reads the engine status without the dashboard. With `--no-start` it stops a
 assume, and adds the account to the bindings; the spec's jobs can then place stacks there. `down` stops the engine,
 tears down and verifies every stack the engine deployed, detaches the controller from the Mission Control hub (a
 final publish marks its campaigns ended and keeps their documents in the hub; the publisher stops; the controller's
-allowlist entry is removed and the denial proven from it) or deletes a per-deployment Mission Control stack, removes
-the controller and the base stack, then checks that every resource named for the campaign answers not-found in every
-account (`DOWN=ok verified empty`; the report is `verify-empty.json` in the state directory). All three scripts can be run
+allowlist entry is removed and the denial proven from it; only when the hub exists and lists this deployment, by its
+controller's allowlist entry or a live index file, else `down` logs that there is nothing to detach and goes on) or
+deletes a per-deployment Mission Control stack, removes the controller and the base stack, then checks that every
+resource named for the campaign answers not-found in every account (`DOWN=ok verified empty`; the report is `verify-empty.json` in the state directory). All three scripts can be run
 again: they continue from what exists. Pass every `--account-profile` again to `down`.
 
 **TTL.** `--ttl` (default: now + 2 days) is the `TTL` tag of everything `up` creates, the dashboard stack's `Ttl`, and
