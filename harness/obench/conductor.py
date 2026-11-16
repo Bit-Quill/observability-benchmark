@@ -543,10 +543,13 @@ class ProgressWriter:
     low-priority daemon thread that only reads the conductor's unit table and the request counters, never on a
     request or timer path. Unknown values are null."""
 
-    def __init__(self, cond, every_s: float = 10.0):
+    def __init__(self, cond, every_s: float = 10.0, memguard=None):
+        from .memguard import MemGuard
         self.c, self.every = cond, every_s
         self.ev = threading.Event()
         self.th = threading.Thread(target=self.loop, daemon=True, name="progress")
+        # D-110: the conductor's own memory, sampled at each write (every 10 s)
+        self.mem = memguard or MemGuard((getattr(cond, "env", None) or {}).get("memory_guard_fraction"))
 
     def start(self):
         self.th.start()
@@ -574,6 +577,9 @@ class ProgressWriter:
         unit = sorted(run, key=lambda u: run[u]["t0"])[0] if run else None
         cur = run.get(unit) or {}
         counters = self.counters(cur)
+        mem = self.memory()
+        counters["conductor_rss_mb"] = (mem or {}).get("rss_mb")
+        counters["mem_available_mb"] = (mem or {}).get("mem_available_mb")
         eta = None
         if cur.get("budget_s"):
             eta = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cur["t0"] + cur["budget_s"]))
@@ -582,7 +588,19 @@ class ProgressWriter:
                 "units_running": sorted(run), "unit_started_at": cur.get("started"), "phase_detail": None,
                 "counters": counters, "counters_source": cur.get("_source"),
                 "targets": [], "budget_s": cur.get("budget_s"), "eta_unit_at": eta,
-                "eta_basis": "unit budget from its start" if eta else None, "interim": True}
+                "eta_basis": "unit budget from its start" if eta else None, "interim": True, "memory": mem}
+
+    def memory(self) -> dict | None:
+        """D-110: one reading of the memory guard; a crossing of its limit is logged as a `memory_warning` event."""
+        try:
+            w = self.mem.sample()
+            if w:
+                self.c.run.event("memory_warning", rss_mb=w["rss_mb"], mem_total_mb=w["mem_total_mb"],
+                                 mem_available_mb=w["mem_available_mb"], rss_fraction=w["rss_fraction"],
+                                 limit_fraction=w["limit_fraction"])
+            return self.mem.snapshot()
+        except Exception:  # noqa: BLE001  the guard is best effort, never fatal
+            return None
 
     def counters(self, cur: dict) -> dict:
         """The running unit's live counters: its UnitLive here, or the live.json its executor writes on the other

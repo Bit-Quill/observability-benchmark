@@ -56,6 +56,19 @@ def _short(x, n=160):
     return s if len(s) <= n else s[:n - 3] + "..."
 
 
+def memory_line(m):
+    """The conductor's memory reading (D-110): resident size of the host's memory, available memory, peak."""
+    gb = (lambda v: "%.1f GB" % (float(v) / 1024.0) if v is not None else "-")
+    out = "conductor %s of %s" % (gb(m.get("rss_mb")), gb(m.get("mem_total_mb")))
+    if m.get("rss_fraction") is not None:
+        out += " (%.0f%%)" % (100 * float(m["rss_fraction"]))
+    out += ", %s available, peak %s, at %s" % (gb(m.get("mem_available_mb")), gb(m.get("peak_rss_mb")),
+                                              m.get("at") or "-")
+    if m.get("over"):
+        out += ", OVER the %.0f%% guard" % (100 * float(m.get("limit_fraction") or 0.8))
+    return out
+
+
 def campaign_lines(doc, now, stale_s=600, seen_alert=None):
     """Lines describing a campaign-status.json document and its state (running, attention or done)."""
     age = _age_s(doc.get("checked"), now)
@@ -74,6 +87,11 @@ def campaign_lines(doc, now, stale_s=600, seen_alert=None):
             lines.append("  last_error %s" % _short(j["last_error"], 300))
         if j.get("guard_problems"):
             lines.append("  guards %s" % _short("; ".join(j["guard_problems"]), 300))
+        mem = j.get("memory") or (j.get("progress") or {}).get("memory")
+        if isinstance(mem, dict) and mem.get("rss_mb") is not None and j.get("phase") == "running":
+            lines.append("  memory %s" % memory_line(mem))
+            if mem.get("over"):
+                attention.append("job %s: conductor memory over its guard" % j.get("id"))
         if j.get("phase") in ATTENTION_PHASES:
             attention.append("job %s is %s" % (j.get("id"), j.get("phase")))
         if failed:

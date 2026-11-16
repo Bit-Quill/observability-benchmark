@@ -738,7 +738,7 @@ def build(eng):
                      "eta_utc": eu, "eta_vancouver": ev, "eta_basis": basis, "guards_ok": g.get("ok"), "guard_problems": g.get("problems"),
                      "service_software": (g.get("service_software") or {}).get("CurrentVersion"),
                      "last_error": js.get("last_error"), "queued_since": js.get("queued_since"),
-                     "progress": js.get("progress"),
+                     "progress": js.get("progress"), "memory": js.get("memory"),
                      **{k: js[k] for k in ("observed_at", "units_status", "reports", "quotas", "started", "ended")
                         if k in js}})
         if j.kind == "quick":
