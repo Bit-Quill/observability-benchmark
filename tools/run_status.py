@@ -87,6 +87,20 @@ def campaign_lines(doc, now, stale_s=600, seen_alert=None):
             lines.append("  last_error %s" % _short(j["last_error"], 300))
         if j.get("guard_problems"):
             lines.append("  guards %s" % _short("; ".join(j["guard_problems"]), 300))
+        # The failed units of every conductor run of the job (main and post-plan), resumes and OOM kills
+        for x in j.get("run_failures") or []:
+            lines.append("  run %s (%s) unit %s %s%s%s" % (
+                x.get("conductor_run"), x.get("role"), x.get("unit"), x.get("status"),
+                (" gates " + ",".join(x["gates_failed"])) if x.get("gates_failed") else "",
+                (" at " + x["at"]) if x.get("at") else ""))
+        for x in j.get("auto_resumes") or []:
+            lines.append("  auto_resume %s %s: %s" % (x.get("at"), x.get("conductor_run"), _short(x.get("reason"), 160)))
+        for x in j.get("ooms") or []:
+            lines.append("  oom %s %s during %s (last reading %s MB of %s MB at %s)" % (
+                x.get("at"), x.get("conductor_run"), ",".join(x.get("units") or []) or x.get("step") or "-",
+                x.get("rss_mb"), x.get("mem_total_mb"), x.get("sample_at") or "-"))
+        if j.get("ooms") and j.get("phase") != "done":
+            attention.append("job %s: conductor killed out of memory %d time(s)" % (j.get("id"), len(j["ooms"])))
         mem = j.get("memory") or (j.get("progress") or {}).get("memory")
         if isinstance(mem, dict) and mem.get("rss_mb") is not None and j.get("phase") == "running":
             lines.append("  memory %s" % memory_line(mem))

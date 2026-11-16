@@ -691,6 +691,44 @@ def _quick_fields(js) -> dict:
                           "heartbeat_at": max([p["conductor"].get("heartbeat_at") or "" for p in live] or [""]) or None}}
 
 
+BAD_UNIT = ("failed", "invalid")
+
+
+def job_failures(js: dict) -> dict:
+    """The failed and invalid units of every conductor run of a job (its main plan and its post-plans), the
+    automatic resumes and the OOM kills, so a campaign-level check cannot read `failed -` while a run of the job has
+    failed units. A unit's status is its last `unit_end` event (engine `unit_ends`), else the run's state.json
+    summary (finished steps only). -> {failed_units (every run but superseded post-plans), failed_units_current
+    (the running conductor's summary, as before), run_failures [{conductor_run, role, unit, status, gates_failed,
+    at}], auto_resumes [{conductor_run, at, reason}], ooms [...]}."""
+    post = js.get("post") or {}
+    cur = js.get("conductor_run")
+    runs = []
+    if js.get("main_conductor_run") and post.get("run"):
+        runs.append((js["main_conductor_run"], "main", js.get("main_conductor")))
+    for h in js.get("post_history") or []:
+        if isinstance(h, dict) and h.get("run"):
+            runs.append((h["run"], "post (superseded)", None))
+    if cur:
+        runs.append((cur, "post" if post.get("run") == cur else "main", js.get("conductor")))
+    ends = js.get("unit_ends") or {}
+    out, seen = [], set()
+    for cr, role, summ in runs:
+        if cr in seen:
+            continue
+        seen.add(cr)
+        last = ends.get(cr) or {}
+        bad = {u: v for u, v in last.items() if isinstance(v, dict) and v.get("status") in BAD_UNIT}
+        for u in (summ or {}).get("failed_units") or []:
+            bad.setdefault(u, {"status": "failed"} if u not in last else None)
+        for u, v in sorted((u, v) for u, v in bad.items() if v):
+            out.append({"conductor_run": cr, "role": role, "unit": u, "status": v.get("status"),
+                        "gates_failed": v.get("gates_failed") or [], "at": v.get("ts")})
+    return {"failed_units": list(dict.fromkeys(x["unit"] for x in out if x["role"] != "post (superseded)")),
+            "failed_units_current": list((js.get("conductor") or {}).get("failed_units") or []),
+            "run_failures": out, "auto_resumes": list(js.get("auto_resumes") or []), "ooms": list(js.get("ooms") or [])}
+
+
 def job_eta(eng, j, js, now, etas):
     """Engine status wrapper of eta(): `etas` maps job id -> (eta, basis)."""
     return eta(job_view(j, eng.spec.doc), js, now, etas)
@@ -735,6 +773,7 @@ def build(eng):
                      "current": c.get("current"), "units_done": c.get("units_done"), "units": c.get("units"),
                      "failed_units": c.get("failed_units") or [], "halted": c.get("halted"),
                      "retries": js.get("retries", 0), "resumes": js.get("resumes", 0),
+                     **job_failures(js),
                      "eta_utc": eu, "eta_vancouver": ev, "eta_basis": basis, "guards_ok": g.get("ok"), "guard_problems": g.get("problems"),
                      "service_software": (g.get("service_software") or {}).get("CurrentVersion"),
                      "last_error": js.get("last_error"), "queued_since": js.get("queued_since"),
