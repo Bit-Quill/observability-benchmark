@@ -1686,7 +1686,41 @@ class Engine:
                 js.get("conductor_run"), memguard.line(mem)), "alert")
         js["mem_over"] = over
 
+    def oom_stop(self, job, js, st, why) -> bool:
+        """D-110: a conductor that ended with EXIT=137 (SIGKILL, in practice the kernel's OOM killer) is recorded in
+        `ooms` with the time, its running units and the last memory reading, and raises an alert. A second EXIT=137
+        of the same unit in the same conductor run halts the job at once with reason "out of memory": resuming it
+        would repeat the kill. -> True when the job halted here."""
+        m = re.search(r"EXIT=(\d+)", str(why))
+        if not m or int(m.group(1)) != 137:
+            return False
+        pg = js.get("progress") or {}
+        units = [u for u in (pg.get("units_running") or [pg.get("unit")]) if u]
+        mem = js.get("memory") if (js.get("memory") or {}).get("conductor_run") == js.get("conductor_run") else None
+        mem = mem or {}
+        rec = {"conductor_run": js.get("conductor_run"), "at": iso(), "exit": 137, "units": units,
+               "step": (st or {}).get("current") or pg.get("step"), "rss_mb": mem.get("rss_mb"),
+               "mem_total_mb": mem.get("mem_total_mb"), "mem_available_mb": mem.get("mem_available_mb"),
+               "peak_rss_mb": mem.get("peak_rss_mb"), "sample_at": mem.get("at")}
+        prior = [o for o in js.get("ooms") or [] if o.get("conductor_run") == rec["conductor_run"] and (
+            set(o.get("units") or []) & set(units) if units else o.get("step") == rec["step"])]
+        js.setdefault("ooms", []).append(rec)
+        what = ", ".join(units) or rec["step"] or "-"
+        sample = ("last memory reading %s MB of %s MB at %s" % (rec["rss_mb"], rec["mem_total_mb"], rec["sample_at"])
+                  if rec["rss_mb"] is not None else "no memory reading")
+        self.event(job.id, "oom", "%s: conductor killed (EXIT=137, out of memory) during %s; %s" % (
+            rec["conductor_run"], what, sample), "alert")
+        if not prior:
+            return False
+        self.set_phase(job.id, "halted", "out of memory: the conductor was killed twice (EXIT=137) during %s; "
+                                         "not resumed (a resume repeats the kill)" % what)
+        self.event(job.id, "halted", "%s halted: out of memory twice during %s (%s)" % (
+            js.get("run"), what, sample), "alert")
+        return True
+
     def conductor_stopped(self, job, js, env, st, why):
+        if self.oom_stop(job, js, st, why):
+            return
         h = st.get("halted") or {}
         gate_states = ("qual_failed", "compat_blocked", "blocked_answers", "preflight_failed")
         reason = "%s; state %s; %s" % (why, st.get("state"), h.get("reason"))
