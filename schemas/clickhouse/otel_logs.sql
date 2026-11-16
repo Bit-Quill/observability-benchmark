@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS obench.otel_logs
     ScopeVersion        LowCardinality(String) CODEC(ZSTD(1)),
     ResourceAttributes  Map(LowCardinality(String), String) CODEC(ZSTD(1)),
     LogAttributes       Map(LowCardinality(String), String) CODEC(ZSTD(1)),
+    INDEX idx_trace_id TraceId TYPE text(tokenizer = 'array'),
     INDEX idx_res_attr_key mapKeys(ResourceAttributes) TYPE text(tokenizer = 'array'),
     INDEX idx_res_attr_value mapValues(ResourceAttributes) TYPE text(tokenizer = 'array'),
     INDEX idx_log_attr_key mapKeys(LogAttributes) TYPE text(tokenizer = 'array'),
