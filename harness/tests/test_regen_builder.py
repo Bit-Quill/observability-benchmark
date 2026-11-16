@@ -44,3 +44,15 @@ def test_profile_option_selects_the_session(bld, monkeypatch):
     monkeypatch.setattr(bld, "down", lambda a: called.append(a))
     bld.main(["down", "--state", "/nonexistent", "--profile", "bench"])
     assert called[0].profile == "bench"
+
+
+def test_ip_public_reads_the_recorded_public_address(bld, tmp_path, capsys):
+    (tmp_path / "builder.json").write_text('{"private_ip": "10.0.0.5", "public_ip": "203.0.113.9"}')
+    bld.main(["ip", "--state", str(tmp_path)])
+    bld.main(["ip", "--state", str(tmp_path), "--public"])
+    assert capsys.readouterr().out.split() == ["10.0.0.5", "203.0.113.9"]
+    (tmp_path / "builder.json").write_text('{"private_ip": "10.0.0.5"}')      # written before public_ip was recorded
+    with pytest.raises(SystemExit) as e:
+        bld.main(["ip", "--state", str(tmp_path), "--public"])
+    assert "no public address" in str(e.value)
+

@@ -4,7 +4,7 @@
     python tools/regen/builder.py up   --name NAME --subnet SUBNET --type r8g.32xlarge --ttl ISO --state DIR \
                                         --bucket DATA_BUCKET [--bucket PILOT_BUCKET] [--ssh-from CIDR] [--profile P]
     python tools/regen/builder.py down --state DIR [--profile P]
-    python tools/regen/builder.py ip   --state DIR
+    python tools/regen/builder.py ip   --state DIR [--public]
 
 Runs where the campaign controller runs (its instance role), or anywhere with `--profile` (a named AWS profile, as
 the deploy/*.sh scripts take) and `--ssh-from` (your public address /32: off EC2 there is no instance metadata to read
@@ -125,6 +125,7 @@ def up(a):
     ec2.get_waiter("instance_running").wait(InstanceIds=[st["instance"]])
     i = ec2.describe_instances(InstanceIds=[st["instance"]])["Reservations"][0]["Instances"][0]
     st["private_ip"] = i["PrivateIpAddress"]
+    st["public_ip"] = i.get("PublicIpAddress")          # the address to use off EC2 (--ssh-from)
     st["type"] = i["InstanceType"]
     json.dump(st, open(sp, "w"), indent=1)
     print(json.dumps(st))
@@ -198,7 +199,9 @@ def main(argv=None):
     u.add_argument("--state", required=True)
     u.add_argument("--bucket", action="append", required=True)
     u.add_argument("--ssh-from")
-    for p in (u, sub.add_parser("down"), sub.add_parser("ip")):
+    ip = sub.add_parser("ip")
+    ip.add_argument("--public", action="store_true", help="the public address, to reach the builder from off EC2")
+    for p in (u, sub.add_parser("down"), ip):
         if p is not u:
             p.add_argument("--state", required=True)
         p.add_argument("--region", default="us-west-2")
@@ -209,7 +212,11 @@ def main(argv=None):
     elif a.cmd == "down":
         down(a)
     else:
-        print(json.load(open(os.path.join(a.state, "builder.json")))["private_ip"])
+        st = json.load(open(os.path.join(a.state, "builder.json")))
+        addr = st.get("public_ip") if a.public else st["private_ip"]
+        if not addr:
+            raise SystemExit("no public address recorded in %s/builder.json (rerun `up`)" % a.state)
+        print(addr)
 
 
 if __name__ == "__main__":
