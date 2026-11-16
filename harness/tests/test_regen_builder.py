@@ -56,3 +56,20 @@ def test_ip_public_reads_the_recorded_public_address(bld, tmp_path, capsys):
         bld.main(["ip", "--state", str(tmp_path), "--public"])
     assert "no public address" in str(e.value)
 
+
+def test_build_datasets_checks_its_arguments_before_any_aws_call(tmp_path):
+    """tools/regen/build-datasets.sh refuses bad arguments with exit 2 before it calls AWS (no aws on PATH here)."""
+    import subprocess
+    sh = ROOT / "tools" / "regen" / "build-datasets.sh"
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)}
+
+    def run(*args):
+        return subprocess.run(["bash", str(sh), *args], capture_output=True, text=True, env=env)
+    h = run("--help")
+    assert h.returncode == 0 and "--bucket BUCKET" in h.stdout and "DATASETS=ok" in h.stdout
+    assert run().returncode == 2 and "--bucket is required" in run().stderr
+    bad = run("--bucket", "b", "--tiers", "XS Q")
+    assert bad.returncode == 2 and "unknown tier Q" in bad.stderr
+    assert run("--bucket", "b", "--nope").returncode == 2
+    assert not (tmp_path / ".obench").exists()                                   # nothing created
+

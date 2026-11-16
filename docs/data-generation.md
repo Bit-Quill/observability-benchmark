@@ -384,15 +384,16 @@ cd generator && (cd seed/v3/u200 && sha256sum -c SHA256SUMS)
 sha256sum ../out/S/manifest.json      # equals the hash of samples/S.manifest.json
 ```
 
-Byte identity needs the `pyarrow` and `numpy` versions recorded in the manifest (`pyarrow` 26.0.1, `numpy` 2.5.4). With other versions the Parquet files differ in bytes and SHA-256 while the row counts and per-signal checksums in the manifest stay equal; the identity check (section 6) compares those, so a dataset built with other versions loads and checks the same, but its manifest hash does not equal the pin of a campaign spec. To build every
-tier into a bucket of the new account on a temporary builder host: `tools/regen/builder.py up` (a key pair, a security
-group, a role limited to the named buckets and one instance, all tagged; `--profile P` selects a named AWS profile, and
-`--ssh-from <your address>/32` is needed when it does not run on an EC2 host in that account: without it, off EC2, it
-stops and says so), copy the checkout to the host, run
-`tools/regen/boot.sh` and then `SEED=repo PREBUILT=0 bash tools/regen/regen.sh <data bucket> - <workers>`,
-and finish with `tools/regen/builder.py down`, which fails unless every resource is verified gone. With `SEED=repo`
+Byte identity needs the `pyarrow` and `numpy` versions recorded in the manifest (`pyarrow` 26.0.1, `numpy` 2.5.4). With other versions the Parquet files differ in bytes and SHA-256 while the row counts and per-signal checksums in the manifest stay equal; the identity check (section 6) compares those, so a dataset built with other versions loads and checks the same, but its manifest hash does not equal the pin of a campaign spec. To build
+tiers into a bucket of the new account on a temporary builder host, run
+`tools/regen/build-datasets.sh --bucket <data bucket> --profile P --tiers "<tiers>"`. It runs
+`tools/regen/builder.py up` (a key pair, a security group, a role limited to the named bucket and one instance, all
+tagged; SSH only from this host's address), copies the tracked tree to the host, runs `tools/regen/boot.sh` and then
+`SEED=repo bash tools/regen/regen.sh <data bucket> - <workers>`, and on every exit `tools/regen/builder.py down`, which
+fails unless every resource is verified gone; it ends with `DATASETS=ok` when each built manifest equals the one in
+`samples/`. With `SEED=repo`
 the script starts from the committed seed tables instead of a stored capture, and the second argument (the bucket of
-the stored captures) is unused: pass `-`. `TIERS="XS S"` builds only those tiers (enough for smoke-v1 and quick
-campaigns; a `c7g.2xlarge` builder (`--type c7g.2xlarge --root-gb 60`) generates both in under a minute) plus the G-15 sample; the default is
-`XS S M`, and tier M needs a 64+ vCPU host and about 140 GB of disk. The builder role only needs the buckets it writes
-(`--bucket <data bucket>`).
+the stored captures) is unused: pass `-`. `--tiers "XS S"` (the script's default) builds only those tiers (enough for smoke-v1 and quick
+campaigns; on a `c7g.2xlarge` builder both generate in under a minute) plus the G-15 sample; with M the builder is an
+`r8g.32xlarge` with 800 GB (tier M needs a 64+ vCPU host and about 140 GB of disk) and M's pre-built bulk bodies are
+built too (`--no-prebuilt` skips them).
