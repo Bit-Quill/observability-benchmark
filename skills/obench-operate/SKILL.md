@@ -130,6 +130,13 @@ Units are `r<round>-<test>-<os|ch|both>`. The engine runs `obench rerun` for eac
 kept and labelled superseded), shows the job `rerunning`, and resumes the conductor when every unit ends `done`; a
 unit that does not pass sends the job back to `halted` (event `rerun_failed`).
 
+A conductor killed inside a step (`EXIT=137`) leaves that step `running`. The resumed conductor (D-112) keeps every
+unit of the step whose latest attempt ended `done`, from before the kill or from the rerun, and runs only the others;
+when all are done it closes the step (event `step_closed`, the kept units in `resumed_from_attempts`) and goes on to
+the next step. So rerun only the units that did not end `done`; a unit killed mid-attempt runs again on resume anyway.
+Stream senders of a killed conductor end on their own within a second; with older code they keep the client busy and
+the rerun is refused with `clients not idle` (section 9 of `docs/operations.md`).
+
 **Signals** (on the controller; the name must be new every time, so change `<tag>`, for example `a2`, `a3`, a time):
 
 ```bash
