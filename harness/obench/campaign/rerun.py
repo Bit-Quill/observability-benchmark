@@ -38,6 +38,31 @@ def cpu():
     a = r(); time.sleep(2); b = r()
     return round(100 * (1 - (b[1] - a[1]) / max(1, b[0] - a[0])), 1)
 out = {"units": {}}
+OPTS = ["-i", "/opt/obench/keys/intra", "-o", "StrictHostKeyChecking=accept-new", "-o",
+        "UserKnownHostsFile=/opt/obench/keys/known_hosts", "-o", "ConnectTimeout=10"]
+def client_b():
+    try:
+        e = json.load(open(os.path.expanduser("~/run/env-run.json")))
+        return (e.get("clients") or [{}, {}])[1].get("private_dns")
+    except Exception:
+        return None
+def live_of(u, k):
+    # The rerun unit's live counters (<attempt>/live.json), here or on client B where the unit runs there
+    p = os.path.expanduser("~/runs/%s/%s/a%s/live.json" % (run, u, k))
+    try:
+        return json.load(open(p))
+    except Exception:
+        pass
+    b = client_b()
+    if not b:
+        return None
+    import subprocess
+    try:
+        t = subprocess.run(["ssh", *OPTS, "ubuntu@%s" % b, "cat %s" % p], capture_output=True, text=True,
+                           timeout=20).stdout
+        return json.loads(t) if t.strip() else None
+    except Exception:
+        return None
 for u in units:
     try:
         m = json.load(open(os.path.expanduser("~/runs/%s/%s/manifest.json" % (run, u))))
@@ -46,6 +71,8 @@ for u in units:
         out["units"][u]["history"] = [{k: x.get(k) for k in ("attempt", "status", "started", "ended")} |
                                       {"reason": (x.get("superseded") or {}).get("reason")}
                                       for x in m.get("attempts") or []]
+        if a.get("status") == "running" and a.get("attempt"):
+            out["units"][u]["live"] = live_of(u, a["attempt"])
     except Exception as e:
         out["units"][u] = {"error": "%s: %s" % (type(e).__name__, e)}
 d = os.path.expanduser("~/camp/rerun-%s.done" % n)
@@ -192,10 +219,12 @@ def poll(eng, job, js):
                  ended_at=v.get("ended"), gates_failed=v.get("gates_failed"))
         if v.get("history"):
             hist[u["unit"]] = v["history"]
+    rerun_progress(js, rec, pr)
     done = pr.get("done") or ""
     if "END" not in done:
         return
     rec["ended"] = _iso()
+    js["progress"] = None             # the rerun's live counters end with it; the resumed conductor writes its own
     fail = next((ln for ln in done.splitlines() if ln.startswith("CODE=fail")), None)
     if fail:
         rec["resume"] = {"result": "no", "at": _iso(), "note": fail[:400]}
@@ -221,6 +250,29 @@ def poll(eng, job, js):
     eng.set_phase(job.id, "running", "rerun %d passed; conductor resumed" % rec["n"])
     eng.event(job.id, "rerun_resumed", "%s: rerun %d passed (%s); conductor resumed with --resume" % (
         js["run"], rec["n"], ", ".join(u["unit"] for u in rec["units"])))
+
+
+def rerun_progress(js, rec, pr):
+    """While units are rerun, the job's progress (Mission Control's running line, `progress_live`) is the
+    rerun units' live counters, not the last conductor attempt's. Each rerun unit writes <attempt>/live.json
+    (obench.unitlive.LiveWriter); the probe reads it. The progress has the shape of the conductor's progress.json
+    (its unit is the first running rerun unit; every running one is in units_running)."""
+    from ..unitlive import empty
+    live = {u["unit"]: ((pr.get("units") or {}).get(u["unit"]) or {}).get("live") for u in rec["units"]}
+    running = [u for u in rec["units"] if u.get("state") == "running"]
+    for u in rec["units"]:
+        u["live"] = live.get(u["unit"]) if u.get("state") == "running" else None
+    if not running:
+        js["progress"] = None
+        return
+    first = next((u for u in running if live.get(u["unit"])), running[0])
+    d = live.get(first["unit"]) or {}
+    js["progress"] = {"written_at": d.get("written_at"), "state": RERUN_PHASE, "step": None, "unit": first["unit"],
+                      "units_running": [u["unit"] for u in running], "counters": {k: d.get(k) for k in empty()},
+                      "counters_source": "rerun %s live.json" % rec.get("n") if d else None,
+                      "unit_started_at": first.get("started_at"), "budget_s": None, "eta_unit_at": None,
+                      "eta_basis": None, "interim": True, "rerun": rec.get("n"),
+                      "conductor_run": js.get("conductor_run")}
 
 
 def _iso():

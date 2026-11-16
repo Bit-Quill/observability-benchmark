@@ -13,7 +13,7 @@ import { columns, Matrix } from "./views/Matrix";
 import { defaultRep, ReportView, RepSel } from "./views/Report";
 import { AuditView, CommandStates, ControlButtons, LeaseButton, useControls } from "./views/Controls";
 import { QuickNotes } from "./views/QuickNotes";
-import { campaignLabel, controlsOff, orderCampaigns } from "./campaigns";
+import { campaignLabel, controlsOff, orderCampaigns, stripCounts } from "./campaigns";
 
 applyDensity(Density.Compact);
 
@@ -54,11 +54,7 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
   const etas = jobs.map((j) => ({ id: j.id, t: toDate(j.eta_utc)?.getTime() })).filter((x) => x.t) as { id: string; t: number }[];
   const cp: Doc = c.campaign_eta || {};
   const cpT = toDate(cp.eta_utc)?.getTime();
-  const counts: Record<string, number> = {};
-  for (const j of jobs) {
-    const k = j.history_label ? "history" : j.phase === "done" ? "done" : j.phase === "pending" ? "pending" : j.phase === "held" ? "held" : j.recovery && ["recovering", "unknown"].includes(j.recovery.state) ? "recovering" : ["halted", "rejected", "failed_deploy", "teardown_unverified"].includes(j.phase) ? "halted" : "running";
-    counts[k] = (counts[k] || 0) + 1;
-  }
+  const counts = stripCounts(jobs);
   const rate = (c.stacks || []).filter((s: Doc) => !s.down).reduce((a: number, s: Doc) => a + (s.usd_per_h || 0), 0);
   const gen = toDate(c.publisher?.generated)?.getTime();
   const eng = toDate(c.engine_checked)?.getTime();
@@ -81,7 +77,7 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
         {etas.map((x) => `${x.id.padEnd(10)} ${van(x.t)}`).join("\n")}</div>}>
         <span title={cpT ? `${utc(cpT)}; ${cp.basis || ""}` : ""}><span className="k">campaign ETA</span><b>{cpT ? `${van(cpT)}, ${rel(cpT - now)}` : "-"}</b><span className="k opt"> Vancouver time</span></span>
       </Popover>
-      <span className="opt"><span className="k">running</span><b>{counts.running || 0}</b> <span className="k">halted</span><b className={counts.halted ? "bad" : ""}>{counts.halted || 0}</b> <span className="k">done</span><b>{counts.done || 0}</b> <span className="k">pending</span><b>{counts.pending || 0}</b> <span className="k">held</span><b>{counts.held || 0}</b>
+      <span className="opt"><span className="k" title="running and recovering jobs (a recovering job reruns failed units on its loaded data)">in progress</span><b>{counts.in_progress || 0}</b>{counts.recovering ? <span className="k"> ({counts.recovering} recovering)</span> : null} <span className="k">halted</span><b className={counts.halted ? "bad" : ""}>{counts.halted || 0}</b> <span className="k">done</span><b>{counts.done || 0}</b> <span className="k">pending</span><b>{counts.pending || 0}</b> <span className="k">held</span><b>{counts.held || 0}</b>
         <span className="k" title="failed or invalid units of the current attempts; History / superseded is not counted"> failed units</span><b className={c.failed_current ? "bad" : ""}>{c.failed_current ?? 0}</b></span>
       <span className="opt" title={`${c.spend_basis || "deployed hours x on-demand list price (instances, domain nodes, controller)"}\n${(c.stacks || []).map((s: Doc) => `${s.run}: ${num(s.up_h, 1)} h counted from ${s.counted_from || "-"}, $${num(s.spend_usd, 0)}`).join("\n")}`}><span className="k">spend</span><b>${num(c.spend_usd, 0)}</b> <span className="k">now</span>${num(rate, 2)}/h</span>
       {c.merged_report?.html && (
@@ -139,8 +135,10 @@ function Running({ jobs, now, pollS, onPick }: { jobs: Doc[]; now: number; pollS
     if (j.parts?.length) {
       for (const p of j.parts as Doc[]) if (!p.conductor?.ended && (p.started || p.running?.length))
         rows.push({ j, key: j.id + p.conductor_run, label: `${j.id} ${p.label}`, p: p.progress || null, unit: p.current, as: p.progress?.written_at || p.observed_at });
-    } else if (["running", "trials"].includes(j.phase)) {
-      rows.push({ j, key: j.id, label: j.id, p: j.progress_live, unit: j.current, as: j.progress_live?.written_at || j.observed_at });
+    } else if (["running", "trials", "rerunning"].includes(j.phase)) {
+      // While units are rerun, the progress is the rerun unit's own (its live.json, read by the engine)
+      const rr = j.phase === "rerunning";
+      rows.push({ j, key: j.id, label: rr ? `${j.id} (rerun)` : j.id, p: j.progress_live, unit: rr ? j.progress_live?.unit || j.current : j.current, as: j.progress_live?.written_at || j.observed_at });
     }
   }
   if (!rows.length) return null;

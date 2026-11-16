@@ -238,7 +238,13 @@ class Conductor:
                               unit=unit, ad=ad, clock=clk, rq=rq, client=client, live=live)
                 with self.lock:
                     self.running[unit]["rq"] = rq
-                result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget)
+                if getattr(self, "progress_writer", None) is None:
+                    # A unit run without a progress writer (`obench rerun`) writes its own live counters to
+                    # <attempt>/live.json, which the engine reads while the job is `rerunning`
+                    with LiveWriter(live, os.path.join(ad, "live.json")):
+                        result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget)
+                else:
+                    result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget)
         except Exception as e:  # noqa: BLE001  a failed unit is recorded, never fatal to the conductor
             status, err = "failed", "%s: %s" % (type(e).__name__, e)
             result = {"status": "error", "error": err, "traceback": traceback.format_exc()[-4000:]}
@@ -655,6 +661,7 @@ def run(plan, cat, env, sel: Selection, runs_dir: str, run_id: str | None = None
         plan.tier = sel.tier
     c = Conductor(plan, cat, env, rd, sel)
     pw = ProgressWriter(c)
+    c.progress_writer = pw                   # the units' live counters reach progress.json through it
     pw.start()
     try:
         st = c.execute(build_steps(plan, sel), resume=resume and rd.exists(), report=report)
