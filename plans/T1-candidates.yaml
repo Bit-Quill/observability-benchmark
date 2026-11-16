@@ -26,19 +26,6 @@ systems:
       reason: T0 documented layout (schemas/opensearch), the reference every candidate is compared with
       doc: Optimized engine OpenTelemetry index templates
       settings: {}
-    - id: os-bloom
-      kind: layout
-      reason: Parquet bloom filters on the high-cardinality fields that queries test for equality (span and parent
-        ids in the trace joins, the http route of the APM queries) let row groups without the value be skipped
-      doc: Optimized engine index settings, index.parquet.bloom_filter_enabled.*
-      settings:
-        index_settings:
-          logs:
-            index.parquet.bloom_filter_enabled.field: [trace_id, span_id]
-            index.parquet.bloom_filter_enabled.value: [true, true]
-          spans:
-            index.parquet.bloom_filter_enabled.field: [trace_id, span_id, http_route]
-            index.parquet.bloom_filter_enabled.value: [true, true, true]
     - id: os-sort
       kind: layout
       reason: sort by the fields the persona queries filter on after the service (severity for the SRE log queries,
@@ -66,18 +53,6 @@ systems:
       reason: T0 documented layout (schemas/clickhouse), the reference every candidate is compared with
       doc: OpenTelemetry Collector ClickHouse exporter tables
       settings: {}
-    - id: ch-skip
-      kind: layout
-      reason: bloom_filter data-skipping indexes on the same equality-tested high-cardinality columns as os-bloom
-        (span ids, the http route), so granules without the value are skipped
-      doc: MergeTree data skipping indexes (bloom_filter)
-      settings:
-        ddl:
-          logs:
-            add_indexes: ["INDEX idx_span_id SpanId TYPE bloom_filter(0.001) GRANULARITY 1"]
-          spans:
-            add_indexes: ["INDEX idx_span_id SpanId TYPE bloom_filter(0.001) GRANULARITY 1",
-                          "INDEX idx_http_route HttpRoute TYPE bloom_filter(0.01) GRANULARITY 1"]
     - id: ch-order
       kind: layout
       reason: the same idea as os-sort - severity after the service and before time in the logs sorting key (the

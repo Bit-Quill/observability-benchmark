@@ -9,7 +9,7 @@ numbered `D-xx` ([decisions.md](decisions.md)); `Ex` refers to experiment Ex of 
 
 | Item | Plan |
 |---|---|
-| Question | On the same hardware, how do the two systems compare on ingest, storage and query latency/throughput for observability logs and traces, and what does each cost per hour and per unit of work? (questions Q1-Q10, test strategy section 1) |
+| Question | On the same hardware, how do the two systems compare on query latency for observability logs and traces and, if time permits, on storage, ingest and throughput, and what does each cost per hour and per unit of work? (questions Q1-Q10, test strategy section 1). Serial query latency is P0; storage P1; ingest and throughput P2; scenarios P3 (test strategy section 7, D-101) |
 | Systems | **OS-OPT**: Amazon OpenSearch Service, `OpenSearch_3.7`, engine mode `OPTIMIZED`, use case `OBSERVABILITY` (D-01). **CH**: ClickHouse `v26.10.2.103-stable`, official arm64 release, unmodified (D-03) |
 | Hardware | 3 data nodes each: `or2.4xlarge.search` vs EC2 `r8g.4xlarge` (16 vCPU, 128 GiB), same gp3 per node, one AZ in us-west-2 (D-04, D-05, D-08); OR2 processor class assumed (section 3.1) |
 | Data | Generated only: OpenTelemetry Demo 3.1.0 seed captured under Locust load, amplified by our deterministic generator `obgen` with key=value access-log, JSON and plain-text bodies and pod churn. Headline tier M = 1B log records + 1B spans over a fixed 7-day window (D-13, D-14, D-40) |
@@ -22,11 +22,14 @@ numbered `D-xx` ([decisions.md](decisions.md)); `Ex` refers to experiment Ex of 
 
 ## 1. Scope and non-goals
 
-**In scope:** bulk ingest of logs and spans; storage footprint; single-query latency per persona query; sustained
-query throughput at a latency SLO; maximum read throughput while writes run, whether that rate holds for 20 min, and the peak rate without a latency target; dashboard refresh and alert-rule evaluation; fields parsed from log bodies at query
-time; latency growth with time range and data volume; query latency under concurrent ingest and next to heavy queries;
-time from ingest to visibility; stability over hours; behaviour at limits; cost and price-performance; functional
-differences found while translating queries (reported as a capability table, not timed).
+**In scope:** in priority order (test strategy section 7, D-101): P0, single-query latency per query of the unified set
+(43 queries, D-104, D-105; hot, first-run, A/A), the answer checks and the capability table; P1, storage footprint; P2, bulk
+ingest of logs and spans, sustained query throughput at a latency SLO; maximum read throughput while writes run, whether
+that rate holds for 20 min, and the peak rate without a latency target; dashboard refresh and alert-rule evaluation;
+fields parsed from log bodies at query time; latency growth with time range and data volume; query latency under
+concurrent ingest and next to heavy queries; time from ingest to visibility; stability over hours; behaviour at limits;
+cost and price-performance; functional differences found while translating queries (reported as a capability table, not
+timed).
 
 **Non-goals (and why):**
 
@@ -83,7 +86,7 @@ side, and price (section 12).
 | Layout | 1 domain, single AZ, VPC access, 3 data nodes | 3 nodes, 3 shards, 0 replicas; `Distributed` tables over `*_local` MergeTree tables; DDL run on every node (no `ON CLUSTER`, no Keeper) |
 | Indices / tables | `obench-logs-<load>` and `obench-spans-<load>` (every logs and spans query) and `obench-qlogs-<load>` (the nine queries with `data: qlogs`: the mapping the OTel logs query set v1.2 specifies, D-38): primary shards = 3 (= data nodes, AWS guidance), replicas 0 (D-06; accepted at creation in E2) | `otel_logs`, `otel_spans` per load database `obench_<load>`, used by all four suites; sharding key `if(TraceId = '', cityHash64(RowId), cityHash64(TraceId))` (D-16) |
 | Entry point | domain VPC endpoint (AWS balances across nodes) | driver round-robins the 3 nodes |
-| Sort / layout | `obench-*`: settings of the AWS OTel templates with underscore field names (D-15): `index.sort` by `service_name` asc, `timestamp` desc; Parquet bloom filter on `trace_id`; attributes as `flat_object`; promoted attribute columns as `keyword` (`low_cardinality` where the template uses it). `obench-qlogs`: the suite's mapping as written plus `row_id`, no index sort. `obench-qlogs-tpl` (D-100, TC-SER-05 only): the same mapping and documents with the template's `low_cardinality` fields and an index sort on `@timestamp` desc | OTel exporter layout: `PARTITION BY toDate(Timestamp)`, `ORDER BY (ServiceName, toDateTime(Timestamp), Timestamp)` (logs), `ORDER BY (ServiceName, SpanName, toDateTime(Timestamp))` (spans), the exporter's text indexes for ClickHouse 26.2 and later (`idx_lower_body` on `lower(Body)`, `array` text indexes on `TraceId` and on the attribute map keys and values; D-88), same promoted columns as both OS-OPT layouts; full-text queries filter on `lower(Body)` so the index answers them, checked by G-19 |
+| Sort / layout | `obench-*`: settings of the AWS OTel templates with underscore field names (D-15): `index.sort` by `service_name` asc, `timestamp` desc; no bloom filters (D-102); attributes as `flat_object`; promoted attribute columns as `keyword` (`low_cardinality` where the template uses it). `obench-qlogs`: the suite's mapping as written plus `row_id`, no index sort. `obench-qlogs-tpl` (D-100, TC-SER-05 only): the same mapping and documents with the template's `low_cardinality` fields and an index sort on `@timestamp` desc | OTel exporter layout: `PARTITION BY toDate(Timestamp)`, `ORDER BY (ServiceName, toDateTime(Timestamp), Timestamp)` (logs), `ORDER BY (ServiceName, SpanName, toDateTime(Timestamp))` (spans), the exporter's text indexes for ClickHouse 26.2 and later (`idx_lower_body` on `lower(Body)`, `array` text indexes on `TraceId` and on the attribute map keys and values; D-88), same promoted columns as both OS-OPT layouts; full-text queries filter on `lower(Body)` so the index answers them, checked by G-19 |
 | Cold-test domain (TC-SER-03 only) | not deployed on the tested build, because G-16 failed (D-43). Kept for a build where G-16 passes: a second domain with the same data nodes, masters, storage, settings and schemas, replicas 1, loaded with all three indices from the same tier M dump; deleted after TC-SER-03 (D-19) | the headline cluster (no change) |
 
 For the logs and spans queries both sides sort by service then time, so data locality for service- and time-filtered
@@ -152,8 +155,8 @@ time over the stacks it leases, with tests split into budget-packed groups.
 
 | Tier | OS-OPT | CH | Rounds | Published |
 |---|---|---|---|---|
-| **T0 documented baseline** (headline) | settings of the AWS OTel logs/traces templates with underscore field names (D-15); refresh 10 s (default, D-34); 3 primaries, 0 replicas; service defaults, including `analytics.shard_bucket_oversampling_factor` and `plugins.ppl.join.subsearch_maxout`, which the service does not let customers change (D-32, D-35); their effective values are recorded by G-14 | OTel collector ClickHouse exporter DDL of contrib v0.159.0 in its ClickHouse >= 26.2 form, with its text and skip indexes (D-88); server defaults of the release; only settings needed to run (paths, listen address, TLS, users, memory limits as documented defaults) | 3 | yes |
-| **T1 equal-effort tuning** | GA index settings at creation (`index.sort.*`, `index.parquet.*` encoding/compression/bloom filters, also on `obench-qlogs`), field types (`low_cardinality`, keyword vs text, `match_only_text`), shard count, time-based indices behind an index pattern, refresh interval (5 s was accepted in E2), bulk size, client concurrency, fields extracted at ingest into mapped fields (only if the suite Q text still runs unchanged) | GA table and query settings (`ORDER BY`, codecs, skip indexes, `LowCardinality`, `MATERIALIZED` columns for body fields, insert block size, parallelism settings) with `tier = 'Production'` only | 2 | yes, next to T0 |
+| **T0 documented baseline** (headline) | settings of the AWS OTel logs/traces templates with underscore field names (D-15); refresh 10 s (default, D-34); 3 primaries, 0 replicas; service defaults, including `analytics.shard_bucket_oversampling_factor` and `plugins.ppl.join.subsearch_maxout`, which the service does not let customers change (D-32, D-35); their effective values are recorded by G-14 | OTel collector ClickHouse exporter DDL of contrib v0.159.0 in its ClickHouse >= 26.2 form, with its text and skip indexes except the `otel_spans` bloom filters on the attribute map keys and values (D-88, D-102); server defaults of the release; only settings needed to run (paths, listen address, TLS, users, memory limits as documented defaults) | 3 | yes |
+| **T1 equal-effort tuning** | GA index settings at creation (`index.sort.*`, `index.parquet.*` encoding/compression, also on `obench-qlogs`), field types (`low_cardinality`, keyword vs text, `match_only_text`), shard count, time-based indices behind an index pattern, refresh interval (5 s was accepted in E2), bulk size, client concurrency, fields extracted at ingest into mapped fields (only if the suite Q text still runs unchanged) | GA table and query settings (`ORDER BY`, codecs, skip indexes, `LowCardinality`, `MATERIALIZED` columns for body fields, insert block size, parallelism settings) with `tier = 'Production'` only | 2 | yes, next to T0 |
 
 T1 rules (D-62, D-63): no person or model picks the tuned settings. `plans/T1-candidates.yaml` lists, per system, the
 T0 baseline and the same number of candidates (layout candidates change the stored layout; load candidates change only
@@ -223,7 +226,7 @@ doc values), and the `Production` tier of every ClickHouse setting used (E7).
 | TC-LIM-01 | Limits | T0 round 3 only: heavy probes at growing windows (1h, 24h, 7d), 60 s timeout: top 10 trace ids by count, any 50 distinct bodies (the left-out QB13, kept as a probe), Q8, Q42, Q35 | outcome per probe: completed (answer checked), timeout, memory or breaker error, result cap, partial result found by the checks, node health change; listed, not timed | M |
 | TC-SCL-01 | Volume scaling S to M | T0 round 1, before the M load: load tier S into the full topology (new names), run TC-SER-01 with 5 hot iterations for all 43 queries, drop it | per-query M/S latency ratio per system (100x the rows) | S, M |
 | TC-SCL-02 | Scale step (optional) | tier L, TC-SER-01 + TC-CON-03 only | ratio vs tier M | L |
-| TC-CAP-01 | Capability table | queries or forms one side cannot express: the E4 feature probes (e.g. `lookup` on `flat_object` indices, `timechart` without `@timestamp`, SQL `MINUS`, `FILTER (WHERE ...)`, exact percentile/distinct on OS-OPT), suite Q queries that fail on OS-OPT in E10 after one fix, queries excluded by G-13 or D-35, CH features that are not GA | listed, not timed | all |
+| TC-CAP-01 | Capability table | queries or forms one side cannot express: the E4 feature probes (e.g. `lookup` on `flat_object` indices, and every other `flat_object` operation OS-OPT does not support, D-103; `timechart` without `@timestamp`, SQL `MINUS`, `FILTER (WHERE ...)`, exact percentile/distinct on OS-OPT), suite Q queries that fail on OS-OPT in E10 after one fix, queries excluded by G-13 or D-35, CH features that are not GA | listed, not timed | all |
 
 Rounds and stacks (D-52): each scored T0 round runs on its own freshly deployed stack of the headline topology
 (`obench run --round-index N`): the stack's own qualification (TC-ENV-01..04, TC-CAL-01) and COMPAT, then the round's
@@ -460,7 +463,7 @@ executions. The in-flight cap (D-96) changes no step's length.
 
 | Side | Item | T0 value | Source |
 |---|---|---|---|
-| OS-OPT | logs index | `schemas/opensearch/obench-logs-index.json`: settings of the AWS OTel logs template (Developer Guide, optimized-log-analytics-mappings, read 2026-11-06) with underscore field names, `dynamic: strict`, sort `service_name` asc + `timestamp` desc, bloom filter on `trace_id` (D-15) | pilot E2 |
+| OS-OPT | logs index | `schemas/opensearch/obench-logs-index.json`: settings of the AWS OTel logs template (Developer Guide, optimized-log-analytics-mappings, read 2026-11-06) with underscore field names, `dynamic: strict`, sort `service_name` asc + `timestamp` desc, no bloom filter (D-15, D-102) | pilot E2 |
 | OS-OPT | spans index | `schemas/opensearch/obench-spans-index.json`, same rules from the traces template | pilot E2 |
 | OS-OPT | qlogs index | `schemas/opensearch/obench-qlogs-index.json`: the mapping the OTel logs query set v1.2 specifies, as written, plus `row_id` (`long`) for the identity check; 3 shards, 0 replicas; no index sort, no Parquet settings (D-38) | suite Q source v1.2 |
 | OS-OPT | template re-test | `schemas/opensearch/otel-*-template.json` (verbatim AWS templates), loaded with the repro data set per run (G-15) | pilot "Index sort bug" |
