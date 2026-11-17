@@ -302,13 +302,37 @@ local copy on the controller (`/opt/obench-campaign/mirror/<stack-run>/`).
 
 - Per run: `report/index.html` and `summary.md` in the run folder, built by the conductor at the end or by `obench
   report <run id> --runs <dir>` (per query drill-in, gates, answers, saturation evidence).
-- Across rounds (with the harness requirements installed, `harness/pyproject.toml`): copy the scored run folders, their post-plan runs and their TC-VAL-02 runs from the archive to a
-  local directory (`aws s3 sync s3://<home data bucket>/runs/<campaign-id>/<stack-run>/conductor/<run id>/
-  runs/<run id>/`), then from `harness/`:
+- Across rounds: the engine builds the merged report itself once every job of the campaign has ended (done, halted,
+  failed_deploy or rejected; D-113). A background job on the controller syncs the rounds' main and post-plan runs,
+  the reproduction round's two runs and any answer-check runs (jobs with `params.report: val`) from the data bucket
+  into `<home>/campaign-report/<dir>/runs/`, runs `obench report --campaign ... --post ... [--val ...] [--repro RUN
+  --repro-post RUN] --name <campaign>` from the engine's code tree and installs the result as
+  `<home>/www/reports/<dir>/`; Mission Control and the hub list it as the campaign's merged report. `<dir>` is
+  `<campaign>` or, when a job did not end done or a run has failed units, `<campaign>-partial`. The synced folders are
+  deleted afterwards (they stay in S3); when the disk is short of their size it syncs only the files the report reads.
+  Progress and the outcome are in `campaign_report` of `<home>/state/campaign-state.json` (state, step, error, dir,
+  sync mode, the job set it was built from) and in the events `report_started`, `report_ready`, `report_failed` (an
+  alert). The budget is `report.budget_s` in the spec or `report_budget_s` in the bindings (default 3600 s; a tier S
+  campaign of three rounds builds in about 6 min at 1.5 GB). A failed report changes nothing else; a later change of
+  the job set (a rerun that finishes) builds once more.
+
+  To build it again (after a failure, or with newer report code installed in the engine's tree):
+
+  ```bash
+  cd /opt/obench-campaign/src/harness
+  /opt/obench-campaign/venv/bin/python -m obench.cli campaign report --bindings /opt/obench-campaign/bindings.yaml [--force]
+  ```
+
+  With the engine running this writes the signal `report@<tag>` and the engine builds on its next poll; with no
+  engine running it runs the same job in the foreground. `--force` builds while some job has not ended (a partial
+  report of what has). By hand, for another set of runs: copy the run folders from the archive to a local directory
+  (`aws s3 sync s3://<home data bucket>/runs/<campaign-id>/<stack-run>/conductor/<run id>/ runs/<run id>/`), then
+  from `harness/` with the harness requirements (`harness/pyproject.toml`):
 
   ```bash
   python -m obench.cli report --campaign runs/<round 1 run> runs/<round 2 run> runs/<round 3 run> \
-      --post runs/<round 1 post-plan> ... --val runs/<round 1 val run> ... --out merged/ [--rehearsal runs/<run>]
+      --post runs/<round 1 post-plan> ... [--val runs/<val run> ...] [--repro runs/<repro run> \
+      --repro-post runs/<repro post-plan>] --out merged/ [--rehearsal runs/<run>]
   ```
 
   The merged report gives the ratio per stack, the geometric mean across stacks and the between-stack spread, with a
@@ -468,6 +492,8 @@ Without AWS: `obench plan <plan>` lists the steps of any plan and selection, `ob
 | an answer check marks equal answers as a mismatch | the rule compares columns that may legitimately differ (a sample row of a group) | compare the named key columns only (`topn_ties` with `compare`, D-81) and re-score from the archive with `obench.revalidate` |
 | the controller stops writing status; engine restarts in a loop; the dashboard shows empty explanations | the controller's root disk is full (results copied through the controller, the cross-account archive mirror, large logs) | `df -h /` on the controller; remove local copies under `/opt/obench-campaign/mirror/` that are already in the central prefix; grow the root volume before large archives cross accounts; then `sudo systemctl restart obench-mc-publisher` so the dashboard files truncated while the disk was full are written again |
 | a merged report fails with `unrecognized arguments` at the end of a campaign | the report ran from an older code tree than the one that wrote the runs; report options arrive with the tests that need them (`--val` with TC-VAL-02) | run `obench report --campaign ... --post ... --val ...` from the same tree as the runs (the engine's `src`). An end-of-run script should check its report command with `--help` when it starts, and should not keep a stack for the report: once the archive is checked and copied, tear the stack down and build the report from the archive later |
+| the campaign's merged report is missing after every job ended | `campaign_report` in the campaign state says why: `failed` with the step (sizing: a run folder has no objects in S3 or the disk is short even of the files the report reads; building: the tail of `obench report`'s output; over its budget) or no record (the spec has no round jobs) | read `<home>/campaign-report/<dir>/build.log` and `progress.json`, fix the cause, then `obench campaign report --bindings <home>/bindings.yaml` (section 6.2); raise `report_budget_s` in the bindings for a larger campaign |
+| the merged report is named `<campaign>-partial` | a job ended halted, failed_deploy or rejected, or one of its runs has failed units that are not test results | rerun or restart the job; when it ends the engine builds `<campaign>` (the job set changed) and Mission Control shows it first |
 | ClickHouse install fails at bootstrap with HTTP 504 | GitHub release downloads can fail from a region while the rest of GitHub works | the bootstrap falls back to ClickHouse's own package repository for the same release files and `.sha512` files and records the source in `ch-source.txt` |
 | `down` or a teardown reports `teardown_unverified` | a describe call failed (for example expired credentials) instead of answering not-found | renew the credentials and run `down` again; only not-found counts as gone |
 | the dashboard answers 403 | your address is not in the allowlist | add it with `deploy/mc-allow.sh` (IPv4 /24 to /32), or use tunnel mode |
