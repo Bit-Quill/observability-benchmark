@@ -2010,7 +2010,8 @@ echo "ABORT=ok archived {archive}" > ~/camp/abort-{job}-{n}.done
 """.replace("{intra}", INTRA_OPTS)
 
 # Run on client A before an automatic resume. The trailing `/` and `( |$)` keep `<cr>-tp` and `<cr>-a2` out; the
-# brackets keep the patterns from matching the shells that carry them.
+# brackets keep the patterns from matching the shells that carry them. Ingest stream senders name no run (they are
+# `multiprocessing.spawn` children) and are not matched: they end through their own parent-death guard (D-111).
 LEFTOVER_SCRIPT = r"""P='[/]runs/{cr}/|[-]-run-id {cr}( |$)'
 B={cli_b}
 for s in TERM KILL; do

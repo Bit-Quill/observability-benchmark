@@ -380,6 +380,8 @@ def test_the_merge_names_the_process_of_every_record(tmp_path, monkeypatch):
     from obench.rundir import Requests
 
     class _Popen:
+        stdin = SimpleNamespace(close=lambda: None)     # run_open_loop_mp closes each worker's stdin pipe
+
         def __init__(self, args, **kw):
             spec = json.load(open(args[-2]))
             mono = 10 * S
