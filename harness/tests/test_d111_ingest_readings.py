@@ -131,8 +131,9 @@ def _sender():
 
 def test_a_bulk_answered_after_its_deadline_is_a_heartbeat():
     s = _sender()
-    s._send = lambda docs: (True, False)
-    s._post(["d"], 1, threading.Semaphore(0), {"id": 1, "abandoned": True})
+    rec = {"id": 1, "abandoned": False}
+    s._send = lambda docs: (rec.update(abandoned=True), (True, False))[1]     # deadline passes while it is sent
+    s._post(["d"], 1, threading.Semaphore(0), rec)
     assert s.stats["late_answers"] == 1 and s._prog[1] == 1 and s._prog[0] > 0 and s._prog[2] == 0
 
 
@@ -141,18 +142,21 @@ def test_a_bulk_abandoned_at_its_deadline_is_no_heartbeat_when_it_times_out():
     s._inflight[7] = {"t0": time.monotonic() - s.deadline_s - 1, "abandoned": False}
     assert s._reap(threading.Semaphore(0)) == 1
     assert s.stats["deadline_errors"] == 1 and s.stats["errors"] == 1 and s._prog[1] == 0
-    s._send = lambda docs: (setattr(s._tl, "answered", False), (False, False))[1]    # no HTTP status
-    s._post(["d"], 1, threading.Semaphore(0), {"id": 7, "abandoned": True})
+    rec = {"id": 7, "abandoned": False}
+    s._send = lambda docs: (rec.update(abandoned=True), setattr(s._tl, "answered", False), (False, False))[2]
+    s._post(["d"], 1, threading.Semaphore(0), rec)
     assert s._prog[1] == 0 and s.stats["late_answers"] == 0
 
 
 def test_a_bulk_whose_post_raised_after_its_deadline_is_no_heartbeat():
     s = _sender()
+    rec = {"id": 1, "abandoned": False}
 
     def boom(docs):
+        rec["abandoned"] = True
         raise OSError("connection reset")
     s._send = boom
-    s._post(["d"], 1, threading.Semaphore(0), {"id": 1, "abandoned": True})
+    s._post(["d"], 1, threading.Semaphore(0), rec)
     assert s._prog[1] == 0 and s.stats["late_answers"] == 0
 
 
