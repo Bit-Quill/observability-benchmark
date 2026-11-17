@@ -37,7 +37,9 @@ TOPOLOGIES = REPO / "infra" / "deploy" / "topologies.yaml"
 AMI_PARAM = "/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id"
 LOAD_RX = re.compile(r"^[a-z][a-z0-9]{0,15}$")
 RUN_RX = re.compile(r"^[a-z][a-z0-9]{0,11}$")
-CODE_DIRS = ("harness", "infra", "schemas", "queries", "generator", "samples")
+# the engine's CODE_TREE: a run on a hand-deployed stack reads its plan from plans/ and builds its report from tools/
+# and docs/
+CODE_DIRS = ("harness", "infra", "plans", "queries", "schemas", "tools", "generator", "docs", "samples", "README.md")
 SCHEMA = "obench-env/1"
 
 

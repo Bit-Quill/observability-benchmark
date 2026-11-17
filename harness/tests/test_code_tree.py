@@ -43,3 +43,9 @@ def test_the_shipped_tree_builds_the_report_appendix(tmp_path):
                        env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
     assert r.returncode == 0, r.stderr[-2000:]
     assert out.stat().st_size > 0
+
+
+def test_a_stack_deployed_by_hand_gets_the_engine_s_code_tree():
+    # the stack shipped no plans/, tools/ or docs/: `obench run --plan ../plans/...` and its report build failed
+    from obench import env
+    assert tuple(env.CODE_DIRS) == tuple(engine.CODE_TREE)
