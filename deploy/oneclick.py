@@ -60,11 +60,13 @@ VCPU_OF = {"large": 2, "xlarge": 4, "2xlarge": 8, "4xlarge": 16, "8xlarge": 32}
 VCPU_EXTRA = 8
 
 
-def vcpu_check(topo: dict, stacks: int, quota: float, used: int, instances: int, keep_free: int = 0) -> dict:
+def vcpu_check(topo: dict, stacks: int, quota: float, used: int, instances: int, keep_free: int = 0,
+               of_total: int | None = None) -> dict:
     """The preflight's vCPU arithmetic: need = per stack x stacks + VCPU_EXTRA, where per stack = the ClickHouse nodes
-    plus the load clients of the topology (an OpenSearch domain does not count against the EC2 quota), and every
-    stack the spec names may be up at once. free = the account's quota minus the vCPU of every pending or running
-    instance in the region, those of unrelated work included. -> {ok, need, free, lines (the breakdown), error}."""
+    plus the load clients of the topology (an OpenSearch domain does not count against the EC2 quota), and `stacks`
+    is the largest number of stacks that can be up at once (concurrent_stacks; `of_total`: how many the spec names).
+    free = the account's quota minus the vCPU of every pending or running instance in the region, those of unrelated
+    work included. -> {ok, need, free, lines (the breakdown), error}."""
     parts = [(k, t["instance_type"], int(t["count"]), VCPU_OF[t["instance_type"].split(".")[1]])
              for k, t in (("ClickHouse", topo["ch"]), ("clients", topo["clients"]))]
     per_stack = sum(n * v for _, _, n, v in parts)
@@ -72,8 +74,9 @@ def vcpu_check(topo: dict, stacks: int, quota: float, used: int, instances: int,
     free = int(quota) - used
     lines = ["vCPU per stack %d = %s" % (per_stack, " + ".join("%s %d x %s (%d)" % (k, n, it, n * v)
                                                                for k, it, n, v in parts)),
-             "vCPU need %d = %d x %d stack(s) + %d (controller 2, dashboard build host 4, spare 2)" % (
-                 need, per_stack, stacks, VCPU_EXTRA),
+             "vCPU need %d = %d x %d stack(s)%s + %d (controller 2, dashboard build host 4, spare 2)" % (
+                 need, per_stack, stacks, (" up at once (of %d in the spec; the engine queues the rest)" % of_total)
+                 if of_total and of_total != stacks else "", VCPU_EXTRA),
              "vCPU free %d = quota %s %d - %d in use by %d pending or running instance(s) in the account%s" % (
                  free, VCPU_QUOTA, int(quota), used, instances,
                  ", keep %d free" % keep_free if keep_free else "")]
@@ -120,6 +123,44 @@ def spec_stacks(spec) -> list:
         if p.get("deploy"):
             names.update(p.get("stacks") or [])
     return sorted(names)
+
+
+def job_stacks(j) -> set:
+    """The stacks one job of the spec has up while it runs: its `stack`, and a quick job's own stacks."""
+    p = j.get("params") or {}
+    return {j["stack"]} | (set(p.get("stacks") or []) if p.get("deploy") else set())
+
+
+def concurrent_stacks(spec) -> list:
+    """The largest set of stacks that can be up at the same time. The engine deploys a job's stack only after every
+    job in its `needs` is done (run_needs wait on a stack that is already up, so they do not count), so two jobs
+    overlap unless one needs the other, directly or through other jobs. The answer is the stacks of the set of
+    mutually independent jobs with the most stacks (jobs that share a stack count it once)."""
+    jobs = {j["id"]: j for j in spec["jobs"]}
+    after = {}
+
+    def needs_all(jid, seen=()):
+        if jid not in after:
+            out = set()
+            for n in jobs[jid].get("needs") or []:
+                if n in jobs and n not in seen:
+                    out |= {n} | needs_all(n, seen + (jid,))
+            after[jid] = out
+        return after[jid]
+    ids = sorted(jobs)
+    apart = {a: {b for b in ids if b != a and b not in needs_all(a) and a not in needs_all(b)} for a in ids}
+    if len(ids) > 20:                     # the search below grows with the job count; never under-count
+        return spec_stacks(spec)
+    best = set()
+
+    def grow(stacks, rest):
+        nonlocal best
+        if len(stacks) > len(best):
+            best = set(stacks)
+        for k, b in enumerate(rest):
+            grow(stacks | job_stacks(jobs[b]), [c for c in rest[k + 1:] if c in apart[b]])
+    grow(set(), ids)
+    return sorted(best)
 
 
 def tier_pin(ds, tier) -> str:
@@ -173,7 +214,9 @@ class Env:
                 for i in res["Instances"]:
                     used += i["CpuOptions"]["CoreCount"] * i["CpuOptions"].get("ThreadsPerCore", 1)
                     n_inst += 1
-        v = vcpu_check(topo, len(self.stack_names()), q["Quota"]["Value"], used, n_inst, self.a.keep_free_vcpu)
+        spec = yaml.safe_load(open(ROOT / self.a.spec))
+        v = vcpu_check(topo, len(concurrent_stacks(spec)), q["Quota"]["Value"], used, n_inst, self.a.keep_free_vcpu,
+                       of_total=len(spec_stacks(spec)))
         log("preflight: account ok, AZ %s = %s, subnet %s" % (self.a.az_id, az[self.a.az_id], subnet))
         for line in v["lines"]:
             log("preflight: " + line)

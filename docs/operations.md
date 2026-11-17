@@ -27,10 +27,13 @@ it `<stack-run>-<job>-a<attempt>`, and a post-plan of that run `<run>-tp`, `<run
 - An administrator profile for the home account in us-west-2, and one for each extra account.
 - On-demand standard vCPU quota (`L-1216C47A`). The preflight needs `per stack x stacks + 8` vCPU free: per stack the
   ClickHouse nodes and the load clients of the spec's topology (smoke 28: 3 x `r8g.xlarge` + 2 x `c7g.2xlarge`;
-  headline 112: 3 x `r8g.4xlarge` + 2 x `c7g.8xlarge`; OpenSearch domains do not count against this quota), every stack
-  the spec names, and 8 for the controller (2), the temporary dashboard build host (4) and 2 spare. Free is the quota
-  minus the vCPU of every pending or running instance in the account and region, unrelated instances included.
-  smoke-v1 therefore needs 36 free. The preflight logs this breakdown and refuses to start when it does not fit;
+  headline 112: 3 x `r8g.4xlarge` + 2 x `c7g.8xlarge`; OpenSearch domains do not count against this quota), the stacks
+  that can be up at the same time, and 8 for the controller (2), the temporary dashboard build host (4) and 2 spare. A
+  job deploys its stack only after the jobs in its `needs` are done, so stacks is the largest set of jobs none of which
+  needs another (full-s-v1: 3 of its 4 stacks, since the reproduction round needs round 1); the engine queues a job
+  that does not fit the free capacity. Free is the quota minus the vCPU of every pending or running instance in the
+  account and region, unrelated instances included. smoke-v1 therefore needs 36 free and full-s-v1 92. The preflight
+  logs this breakdown and refuses to start when it does not fit;
   `--keep-free-vcpu N` also keeps N vCPU free for other work. In a new account, check the quota first
   (`aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A`) and request an increase
   (`aws service-quotas request-service-quota-increase ... --desired-value <n>`) before `up`: the default is often 32
