@@ -170,3 +170,27 @@ def test_exclusion_table_agrees_with_the_run_summary(tmp_path):
     assert rows[failed][1].startswith("answer gate: TC-VAL-01 error")
     assert rows[empty][1] == "TC-VAL-02 G-20: empty answers in 9 of 12 literal sets (limit 50%)"
     assert set(d["merged"]["common"]["ids"]).isdisjoint({mismatch, failed, empty})
+
+
+def test_run_summary_uses_the_recorded_gates_of_a_run_synced_without_telemetry(tmp_path):
+    """The engine's merged report syncs a run without its telemetry when disk is short (D-113). Gates judged again
+    on that copy fail G-10, the unit drops out of scoring and the merged figures lose their confidence intervals; the
+    run summary reads the gate verdicts each attempt recorded instead."""
+    import shutil
+    from obench import cli
+    plan = str(ROOT / "plans" / "smoke-S.yaml")
+    rr = tmp_path / "runs"
+    assert cli.main(["run", "--plan", plan, "--env", "fake", "--runs", str(rr), "--run-id", "s1",
+                     "--only", "TC-ING-01,TC-SER-01", "--query", "Q7,Q26,Q19"]) == 0
+    full = C.run_summary(str(rr / "s1"), str(tmp_path / "b1"))
+    assert full["_boots"]
+    gone = 0
+    for tel in (rr / "s1").glob("*-TC-SER-01-*/a*/telemetry"):
+        shutil.rmtree(tel)
+        gone += 1
+    assert gone
+    s = C.run_summary(str(rr / "s1"), str(tmp_path / "b2"))
+    assert sorted(s["_boots"]) == sorted(full["_boots"])
+    ids = sorted(s["_boots"])
+    sc = C.set_score(s, ids)
+    assert sc["lo"] is not None and sc["lo"] <= sc["geomean"] <= sc["hi"]

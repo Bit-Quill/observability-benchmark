@@ -68,7 +68,10 @@ def run_summary(path: str, build_dir: str | None = None) -> dict:
     if os.path.exists(rj):
         with open(rj) as f:
             rep = json.load(f)
-    m = RunModel(path)
+    # the run's own gate verdicts (the gates.json each attempt recorded), as the round pages use them: a gate judged
+    # again here would read a run folder synced without its telemetry (D-113) and fail G-10, dropping the unit's
+    # samples from the scores and the confidence intervals
+    m = RunModel(path, recorded_gates=True)
     ing = {}
     for s in ("os", "ch"):
         for r in m.rounds("TC-ING-01"):
