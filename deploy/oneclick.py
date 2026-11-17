@@ -60,6 +60,22 @@ VCPU_OF = {"large": 2, "xlarge": 4, "2xlarge": 8, "4xlarge": 16, "8xlarge": 32}
 VCPU_EXTRA = 8
 
 
+def vcpu_in_use(instances: list, own: set) -> tuple:
+    """(vCPU, count) of the pending or running instances, and [(name, vCPU)] of those left out: this deployment's own
+    controller and dashboard build host (by Name tag), which a rerun of `up` finds running and VCPU_EXTRA already
+    counts."""
+    used, n, skipped = 0, 0, []
+    for i in instances:
+        vcpu = i["CpuOptions"]["CoreCount"] * i["CpuOptions"].get("ThreadsPerCore", 1)
+        name = next((t["Value"] for t in i.get("Tags") or [] if t.get("Key") == "Name"), "")
+        if name in own:
+            skipped.append((name, vcpu))
+            continue
+        used += vcpu
+        n += 1
+    return used, n, skipped
+
+
 def vcpu_check(topo: dict, stacks: int, quota: float, used: int, instances: int, keep_free: int = 0) -> dict:
     """The preflight's vCPU arithmetic: need = per stack x stacks + VCPU_EXTRA, where per stack = the ClickHouse nodes
     plus the load clients of the topology (an OpenSearch domain does not count against the EC2 quota), and every
@@ -166,15 +182,16 @@ class Env:
             subnet = s[0]["SubnetId"]
         topo = yaml.safe_load(open(ROOT / "infra" / "deploy" / "topologies.yaml"))[topology]
         q = self.sess.client("service-quotas").get_service_quota(ServiceCode="ec2", QuotaCode=VCPU_QUOTA)
-        used, n_inst = 0, 0
-        for r in ec2.get_paginator("describe_instances").paginate(Filters=[
-                {"Name": "instance-state-name", "Values": ["pending", "running"]}]):
-            for res in r["Reservations"]:
-                for i in res["Instances"]:
-                    used += i["CpuOptions"]["CoreCount"] * i["CpuOptions"].get("ThreadsPerCore", 1)
-                    n_inst += 1
+        instances = [i for r in ec2.get_paginator("describe_instances").paginate(Filters=[
+                     {"Name": "instance-state-name", "Values": ["pending", "running"]}])
+                     for res in r["Reservations"] for i in res["Instances"]]
+        own = {"obench-%s-ctl" % self.cid, "obench-%s-mcbuild" % self.cid}
+        used, n_inst, skipped = vcpu_in_use(instances, own)
         v = vcpu_check(topo, len(self.stack_names()), q["Quota"]["Value"], used, n_inst, self.a.keep_free_vcpu)
         log("preflight: account ok, AZ %s = %s, subnet %s" % (self.a.az_id, az[self.a.az_id], subnet))
+        for name, vcpu in skipped:
+            log("preflight: %s (%d vCPU) is this deployment's own and already in the need, not counted as in use"
+                % (name, vcpu))
         for line in v["lines"]:
             log("preflight: " + line)
         if not v["ok"]:
