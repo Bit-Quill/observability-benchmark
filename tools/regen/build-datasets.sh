@@ -94,9 +94,12 @@ if ! "${SSH[@]}" true < /dev/null; then
 fi
 
 log "copying the tracked tree"
-# every tracked file that exists in the working tree, as deploy/oneclick.py ships it to the controller
+# every tracked file that exists in the working tree, as deploy/oneclick.py ships it to the controller. On macOS bsdtar
+# adds an AppleDouble ._<name> entry for a file with extended attributes (every file of a clone has
+# com.apple.provenance) even with --no-xattrs; COPYFILE_DISABLE stops that, and GNU tar ignores it
 git ls-files -z | while IFS= read -r -d '' f; do if [ -f "$f" ]; then printf '%s\0' "$f"; fi; done \
-  | tar --null --no-xattrs -T - -czf - | "${SSH[@]}" 'rm -rf ~/obench && mkdir ~/obench && tar -xzf - -C ~/obench'
+  | COPYFILE_DISABLE=1 tar --null --no-xattrs -T - -czf - \
+  | "${SSH[@]}" 'rm -rf ~/obench && mkdir ~/obench && tar -xzf - -C ~/obench'
 
 log "boot.sh"
 "${SSH[@]}" 'bash ~/obench/tools/regen/boot.sh' < /dev/null > "$STATE/logs/boot.log" 2>&1 || true
