@@ -348,7 +348,7 @@ def test_mc_build_ships_the_tracked_tree_and_runs_the_tests_as_root():
     PYTHONPATH set, which sees system site-packages but not a non-root user's site."""
     sh = (ROOT / "infra" / "mission-control" / "build.sh").read_text()
     tar = next(ln for ln in sh.splitlines() if "src.tgz" in ln and "tar " in ln)
-    assert tar.startswith("git ls-files -z | tar --null") and "-T -" in tar
+    assert tar.startswith("tracked_files | tar --null") and "-T -" in tar and "git ls-files -z" in sh
     dr = next(ln for ln in sh.splitlines() if ln.startswith("DR="))
     assert "docker run" in dr and " -u " not in dr
     assert next(ln for ln in sh.splitlines() if "pytest==" in ln).startswith("$DR ")
@@ -465,3 +465,33 @@ def test_index_role_lists_only_the_index_prefix_and_reads_only_index_files():
     m = T["Resources"]["CampaignsGet"]["Properties"]
     assert m["AuthorizationType"] == "CUSTOM" and m["HttpMethod"] == "GET"
     assert "CampaignsGet" in T["Resources"]["Deployment"]["DependsOn"]
+
+
+def test_mc_build_skips_tracked_files_missing_from_the_tree(tmp_path):
+    """build.sh archives every tracked file that exists and skips, with a warning, one deleted from the working tree (as
+    deploy/oneclick.py does), with GNU tar and with bsdtar (macOS), which has no --ignore-failed-read, and on macOS
+    without an AppleDouble ._ entry for a file with extended attributes. A fake `git` lists the files: the build host's
+    test image has no git. tarfile lists the entries: bsdtar -t hides the ._ ones."""
+    import subprocess
+    import tarfile
+    lines = (ROOT / "infra" / "mission-control" / "build.sh").read_text().splitlines()
+    start = lines.index("tracked_files() {")
+    func = "\n".join(lines[start:lines.index("}", start) + 1])
+    no_appledouble = next(ln for ln in lines if ln.startswith("export COPYFILE_DISABLE="))
+    tar = next(ln for ln in lines if "src.tgz" in ln and "tar " in ln)
+    work, out, bin_ = tmp_path / "w", tmp_path / "out", tmp_path / "bin"
+    for d in (work / "sub", out, bin_):
+        d.mkdir(parents=True)
+    (work / "a").write_text("a")
+    (work / "sub" / "c").write_text("c")
+    git = bin_ / "git"
+    git.write_text("#!/bin/sh\nprintf 'a\\0gone\\0sub/c\\0gone-last\\0'\n")    # the last file missing as well
+    git.chmod(0o755)
+    script = "set -euo pipefail\n%s\n%s\n%s\n" % (func, no_appledouble, tar)
+    env = {"PATH": "%s:/usr/bin:/bin" % bin_, "OUT": str(out)}
+    p = subprocess.run(["bash", "-c", script], cwd=work, env=env, capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    assert "skipped gone (" in p.stderr and "skipped gone-last (" in p.stderr
+    with tarfile.open(out / "src.tgz") as t:
+        assert sorted(t.getnames()) == ["a", "sub/c"]
+
