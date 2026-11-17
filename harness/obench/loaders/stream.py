@@ -291,6 +291,12 @@ class Stream:
                 p[b + 4] = p[b]
 
     def _post(self, docs_, per, sem, rec=None):
+        if rec is not None:
+            with self._lock:
+                if rec["abandoned"]:
+                    # waited in the pool's queue past its deadline: already counted as a failed write and its slot
+                    # freed, so it is not sent
+                    return
         self._tl.answered = True
         try:
             ok, rej = self._send(docs_)
