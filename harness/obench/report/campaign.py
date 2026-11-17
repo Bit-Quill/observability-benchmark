@@ -127,6 +127,9 @@ def gate_view(m, recorded: dict | None = None) -> dict:
                 w.append("TC-VAL-01: not checked")
             elif not p.get("scored"):
                 bad = sum(1 for o in p.get("outcomes") or [] if o not in ("match", "approx"))
+                if not bad and p.get("g13") == "fail":     # the answers agree; the result size gate left it out
+                    w.append("TC-VAL-01 G-13 failed: result size or join limit (D-33, D-35)")
+                    continue
                 w.append("TC-VAL-01 %s in %d of %d literal sets%s%s" % (
                     p.get("outcome"), bad, p.get("sets") or 0, ": " if p.get("reasons") else "",
                     "; ".join((p.get("reasons") or [])[:2])))

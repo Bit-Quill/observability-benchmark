@@ -144,9 +144,10 @@ def test_exclusion_table_agrees_with_the_run_summary(tmp_path):
     v1, v2 = run / "r1-TC-VAL-01-both" / "a1" / "validation.json", run / "r1-TC-VAL-02-both" / "a1" / "validation.json"
     doc = _rj(v1)
     qs = [q for q in catalog.load().ids() if doc["summary"].get(q, {}).get("scored")]
-    mismatch, failed, empty = qs[0], qs[1], qs[2]
+    mismatch, failed, empty, big = qs[0], qs[1], qs[2], qs[3]
     doc["summary"][mismatch].update(outcome="mismatch", scored=False, reasons=["p95_ms outside 10%"])
     doc["summary"][failed].update(outcome="error", scored=False)
+    doc["summary"][big].update(scored=False, g13="fail")          # the answers agree; G-13 left it out
     _wj(v1, doc)
     res_p = run / "r1-TC-SER-01-os" / "a1" / "result.json"         # no hot samples: it failed on OS-OPT
     res = _rj(res_p)
@@ -157,17 +158,18 @@ def test_exclusion_table_agrees_with_the_run_summary(tmp_path):
     _wj(v2, doc)
     assert cli.main(["report", "b", "--runs", str(root)]) == 0
     summary = (run / "report" / "summary.md").read_text()
-    assert "- Excluded by the answer gate: %s, %s\n" % (mismatch, failed) in summary
+    assert "- Excluded by the answer gate: %s, %s, %s\n" % (mismatch, failed, big) in summary
     assert "- Not scored, answers empty on both systems (G-20): %s\n" % empty in summary
-    assert _rj(run / "report" / "report.json")["excluded"] == {"answers": [mismatch, failed], "empty": [empty]}
+    assert _rj(run / "report" / "report.json")["excluded"] == {"answers": [mismatch, failed, big], "empty": [empty]}
     out = tmp_path / "camp"
     assert cli.main(["report", "--campaign", str(root / "a"), str(run), "--out", str(out)]) == 0
     d = _rj(out / "campaign-report.json")
-    assert d["runs"][1]["excluded"] == {"answers": [mismatch, failed], "empty": [empty]}
+    assert d["runs"][1]["excluded"] == {"answers": [mismatch, failed, big], "empty": [empty]}
     rows = {x["qid"]: x["per_run"] for x in d["exclusions"]}
-    assert set(rows) == {mismatch, failed, empty} and all(v[0] is None for v in rows.values())
+    assert set(rows) == {mismatch, failed, empty, big} and all(v[0] is None for v in rows.values())
     assert rows[mismatch][1].startswith("answer gate: TC-VAL-01 mismatch") and "p95_ms outside 10%" in rows[mismatch][1]
     assert rows[failed][1].startswith("answer gate: TC-VAL-01 error")
+    assert rows[big][1] == "answer gate: TC-VAL-01 G-13 failed: result size or join limit (D-33, D-35)"
     assert rows[empty][1] == "TC-VAL-02 G-20: empty answers in 9 of 12 literal sets (limit 50%)"
     assert set(d["merged"]["common"]["ids"]).isdisjoint({mismatch, failed, empty})
 
