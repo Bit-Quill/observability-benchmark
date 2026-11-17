@@ -285,10 +285,30 @@ class Env:
                 return False
             raise
 
+    def hub_region(self) -> str | None:
+        """The region of the account's hub bucket, or None when the account has no hub."""
+        try:
+            loc = self.sess.client("s3").get_bucket_location(Bucket="%s-%s" % (HUB, self.account))
+        except Exception as e:  # noqa: BLE001  only not-found means no hub; any other error is raised
+            if ((getattr(e, "response", None) or {}).get("Error") or {}).get("Code") in ("NoSuchBucket", "404",
+                                                                                          "NotFound"):
+                return None
+            raise
+        return loc.get("LocationConstraint") or "us-east-1"    # us-east-1 has no location constraint
+
     def hub_preflight(self):
-        """Refuse a deployment id whose ended runs the hub keeps (its index file is final): their documents would be
-        replaced. mc-hub.sh forget removes them."""
-        if self.a.mc != "hub" or not self.stack_exists(HUB):
+        """Refuse a hub in another region than this one: the hub's bucket and role names carry the account, not the
+        region, so a second hub cannot be created. Refuse a deployment id whose ended runs the hub keeps (its index
+        file is final): their documents would be replaced. mc-hub.sh forget removes them."""
+        if self.a.mc != "hub":
+            return
+        where = self.hub_region()
+        if where and where != self.region:
+            raise SystemExit("the account's Mission Control hub (%s, bucket %s-%s) is in %s, not %s: there is one hub "
+                             "per account (its bucket and role names carry the account, not the region). Run up with "
+                             "--region %s, or pass --mc own for a stack of this deployment alone"
+                             % (HUB, HUB, self.account, where, self.region, where))
+        if not self.stack_exists(HUB):
             return
         s3 = self.sess.client("s3")
         try:
