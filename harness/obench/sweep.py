@@ -36,7 +36,6 @@ POOL_KEYS = ("write", "s3", "transfer", "remote", "refresh", "merge", "flush", "
 # ---------------------------------------------------------------------------------------------- engine samples
 def _os_sample(env) -> dict:
     from .backends.ppl import os_http
-    # no filter_path: its commas and asterisks in the query string break the SigV4 signature (HTTP 403)
     code, j = os_http(env).json("GET", "/_nodes/stats/os,thread_pool,indices", timeout_s=20)
     out = {}
     for nid, n in ((j or {}).get("nodes") or {}).items():

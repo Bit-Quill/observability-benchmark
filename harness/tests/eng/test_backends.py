@@ -43,9 +43,15 @@ class FakeSession:
     def __init__(self, resp):
         self.resp, self.sent = resp, []
 
-    def send(self, prep, timeout=None):
+    def send(self, prep, timeout=None, verify=None):
+        if hasattr(prep, "params"):       # an unprepared ClickHouse request (prepare_request above)
+            prep = {"url": prep.url, "params": prep.params, "data": prep.data, "headers": prep.headers,
+                    "verify": verify}
         self.sent.append(prep)
         return self.resp
+
+    def prepare_request(self, req):
+        return req
 
     def post(self, url, params=None, data=None, headers=None, timeout=None, verify=None):
         self.sent.append({"url": url, "params": params, "data": data, "headers": headers, "verify": verify})

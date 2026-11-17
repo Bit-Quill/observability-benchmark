@@ -23,6 +23,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.connection import HTTPConnection, HTTPSConnection
 from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.exceptions import ReadTimeoutError
 
 DEFAULT_POOL = 10              # requests' default pool_maxsize (connections kept per host)
 _tl = threading.local()
@@ -43,6 +44,14 @@ def end() -> tuple:
 
 def last() -> tuple:
     return getattr(_tl, "last", (None, None))
+
+
+def transport_error(e: requests.RequestException) -> str:
+    """Error text of a request that got no full answer: `timeout: ...` or `connection: ...`. `requests` raises a read
+    timeout after the headers as a ConnectionError wrapping urllib3's ReadTimeoutError; that is a timeout too."""
+    if isinstance(e, requests.Timeout) or any(isinstance(a, ReadTimeoutError) for a in e.args):
+        return "timeout: " + str(e)[:300]
+    return "connection: " + str(e)[:500]
 
 
 def tag(res):

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import time
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 import requests
 
@@ -31,6 +32,16 @@ def instance_session_creds(tries: int = 10):
             return c
         time.sleep(min(0.5 * 2 ** i, 8.0))
     raise RuntimeError("no signing identity after %d attempts (instance metadata service)" % tries)
+
+
+def _encode_query(path: str) -> str:
+    """`path` with each query name and value percent-encoded once; an already encoded one is unchanged and `+` is a
+    literal plus. botocore signs the query as written and the service signs it encoded: `h=a,b` unencoded is a 403."""
+    p = urlsplit(path)
+    if not p.query:
+        return path
+    q = "&".join("=".join(quote(unquote(x), safe="-_.~") for x in kv.split("=", 1)) for kv in p.query.split("&"))
+    return urlunsplit(("", "", p.path, q, ""))
 
 
 class OsHttp:
@@ -60,7 +71,7 @@ class OsHttp:
         return dict(req.headers.items())
 
     def _encode(self, method: str, path: str, body=None, *, headers=None, ndjson=False) -> tuple:
-        url = self.endpoint + path
+        url = self.endpoint + _encode_query(path)
         if body is None or isinstance(body, bytes):
             data = body
         elif isinstance(body, str):
@@ -100,14 +111,10 @@ class OsHttp:
             t1 = time.monotonic_ns()
             pool.end()
             return r.status_code, content, t0, t1, None
-        except requests.Timeout as e:
-            t1 = time.monotonic_ns()
-            pool.end()
-            return None, b"", t0, t1, "timeout: " + str(e)[:300]
         except requests.RequestException as e:
             t1 = time.monotonic_ns()
             pool.end()
-            return None, b"", t0, t1, "connection: " + str(e)[:500]
+            return None, b"", t0, t1, pool.transport_error(e)
 
     def send(self, method: str, path: str, body=None, *, timeout_s: float = 60.0, headers=None, ndjson=False):
         """-> (http status or None, body bytes, t0_ns, t1_ns, error or None)."""

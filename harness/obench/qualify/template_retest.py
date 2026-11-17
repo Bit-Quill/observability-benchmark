@@ -33,7 +33,7 @@ def retest(env: dict, out_dir: str, dataset: str, data_dir: str | None = None) -
         code, j = http.json("PUT", f"/{idx}", {"settings": {"index.number_of_shards": int(env["os"]["count"]),
                                                              "index.number_of_replicas": 0}})
         rec["create"] = {"status": code, "error": j.get("error") if isinstance(j, dict) else None}
-        if code < 300:
+        if 200 <= code < 300:       # OsHttp.json returns 0 on a transport error
             loads = [_bulk_file((f, shape, idx, http.endpoint, env["region"])) for f in files_for(data_dir, man, sig)]
             rec["load"] = {k: sum(x[k] for x in loads) for k in ("docs", "item_errors", "retries_429")}
             rec["flush"] = http.json("POST", f"/{idx}/_flush", timeout_s=300)[0]
