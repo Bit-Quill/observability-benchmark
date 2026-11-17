@@ -116,6 +116,19 @@ def verdict(outcome, rule, reason="", **details):
 
 
 # ------------------------------------------------------------------ metric comparison against the reference
+def _abs_tol(tol):
+    """The stated tolerance of a float_abs metric, 0 included; 0.01 when none is stated."""
+    return 0.01 if tol is None else tol
+
+
+def _within_abs(vo, vc, tol) -> bool:
+    """Two NULLs agree; one NULL differs; numbers agree within the tolerance."""
+    a, b = norm(vo), norm(vc)
+    if a is None or b is None:
+        return a is None and b is None
+    return abs(a - b) <= _abs_tol(tol) + 1e-12
+
+
 def _metric_check(mrule, name, vo, vc, vr, n, details, tol=None):
     """Returns None if fine, else a reason. Records approximate errors in details."""
     if mrule == "exact":
@@ -123,10 +136,14 @@ def _metric_check(mrule, name, vo, vc, vr, n, details, tol=None):
     if mrule == "float":
         return None if eq_val(vo, vc, FLOAT_REL) else "%s differs beyond 1e-9: %r vs %r" % (name, vo, vc)
     if mrule == "float_abs":
-        return None if abs(norm(vo) - norm(vc)) <= (tol or 0.01) + 1e-12 else "%s differs beyond %s" % (name, tol)
+        return None if _within_abs(vo, vc, tol) else "%s differs beyond %s: %r vs %r" % (name, _abs_tol(tol), vo, vc)
     if mrule in ("percentile", "distinct"):
         if vr is None:
-            return "%s: no exact reference" % name
+            # G-02 (D-25): a group with no non-NULL input has a NULL exact value; only NULL on both engines matches it
+            if vo is None and vc is None:
+                details["null_metrics"] = details.get("null_metrics", 0) + 1
+                return None
+            return "%s is NULL in the exact reference: os %r, ch %r" % (name, vo, vc)
         lim = PCT_TOL if mrule == "percentile" else DISTINCT_TOL
         if mrule == "percentile" and n is not None and norm(n) < PCT_MIN_N:
             details.setdefault("not_compared_small_groups", 0)
@@ -149,6 +166,25 @@ def _keyed(cols, rows, keys):
     return out
 
 
+def _order_within_tol(cols, ro, rc, keys, metrics, tol) -> bool:
+    """True when a group-order difference comes from float_abs metrics that differ within the tolerance (Q13 sorts by
+    the rounded apdex, then by service_name): each answer is sorted by its own float_abs metrics, then keys, in one
+    direction, and at every position where the keys differ the two rows agree on those metrics."""
+    fa = [cols.index(m) for m, r in metrics.items() if r == "float_abs"]
+    if not fa:
+        return False
+    ki = [cols.index(k) for k in keys]
+    # without this, an answer reversed within the tolerance band, or two equal values out of key order, would pass
+    do, dc = (_directions([tuple(_canon(r[i]) for i in fa + ki) for r in rows]) for rows in (ro, rc))
+    if not do & dc:
+        return False
+    for x, y in zip(ro, rc):
+        if [_canon(x[i]) for i in ki] != [_canon(y[i]) for i in ki] and \
+                not all(_within_abs(x[i], y[i], tol) for i in fa):
+            return False
+    return True
+
+
 def _compare_keyed(rule, cols, ro, rc, keys, metrics, ref, count_col, ordered=False, tol=None):
     details = {}
     for k in list(keys) + list(metrics) + ([count_col] if count_col else []):
@@ -164,7 +200,9 @@ def _compare_keyed(rule, cols, ro, rc, keys, metrics, ref, count_col, ordered=Fa
         so = [tuple(_canon(r[cols.index(k)]) for k in keys) for r in ro]
         sc = [tuple(_canon(r[cols.index(k)]) for k in keys) for r in rc]
         if so != sc:
-            return verdict("mismatch", rule, "group order differs")
+            if not _order_within_tol(cols, ro, rc, keys, metrics, tol):
+                return verdict("mismatch", rule, "group order differs")
+            details["order_within_tolerance"] = sum(1 for x, y in zip(so, sc) if x != y)
     kr = None
     approx_used = any(m in ("percentile", "distinct") for m in metrics.values())
     if approx_used:
@@ -184,9 +222,11 @@ def _compare_keyed(rule, cols, ro, rc, keys, metrics, ref, count_col, ordered=Fa
         for m, mrule in metrics.items():
             i = cols.index(m)
             vr = None
-            if kr is not None:
+            if kr is not None and mrule in ("percentile", "distinct"):
                 rr = kr.get(key)
-                vr = rr[0][list(ref["columns"]).index(m)] if rr and m in ref["columns"] else None
+                if not rr or m not in ref["columns"]:
+                    return verdict("mismatch", rule, "%s: no exact reference row for %s" % (m, key), **details)
+                vr = rr[0][list(ref["columns"]).index(m)]
             why = _metric_check(mrule, m, row_o[i], row_c[i], vr, n, details, tol)
             if why:
                 return verdict("mismatch", rule, why, **details)
@@ -298,13 +338,21 @@ def _direction(vals):
     return None
 
 
+def _directions(vals) -> set:
+    """Directions ("asc", "desc") a sequence of values or tuples is sorted in: both if constant, none if unsorted."""
+    nums = [norm(v) for v in vals]
+    pairs = list(zip(nums, nums[1:]))
+    return {d for d, ok in (("desc", all(a >= b for a, b in pairs)), ("asc", all(a <= b for a, b in pairs))) if ok}
+
+
 TOPN_MIN_RECALL = 0.8
 TOPN_MAX_REL_ERR = 0.2
 
 
 def _topn_error(cols, ro, rc, k):
     """Measured error of an OS-OPT top-N against the exact CH answer: recall of the CH entries (rows compared without
-    the ranking value) and the largest relative difference of the ranking value over the entries both return."""
+    the ranking value), the OS-OPT entries the exact answer lacks, and the largest relative difference of the ranking
+    value over the entries both return."""
     i = cols.index(k)
     key = lambda r: tuple(_canon(v) for j, v in enumerate(r) if j != i)
     mo = {key(r): norm(r[i]) for r in ro}
@@ -313,7 +361,7 @@ def _topn_error(cols, ro, rc, k):
     recall = len(common) / len(mc) if mc else 1.0
     errs = [rel_err(mo[x], mc[x]) for x in common if is_num(mo[x]) and is_num(mc[x])]
     return {"recall": round(recall, 4), "max_rel_err": round(max(errs), 6) if errs else 0.0,
-            "os_rows": len(ro), "ch_rows": len(rc)}
+            "os_only": len(set(mo) - set(mc)), "os_rows": len(ro), "ch_rows": len(rc)}
 
 
 def _ts_key(v) -> str:
@@ -375,8 +423,12 @@ def _topn_ties_exact(eq, cols, ro, rc, ref, pred):
     if not ro:
         return verdict("match", "topn_ties", "", rows=0)
     i = cols.index(k)
-    if _direction([r[i] for r in ro]) is None or _direction([r[i] for r in rc]) is None:
+    do, dc = _directions([r[i] for r in ro]), _directions([r[i] for r in rc])
+    if not do or not dc:
         return verdict("mismatch", "topn_ties", "rows are not sorted by %s" % k)
+    if not do & dc:
+        # D-32 approximates the selection, not the order: the same rows in reverse are a wrong answer
+        return verdict("mismatch", "topn_ties", "OS-OPT rows do not follow the ClickHouse direction (%s)" % min(dc))
     co, cc = norm(ro[-1][i]), norm(rc[-1][i])
     if not eq_val(co, cc):
         return verdict("mismatch", "topn_ties", "cut-off values differ: %r vs %r" % (co, cc))
@@ -468,6 +520,10 @@ def _any_n(eq, cols, ro, rc, ref, pred):
     want = min(n, int(total))
     if len(ro) != want or len(rc) != want:
         return verdict("mismatch", "any_n", "row counts %d/%d, expected min(n, matches) = %d" % (len(ro), len(rc), want))
+    for name, rows in (("os", ro), ("ch", rc)):
+        # a repeated row passes every per-row check; only row_id is unique in the load, (@timestamp, body) is not
+        if "row_id" in cols and any(len(v) > 1 for v in _keyed(cols, rows, ["row_id"]).values()):
+            return verdict("mismatch", "any_n", "%s returned the same row twice" % name)
     dk = eq.get("distinct")
     if dk:
         if dk not in cols:
@@ -492,8 +548,10 @@ def _sorted_prefix(eq, cols, ro, rc, ref, pred):
     if k not in cols:
         return verdict("mismatch", "sorted_prefix", "sort column %r missing" % k)
     total = pred.get("count")
-    want = min(n, int(total)) if total is not None else None
-    if len(ro) != len(rc) or (want is not None and len(ro) != want):
+    if total is None:              # as in any_n: without the count, the same short answer on both engines passes
+        return verdict("error", "sorted_prefix", "predicate row count missing")
+    want = min(n, int(total))
+    if len(ro) != len(rc) or len(ro) != want:
         return verdict("mismatch", "sorted_prefix", "row counts %d/%d, expected %s" % (len(ro), len(rc), want))
     i = cols.index(k)
     so, sc = [_canon(r[i]) for r in ro], [_canon(r[i]) for r in rc]
