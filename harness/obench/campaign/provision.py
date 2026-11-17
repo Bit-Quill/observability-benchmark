@@ -7,10 +7,13 @@ credentials for each account).
 
 `up` creates, in the home account: the controller role + instance profile (EC2, OpenSearch, IAM limited to
 `obench-*` roles and profiles, S3 on `obench-*` buckets, Scheduler, Secrets Manager, CloudWatch, Service Quotas,
-and sts:AssumeRole on the other accounts' campaign roles only), a security group with SSH from the operator source
-ranges only, a key pair and one small Graviton instance with the bindings' Elastic IP. In every other account: a
-role that trusts only the controller role, with the same scoped permissions there. Everything is tagged
-`Project=obench` with a TTL. `down` removes all of it (the Elastic IP is left to whoever allocated it).
+and sts:AssumeRole on the other accounts' campaign roles only; denied any change to the controller, campaign and
+Mission Control roles, writes to a Mission Control bucket's `app/`, `admin/` and `commands/`, bucket policy, ACL and
+public access changes, and any use of the dashboard secrets but reading the password), a security group with SSH
+from the operator source ranges only, a key pair and one small Graviton instance with the bindings' Elastic IP. In
+every other account: a role that trusts only the controller role, with the same scoped permissions there.
+Everything is tagged `Project=obench` with a TTL. `down` removes all of it (the Elastic IP is left to whoever
+allocated it).
 """
 from __future__ import annotations
 
@@ -24,6 +27,45 @@ import yaml
 
 CTL = "obench-%s-ctl"
 XACCT = "obench-%s-xacct"
+
+
+# Roles only the operator's credentials write: every deployment's controller and campaign role and the Mission Control
+# stacks' Lambda roles. Engine roles (obench-<run>-host, -sched, -snap) match none of these patterns.
+OPERATOR_ROLES = ("role/obench-*-ctl", "role/obench-*-xacct", "role/obench-mc-*-auth", "role/obench-mc-*-web",
+                  "role/obench-mc-*-index", "role/obench-mc-*-cmd")
+ROLE_WRITES = ["iam:CreateRole", "iam:DeleteRole", "iam:UpdateRole", "iam:TagRole", "iam:UntagRole",
+               "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:AttachRolePolicy", "iam:DetachRolePolicy",
+               "iam:UpdateAssumeRolePolicy", "iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary",
+               "iam:PassRole"]
+# Mission Control bucket prefixes (obench-mc-<id>-<account>, the hub's included) the controller never writes: its
+# publisher writes only data/; the commands Lambda writes commands/, which the engine only lists and reads.
+MC_OPERATOR_PREFIXES = ("app/*", "admin/*", "commands/*")
+MC_OBJECT_WRITES = ["s3:PutObject", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutObjectAcl",
+                    "s3:PutObjectVersionAcl", "s3:PutObjectTagging", "s3:RestoreObject"]
+BUCKET_CONTROLS = ["s3:CreateBucket", "s3:DeleteBucket", "s3:PutBucketPolicy", "s3:DeleteBucketPolicy",
+                   "s3:PutBucketAcl", "s3:PutBucketPublicAccessBlock", "s3:PutBucketOwnershipControls",
+                   "s3:PutBucketCORS", "s3:PutBucketWebsite", "s3:PutBucketVersioning", "s3:PutLifecycleConfiguration",
+                   "s3:PutEncryptionConfiguration", "s3:PutBucketNotification", "s3:PutReplicationConfiguration"]
+
+
+def operator_only(account: str) -> list:
+    """Deny statements of the controller and campaign roles, which keep the dashboards behind the gate (D-65, D-109).
+    Without them the allows on `obench-*` let a controller rewrite its own role's policy, read the CSRF keys, replace
+    a dashboard's app or the hub's allowlist, queue commands for another deployment's engine or open a bucket. They do
+    not stop it from creating a new `obench-*` role with any policy and passing it to an instance."""
+    return [
+        {"Sid": "DenyOperatorRoles", "Effect": "Deny", "Action": ROLE_WRITES,
+         "Resource": [f"arn:aws:iam::{account}:{r}" for r in OPERATOR_ROLES]},
+        {"Sid": "DenyMcBucketsButData", "Effect": "Deny", "Action": MC_OBJECT_WRITES,
+         "Resource": [f"arn:aws:s3:::obench-mc-*-{account}/{p}" for p in MC_OPERATOR_PREFIXES]},
+        {"Sid": "DenyBucketControls", "Effect": "Deny", "Action": BUCKET_CONTROLS, "Resource": "arn:aws:s3:::obench-*"},
+        # the truth check (obench.mc.truthcheck) reads the password
+        {"Sid": "DenyMcPasswordButRead", "Effect": "Deny",
+         "NotAction": ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"],
+         "Resource": f"arn:aws:secretsmanager:*:{account}:secret:obench-mc-*-basic-*"},
+        {"Sid": "DenyMcCsrfKeys", "Effect": "Deny", "Action": "secretsmanager:*",
+         "Resource": f"arn:aws:secretsmanager:*:{account}:secret:obench-mc-*-csrf-*"},
+    ]
 
 
 def scoped_policy(account: str, region: str, assume: list) -> dict:
@@ -59,7 +101,7 @@ def scoped_policy(account: str, region: str, assume: list) -> dict:
     ]
     if assume:
         st.append({"Effect": "Allow", "Action": ["sts:AssumeRole"], "Resource": assume})
-    return {"Version": "2012-10-17", "Statement": st}
+    return {"Version": "2012-10-17", "Statement": st + operator_only(account)}
 
 
 def tags(b, name):

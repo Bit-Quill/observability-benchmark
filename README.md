@@ -94,10 +94,11 @@ the results and troubleshooting.
 ### Mission Control
 
 One dashboard for every run of the account, past and current: the hub, a long-lived stack `obench-mc-hub` per
-account and region that every deployment feeds (D-109). `up` creates it with the first deployment and attaches each
-later one; a picker lists current runs first, then past runs newest first, each with its deployment, status and dates
-(the choice is kept in the URL, `#c=<deployment>-<campaign>`). When `down` removes a deployment, its campaigns are
-marked ended and their documents and reports stay in the hub, frozen. `down` never deletes the hub;
+account that every deployment feeds (D-109; `up` in another region than the hub's is refused). `up` creates it with
+the first deployment and attaches each later one; a picker lists current runs first, then past runs newest first,
+each with its deployment, status and dates (the choice is kept in the URL, `#c=<deployment>-<campaign>`). When `down`
+removes a deployment, its campaigns are marked ended and their documents and reports stay in the hub, frozen. `down`
+never deletes the hub;
 `deploy/mc-hub.sh` attaches, backfills or detaches a controller, changes the operator entries of the allowlist
 (`allow --add/--remove`), shows the hub (`status`) and deletes it only on its own (`down --confirm obench-mc-hub`).
 `up --mc own` keeps a dashboard stack for one deployment instead.
