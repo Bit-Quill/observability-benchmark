@@ -2741,7 +2741,7 @@ def read_registry(primary_bindings: str) -> dict:
     return {"campaigns": out, "leases": leases, "registry": reg is not None}
 
 
-# Hub mode (D-109): one Mission Control stack per account and region that every deployment's publisher feeds.
+# Hub mode (D-109): one Mission Control stack per account that every deployment's publisher feeds.
 # A hub deployment id has letters and digits only (no '-'): campaign ids do contain '-' (full-s-v1), so the key
 # <deployment>-<campaign> is unambiguous only when the deployment is everything before its first '-'.
 DEPLOYMENT = re.compile(r"^[a-z0-9]{2,21}$")

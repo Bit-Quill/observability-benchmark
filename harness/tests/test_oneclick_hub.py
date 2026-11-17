@@ -245,3 +245,42 @@ def test_down_detaches_when_the_hub_lists_this_controller_or_a_live_index(oc, tm
                                     (ATTACHED, '{"final": true}'))):
         e, ssh, runs, deleted = _down(oc, tmp_path / str(i), monkeypatch, allowlist=lst, index=idx)
         assert e.down() == 0 and [c for c in runs if "detach" in c], (lst, idx)
+
+
+class NoSuchBucket(Exception):
+    response = {"Error": {"Code": "NoSuchBucket"}}
+
+
+def _preflight(oc, tmp_path, where, mc="hub", hub_exists=False):
+    """hub_preflight with a fake S3 whose hub bucket is in `where` (None: the account has no hub)."""
+    e = env(oc, tmp_path, mc=mc)
+    asked = []
+
+    def location(Bucket):
+        asked.append(Bucket)
+        if where is None:
+            raise NoSuchBucket(Bucket)
+        return {"LocationConstraint": None if where == "us-east-1" else where}
+    s3 = types.SimpleNamespace(get_bucket_location=location,
+                               get_object=mock.MagicMock(side_effect=NoSuchKey("k")),
+                               exceptions=types.SimpleNamespace(NoSuchKey=NoSuchKey))
+    e.sess = types.SimpleNamespace(client=lambda n: s3)
+    e.stack_exists = lambda name: hub_exists
+    return e, asked
+
+
+def test_up_refuses_early_a_hub_deployment_in_another_region_than_the_hub(oc, tmp_path):
+    """An up in a second region failed only when it created the hub, after the base stack and the controller."""
+    for where in ("eu-west-1", "us-east-1"):
+        e, asked = _preflight(oc, tmp_path / where, where)
+        with pytest.raises(SystemExit, match="is in %s, not us-west-2: there is one hub per account" % where):
+            e.hub_preflight()
+        assert asked == ["obench-mc-hub-" + ACCT]
+    e, _ = _preflight(oc, tmp_path / "same", "us-west-2", hub_exists=True)
+    e.hub_preflight()                                    # the hub's own region: on to the index check
+    e, _ = _preflight(oc, tmp_path / "none", None)
+    e.hub_preflight()                                    # no hub yet: up creates it here
+    e, asked = _preflight(oc, tmp_path / "own", "eu-west-1", mc="own")
+    e.hub_preflight()                                    # --mc own does not use the hub
+    assert asked == []
+

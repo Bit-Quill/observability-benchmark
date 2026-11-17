@@ -4,7 +4,7 @@ Description: >-
   obench Mission Control: a read-only campaign dashboard. Private S3 bucket (app + precomputed JSON written by the
   controller's publisher), a REGIONAL REST API whose resource policy admits only AllowedCidrs, a Lambda REQUEST
   authorizer that verifies HTTP Basic credentials against a generated Secrets Manager secret, and a Lambda that
-  serves the bucket's objects read-only. One stack per account and region, obench-mc-hub (D-109), that every
+  serves the bucket's objects read-only. One stack per account, obench-mc-hub (D-109), that every
   deployment's publisher feeds (deploy/mc-hub.sh), or a legacy stack per deployment. Deploy with deploy/mc-up.sh (gate
   checks first).
 
