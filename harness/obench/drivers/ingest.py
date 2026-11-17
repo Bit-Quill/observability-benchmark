@@ -201,12 +201,16 @@ def start_settle_watch(env: dict, system: str, ad: str, result: dict):
         write_json(os.path.join(ad, "settle.json"), {"system": system, "poll_s": SETTLE_POLL_S, "max_s": max_s,
                                                      "targets": r})
         res = read_json(os.path.join(ad, "result.json"), {}) or {}
+        res["settle_watch"] = "ended"
         for t, v in r.items():
             if t in (res.get("targets") or {}):
                 res["targets"][t]["time_to_settled_s"] = v.get("time_to_settled_s")
                 if not v.get("settled"):
                     res["targets"][t]["settled_note"] = v.get("note")
         write_json(os.path.join(ad, "result.json"), res)
+    # "started" without settle.json tells a resumed conductor or a rerun that the watch died (note_lost_settle)
+    result["settle_watch"] = "started"
+    write_json(os.path.join(ad, "result.json"), result)
     th = threading.Thread(target=go, daemon=True, name="settle-%s" % system)
     th.start()
     return th

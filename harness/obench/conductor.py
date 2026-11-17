@@ -429,6 +429,7 @@ class Conductor:
             # keeps the units whose latest attempt ended `done` (in the step or in an `obench rerun` since); only the
             # other units run again, and a step with every unit done is closed with those results
             kept = finished_units(self.run, rec.get("units") or []) if resume and rec["status"] == "running" else {}
+            note_lost_settle(self.run, kept)       # a kept unit's settle watch died with the killed conductor
             units = rec.get("units") or []
             st["state"] = STATE_OF_PHASE.get(step.test.phase, "measuring")
             st["current"] = rec["key"]
@@ -592,6 +593,31 @@ def finished_units(run, units, statuses=("done",)) -> dict:
         if ev.get(u) != (name, a.get("status")):
             continue
         out[u] = unit_result_of(a, u)
+    return out
+
+
+LOST_SETTLE = "not measured: the conductor was killed before the settle watch ended"
+
+
+def note_lost_settle(run, units) -> list:
+    """TC-ING-01: for each of `units` whose latest attempt started a settle watch that never wrote settle.json,
+    record each target's time to settled as not measured, with the reason, in its result.json. The watch is not
+    restarted: the targets have merged since, so a new watch would overstate the time. -> the units noted."""
+    out = []
+    for u in units or []:
+        at = run.attempts(u)
+        if not at:
+            continue
+        ad = run.p(u, "a%s" % at[-1].get("attempt"))
+        res = read_json(os.path.join(ad, "result.json"), {}) or {}
+        if res.get("settle_watch") != "started" or os.path.isfile(os.path.join(ad, "settle.json")):
+            continue
+        for v in (res.get("targets") or {}).values():
+            if isinstance(v, dict) and v.get("time_to_settled_s") is None:
+                v.update(time_to_settled_s=None, settled_note=LOST_SETTLE)
+        res["settle_watch"] = "lost"
+        write_json(os.path.join(ad, "result.json"), res)
+        out.append(u)
     return out
 
 
@@ -792,6 +818,7 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
                 # (a unit that did not end done keeps the step open: the resume runs that unit again)
                 have = {x.get("unit") for x in res}
                 more = finished_units(rd, [u for u in rec.get("units", []) if u not in have])
+                note_lost_settle(rd, more)
                 res += [more[u] for u in rec.get("units", []) if u in more]
                 order = {u: k for k, u in enumerate(rec.get("units", []))}
                 res.sort(key=lambda x: order.get(x.get("unit"), len(order)))

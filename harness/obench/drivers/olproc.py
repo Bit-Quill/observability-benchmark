@@ -10,6 +10,10 @@ own client runs its share locally, the other client over SSH with the run's intr
 merged record names the process that sent it (`proc`, the share's index), so a stall of one process can be found
 among the others (D-108, obench.driver_pause).
 
+Each worker holds a pipe from its conductor on stdin and exits with ORPHAN_EXIT at EOF: the conductor never writes to
+it, so EOF means the conductor is gone (SIGKILL included), and an orphaned worker would keep querying beside the
+resumed step (D-97). ssh forwards the EOF to a worker on the other client.
+
 `procs_for(rate, p)`: `p.procs` when it is a number, else ceil(rate / `per_proc_rps`) (default 150 req/s, well
 under what one process schedules within the 5 ms lateness limit), capped at `max_procs` (default 16). A virtual clock
 (the fake backend's simulation) runs in this process; on a real clock a one-process step runs in one worker process
@@ -27,6 +31,7 @@ import os
 import shlex
 import subprocess
 import sys
+import threading
 import time
 
 from .common import Item, run_open_loop
@@ -35,6 +40,7 @@ PER_PROC_RPS = 150.0
 MAX_PROCS = 48                  # D-77: 24 per client of a stack (c7g.8xlarge, 32 vCPU each)
 START_MARGIN_S = 4.0
 PY = "/opt/obench/venv/bin/python"
+ORPHAN_EXIT = 75                # exit code of a worker whose conductor is gone
 
 
 MERGE_BATCH = 50_000      # Records merged from a worker at a time
@@ -110,7 +116,7 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
                 "items": [[it.t, it.qid, it.lit, it.purpose, it.i, it.step, it.stream, it.shift_s]
                           for it in share],
                 "timeout_s": timeout_s, "workers": per_workers, "duration_s": duration_s, "start_wall": start_wall,
-                "client": cname}
+                "client": cname, "stdin_guard": True}
         sp, op = os.path.join(root, "spec-%s.json" % name), os.path.join(root, "out-%s.json" % name)
         with open(sp, "w") as f:
             json.dump(spec, f, default=str)
@@ -124,12 +130,23 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
             _rsync(ctx.env, sp, "%s@%s:%s" % (user, host, sp), timeout=120)
             cmd = "cd %s && %s %s > %s.log 2>&1" % (shlex.quote(code), PY, " ".join(shlex.quote(a) for a in args),
                                                     shlex.quote(op))
-            pr = subprocess.Popen([*_remote_cmd(ctx.env), "%s@%s" % (user, host), cmd])
+            # no -n: ssh must forward the pipe's EOF to the remote worker's stdin
+            pr = subprocess.Popen([*_remote_cmd(ctx.env), "%s@%s" % (user, host), cmd], stdin=subprocess.PIPE)
         else:
             py = PY if os.path.exists(PY) else sys.executable
             with open(op + ".log", "w") as log:      # the child keeps its own copy of the descriptor
-                pr = subprocess.Popen([py, *args], cwd=code, stdout=log, stderr=subprocess.STDOUT)
+                pr = subprocess.Popen([py, *args], cwd=code, stdin=subprocess.PIPE, stdout=log,
+                                      stderr=subprocess.STDOUT)
         running.append((k, cname, host, pr, op))
+    try:
+        return _collect(ctx, running, procs, duration_s)
+    finally:
+        for _k, _c, _h, pr, _op in running:    # EOF ends a worker still running after a failed wait
+            pr.stdin.close()
+
+
+def _collect(ctx, running: list, procs: int, duration_s: float) -> dict:
+    """Wait for the worker processes and merge their records into the unit's records."""
     lateness, sched, slot, maxin, cap, done, errs = [], [], [], 0, 0, 0, []
     sched_w = []
     at_cap = 0                          # processes whose own in-flight cap was full at some point
@@ -198,6 +215,14 @@ class _WCtx:
                                                                            self.seq[0]))
 
 
+def _orphan_guard() -> None:
+    """Exit when stdin reaches EOF, which means the conductor is gone. Reads the raw descriptor: a daemon thread
+    blocked in a buffered `sys.stdin` read aborts the interpreter's shutdown."""
+    while os.read(0, 4096):
+        pass
+    os._exit(ORPHAN_EXIT)
+
+
 def worker(spec_path: str, out_path: str) -> int:
     from ..rundir import raise_nofile
     raise_nofile()
@@ -206,6 +231,8 @@ def worker(spec_path: str, out_path: str) -> int:
     from ..rundir import Requests
     from .common import _threaded
     spec = json.load(open(spec_path))
+    if spec.get("stdin_guard"):         # only a conductor's pipe: stdin from /dev/null would end the worker at once
+        threading.Thread(target=_orphan_guard, name="orphan-guard", daemon=True).start()
     out = {"proc": spec["proc"], "mono_minus_wall_ns": time.monotonic_ns() - time.time_ns()}
     try:
         env = spec["env"]
