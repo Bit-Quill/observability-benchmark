@@ -3,25 +3,27 @@
 # Build dataset tiers into a bucket on a temporary builder host, from the workstation or the controller, in one
 # command: builder.py up, the tracked tree to the host, boot.sh, regen.sh (SEED=repo), the logs back, builder.py down.
 #   tools/regen/build-datasets.sh --bucket BUCKET [--tiers "XS S"] [--name NAME] [--profile P] [--region R]
-#       [--subnet SUBNET] [--type TYPE] [--root-gb GB] [--workers N] [--ssh-from CIDR] [--ttl ISO] [--state DIR] [--keep]
-#       [--no-prebuilt]
+#       [--az-id ID] [--subnet SUBNET] [--type TYPE] [--root-gb GB] [--workers N] [--ssh-from CIDR] [--ttl ISO]
+#       [--state DIR] [--keep] [--no-prebuilt]
 # The bucket must exist. --tiers is a subset of "XS S M" (default "XS S"); with M the builder defaults to an
 # r8g.32xlarge with 800 GB, otherwise a c7g.2xlarge with 60 GB, and M's pre-built OS-OPT bulk bodies are built too
 # unless --no-prebuilt. --ssh-from defaults to this host's public address
 # (OBENCH_PROBE_IP, else https://checkip.amazonaws.com) as /32; the builder is reached on its public address, or
-# through OBENCH_SSH_PROXY (an ssh ProxyCommand) when set. --subnet defaults to the default subnet of AZ ID usw2-az2.
+# through OBENCH_SSH_PROXY (an ssh ProxyCommand) when set. --subnet defaults to the default subnet of --az-id
+# (default usw2-az2, as for `up`; another region needs its own AZ ID).
 # The builder is removed and verified gone on every exit unless --keep is given. Logs: STATE/logs/. Ends with
 # DATASETS=ok when every built tier's manifest equals the repository's (samples/), the hash the campaign specs pin.
 # Needs: aws CLI v2, python3 (3.9+), ssh, scp, curl, git. Python packages go into a venv in the state directory.
 set -euo pipefail
 for a in "$@"; do case $a in -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0;; esac; done
 cd "$(dirname "$0")/../.."
-BUCKET=""; TIERS="XS S"; NAME=datasets; PROFILE=""; REGION=us-west-2; SUBNET=""; TYPE=""; ROOT_GB=""; WORKERS=""
-SSH_FROM=""; TTL=""; STATE=""; KEEP=0; PREBUILT=""
+BUCKET=""; TIERS="XS S"; NAME=datasets; PROFILE=""; REGION=us-west-2; AZ_ID=usw2-az2; SUBNET=""; TYPE=""; ROOT_GB=""
+WORKERS=""; SSH_FROM=""; TTL=""; STATE=""; KEEP=0; PREBUILT=""
 while [ $# -gt 0 ]; do
   case $1 in
     --bucket) BUCKET=$2; shift 2;; --tiers) TIERS=$2; shift 2;; --name) NAME=$2; shift 2;;
-    --profile) PROFILE=$2; shift 2;; --region) REGION=$2; shift 2;; --subnet) SUBNET=$2; shift 2;;
+    --profile) PROFILE=$2; shift 2;; --region) REGION=$2; shift 2;; --az-id) AZ_ID=$2; shift 2;;
+    --subnet) SUBNET=$2; shift 2;;
     --type) TYPE=$2; shift 2;; --root-gb) ROOT_GB=$2; shift 2;; --workers) WORKERS=$2; shift 2;;
     --ssh-from) SSH_FROM=$2; shift 2;; --ttl) TTL=$2; shift 2;; --state) STATE=$2; shift 2;; --keep) KEEP=1; shift;;
     --no-prebuilt) PREBUILT="PREBUILT=0"; shift;;
@@ -49,9 +51,9 @@ BLD=("$PY" tools/regen/builder.py)
 OPT=(--region "$REGION"); [ -n "$PROFILE" ] && OPT+=(--profile "$PROFILE")
 
 if [ -z "$SUBNET" ]; then
-  SUBNET=$("${AWS[@]}" ec2 describe-subnets --filters Name=availability-zone-id,Values=usw2-az2 Name=default-for-az,Values=true \
+  SUBNET=$("${AWS[@]}" ec2 describe-subnets --filters Name=availability-zone-id,Values="$AZ_ID" Name=default-for-az,Values=true \
     --query 'Subnets[0].SubnetId' --output text)
-  [ "$SUBNET" != None ] || { echo "no default subnet in usw2-az2; pass --subnet" >&2; exit 2; }
+  [ "$SUBNET" != None ] || { echo "no default subnet in AZ ID $AZ_ID of $REGION; pass --az-id or --subnet" >&2; exit 2; }
 fi
 if [ -z "$SSH_FROM" ]; then
   ip=${OBENCH_PROBE_IP:-$(curl -s --max-time 10 https://checkip.amazonaws.com)}
