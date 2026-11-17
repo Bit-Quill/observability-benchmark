@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -144,6 +145,20 @@ def test_cli_signals_a_running_engine(ceng, tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["signal"] == "report@t1"
     assert main(["report", "--bindings", ceng._bp, "--force", "--tag", "t2"]) == 0
     assert (ceng.home / "signals" / "report-force@t2").exists()
+
+
+def test_cli_without_an_engine_finds_the_spec_and_refuses_while_jobs_run(ceng, capsys):
+    from obench.campaign.cli import main
+    ceng.save()
+    old = time.time() - 2 * cr.ENGINE_FRESH_S
+    os.utime(ceng.state_path, (old, old))                  # no engine has saved its state lately
+    assert main(["report", "--bindings", ceng._bp, "--tag", "t3"]) == 2
+    assert "not every job has ended" in capsys.readouterr().out
+    st = json.loads(ceng.state_path.read_text())
+    assert "report@t3" in st["campaign_report"]["signals_done"] and "state" not in st["campaign_report"]
+    eng2 = FakeEngine(str(SPEC), ceng._bp, log=lambda m: None)
+    _end_all(eng2)
+    assert cr.due(eng2) == "every job has ended"           # the refused request is not acted on later
 
 
 def _fake_harness(tmp_path):
