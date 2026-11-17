@@ -208,6 +208,14 @@ class Report:
                     if r == rounds[0] and v.get("warmup"):
                         warm.setdefault(q, {})[s] = v["warmup"]
         scored, gate_state = self._scored(rounds)
+        excluded = {}
+        if scored is not None:
+            # from the validation summaries, not from the hot samples: a query that failed on a system has none
+            _, empty, validated = self._gate_sets(rounds)
+
+            def in_order(qs):   # as `ids` below: catalog order, then queries outside the catalog
+                return [q for q in self.cat.ids() if q in qs] + sorted(q for q in qs if q not in self.cat.queries)
+            excluded = {"answers": in_order(validated - scored - empty), "empty": in_order(empty)}
         aa = 0.0
         for s in SYS:
             res = m.scored_result("TC-AA-01", s, 1) or {}
@@ -225,7 +233,7 @@ class Report:
                                   for k in self.cat.category_keys()) if v}
         overall = stats.suite_score(cmp_, sc_ids)
         self.data.update(cmp=cmp_, hot=hot, med=med, categories=cats, overall=overall, scored=scored, aa=aa,
-                         warm=warm, ids=ids)
+                         warm=warm, ids=ids, excluded=excluded)
         rows = []
         prev = chlayout.previous(m.lock)
         for q in ids:
@@ -272,17 +280,26 @@ class Report:
             return ""
         return e["reading"].replace(": os", ": " + NAME["os"]).replace(": ch", ": " + NAME["ch"])
 
-    def _scored(self, rounds):
+    def _gate_sets(self, rounds):
+        """(scored, G-20 failures, every validated query), or None when TC-VAL-01 did not run. Scored: passed the
+        answer gate in every round and not failed G-20; the G-20 failures are those that passed the answer gate."""
         rounds = rounds or [1]
         vals = [v for v in (self.m.validation(r) for r in rounds) if v]
         if not vals:
-            return None, "The answer gate (TC-VAL-01) did not run in this run: every query is shown and scored provisionally."
+            return None
         sc = None
         for v in vals:
             s = {q for q, p in (v.get("summary") or {}).items() if p.get("scored")}
             sc = s if sc is None else sc & s
         empty = set().union(*(self.m.g20_failed(r) for r in rounds)) & sc   # D-98: G-20 in TC-VAL-02
-        sc -= empty
+        validated = set().union(*((v.get("summary") or {}).keys() for v in vals))
+        return sc - empty, empty, validated
+
+    def _scored(self, rounds):
+        sets = self._gate_sets(rounds)
+        if sets is None:
+            return None, "The answer gate (TC-VAL-01) did not run in this run: every query is shown and scored provisionally."
+        sc, empty, _ = sets
         note = "Scored: queries that passed the answer gate in every round (%d)." % len(sc)
         if empty:
             note += (" Not scored because their answers were empty on both systems in too many parameter sets "
@@ -917,8 +934,10 @@ class Report:
                 tid, v.get("os", "n/a"), v.get("ch", "n/a")))
         self.summary_lines.append("- Invalid units: %s" % (", ".join(d.get("invalid_units", [])) or "none"))
         if d.get("scored") is not None:
-            ex = [q for q in d.get("ids", []) if q not in d["scored"]]
-            self.summary_lines.append("- Excluded by the answer gate: %s" % (", ".join(ex) or "none"))
+            ex = d.get("excluded") or {}
+            self.summary_lines.append("- Excluded by the answer gate: %s" % (", ".join(ex.get("answers", [])) or "none"))
+            if ex.get("empty"):
+                self.summary_lines.append("- Not scored, answers empty on both systems (G-20): %s" % ", ".join(ex["empty"]))
         self.summary_lines.append("- Units: %d, rerun attempt rows: %d" % (len(m.units), d.get("reruns", 0)))
         if m.state.get("halted"):
             self.summary_lines.append("- Halted: %s" % m.state["halted"].get("reason"))
