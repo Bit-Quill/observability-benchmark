@@ -37,12 +37,12 @@ it. The pilot recorded no performance numbers.
 | `queries/catalog/` | query catalog (YAML: `queries.yaml`, the 43 queries with their levels and use cases; `params.yaml`; `mixes.yaml`; `qlogs.sha256`, the G-18 pins) |
 | `queries/probe/` | pilot probe set with per-engine status |
 | `plans/` | test plans: `headline-T0.yaml` (full T0 round), `throughput.yaml` (its post-plan), `T1.yaml`, `T1-candidates.yaml`, `T1-trial.yaml` (tuning), `m-core-q.yaml` and its post-plans `m-core-q-d79.yaml`, `m-core-q-d80.yaml`, `m-core-q-peak.yaml`, `m-core-q-val12.yaml` (reduced tier M scope), `quick.yaml` (quick mode), `smoke-S.yaml` |
-| `campaigns/` | campaign specs: `headline-v1.yaml`, `quick-fresh.yaml`, `quick-v1.yaml`, `smoke-v1.yaml` |
+| `campaigns/` | campaign specs: `full-m-v1.yaml`, `full-s-v1.yaml`, `headline-v1.yaml`, `quick-fresh.yaml`, `quick-v1.yaml`, `smoke-v1.yaml` |
 | `generator/` | `obgen` data amplifier, its tests and the committed scrubbed seed tables (`generator/seed/v3/`) |
 | `schemas/` | ClickHouse DDL and OpenSearch index templates as validated |
 | `samples/` | XS sample data, S and M manifests, pools and checks; `samples/appendix/` inputs of the workloads appendix |
 | `harness/` | the `obench` package: CLI, conductor, drivers, loaders, answer checker, gates, telemetry, live page, report, campaign engine, Mission Control publisher (`harness/obench/mc/`); tests in `harness/tests/` |
-| `deploy/` | `up.sh`, `account-add.sh`, `down.sh` (one-command environment, `oneclick.py`), `mc-up.sh`, `mc-allow.sh`, `mc.sh` (Mission Control) |
+| `deploy/` | `up.sh`, `account-add.sh`, `down.sh` (one-command environment, `oneclick.py`), `mc-hub.sh`, `mc-up.sh`, `mc-allow.sh`, `mc.sh` (Mission Control) |
 | `infra/` | `infra/deploy/` stack topologies and host bootstrap, `infra/campaign/` controller stack and engine service, `infra/mission-control/` dashboard stack, build and publisher install, `infra/pilot/` pilot scripts |
 | `mission-control/` | the dashboard app (React, Vite) and its gate checks `verify.sh`, `verify-controls.sh` |
 | `mockups/` | mock final report and mock whitepaper (synthetic numbers) |
@@ -93,22 +93,34 @@ the results and troubleshooting.
 
 ### Mission Control
 
-A dashboard of every campaign on the controller: a header with progress, the campaign ETA and its basis, the
+One dashboard for every run of the account, past and current: the hub, a long-lived stack `obench-mc-hub` per
+account and region that every deployment feeds (D-109). `up` creates it with the first deployment and attaches each
+later one; a picker lists current runs first, then past runs newest first, each with its deployment, status and dates
+(the choice is kept in the URL, `#c=<deployment>-<campaign>`). When `down` removes a deployment, its campaigns are
+marked ended and their documents and reports stay in the hub, frozen. `down` never deletes the hub;
+`deploy/mc-hub.sh` attaches, backfills or detaches a controller, changes the operator entries of the allowlist
+(`allow --add/--remove`), shows the hub (`status`) and deletes it only on its own (`down --confirm obench-mc-hub`).
+`up --mc own` keeps a dashboard stack for one deployment instead.
+
+For each campaign: a header with progress, the campaign ETA and its basis, the
 report step and data freshness; a timeline per job and per stack partition; a test x run matrix with a drill-down
 panel per unit and per test (what it measures, its conditions, the exact requests and queries, schemas and answer
 previews); the full run reports in a sandboxed frame; events and the command audit log. Access needs both an
 allowlisted source address (`AllowedCidrs`, IPv4 /24 to /32, no default) and HTTP Basic credentials. A publisher on
-the controller writes precomputed JSON to a private bucket; it never contacts the engine, a system under test or a
+each controller writes precomputed JSON to a private bucket, under its own deployment's keys and index file only; it never contacts the engine, a system under test or a
 load client, and a timer checks every 2 minutes that what the dashboard shows matches the engine's files.
 `deploy/mc-up.sh` proves the gate denies before it uploads anything (`mission-control/verify.sh`);
 `deploy/mc-allow.sh --cidrs-file F` changes the allowlist and runs the checks again. The denial is probed from the
 host that runs the script, so your own browser address can be on the list (`up --allow-cidr <browser /32>`) even when
 your shell shares it, or shares a NAT pool with it: the scripts prove the denial on the controller's entries alone,
-then add the other entries, and check that this host is allowlisted when its address is on the list. Run controls are on only with
-`--controls true` (`ControlsEnabled`); `mission-control/verify-controls.sh` checks the commands endpoint.
+then add the other entries, and check that this host is allowlisted when its address is on the list. In the hub the
+other controllers' entries stay during that check, and a removed controller proves that it is now denied. Run
+controls are on only with `--controls true`: the hub's `ControlsEnabled` and the engine's `commands_s3`, which `up`
+writes; a campaign whose engine does not read the hub's commands, or that ended, has none.
+`mission-control/verify-controls.sh` checks the commands endpoint.
 `deploy/mc.sh` opens the same dashboard through an SSH tunnel to the controller's loopback, where its controls write
 to the engine's local inbox. Template: `infra/mission-control/template.yaml`; app: `mission-control/`; decisions
-D-64 to D-67 and D-74.
+D-64 to D-67, D-74 and D-109.
 
 ## Using with coding agents
 

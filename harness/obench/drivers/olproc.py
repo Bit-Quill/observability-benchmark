@@ -6,7 +6,9 @@ interpreter lock serialises the timers. A step at a higher rate is therefore spl
 into `procs` shares (each share keeps its requests' scheduled times), every share runs in its own process
 (`python -m obench.drivers.olproc worker SPEC OUT`), the processes start at one agreed wall-clock time, and their
 request records are merged back into the unit's records. Processes are spread over the clients; the conductor's
-own client runs its share locally, the other client over SSH with the run's intra key (as the loaders do).
+own client runs its share locally, the other client over SSH with the run's intra key (as the loaders do). Every
+merged record names the process that sent it (`proc`, the share's index), so a stall of one process can be found
+among the others (D-108, obench.driver_pause).
 
 `procs_for(rate, p)`: `p.procs` when it is a number, else ceil(rate / `per_proc_rps`) (default 150 req/s, well
 under what one process schedules within the 5 ms lateness limit), capped at `max_procs` (default 16). A virtual clock
@@ -33,6 +35,9 @@ PER_PROC_RPS = 150.0
 MAX_PROCS = 48                  # D-77: 24 per client of a stack (c7g.8xlarge, 32 vCPU each)
 START_MARGIN_S = 4.0
 PY = "/opt/obench/venv/bin/python"
+
+
+MERGE_BATCH = 50_000      # Records merged from a worker at a time
 
 
 def procs_for(rate: float, p: dict, inflight: int | None = None) -> int:
@@ -150,14 +155,17 @@ def run_open_loop_mp(ctx, be, items: list, timeout_s: float, workers: int, durat
         shift = my_off - int(out["mono_minus_wall_ns"])
         import pyarrow.parquet as pq
         if os.path.exists(op + ".parquet"):
-            rows = pq.read_table(op + ".parquet").to_pylist()
-            for r in rows:
-                for c in ("t_sched_ns", "t_start_ns", "t_end_ns"):
-                    if r.get(c) is not None:
-                        r[c] = int(r[c]) + shift
-                r["client"] = cname
-            ctx.rq.extend(rows)
-            done += len(rows)
+            for batch in pq.ParquetFile(op + ".parquet").iter_batches(batch_size=MERGE_BATCH):
+                rows = batch.to_pylist()
+                for r in rows:
+                    for c in ("t_sched_ns", "t_start_ns", "t_end_ns"):
+                        if r.get(c) is not None:
+                            r[c] = int(r[c]) + shift
+                    r["client"] = cname
+                    r["proc"] = k               # D-108: stalls are judged per driver process
+                ctx.rq.extend(rows)
+                done += len(rows)
+            rows = None
         lateness += out.get("lateness_ms") or []
         sched += out.get("sched_lag_ms") or []
         sched_w += out.get("sched_lag_warmup_ms") or []
@@ -207,6 +215,7 @@ def worker(spec_path: str, out_path: str) -> int:
         env["_catalog"] = cat
         be = backends.make_backend(env, spec["system"], spec["lang"])
         rq = Requests(spec.get("client"))
+        rq.proc = int(spec["proc"])
         ctx = _WCtx(env, cat, spec["unit"], spec["proc"], rq, clk)
         items = [Item(t=float(x[0]), qid=x[1], lit=x[2], purpose=x[3], i=int(x[4]), step=x[5], stream=x[6],
                       shift_s=x[7] if len(x) > 7 else None) for x in spec["items"]]

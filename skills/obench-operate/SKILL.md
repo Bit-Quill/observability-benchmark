@@ -41,7 +41,8 @@ $CTL "python3 $H/src/tools/run_status.py units <stack-run>"        # one line pe
 ```
 
 The last line is `STATE=running|attention|done`; exit codes 0 running, 1 attention, 2 unreadable, 3 done. Attention
-means a job is `halted`, `rejected`, `failed_deploy` or `teardown_unverified`, a job lists failed units, a new alert
+means a job is `halted`, `rejected`, `failed_deploy` or `teardown_unverified`, a job lists failed units (of any of its
+conductor runs, main or post-plan), its conductor is over the memory guard or was killed out of memory, a new alert
 appeared during the wait, or the status file is older than 10 minutes. Pick the wait from the table below; keep one
 call under your tool's time limit (25 minutes is a safe default) and loop. A no-model watcher works the same way: a
 shell loop on the operator machine that runs the `--wait` call and notifies on any exit code other than 0.
@@ -129,6 +130,13 @@ Units are `r<round>-<test>-<os|ch|both>`. The engine runs `obench rerun` for eac
 kept and labelled superseded), shows the job `rerunning`, and resumes the conductor when every unit ends `done`; a
 unit that does not pass sends the job back to `halted` (event `rerun_failed`).
 
+A conductor killed inside a step (`EXIT=137`) leaves that step `running`. The resumed conductor (D-112) keeps every
+unit of the step whose latest attempt ended `done`, from before the kill or from the rerun, and runs only the others;
+when all are done it closes the step (event `step_closed`, the kept units in `resumed_from_attempts`) and goes on to
+the next step. So rerun only the units that did not end `done`; a unit killed mid-attempt runs again on resume anyway.
+Stream senders of a killed conductor end on their own within a second; with older code they keep the client busy and
+the rerun is refused with `clients not idle` (section 9 of `docs/operations.md`).
+
 **Signals** (on the controller; the name must be new every time, so change `<tag>`, for example `a2`, `a3`, a time):
 
 ```bash
@@ -152,8 +160,10 @@ targets, start attempt n+1 as conductor run `<stack-run>-<job>-a<n+1>`; the firs
 4. Rerun or restart. A rerun's `rerun_started` event and a new attempt's `ready` note name the code hash installed on
    both clients. Rollback: stop the engine, restore the old tree and the state backup, start it.
 
-The Mission Control publisher runs its own copy (`/opt/obench-mc/`); a dashboard or publisher change needs
-`deploy/mc-up.sh` (`skills/obench-run/references/up-options.md`).
+The Mission Control publisher runs its own copy (`/opt/obench-mc/`) and feeds the account's hub (D-109) under the
+keys `<campaign-id>-<campaign>`; a dashboard or publisher change needs `deploy/mc-hub.sh attach` with the arguments
+`up` used (`skills/obench-run/references/up-options.md`). It never touches the engine, and cleans only this
+deployment's own documents in the hub.
 
 **Host-level fixes on a live stack:** hold the job first. Reach the hosts as in section 1, keep each change small and
 record it, and release the job afterwards. Do not restart `clickhouse-server` or reboot a host while a unit runs: G-08
@@ -161,3 +171,29 @@ fails a unit when a process start time changes.
 
 **A second halt** after the one automatic resume is final for the engine, and a failed-units halt is never resumed
 automatically: use `campaign rerun`. Do not kill conductor or loader processes by hand.
+
+**Memory and out-of-memory kills (D-110).** The conductor on client A writes its own memory to progress.json every
+10 s: `run_status.py campaign` prints it as `memory conductor <rss> of <host total> (<share>), <available>, peak
+<peak>`, and Mission Control shows it on the running line. Above 80% of the host's memory (env
+`memory_guard_fraction`) the job gets a `memory` alert and the line says `OVER the 80% guard`; `run_status.py`
+reports attention. The guard only reads: it frees nothing and stops nothing. A reading that climbs from step to step
+means the conductor keeps request records it should drop; the kernel kills it when the host runs out.
+
+A kill shows as `EXIT=137` in `~/runs/<run>.done`, an `oom` alert, and a line `oom <time> <conductor run> during
+<units> (last reading ...)` in `run_status.py campaign`. The engine resumes a first kill once, as any crash. A second
+kill of the same unit in the same conductor run halts the job at once with the note `out of memory: ...`, because a
+resume would run into the same kill. Recover with a code fix installed in the engine (above), then `campaign rerun`
+of the unit: a rerun installs the engine's current tree on both clients before it starts, so the clients run the fix.
+
+**Ingest sender stalls (D-111).** The sender processes of an ingest stream (TC-CON-05 levels, TC-HOLD-01 under
+ingest, TC-MIX-01, TC-FRS-01) report a heartbeat to the conductor. A sender that answers no bulk for 70 s is dumped
+(its stacks go to `stream-<system>-child<k>.traceback.txt` in the attempt directory), terminated and restarted once;
+the steps measured while it was down are invalid with `client: stream sender stalled`. TC-MIX-01 and TC-FRS-01 have
+one measurement each, so such a unit ends invalid with `measurement invalid: client: stream sender stalled`; rerun it.
+A second stall of the same sender fails the unit
+at the next step with `stream sender <k> stalled again after its restart (...)` and the top of its traceback. Read the
+traceback before a `campaign rerun`; a stall is a client fault, never a system result.
+
+`run_status.py campaign` lists the failed units of every conductor run of a job (`run <conductor run> (main|post)
+unit ... failed`), every automatic resume (`auto_resume ...`) and every kill, so a post-plan failure shows even while
+the post-plan's step still runs.

@@ -41,6 +41,7 @@ class UnitCtx:
     client: str | None = None
     seq: list = field(default_factory=lambda: [0])
     live: object = None               # obench.unitlive.UnitLive of the unit (progress.json counters), or None
+    stream_check: object = None       # D-111: callable raising when the unit's ingest stream failed, or None
     _backends: dict = field(default_factory=dict)
 
     @property

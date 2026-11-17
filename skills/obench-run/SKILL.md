@@ -18,7 +18,7 @@ environment), `<dataset-bucket>`, `<your-ip>/32`. When this skill is done the en
 | Controller | one `c7g.large` EC2 host, `/opt/obench-campaign/` | campaign engine `obench-campaign.service`, Mission Control publisher, truth timer, tunnel server |
 | Stack | deployed by the engine per job | OS-OPT domain, 3 ClickHouse hosts, 2 load clients; smoke topology: 3 x `or2.xlarge.search` + 3 x `m7g.large.search` masters, 3 x `r8g.xlarge`, 2 x `c7g.2xlarge` (`infra/deploy/topologies.yaml`) |
 | Data bucket | `obench-data-<campaign-id>-<account>` | dataset copy, run archives; deleted by `down` |
-| Mission Control | API Gateway + private S3 bucket (stack `obench-mc-<campaign-id>`) | allowlist + HTTP Basic auth |
+| Mission Control | the account's hub: API Gateway + private S3 bucket (stack `obench-mc-hub`, D-109), fed by every deployment; kept by `down` | allowlist + HTTP Basic auth; `--mc own` makes `obench-mc-<campaign-id>` instead |
 
 The engine deploys each job's stack, checks and prepares it, runs the conductor, archives, tears the stack down and
 verifies it is gone. [docs/architecture.md](../../docs/architecture.md) has the diagrams.
@@ -28,6 +28,7 @@ verifies it is gone. [docs/architecture.md](../../docs/architecture.md) has the 
 | Spec | Runs | Wall time (about) |
 |---|---|---|
 | `campaigns/smoke-v1.yaml` | one round of `plans/smoke-S.yaml` on tier S, 53 units, 1 smoke stack | 7 min `up`, 15 min stack deploy, 1 h 30 min round, 16 min archive and teardown |
+| `campaigns/full-s-v1.yaml` | the tier M campaign's jobs on tier S: three full rounds of `plans/full-S.yaml`, each with the throughput post-plan, then the reproduction round; 4 smoke stacks (needs 4 x 28 + 8 = 120 free vCPU to run them at once) | about 15 h per job; 30 h with the reproduction round after round 1 |
 | `campaigns/quick-fresh.yaml` | quick mode (D-73) on tiers XS and S, 2 smoke stacks; reports are functional checks only | 1.5 h |
 | `campaigns/quick-v1.yaml` | quick mode on stacks leased from another campaign on the same controller | 20 min |
 | `campaigns/headline-v1.yaml` | the scored tier M campaign (sweeps, rounds, tuning) on headline stacks | days |
@@ -105,7 +106,7 @@ a file and read its tail; `up` logs `preflight: ...` lines, then `[1/7]` to `[7/
 | [2/7] | controller role, security group, key, instance | 1 min |
 | [3/7] | code, bindings, bootstrap (`BOOTSTRAP=ok`) | 1 min |
 | [4/7] | dataset copy, every file checked against its manifest and the spec pin | seconds for tier S |
-| [5/7] | Mission Control: temporary build host, app build and tests, deny checks, upload | 3 to 5 min |
+| [5/7] | Mission Control: the controller attached to the hub (`deploy/mc-hub.sh attach`: deny checks, allowlist entry, hub publisher); creating the hub adds the temporary build host, app build and tests | 3 to 6 min |
 | [6/7] | engine started (skipped with `--no-start`) | 20 s |
 | [7/7] | `UP=ok`, dashboard URL and user, the password command, the engine status command | |
 
@@ -117,13 +118,19 @@ exists. If it failed in [5/7] on a deny check, read [references/up-options.md](r
 
 - URL and user: printed by `up`. Password: `up` prints `Password: run aws secretsmanager get-secret-value ...`. Hand
   that command to the operator; do not run it yourself or copy the password anywhere.
-- The source address must be on the allowlist (`--allow-cidr` on `up`, or later `deploy/mc-allow.sh`, see
+- One URL for every run of the account (the hub). `up` prints it with this deployment's campaign selected
+  (`#c=<campaign-id>-<campaign>`); the picker lists current runs, then past runs newest first. A past run (its
+  deployment torn down) shows "ended ..., data frozen" and has no controls.
+- The source address must be on the allowlist (`--allow-cidr` on `up`, or later `deploy/mc-hub.sh allow --add`, see
   [references/up-options.md](references/up-options.md)). Other addresses get 403.
+- A campaign id the hub keeps as an ended run is refused by `up`: choose another id, or delete the old run with
+  `deploy/mc-hub.sh forget --deployment <id> --confirm <id>` (operator decision).
 - Tunnel mode needs no allowlist entry: `deploy/mc.sh --ssh-key ~/.obench/<campaign-id>/keys/obench-<campaign-id>-ctl.pem
   --ssh-host ubuntu@<controller-ip> --known-hosts ~/.obench/<campaign-id>/known_hosts`, then open
   `http://127.0.0.1:8766/`.
-- Run controls (start, hold, release, stop, restart, teardown, ...) exist only with `--controls true`. Without them the
-  operator signals in `skills/obench-operate` do the same.
+- Run controls (start, hold, release, stop, restart, teardown, ...) exist only with `--controls true` (the engine's
+  `commands_s3` and the hub's `ControlsEnabled`). Without them the operator signals in `skills/obench-operate` do the
+  same.
 
 An agent does not need the dashboard: `tools/run_status.py` reads the same engine files.
 

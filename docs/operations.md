@@ -35,6 +35,10 @@ it `<stack-run>-<job>-a<attempt>`, and a post-plan of that run `<run>-tp`, `<run
   (`aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A`) and request an increase
   (`aws service-quotas request-service-quota-increase ... --desired-value <n>`) before `up`: the default is often 32
   or less, and a request can close before the new value is in effect.
+- EC2-VPC Elastic IP quota (`L-0263D0A3`, per region). `up` allocates the controller's address and, when it builds
+  the dashboard (`--mc own`, or a hub that does not exist yet, without `--app`), one for the temporary build host at
+  the same time. The preflight counts these against the quota minus every address allocated in the region (an address
+  of this deployment from an earlier `up` is reused) and refuses to start when they do not fit. The default quota is 5.
 - A default subnet in the spec's AZ ID (`usw2-az2`; the AZ ID, not the AZ name, fixes the physical zone across
   accounts).
 - The datasets the spec names, under their spec paths (`datasets/v3/<tier>/<seed>/` with `manifest.json`) in a
@@ -63,10 +67,13 @@ against its manifest, then against the pin in the spec), Mission Control (sectio
 that reads the engine status without the dashboard. With `--no-start` it stops after Mission Control.
 
 `account-add` creates, in the extra account, a private data bucket and a role that only the controller's role may
-assume, and adds the account to the bindings; the spec's jobs can then place stacks there. `down` stops the engine
-and the publisher, tears down and verifies every stack the engine deployed, removes Mission Control, the controller
-and the base stack, then checks that every resource named for the campaign answers not-found in every account
-(`DOWN=ok verified empty`; the report is `verify-empty.json` in the state directory). All three scripts can be run
+assume, and adds the account to the bindings; the spec's jobs can then place stacks there. `down` stops the engine,
+tears down and verifies every stack the engine deployed, detaches the controller from the Mission Control hub (a
+final publish marks its campaigns ended and keeps their documents in the hub; the publisher stops; the controller's
+allowlist entry is removed and the denial proven from it; only when the hub exists and lists this deployment, by its
+controller's allowlist entry or a live index file, else `down` logs that there is nothing to detach and goes on) or
+deletes a per-deployment Mission Control stack, removes the controller and the base stack, then checks that every
+resource named for the campaign answers not-found in every account (`DOWN=ok verified empty`; the report is `verify-empty.json` in the state directory). All three scripts can be run
 again: they continue from what exists. Pass every `--account-profile` again to `down`.
 
 **TTL.** `--ttl` (default: now + 2 days) is the `TTL` tag of everything `up` creates, the dashboard stack's `Ttl`, and
@@ -96,6 +103,7 @@ section 4 gives the procedure for moving a pin.
 |---|---|---|---|
 | `campaigns/quick-fresh.yaml` | quick mode (D-73): every test case of `plans/quick.yaml` once on tiers XS and S, about a minute each, one merged report per tier, then teardown | 2 smoke stacks it deploys itself (`stacks: [Q1]` uses one, about twice as long) | 1.5 h |
 | `campaigns/smoke-v1.yaml` | one round of `plans/smoke-S.yaml` on tier S | 1 smoke stack | 2 h |
+| `campaigns/full-s-v1.yaml` | the job structure of `full-m-v1.yaml` on tier S: three rounds of `plans/full-S.yaml` (the headline plan's tests and parameters), each followed by `plans/throughput-S.yaml`, then the reproduction round | 4 smoke stacks (120 free vCPU for all at once; fewer queue) | 30 h |
 | `campaigns/quick-v1.yaml` | quick mode on stacks leased from another campaign of the same controller | none of its own | 20 min |
 | `campaigns/headline-v1.yaml` | the scored tier M campaign: loader sweeps, three T0 rounds, reproduction, T1 tuning and rounds | headline stacks | days |
 
@@ -313,10 +321,40 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
 
 ### 6.4 Mission Control
 
-- **Access.** The URL from `up`. Two checks apply: the source address must be in the allowlist (`AllowedCidrs`, IPv4
+- **The hub (D-109).** One stack per account and region, `obench-mc-hub`, that every deployment feeds, so one URL
+  shows every run, past and current. `up` creates it when it is missing (building the app) and otherwise attaches
+  the new controller with `deploy/mc-hub.sh attach`; the hub keeps its app, TTL (180 days when created) and controls
+  setting. Each campaign is published under `<deployment>-<campaign>`; the picker lists current runs, then past runs
+  newest first. A deployment id used with the hub (`--campaign-id`) is 2 to 21 lowercase letters and digits with no
+  `-`: campaign ids contain `-` (`full-s-v1`), so the key is split at its first `-`, and with a `-` in both,
+  `prod` + `full-s-v1` and `prod-full` + `s-v1` would give the same key. `up` refuses another id in hub mode before it
+  creates anything; `--mc own` keeps the base stack's pattern (`-` allowed). `down` detaches the controller (`mc-hub.sh detach`): a last publish marks its campaigns ended and
+  leaves their documents and reports frozen in the hub. Other commands, each with `--profile P`:
+  `mc-hub.sh status` (URL, allowlist, every deployment's index), `mc-hub.sh backfill --deployment <id> --ssh-key K
+  --ssh-host ubuntu@<controller> --known-hosts F --bindings-remote /opt/obench-campaign/bindings.yaml
+  --python-remote /opt/obench-campaign/venv/bin/python [--final]` (one publish from an existing controller, nothing
+  installed or changed there), `mc-hub.sh attach` with the same options (switch an existing controller's publisher
+  to the hub; the engine is not touched), `mc-hub.sh forget --deployment <id> --confirm <id>` (delete an ended
+  deployment's documents, needed to reuse its id) and `mc-hub.sh down --confirm obench-mc-hub` (delete the hub and
+  every past run in it; refused while a deployment that has not ended feeds it). `up --mc own` deploys a stack for
+  one deployment instead (`obench-mc-<id>`, deleted by `down`).
+- **Access.** The URL from `up` (with `#c=<deployment>-<campaign>`). Two checks apply: the source address must be in the allowlist (`AllowedCidrs`, IPv4
   /24 to /32, no default; other addresses get 403) and HTTP Basic credentials (user from `up`, password from the
   printed `aws secretsmanager get-secret-value ...` command, run by you).
-- **Allowlist.** `deploy/mc-allow.sh --campaign-id <id> --cidrs-file <file> --ssh-key <state>/keys/obench-<id>-ctl.pem
+- **Hub allowlist.** `deploy/mc-hub.sh allow --add <cidr> [--remove <cidr>] --ssh-key K --ssh-host ubuntu@<any
+  attached controller> --known-hosts F` changes the operator entries; controllers are added and removed by
+  `attach` and `detach`. The kept list, with each entry's kind, is `admin/allowlist.txt` in the hub bucket (read by
+  no Lambda), written after the checks passed. An addition is proven like `mc-allow.sh` below, keeping the other
+  controllers' entries during the deny check; a removal is proven from the removed controller
+  (`mission-control/verify.sh revoked`: 403 with and without credentials). When `detach` removes the last entry
+  (a hub whose deployments were made without `--allow-cidr`, or its last controller), the hub is closed instead:
+  the allowlist is mandatory, so it then holds only `192.0.2.1/32`, from TEST-NET-1 (RFC 5737), which is never
+  routed, and nobody can reach the hub. `detach` logs this and the command that reopens it: `allow --add <your
+  /32> [--add <H>/32] ... --ssh-host USER@<H>`, where H is a host you reach over SSH whose address is on the new
+  list and is not the host the command runs on (the allowed checks run from H, the deny check from here); an
+  `attach` reopens it too. Either drops the placeholder. `up` without `--allow-cidr` logs that the dashboard is
+  then reachable only from the attached controllers unless the hub already lists your address.
+- **Allowlist (a per-deployment stack).** `deploy/mc-allow.sh --campaign-id <id> --cidrs-file <file> --ssh-key <state>/keys/obench-<id>-ctl.pem
   --ssh-host ubuntu@<controller> --known-hosts <state>/known_hosts --profile P` (one CIDR per line, `#` comments)
   replaces the list, redeploys the API stage and runs the deny checks again, every 15 s for up to about 3 minutes
   while the policy change takes effect; it fails loudly when a denial still does not hold.
@@ -330,8 +368,11 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   adds it). The deny check can be repeated
   later from any address outside the list. Every other stack parameter keeps its value (`UsePreviousValue`), `ControlsEnabled` included; a test
   checks that the update names every template parameter.
-- **Run controls.** Off by default; `up --controls true` (or `deploy/mc-up.sh ... --controls true`) sets
-  `ControlsEnabled=true`. The controls are start, hold, release, stop, restart, run one test (quick jobs only),
+- **Run controls.** Off by default; `up --controls true` writes the engine's `commands_s3` (the hub's
+  `commands/<deployment>-<campaign>/`) and, when it creates the hub, sets `ControlsEnabled=true` (an existing hub
+  keeps its setting: `mc-hub.sh attach ... --controls true` changes it). The publisher keeps
+  `data/<key>/controls.json` while the engine reads that prefix; the commands function refuses (409) a campaign
+  without it, so an ended campaign, or one whose engine does not read the hub, shows "controls off". The controls are start, hold, release, stop, restart, run one test (quick jobs only),
   lease, unlease and teardown (the job id typed again). The engine validates every command again and records it in
   the audit log, which the dashboard shows. `mission-control/verify-controls.sh` checks the commands endpoint.
 - **What it shows.** Progress and ETA with its basis, a timeline per job, a test x run matrix with a panel per unit
@@ -418,6 +459,7 @@ Without AWS: `obench plan <plan>` lists the steps of any plan and selection, `ob
 | a load ends with more rows than the manifest; G-03 fails | a `_bulk` with auto-generated ids was re-sent after an ambiguous outcome (no response, timeout, 502/503/504) that had in fact been applied | ambiguous requests are resolved by checking, never re-sent blindly (D-69); a failed identity check blocks the run: drop the targets and load again (`restart-<job>@<tag>`) |
 | G-04 fails on ClickHouse after a load or a phase | background merges and mutations are normal after inserts | after a phase, G-04 on ClickHouse only checks that every node answers and records running merges as evidence (D-68); a fail means a node did not answer: check the host and `clickhouse-server` |
 | a sweep, hold or peak unit fails "not saturated: client limit" | the driver's own scheduling lag over the measured requests (warm-up excluded, D-82) or the client CPU passed its limit before the system saturated | the test needs more driver processes or clients (D-75, D-77); the slot wait with every slot taken is the system's backpressure and is not counted as client lag (D-76); a unit failed this way keeps its measurements |
+| a sweep step above the knee reads "not measured: driver stall", or a step `<step>-rerun` appears | one driver process stopped sending for 0.5 s or more with its requests overdue (D-108); the sweep ran that step once more and judged the rerun | nothing when the rerun saturated; when the rerun read the same, the unit failed with both attempts in `result.json` (`superseded`, `rerun_of`, `driver_stall` with the process, client and window) |
 | a sweep finds no knee | the planned steps start above the system's limit, or the p99 target lies below the single-query latency of the mix's slowest queries | the two-sided search steps down from a saturated first step (D-79); a target must lie above single-query latency (D-80) |
 | a hold or peak unit fails right after a failed sweep | the hold and the peak start from the sweep's knee and first saturated step | the cause is "no knee to hold"; fix the sweep and rerun all three |
 | an answer check marks equal answers as a mismatch | the rule compares columns that may legitimately differ (a sample row of a group) | compare the named key columns only (`topn_ties` with `compare`, D-81) and re-score from the archive with `obench.revalidate` |
@@ -432,3 +474,11 @@ Without AWS: `obench plan <plan>` lists the steps of any plan and selection, `ob
 | a unit is shown `unknown` | its conductor's heartbeat is older than 2 poll intervals | check the conductor process and `~/runs/<run id>.log` on client A; the engine resumes a halted run once automatically |
 | units fail with `OSError: [Errno 24] Too many open files` or many requests fail with `EMFILE` | the process's soft open-file limit (often 1,024) is lower than the sockets a large dashboard or open-loop step needs, plus the conductor's pipes | obench raises its own limit to 65,536 (D-85); for processes started over ssh also set it for the login sessions of both clients (`/etc/security/limits.d/`), then rerun the failed units with `obench rerun --reason` |
 | a run halts a second time and the engine does not resume it | after one automatic resume a second halt is final for the engine; a halt on the failed-units rule is not resumed at all (a resume does not rerun failed units) | rerun the failed units on the same load (`obench rerun <run id> <unit> --reason ...`, the earlier attempts are labelled superseded), then resume the conductor with the job's own run script (`RESUME=--resume`); the engine follows the job again only after its job record is set back to running, with the engine stopped between two polls and the state file backed up |
+| an alert `memory` names a conductor "OVER the 80% guard", or progress.json shows `memory.over` | the conductor process on client A holds more than the guard's share of the host's memory (D-110); the kernel kills it when the host runs out | read the trend in `run_status.py campaign` (line `memory`, with the peak) or `~/runs/<run>/progress.json`; a reading that keeps growing across steps is a leak of request records: let the running unit end if it can, and plan a code fix and `campaign rerun`; the guard itself changes nothing |
+| an alert `oom`, the job shows `ooms`, or `~/runs/<run>.done` holds `EXIT=137` | the kernel's OOM killer stopped the conductor (D-110); `ooms` records the units that ran and the last memory reading | the first kill is resumed once automatically; check the memory reading before it. A second kill of the same unit halts the job with "out of memory" and is not resumed: install a code fix in the engine and use `campaign rerun`, which installs the engine's tree on both clients before it reruns the units |
+| `run_status.py campaign` lists `run <conductor run> (post) unit ... failed` for a job whose current run shows no failure | a unit of a post-plan (or of the main plan) failed while its step still ran, or before its conductor was killed; the status reads every unit end from the conductor's events | treat it as a failed unit of the job: read it with `run_status.py units <stack-run>` and recover with `campaign rerun` |
+| a job shows `recovering` in Mission Control and its rerun units show `running` with their own counters | the job reruns failed units on its loaded data (engine phase `rerunning`, `campaign rerun`); the publisher shows the engine's live rerun record over the previous attempt, and each rerun unit writes `<attempt>/live.json` | nothing; the job resumes its conductor when every rerun unit ends `done`, or goes back to `halted` with the reason |
+| a TC-CON-05 or TC-HOLD-01 unit fails `stream sender <k> stalled again after its restart`, steps are invalid with `client: stream sender stalled`, a TC-MIX-01 or TC-FRS-01 unit is invalid with `measurement invalid: client: stream sender stalled`, or the ingest shows `stalls` / `senders_down` | an ingest sender process answered no bulk for the stall time (D-111, default 70 s); the conductor dumped its stacks, terminated it and restarted it once; a second stall fails the level | read `stream-<system>-child<k>[-r1].traceback.txt` in the unit's attempt directory: the innermost frames name the call that blocked (also in `child_errors` of `stream-<system>.json`). A single recovered stall needs nothing; rerun the unit (`campaign rerun`) when it failed, and file the traceback with the finding |
+| after `campaign rerun` or `--resume`, a step runs again whose units had already ended `done` (new attempts of units that passed, including the unit the rerun just passed) | the conductor was killed inside the step (`EXIT=137`), so the step record stayed `running`; code without D-112 reruns every unit of such a step | the resume keeps the units whose latest attempt ended done and runs only the others, or closes the step when all are done (event `step_closed`, `resumed_from_attempts` in the step record; D-112). With older code on the clients, install the fix in the engine before the rerun (section 5.3a): the rerun installs the engine's tree on both clients first |
+| after a conductor was killed, client A stays busy and the engine refuses a rerun with `clients not idle`; `ps` shows `multiprocessing.spawn` processes whose parent is 1 | stream sender processes of an ingest stream (TC-CON-05, TC-HOLD-01) outlived their SIGKILLed parent and keep posting bulks to the system | a sender ends within 0.5 s of its parent's death (exit code 3) and stops posting at its next batch. Senders of older code must be stopped by hand on the client (only the orphaned `multiprocessing.spawn` processes with parent 1, never a live conductor's); then request the rerun again |
+| a long hold or ingest unit is killed (`EXIT=137`) after its last level, while its saturation record is built | the saturation telemetry built a Python row for every row of `os_nodes_stats.parquet` (one per node, metric and second: about 40M rows, about 16 GB, for a 5 h hold) | the telemetry reads only the node metrics it uses (`os.cpu.percent`, `thread_pool.search.*`, about 1.5% of the file), filtered in Arrow batch by batch; with older code, install the fix in the engine and `campaign rerun` the unit (D-110) |

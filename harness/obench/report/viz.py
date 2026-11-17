@@ -155,11 +155,23 @@ def storage(js: dict) -> str:
 
 
 # ------------------------------------------------------------------------------------------------ sweeps
+def step_kind(x: dict) -> str | None:
+    """The small label of one step in the sweep tables: its search role, and D-108's rerun and stall marks."""
+    k = x.get("search") or ("repeat" if x.get("repeat") else None)
+    tags = []
+    if x.get("superseded"):
+        tags.append("attempt 1, replaced by its rerun %s" % x.get("rerun_by"))
+    if x.get("rerun_of"):
+        tags.append("rerun of %s (attempt 2)" % x["rerun_of"])
+    if x.get("driver_stall"):
+        tags.append("not measured: driver stall")
+    return "; ".join(([k] if k else []) + tags) or None
+
+
 def sweep_points(res: dict) -> list:
     """Every measured step of a sweep result (repeats as their own points), in the order run."""
     return [{"step": x.get("step"), "offered_rps": x.get("offered_rps"), "achieved_rps": x.get("achieved_rps"),
-             "p99_ms": x.get("p99_ms"), "error_rate": x.get("error_rate"), "search": x.get("search") or (
-                 "repeat" if x.get("repeat") else None)}
+             "p99_ms": x.get("p99_ms"), "error_rate": x.get("error_rate"), "search": step_kind(x)}
             for x in (res or {}).get("steps") or [] if C.num(x.get("offered_rps")) is not None]
 
 

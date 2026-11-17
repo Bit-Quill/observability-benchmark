@@ -201,6 +201,32 @@ def load_projection(view, now, os_left, os_rate, ch_rows=0, ch_rate=0):
                 _count(ch_rows), _count(ch_rate))) if ch_rate else "")}
 
 
+def unit_projection(c, js, t0, now):
+    """The measured projection of a conductor run once half its units are done: (eta, basis) or None.
+
+    The time per unit is the time from `t0` to the end of the last finished step (`last_step_end`), divided by the
+    units done. Dividing the time up to NOW instead made the ETA slip while a long unit ran (with half the units done,
+    by 2 h per hour of a hold), because the running unit's elapsed time was spread over the units done. The running
+    units end at their own ETA when progress.json has one (a unit budget, or the worst case of a hold's plan), else
+    no earlier than now; the units after them take the measured time per unit."""
+    n, d = c.get("units") or 0, c.get("units_done") or 0
+    if not n or not d or d / n < 0.5:
+        return None
+    last = _ts(c.get("last_step_end"))
+    upto = min(now, last) if last and last >= t0 else now
+    per = max(0.0, upto - t0) / d
+    pg = js.get("progress") or {}
+    running = [u for u in pg.get("units_running") or [] if u]
+    ru_end = _ts(pg.get("eta_unit_at")) if running else None
+    if ru_end:
+        left = max(0, n - d - len(running))
+        t = max(now, ru_end) + per * left
+        return t, "measured: %d of %d units done, %s per unit; running %s ends %s (%s), then %d unit(s)" % (
+            d, n, _h(per), ", ".join(running), _fmt(ru_end)[0], pg.get("eta_basis") or "unit ETA", left)
+    t = max(now, upto + per * (n - d))
+    return t, "measured: %d of %d units done, %s per unit up to %s, extrapolated" % (d, n, _h(per), _fmt(upto)[0])
+
+
 def eta(view, js, now, dep_etas, measured=None, slot=None):
     """(epoch seconds or None, basis). `dep_etas` maps job id -> (eta, basis) for jobs computed earlier. `slot`
     (epoch seconds, job id): a job that waits for a free stack starts no earlier than when that job ends."""
@@ -235,12 +261,10 @@ def eta(view, js, now, dep_etas, measured=None, slot=None):
             sec = float(view.get("secondary_h") or 0.0) * 3600
             pp = max(0.0, post - sec)
             t, basis = pst + pp, "post-plan estimate from its start (%s + %s)" % (_fmt(pst)[0], _h(pp))
-            n, d = c.get("units") or 0, c.get("units_done") or 0
-            if n and d and d / n >= 0.5:
-                el = now - pst
-                proj = now + max(0.0, el / (d / n) - el)
+            pr = unit_projection(c, js, pst, now)
+            if pr:
                 # half the post-plan's units are done: the measured projection replaces the estimate
-                t, basis = proj, "post-plan measured: %d of %d units done in %s, extrapolated" % (d, n, _h(el))
+                t, basis = pr[0], "post-plan " + pr[1]
             t = max(t, now)
             return t + sec, basis + ((", + %s %s secondary" % (_h(sec), view.get("secondary_rule"))) if sec else "")
         base = start + est
@@ -256,10 +280,9 @@ def eta(view, js, now, dep_etas, measured=None, slot=None):
             else:
                 basis += "; measured projection is earlier (%s)" % measured["basis"]
         elif n and d / n >= 0.5 and "ING" not in str(c.get("current") or ""):
-            el = now - start
-            proj = now + max(0.0, el / (d / n) - el)
-            if proj > t:
-                t, basis = proj, "measured: %d of %d units done in %s, extrapolated" % (d, n, _h(el))
+            pr = unit_projection(dict(c, units=n, units_done=d), js, start, now)
+            if pr and pr[0] > t:
+                t, basis = pr
         t = max(t, now)
         return t + post, basis + post_txt
     # not running yet: after the jobs it waits for. A dependency named in start_after_terminal is met by any end of
@@ -691,6 +714,44 @@ def _quick_fields(js) -> dict:
                           "heartbeat_at": max([p["conductor"].get("heartbeat_at") or "" for p in live] or [""]) or None}}
 
 
+BAD_UNIT = ("failed", "invalid")
+
+
+def job_failures(js: dict) -> dict:
+    """The failed and invalid units of every conductor run of a job (its main plan and its post-plans), the
+    automatic resumes and the OOM kills, so a campaign-level check cannot read `failed -` while a run of the job has
+    failed units. A unit's status is its last `unit_end` event (engine `unit_ends`), else the run's state.json
+    summary (finished steps only). -> {failed_units (every run but superseded post-plans), failed_units_current
+    (the running conductor's summary, as before), run_failures [{conductor_run, role, unit, status, gates_failed,
+    at}], auto_resumes [{conductor_run, at, reason}], ooms [...]}."""
+    post = js.get("post") or {}
+    cur = js.get("conductor_run")
+    runs = []
+    if js.get("main_conductor_run") and post.get("run"):
+        runs.append((js["main_conductor_run"], "main", js.get("main_conductor")))
+    for h in js.get("post_history") or []:
+        if isinstance(h, dict) and h.get("run"):
+            runs.append((h["run"], "post (superseded)", None))
+    if cur:
+        runs.append((cur, "post" if post.get("run") == cur else "main", js.get("conductor")))
+    ends = js.get("unit_ends") or {}
+    out, seen = [], set()
+    for cr, role, summ in runs:
+        if cr in seen:
+            continue
+        seen.add(cr)
+        last = ends.get(cr) or {}
+        bad = {u: v for u, v in last.items() if isinstance(v, dict) and v.get("status") in BAD_UNIT}
+        for u in (summ or {}).get("failed_units") or []:
+            bad.setdefault(u, {"status": "failed"} if u not in last else None)
+        for u, v in sorted((u, v) for u, v in bad.items() if v):
+            out.append({"conductor_run": cr, "role": role, "unit": u, "status": v.get("status"),
+                        "gates_failed": v.get("gates_failed") or [], "at": v.get("ts")})
+    return {"failed_units": list(dict.fromkeys(x["unit"] for x in out if x["role"] != "post (superseded)")),
+            "failed_units_current": list((js.get("conductor") or {}).get("failed_units") or []),
+            "run_failures": out, "auto_resumes": list(js.get("auto_resumes") or []), "ooms": list(js.get("ooms") or [])}
+
+
 def job_eta(eng, j, js, now, etas):
     """Engine status wrapper of eta(): `etas` maps job id -> (eta, basis)."""
     return eta(job_view(j, eng.spec.doc), js, now, etas)
@@ -735,10 +796,11 @@ def build(eng):
                      "current": c.get("current"), "units_done": c.get("units_done"), "units": c.get("units"),
                      "failed_units": c.get("failed_units") or [], "halted": c.get("halted"),
                      "retries": js.get("retries", 0), "resumes": js.get("resumes", 0),
+                     **job_failures(js),
                      "eta_utc": eu, "eta_vancouver": ev, "eta_basis": basis, "guards_ok": g.get("ok"), "guard_problems": g.get("problems"),
                      "service_software": (g.get("service_software") or {}).get("CurrentVersion"),
                      "last_error": js.get("last_error"), "queued_since": js.get("queued_since"),
-                     "progress": js.get("progress"),
+                     "progress": js.get("progress"), "memory": js.get("memory"),
                      **{k: js[k] for k in ("observed_at", "units_status", "reports", "quotas", "started", "ended")
                         if k in js}})
         if j.kind == "quick":
