@@ -131,7 +131,8 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
     saturated system not saturated). The client is the limit when it was on most samples."""
     from .driver_pause import STALL_LABEL, describe
     from .stats import merge_samples
-    steps = [s for s in steps if not s.get("superseded")]        # D-108: a first attempt replaced by its rerun
+    # D-108: a first attempt replaced by its rerun; D-111: an invalid step, which the reading also leaves out
+    steps = [s for s in steps if not s.get("superseded") and not s.get("invalid")]
     base = sorted((s for s in steps if not s.get("repeat")), key=lambda s: s.get("offered_rps") or 0)
     if not base:
         return {"saturated": False, "label": "not saturated: no steps", "stop_reason": None}
@@ -257,7 +258,8 @@ def annotate(ad: str, system: str, result: dict) -> dict:
         rs = sw.get("saturation_reading_step") or ((sw.get("reading") or {}).get("best") or {}).get("step")
         sat = verdict(sw["steps"], rs, slo, me, lim)
         inh = sw.get("saturation_inherit")
-        if not sat["saturated"] and sat.get("step_above") is None and isinstance(inh, dict) and inh.get("saturated"):
+        if not sat["saturated"] and sat.get("step_above") is None and isinstance(inh, dict) and inh.get("saturated") \
+                and held_at_knee(sw, rs):
             # a hold sustained at the knee itself: the knee's own evidence (the sweep's step above it) applies
             sat = dict(inh, label=inh.get("label", "") + " (from the source sweep)", inherited=True)
         if not sat["saturated"] and sat.get("step_above") is None and isinstance(sw.get("peak"), dict):
@@ -272,6 +274,13 @@ def annotate(ad: str, system: str, result: dict) -> dict:
 
 
 HOLD_NA = "not applicable (no knee in the source sweep)"
+
+
+def held_at_knee(sw: dict, reading_step: str | None) -> bool:
+    """Whether a hold was sustained at its first level, the knee rate. A level held below an invalid one also has no
+    valid step above it, but the source sweep's evidence lies above the knee, not above the held rate (D-90)."""
+    steps = sw.get("steps") or []
+    return bool(reading_step) and bool(steps) and steps[0].get("step") == reading_step
 
 
 def hold_na(h: dict) -> bool:

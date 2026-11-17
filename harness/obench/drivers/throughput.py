@@ -287,7 +287,7 @@ def _windows(rows, step, t0_ns, win_s, nwin):
 def run_hold(ctx) -> dict:
     p = ctx.params
     be, rc = ctx.backend(), ctx.rctx()
-    holds = {}
+    holds, warn = {}, []
     hold_s, win_s = ctx.scale(p.get("hold_s", 1200)), ctx.scale(p.get("window_s", 300))
     nwin = max(1, int(math.ceil(hold_s / win_s)))
     for spec in p.get("of") or ["TC-CON-01", "TC-CON-02", "TC-CON-03", "TC-CON-04"]:
@@ -349,20 +349,20 @@ def run_hold(ctx) -> dict:
                 except Exception:  # noqa: BLE001
                     pass
         if ist and ist.get("log"):
+            tol = float(p.get("ingest_tolerance", 0.05))
             for s in attempts:
                 if s.get("t0_wall"):
-                    w = _ingest_in(ist["log"], s["t0_wall"], s["t1_wall"])
-                    s["ingest"] = w
-                    if _sender_down(ist, s["t0_wall"], s["t1_wall"]):
+                    s["ingest"], why = ingest_check(ist, s["t0_wall"], s["t1_wall"], r["ingest_rows_s"], tol)  # D-111
+                    if why:
                         s["sustained"] = False
-                        s["invalid"] = STALLED
-                    elif abs(w["rows_per_s"] - r["ingest_rows_s"]) > 0.05 * r["ingest_rows_s"] or w["errors"]:
-                        s["sustained"] = False
-                        s["invalid"] = "ingest off target"
+                        s["invalid"] = why
             ok = [s["offered_rps"] for s in attempts if s.get("sustained")]
             sustained = max(ok) if ok else None
         label = ("max sustained rate %.1f req/s (%.0f%% of the knee)" % (sustained, 100 * sustained / knee)
                  if sustained else "not sustained at >= %.0f%% of the knee" % (100 * 0.9 ** int(p.get("step_downs", 2))))
+        if ist and ist.get("error"):
+            # D-111: stream_check runs before each level only, so a second stall in the last level is caught here
+            warn.append("%s: %s" % (spec, ist["error"]))
         held = next((s["step"] for s in attempts if s.get("sustained")), None)
         holds[spec] = {"mix": mix, "slo_p99_ms": slo, "max_error_rate": max_err, "knee_rps": knee, "steps": attempts,
                        "knee_target": kt,
@@ -374,8 +374,8 @@ def run_hold(ctx) -> dict:
     # hold's read level and the levels below it by rate, as a sweep's steps are judged up to its knee: a level
     # above the sustained one overloads the system by design, and its errors and queueing are part of the reading
     order, reading = _flat({k: dict(v, step_order=_order(v["steps"])) for k, v in holds.items() if v.get("steps")})
-    return {"status": "ok", "holds": holds, "step_order": order, "reading": reading,
-            "lateness_limit_ms": float(p.get("lateness_ms", 5))}
+    return {"status": "error" if warn else "ok", "error": "; ".join(warn) or None, "holds": holds,
+            "step_order": order, "reading": reading, "lateness_limit_ms": float(p.get("lateness_ms", 5))}
 
 
 # ------------------------------------------------------------------------------------------------ TC-PEAK-01
