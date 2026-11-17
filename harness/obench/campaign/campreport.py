@@ -171,7 +171,7 @@ def due(eng) -> str | None:
         return None
     if sig:
         return "requested (%s)" % sig[-1]
-    if not rp:
+    if not rp.get("state"):
         return "every job has ended"
     if rp.get("built_from") != built_from(eng):
         return "the job set changed since the last build"
