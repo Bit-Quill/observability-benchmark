@@ -309,7 +309,8 @@ local copy on the controller (`/opt/obench-campaign/mirror/<stack-run>/`).
   --repro-post RUN] --name <campaign>` from the engine's code tree and installs the result as
   `<home>/www/reports/<dir>/`; Mission Control and the hub list it as the campaign's merged report. `<dir>` is
   `<campaign>` or, when a job did not end done or a run has failed units, `<campaign>-partial`. The synced folders are
-  deleted afterwards (they stay in S3); when the disk is short of their size it syncs only the files the report reads.
+  deleted afterwards (they stay in S3); when the free disk is short of their size plus 10 GB it syncs only the files
+  the report reads (a few GB per tier S campaign instead of tens).
   Progress and the outcome are in `campaign_report` of `<home>/state/campaign-state.json` (state, step, error, dir,
   sync mode, the job set it was built from) and in the events `report_started`, `report_ready`, `report_failed` (an
   alert). The budget is `report.budget_s` in the spec or `report_budget_s` in the bindings (default 3600 s; a tier S
