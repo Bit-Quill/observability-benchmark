@@ -526,9 +526,12 @@ def test_report_merge_and_campaign_page(tmp_path):
              "per_query": {"Q7": {"ratio": 0.8}, "Q11": {"ratio": 1.0}},
              "ingest": {"os": {"rows_per_s": 120.0}, "ch": {"rows_per_s": 380.0}}}]
     mg = merge(runs)
-    assert list(mg["categories"]) == ["lvl2", "sre"]                  # report order: levels, then use cases
-    assert abs(mg["categories"]["sre"]["geomean"] - (0.5 * 0.8) ** 0.5) < 1e-9
-    assert abs(mg["categories"]["sre"]["spread"] - 1.6) < 1e-9 and mg["categories"]["lvl2"]["spread"] == 1.0
+    # D-114: categories over the common query set (Q7), from the catalog, in report order (levels, then use cases)
+    from obench.report import categories as CATS
+    assert list(mg["categories"]) == CATS.ordered(CATS.of("Q7")) and mg["common"]["ids"] == ["Q7"]
+    for v in mg["categories"].values():
+        assert abs(v["geomean"] - (0.5 * 0.8) ** 0.5) < 1e-9 and abs(v["spread"] - 1.6) < 1e-9
+    assert mg["categories"]["lvl2"]["per_stack_own"] == [2.0, 2.0]     # each round's own-set figure, not merged
     assert mg["queries"]["Q11"]["n"] == 1 and mg["queries"]["Q11"]["spread"] is None
     assert abs(mg["ingest"]["ratio_os_over_ch"] - 110.0 / 390.0) < 1e-9
     # end to end on two fake one-round runs and a fake rehearsal

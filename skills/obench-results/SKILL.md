@@ -90,7 +90,8 @@ python -m obench.cli report --campaign runs/<round-1-run> runs/<round-2-run> run
     --repro-post runs/<repro-post-plan>] --out merged/ [--rehearsal runs/<run>]
 ```
 
-It gives the ratio per stack, the geometric mean across stacks and the between-stack spread; superseded attempts
+It gives the ratio per stack, the geometric mean across stacks and the between-stack spread, over the queries
+every round kept (D-114); the reproduction round (P4) is shown apart against the rounds' CIs; superseded attempts
 stay labelled and only current attempts are scored. Quick mode merges one report per tier by itself.
 
 ## 5. Tear down and verify

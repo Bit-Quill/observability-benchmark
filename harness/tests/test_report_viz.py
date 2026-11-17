@@ -201,11 +201,13 @@ def test_every_chart_point_equals_the_table_data_and_the_source(tmp_path):
         for i, x in enumerate(v["per_stack"]):
             assert m["ratio/%s/r%d" % (q, i + 1)][0] == r4(x)
         assert m["ratio/%s/merged" % q][0] == r4(v["geomean"])
-    assert list(mg["categories"]) == ["lvl5", "dash"]
+    # D-114: the categories of the common query set (catalog), each round's value over that set
+    from obench.report import categories as CATS
+    assert list(mg["categories"]) == CATS.ordered(CATS.scores(lambda q: q, mg["common"]["ids"]))
     for su, v in mg["categories"].items():
         assert m["cat/%s/merged" % su][0] == r4(v["geomean"])
-        for i, run in enumerate(doc["runs"]):
-            assert m["cat/%s/r%d" % (su, i + 1)][0] == r4(run["categories"][su]["geomean"])
+        for i, x in enumerate(v["per_stack"]):
+            assert m["cat/%s/r%d" % (su, i + 1)][0] == r4(x)
     assert m["cat/all/merged"][0] == r4(mg["overall"]["geomean"])
     # cost = the cost table
     for r, c in doc["tests"]["cost"].items():

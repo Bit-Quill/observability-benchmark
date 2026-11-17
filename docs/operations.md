@@ -336,8 +336,9 @@ local copy on the controller (`/opt/obench-campaign/mirror/<stack-run>/`).
       --repro-post runs/<repro post-plan>] --out merged/ [--rehearsal runs/<run>]
   ```
 
-  The merged report gives the ratio per stack, the geometric mean across stacks and the between-stack spread, with a
-  rehearsal shown apart (D-52). Superseded attempts stay in the run folders and are labelled; only current attempts
+  The merged report gives the ratio per stack, the geometric mean across stacks and the between-stack spread, over
+  the queries every round kept (D-114, each round's own-set figure beside it), with a rehearsal shown apart (D-52)
+  and the reproduction round (P4) shown apart against the rounds' CIs. Superseded attempts stay in the run folders and are labelled; only current attempts
   are scored.
 - Quick mode: the engine merges one report per tier itself.
 
