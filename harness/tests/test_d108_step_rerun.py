@@ -249,6 +249,42 @@ def test_a_rerun_that_meets_the_target_becomes_the_knee_with_its_repeats():
     assert sat["saturated"] and sat["step_above"] == "12%"
 
 
+def _ramp_rec(**kw):
+    """The sweep's ramp record after it stopped at the top step as a client limit."""
+    return dict({"extra_steps": [], "factor": 1.5, "max_steps": 12, "max_s": 5400.0, "max_rps": 7200.0,
+                 "stop": "client limit", "at": "10%", "lag_p99_ms": 37.0, "extra_s": 0.0}, **kw)
+
+
+def test_a_rerun_that_becomes_the_knee_at_the_top_resumes_the_ramp():
+    steps, order = _steps(lag_above=37.0), ["9%", "10%"]           # no step above 10%
+    good, sat_ = dict(_rec(500.0, 0.3), achieved_rps=165.0), _rec(2100.0, 0.4)
+    ctx, run, calls = _runner([_rec(500.0, 0.3)] * 3 + [good, sat_, good, good])
+    rp = _ramp_rec()
+    rr = rerun_above(ctx, {"knee_repeats": 3}, steps, order, run, SLO, ERR,
+                     repeat_step=lambda rate, name, k: run(rate, name), ramp_rec=rp)
+    assert [c[0] for c in calls] == ["10%-rerun"] * 3 + ["x1", "x2", "x1", "x1"]
+    assert [c[1] for c in calls[3:5]] == [165.0, 247.5] and order == ["9%", "10%", "10%-rerun", "x1", "x2"]
+    assert rp["stop"] == "saturated" and rp["saturated_at"] == "x2" and "at" not in rp
+    assert rp["resumed_after"] == ["10%-rerun"] and [x["step"] for x in rp["extra_steps"]] == ["x1", "x2"]
+    assert rp["extra_s"] == 480.0 and rp["repeats_extra_s"] == 480.0 and len(rr) == 1
+    assert knee_reading(steps, SLO, ERR, LAT)["best"]["step"] == "x1"
+    sat = saturation.verdict(steps, "x1", SLO, ERR, LAT)
+    assert sat["saturated"] and sat["step_above"] == "x2"
+    assert not d77_failures("sweep", dict(_sweep(steps), saturation=sat))
+
+
+def test_a_top_rerun_without_ramp_left_fails_as_before():
+    for rp in (_ramp_rec(extra_steps=[{"step": "x%d" % k} for k in range(1, 13)]), _ramp_rec(extra_s=5400.0), None):
+        steps, order = _steps(lag_above=37.0), ["9%", "10%"]
+        ctx, run, calls = _runner([_rec(500.0, 0.3)] * 3)
+        rerun_above(ctx, {"knee_repeats": 3}, steps, order, run, SLO, ERR,
+                    repeat_step=lambda rate, name, k: run(rate, name), ramp_rec=rp)
+        assert len(calls) == 3 and knee_reading(steps, SLO, ERR, LAT)["best"]["step"] == "10%-rerun"
+        sat = saturation.verdict(steps, "10%-rerun", SLO, ERR, LAT)
+        assert d77_failures("sweep", dict(_sweep(steps), saturation=sat))
+    assert rp is None and rerun_above(ctx, {"knee_repeats": 3}, steps, order, run, SLO, ERR) == []
+
+
 def test_g06_does_not_judge_the_replaced_attempt():
     steps = _steps(lag_above=37.0, p99_above=500.0)
     steps[1].update(superseded=True, attempt=1, rerun_by="10%-rerun")
@@ -334,3 +370,55 @@ def test_rederive_judges_an_archived_rerun_from_the_rerun(tmp_path):
     rec = rederive_d77.rederive([str(run)])["units"]["fs-t0-r1/r1-TC-CON-01-ch"]
     assert rec["status"] == "done" and rec["step_above"] == "10%-rerun" and rec["label"].startswith("saturated")
     assert rec["rules"] == ["D-108"] and any("run again as 10%-rerun" in n for n in rec["notes"])
+
+
+# ------------------------------------------------------------------------------------------------ wiring
+def test_the_merge_names_the_process_of_every_record(tmp_path, monkeypatch):
+    # D-108: the merge names the driver process of every record; the worker files carry none
+    from obench.drivers import olproc
+    from obench.drivers.common import Item
+    from obench.rundir import Requests
+
+    class _Popen:
+        def __init__(self, args, **kw):
+            spec = json.load(open(args[-2]))
+            mono = 10 * S
+            rows = [{"step": it[5], "purpose": it[3], "stream": "mix", "status": "ok", "qid": it[1],
+                     "query_id": "%s:%s:%s" % (it[1], it[3], it[4]), "t_sched_ns": mono + int(it[0] * S),
+                     "t_start_ns": mono + int(it[0] * S) + 1000, "t_end_ns": mono + int(it[0] * S) + 20 * MS}
+                    for it in spec["items"]]
+            pq.write_table(pa.Table.from_pylist(rows), args[-1] + ".parquet")
+            with open(args[-1], "w") as f:
+                json.dump({"proc": spec["proc"], "mono_minus_wall_ns": 0, "max_inflight": 2, "inflight_cap": 8,
+                           "sched_lag_ms": [0.1] * len(rows)}, f)
+
+        def wait(self, timeout=None):
+            return 0
+
+    monkeypatch.setattr(olproc.subprocess, "Popen", _Popen)
+    ctx = SimpleNamespace(clock=SimpleNamespace(virtual=False), ad=str(tmp_path), env={"_local_client": "cli-a"},
+                          params={"start_margin_s": 0}, unit="u", rq=Requests("cli-a"), live=None)
+    items = [Item(t=i * 0.1, qid="Q1", lit={}, purpose="sweep", i=i, step="10%") for i in range(9)]
+    info = olproc.run_open_loop_mp(ctx, SimpleNamespace(system="ch", lang="sql"), items, 30.0, 24, 1.0, 3)
+    assert info["procs"] == 3 and len(ctx.rq.rows) == 9
+    assert sorted((int(r["query_id"].split(":")[2]), r["proc"]) for r in ctx.rq.rows) == [(i, i % 3) for i in range(9)]
+
+
+def test_a_step_records_its_stall_check_and_stall(monkeypatch):
+    # D-108: _one_step runs the per-process stall check on the step's own records
+    from obench.drivers import load, olproc
+    rows = _proc_rows("10%", 100.0, 60, stall=(1, 30.0, 1.2))
+    items = [SimpleNamespace(t=r["t_sched_ns"] / S) for r in rows]
+
+    def fake_mp(ctx, be, items_, timeout_s, workers, duration_s, procs):
+        ctx.rq.rows.extend(rows)
+        return {"max_inflight": 4, "inflight_cap": 512, "procs": 2, "procs_at_cap": 0, "sched_lag_ms": [0.2]}
+
+    monkeypatch.setattr(olproc, "run_open_loop_mp", fake_mp)
+    monkeypatch.setattr(load, "poisson_items", lambda *a, **k: sorted(items, key=lambda it: it.t))
+    clock = SimpleNamespace(now_ns=lambda: 0, wall_s=lambda: 0.0)
+    ctx = SimpleNamespace(scale=lambda x: x, seed=lambda *a: 0, rq=SimpleNamespace(rows=[]), clock=clock, live=None)
+    s = load._one_step(ctx, None, {"Q1": 1.0}, 200.0, {"warmup_s": 5, "measure_s": 60, "drain": False,
+                                                      "procs": 2}, None, "10%")
+    assert s["stall_check"] == "per process (D-108)"
+    assert s["driver_stall"]["rule"] == "D-108" and s["driver_stall"]["processes"] == ["cli-b/p1"]
