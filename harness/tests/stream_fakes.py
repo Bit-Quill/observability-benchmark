@@ -6,6 +6,7 @@ env `fake_hang` maps a sender slot ("0", "1", ...) to how it misbehaves:
   send_always  every bulk never answers, also after the restart
   main_always  the send loop blocks before its first bulk and ignores the stop
   slow_first   the first bulk of the process answers after 3 s
+  hang_8       the first 8 bulks answer after 2 s, enough to fill a pool of 2 x 4 threads
 """
 from __future__ import annotations
 
@@ -35,6 +36,12 @@ class FakeSender(Stream):
         if m == "slow_first" and not getattr(self, "_slowed", False):
             self._slowed = True
             time.sleep(3.0)
+        if m == "hang_8":
+            with self._lock:
+                self._sends = getattr(self, "_sends", 0) + 1
+                n = self._sends
+            if n <= 8:
+                time.sleep(2.0)
         time.sleep(0.01)
         with self._lock:
             self.stats["batch_ms"].append(10.0)
