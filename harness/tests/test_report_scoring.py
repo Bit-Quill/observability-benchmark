@@ -109,3 +109,33 @@ def test_a_sweep_where_no_step_met_the_target_shows_no_step_met(base_run, tmp_pa
     assert rj["sweeps"]["TC-CON-01"]["os"] is None
     assert "TC-CON-01 max rate at SLO (req/s): OS-OPT no step met, CH" in summary
     assert "OS-OPT no step met, CH" in html and "<td>no step met</td>" in html      # sweep card, knee table
+
+
+def test_summary_lists_every_query_the_gates_left_out(tmp_path):
+    """The summary's exclusions come from the answer gate itself, not from the queries with hot samples: a query that
+    failed to run on one system has none and was left out of the line, and a G-20 exclusion was listed under the
+    answer gate."""
+    root = tmp_path / "runs"
+    assert cli.main(["run", "--plan", QUICK, "--tier", "XS", "--round-index", "1", "--only",
+                     "TC-VAL-01,TC-VAL-02,TC-SER-01", "--env", "fake", "--runs", str(root), "--run-id", "v"]) == 0
+    run = root / "v"
+    shutil.rmtree(run / "report", ignore_errors=True)
+    v1 = run / "r1-TC-VAL-01-both" / "a1" / "validation.json"
+    v2 = run / "r1-TC-VAL-02-both" / "a1" / "validation.json"
+    doc = _read(v1)
+    qs = [q for q in catalog.load().ids() if doc["summary"].get(q, {}).get("scored")]
+    mismatch, failed, empty = qs[0], qs[1], qs[2]
+    doc["summary"][mismatch].update(outcome="mismatch", scored=False)
+    doc["summary"][failed].update(outcome="error", scored=False)
+    _write(v1, doc)
+    res_p = run / "r1-TC-SER-01-os" / "a1" / "result.json"         # no hot samples: it failed on OS-OPT
+    res = _read(res_p)
+    res["queries"].pop(failed)
+    _write(res_p, res)
+    doc = _read(v2)
+    doc["summary"][empty]["g20"] = "fail"
+    _write(v2, doc)
+    _, summary, _ = _report(run)
+    assert "- Excluded by the answer gate: %s, %s\n" % (mismatch, failed) in summary
+    assert "- Not scored, answers empty on both systems (G-20): %s\n" % empty in summary
+
