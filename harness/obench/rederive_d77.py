@@ -117,7 +117,8 @@ def _judge(test_type, res, system, sources, ad=None):
                 notes.append("%s: step %s was run again as %s (D-108: %s); judged from the rerun" % (
                     name or "sweep", x["rerun_of"], x["step"], x.get("rerun_reason")))
         inh = sw.get("saturation_inherit")
-        if not sat["saturated"] and sat.get("step_above") is None and isinstance(inh, dict) and inh.get("saturated"):
+        if not sat["saturated"] and sat.get("step_above") is None and isinstance(inh, dict) and inh.get("saturated") \
+                and saturation.held_at_knee(sw, rs):
             sat = dict(inh, label=inh.get("label", "") + " (from the source sweep)", inherited=True)
         if not sat["saturated"] and sat.get("step_above") is None and isinstance(sw.get("peak"), dict):
             sat = saturation.peak_verdict(sw, rs, lim) or sat
