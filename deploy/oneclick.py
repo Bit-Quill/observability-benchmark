@@ -1,14 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 """One-command campaign environment: `deploy/up.sh` and `deploy/down.sh` call this module.
 
-up:   preflight (identity, region, AZ ID, subnet, vCPU quota) -> base stack (data bucket + controller Elastic IP)
+up:   preflight (identity, region, AZ ID, subnet, vCPU, EIP quotas) -> base stack (data bucket + controller Elastic IP)
       -> bindings file (written to the operator's state directory, never to the repository) -> controller role,
       security group, key and instance (obench.campaign.provision) -> code, bindings and bootstrap on the controller
       -> dataset copy with the per-file manifest check (obench.campaign.dscopy, run on the controller) -> Mission
       Control (deploy/mc-up.sh, gate checks before any upload) -> engine started from the campaign spec in the
-      repository -> URL and the password command printed.
-down: engine and publisher stopped -> every stack the engine deployed torn down and verified -> Mission Control,
-      controller, base stack removed -> verify-empty: every resource named for the campaign must answer not-found.
+      repository -> URL and the password command printed. Mission Control is the account's hub by default (D-109,
+      deploy/mc-hub.sh attach: created when missing, the controller's address added to its allowlist, the hub
+      publisher installed, `commands_s3` for the hub in the bindings when --controls true); --mc own deploys a
+      stack for this deployment alone, as before.
+down: engine stopped -> every stack the engine deployed torn down and verified -> the hub's final publish (every
+      campaign ended, its documents kept in the hub, frozen), its publisher stopped and the controller's allowlist
+      entry removed (deploy/mc-hub.sh detach), or a per-deployment Mission Control stack deleted -> controller, base
+      stack removed -> verify-empty: every resource named for the campaign must answer not-found. The hub itself is
+      never deleted here.
 Both are idempotent: a rerun continues from what exists.
 """
 from __future__ import annotations
@@ -32,8 +38,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "harness"))
 from obench.campaign import provision  # noqa: E402
+from obench.mc.publish import DEPLOYMENT as HUB_DEPLOYMENT, campaign_key  # noqa: E402
 
 HOME = "/opt/obench-campaign"
+HUB = "obench-mc-hub"             # the account's Mission Control stack (D-109); deploy/down.sh never deletes it
 
 
 def log(m):
@@ -76,6 +84,30 @@ def vcpu_check(topo: dict, stacks: int, quota: float, used: int, instances: int,
         "--service-code ec2 --quota-code %s --desired-value %d, and wait until it is applied" % (
             need, keep_free, free, VCPU_QUOTA, used + need + keep_free, VCPU_QUOTA, used + need + keep_free))
     return {"ok": ok, "need": need, "free": free, "per_stack": per_stack, "lines": lines, "error": err}
+
+
+EIP_QUOTA = "L-0263D0A3"           # EC2-VPC Elastic IPs (per region)
+
+
+def eip_check(quota: float, allocated: int, wanted: list, existing: set) -> dict:
+    """The preflight's Elastic IP arithmetic: need = the addresses `up` allocates that do not exist yet (`wanted`:
+    [(what, Name tag)]; an address with that Name tag in `existing` is reused, as a rerun of `up` does), free = the
+    account's quota minus every address allocated in the region, those of unrelated work included.
+    -> {ok, need, free, lines, error}."""
+    new = [(w, n) for w, n in wanted if n not in existing]
+    need = len(new)
+    free = int(quota) - allocated
+    lines = ["Elastic IPs need %d = %s" % (need, " + ".join("%s 1" % w for w, _ in new) or "none new") +
+             ("; reused: %s" % ", ".join(w for w, n in wanted if n in existing) if need < len(wanted) else ""),
+             "Elastic IPs free %d = quota %s %d - %d allocated in the region" % (free, EIP_QUOTA, int(quota),
+                                                                               allocated)]
+    ok = free >= need
+    err = None if ok else (
+        "not enough Elastic IPs: need %d, have %d. Release unused addresses or request an increase of quota %s "
+        "(EC2-VPC Elastic IPs) to at least %d, e.g. aws service-quotas request-service-quota-increase "
+        "--service-code ec2 --quota-code %s --desired-value %d, and wait until it is applied" % (
+            need, free, EIP_QUOTA, allocated + need, EIP_QUOTA, allocated + need))
+    return {"ok": ok, "need": need, "free": free, "lines": lines, "error": err}
 
 
 def spec_stacks(spec) -> list:
@@ -147,7 +179,29 @@ class Env:
             log("preflight: " + line)
         if not v["ok"]:
             raise SystemExit(v["error"])
+        self.eip_preflight(ec2)
         return subnet
+
+    def eip_wanted(self) -> list:
+        """The Elastic IPs `up` allocates, [(what, Name tag)]: the controller's (base stack) and, when the dashboard
+        app is built here, the temporary build host's (infra/mission-control/builder.sh), which is allocated while
+        the controller's is held. Benchmark stacks allocate none."""
+        out = [("controller", "obench-%s-ctl" % self.cid)]
+        builds = not self.a.app and (self.a.mc != "hub" or not self.stack_exists(HUB))
+        if builds:
+            out.append(("dashboard build host", "obench-%s-mcbuild" % self.cid))
+        return out
+
+    def eip_preflight(self, ec2) -> dict:
+        q = self.sess.client("service-quotas").get_service_quota(ServiceCode="ec2", QuotaCode=EIP_QUOTA)
+        addrs = ec2.describe_addresses()["Addresses"]
+        names = {t["Value"] for a in addrs for t in a.get("Tags") or [] if t.get("Key") == "Name"}
+        v = eip_check(q["Quota"]["Value"], len(addrs), self.eip_wanted(), names)
+        for line in v["lines"]:
+            log("preflight: " + line)
+        if not v["ok"]:
+            raise SystemExit(v["error"])
+        return v
 
     # ------------------------------------------------------------ CloudFormation helpers
     def stack_outputs(self, name):
@@ -205,7 +259,47 @@ class Env:
             "accounts": {"a": {"account_id": self.account, "profile": None, "bucket": base["DataBucket"],
                                "data_bucket": base["DataBucket"], "subnet": subnet, "reserve_vcpu": 4}},
             "stacks": {s: {"run_id": "%s%s" % (self.cid, s.lower()), "prefer": ["a"]} for s in self.stack_names()},
+            **self.mc_bindings(),
         }
+
+    def mc_bindings(self) -> dict:
+        """The Mission Control part of the bindings: `mc_hub` when the deployment feeds the hub, and with --controls
+        true `commands_s3`, the prefix the dashboard's commands for the engine's campaign are queued under (the
+        engine reads S3 commands only when its bindings name it)."""
+        name = yaml.safe_load(open(ROOT / self.a.spec))["name"]
+        out = {"mc_hub": self.a.mc == "hub"}
+        if self.a.controls == "true":
+            if self.a.mc == "hub":
+                out["commands_s3"] = "s3://%s-%s/commands/%s/" % (HUB, self.account, campaign_key(self.cid, name))
+            else:
+                out["commands_s3"] = "s3://obench-mc-%s-%s/commands/%s/" % (self.cid, self.account, name)
+        return out
+
+    def stack_exists(self, name) -> bool:
+        cf = self.sess.client("cloudformation")
+        try:
+            cf.describe_stacks(StackName=name)
+            return True
+        except cf.exceptions.ClientError as e:
+            if "does not exist" in str(e):
+                return False
+            raise
+
+    def hub_preflight(self):
+        """Refuse a deployment id whose ended runs the hub keeps (its index file is final): their documents would be
+        replaced. mc-hub.sh forget removes them."""
+        if self.a.mc != "hub" or not self.stack_exists(HUB):
+            return
+        s3 = self.sess.client("s3")
+        try:
+            d = json.loads(s3.get_object(Bucket="%s-%s" % (HUB, self.account),
+                                         Key="data/index/%s.json" % self.cid)["Body"].read())
+        except s3.exceptions.NoSuchKey:
+            return
+        if d.get("final"):
+            raise SystemExit("the Mission Control hub keeps ended runs of a deployment named %s: choose another "
+                             "--campaign-id, or remove them with deploy/mc-hub.sh forget --deployment %s --confirm %s"
+                             % (self.cid, self.cid, self.cid))
 
     def stack_names(self):
         return spec_stacks(yaml.safe_load(open(ROOT / self.a.spec)))
@@ -219,6 +313,7 @@ class Env:
                 raise SystemExit("refusing SSH CIDR %s (IPv4 /24 or narrower)" % c)
             cidrs.append(str(n))
         subnet = self.preflight(spec.get("topology", "headline"))
+        self.hub_preflight()
         log("[1/7] base stack (data bucket, controller address)")
         base = self.deploy_stack("obench-%s-base" % self.cid, ROOT / "infra" / "campaign" / "base.yaml",
                                  {"CampaignId": self.cid, "Ttl": self.a.ttl})
@@ -263,8 +358,60 @@ class Env:
                          "--pinned %s > %s/logs/dscopy-%s.log 2>&1; rc=$?; tail -3 %s/logs/dscopy-%s.log; exit $rc" % (
                              HOME, HOME, shlex.quote(src), base["DataBucket"], smp["prefix"].strip("/"),
                              smp["manifest_sha256"], HOME, name, HOME, name))
-        log("[5/7] Mission Control")
-        app = self.a.app or self.build_app(subnet, cidrs, ip, out["instance"])
+        log("[5/7] Mission Control (%s)" % ("the account's hub %s" % HUB if self.a.mc == "hub" else "own stack"))
+        if self.a.mc == "hub":
+            url = self.mc_hub_attach(subnet, cidrs, ip, out["instance"])
+        else:
+            url = self.mc_own(subnet, cidrs, ip, out["instance"])
+        if self.a.no_start:
+            log("[6/7] engine not started (--no-start)")
+        else:
+            log("[6/7] start the campaign engine (%s)" % self.a.spec)
+            self.ssh(ip, "sudo systemctl enable --now obench-campaign.service && sleep 20 && systemctl is-active "
+                         "obench-campaign.service")
+        mco = self.stack_outputs(HUB if self.a.mc == "hub" else "obench-mc-%s" % self.cid)
+        log("[7/7] UP=ok")
+        print("Dashboard: %s (user %s)" % (url, mco["User"]))
+        print("Password: run %s%s" % (mco["PasswordCommand"], (" --profile " + self.a.profile) if self.a.profile else ""))
+        print("Engine status without the dashboard: ssh -i %s ubuntu@%s cat %s/www/campaign-status.json" % (self.key, ip, HOME))
+
+    def mc_hub_attach(self, subnet, cidrs, ip, instance) -> str:
+        """deploy/mc-hub.sh attach: the hub is created when missing (with the app, built here unless --app), else
+        its own app is reused. Returns the dashboard URL with this deployment's campaign selected."""
+        exists = self.stack_exists(HUB)
+        app = self.a.app or (None if exists else self.build_app(subnet, cidrs, ip, instance))
+        cmd = ["bash", str(ROOT / "deploy" / "mc-hub.sh"), "attach", "--deployment", self.cid,
+               "--ssh-key", str(self.key), "--ssh-host", "ubuntu@" + ip, "--known-hosts", str(self.state / "known_hosts"),
+               "--bindings-remote", HOME + "/bindings.yaml", "--python-remote", HOME + "/venv/bin/python",
+               "--region", self.region]
+        if app:
+            cmd += ["--app", app]
+        if not exists:
+            cmd += ["--controls", self.a.controls]
+        for c in self.a.allow_cidr:
+            cmd += ["--allow-cidr", c]
+        if not self.a.allow_cidr:
+            log("note: no --allow-cidr: this deployment adds only its controller to the hub's allowlist, so unless the "
+                "hub already lists your address the dashboard is reachable only from the attached controllers; add "
+                "yours with deploy/mc-hub.sh allow --add <your /32> --ssh-key %s --ssh-host ubuntu@%s --known-hosts %s"
+                " --region %s%s" % (self.key, ip, self.state / "known_hosts", self.region,
+                                    (" --profile " + self.a.profile) if self.a.profile else ""))
+        if self.a.profile:
+            cmd += ["--profile", self.a.profile]
+        run(cmd)
+        if exists and self.a.controls == "true":
+            p = {x["ParameterKey"]: x.get("ParameterValue") for x in self.sess.client("cloudformation").describe_stacks(
+                StackName=HUB)["Stacks"][0].get("Parameters", [])}
+            if p.get("ControlsEnabled") != "true":
+                log("WARNING: the hub's run controls are off (ControlsEnabled=false): this engine reads the hub's "
+                    "commands, but the dashboard refuses them until the hub is updated with deploy/mc-hub.sh attach "
+                    "--controls true")
+        name = yaml.safe_load(open(ROOT / self.a.spec))["name"]
+        return self.stack_outputs(HUB)["Url"] + "#c=" + campaign_key(self.cid, name)
+
+    def mc_own(self, subnet, cidrs, ip, instance) -> str:
+        """A Mission Control stack for this deployment alone (--mc own)."""
+        app = self.a.app or self.build_app(subnet, cidrs, ip, instance)
         allow = sorted(set([ip + "/32"] + list(self.a.allow_cidr)))
         mc = ["bash", str(ROOT / "deploy" / "mc-up.sh"), "--campaign-id", self.cid, "--ttl", self.a.ttl, "--app", app,
               "--ssh-key", str(self.key), "--ssh-host", "ubuntu@" + ip, "--known-hosts", str(self.state / "known_hosts"),
@@ -275,17 +422,7 @@ class Env:
         if self.a.profile:
             mc += ["--profile", self.a.profile]
         run(mc)
-        if self.a.no_start:
-            log("[6/7] engine not started (--no-start)")
-        else:
-            log("[6/7] start the campaign engine (%s)" % self.a.spec)
-            self.ssh(ip, "sudo systemctl enable --now obench-campaign.service && sleep 20 && systemctl is-active "
-                         "obench-campaign.service")
-        mco = self.stack_outputs("obench-mc-%s" % self.cid)
-        log("[7/7] UP=ok")
-        print("Dashboard: %s (user %s)" % (mco["Url"], mco["User"]))
-        print("Password: run %s%s" % (mco["PasswordCommand"], (" --profile " + self.a.profile) if self.a.profile else ""))
-        print("Engine status without the dashboard: ssh -i %s ubuntu@%s cat %s/www/campaign-status.json" % (self.key, ip, HOME))
+        return self.stack_outputs("obench-mc-%s" % self.cid)["Url"]
 
     def build_app(self, subnet, cidrs, ctl_ip, ctl_instance):
         """Build the app on a temporary build host, reached through the controller (same VPC): a new host's public
@@ -342,19 +479,82 @@ class Env:
         cf.delete_stack(StackName=name)
         cf.get_waiter("stack_delete_complete").wait(StackName=name, WaiterConfig={"Delay": 15, "MaxAttempts": 120})
 
+    def hub_object(self, key):
+        """The body of an object in the hub bucket, or None when it does not exist."""
+        try:
+            return self.sess.client("s3").get_object(Bucket="%s-%s" % (HUB, self.account), Key=key)["Body"].read()
+        except Exception as e:  # noqa: BLE001  only not-found means absent; any other error is raised
+            if ((getattr(e, "response", None) or {}).get("Error") or {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
+                return None
+            raise
+
+    def hub_attached(self, b, ip) -> bool:
+        """Whether `down` detaches this deployment from the hub (deploy/mc-hub.sh detach): the hub stack exists and
+        this deployment was attached to it, i.e. the hub's kept allowlist (admin/allowlist.txt) has its controller's
+        entry, or the hub has a live (not final) index file for it (written by the publisher that attach or backfill
+        installed, also for a controller made before the hub). `mc_hub` in the bindings is written in the first step
+        of `up`, before the hub is created or the controller attached, so it proves neither; it only decides whether
+        a skipped detach is logged."""
+        why = None
+        if not self.stack_exists(HUB):
+            why = "the hub %s does not exist" % HUB
+        else:
+            try:
+                lst = self.hub_object("admin/allowlist.txt")
+                idx = self.hub_object("data/index/%s.json" % self.cid)
+            except Exception as e:  # noqa: BLE001  cannot tell: detach decides (and reports) when the bindings name the hub
+                log("WARNING: cannot read the hub bucket (%s: %s)" % (type(e).__name__, str(e)[:200]))
+                return bool((b or {}).get("mc_hub"))
+            for line in (lst or b"").decode().splitlines():
+                body, _, note = line.partition("#")
+                w = note.split()
+                if w[:1] == ["controller"] and (w[1:2] == [self.cid] or (ip and body.strip() == ip + "/32"
+                                                                          and len(w) == 1)):
+                    return True
+            if idx is not None and not json.loads(idx).get("final"):
+                return True
+            why = "the hub has no allowlist entry for this controller and no live index file for %s" % self.cid
+        if (b or {}).get("mc_hub"):
+            log("Mission Control: nothing to detach (%s): this deployment was never attached, or the hub was removed"
+                % why)
+        return False
+
+    def mc_hub_detach(self, ip, reachable):
+        """deploy/mc-hub.sh detach: the final publish (every campaign ended, frozen in the hub), the hub publisher
+        stopped, the controller's allowlist entry removed and the denial proven from it. The hub stays."""
+        if not (ip and reachable and self.key.exists()):
+            log("WARNING: the controller is not reachable: no final publish into the hub (its campaigns show as stale), "
+                "and its allowlist entry %s/32 stays until removed with deploy/mc-hub.sh allow --remove %s/32 "
+                "--ssh-host <another attached controller> ..." % (ip or "-", ip or "-"))
+            return
+        cmd = ["bash", str(ROOT / "deploy" / "mc-hub.sh"), "detach", "--deployment", self.cid,
+               "--ssh-key", str(self.key), "--ssh-host", "ubuntu@" + ip, "--known-hosts", str(self.state / "known_hosts"),
+               "--bindings-remote", HOME + "/bindings.yaml", "--python-remote", HOME + "/venv/bin/python",
+               "--region", self.region] + (["--profile", self.a.profile] if self.a.profile else [])
+        try:
+            run(cmd)
+        except subprocess.CalledProcessError:
+            raise SystemExit("detaching from the Mission Control hub failed; the controller is kept so it can be "
+                             "retried (deploy/down.sh again continues from here)")
+
     def down(self):
         b = yaml.safe_load(open(self.bpath)) if self.bpath.exists() else None
+        reachable = False
         ip = None
         try:
             ip = self.stack_outputs("obench-%s-base" % self.cid)["ControllerIp"]
         except Exception:  # noqa: BLE001
             pass
+        hub = self.hub_attached(b, ip)
         if ip and self.key.exists():
-            log("[1/5] stop the engine and the publisher; tear down every stack the engine deployed")
+            log("[1/5] stop the engine%s; tear down every stack the engine deployed"
+                % ("" if hub else " and the publisher"))
             r = self.ssh(ip, "true", check=False, timeout=60)
-            if r.returncode == 0:
-                self.ssh(ip, "sudo systemctl disable --now obench-campaign.service obench-mc-publisher.service "
-                             "obench-campaign-page.service 2>/dev/null; true")
+            reachable = r.returncode == 0
+            if reachable:
+                # a hub publisher keeps publishing during the teardown; its final publish follows in step 2
+                self.ssh(ip, "sudo systemctl disable --now obench-campaign.service %sobench-campaign-page.service "
+                             "2>/dev/null; true" % ("" if hub else "obench-mc-publisher.service "))
                 rc = self.ssh(ip, "cd %s/src/harness && rc=0; for e in %s/stacks/*/env.json; do [ -f \"$e\" ] || continue; "
                                   "r=$(basename $(dirname $e)); %s/venv/bin/python -m obench.env teardown --env $e --force --confirm $r; "
                                   "%s/venv/bin/python -m obench.env verify --env $e || rc=4; done; exit $rc"
@@ -363,6 +563,8 @@ class Env:
                     raise SystemExit("stack teardown not verified (rc=%d); controller kept for inspection" % rc)
         log("[2/5] Mission Control")
         self.builder_down()           # left by an up that stopped while building the app
+        if hub:
+            self.mc_hub_detach(ip, reachable)
         try:
             mco = self.stack_outputs("obench-mc-%s" % self.cid)
             self.empty_bucket(mco["Bucket"])
@@ -474,7 +676,7 @@ class Env:
 
         def chk(what, fn):
             try:
-                v = fn()
+                v = [x for x in fn() if not str(x).startswith(HUB)]     # the account's hub is not this campaign's
                 if v:
                     left.append("%s: %s" % (what, v))
             except Exception as e:  # noqa: BLE001
@@ -547,9 +749,19 @@ def main(argv=None) -> int:
     ap.add_argument("--keep-free-vcpu", type=int, default=0, help="vCPU the preflight must leave free for other work")
     ap.add_argument("--no-start", action="store_true", help="stop after Mission Control is live (no engine start)")
     ap.add_argument("--controls", choices=("true", "false"), default="false", help="Mission Control run controls")
+    ap.add_argument("--mc", choices=("hub", "own"), default="hub", help="Mission Control: the account's hub "
+                    "(obench-mc-hub, D-109; default) or a stack for this deployment alone")
     ap.add_argument("--account-profile", action="append", default=[],
                     help="KEY=PROFILE of an extra account (account-add: the one to add; down: every added one)")
     a = ap.parse_args(argv)
+    if a.campaign_id == "hub" or a.campaign_id.startswith("mc-hub"):
+        raise SystemExit("--campaign-id %s is reserved for the Mission Control hub" % a.campaign_id)
+    if a.cmd == "up" and a.mc == "hub" and not HUB_DEPLOYMENT.match(a.campaign_id):
+        raise SystemExit("--campaign-id %s: with the Mission Control hub (--mc hub, the default) a deployment id is 2 "
+                         "to 21 of a-z 0-9 with no '-': each campaign is published under <deployment>-<campaign id>, "
+                         "campaign ids contain '-', and the key must split at its first '-' (else prod + full-s-v1 "
+                         "and prod-full + s-v1 give the same key). Choose such an id, or pass --mc own"
+                         % a.campaign_id)
     a.state = a.state or os.path.expanduser("~/.obench/" + a.campaign_id)
     e = Env(a)
     if a.cmd == "account-add":

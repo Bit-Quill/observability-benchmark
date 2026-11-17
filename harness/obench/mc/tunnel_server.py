@@ -2,7 +2,10 @@
 """Mission Control in tunnel mode: the same app on the controller's loopback only (reach it with `ssh -L`), reading
 the publisher's documents, and writing commands into each campaign's local inbox (`<home>/inbox/`) for the engine.
 
-    python3 tunnel_server.py --app DIR --data DIR --bindings B.yaml [--port 8766]
+    python3 tunnel_server.py --app DIR --data DIR --bindings B.yaml [--port 8766] [--deployment D]
+
+With --deployment (a publisher feeding the hub, D-109) the campaigns are named by their keys <deployment>-<campaign>,
+as in the local documents; a command for a key goes to that campaign's inbox.
 
 It binds 127.0.0.1 only; SSH is the access gate. Commands need the same per-session CSRF token as the API, the same
 action allowlist and params, and are written with exactly the keys the engine's command reader accepts.
@@ -26,9 +29,9 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 try:
-    from obench.mc.publish import read_registry  # noqa: E402
+    from obench.mc.publish import campaign_key, read_registry  # noqa: E402
 except ImportError:
-    from publish import read_registry  # type: ignore  # noqa: E402
+    from publish import campaign_key, read_registry  # type: ignore  # noqa: E402
 
 ACT = {"start-campaign": set(), "hold": {"reason"}, "release": set(), "stop": set(), "restart": set(),
        "run-test": {"tier", "only", "query", "reuse_load"}, "lease": set(), "unlease": set(), "teardown": {"confirm"}}
@@ -49,7 +52,15 @@ def token(t):
     return "%d.%s" % (t, hmac.new(KEY, str(t).encode(), hashlib.sha256).hexdigest())
 
 
-def handler(app: Path, data: Path, bindings: str):
+def inbox_home(bindings: str, c: str, deployment: str | None = None):
+    """The home of the registered campaign named c (its key when deployment is set), or None."""
+    for x in read_registry(bindings)["campaigns"]:
+        if (campaign_key(deployment, x["id"]) if deployment else x["id"]) == c:
+            return x.get("home")
+    return None
+
+
+def handler(app: Path, data: Path, bindings: str, deployment: str | None = None):
     class H(http.server.BaseHTTPRequestHandler):
         server_version = "obench-mc-tunnel"
 
@@ -125,7 +136,7 @@ def handler(app: Path, data: Path, bindings: str):
             RATE[c] = [x for x in RATE.get(c, []) if now - x < 60]
             if len(RATE[c]) >= 10:
                 return self.j(429, {"error": "rate limit: 10 commands a minute"})
-            home = next((x.get("home") for x in read_registry(bindings)["campaigns"] if x["id"] == c), None)
+            home = inbox_home(bindings, c, deployment)
             if not home:
                 return self.j(404, {"error": "campaign not registered"})
             RATE[c].append(now)
@@ -147,8 +158,10 @@ def main(argv=None):
     ap.add_argument("--data", required=True)
     ap.add_argument("--bindings", required=True)
     ap.add_argument("--port", type=int, default=8766)
+    ap.add_argument("--deployment")
     a = ap.parse_args(argv)
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), handler(Path(a.app), Path(a.data), a.bindings))
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", a.port), handler(Path(a.app), Path(a.data), a.bindings,
+                                                                          a.deployment))
     srv.serve_forever()
 
 

@@ -52,3 +52,54 @@ def test_vcpu_preflight_formula_and_breakdown(oc):
     assert not oc.vcpu_check(topos["smoke"], 1, 128, 18, 3, keep_free=80)["ok"]
     # headline: ClickHouse 3 x r8g.4xlarge + clients 2 x c7g.8xlarge = 112 per stack
     assert oc.vcpu_check(topos["headline"], 1, 1000, 0, 0)["need"] == 120
+
+
+def test_eip_preflight_formula(oc):
+    want = [("controller", "obench-c1-ctl"), ("dashboard build host", "obench-c1-mcbuild")]
+    v = oc.eip_check(5, 4, want, {"other"})
+    assert (v["need"], v["free"], v["ok"]) == (2, 1, False)
+    assert v["lines"] == ["Elastic IPs need 2 = controller 1 + dashboard build host 1",
+                          "Elastic IPs free 1 = quota L-0263D0A3 5 - 4 allocated in the region"]
+    assert "L-0263D0A3" in v["error"] and "--desired-value 6" in v["error"]
+    # a rerun of `up`: the controller's address exists and is reused, only the build host's is new
+    v = oc.eip_check(5, 4, want, {"obench-c1-ctl"})
+    assert (v["need"], v["ok"]) == (1, True) and v["lines"][0].endswith("; reused: controller")
+
+
+class _Fake:
+    def __init__(self, **answers):
+        self.answers, self.calls = answers, []
+
+    def __getattr__(self, name):
+        def call(**kw):
+            self.calls.append((name, kw))
+            return self.answers[name]
+        return call
+
+
+def _env(oc, app=None, mc="hub", hub=True, quota=5.0, addrs=()):
+    e = oc.Env.__new__(oc.Env)
+    e.a = type("A", (), {"app": app, "mc": mc})()
+    e.cid = "c1"
+    sq = _Fake(get_service_quota={"Quota": {"Value": quota}})
+    e.sess = type("S", (), {"client": lambda self, n: {"service-quotas": sq}[n]})()
+    e.stack_exists = lambda name: hub and name == oc.HUB
+    ec2 = _Fake(describe_addresses={"Addresses": [
+        {"AllocationId": "eipalloc-%d" % k, "Tags": [{"Key": "Name", "Value": n}]} for k, n in enumerate(addrs)]})
+    return e, ec2, sq
+
+
+def test_eip_preflight_counts_the_addresses_up_allocates(oc):
+    # the hub exists: no dashboard build, only the controller's address
+    e, ec2, sq = _env(oc, addrs=("a", "b", "c", "d"))
+    assert e.eip_preflight(ec2)["need"] == 1
+    assert sq.calls == [("get_service_quota", {"ServiceCode": "ec2", "QuotaCode": "L-0263D0A3"})]
+    # a new hub (or --mc own) builds the dashboard: two addresses at once, one free -> refused before anything is made
+    e, ec2, _ = _env(oc, hub=False, addrs=("a", "b", "c", "d"))
+    with pytest.raises(SystemExit, match="not enough Elastic IPs: need 2, have 1"):
+        e.eip_preflight(ec2)
+    e, ec2, _ = _env(oc, mc="own", app="app.tgz", addrs=("a", "b", "c", "d"))    # a pre-built app: no build host
+    assert e.eip_preflight(ec2)["need"] == 1
+    # a rerun: the controller's address is already allocated
+    e, ec2, _ = _env(oc, hub=False, addrs=("a", "b", "c", "obench-c1-ctl"))
+    assert e.eip_preflight(ec2)["need"] == 1

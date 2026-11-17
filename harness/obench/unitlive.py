@@ -166,6 +166,8 @@ class UnitLive:
         with self.lock:
             self.last_step = {k: rec.get(k) for k in ("step", "offered_rps", "achieved_rps", "ok", "sent", "p99_ms",
                                                       "error_rate", "inflight_cap_full", "search")}
+            # D-108: a step whose driver process stalled is not measured
+            self.last_step["driver_stall"] = bool(rec.get("driver_stall"))
             self.step = None
 
     def _rq_n(self) -> int:

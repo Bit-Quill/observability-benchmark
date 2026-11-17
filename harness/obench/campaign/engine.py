@@ -1515,11 +1515,14 @@ class Engine:
         cr = js["conductor_run"]
         r = self.ssh(env, "cat ~/runs/%s.done 2>/dev/null; echo ---; cat ~/runs/%s/state.json 2>/dev/null; "
                           "echo ---; pgrep -f 'run-%s.sh' > /dev/null && echo ALIVE; echo ---; "
-                          "cat ~/runs/%s/progress.json 2>/dev/null" % (cr, cr, job.id, cr))
+                          "cat ~/runs/%s/progress.json 2>/dev/null; echo; echo ---; "
+                          "grep -h '\"kind\": \"unit_end\"' ~/runs/%s/events.jsonl 2>/dev/null | tail -n 400"
+                          % (cr, cr, job.id, cr, cr))
         if r.returncode != 0:
             return self.count_unreachable(job, js)
         js["unreachable"] = 0
-        done, sj, alive, pj = (r.stdout.split("---\n") + ["", "", "", ""])[:4]
+        done, sj, alive, pj, ue = (r.stdout.split("---\n") + ["", "", "", "", ""])[:5]
+        self.record_unit_ends(js, cr, ue)
         try:
             pg = json.loads(pj) if pj.strip() else None
         except ValueError:
@@ -1527,8 +1530,10 @@ class Engine:
         # D-79: the conductor's progress.json (step label, offered rate, OK and error counts, interim p99 of the
         # running unit), for Mission Control's running line
         js["progress"] = {k: pg.get(k) for k in ("written_at", "state", "step", "unit", "units_running", "counters",
-                                                  "counters_source", "budget_s", "eta_unit_at", "interim")} \
+                                                  "counters_source", "budget_s", "eta_unit_at", "eta_basis",
+                                                  "unit_started_at", "interim", "memory")} \
             if isinstance(pg, dict) else None
+        self.memory_guard(job, js)
         st = None
         try:
             st = json.loads(sj) if sj.strip() else None
@@ -1670,7 +1675,77 @@ class Engine:
         self.event(job.id, "post_plan_started", "%s: %s finished; post-plan %s started as %s" % (
             js["run"], main, job.post_plan, cr))
 
+    @staticmethod
+    def record_unit_ends(js, cr, text):
+        """The last `unit_end` event of every unit of conductor run `cr`, from its events.jsonl. The conductor
+        writes a step's unit results to state.json only when the whole step ends, so a unit that failed while the
+        other system's unit of the same step still runs (or before the conductor was killed) is known only here.
+        Kept per conductor run (main and post-plan) in `unit_ends`, for the campaign status."""
+        if not cr or not text.strip():
+            return
+        ends = (js.setdefault("unit_ends", {})).setdefault(cr, {})
+        for line in text.splitlines():
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(e, dict) or e.get("kind") != "unit_end" or not e.get("unit"):
+                continue
+            old = ends.get(e["unit"])
+            if old and str(old.get("ts") or "") > str(e.get("ts") or ""):
+                continue
+            ends[e["unit"]] = {"status": e.get("status"), "gates_failed": e.get("gates_failed") or [],
+                               "ts": e.get("ts")}
+
+    def memory_guard(self, job, js):
+        """D-110: the conductor's memory reading from its progress.json. An alert when its resident size crosses the
+        guard's limit (once per crossing); the last reading is kept as the job's `memory` (an OOM record uses it)."""
+        from .. import memguard
+        mem = (js.get("progress") or {}).get("memory")
+        if not isinstance(mem, dict):
+            return
+        js["memory"] = dict(mem, conductor_run=js.get("conductor_run"))
+        over = bool(mem.get("over"))
+        if over and not js.get("mem_over"):
+            self.event(job.id, "memory", "%s: %s; the kernel kills the conductor when the host runs out of memory" % (
+                js.get("conductor_run"), memguard.line(mem)), "alert")
+        js["mem_over"] = over
+
+    def oom_stop(self, job, js, st, why) -> bool:
+        """D-110: a conductor that ended with EXIT=137 (SIGKILL, in practice the kernel's OOM killer) is recorded in
+        `ooms` with the time, its running units and the last memory reading, and raises an alert. A second EXIT=137
+        of the same unit in the same conductor run halts the job at once with reason "out of memory": resuming it
+        would repeat the kill. -> True when the job halted here."""
+        m = re.search(r"EXIT=(\d+)", str(why))
+        if not m or int(m.group(1)) != 137:
+            return False
+        pg = js.get("progress") or {}
+        units = [u for u in (pg.get("units_running") or [pg.get("unit")]) if u]
+        mem = js.get("memory") if (js.get("memory") or {}).get("conductor_run") == js.get("conductor_run") else None
+        mem = mem or {}
+        rec = {"conductor_run": js.get("conductor_run"), "at": iso(), "exit": 137, "units": units,
+               "step": (st or {}).get("current") or pg.get("step"), "rss_mb": mem.get("rss_mb"),
+               "mem_total_mb": mem.get("mem_total_mb"), "mem_available_mb": mem.get("mem_available_mb"),
+               "peak_rss_mb": mem.get("peak_rss_mb"), "sample_at": mem.get("at")}
+        prior = [o for o in js.get("ooms") or [] if o.get("conductor_run") == rec["conductor_run"] and (
+            set(o.get("units") or []) & set(units) if units else o.get("step") == rec["step"])]
+        js.setdefault("ooms", []).append(rec)
+        what = ", ".join(units) or rec["step"] or "-"
+        sample = ("last memory reading %s MB of %s MB at %s" % (rec["rss_mb"], rec["mem_total_mb"], rec["sample_at"])
+                  if rec["rss_mb"] is not None else "no memory reading")
+        self.event(job.id, "oom", "%s: conductor killed (EXIT=137, out of memory) during %s; %s" % (
+            rec["conductor_run"], what, sample), "alert")
+        if not prior:
+            return False
+        self.set_phase(job.id, "halted", "out of memory: the conductor was killed twice (EXIT=137) during %s; "
+                                         "not resumed (a resume repeats the kill)" % what)
+        self.event(job.id, "halted", "%s halted: out of memory twice during %s (%s)" % (
+            js.get("run"), what, sample), "alert")
+        return True
+
     def conductor_stopped(self, job, js, env, st, why):
+        if self.oom_stop(job, js, st, why):
+            return
         h = st.get("halted") or {}
         gate_states = ("qual_failed", "compat_blocked", "blocked_answers", "preflight_failed")
         reason = "%s; state %s; %s" % (why, st.get("state"), h.get("reason"))
@@ -1693,6 +1768,10 @@ class Engine:
             self.event(job.id, "halted", "%s halted a second time: %s" % (js["run"], reason), "alert")
             return
         js["resumes"] += 1
+        # Every automatic resume of every conductor run of the job, for the campaign status (`resumes` is reset
+        # when the post-plan starts, and the engine's event list is capped)
+        js.setdefault("auto_resumes", []).append({"conductor_run": js.get("conductor_run"), "at": iso(),
+                                                 "reason": str(reason)[:300]})
         self.event(job.id, "auto_resume", "%s: one automatic resume after: %s" % (js["run"], reason), "warn")
         self.launch(env, job, resume=True)
 
@@ -1794,7 +1873,9 @@ def summarize_conductor(st: dict) -> dict:
             "units_done": sum(len(s.get("units") or []) for s in done),
             "units": sum(len(s.get("units") or []) for s in steps), "failed_units": failed,
             "fault_count": st.get("failed_units"), "not_counted": st.get("not_counted") or [],
-            "first_start": min((s["started"] for s in steps if s.get("started")), default=None)}
+            "first_start": min((s["started"] for s in steps if s.get("started")), default=None),
+            # When the last finished step ended (the measured projection counts time up to it, not to now)
+            "last_step_end": max((s["ended"] for s in done if s.get("ended")), default=None)}
 
 
 def round_units_status(st: dict, conductor_run: str | None) -> list:

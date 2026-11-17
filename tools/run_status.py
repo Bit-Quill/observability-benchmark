@@ -7,15 +7,17 @@
     tools/run_status.py units STACK_RUN [--run RUN_ID] [--home /opt/obench-campaign]
 
 campaign  one line per job of the engine's status file (default /opt/obench-campaign/www/campaign-status.json):
-          phase, units done/total, failed units, current unit, ETA, note, last error and guard problems, then the
-          newest alerts. Run it on the controller.
+          phase, units done/total, failed units, current unit, ETA, note, last error and guard problems, the
+          conductor's memory reading, the failed units of every conductor run of the job (main and post-plan), its
+          automatic resumes and out-of-memory kills, then the newest alerts. Run it on the controller.
 run       one line per unit of a conductor run folder (~/runs/<run id>/ on client A): the current attempt's status,
           result status, every gate that did not pass, the error, and how many attempts there are.
 units     on the controller: `run` on client A of a stack (env, key and known_hosts from the engine's stack folder),
           for the newest run folder there or --run RUN_ID. One ssh call.
 
 The last line is STATE=<running|attention|done>. Exit codes: 0 running, 1 attention (a halted, rejected or
-unverified job, failed units, a failed current attempt, a status file older than --stale-s, or a new alert), 2 the
+unverified job, failed units, a failed current attempt, a status file older than --stale-s, a conductor over its
+memory guard or killed out of memory, or a new alert), 2 the
 input could not be read, 3 done (every job done, or the run archived). With --wait S, `campaign` re-reads the file
 every --poll S seconds and returns as soon as the state is not `running` or S seconds have passed, so one call
 waits for the next thing that needs a look. Python 3.9+, standard library only.
@@ -56,6 +58,19 @@ def _short(x, n=160):
     return s if len(s) <= n else s[:n - 3] + "..."
 
 
+def memory_line(m):
+    """The conductor's memory reading (D-110): resident size of the host's memory, available memory, peak."""
+    gb = (lambda v: "%.1f GB" % (float(v) / 1024.0) if v is not None else "-")
+    out = "conductor %s of %s" % (gb(m.get("rss_mb")), gb(m.get("mem_total_mb")))
+    if m.get("rss_fraction") is not None:
+        out += " (%.0f%%)" % (100 * float(m["rss_fraction"]))
+    out += ", %s available, peak %s, at %s" % (gb(m.get("mem_available_mb")), gb(m.get("peak_rss_mb")),
+                                              m.get("at") or "-")
+    if m.get("over"):
+        out += ", OVER the %.0f%% guard" % (100 * float(m.get("limit_fraction") or 0.8))
+    return out
+
+
 def campaign_lines(doc, now, stale_s=600, seen_alert=None):
     """Lines describing a campaign-status.json document and its state (running, attention or done)."""
     age = _age_s(doc.get("checked"), now)
@@ -74,6 +89,25 @@ def campaign_lines(doc, now, stale_s=600, seen_alert=None):
             lines.append("  last_error %s" % _short(j["last_error"], 300))
         if j.get("guard_problems"):
             lines.append("  guards %s" % _short("; ".join(j["guard_problems"]), 300))
+        # The failed units of every conductor run of the job (main and post-plan), resumes and OOM kills
+        for x in j.get("run_failures") or []:
+            lines.append("  run %s (%s) unit %s %s%s%s" % (
+                x.get("conductor_run"), x.get("role"), x.get("unit"), x.get("status"),
+                (" gates " + ",".join(x["gates_failed"])) if x.get("gates_failed") else "",
+                (" at " + x["at"]) if x.get("at") else ""))
+        for x in j.get("auto_resumes") or []:
+            lines.append("  auto_resume %s %s: %s" % (x.get("at"), x.get("conductor_run"), _short(x.get("reason"), 160)))
+        for x in j.get("ooms") or []:
+            lines.append("  oom %s %s during %s (last reading %s MB of %s MB at %s)" % (
+                x.get("at"), x.get("conductor_run"), ",".join(x.get("units") or []) or x.get("step") or "-",
+                x.get("rss_mb"), x.get("mem_total_mb"), x.get("sample_at") or "-"))
+        if j.get("ooms") and j.get("phase") != "done":
+            attention.append("job %s: conductor killed out of memory %d time(s)" % (j.get("id"), len(j["ooms"])))
+        mem = j.get("memory") or (j.get("progress") or {}).get("memory")
+        if isinstance(mem, dict) and mem.get("rss_mb") is not None and j.get("phase") == "running":
+            lines.append("  memory %s" % memory_line(mem))
+            if mem.get("over"):
+                attention.append("job %s: conductor memory over its guard" % j.get("id"))
         if j.get("phase") in ATTENTION_PHASES:
             attention.append("job %s is %s" % (j.get("id"), j.get("phase")))
         if failed:

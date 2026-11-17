@@ -32,6 +32,8 @@ function sweepLines(s: Doc | undefined): string[] {
   const l = s.last_step;
   if (l) out.push(`last step reached: ${l.label}${l.offered_rps != null ? `, offered ${num(l.offered_rps, 2)} req/s, achieved ${num(l.achieved_rps, 2)} req/s` : ""}${l.p99_ms != null ? `, p99 ${num(l.p99_ms, 0)} ms` : ""}${l.error_rate != null ? `, errors ${num(100 * l.error_rate, 2)}%` : ""}${l.inflight_cap_full != null ? `, in-flight cap ${l.inflight_cap_full ? "full" : "not full"}` : ""}${l.basis ? " (" + l.basis + ")" : ""}`);
   if (s.running_step) out.push(`running when it failed: step ${s.running_step}`);
+  for (const x of s.reruns || []) out.push(`rerun (D-108): step ${x.step} ran again as ${x.rerun_step}, judged from the rerun; reason: ${x.reason || "-"}`);
+  for (const x of s.not_measured || []) out.push(`not measured: driver stall at step ${x.step}${x.stall ? " (" + x.stall + ")" : ""}`);
   if (s.saturation) out.push(`saturation: ${s.saturation.label || "-"}${s.saturation.reason ? " (reason " + s.saturation.reason + ")" : ""}`);
   if (s.reading?.max_rate_at_slo != null) out.push(`reading: ${num(s.reading.max_rate_at_slo, 2)} req/s at the SLO${s.slo_p99_ms ? " (p99 " + s.slo_p99_ms + " ms)" : ""}, best step ${s.reading.best_step}`);
   if (s.verdict) out.push(`verdict: ${s.verdict}`);

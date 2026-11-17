@@ -13,6 +13,7 @@ import { columns, Matrix } from "./views/Matrix";
 import { defaultRep, ReportView, RepSel } from "./views/Report";
 import { AuditView, CommandStates, ControlButtons, LeaseButton, useControls } from "./views/Controls";
 import { QuickNotes } from "./views/QuickNotes";
+import { campaignLabel, controlsOff, orderCampaigns, stripCounts } from "./campaigns";
 
 applyDensity(Density.Compact);
 
@@ -28,8 +29,24 @@ export function progressOf(j: Doc): number {
   return 0;
 }
 
+// The campaign picker (D-109): one dashboard for every run of the account. Current runs first, then past runs (their
+// deployment was torn down, the data is frozen) newest first; the choice is kept in the URL hash.
+function Picker({ index, cid }: { index: Doc | null; cid: string | null }) {
+  const rows: Doc[] = index?.campaigns || [];
+  const { current, past } = orderCampaigns(rows);
+  const opt = (x: Doc) => <option key={x.id} value={x.id}>{campaignLabel(x, van)}</option>;
+  return (
+    <select className="csel" value={cid || ""} onChange={(e) => setCampaignInUrl(e.target.value)} title="campaign (kept in the URL)">
+      {current.length > 0 && <optgroup label="Current">{current.map(opt)}</optgroup>}
+      {past.length > 0 && <optgroup label="Past (ended, data frozen)">{past.map(opt)}</optgroup>}
+    </select>
+  );
+}
+
 function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; index: Doc | null; cid: string | null; running: string }) {
-  if (!c) return <div className="strip">Loading{cid ? " " + cid : ""}</div>;
+  const row: Doc | undefined = (index?.campaigns || []).find((x: Doc) => x.id === cid);
+  const many = (index?.campaigns || []).length > 1;
+  if (!c) return <div className="strip">{many && <Picker index={index} cid={cid} />}Loading{cid ? " " + cid : ""}</div>;
   const jobs: Doc[] = c.jobs || [];
   const w = jobs.map((j) => ({ id: j.id, w: Number(j.estimate_h) || 1, p: progressOf(j) }));
   const tw = w.reduce((a, x) => a + x.w, 0) || 1;
@@ -37,11 +54,7 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
   const etas = jobs.map((j) => ({ id: j.id, t: toDate(j.eta_utc)?.getTime() })).filter((x) => x.t) as { id: string; t: number }[];
   const cp: Doc = c.campaign_eta || {};
   const cpT = toDate(cp.eta_utc)?.getTime();
-  const counts: Record<string, number> = {};
-  for (const j of jobs) {
-    const k = j.history_label ? "history" : j.phase === "done" ? "done" : j.phase === "pending" ? "pending" : j.phase === "held" ? "held" : j.recovery && ["recovering", "unknown"].includes(j.recovery.state) ? "recovering" : ["halted", "rejected", "failed_deploy", "teardown_unverified"].includes(j.phase) ? "halted" : "running";
-    counts[k] = (counts[k] || 0) + 1;
-  }
+  const counts = stripCounts(jobs);
   const rate = (c.stacks || []).filter((s: Doc) => !s.down).reduce((a: number, s: Doc) => a + (s.usd_per_h || 0), 0);
   const gen = toDate(c.publisher?.generated)?.getTime();
   const eng = toDate(c.engine_checked)?.getTime();
@@ -50,11 +63,9 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
   const alerts: Doc[] = c.alerts || [];
   return (
     <div className="strip">
-      {(index?.campaigns || []).length > 1 ? (
-        <select className="csel" value={cid || ""} onChange={(e) => setCampaignInUrl(e.target.value)} title="campaign (kept in the URL)">
-          {(index!.campaigns as Doc[]).map((x) => <option key={x.id} value={x.id}>{x.id}{x.running ? ` (${x.running} running)` : ""}</option>)}
-        </select>
-      ) : <span><b>{c.campaign}</b></span>}
+      {many ? <Picker index={index} cid={cid} /> : <span><b>{c.campaign}</b>{row?.deployment ? <span className="k"> {row.deployment}</span> : null}</span>}
+      {row?.status === "ended" && <span className="warn" title="the deployment was torn down; the documents and reports are kept as they were at its end">ended {van(row.ended_at)}, data frozen</span>}
+      {row?.stale && row.status !== "ended" && <span className="warn" title="its publisher has not written the campaign list for 15 minutes">no update since {van(row.generated)}</span>}
       {running && <span><span className="k">quick</span><b>{running}</b></span>}
       <Popover triggerType="text" size="large" header="Overall progress" content={<div className="mono">
         {"progress = sum(estimate_h x fraction done) / sum(estimate_h)\nfraction done = units done / units (running), 1 (done), 0 (not started)\n\n"}
@@ -66,7 +77,7 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
         {etas.map((x) => `${x.id.padEnd(10)} ${van(x.t)}`).join("\n")}</div>}>
         <span title={cpT ? `${utc(cpT)}; ${cp.basis || ""}` : ""}><span className="k">campaign ETA</span><b>{cpT ? `${van(cpT)}, ${rel(cpT - now)}` : "-"}</b><span className="k opt"> Vancouver time</span></span>
       </Popover>
-      <span className="opt"><span className="k">running</span><b>{counts.running || 0}</b> <span className="k">halted</span><b className={counts.halted ? "bad" : ""}>{counts.halted || 0}</b> <span className="k">done</span><b>{counts.done || 0}</b> <span className="k">pending</span><b>{counts.pending || 0}</b> <span className="k">held</span><b>{counts.held || 0}</b>
+      <span className="opt"><span className="k" title="running and recovering jobs (a recovering job reruns failed units on its loaded data)">in progress</span><b>{counts.in_progress || 0}</b>{counts.recovering ? <span className="k"> ({counts.recovering} recovering)</span> : null} <span className="k">halted</span><b className={counts.halted ? "bad" : ""}>{counts.halted || 0}</b> <span className="k">done</span><b>{counts.done || 0}</b> <span className="k">pending</span><b>{counts.pending || 0}</b> <span className="k">held</span><b>{counts.held || 0}</b>
         <span className="k" title="failed or invalid units of the current attempts; History / superseded is not counted"> failed units</span><b className={c.failed_current ? "bad" : ""}>{c.failed_current ?? 0}</b></span>
       <span className="opt" title={`${c.spend_basis || "deployed hours x on-demand list price (instances, domain nodes, controller)"}\n${(c.stacks || []).map((s: Doc) => `${s.run}: ${num(s.up_h, 1)} h counted from ${s.counted_from || "-"}, $${num(s.spend_usd, 0)}`).join("\n")}`}><span className="k">spend</span><b>${num(c.spend_usd, 0)}</b> <span className="k">now</span>${num(rate, 2)}/h</span>
       {c.merged_report?.html && (
@@ -124,8 +135,10 @@ function Running({ jobs, now, pollS, onPick }: { jobs: Doc[]; now: number; pollS
     if (j.parts?.length) {
       for (const p of j.parts as Doc[]) if (!p.conductor?.ended && (p.started || p.running?.length))
         rows.push({ j, key: j.id + p.conductor_run, label: `${j.id} ${p.label}`, p: p.progress || null, unit: p.current, as: p.progress?.written_at || p.observed_at });
-    } else if (["running", "trials"].includes(j.phase)) {
-      rows.push({ j, key: j.id, label: j.id, p: j.progress_live, unit: j.current, as: j.progress_live?.written_at || j.observed_at });
+    } else if (["running", "trials", "rerunning"].includes(j.phase)) {
+      // While units are rerun, the progress is the rerun unit's own (its live.json, read by the engine)
+      const rr = j.phase === "rerunning";
+      rows.push({ j, key: j.id, label: rr ? `${j.id} (rerun)` : j.id, p: j.progress_live, unit: rr ? j.progress_live?.unit || j.current : j.current, as: j.progress_live?.written_at || j.observed_at });
     }
   }
   if (!rows.length) return null;
@@ -156,9 +169,10 @@ function Running({ jobs, now, pollS, onPick }: { jobs: Doc[]; now: number; pollS
             {c.requests_planned ? <span><span className="k">requests</span>{num(c.requests_done)}/{num(c.requests_planned)}</span> : null}
             {c.p50_ms_60s !== undefined && c.p50_ms_60s !== null ? <span title="interim, last 60 s"><span className="k">p50/p95/p99 (interim)</span>{num(c.p50_ms_60s, 1)}/{num(c.p95_ms_60s, 1)}/{num(c.p99_ms_60s, 1)} ms</span> : null}
             {p && <span><span className="k">err/retry/ambig</span>{c.errors ?? "-"}/{c.retries ?? "-"}/{c.ambiguous ?? "-"}</span>}
+            {p?.memory?.rss_mb ? <span className={p.memory.over ? "bad" : ""} title={"the conductor's resident memory on client A (D-110); the guard warns at " + Math.round(100 * (p.memory.limit_fraction || 0.8)) + "% of the host's memory"}><span className="k">conductor memory</span>{num(p.memory.rss_mb / 1024, 1)} of {num((p.memory.mem_total_mb || 0) / 1024, 1)} GB ({num(100 * (p.memory.rss_fraction || 0), 0)}%), {num((p.memory.mem_available_mb || 0) / 1024, 1)} GB free{p.memory.over ? " (over the guard)" : ""}</span> : null}
             {p && <span><span className="k">client CPU</span>{num(c.client_cpu_pct, 0)}% <span className="k">lag p99</span>{num(c.lag_p99_ms, 1)} ms</span>}
             {c.step ? <span title="the open-loop step running now (D-79): OK and error answers of this step so far, interim p99 over the last 60 s"><span className="k">step</span>{c.step} at {num(c.offered_rps, 1)} req/s offered{c.target_p99_ms ? ` (target p99 ${num(c.target_p99_ms, 0)} ms)` : ""}: {num(c.step_ok)} OK, {num(c.step_errors)} errors{c.p99_ms_60s !== undefined && c.p99_ms_60s !== null ? `, p99 ${num(c.p99_ms_60s, 0)} ms (interim)` : ""}</span> : null}
-            {p && !c.step && c.last_step?.step ? <span className="k" title="the last open-loop step that ended">last step {c.last_step.step}: {num(c.last_step.achieved_rps, 1)} req/s OK, p99 {num(c.last_step.p99_ms, 0)} ms</span> : null}
+            {p && !c.step && c.last_step?.step ? <span className="k" title="the last open-loop step that ended">last step {c.last_step.step}: {num(c.last_step.achieved_rps, 1)} req/s OK, p99 {num(c.last_step.p99_ms, 0)} ms{c.last_step.driver_stall ? " (not measured: driver stall)" : ""}</span> : null}
             {!p && (j.current_detail ? <span title="the domain's searchable documents and the load's total, from CloudWatch and the dataset manifest">load: {j.current_detail}</span> : <span className="k">no progress file for this unit yet</span>)}
             <span className={st ? "warn" : "k"} title={utc(as)}>{st ? `stale since ${van(st)}` : `as of ${van(as)}`}</span>
           </div>
@@ -246,10 +260,17 @@ function History({ camp, cols, explain, results, sel, onPick }: { camp: Doc | nu
   );
 }
 
-function Leases({ index, ctl }: { index: Doc | null; ctl: ReturnType<typeof useControls> }) {
-  const ls: Doc[] = index?.leases || [];
+// Stack leases of the selected campaign's deployment (in a hub every deployment lists its own).
+function Leases({ index, cid, ctl }: { index: Doc | null; cid: string | null; ctl: ReturnType<typeof useControls> }) {
+  const rows: Doc[] = index?.campaigns || [];
+  const dep = rows.find((x) => x.id === cid)?.deployment;
+  const ls: Doc[] = (index?.leases || []).filter((l: Doc) => !l.deployment || l.deployment === dep);
   if (!ls.length) return null;
-  return <div className="k leases">stack leases: {ls.map((l, i) => <span key={i} title={utc(l.since)}>{l.stack} held by <b>{l.leased_to}</b> since {van(l.since)} <LeaseButton stack={l.stack} campaign={l.leased_to} leased ctl={ctl} /></span>)}</div>;
+  return <div className="k leases">stack leases: {ls.map((l, i) => {
+    const key = l.leased_to_key || l.leased_to;
+    const off = controlsOff(rows.find((x) => x.id === key), ctl.tunnel);
+    return <span key={i} title={utc(l.since)}>{l.stack} held by <b>{l.leased_to}</b> since {van(l.since)} {!off && <LeaseButton stack={l.stack} campaign={key} label={l.leased_to} leased ctl={ctl} />}</span>;
+  })}</div>;
 }
 
 export default function App() {
@@ -261,6 +282,7 @@ export default function App() {
     return () => window.removeEventListener("hashchange", f);
   }, []);
   const cid = urlC || index.data?.default || null;
+  const row: Doc | undefined = (index.data?.campaigns || []).find((x: Doc) => x.id === cid);
   // wait for the campaign list (or its failure) before fetching: every document lives under its campaign
   const ready = !!cid || !!index.error;
   const pre = cid ? `${cid}/` : "";
@@ -313,16 +335,16 @@ export default function App() {
       </SplitPanel>}
       content={
         <div className="mc">
-          <Strip c={camp.data} now={now} index={index.data} cid={cid} running={(cid || "").startsWith("quick") ? running : ""} />
+          <Strip c={camp.data} now={now} index={index.data} cid={cid} running={String(camp.data?.campaign || cid || "").startsWith("quick") ? running : ""} />
           <Health c={camp.data} />
           <ReportPhase c={camp.data} now={now} onOpen={(tier) => { const rs: Doc = camp.data?.report_status || {}; setRep({ run: rs.run, tier, group: null }); setView("report"); }} />
           <Running jobs={camp.data?.jobs || []} now={now} pollS={camp.data?.poll_s} onPick={pick} />
           <Recovering jobs={camp.data?.jobs || []} onPick={pick} />
           <Runs c={camp.data} runSel={runSel} setRunSel={setRunSel} onReport={(run) => { const d = defaultRep(camp.data); if (d) { setRep({ ...d, run: run || d.run }); setView("report"); } }} />
-          <Leases index={index.data} ctl={ctl} />
+          <Leases index={index.data} cid={cid} ctl={ctl} />
           {cid && <div className="ctlbar">
             <span className="k">controls</span>
-            {(camp.data?.jobs || []).map((j: Doc) => <span key={j.id} className="ctljob"><b>{j.id}</b> <ControlButtons j={j} cid={cid} ctl={ctl} plan={explain.data ? { tests: (j.parts || []).flatMap((p: Doc) => p.tests || []).filter((x: string, i: number, a: string[]) => a.indexOf(x) === i), tiers: [...new Set((j.parts || []).map((p: Doc) => p.tier))] } : null} /></span>)}
+            {(camp.data?.jobs || []).map((j: Doc) => <span key={j.id} className="ctljob"><b>{j.id}</b> <ControlButtons j={j} cid={cid} name={camp.data?.campaign || row?.campaign || cid} off={controlsOff(row, ctl.tunnel)} ctl={ctl} plan={explain.data ? { tests: (j.parts || []).flatMap((p: Doc) => p.tests || []).filter((x: string, i: number, a: string[]) => a.indexOf(x) === i), tiers: [...new Set((j.parts || []).map((p: Doc) => p.tier))] } : null} /></span>)}
             <CommandStates ctl={ctl} audit={audit.data} />
           </div>}
           {camp.error && !camp.data && <div className="bad">campaign data not available: {camp.error}</div>}

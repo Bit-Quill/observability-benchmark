@@ -33,7 +33,7 @@ body { font-variant-numeric: tabular-nums; }
 .md-ul { margin: 2px 0; padding-left: 16px; }
 .md td, .md th, table.md td, table.md th, table.md td:first-child { text-align: left; vertical-align: top; }
 .box { border: 1px solid #d1d5db; padding: 4px 6px; margin: 4px 0; }
-.csel { font-weight: 700; font-size: 14px; border: 1px solid #b6bec9; }
+.csel { font-weight: 700; font-size: 14px; border: 1px solid #b6bec9; max-width: 560px; }
 .runs { border-bottom: 1px solid #e9ebed; padding: 2px 0; }
 .run-line { display: flex; gap: 12px; white-space: nowrap; overflow: hidden; cursor: pointer; font-size: 12px; }
 .run-line .k { margin-right: 3px; }

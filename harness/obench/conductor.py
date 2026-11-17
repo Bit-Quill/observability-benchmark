@@ -4,7 +4,8 @@
 States: preflight -> qualifying -> compat -> loading -> validating -> measuring (-> loading for the next round)
 -> reporting -> archived (or reported when no archive is configured). Stops: qual_failed, compat_blocked,
 blocked_answers, halted (STOP file, two failed units, a failed G-01 = version or service update). `--resume`
-continues a halted run from its first unfinished step; a stopped step's units are run again as new attempts.
+continues a halted run from its first unfinished step; a stopped step's units are run again as new attempts, except
+units whose latest attempt ended done (D-112: a step interrupted mid-way keeps them, and closes when all are done).
 
 Every unit: new attempt directory, hooks before (G-01, G-14, G-04, G-08, G-05 as configured), telemetry, executor,
 hooks after (G-04, G-08), requests.parquet, result.json, gates.json. Every step: archive hook when configured."""
@@ -188,9 +189,13 @@ class Conductor:
                 info["supersedes"] = sup[0] if len(sup) == 1 else {"runs": sup, "label": "superseded"}
         ad = self.run.new_attempt(unit, info)
         budget, limit = self.unit_budget(step)
+        from .unitplan import planned_s
         with self.lock:
             self.running[unit] = {"started": now_iso(), "t0": time.time(), "budget_s": budget, "step": step.key,
-                                  "rq": None}
+                                  "rq": None,
+                                  # The worst case of the unit's plan (a hold's levels), for its ETA
+                                  "planned_s": planned_s(step.test.type, step.test.params,
+                                                         float(self.env.get("time_scale", 1.0)))}
         clk = env["_clock"]
         systems = ["os", "ch"] if system == "both" else [system]
         man = {"unit": unit, "test": step.test.id, "type": step.test.type, "phase": step.test.phase,
@@ -234,7 +239,13 @@ class Conductor:
                               unit=unit, ad=ad, clock=clk, rq=rq, client=client, live=live)
                 with self.lock:
                     self.running[unit]["rq"] = rq
-                result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget)
+                if getattr(self, "progress_writer", None) is None:
+                    # A unit run without a progress writer (`obench rerun`) writes its own live counters to
+                    # <attempt>/live.json, which the engine reads while the job is `rerunning`
+                    with LiveWriter(live, os.path.join(ad, "live.json")):
+                        result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget)
+                else:
+                    result = bounded(lambda: get_executor(step.test.type)(ctx) or {}, limit, budget)
         except Exception as e:  # noqa: BLE001  a failed unit is recorded, never fatal to the conductor
             status, err = "failed", "%s: %s" % (type(e).__name__, e)
             result = {"status": "error", "error": err, "traceback": traceback.format_exc()[-4000:]}
@@ -273,6 +284,8 @@ class Conductor:
             if th is not None:
                 self.settle_watchers.append(th)
         gl = gates_mod.evaluate(ad, man, self.run.state())
+        from . import memtrim
+        memtrim.release()                 # The gates' and the unit's records are returned to the OS
         write_json(os.path.join(ad, "gates.json"), gl)
         blocking = gates_mod.blocking_failures(gl)
         rs = result.get("status")
@@ -322,10 +335,12 @@ class Conductor:
         write_json(os.path.join(ad, "result.json"), result)
         return {"result": result, "requests": rq.n_rows, "failed": failed}
 
-    def run_step(self, step) -> list:
+    def run_step(self, step, only=None) -> list:
+        """The step's units (joint: one unit for both systems). `only`: run just these units of the step (a resumed
+        step whose other units already ended done, D-112)."""
         if step.joint:
             return [self.run_unit(step, "both", step.units()[0])]
-        pairs = list(zip(step.systems, step.units()))
+        pairs = [(s, u) for s, u in zip(step.systems, step.units()) if only is None or u in only]
         if self.plan.doc.get("parallel_systems") and len(pairs) > 1 and not step.test.params.get("exclusive"):
             out = [None] * len(pairs)
 
@@ -410,12 +425,29 @@ class Conductor:
                 st.update(state="halted", halted={"reason": "STOP file", "before": rec["key"], "at": now_iso()})
                 self.run.save_state(st)
                 return st
+            # D-112: a step interrupted mid-way (its record still `running`: the conductor was killed inside it)
+            # keeps the units whose latest attempt ended `done` (in the step or in an `obench rerun` since); only the
+            # other units run again, and a step with every unit done is closed with those results
+            kept = finished_units(self.run, rec.get("units") or []) if resume and rec["status"] == "running" else {}
+            units = rec.get("units") or []
             st["state"] = STATE_OF_PHASE.get(step.test.phase, "measuring")
             st["current"] = rec["key"]
-            rec.update(status="running", started=now_iso())
-            self.run.save_state(st)
-            self.run.event("step_start", step=rec["key"], state=st["state"])
-            res = self.run_step(step)
+            if kept and all(u in kept for u in units):
+                res = [kept[u] for u in units]
+                rec.update(resumed_from_attempts=sorted(kept))
+                self.run.event("step_closed", step=rec["key"], units=sorted(kept),
+                               reason="every unit's latest attempt ended done")
+            else:
+                rec.update(status="running", started=now_iso(), **({"resumed_from_attempts": sorted(kept)}
+                                                                   if kept else {}))
+                self.run.save_state(st)
+                self.run.event("step_start", step=rec["key"], state=st["state"],
+                               **({"kept": sorted(kept)} if kept else {}))
+                if kept:
+                    new = {r["unit"]: r for r in self.run_step(step, only=[u for u in units if u not in kept])}
+                    res = [kept.get(u) or new[u] for u in units if u in kept or u in new]
+                else:
+                    res = self.run_step(step)
             rec.update(units_result=res, ended=now_iso())
             statuses = {r["status"] for r in res}
             rec["status"] = "done" if statuses <= {"done"} else ("skipped" if statuses <= {"skipped", "done"}
@@ -510,6 +542,59 @@ def counted_out(att: dict, run=None, unit: str | None = None) -> bool:
     return knee_search_failed(read_json(run.p(unit, "a%s" % att.get("attempt"), "result.json")) or {})
 
 
+def unit_result_of(att: dict, unit: str) -> dict:
+    """A step's unit result (the shape run_unit returns) from a finished attempt record."""
+    return {"unit": unit, "status": att.get("status"), "gates_failed": att.get("gates_failed") or [],
+            "result_status": att.get("result_status"), "error": att.get("error"),
+            "saturation_failed": bool(att.get("saturation_failed")), "knee_failed": bool(att.get("knee_failed")),
+            "attempt": att.get("attempt")}
+
+
+def _ended_in_events(run) -> dict:
+    """unit -> (attempt directory name of its last `unit_start`, status of the `unit_end` after it or None). A torn
+    line (the conductor killed while writing it) is skipped."""
+    out = {}
+    try:
+        with open(run.p("events.jsonl"), encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError:
+        return out
+    for ln in lines:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            continue
+        u = e.get("unit") if isinstance(e, dict) else None
+        if not u:
+            continue
+        if e.get("kind") == "unit_start":
+            out[u] = (os.path.basename(str(e.get("attempt_dir") or "").rstrip("/")), None)
+        elif e.get("kind") == "unit_end" and u in out:
+            out[u] = (out[u][0], e.get("status"))
+    return out
+
+
+def finished_units(run, units, statuses=("done",)) -> dict:
+    """D-112: unit -> unit result, for each of `units` whose latest attempt ended with one of `statuses`: the attempt
+    record says so (status and end time), its result.json exists, and the run's events.jsonl has the attempt's
+    `unit_start` followed by a `unit_end` with the same status. An attempt left `running` by a killed conductor, or
+    one whose end was not recorded in both places, is not finished."""
+    ev = _ended_in_events(run)
+    out = {}
+    for u in units:
+        at = run.attempts(u)
+        if not at:
+            continue
+        a = at[-1]
+        name = "a%s" % a.get("attempt")
+        if a.get("status") not in statuses or not a.get("ended") or not os.path.isfile(run.p(u, name, "result.json")):
+            continue
+        if ev.get(u) != (name, a.get("status")):
+            continue
+        out[u] = unit_result_of(a, u)
+    return out
+
+
 class UnitOverBudget(RuntimeError):
     pass
 
@@ -541,10 +626,13 @@ class ProgressWriter:
     low-priority daemon thread that only reads the conductor's unit table and the request counters, never on a
     request or timer path. Unknown values are null."""
 
-    def __init__(self, cond, every_s: float = 10.0):
+    def __init__(self, cond, every_s: float = 10.0, memguard=None):
+        from .memguard import MemGuard
         self.c, self.every = cond, every_s
         self.ev = threading.Event()
         self.th = threading.Thread(target=self.loop, daemon=True, name="progress")
+        # D-110: the conductor's own memory, sampled at each write (every 10 s)
+        self.mem = memguard or MemGuard((getattr(cond, "env", None) or {}).get("memory_guard_fraction"))
 
     def start(self):
         self.th.start()
@@ -572,15 +660,35 @@ class ProgressWriter:
         unit = sorted(run, key=lambda u: run[u]["t0"])[0] if run else None
         cur = run.get(unit) or {}
         counters = self.counters(cur)
-        eta = None
+        mem = self.memory()
+        counters["conductor_rss_mb"] = (mem or {}).get("rss_mb")
+        counters["mem_available_mb"] = (mem or {}).get("mem_available_mb")
+        eta = basis = None
         if cur.get("budget_s"):
             eta = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cur["t0"] + cur["budget_s"]))
+            basis = "unit budget from its start"
+        elif cur.get("planned_s"):
+            # A hold's levels are known when it starts (its requests_planned grows level by level)
+            eta = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(cur["t0"] + cur["planned_s"]))
+            basis = "worst case of the unit's plan from its start (%.0f s)" % cur["planned_s"]
         return {"schema": "obench-progress/1", "run": self.c.run.id, "written_at": now_iso(),
                 "conductor_pid": os.getpid(), "state": st.get("state"), "step": st.get("current"), "unit": unit,
                 "units_running": sorted(run), "unit_started_at": cur.get("started"), "phase_detail": None,
                 "counters": counters, "counters_source": cur.get("_source"),
                 "targets": [], "budget_s": cur.get("budget_s"), "eta_unit_at": eta,
-                "eta_basis": "unit budget from its start" if eta else None, "interim": True}
+                "eta_basis": basis, "interim": True, "memory": mem}
+
+    def memory(self) -> dict | None:
+        """D-110: one reading of the memory guard; a crossing of its limit is logged as a `memory_warning` event."""
+        try:
+            w = self.mem.sample()
+            if w:
+                self.c.run.event("memory_warning", rss_mb=w["rss_mb"], mem_total_mb=w["mem_total_mb"],
+                                 mem_available_mb=w["mem_available_mb"], rss_fraction=w["rss_fraction"],
+                                 limit_fraction=w["limit_fraction"])
+            return self.mem.snapshot()
+        except Exception:  # noqa: BLE001  the guard is best effort, never fatal
+            return None
 
     def counters(self, cur: dict) -> dict:
         """The running unit's live counters: its UnitLive here, or the live.json its executor writes on the other
@@ -626,6 +734,7 @@ def run(plan, cat, env, sel: Selection, runs_dir: str, run_id: str | None = None
         plan.tier = sel.tier
     c = Conductor(plan, cat, env, rd, sel)
     pw = ProgressWriter(c)
+    c.progress_writer = pw                   # the units' live counters reach progress.json through it
     pw.start()
     try:
         st = c.execute(build_steps(plan, sel), resume=resume and rd.exists(), report=report)
@@ -649,6 +758,9 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
     plan = plan_mod.load(info["plan"], cat, executor_types())
     if env is None:
         env = load_env(info.get("env_path")) if info.get("env_path") else load_env("fake")
+    if info.get("results_from") and not env.get("results_from"):
+        # A post-plan run reads the round's own results (D-71); its rerun needs the same source
+        env = dict(env, results_from=os.path.join(runs_dir, info["results_from"]))
     sel = Selection(**info.get("selection", {}))
     sel.reuse_load = True
     if sel.tier:
@@ -675,11 +787,20 @@ def rerun(runs_dir: str, run_id: str, unit: str, env: dict | None = None, reason
                 rec.setdefault("reruns", []).append({"unit": unit, "status": r["status"], "at": now_iso(),
                                                      **({"reason": str(reason)[:300]} if reason else {})})
                 res = [x for x in (rec.get("units_result") or []) if x.get("unit") != unit] + [r]
+                # D-112: a step interrupted mid-way has no units_result; its other units' latest attempts that ended
+                # done complete it, so a passing rerun of the last open unit closes the step and a resume skips it
+                # (a unit that did not end done keeps the step open: the resume runs that unit again)
+                have = {x.get("unit") for x in res}
+                more = finished_units(rd, [u for u in rec.get("units", []) if u not in have])
+                res += [more[u] for u in rec.get("units", []) if u in more]
+                order = {u: k for k, u in enumerate(rec.get("units", []))}
+                res.sort(key=lambda x: order.get(x.get("unit"), len(order)))
                 rec["units_result"] = res
                 sts = {x["status"] for x in res}
                 if len(res) >= len(rec.get("units", [])):
                     rec["status"] = "done" if sts <= {"done"} else ("skipped" if sts <= {"skipped", "done"} else
                                                                     "invalid")
+                    rec.setdefault("ended", now_iso())
         if st.get("steps"):
             recount(rd, st)                 # the halt counter and not_counted follow the new attempt
         rd.save_state(st)

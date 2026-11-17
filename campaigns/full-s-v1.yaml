@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Full campaign on tier S: the job structure of campaigns/full-m-v1.yaml (three rounds of the complete plan, each
+# followed by the throughput post-plan on all four mixes, then the reproduction round on a fresh stack) with the plan
+# parameters of the tier M campaign, on tier S and the smoke topology. TC-SER-03 (cold) does not run (G-16); tier L
+# does not run. The loaders use the topology's defaults: the frozen loader settings of the tier M campaign belong to
+# the headline topology.
+# Every stack the spec names fits at once when the account has 4 x 28 + 8 = 120 free on-demand vCPU; with less, a job
+# waits as `queued` until a finished job's stack is torn down.
+schema: obench-campaign/1
+name: full-s-v1
+topology: smoke                    # infra/deploy/topologies.yaml
+region: us-west-2
+estimate_h: 30
+pins:
+  az_id: usw2-az2
+  os_service_software: OpenSearch_3_7_R20261023-P2
+  ch_tag: v26.10.4.207-stable
+  types: {os: or2.xlarge.search, ch: r8g.xlarge, client: c7g.2xlarge}
+dataset:
+  tier: S
+  tiers: {S: datasets/v3/S/42, XS: datasets/v3/XS/42}   # TC-SCL-01 loads tier XS
+  manifest_sha256: 9fd4e319d41d6100320ef8e6aaf7e209d5483d2dfc3f0afe00a655859f5840ea
+  samples:                         # the COMPAT G-15 template re-test reads samples/v3/XS-sortbug-repro
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, source: datasets/v3/XS/42,
+                       manifest_sha256: 3fd4e840d914c39f9caf5d0a1273b0b6d063bf1e887bdf774166436e22226aeb}
+
+# D-71: each round and the reproduction round run the throughput plan after their own plan, on the same stack and load
+post_plan: {plan: plans/throughput-S.yaml, kinds: [round, repro], estimate_h: 6}
+
+# estimate_h: the main plan only (the post-plan's estimate is added by the spec); round 3 adds TC-SOAK-01 (2 h)
+jobs:
+  - {id: t0-r1, kind: round, stack: S1, plan: plans/full-S.yaml, round: 1, estimate_h: 8}
+  - {id: t0-r2, kind: round, stack: S2, plan: plans/full-S.yaml, round: 2, estimate_h: 7}
+  - {id: t0-r3, kind: round, stack: S3, plan: plans/full-S.yaml, round: 3, estimate_h: 9}
+  # a fresh stack driven by the repository's reproduction instructions, round 1 of the plan, never round 1's stack
+  - {id: repro, kind: repro, stack: R, plan: plans/full-S.yaml, round: 1, needs: [t0-r1], estimate_h: 8}

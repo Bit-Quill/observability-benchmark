@@ -3,6 +3,8 @@
 # Tear down everything deploy/up.sh created for a campaign and verify that nothing is left (see deploy/oneclick.py for the steps).
 #   deploy/down.sh --profile P --campaign-id ID [--account-profile KEY=PROFILE ...] [--state DIR]
 # Every account added with deploy/account-add.sh needs its --account-profile again. A rerun continues from what is left.
+# A deployment that feeds the Mission Control hub gets a final publish (its campaigns ended, their documents kept in
+# the hub) and its controller's allowlist entry removed; the hub itself is never deleted here (deploy/mc-hub.sh down).
 # Needs: aws CLI v2, python3 (3.9+), ssh, curl, git. Python packages go into a venv in the state directory.
 set -euo pipefail
 for a in "$@"; do case $a in -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0;; esac; done
