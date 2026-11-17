@@ -366,15 +366,25 @@ def test_failed_units_halt_is_not_resumed(eng):
 
 def test_engine_keeps_running_while_a_job_is_halted(eng):
     """A halted job waits for an operator (restart or rerun signal, dashboard command), so the engine does not exit
-    while one is halted; it exits once every job is done, failed to deploy or was rejected."""
+    while one is halted; it exits once every job is done, failed to deploy or was rejected, and the merged report
+    of that job set has been built (D-113)."""
+    from obench.campaign import campreport
+
+    def built():
+        eng.state["campaign_report"] = {"state": "ready", "built_from": campreport.built_from(eng)}
     for j in eng.spec.jobs:
         eng.state["jobs"][j.id]["phase"] = "done"
+    assert not eng.finished()                      # the merged report is due
+    built()
     assert eng.finished()
     eng.state["jobs"]["t0-r1"]["phase"] = "halted"
     assert not eng.finished()
     eng.state["jobs"]["t0-r1"]["phase"] = "rejected"
     eng.state["jobs"]["t0-r2"]["phase"] = "failed_deploy"
+    built()
     assert eng.finished()
+    eng.state["campaign_report"]["state"] = "building"
+    assert not eng.finished()
 
 
 def test_round_units_status_from_the_conductor_state():
