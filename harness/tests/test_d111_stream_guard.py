@@ -138,6 +138,23 @@ def test_bulk_deadline_frees_slot(tmp_path):
     assert _until(lambda: st.stats["late_answers"] == 1, 5)
 
 
+def test_bulk_failed_at_its_deadline_before_it_was_sent_is_not_sent(tmp_path):
+    # 8 hung bulks hold every pool thread, so the next bulks wait in the queue past their deadline and are counted
+    # failed. Only the 8 bulks that were sent may answer late; a bulk counted failed before it was sent is never sent.
+    from stream_fakes import FakeSender
+    st = FakeSender(_env(stream_bulk_deadline_s=0.5, stream_inflight=4, fake_hang={"0": "hang_8"}), "os",
+                    batch_s=0.1)
+    st.stats["log"] = []
+    st._stop = threading.Event()
+    th = threading.Thread(target=st._loop, args=(100.0,))
+    th.start()
+    time.sleep(3.0)
+    st._stop.set()
+    th.join(10)
+    assert _until(lambda: st.stats["late_answers"] >= 8, 5)
+    assert st.stats["late_answers"] == 8
+
+
 def test_tb_top():
     text = ('Thread 0x01 (most recent call first):\n  File "/x/stream_fakes.py", line 40 in _send\n'
             '  File "/x/thread.py", line 1 in run\n\nCurrent thread 0x02 (most recent call first):\n'
