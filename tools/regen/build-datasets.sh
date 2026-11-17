@@ -86,7 +86,12 @@ for _ in $(seq 1 30); do
   "${SSH[@]}" 'cloud-init status --wait > /dev/null 2>&1; echo ready' < /dev/null 2> /dev/null | grep -q ready && break
   sleep 10
 done
-"${SSH[@]}" true < /dev/null || { echo "builder $IP not reachable over SSH" >&2; exit 1; }
+if ! "${SSH[@]}" true < /dev/null; then
+  # checkip sees the HTTPS egress; on a network whose egress is a NAT pool, SSH can leave through another address
+  echo "builder $IP not reachable over SSH from $SSH_FROM. If this host's SSH egress is another address (a NAT" \
+    "pool), pass --ssh-from with the egress range" >&2
+  exit 1
+fi
 
 log "copying the tracked tree"
 # every tracked file that exists in the working tree, as deploy/oneclick.py ships it to the controller
