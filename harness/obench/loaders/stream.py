@@ -241,6 +241,7 @@ class Stream:
             ok = code == 200 and not j.get("errors")
             rej = code == 429 or any(next(iter(i.values())).get("status") == 429 for i in j.get("items", []))
             took = j.get("took")                     # the server's own time for the bulk
+            tl.answered = code != 0
         else:
             from ..backends.chhttp import ChHttp
             if getattr(tl, "ch", None) is None:
@@ -250,6 +251,7 @@ class Stream:
             st, c, _, _, _, err = tl.ch.post(f"INSERT INTO {nm['ch_database']}.otel_logs FORMAT JSONEachRow",
                                              params={"async_insert": 0}, data=rows, timeout_s=60)
             ok, rej = (st == 200 and not err), (st == 503)
+            tl.answered = st is not None
         ms = round((time.monotonic() - t0) * 1e3, 2)
         with self._lock:
             self.stats["batch_ms"].append(ms)
@@ -289,16 +291,21 @@ class Stream:
                 p[b + 4] = p[b]
 
     def _post(self, docs_, per, sem, rec=None):
+        self._tl.answered = True
         try:
             ok, rej = self._send(docs_)
         except Exception as e:  # noqa: BLE001  a failed post is a failed write, counted
             ok, rej = False, False
+            self._tl.answered = False
             self.stats["post_error"] = "%s: %s" % (type(e).__name__, str(e)[:300])
         with self._lock:
             if rec is not None:
                 if rec["abandoned"]:
-                    # answered after its deadline: already counted as a failed write, its slot already freed
-                    self.stats["late_answers"] += 1
+                    # already counted as a failed write, its slot already freed. D-111: an answer, however late, is
+                    # a beat; a timeout or connection error is not, so a sender whose connection hung is restarted
+                    if self._tl.answered:
+                        self.stats["late_answers"] += 1
+                        self._beat(0)
                     return
                 self._inflight.pop(rec["id"], None)
             self.stats["batches"] += 1

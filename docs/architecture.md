@@ -55,7 +55,7 @@ flowchart TB
         ENG["<b>Campaign engine</b><br/>obench-campaign.service · systemd<br/>job state machines · ETAs · audit log"]
         PUB["<b>Publisher + truth check</b><br/>status JSON · engine vs dashboard"]
       end
-      subgraph MCG["Mission Control hub · one CloudFormation stack per account and region (D-109)"]
+      subgraph MCG["Mission Control hub · one CloudFormation stack per account (D-109)"]
         direction TB
         API["<b>API Gateway REST · regional</b><br/>resource policy: allowed source IPs<br/>throttled per stage"]
         AUTH["<b>Lambda authorizer</b><br/>HTTP Basic"]

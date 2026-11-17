@@ -1,10 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
-# The account's Mission Control hub (D-109): one long-lived stack, obench-mc-hub, per account and region, that every
-# deployment's publisher feeds. Each campaign is published under its key <deployment>-<campaign>, so past and current
-# runs of every deployment are switched in the same dashboard. The hub keeps the mandatory IP allowlist plus HTTP
-# Basic, and every allowlist change proves the denial again (deploy/mc-up.sh, deploy/mc-allow.sh). deploy/down.sh
-# never deletes the hub; `down` here is its own explicit command.
+# The account's Mission Control hub (D-109): one long-lived stack, obench-mc-hub, per account (its bucket and role names
+# carry the account, not the region), that every deployment's publisher feeds. Each campaign is published under its
+# key <deployment>-<campaign>, so past and current runs of every deployment are switched in the same dashboard. The
+# hub keeps the mandatory IP allowlist plus HTTP Basic, and every allowlist change proves the denial again
+# (deploy/mc-up.sh, deploy/mc-allow.sh). deploy/down.sh never deletes the hub; `down` here is its own explicit command.
 #   deploy/mc-hub.sh attach --deployment D --ssh-key K --ssh-host USER@IP --known-hosts F --bindings-remote P \
 #       --python-remote P [--app APP.tgz] [--ttl ISO] [--controls true|false] [--allow-cidr CIDR ...]
 #     Creates the hub when it is missing (--app is then required), else updates it with the repository's template;
@@ -36,6 +36,9 @@
 #   deploy/mc-hub.sh down --confirm obench-mc-hub [--force]
 #     Deletes the hub and everything in it; refused while a deployment that has not ended feeds it, unless --force.
 # Common options: [--profile P] [--region R]. The password is never printed; the command to read it is.
+# attach, allow and detach hold admin/allowlist.lock in the hub bucket while they change the allowlist and write
+# admin/allowlist.txt only over the version they read (the AWS CLI needs `s3api put-object --if-match`). They wait up
+# to MC_HUB_LOCK_WAIT_S (default 1800) for another holder; a lock left by a killed command is deleted by hand.
 set -euo pipefail
 for a in "$@"; do case $a in -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0;; esac; done
 cd "$(dirname "$0")/.."
@@ -55,7 +58,8 @@ while [ $# -gt 0 ]; do
 done
 STACK=obench-mc-hub
 AWS=(aws --region "$REGION"); [ -n "$PROFILE" ] && AWS+=(--profile "$PROFILE")
-T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+T=$(mktemp -d); LOCKED=""
+trap '[ -z "$LOCKED" ] || unlock; rm -rf "$T"' EXIT
 need() { for v in "$@"; do n=${v%%:*}; [ -n "${!n}" ] || { echo "missing --${v#*:}" >&2; exit 2; }; done; }
 # A hub deployment id has no '-': the key <deployment>-<campaign> is split at its first '-' (campaign ids have '-').
 dep_ok() { [[ $DEP =~ ^[a-z0-9]{2,21}$ ]] && [ "$DEP" != hub ] || { echo "bad --deployment $DEP (2 to 21 of a-z 0-9, no '-', not hub)" >&2; exit 2; }; }
@@ -68,14 +72,54 @@ SSH=(ssh -F /dev/null -i "$KEY" ${OBENCH_SSH_PROXY:+-o "ProxyCommand=$OBENCH_SSH
 # The hub's allowlist with each entry's kind ("CIDR # controller D" or "CIDR # operator") is kept in the hub bucket
 # (admin/allowlist.txt, read by no Lambda) and written after each change has passed its checks; while a change is
 # proven the stack holds fewer entries, so the stack parameter is used only when the file does not exist yet.
-load_list() {   # -> $T/list.txt
-  : > "$T/list.txt"
-  if ! "${AWS[@]}" s3 cp "s3://$1/admin/allowlist.txt" "$T/list.txt" --only-show-errors 2> /dev/null; then
-    : > "$T/list.txt"
-    for c in $(param AllowedCidrs | tr ',' ' '); do echo "$c # operator" >> "$T/list.txt"; done
-  fi
+# Two commands that read and write the list at once would drop each other's entries, a live controller's included
+# (D-109 (4)): the lock serialises them and the conditional write catches a writer that does not take it.
+LOCK_S=${MC_HUB_LOCK_POLL_S:-30}; LOCK_WAIT=${MC_HUB_LOCK_WAIT_S:-1800}
+lock() {   # $1: bucket
+  local waited=0
+  printf '{"by": "%s", "pid": %s, "command": "%s", "at": "%s"}\n' "$(hostname)" $$ "$CMD" \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$T/lock.json"
+  until "${AWS[@]}" s3api put-object --bucket "$1" --key admin/allowlist.lock --body "$T/lock.json" \
+      --if-none-match '*' --server-side-encryption AES256 > /dev/null 2> "$T/lock.err"; do
+    if grep -q "Unknown options" "$T/lock.err"; then
+      echo "this AWS CLI has no S3 conditional writes (s3api put-object --if-none-match, --if-match): update it" >&2
+      exit 1
+    fi
+    grep -Eq "PreconditionFailed|ConditionalRequestConflict" "$T/lock.err" || { cat "$T/lock.err" >&2; exit 1; }
+    if [ "$waited" -ge "$LOCK_WAIT" ]; then
+      echo "the hub allowlist is locked by another command: $("${AWS[@]}" s3 cp "s3://$1/admin/allowlist.lock" - \
+        2> /dev/null || echo '?'); when that command no longer runs, delete s3://$1/admin/allowlist.lock" >&2
+      exit 1
+    fi
+    sleep "$LOCK_S"; waited=$((waited + LOCK_S))
+  done
+  LOCKED=$1
 }
-save_list() { "${AWS[@]}" s3 cp "$T/list.txt" "s3://$1/admin/allowlist.txt" --sse AES256 --only-show-errors; }
+unlock() {
+  "${AWS[@]}" s3api delete-object --bucket "$LOCKED" --key admin/allowlist.lock > /dev/null || true
+  LOCKED=""
+}
+load_list() {   # -> $T/list.txt and $T/etag (the version read; empty when there is no file)
+  : > "$T/list.txt"; : > "$T/etag"
+  if "${AWS[@]}" s3api get-object --bucket "$1" --key admin/allowlist.txt "$T/list.txt" --query ETag --output text \
+      > "$T/etag" 2> /dev/null; then
+    return
+  fi
+  : > "$T/list.txt"; : > "$T/etag"
+  for c in $(param AllowedCidrs | tr ',' ' '); do echo "$c # operator" >> "$T/list.txt"; done
+}
+save_list() {   # $1: bucket. Refused when the file is no longer the version load_list read.
+  local cond=(--if-none-match '*')
+  [ ! -s "$T/etag" ] || cond=(--if-match "$(cat "$T/etag")")
+  if ! "${AWS[@]}" s3api put-object --bucket "$1" --key admin/allowlist.txt --body "$T/list.txt" \
+      --server-side-encryption AES256 "${cond[@]}" --query ETag --output text > "$T/etag.new" 2> "$T/save.err"; then
+    cat "$T/save.err" >&2
+    echo "admin/allowlist.txt was changed by another command while this one ran (it did not hold the lock): the" \
+      "stack's allowlist is this command's; compare it with deploy/mc-hub.sh status and run allow again" >&2
+    exit 1
+  fi
+  mv "$T/etag.new" "$T/etag"
+}
 cidrs() { awk '{print $1}' "$T/list.txt"; }
 controllers_but() { awk -v me="$1" '$3 == "controller" && $1 != me {print $1}' "$T/list.txt"; }
 
@@ -111,7 +155,7 @@ case "$CMD" in
         [ -f "$T/app/index.html" ] || { echo "the hub bucket has no app: pass --app" >&2; exit 1; }
         tar -czf "$T/app.tgz" -C "$T/app" . && APP=$T/app.tgz
       fi
-      load_list "$BUCKET"
+      lock "$BUCKET"; load_list "$BUCKET"
     else
       [ -n "$APP" ] || { echo "the hub does not exist yet: --app is required to create it" >&2; exit 2; }
       TTL=${TTL:-$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) + d.timedelta(days=180)).strftime("%Y-%m-%dT%H:%M:%SZ"))')}
@@ -135,7 +179,7 @@ case "$CMD" in
     need KEY:ssh-key HOST:ssh-host KH:known-hosts
     [ ${#ADD[@]} -gt 0 ] || [ ${#DEL[@]} -gt 0 ] || { echo "nothing to change: --add or --remove" >&2; exit 2; }
     exists || { echo "the hub does not exist" >&2; exit 1; }
-    BUCKET=$(out Bucket); load_list "$BUCKET"
+    BUCKET=$(out Bucket); lock "$BUCKET"; load_list "$BUCKET"
     EA=(); for c in ${ADD[@]+"${ADD[@]}"}; do EA+=(--operator "$c"); done; for c in ${DEL[@]+"${DEL[@]}"}; do EA+=(--remove "$c"); done
     python3 deploy/allowlist.py edit "$T/list.txt" "${EA[@]}" > /dev/null || exit 2
     [ -s "$T/list.txt" ] || { echo "the allowlist would be empty (it is mandatory)" >&2; exit 2; }
@@ -164,7 +208,7 @@ case "$CMD" in
     echo "[2/3] final publish: every campaign of $DEP ended, documents frozen in the hub"
     publish_once --final
     echo "[3/3] remove $CTL_IP/32 from the allowlist"
-    load_list "$BUCKET"
+    lock "$BUCKET"; load_list "$BUCKET"
     if ! cidrs | grep -qx "$CTL_IP/32"; then
       echo "$CTL_IP/32 is not on the allowlist"
     else
