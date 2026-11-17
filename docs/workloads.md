@@ -195,12 +195,12 @@ processes there at `plugins.query.size_limit`, TC-VAL-01 reports a mismatch and 
 side is counted against `plugins.ppl.join.subsearch_maxout` in every answer check, as Q43's is (G-13): a join whose
 right side reaches it is excluded from scoring.
 
-Q13 (T1-02, Apdex) counts server and consumer spans per service as satisfied (at most 0.5 s) or tolerating (more
-than 0.5 s, at most 2 s) and sorts by the rounded score, then by service. Its answer check compares the order and
-the three counts exactly, and the score within 0.0001, because ClickHouse `round` takes a float half to even. On
-tier S, in all 12 rotated windows, no server or consumer span lasts more than 0.5 s and at most 2 s, so `t` is 0; the
-score is below 1 only for `flagd` and `frontend-proxy`, whose streaming spans last more than 2 s, and the product-catalog
-latency incident (INC2, slowest server span 0.44 s) does not lower it.
+Q13 (T1-02, Apdex) counts server and consumer spans per service as satisfied (at most 0.5 s) or tolerating (more than
+0.5 s, at most 2 s) and sorts by the rounded score, then by service. Its answer check compares the three counts exactly
+and the score within 0.0001, because ClickHouse `round` takes a float half to even; the order may differ only where the
+scores differ within it (section 3). On tier S, in all 12 rotated windows, no server or consumer span lasts more than
+0.5 s and at most 2 s, so `t` is 0; the score is below 1 only for `flagd` and `frontend-proxy`, whose streaming spans
+last more than 2 s, and the product-catalog latency incident (INC2, slowest server span 0.44 s) does not lower it.
 
 ## 3. Answer-equivalence rules
 
@@ -210,16 +210,16 @@ Applied in TC-VAL-01 with 3 literal sets per query before any timing, and again 
 |---|---|
 | exact | every value equal; integers exactly |
 | exact_set | same multiset of rows; order not compared |
-| exact_ordered | same rows in the same order; ties broken by the stated `key`, which both texts return, so the order is total |
+| exact_ordered | same rows in the same order; ties broken by the stated `key`, which both texts return, so the order is total; with `float_abs` metrics (Q13 sorts by the rounded apdex), the order may differ only where each answer is sorted by its own values and the two rows at each differing position agree within the tolerance |
 | exact_set_keys | same set of group keys; each metric by its own rule |
 | topn_by_approx_metric | item sets equal except items whose exact metric is within the metric's tolerance of the cut-off value |
-| topn_ties | for a text without a tie-break: rows ranked strictly above the cut-off value are equal on both engines; rows at the cut-off value come from the same tied group, and the row count is the same. With `compare`, only the named columns are compared, and with `sample_time` (plus `sample_t0`, `sample_t1`) every row's sample timestamp must lie inside the query window: a query that returns one sample row per group (Q40) may return any row of that group (D-81) |
-| sorted_prefix | for sorted row fetches without a tie-break (Q2, Q4, Q5, Q6, Q27, Q28, Q32): with `columns`, only the named fields are compared (Q6, Q27 return every field, attribute maps included); the sequence of sort-key values is equal; rows with equal keys may come in any order; the last tied group at the cut-off may hold different rows of that group; every returned row satisfies the predicate |
-| any_n | for unsorted `head` (Q3, Q33, Q39): the row count is min(n, number of matching rows); every row exists in the load and satisfies the query's predicate (checked by `row_id`, or by `(@timestamp, body)` when `row_id` is not projected); extracted fields equal their exact value for that row; with `distinct`, the key values are distinct |
-| float_abs | absolute difference <= the stated tolerance (Q13: 0.0001, for Apdex rounded to 4 decimals; Q41: 0.0001, for rates rounded to 4 decimals) |
+| topn_ties | for a text without a tie-break: rows ranked strictly above the cut-off value are equal on both engines; rows at the cut-off value come from the same tied group, and the row count is the same; the OS-OPT rows run in the ClickHouse direction. With `compare`, only the named columns are compared, and with `sample_time` (plus `sample_t0`, `sample_t1`) every row's sample timestamp must lie inside the query window: a query that returns one sample row per group (Q40) may return any row of that group (D-81) |
+| sorted_prefix | for sorted row fetches without a tie-break (Q2, Q4, Q5, Q6, Q27, Q28, Q32): with `columns`, only the named fields are compared (Q6, Q27 return every field, attribute maps included); the sequence of sort-key values is equal; rows with equal keys may come in any order; the last tied group at the cut-off may hold different rows of that group; every returned row satisfies the predicate; the row count is min(n, number of matching rows), and the verdict is `error` when the count query fails, as for any_n |
+| any_n | for unsorted `head` (Q3, Q33, Q39): the row count is min(n, number of matching rows); every row exists in the load and satisfies the query's predicate (checked by `row_id`, or by `(@timestamp, body)` when `row_id` is not projected); extracted fields equal their exact value for that row; no `row_id` is returned twice; with `distinct`, the key values are distinct |
+| float_abs | absolute difference <= the stated tolerance (Q13: 0.0001, for Apdex rounded to 4 decimals; Q41: 0.0001, for rates rounded to 4 decimals); two NULLs are equal; one NULL differs |
 | float | relative difference <= 1e-9 (summation order); the pilot's `avg` values were equal within it |
-| percentile | each engine's value is compared with the exact reference of the same group: relative difference <= 10%, or the value lies between the exact quantiles at the edges of its rank band (levels p -/+ w, w = min(0.01, (1 - p) / 2), D-25), for groups with n >= 1,000; groups with n < 1,000 are not compared (their `n` still is, exactly) |
-| distinct | each engine's value is compared with the exact reference: relative difference <= 2% |
+| percentile | each engine's value is compared with the exact reference of the same group: relative difference <= 10%, or the value lies between the exact quantiles at the edges of its rank band (levels p -/+ w, w = min(0.01, (1 - p) / 2), D-25), for groups with n >= 1,000; groups with n < 1,000 are not compared (their `n` still is, exactly); a NULL exact value passes only with NULL on both engines |
+| distinct | each engine's value is compared with the exact reference: relative difference <= 2%; NULL as for percentile |
 
 **Default functions and the exact reference (D-25).** Each engine uses its default documented function: ClickHouse
 `quantile` and `uniq`, OS-OPT `percentile` and `distinct_count`. Both are approximate. The answer checker does not

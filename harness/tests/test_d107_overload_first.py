@@ -208,3 +208,15 @@ def test_limits_broken_reads_the_comma_joined_stop_reason():
     assert overload_first.limits_broken("errors,backpressure") == ("errors",)
     assert overload_first.limits_broken("cpu,thread_pool,disk,throughput") == ()
     assert overload_first.limits_broken(None) == ()
+
+
+def test_annotate_applies_d107_at_run_time(tmp_path):
+    # D-107 at run time: saturation.annotate reads the attempt's requests.parquet
+    pq.write_table(pa.Table.from_pylist(_rows("10%", 110.0, 180, slow_from_s=80, lag_from_s=100)),
+                   str(tmp_path / "requests.parquet"))
+    res = {"steps": _steps(), "reading": {"best": {"step": "9%"}}, "slo_p99_ms": 1000.0, "max_error_rate": 0.001,
+           "lateness_limit_ms": 5.0}
+    out = saturation.annotate(str(tmp_path), "ch", res)
+    sat = out["saturation"]
+    assert sat["saturated"] and sat["rule"] == "D-107" and sat["engine_label"] == "not saturated: client limit"
+    assert out["reading"]["scored"] is True

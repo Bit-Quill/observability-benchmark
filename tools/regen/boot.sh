@@ -11,7 +11,7 @@ fi
 aws configure set default.s3.max_concurrent_requests 64
 aws configure set default.s3.multipart_chunksize 64MB
 python3 -m venv ~/venv
-~/venv/bin/pip -q install pyarrow==26.0.1 numpy boto3 requests PyYAML
+~/venv/bin/pip -q install pyarrow==26.0.1 numpy==2.5.4 boto3 requests PyYAML
 cd ~/obench/generator && ~/venv/bin/pip -q install -e .
 ~/venv/bin/python -c "import pyarrow, numpy, obgen, sys; print(sys.version.split()[0], pyarrow.__version__, numpy.__version__, obgen.__version__)"
 echo BOOT_EXIT=0

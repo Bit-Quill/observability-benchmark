@@ -60,6 +60,22 @@ VCPU_OF = {"large": 2, "xlarge": 4, "2xlarge": 8, "4xlarge": 16, "8xlarge": 32}
 VCPU_EXTRA = 8
 
 
+def vcpu_in_use(instances: list, own: set) -> tuple:
+    """(vCPU, count) of the pending or running instances, and [(name, vCPU)] of those left out: this deployment's own
+    controller and dashboard build host (by Name tag), which a rerun of `up` finds running and VCPU_EXTRA already
+    counts."""
+    used, n, skipped = 0, 0, []
+    for i in instances:
+        vcpu = i["CpuOptions"]["CoreCount"] * i["CpuOptions"].get("ThreadsPerCore", 1)
+        name = next((t["Value"] for t in i.get("Tags") or [] if t.get("Key") == "Name"), "")
+        if name in own:
+            skipped.append((name, vcpu))
+            continue
+        used += vcpu
+        n += 1
+    return used, n, skipped
+
+
 def vcpu_check(topo: dict, stacks: int, quota: float, used: int, instances: int, keep_free: int = 0,
                of_total: int | None = None) -> dict:
     """The preflight's vCPU arithmetic: need = per stack x stacks + VCPU_EXTRA, where per stack = the ClickHouse nodes
@@ -207,17 +223,18 @@ class Env:
             subnet = s[0]["SubnetId"]
         topo = yaml.safe_load(open(ROOT / "infra" / "deploy" / "topologies.yaml"))[topology]
         q = self.sess.client("service-quotas").get_service_quota(ServiceCode="ec2", QuotaCode=VCPU_QUOTA)
-        used, n_inst = 0, 0
-        for r in ec2.get_paginator("describe_instances").paginate(Filters=[
-                {"Name": "instance-state-name", "Values": ["pending", "running"]}]):
-            for res in r["Reservations"]:
-                for i in res["Instances"]:
-                    used += i["CpuOptions"]["CoreCount"] * i["CpuOptions"].get("ThreadsPerCore", 1)
-                    n_inst += 1
+        instances = [i for r in ec2.get_paginator("describe_instances").paginate(Filters=[
+                     {"Name": "instance-state-name", "Values": ["pending", "running"]}])
+                     for res in r["Reservations"] for i in res["Instances"]]
+        own = {"obench-%s-ctl" % self.cid, "obench-%s-mcbuild" % self.cid}
+        used, n_inst, skipped = vcpu_in_use(instances, own)
         spec = yaml.safe_load(open(ROOT / self.a.spec))
         v = vcpu_check(topo, len(concurrent_stacks(spec)), q["Quota"]["Value"], used, n_inst, self.a.keep_free_vcpu,
                        of_total=len(spec_stacks(spec)))
         log("preflight: account ok, AZ %s = %s, subnet %s" % (self.a.az_id, az[self.a.az_id], subnet))
+        for name, vcpu in skipped:
+            log("preflight: %s (%d vCPU) is this deployment's own and already in the need, not counted as in use"
+                % (name, vcpu))
         for line in v["lines"]:
             log("preflight: " + line)
         if not v["ok"]:
@@ -328,10 +345,30 @@ class Env:
                 return False
             raise
 
+    def hub_region(self) -> str | None:
+        """The region of the account's hub bucket, or None when the account has no hub."""
+        try:
+            loc = self.sess.client("s3").get_bucket_location(Bucket="%s-%s" % (HUB, self.account))
+        except Exception as e:  # noqa: BLE001  only not-found means no hub; any other error is raised
+            if ((getattr(e, "response", None) or {}).get("Error") or {}).get("Code") in ("NoSuchBucket", "404",
+                                                                                          "NotFound"):
+                return None
+            raise
+        return loc.get("LocationConstraint") or "us-east-1"    # us-east-1 has no location constraint
+
     def hub_preflight(self):
-        """Refuse a deployment id whose ended runs the hub keeps (its index file is final): their documents would be
-        replaced. mc-hub.sh forget removes them."""
-        if self.a.mc != "hub" or not self.stack_exists(HUB):
+        """Refuse a hub in another region than this one: the hub's bucket and role names carry the account, not the
+        region, so a second hub cannot be created. Refuse a deployment id whose ended runs the hub keeps (its index
+        file is final): their documents would be replaced. mc-hub.sh forget removes them."""
+        if self.a.mc != "hub":
+            return
+        where = self.hub_region()
+        if where and where != self.region:
+            raise SystemExit("the account's Mission Control hub (%s, bucket %s-%s) is in %s, not %s: there is one hub "
+                             "per account (its bucket and role names carry the account, not the region). Run up with "
+                             "--region %s, or pass --mc own for a stack of this deployment alone"
+                             % (HUB, HUB, self.account, where, self.region, where))
+        if not self.stack_exists(HUB):
             return
         s3 = self.sess.client("s3")
         try:

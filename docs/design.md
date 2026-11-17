@@ -198,6 +198,9 @@ Moving a pin, before a campaign starts:
 `experiment`), their dependencies, topology, plan, round index and the sweep whose frozen loader setting each job
 loads with; the bindings file (not in the repository) maps logical stacks and accounts to run ids, AWS profiles,
 buckets, subnets and SSH ranges. A second account is used through a role that trusts only the controller role.
+The controller and campaign roles may not change a controller, campaign or Mission Control role (their own
+included), write a Mission Control bucket's `app/`, `admin/` or `commands/`, change a bucket's policy, ACL or public
+access block, or use a dashboard secret except to read the password (D-65, D-109).
 
 | Job phase | What the engine does |
 |---|---|
@@ -242,7 +245,7 @@ A read-only web dashboard of every campaign the controller runs, with optional r
   basis.
 - **Reports.** The full report of every finished run (the merged report per tier, and each test group's report) is
   copied with account identifiers removed and shown in a sandboxed frame; the newest 5 runs per campaign are kept.
-- **Hub (D-109).** One Mission Control per account and region. Each deployment's publisher writes its campaigns under
+- **Hub (D-109).** One Mission Control per account. Each deployment's publisher writes its campaigns under
   `data/<deployment>-<campaign>/` and its own index file `data/index/<deployment>.json`; the index function merges
   the files (collisions refused, stale files marked) and the picker shows current runs, then past runs. A
   deployment's teardown publishes once more with its campaigns ended and leaves their documents in the hub.

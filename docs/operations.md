@@ -350,15 +350,19 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
 
 ### 6.4 Mission Control
 
-- **The hub (D-109).** One stack per account and region, `obench-mc-hub`, that every deployment feeds, so one URL
-  shows every run, past and current. `up` creates it when it is missing (building the app) and otherwise attaches
+- **The hub (D-109).** One stack per account, `obench-mc-hub`, that every deployment feeds, so one URL shows every run,
+  past and current. Its bucket and role names carry the account and not the region, so it stays in the region of its
+  first deployment; `up` in another region refuses before it creates anything (use the hub's region, or `--mc own`).
+  `up` creates it when it is missing (building the app) and otherwise attaches
   the new controller with `deploy/mc-hub.sh attach`; the hub keeps its app, TTL (180 days when created) and controls
   setting. Each campaign is published under `<deployment>-<campaign>`; the picker lists current runs, then past runs
   newest first. A deployment id used with the hub (`--campaign-id`) is 2 to 21 lowercase letters and digits with no
   `-`: campaign ids contain `-` (`full-s-v1`), so the key is split at its first `-`, and with a `-` in both,
   `prod` + `full-s-v1` and `prod-full` + `s-v1` would give the same key. `up` refuses another id in hub mode before it
-  creates anything; `--mc own` keeps the base stack's pattern (`-` allowed). `down` detaches the controller (`mc-hub.sh detach`): a last publish marks its campaigns ended and
-  leaves their documents and reports frozen in the hub. Other commands, each with `--profile P`:
+  creates anything; `--mc own` keeps the base stack's pattern (`-` allowed). `mc-hub.sh` refuses such an id for every
+  command, `detach` and `forget` included: detach a deployment attached with a `-` before the rule with the `mc-hub.sh`
+  it was attached with. `down` detaches the controller (`mc-hub.sh detach`): a last publish marks its campaigns ended
+  and leaves their documents and reports frozen in the hub. Other commands, each with `--profile P`:
   `mc-hub.sh status` (URL, allowlist, every deployment's index), `mc-hub.sh backfill --deployment <id> --ssh-key K
   --ssh-host ubuntu@<controller> --known-hosts F --bindings-remote /opt/obench-campaign/bindings.yaml
   --python-remote /opt/obench-campaign/venv/bin/python [--final]` (one publish from an existing controller, nothing
@@ -383,6 +387,12 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   list and is not the host the command runs on (the allowed checks run from H, the deny check from here); an
   `attach` reopens it too. Either drops the placeholder. `up` without `--allow-cidr` logs that the dashboard is
   then reachable only from the attached controllers unless the hub already lists your address.
+- **Concurrent allowlist changes.** `attach`, `allow` and `detach` hold `admin/allowlist.lock` in the hub bucket
+  while they change the list, waiting up to `MC_HUB_LOCK_WAIT_S` (default 1,800 s) for another holder, and write
+  `admin/allowlist.txt` only over the version they read; a change made meanwhile without the lock fails the command
+  (compare with `mc-hub.sh status` and run `allow` again). The AWS CLI needs S3 conditional writes (`s3api
+  put-object --if-match`). A killed command can leave the lock: the error names its holder, and once that command no
+  longer runs, `aws s3 rm s3://obench-mc-hub-<account>/admin/allowlist.lock` releases it.
 - **Allowlist (a per-deployment stack).** `deploy/mc-allow.sh --campaign-id <id> --cidrs-file <file> --ssh-key <state>/keys/obench-<id>-ctl.pem
   --ssh-host ubuntu@<controller> --known-hosts <state>/known_hosts --profile P` (one CIDR per line, `#` comments)
   replaces the list, redeploys the API stage and runs the deny checks again, every 15 s for up to about 3 minutes
@@ -445,18 +455,16 @@ cmp ../out/XS/manifest.json ../samples/xs/manifest.json && echo identical
 - On the engines, gate G-03 runs the identity check after every load: per index or table, `count`, `sum(row_id %
   1000003)`, `sum((row_id * 7919) % 1000003)` and a body or duration sum must equal the manifest
   ([data-generation.md](data-generation.md) section 6). A mismatch blocks the run before any timing.
-- Building the datasets into a bucket of a fresh account uses a temporary host: `tools/regen/builder.py up` (with
-  `--profile P` and `--ssh-from <your address>/32` when it does not run on an EC2 host there), copy the checkout to
-  `~/obench` on it, `tools/regen/boot.sh`, then `regen.sh`, and `tools/regen/builder.py down`
-  (data-generation.md section 10). `--dataset-root` of `up` then points at that bucket.
-  - **Only the tiers a smoke or quick campaign needs (XS and S):** a `c7g.2xlarge` builder with `--root-gb 60` is
-    enough (XS and S generate in under a minute with 8 workers), and nothing needs a seed or pilot bucket:
-    `SEED=repo TIERS="XS S" bash tools/regen/regen.sh <data bucket> - 8`. It also writes the G-15 sample to
+- Building the datasets into a bucket of a fresh account uses a temporary host, in one command:
+  `tools/regen/build-datasets.sh --bucket <data bucket> --profile P [--tiers "XS S"]`. It starts the builder
+  (`tools/regen/builder.py up`), copies the tracked tree, runs `tools/regen/boot.sh` and `SEED=repo regen.sh`, and removes
+  the builder on every exit (data-generation.md section 10). `--dataset-root` of `up` then points at that bucket.
+  - **Only the tiers a smoke or quick campaign needs (XS and S, the default):** a `c7g.2xlarge` builder with 60 GB,
+    about 10 minutes, and nothing needs a seed or pilot bucket. It also writes the G-15 sample to
     `samples/v3/XS-sortbug-repro/`; smoke-v1 does not need it, since it copies its sample from `datasets/v3/XS/42`
     (the spec's `source`).
-  - **Tier M** needs a 64+ vCPU host and about 140 GB of disk (the builder's default `r8g.32xlarge`, 800 GB):
-    `SEED=repo PREBUILT=0 bash tools/regen/regen.sh <data bucket> - <workers>` (all three tiers; `PREBUILT=1` also
-    builds M's pre-built bulk bodies).
+  - **Tier M** (`--tiers "XS S M"`) uses an `r8g.32xlarge` with 800 GB (64+ vCPU and about 140 GB of disk are needed)
+    and also builds M's pre-built bulk bodies (`--no-prebuilt` skips them).
 
 ## 8. Checks
 
@@ -488,7 +496,7 @@ Without AWS: `obench plan <plan>` lists the steps of any plan and selection, `ob
 | a load ends with more rows than the manifest; G-03 fails | a `_bulk` with auto-generated ids was re-sent after an ambiguous outcome (no response, timeout, 502/503/504) that had in fact been applied | ambiguous requests are resolved by checking, never re-sent blindly (D-69); a failed identity check blocks the run: drop the targets and load again (`restart-<job>@<tag>`) |
 | G-04 fails on ClickHouse after a load or a phase | background merges and mutations are normal after inserts | after a phase, G-04 on ClickHouse only checks that every node answers and records running merges as evidence (D-68); a fail means a node did not answer: check the host and `clickhouse-server` |
 | a sweep, hold or peak unit fails "not saturated: client limit" | the driver's own scheduling lag over the measured requests (warm-up excluded, D-82) or the client CPU passed its limit before the system saturated | the test needs more driver processes or clients (D-75, D-77); the slot wait with every slot taken is the system's backpressure and is not counted as client lag (D-76); a unit failed this way keeps its measurements |
-| a sweep step above the knee reads "not measured: driver stall", or a step `<step>-rerun` appears | one driver process stopped sending for 0.5 s or more with its requests overdue (D-108); the sweep ran that step once more and judged the rerun | nothing when the rerun saturated; when the rerun read the same, the unit failed with both attempts in `result.json` (`superseded`, `rerun_of`, `driver_stall` with the process, client and window) |
+| a sweep step above the knee reads "not measured: driver stall", or a step `<step>-rerun` appears | one driver process stopped sending for 0.5 s or more with its requests overdue (D-108); the sweep ran that step once more and judged the rerun | nothing when the rerun saturated; when the rerun met the target at the top of the sweep, the D-77 ramp went on above it (`ramp.resumed_after`); when the rerun read the same, the unit failed with both attempts in `result.json` (`superseded`, `rerun_of`, `driver_stall` with the process, client and window) |
 | a sweep finds no knee | the planned steps start above the system's limit, or the p99 target lies below the single-query latency of the mix's slowest queries | the two-sided search steps down from a saturated first step (D-79); a target must lie above single-query latency (D-80) |
 | a hold or peak unit fails right after a failed sweep | the hold and the peak start from the sweep's knee and first saturated step | the cause is "no knee to hold"; fix the sweep and rerun all three |
 | an answer check marks equal answers as a mismatch | the rule compares columns that may legitimately differ (a sample row of a group) | compare the named key columns only (`topn_ties` with `compare`, D-81) and re-score from the archive with `obench.revalidate` |
@@ -509,7 +517,7 @@ Without AWS: `obench plan <plan>` lists the steps of any plan and selection, `ob
 | an alert `oom`, the job shows `ooms`, or `~/runs/<run>.done` holds `EXIT=137` | the kernel's OOM killer stopped the conductor (D-110); `ooms` records the units that ran and the last memory reading | the first kill is resumed once automatically; check the memory reading before it. A second kill of the same unit halts the job with "out of memory" and is not resumed: install a code fix in the engine and use `campaign rerun`, which installs the engine's tree on both clients before it reruns the units |
 | `run_status.py campaign` lists `run <conductor run> (post) unit ... failed` for a job whose current run shows no failure | a unit of a post-plan (or of the main plan) failed while its step still ran, or before its conductor was killed; the status reads every unit end from the conductor's events | treat it as a failed unit of the job: read it with `run_status.py units <stack-run>` and recover with `campaign rerun` |
 | a job shows `recovering` in Mission Control and its rerun units show `running` with their own counters | the job reruns failed units on its loaded data (engine phase `rerunning`, `campaign rerun`); the publisher shows the engine's live rerun record over the previous attempt, and each rerun unit writes `<attempt>/live.json` | nothing; the job resumes its conductor when every rerun unit ends `done`, or goes back to `halted` with the reason |
-| a TC-CON-05 or TC-HOLD-01 unit fails `stream sender <k> stalled again after its restart`, steps are invalid with `client: stream sender stalled`, a TC-MIX-01 or TC-FRS-01 unit is invalid with `measurement invalid: client: stream sender stalled`, or the ingest shows `stalls` / `senders_down` | an ingest sender process answered no bulk for the stall time (D-111, default 70 s); the conductor dumped its stacks, terminated it and restarted it once; a second stall fails the level | read `stream-<system>-child<k>[-r1].traceback.txt` in the unit's attempt directory: the innermost frames name the call that blocked (also in `child_errors` of `stream-<system>.json`). A single recovered stall needs nothing; rerun the unit (`campaign rerun`) when it failed, and file the traceback with the finding |
+| a TC-CON-05 or TC-HOLD-01 unit fails `stream sender <k> stalled again after its restart`, steps are invalid with `client: stream sender stalled`, a TC-MIX-01 or TC-FRS-01 unit is invalid with `measurement invalid: client: stream sender stalled`, a TC-HOLD-01 level is invalid with the same reason, or the ingest shows `stalls` / `senders_down` | an ingest sender process answered no bulk for the stall time (D-111, default 70 s); the conductor dumped its stacks, terminated it and restarted it once; a second stall fails the level | read `stream-<system>-child<k>[-r1].traceback.txt` in the unit's attempt directory: the innermost frames name the call that blocked (also in `child_errors` of `stream-<system>.json`). A single recovered stall costs TC-CON-05 only the steps it overlapped; a TC-HOLD-01 level it overlapped is not sustained, the levels below a level that met its target never ran, and the hold is not scored, so read the hold's steps before its label. Rerun the unit (`campaign rerun`) when it failed or is invalid, and file the traceback with the finding |
 | after `campaign rerun` or `--resume`, a step runs again whose units had already ended `done` (new attempts of units that passed, including the unit the rerun just passed) | the conductor was killed inside the step (`EXIT=137`), so the step record stayed `running`; code without D-112 reruns every unit of such a step | the resume keeps the units whose latest attempt ended done and runs only the others, or closes the step when all are done (event `step_closed`, `resumed_from_attempts` in the step record; D-112). With older code on the clients, install the fix in the engine before the rerun (section 5.3a): the rerun installs the engine's tree on both clients first |
 | after a conductor was killed, client A stays busy and the engine refuses a rerun with `clients not idle`; `ps` shows `multiprocessing.spawn` processes whose parent is 1 | stream sender processes of an ingest stream (TC-CON-05, TC-HOLD-01) outlived their SIGKILLed parent and keep posting bulks to the system | a sender ends within 0.5 s of its parent's death (exit code 3) and stops posting at its next batch. Senders of older code must be stopped by hand on the client (only the orphaned `multiprocessing.spawn` processes with parent 1, never a live conductor's); then request the rerun again |
 | a long hold or ingest unit is killed (`EXIT=137`) after its last level, while its saturation record is built | the saturation telemetry built a Python row for every row of `os_nodes_stats.parquet` (one per node, metric and second: about 40M rows, about 16 GB, for a 5 h hold) | the telemetry reads only the node metrics it uses (`os.cpu.percent`, `thread_pool.search.*`, about 1.5% of the file), filtered in Arrow batch by batch; with older code, install the fix in the engine and `campaign rerun` the unit (D-110) |
