@@ -10,6 +10,7 @@ Per stack: category (level and use case, D-104) and overall geomean ratios OS-OP
 ingest rows/s per system and the sweep knees. Across stacks: the geometric mean of the per-stack ratios and the
 between-stack spread (max/min of the per-stack ratios), per category and per query. The rehearsal (a full-size round that is not scored) is shown in its own,
 labelled section and never enters the across-stack numbers. Each run's own report is built first when missing.
+Extra round (test-plan section 10): the round-to-round CV of each query's hot median per system; reported only.
 Every test that ran (obench.report.campaign_tests): per round and merged, each name opening its explanation; each
 round's own report copied next to this one and linked; the superseded throughput attempts; validity gates per unit;
 cost per round; every rerun; the tests of the full plan that did not run at this tier, with the reason.
@@ -21,9 +22,10 @@ import math
 import os
 from html import escape
 
+from .. import stats
 from . import categories as CATS
 from . import chlayout, charts, panel, viz
-from .campaign_tests import QLAYOUT_NOTE
+from .campaign_tests import QLAYOUT_NOTE, _qkey
 from .html import CSS, table
 
 
@@ -110,6 +112,38 @@ def merge(runs: list) -> dict:
     if out["ingest"]["os"]["mean"] and out["ingest"]["ch"]["mean"]:
         out["ingest"]["ratio_os_over_ch"] = out["ingest"]["os"]["mean"] / out["ingest"]["ch"]["mean"]
     return out
+
+
+def extra_round(runs: list) -> dict:
+    """Test-plan section 10 extra round, per system: the round-to-round CV of each compared query's hot median
+    (stats.needs_extra_round); `ask` when either system meets the rule and fewer than 4 rounds ran. Every compared
+    query counts, since the rule, unlike the category scores, names no answer-gate filter."""
+    qids = sorted({q for r in runs for q in r["per_query"]})
+    out = {s: stats.needs_extra_round({q: [(r["per_query"].get(q) or {}).get(s + "_median") for r in runs]
+                                       for q in qids}) for s in ("os", "ch")}
+    out["extra_round"] = out["os"]["extra_round"] or out["ch"]["extra_round"]
+    out["ask"] = out["extra_round"] and len(runs) < 4
+    return out
+
+
+def extra_round_html(er: dict) -> str:
+    """The extra_round CV table, with a flag when the rule asks for a fourth round."""
+    qs = sorted(set(er["os"]["cv"]) | set(er["ch"]["cv"]), key=_qkey)
+    if not qs:
+        return '<p class="note">Extra round: fewer than 2 rounds with hot medians; the rule does not apply.</p>'
+    n = {s: (len(er[s]["over"]), len(er[s]["cv"])) for s in ("os", "ch")}
+    head = ('<p class="note">Extra round (test plan section 10): a fourth round is added, time permitting, when the '
+            'round-to-round CV of per-query hot medians exceeds 10%% for more than 20%% of queries; judged per system. '
+            'CV over 10%%: OS-OPT %d of %d, CH %d of %d.</p>' % (n["os"] + n["ch"]))
+    if er["ask"]:
+        head += '<p class="note"><b>The test plan asks for a fourth round.</b></p>'
+    elif er["extra_round"]:
+        head += '<p class="note">The rule is met; the campaign already has 4 or more rounds.</p>'
+
+    def cell(s, q):
+        c = er[s]["cv"].get(q)
+        return "n/a" if c is None else "%.1f%%%s" % (100 * c, " (over)" if q in er[s]["over"] else "")
+    return head + table(["query", "OS-OPT CV", "CH CV"], [[q, cell("os", q), cell("ch", q)] for q in qs])
 
 
 def _f(x, nd=2):
@@ -432,6 +466,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                      [s, _f(v["mean"], 0), _f(v["spread"]), ", ".join(_f(x, 0) for x in v["per_stack"])]
                      for s, v in mg["ingest"].items() if isinstance(v, dict)])))
     prev = any(r.get("ch_layout_previous") for r in runs)
+    er = extra_round(runs)
     from . import readings_html
     qrows = [['<span id="qrow-%s">%s</span>' % (q, q) + ((' <span class="note">(CH: %s)</span>' % escape(
         chlayout.label(q))) if prev and chlayout.label(q) else "") + readings_html.empty_mark({"readings": rd}, q), _ratio_cell(v["geomean"]), _f(v["spread"]), v["n"],
@@ -443,7 +478,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                      "<!--x:cat:%s=%s-->" % (k, CATS.short(k)) for k in mg["categories"] if k.startswith("lvl"))
                  + viz.ratios(mg["queries"], campaign_tests._qkey)
                  + '<div class="sortable">' + table(["query", "OS-OPT/CH geomean", "between-round spread", "rounds",
-                                                     "per round"], qrows) + "</div>"))
+                                                     "per round"], qrows) + "</div>" + extra_round_html(er)))
     secs += ct["head"]
     if tput:
         secs.append(("throughput", "Throughput: TC-CON-04 knee, hold and peak (D-80 reruns)",
@@ -488,7 +523,8 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
            "throughput": tput, "answers": ans, "notes": dict(notes), "tests": ct["data"],
            "ch_layout": {"previous": prev, "labels": {q: chlayout.label(q) for q in mg["queries"] if chlayout.label(q)}
                          if prev else {}},
-           "rehearsal": {k: v for k, v in reh.items() if k != "per_query"} if reh else None, "readings": rd}
+           "rehearsal": {k: v for k, v in reh.items() if k != "per_query"} if reh else None, "readings": rd,
+           "extra_round": er}
     txt = json.dumps(doc, indent=1, default=str)
     # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below
     from . import explain

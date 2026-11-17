@@ -877,14 +877,15 @@ class Report:
         m, d = self.m, self.data
         o = d.get("overall")
         sw = d.get("sweep_texts", {}).get("TC-CON-01", {})
-        cmps = list(d.get("cmp", {}).values())
+        sc = d.get("scored")   # test-strategy section 8: count the scored set only, as the geomean beside it does
+        cmps = [e for q, e in d.get("cmp", {}).items() if sc is None or q in sc]
         n_os = sum(1 for e in cmps if e["called"] and e["ratio"] < 1)
         n_ch = sum(1 for e in cmps if e["called"] and e["ratio"] > 1)
         n_tie = sum(1 for e in cmps if not e["called"])
         kp = [("%.2fx [%.2f, %.2f]" % (o["geomean"], o["lo"], o["hi"]) if o else "n/a",
                "geomean hot latency ratio OS-OPT/CH over %d scored queries" % (o["n"] if o else 0)),
               ("%d / %d / %d" % (n_os, n_ch, n_tie),
-               "queries with lower latency on OS-OPT / on CH / no measurable difference"),
+               "scored queries with lower latency on OS-OPT / on CH / no measurable difference"),
               ("%s / %s" % (sw.get("os", "n/a"), sw.get("ch", "n/a")),
                "M-SRE max rate at p99 SLO (req/s), OS-OPT / CH"),
               ("%s" % m.state.get("state"), "run state; %d invalid unit(s), %d rerun attempt row(s)" % (
