@@ -27,7 +27,11 @@ tracked_files() {
     if [ -f "$f" ]; then printf '%s\0' "$f"; else echo "build.sh: skipped $f (tracked, not in the working tree)" >&2; fi
   done
 }
-tracked_files | tar --null -T - -czf "$OUT/src.tgz"
+# On macOS every file of a clone carries extended attributes (com.apple.provenance): bsdtar would store them as pax
+# headers, which GNU tar on the build host warns about, and add an AppleDouble ._<name> entry for each file.
+# --no-xattrs drops the headers and COPYFILE_DISABLE the ._ entries; GNU tar ignores the variable
+export COPYFILE_DISABLE=1
+tracked_files | tar --null --no-xattrs -T - -czf "$OUT/src.tgz"
 "${SCP[@]}" "$OUT/src.tgz" ubuntu@"$IP":src.tgz
 "${SSH[@]}" bash -s -- "$NODE_IMAGE" "$PY_IMAGE" "$LOCK" > "$OUT/build.log" 2>&1 <<'R' || { tail -40 "$OUT/build.log"; exit 1; }
 set -euo pipefail
