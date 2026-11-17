@@ -44,7 +44,9 @@ REPORT_BUDGET_S = 3600
 ROUND_KINDS = ("round", "tuned_round")
 REPRO_KINDS = ("repro",)
 REPORT_TERMINAL = ("done", "halted", "failed_deploy", "rejected")      # engine.TERMINAL
-RESERVE_BYTES = 3 * 1024 ** 3          # kept free beside the synced folders (the report output, logs, the engine)
+# kept free beside the synced folders: the report output, the engine's logs and state, the publishers' copies. A full
+# sync that left less would put the controller's own work at risk, so the job syncs only what the report reads
+RESERVE_BYTES = 10 * 1024 ** 3
 # aws s3 sync filters (later ones win) that keep only what obench.report reads from a run folder
 READS_ONLY = (("exclude", "*/olproc/*"), ("exclude", "*/telemetry/*"),
               ("include", "*-TC-VAL-0*-both/*/telemetry/ch_query_log*"),
