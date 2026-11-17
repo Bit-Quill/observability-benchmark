@@ -416,18 +416,16 @@ cmp ../out/XS/manifest.json ../samples/xs/manifest.json && echo identical
 - On the engines, gate G-03 runs the identity check after every load: per index or table, `count`, `sum(row_id %
   1000003)`, `sum((row_id * 7919) % 1000003)` and a body or duration sum must equal the manifest
   ([data-generation.md](data-generation.md) section 6). A mismatch blocks the run before any timing.
-- Building the datasets into a bucket of a fresh account uses a temporary host: `tools/regen/builder.py up` (with
-  `--profile P` and `--ssh-from <your address>/32` when it does not run on an EC2 host there), copy the checkout to
-  `~/obench` on it, `tools/regen/boot.sh`, then `regen.sh`, and `tools/regen/builder.py down`
-  (data-generation.md section 10). `--dataset-root` of `up` then points at that bucket.
-  - **Only the tiers a smoke or quick campaign needs (XS and S):** a `c7g.2xlarge` builder with `--root-gb 60` is
-    enough (XS and S generate in under a minute with 8 workers), and nothing needs a seed or pilot bucket:
-    `SEED=repo TIERS="XS S" bash tools/regen/regen.sh <data bucket> - 8`. It also writes the G-15 sample to
+- Building the datasets into a bucket of a fresh account uses a temporary host, in one command:
+  `tools/regen/build-datasets.sh --bucket <data bucket> --profile P [--tiers "XS S"]`. It starts the builder
+  (`tools/regen/builder.py up`), copies the tracked tree, runs `tools/regen/boot.sh` and `SEED=repo regen.sh`, and removes
+  the builder on every exit (data-generation.md section 10). `--dataset-root` of `up` then points at that bucket.
+  - **Only the tiers a smoke or quick campaign needs (XS and S, the default):** a `c7g.2xlarge` builder with 60 GB,
+    about 10 minutes, and nothing needs a seed or pilot bucket. It also writes the G-15 sample to
     `samples/v3/XS-sortbug-repro/`; smoke-v1 does not need it, since it copies its sample from `datasets/v3/XS/42`
     (the spec's `source`).
-  - **Tier M** needs a 64+ vCPU host and about 140 GB of disk (the builder's default `r8g.32xlarge`, 800 GB):
-    `SEED=repo PREBUILT=0 bash tools/regen/regen.sh <data bucket> - <workers>` (all three tiers; `PREBUILT=1` also
-    builds M's pre-built bulk bodies).
+  - **Tier M** (`--tiers "XS S M"`) uses an `r8g.32xlarge` with 800 GB (64+ vCPU and about 140 GB of disk are needed)
+    and also builds M's pre-built bulk bodies (`--no-prebuilt` skips them).
 
 ## 8. Checks
 
