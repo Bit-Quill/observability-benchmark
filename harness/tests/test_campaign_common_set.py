@@ -196,3 +196,47 @@ def test_run_summary_uses_the_recorded_gates_of_a_run_synced_without_telemetry(t
     ids = sorted(s["_boots"])
     sc = C.set_score(s, ids)
     assert sc["lo"] is not None and sc["lo"] <= sc["geomean"] <= sc["hi"]
+
+
+def test_a_run_that_scored_no_query_does_not_empty_the_common_set():
+    """A round or reproduction round that halted during its load has no serial ratios. It is named as unscored and
+    left out, so the other rounds keep their merged figures."""
+    a = _run("a", {"Q1": 2.0, "Q3": 1.0}, ["Q1", "Q3"])
+    b = _run("b", {"Q1": 3.0, "Q3": 1.0}, ["Q1", "Q3"])
+    h = _run("h", {}, None)                                           # halted while loading
+    mg = C.merge([a, b, h])
+    assert mg["common"]["ids"] == ["Q1", "Q3"] and mg["common"]["unscored"] == ["h"]
+    assert abs(mg["overall"]["geomean"] - _g([_g([2.0, 1.0]), _g([3.0, 1.0])])) < 1e-12
+    mr = C.merge([a, b], also=[h])                                    # the same run as the reproduction round
+    assert mr["common"]["ids"] == ["Q1", "Q3"] and mr["common"]["unscored"] == ["h"]
+    assert C.p4_verdict(C.set_score(h, mr["common"]["ids"]), mr["overall"]["per_stack"], None) == "n/a"
+    assert "Scored no query" in C.exclusions_html([a, b, h], mg, [], False)
+
+
+def test_run_summary_of_a_halted_run_synced_without_telemetry_uses_the_recorded_gates(tmp_path, monkeypatch):
+    """A halted run has no report.json. The report built for it reads the gate verdicts its attempts recorded, so a
+    copy synced without telemetry (D-113) keeps its ClickHouse serial units and their ratios."""
+    import shutil
+    from obench import cli
+    plan = str(ROOT / "plans" / "smoke-S.yaml")
+    rr = tmp_path / "runs"
+    assert cli.main(["run", "--plan", plan, "--env", "fake", "--runs", str(rr), "--run-id", "s1",
+                     "--only", "TC-ING-01,TC-SER-01", "--query", "Q7,Q26,Q19"]) == 0
+    full = C.run_summary(str(rr / "s1"), str(tmp_path / "b1"))
+    assert full["_boots"] and full["per_query"]
+    shutil.rmtree(rr / "s1" / "report")                               # halted: the conductor built no report
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    gone = 0
+    for tel in (rr / "s1").glob("*-TC-SER-01-*/a*/telemetry"):
+        shutil.rmtree(tel)
+        gone += 1
+        if "-ch/" in str(tel):        # the reads-only sync keeps only the ClickHouse query logs, which G-10 does not judge
+            tel.mkdir()
+            pq.write_table(pa.table({"query_id": ["x"]}), str(tel / "ch_query_log.parquet"))
+    assert gone
+    from obench import gates
+    monkeypatch.setattr(gates, "G10_MIN_SPAN_S", 0.0)                 # fake units are shorter than a real one
+    s = C.run_summary(str(rr / "s1"), str(tmp_path / "b2"))
+    assert sorted(s["_boots"]) == sorted(full["_boots"])
+    assert C.kept(s) == C.kept(full)
