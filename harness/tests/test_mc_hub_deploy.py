@@ -14,7 +14,7 @@ CTL = "203.0.113.5"
 OTHER = "203.0.113.77"
 
 FAKE_AWS = r"""#!/usr/bin/env python3
-import os, pathlib, shutil, sys
+import hashlib, os, pathlib, shutil, sys
 log = pathlib.Path(os.environ["LOG"])
 a, i = [], 1
 while i < len(sys.argv):                       # drop --region R and --profile P
@@ -25,6 +25,42 @@ while i < len(sys.argv):                       # drop --region R and --profile P
 with open(log / "aws.log", "a") as f:
     f.write(" ".join(a) + "\n")
 s3 = log / "s3"
+def opt(n):
+    return a[a.index(n) + 1] if n in a else None
+def etag(f):
+    return '"%s"' % hashlib.md5(f.read_bytes()).hexdigest()
+if a[:2] == ["s3api", "get-object"]:            # s3api get-object --bucket B --key K OUTFILE [--query ETag ...]
+    f = s3 / opt("--bucket") / opt("--key")
+    rest, j = a[2:], 0
+    while rest[j].startswith("--"):
+        j += 2
+    if not f.exists():
+        sys.stderr.write("An error occurred (NoSuchKey) when calling the GetObject operation\n")
+        sys.exit(254)
+    shutil.copy(f, rest[j])
+    print(etag(f))
+    if os.environ.get("CHANGE_AFTER_READ") and f.name == "allowlist.txt":    # a writer that holds no lock
+        with open(f, "a") as w:
+            w.write("198.51.100.99/32 # operator\n")
+    sys.exit(0)
+if a[:2] == ["s3api", "put-object"]:
+    if os.environ.get("OLD_CLI") and "--if-none-match" in a:
+        sys.stderr.write("Unknown options: --if-none-match, *\n")
+        sys.exit(252)
+    f = s3 / opt("--bucket") / opt("--key")
+    if (opt("--if-none-match") == "*" and f.exists()) or (opt("--if-match") and (not f.exists() or
+                                                                                  etag(f) != opt("--if-match"))):
+        sys.stderr.write("An error occurred (PreconditionFailed) when calling the PutObject operation\n")
+        sys.exit(254)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(opt("--body"), f)
+    print(etag(f))
+    sys.exit(0)
+if a[:2] == ["s3api", "delete-object"]:
+    f = s3 / opt("--bucket") / opt("--key")
+    if f.exists():
+        f.unlink()
+    sys.exit(0)
 if "describe-stacks" in a:
     if os.environ.get("NO_STACK"):
         sys.exit(255)
@@ -43,7 +79,10 @@ if a[:2] == ["s3", "cp"]:
         f = s3 / src[5:]
         if not f.exists():
             sys.exit(1)
-        shutil.copy(f, dst)
+        if dst == "-":
+            sys.stdout.write(f.read_text())
+        else:
+            shutil.copy(f, dst)
     else:
         f = s3 / dst[5:]
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -51,8 +90,11 @@ if a[:2] == ["s3", "cp"]:
     sys.exit(0)
 if a[:2] == ["s3", "sync"] and a[2].startswith("s3://"):
     srcd = s3 / a[2][5:]
-    if srcd.is_dir():
-        shutil.copytree(srcd, a[3], dirs_exist_ok=True)
+    for f in (srcd.rglob("*") if srcd.is_dir() else []):    # no copytree(dirs_exist_ok): any python3 runs this
+        if f.is_file():
+            d = pathlib.Path(a[3]) / f.relative_to(srcd)
+            d.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(f, d)
     sys.exit(0)
 if "update-stack" in a and os.environ.get("UPDATE_ERR"):
     sys.stderr.write(os.environ["UPDATE_ERR"] + "\n")
@@ -155,6 +197,7 @@ def test_attach_keeps_the_old_list_when_the_gate_checks_fail(tmp_path):
     (log / "s3" / "hubb" / "admin" / "allowlist.txt").write_text(old)
     r = hub(tmp_path, t, b, log, "attach", "--deployment", "d1", "--app", "a.tgz", *CTL_ARGS, MCUP_RC="1")
     assert r.returncode != 0 and kept(log) == old
+    assert not (log / "s3" / "hubb" / "admin" / "allowlist.lock").exists()      # released on a failed exit too
 
 
 def test_attach_creates_a_missing_hub_only_with_an_app(tmp_path):
@@ -386,3 +429,43 @@ def test_install_refuses_a_bad_deployment_id(tmp_path):
     (tmp_path / "dash").mkdir()
     r, log = _install(tmp_path / "dash", "", "prod-full")
     assert r.returncode == 2 and "TEE" not in log
+
+
+def test_a_held_lock_stops_the_change_before_the_stack(tmp_path):
+    """Two commands that read and wrote the list at once dropped each other's entries."""
+    t, b, log = tree(tmp_path)
+    adm = log / "s3" / "hubb" / "admin"
+    adm.mkdir(parents=True)
+    (adm / "allowlist.txt").write_text("%s/32 # controller d0\n" % OTHER)
+    (adm / "allowlist.lock").write_text('{"by": "elsewhere", "command": "attach"}\n')
+    for cmd in (["allow", "--add", "198.51.100.7/32", "--ssh-key", "k", "--ssh-host", "ubuntu@" + OTHER,
+                 "--known-hosts", "kh"], ["attach", "--deployment", "d1", "--app", "a.tgz", *CTL_ARGS]):
+        r = hub(tmp_path, t, b, log, *cmd, MC_HUB_LOCK_WAIT_S="0")
+        assert r.returncode == 1 and "locked by another command" in r.stderr and "elsewhere" in r.stderr, cmd
+    assert "update-stack" not in (log / "aws.log").read_text() and not (log / "mcup.log").read_text()
+    assert (adm / "allowlist.lock").exists()                       # another holder's lock is never removed
+    assert kept(log) == "%s/32 # controller d0\n" % OTHER
+
+
+def test_the_kept_list_is_written_only_over_the_version_read(tmp_path):
+    """A writer without the lock (an older checkout) changed the list meanwhile: the save is refused."""
+    t, b, log = tree(tmp_path)
+    (log / "s3" / "hubb" / "admin").mkdir(parents=True)
+    (log / "s3" / "hubb" / "admin" / "allowlist.txt").write_text("%s/32 # controller d0\n" % OTHER)
+    r = hub(tmp_path, t, b, log, "allow", "--add", "198.51.100.7/32", "--ssh-key", "k", "--ssh-host",
+            "ubuntu@" + OTHER, "--known-hosts", "kh", CHANGE_AFTER_READ="1")
+    assert r.returncode == 1 and "changed by another command" in r.stderr
+    assert "198.51.100.99/32" in kept(log) and "198.51.100.7/32" not in kept(log)
+    put = [ln for ln in (log / "aws.log").read_text().splitlines() if "put-object" in ln and "allowlist.txt" in ln]
+    assert put and all("--if-match" in ln for ln in put)
+    assert not (log / "s3" / "hubb" / "admin" / "allowlist.lock").exists()
+
+
+def test_a_cli_without_conditional_writes_is_named(tmp_path):
+    t, b, log = tree(tmp_path)
+    (log / "s3" / "hubb" / "admin").mkdir(parents=True)
+    (log / "s3" / "hubb" / "admin" / "allowlist.txt").write_text("%s/32 # controller d0\n" % OTHER)
+    r = hub(tmp_path, t, b, log, "allow", "--add", "198.51.100.7/32", "--ssh-key", "k", "--ssh-host",
+            "ubuntu@" + OTHER, "--known-hosts", "kh", OLD_CLI="1")
+    assert r.returncode == 1 and "no S3 conditional writes" in r.stderr
+    assert "update-stack" not in (log / "aws.log").read_text()

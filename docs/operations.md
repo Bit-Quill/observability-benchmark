@@ -321,15 +321,19 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
 
 ### 6.4 Mission Control
 
-- **The hub (D-109).** One stack per account and region, `obench-mc-hub`, that every deployment feeds, so one URL
-  shows every run, past and current. `up` creates it when it is missing (building the app) and otherwise attaches
+- **The hub (D-109).** One stack per account, `obench-mc-hub`, that every deployment feeds, so one URL shows every run,
+  past and current. Its bucket and role names carry the account and not the region, so it stays in the region of its
+  first deployment; `up` in another region refuses before it creates anything (use the hub's region, or `--mc own`).
+  `up` creates it when it is missing (building the app) and otherwise attaches
   the new controller with `deploy/mc-hub.sh attach`; the hub keeps its app, TTL (180 days when created) and controls
   setting. Each campaign is published under `<deployment>-<campaign>`; the picker lists current runs, then past runs
   newest first. A deployment id used with the hub (`--campaign-id`) is 2 to 21 lowercase letters and digits with no
   `-`: campaign ids contain `-` (`full-s-v1`), so the key is split at its first `-`, and with a `-` in both,
   `prod` + `full-s-v1` and `prod-full` + `s-v1` would give the same key. `up` refuses another id in hub mode before it
-  creates anything; `--mc own` keeps the base stack's pattern (`-` allowed). `down` detaches the controller (`mc-hub.sh detach`): a last publish marks its campaigns ended and
-  leaves their documents and reports frozen in the hub. Other commands, each with `--profile P`:
+  creates anything; `--mc own` keeps the base stack's pattern (`-` allowed). `mc-hub.sh` refuses such an id for every
+  command, `detach` and `forget` included: detach a deployment attached with a `-` before the rule with the `mc-hub.sh`
+  it was attached with. `down` detaches the controller (`mc-hub.sh detach`): a last publish marks its campaigns ended
+  and leaves their documents and reports frozen in the hub. Other commands, each with `--profile P`:
   `mc-hub.sh status` (URL, allowlist, every deployment's index), `mc-hub.sh backfill --deployment <id> --ssh-key K
   --ssh-host ubuntu@<controller> --known-hosts F --bindings-remote /opt/obench-campaign/bindings.yaml
   --python-remote /opt/obench-campaign/venv/bin/python [--final]` (one publish from an existing controller, nothing
@@ -354,6 +358,12 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   list and is not the host the command runs on (the allowed checks run from H, the deny check from here); an
   `attach` reopens it too. Either drops the placeholder. `up` without `--allow-cidr` logs that the dashboard is
   then reachable only from the attached controllers unless the hub already lists your address.
+- **Concurrent allowlist changes.** `attach`, `allow` and `detach` hold `admin/allowlist.lock` in the hub bucket
+  while they change the list, waiting up to `MC_HUB_LOCK_WAIT_S` (default 1,800 s) for another holder, and write
+  `admin/allowlist.txt` only over the version they read; a change made meanwhile without the lock fails the command
+  (compare with `mc-hub.sh status` and run `allow` again). The AWS CLI needs S3 conditional writes (`s3api
+  put-object --if-match`). A killed command can leave the lock: the error names its holder, and once that command no
+  longer runs, `aws s3 rm s3://obench-mc-hub-<account>/admin/allowlist.lock` releases it.
 - **Allowlist (a per-deployment stack).** `deploy/mc-allow.sh --campaign-id <id> --cidrs-file <file> --ssh-key <state>/keys/obench-<id>-ctl.pem
   --ssh-host ubuntu@<controller> --known-hosts <state>/known_hosts --profile P` (one CIDR per line, `#` comments)
   replaces the list, redeploys the API stage and runs the deny checks again, every 15 s for up to about 3 minutes
