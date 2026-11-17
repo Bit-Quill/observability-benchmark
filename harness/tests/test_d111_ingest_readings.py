@@ -123,6 +123,23 @@ def test_the_verdict_judges_the_next_valid_step_above_the_reading():
     assert sat["step_above"] == "L-85" and sat["saturated"] and "slo" in sat["stop_reason"]
 
 
+def test_an_invalid_step_that_broke_a_limit_is_still_the_evidence():
+    # read overload slowed the writes: the step above the knee is invalid for its short ingest and broke the SLO
+    short = {"rows_per_s": 0.8 * ING, "target_rows_s": ING}
+    steps = [_step("L-55", 55.0, 400.0), _step("L-70", 70.0, 3000.0, invalid="ingest off target", ingest=short)]
+    sat = saturation.verdict(steps, "L-55", SLO, 0.001, 5.0)
+    assert sat["saturated"] and sat["step_above"] == "L-70" and sat["stop_reason"] == "slo"
+    assert sat["step_above_invalid"] == "ingest off target"
+
+
+def test_an_invalid_step_is_left_out_when_its_ingest_ran_above_target_or_its_client_was_the_limit():
+    over = {"rows_per_s": 1.2 * ING, "target_rows_s": ING}
+    for bad in ({"ingest": over}, {"lag_p99_ms": 50.0}):
+        steps = [_step("L-55", 55.0, 400.0), _step("L-70", 70.0, 3000.0, invalid="ingest off target", **bad)]
+        sat = saturation.verdict(steps, "L-55", SLO, 0.001, 5.0)
+        assert not sat["saturated"] and sat["step_above"] is None, bad
+
+
 def _sender():
     s = stream_mod.Stream({}, "os")
     s._prog = [0.0] * stream_mod.PROG_W
