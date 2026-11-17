@@ -40,6 +40,20 @@ def test_every_pinned_tier_is_copied_against_its_pin(oc):
     assert oc.tier_pin(one, "XS") == ""
 
 
+def test_vcpu_in_use_leaves_out_this_deployments_own_hosts(oc):
+    # a rerun of `up` finds its own controller (and a build host left by a failed [5/7]) running; VCPU_EXTRA already
+    # counts both, so counting them as in use as well would need 2 to 6 vCPU more than the first run
+    def inst(name, cores):
+        return {"CpuOptions": {"CoreCount": cores, "ThreadsPerCore": 1}, "Tags": [{"Key": "Name", "Value": name}]}
+    own = {"obench-c1-ctl", "obench-c1-mcbuild"}
+    instances = [inst("obench-c1-ctl", 2), inst("obench-c1-mcbuild", 4), inst("obench-c2-ctl", 2),
+                 {"CpuOptions": {"CoreCount": 8}}]                       # untagged, ThreadsPerCore absent
+    assert oc.vcpu_in_use(instances, own) == (10, 2, [("obench-c1-ctl", 2), ("obench-c1-mcbuild", 4)])
+    topos = yaml.safe_load(open(ROOT / "infra" / "deploy" / "topologies.yaml"))
+    used, n, _ = oc.vcpu_in_use([inst("obench-c1-ctl", 2)], own)
+    assert oc.vcpu_check(topos["smoke"], 1, 36, used, n)["ok"]         # the documented minimum, on a rerun
+
+
 def test_vcpu_preflight_formula_and_breakdown(oc):
     topos = yaml.safe_load(open(ROOT / "infra" / "deploy" / "topologies.yaml"))
     # smoke: ClickHouse 3 x r8g.xlarge + clients 2 x c7g.2xlarge = 28 per stack; one stack needs 36
