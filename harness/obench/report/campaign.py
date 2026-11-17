@@ -88,19 +88,23 @@ def run_summary(path: str, build_dir: str | None = None) -> dict:
         pq = rep.get("per_query") or {}   # report.json keeps no bootstrap replicates: geomeans without a CI
         cats = CATS.scores(lambda ids: {"geomean": _geo([(pq[q] or {}).get("ratio") for q in ids]), "n": len(ids)},
                            [q for q in pq if (pq[q] or {}).get("ratio")])
-    gate = gate_view(m)
+    gate = gate_view(m, rep.get("excluded"))
     return {"path": path, "run_id": m.id, "rounds": m.rounds("TC-SER-01"), "categories": cats or {},
-            "scored_ids": gate["scored_ids"], "excluded": gate["excluded"], "_boots": gate["boots"],
+            "scored_ids": gate["scored_ids"], "excluded": gate["excluded"], "exclusion_reasons": gate["reasons"],
+            "_boots": gate["boots"],
             "overall": rep.get("overall"), "per_query": rep.get("per_query") or {}, "sweeps": rep.get("sweeps"),
             "invalid_units": rep.get("invalid_units"), "ingest": ing, "record": rec or camp,
             "stack": env.get("deploy_run_id") or env.get("run_id"), "ch_layout_previous": chlayout.previous(m.lock),
             "service_software": ((env.get("os") or {}).get("service_software") or {}).get("CurrentVersion")}
 
 
-def gate_view(m) -> dict:
+def gate_view(m, recorded: dict | None = None) -> dict:
     """A run's answer gate as its round report applies it (obench.report.build): the queries scored (None when the
-    gate did not run), why each compared query was not scored, and each compared query's bootstrap replicates of
-    its OS-OPT/CH ratio (for the CI of a geomean over another query set)."""
+    gate did not run); the queries it left out, {"answers": [...], "empty": [...]} (TC-VAL-01 not passed in every
+    round; G-20 in TC-VAL-02), the same lists as the run summary, taken from the validation summaries; why each was
+    left out; and each compared query's bootstrap replicates of its OS-OPT/CH ratio (for the CI of a geomean over
+    another query set). recorded: the `excluded` of the run's report.json, which the run summary printed; used
+    instead of the lists computed here when the report has it."""
     from .build import Report
     from ..rundir import read_json
     rep = Report(m)
@@ -108,30 +112,30 @@ def gate_view(m) -> dict:
     d = rep.data
     cmp_, sc = d.get("cmp") or {}, d.get("scored")
     boots = {q: e["_boot"] for q, e in cmp_.items() if e.get("_boot") is not None}
-    excluded = {}
-    if sc is not None:
-        rounds = m.rounds("TC-SER-01") or [1]
-        for q in cmp_:
-            if q in sc:
-                continue
-            why = []
-            for r in rounds:
-                p = ((m.validation(r) or {}).get("summary") or {}).get(q)
-                if p is None:
-                    why.append("TC-VAL-01: not checked")
-                elif not p.get("scored"):
-                    bad = sum(1 for o in p.get("outcomes") or [] if o not in ("match", "approx"))
-                    why.append("TC-VAL-01 %s in %d of %d literal sets%s%s" % (
-                        p.get("outcome"), bad, p.get("sets") or 0, ": " if p.get("reasons") else "",
-                        "; ".join((p.get("reasons") or [])[:2])))
-                if q in m.g20_failed(r):
-                    u = m.units.get("r%d-TC-VAL-02-both" % r) or {}
-                    v2 = (read_json(os.path.join(u["dir"], "validation.json")) or {}) if u.get("dir") else {}
-                    g = [x for x in ((v2.get("summary") or {}).get(q) or {}).get("reasons") or []
-                         if x.startswith("G-20")]
-                    why.append("TC-VAL-02 " + (g[-1] if g else "G-20: empty answers"))
-            excluded[q] = "; ".join(why) or "not scored"
-    return {"scored_ids": sorted(sc) if sc is not None else None, "excluded": excluded, "boots": boots}
+    ex = recorded if recorded is not None and sc is not None else (d.get("excluded") or {})
+    ex = {"answers": list(ex.get("answers") or []), "empty": list(ex.get("empty") or [])}
+    rounds = m.rounds("TC-SER-01") or [1]
+    why = {}
+    for q in ex["answers"]:
+        w = []
+        for r in rounds:
+            p = ((m.validation(r) or {}).get("summary") or {}).get(q)
+            if p is None:
+                w.append("TC-VAL-01: not checked")
+            elif not p.get("scored"):
+                bad = sum(1 for o in p.get("outcomes") or [] if o not in ("match", "approx"))
+                w.append("TC-VAL-01 %s in %d of %d literal sets%s%s" % (
+                    p.get("outcome"), bad, p.get("sets") or 0, ": " if p.get("reasons") else "",
+                    "; ".join((p.get("reasons") or [])[:2])))
+        why[q] = "; ".join(w) or "answer gate"
+    for q in ex["empty"]:
+        g = []
+        for r in rounds:
+            u = m.units.get("r%d-TC-VAL-02-both" % r) or {}
+            v2 = (read_json(os.path.join(u["dir"], "validation.json")) or {}) if u.get("dir") else {}
+            g += [x for x in ((v2.get("summary") or {}).get(q) or {}).get("reasons") or [] if x.startswith("G-20")]
+        why[q] = "TC-VAL-02 " + (g[-1] if g else "G-20: answers empty on both systems")
+    return {"scored_ids": sorted(sc) if sc is not None else None, "excluded": ex, "reasons": why, "boots": boots}
 
 
 def kept(run: dict) -> set:
@@ -210,21 +214,31 @@ def merge(runs: list, also: list = ()) -> dict:
 
 
 def exclusion_rows(runs: list, common: list) -> list:
-    """Per query that some run did not score: per run, None when it scored the query, else why not (the answer
-    gate's reason, or no ratio on both systems)."""
+    """Per query outside the common set (D-114), per run: None when the run scored it, else why not. The queries the
+    answer gate and G-20 left out are the run summary's lists (`excluded`), each with the gate's reason; a query
+    neither list names was not compared (no hot latency on both systems) or not checked by the gate."""
     from .campaign_tests import _qkey
     cs = set(common)
-    qs = sorted({q for r in runs for q in (r.get("per_query") or {})} - cs, key=_qkey)
+    qs = set()
+    for r in runs:
+        ex = r.get("excluded") or {}
+        qs |= set(r.get("per_query") or {}) | set(ex.get("answers") or []) | set(ex.get("empty") or [])
     rows = []
-    for q in qs:
+    for q in sorted(qs - cs, key=_qkey):
         per = []
         for r in runs:
+            ex = r.get("excluded") or {}
+            why = (r.get("exclusion_reasons") or {}).get(q)
             if q in kept(r):
                 per.append(None)
+            elif q in (ex.get("answers") or []):
+                per.append("answer gate: " + (why or "not passed"))
+            elif q in (ex.get("empty") or []):
+                per.append(why or "TC-VAL-02 G-20: answers empty on both systems")
             elif not ((r.get("per_query") or {}).get(q) or {}).get("ratio"):
                 per.append("no hot latency on both systems")
             else:
-                per.append((r.get("excluded") or {}).get(q) or "not scored by the answer gate")
+                per.append("not checked by the answer gate")
         rows.append({"qid": q, "per_run": per})
     return rows
 

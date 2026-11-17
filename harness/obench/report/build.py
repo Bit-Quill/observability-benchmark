@@ -1044,6 +1044,7 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
     write_json(os.path.join(out, "report.json"), scrub({"run_id": m.id, "per_query": cmp_, "categories": r.data.get("categories"),
                                                   "overall": r.data.get("overall"), "sweeps": r.data.get("sweeps"),
                                                   "invalid_units": r.data.get("invalid_units"),
+                                                  "excluded": r.data.get("excluded"),
                                                   "synthetic": m.synthetic,
                                                   "ch_layout": {"previous": chlayout.previous(m.lock), "labels": {
                                                       q: chlayout.label(q) for q in cmp_ if chlayout.label(q)}}

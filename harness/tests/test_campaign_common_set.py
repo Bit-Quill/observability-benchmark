@@ -12,9 +12,12 @@ from obench.report import campaign as C
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _run(rid, ratios, scored, excluded=None, boots=None, own=None):
+def _run(rid, ratios, scored, excluded=None, boots=None, own=None, empty=()):
+    """excluded: {query: the gate's reason} for the queries the answer gate left out; empty: the G-20 ones."""
+    excluded = excluded or {}
     return {"run_id": rid, "per_query": {q: {"ratio": r} for q, r in ratios.items()}, "scored_ids": scored,
-            "excluded": excluded or {}, "_boots": boots or {}, "overall": own, "categories": {},
+            "excluded": {"answers": sorted(excluded), "empty": list(empty)},
+            "exclusion_reasons": dict(excluded), "_boots": boots or {}, "overall": own, "categories": {},
             "ingest": {"os": {"rows_per_s": 1.0}, "ch": {"rows_per_s": 1.0}}}
 
 
@@ -42,12 +45,14 @@ def test_merged_figures_use_the_queries_every_round_kept():
     for k, v in mg["categories"].items():
         assert set(CATS.members(["Q1", "Q3"], k)), k
     rows = C.exclusion_rows([a, b, c], mg["common"]["ids"])
-    assert rows == [{"qid": "Q5", "per_run": [None, "TC-VAL-01 mismatch in 1 of 3 literal sets: p95", None]}]
+    assert rows == [{"qid": "Q5", "per_run": [None, "answer gate: TC-VAL-01 mismatch in 1 of 3 literal sets: p95",
+                                              None]}]
 
 
 def test_a_further_run_bounds_the_common_set_and_a_missing_ratio_is_named():
     a = _run("a", {"Q1": 2.0, "Q2": 3.0, "Q4": 1.0}, None)          # gate did not run: every compared query kept
-    r = _run("r", {"Q1": 2.0, "Q2": 3.0}, ["Q1"], {"Q2": "TC-VAL-02 G-20: empty answers in 9 of 12 literal sets"})
+    r = _run("r", {"Q1": 2.0, "Q2": 3.0}, ["Q1"], empty=["Q2"])
+    r["exclusion_reasons"]["Q2"] = "TC-VAL-02 G-20: empty answers in 9 of 12 literal sets"
     mg = C.merge([a], also=[r])
     assert mg["common"]["ids"] == ["Q1"] and abs(mg["overall"]["geomean"] - 2.0) < 1e-12
     rows = C.exclusion_rows([a, r], mg["common"]["ids"])
@@ -88,11 +93,11 @@ def test_campaign_page_common_set_exclusions_and_repro(tmp_path, monkeypatch):
     drop = {"s1": {}, "s2": {"Q26": "TC-VAL-01 mismatch in 1 of 3 literal sets: x"}, "rep": {},
             "rep-tp": {}}
 
-    def gate(m):
-        g = real(m)
+    def gate(m, recorded=None):
+        g = real(m, recorded)
         ex = drop[m.id]
         g["scored_ids"] = sorted(q for q in g["boots"] if q not in ex)
-        g["excluded"] = ex
+        g["excluded"], g["reasons"] = {"answers": sorted(ex), "empty": []}, dict(ex)
         return g
     monkeypatch.setattr(C, "gate_view", gate)
     out = tmp_path / "camp"
@@ -105,11 +110,63 @@ def test_campaign_page_common_set_exclusions_and_repro(tmp_path, monkeypatch):
     assert s1["overall"]["n"] == 3 and mg["overall"]["per_stack_own"][0] == s1["overall"]["geomean"]
     assert all(c[0] is not None and c[0] <= v <= c[1] for v, c in zip(mg["overall"]["per_stack"],
                                                                       mg["overall"]["per_stack_ci"]))
-    assert d["exclusions"] == [{"qid": "Q26", "per_run": [None, "TC-VAL-01 mismatch in 1 of 3 literal sets: x",
-                                                          None]}]
+    assert d["exclusions"] == [{"qid": "Q26", "per_run": [
+        None, "answer gate: TC-VAL-01 mismatch in 1 of 3 literal sets: x", None]}]
     p4 = d["repro"]["p4"]
     assert p4["common_ids"] == ["Q7", "Q19"] and p4["rows"][0]["figure"] == "overall (2 queries)"
     assert p4["rows"][0]["verdict"] and "_boots" not in d["repro"]
     page = (out / "index.html").read_text()
     assert "Reproduction round (P4, not scored)" in page and "Query set across rounds" in page
     assert "P4 verdict" in page and "own set" in page
+
+
+def _rj(p):
+    return json.loads(p.read_text())
+
+
+def _wj(p, d):
+    p.write_text(json.dumps(d))
+
+
+def test_exclusion_table_agrees_with_the_run_summary(tmp_path):
+    """The merged report's exclusions are the run summary's lists: from the validation summaries (a query that failed
+    to run on one system and has no hot samples is listed under the answer gate), the G-20 ones apart; the round's
+    report.json records them, and the merged report reads them from there."""
+    import shutil
+    from obench import catalog, cli
+    plan = str(ROOT / "plans" / "quick.yaml")
+    root = tmp_path / "runs"
+    for rid in ("a", "b"):
+        assert cli.main(["run", "--plan", plan, "--tier", "XS", "--round-index", "1", "--only",
+                         "TC-VAL-01,TC-VAL-02,TC-SER-01", "--env", "fake", "--runs", str(root), "--run-id", rid]) == 0
+    run = root / "b"
+    shutil.rmtree(run / "report", ignore_errors=True)
+    v1, v2 = run / "r1-TC-VAL-01-both" / "a1" / "validation.json", run / "r1-TC-VAL-02-both" / "a1" / "validation.json"
+    doc = _rj(v1)
+    qs = [q for q in catalog.load().ids() if doc["summary"].get(q, {}).get("scored")]
+    mismatch, failed, empty = qs[0], qs[1], qs[2]
+    doc["summary"][mismatch].update(outcome="mismatch", scored=False, reasons=["p95_ms outside 10%"])
+    doc["summary"][failed].update(outcome="error", scored=False)
+    _wj(v1, doc)
+    res_p = run / "r1-TC-SER-01-os" / "a1" / "result.json"         # no hot samples: it failed on OS-OPT
+    res = _rj(res_p)
+    res["queries"].pop(failed)
+    _wj(res_p, res)
+    doc = _rj(v2)
+    doc["summary"][empty].update(g20="fail", reasons=["G-20: empty answers in 9 of 12 literal sets (limit 50%)"])
+    _wj(v2, doc)
+    assert cli.main(["report", "b", "--runs", str(root)]) == 0
+    summary = (run / "report" / "summary.md").read_text()
+    assert "- Excluded by the answer gate: %s, %s\n" % (mismatch, failed) in summary
+    assert "- Not scored, answers empty on both systems (G-20): %s\n" % empty in summary
+    assert _rj(run / "report" / "report.json")["excluded"] == {"answers": [mismatch, failed], "empty": [empty]}
+    out = tmp_path / "camp"
+    assert cli.main(["report", "--campaign", str(root / "a"), str(run), "--out", str(out)]) == 0
+    d = _rj(out / "campaign-report.json")
+    assert d["runs"][1]["excluded"] == {"answers": [mismatch, failed], "empty": [empty]}
+    rows = {x["qid"]: x["per_run"] for x in d["exclusions"]}
+    assert set(rows) == {mismatch, failed, empty} and all(v[0] is None for v in rows.values())
+    assert rows[mismatch][1].startswith("answer gate: TC-VAL-01 mismatch") and "p95_ms outside 10%" in rows[mismatch][1]
+    assert rows[failed][1].startswith("answer gate: TC-VAL-01 error")
+    assert rows[empty][1] == "TC-VAL-02 G-20: empty answers in 9 of 12 literal sets (limit 50%)"
+    assert set(d["merged"]["common"]["ids"]).isdisjoint({mismatch, failed, empty})
