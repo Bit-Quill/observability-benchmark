@@ -60,11 +60,13 @@ def run_summary(path: str, build_dir: str | None = None) -> dict:
     from .model import RunModel
     rj = os.path.join(built_report_dir(path, build_dir), "report.json")
     if not os.path.exists(rj):
+        # a run that halted has no report of its own: build one from the gate verdicts its attempts recorded, as
+        # below, since gates judged again on a copy synced without telemetry fail G-10
         if build_dir:
-            build(path, os.path.dirname(rj))
+            build(path, os.path.dirname(rj), recorded_gates=True)
         else:
             with tempfile.TemporaryDirectory() as td:
-                build(path, td)
+                build(path, td, recorded_gates=True)
                 with open(os.path.join(td, "report.json")) as f:
                     rep = json.load(f)
     if os.path.exists(rj):
@@ -153,12 +155,20 @@ def kept(run: dict) -> set:
     return have if sc is None else have & set(sc)
 
 
+def unscored(runs: list) -> list:
+    """The runs that scored no query (a round that halted before or during its serial tests): they have no figure
+    over any query set, so they do not bound the common set (D-114)."""
+    return [r.get("run_id") for r in runs if not kept(r)]
+
+
 def common_ids(runs: list) -> list:
-    """D-114: the queries every given run scored, in query order."""
+    """D-114: the queries every given run that scored any query scored, in query order."""
     from .campaign_tests import _qkey
     s = None
     for r in runs:
-        s = kept(r) if s is None else s & kept(r)
+        k = kept(r)
+        if k:
+            s = k if s is None else s & k
     return sorted(s or (), key=_qkey)
 
 
@@ -193,7 +203,8 @@ def merge(runs: list, also: list = ()) -> dict:
     else:
         per = [common_scores(r, common) for r in runs]
     out = {"categories": {}, "overall": None, "queries": {}, "ingest": {},
-           "common": {"ids": common, "n": len(common)}, "per_run": per}
+           "common": {"ids": common, "n": len(common), "unscored": unscored(list(runs) + list(also))},
+           "per_run": per}
     for k in CATS.ordered({k for p in per for k in p["categories"]}):
         v = [(p["categories"].get(k) or {}).get("geomean") for p in per]
         out["categories"][k] = {"geomean": _geo(v), "spread": _spread(v), "per_stack": v,
@@ -566,6 +577,10 @@ def exclusions_html(runs: list, mg: dict, rows: list, with_repro: bool) -> str:
             'geomeans and not that one, so the rounds would be compared over different query sets. Each round\'s '
             'own-set figure is shown beside the merged ones.</p>' % (
                 len(ids), " and the reproduction round" if with_repro else "", escape(", ".join(ids)) or "none"))
+    if mg["common"].get("unscored"):
+        note += ('<p class="note">Scored no query, so left out of the common set and the merged figures: %s (a run '
+                 'that halted before or during its serial tests).</p>' % escape(", ".join(
+                     str(x) for x in mg["common"]["unscored"])))
     if not rows:
         return note + '<p class="note">Every run scored the same queries.</p>'
     return note + table(["query"] + [escape(r["run_id"]) for r in runs], [
