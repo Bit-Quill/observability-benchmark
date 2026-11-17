@@ -4,6 +4,7 @@ checks its rule needs, applies the rule and the result-size gate G-13. The helpe
 query's own ClickHouse text, so no rule needs a hand-written check query:
 
   exact reference   quantile( -> quantileExact(, uniq( -> uniqExact(               (D-25)
+  rank band         quantile(p)( -> quantileExact(p -/+ w)(, w = min(0.01, (1-p)/2)  (D-25, percentile metrics)
   predicate count   SELECT count() AS n FROM (<text without its final LIMIT>)
   row fetch         SELECT * FROM (<text without its final LIMIT>) WHERE row_id IN (..)
                     or WHERE toUnixTimestamp64Milli(`@timestamp`) IN (..) when only (@timestamp, body) is projected
@@ -127,6 +128,16 @@ def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_
             entry.update(outcome="error", reason="exact reference failed: %s" % rr.error)
             return entry, answers
         ref = _ans(rr)
+        bt = render.band_references(ch_text) if "percentile" in rules.rules_used(eq) else None
+        if bt:
+            # D-25: the exact quantiles at the rank band of each percentile level; a value outside the relative
+            # tolerance passes when it lies between them
+            band = {}
+            for side, t in zip(("lo", "hi"), bt):
+                br = run(ch_be, t, "ref" + side)
+                band[side] = _ans(br) if br.ok else None
+            if band["lo"] is not None and band["hi"] is not None:
+                ref["band"] = band
         answers["ref"] = ref
     pred = None
     if eq.get("rule") in ("any_n", "sorted_prefix"):

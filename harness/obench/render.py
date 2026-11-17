@@ -334,6 +334,29 @@ def exact_reference(ch_text: str) -> str:
     return re.sub(r"\buniq\(", "uniqExact(", t)
 
 
+QUANTILE_LEVEL = re.compile(r"\bquantile\(\s*(0?\.\d+|1(?:\.0*)?|0)\s*\)\(")
+
+
+def band_width(level: float) -> float:
+    """Half-width of the rank band of a percentile level (D-25): one percentile point, and at most half the distance
+    to either end (p99: 0.5 points)."""
+    return min(0.01, (1.0 - level) / 2.0, level / 2.0)
+
+
+def band_references(ch_text: str):
+    """The exact reference texts at the lower and upper edge of the rank band of every `quantile(level)(` in the
+    ClickHouse text (`quantileExact(level -/+ width)(`), or None when the text has no single-level quantile."""
+    if not QUANTILE_LEVEL.search(ch_text):
+        return None
+
+    def edge(sign):
+        def sub(mo):
+            lv = float(mo.group(1))
+            return "quantileExact(%s)(" % repr(round(lv + sign * band_width(lv), 6))
+        return exact_reference(QUANTILE_LEVEL.sub(sub, ch_text))
+    return edge(-1), edge(1)
+
+
 def needs_reference(eq: dict) -> bool:
     rules = [eq.get("rule")] + list((eq.get("metrics") or {}).values())
     return any(r in ("percentile", "distinct", "topn_by_approx_metric") for r in rules) or eq.get("tolerance") == "percentile"

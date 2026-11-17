@@ -218,7 +218,7 @@ Applied in TC-VAL-01 with 3 literal sets per query before any timing, and again 
 | any_n | for unsorted `head` (Q3, Q33, Q39): the row count is min(n, number of matching rows); every row exists in the load and satisfies the query's predicate (checked by `row_id`, or by `(@timestamp, body)` when `row_id` is not projected); extracted fields equal their exact value for that row; with `distinct`, the key values are distinct |
 | float_abs | absolute difference <= the stated tolerance (Q13: 0.0001, for Apdex rounded to 4 decimals; Q41: 0.0001, for rates rounded to 4 decimals) |
 | float | relative difference <= 1e-9 (summation order); the pilot's `avg` values were equal within it |
-| percentile | each engine's value is compared with the exact reference of the same group: relative difference <= 10% for groups with n >= 1,000; groups with n < 1,000 are not compared (their `n` still is, exactly) |
+| percentile | each engine's value is compared with the exact reference of the same group: relative difference <= 10%, or the value lies between the exact quantiles at the edges of its rank band (levels p -/+ w, w = min(0.01, (1 - p) / 2), D-25), for groups with n >= 1,000; groups with n < 1,000 are not compared (their `n` still is, exactly) |
 | distinct | each engine's value is compared with the exact reference: relative difference <= 2% |
 
 **Default functions and the exact reference (D-25).** Each engine uses its default documented function: ClickHouse
@@ -228,7 +228,7 @@ ClickHouse from the same data: the ClickHouse text with `quantile(` replaced by 
 `uniqExact(`. Exact variants are never timed. The tolerances come from the pilot (tier S, `percentile` vs exact
 quantiles; `distinct_count` vs `uniqExact`): worst relative errors for groups with n >= 1,000 were 0.8% (p50), 1.6%
 (p95) and 4.9% (p99), up to 78% for small groups, and 1.07% for 1.5M distinct traces. 10% covers the observed p99 error
-with a margin for different quantile definitions (interpolating vs nearest rank); 2% covers the observed distinct error.
+with a margin for different quantile definitions (interpolating vs nearest rank); 2% covers the observed distinct error. Where one step of a percentile value exceeds 10% (an integer metric with small values, or a sparse tail where neighbouring order statistics are far apart), the relative tolerance alone rejects values as close to the requested rank as the functions' accuracy allows, so the checker also runs the reference at the two band edges (`quantile(p)(` -> `quantileExact(p - w)(` and `quantileExact(p + w)(`) and accepts a value between them; the band answers are stored with the reference.
 A query whose answers fail the rule after one translation fix is excluded from scoring, kept in the report with the
 reason, and counted in TC-CAP-01.
 

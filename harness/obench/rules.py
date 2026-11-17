@@ -6,7 +6,9 @@ An answer is {"columns": [names], "rows": [[values]]}. compare() returns a verdi
 "approx" means every exact part matched and every approximate metric is within its tolerance of the exact reference.
 
 Inputs besides the two answers:
-  ref   the exact reference answer (ClickHouse with quantileExact/uniqExact), needed by percentile/distinct metrics
+  ref   the exact reference answer (ClickHouse with quantileExact/uniqExact), needed by percentile/distinct metrics;
+        its optional "band" {"lo": answer, "hi": answer} holds the exact quantiles at the rank band of each
+        percentile level (obench.render.band_references), which a percentile value may also lie inside
   pred  row checks for any_n/sorted_prefix, computed by obench.answers: {"count": number of rows matching the query
         predicate, "fetched": {"os": answer, "ch": answer}} where fetched holds the ClickHouse rows for the row keys
         each engine returned (empty when the key is not projected)
@@ -116,8 +118,18 @@ def verdict(outcome, rule, reason="", **details):
 
 
 # ------------------------------------------------------------------ metric comparison against the reference
-def _metric_check(mrule, name, vo, vc, vr, n, details, tol=None):
-    """Returns None if fine, else a reason. Records approximate errors in details."""
+def in_band(v, band) -> bool:
+    """A value inside the exact quantiles at the rank band of its level (lo <= v <= hi); False without a band."""
+    if not band or band[0] is None or band[1] is None:
+        return False
+    v, lo, hi = norm(v), norm(band[0]), norm(band[1])
+    return is_num(v) and is_num(lo) and is_num(hi) and min(lo, hi) <= v <= max(lo, hi)
+
+
+def _metric_check(mrule, name, vo, vc, vr, n, details, tol=None, band=None):
+    """Returns None if fine, else a reason. Records approximate errors in details. band: the exact quantiles at the
+    rank band of a percentile's level (lo, hi); a value outside the relative tolerance that lies inside it passes
+    (D-25)."""
     if mrule == "exact":
         return None if eq_val(vo, vc) else "%s differs: %r vs %r" % (name, vo, vc)
     if mrule == "float":
@@ -135,6 +147,15 @@ def _metric_check(mrule, name, vo, vc, vr, n, details, tol=None):
         eo, ec = rel_err(vo, vr), rel_err(vc, vr)
         w = details.setdefault("worst_rel_err", {"os": 0.0, "ch": 0.0, "metric": mrule})
         w["os"], w["ch"] = max(w["os"], eo), max(w["ch"], ec)
+        if mrule == "percentile" and band is not None:
+            for side, e, v in (("os", eo, vo), ("ch", ec, vc)):
+                if e > lim and in_band(v, band):
+                    details.setdefault("in_rank_band", {"os": 0, "ch": 0})[side] += 1
+            ok_o, ok_c = eo <= lim or in_band(vo, band), ec <= lim or in_band(vc, band)
+            if not (ok_o and ok_c):
+                return ("%s outside %.0f%% of the exact reference and outside its rank band [%r, %r]: os %.4f, "
+                        "ch %.4f" % (name, lim * 100, band[0], band[1], eo, ec))
+            return None
         if eo > lim or ec > lim:
             return "%s outside %.0f%% of the exact reference: os %.4f, ch %.4f" % (name, lim * 100, eo, ec)
         return None
@@ -174,6 +195,11 @@ def _compare_keyed(rule, cols, ro, rc, keys, metrics, ref, count_col, ordered=Fa
         if not set(keys) <= set(rcols):
             return verdict("error", rule, "reference lacks key columns")
         kr = _keyed(rcols, ref.get("rows") or [], keys)
+    kb = {}
+    for side, ba in (((ref or {}).get("band") or {}).items()):
+        bcols = list((ba or {}).get("columns") or [])
+        if ba and set(keys) <= set(bcols):
+            kb[side] = (bcols, _keyed(bcols, ba.get("rows") or [], keys))
     for key, (row_o,) in ko.items():
         row_c = kc[key][0]
         for c in others:
@@ -187,7 +213,11 @@ def _compare_keyed(rule, cols, ro, rc, keys, metrics, ref, count_col, ordered=Fa
             if kr is not None:
                 rr = kr.get(key)
                 vr = rr[0][list(ref["columns"]).index(m)] if rr and m in ref["columns"] else None
-            why = _metric_check(mrule, m, row_o[i], row_c[i], vr, n, details, tol)
+            band = None
+            if mrule == "percentile" and "lo" in kb and "hi" in kb:
+                band = tuple((kb[s][1].get(key) or [[None] * len(kb[s][0])])[0][kb[s][0].index(m)]
+                             if m in kb[s][0] else None for s in ("lo", "hi"))
+            why = _metric_check(mrule, m, row_o[i], row_c[i], vr, n, details, tol, band)
             if why:
                 return verdict("mismatch", rule, why, **details)
     return verdict("approx" if approx_used else "match", rule, "", groups=len(ko), **details)
