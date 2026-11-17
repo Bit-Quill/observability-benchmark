@@ -186,11 +186,13 @@ def step_saturation(s: dict, slo_ms: float, max_err: float, lateness_ms: float) 
     return why, client
 
 
-def ramp(ctx, p, steps: list, order: list, run_step, slo_ms: float, max_err: float, prefix: str = "") -> dict:
+def ramp(ctx, p, steps: list, order: list, run_step, slo_ms: float, max_err: float, prefix: str = "",
+         rec: dict | None = None) -> dict:
     """D-77 open-ended ramp: while the highest step is not saturated, add a step at RAMP_FACTOR x its rate (same
     warm-up and measure window) until the system saturates. Stops without saturation when the client is the limit,
     after `ramp_max_steps` extra steps or `ramp_max_s` seconds, or at the rate the stack's driver processes can
-    offer (`max_procs` x `per_proc_rps`). `run_step(rate, name)` runs one step and returns its record."""
+    offer (`max_procs` x `per_proc_rps`). `run_step(rate, name)` runs one step and returns its record. `rec`
+    continues the sweep's earlier ramp record in place, its steps and time counted against the same caps."""
     from .olproc import MAX_PROCS, PER_PROC_RPS
     lat = float(p.get("lateness_ms", 5))
     factor = float(p.get("ramp_factor", RAMP_FACTOR))
@@ -198,13 +200,18 @@ def ramp(ctx, p, steps: list, order: list, run_step, slo_ms: float, max_err: flo
     max_s = float(p.get("ramp_max_s", RAMP_MAX_S))
     rate_cap = float(p.get("ramp_max_rps") or (float(p.get("max_procs", MAX_PROCS)) *
                                                 float(p.get("per_proc_rps", PER_PROC_RPS))))
-    rec = {"extra_steps": [], "factor": factor, "max_steps": max_steps, "max_s": max_s, "max_rps": rate_cap}
+    if rec is None:
+        rec = {"extra_steps": [], "factor": factor, "max_steps": max_steps, "max_s": max_s, "max_rps": rate_cap}
+    for k in ("stop", "at", "lag_p99_ms", "saturated_at", "reasons"):
+        rec.pop(k, None)
+    rec.setdefault("extra_steps", [])
     if p.get("ramp") is False:
         rec["stop"] = "ramp off"
         return rec
+    done_s = float(rec.get("extra_s") or 0.0)
     t0 = ctx.clock.now_ns()
     while True:
-        top = max((x for x in steps if not x.get("repeat") and not x.get("invalid")),
+        top = max((x for x in steps if not x.get("repeat") and not x.get("invalid") and not x.get("superseded")),
                   key=lambda x: x.get("offered_rps") or 0, default=None)
         if top is None:
             rec["stop"] = "no step"
@@ -219,7 +226,7 @@ def ramp(ctx, p, steps: list, order: list, run_step, slo_ms: float, max_err: flo
         if len(rec["extra_steps"]) >= max_steps:
             rec["stop"] = "step cap (%d extra steps)" % max_steps
             break
-        if (ctx.clock.now_ns() - t0) / 1e9 >= max_s:
+        if done_s + (ctx.clock.now_ns() - t0) / 1e9 >= max_s:
             rec["stop"] = "time cap (%.0f s)" % max_s
             break
         rate = float(top["offered_rps"]) * factor
@@ -232,7 +239,7 @@ def ramp(ctx, p, steps: list, order: list, run_step, slo_ms: float, max_err: flo
         steps.append(s)
         order.append(name)
         rec["extra_steps"].append({"step": name, "offered_rps": rate})
-    rec["extra_s"] = round((ctx.clock.now_ns() - t0) / 1e9, 1)
+    rec["extra_s"] = round(done_s + (ctx.clock.now_ns() - t0) / 1e9, 1)
     return rec
 
 
@@ -518,7 +525,7 @@ def rerun_reason(steps: list, reading_step: str | None, slo_ms: float, max_err: 
 
 
 def rerun_above(ctx, p, steps: list, order: list, run_step, slo_ms: float, max_err: float, rows_for=None,
-                repeat_step=None) -> list:
+                repeat_step=None, ramp_rec: dict | None = None, prefix: str = "") -> list:
     """D-108: the step above the reading decides whether the system saturated (D-77). When it reads as a client limit
     or as not measured because of a driver stall (rerun_reason), it runs once more, at once, at the same offered rate
     and with the same warm-up and measure window, as `<step>-rerun`; the verdict comes from the rerun. The first
@@ -526,16 +533,20 @@ def rerun_above(ctx, p, steps: list, order: list, run_step, slo_ms: float, max_e
     `rerun_of` and the reason; every reading and verdict skips the superseded attempt. At most one rerun per step: a
     rerun that again reads as a client limit or a stall fails the unit as before, with both attempts kept. When the
     rerun meets the target and becomes the knee, it gets the knee repeats (D-77) and the new step above is judged
-    the same way. `p["step_rerun"] = False` turns the rule off. -> the rerun records (also the time each took)."""
+    the same way; with no step above it, the sweep's ramp `ramp_rec` goes on above it within the same caps, and a
+    knee the ramp then reaches gets the repeats too (D-77). `p["step_rerun"] = False` turns the rule off. -> the
+    rerun records (also the time each took)."""
     lat = float(p.get("lateness_ms", 5))
     out = []
     if p.get("step_rerun") is False:
         return out
     reps = int(p.get("knee_repeats", 3))
-    for _ in range(2 * len(steps) + 2):
+    rounds, resumed = 0, set()
+    while rounds < 2 * len(steps) + 2:           # a resumed ramp adds steps, so the bound is read every round
+        rounds += 1
         reading = knee_reading(steps, slo_ms, max_err, lat)
         best = (reading.get("best") or {}).get("step")
-        if best and best.endswith(RERUN_SUFFIX) and repeat_step is not None and reps > 1:
+        if best and (best.endswith(RERUN_SUFFIX) or best in resumed) and repeat_step is not None and reps > 1:
             have = sum(1 for s in steps if s["step"] == best)
             if have < reps:
                 rate = next(s["offered_rps"] for s in steps if s["step"] == best)
@@ -548,9 +559,22 @@ def rerun_above(ctx, p, steps: list, order: list, run_step, slo_ms: float, max_e
                 if rec is not None:
                     rec.update(repeats_added=reps - have,
                                repeats_extra_s=round((ctx.clock.now_ns() - t0) / 1e9, 1))
+                elif ramp_rec is not None:
+                    ramp_rec["repeats_extra_s"] = round((ramp_rec.get("repeats_extra_s") or 0.0) +
+                                                        (ctx.clock.now_ns() - t0) / 1e9, 1)
                 continue
         why, sat = rerun_reason(steps, best, slo_ms, max_err, lat, rows_for)
         above = sat.get("step_above")
+        if above is None and best and best.endswith(RERUN_SUFFIX) and not sat.get("saturated") and \
+                ramp_rec is not None:
+            # D-77 ramps while the highest step is not saturated; the rerun is now that step
+            n = len(ramp_rec.get("extra_steps") or [])
+            ramp_rec.setdefault("resumed_after", []).append(best)
+            ramp(ctx, p, steps, order, run_step, slo_ms, max_err, prefix=prefix, rec=ramp_rec)
+            if len(ramp_rec["extra_steps"]) == n:
+                break
+            resumed.update(x["step"] for x in ramp_rec["extra_steps"][n:])
+            continue
         if not why or above.endswith(RERUN_SUFFIX) or any(s.get("rerun_by") for s in steps if s["step"] == above):
             break
         first = [s for s in steps if s["step"] == above and not s.get("superseded")]
@@ -646,7 +670,7 @@ def sweep_core(ctx, be, p, rc, prefix=""):
             ctx, p, steps, order, lambda rate, name: _one_step(ctx, be, weights, rate, p, rc, name), slo, max_err,
             rows_for=(lambda name: [r for r in rq.rows if r.get("step") == name]) if rq is not None else None,
             repeat_step=lambda rate, name, k: _one_step(ctx, be, weights, rate, p, rc, name,
-                                                        seed_salt="repeat%d" % k))
+                                                        seed_salt="repeat%d" % k), ramp_rec=rp, prefix=prefix)
         if reruns:
             reading = knee_reading(steps, slo, max_err, float(p.get("lateness_ms", 5)))
     out = {"mix": p["mix"], "slo_p99_ms": slo, "capacity_rps": est, "capacity_from": how, "steps": steps,
