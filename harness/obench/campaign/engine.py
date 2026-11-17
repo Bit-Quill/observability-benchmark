@@ -426,6 +426,11 @@ class Engine:
                         self.event(j.id, "halted", "repeated engine errors: " + js["last_error"], "alert")
                 self.save()
             try:
+                from . import campreport
+                campreport.poll(self)        # D-113: the merged report once every job has ended
+            except Exception as e:  # noqa: BLE001  the report never stops the engine or a job
+                self.log("campaign report: %s: %s" % (type(e).__name__, e))
+            try:
                 from .status import build as build_status
                 build_status(self)
             except Exception as e:  # noqa: BLE001  the status page is for people; never stops the engine
@@ -449,8 +454,15 @@ class Engine:
 
     def finished(self) -> bool:
         """Every job is finished, so the engine may exit. A halted job is not finished: its documented recoveries
-        (`restart-<job>@<tag>`, `rerun-<job>@<tag>`, the dashboard's controls) are read only by a running engine."""
-        return all(self.state["jobs"][j.id]["phase"] in FINISHED for j in self.spec.jobs)
+        (`restart-<job>@<tag>`, `rerun-<job>@<tag>`, the dashboard's controls) are read only by a running engine.
+        Nor is a campaign whose merged report (campreport, D-113) is building or due."""
+        if not all(self.state["jobs"][j.id]["phase"] in FINISHED for j in self.spec.jobs):
+            return False
+        from . import campreport
+        try:
+            return not campreport.pending(self)
+        except Exception:  # noqa: BLE001  a broken report record never keeps the engine up
+            return True
 
     def leased_away(self, job) -> dict | None:
         """The registry lease of this job's stack to another campaign (the owner does nothing on it meanwhile)."""
