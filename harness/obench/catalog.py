@@ -20,6 +20,7 @@ import yaml
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_DIR = os.path.join(REPO_ROOT, "queries", "catalog")
 SPECIAL = ("params.yaml", "mixes.yaml")
+OVERLAY_SCHEMA = "obench-catalog-overlay/1"   # a file of other texts for catalog queries (D-124), read on its own
 # text key in the catalog -> (system, lang)
 TEXT_KEYS = {"ppl": ("os", "ppl"), "opensearch_sql": ("os", "sql"), "clickhouse_sql": ("ch", "chsql")}
 LANG_KEY = {v: k for k, v in TEXT_KEYS.items()}
@@ -172,10 +173,14 @@ def load(catalog_dir: str | None = None) -> Catalog:
     queries = {}
     params = mixes_doc = None
     levels, use_cases, aliases, sources = {}, {}, {}, {}
+    overlays = []
     for path in files:
         base = os.path.basename(path)
         with open(path, encoding="utf-8") as f:
             doc = yaml.safe_load(f)
+        if (doc or {}).get("schema") == OVERLAY_SCHEMA:
+            overlays.append(path)          # D-124: an overlay of other texts (clickstack.yaml), not queries
+            continue
         if base == "params.yaml":
             params = doc
             continue
@@ -207,6 +212,7 @@ def load(catalog_dir: str | None = None) -> Catalog:
                     aliases[a] = qid
             if q.get("source"):
                 sources[q["source"]] = qid
+    files = [f for f in files if f not in overlays]   # the catalog hash and file list cover the catalog itself
     if params is None or mixes_doc is None:
         raise FileNotFoundError("params.yaml and mixes.yaml are required in %s" % d)
     cat = Catalog(queries=queries, params=params, mixes=mixes_doc.get("mixes") or {},

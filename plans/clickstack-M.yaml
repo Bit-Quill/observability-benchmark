@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# The ClickStack addendum (D-124, plans/clickstack-S.yaml) on a kept tier M stack after its round; the same tests.
+schema: obench-plan/1
+extends: clickstack-S.yaml
+name: clickstack-M
+tier: M
