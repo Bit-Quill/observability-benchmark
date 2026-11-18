@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: Apache-2.0
+"""D-117: the reports state the exact versions, the hardware, the data and the schema of each run."""
+import json
+import os
+import re
+
+from obench.catalog import REPO_ROOT
+from obench.report import envinfo
+
+
+def _w(p, d):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        json.dump(d, f)
+
+
+def _run(tmp_path, name="r1", ch="26.10.5.57", manifest=True):
+    r = tmp_path / name
+    _w(str(r / "compat" / "g01-baseline.json"), {"os_engine_version": "OpenSearch_3.7",
+                                                 "os_service_software": "OpenSearch_3_7_R20261023-P2",
+                                                 "ch_versions": [ch], "ch_git_hashes": ["25ea79f784e12db6d2d1"]})
+    _w(str(r / "r1-COMPAT-os" / "a1" / "compat" / "g01.json"), {"current": {"os_version_number": "3.7.0"}})
+    _w(str(r / "r1-COMPAT-ch" / "a1" / "compat" / "g01.json"),
+       {"ch_nodes": {"a": {}, "b": {}, "c": {}}, "current": {"ch_versions": [ch]}})
+    _w(str(r / "r1-TC-ENV-01-ch" / "a1" / "result.json"), {"evidence": {"audits": {
+        "ch-1": {"instance_type": "r8g.4xlarge", "nproc": 16, "mem_total_kb": 129538220, "vendor": "ARM",
+                 "cpu_model": "Neoverse-V2", "threads_per_core": "1", "numa_nodes": "1", "os": "Ubuntu 24.04.5 LTS",
+                 "kernel": "7.0.0-1014-aws"}}}})
+    data = tmp_path / ("data-" + name) / "S"
+    env = {"region": "us-west-2", "az_id": "usw2-az1", "topology": "headline-v2", "ami": "ami-0123",
+           "prices": {"os": 5.226, "ch": 2.8275, "client": 1.156},
+           "os": {"count": 3, "instance_type": "or2.4xlarge.search", "engine_mode": "OPTIMIZED", "replicas": 0,
+                  "ebs": {"gb": 1000, "iops": 9000, "throughput": 1000},
+                  "masters": {"count": 3, "instance_type": "m7g.large.search"}},
+           "ch": {"count": 3, "instance_type": "r8g.4xlarge", "version": ch, "tag": "v%s-stable" % ch,
+                  "data": {"gb": 1000, "iops": 9000, "throughput": 1000}, "root_gb": 30},
+           "clients": [{"instance_type": "c7g.8xlarge"}] * 2, "client_spec": {"root_gb": 400},
+           "data_bucket": "obench-data-x-<account>",
+           "datasets": {"S": {"manifest": str(data / "manifest.json"), "s3": "datasets/v3/S/42"}}}
+    _w(str(r / "env.redacted.json"), env)
+    _w(str(r / "versions.lock.json"), {"datasets": {"S": {"sha256": "9fd4e3"}},
+                                       "ch_schema": {"files": {"otel_logs.sql": "7ebc69dad236aa"}}})
+    if manifest:
+        _w(str(data / "manifest.json"), {
+            "generator": "obgen", "version": "0.3.0", "seed": 42,
+            "tier": {"name": "S", "days": 7, "users": 200000, "nodes": 24, "replicas": 8, "rows_per_file": 1000000},
+            "window": {"end": "2026-01-08T00:00:00Z"}, "rows": {"logs": 10, "spans": 8, "trace_instances": 3},
+            "files": [{"signal": "logs", "bytes": 640, "rows": 10}, {"signal": "spans", "bytes": 432, "rows": 8}],
+            "formats": {"share": {"plain": 0.5, "access": 0.5}}})
+        _w(str(data / "check.json"), {"ok": True, "cluster_region": {"us-west-2": 18}})
+    return str(r)
+
+
+def test_run_section_names_versions_hardware_data_schema(tmp_path):
+    r = _run(tmp_path)
+    h = envinfo.run_section(r, REPO_ROOT)
+    for want in ("OpenSearch_3_7_R20261023-P2", "3.7.0", "26.10.5.57", "v26.10.5.57-stable", "or2.4xlarge.search",
+                 "16 vCPU, 128 GiB (AWS published)", "m7g.large.search", "Neoverse-V2", "9000 IOPS", "1000 MiB/s",
+                 "c7g.8xlarge", "usw2-az1", "obgen 0.3.0, seed 42", "7 days", "10", "otel_logs", "MergeTree",
+                 "ServiceName", "idx_lower_body", "obench-logs"):
+        assert want in h, want
+    # the summary is kept in the run folder for later builds
+    s = json.load(open(os.path.join(r, envinfo.SUMMARY)))
+    assert s["S"]["rows"]["logs"] == 10 and s["S"]["parquet"]["spans"]["bytes"] == 432
+    assert s["S"]["manifest_sha256"] == "9fd4e3"
+    # no host identifiers in the section
+    assert "ami-0123" in h and not re.search(r"\bi-0", h) and "10.81." not in h
+
+
+def test_missing_manifest_says_so_and_redacted_bucket_is_not_used(tmp_path, monkeypatch):
+    monkeypatch.delenv("OBENCH_DATASET_BUCKET", raising=False)
+    r = _run(tmp_path, manifest=False)
+    h = envinfo.run_section(r, REPO_ROOT)
+    assert "Dataset summary missing" in h
+    assert not os.path.exists(os.path.join(r, envinfo.SUMMARY))
+
+
+def test_campaign_section_flags_version_differences(tmp_path):
+    a, b = _run(tmp_path, "r1"), _run(tmp_path, "r2", ch="26.10.4.207")
+    h, doc = envinfo.campaign_section([a, b], REPO_ROOT)
+    assert "different versions" in h and not doc["same_versions"]
+    h, doc = envinfo.campaign_section([a, a], REPO_ROOT)
+    assert "same ClickHouse build" in h and doc["same_versions"] and "S" in doc["datasets"]
+
+
+def test_ch_schema_parse_reads_the_repo_ddl():
+    sql = open(os.path.join(REPO_ROOT, "schemas", "clickhouse", "otel_logs.sql")).read()
+    cols, idx, keys = envinfo._ch_table(sql)
+    names = [c for c, _ in cols]
+    assert names[0] == "RowId" and "Body" in names and "CREATE" not in names
+    assert keys["ENGINE ="] == "MergeTree" and keys["ORDER BY"].startswith("(ServiceName")
+    assert any(i.startswith("idx_lower_body") for i in idx)
