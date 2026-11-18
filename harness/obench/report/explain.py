@@ -1120,10 +1120,11 @@ class Explainer:
                   'different element; both engines get the same sequence.</p>' % self.trig("rotation",
                                                                                           "the rotation rule"))
         res = "" if self.round else self._query_latency(q) + self._query_answers(q)
+        evh = (self.ctx.get("evidence") or {}).get(q) if not self.round else None
         from . import categories as CATS
         return self._wrap(q, "%s: %s" % (escape(q), escape(w.get("title") or "")), "query, %s" % (
             ", ".join(self.trig("cat:" + k, CATS.short(k)) for k in CATS.of(q)) or "plan-local"),
-            [("Overview", "".join(ov)), ("Texts", "".join(tx)), ("Results", res)])
+            [("Overview", "".join(ov)), ("Texts", "".join(tx)), ("Results", res), ("Answer evidence", evh or "")])
 
     @staticmethod
     def _pair(items):

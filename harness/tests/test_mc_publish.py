@@ -168,6 +168,37 @@ def test_report_redaction_keeps_decimal_digits():
     assert not P.denied('{"r": 47.378722540024}') and P.denied('{"n": 123456789012}')
 
 
+def test_clickhouse_version_is_not_an_address():
+    """A ClickHouse build number has the shape of an IPv4 address: it is kept where the text marks it a version (its
+    release tag beside it, or a *version* key), and every other dotted quad is still replaced."""
+    pub = object.__new__(P.Publisher)
+    cell = "<td><b>26.10.5.57</b> (v26.10.5.57-stable, git 25ea79f784e1), open source</td>"
+    assert pub.redact_report(cell) == cell and not P.denied(cell)
+    assert P.redact_text(cell) == cell
+    mixed = cell + "<td>host 26.10.5.58 and 10.0.0.5</td>"
+    out = pub.redact_report(mixed)
+    assert "<b>26.10.5.57</b>" in out and "26.10.5.58" not in out and "10.0.0.5" not in out and P.denied(mixed)
+    js = '{"ch_versions": ["26.10.5.57", "26.10.5.57"], "addr": "26.10.5.57x", "ip": "10.1.2.3"}'
+    assert not P.denied('{"ch_versions": ["26.10.5.57"]}') and P.denied('{"ip": "10.1.2.3"}')
+    assert "10.1.2.3" not in pub.redact_report(js)
+    d = P.deny_scrub({"ch_versions": ["26.10.5.57"], "version": "26.10.5.57", "addr": "26.10.5.57"})
+    assert d["ch_versions"] == ["26.10.5.57"] and d["version"] == "26.10.5.57" and d["addr"] == P.REDACTED
+
+
+def test_report_redaction_keeps_hashes():
+    """12 digits inside a hash or trace id are not an account id, and a 64-hex value labelled a hash in the cell
+    before it (HTML tags between) is kept; a bare account id and an unlabelled 64-hex value are still replaced."""
+    pub = object.__new__(P.Publisher)
+    trace = "2e3540e9d06a2e" + "123456789012" + "e87292aa"
+    sha = "c" * 64
+    html = "<tr><td>manifest sha256</td><td><code>%s</code></td></tr><td>%s</td>" % (sha, trace)
+    assert pub.redact_report(html) == html and P.denied(html) == ["64-hex id"]   # 64-hex: decided by redact_report
+    bad = "<td>bucket obench-data-123456789012</td><td>%s</td>" % ("d" * 64)
+    out = pub.redact_report(bad)
+    assert "123456789012" not in out and "d" * 64 not in out and P.denied("acct 123456789012")
+    assert P.deny_scrub({"trace_id": trace})["trace_id"] == trace
+
+
 def test_campaign_plan_comes_first_with_query_coverage(tmp_path):
     """The explanation of a test names the selected campaign's plan (merged parameters, per-tier values, plan
     defaults) and the queries it runs: planned by the selector, minus the queries one engine cannot run as written."""
