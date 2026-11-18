@@ -341,6 +341,12 @@ def test_merged_report_says_whether_rounds_match(tmp_path):
     h, doc = schemas.campaign_section([a, b], REPO_ROOT)
     assert "identical live ClickHouse schemas in every captured round: <b>yes" in h
     assert doc["ch_identical_across_rounds"] is True and "Differences between rounds" not in h
+    # another database created later on one kept stack is listed for that round, not counted as a difference
+    cap = json.load(open(os.path.join(b, "r1-TC-ING-01-ch", "a1", "ch-tables.json")))
+    cap["tables"]["obench_r2_cs.otel_logs_local"] = dict(cap["tables"]["obench_r2.otel_logs_local"], database="obench_r2_cs")
+    _w(os.path.join(b, "r1-TC-ING-01-ch", "a1", "ch-tables.json"), cap)
+    h, doc = schemas.campaign_section([a, b], REPO_ROOT)
+    assert doc["ch_identical_across_rounds"] is True and "obench_r2_cs" in h
     c = _with_capture(tmp_path, "r3", "obench_r3", mutate=lambda x: x.update(Body="String CODEC(LZ4)"))
     h, doc = schemas.campaign_section([a, b, c], REPO_ROOT)
     assert doc["ch_identical_across_rounds"] is False and "Differences between rounds" in h
