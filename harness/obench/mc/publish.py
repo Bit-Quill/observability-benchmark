@@ -61,6 +61,7 @@ RESULTS_EVERY_S = 300        # archived result folders change once per unit at m
 HOSTS_EVERY_S = 600          # host list per stack
 NEW_RUN_GRACE_S = 2 * RESULTS_EVERY_S   # a round's first archived units reach S3 within two results polls
 HISTORY_PHASES = ("halted", "rejected", "failed_deploy")
+CONCISE_FILE = "concise.html"   # obench.report.concise.FILE: the concise view beside a merged report (D-122)
 SENSITIVE = re.compile(r"(^|_)(ip|ips|public_ip|private_ip|private_dns|host|hosts|ssh|key|intra_key|secret|"
                        r"secret_arn|password|endpoint|role_arn|ca_file|ca_s3|instance_id)$", re.I)
 
@@ -914,6 +915,7 @@ class Publisher:
                     txt = self.redact_report((x["path"] / src).read_text())
                     if ext == "html":   # the round reports beside it are published under the merged report's name
                         txt = self.ROUND_HREF.sub(lambda m: 'href="merged-%s--%s' % (x["dir"], m.group(1)), txt)
+                        txt = txt.replace('href="%s"' % CONCISE_FILE, 'href="%s"' % self.concise_name(x["dir"]))
                 except OSError as e:
                     errs.append("merged report %s: %s" % (f, type(e).__name__))
                     continue
@@ -933,6 +935,9 @@ class Publisher:
                 ent[ext] = "reports/%s/%s" % (self.url_id(camp), f)
             if ent.get("html"):
                 ent["rounds"] = self.publish_round_reports(camp, x)
+                c = self.publish_concise(camp, x)
+                if c:
+                    ent["concise"] = c
                 listing.append(ent)
         for j in camp.get("jobs") or []:
             for tier, r in (j.get("reports") or {}).items():
@@ -945,6 +950,38 @@ class Publisher:
 
     ROUND_FILE = re.compile(r"^round-[A-Za-z0-9._-]{1,50}\.html$")
     ROUND_HREF = re.compile(r'href="(round-[A-Za-z0-9._-]{1,50}\.html)')
+
+    @staticmethod
+    def concise_name(d: str) -> str:
+        return "merged-%s--%s" % (d, CONCISE_FILE)
+
+    def publish_concise(self, camp, x) -> str | None:
+        """The concise view beside a merged report (D-122), published as reports/<campaign>/merged-<dir>--concise.html
+        with its links to the full report (index.html#...) pointed at merged-<dir>.html; redacted like every report.
+        None when the directory has none (built before D-122) or the page is refused."""
+        p = x["path"] / CONCISE_FILE
+        f = self.concise_name(x["dir"])
+        if not p.is_file() or len(f) > 80:
+            return None
+        try:
+            txt = self.redact_report(p.read_text())
+        except OSError:
+            return None
+        txt = txt.replace('href="index.html', 'href="merged-%s.html' % x["dir"])
+        txt = self.ROUND_HREF.sub(lambda m: 'href="merged-%s--%s' % (x["dir"], m.group(1)), txt)
+        hits = denied(txt)
+        if hits and not all(h == "64-hex id" for h in hits):
+            return None
+        h = hashlib.sha256(txt.encode()).hexdigest()
+        if self._hash.get("report:" + f) != h:
+            (self.out / "reports").mkdir(parents=True, exist_ok=True)
+            self.write_atomic("reports/" + f[:-5], txt, "html")
+            if self.bucket:
+                self.home_s3().put_object(Bucket=self.bucket, Key="%sreports/%s" % (self.prefix, f),
+                                          Body=txt.encode(), ContentType="text/html; charset=utf-8",
+                                          CacheControl="no-store", ServerSideEncryption="AES256")
+            self._hash["report:" + f] = h
+        return "reports/%s/%s" % (self.url_id(camp), f)
 
     def publish_round_reports(self, camp, x) -> list:
         """The round reports a merged report links (round-<run>.html beside its index.html), published as
