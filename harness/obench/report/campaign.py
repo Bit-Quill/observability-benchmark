@@ -323,7 +323,7 @@ def _ratio_cell(x):
     return ("n rt-ch" if x > 1.005 else "n rt-os" if x < 0.995 else "n", _f(x))
 
 
-TOC = (("Summary", ("glance", "stacks")), ("Latency", ("across", "exclusions", "readings", "queries")), ("Tests", ("round-reports", "tests")),
+TOC = (("Summary", ("glance", "stacks")), ("Latency", ("across", "exclusions", "readings", "queries", "clickstack")), ("Tests", ("round-reports", "tests")),
        ("Throughput", ("knees", "mmix", "throughput")), ("Validity", ("validity", "gates")), ("Cost", ("cost",)),
        ("Records", ("attempts", "not-run", "notes", "repro", "rehearsal", "explanations")))
 
@@ -659,7 +659,8 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                    post_paths: list | None = None, val_paths: list | None = None,
                    secondary_paths: list | None = None, deviation: str | None = None,
                    rerender_rounds: bool = False, repeat_cache: dict | None = None,
-                   repro_path: str | None = None, repro_post_path: str | None = None) -> str:
+                   repro_path: str | None = None, repro_post_path: str | None = None,
+                   addendum_paths: list | None = None) -> str:
     """repro_path, repro_post_path: the reproduction round's main and post-plan runs (P4), shown apart and not
     scored; its kept queries bound the common query set (D-114)."""
     rounds_dir = os.path.join(out_dir, "rounds")      # reports built for run folders that have none (read-only)
@@ -782,6 +783,10 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
             'compares (pod, pod_total) and checks that each sample row lies in the window); the original attempt is '
             'kept, labelled superseded.</p>') + answers_html(ans)))
     secs += ct["tail"]
+    from . import clickstack as cs_report       # D-124: the ClickStack addendum runs of these rounds, unscored
+    cs_sec = cs_report.campaign_section(list(addendum_paths or []), run_paths) if addendum_paths else None
+    if cs_sec:
+        secs.append(cs_sec[0])
     notes = NOTES + (((chlayout.DECISION, chlayout.NOTE),) if prev else ())
     secs.append(("notes", "Method notes", "".join('<p class="note" id="note-%s"><b>%s</b> %s</p>' % (k, k, escape(v))
                                                   for k, v in notes)))
@@ -799,7 +804,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
            "ch_layout": {"previous": prev, "labels": {q: chlayout.label(q) for q in mg["queries"] if chlayout.label(q)}
                          if prev else {}},
            "rehearsal": lean(reh) if reh else None, "readings": rd, "extra_round": er,
-           "systems": sys_doc}
+           "systems": sys_doc, **({"clickstack": cs_sec[1]} if cs_sec else {})}
     txt = json.dumps(doc, indent=1, default=str)
     # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below
     from . import explain
