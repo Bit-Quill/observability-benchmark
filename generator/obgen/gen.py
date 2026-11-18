@@ -97,10 +97,14 @@ class Tier:
     status_mix_share: float = 0.122  # share of access lines whose status is drawn from formats.STATUS_MIX
 
 
+# D-123: XS 10M, S 100M and M 1B rows per signal. XS and S are built under datasets/v4/ (their v3 builds, 100k and 10M,
+# stay readable under datasets/v3/ for the runs that used them); M is unchanged and stays under datasets/v3/.
 TIERS = {
-    "XS": Tier("XS", 100_000, 100_000, rows_per_file=100_000, replicas=4, nodes=8, users=5000),
-    "S": Tier("S", 10_000_000, 10_000_000),
+    "XS": Tier("XS", 10_000_000, 10_000_000),
+    "S": Tier("S", 100_000_000, 100_000_000, replicas=16, nodes=48, users=1_000_000),
     "M": Tier("M", 1_000_000_000, 1_000_000_000, replicas=32, nodes=96, users=5_000_000, rows_per_file=10_000_000),
+    # the G-15 template re-test sample (from the 50-user seed): the v3 XS shape, kept so its pinned manifest is unchanged
+    "XS-sortbug-repro": Tier("XS", 100_000, 100_000, rows_per_file=100_000, replicas=4, nodes=8, users=5000),
 }
 
 # Scripted incidents, relative to the fixed window end E (seconds). Service names are the demo's.

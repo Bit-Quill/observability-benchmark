@@ -6,13 +6,17 @@
 #       [--az-id ID] [--subnet SUBNET] [--type TYPE] [--root-gb GB] [--workers N] [--ssh-from CIDR] [--ttl ISO]
 #       [--state DIR] [--keep] [--no-prebuilt]
 # The bucket must exist. --tiers is a subset of "XS S M" (default "XS S"); with M the builder defaults to an
-# r8g.48xlarge with 800 GB, otherwise a c7g.2xlarge with 60 GB, and M's pre-built OS-OPT bulk bodies are built too
-# unless --no-prebuilt. --ssh-from defaults to this host's public address
+# r8g.48xlarge with 800 GB, otherwise an r8g.8xlarge with 150 GB (tier S has 100M rows per signal, D-123, and
+# `obgen check` runs one worker per 20 GiB), and M's pre-built OS-OPT bulk bodies are built too unless --no-prebuilt.
+# Tiers XS and S go to datasets/v4/<tier>/42/, tier M to datasets/v3/M/42/ (D-123). --ssh-from defaults to this host's public address
 # (OBENCH_PROBE_IP, else https://checkip.amazonaws.com) as /32; the builder is reached on its public address, or
 # through OBENCH_SSH_PROXY (an ssh ProxyCommand) when set. --subnet defaults to the default subnet of --az-id
 # (default usw2-az2, as for `up`; another region needs its own AZ ID).
 # The builder is removed and verified gone on every exit unless --keep is given. Logs: STATE/logs/. Ends with
-# DATASETS=ok when every built tier's manifest equals the repository's (samples/), the hash the campaign specs pin.
+# DATASETS=ok when every built tier's manifest equals the repository's (samples/v4/<tier>.manifest.json for XS and
+# S, samples/M.manifest.json for M), the hash the campaign specs pin. A tier with no committed reference yet (the first
+# build after D-123) has its manifest, pools and check copied to samples/v4/ for commit, and the run ends with
+# DATASETS=new: commit them and paste the printed pins into the campaign specs (STATE/logs/spec-pins.yaml).
 # Needs: aws CLI v2, python3 (3.9+), ssh, scp, curl, git. Python packages go into a venv in the state directory.
 set -euo pipefail
 for a in "$@"; do case $a in -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0;; esac; done
@@ -34,7 +38,7 @@ done
 for t in $TIERS; do case $t in XS|S|M) ;; *) echo "--tiers: unknown tier $t (XS, S, M)" >&2; exit 2;; esac; done
 case " $TIERS " in
   *" M "*) TYPE=${TYPE:-r8g.48xlarge}; ROOT_GB=${ROOT_GB:-800};;
-  *) TYPE=${TYPE:-c7g.2xlarge}; ROOT_GB=${ROOT_GB:-60};;
+  *) TYPE=${TYPE:-r8g.8xlarge}; ROOT_GB=${ROOT_GB:-150};;
 esac
 STATE=${STATE:-$HOME/.obench/datasets-$NAME}
 TTL=${TTL:-$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) + d.timedelta(hours=8)).strftime("%Y-%m-%dT%H:%MZ"))')}
@@ -126,20 +130,30 @@ while [ -z "$done_line" ]; do
   [ "$now" = "$last" ] || log "  $now"
   last=$now
 done
-"${SCP[@]}" "ubuntu@$IP:regen/regen.log" "ubuntu@$IP:regen/regen-summary.json" "$STATE/logs/" 2> /dev/null || true
+"${SCP[@]}" "ubuntu@$IP:regen/regen.log" "ubuntu@$IP:regen/regen-summary.json" "ubuntu@$IP:regen/spec-pins.yaml" \
+  "$STATE/logs/" 2> /dev/null || true
 [ "$done_line" = "EXIT=0" ] || { tail -20 "$STATE/logs/regen.log" >&2; echo "regen.sh failed: $done_line" >&2; exit 1; }
 
 # the built manifests against the repository's, which the campaign specs pin
-rc=0
+rc=0; new=""
 for t in $TIERS; do
-  ref=samples/$t.manifest.json; [ "$t" = XS ] && ref=samples/xs/manifest.json
-  want=$($PY -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$ref")
+  ref=samples/v4/$t.manifest.json; [ "$t" = M ] && ref=samples/M.manifest.json   # D-123
   got=$($PY -c 'import json,sys; print(json.load(open(sys.argv[1]))["datasets"][sys.argv[2]]["manifest_sha256"])' \
     "$STATE/logs/regen-summary.json" "$t")
+  if [ ! -f "$ref" ]; then          # first build of this tier: record its reference files for commit
+    mkdir -p samples/v4
+    for f in manifest pools check; do
+      "${AWS[@]}" s3 cp --only-show-errors "s3://$BUCKET/datasets/v4/$t/42/$f.json" "samples/v4/$t.$f.json"
+    done
+    log "$t manifest $got recorded as $ref (new: commit samples/v4/$t.*.json)"; new="$new $t"
+    continue
+  fi
+  want=$($PY -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$ref")
   if [ "$got" = "$want" ]; then log "$t manifest $got = $ref"; else log "$t manifest $got != $ref ($want)"; rc=1; fi
 done
 pb=$($PY -c 'import json,sys; print((json.load(open(sys.argv[1])).get("prebuilt_M") or {}).get("manifest_sha256", ""))' \
   "$STATE/logs/regen-summary.json")
 [ -z "$pb" ] || log "M pre-built bulk bodies manifest $pb (campaigns pin it in dataset.prebuilt)"
 [ $rc = 0 ] || { echo "a manifest differs from the repository's: campaigns that pin it will refuse this tier" >&2; exit 1; }
-log "DATASETS=ok s3://$BUCKET/datasets/v3/ ($TIERS)"
+[ -f "$STATE/logs/spec-pins.yaml" ] && log "spec lines (STATE/logs/spec-pins.yaml):" && cat "$STATE/logs/spec-pins.yaml"
+if [ -n "$new" ]; then log "DATASETS=new s3://$BUCKET/ ($TIERS; first build of$new)"; else log "DATASETS=ok s3://$BUCKET/ ($TIERS)"; fi

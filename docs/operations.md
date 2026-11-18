@@ -513,9 +513,9 @@ for the G-15 sample). [data-generation.md](data-generation.md) section 10 gives 
 ```bash
 python3 -m venv venv && venv/bin/pip install 'pyarrow==26.0.1' 'numpy==2.5.4'
 cd generator && (cd seed/v3/u200 && sha256sum -c SHA256SUMS)
-../venv/bin/python -m obgen.cli generate --seed-dir seed/v3/u200 --out ../out/XS --tier XS --seed 42 --workers 4
+../venv/bin/python -m obgen.cli generate --seed-dir seed/v3/u200 --out ../out/XS --tier XS --seed 42 --workers 16
 ../venv/bin/python -m obgen.cli check --seed-dir seed/v3/u200 --dir ../out/XS --workers 4
-cmp ../out/XS/manifest.json ../samples/xs/manifest.json && echo identical
+cmp ../out/XS/manifest.json ../samples/v4/XS.manifest.json && echo identical   # committed after the first build (D-123)
 ```
 
 - Byte identity of the Parquet files needs the `pyarrow` and `numpy` versions recorded in the manifest
@@ -530,10 +530,12 @@ cmp ../out/XS/manifest.json ../samples/xs/manifest.json && echo identical
   `tools/regen/build-datasets.sh --bucket <data bucket> --profile P [--tiers "XS S"]`. It starts the builder
   (`tools/regen/builder.py up`), copies the tracked tree, runs `tools/regen/boot.sh` and `SEED=repo regen.sh`, and removes
   the builder on every exit (data-generation.md section 10). `--dataset-root` of `up` then points at that bucket.
-  - **Only the tiers a smoke or quick campaign needs (XS and S, the default):** a `c7g.2xlarge` builder with 60 GB,
-    about 10 minutes, and nothing needs a seed or pilot bucket. It also writes the G-15 sample to
-    `samples/v3/XS-sortbug-repro/`; smoke-v1 does not need it, since it copies its sample from `datasets/v3/XS/42`
-    (the spec's `source`).
+  - **Only the tiers a smoke or quick campaign needs (XS and S, the default):** an `r8g.8xlarge` builder with 150 GB,
+    about 20 to 30 minutes (XS 10M and S 100M rows per signal, D-123), and nothing needs a seed or pilot bucket. They go
+    to `datasets/v4/<tier>/42/`. It also writes the G-15 sample (100k rows) to `samples/v3/XS-sortbug-repro/`, which
+    the smoke, quick and P0 specs copy. On the first build of a tier the script ends with `DATASETS=new`: commit the
+    reference files it wrote to `samples/v4/` and paste the printed pins over the specs' `unbuilt` values (`up`
+    refuses a spec with an `unbuilt` pin).
   - **Tier M** (`--tiers "XS S M"`) uses an `r8g.48xlarge` with 800 GB (64+ vCPU and about 140 GB of disk are needed)
     and also builds M's pre-built bulk bodies (`--no-prebuilt` skips them).
 
