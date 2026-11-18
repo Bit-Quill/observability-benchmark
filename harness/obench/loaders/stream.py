@@ -8,7 +8,9 @@ layout is not a freshness target). One sender thread posts a batch every `batch_
 rows_per_s * batch_s, at absolute deadlines. Markers are single rows written in their own request; their `body`
 carries the marker id, so a poller can look them up.
 
-OS-OPT writes `_bulk` NDJSON; ClickHouse writes `INSERT ... FORMAT JSONEachRow` with `async_insert=0`.
+OS-OPT writes `_bulk` NDJSON; ClickHouse writes `INSERT ... FORMAT JSONEachRow` with `async_insert=0`, and with the
+bulk loader's settings (`distributed_foreground_insert=1`) when env `stream_load_settings` is set: the writes of
+TC-CON-05 and its hold use the TC-ING-01 request forms (workloads appendix C.2).
 
 D-111 sender liveness: every sender process writes a heartbeat (time of its last answered bulk, bulks, rows) into a
 shared array, and a watcher thread of the parent reads it once a second. A sender with no answered bulk for
@@ -244,12 +246,14 @@ class Stream:
             tl.answered = code != 0
         else:
             from ..backends.chhttp import ChHttp
+            from .ch_insert import insert_settings
             if getattr(tl, "ch", None) is None:
                 tl.ch = ChHttp(self.env)
             rows = "\n".join(json.dumps(_ch_row(d)) for d in docs_).encode()
+            prm = insert_settings(self.env) if self.env.get("stream_load_settings") else {"async_insert": 0}
             t0 = time.monotonic()
             st, c, _, _, _, err = tl.ch.post(f"INSERT INTO {nm['ch_database']}.otel_logs FORMAT JSONEachRow",
-                                             params={"async_insert": 0}, data=rows, timeout_s=60)
+                                             params=prm, data=rows, timeout_s=60)
             ok, rej = (st == 200 and not err), (st == 503)
             tl.answered = st is not None
         ms = round((time.monotonic() - t0) * 1e3, 2)

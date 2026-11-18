@@ -116,3 +116,15 @@ def test_progress_writer_reads_the_running_unit(tmp_path):
     d = json.loads(Path(C.run.p("progress.json")).read_text())
     assert d["counters"]["requests_planned"] == 3 and d["counters"]["requests_done"] == 0
     assert d["counters_source"] == "local"
+
+
+def test_an_applied_ambiguous_bulk_counts_as_rows_and_as_ambiguous(tmp_path):
+    lv = UnitLive(None, None, str(tmp_path))
+    lv.load(1000)
+    a = tmp_path / "load" / "client-cli-a"
+    a.mkdir(parents=True)
+    with open(a / "bulks-11.jsonl", "w") as f:       # a 504 whose documents the index held (D-69)
+        f.write(json.dumps({"t": time.time(), "lat": 60, "docs": 100, "code": 200, "ambiguous_code": 504,
+                            "items_429": 0, "items_err": 0}) + "\n")
+    c = lv.snapshot()
+    assert c["rows_done"] == 100 and c["ambiguous"] == 1 and c["errors"] == 0

@@ -75,14 +75,10 @@ class ChHttp:
             t1 = time.monotonic_ns()
             pool.end()
             return r.status_code, content, r.headers, t0, t1, None
-        except requests.Timeout as e:
-            t1 = time.monotonic_ns()
-            pool.end()
-            return None, b"", {}, t0, t1, "timeout: " + str(e)[:300]
         except requests.RequestException as e:
             t1 = time.monotonic_ns()
             pool.end()
-            return None, b"", {}, t0, t1, "connection: " + str(e)[:500]
+            return None, b"", {}, t0, t1, pool.transport_error(e)
 
     def prepare_post(self, query: str, *, params: dict | None = None, host: str | None = None):
         """Encoded query request, ready to send (URL, parameters, headers and body built before the send clock)."""
@@ -103,14 +99,10 @@ class ChHttp:
             t1 = time.monotonic_ns()
             pool.end()
             return r.status_code, content, r.headers, t0, t1, None
-        except requests.Timeout as e:
-            t1 = time.monotonic_ns()
-            pool.end()
-            return None, b"", {}, t0, t1, "timeout: " + str(e)[:300]
         except requests.RequestException as e:
             t1 = time.monotonic_ns()
             pool.end()
-            return None, b"", {}, t0, t1, "connection: " + str(e)[:500]
+            return None, b"", {}, t0, t1, pool.transport_error(e)
 
     def query(self, sql: str, *, host: str | None = None, database: str | None = None, settings: dict | None = None,
               timeout_s: float = 600.0) -> dict:
@@ -206,7 +198,9 @@ class ChBackend:
         return p
 
     def execute(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True) -> Result:
-        st, c, h, t0, t1, err = self.http.post(text, params=self._params(query_id, timeout_s), timeout_s=timeout_s)
+        # built before the clock starts: latency is request start to last byte (test plan, Latency), as on OS-OPT
+        prep = self.http.prepare_post(text, params=self._params(query_id, timeout_s))
+        st, c, h, t0, t1, err = self.http.send_prepared(prep, timeout_s=timeout_s)
         return pool.tag(ch_result(st, c, h, t0, t1, err, capture))
 
     def size_pool(self, inflight: int):

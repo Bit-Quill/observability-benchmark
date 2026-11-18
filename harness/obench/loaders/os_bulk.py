@@ -135,7 +135,7 @@ def _bulk_file(job):
     action = json.dumps({"index": {"_index": index}}).encode() + b"\n"
     pre = opts.get("prebuilt")              # {"entry": manifest file entry, "bucket": .., "prefix": ..}
     bulk_path = "/%s/_bulk" % index if pre else "/_bulk"   # pre-built bodies carry no index name
-    # only what the loader reads back (signed query strings must be percent-encoded)
+    # only what the loader reads back
     bulk_path += "?filter_path=errors%2Citems.%2A.status%2Citems.%2A.error.type"
     st = {"file": os.path.basename(path), "docs": 0, "bulks": 0, "retries_429": 0, "other_retries": 0,
           "item_retries_429": 0, "item_errors": 0, "error_samples": [], "bulk_bytes_max": 0}
@@ -149,7 +149,7 @@ def _bulk_file(job):
         for _ in range(40):
             t1 = time.time()
             code, j = o.json("POST", bulk_path, body, timeout_s=300, ndjson=True)
-            if prog:
+            if prog and code not in AMBIGUOUS:     # recorded by flush() once resolved (D-69)
                 codes = [next(iter(it.values())).get("status", 200) for it in (j.get("items") or [])] \
                     if isinstance(j, dict) and j.get("errors") else []
                 prog.write(json.dumps({"t": round(time.time(), 3), "lat": round(time.time() - t1, 4), "index": index,
@@ -163,7 +163,8 @@ def _bulk_file(job):
                 continue
             if code in AMBIGUOUS:
                 st["other_retries"] += 1
-                return code, dict(j or {}, _latency_s=round(time.time() - t1, 3))
+                return code, dict(j or {}, _latency_s=round(time.time() - t1, 3), _t=round(time.time(), 3),
+                                  _bytes=len(body))
             return code, j
         return code, j
 
@@ -195,6 +196,13 @@ def _bulk_file(job):
                 rec.update(code=code, error=str(j.get("error") or j.get("_text") or "")[:300],
                            latency_s=j.get("_latency_s"))
                 st.setdefault("ambiguous", []).append(rec)
+                if prog and rec["present"]:
+                    # the documents the index holds are rows and no error, as for an applied ClickHouse insert
+                    prog.write(json.dumps({"t": j.get("_t"), "lat": j.get("_latency_s"), "index": index,
+                                           "docs": rec["present"],
+                                           "bytes": round(j.get("_bytes", 0) * rec["present"] / rec["docs"]),
+                                           "code": 200, "ambiguous_code": code, "items_429": 0,
+                                           "items_err": 0}) + "\n")
                 if not missing:
                     break
                 pending = missing
@@ -222,6 +230,10 @@ def _bulk_file(job):
             time.sleep(min(2 ** attempt, 30))
         else:
             st["item_errors"] += len(pending) // 2
+            if prog and code in AMBIGUOUS:      # still missing after the last resend: a failed request
+                prog.write(json.dumps({"t": j.get("_t"), "lat": j.get("_latency_s"), "index": index,
+                                       "docs": len(pending) // 2, "bytes": j.get("_bytes", 0), "code": code,
+                                       "items_429": 0, "items_err": 0}) + "\n")
         buf, nbytes = [], 0
 
     st["partial"] = False
