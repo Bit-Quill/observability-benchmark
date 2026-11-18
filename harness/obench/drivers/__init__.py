@@ -12,6 +12,7 @@ EXECUTORS = {
     "compat": "obench.drivers.hooks:run_compat",
     "calibrate": "obench.drivers.calibrate:run",
     "ingest": "obench.drivers.ingest:run_ingest",
+    "ingest_ndjson": "obench.drivers.ingest_ndjson:run_ingest_ndjson",
     "storage": "obench.drivers.ingest:run_storage",
     "validate": "obench.drivers.validate:run",
     "serial": "obench.drivers.serial:run_serial",
@@ -33,6 +34,11 @@ EXECUTORS = {
     "sweep_ingest": "obench.drivers.throughput:run_sweep_ingest",
     "hold": "obench.drivers.throughput:run_hold",
     "peak": "obench.drivers.throughput:run_peak",
+    # D-124: ClickHouse on the ClickStack schema, an unscored addendum on a kept stack (TC-CS-01..04)
+    "cs_setup": "obench.clickstack.drivers:run_setup",
+    "cs_validate": "obench.clickstack.drivers:run_validate",
+    "cs_serial": "obench.clickstack.drivers:run_serial",
+    "cs_storage": "obench.clickstack.drivers:run_storage",
 }
 
 

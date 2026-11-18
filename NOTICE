@@ -3,7 +3,10 @@ Copyright 2026 Improving
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
-This repository does not bundle third-party source code or binaries. It contains:
+This repository does not bundle third-party source code or binaries, except two ClickStack table
+definitions (schemas/clickhouse/clickstack/otel_logs.sql and otel_traces.sql, copied unchanged from
+https://github.com/hyperdxio/hyperdx, MIT License, Copyright (c) 2023 DeploySentinel, Inc.; the
+licence text is in schemas/clickhouse/clickstack/LICENSE). It contains:
 - query texts, schemas and documentation written for this benchmark;
 - column naming that follows public OpenTelemetry conventions and the OpenTelemetry
   Collector ClickHouse exporter table layout (Apache License 2.0,
