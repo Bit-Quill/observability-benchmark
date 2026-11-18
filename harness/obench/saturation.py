@@ -152,9 +152,12 @@ def _invalid_but_saturated(st: dict, slo_ms: float, max_err: float, lateness_ms:
     """D-111: an invalid step that still shows the system saturated. Its ingest was short, a sender was down or writes
     failed, so the system carried no more than its planned write load; a limit it broke anyway, with a healthy query
     client, is the system's. A step whose ingest ran above its target is left out: the extra writes may be what broke
-    the limit."""
+    the limit. So is a step that was not measured (no ingest reading for its window): its missing latency would read
+    as a broken SLO."""
     ing = st.get("ingest") or {}
-    over_target = (ing.get("rows_per_s") or 0) > (ing.get("target_rows_s") or float("inf"))
+    if "target_rows_s" not in ing:
+        return False        # no ingest reading for the window (`no step window`): nothing was measured
+    over_target = (ing.get("rows_per_s") or 0) > ing["target_rows_s"]
     client_healthy = not _client_bad(st, lateness_ms) and not st.get("driver_stall")
     return client_healthy and not over_target and bool(_limits_broken(st, slo_ms, max_err))
 

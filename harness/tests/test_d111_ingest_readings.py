@@ -140,6 +140,13 @@ def test_an_invalid_step_is_left_out_when_its_ingest_ran_above_target_or_its_cli
         assert not sat["saturated"] and sat["step_above"] is None, bad
 
 
+def test_an_invalid_step_without_a_measured_window_is_left_out():
+    # `no step window`: the step has no measured requests, so no ingest reading and no latency; nothing was measured
+    steps = [_step("L-55", 55.0, 400.0), _step("L-70", 70.0, None, achieved_rps=0.0, invalid="no step window")]
+    sat = saturation.verdict(steps, "L-55", SLO, 0.001, 5.0)
+    assert not sat["saturated"] and sat["step_above"] is None
+
+
 def _sender():
     s = stream_mod.Stream({}, "os")
     s._prog = [0.0] * stream_mod.PROG_W
