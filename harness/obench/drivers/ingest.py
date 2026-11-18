@@ -315,6 +315,19 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
 DEFAULT_SCORED = ["logs", "spans"]
 
 
+def capture_os_indices(env: dict, indices: list, ad: str, capture=None) -> dict:
+    """D-120: the domain record and each loaded index's live settings and mapping -> os-indices.json. Evidence for the
+    report only: a failed capture is recorded in the file and never fails the load."""
+    from ..qualify import osinfo
+    path = os.path.join(ad, "os-indices.json")
+    try:
+        return (capture or osinfo.capture)(env, indices, path)
+    except Exception as e:  # noqa: BLE001 - evidence capture must not fail a load that passed G-03
+        rec = {"error": "%s: %s" % (type(e).__name__, str(e)[:300]), "indices_requested": indices}
+        write_json(path, rec)
+        return rec
+
+
 def load_groups(targets: list, scored: list | None = None) -> list:
     """D-51: [(targets, scored)] in load order: the scored targets in plan order, then the rest; no empty group."""
     sc = DEFAULT_SCORED if scored is None else list(scored)
@@ -375,6 +388,8 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
         checks[t] = {"equal": ok, "engine": ident, "diff": diff}
     write_json(os.path.join(ctx.ad, "load-check.json"), {"tier": tier, "manifest": ds.get("manifest_path"),
                                                           "targets": checks})
+    if ctx.system == "os" and env.get("kind") != "fake":
+        capture_os_indices(env, [_os_index(env, t) for t in targets], ctx.ad)
     for g in groups:
         g["rows"] = sum(int(per[t].get("rows") or 0) for t in g["targets"])
         g["rows_per_s"] = g["rows"] / g["wall_s"] if g["wall_s"] else 0.0
