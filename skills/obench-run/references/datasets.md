@@ -29,10 +29,10 @@ It starts an `r8g.8xlarge` builder with 150 GB (`tools/regen/builder.py up`, SSH
 failure; `--keep` keeps it. `regen.sh` generates and checks each tier (`obgen check`, invariants I-1 to I-6), uploads
 it to `s3://<dataset-bucket>/datasets/v4/<tier>/42/` (XS and S; M to `datasets/v3/M/42/`, D-123), verifies every upload against its manifest, writes the G-15
 sample to `s3://<dataset-bucket>/samples/v3/XS-sortbug-repro/` and `_VERIFIED` per dataset. The script ends with
-`DATASETS=ok` only when each built manifest equals the repository's (`samples/v4/XS.manifest.json`,
-`samples/v4/S.manifest.json`, `samples/M.manifest.json`), the hash the campaign specs pin. A tier built for the first
-time ends with `DATASETS=new`: its manifest, pools and check are copied to `samples/v4/` for commit and the spec pins
-are printed; the specs carry `unbuilt` until they are pasted, and `up` refuses such a spec. XS (10M rows per signal)
+`DATASETS=ok` only when each built manifest equals the repository's (XS.manifest.json and S.manifest.json under
+samples/v4, once committed, and `samples/M.manifest.json`), the hash the campaign specs pin. A tier built for the
+first time ends with `DATASETS=new`: its manifest, pools and check are copied to samples/v4 for commit and the spec
+pins are printed; the specs carry `unbuilt` until they are pasted, and `up` refuses such a spec. XS (10M rows per signal)
 and S (100M) take about 20 to 30 minutes. `--help` lists every
 option.
 
