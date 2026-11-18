@@ -1,0 +1,98 @@
+{
+ "cardinality": {
+  "max_logs_one_pod_15m": 17182,
+  "pods_distinct_total": 5027,
+  "pods_over_1000_logs_in_a_15m_window": 29541,
+  "pods_per_15m": {
+   "max": 288,
+   "median": 279,
+   "min": 7
+  }
+ },
+ "cluster_region": {
+  "ap-southeast-2": 11695280,
+  "eu-west-1": 17854901,
+  "us-east-1": 20496152,
+  "us-east-2": 23294813,
+  "us-west-2": 26845322
+ },
+ "dataset_rows": {
+  "logs": 100186468,
+  "logs_standalone_target": 7244297,
+  "spans": 99977427,
+  "trace_instances": 15306512,
+  "unsampled_trace_instances": 28769871
+ },
+ "format_share": {
+  "access": 0.3384,
+  "json-LOG_LEVEL": 0.0451,
+  "json-level": 0.2003,
+  "plain": 0.4162
+ },
+ "formats": {
+  "access": 33900595,
+  "json-LOG_LEVEL": 4520627,
+  "json-level": 20071462,
+  "plain": 41693784
+ },
+ "http_status": {
+  "": 66285873,
+  "0": 128998,
+  "200": 29020318,
+  "201": 339417,
+  "204": 271207,
+  "301": 101086,
+  "302": 405641,
+  "304": 677823,
+  "308": 684681,
+  "400": 406389,
+  "401": 203118,
+  "403": 135502,
+  "404": 848042,
+  "408": 67900,
+  "429": 101463,
+  "500": 204150,
+  "502": 101336,
+  "503": 135773,
+  "504": 67751
+ },
+ "invariants": {
+  "I1_bad": 0,
+  "I2_bad": 0,
+  "I3_bad": 0,
+  "I4_bad": 0,
+  "I5_bad": 0,
+  "ms_bad": 0
+ },
+ "k8s_namespace_name": {
+  "shop-catalog": 20264072,
+  "shop-edge": 42924785,
+  "shop-fulfillment": 2518328,
+  "shop-loadgen": 17833744,
+  "shop-messaging": 769721,
+  "shop-orders": 9848457,
+  "shop-payments": 5026608,
+  "shop-platform": 1000753
+ },
+ "logtype": {
+  "access": 33900595,
+  "app": 63433723,
+  "audit": 1622575,
+  "system": 1229575
+ },
+ "ok": true,
+ "pattern_mismatch": {},
+ "problems": [],
+ "severity_text": {
+  "": 30033263,
+  "DEBUG": 180920,
+  "ERROR": 27552,
+  "INFO": 47840798,
+  "Information": 7130378,
+  "error": 2787,
+  "info": 14970770
+ },
+ "trace_pool_mismatch": [],
+ "wall_s": 283.8,
+ "workers": 10
+}
