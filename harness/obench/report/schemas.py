@@ -494,9 +494,10 @@ def ch_live_html(rec, env, db, rid=None) -> str:
     return "".join(out)
 
 
-def ch_sig(rec) -> str:
+def ch_sig(rec, db=None) -> str:
     """What must match across rounds: versions, timezones, clusters, changed settings (not those the capture's request
-    sets) and every table's DDL, columns and indexes, with the round's database name replaced."""
+    sets) and every table of the round's database (DDL, columns, indexes), with that database's name replaced. Other
+    databases (another layout created later on a kept stack) are listed per round, not compared."""
     def strip(x):
         return re.sub(r"\bobench_r\d+", "<db>", json.dumps(x, sort_keys=True))
     nodes = [{k: n.get(k) for k in ("version", "timezone", "clusters")} | {
@@ -505,7 +506,7 @@ def ch_sig(rec) -> str:
         for n in rec.get("nodes") or []]
     tabs = {re.sub(r"\bobench_r\d+", "<db>", k): {kk: t.get(kk) for kk in (
         "engine", "partition_key", "sorting_key", "primary_key", "create", "columns", "indices")}
-        for k, t in (rec.get("tables") or {}).items()}
+        for k, t in (rec.get("tables") or {}).items() if db is None or k.split(".", 1)[0] == db}
     return strip({"nodes": nodes, "tables": tabs})
 
 
@@ -856,7 +857,12 @@ def _fm(i, repo_root):
     live = _live_ch_columns(i["ch"], i["db"]) if i["ch"].get("nodes") else {}
     chc = live or _repo_ch_columns(repo_root)
     maps, src = _mappings(i["os"], repo_root)
-    return field_map(chc, maps, parquet_of(i["path"], i["ds"])), ("live tables" if live else "repo DDL"), src
+    try:
+        fm = field_map(chc, maps, parquet_of(i["path"], i["ds"]))
+    except Exception as e:  # noqa: BLE001 - the loader code needs pyarrow; the rest of the section does not
+        fm = {"rows": {"logs": [], "spans": []}, "indices": {"logs": [], "spans": []},
+              "issues": [("field map", "not generated", "%s: %s" % (type(e).__name__, str(e)[:200]))]}
+    return fm, ("live tables" if live else "repo DDL"), src
 
 
 def run_section(run_path, repo_root) -> str:
@@ -903,7 +909,7 @@ def campaign_section(run_paths, repo_root) -> tuple:
     have = [i for i in infos if i["ch"].get("nodes")]
     sigs = {}
     for i in have:
-        sigs.setdefault(ch_sig(i["ch"]), []).append(i["id"])
+        sigs.setdefault(ch_sig(i["ch"], i["db"]), []).append(i["id"])
     checks = {i["id"]: ch_check(i["ch"], i["env"], i["db"]) for i in have}
     os_have = [i for i in infos if (i["os"] or {}).get("domain")]
     os_same = len({envinfo._live_sig(i["os"]) for i in os_have}) <= 1 if os_have else None
@@ -937,14 +943,16 @@ def campaign_section(run_paths, repo_root) -> tuple:
                     or "not captured",
                     _yn(c["nodes_same"]) if c else "-", (_yn(not c["differences"])) if c else "-",
                     escape(", ".join(rid for rid in next((v for v in sigs.values() if i["id"] in v), []))) or "-",
+                    escape(", ".join(sorted({k.split(".", 1)[0] for k in i["ch"].get("tables") or {}} - {i["db"]})))
+                    or "none",
                     escape(str(i["ch"].get("captured_at") or "-")) + (" (%s)" % escape(i["ch"]["note"])
                                                                       if i["ch"].get("note") else "")])
     diffs = ""
     if have and len(sigs) > 1:
-        base = json.loads(ch_sig(have[0]["ch"]))
+        base = json.loads(ch_sig(have[0]["ch"], have[0]["db"]))
         drows = []
         for i in have[1:]:
-            other = json.loads(ch_sig(i["ch"]))
+            other = json.loads(ch_sig(i["ch"], i["db"]))
             for k in sorted(set(base["tables"]) | set(other["tables"])):
                 if base["tables"].get(k) != other["tables"].get(k):
                     drows.append([escape(i["id"]), "<code>%s</code>" % escape(k), "table differs from %s" % escape(
@@ -959,7 +967,7 @@ def campaign_section(run_paths, repo_root) -> tuple:
             + "<h3>Field map</h3>" + field_map_html(fm, ch_src + (" of %s" % first["id"] if have else ""), os_src)
             + "<h3>Live ClickHouse tables</h3>"
             + table(["round run", "database", "version", "nodes identical", "equals repo DDL",
-                     "rounds with this exact schema", "captured"], per) + diffs
+                     "rounds with this exact schema", "other databases at capture time", "captured"], per) + diffs
             + ("<h4>The live tables of %s (the same in every round%s)</h4>" % (
                 escape(first["id"]), "" if ch_same else " except the differences above") if have else "")
             + ch_live_html(first["ch"], first["env"], first["db"], first["id"] if have else None)
