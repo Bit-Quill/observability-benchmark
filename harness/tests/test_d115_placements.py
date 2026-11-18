@@ -187,3 +187,99 @@ def test_dataset_marker_accepts_ready_for_verified(eng, marker, present, ready):
 def test_p0_specs_use_the_marker_up_writes():
     for n in ("p0-quick", "p0-sm-v1"):
         assert "ready_marker" not in load_spec(str(ROOT / "campaigns" / (n + ".yaml"))).doc["dataset"]
+
+
+class _Objs:
+    """head-object answers: key -> description (a dict, possibly with ChecksumSHA256), absent -> None."""
+    def __init__(self, objs):
+        self.objs = objs
+
+    def exists(self, *args, **kw):
+        d = self.objs.get(args[args.index("--key") + 1])
+        return None if d is None else dict(d, ContentLength=1)       # head-object describes what exists
+
+
+def _pb_spec(eng, pin="ab" * 32):
+    ds = eng.spec.doc["dataset"]
+    ds["tiers"] = {"M": "datasets/v3/M/42"}
+    ds.pop("samples", None)
+    ds.pop("ready_marker", None)
+    ds["prebuilt"] = {"M": {"prefix": "datasets/v3/M/42/os-bulk", "manifest_sha256": pin}}
+    eng.spec.jobs[0].params = {"tiers": ["M"]}
+
+
+def _b64(hexs):
+    import base64
+    return base64.b64encode(bytes.fromhex(hexs)).decode()
+
+
+@pytest.mark.parametrize("objs,ready,why", [
+    ({"_READY": {}, "os-bulk/_READY": {}, "os-bulk/manifest.json": {"ChecksumSHA256": _b64("ab" * 32)}}, True, None),
+    ({"_READY": {}}, False, "no ready marker"),                                 # D-118: bodies never copied
+    ({"_READY": {}, "os-bulk/_VERIFIED": {}}, False, "no datasets/v3/M/42/os-bulk/manifest.json"),
+    ({"_READY": {}, "os-bulk/_READY": {}, "os-bulk/manifest.json": {"ChecksumSHA256": _b64("cd" * 32)}}, False,
+     "is not the pin"),                                                         # D-118: the spec kept an old pin
+    ({"_READY": {}, "os-bulk/_READY": {}, "os-bulk/manifest.json": {}}, True, None)])   # no checksum: marker decides
+def test_prebuilt_bodies_are_checked_before_the_round(eng, objs, ready, why):
+    _pb_spec(eng)
+    eng.aws = lambda ak: _Objs({"datasets/v3/M/42/" + k: v for k, v in objs.items()})
+    js = {"account": "a"}
+    assert eng.datasets_ready(eng.spec.jobs[0], js) is ready
+    if why:
+        assert why in js["note"]
+
+
+def test_prebuilt_of_another_tier_is_not_needed(eng):
+    _pb_spec(eng)
+    eng.spec.doc["dataset"]["tiers"] = {"S": "datasets/v3/S/42"}
+    eng.spec.jobs[0].params = {"tiers": ["S"]}
+    eng.aws = lambda ak: _Objs({"datasets/v3/S/42/_READY": {}})
+    assert eng.datasets_ready(eng.spec.jobs[0], {"account": "a"}) is True
+
+
+def test_a_data_wait_alerts_once_after_15_minutes(eng, monkeypatch):
+    from obench.campaign import engine as E
+    ds = eng.spec.doc["dataset"]
+    ds["tiers"] = {"S": "datasets/v3/S/42"}
+    ds.pop("samples", None)
+    ds.pop("prebuilt", None)
+    eng.aws = lambda ak: _Objs({})
+    js = {"account": "a", "run": "r1"}
+    t = [1_000_000.0]
+    monkeypatch.setattr(E, "now", lambda: t[0])
+    job = eng.spec.jobs[0]
+    assert eng.datasets_ready(job, js) is False
+    t[0] += 14 * 60
+    eng.datasets_ready(job, js)
+    assert not [e for e in eng.state["events"] if e["kind"] == "data_wait"]
+    t[0] += 2 * 60
+    eng.datasets_ready(job, js)
+    t[0] += 60 * 60
+    eng.datasets_ready(job, js)
+    ev = [e for e in eng.state["events"] if e["kind"] == "data_wait"]
+    assert len(ev) == 1 and ev[0]["level"] == "alert" and "waiting for dataset S" in ev[0]["text"]
+    eng.aws = lambda ak: _Objs({"datasets/v3/S/42/_READY": {}})
+    assert eng.datasets_ready(job, js) is True and "data_wait_since" not in js
+
+
+def test_kept_stacks_are_reminded(eng, monkeypatch):
+    from obench.campaign import engine as E
+    t = [1_000_000.0]
+    monkeypatch.setattr(E, "now", lambda: t[0])
+    monkeypatch.setattr(E, "iso", lambda x=None: E.dt.datetime.fromtimestamp(t[0] if x is None else x,
+                                                                          E.dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    job = eng.spec.jobs[0]
+    job.teardown = False
+    eng.state["jobs"][job.id].update(phase="done", run="ckept")
+    eng.remind_kept_stacks()
+    t[0] += 11 * 3600
+    eng.remind_kept_stacks()
+    assert not [e for e in eng.state["events"] if e["kind"] == "stack_kept"]
+    t[0] += 2 * 3600
+    eng.remind_kept_stacks()
+    ev = [e for e in eng.state["events"] if e["kind"] == "stack_kept"]
+    assert len(ev) == 1 and ev[0]["level"] == "warn" and "ckept" in ev[0]["text"]
+    eng.state["stacks"]["ckept"] = {"down": "x"}
+    t[0] += 13 * 3600
+    eng.remind_kept_stacks()
+    assert len([e for e in eng.state["events"] if e["kind"] == "stack_kept"]) == 1
