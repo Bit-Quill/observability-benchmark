@@ -91,17 +91,37 @@ def versions_in(txt: str) -> set:
     return keep
 
 
-def _deny_hit(d, txt: str, keep: set) -> bool:
+ACCOUNT_ID = DENY[4]
+HEX = set("0123456789abcdefABCDEF")
+
+
+def _in_hash(txt: str, m) -> bool:
+    """12 digits inside a hex string of 16 or more characters (a content hash, a trace or span id) are part of that
+    string, not an account id."""
+    i, j = m.start(), m.end()
+    while i > 0 and txt[i - 1] in HEX:
+        i -= 1
+    while j < len(txt) and txt[j] in HEX:
+        j += 1
+    return j - i >= 16 and j - i > m.end() - m.start()
+
+
+def _kept(d, txt: str, m, keep: set) -> bool:
     if d is IPV4:
-        return any(m.group(0) not in keep for m in d.finditer(txt))
-    return bool(d.search(txt))
+        return m.group(0) in keep
+    return d is ACCOUNT_ID and _in_hash(txt, m)
+
+
+def _deny_hit(d, txt: str, keep: set) -> bool:
+    return any(not _kept(d, txt, m, keep) for m in d.finditer(txt))
 
 
 def deny_sub(txt: str) -> str:
-    """Every denylisted value in the text replaced in place; versions shaped like addresses are kept (versions_in)."""
+    """Every denylisted value in the text replaced in place; versions shaped like addresses (versions_in) and digit
+    runs inside hashes (_in_hash) are kept."""
     keep = versions_in(txt)
     for d in DENY:
-        txt = d.sub(lambda m: m.group(0) if d is IPV4 and m.group(0) in keep else REDACTED, txt)
+        txt = d.sub(lambda m, d=d, t=txt: m.group(0) if _kept(d, t, m, keep) else REDACTED, txt)
     return txt
 
 
@@ -1013,7 +1033,7 @@ class Publisher:
         txt = deny_sub(txt)
         out, last = [], 0
         for m in CONTAINER_ID.finditer(txt):
-            keep = self.HASH_CTX.search(txt[max(0, m.start() - 80):m.start()])
+            keep = self.HASH_CTX.search(re.sub(r"<[^>]*>", " ", txt[max(0, m.start() - 200):m.start()]))
             out.append(txt[last:m.start()] + (m.group(0) if keep else REDACTED))
             last = m.end()
         return "".join(out) + txt[last:]
