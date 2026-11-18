@@ -34,6 +34,11 @@ EXECUTORS = {
     "sweep_ingest": "obench.drivers.throughput:run_sweep_ingest",
     "hold": "obench.drivers.throughput:run_hold",
     "peak": "obench.drivers.throughput:run_peak",
+    # D-124: ClickHouse on the ClickStack schema, an unscored addendum on a kept stack (TC-CS-01..04)
+    "cs_setup": "obench.clickstack.drivers:run_setup",
+    "cs_validate": "obench.clickstack.drivers:run_validate",
+    "cs_serial": "obench.clickstack.drivers:run_serial",
+    "cs_storage": "obench.clickstack.drivers:run_storage",
 }
 
 

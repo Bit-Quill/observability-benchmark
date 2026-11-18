@@ -54,3 +54,43 @@ def find(text: str, known=()) -> list:
     hits += [m.group(0)[1:] for m in _BUCKET.finditer(text)]
     hits += [k for k in known if k and str(k) in text]
     return hits
+
+
+# D-125: host names and addresses out of a live capture (ClickHouse server settings, cluster definitions)
+HOST_PLACEHOLDER = "<host>"
+ADDRESS_PLACEHOLDER = "<address>"
+_IPV4 = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
+_EC2_HOST = re.compile(r"\bip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}(?:\.[\w-]+)*")
+_INTERNAL = re.compile(r"\b[\w-]+(?:\.[\w-]+)*\.(?:compute\.internal|ec2\.internal|amazonaws\.com)\b")
+_INSTANCE = re.compile(r"\bi-[0-9a-f]{8,17}\b")
+_SECRET_NAME = re.compile(r"password|secret|token|credential|private_key", re.I)
+
+
+def scrub_addresses_str(s: str, hosts=()) -> str:
+    for h in sorted((str(x) for x in hosts if x), key=len, reverse=True):
+        s = s.replace(h, HOST_PLACEHOLDER)
+    s = _EC2_HOST.sub(HOST_PLACEHOLDER, s)
+    s = _INTERNAL.sub(HOST_PLACEHOLDER, s)
+    s = _INSTANCE.sub(HOST_PLACEHOLDER, s)
+    return _IPV4.sub(ADDRESS_PLACEHOLDER, s)
+
+
+def scrub_addresses(obj, hosts=(), keep_keys=()):
+    """A copy of `obj` with host names (the given ones, EC2 internal names), IPv4 addresses and instance ids
+    replaced by `<host>` / `<address>`, and the value of any setting named like a secret replaced by `<hidden>`.
+    Values under `keep_keys` (e.g. a dotted-quad `version`) are kept as they are."""
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if k in keep_keys:
+                out[k] = v
+            elif k == "value" and _SECRET_NAME.search(str(obj.get("name") or "")):
+                out[k] = "<hidden>"
+            else:
+                out[scrub_addresses_str(k, hosts) if isinstance(k, str) else k] = scrub_addresses(v, hosts, keep_keys)
+        return out
+    if isinstance(obj, (list, tuple)):
+        return [scrub_addresses(x, hosts, keep_keys) for x in obj]
+    if isinstance(obj, str):
+        return scrub_addresses_str(obj, hosts)
+    return obj

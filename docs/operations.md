@@ -167,6 +167,27 @@ run the spec's post-plan, D-80) and the job's `post_plan_signal`. `<tag>` is any
 On the archived M-core rounds TC-VAL-02 (D-81) ran by hand on each kept stack after its post-plan (section 5.3);
 `plans/m-core-q.yaml` now runs it right after TC-VAL-01 (D-98).
 
+**Addenda (D-124).** A job of kind `addendum` runs a second plan on the kept, loaded stack of a finished job: no
+deploy, no load, no teardown. `campaigns/p0-sm-v1.yaml` has one per kept stack (`s2-r1-cs` ... after `s2-r1` ...,
+plan `plans/clickstack-S.yaml`; `m-r1-cs` ... with `params.run_signal: cs-m-go`).
+
+| Key | Effect |
+|---|---|
+| `after: <job>` | the job whose stack and load it uses; it must be a stack job of the same `stack` with `teardown: false` |
+| `plan`, `round` | `obench run --plan <plan> --round-index N --reuse-load --results-from <after's main run> --run-id <after's main run>-<job>` |
+| `params.run_signal: <name>` | the addendum waits for the operator signal `<name>` (or `<name>@<tag>`) |
+| `params.report_group` | the merged report it joins (default: its `after` job's) |
+
+It starts when its `after` job is done and its stack is up, not leased and not used by another unfinished job of
+that stack; otherwise it stays `pending` and says why in its note (one `addendum_refused` event per reason). It then
+installs the engine's code tree on both clients (`installing`), runs (`running`; resumed once like a round),
+archives (`archiving`) and ends `done` with the stack still up. Stop one with `hold-<job>@<tag>` before it starts, or
+with `restart-<job>@<tag>` while it runs or after it halted: the attempt is stopped and archived under `aborted-<n>/`
+and the addendum runs again with the current code tree; nothing of the round's load is dropped (the ClickStack
+addendum rebuilds its own `<db>_cs` tables). The ClickStack tables stay after the addendum; `deploy/down.sh` removes
+them with the stack. A merged report waits for a running addendum and is built again when it ends; an addendum that
+has not started does not hold the report back.
+
 ## 5. Running tests by hand
 
 The engine starts every conductor itself; a test can also be run by hand on a stack that is up, for example to
@@ -376,6 +397,21 @@ local copy on the controller (`/opt/obench-campaign/mirror/<stack-run>/`).
   and the reproduction round (P4) shown apart against the rounds' CIs. Superseded attempts stay in the run folders and are labelled; only current attempts
   are scored.
 - Quick mode: the engine merges one report per tier itself.
+- Schemas (D-125): each report has a section "Schemas" built from the repository's `schemas/` files and two
+  captures the load units take after G-03: `ch-tables.json` in the CH load unit's attempt folder (every node's
+  version, timezone, `SHOW CREATE TABLE`, columns, indexes, cluster and changed settings for every non-system
+  database, the distinct pod names of the loaded tables, the dataset's Parquet schema) and `os-indices.json` in the
+  OS-OPT one (D-120). A failed capture is written as an error and never fails the load. To take the same captures on
+  a kept stack (read-only), from `harness/` on client A with the round's env:
+
+  ```bash
+  /opt/obench/venv/bin/python -m obench.qualify.chinfo --env ~/run/env-run.json --tier S \
+      --note 'taken after the round from its kept stack (backfill)' --out /tmp/ch-tables.json
+  /opt/obench/venv/bin/python -m obench.qualify.osinfo --env ~/run/env-run.json --out /tmp/os-indices.json
+  ```
+
+  then copy the file into the unit's attempt folder of the archived run (`<run>/<round>-TC-ING-01-ch/a<N>/`) and
+  rebuild the report. Host names, addresses and account ids are replaced before the file is written.
 
 ### 6.3 Engine status without the dashboard
 

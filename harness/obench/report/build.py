@@ -743,6 +743,8 @@ class Report:
         from . import envinfo
         from .. import catalog
         self.add("systems", "Systems, hardware and data", envinfo.run_section(m.path, catalog.REPO_ROOT))
+        from . import schemas
+        self.add("schemas", "Schemas", schemas.run_section(m.path, catalog.REPO_ROOT))     # D-125
         if prices:
             cr = []
             for s in SYS:
@@ -1072,6 +1074,8 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
     r.window_iso_soak_lim_scl()
     r.throughput()
     r.answers()
+    from . import clickstack as cs_report       # D-124: a ClickStack addendum run's own section
+    cs_report.run_section(r)
     r.gates_reruns()
     r.env_cost()
     r.methods()

@@ -85,6 +85,8 @@ def catalog():
     qs = {}
     for f in sorted(x for x in os.listdir(d) if x.endswith(".yaml") and x not in SPECIAL):
         doc = load_yaml(os.path.join(d, f))
+        if doc.get("schema") == "obench-catalog-overlay/1":
+            continue                  # D-124: the ClickStack text overlay, not catalog queries
         LEVELS.update({int(k): v for k, v in (doc.get("levels") or {}).items()})
         USE_CASES.update(doc.get("use_cases") or {})
         for q in doc["queries"]:
