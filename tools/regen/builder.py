@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Temporary data builder host for regenerating the datasets (tools/regen/regen.sh, D-72).
 
-    python tools/regen/builder.py up   --name NAME --subnet SUBNET --type r8g.32xlarge --ttl ISO --state DIR \
+    python tools/regen/builder.py up   --name NAME --subnet SUBNET --type r8g.48xlarge --ttl ISO --state DIR \
                                         --bucket DATA_BUCKET [--bucket PILOT_BUCKET] [--ssh-from CIDR] [--profile P]
     python tools/regen/builder.py down --state DIR [--profile P]
     python tools/regen/builder.py ip   --state DIR [--public]
@@ -116,7 +116,9 @@ def up(a):
                                        {"ResourceType": "volume", "Tags": tags}])
                 break
             except ec2.exceptions.ClientError as e:
-                if "Invalid IamInstanceProfile" in str(e) and attempt < 5:
+                # EC2 words a not-yet-propagated profile either way
+                if ("Invalid IamInstanceProfile" in str(e) or "Invalid IAM Instance Profile" in str(e)) \
+                        and attempt < 5:
                     time.sleep(10)
                     continue
                 raise
@@ -133,6 +135,9 @@ def up(a):
 
 def down(a):
     sp = os.path.join(a.state, "builder.json")
+    if not os.path.exists(sp):                # nothing was created, or an earlier down removed it all
+        print(json.dumps({"down": None, "left": []}))
+        return
     st = json.load(open(sp))
     region = a.region
     sess = _session(a)
@@ -185,6 +190,10 @@ def down(a):
     print(json.dumps({"down": st.get("name"), "left": left}))
     if left:
         raise SystemExit(4)
+    # every resource is gone: a later up must create new ones, not reuse these ids
+    if st.get("key", {}).get("file") and os.path.exists(st["key"]["file"]):
+        os.remove(st["key"]["file"])
+    os.remove(sp)
 
 
 def main(argv=None):
@@ -193,7 +202,7 @@ def main(argv=None):
     u = sub.add_parser("up")
     u.add_argument("--name", required=True)
     u.add_argument("--subnet", required=True)
-    u.add_argument("--type", default="r8g.32xlarge")
+    u.add_argument("--type", default="r8g.48xlarge")
     u.add_argument("--root-gb", type=int, default=800)
     u.add_argument("--ttl", required=True)
     u.add_argument("--state", required=True)

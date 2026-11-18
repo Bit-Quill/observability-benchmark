@@ -463,7 +463,7 @@ cmp ../out/XS/manifest.json ../samples/xs/manifest.json && echo identical
     about 10 minutes, and nothing needs a seed or pilot bucket. It also writes the G-15 sample to
     `samples/v3/XS-sortbug-repro/`; smoke-v1 does not need it, since it copies its sample from `datasets/v3/XS/42`
     (the spec's `source`).
-  - **Tier M** (`--tiers "XS S M"`) uses an `r8g.32xlarge` with 800 GB (64+ vCPU and about 140 GB of disk are needed)
+  - **Tier M** (`--tiers "XS S M"`) uses an `r8g.48xlarge` with 800 GB (64+ vCPU and about 140 GB of disk are needed)
     and also builds M's pre-built bulk bodies (`--no-prebuilt` skips them).
 
 ## 8. Checks
