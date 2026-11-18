@@ -37,7 +37,7 @@ from pathlib import Path
 
 from .spec import STACK_KINDS, load_bindings, load_spec
 
-STACK_VCPU = {"headline": 112, "smoke": 28, "dev": 8}     # EC2 vCPU per stack: CH hosts + 2 clients (OS-OPT is managed)
+STACK_VCPU = {"headline": 112, "headline-v2": 112, "smoke": 28, "dev": 8}     # EC2 vCPU per stack: CH hosts + 2 clients (OS-OPT is managed)
 RESTARTABLE = ("round", "tuned_round", "repro", "tune")
 # phases in which a held job is still stepped: something of it is in flight (a conductor run, an archive, a teardown)
 HOLD_PASSES = ("running", "trials", "archiving", "tearing_down", "teardown_unverified", "aborting", "deploying",
@@ -161,6 +161,25 @@ class Engine:
 
     def stack_bind(self, logical: str) -> dict:
         return self.bind["stacks"][logical]
+
+    def stack_az(self, run: str) -> str | None:
+        """The AZ ID a stack must be in: its binding's `az_id` (the spec's `placements`, D-115), else `pins.az_id`."""
+        for sb in self.bind["stacks"].values():
+            if sb.get("run_id") == run and sb.get("az_id"):
+                return sb["az_id"]
+        return (self.spec.doc.get("pins") or {}).get("az_id")
+
+    def stack_subnet(self, acct_key: str, run: str) -> str:
+        """The subnet a stack deploys into: the account's subnet of the stack's AZ ID (`subnets`, D-115), else the
+        account's one `subnet`. An account with `subnets` and none for the AZ ID is a bindings error."""
+        a = self.acct(acct_key)
+        subs = a.get("subnets") or {}
+        if not subs:
+            return a["subnet"]
+        az = self.stack_az(run)
+        if az not in subs:
+            raise ValueError("bindings: account %s has no subnet for AZ ID %s (stack %s)" % (acct_key, az, run))
+        return subs[az]
 
     def stack_env_path(self, run: str) -> Path:
         return self.home / "stacks" / run / "env.json"
@@ -295,7 +314,8 @@ class Engine:
         return self._az_cache[acct_key]
 
     def guards(self, acct_key: str, env: dict, window_end: float | None) -> dict:
-        exp = self.spec.doc.get("pins") or {}
+        exp = dict(self.spec.doc.get("pins") or {})
+        exp["az_id"] = self.stack_az(env.get("run_id")) or exp.get("az_id")   # D-115: the stack's own placement
         aws = self.aws(acct_key)
         problems, warn = [], []
         # failed describe calls raise (AwsUnknown) instead of reading as "no instances": a guard never decides on an
@@ -910,7 +930,7 @@ class Engine:
         return ("%s -m obench.env deploy --topology %s --run-id %s --env %s %s --bucket %s --data-bucket %s "
                 "--subnet %s %s --ttl %s --key-dir %s %s&& %s -m obench.env wait --env %s %s" % (
                     self.py(), self.spec.doc.get("topology", "headline"), run, env_p, prof, a["bucket"],
-                    a["data_bucket"], a["subnet"], cidrs, ttl, self.bind["key_dir"], chv, self.py(), env_p, prof))
+                    a["data_bucket"], self.stack_subnet(acct_key, run), cidrs, ttl, self.bind["key_dir"], chv, self.py(), env_p, prof))
 
     def teardown_cmd(self, acct_key, env_p, run) -> str:
         a = self.acct(acct_key)
@@ -1369,9 +1389,11 @@ class Engine:
         js["code_files"] = n
         ds = self.spec.doc["dataset"]
         a = self.acct(js["account"])
-        tiers = " ".join("--tier %s=%s" % (t, p) for t, p in ds["tiers"].items())
+        # `params.tiers` of a job limits the tiers installed on its clients (a tier S round needs no tier M copy)
+        want = set(job.params.get("tiers") or ds["tiers"])
+        tiers = " ".join("--tier %s=%s" % (t, p) for t, p in ds["tiers"].items() if t in want)
         cli_b = env["clients"][1]["private_dns"] if len(env["clients"]) > 1 else ""
-        pins = dict(ds.get("pins") or {ds["tier"]: ds["manifest_sha256"]})
+        pins = {t: v for t, v in dict(ds.get("pins") or {ds["tier"]: ds["manifest_sha256"]}).items() if t in want}
         script = PREP_SCRIPT.format(run=env["run_id"], bucket=a["bucket"], tiers=tiers, hash=h,
                                     pins=" ".join("%s=%s" % kv for kv in sorted(pins.items())), cli_b=cli_b,
                                     tb=tb.name)
