@@ -80,8 +80,11 @@ def up(a):
         g = ec2.create_security_group(GroupName=base + "-sg", Description="obench data builder: SSH from the "
                                       "controller only", VpcId=sub["VpcId"],
                                       TagSpecifications=[{"ResourceType": "security-group", "Tags": tags}])
+        # --ssh-from may list several /32s (comma-separated): an operator network whose egress rotates over a few
+        # addresses reaches the builder from any of them
         ec2.authorize_security_group_ingress(GroupId=g["GroupId"], IpPermissions=[{
-            "IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": src}]}])
+            "IpProtocol": "tcp", "FromPort": 22, "ToPort": 22,
+            "IpRanges": [{"CidrIp": c.strip()} for c in src.split(",") if c.strip()]}])
         st["sg"] = {"id": g["GroupId"], "ssh_from": src}
         json.dump(st, open(sp, "w"), indent=1)
     if "role" not in st:
@@ -103,7 +106,7 @@ def up(a):
         time.sleep(15)                    # instance profile propagation
     if "instance" not in st:
         ami = ssm.get_parameter(Name=AMI_PARAM)["Parameter"]["Value"]
-        for attempt in range(6):
+        for attempt in range(18):           # up to 3 minutes: a new profile can take that long to reach EC2
             try:
                 r = ec2.run_instances(
                     ImageId=ami, InstanceType=a.type, MinCount=1, MaxCount=1, KeyName=st["key"]["name"],
@@ -118,7 +121,7 @@ def up(a):
             except ec2.exceptions.ClientError as e:
                 # EC2 words a not-yet-propagated profile either way
                 if ("Invalid IamInstanceProfile" in str(e) or "Invalid IAM Instance Profile" in str(e)) \
-                        and attempt < 5:
+                        and attempt < 17:
                     time.sleep(10)
                     continue
                 raise

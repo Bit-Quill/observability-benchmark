@@ -22,6 +22,7 @@ Source of truth: the argument parser in `deploy/oneclick.py` (`main`) and the he
 | `--keep-free-vcpu N` | 0 | refuse to start when fewer than N vCPU would stay free for other work |
 | `--subnet ID` | the default subnet of `--az-id` | a subnet in the pinned AZ ID |
 | `--az-id ID` | `usw2-az2` | the AZ ID of the controller's subnet; keep it equal to the spec's `pins.az_id`, which the engine's stack guards check |
+| `--placement-subnet AZID=SUBNET` | the default subnet of each AZ ID | the subnet of an AZ ID of the spec's `placements` (D-115), repeatable; `deploy/placement-net.sh up` prints the value |
 | `--region R` | `us-west-2` | |
 | `--controller-type T` | `c7g.large` | |
 | `--owner NAME` | `$USER` | recorded in the bindings |

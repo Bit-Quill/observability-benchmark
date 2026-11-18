@@ -65,22 +65,55 @@ def _parse(s) -> float:
 
 
 # ------------------------------------------------------------------ engine side
-def report_jobs(eng) -> list:
-    return [j for j in eng.spec.jobs if j.kind in ROUND_KINDS + REPRO_KINDS]
+def job_tier(job):
+    """The tier a job reports under: `params.report_group`, else the first of `params.tiers`, else None."""
+    p = job.params or {}
+    return p.get("report_group") or (list(p.get("tiers") or [None])[0])
 
 
-def built_from(eng) -> dict:
+def groups(eng) -> list:
+    """D-117: the report groups. A campaign whose round jobs run one tier (or name none) builds one merged report
+    (group None, state `campaign_report`, dir <campaign>); a campaign of several tiers builds one per tier, each as
+    soon as that tier's jobs have ended (state `campaign_reports[<tier>]`, dir <campaign>-<tier>): rounds of two
+    tiers are never merged into one ratio."""
+    ts = list(dict.fromkeys(job_tier(j) for j in eng.spec.jobs if j.kind in ROUND_KINDS + REPRO_KINDS))
+    return ts if len(ts) > 1 else [None]
+
+
+def _in(job, g) -> bool:
+    return g is None or job_tier(job) == g
+
+
+def get_rp(eng, g=None) -> dict:
+    return (eng.state.get("campaign_report") if g is None else (eng.state.get("campaign_reports") or {}).get(g)) or {}
+
+
+def set_rp(eng, g, rec) -> None:
+    if g is None:
+        eng.state["campaign_report"] = rec
+    else:
+        eng.state.setdefault("campaign_reports", {})[g] = rec
+
+
+def report_jobs(eng, g=None) -> list:
+    return [j for j in eng.spec.jobs if j.kind in ROUND_KINDS + REPRO_KINDS and _in(j, g)]
+
+
+def built_from(eng, g=None) -> dict:
     """Every job's phase and end time: the job set a report is built from (a change triggers one rebuild)."""
     out = {}
     for j in eng.spec.jobs:
+        if not _in(j, g):
+            continue
         js = eng.state["jobs"].get(j.id) or {}
         out[j.id] = {"phase": js.get("phase"), "ended": js.get("ended") or js.get("phase_since"),
                      "run": js.get("conductor_run")}
     return out
 
 
-def all_terminal(eng) -> bool:
-    return all((eng.state["jobs"].get(j.id) or {}).get("phase") in REPORT_TERMINAL for j in eng.spec.jobs)
+def all_terminal(eng, g=None) -> bool:
+    return all((eng.state["jobs"].get(j.id) or {}).get("phase") in REPORT_TERMINAL for j in eng.spec.jobs
+               if _in(j, g))
 
 
 def job_runs(eng, job, js) -> dict:
@@ -104,7 +137,7 @@ def failed_units(js) -> int:
     return n
 
 
-def plan_runs(eng) -> dict:
+def plan_runs(eng, g=None) -> dict:
     """The run folders of the merged report: {rounds, posts, val, repro, repro_post, partial (why), skipped}. Each
     run {job, role, run, stack_run, s3, profile}. Rounds in round order; the first repro job is the reproduction
     round; a stack job with `params.report: val` gives its main run as an answer-check run (TC-VAL-02)."""
@@ -115,7 +148,8 @@ def plan_runs(eng) -> dict:
         return {"job": job.id, "role": role, "run": cr, "stack_run": js.get("run"),
                 "s3": "s3://%s/runs/%s/conductor/%s/" % (a.get("data_bucket") or a.get("bucket"), js.get("run"), cr),
                 "profile": a.get("profile")}
-    jobs = sorted(report_jobs(eng) + [j for j in eng.spec.jobs if (j.params or {}).get("report") == "val"],
+    jobs = sorted(report_jobs(eng, g) + [j for j in eng.spec.jobs
+                                         if (j.params or {}).get("report") == "val" and _in(j, g)],
                   key=lambda j: (j.kind in REPRO_KINDS, j.round or 0, j.id))
     for job in jobs:
         js = eng.state["jobs"].get(job.id) or {}
@@ -144,8 +178,12 @@ def plan_runs(eng) -> dict:
     return out
 
 
-def report_dir(eng, runs) -> str:
-    return eng.spec.name + ("-partial" if runs["partial"] else "")
+def report_name(eng, g=None) -> str:
+    return eng.spec.name + ("-%s" % g if g else "")
+
+
+def report_dir(eng, runs, g=None) -> str:
+    return report_name(eng, g) + ("-partial" if runs["partial"] else "")
 
 
 def budget(eng) -> int:
@@ -153,63 +191,69 @@ def budget(eng) -> int:
                or REPORT_BUDGET_S)
 
 
-def _signals(eng) -> list:
-    done = set((eng.state.get("campaign_report") or {}).get("signals_done") or [])
+def _signals(eng, g=None) -> list:
+    done = set(get_rp(eng, g).get("signals_done") or [])
     return [s for s in sorted(eng.state.get("signals") or {})
             if (s.startswith("report@") or s.startswith("report-force@")) and s not in done]
 
 
-def due(eng) -> str | None:
-    """Why a report build should start now, or None."""
-    rp = eng.state.get("campaign_report") or {}
-    if rp.get("state") == "building" or not report_jobs(eng):
+def due(eng, g=None) -> str | None:
+    """Why a report build of group g should start now, or None."""
+    rp = get_rp(eng, g)
+    if rp.get("state") == "building" or not report_jobs(eng, g):
         return None
-    sig = _signals(eng)
+    sig = _signals(eng, g)
     if any(s.startswith("report-force@") for s in sig):
         return "requested (%s)" % sig[-1]
-    if not all_terminal(eng):
+    if not all_terminal(eng, g):
         return None
     if sig:
         return "requested (%s)" % sig[-1]
     if not rp.get("state"):
-        return "every job has ended"
-    if rp.get("built_from") != built_from(eng):
+        return "every job has ended" if g is None else "every job of tier %s has ended" % g
+    if rp.get("built_from") != built_from(eng, g):
         return "the job set changed since the last build"
     return None
 
 
 def pending(eng) -> bool:
     """A report build runs or should start: the engine does not exit meanwhile."""
-    return (eng.state.get("campaign_report") or {}).get("state") == "building" or due(eng) is not None
+    return any(get_rp(eng, g).get("state") == "building" or due(eng, g) is not None for g in groups(eng))
 
 
 def poll(eng) -> None:
-    rp = eng.state.get("campaign_report") or {}
-    if rp.get("state") == "building":
-        return step(eng, rp)
-    why = due(eng)
-    if not why:
+    """One build at a time (they share the work disk): a building group is stepped; else the first group due
+    starts."""
+    gs = groups(eng)
+    for g in gs:
+        rp = get_rp(eng, g)
+        if rp.get("state") == "building":
+            return step(eng, rp)
+    for g in gs:
+        why = due(eng, g)
+        if not why:
+            continue
+        try:
+            start(eng, why, g)
+        except Exception as e:  # noqa: BLE001  recorded, so the same job set is not retried every poll
+            prev = get_rp(eng, g)
+            set_rp(eng, g, dict(prev, state="failed", step="starting", started=_iso(), ended=_iso(),
+                                error="%s: %s" % (type(e).__name__, e), built_from=built_from(eng, g), pid=None,
+                                signals_done=list(prev.get("signals_done") or []) + _signals(eng, g)))
+            eng.event(None, "report_failed", "merged report %s could not start: %s: %s" % (
+                report_name(eng, g), type(e).__name__, e), "alert")
         return
-    try:
-        start(eng, why)
-    except Exception as e:  # noqa: BLE001  recorded, so the same job set is not retried every poll
-        eng.state["campaign_report"] = dict(eng.state.get("campaign_report") or {}, state="failed", step="starting",
-                                            started=_iso(), ended=_iso(), error="%s: %s" % (type(e).__name__, e),
-                                            built_from=built_from(eng), pid=None,
-                                            signals_done=list((eng.state.get("campaign_report") or {}).get(
-                                                "signals_done") or []) + _signals(eng))
-        eng.event(None, "report_failed", "merged report could not start: %s: %s" % (type(e).__name__, e), "alert")
 
 
-def start(eng, why: str) -> dict:
-    runs = plan_runs(eng)
-    sig = _signals(eng)
-    prev = eng.state.get("campaign_report") or {}
+def start(eng, why: str, g=None) -> dict:
+    runs = plan_runs(eng, g)
+    sig = _signals(eng, g)
+    prev = get_rp(eng, g)
     done_sigs = list(prev.get("signals_done") or []) + sig
-    name = report_dir(eng, runs)
+    name = report_dir(eng, runs, g)
     work = eng.home / "campaign-report" / name
     rec = {"state": "building", "step": "sizing", "started": _iso(), "ended": None, "error": None, "dir": name,
-           "why": why, "built_from": built_from(eng), "budget_s": budget(eng), "work": str(work),
+           "why": why, "built_from": built_from(eng, g), "budget_s": budget(eng), "work": str(work), "group": g,
            "partial": runs["partial"], "skipped": runs["skipped"], "signals_done": done_sigs,
            "runs": {k: ([x["run"] for x in v] if isinstance(v, list) else (v or {}).get("run"))
                     for k, v in runs.items() if k in ("rounds", "posts", "val", "repro", "repro_post")},
@@ -217,7 +261,7 @@ def start(eng, why: str) -> dict:
                "state", "dir", "started", "ended", "error")}] if prev.get("state") else [])}
     if not runs["rounds"]:
         rec.update(state="failed", step=None, ended=_iso(), error="no round job has a conductor run")
-        eng.state["campaign_report"] = rec
+        set_rp(eng, g, rec)
         eng.event(None, "report_failed", "merged report %s: %s" % (name, rec["error"]), "alert")
         eng.save(upload=True)
         return rec
@@ -227,14 +271,14 @@ def start(eng, why: str) -> dict:
     from .engine import treehash
     rec["code"] = treehash(str(eng.src))[0][:12]
     task = {"work": str(work), "www_reports": str(eng.home / "www" / "reports"), "dir": name,
-            "name": eng.spec.name, "runs": runs, "python": eng.bind.get("python") or sys.executable,
+            "name": report_name(eng, g), "runs": runs, "python": eng.bind.get("python") or sys.executable,
             "harness": str(eng.src / "harness"), "reserve_bytes": int(eng.bind.get("report_reserve_bytes")
                                                                     or RESERVE_BYTES)}
     (work / "task.json").write_text(json.dumps(task, indent=1))
     cmd = ["nice", "-n", "10", task["python"], "-m", "obench.campaign.campreport", str(work / "task.json")]
     launch = getattr(eng, "launch_report", None) or _launch
     rec["pid"] = launch(cmd, str(eng.src / "harness"), str(work / "job.log"))
-    eng.state["campaign_report"] = rec
+    set_rp(eng, g, rec)
     eng.event(None, "report_started", "merged report %s: %d round(s), %d post-plan(s)%s%s, budget %ds (%s)" % (
         name, len(runs["rounds"]), len(runs["posts"]), ", reproduction round" if runs["repro"] else "",
         (", %d answer-check run(s)" % len(runs["val"])) if runs["val"] else "", rec["budget_s"], why))
@@ -327,9 +371,13 @@ def request(bindings_path: str, force: bool = False, tag: str | None = None, log
         return 2
     from .engine import Engine
     eng = Engine(spec, bindings_path)
-    why = due(eng)
-    if not why:
-        eng.state.setdefault("campaign_report", {}).setdefault("signals_done", []).append(name)
+    todo = [(g, due(eng, g)) for g in groups(eng)]
+    todo = [(g, w) for g, w in todo if w]
+    if not todo:
+        for g in groups(eng):
+            rp = get_rp(eng, g)
+            rp.setdefault("signals_done", []).append(name)
+            set_rp(eng, g, rp)
         eng.save()
         log("obench campaign report: not every job has ended; --force builds a partial report of what has")
         return 2
@@ -339,13 +387,16 @@ def request(bindings_path: str, force: bool = False, tag: str | None = None, log
             subprocess.run(cmd, cwd=cwd, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         return None                    # the job has ended: step() reads its result from progress.json
     eng.launch_report = foreground
-    start(eng, why)
-    rp = eng.state["campaign_report"]
-    if rp.get("state") == "building":
-        step(eng, rp)
-    eng.save(upload=True)
-    log(json.dumps({k: rp.get(k) for k in ("state", "dir", "error", "started", "ended")}))
-    return 0 if rp.get("state") == "ready" else 1
+    ok = True
+    for g, why in todo:
+        start(eng, why, g)
+        rp = get_rp(eng, g)
+        if rp.get("state") == "building":
+            step(eng, rp)
+        eng.save(upload=True)
+        log(json.dumps({k: rp.get(k) for k in ("state", "dir", "error", "started", "ended")}))
+        ok = ok and rp.get("state") == "ready"
+    return 0 if ok else 1
 
 
 # ------------------------------------------------------------------ job side
@@ -455,6 +506,12 @@ def run(task: dict, prog: Progress) -> None:
             argv += ["--repro", path[runs["repro"]["run"]]]
             if runs.get("repro_post"):
                 argv += ["--repro-post", path[runs["repro_post"]["run"]]]
+        # D-117: the data section reads each tier's manifest from the rounds' data bucket (its name is redacted in
+        # the run folders)
+        dbk = next((x["s3"][5:].split("/", 1)[0] for x in runs["rounds"] if str(x.get("s3", "")).startswith("s3://")),
+                   None)
+        if dbk:
+            argv += ["--dataset-bucket", dbk]
         argv += ["--name", task["name"], "--out", out]
         prog.doc["argv"] = argv
         t0 = time.time()

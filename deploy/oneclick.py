@@ -221,6 +221,7 @@ class Env:
             if not s:
                 raise SystemExit("no default subnet in %s; pass --subnet" % self.a.az_id)
             subnet = s[0]["SubnetId"]
+        self.subnets = self.placement_subnets(ec2, az, subnet)
         topo = yaml.safe_load(open(ROOT / "infra" / "deploy" / "topologies.yaml"))[topology]
         q = self.sess.client("service-quotas").get_service_quota(ServiceCode="ec2", QuotaCode=VCPU_QUOTA)
         instances = [i for r in ec2.get_paginator("describe_instances").paginate(Filters=[
@@ -241,6 +242,44 @@ class Env:
             raise SystemExit(v["error"])
         self.eip_preflight(ec2)
         return subnet
+
+    def placement_subnets(self, ec2, az: dict, subnet: str) -> dict:
+        """D-115: AZ ID -> subnet for every AZ ID of the spec's `placements`: --placement-subnet AZID=SUBNET, else the
+        default subnet of that AZ ID; the controller's subnet serves its own AZ ID. Each subnet must be in its AZ ID.
+        Empty when the spec has no `placements`."""
+        from obench.campaign.spec import placement_of
+        spec = yaml.safe_load(open(ROOT / self.a.spec))
+        zones = sorted(set(placement_of(spec).values()))
+        if not zones:
+            if self.a.placement_subnet:
+                raise SystemExit("--placement-subnet given, but the spec has no placements")
+            return {}
+        given = {}
+        for x in self.a.placement_subnet:
+            k, _, v = x.partition("=")
+            if not k or not v:
+                raise SystemExit("--placement-subnet %s: expected AZID=SUBNET" % x)
+            given[k] = v
+        unknown = sorted(set(given) - set(zones))
+        if unknown:
+            raise SystemExit("--placement-subnet for AZ IDs the spec does not place: %s" % ", ".join(unknown))
+        out = {}
+        for z in zones:
+            if z not in az:
+                raise SystemExit("placements: AZ ID %s not in %s" % (z, self.region))
+            sid = given.get(z) or (subnet if z == self.a.az_id else None)
+            if not sid:
+                s = ec2.describe_subnets(Filters=[{"Name": "availability-zone-id", "Values": [z]},
+                                                  {"Name": "default-for-az", "Values": ["true"]}])["Subnets"]
+                if not s:
+                    raise SystemExit("no default subnet in %s; pass --placement-subnet %s=SUBNET" % (z, z))
+                sid = s[0]["SubnetId"]
+            got = ec2.describe_subnets(SubnetIds=[sid])["Subnets"][0]["AvailabilityZoneId"]
+            if got != z:
+                raise SystemExit("subnet %s is in %s, not %s" % (sid, got, z))
+            out[z] = sid
+            log("preflight: placement %s -> subnet %s" % (z, sid))
+        return out
 
     def eip_wanted(self) -> list:
         """The Elastic IPs `up` allocates, [(what, Name tag)]: the controller's (base stack) and, when the dashboard
@@ -317,8 +356,11 @@ class Env:
                            "eip_allocation": base["ControllerIpAllocation"], "ssh_from": ssh_cidrs,
                            "created": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
             "accounts": {"a": {"account_id": self.account, "profile": None, "bucket": base["DataBucket"],
-                               "data_bucket": base["DataBucket"], "subnet": subnet, "reserve_vcpu": 4}},
-            "stacks": {s: {"run_id": "%s%s" % (self.cid, s.lower()), "prefer": ["a"]} for s in self.stack_names()},
+                               "data_bucket": base["DataBucket"], "subnet": subnet, "reserve_vcpu": 4,
+                               **({"subnets": self.subnets} if getattr(self, "subnets", None) else {})}},
+            "stacks": {s: {"run_id": "%s%s" % (self.cid, s.lower()), "prefer": ["a"],
+                           **({"az_id": self.placement[s]} if s in self.placement else {})}
+                       for s in self.stack_names()},
             **self.mc_bindings(),
         }
 
@@ -381,6 +423,11 @@ class Env:
                              "--campaign-id, or remove them with deploy/mc-hub.sh forget --deployment %s --confirm %s"
                              % (self.cid, self.cid, self.cid))
 
+    @property
+    def placement(self) -> dict:
+        from obench.campaign.spec import placement_of
+        return placement_of(yaml.safe_load(open(ROOT / self.a.spec)))
+
     def stack_names(self):
         return spec_stacks(yaml.safe_load(open(ROOT / self.a.spec)))
 
@@ -431,6 +478,13 @@ class Env:
                      " > %s/logs/dscopy-%s.log 2>&1; rc=$?; tail -3 %s/logs/dscopy-%s.log; exit $rc" % (
                          HOME, HOME, shlex.quote(src), base["DataBucket"], pfx.strip("/"),
                          ("--pinned " + pinned) if pinned else "", HOME, t, HOME, t))
+        for t, pb in (ds.get("prebuilt") or {}).items():       # D-118: the pre-built OS-OPT bodies a tier loads
+            src = "%s/%s/" % (self.a.dataset_root.rstrip("/"), pb["prefix"].strip("/"))
+            self.ssh(ip, "cd %s/src/harness && %s/venv/bin/python -m obench.campaign.dscopy --src %s --dst s3://%s/%s/ "
+                         "--pinned %s --workers 32 > %s/logs/dscopy-%s-prebuilt.log 2>&1; rc=$?; "
+                         "tail -3 %s/logs/dscopy-%s-prebuilt.log; exit $rc" % (
+                             HOME, HOME, shlex.quote(src), base["DataBucket"], pb["prefix"].strip("/"),
+                             pb["manifest_sha256"], HOME, t, HOME, t))
         for name, smp in (ds.get("samples") or {}).items():     # small datasets the plans read (e.g. COMPAT G-15)
             # `source` (optional) is where the sample is read from when it differs from where the plans read it
             src = "%s/%s/" % (self.a.dataset_root.rstrip("/"), (smp.get("source") or smp["prefix"]).strip("/"))
@@ -817,6 +871,8 @@ def main(argv=None) -> int:
     ap.add_argument("--region", default="us-west-2")
     ap.add_argument("--az-id", default="usw2-az2")
     ap.add_argument("--subnet")
+    ap.add_argument("--placement-subnet", action="append", default=[],
+                    help="AZID=SUBNET for an AZ ID of the spec's placements (repeatable; default: its default subnet)")
     ap.add_argument("--state", help="operator state directory (bindings, keys); default ~/.obench/<campaign-id>")
     ap.add_argument("--ssh-cidr", action="append", default=[], help="operator SSH source range (repeatable)")
     ap.add_argument("--allow-cidr", action="append", default=[], help="extra dashboard allowlist entry (repeatable)")
