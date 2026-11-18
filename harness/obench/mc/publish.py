@@ -74,6 +74,35 @@ DENY = [re.compile(x) for x in (r"cloud\.account\.id", r"arn:", r"ip-\d{1,3}-\d{
 CONTAINER_ID = re.compile(r"\b[0-9a-f]{64}\b")
 HASH_KEY = re.compile(r"(hash|sha256|sha|digest)$", re.I)   # 64-hex values under these keys are content hashes
 REDACTED = "[redacted]"
+IPV4 = DENY[-1]
+# A ClickHouse build number (26.10.5.57) has the shape of an IPv4 address. It is a version, not an address, where the
+# same text marks it as one: its release tag (v26.10.5.57-stable) appears there, or it is the value of a key whose
+# name contains "version". Those values are kept; every other dotted quad is still an address and is replaced.
+VERSION_TAG = re.compile(r"\bv((?:\d{1,3}\.){3}\d{1,3})-(?:stable|lts|prestable|testing)\b")
+VERSION_KV = re.compile(r'"[\w.-]*version[\w.-]*"\s*:\s*(\[[^\]]*\]|"[^"]*")', re.I)
+VERSION_KEY = re.compile(r"version", re.I)
+
+
+def versions_in(txt: str) -> set:
+    """The dotted-quad values the text marks as versions (VERSION_TAG, VERSION_KV)."""
+    keep = set(VERSION_TAG.findall(txt))
+    for v in VERSION_KV.findall(txt):
+        keep.update(m.group(0) for m in IPV4.finditer(v.replace('"', " ")))
+    return keep
+
+
+def _deny_hit(d, txt: str, keep: set) -> bool:
+    if d is IPV4:
+        return any(m.group(0) not in keep for m in d.finditer(txt))
+    return bool(d.search(txt))
+
+
+def deny_sub(txt: str) -> str:
+    """Every denylisted value in the text replaced in place; versions shaped like addresses are kept (versions_in)."""
+    keep = versions_in(txt)
+    for d in DENY:
+        txt = d.sub(lambda m: m.group(0) if d is IPV4 and m.group(0) in keep else REDACTED, txt)
+    return txt
 
 
 def deny_scrub(x, key=""):
@@ -82,7 +111,8 @@ def deny_scrub(x, key=""):
     if isinstance(x, list):
         return [deny_scrub(v, key) for v in x]
     if isinstance(x, str):
-        if any(d.search(x) for d in DENY) or (CONTAINER_ID.search(x) and not HASH_KEY.search(key)):
+        keep = versions_in(x) | ({x.strip()} if VERSION_KEY.search(key) else set())
+        if any(_deny_hit(d, x, keep) for d in DENY) or (CONTAINER_ID.search(x) and not HASH_KEY.search(key)):
             return REDACTED
         return x
     if isinstance(x, int) and not isinstance(x, bool) and len(str(abs(x))) == 12:
@@ -94,7 +124,8 @@ def deny_scrub(x, key=""):
 
 def denied(body: str) -> list:
     """Denylist matches left in a serialized document (content hashes under hash keys excepted)."""
-    hits = [d.pattern for d in DENY if d.search(body)]
+    keep = versions_in(body)
+    hits = [d.pattern for d in DENY if _deny_hit(d, body, keep)]
     for m in CONTAINER_ID.finditer(body):
         pre = body[max(0, m.start() - 40):m.start()]
         if not re.search(r'(hash|sha256|sha|digest)":"?$', pre, re.I):
@@ -261,9 +292,7 @@ def redact_text(s) -> str:
     for r in SECRETS:
         s = r.sub(REDACTED, s)
     s = SECRET_KV.sub(lambda m: m.group(1) + REDACTED, s)
-    for d in DENY:
-        s = d.sub(REDACTED, s)
-    return CONTAINER_ID.sub(REDACTED, s)
+    return CONTAINER_ID.sub(REDACTED, deny_sub(s))
 
 
 ARN_TOKEN = re.compile(r"\barn:[^\s\"',;)\]}]+")
@@ -831,9 +860,7 @@ class Publisher:
                 except OSError as e:
                     errs.append("report %s: %s" % (f, type(e).__name__))
                     continue
-                for d in DENY:
-                    txt = d.sub(REDACTED, txt)
-                txt = CONTAINER_ID.sub(REDACTED, txt)
+                txt = CONTAINER_ID.sub(REDACTED, deny_sub(txt))
                 if denied(txt):
                     errs.append("report %s refused by the denylist" % f)
                     r["file"] = None
@@ -983,8 +1010,7 @@ class Publisher:
     def redact_report(self, txt):
         """Denylisted values replaced in a report: account ids, ARNs, host names and addresses, instance ids; a
         64-hex value is kept only when the text just before it names it a hash (sha256, tree, manifest...)."""
-        for d in DENY:
-            txt = d.sub(REDACTED, txt)
+        txt = deny_sub(txt)
         out, last = [], 0
         for m in CONTAINER_ID.finditer(txt):
             keep = self.HASH_CTX.search(txt[max(0, m.start() - 80):m.start()])
