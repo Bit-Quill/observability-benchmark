@@ -10,7 +10,8 @@ from obench.campaign import campreport
 from obench.campaign.spec import load_spec
 
 ROOT = Path(__file__).resolve().parents[2]
-SPECS = {"p0-s-v2": ("S", "plans/p0-S.yaml", "plans/clickstack-S.yaml"),
+SPECS = {"p0-xs-v2": ("XS", "plans/p0-XS.yaml", "plans/clickstack-XS.yaml"),        # D-127
+         "p0-s-v2": ("S", "plans/p0-S.yaml", "plans/clickstack-S.yaml"),
          "p0-m-v2": ("M", "plans/p0-M.yaml", "plans/clickstack-M.yaml")}
 
 
@@ -40,8 +41,10 @@ def test_one_tier_three_rounds_and_an_addendum_after_each(name):
 
 
 def test_the_specs_share_no_stack_and_m_reuses_its_pins():
-    s, m = _spec("p0-s-v2"), _spec("p0-m-v2")
-    assert not {j.stack for j in s.jobs} & {j.stack for j in m.jobs}
+    x, s, m = _spec("p0-xs-v2"), _spec("p0-s-v2"), _spec("p0-m-v2")
+    stacks = [{j.stack for j in sp.jobs} for sp in (x, s, m)]
+    assert sum(len(a) for a in stacks) == len(set().union(*stacks))
+    assert x.doc["dataset"]["tiers"]["XS"] == "datasets/v4/XS/42"
     v1 = yaml.safe_load(open(ROOT / "campaigns" / "p0-sm-v1.yaml"))["dataset"]
     dm = m.doc["dataset"]
     assert dm["tiers"]["M"] == v1["tiers"]["M"] and dm["pins"]["M"] == v1["pins"]["M"] == dm["manifest_sha256"]
