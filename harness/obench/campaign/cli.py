@@ -29,6 +29,10 @@ def main(argv=None) -> int:
     rr.add_argument("units", help="comma-separated units, e.g. r2-TC-DSH-01-os,r2-TC-DSH-01-ch")
     rr.add_argument("--reason", required=True, help="why (kept with the replaced attempts)")
     rr.add_argument("--tag", default=None, help="signal tag (default: the current UTC time)")
+    rp = sub.add_parser("report", help="build the merged report of an ended campaign again (D-113)")
+    rp.add_argument("--bindings", required=True)
+    rp.add_argument("--force", action="store_true", help="also while some job has not ended (a partial report)")
+    rp.add_argument("--tag", default=None, help="signal tag (default: the current UTC time)")
     p = sub.add_parser("plan")
     p.add_argument("--spec", required=True)
     a = ap.parse_args(argv)
@@ -44,6 +48,9 @@ def main(argv=None) -> int:
                 j.id, j.kind, j.stack, j.plan, j.round, ",".join(j.needs) or "-", ",".join(j.run_needs) or "-",
                 j.loader_from or "-", j.scored))
         return 0
+    if a.cmd == "report":
+        from .campreport import request
+        return request(a.bindings, force=a.force, tag=a.tag)
     from .spec import load_bindings
     b = load_bindings(a.bindings)
     home = Path(b["home"])

@@ -1,14 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """Campaign report: one page over the scored run folders of a campaign (one T0 round per stack).
 
-    obench report --campaign RUN_DIR [RUN_DIR ...] [--post RUN_DIR ...] [--rehearsal RUN_DIR] --out DIR
+    obench report --campaign RUN_DIR [RUN_DIR ...] [--post RUN_DIR ...] [--rehearsal RUN_DIR]
+        [--repro RUN_DIR] [--repro-post RUN_DIR] --out DIR
 
 --post: the rounds' throughput post-plan runs (D-80 reruns), shown in their own section.
 --secondary: the rounds' secondary M-MIX runs (D-84, <round run>-mm10), shown beside TC-CON-03's primary result.
 
 Per stack: category (level and use case, D-104) and overall geomean ratios OS-OPT/CH (with each run's 95% CI),
 ingest rows/s per system and the sweep knees. Across stacks: the geometric mean of the per-stack ratios and the
-between-stack spread (max/min of the per-stack ratios), per category and per query. The rehearsal (a full-size round that is not scored) is shown in its own,
+between-stack spread (max/min of the per-stack ratios), per category and per query; the overall, category and
+per-stack figures are over the queries every scored round kept (D-114), each round's own-set figure beside them,
+with a table of which query each run excluded and why. --repro / --repro-post: the reproduction round (P4), shown
+apart against the rounds' CIs and not scored. The rehearsal (a full-size round that is not scored) is shown in its own,
 labelled section and never enters the across-stack numbers. Each run's own report is built first when missing.
 Extra round (test-plan section 10): the round-to-round CV of each query's hot median per system; reported only.
 Every test that ran (obench.report.campaign_tests): per round and merged, each name opening its explanation; each
@@ -56,17 +60,22 @@ def run_summary(path: str, build_dir: str | None = None) -> dict:
     from .model import RunModel
     rj = os.path.join(built_report_dir(path, build_dir), "report.json")
     if not os.path.exists(rj):
+        # a run that halted has no report of its own: build one from the gate verdicts its attempts recorded, as
+        # below, since gates judged again on a copy synced without telemetry fail G-10
         if build_dir:
-            build(path, os.path.dirname(rj))
+            build(path, os.path.dirname(rj), recorded_gates=True)
         else:
             with tempfile.TemporaryDirectory() as td:
-                build(path, td)
+                build(path, td, recorded_gates=True)
                 with open(os.path.join(td, "report.json")) as f:
                     rep = json.load(f)
     if os.path.exists(rj):
         with open(rj) as f:
             rep = json.load(f)
-    m = RunModel(path)
+    # the run's own gate verdicts (the gates.json each attempt recorded), as the round pages use them: a gate judged
+    # again here would read a run folder synced without its telemetry (D-113) and fail G-10, dropping the unit's
+    # samples from the scores and the confidence intervals
+    m = RunModel(path, recorded_gates=True)
     ing = {}
     for s in ("os", "ch"):
         for r in m.rounds("TC-ING-01"):
@@ -86,25 +95,134 @@ def run_summary(path: str, build_dir: str | None = None) -> dict:
         pq = rep.get("per_query") or {}   # report.json keeps no bootstrap replicates: geomeans without a CI
         cats = CATS.scores(lambda ids: {"geomean": _geo([(pq[q] or {}).get("ratio") for q in ids]), "n": len(ids)},
                            [q for q in pq if (pq[q] or {}).get("ratio")])
+    gate = gate_view(m, rep.get("excluded"))
     return {"path": path, "run_id": m.id, "rounds": m.rounds("TC-SER-01"), "categories": cats or {},
+            "scored_ids": gate["scored_ids"], "excluded": gate["excluded"], "exclusion_reasons": gate["reasons"],
+            "_boots": gate["boots"],
             "overall": rep.get("overall"), "per_query": rep.get("per_query") or {}, "sweeps": rep.get("sweeps"),
             "invalid_units": rep.get("invalid_units"), "ingest": ing, "record": rec or camp,
             "stack": env.get("deploy_run_id") or env.get("run_id"), "ch_layout_previous": chlayout.previous(m.lock),
             "service_software": ((env.get("os") or {}).get("service_software") or {}).get("CurrentVersion")}
 
 
-def merge(runs: list) -> dict:
-    out = {"categories": {}, "overall": None, "queries": {}, "ingest": {}}
-    for k in CATS.ordered({k for r in runs for k in (r.get("categories") or {})}):
-        v = [(r.get("categories") or {}).get(k, {}).get("geomean") for r in runs]
-        out["categories"][k] = {"geomean": _geo(v), "spread": _spread(v), "per_stack": v}
-    ov = [(r["overall"] or {}).get("geomean") for r in runs]
-    out["overall"] = {"geomean": _geo(ov), "spread": _spread(ov), "per_stack": ov}
+def gate_view(m, recorded: dict | None = None) -> dict:
+    """A run's answer gate as its round report applies it (obench.report.build): the queries scored (None when the
+    gate did not run); the queries it left out, {"answers": [...], "empty": [...]} (TC-VAL-01 not passed in every
+    round; G-20 in TC-VAL-02), the same lists as the run summary, taken from the validation summaries; why each was
+    left out; and each compared query's bootstrap replicates of its OS-OPT/CH ratio (for the CI of a geomean over
+    another query set). recorded: the `excluded` of the run's report.json, which the run summary printed; used
+    instead of the lists computed here when the report has it."""
+    from .build import Report
+    from ..rundir import read_json
+    rep = Report(m)
+    rep.serial()
+    d = rep.data
+    cmp_, sc = d.get("cmp") or {}, d.get("scored")
+    boots = {q: e["_boot"] for q, e in cmp_.items() if e.get("_boot") is not None}
+    ex = recorded if recorded is not None and sc is not None else (d.get("excluded") or {})
+    ex = {"answers": list(ex.get("answers") or []), "empty": list(ex.get("empty") or [])}
+    rounds = m.rounds("TC-SER-01") or [1]
+    why = {}
+    for q in ex["answers"]:
+        w = []
+        for r in rounds:
+            p = ((m.validation(r) or {}).get("summary") or {}).get(q)
+            if p is None:
+                w.append("TC-VAL-01: not checked")
+            elif not p.get("scored"):
+                bad = sum(1 for o in p.get("outcomes") or [] if o not in ("match", "approx"))
+                if not bad and p.get("g13") == "fail":     # the answers agree; the result size gate left it out
+                    w.append("TC-VAL-01 G-13 failed: result size or join limit (D-33, D-35)")
+                    continue
+                w.append("TC-VAL-01 %s in %d of %d literal sets%s%s" % (
+                    p.get("outcome"), bad, p.get("sets") or 0, ": " if p.get("reasons") else "",
+                    "; ".join((p.get("reasons") or [])[:2])))
+        why[q] = "; ".join(w) or "answer gate"
+    for q in ex["empty"]:
+        g = []
+        for r in rounds:
+            u = m.units.get("r%d-TC-VAL-02-both" % r) or {}
+            v2 = (read_json(os.path.join(u["dir"], "validation.json")) or {}) if u.get("dir") else {}
+            g += [x for x in ((v2.get("summary") or {}).get(q) or {}).get("reasons") or [] if x.startswith("G-20")]
+        why[q] = "TC-VAL-02 " + (g[-1] if g else "G-20: answers empty on both systems")
+    return {"scored_ids": sorted(sc) if sc is not None else None, "excluded": ex, "reasons": why, "boots": boots}
+
+
+def kept(run: dict) -> set:
+    """The queries a run scored: its compared queries (a ratio on both systems) that its answer gate kept."""
+    have = {q for q, e in (run.get("per_query") or {}).items() if (e or {}).get("ratio")}
+    sc = run.get("scored_ids")
+    return have if sc is None else have & set(sc)
+
+
+def unscored(runs: list) -> list:
+    """The runs that scored no query (a round that halted before or during its serial tests): they have no figure
+    over any query set, so they do not bound the common set (D-114)."""
+    return [r.get("run_id") for r in runs if not kept(r)]
+
+
+def common_ids(runs: list) -> list:
+    """D-114: the queries every given run that scored any query scored, in query order."""
+    from .campaign_tests import _qkey
+    s = None
+    for r in runs:
+        k = kept(r)
+        if k:
+            s = k if s is None else s & k
+    return sorted(s or (), key=_qkey)
+
+
+def set_score(run: dict, ids) -> dict | None:
+    """A run's geomean OS-OPT/CH ratio over the given queries, with a 95% CI from the per-query bootstrap
+    replicates (same replicate index, as obench.stats.suite_score) when the run has them for every query."""
+    pq = run.get("per_query") or {}
+    ids = [q for q in ids if (pq.get(q) or {}).get("ratio")]
+    if not ids:
+        return None
+    out = {"geomean": _geo([pq[q]["ratio"] for q in ids]), "lo": None, "hi": None, "n": len(ids)}
+    b = run.get("_boots") or {}
+    if all(q in b for q in ids):
+        import numpy as np
+        gb = np.exp(np.vstack([np.log(np.asarray(b[q], dtype=float)) for q in ids]).mean(axis=0))
+        out["lo"], out["hi"] = float(np.percentile(gb, 2.5)), float(np.percentile(gb, 97.5))
+    return out
+
+
+def common_scores(run: dict, ids) -> dict:
+    """A run's overall and category (D-104) scores over the given query set."""
+    return {"overall": set_score(run, ids), "categories": CATS.scores(lambda q: set_score(run, q), list(ids))}
+
+
+def merge(runs: list, also: list = ()) -> dict:
+    """The across-round figures (D-114): the overall, category and per-stack ratios and their spread over the
+    queries every scored round kept (`also`: further runs, the reproduction round, whose kept queries bound the
+    same set), each round's own-set figure beside them; per query, every round that compared it."""
+    common = common_ids(list(runs) + list(also))
+    if not any(r.get("per_query") for r in runs):      # summaries without per-query ratios: their own-set figures
+        per = [{"overall": r.get("overall"), "categories": r.get("categories") or {}} for r in runs]
+    else:
+        per = [common_scores(r, common) for r in runs]
+    out = {"categories": {}, "overall": None, "queries": {}, "ingest": {},
+           "common": {"ids": common, "n": len(common), "unscored": unscored(list(runs) + list(also))},
+           "per_run": per}
+    for k in CATS.ordered({k for p in per for k in p["categories"]}):
+        v = [(p["categories"].get(k) or {}).get("geomean") for p in per]
+        out["categories"][k] = {"geomean": _geo(v), "spread": _spread(v), "per_stack": v,
+                                "per_stack_ci": [[(p["categories"].get(k) or {}).get(x) for x in ("lo", "hi")]
+                                                 for p in per],
+                                "per_stack_own": [((r.get("categories") or {}).get(k) or {}).get("geomean")
+                                                  for r in runs],
+                                "n": max([(p["categories"].get(k) or {}).get("n") or 0 for p in per] or [0])}
+    ov = [(p["overall"] or {}).get("geomean") for p in per]
+    out["overall"] = {"geomean": _geo(ov), "spread": _spread(ov), "per_stack": ov, "n": len(common),
+                      "per_stack_ci": [[(p["overall"] or {}).get(x) for x in ("lo", "hi")] for p in per],
+                      "per_stack_own": [(r.get("overall") or {}).get("geomean") for r in runs],
+                      "n_own": [(r.get("overall") or {}).get("n") for r in runs]}
     qids = sorted({q for r in runs for q in r["per_query"]})
     for q in qids:
         v = [(r["per_query"].get(q) or {}).get("ratio") for r in runs]
         out["queries"][q] = {"geomean": _geo(v), "spread": _spread(v), "per_stack": v,
-                             "n": sum(1 for x in v if x)}
+                             "n": sum(1 for x in v if x), "common": q in common}
     for s in ("os", "ch"):
         v = [(r["ingest"].get(s) or {}).get("rows_per_s") for r in runs]
         out["ingest"][s] = {"mean": (sum(x for x in v if x) / len([x for x in v if x])) if any(v) else None,
@@ -112,6 +230,36 @@ def merge(runs: list) -> dict:
     if out["ingest"]["os"]["mean"] and out["ingest"]["ch"]["mean"]:
         out["ingest"]["ratio_os_over_ch"] = out["ingest"]["os"]["mean"] / out["ingest"]["ch"]["mean"]
     return out
+
+
+def exclusion_rows(runs: list, common: list) -> list:
+    """Per query outside the common set (D-114), per run: None when the run scored it, else why not. The queries the
+    answer gate and G-20 left out are the run summary's lists (`excluded`), each with the gate's reason; a query
+    neither list names was not compared (no hot latency on both systems) or not checked by the gate."""
+    from .campaign_tests import _qkey
+    cs = set(common)
+    qs = set()
+    for r in runs:
+        ex = r.get("excluded") or {}
+        qs |= set(r.get("per_query") or {}) | set(ex.get("answers") or []) | set(ex.get("empty") or [])
+    rows = []
+    for q in sorted(qs - cs, key=_qkey):
+        per = []
+        for r in runs:
+            ex = r.get("excluded") or {}
+            why = (r.get("exclusion_reasons") or {}).get(q)
+            if q in kept(r):
+                per.append(None)
+            elif q in (ex.get("answers") or []):
+                per.append("answer gate: " + (why or "not passed"))
+            elif q in (ex.get("empty") or []):
+                per.append(why or "TC-VAL-02 G-20: answers empty on both systems")
+            elif not ((r.get("per_query") or {}).get(q) or {}).get("ratio"):
+                per.append("no hot latency on both systems")
+            else:
+                per.append("not checked by the answer gate")
+        rows.append({"qid": q, "per_run": per})
+    return rows
 
 
 def extra_round(runs: list) -> dict:
@@ -175,9 +323,9 @@ def _ratio_cell(x):
     return ("n rt-ch" if x > 1.005 else "n rt-os" if x < 0.995 else "n", _f(x))
 
 
-TOC = (("Summary", ("glance", "stacks")), ("Latency", ("across", "readings", "queries")), ("Tests", ("round-reports", "tests")),
+TOC = (("Summary", ("glance", "stacks")), ("Latency", ("across", "exclusions", "readings", "queries")), ("Tests", ("round-reports", "tests")),
        ("Throughput", ("knees", "mmix", "throughput")), ("Validity", ("validity", "gates")), ("Cost", ("cost",)),
-       ("Records", ("attempts", "not-run", "notes", "rehearsal", "explanations")))
+       ("Records", ("attempts", "not-run", "notes", "repro", "rehearsal", "explanations")))
 
 
 def toc_groups(secs, ct):
@@ -203,12 +351,21 @@ def toc_groups(secs, ct):
     return out
 
 
-def _stack_rows(runs):
+def _ci(v) -> str:
+    v = v or {}
+    return "%s [%s, %s]" % (_f(v.get("geomean")), _f(v.get("lo")), _f(v.get("hi"))) if v.get("lo") is not None \
+        else _f(v.get("geomean"))
+
+
+def _stack_rows(runs, common=None):
+    """One row per run; `common`: each run's scores over the common query set (D-114), shown before its own set."""
     rows = []
-    for r in runs:
+    for i, r in enumerate(runs):
         ov = r["overall"] or {}
+        cv = ((common or [])[i] if common and i < len(common) else {}).get("overall") if common else None
         rows.append([escape(str(r["stack"])), escape(r["run_id"]), ",".join(str(x) for x in r["rounds"]),
-                     "%s [%s, %s]" % (_f(ov.get("geomean")), _f(ov.get("lo")), _f(ov.get("hi"))),
+                     _ci(cv) + (" (%s)" % cv["n"] if cv and cv.get("n") else ""),
+                     "%s [%s, %s] (%s)" % (_f(ov.get("geomean")), _f(ov.get("lo")), _f(ov.get("hi")), ov.get("n", "-")),
                      _n0((r["ingest"].get("os") or {}).get("rows_per_s")),
                      _n0((r["ingest"].get("ch") or {}).get("rows_per_s")),
                      escape(_kv((r["record"] or {}).get("loader_setting") or (r["ingest"].get("os") or {}).get(
@@ -412,20 +569,111 @@ def answers_html(ans: list) -> str:
     return out
 
 
+def exclusions_html(runs: list, mg: dict, rows: list, with_repro: bool) -> str:
+    """The common query set (D-114) and, per query that some run did not score, why each run left it out."""
+    ids = mg["common"]["ids"]
+    note = ('<p class="note">The merged overall, category and per-round figures use the %d queries every scored '
+            'round%s kept: %s. A query the answer gate excluded in one round would otherwise enter the other rounds\' '
+            'geomeans and not that one, so the rounds would be compared over different query sets. Each round\'s '
+            'own-set figure is shown beside the merged ones.</p>' % (
+                len(ids), " and the reproduction round" if with_repro else "", escape(", ".join(ids)) or "none"))
+    if mg["common"].get("unscored"):
+        note += ('<p class="note">Scored no query, so left out of the common set and the merged figures: %s (a run '
+                 'that halted before or during its serial tests).</p>' % escape(", ".join(
+                     str(x) for x in mg["common"]["unscored"])))
+    if not rows:
+        return note + '<p class="note">Every run scored the same queries.</p>'
+    return note + table(["query"] + [escape(r["run_id"]) for r in runs], [
+        [x["qid"]] + [("kept" if w is None else escape(w)) for w in x["per_run"]] for x in rows])
+
+
+P4_RULE = ("P4 (docs/execution-plan.md): a fresh-deploy reproduction of one round from the reproducibility package; "
+           "its results lie inside the CIs of the scored rounds, or the difference is reported.")
+
+
+def p4_verdict(v, per: list, cis: list | None) -> str:
+    """The P4 reading of one figure: inside every scored round's 95% CI, or the difference from the rounds'
+    geomean and how many rounds' CIs hold it; a figure without CIs (a knee) against the rounds' range."""
+    per = [x for x in per if x]
+    if v is None or not per:
+        return "n/a"
+    gm = _geo(per)
+    diff = "%+.1f%% from the rounds' geomean %s" % (100.0 * (v / gm - 1.0), _f(gm))
+    cis = [c for c in (cis or []) if c and c[0] is not None and c[1] is not None]
+    if cis:
+        inside = sum(1 for lo, hi in cis if lo <= v <= hi)
+        if inside == len(cis):
+            return "inside every round's CI"
+        return "difference reported: %s; inside %d of %d rounds' CIs" % (diff, inside, len(cis))
+    lo, hi = min(per), max(per)
+    if lo <= v <= hi:
+        return "inside the rounds' range %s to %s (no CI)" % (_f(lo), _f(hi))
+    return "difference reported: %s; outside the rounds' range %s to %s (no CI)" % (diff, _f(lo), _f(hi))
+
+
+def repro_doc(runs: list, rpr: dict, mg: dict, post_paths: list, repro_post: str | None) -> dict:
+    """P4 rows: the reproduction round's overall and category ratios over the common query set (D-114) and its
+    knees, each against the scored rounds' values and CIs with its verdict."""
+    ids = mg["common"]["ids"]
+    rc = common_scores(rpr, ids)
+    rows = []
+
+    def add(fig, per, cis, v):
+        rows.append({"figure": fig, "rounds": per, "rounds_ci": cis, "repro": (v or {}).get("geomean"),
+                     "repro_ci": [(v or {}).get("lo"), (v or {}).get("hi")],
+                     "verdict": p4_verdict((v or {}).get("geomean"), per, cis)})
+    o = mg["overall"]
+    add("overall (%d queries)" % len(ids), o["per_stack"], o["per_stack_ci"], rc["overall"])
+    for k, v in mg["categories"].items():
+        add("<!--x:cat:%s=%s-->" % (k, CATS.short(k)), v["per_stack"], v["per_stack_ci"], rc["categories"].get(k))
+    for tid in sorted({t for r in runs + [rpr] for t in (r.get("sweeps") or {})}):
+        for s in ("os", "ch"):
+            per = [((r.get("sweeps") or {}).get(tid) or {}).get(s) for r in runs]
+            v = ((rpr.get("sweeps") or {}).get(tid) or {}).get(s)
+            if any(per) or v:
+                add("%s knee req/s, %s" % (tid, {"os": "OS-OPT", "ch": "CH"}[s]), per, None,
+                    {"geomean": v} if v else None)
+    if repro_post:
+        tr, tp = throughput_rows(post_paths), throughput_rows([repro_post])
+        for s in ("OS-OPT", "CH"):
+            per = [r["knee_rps"] for r in tr if r["system"] == s]
+            v = next((r["knee_rps"] for r in tp if r["system"] == s), None)
+            if per or v:
+                add("TC-CON-04 knee req/s (post-plan rerun, D-80), %s" % s, per, None, {"geomean": v} if v else None)
+    return {"rule": P4_RULE, "common_ids": ids, "rows": rows, "own": rpr.get("overall")}
+
+
+def repro_html(rp: dict, head: list, rpr: dict, table_fn) -> str:
+    def ci(v, c):
+        return _ci({"geomean": v, "lo": (c or [None, None])[0], "hi": (c or [None, None])[1]})
+    return ('<p class="note">The reproduction round ran one round again on a fresh deployment. It is not a scored '
+            'round and enters none of the numbers above. Its ratios are taken over the same common query set as the '
+            'merged figures (D-114); its own-set overall is %s. %s</p>' % (_ci(rp.get("own")), escape(rp["rule"]))
+            + table_fn(head, _stack_rows([rpr], [common_scores(rpr, rp["common_ids"])]))
+            + table_fn(["figure", "per scored round [CI]", "reproduction [CI]", "P4 verdict"], [
+                [r["figure"], ", ".join(ci(v, c) for v, c in zip(r["rounds"], r["rounds_ci"] or [None] * len(
+                    r["rounds"]))), ci(r["repro"], r["repro_ci"]), escape(r["verdict"])] for r in rp["rows"]]))
+
+
 def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, name: str = "campaign",
                    post_paths: list | None = None, val_paths: list | None = None,
                    secondary_paths: list | None = None, deviation: str | None = None,
-                   rerender_rounds: bool = False, repeat_cache: dict | None = None) -> str:
+                   rerender_rounds: bool = False, repeat_cache: dict | None = None,
+                   repro_path: str | None = None, repro_post_path: str | None = None) -> str:
+    """repro_path, repro_post_path: the reproduction round's main and post-plan runs (P4), shown apart and not
+    scored; its kept queries bound the common query set (D-114)."""
     rounds_dir = os.path.join(out_dir, "rounds")      # reports built for run folders that have none (read-only)
     runs = [run_summary(p, rounds_dir) for p in run_paths]
     ans = answer_rows(list(run_paths) + list(val_paths or [])) if (post_paths or val_paths) else []
     reh = run_summary(rehearsal, rounds_dir) if rehearsal else None
-    mg = merge(runs)
+    rpr = run_summary(repro_path, rounds_dir) if repro_path else None
+    mg = merge(runs, also=[rpr] if rpr else [])
     from . import campaign_tests
     from .. import rederive_d77
     from .build import METHOD
     # H-30: the D-77 verdicts judged again offline from the saved steps (main runs, then post-plans, in order)
-    allr = list(run_paths) + list(post_paths or []) + list(secondary_paths or [])
+    allr = list(run_paths) + list(post_paths or []) + list(secondary_paths or []) + [
+        x for x in (repro_path, repro_post_path) if x]
     ov = rederive_d77.rederive(allr)
     # D-85, D-87, D-89: the G-06 verdicts judged again offline from the saved records, over the H-30 verdicts
     from .. import rederive_g06
@@ -443,28 +691,43 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
         json.dump(ov, f, indent=1, sort_keys=True, default=str)
     with open(os.path.join(out_dir, "rederive-offline.json"), "w") as f:
         json.dump(ov, f, indent=1, sort_keys=True, default=str)
-    head = ["stack", "run", "round", "overall OS-OPT/CH [CI]", "OS-OPT ingest rows/s", "CH ingest rows/s",
+    head = ["stack", "run", "round", "overall OS-OPT/CH, common set [CI] (queries)",
+            "overall, own set [CI] (queries)", "OS-OPT ingest rows/s", "CH ingest rows/s",
             "loader setting", "OS service software", "invalid units (round report)", "code tree"]
     secs = [("glance", "At a glance", "<!--glance-->")]
     secs.append(("stacks", "Scored rounds, one stack each", '<p class="note">Ratio above 1: CH lower latency. '
                  'Each row is one T0 round on its own fresh stack; "code tree" is the client code each round ran '
-                 '(rounds that started after a change run the later tree, D-85).</p>' + table(head, _stack_rows(runs))))
+                 '(rounds that started after a change run the later tree, D-85). The common set is the queries every '
+                 'round kept (D-114); the own set is the queries that round\'s answer gate kept.</p>'
+                 + table(head, _stack_rows(runs, mg["per_run"]))))
     def crows(ks):
         return [["<!--x:cat:%s=%s-->" % (k, CATS.label(k)), _f(v["geomean"]), _f(v["spread"]),
-                 ", ".join(_f(x) for x in v["per_stack"])] for k, v in mg["categories"].items() if k in ks]
+                 ", ".join(_f(x) for x in v["per_stack"]), ", ".join(_f(x) for x in v["per_stack_own"])]
+                for k, v in mg["categories"].items() if k in ks]
     o = mg["overall"]
-    lrows = crows(CATS.levels()) + [["all", _f(o["geomean"]), _f(o["spread"]), ", ".join(_f(x) for x in o["per_stack"])]]
+    lrows = crows(CATS.levels()) + [["all (%d queries)" % o["n"], _f(o["geomean"]), _f(o["spread"]),
+                                     ", ".join(_f(x) for x in o["per_stack"]),
+                                     ", ".join("%s (%s)" % (_f(x), n if n is not None else "-")
+                                               for x, n in zip(o["per_stack_own"], o["n_own"]))]]
     urows = crows(CATS.use_cases())
-    chead = ["OS-OPT/CH geomean", "between-round spread", "per round"]
+    chead = ["OS-OPT/CH geomean", "between-round spread", "per round", "per round, own set (not merged)"]
+    cview = [dict(p, run_id=r["run_id"]) for p, r in zip(mg["per_run"], runs)]
     secs.append(("across", "Latency across rounds", '<p class="note">OS-OPT/CH hot latency ratio per category: the '
                  'geometric mean of the per-round (one stack each) category ratios; above 1: CH lower latency. Spread = '
-                 'largest / smallest per-round ratio (1.00 = identical rounds). %s</p>' % CATS.NOTE + QLAYOUT_NOTE
-                 + viz.categories(runs, mg) + "<h3>By level</h3>" + table(["level"] + chead, lrows)
+                 'largest / smallest per-round ratio (1.00 = identical rounds). Every figure here is over the '
+                 'same %d queries, the ones every round kept (D-114, listed in the next section with the exclusions); '
+                 'each round\'s own-set figure, over the queries its answer gate kept, is shown beside it and does not '
+                 'enter the merged figures. %s</p>' % (mg["common"]["n"], CATS.NOTE) + QLAYOUT_NOTE
+                 + viz.categories(cview, mg) + "<h3>By level</h3>" + table(["level"] + chead, lrows)
                  + "<h3>By use case</h3>" + table(["use case"] + chead, urows)
                  + "<h3>Ingest</h3>" + ('<p class="note">CH: %s.</p>' % escape(chlayout.load_label()) if any(
                      r.get("ch_layout_previous") for r in runs) else "") + table(["system", "mean rows/s", "spread", "per round"], [
                      [s, _f(v["mean"], 0), _f(v["spread"]), ", ".join(_f(x, 0) for x in v["per_stack"])]
                      for s, v in mg["ingest"].items() if isinstance(v, dict)])))
+    exr = exclusion_rows(runs + ([rpr] if rpr else []), mg["common"]["ids"])
+    secs.append(("exclusions", "Query set across rounds: common queries and exclusions", exclusions_html(
+        runs + ([rpr] if rpr else []), mg, exr, bool(rpr))))
+    rp = repro_doc(runs, rpr, mg, post_paths or [], repro_post_path) if rpr else None
     prev = any(r.get("ch_layout_previous") for r in runs)
     er = extra_round(runs)
     from . import readings_html
@@ -515,16 +778,20 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     notes = NOTES + (((chlayout.DECISION, chlayout.NOTE),) if prev else ())
     secs.append(("notes", "Method notes", "".join('<p class="note" id="note-%s"><b>%s</b> %s</p>' % (k, k, escape(v))
                                                   for k, v in notes)))
+    if rp:
+        secs.append(("repro", "Reproduction round (P4, not scored)", repro_html(rp, head, rpr, table)))
     if reh:
         secs.append(("rehearsal", "Rehearsal (not scored)", '<p class="note">Full-size rehearsal round on the first '
                      'stack, before the loader setting was frozen. Shown for reference only; not part of any number '
                      'above.</p>' + table(head, _stack_rows([reh]))))
-    doc = {"runs": [{k: v for k, v in r.items() if k != "per_query"} for r in runs], "merged": mg,
+    def lean(r):
+        return {k: v for k, v in r.items() if k not in ("per_query", "_boots")}
+    doc = {"runs": [lean(r) for r in runs], "merged": mg, "exclusions": exr,
+           "repro": dict(lean(rpr), p4=rp) if rpr else None,
            "throughput": tput, "answers": ans, "notes": dict(notes), "tests": ct["data"],
            "ch_layout": {"previous": prev, "labels": {q: chlayout.label(q) for q in mg["queries"] if chlayout.label(q)}
                          if prev else {}},
-           "rehearsal": {k: v for k, v in reh.items() if k != "per_query"} if reh else None, "readings": rd,
-           "extra_round": er}
+           "rehearsal": lean(reh) if reh else None, "readings": rd, "extra_round": er}
     txt = json.dumps(doc, indent=1, default=str)
     # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below
     from . import explain

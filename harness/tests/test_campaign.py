@@ -366,15 +366,25 @@ def test_failed_units_halt_is_not_resumed(eng):
 
 def test_engine_keeps_running_while_a_job_is_halted(eng):
     """A halted job waits for an operator (restart or rerun signal, dashboard command), so the engine does not exit
-    while one is halted; it exits once every job is done, failed to deploy or was rejected."""
+    while one is halted; it exits once every job is done, failed to deploy or was rejected, and the merged report
+    of that job set has been built (D-113)."""
+    from obench.campaign import campreport
+
+    def built():
+        eng.state["campaign_report"] = {"state": "ready", "built_from": campreport.built_from(eng)}
     for j in eng.spec.jobs:
         eng.state["jobs"][j.id]["phase"] = "done"
+    assert not eng.finished()                      # the merged report is due
+    built()
     assert eng.finished()
     eng.state["jobs"]["t0-r1"]["phase"] = "halted"
     assert not eng.finished()
     eng.state["jobs"]["t0-r1"]["phase"] = "rejected"
     eng.state["jobs"]["t0-r2"]["phase"] = "failed_deploy"
+    built()
     assert eng.finished()
+    eng.state["campaign_report"]["state"] = "building"
+    assert not eng.finished()
 
 
 def test_round_units_status_from_the_conductor_state():
@@ -516,9 +526,12 @@ def test_report_merge_and_campaign_page(tmp_path):
              "per_query": {"Q7": {"ratio": 0.8}, "Q11": {"ratio": 1.0}},
              "ingest": {"os": {"rows_per_s": 120.0}, "ch": {"rows_per_s": 380.0}}}]
     mg = merge(runs)
-    assert list(mg["categories"]) == ["lvl2", "sre"]                  # report order: levels, then use cases
-    assert abs(mg["categories"]["sre"]["geomean"] - (0.5 * 0.8) ** 0.5) < 1e-9
-    assert abs(mg["categories"]["sre"]["spread"] - 1.6) < 1e-9 and mg["categories"]["lvl2"]["spread"] == 1.0
+    # D-114: categories over the common query set (Q7), from the catalog, in report order (levels, then use cases)
+    from obench.report import categories as CATS
+    assert list(mg["categories"]) == CATS.ordered(CATS.of("Q7")) and mg["common"]["ids"] == ["Q7"]
+    for v in mg["categories"].values():
+        assert abs(v["geomean"] - (0.5 * 0.8) ** 0.5) < 1e-9 and abs(v["spread"] - 1.6) < 1e-9
+    assert mg["categories"]["lvl2"]["per_stack_own"] == [2.0, 2.0]     # each round's own-set figure, not merged
     assert mg["queries"]["Q11"]["n"] == 1 and mg["queries"]["Q11"]["spread"] is None
     assert abs(mg["ingest"]["ratio_os_over_ch"] - 110.0 / 390.0) < 1e-9
     # end to end on two fake one-round runs and a fake rehearsal

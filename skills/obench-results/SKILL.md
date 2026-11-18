@@ -5,7 +5,7 @@ description: Collect, check and keep the results of an observability-benchmark c
 
 # Results, teardown and the next round
 
-Shortcuts as in `skills/obench-operate` (`S`, `CTL`, `H`). `<data-bucket>` is `obench-data-<campaign-id>-<account>`
+Shortcuts as in `skills/obench-operate` (`S`, `CTL`, `H`, `PYC`). `<data-bucket>` is `obench-data-<campaign-id>-<account>`
 (the `DataBucket` output of stack `obench-<campaign-id>-base`).
 
 ## 1. Check the job finished cleanly
@@ -66,14 +66,32 @@ Read the saved cause before rebuilding. The report reads `requests.parquet` for 
 run folder whole. The publisher lists an uploaded report within a few minutes. Build it from the same code tree that
 wrote the run when report options changed since (a merged report fails with `unrecognized arguments` otherwise).
 
-**Merged report across rounds** (from `harness/` with the harness requirements, on the controller or a build host):
+**Merged report across rounds.** The engine builds it itself once every job has ended (D-113,
+`docs/operations.md` 6.2): Mission Control lists it as the campaign's merged report, served from
+`$H/www/reports/<campaign>/` (`<campaign>-partial` when a job did not end done or a run has failed units). Check
+its outcome (also in `campaign_report` of `$H/state/campaign-state.json`) before reading it:
+
+```bash
+$CTL "grep -E 'report_(started|ready|failed)' $H/logs/engine.log | tail -n 3"   # the merged report's events
+```
+
+On `failed`, read `$H/campaign-report/<dir>/build.log` and `progress.json`, fix the cause, then build it again
+(the engine builds on its next poll; with no engine running the command builds in the foreground):
+
+```bash
+$CTL "$PYC campaign report --bindings $H/bindings.yaml"          # --force: also while a job has not ended
+```
+
+By hand, for another set of runs (from `harness/` with the harness requirements, on the controller or a build host):
 
 ```bash
 python -m obench.cli report --campaign runs/<round-1-run> runs/<round-2-run> runs/<round-3-run> \
-    --post runs/<round-1-post-plan> ... --val runs/<round-1-val-run> ... --out merged/ [--rehearsal runs/<run>]
+    --post runs/<round-1-post-plan> ... [--val runs/<val-run> ...] [--repro runs/<repro-run> \
+    --repro-post runs/<repro-post-plan>] --out merged/ [--rehearsal runs/<run>]
 ```
 
-It gives the ratio per stack, the geometric mean across stacks and the between-stack spread; superseded attempts
+It gives the ratio per stack, the geometric mean across stacks and the between-stack spread, over the queries
+every round kept (D-114); the reproduction round (P4) is shown apart against the rounds' CIs; superseded attempts
 stay labelled and only current attempts are scored. Quick mode merges one report per tier by itself.
 
 ## 5. Tear down and verify

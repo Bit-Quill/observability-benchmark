@@ -68,6 +68,29 @@ def test_vcpu_preflight_formula_and_breakdown(oc):
     assert oc.vcpu_check(topos["headline"], 1, 1000, 0, 0)["need"] == 120
 
 
+def test_vcpu_need_counts_the_stacks_that_can_be_up_at_once(oc):
+    """A job with `needs` deploys only after those jobs are done, so the preflight counts the largest set of
+    mutually independent jobs' stacks, not every stack in the spec."""
+    s = yaml.safe_load(open(ROOT / "campaigns" / "full-s-v1.yaml"))
+    assert oc.spec_stacks(s) == ["R", "S1", "S2", "S3"]
+    up = oc.concurrent_stacks(s)
+    assert len(up) == 3 and not {"R", "S1"} <= set(up)            # repro needs t0-r1
+    chain = {"jobs": [{"id": "a", "stack": "A"}, {"id": "b", "stack": "B", "needs": ["a"]},
+                      {"id": "c", "stack": "C", "needs": ["b"]}, {"id": "d", "stack": "D", "run_needs": ["a"]}]}
+    up = oc.concurrent_stacks(chain)
+    assert len(up) == 2 and "D" in up                              # run_needs do not keep a stack down
+    shared = {"jobs": [{"id": "a", "stack": "A"}, {"id": "b", "stack": "A"}, {"id": "c", "stack": "C", "needs": ["a"]}]}
+    assert oc.concurrent_stacks(shared) == ["A", "C"]               # b runs beside c; A counts once
+    quick = {"jobs": [{"id": "q", "kind": "quick", "stack": "Q1", "params": {"deploy": True, "stacks": ["Q1", "Q2"]}},
+                      {"id": "r", "stack": "R", "needs": ["q"]}]}
+    assert oc.concurrent_stacks(quick) == ["Q1", "Q2"]
+    topos = yaml.safe_load(open(ROOT / "infra" / "deploy" / "topologies.yaml"))
+    v = oc.vcpu_check(topos["smoke"], 3, 128, 24, 4, of_total=4)
+    assert (v["need"], v["ok"]) == (3 * 28 + 8, True)
+    assert "3 stack(s) up at once (of 4 in the spec" in v["lines"][1]
+    assert "up at once" not in oc.vcpu_check(topos["smoke"], 1, 128, 0, 0, of_total=1)["lines"][1]
+
+
 def test_eip_preflight_formula(oc):
     want = [("controller", "obench-c1-ctl"), ("dashboard build host", "obench-c1-mcbuild")]
     v = oc.eip_check(5, 4, want, {"other"})

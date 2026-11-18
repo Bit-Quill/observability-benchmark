@@ -218,7 +218,7 @@ Applied in TC-VAL-01 with 3 literal sets per query before any timing, and again 
 | any_n | for unsorted `head` (Q3, Q33, Q39): the row count is min(n, number of matching rows); every row exists in the load and satisfies the query's predicate (checked by `row_id`, or by `(@timestamp, body)` when `row_id` is not projected); extracted fields equal their exact value for that row; no `row_id` is returned twice; with `distinct`, the key values are distinct |
 | float_abs | absolute difference <= the stated tolerance (Q13: 0.0001, for Apdex rounded to 4 decimals; Q41: 0.0001, for rates rounded to 4 decimals); two NULLs are equal; one NULL differs |
 | float | relative difference <= 1e-9 (summation order); the pilot's `avg` values were equal within it |
-| percentile | each engine's value is compared with the exact reference of the same group: relative difference <= 10% for groups with n >= 1,000; groups with n < 1,000 are not compared (their `n` still is, exactly); a NULL exact value passes only with NULL on both engines |
+| percentile | each engine's value is compared with the exact reference of the same group: relative difference <= 10%, or the value lies between the exact quantiles at the edges of its rank band (levels p -/+ w, w = min(0.01, (1 - p) / 2), D-25), for groups with n >= 1,000; groups with n < 1,000 are not compared (their `n` still is, exactly); a NULL exact value passes only with NULL on both engines |
 | distinct | each engine's value is compared with the exact reference: relative difference <= 2%; NULL as for percentile |
 
 **Default functions and the exact reference (D-25).** Each engine uses its default documented function: ClickHouse
@@ -228,7 +228,7 @@ ClickHouse from the same data: the ClickHouse text with `quantile(` replaced by 
 `uniqExact(`. Exact variants are never timed. The tolerances come from the pilot (tier S, `percentile` vs exact
 quantiles; `distinct_count` vs `uniqExact`): worst relative errors for groups with n >= 1,000 were 0.8% (p50), 1.6%
 (p95) and 4.9% (p99), up to 78% for small groups, and 1.07% for 1.5M distinct traces. 10% covers the observed p99 error
-with a margin for different quantile definitions (interpolating vs nearest rank); 2% covers the observed distinct error.
+with a margin for different quantile definitions (interpolating vs nearest rank); 2% covers the observed distinct error. Where one step of a percentile value exceeds 10% (an integer metric with small values, or a sparse tail where neighbouring order statistics are far apart), the relative tolerance alone rejects values as close to the requested rank as the functions' accuracy allows, so the checker also runs the reference at the two band edges (`quantile(p)(` -> `quantileExact(p - w)(` and `quantileExact(p + w)(`) and accepts a value between them; the band answers are stored with the reference.
 A query whose answers fail the rule after one translation fix is excluded from scoring, kept in the report with the
 reason, and counted in TC-CAP-01.
 
@@ -335,7 +335,7 @@ than names and the timestamp text form (section 4 of [data-generation.md](data-g
 | `log_attributes` | `map<string, string ('log_attributes')>` | `flat_object` | `LogAttributes Map(LowCardinality(String), String)` | all log record attributes |
 
 - OS-OPT index settings: `index.sort.field` = `["service_name", "timestamp"]`; `index.sort.order` = `["asc", "desc"]`. At creation the loader adds `index.number_of_shards` = the number of data nodes and `index.number_of_replicas` = the topology's replica count (0 in the headline topology); `dynamic` is `strict`.
-- ClickHouse: `ENGINE = MergeTree`, `PARTITION BY toDate(Timestamp)`, `ORDER BY (ServiceName, toDateTime(Timestamp), Timestamp)`, `SETTINGS index_granularity = 8192`; skip indexes: `idx_res_attr_key mapKeys(ResourceAttributes) TYPE text(tokenizer = 'array')`; `idx_res_attr_value mapValues(ResourceAttributes) TYPE text(tokenizer = 'array')`; `idx_log_attr_key mapKeys(LogAttributes) TYPE text(tokenizer = 'array')`; `idx_log_attr_value mapValues(LogAttributes) TYPE text(tokenizer = 'array')`; `idx_lower_body lower(Body) TYPE text(tokenizer = 'splitByNonAlpha')`. Created as `<db>.otel_logs_local` on every node plus a `Distributed` table over it, sharded by `if(TraceId = '', cityHash64(RowId), cityHash64(TraceId))`.
+- ClickHouse: `ENGINE = MergeTree`, `PARTITION BY toDate(Timestamp)`, `ORDER BY (ServiceName, toDateTime(Timestamp), Timestamp)`, `SETTINGS index_granularity = 8192`; skip indexes: `idx_trace_id TraceId TYPE text(tokenizer = 'array')`; `idx_res_attr_key mapKeys(ResourceAttributes) TYPE text(tokenizer = 'array')`; `idx_res_attr_value mapValues(ResourceAttributes) TYPE text(tokenizer = 'array')`; `idx_log_attr_key mapKeys(LogAttributes) TYPE text(tokenizer = 'array')`; `idx_log_attr_value mapValues(LogAttributes) TYPE text(tokenizer = 'array')`; `idx_lower_body lower(Body) TYPE text(tokenizer = 'splitByNonAlpha')`. Created as `<db>.otel_logs_local` on every node plus a `Distributed` table over it, sharded by `if(TraceId = '', cityHash64(RowId), cityHash64(TraceId))`.
 
 #### Spans: `obench-spans-index.json` (OS-OPT) and `otel_spans.sql` (ClickHouse)
 
@@ -367,7 +367,7 @@ than names and the timestamp text form (section 4 of [data-generation.md](data-g
 | `events` | `list<element: struct<time: timestamp[ns, tz=UTC], name: s...` | `nested {time date_nanos, name keyword, attributes flat_object}` | `Events Array(Tuple(time DateTime64(9, 'UTC'), name String, attributes Map(String, String)))` | span events (time, name, attributes) |
 
 - OS-OPT index settings: `index.sort.field` = `["service_name", "timestamp"]`; `index.sort.order` = `["asc", "desc"]`. At creation the loader adds `index.number_of_shards` = the number of data nodes and `index.number_of_replicas` = the topology's replica count (0 in the headline topology); `dynamic` is `strict`.
-- ClickHouse: `ENGINE = MergeTree`, `PARTITION BY toDate(Timestamp)`, `ORDER BY (ServiceName, SpanName, toDateTime(Timestamp))`, `SETTINGS index_granularity = 8192`; skip indexes: `idx_duration Duration TYPE minmax GRANULARITY 1`. Created as `<db>.otel_spans_local` on every node plus a `Distributed` table over it, sharded by `if(TraceId = '', cityHash64(RowId), cityHash64(TraceId))`.
+- ClickHouse: `ENGINE = MergeTree`, `PARTITION BY toDate(Timestamp)`, `ORDER BY (ServiceName, SpanName, toDateTime(Timestamp))`, `SETTINGS index_granularity = 8192`; skip indexes: `idx_trace_id TraceId TYPE bloom_filter(0.001) GRANULARITY 1`; `idx_duration Duration TYPE minmax GRANULARITY 1`. Created as `<db>.otel_spans_local` on every node plus a `Distributed` table over it, sharded by `if(TraceId = '', cityHash64(RowId), cityHash64(TraceId))`.
 
 #### qlogs: `obench-qlogs-index.json` (OS-OPT only)
 
