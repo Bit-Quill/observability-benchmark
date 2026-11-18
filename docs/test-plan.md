@@ -13,7 +13,7 @@ numbered `D-xx` ([decisions.md](decisions.md)); `Ex` refers to experiment Ex of 
 | Systems | **OS-OPT**: Amazon OpenSearch Service, `OpenSearch_3.7`, engine mode `OPTIMIZED`, use case `OBSERVABILITY` (D-01). **CH**: ClickHouse `v26.10.2.103-stable`, official arm64 release, unmodified (D-03) |
 | Hardware | 3 data nodes each: `or2.4xlarge.search` vs EC2 `r8g.4xlarge` (16 vCPU, 128 GiB), same gp3 per node, one AZ in us-west-2 (D-04, D-05, D-08); OR2 processor class assumed (section 3.1) |
 | Data | Generated only: OpenTelemetry Demo 3.1.0 seed captured under Locust load, amplified by our deterministic generator `obgen` with key=value access-log, JSON and plain-text bodies and pod churn. Headline tier M = 1B log records + 1B spans over a fixed 7-day window (D-13, D-14, D-40) |
-| Workload | the unified query set: 43 queries, Q1 to Q43, from simplest (level 1) to most complex (level 9), each with one or more use cases (SRE / on-call, developer / APM, search / investigation, dashboard / alerting, analyst / capacity); results are scored per level and per use case (D-104). Nine queries read the OTel logs query set v1.2 layout it specifies (D-38). PPL on OS-OPT, ClickHouse SQL on CH; every answer checked before timing ([workloads.md](workloads.md)) |
+| Workload | the unified query set: 44 queries, Q1 to Q43 from simplest (level 1) to most complex (level 9) and Q44 (level 6, D-127), each with one or more use cases (SRE / on-call, developer / APM, search / investigation, dashboard / alerting, analyst / capacity); results are scored per level and per use case (D-104). Nine queries read the OTel logs query set v1.2 layout it specifies (D-38). PPL on OS-OPT, ClickHouse SQL on CH; every answer checked before timing ([workloads.md](workloads.md)) |
 | Tests | ingest, storage, serial latency (hot with a recorded warm-up curve, first-run, cold after node reboots on a separate cold-test domain, D-19), open-loop rate sweeps with p99 targets, dashboards, alert rules, time-range and volume scaling, heavy-query isolation, queries under ingest, freshness, soak, limits; after each round's plan, on the same load: maximum read rate under ingest at three write levels, the knee held for 20 min, and the peak without a latency target (section 7, D-71) |
 | Tuning | T0 documented baseline (headline, 3 rounds); T1 equal-effort tuning within GA features, selected by a fixed rule (2 rounds) (D-18, D-62) |
 | Statistics | 3 independent loads, client round-trip time, hierarchical bootstrap CIs on geomean ratios, an A/A noise floor, explicit tie rule (section 10) |
@@ -23,7 +23,7 @@ numbered `D-xx` ([decisions.md](decisions.md)); `Ex` refers to experiment Ex of 
 ## 1. Scope and non-goals
 
 **In scope:** in priority order (test strategy section 7, D-101): P0, single-query latency per query of the unified set
-(43 queries, D-104, D-105; hot, first-run, A/A), the answer checks and the capability table; P1, storage footprint; P2, bulk
+(44 queries, D-104, D-105, D-127; hot, first-run, A/A), the answer checks and the capability table; P1, storage footprint; P2, bulk
 ingest of logs and spans, sustained query throughput at a latency SLO; maximum read throughput while writes run, whether
 that rate holds for 20 min, and the peak rate without a latency target; dashboard refresh and alert-rule evaluation;
 fields parsed from log bodies at query time; latency growth with time range and data volume; query latency under
@@ -127,7 +127,7 @@ their specs keep those pins. Unit tests use the generator's own small overrides,
 ## 5. Personas and workloads
 
 [workloads.md](workloads.md) and [queries/catalog/queries.yaml](../queries/catalog/queries.yaml): the unified query set,
-43 queries (D-104, D-105). It merges the persona suites S (SRE / on-call logs), A (developer / APM spans and cross-signal) and
+44 queries (D-104, D-105, D-127). It merges the persona suites S (SRE / on-call logs), A (developer / APM spans and cross-signal) and
 L (analyst long-range), the OTel logs PPL query set v1.2 (QA dashboard / alerting, QB search / investigation) and the
 engine test queries T1. Where source queries ask for the same work, one query runs and covers the others; S7, L5, QB5,
 QB6 and QB13 are left out (workloads.md section 5). Each query has a level (1-9, its complexity: filter and fetch,
@@ -232,7 +232,7 @@ doc values), and the `Production` tier of every ClickHouse setting used (E7).
 | TC-ISO-01 | Heavy-query isolation | M-SRE open-loop at 50% of the lower of the two TC-CON-01 knees (same absolute rate on both), 180 s each: (a) alone, (b) plus 1 closed-loop heavy stream, (c) plus 4 heavy streams; a heavy stream runs L6, L7 and QB10 on 24h windows back to back, every execution on a window of its own; a stream that has used its share of texts stops (D-94) | M-SRE p99 in (b) and (c) relative to (a); heavy-query completions; errors | M |
 | TC-SOAK-01 | Soak | T0 round 3 only: M-MIX at 70% of the lower of the two TC-CON-03 knees, same absolute rate, 2 h | p99 per 10-min window and its trend; errors; OS-OPT heap, GC and breaker counts; CH memory | M |
 | TC-LIM-01 | Limits | T0 round 3 only: heavy probes at growing windows (1h, 24h, 7d), 60 s timeout: top 10 trace ids by count, any 50 distinct bodies (the left-out QB13, kept as a probe), Q8, Q42, Q35 | outcome per probe: completed (answer checked), timeout, memory or breaker error, result cap, partial result found by the checks, node health change; listed, not timed | M |
-| TC-SCL-01 | Volume scaling S to M | T0 round 1, before the M load: load tier S into the full topology (new names), run TC-SER-01 with 5 hot iterations for all 43 queries, drop it | per-query M/S latency ratio per system (100x the rows) | S, M |
+| TC-SCL-01 | Volume scaling S to M | T0 round 1, before the M load: load tier S into the full topology (new names), run TC-SER-01 with 5 hot iterations for all 44 queries, drop it | per-query M/S latency ratio per system (100x the rows) | S, M |
 | TC-SCL-02 | Scale step (optional) | tier L, TC-SER-01 + TC-CON-03 only | ratio vs tier M | L |
 | TC-CAP-01 | Capability table | queries or forms one side cannot express: the E4 feature probes (e.g. `lookup` on `flat_object` indices, and every other `flat_object` operation OS-OPT does not support, D-103; `timechart` without `@timestamp`, SQL `MINUS`, `FILTER (WHERE ...)`, exact percentile/distinct on OS-OPT), suite Q queries that fail on OS-OPT in E10 after one fix, queries excluded by G-13 or D-35, CH features that are not GA | listed, not timed | all |
 

@@ -50,11 +50,11 @@ def test_smoke_unit_contents(smoke_run):
     rd = RunDir(runs, "smoke1")
     val = read_json(os.path.join(rd.attempt_dir("r1-TC-VAL-01-both"), "validation.json"))
     outs = {p["outcome"] for p in val["summary"].values()}
-    assert len(val["summary"]) == 43 and outs <= {"match", "approx"}, [
+    assert len(val["summary"]) == 44 and outs <= {"match", "approx"}, [
         (q, p["outcome"], p["reasons"]) for q, p in val["summary"].items() if p["outcome"] not in ("match", "approx")]
     assert all(p["scored"] for p in val["summary"].values())      # incl. Q6, whose head returns max_rows (G-13 exception)
     ser = read_json(os.path.join(rd.attempt_dir("r1-TC-SER-01-os"), "result.json"))
-    assert len(ser["queries"]) == 41 and all(len(v["hot"]) >= 3 for v in ser["queries"].values())
+    assert len(ser["queries"]) == 42 and all(len(v["hot"]) >= 3 for v in ser["queries"].values())
     sw = read_json(os.path.join(rd.attempt_dir("r1-TC-CON-01-ch"), "result.json"))
     sr = sw["search"]                   # D-79: the planned climb, then bisection between the last good and first bad step
     nb = sum(1 for x in sw["steps"] if x.get("search") == "bracket")     # D-95 bracket steps
@@ -87,7 +87,7 @@ def test_report_built(smoke_run):
     s = open(os.path.join(runs, "smoke1", "report", "summary.md")).read()
     assert "Geomean" in s and "SYNTHETIC" in s
     rj = json.load(open(os.path.join(runs, "smoke1", "report", "report.json")))
-    assert len(rj["per_query"]) == 41
+    assert len(rj["per_query"]) == 42
     # D-104: every level and every use case is scored; a query counts in each use case it serves
     assert set(rj["categories"]) == set(catalog.load().category_keys())
     assert rj["categories"]["lvl9"]["n"] == 2 and rj["categories"]["apm"]["n"] >= rj["categories"]["lvl9"]["n"]

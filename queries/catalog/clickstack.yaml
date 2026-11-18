@@ -666,6 +666,21 @@ texts:
     ORDER BY Timestamp DESC LIMIT 100
   cs_map_changes: []
   note: 'unchanged: the text reads only columns the ClickStack table has under the same name'
+- id: Q44
+  data: logs
+  cs_mat: |
+    SELECT count() AS hits
+    FROM otel_logs
+    WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      AND hasToken(lower(Body), lower('${phrase_t2}')) AND hasToken(lower(Body), lower('${phrase_t1}'))
+  cs_mat_changes: []
+  cs_map: |
+    SELECT count() AS hits
+    FROM otel_logs
+    WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      AND hasToken(lower(Body), lower('${phrase_t2}')) AND hasToken(lower(Body), lower('${phrase_t1}'))
+  cs_map_changes: []
+  note: 'unchanged: the text reads only columns the ClickStack table has under the same name'
 - id: Q33
   data: qlogs
   cs_mat: |

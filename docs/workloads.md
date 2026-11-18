@@ -1,6 +1,6 @@
 # Workloads: query set, categories, equivalence rules, mixes
 
-Query texts: [queries/catalog/queries.yaml](../queries/catalog/queries.yaml) (the unified query set, 43 queries),
+Query texts: [queries/catalog/queries.yaml](../queries/catalog/queries.yaml) (the unified query set, 44 queries),
 parameters [`params.yaml`](../queries/catalog/params.yaml), mixes [`mixes.yaml`](../queries/catalog/mixes.yaml). Field
 names of the logs and spans layouts are the `obench` naming of [data-generation.md](data-generation.md) section 4
 (D-15); the queries on the OTel v1.2 layout (`data: qlogs`) use the field names of its own mapping (section 2.2, D-38).
@@ -16,7 +16,7 @@ The query set merges four sources: the persona suites S (SRE, logs), A (develope
 ranges), the OTel logs query set v1.2 (QA dashboards and alerting, QB search and investigation) and the engine test
 queries T1. Where several source queries ask for the same work, one query runs and lists the others under `covers`;
 five source queries that no query covers are left out (section 5). Queries are numbered Q1 to Q43 from simplest to most
-complex, and each carries two categories:
+complex; Q44, a level 6 query, was added after the numbering (D-127). Each query carries two categories:
 
 - **Level** (one per query): its complexity class. Levels partition the queries, so per-level scores add up to the
   query set.
@@ -30,17 +30,17 @@ complex, and each carries two categories:
 | 3 | Time buckets | Q10, Q11, Q12 |
 | 4 | Several aggregations or eval | Q13, Q14, Q15, Q16, Q17 |
 | 5 | Percentile or distinct count | Q18, Q19, Q20, Q21, Q22, Q23, Q24 |
-| 6 | Text search (match, match_phrase, LIKE, regex) | Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32 |
+| 6 | Text search (match, match_phrase, LIKE, regex) | Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44 |
 | 7 | Parsing (rex, parse, spath, patterns) | Q33, Q34, Q35, Q36, Q37, Q38 |
 | 8 | dedup or eventstats | Q39, Q40, Q41 |
 | 9 | Join | Q42, Q43 |
 
 | Use case | Who | Queries |
 |---|---|---|
-| sre | SRE / on-call | Q2, Q4, Q7, Q10, Q11, Q22, Q26, Q28, Q29, Q37 |
+| sre | SRE / on-call | Q2, Q4, Q7, Q10, Q11, Q22, Q26, Q28, Q29, Q37, Q44 |
 | apm | Developer / APM | Q1, Q4, Q5, Q7, Q9, Q11, Q13, Q14, Q16, Q19, Q20, Q21, Q38, Q41, Q42, Q43 |
-| search | Search / investigation | Q2, Q3, Q6, Q26, Q27, Q28, Q30, Q32, Q33, Q34, Q35, Q36, Q39, Q40 |
-| dash | Dashboard / alerting | Q7, Q8, Q11, Q12, Q13, Q15, Q17, Q18, Q22, Q25, Q26 |
+| search | Search / investigation | Q2, Q3, Q6, Q26, Q27, Q28, Q30, Q32, Q33, Q34, Q35, Q36, Q39, Q40, Q44 |
+| dash | Dashboard / alerting | Q7, Q8, Q11, Q12, Q13, Q15, Q17, Q18, Q22, Q25, Q26, Q44 |
 | analyst | Analyst / capacity | Q8, Q12, Q15, Q16, Q17, Q19, Q23, Q24, Q30, Q31 |
 
 Latency targets of the mixes (section 4): interactive SRE work p99 <= 1 s (M-SRE); every other mix p99 <= 2 s.
@@ -49,7 +49,7 @@ The OpenSearch observability playground example
 `| where severityNumber >= 17 | stats count() as errors by resource.attributes.service.name | sort - errors`
 is query Q7 (source S1); in the catalog it reads `| where severity_number >= 17 | stats count() as errors by service_name | sort - errors, service_name`.
 
-## 2. Query catalog (43 queries)
+## 2. Query catalog (44 queries)
 
 Selectivity classes: **point** (< 1k rows match), **low** (< 0.1% of the window), **medium** (0.1-5%), **high** (> 5% or full window).
 Windows end at the fixed dataset end `2026-01-08T00:00:00Z` minus a rotated offset (`params.yaml`). Data: `logs`
@@ -85,13 +85,14 @@ source queries it covers in brackets. "Text changed": the unified set changed th
 | Q23 | 5 | Analyst / capacity | L3 (+ L11) | Daily distinct sessions over 7 days | 7d | spans | exact_set_keys |  |  |
 | Q24 | 5 | Analyst / capacity | L10 | Hourly p99 of one endpoint over 7 days | 7d | spans | exact_set_keys |  |  |
 | Q25 | 6 | Dashboard / alerting | QA11 | Error rate per namespace (phrase inside eval) | 15m | qlogs | exact_set_keys | Q, alerts | not timed: unsupported on OS-OPT; text changed |
-| Q26 | 6 | SRE / on-call, Search / investigation, Dashboard / alerting | S3 (+ T1-14, QA2) | Count of a full-text term, last hour | 1h | logs | exact | SRE, MIX, Q, alerts |  |
+| Q26 | 6 | SRE / on-call, Search / investigation, Dashboard / alerting | S3 (+ QA2) | Count of a full-text term, last hour | 1h | logs | exact | SRE, MIX, Q, alerts |  |
 | Q27 | 6 | Search / investigation | T1-15 | Newest 100 logs with a common token | 10h | logs | sorted_prefix |  | text changed |
 | Q28 | 6 | SRE / on-call, Search / investigation | S4 (+ T1-13, QB3) | Newest 100 logs matching a phrase, last 24 hours | 24h | logs | sorted_prefix | Q | text changed |
 | Q29 | 6 | SRE / on-call | S12 | Full-text term in one service, 5-minute buckets over 24 hours | 24h | logs | exact_ordered | SRE, MIX |  |
 | Q30 | 6 | Analyst / capacity, Search / investigation | L6 (+ QB15) | Wildcard (LIKE) match on body, count by service, last 24 hours | 24h | logs | exact_ordered | Q |  |
 | Q31 | 6 | Analyst / capacity | L7 | Regular expression on body, count, last 24 hours | 24h | logs | exact |  |  |
 | Q32 | 6 | Search / investigation | T1-16 | Newest 100 logs with an ILIKE substring | 7d | logs | sorted_prefix |  | text changed |
+| Q44 | 6 | SRE / on-call, Search / investigation, Dashboard / alerting | T1-14 | Count of logs containing every one of several terms, in any order, last hour | 1h | logs | exact |  | added (D-127) |
 | Q33 | 7 | Search / investigation | QB7 | ERROR logs with the first word extracted | 15m | qlogs | any_n | Q | text changed |
 | Q34 | 7 | Search / investigation | QB8 | ERROR logs grouped by first word | 15m | qlogs | exact_set | Q |  |
 | Q35 | 7 | Search / investigation | QB9 (+ QB10) | Access-log status per minute in us-east regions (rex parsing) | 15m | qlogs | exact_set | Q |  |
@@ -110,6 +111,7 @@ source queries it covers in brackets. "Text changed": the unified set changed th
 |---|---|---|
 | `like` | PPL `like()` is case-insensitive on OS-OPT | ClickHouse matches the lowercased pattern against `lower(Body)` (`ILIKE` until D-88) (Q30, Q32); the exclusion in Q37 uses `positionCaseInsensitive`, which no index answers |
 | Full-text term | `match()` (standard analyzer, lowercasing) equals ClickHouse `hasTokenCaseInsensitive` for terms delimited by characters both split on | `hasToken(lower(Body), lower(term))`, the same rows, answered by the text index (D-88) (Q26, Q27, Q29) |
+| Several terms, any order | not in the pilot; `match(body, 'a b', operator='AND')` is documented to count a document that holds every analysed term, in any order and at any distance | one `hasToken(lower(Body), lower(term))` per term, joined with AND; the terms are a pool phrase in reverse order (D-127) (Q44) |
 | Phrase | `match_phrase()` equals ClickHouse `positionCaseInsensitive() > 0` for single-space phrases | `hasPhrase(lower(Body), phrase)`, the same rows, the text index narrowing them (D-88) (Q28) |
 | Ties at a cut-off | sorting by count then by the text value still gave different top-N sets on text keys (L5) | ASCII keyword keys sort by count, then by name (Q7, Q8, Q38); the sources that grouped by text (S7, L5, QB6, QB13) are not in the unified set; row fetches without a tie-break use `sorted_prefix` (section 3) |
 | Joins | PPL `join left = a right = b ON ... [ subsearch ]` works and equalled ClickHouse on tier S (Q42, Q43); the right side is capped at `plugins.ppl.join.subsearch_maxout` (50,000 on the tested build) without an error | ClickHouse joins the shard-local right side (D-16); the right-side row count is checked per literal set (D-35, gate G-13) |

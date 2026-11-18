@@ -4,7 +4,7 @@
 
 Appendices B and C of [workloads.md](workloads.md) (Appendix A, the data, is at the end of that document). Generated from the catalog, the plans, the schemas and the sample files; every block is collapsed.
 
-## Appendix B. Exact queries (43, the unified query set, by level)
+## Appendix B. Exact queries (44, the unified query set, by level)
 
 ### B.0 Request and response envelope (shown once per engine)
 
@@ -2217,7 +2217,7 @@ FROM otel_logs WHERE Timestamp >= '2026-01-07 23:45:00' AND Timestamp <= '2026-0
 | What it measures | How often does this error string occur. |
 | Level | level 6: Text search (match, match_phrase, LIKE, regex) |
 | Use cases | SRE / on-call, Search / investigation, Dashboard / alerting |
-| Source | S3 (also covers T1-14, QA2); Covers QA2 except phrase counting at high selectivity (QA2 matches about a third of records). |
+| Source | S3 (also covers QA2); Covers QA2 except phrase counting at high selectivity (QA2 matches about a third of records). |
 | File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
 | Selectivity | term pool spans 0.01%, 0.1%, 1% |
@@ -2692,6 +2692,74 @@ ORDER BY Timestamp DESC LIMIT 100
 ```
 
 Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` (or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned).
+
+*Response preview (illustrative, tier S, seed 42, answers only).* No answer was captured for this query.
+
+</details>
+
+<details>
+<summary><b>Q44</b> Count of logs containing every one of several terms, in any order, last hour</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | How often do these words occur together in one log line, wherever they are in it. |
+| Level | level 6: Text search (match, match_phrase, LIKE, regex) |
+| Use cases | SRE / on-call, Search / investigation, Dashboard / alerting |
+| Source | T1-14; From the T1-14 form match(body, '${phrase}', operator='AND') \| stats count() as hits (D-127). Q26 counted one term only and no longer covers T1-14. |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
+| Selectivity | phrase pool spans 0.01%, 0.1%, 1% |
+| Parameters | `window`, `phrase` |
+| Answer rule | `{"rule": "exact", "note": "match with operator AND counts a document when it holds every analysed term of the query string, in any order and at any distance; CH counts a row when hasToken finds each term on lower(Body), the text index expression (D-88). The terms are the two words of a pool phrase given in reverse order, so every execution checks that order does not matter: generated bodies hold them in phrase order. Pool words are [a-z0-9]+ tokens delimited by characters both tokenizers split on (as for Q26); harness/tests/test_d127_multiterm.py checks the four texts (PPL, CH, ClickStack cs_mat and cs_map) on reversed, separated and missing terms"}` |
+| Translation | provisional |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
+| Mixes | none |
+| Dashboards / alerts | none |
+| Query sets | none |
+| PPL feature at risk | match with operator='AND' on OS-OPT (every analysed term of the query string must be in the document) |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source=${os_logs}
+| where timestamp >= '${t0}' and timestamp < '${t1}' and match(body, '${phrase_t2} ${phrase_t1}', operator='AND')
+| stats count() as hits
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT count() AS hits
+FROM otel_logs
+WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+  AND hasToken(lower(Body), lower('${phrase_t2}')) AND hasToken(lower(Body), lower('${phrase_t1}'))
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): phrase=`zk64g8rsy s8kvxp9sn`, phrase_t1=`zk64g8rsy`, phrase_t2=`s8kvxp9sn`, t0=`2026-01-07 23:00:00`, t1=`2026-01-08 00:00:00`, window=`1h`
+
+PPL sent to OS-OPT:
+
+```
+source=obench-logs-r1
+| where timestamp >= '2026-01-07 23:00:00' and timestamp < '2026-01-08 00:00:00' and match(body, 's8kvxp9sn zk64g8rsy', operator='AND')
+| stats count() as hits
+```
+
+ClickHouse SQL sent (database `obench_r1`):
+
+```sql
+SELECT count() AS hits
+FROM otel_logs
+WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-01-08 00:00:00'
+  AND hasToken(lower(Body), lower('s8kvxp9sn')) AND hasToken(lower(Body), lower('zk64g8rsy'))
+```
 
 *Response preview (illustrative, tier S, seed 42, answers only).* No answer was captured for this query.
 
@@ -3702,7 +3770,7 @@ Before the units of each round, per system:
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"load_tier": "S", "targets_suffix": "scl", "warmup": 3, "min_iter": 5, "max_iter": 5, "max_s": 120, "timeout_s": 60, "drop_after": true}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Loads tier S into its own names (suffix `scl`) with the TC-ING-01 requests, checks identity, runs the TC-SER-01 procedure with 3 warm-up and 5..5 hot iterations (120 s) over the query list, then drops the targets.
 
@@ -3815,7 +3883,7 @@ plus the change of the CloudWatch `RemoteStorageUsedSpace` domain metric over th
 | In T1 | yes |
 | In a T1 trial | yes |
 | Parameters (plan defaults merged) | `{"literal_sets": 3, "timeout_s": 120, "invariants": true, "os_variants": ["qlogs_tpl"]}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Joint unit, both engines. For every query (all 63) and literal sets 0..2 of the round (`val` purpose): the rendered PPL to OS-OPT and the ClickHouse text, then, by rule, the exact reference, the row-count and row-fetch checks and the join right-side count (Appendix B, each query); queries with an OpenSearch SQL variant also send it and compare it with the ClickHouse answer. Timeout 120 s. Every answer is saved (`answers-os.jsonl`, `answers-ch.jsonl`, `answers-ref.jsonl`).
 
@@ -3845,7 +3913,7 @@ Gates: G-02 (outcome `match` or `approx`), G-13 (result size, join right side), 
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"literal_sets": 12, "timeout_s": 120, "invariants": false, "include_sql_variants": false, "g20_max_empty": 0.25}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Joint unit, both engines. For every query (all 63) and literal sets 0..11 of the round (`val` purpose): the rendered PPL to OS-OPT and the ClickHouse text, then, by rule, the exact reference, the row-count and row-fetch checks and the join right-side count (Appendix B, each query); queries with an OpenSearch SQL variant also send it and compare it with the ClickHouse answer. Timeout 120 s. Every answer is saved (`answers-os.jsonl`, `answers-ch.jsonl`, `answers-ref.jsonl`).
 
@@ -3875,7 +3943,7 @@ Gates: G-02 (outcome `match` or `approx`), G-13 (result size, join right side), 
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 60}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 One execution per query (all 63 except the unsupported ones), in an order shuffled with a seed derived from the test id and round, with the reserved `first_run` literal set (never used on that load before). No cache-clear command. Timeout 60 s.
 
@@ -3892,7 +3960,7 @@ One execution per query (all 63 except the unsupported ones), in an order shuffl
 | In T1 | yes |
 | In a T1 trial | yes |
 | Parameters (plan defaults merged) | `{"timeout_s": 60, "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "shuffle": true}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10), and every execution moves its window end by its own seconds, so no text repeats on the load (D-94). Timeout 60 s; a timeout counts as an error.
 
@@ -3909,7 +3977,7 @@ Per query, one at a time, in an order shuffled with a seed derived from the test
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 60, "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "shuffle": true, "ch_settings": {"use_query_condition_cache": 0}}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10), and every execution moves its window end by its own seconds, so no text repeats on the load (D-94). Timeout 60 s; a timeout counts as an error.
 
@@ -4274,7 +4342,7 @@ GROUP BY TraceId ORDER BY n DESC, trace_id LIMIT 10
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"load_tier": "L", "targets_suffix": "scl2", "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "timeout_s": 60, "then_sweep": "TC-CON-03", "drop_after": true}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 | Optional | yes |
 
 Loads tier L into its own names (suffix `scl2`) with the TC-ING-01 requests, checks identity, runs the TC-SER-01 procedure with 10 warm-up and 5..20 hot iterations (120 s) over the query list, then drops the targets.
@@ -4305,7 +4373,7 @@ SELECT count() AS n, sum(RowId % 1000003) AS s1, sum((RowId * 7919) % 1000003) A
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"probes": ["CAP-SQL-MINUS", "CAP-SQL-FILTER"], "include_sql_variants": true}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Explains every catalog text on its engine (B.0 explain endpoints, `EXPLAIN` on ClickHouse); executes the capability probes CAP-SQL-MINUS, CAP-SQL-FILTER once each; lists catalog entries marked `unsupported` with their reason, queries that failed to execute in TC-VAL-01 with the error, and queries not scored by TC-VAL-01 or G-13.
 

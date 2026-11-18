@@ -29,9 +29,9 @@ def load(name, cat):
     return plan.load(os.path.join(PLANS, name), cat, cli.executor_types())
 
 
-def test_catalog_has_43_queries_with_both_texts(cat):
+def test_catalog_has_44_queries_with_both_texts(cat):
     ids = cat.ids()
-    assert ids == ["Q%d" % n for n in range(1, 44)]
+    assert ids == ["Q%d" % n for n in range(1, 33)] + ["Q44"] + ["Q%d" % n for n in range(33, 44)]   # D-127: Q44 is level 6
     # D-104: one level per query (levels 1-9 all used, in catalog order) and one or more known use cases each
     assert [cat.get(q).level for q in ids] == sorted(cat.get(q).level for q in ids)
     assert {cat.get(q).level for q in ids} == set(range(1, 10)) == set(cat.levels)
@@ -132,7 +132,7 @@ def test_headline_plan_covers_section7(cat):
     assert p.rounds == 3 and p.tier == "M" and p.tuning == "T0"
     assert p.test("TC-SCL-02").optional
     assert p.test("TC-SOAK-01").rounds == [3] and p.test("TC-AA-01").rounds == [1]
-    assert len(p.test("TC-SER-01").queries) == 41     # Q25 and Q36 are marked unsupported: not timed
+    assert len(p.test("TC-SER-01").queries) == 42     # Q25 and Q36 are marked unsupported: not timed
     assert len(p.test("TC-AA-01").queries) == 20 and len(p.test("TC-SER-03").queries) == 12
     assert p.test("TC-SER-01").params["max_iter"] == 20
 

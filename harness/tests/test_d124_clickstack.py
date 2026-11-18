@@ -117,7 +117,7 @@ def test_overlay_is_current_and_covers_every_query():
     cat = catalog.load()
     doc = overlay.load_doc()
     ids = [q for q, v in cat.queries.items() if not v.extra and v.text("ch", "chsql")]
-    assert [e["id"] for e in doc["texts"]] == ids and len(ids) == 43
+    assert [e["id"] for e in doc["texts"]] == ids and len(ids) == 44
     lay = overlay.layouts(cat)
     gone = r"\b(RowId|ObservedTimestamp|K8sPodName|K8sNamespaceName|ServiceVersion|HostName|SessionId|UserId|" \
            r"ClusterRegion|LogType|HttpStatus|HttpRoute|HttpStatusCode|otel_spans|otel_spans_local)\b"
@@ -144,7 +144,7 @@ def test_overlay_is_current_and_covers_every_query():
 def test_overlay_leaves_the_catalog_and_its_hash_alone():
     cat = catalog.load()
     assert not any(os.path.basename(f) == "clickstack.yaml" for f in cat.files)
-    assert len(cat.ids()) == 43
+    assert len(cat.ids()) == 44
     from obench.qualify import e10
     assert "clickstack.yaml" not in e10.catalog_files()
 
@@ -176,7 +176,7 @@ def test_clickstack_plans_hold_the_addendum_tests_only():
         p = plan_mod.load(str(ROOT / "plans" / (name + ".yaml")), catalog.load(), cli.executor_types())
         assert p.tier == tier and [t.id for t in p.tests] == ["TC-CS-01", "TC-CS-02", "TC-CS-03", "TC-CS-04"]
         by = {t.id: t for t in p.tests}
-        assert len(by["TC-CS-02"].queries) == 43 and len(by["TC-CS-03"].queries) == 41
+        assert len(by["TC-CS-02"].queries) == 44 and len(by["TC-CS-03"].queries) == 42
         assert by["TC-CS-02"].params["unique_block"] == "TC-VAL-01"
 
 
