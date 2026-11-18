@@ -449,6 +449,7 @@ executions. The in-flight cap (D-96) changes no step's length.
 8. Every measured phase states its bottleneck class with the evidence (section 9).
 9. Results are shown per query, per level and per use case (D-104); the qlogs queries carry the layout note.
 10. Throughput results (TC-CON-05, TC-HOLD-01, TC-PEAK-01) state that they ran after the round's other tests, on the same load; the short-step knee, the sustained rate and the peak are shown side by side per mix.
+11. Every schema definition is shown in full (D-125): each file under `schemas/` verbatim with its sha256 and the hash the run recorded, the statements the loaders sent, the live ClickHouse tables of every node (with a diff against the repository DDL and a per-node identity check) and the live OS-OPT indices (D-120), the canonical Parquet schema, and a field map generated from the loader code with a check that every column and field of every live schema is in it.
 
 ## 15. Acceptance criteria ("benchmark complete")
 

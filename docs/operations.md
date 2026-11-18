@@ -357,6 +357,21 @@ local copy on the controller (`/opt/obench-campaign/mirror/<stack-run>/`).
   and the reproduction round (P4) shown apart against the rounds' CIs. Superseded attempts stay in the run folders and are labelled; only current attempts
   are scored.
 - Quick mode: the engine merges one report per tier itself.
+- Schemas (D-125): each report has a section "Schemas" built from the repository's `schemas/` files and two
+  captures the load units take after G-03: `ch-tables.json` in the CH load unit's attempt folder (every node's
+  version, timezone, `SHOW CREATE TABLE`, columns, indexes, cluster and changed settings for every non-system
+  database, the distinct pod names of the loaded tables, the dataset's Parquet schema) and `os-indices.json` in the
+  OS-OPT one (D-120). A failed capture is written as an error and never fails the load. To take the same captures on
+  a kept stack (read-only), from `harness/` on client A with the round's env:
+
+  ```bash
+  /opt/obench/venv/bin/python -m obench.qualify.chinfo --env ~/run/env-run.json --tier S \
+      --note 'taken after the round from its kept stack (backfill)' --out /tmp/ch-tables.json
+  /opt/obench/venv/bin/python -m obench.qualify.osinfo --env ~/run/env-run.json --out /tmp/os-indices.json
+  ```
+
+  then copy the file into the unit's attempt folder of the archived run (`<run>/<round>-TC-ING-01-ch/a<N>/`) and
+  rebuild the report. Host names, addresses and account ids are replaced before the file is written.
 
 ### 6.3 Engine status without the dashboard
 
