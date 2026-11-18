@@ -110,6 +110,17 @@ def test_a_node_with_another_ddl_is_flagged():
     assert "The nodes differ" in html and "differs on node(s) [2]" in html
 
 
+def test_host_derived_memory_limit_is_shown_per_node_not_compared():
+    raws = [_raw_node(server=[["max_server_memory_usage", str(v)], ["max_server_memory_usage_to_ram_ratio", "0.9"]])
+            for v in (116878970368, 116677194393, 116912357481)]
+    r = chinfo.build(raws)
+    assert r["identity"]["settings"]
+    html = schemas.ch_live_html(r, {}, DB)
+    assert "Every node holds the same" in html and "116,677,194,393" in html and "116677194393" not in html
+    raws[1]["server_settings"][1][1][1] = "0.8"
+    assert not chinfo.build(raws)["identity"]["settings"]
+
+
 class FakeCh:
     hosts = ["ip-10-0-0-31.us-west-2.compute.internal", "ip-10-0-0-32.us-west-2.compute.internal"]
 
