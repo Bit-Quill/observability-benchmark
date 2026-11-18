@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+# P0 campaign (test plan section 5.1) on the D-123 volumes: tier S with 100M rows per signal (p0-sm-v1 ran the 10M-row
+# S of datasets/v3), tier M unchanged (1B). Serial query latency and its prerequisites on tiers S and M, three rounds per
+# tier, every round on a freshly deployed headline-v2 stack (D-116). Two placements (D-115), each its own VPC with
+# one subnet in one AZ ID (deploy/placement-net.sh), run one stack at a time each, so two rounds run at once:
+#   usw2-az2: S round 1, S round 3, M round 2
+#   usw2-az1: S round 2, M round 1, M round 3
+# Every stack of a round is in one AZ ID (OS-OPT data nodes, CH nodes and both clients); results are reported per
+# placement as well as merged. Client A drives OS-OPT in odd rounds and CH in even rounds, as in every campaign.
+#   deploy/up.sh --profile P --campaign-id ID --spec campaigns/p0-sm-v2.yaml --ssh-cidr X/32 --dataset-root s3://B/ \
+#       --placement-subnet usw2-az2=<subnet> --placement-subnet usw2-az1=<subnet>
+schema: obench-campaign/1
+name: p0-sm-v2
+topology: headline-v2              # infra/deploy/topologies.yaml: 3 OS-OPT data nodes + 3 masters, 3 CH, 2 clients
+region: us-west-2
+estimate_h: 10
+pins:
+  az_id: usw2-az2                  # the controller's AZ ID; each stack's own comes from `placements`
+  os_service_software: OpenSearch_3_7_R20261023-P2   # what the p0-quick domains got (G-01)
+  ch_tag: v26.10.5.57-stable
+  types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  usw2-az2: [SA1, SA3, MA2]
+  usw2-az1: [SB2, MB1, MB3]
+dataset:
+  tier: M
+  # D-123: XS (10M) and S (100M) under datasets/v4, `unbuilt` until tools/regen/build-datasets.sh has built them
+  # (deploy/up.sh refuses the spec until then): paste its printed pins here. M is unchanged (datasets/v3).
+  tiers: {M: datasets/v3/M/42, S: datasets/v4/S/42, XS: datasets/v4/XS/42}
+  pins:
+    M: 7e178ecd4f2c17c1bab75d2f34b717dfebb480b4920b8a96ed4a9a3eb872049b
+    S: unbuilt
+    XS: unbuilt
+  manifest_sha256: 7e178ecd4f2c17c1bab75d2f34b717dfebb480b4920b8a96ed4a9a3eb872049b
+  prebuilt:
+    # the bodies tools/regen/regen.sh built from the M pin above (its regen-summary.json, prebuilt_M)
+    M: {prefix: datasets/v3/M/42/os-bulk, manifest_sha256: eb3a0e2dbb9a0a4f4e18bc31307704a5d618e8b4eccacfe770a18503dc9bcb70}
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+# The loader settings frozen by the headline campaign's TC-ING-01 sweeps (same instance types and client count); the
+# load is a prerequisite here, its rates are recorded and not scored (ingest is P2)
+frozen:
+  sweep:
+    evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+  sweep-pb:
+    evidence: headline-v1 sweep-pb, frozen 2026-11-07T20:57:56Z
+    os: {conc: 144, bulk_mb: 10, prebuilt: true, step: os-c144-b10-pb}
+
+# M stacks are kept after their round (teardown: false, D-118), loaded, for later tests on the same data; tear them
+# down with deploy/down.sh when done
+# estimate_h: tier S rounds from p0-sm-v1's S rounds plus about 1 h for the 10x larger load and query volume (an
+# estimate until the first round is measured), tier M from p0-sm-v1's M rounds, plus deploy and teardown
+jobs:
+  - {id: s-r1, kind: round, stack: SA1, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep], estimate_h: 5,
+     params: {tiers: [S, XS]}}
+  - {id: s-r2, kind: round, stack: SB2, plan: plans/p0-S.yaml, round: 2, loader_from: [sweep], estimate_h: 4.5,
+     params: {tiers: [S, XS]}}
+  - {id: s-r3, kind: round, stack: SA3, plan: plans/p0-S.yaml, round: 3, loader_from: [sweep], estimate_h: 5,
+     needs: [s-r1], params: {tiers: [S, XS]}}
+  - {id: m-r1, kind: round, stack: MB1, plan: plans/p0-M.yaml, round: 1, loader_from: [sweep, sweep-pb],
+     estimate_h: 9, needs: [s-r2], teardown: false,
+     params: {tiers: [M, XS]}}
+  - {id: m-r2, kind: round, stack: MA2, plan: plans/p0-M.yaml, round: 2, loader_from: [sweep, sweep-pb],
+     estimate_h: 8.5, needs: [s-r3], teardown: false,
+     params: {tiers: [M, XS]}}
+  - {id: m-r3, kind: round, stack: MB3, plan: plans/p0-M.yaml, round: 3, loader_from: [sweep, sweep-pb],
+     estimate_h: 9, needs: [m-r1], teardown: false,
+     params: {tiers: [M, XS]}}

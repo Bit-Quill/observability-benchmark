@@ -63,8 +63,8 @@ curl -s https://checkip.amazonaws.com                               # your SSH s
   that, create it once: `aws iam create-service-linked-role --aws-service-name opensearchservice.amazonaws.com`.
 - **Network:** outbound SSH to new public addresses. If your network allows only known destinations, set
   `OBENCH_SSH_PROXY` to an ssh ProxyCommand through a host that can reach them and add that host with `--ssh-cidr`.
-- **Datasets:** the spec's tiers under `s3://<dataset-bucket>/` at their spec paths (`smoke-v1`: `datasets/v3/S/42/`
-  and `datasets/v3/XS/42/`, each with `manifest.json`). Use a bucket that outlives the campaign: `down` deletes the
+- **Datasets:** the spec's tiers under `s3://<dataset-bucket>/` at their spec paths (`smoke-v1`: `datasets/v4/S/42/`
+  and `datasets/v4/XS/42/`, each with `manifest.json`; build them first, D-123). Use a bucket that outlives the campaign: `down` deletes the
   campaign's own data bucket, not the dataset bucket. To build them, see
   [references/datasets.md](references/datasets.md).
 - **Target versions:** see section 4.
