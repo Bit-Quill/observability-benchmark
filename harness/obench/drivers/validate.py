@@ -73,7 +73,7 @@ def run(ctx) -> dict:
                 else:
                     e["sql_variant"] = {"outcome": "error", "reason": r.error}
             entries.append(e)
-            for side in ("os", "ch", "ref"):
+            for side in ("os", "ch", "ref", "pred"):     # pred (D-121): the predicate count and fetched rows
                 if side in ans:
                     _dump(os.path.join(ctx.ad, "answers-%s.jsonl" % side),
                           [{"qid": qid, "literal_set": i, "literal_key": e["literal_key"], **ans[side]}])
