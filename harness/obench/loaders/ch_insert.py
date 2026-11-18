@@ -86,6 +86,13 @@ def resolve_insert(h, db: str, target: str, path: str, rows: int, *, settle_s: f
     `poll_s` apart agree and `settle_s` has passed. 0 rows: not applied (the caller sends it again); all rows once:
     applied; anything else (some shards written, duplicates): AmbiguousInsertError, so the load fails at once (D-69)."""
     lo, hi = file_row_range(path)
+    return resolve_range(h, db, target, lo, hi, rows, settle_s=settle_s, poll_s=poll_s, max_s=max_s, sleep=sleep,
+                         clock=clock)
+
+
+def resolve_range(h, db: str, target: str, lo: int, hi: int, rows: int, *, settle_s: float = 60.0,
+                  poll_s: float = 30.0, max_s: float = 900.0, sleep=time.sleep, clock=time.monotonic) -> dict:
+    """resolve_insert for the rows lo..hi (by RowId) of one failed insert, a file (Parquet) or a body (NDJSON)."""
     t = TABLES[target][0]
     q = f"SELECT count(), uniqExact(RowId) FROM {db}.{t} WHERE RowId >= {lo} AND RowId <= {hi}"
     t0 = clock()
