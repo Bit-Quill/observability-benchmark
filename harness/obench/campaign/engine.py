@@ -487,6 +487,8 @@ class Engine:
         for j in self.spec.jobs:
             js = self.state["jobs"].get(j.id) or {}
             run = js.get("run")
+            if j.kind == "addendum":         # its stack is the `after` job's, which reminds already
+                continue
             if j.teardown or js.get("phase") != "done" or not run or (self.state["stacks"].get(run) or {}).get("down"):
                 continue
             last = js.get("kept_reminded")
@@ -551,6 +553,9 @@ class Engine:
 
     def step(self, job):
         js = self.state["jobs"][job.id]
+        if job.kind == "addendum":           # D-124: a plan on a finished job's kept stack (campaign.addendum)
+            from .addendum import step_addendum
+            return step_addendum(self, job, js)
         # operator: `reprepare-<job>` (or `reprepare-<job>@<tag>` for a later one) installs the current code tree on
         # a ready stack again, before its run starts
         done_sigs = js.setdefault("reprepared", [k[len("reprepared_"):] for k in js if k.startswith("reprepared_")])
@@ -1126,6 +1131,10 @@ class Engine:
 
     def infra_failure(self, job, js, why, redeploy=False, reprepare=False):
         run = js["run"]
+        if job.kind == "addendum":           # D-124: never redeploys or re-prepares a kept stack; the operator decides
+            self.set_phase(job.id, "halted", "infrastructure failure: " + why[-300:])
+            self.event(job.id, "halted", "%s: addendum halted: %s" % (run, why[-300:]), "alert")
+            return
         env_p = self.stack_env_path(run)
         capacity = any(x in why for x in ("VcpuLimitExceeded", "InsufficientInstanceCapacity",
                                           "InstanceLimitExceeded"))
