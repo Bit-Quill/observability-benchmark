@@ -696,7 +696,7 @@ class Publisher:
         return ([(cr, "", {})] if cr else []) + extra
 
     # ---------------------------------------------------------------- parts (quick jobs: one run per tier and stack)
-    UNIT_KINDS = ("round", "repro", "tuned_round", "quick", "adopt", "tune")
+    UNIT_KINDS = ("round", "repro", "tuned_round", "quick", "adopt", "tune", "addendum")   # addendum: D-124
 
     def post_tests(self, post) -> list:
         """The tests a round's post-plan reruns, in plan order (its keep_tests, then its own tests)."""
@@ -1005,11 +1005,12 @@ class Publisher:
         cr, run = js.get("conductor_run"), js.get("run")
         a = (self.bind.get("accounts") or {}).get(js.get("account") or "a") or {}
         bucket = a.get("data_bucket") or a.get("bucket")
-        if js.get("kind") != "round" or not (cr and run and bucket):
+        if js.get("kind") not in ("round", "addendum") or not (cr and run and bucket):
             return []
         if js.get("phase") not in ("archiving", "tearing_down", "done", "held"):
             return []
-        return [{"id": "round", "tier": js.get("tier") or tier or "-", "stack": js.get("stack"), "exit": 0, "state": "done",
+        return [{"id": js.get("kind"), "tier": js.get("tier") or tier or "-", "stack": js.get("stack"), "exit": 0,
+                 "state": "done",
                  "ended": js.get("ended"),
                  "report_s3": "s3://%s/runs/%s/conductor/%s/report/index.html" % (bucket, run, cr)}]
 
