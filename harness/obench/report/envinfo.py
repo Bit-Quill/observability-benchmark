@@ -259,16 +259,137 @@ def _ch_table(sql):
     return cols, idx, keys
 
 
+# Why the CH and OS-OPT layouts look different although they hold the same rows (D-15, D-29, D-38, D-88, D-100,
+# D-102, D-103). Shown above the schema tables so a reader does not take the naming and type differences for a
+# difference in the data.
+SCHEMA_WHY = (
+    '<h4>Why the two schemas look different</h4>'
+    '<p class="note">Both systems hold the same rows with the same values: every ClickHouse column has exactly one '
+    'OS-OPT field, and gate G-03 checks after every load that both hold the row count and the content checksums of '
+    'the dataset manifest. What differs is how each product names, types and indexes those values. Each side uses '
+    'the layout its own documentation recommends for OpenTelemetry data, with the smallest changes needed to run the '
+    'same queries on both.</p><ul class="note">'
+    '<li><b>Field names.</b> ClickHouse uses the column names of the OpenTelemetry Collector ClickHouse exporter '
+    '(<code>ServiceName</code>, <code>Timestamp</code>), the layout its users get by default (D-15, D-88). OS-OPT '
+    'uses the AWS-documented OTel index templates, whose fields are dotted (<code>service.name</code>). On the build '
+    'under test an index sort on a dotted field failed primaries during bulk load, so the same template settings '
+    'are used with underscore names (<code>service_name</code>) (D-15). The verbatim AWS templates are re-tested '
+    'every run (G-15). Only the names differ; the table below maps each column to its field.</li>'
+    '<li><b>Types.</b> The two type systems have no common vocabulary. Each value gets the type that holds it '
+    'exactly on its side (same precision, same range); the "why" column of the mapping table gives the reason per '
+    'pair. Timestamps are nanosecond on both (D-29).</li>'
+    '<li><b>Field count of the spans table.</b> ClickHouse keeps span events in one column '
+    '(<code>Events</code>, an array of tuples). OS-OPT stores them as one <code>nested</code> object with three leaf '
+    'fields, so it lists 26 fields against 24 columns. The data is the same.</li>'
+    '<li><b>Sort order and partitions.</b> Both sort the logs by service, then time (CH <code>ORDER BY</code>, '
+    'OS-OPT <code>index.sort</code>), because most queries filter one service over a time range (D-88). The time '
+    'direction differs (CH ascending, OS-OPT descending as in the AWS template); it changes only the on-disk order. '
+    'ClickHouse also partitions by day; an OpenSearch index has no partitions, and it skips data by the index sort '
+    'and its per-segment time ranges instead.</li>'
+    '<li><b>Indexes.</b> OS-OPT indexes every field without being asked (an inverted index, plus column values for '
+    'aggregations); <code>body</code> is a <code>text</code> field, split into words. ClickHouse indexes only the '
+    'sort key and the indexes listed under each table: a word index on <code>lower(Body)</code> and on trace ids and '
+    'attribute maps, as the exporter creates them on ClickHouse 26.2 and later (D-88). Full-text queries on both '
+    'sides read an index; gate G-19 checks this for ClickHouse before every timed run. No Parquet bloom filter on '
+    'OS-OPT: the Optimized engine does not support it (D-102).</li>'
+    '<li><b>Attribute maps.</b> CH <code>Map</code> columns and OS-OPT <code>flat_object</code> fields hold the same '
+    'key-value attributes. No timed query filters, groups or sorts on them; queries use the promoted top-level '
+    'columns, so the partial <code>flat_object</code> support on OS-OPT does not enter the timings (D-103).</li>'
+    '<li><b>Two more OS-OPT log indexes.</b> The OTel Logs Benchmark Query Set (PPL) v1.2 runs as written, on the '
+    'mapping it specifies (<code>obench-qlogs</code>, with <code>@timestamp</code> and dotted names, no index sort), '
+    'loaded from the same logs (D-38). <code>obench-qlogs-tpl</code> is the same mapping with the AWS template\'s '
+    'settings, timed as an unscored addendum (D-100). ClickHouse serves that query set from <code>otel_logs</code>.'
+    '</li></ul>')
+
+_NAME_EXCEPT = {"LogType": "logtype", "Duration": "duration_ns", "Events": "events"}
+
+
+def _snake(name):
+    return _NAME_EXCEPT.get(name) or re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+
+
+def _why_type(ch, os_t, col):
+    if col == "Body":
+        return ("OS-OPT splits <code>text</code> into words in its inverted index; CH stores the string as is and "
+                "keeps a word index on <code>lower(Body)</code>")
+    if ch.startswith("DateTime64(9"):
+        return "the same nanosecond precision on both (D-29)"
+    if ch.startswith("Map"):
+        return "key-value attributes; no timed query reads a key (D-103)"
+    if "LowCardinality" in ch and "low_cardinality" in os_t:
+        return "both store a dictionary of the few distinct values; exact match only"
+    if "LowCardinality" in ch:
+        return ("an exact-match string on both; CH dictionary-encodes it, OS-OPT keeps a plain keyword without "
+                "low_cardinality")
+    if ch.startswith("String") and os_t.startswith("keyword"):
+        return "an exact-value string (ids, names), matched whole and not split into words"
+    if ch.startswith("Array(Tuple"):
+        return "span events: one CH array column, one OS-OPT nested object with three leaf fields"
+    if re.match(r"(Nullable\()?U?Int", ch):
+        return (("OpenSearch has no unsigned integer types; the values fit in the signed type" if "UInt" in ch
+                 else "the same signed integer range")
+                + ("; every OS-OPT field may be missing, CH marks it with Nullable" if "Nullable" in ch else ""))
+    if "Nullable" in ch:
+        return "every OS-OPT field may be missing; CH marks it with Nullable"
+    return ""
+
+
+def _os_props(d):
+    props = (d.get("mappings") or {}).get("properties") or {}
+    flat = []
+
+    def walk(pr, pre=""):
+        for k, v in sorted(pr.items()):
+            if "properties" in v:
+                if v.get("type"):
+                    flat.append((pre + k, v["type"]))
+                walk(v["properties"], pre + k + ".")
+            else:
+                t = str(v.get("type", "object"))
+                if v.get("low_cardinality"):
+                    t += " (low_cardinality)"
+                if v.get("fields"):
+                    t += " (subfields %s)" % ", ".join(sorted(v["fields"]))
+                flat.append((pre + k, t))
+    walk(props)
+    return flat
+
+
+def _mapping_rows(cols, os_flat):
+    osd = dict(os_flat)
+    rows = []
+    for col, typ in cols:
+        f = _snake(col)
+        if f in osd:
+            ot = osd[f]
+        else:
+            leaves = sorted(k for k in osd if k.startswith(f + "."))
+            ot = ", ".join("%s %s" % (k, osd[k]) for k in leaves) if leaves else ""
+            f = f + ".*" if leaves else "(none)"
+        rows.append([escape(col), escape(typ), escape(f), escape(ot), _why_type(typ, ot, col)])
+    return rows
+
+
 def schema_html(repo_root, lock) -> str:
-    out = []
+    out = [SCHEMA_WHY]
     hashes = ((lock.get("ch_schema") or {}).get("files")) or {}
+    ch, osx = {}, {}
     for name in ("otel_logs.sql", "otel_spans.sql"):
-        p = os.path.join(repo_root, "schemas", "clickhouse", name)
         try:
-            sql = open(p, encoding="utf-8").read()
+            ch[name] = _ch_table(open(os.path.join(repo_root, "schemas", "clickhouse", name), encoding="utf-8").read())
         except OSError:
-            continue
-        cols, idx, keys = _ch_table(sql)
+            pass
+    for name in ("obench-logs-index.json", "obench-spans-index.json", "obench-qlogs-index.json",
+                 "obench-qlogs-tpl-index.json"):
+        d = _rj(os.path.join(repo_root, "schemas", "opensearch", name))
+        if d:
+            osx[name] = d
+    for chn, osn in (("otel_logs.sql", "obench-logs-index.json"), ("otel_spans.sql", "obench-spans-index.json")):
+        if chn in ch and osn in osx:
+            out.append("<h4>Column to field: ClickHouse %s and OS-OPT %s</h4>" % (escape(chn[:-4]), escape(osn[:-11]))
+                       + table(["CH column", "CH type", "OS-OPT field", "OS-OPT type", "why the types differ"],
+                               _mapping_rows(ch[chn][0], _os_props(osx[osn]))))
+    for name, (cols, idx, keys) in ch.items():
         out.append("<h3>ClickHouse %s</h3><p class=\"note\">%d columns; engine %s; partition %s; order by %s; %s. "
                    "Recorded hash %s.</p>" % (escape(name[:-4]), len(cols), escape(keys["ENGINE ="]),
                                               escape(keys["PARTITION BY"]), escape(keys["ORDER BY"]),
@@ -276,24 +397,11 @@ def schema_html(repo_root, lock) -> str:
                                               escape(str(hashes.get(name, "n/a"))[:12]))
                    + table(["column", "type"], [[escape(a), escape(b)] for a, b in cols])
                    + (table(["data-skipping / text index"], [[escape(i)] for i in idx]) if idx else ""))
-    for name in ("obench-logs-index.json", "obench-spans-index.json"):
-        d = _rj(os.path.join(repo_root, "schemas", "opensearch", name))
-        if not d:
-            continue
+    for name, d in osx.items():
         st = (d.get("settings") or {}).get("index", d.get("settings") or {})
-        props = (d.get("mappings") or {}).get("properties") or {}
-        flat = []
-
-        def walk(pr, pre=""):
-            for k, v in sorted(pr.items()):
-                if "properties" in v:
-                    walk(v["properties"], pre + k + ".")
-                else:
-                    flat.append([escape(pre + k), escape(str(v.get("type", "object"))) + (
-                        " (%s)" % escape(", ".join(sorted(v["fields"]))) if v.get("fields") else "")])
-        walk(props)
+        flat = [[escape(a), escape(b)] for a, b in _os_props(d)]
         out.append("<h3>OS-OPT %s</h3><p class=\"note\">%d fields; index settings %s.</p>" % (
-            escape(name[:-11]), len(flat), escape(json.dumps(st, sort_keys=True)[:600])) + table(["field", "type"], flat))
+            escape(name[:-11]), sum(1 for a, b in _os_props(d) if b != "nested"), escape(json.dumps(st, sort_keys=True)[:600])) + table(["field", "type"], flat))
     return "".join(out)
 
 

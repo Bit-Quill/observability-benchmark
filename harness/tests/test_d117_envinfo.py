@@ -90,3 +90,18 @@ def test_ch_schema_parse_reads_the_repo_ddl():
     assert names[0] == "RowId" and "Body" in names and "CREATE" not in names
     assert keys["ENGINE ="] == "MergeTree" and keys["ORDER BY"].startswith("(ServiceName")
     assert any(i.startswith("idx_lower_body") for i in idx)
+
+
+def test_schema_explains_why_the_layouts_differ_and_maps_every_column():
+    from obench.report import envinfo
+    h = envinfo.schema_html(REPO_ROOT, {})
+    assert "Why the two schemas look different" in h
+    assert "G-03" in h and "D-15" in h
+    # every CH column of both tables maps to one OS-OPT field
+    for chn, osn in (("otel_logs.sql", "obench-logs-index.json"), ("otel_spans.sql", "obench-spans-index.json")):
+        cols = envinfo._ch_table(open(os.path.join(REPO_ROOT, "schemas", "clickhouse", chn)).read())[0]
+        d = json.load(open(os.path.join(REPO_ROOT, "schemas", "opensearch", osn)))
+        rows = envinfo._mapping_rows(cols, envinfo._os_props(d))
+        assert len(rows) == len(cols)
+        assert all(r[2] != "(none)" and r[3] and r[4] for r in rows), [r for r in rows if r[2] == "(none)" or not r[4]]
+    assert "low_cardinality" in h and "obench-qlogs-tpl" in h
