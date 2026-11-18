@@ -28,7 +28,7 @@ from html import escape
 
 from .. import stats
 from . import categories as CATS
-from . import chlayout, charts, panel, viz
+from . import chlayout, charts, concise, panel, viz
 from .campaign_tests import QLAYOUT_NOTE, _qkey
 from .html import CSS, table
 
@@ -221,8 +221,13 @@ def merge(runs: list, also: list = ()) -> dict:
     qids = sorted({q for r in runs for q in r["per_query"]})
     for q in qids:
         v = [(r["per_query"].get(q) or {}).get("ratio") for r in runs]
+        # D-122: each system's pooled hot median per round (ms) and the round's tie-rule reading, for the concise view
+        ms = {s: [(r["per_query"].get(q) or {}).get(s + "_median") for r in runs] for s in ("os", "ch")}
         out["queries"][q] = {"geomean": _geo(v), "spread": _spread(v), "per_stack": v,
-                             "n": sum(1 for x in v if x), "common": q in common}
+                             "n": sum(1 for x in v if x), "common": q in common,
+                             "os_ms": _geo(ms["os"]), "ch_ms": _geo(ms["ch"]), "per_stack_os_ms": ms["os"],
+                             "per_stack_ch_ms": ms["ch"],
+                             "readings": [(r["per_query"].get(q) or {}).get("reading") for r in runs]}
     for s in ("os", "ch"):
         v = [(r["ingest"].get(s) or {}).get("rows_per_s") for r in runs]
         out["ingest"][s] = {"mean": (sum(x for x in v if x) / len([x for x in v if x])) if any(v) else None,
@@ -820,7 +825,8 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
             '<header class="top" id="top"><h1>Campaign report: %s</h1><div class="sub">%d scored rounds, one stack '
             'each; OS-OPT (Amazon OpenSearch Service, Optimized engine) vs CH (open-source ClickHouse)</div></header>'
             '<div class="layout"><nav class="toc" aria-label="Contents">%s</nav><main>%s</main></div>%s%s</body>'
-            '</html>' % (escape(name), CSS + charts.CSS + explain.CSS + panel.CSS, panel.top_bar(name), title_html,
+            '</html>' % (escape(name), CSS + charts.CSS + explain.CSS + panel.CSS, panel.top_bar(name, views=(
+                "full", {"concise": concise.FILE, "full": concise.FULL})), title_html,
                          len(runs), panel.toc(toc_groups(secs, ct)), body, panel.PANEL, panel.script()))
     os.makedirs(out_dir, exist_ok=True)
     p = os.path.join(out_dir, "index.html")
@@ -828,6 +834,8 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
         f.write(html)
     with open(os.path.join(out_dir, "campaign-report.json"), "w") as f:
         f.write(txt)
+    # D-122: the concise view beside it (test summary, latency per query, table definitions, query set)
+    concise.write(json.loads(txt), out_dir, name, REPO_ROOT, wa=ex.wa, full_html=html)
     return p
 
 
