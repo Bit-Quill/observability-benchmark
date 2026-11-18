@@ -26,13 +26,12 @@ placements:
   usw2-az1: [XB2]
 dataset:
   tier: XS
-  # D-123: tier XS (10M) under datasets/v4, `unbuilt` until tools/regen/build-datasets.sh has built it (deploy/up.sh
-  # refuses the spec until then): paste its printed pin here. No P0 test reads another tier (COMPAT's G-15 reads the
-  # sample below), so no other tier is copied to the clients.
+  # D-123: tier XS (10M) under datasets/v4, built by tools/regen/build-datasets.sh --tiers XS (samples/v4/XS.*.json).
+  # No P0 test reads another tier (COMPAT's G-15 reads the sample below), so no other tier is copied to the clients.
   tiers: {XS: datasets/v4/XS/42}
   pins:
-    XS: unbuilt
-  manifest_sha256: unbuilt
+    XS: 7650a8a233b3d3c656b2d2eee42f6b7814a10750b337c3e70aea5aa4dc93eed5
+  manifest_sha256: 7650a8a233b3d3c656b2d2eee42f6b7814a10750b337c3e70aea5aa4dc93eed5
   samples:
     XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
 
