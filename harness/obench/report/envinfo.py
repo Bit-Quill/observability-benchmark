@@ -278,9 +278,10 @@ SCHEMA_WHY = (
     '<li><b>Types.</b> The two type systems have no common vocabulary. Each value gets the type that holds it '
     'exactly on its side (same precision, same range); the "why" column of the mapping table gives the reason per '
     'pair. Timestamps are nanosecond on both (D-29).</li>'
-    '<li><b>Field count of the spans table.</b> ClickHouse keeps span events in one column '
-    '(<code>Events</code>, an array of tuples). OS-OPT stores them as one <code>nested</code> object with three leaf '
-    'fields, so it lists 26 fields against 24 columns. The data is the same.</li>'
+    '<li><b>Field count.</b> Both tables have the same number of top-level columns and fields: 23 for logs and 24 '
+    'for spans. Span events are one ClickHouse column (<code>Events</code>, an array of tuples with time, name and '
+    'attributes) and one OS-OPT <code>nested</code> object (<code>events</code>) with the same three subfields. '
+    'The OS-OPT table lists those three subfields under <code>events</code>.</li>'
     '<li><b>Sort order and partitions.</b> Both sort the logs by service, then time (CH <code>ORDER BY</code>, '
     'OS-OPT <code>index.sort</code>), because most queries filter one service over a time range (D-88). The time '
     'direction differs (CH ascending, OS-OPT descending as in the AWS template); it changes only the on-disk order. '
@@ -400,8 +401,13 @@ def schema_html(repo_root, lock) -> str:
     for name, d in osx.items():
         st = (d.get("settings") or {}).get("index", d.get("settings") or {})
         flat = [[escape(a), escape(b)] for a, b in _os_props(d)]
-        out.append("<h3>OS-OPT %s</h3><p class=\"note\">%d fields; index settings %s.</p>" % (
-            escape(name[:-11]), sum(1 for a, b in _os_props(d) if b != "nested"), escape(json.dumps(st, sort_keys=True)[:600])) + table(["field", "type"], flat))
+        props = _os_props(d)
+        top = sum(1 for a, b in props if "." not in a)
+        sub = sum(1 for a, b in props if "." in a)
+        out.append("<h3>OS-OPT %s</h3><p class=\"note\">%d top-level fields%s; index settings %s.</p>" % (
+            escape(name[:-11]), top,
+            (", plus %d subfields inside object fields, listed under their parent" % sub) if sub else "",
+            escape(json.dumps(st, sort_keys=True)[:600])) + table(["field", "type"], flat))
     return "".join(out)
 
 
