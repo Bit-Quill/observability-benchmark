@@ -22,7 +22,7 @@ import traceback
 
 from . import backends, clock as clockmod, gates as gates_mod, remote, saturation, textidx
 from .context import dataset, targets_for
-from .report import chlayout
+from .report import chlayout, schemas
 from .drivers import get as get_executor
 from .drivers.common import UnitCtx
 from .rundir import STATE_LOCK, RunDir, Requests, now_iso, read_json, write_json
@@ -113,7 +113,8 @@ class Conductor:
                          "tier": self.plan.tier, "tuning": self.plan.tuning},
                 "catalog": {"hash": self.cat.hash, "files": [os.path.basename(f) for f in self.cat.files]},
                 "versions": self.env.get("versions") or {}, "datasets": {},
-                "ch_schema": chlayout.schema_record()}             # D-88: which CH layout this run creates
+                "ch_schema": chlayout.schema_record(),             # D-88: which CH layout this run creates
+                "schema_files": schemas.file_hashes()}             # D-125: sha256 of every schema file
         tiers = {self.plan.tier} | {t.params.get("load_tier") for t in self.plan.tests if t.params.get("load_tier")}
         for tier in sorted(x for x in tiers if x):
             try:

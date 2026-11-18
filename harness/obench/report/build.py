@@ -709,6 +709,8 @@ class Report:
         from . import envinfo
         from .. import catalog
         self.add("systems", "Systems, hardware and data", envinfo.run_section(m.path, catalog.REPO_ROOT))
+        from . import schemas
+        self.add("schemas", "Schemas", schemas.run_section(m.path, catalog.REPO_ROOT))     # D-125
         if prices:
             cr = []
             for s in SYS:
