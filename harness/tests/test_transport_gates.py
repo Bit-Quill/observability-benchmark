@@ -154,15 +154,16 @@ def _res(status):
     return Result(status=status, t_start_ns=1_000_000, t_end_ns=2_000_000, columns=[], rows=None, n_rows=0, n_bytes=0)
 
 
-def _g07(ad, bad_status, n_bad):
+def _g07(ad, bad_status, n_bad, typ="sweep", best="s2"):
     rq = Requests()
     for step in ("s1", "s2"):
         for i in range(1000):
             st = bad_status if step == "s1" and i < n_bad else "ok"
             rq.add(_res(st), qid="Q7", query_id="%s-%d" % (step, i), purpose="sweep", step=step, t_sched_ns=1_000_000)
     rq.write(os.path.join(ad, "requests.parquet"))
-    write_json(os.path.join(ad, "result.json"), {"step_order": ["s1", "s2"], "reading": {"best": {"step": "s2"}}})
-    return {x["gate"]: x for x in gates.evaluate(ad, {"type": "sweep"})}["G-07"]
+    write_json(os.path.join(ad, "result.json"), {"step_order": ["s1", "s2"],
+                                                  "reading": {"best": {"step": best} if best else None}})
+    return {x["gate"]: x for x in gates.evaluate(ad, {"type": typ})}["G-07"]
 
 
 @pytest.mark.parametrize("bad,n,status", [("timeout", 50, "fail"), ("error", 50, "fail"), ("timeout", 0, "pass"),
@@ -172,6 +173,13 @@ def test_open_loop_g07_counts_timeouts_as_errors(tmp_path, bad, n, status):
     assert r["status"] == status
     if status == "fail":
         assert "s1" in r["detail"]
+
+
+@pytest.mark.parametrize("typ", ["hold", "peak"])
+@pytest.mark.parametrize("bad,status", [("timeout", "pass"), ("error", "fail")])
+def test_hold_and_peak_g07_still_count_errors_only(tmp_path, typ, bad, status):
+    # a hold with no sustained level is judged by its lowest level; its timeouts stay a result until a decision
+    assert _g07(str(tmp_path), bad, 50, typ=typ, best=None)["status"] == status
 
 
 # ------------------------------------------------------------------------------------------------ stream settings
