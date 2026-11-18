@@ -400,6 +400,32 @@ class Report:
             self.add(tid.lower(), "%s (%s)" % (m.test_title(tid), tid), '<p class="note">Max %s at target: OS-OPT %s, '
                      'CH %s.</p>' % (label, fmt((self.data.get(tid) or {}).get("os")), fmt((self.data.get(tid) or {}).get("ch"))) + body)
 
+    def ingest_same(self):
+        """TC-ING-02 (D-119, not scored): the same NDJSON documents on both systems, beside the round's TC-ING-01."""
+        m = self.m
+        rows, steps = [], []
+        for r in m.rounds("TC-ING-02"):
+            res = m.result("TC-ING-02", "ch", r)
+            if not res:
+                continue
+            cmp_ = res.get("comparison") or {}
+            for x in cmp_.get("rows") or []:
+                rows.append([r, NAME[x["system"]], escape(x["format"]), x["test"], fmt(x.get("rows_per_s")),
+                             fmt(x.get("usd_per_1b_rows"), 2)])
+            rows.append([r, "ratios", "CH NDJSON / CH Parquet %s; OS-OPT / CH NDJSON %s" % (
+                fmt(cmp_.get("ch_ndjson_over_ch_parquet"), 2), fmt(cmp_.get("os_over_ch_ndjson"), 2)), "", "", ""])
+            for t, v in (res.get("targets") or {}).items():
+                steps.append([r, t, v.get("rows"), fmt(v.get("rows_per_s")), fmt(v.get("doc_bytes", 0) / 1e6 /
+                              v["seconds"] if v.get("seconds") else None), v.get("errors"),
+                              status_span("pass" if (res.get("identity") or {}).get(t) else "fail")])
+        if rows:
+            self.add("ingest-same", "Same-format bulk ingest (TC-ING-02, not scored)",
+                     '<p class="note">CH loads the NDJSON documents OS-OPT receives in TC-ING-01, one JSONEachRow '
+                     'insert per <code>_bulk</code> body at OS-OPT\'s loader setting, into a scratch database that '
+                     'is checked (G-03) and dropped (D-119).</p>'
+                     + table(["round", "system", "format", "test", "rows/s", "$ per 1B rows"], rows)
+                     + table(["round", "target", "rows", "rows/s", "document MB/s", "errors", "G-03"], steps))
+
     def ingest_storage(self):
         m = self.m
         rows, bars, scored_rates = [], [], {s: [] for s in SYS}
@@ -529,6 +555,14 @@ class Report:
                          100 * worst["os"], 100 * worst["ch"])
                      + table(["rule", "checks"], [[k, v] for k, v in sorted(used.items())])
                      + table(["round", "query", "outcome", "literal sets", "G-13", "reason"], rows))
+        ev = getattr(self, "ev", None)
+        if ev:
+            from . import evidence
+            self.add("answer-evidence", "Answer validation per query (D-121)", evidence.table_html(
+                evidence.per_query(ev), evidence.agreement(ev), escape))
+        elif getattr(self, "ev_error", None):
+            self.add("answer-evidence", "Answer validation per query (D-121)", '<p class="note">Not built: %s</p>'
+                     % escape(self.ev_error))
         cap = []
         for r in m.rounds("TC-CAP-01"):
             for x in (m.result("TC-CAP-01", "both", r) or {}).get("rows", []):
@@ -866,6 +900,12 @@ class Report:
                 texts += ("<p class=\"note\">CH results of this run: %s. The predicate that ran: <code>%s</code>.</p>"
                           % (escape(lab), escape(chlayout.previous_predicate(q) or "")))
             warm = self.data.get("warm", {}).get(q, {})
+            if getattr(self, "ev", None):
+                if getattr(self, "ev_html", None) is None:
+                    from . import evidence
+                    self.ev_html = evidence.query_htmls(self.cat.ids(), self.cat, self.ev, self.ev_agree)[0]
+                if self.ev_html.get(q):
+                    texts += "<h4>Answer evidence (TC-VAL-01, TC-VAL-02)</h4>" + self.ev_html[q]
             self.panels.append(
                 '<section class="qp" id="q-%s"><a class="close" href="#queries">close &#x2715;</a><h3>%s: %s</h3><dl>'
                 '<dt>Categories</dt><dd>%s</dd><dt>Intent</dt><dd>%s</dd><dt>Window</dt><dd>%s, ending at a rotated offset '
@@ -966,7 +1006,7 @@ class Report:
 
     def render(self) -> str:
         import re
-        from . import explain, panel
+        from . import evidence, explain, panel
         from .. import catalog
         panels = "".join(self.panels)
         # the same explanations as the merged report (texts only), opened in the same side panel; this run's own
@@ -993,7 +1033,7 @@ class Report:
                 'vs open-source ClickHouse: observability benchmark</h1><div class="sub">Run %s, built from the run '
                 'directory by obench report</div></header>%s<div class="layout"><nav class="toc">%s</nav><main>%s'
                 '<div class="qpanels">%s</div></main></div>%s%s</body></html>' % (
-                    escape(self.m.id), CSS + explain.CSS + panel.CSS, "synthetic" if self.m.synthetic else "",
+                    escape(self.m.id), CSS + explain.CSS + panel.CSS + evidence.CSS, "synthetic" if self.m.synthetic else "",
                     panel.top_bar("Run " + self.m.id, howto=False), escape(self.m.id), banner, toc, body, panels,
                     panel.PANEL, panel.script()))
 
@@ -1016,11 +1056,18 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
     m = RunModel(run_path, recorded_gates=recorded_gates)
     known = _known_accounts(m, known_accounts)
     r = Report(m)
+    from . import evidence
+    try:
+        r.ev = evidence.load_run(m.path, m.cat) if m.cat else []
+    except Exception as e:  # noqa: BLE001  the report builds without the evidence; the reason is shown
+        r.ev, r.ev_error = [], "%s: %s" % (type(e).__name__, e)
+    r.ev_agree = evidence.agreement(r.ev)
     r.serial()
     r.first_cold()
     r.sweeps()
     r.dash_alerts()
     r.ingest_storage()
+    r.ingest_same()
     r.fresh_mix()
     r.window_iso_soak_lim_scl()
     r.throughput()
@@ -1039,6 +1086,8 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
     html = scrub_str(r.render(), known)
     summary = scrub_str("\n".join(r.summary_lines) + "\n", known)
     p = os.path.join(out, "index.html")
+    if r.ev:
+        evidence.write_json(out, r.ev, known)
     for name, body in (("index.html", html), ("summary.md", summary)):
         tmp = os.path.join(out, name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
