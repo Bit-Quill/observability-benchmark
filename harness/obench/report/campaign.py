@@ -28,7 +28,7 @@ from html import escape
 
 from .. import stats
 from . import categories as CATS
-from . import chlayout, charts, panel, viz
+from . import chlayout, charts, concise, panel, viz
 from .campaign_tests import QLAYOUT_NOTE, _qkey
 from .html import CSS, table
 
@@ -221,8 +221,13 @@ def merge(runs: list, also: list = ()) -> dict:
     qids = sorted({q for r in runs for q in r["per_query"]})
     for q in qids:
         v = [(r["per_query"].get(q) or {}).get("ratio") for r in runs]
+        # D-122: each system's pooled hot median per round (ms) and the round's tie-rule reading, for the concise view
+        ms = {s: [(r["per_query"].get(q) or {}).get(s + "_median") for r in runs] for s in ("os", "ch")}
         out["queries"][q] = {"geomean": _geo(v), "spread": _spread(v), "per_stack": v,
-                             "n": sum(1 for x in v if x), "common": q in common}
+                             "n": sum(1 for x in v if x), "common": q in common,
+                             "os_ms": _geo(ms["os"]), "ch_ms": _geo(ms["ch"]), "per_stack_os_ms": ms["os"],
+                             "per_stack_ch_ms": ms["ch"],
+                             "readings": [(r["per_query"].get(q) or {}).get("reading") for r in runs]}
     for s in ("os", "ch"):
         v = [(r["ingest"].get(s) or {}).get("rows_per_s") for r in runs]
         out["ingest"][s] = {"mean": (sum(x for x in v if x) / len([x for x in v if x])) if any(v) else None,
@@ -441,6 +446,60 @@ def _unit_result(path: str, unit: str):
         return None, att.get("status")
     with open(rp) as f:
         return json.load(f), att.get("status")
+
+
+def ingest_same_rows(paths: list) -> list:
+    """TC-ING-02 (D-119): one row per run and round with the three same-round ingest rates (OS-OPT NDJSON, CH NDJSON,
+    CH Parquet), their cost per billion rows and the two ratios. A unit in a later path (a rerun) replaces the
+    earlier one of the same round."""
+    found = {}
+    for path in paths:
+        if not path or not os.path.isdir(path):
+            continue
+        rid = os.path.basename(path.rstrip("/"))
+        for u in sorted(d for d in os.listdir(path) if os.path.isfile(os.path.join(path, d, "manifest.json"))):
+            if not (u.startswith("r") and u.endswith("-TC-ING-02-ch")):
+                continue
+            res, st = _unit_result(path, u)
+            if res is not None:
+                found[u.split("-")[0]] = (rid, st, res)
+    out = []
+    for rnd, (rid, st, res) in sorted(found.items()):
+        cmp_ = res.get("comparison") or {}
+        by = {r["row"]: r for r in cmp_.get("rows") or []}
+        out.append({"run": rid, "round": rnd[1:], "status": st, "conc": res.get("conc"),
+                    "bulk_mb": res.get("bulk_mb"), "body_source": res.get("body_source"),
+                    "identity": all((res.get("identity") or {}).values()) and bool(res.get("identity")),
+                    "client_cpu": ((res.get("window") or {}).get("client_cpu_max_avg_pct")),
+                    "rows": by, "ch_ndjson_over_ch_parquet": cmp_.get("ch_ndjson_over_ch_parquet"),
+                    "os_over_ch_ndjson": cmp_.get("os_over_ch_ndjson"), "steps": res.get("steps") or []})
+    return out
+
+
+def ingest_same_html(rows: list) -> str:
+    head = ["run", "round", "OS-OPT NDJSON rows/s", "CH NDJSON rows/s", "CH Parquet rows/s",
+            "CH NDJSON / CH Parquet", "OS-OPT / CH NDJSON", "$ per 1B rows (OS-OPT, CH NDJSON, CH Parquet)",
+            "CH NDJSON setting", "client CPU max avg %", "G-03"]
+    body = []
+    for r in rows:
+        b = r["rows"]
+        body.append([escape(r["run"]), r["round"], _n0((b.get("os_ndjson") or {}).get("rows_per_s")),
+                     _n0((b.get("ch_ndjson") or {}).get("rows_per_s")), _n0((b.get("ch_parquet") or {}).get("rows_per_s")),
+                     _f(r["ch_ndjson_over_ch_parquet"]), _f(r["os_over_ch_ndjson"]),
+                     ", ".join(_f((b.get(k) or {}).get("usd_per_1b_rows")) for k in ("os_ndjson", "ch_ndjson", "ch_parquet")),
+                     escape("%s in flight, %s MB bodies, %s" % (r["conc"], r["bulk_mb"], r["body_source"])),
+                     _f(r["client_cpu"], 1), "pass" if r["identity"] else "fail"])
+    note = ('<p class="note">P2, optional, not scored (D-119). TC-ING-01 loads each system on its own bulk path '
+            '(OS-OPT NDJSON <code>_bulk</code>, CH Parquet). TC-ING-02 loads CH from the same NDJSON documents OS-OPT '
+            'receives, one <code>FORMAT JSONEachRow</code> insert per <code>_bulk</code> body, at OS-OPT\'s loader '
+            'setting, into a scratch database checked against the manifest and dropped. CH NDJSON / CH Parquet is '
+            'the effect of the input format on CH; OS-OPT / CH NDJSON compares the engines at the same format '
+            '(below 1: CH loads faster). The OS-OPT and CH Parquet rates are the same round\'s TC-ING-01.</p>')
+    steps = [[escape(r["run"]), r["round"], s["conc"], _n0(s.get("rows_per_s")), _f(s.get("mb_per_s"), 1),
+              _f(s.get("client_cpu_max_avg_pct"), 1), s.get("errors")] for r in rows for s in r["steps"]]
+    return note + table(head, body) + (("<h3>CH NDJSON at other inserts in flight (steady window)</h3>" + table(
+        ["run", "round", "inserts in flight", "rows/s", "MB/s", "client CPU max avg %", "errors"], steps))
+        if steps else "")
 
 
 def throughput_rows(post_paths: list, rederived: dict | None = None) -> list:
@@ -761,6 +820,9 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                  + '<div class="sortable">' + table(["query", "OS-OPT/CH geomean", "between-round spread", "rounds",
                                                      "per round"], qrows) + "</div>" + extra_round_html(er)))
     secs += ct["head"]
+    ing2 = ingest_same_rows(list(run_paths) + list(post_paths or []))
+    if ing2:
+        secs.append(("ingest-same", "Same-format bulk ingest (TC-ING-02, not scored)", ingest_same_html(ing2)))
     if tput:
         secs.append(("throughput", "Throughput: TC-CON-04 knee, hold and peak (D-80 reruns)",
                      ('<p class="note">Rerun on each round\'s loaded data with the knee target below; the round\'s '
@@ -845,7 +907,8 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
             '<header class="top" id="top"><h1>Campaign report: %s</h1><div class="sub">%d scored rounds, one stack '
             'each; OS-OPT (Amazon OpenSearch Service, Optimized engine) vs CH (open-source ClickHouse)</div></header>'
             '<div class="layout"><nav class="toc" aria-label="Contents">%s</nav><main>%s</main></div>%s%s</body>'
-            '</html>' % (escape(name), CSS + charts.CSS + explain.CSS + panel.CSS + evidence.CSS, panel.top_bar(name), title_html,
+            '</html>' % (escape(name), CSS + charts.CSS + explain.CSS + panel.CSS + evidence.CSS,
+                          panel.top_bar(name, views=("full", {"concise": concise.FILE, "full": concise.FULL})), title_html,
                          len(runs), panel.toc(toc_groups(secs, ct)), body, panel.PANEL, panel.script()))
     os.makedirs(out_dir, exist_ok=True)
     p = os.path.join(out_dir, "index.html")
@@ -853,6 +916,8 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
         f.write(html)
     with open(os.path.join(out_dir, "campaign-report.json"), "w") as f:
         f.write(txt)
+    # D-122: the concise view beside it (test summary, latency per query, table definitions, query set)
+    concise.write(json.loads(txt), out_dir, name, REPO_ROOT, wa=ex.wa, full_html=html)
     return p
 
 

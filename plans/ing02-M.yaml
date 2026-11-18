@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# TC-ING-02 (D-119), P2, optional, not scored: ClickHouse loads the same NDJSON documents OS-OPT receives in TC-ING-01
+# (each `_bulk` body, action lines removed, as one `INSERT ... FORMAT JSONEachRow`), at OS-OPT's frozen loader setting,
+# into a scratch database that is checked (G-03) and dropped. Run as a post-plan on a finished round's stack and load
+# (`obench run --plan plans/ing02-M.yaml --round-index N --reuse-load --results-from <round run>`): the OS-OPT NDJSON
+# and ClickHouse Parquet rows of the reading are that round's TC-ING-01 results. Nothing in the round's data changes.
+schema: obench-plan/1
+extends: p0-M.yaml
+name: ing02-M
+keep_tests: []
+tests:
+  - {id: TC-ING-02, title: Bulk ingest, same NDJSON on both systems, type: ingest_ndjson, phase: measure,
+     systems: [ch], optional: true,
+     # extra_conc: optional second reading, time-boxed steps (ramp_s + step_s each) at other inserts in flight
+     params: {targets: [logs, spans], extra_conc: [], ramp_s: 120, step_s: 600}}

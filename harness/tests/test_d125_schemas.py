@@ -380,7 +380,9 @@ def test_sections_survive_the_publish_filter_unchanged(tmp_path):
     pytest.importorskip("pyarrow")
     from obench.mc import publish
     h = _section_html(tmp_path)
-    assert publish.denied(h) == []
+    # the publishers refuse a report for any denylist hit except a 64-hex value, which redact_report keeps when the
+    # text names it a hash (the ClickStack source files' "sha256 of the source file:" header) and replaces otherwise
+    assert all(x == "64-hex id" for x in publish.denied(h))
     assert publish.Publisher.redact_report(publish.Publisher, h) == h
     for name in ("otel_logs.sql", "obench-spans-index.json"):
         sha = schemas.file_hashes(REPO_ROOT)["clickhouse/" + name if name.endswith(".sql") else "opensearch/" + name]
