@@ -46,7 +46,7 @@ frozen:
     evidence: headline-v1 sweep-pb, frozen 2026-11-07T20:57:56Z
     os: {conc: 144, bulk_mb: 10, prebuilt: true, step: os-c144-b10-pb}
 
-# M stacks are kept after their round (teardown: false), loaded, for later tests on the same data; tear them
+# M stacks are kept after their round (teardown: false, D-118), loaded, for later tests on the same data; tear them
 # down with deploy/down.sh when done
 # estimate_h: tier S rounds from the full-s-v1 P0 unit durations, tier M from full-m-v1's, plus deploy and teardown
 jobs:
