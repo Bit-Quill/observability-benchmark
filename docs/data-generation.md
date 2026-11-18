@@ -395,5 +395,5 @@ fails unless every resource is verified gone; it ends with `DATASETS=ok` when ea
 the script starts from the committed seed tables instead of a stored capture, and the second argument (the bucket of
 the stored captures) is unused: pass `-`. `--tiers "XS S"` (the script's default) builds only those tiers (enough for smoke-v1 and quick
 campaigns; on a `c7g.2xlarge` builder both generate in under a minute) plus the G-15 sample; with M the builder is an
-`r8g.32xlarge` with 800 GB (tier M needs a 64+ vCPU host and about 140 GB of disk) and M's pre-built bulk bodies are
+`r8g.48xlarge` with 800 GB (tier M needs a 64+ vCPU host and about 140 GB of disk) and M's pre-built bulk bodies are
 built too (`--no-prebuilt` skips them).
