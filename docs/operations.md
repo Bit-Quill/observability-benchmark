@@ -117,14 +117,18 @@ Control under the campaign. Every report says "QUICK MODE: functional check, not
 results. When the job shows `done` (its stacks are torn down and verified), run `./deploy/down.sh --profile P
 --campaign-id <id>`.
 
-**P0 campaign in two placements (D-115).** `campaigns/p0-sm-v1.yaml` runs the P0 tests (plans/p0-S.yaml,
-plans/p0-M.yaml) three rounds per tier on `headline-v2` stacks, one stack at a time in each of two AZ IDs. Create one
-network per placement, then pass both subnets to `up`; `campaigns/p0-quick.yaml` checks both placements first:
+**P0 campaign in two placements (D-115, D-126).** `campaigns/p0-s-v2.yaml` (tier S, 100M rows per signal) and
+`campaigns/p0-m-v2.yaml` (tier M, 1B) each run the P0 tests three rounds on `headline-v2` stacks in two AZ IDs,
+then the ClickStack addendum (D-124) on each round's kept stack. They share nothing: launch either alone, each under
+its own campaign id, and each builds its own merged report. The S spec needs tier S built first (D-123:
+`tools/regen/build-datasets.sh`, then its printed pin pasted into the spec); the M spec reuses the existing tier M
+data. Create one network per placement, then pass both subnets to `up`; `campaigns/p0-quick.yaml` checks both
+placements first:
 
 ```
 ./deploy/placement-net.sh up --profile P --name <id>a --az-id usw2-az2 --cidr 10.81.0.0/16   # PLACEMENT_SUBNET=usw2-az2=<subnet>
 ./deploy/placement-net.sh up --profile P --name <id>b --az-id usw2-az1 --cidr 10.82.0.0/16
-./deploy/up.sh --profile P --campaign-id <id> --spec campaigns/p0-sm-v1.yaml --ssh-cidr <your /32> \
+./deploy/up.sh --profile P --campaign-id <id> --spec campaigns/p0-s-v2.yaml --ssh-cidr <your /32> \
     --dataset-root s3://<bucket>/ --subnet <usw2-az2 subnet> \
     --placement-subnet usw2-az2=<subnet> --placement-subnet usw2-az1=<subnet>
 ```
@@ -168,8 +172,10 @@ On the archived M-core rounds TC-VAL-02 (D-81) ran by hand on each kept stack af
 `plans/m-core-q.yaml` now runs it right after TC-VAL-01 (D-98).
 
 **Addenda (D-124).** A job of kind `addendum` runs a second plan on the kept, loaded stack of a finished job: no
-deploy, no load, no teardown. `campaigns/p0-sm-v1.yaml` has one per kept stack (`s2-r1-cs` ... after `s2-r1` ...,
-plan `plans/clickstack-S.yaml`; `m-r1-cs` ... with `params.run_signal: cs-m-go`).
+deploy, no load, no teardown. `campaigns/p0-s-v2.yaml` and `p0-m-v2.yaml` have one per round (`s-r1-cs` after `s-r1` ...,
+`m-r1-cs` after `m-r1` ...) that starts as soon as its round is done; `campaigns/p0-sm-v1.yaml` has one per kept
+stack (`s2-r1-cs` ... after `s2-r1` ..., plan `plans/clickstack-S.yaml`; `m-r1-cs` ... with
+`params.run_signal: cs-m-go`).
 
 | Key | Effect |
 |---|---|
