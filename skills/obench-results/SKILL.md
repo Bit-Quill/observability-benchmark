@@ -66,7 +66,8 @@ Read the saved cause before rebuilding. The report reads `requests.parquet` for 
 run folder whole. The publisher lists an uploaded report within a few minutes. Build it from the same code tree that
 wrote the run when report options changed since (a merged report fails with `unrecognized arguments` otherwise).
 
-**Merged report across rounds.** The engine builds it itself once every job has ended (D-113,
+**Merged report across rounds.** The engine builds it itself once every job has ended (D-113; a campaign of several
+tiers gets one report per tier, `<campaign>-<tier>`, as soon as that tier's jobs end, D-117,
 `docs/operations.md` 6.2): Mission Control lists it as the campaign's merged report, served from
 `$H/www/reports/<campaign>/` (`<campaign>-partial` when a job did not end done or a run has failed units). Check
 its outcome (also in `campaign_report` of `$H/state/campaign-state.json`) before reading it:
@@ -95,6 +96,11 @@ every round kept (D-114); the reproduction round (P4) is shown apart against the
 stay labelled and only current attempts are scored. Quick mode merges one report per tier by itself.
 
 ## 5. Tear down and verify
+
+Jobs with `teardown: false` keep their stacks after the round, loaded (D-118): the engine warns about them every
+12 h. `deploy/down.sh` removes the controller, the data bucket and every stack of the deployment, kept stacks
+included, so run it only when the kept stacks are no longer wanted.
+
 
 Renew the profile's credentials first: a describe call that fails is counted as unknown, not gone.
 

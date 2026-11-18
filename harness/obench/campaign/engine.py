@@ -25,6 +25,7 @@ that is available with an automated date inside the job window halts that job's 
 """
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 import re
@@ -37,7 +38,7 @@ from pathlib import Path
 
 from .spec import STACK_KINDS, load_bindings, load_spec
 
-STACK_VCPU = {"headline": 112, "smoke": 28, "dev": 8}     # EC2 vCPU per stack: CH hosts + 2 clients (OS-OPT is managed)
+STACK_VCPU = {"headline": 112, "headline-v2": 112, "smoke": 28, "dev": 8}     # EC2 vCPU per stack: CH hosts + 2 clients (OS-OPT is managed)
 RESTARTABLE = ("round", "tuned_round", "repro", "tune")
 # phases in which a held job is still stepped: something of it is in flight (a conductor run, an archive, a teardown)
 HOLD_PASSES = ("running", "trials", "archiving", "tearing_down", "teardown_unverified", "aborting", "deploying",
@@ -161,6 +162,25 @@ class Engine:
 
     def stack_bind(self, logical: str) -> dict:
         return self.bind["stacks"][logical]
+
+    def stack_az(self, run: str) -> str | None:
+        """The AZ ID a stack must be in: its binding's `az_id` (the spec's `placements`, D-115), else `pins.az_id`."""
+        for sb in self.bind["stacks"].values():
+            if sb.get("run_id") == run and sb.get("az_id"):
+                return sb["az_id"]
+        return (self.spec.doc.get("pins") or {}).get("az_id")
+
+    def stack_subnet(self, acct_key: str, run: str) -> str:
+        """The subnet a stack deploys into: the account's subnet of the stack's AZ ID (`subnets`, D-115), else the
+        account's one `subnet`. An account with `subnets` and none for the AZ ID is a bindings error."""
+        a = self.acct(acct_key)
+        subs = a.get("subnets") or {}
+        if not subs:
+            return a["subnet"]
+        az = self.stack_az(run)
+        if az not in subs:
+            raise ValueError("bindings: account %s has no subnet for AZ ID %s (stack %s)" % (acct_key, az, run))
+        return subs[az]
 
     def stack_env_path(self, run: str) -> Path:
         return self.home / "stacks" / run / "env.json"
@@ -295,7 +315,8 @@ class Engine:
         return self._az_cache[acct_key]
 
     def guards(self, acct_key: str, env: dict, window_end: float | None) -> dict:
-        exp = self.spec.doc.get("pins") or {}
+        exp = dict(self.spec.doc.get("pins") or {})
+        exp["az_id"] = self.stack_az(env.get("run_id")) or exp.get("az_id")   # D-115: the stack's own placement
         aws = self.aws(acct_key)
         problems, warn = [], []
         # failed describe calls raise (AwsUnknown) instead of reading as "no instances": a guard never decides on an
@@ -431,6 +452,10 @@ class Engine:
             except Exception as e:  # noqa: BLE001  the report never stops the engine or a job
                 self.log("campaign report: %s: %s" % (type(e).__name__, e))
             try:
+                self.remind_kept_stacks()
+            except Exception as e:  # noqa: BLE001  a reminder never stops the engine
+                self.log("kept stacks: %s: %s" % (type(e).__name__, e))
+            try:
                 from .status import build as build_status
                 build_status(self)
             except Exception as e:  # noqa: BLE001  the status page is for people; never stops the engine
@@ -451,6 +476,33 @@ class Engine:
                 self.save(upload=True)
                 return
             time.sleep(max(5.0, poll_s - (now() - t0)))
+
+    KEPT_REMIND_S = 12 * 3600
+
+    def remind_kept_stacks(self) -> None:
+        """D-118: a job with `teardown: false` ends done with its stack up and costing. While the engine runs, each
+        such stack gets a `stack_kept` warning every `kept_stack_remind_h` hours (binding, default 12) naming its
+        TTL, so a kept stack is never forgotten; `deploy/down.sh` (or `obench.env teardown`) ends it."""
+        every = float(self.bind.get("kept_stack_remind_h") or self.KEPT_REMIND_S / 3600) * 3600
+        for j in self.spec.jobs:
+            js = self.state["jobs"].get(j.id) or {}
+            run = js.get("run")
+            if j.teardown or js.get("phase") != "done" or not run or (self.state["stacks"].get(run) or {}).get("down"):
+                continue
+            last = js.get("kept_reminded")
+            if last and now() - parse_iso(last) < every:
+                continue
+            first = not last
+            js["kept_reminded"] = iso()
+            if first:
+                continue                     # job_finished already said "stack kept"; remind from the next period
+            ttl = ""
+            try:
+                ttl = json.loads(self.stack_env_path(run).read_text()).get("ttl") or ""
+            except (OSError, ValueError):
+                pass
+            self.event(j.id, "stack_kept", "%s kept after %s (teardown: false), still up%s; deploy/down.sh ends it" % (
+                run, j.id, ", TTL %s" % ttl if ttl else ""), "warn")
 
     def finished(self) -> bool:
         """Every job is finished, so the engine may exit. A halted job is not finished: its documented recoveries
@@ -910,7 +962,7 @@ class Engine:
         return ("%s -m obench.env deploy --topology %s --run-id %s --env %s %s --bucket %s --data-bucket %s "
                 "--subnet %s %s --ttl %s --key-dir %s %s&& %s -m obench.env wait --env %s %s" % (
                     self.py(), self.spec.doc.get("topology", "headline"), run, env_p, prof, a["bucket"],
-                    a["data_bucket"], a["subnet"], cidrs, ttl, self.bind["key_dir"], chv, self.py(), env_p, prof))
+                    a["data_bucket"], self.stack_subnet(acct_key, run), cidrs, ttl, self.bind["key_dir"], chv, self.py(), env_p, prof))
 
     def teardown_cmd(self, acct_key, env_p, run) -> str:
         a = self.acct(acct_key)
@@ -1196,19 +1248,70 @@ class Engine:
             js["unreachable"] = 0
 
     def datasets_ready(self, job, js) -> bool:
-        """Every tier of the spec has `_READY` in the job's data bucket, and the samples are there."""
+        """Every tier of the spec has its ready marker in the job's data bucket, and the samples are there. The marker
+        is `dataset.ready_marker` (default `_READY`). `_READY` also satisfies `_VERIFIED`: campaign.dscopy writes
+        `_READY` after the same per-file manifest check that `--no-ready` marks with `_VERIFIED`, so a spec that names
+        `_VERIFIED` (a dataset bucket filled by tools/regen) accepts a tier `up` copied into the campaign's bucket."""
         a = self.acct(js["account"])
+        marker = self.spec.doc["dataset"].get("ready_marker", "_READY")
+        accept = [marker] + (["_READY"] if marker == "_VERIFIED" else [])
         missing = []
         for t, pfx in self.spec.doc["dataset"]["tiers"].items():
-            r = self.aws(js["account"]).exists("s3api", "head-object", "--bucket", a["data_bucket"], "--key",
-                                               pfx.rstrip("/") + "/" + self.spec.doc["dataset"].get(
-                                                   "ready_marker", "_READY"))
-            if not r:
+            if not any(self.aws(js["account"]).exists("s3api", "head-object", "--bucket", a["data_bucket"], "--key",
+                                                      pfx.rstrip("/") + "/" + m) for m in accept):
                 missing.append(t)
         if missing:
-            js["note"] = "waiting for dataset %s in %s (_READY)" % (",".join(missing), a["data_bucket"])
-            return False
+            js["note"] = "waiting for dataset %s in %s (%s)" % (",".join(missing), a["data_bucket"], " or ".join(accept))
+            return self.data_wait(job, js)
+        bad = self.prebuilt_problems(job, js)
+        if bad:
+            js["note"] = "waiting for pre-built OS-OPT bodies: " + "; ".join(bad)
+            return self.data_wait(job, js)
+        js.pop("data_wait_since", None)
+        js.pop("data_wait_alerted", None)
         return self.samples_ready(job, js)
+
+    DATA_WAIT_ALERT_S = 900
+
+    def data_wait(self, job, js) -> bool:
+        """D-118: a job that waits for its data (its stack may already be up and costing) alerts once after
+        DATA_WAIT_ALERT_S, with the note naming what is missing. Returns False (not ready)."""
+        t0 = js.setdefault("data_wait_since", iso())
+        if not js.get("data_wait_alerted") and now() - parse_iso(t0) >= self.DATA_WAIT_ALERT_S:
+            js["data_wait_alerted"] = iso()
+            self.event(job.id, "data_wait", "%s waiting for data for %d min: %s" % (
+                js.get("run"), self.DATA_WAIT_ALERT_S // 60, js.get("note")), "alert")
+        return False
+
+    def prebuilt_problems(self, job, js) -> list:
+        """D-118: every `dataset.prebuilt` set of the job's tiers is in the job's data bucket: its ready marker
+        (`_READY`, or `_VERIFIED` from tools/regen) and a manifest whose full-object SHA-256 (the checksum
+        campaign.dscopy asks S3 for) equals the spec's pin. A loader that starts without them fails at G-03 after
+        the stack was deployed and the other system loaded."""
+        a = self.acct(js["account"])
+        want = set(job.params.get("tiers") or (self.spec.doc["dataset"].get("tiers") or {}).keys())
+        out = []
+        for tier, pb in sorted((self.spec.doc["dataset"].get("prebuilt") or {}).items()):
+            if tier not in want:
+                continue
+            pfx = pb["prefix"].rstrip("/") + "/"
+            aws = self.aws(js["account"])
+            if not any(aws.exists("s3api", "head-object", "--bucket", a["data_bucket"], "--key", pfx + m) is not None
+                       for m in ("_READY", "_VERIFIED")):
+                out.append("%s: no ready marker under %s" % (tier, pfx))
+                continue
+            h = aws.exists("s3api", "head-object", "--bucket", a["data_bucket"], "--key", pfx + "manifest.json",
+                           "--checksum-mode", "ENABLED")
+            if h is None:
+                out.append("%s: no %smanifest.json" % (tier, pfx))
+                continue
+            got = h.get("ChecksumSHA256") if isinstance(h, dict) else None
+            if got and pb.get("manifest_sha256"):
+                hexd = base64.b64decode(got).hex()
+                if hexd != pb["manifest_sha256"]:
+                    out.append("%s: manifest sha256 %s... is not the pin %s..." % (
+                        tier, hexd[:12], pb["manifest_sha256"][:12]))
+        return out
 
     # ------------------------------------------------------------------ samples in each stack's account
     def sample_source(self) -> str:
@@ -1369,9 +1472,11 @@ class Engine:
         js["code_files"] = n
         ds = self.spec.doc["dataset"]
         a = self.acct(js["account"])
-        tiers = " ".join("--tier %s=%s" % (t, p) for t, p in ds["tiers"].items())
+        # `params.tiers` of a job limits the tiers installed on its clients (a tier S round needs no tier M copy)
+        want = set(job.params.get("tiers") or ds["tiers"])
+        tiers = " ".join("--tier %s=%s" % (t, p) for t, p in ds["tiers"].items() if t in want)
         cli_b = env["clients"][1]["private_dns"] if len(env["clients"]) > 1 else ""
-        pins = dict(ds.get("pins") or {ds["tier"]: ds["manifest_sha256"]})
+        pins = {t: v for t, v in dict(ds.get("pins") or {ds["tier"]: ds["manifest_sha256"]}).items() if t in want}
         script = PREP_SCRIPT.format(run=env["run_id"], bucket=a["bucket"], tiers=tiers, hash=h,
                                     pins=" ".join("%s=%s" % kv for kv in sorted(pins.items())), cli_b=cli_b,
                                     tb=tb.name)

@@ -136,6 +136,21 @@ for c in ("u200", "u50"):
 print(json.dumps(out, indent=1))
 P
 aws s3 cp --only-show-errors --sse AES256 $R/regen-summary.json s3://$B/datasets/v3/regen-summary.json || fail summary
+# D-118: the spec lines these datasets need (a campaign spec keeps the previous pins until they are pasted)
+$PY - $R/regen-summary.json > $R/spec-pins.yaml <<'P'
+import json, sys
+s = json.load(open(sys.argv[1]))
+print("# paste under `dataset:` of the campaign spec")
+print("  pins:")
+for t, d in s["datasets"].items():
+    if t in ("XS", "S", "M"):
+        print("    %s: %s" % (t, d["manifest_sha256"]))
+if s.get("prebuilt_M"):
+    print("  prebuilt:")
+    print("    M: {prefix: datasets/v3/M/42/os-bulk, manifest_sha256: %s}" % s["prebuilt_M"]["manifest_sha256"])
+P
+cat $R/spec-pins.yaml
+aws s3 cp --only-show-errors --sse AES256 $R/spec-pins.yaml s3://$B/datasets/v3/spec-pins.yaml || fail spec-pins
 echo "done $(date -u +%FT%TZ)"
 echo EXIT=0 > $D
 } >> $L 2>&1

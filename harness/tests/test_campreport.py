@@ -275,3 +275,42 @@ def test_reads_only_filters_keep_the_query_logs_the_readings_use():
     drop = ["r1-TC-SER-01-ch/a1/olproc/out-1-1.json.parquet", "r1-TC-CON-01-ch/a1/telemetry/ch_query_log_ip-1.parquet",
             "r1-TC-SER-01-ch/a1/telemetry/ch_metric_log_ip-1.parquet", "prebuilt/x.ndjson"]
     assert all(cr.selected(k, f) for k in keep) and not any(cr.selected(k, f) for k in drop)
+
+
+def _two_tiers(ceng):
+    """t0-r1/t0-r2 are tier S rounds, t0-r3 and repro tier M (D-117: one merged report per tier)."""
+    for j in ceng.spec.jobs:
+        j.params = {"tiers": ["S", "XS"] if j.id in ("t0-r1", "t0-r2") else ["M", "XS"]}
+
+
+def test_each_tier_gets_its_own_report_as_soon_as_its_jobs_end(ceng):
+    _two_tiers(ceng)
+    assert cr.groups(ceng) == ["S", "M"]
+    _end(ceng, "t0-r1")
+    _end(ceng, "t0-r2")
+    ceng.state["jobs"]["t0-r3"]["phase"] = "running"
+    cr.poll(ceng)
+    rp = ceng.state["campaign_reports"]["S"]
+    assert rp["state"] == "building" and rp["dir"] == "full-s-v1-S" and rp["group"] == "S"
+    assert rp["why"] == "every job of tier S has ended" and "campaign_report" not in ceng.state
+    task = json.loads(Path(rp["work"], "task.json").read_text())
+    assert [x["run"] for x in task["runs"]["rounds"]] == ["cs1-t0-r1", "cs2-t0-r2"] and task["name"] == "full-s-v1-S"
+    assert task["runs"]["repro"] is None
+    assert ceng.finished() is False
+    rp["state"] = "ready"
+    cr.poll(ceng)
+    assert len(ceng.launched) == 1                        # tier M has not ended
+    _end(ceng, "t0-r3")
+    _end(ceng, "repro")
+    cr.poll(ceng)
+    m = ceng.state["campaign_reports"]["M"]
+    assert m["dir"] == "full-s-v1-M" and m["state"] == "building" and len(ceng.launched) == 2
+    task = json.loads(Path(m["work"], "task.json").read_text())
+    assert [x["run"] for x in task["runs"]["rounds"]] == ["cs3-t0-r3"] and task["runs"]["repro"]["run"] == "cr-repro"
+
+
+def test_one_tier_campaign_keeps_one_report(ceng):
+    assert cr.groups(ceng) == [None]
+    _end_all(ceng)
+    cr.poll(ceng)
+    assert ceng.state["campaign_report"]["dir"] == "full-s-v1" and "campaign_reports" not in ceng.state

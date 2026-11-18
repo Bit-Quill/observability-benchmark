@@ -706,6 +706,9 @@ class Report:
                 ["datasets", escape(json.dumps(lock.get("datasets") or {}))],
                 ["region", escape(str(m.env.get("region", "")))], ["run state", escape(str(m.state.get("state")))]]
         self.add("env", "Environment and versions", table(["", ""], rows))
+        from . import envinfo
+        from .. import catalog
+        self.add("systems", "Systems, hardware and data", envinfo.run_section(m.path, catalog.REPO_ROOT))
         if prices:
             cr = []
             for s in SYS:
