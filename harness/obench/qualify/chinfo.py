@@ -30,6 +30,11 @@ SYSTEM_DBS = ("system", "INFORMATION_SCHEMA", "information_schema")
 # session settings the capture's own HTTP request sets (obench.backends.chhttp.ChHttp.query): not server
 # configuration; listed, and marked as such
 REQUEST_SETTINGS = ("default_format", "output_format_json_quote_64bit_integers", "database")
+# server settings ClickHouse computes at start-up from the host (max_server_memory_usage = RAM x
+# max_server_memory_usage_to_ram_ratio): they differ by a fraction of a percent between nodes of one instance type
+# and are not configuration; shown per node, left out of the identity check
+HOST_DERIVED = ("max_server_memory_usage",)
+SETTING_KEYS = ("settings_changed", "merge_tree_settings_changed", "server_settings_changed")
 _NOT_SYS = "database NOT IN (%s)" % ", ".join("'%s'" % d for d in SYSTEM_DBS)
 # optional columns, read only where the server has them
 OPTIONAL = {"settings": ("tier",), "merge_tree_settings": ("tier",), "server_settings": ("tier",),
@@ -89,6 +94,26 @@ def _settings(cols_rows):
 def _sig(t: dict) -> str:
     return json.dumps({k: t.get(k) for k in ("create", "engine", "partition_key", "sorting_key", "primary_key",
                                              "columns", "indices")}, sort_keys=True)
+
+
+def configured(rows) -> list:
+    """Changed-setting rows without the host-derived ones."""
+    return [r for r in rows or [] if r.get("name") not in HOST_DERIVED]
+
+
+def settings_same(nodes) -> bool:
+    return len({json.dumps([configured(n.get(k)) for k in SETTING_KEYS], sort_keys=True) for n in nodes}) <= 1
+
+
+def host_derived(nodes) -> dict:
+    """{setting: [value per node]} of the host-derived settings."""
+    out = {}
+    for n in nodes:
+        for k in SETTING_KEYS:
+            for r in n.get(k) or []:
+                if r.get("name") in HOST_DERIVED:
+                    out.setdefault(r["name"], []).append(r.get("value"))
+    return out
 
 
 def build(raw_nodes: list, pods: dict | None = None, parquet: dict | None = None) -> dict:
@@ -160,8 +185,7 @@ def build(raw_nodes: list, pods: dict | None = None, parquet: dict | None = None
     return {"captured_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "nodes": nodes,
             "tables": out_tables,
             "identity": {"version": same("version"), "timezone": same("timezone"), "clusters": same("clusters"),
-                         "settings": same("settings_changed") and same("merge_tree_settings_changed")
-                         and same("server_settings_changed"),
+                         "settings": settings_same(nodes),
                          "tables": all(t["same_on_all_nodes"] for t in out_tables.values())},
             "pods": dict(pods or {}), "parquet": parquet or {}}
 
