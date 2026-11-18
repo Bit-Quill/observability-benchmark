@@ -19,8 +19,8 @@ pins:
   ch_tag: v26.10.5.57-stable
   types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
 placements:
-  usw2-az2: [SA1, SA3, MA2]
-  usw2-az1: [SB2, MB1, MB3]
+  usw2-az2: [SA1, SA3, MA2, SA4, SA6]
+  usw2-az1: [SB2, MB1, MB3, SB5]
 dataset:
   tier: M
   tiers: {M: datasets/v3/M/42, S: datasets/v3/S/42, XS: datasets/v3/XS/42}
@@ -65,3 +65,11 @@ jobs:
   - {id: m-r3, kind: round, stack: MB3, plan: plans/p0-M.yaml, round: 3, loader_from: [sweep, sweep-pb],
      estimate_h: 9, needs: [m-r1], teardown: false,
      params: {tiers: [M, XS]}}
+  # Tier S repeated on fresh stacks with the same datasets (no regeneration) and the same plan; the stacks are kept
+  # loaded (teardown: false, D-118). Its own merged report (report_group, D-117), apart from the first S rounds.
+  - {id: s2-r1, kind: round, stack: SA4, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep], estimate_h: 4,
+     teardown: false, params: {tiers: [S, XS], report_group: S-rerun}}
+  - {id: s2-r2, kind: round, stack: SB5, plan: plans/p0-S.yaml, round: 2, loader_from: [sweep], estimate_h: 3.5,
+     teardown: false, params: {tiers: [S, XS], report_group: S-rerun}}
+  - {id: s2-r3, kind: round, stack: SA6, plan: plans/p0-S.yaml, round: 3, loader_from: [sweep], estimate_h: 4,
+     needs: [s2-r1], teardown: false, params: {tiers: [S, XS], report_group: S-rerun}}

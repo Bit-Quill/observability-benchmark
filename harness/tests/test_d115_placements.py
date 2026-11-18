@@ -44,14 +44,19 @@ def test_p0_specs_load_and_place_two_rounds_at_once():
     by = {j.id: j for j in sp.jobs}
     assert set(pl.values()) == {"usw2-az2", "usw2-az1"} and sp.doc["topology"] == "headline-v2"
     # one stack at a time per placement: each job needs the previous job of its placement
+    first = [j for j in sp.jobs if not j.params.get("report_group")]
     chains = {}
-    for j in sp.jobs:
+    for j in first:
         chains.setdefault(pl[j.stack], []).append(j)
     for jobs in chains.values():
         assert not jobs[0].needs and all(b.needs == [a.id] for a, b in zip(jobs, jobs[1:]))
-    assert sorted((j.plan, j.round) for j in sp.jobs) == sorted(
+    assert sorted((j.plan, j.round) for j in first) == sorted(
         [("plans/p0-S.yaml", r) for r in (1, 2, 3)] + [("plans/p0-M.yaml", r) for r in (1, 2, 3)])
     assert by["s-r1"].params["tiers"] == ["S", "XS"] and by["m-r1"].params["tiers"] == ["M", "XS"]
+    # the repeated tier S rounds: the same plan and rounds on their own stacks, kept, reported apart
+    again = [j for j in sp.jobs if j.params.get("report_group") == "S-rerun"]
+    assert sorted((j.plan, j.round) for j in again) == [("plans/p0-S.yaml", r) for r in (1, 2, 3)]
+    assert not any(j.teardown for j in again) and {pl[j.stack] for j in again} == {"usw2-az2", "usw2-az1"}
     q = load_spec(str(ROOT / "campaigns" / "p0-quick.yaml"))
     assert set(placement_of(q.doc).values()) == {"usw2-az2", "usw2-az1"}
 
