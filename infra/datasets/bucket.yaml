@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  obench dataset bucket: a long-lived private bucket that holds generated tiers (datasets/v3/<tier>/<seed>/) and
+  samples for reuse as the --dataset-root of later campaigns. It is not part of any campaign, so deploy/down.sh never
+  deletes it; the bucket is retained when the stack is deleted. Created by deploy/datasets-bucket.sh.
+
+Parameters:
+  Name:
+    Type: String
+    Default: datasets
+    AllowedPattern: "^[a-z0-9][a-z0-9-]{1,20}$"
+
+Resources:
+  DatasetBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "obench-${Name}-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}
+      OwnershipControls:
+        Rules: [{ObjectOwnership: BucketOwnerEnforced}]
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: Purpose, Value: datasets}
+
+  DatasetBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DatasetBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: TlsOnly
+            Effect: Deny
+            Principal: {AWS: "*"}
+            Action: "s3:*"
+            Resource: [!GetAtt DatasetBucket.Arn, !Sub "${DatasetBucket.Arn}/*"]
+            Condition: {Bool: {"aws:SecureTransport": "false"}}
+
+Outputs:
+  DatasetBucket:
+    Value: !Ref DatasetBucket

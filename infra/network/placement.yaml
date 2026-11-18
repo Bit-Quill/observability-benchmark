@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: Apache-2.0
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  obench placement network: one VPC with one public subnet in one AZ ID, for the stacks of one placement of a
+  campaign (spec `placements`, D-115). Hosts get public addresses on launch (SSH only from the stack's security
+  group sources, as on a default subnet); an S3 gateway endpoint keeps dataset and archive traffic off the internet
+  gateway. Created by deploy/placement-net.sh, which passes the subnet to deploy/up.sh (--placement-subnet).
+
+Parameters:
+  Name:
+    Type: String
+    AllowedPattern: "^[a-z0-9][a-z0-9-]{1,24}$"
+  AzId:
+    Type: String
+    AllowedPattern: "^[a-z]{2,4}[0-9]-az[0-9]+$"
+  VpcCidr:
+    Type: String
+    Default: 10.80.0.0/16
+  SubnetCidr:
+    Type: String
+    Default: 10.80.0.0/20
+
+Resources:
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: Name, Value: !Sub "obench-net-${Name}"}
+
+  Igw:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: Name, Value: !Sub "obench-net-${Name}"}
+
+  IgwAttach:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref Vpc
+      InternetGatewayId: !Ref Igw
+
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: !Ref SubnetCidr
+      AvailabilityZoneId: !Ref AzId
+      MapPublicIpOnLaunch: true
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: Name, Value: !Sub "obench-net-${Name}-${AzId}"}
+
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref Vpc
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: Name, Value: !Sub "obench-net-${Name}"}
+
+  DefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: IgwAttach
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref Igw
+
+  SubnetRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref Subnet
+      RouteTableId: !Ref RouteTable
+
+  S3Endpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref Vpc
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.s3"
+      VpcEndpointType: Gateway
+      RouteTableIds: [!Ref RouteTable]
+
+Outputs:
+  VpcId:
+    Value: !Ref Vpc
+  SubnetId:
+    Value: !Ref Subnet
+  AzId:
+    Value: !Ref AzId
