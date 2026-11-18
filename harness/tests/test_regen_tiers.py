@@ -59,10 +59,11 @@ def test_regen_builds_only_the_named_tiers_from_the_repo_seed(tmp_path):
     r, done, calls, home = run_regen(tmp_path, "-", SEED="repo", TIERS="XS S")
     assert r.returncode == 0 and done == "EXIT=0", (r.stderr, (home / "regen" / "regen.log").read_text())
     gens = [ln.split("--tier ")[1].split()[0] for ln in calls.splitlines() if "obgen.cli generate" in ln]
-    assert gens == ["XS", "S", "XS"]                              # XS, S, then the G-15 sample (u50, tier XS)
+    assert gens == ["XS", "S", "XS-sortbug-repro"]                # XS, S, then the G-15 sample (u50, D-123)
     assert "--out %s/regen/out/XSR" % home in calls and "/out/M" not in calls
     assert "obench.loaders.prebuilt" not in calls and "s3://-" not in calls and "capture" not in calls
-    assert "s3://data-bkt/datasets/v3/S/42/" in calls and "s3://data-bkt/samples/v3/XS-sortbug-repro/" in calls
+    assert "s3://data-bkt/datasets/v4/S/42/" in calls and "s3://data-bkt/datasets/v4/XS/42/" in calls  # D-123
+    assert "s3://data-bkt/samples/v3/XS-sortbug-repro/" in calls and "datasets/v3/S/" not in calls
     summary = json.loads((home / "regen" / "regen-summary.json").read_text())
     assert summary["tiers"] == ["XS", "S"] and set(summary["datasets"]) == {"XS", "S", "XS-sortbug-repro"}
 
