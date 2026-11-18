@@ -1,0 +1,653 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The concise view of a merged campaign report (D-122): concise.html beside index.html, four parts only.
+
+1. Test summary: the headline ratio, versions and hardware, the dataset, the tests run with a pass mark per round.
+2. Latency per query: each system's hot median (ms) and the OS-OPT/CH ratio, grouped by level, with a dot plot; a
+   query that is not scored says why.
+3. Appendix 1: the table definitions, each ClickHouse column beside its OS-OPT field, with the exact DDL and index
+   files folded away.
+4. Appendix 2: the query set, every query with the texts sent to each system.
+
+Every query id opens its Appendix 2 entry in the side panel of the full report (obench.report.panel), so the page
+needs no other script; without script the id is a plain link to the entry, which is also the print form. Each
+test and query links to its entry in the full report. Everything is read from campaign-report.json, the workloads
+appendix (tools/workloads_appendix.py) and the repo schema files; no host name, instance id, address or account id
+is read into the page.
+
+    python -m obench.report.concise <campaign-report.json> <out.html> [--name NAME]
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import math
+import os
+import re
+import sys
+from html import escape
+
+from . import categories as CATS
+from . import envinfo, panel
+from .html import CSS as BASE_CSS
+
+FILE = "concise.html"
+FULL = "index.html"
+NAME = {"os": "OS-OPT", "ch": "CH"}
+DATA = {"logs": ("otel_logs", "obench-logs"), "spans": ("otel_spans", "obench-spans"),
+        "qlogs": ("otel_logs", "obench-qlogs"), "logs+spans": ("otel_logs + otel_spans", "obench-logs + obench-spans")}
+
+CSS = r"""
+main.cv{max-width:1180px;margin:0 auto;padding:4px 32px 72px}.cv h2{font-size:19px}.cv h3{font-size:14px;margin:16px 0 4px}
+.cnav{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin:8px 0 0}.cnav a{color:var(--link)}
+.mut{color:var(--muted)}.sm{font-size:12px}.ok{color:var(--ok)}.bad{color:var(--bad)}
+.kp{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}.kp .k{flex:1 1 150px;border:1px solid var(--border);border-radius:6px;
+padding:6px 10px;background:var(--panel)}.kp .k.big{flex:2 1 300px}.kp .v{font-size:20px;font-weight:700;
+font-variant-numeric:tabular-nums}.kp .big .v{font-size:28px}.kp .l{font-size:12px;color:var(--muted);line-height:1.3}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:24px}table.kv th{width:112px;font-weight:500;border-bottom:1px solid var(--grid)}
+table.kv td,table.kv th{padding:3px 6px}table.tt td:first-child{white-space:nowrap}td.c,th.c{text-align:center;white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.cos{color:var(--os)}.cch{color:var(--ch)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin:0 4px 0 2px;vertical-align:0}.dot.os{background:var(--os)}
+.dot.ch{background:var(--ch)}table.pq td{padding:2px 6px;vertical-align:middle}tr.grp td{background:var(--code);font-weight:600;
+font-size:12px}tr.dim td{color:var(--muted)}tr.dim td.cos,tr.dim td.cch{opacity:.6}th.db,td.db{width:34%;min-width:220px}
+.trk{position:relative;height:14px}.trk i{position:absolute}.trk .ln{top:6px;height:2px;background:var(--border)}
+.trk .d{top:2px;width:10px;height:10px;margin-left:-5px;border-radius:50%}.trk .d.os{background:var(--os)}
+.trk .d.ch{background:var(--ch)}tr.dim .trk .d{opacity:.45}.trk.ax span{position:absolute;transform:translateX(-50%);
+font-size:10.5px;color:var(--muted);font-weight:400}.bdg{font-size:10.5px;border-radius:8px;padding:0 6px;margin-left:4px;
+white-space:nowrap;border:1px solid var(--warn-bd);background:var(--warn-bg);color:var(--fg);cursor:help}
+.bdg.untimed{border-color:var(--border);background:var(--code)}.why{font-size:11.5px;color:var(--muted)}
+.qp2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.qp2 pre{margin:2px 0 6px;max-height:260px;overflow:auto}
+.ql{font-size:11.5px;color:var(--muted)}section.cq{border-top:1px solid var(--grid);padding:6px 0 4px}
+section.cq h3{font-size:13.5px;margin:2px 0}section.cq .xk{font-size:12px;color:var(--muted);margin:0 0 4px}
+section.cq p{margin:3px 0}.cqn{font-size:12.5px;font-variant-numeric:tabular-nums}.warn{background:var(--warn-bg);
+border-left:3px solid var(--warn-bd);padding:3px 8px}table.sbs2 th.ch{border-top:3px solid var(--ch)}
+table.sbs2 th.os{border-top:3px solid var(--os)}table.sbs2 td{padding:1px 6px;font-size:12px}
+.flds{columns:3 220px;font-size:12px}.flds div{break-inside:avoid}
+@media (max-width:900px){.two,.qp2{grid-template-columns:1fr}main.cv{padding:4px 12px 48px}}
+@media print{section.cq{break-inside:avoid-page}.qp2 pre{max-height:none}}
+"""
+
+
+# ------------------------------------------------------------------ formatting
+
+def _ms(x) -> str:
+    if x is None:
+        return "-"
+    return "{:,.0f}".format(x) if x >= 100 else ("%.1f" % x if x >= 1 else "%.2f" % x)
+
+
+def _x(x, nd=2) -> str:
+    return "-" if x is None else "%.*f\u00d7" % (nd, x)
+
+
+def _n(x) -> str:
+    return "-" if x is None else "{:,.0f}".format(x)
+
+
+def _geo(v):
+    v = [x for x in v if x and x > 0]
+    return math.exp(sum(math.log(x) for x in v) / len(v)) if v else None
+
+
+def _rounds_txt(rs) -> str:
+    return ("round " if len(rs) == 1 else "rounds ") + ", ".join(str(r) for r in rs)
+
+
+def _ex(key: str) -> str:
+    """The DOM id of an entry in the full report (obench.report.explain.Explainer.dom)."""
+    return "ex-" + re.sub(r"[^A-Za-z0-9_-]", "-", key)
+
+
+# ------------------------------------------------------------------ queries
+
+def _plain(reason: str):
+    """One exclusion reason of a round in plain words; G-20 as (empty sets, sets) so rounds can be merged."""
+    r = re.sub(r"^answer gate: ", "", reason or "")
+    m = re.search(r"G-20: empty answers in (\d+) of (\d+)", r)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    if "mismatch" in r:
+        return "The two systems return different answers (TC-VAL-01)."
+    if "G-13" in r:
+        return "The OS-OPT answer hits a PPL result-size or join limit (G-13)."
+    m = re.search(r"execution failed: (os|ch) error", r)
+    if m:
+        return "%s returns an error for this query as written (TC-VAL-01)." % NAME[m.group(1)]
+    return r
+
+
+def reason(per_run: list) -> str:
+    """Why a query is not scored, from its exclusion row (one reason per round, empty where the round kept it)."""
+    hit = [(i + 1, _plain(x)) for i, x in enumerate(per_run or []) if x]
+    if not hit:
+        return "Not kept by every round's answer gate."
+    g20 = [p for _, p in hit if isinstance(p, tuple)]
+    parts = []
+    if g20:
+        ks = sorted({k for k, _ in g20})
+        parts.append("Too many empty answers: %s of %d literal sets returned no rows (G-20, limit 25%%)." % (
+            str(ks[0]) if len(ks) == 1 else "%d-%d" % (ks[0], ks[-1]), g20[0][1]))
+    parts += list(dict.fromkeys(p for _, p in hit if isinstance(p, str)))
+    txt = " ".join(parts)
+    if len(hit) < len(per_run):
+        txt += " (%s)" % _rounds_txt([r for r, _ in hit])
+    return txt
+
+
+def query_rows(doc: dict, wa: dict, cat=None) -> list:
+    """Every catalog query of the appendix in catalog order, then any other query the campaign compared."""
+    mg = doc.get("merged") or {}
+    mq = mg.get("queries") or {}
+    common = set((mg.get("common") or {}).get("ids") or [])
+    excl = {e["qid"]: e.get("per_run") or [] for e in doc.get("exclusions") or []}
+    wq = wa.get("queries") or {}
+    out = []
+    for qid in list(wq) + [q for q in mq if q not in wq]:
+        w, v = wq.get(qid) or {}, mq.get(qid) or {}
+        facts = dict(w.get("facts") or [])
+        st = "scored" if qid in common else ("excluded" if v.get("geomean") else "untimed")
+        why = ""
+        if st != "scored":
+            why = reason(excl[qid]) if qid in excl else ""
+            uns = cat.unsupported(qid) if cat is not None and qid in getattr(cat, "queries", {}) else {}
+            if not why and uns:
+                why = "; ".join("%s cannot run it as written: %s" % (NAME.get(s, s), t) for s, t in sorted(uns.items()))
+            why = why or ("Not timed in this campaign." if st == "untimed" else "Not kept by every round's answer gate.")
+        out.append({"id": qid, "title": w.get("title") or qid, "level": w.get("level") or 0,
+                    "uc": facts.get("Use cases", ""), "data": w.get("data") or "", "what": facts.get("What it measures", ""),
+                    "window": (facts.get("Window") or "").split(" (")[0], "status": st, "why": why,
+                    "ratio": v.get("geomean"), "spread": v.get("spread"), "per": v.get("per_stack") or [],
+                    "os": v.get("os_ms"), "ch": v.get("ch_ms"), "per_os": v.get("per_stack_os_ms") or [],
+                    "per_ch": v.get("per_stack_ch_ms") or [], "readings": v.get("readings") or [],
+                    "rd": w.get("rendered") or {}})
+    return out
+
+
+# ------------------------------------------------------------------ test summary
+
+def _units(doc):
+    return ((doc.get("tests") or {}).get("gates") or {}).get("units") or []
+
+
+def _round_numbers(doc) -> list:
+    rs = sorted({u["round"] for u in _units(doc) if u.get("round") is not None})
+    return rs or [r for run in doc.get("runs") or [] for r in (run.get("rounds") or [])]
+
+
+def test_result(tid: str, doc: dict, qs: list) -> str:
+    """The one-line reading of a test, from campaign-report.json; empty when the test has no single number."""
+    pt = ((doc.get("tests") or {}).get("per_test") or {}).get(tid) or {}
+    mg = doc.get("merged") or {}
+    o = mg.get("overall") or {}
+
+    def vals(d):
+        return [x for x in ((d or {}).get("rounds") or {}).values() if isinstance(x, (int, float))]
+
+    if tid == "TC-SER-01" and o.get("geomean"):
+        n = o.get("n") or 0
+        return "OS-OPT / CH %s over %d %s; per round %s" % (
+            _x(o["geomean"]), n, "query" if n == 1 else "queries", " / ".join("%.2f" % x for x in o.get("per_stack") or [] if x))
+    if tid == "TC-SER-04":
+        sec = ((doc.get("readings") or {}).get("headline") or {}).get("merged", {}).get("second") or {}
+        if sec.get("source") == "TC-SER-04" and sec.get("overall"):
+            return "OS-OPT / CH %s with the CH query condition cache off" % _x(sec["overall"])
+    if tid == "TC-SER-02":
+        common = set((mg.get("common") or {}).get("ids") or [])
+        r = [(e.get("os") or {}).get("geomean_ms") / (e.get("ch") or {}).get("geomean_ms") for q, e in pt.items()
+             if q in common and isinstance(e, dict) and (e.get("os") or {}).get("geomean_ms")
+             and (e.get("ch") or {}).get("geomean_ms")]
+        if r:
+            return "first run, OS-OPT / CH %s over %d queries" % (_x(_geo(r)), len(r))
+    if tid == "TC-CAL-01":
+        p = [(NAME[s], (pt.get(s) or {}).get("geomean_p50")) for s in ("os", "ch")]
+        if all(v for _, v in p):
+            return "driver floor p50: " + ", ".join("%s %.1f ms" % (s, v) for s, v in p)
+    if tid == "TC-ING-01":
+        ing = mg.get("ingest") or {}
+        if (ing.get("os") or {}).get("mean") and (ing.get("ch") or {}).get("mean"):
+            return "load rate: OS-OPT %s rows/s (NDJSON _bulk), CH %s rows/s (Parquet)" % (
+                _n(ing["os"]["mean"]), _n(ing["ch"]["mean"]))
+    if tid in ("TC-VAL-01", "TC-VAL-02"):
+        cs = [((pt.get(str(r)) or {}).get("counts")) for r in _round_numbers(doc)]
+        cs = [c for c in cs if c]
+        if cs:
+            c = cs[0]
+            same = all(x == c for x in cs)
+            return "%s%d same, %d within tolerance, %d differ, %d errors" % (
+                "every round: " if same and len(cs) > 1 else "round 1: ", c.get("match", 0), c.get("approx", 0),
+                c.get("mismatch", 0), c.get("error", 0))
+    if tid == "TC-CAP-01":
+        n = sum(1 for q in qs if q["status"] == "untimed")
+        return "%d %s not timed: one system cannot run %s as written" % (
+            n, "query" if n == 1 else "queries", "it" if n == 1 else "them") if n else ""
+    if tid in ("TC-ENV-02", "TC-ENV-03", "TC-ENV-04"):
+        v = vals(pt)
+        if v:
+            lab, unit = {"TC-ENV-02": ("lowest sequential read", "MiB/s per CH node"),
+                         "TC-ENV-03": ("lowest network rate", "Gbit/s per CH node"),
+                         "TC-ENV-04": ("CPU score", "(sysbench, mean per CH node)")}[tid]
+            f = (lambda x: "%.1f" % x) if tid == "TC-ENV-03" else _n
+            lo, hi = min(v), max(v)
+            return "%s %s %s" % (lab, f(lo) if hi <= lo * 1.01 else "%s to %s" % (f(lo), f(hi)), unit)
+    return ""
+
+
+def test_rows(doc: dict, wa: dict, qs: list) -> list:
+    tests = (doc.get("tests") or {}).get("tests_ran") or []
+    units, rounds = _units(doc), _round_numbers(doc)
+    purpose, titles = wa.get("test_purpose") or {}, wa.get("tests") or {}
+    out = []
+    for tid in tests:
+        marks = []
+        for r in rounds:
+            ur = [u for u in units if u.get("test") == tid and u.get("round") == r]
+            if not ur:
+                marks.append(("-", "not run in round %d" % r))
+            elif all(u.get("status") == "done" and not u.get("gates_failed") for u in ur):
+                marks.append(("pass", "round %d: %d unit%s passed" % (r, len(ur), "" if len(ur) == 1 else "s")))
+            else:
+                marks.append(("fail", "round %d: " % r + "; ".join("%s %s%s" % (
+                    NAME.get(u.get("system"), u.get("system")), u.get("status"),
+                    (" (%s)" % ", ".join(u["gates_failed"])) if u.get("gates_failed") else "") for u in ur)))
+        p = purpose.get(tid) or {}
+        out.append({"id": tid, "title": (titles.get(tid) or {}).get("title") or tid, "what": p.get("what") or "",
+                    "pass": p.get("pass") or "", "result": test_result(tid, doc, qs), "marks": marks})
+    return out
+
+
+# ------------------------------------------------------------------ systems and data
+
+def _spec(itype) -> str:
+    s = envinfo.INSTANCE_SPECS.get(itype)
+    return (" (%d vCPU, %d GiB)" % s) if s else ""
+
+
+def _ebs(e) -> str:
+    e = e or {}
+    return "gp3 %s GB, %s IOPS, %s MiB/s per node" % (_n(e.get("gb")), _n(e.get("iops")), _n(e.get("throughput")))
+
+
+def _hw_lines(h: dict) -> dict:
+    """The comparable hardware of one round: role -> text (no instance id, host name, address or ARN)."""
+    o, c = h.get("os") or {}, h.get("ch") or {}
+    cl = h.get("clients") or []
+    out = {}
+    if o:
+        ms = o.get("masters") or {}
+        out["OS-OPT"] = "%s &times; %s%s data nodes%s; %s replicas; %s" % (
+            o.get("count"), escape(str(o.get("instance_type"))), _spec(o.get("instance_type")),
+            (", %s &times; %s dedicated masters" % (ms.get("count"), escape(str(ms.get("instance_type"))))) if ms else "",
+            o.get("replicas"), _ebs(o.get("ebs")))
+    if c:
+        it = c.get("instance_type") or ((c.get("hosts") or [{}])[0]).get("instance_type")
+        out["CH"] = "%s &times; %s%s, one shard per node, no replicas; data volume %s" % (
+            c.get("count"), escape(str(it)), _spec(it), _ebs(c.get("data")))
+    if cl:
+        it = cl[0].get("instance_type") or (h.get("client_spec") or {}).get("instance_type")
+        out["Load clients"] = "%d &times; %s%s, drive both systems" % (len(cl), escape(str(it)), _spec(it))
+    return out
+
+
+def systems_html(doc: dict) -> str:
+    sysd = doc.get("systems") or {}
+    vers, hw = sysd.get("versions") or {}, sysd.get("hardware") or {}
+    runs = [r.get("run_id") for r in doc.get("runs") or []]
+    order = [r for r in runs if r in hw or r in vers] or list(hw) or list(vers)
+    rnd = {r.get("run_id"): (r.get("rounds") or [None])[0] for r in doc.get("runs") or []}
+    rows = []
+    vset = {}
+    for rid in order:
+        v = vers.get(rid) or {}
+        mode = ((hw.get(rid) or {}).get("os") or {}).get("engine_mode")
+        osv = "Amazon OpenSearch Service %s (%s), service software %s%s" % (
+            escape(str(v.get("os_version_number") or "n/a")), escape(str(v.get("os_engine_version") or "n/a")),
+            escape(str(v.get("os_service_software") or "n/a")),
+            ", OpenSearch Optimized engine" if str(mode).upper() == "OPTIMIZED" else (
+                ", engine mode %s" % escape(str(mode)) if mode else ""))
+        chv = "ClickHouse %s, open source%s" % (escape(", ".join(v.get("ch_versions") or ["n/a"])), (
+            " (git %s)" % escape(", ".join(x[:12] for x in v.get("ch_git_hashes") or []))) if v.get("ch_git_hashes") else "")
+        vset.setdefault((osv, chv), []).append(rnd.get(rid))
+    lines = {}
+    for rid in order:
+        for role, txt in _hw_lines(hw.get(rid) or {}).items():
+            lines.setdefault(role, {}).setdefault(txt, []).append(rnd.get(rid))
+    many = len(vset) > 1
+    for (osv, chv), rs in vset.items():
+        tag = (' <span class="mut">(%s)</span>' % _rounds_txt(rs)) if many else ""
+        rows.append(("OS-OPT", "<b>%s</b>%s<br><span class=\"mut\">%s</span>" % (osv, tag, "<br>".join(
+            "%s%s" % (t, (" (%s)" % _rounds_txt(r2)) if len(lines.get("OS-OPT", {})) > 1 else "")
+            for t, r2 in (lines.get("OS-OPT") or {}).items()))))
+        rows.append(("CH", "<b>%s</b>%s<br><span class=\"mut\">%s</span>" % (chv, tag, "<br>".join(
+            "%s%s" % (t, (" (%s)" % _rounds_txt(r2)) if len(lines.get("CH", {})) > 1 else "")
+            for t, r2 in (lines.get("CH") or {}).items()))))
+    if lines.get("Load clients"):
+        rows.append(("Load clients", "<br>".join(lines["Load clients"])))
+    az = {}
+    for rid in order:
+        az.setdefault((hw.get(rid) or {}).get("az_id") or "n/a", []).append(rnd.get(rid))
+    reg = {(hw.get(rid) or {}).get("region") for rid in order} - {None}
+    topo = {(hw.get(rid) or {}).get("topology") for rid in order} - {None}
+    rows.append(("Placement", "%s; %s; each round on its own fresh stack%s" % (
+        escape(", ".join(sorted(reg)) or "n/a"), "; ".join("%s in %s" % (_rounds_txt(rs), escape(str(a)))
+                                                            for a, rs in az.items()),
+        (", topology %s" % escape(", ".join(sorted(topo)))) if topo else "")))
+    head = ('<p class="sm %s">%s</p>' % ("bad" if many or not sysd.get("same_versions", True) else "mut",
+                                         "The rounds ran different versions: see the rows below." if many else
+                                         "Every round ran the same versions and the same hardware." if all(
+                                             len(x) <= 1 for x in lines.values()) else
+                                         "Every round ran the same versions; the hardware differs, see below."))
+    return head + '<table class="kv">%s</table>' % "".join("<tr><th>%s</th><td>%s</td></tr>" % r for r in rows)
+
+
+def _day(ns) -> str:
+    try:
+        return datetime.datetime.fromtimestamp(int(ns) / 1e9, datetime.timezone.utc).date().isoformat()
+    except (TypeError, ValueError, OverflowError):
+        return "n/a"
+
+
+def dataset_html(doc: dict) -> str:
+    ds = (doc.get("systems") or {}).get("datasets") or {}
+    if not ds:
+        return '<p class="mut sm">Dataset summary missing from this report.</p>'
+    out = []
+    for tier, d in sorted(ds.items()):
+        rows, pq, sh, w = d.get("rows") or {}, d.get("parquet") or {}, d.get("shape") or {}, d.get("window") or {}
+        tb = sum((v or {}).get("bytes", 0) for v in pq.values())
+        nf = sum((v or {}).get("files", 0) for v in pq.values())
+        bpr = ", ".join("%s %.0f" % (s, pq[s]["bytes"] / rows[s]) for s in ("logs", "spans")
+                        if (pq.get(s) or {}).get("bytes") and rows.get(s))
+        kv = [("Logs", "%s rows" % _n(rows.get("logs"))), ("Spans", "%s rows%s" % (_n(rows.get("spans")), (
+                  ", %s traces" % _n(rows["trace_instances"])) if rows.get("trace_instances") else "")),
+              ("Size", "%.2f GB of Parquet in %d files (bytes per row: %s)" % (tb / 1e9, nf, bpr or "n/a")),
+              ("Time range", "%s days, %s to %s (UTC)" % (w.get("days"), _day(w.get("start_ns")),
+                                                         escape(str(w.get("end") or "n/a"))[:10])),
+              ("Shape", "%s simulated users, %s nodes, %s replicas per service, %s pod names, %s planted incidents" % (
+                  _n(sh.get("users")), sh.get("nodes"), sh.get("replicas_per_service"), _n(sh.get("pod_names_total")),
+                  sh.get("incidents"))),
+              ("Log formats", ", ".join("%s %.0f%%" % (escape(k), 100 * v) for k, v in (d.get("log_formats") or {}).items())
+               or "n/a"),
+              ("Generator", "%s %s, seed %s; manifest sha256 <code>%s</code>" % (
+                  escape(str(d.get("generator"))), escape(str(d.get("generator_version"))), d.get("seed"),
+                  escape(str(d.get("manifest_sha256") or "n/a"))[:16]))]
+        out.append(('<h3>Dataset, tier %s</h3>' % escape(str(tier))) + '<table class="kv">%s</table>' % "".join(
+            "<tr><th>%s</th><td>%s</td></tr>" % r for r in kv))
+    return "".join(out)
+
+
+def kpis(doc: dict, qs: list, units: list) -> str:
+    o = (doc.get("merged") or {}).get("overall") or {}
+    g = o.get("geomean")
+    sc = [q for q in qs if q["status"] == "scored"]
+    ch_all = sum(1 for q in sc if q["readings"] and all(r == "lower latency: ch" for r in q["readings"]))
+    os_all = sum(1 for q in sc if q["readings"] and all(r == "lower latency: os" for r in q["readings"]))
+    if not any(q["readings"] for q in sc):        # a report.json written before D-122: the merged ratio only
+        ch_all, os_all = sum(1 for q in sc if (q["ratio"] or 0) > 1), sum(1 for q in sc if (q["ratio"] or 2) < 1)
+    ok = sum(1 for u in units if u.get("status") == "done" and not u.get("gates_failed"))
+    per = [x for x in o.get("per_stack") or [] if x]
+    lead = "CH" if (g or 1) >= 1 else "OS-OPT"
+    tiles = [
+        ('<div class="k big"><div class="v">%s</div><div class="l">%s has the lower hot latency: OS-OPT latency / CH '
+         'latency, geometric mean over the %d queries every round scored</div></div>' % (
+             _x(g if (g or 1) >= 1 else (1 / g if g else None)), lead, o.get("n") or len(sc))),
+        ('<div class="k"><div class="v">%d / %d</div><div class="l">queries lower on CH in every round%s</div></div>' % (
+            ch_all, len(sc), ("; %d lower on OS-OPT" % os_all) if os_all else "")),
+        ('<div class="k"><div class="v">%s</div><div class="l">per round (%d rounds, one fresh stack each)</div></div>' % (
+            ("%.2f&ndash;%.2f" % (min(per), max(per))) if per else "-", len(per))),
+        ('<div class="k"><div class="v %s">%d / %d</div><div class="l">test units passed every gate</div></div>' % (
+            "ok" if units and ok == len(units) else "bad", ok, len(units))),
+        ('<div class="k"><div class="v">%d of %d</div><div class="l">queries scored; %d excluded, %d not timed</div></div>' % (
+            len(sc), len(qs), sum(1 for q in qs if q["status"] == "excluded"), sum(1 for q in qs if q["status"] == "untimed")))]
+    return '<div class="kp">%s</div>' % "".join(tiles)
+
+
+def tests_html(rows: list, full_ids: set) -> str:
+    mk = {"pass": '<span class="ok" title="%s">&#10003;</span>', "fail": '<span class="bad" title="%s">&#10007;</span>',
+          "-": '<span class="mut" title="%s">&middot;</span>'}
+    body = []
+    for t in rows:
+        tid = escape(t["id"])
+        link = ('<a href="%s#%s"><code>%s</code></a>' % (FULL, _ex(t["id"]), tid)) if _ex(t["id"]) in full_ids else (
+            "<code>%s</code>" % tid)
+        res = escape(t["result"]) if t["result"] else ('<span class="mut">passes when %s</span>' % escape(t["pass"])
+                                                       if t["pass"] else "")
+        body.append('<tr><td>%s</td><td>%s<div class="mut sm">%s</div></td><td class="c">%s</td><td title="%s">%s</td></tr>' % (
+            link, escape(t["title"]), escape(t["what"]), " ".join(mk[m] % escape(tip) for m, tip in t["marks"]),
+            escape(("Passes when " + t["pass"]) if t["pass"] and t["result"] else ""), res))
+    return ('<table class="tt"><tr><th>test</th><th>what it checks</th><th class="c">%s</th><th>result</th></tr>%s</table>'
+            '<p class="mut sm">&#10003; every unit of the test passed its gates in that round, &#10007; one did not, '
+            '&middot; not run in that round (the plan runs some tests in one round only). Hover a mark for the units; '
+            'a test id opens it in the full report.</p>' % (
+                " ".join("R%d" % i for i in range(1, len(rows[0]["marks"]) + 1)) if rows else "", "".join(body)))
+
+
+# ------------------------------------------------------------------ latency per query
+
+class _Axis:
+    def __init__(self, qs):
+        v = [x for q in qs for x in (q["os"], q["ch"]) if x]
+        self.lo = math.log10(max(min(v) * 0.7, 0.1)) if v else 0.0
+        self.hi = math.log10(max(v) * 1.4) if v else 1.0
+
+    def x(self, ms) -> float:
+        return 100 * (math.log10(ms) - self.lo) / ((self.hi - self.lo) or 1)
+
+    def html(self) -> str:
+        ts = [t for t in (0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5)
+              if self.lo <= math.log10(t) <= self.hi]
+        return '<div class="trk ax" aria-hidden="true">%s</div>' % "".join('<span style="left:%.2f%%">%s</span>' % (
+            self.x(t), ("%gs" % (t / 1000)) if t >= 1000 else ("%g ms" % t if i == 0 else "%g" % t))
+            for i, t in enumerate(ts))
+
+    def dots(self, q) -> str:
+        if not (q["os"] and q["ch"]):
+            return '<span class="mut sm">not timed</span>'
+        a, b = self.x(q["ch"]), self.x(q["os"])
+        return ('<div class="trk" role="img" aria-label="OS-OPT %s ms, CH %s ms"><i class="ln" style="left:%.2f%%;'
+                'width:%.2f%%"></i><i class="d ch" style="left:%.2f%%"></i><i class="d os" style="left:%.2f%%"></i></div>'
+                % (_ms(q["os"]), _ms(q["ch"]), min(a, b), abs(a - b), a, b))
+
+
+def _badge(q) -> str:
+    if q["status"] == "scored":
+        return ""
+    return '<span class="bdg %s" title="%s">%s</span>' % (q["status"], escape(q["why"]),
+                                                          "not timed" if q["status"] == "untimed" else "not scored")
+
+
+def latency_html(doc: dict, qs: list) -> str:
+    cats = (doc.get("merged") or {}).get("categories") or {}
+    ax = _Axis(qs)
+    rows = []
+    for lv in sorted({q["level"] for q in qs}):
+        key = "lvl%d" % lv
+        lab = CATS.label(key) if lv else "Other queries"
+        g = (cats.get(key) or {}).get("geomean")
+        rows.append('<tr class="grp"><td colspan="6">%s%s</td></tr>' % (escape(lab), (
+            ' <span class="mut">OS-OPT / CH %s</span>' % _x(g)) if g else ""))
+        for q in [q for q in qs if q["level"] == lv]:
+            qid = escape(q["id"])
+            rows.append('<tr id="lat-%s"%s><td><a href="#q-%s"><code>%s</code></a></td><td>%s%s%s</td>'
+                        '<td class="n cos">%s</td><td class="n cch">%s</td><td class="n">%s</td><td class="db">%s</td></tr>' % (
+                            qid, "" if q["status"] == "scored" else ' class="dim"', qid, qid, escape(q["title"]),
+                            _badge(q), ('<div class="why">%s</div>' % escape(q["why"])) if q["why"] else "",
+                            _ms(q["os"]), _ms(q["ch"]), _x(q["ratio"]), ax.dots(q)))
+    return ('<p class="mut sm">Hot median latency of each query, the geometric mean over the rounds. <span class="dot os">'
+            '</span>OS-OPT <span class="dot ch"></span>CH, log scale; the grey line is the gap. Ratio: OS-OPT / CH, so '
+            'above 1 means CH is faster. Greyed queries are not in the headline figure, with the reason under the '
+            'title. Click a query for its texts and per-round numbers.</p>'
+            '<table class="pq"><tr><th>query</th><th>title</th><th class="n">OS-OPT ms</th><th class="n">CH ms</th>'
+            '<th class="n">ratio</th><th class="db">%s</th></tr>%s</table>' % (ax.html(), "".join(rows)))
+
+
+# ------------------------------------------------------------------ appendices
+
+def _schemas(root: str) -> list:
+    out = []
+    for chn, osn, label in (("otel_logs.sql", "obench-logs-index.json", "Logs"),
+                            ("otel_spans.sql", "obench-spans-index.json", "Spans")):
+        try:
+            ddl = open(os.path.join(root, "schemas", "clickhouse", chn), encoding="utf-8").read()
+            osj = open(os.path.join(root, "schemas", "opensearch", osn), encoding="utf-8").read()
+        except OSError:
+            continue
+        cols, idx, keys = envinfo._ch_table(ddl)
+        flat = envinfo._os_props(json.loads(osj))
+        out.append({"label": label, "ch": chn[:-4], "os": osn[:-11], "cols": cols, "idx": idx, "keys": keys,
+                    "pairs": envinfo._mapping_rows(cols, flat), "ddl": ddl, "osj": osj,
+                    "nos": sum(1 for k, _ in flat if "." not in k)})
+    return out
+
+
+def tables_html(root: str) -> str:
+    out = ['<p class="mut sm">Each ClickHouse column beside the OS-OPT field that holds the same value, from the '
+           'schema files of this code tree. Both systems load the same rows (gate G-03 checks counts and checksums '
+           'after each load).</p>']
+    for t in _schemas(root):
+        k = t["keys"]
+        rows = "".join('<tr><td><code>%s</code></td><td class="mut">%s</td><td><code>%s</code></td><td class="mut">%s</td></tr>' % (
+            escape(c), escape(ty), escape(f if f != "(none)" else "-"), escape(re.sub(r"<[^>]+>", " ", ot or "")))
+            for c, ty, f, ot, _ in t["pairs"])
+        out.append('<h3>%s</h3><p class="sm">ClickHouse <code>%s</code>: %d columns, engine %s, partitioned by '
+                   '<code>%s</code>, sorted by <code>%s</code>, %d data-skipping or text indexes. OS-OPT index '
+                   '<code>%s</code>: %d top-level fields.</p><table class="sbs2"><tr><th colspan="2" class="ch">ClickHouse '
+                   '<code>%s</code></th><th colspan="2" class="os">OS-OPT <code>%s</code></th></tr><tr><th>column</th>'
+                   '<th>type</th><th>field</th><th>type</th></tr>%s</table><details><summary class="sm">Exact '
+                   'ClickHouse DDL and OS-OPT index file</summary><div class="qp2"><pre>%s</pre><pre>%s</pre></div>'
+                   '</details>' % (t["label"], t["ch"], len(t["cols"]), escape(str(k.get("ENGINE ="))),
+                                   escape(str(k.get("PARTITION BY"))), escape(str(k.get("ORDER BY"))), len(t["idx"]),
+                                   t["os"], t["nos"], t["ch"], t["os"], rows, escape(t["ddl"].rstrip()),
+                                   escape(t["osj"].rstrip())))
+    try:
+        q = json.loads(open(os.path.join(root, "schemas", "opensearch", "obench-qlogs-index.json"), encoding="utf-8").read())
+        fl = [(a, b) for a, b in envinfo._os_props(q) if "." not in a]
+        out.append('<h3>qlogs (OS-OPT only)</h3><p class="sm">OS-OPT also holds <code>obench-qlogs</code>: the same logs '
+                   'in the field layout the PPL query set was written for (%d fields). ClickHouse answers those queries '
+                   'from <code>otel_logs</code>.</p><div class="flds">%s</div>' % (len(fl), "".join(
+                       '<div><code>%s</code> <span class="mut">%s</span></div>' % (escape(a), escape(b)) for a, b in fl)))
+    except (OSError, ValueError):
+        pass
+    return "".join(out)
+
+
+def _pair(rd: dict) -> str:
+    db = rd.get("clickhouse_database")
+    return ('<div class="qp2"><div><div class="ql"><span class="dot os"></span>PPL sent to OS-OPT</div><pre>%s</pre></div>'
+            '<div><div class="ql"><span class="dot ch"></span>SQL sent to CH%s</div><pre>%s</pre></div></div>' % (
+                escape(rd.get("ppl") or "(not sent)"), (" (database %s)" % escape(db)) if db else "",
+                escape(rd.get("clickhouse_sql") or "(not sent)")))
+
+
+def query_entry(q: dict, full_ids: set) -> str:
+    qid = escape(q["id"])
+    per = " / ".join(("%.2f" % x) if x else "-" for x in q["per"])
+    nums = ('<p class="cqn"><span class="cos">OS-OPT %s ms</span> &middot; <span class="cch">CH %s ms</span> &middot; '
+            'OS-OPT / CH <b>%s</b>%s</p>' % (_ms(q["os"]), _ms(q["ch"]), _x(q["ratio"]), (
+                " &middot; per round %s" % per) if len(q["per"]) > 1 else "")) if q["ratio"] else ""
+    if q["ratio"] and q["per_os"] and len(q["per_os"]) > 1:
+        nums += '<p class="cqn mut">per round, ms: %s</p>' % "; ".join(
+            "R%d OS-OPT %s, CH %s" % (i + 1, _ms(a), _ms(b)) for i, (a, b) in enumerate(zip(q["per_os"], q["per_ch"])))
+    lit = q["rd"].get("literals") or {}
+    rd_note = ('<p class="mut sm">As sent in round %s, literal set %s%s; other rounds and iterations draw other '
+               'literals from the same rotation, the same on both systems.</p>' % (
+                   escape(str(q["rd"].get("round", 1))), escape(str(q["rd"].get("literal_set", 0))), (": " + ", ".join(
+                       "<code>%s=%s</code>" % (escape(str(a)), escape(str(b))) for a, b in lit.items())) if lit else "")
+               ) if q["rd"] else ""
+    tbl = DATA.get(q["data"])
+    full = ('<p class="sm"><a href="%s#%s">Answer checks, every round and every literal set in the full report</a></p>' % (
+        FULL, _ex(q["id"]))) if _ex(q["id"]) in full_ids else ""
+    return ('<section class="xe cq" id="q-%s" data-kind="Query" data-key="%s" data-home="lat-%s"><h3><code>%s</code> %s'
+            '%s</h3><p class="xk">%s%s%s%s</p>%s%s%s%s%s%s</section>' % (
+                qid, qid, qid, qid, escape(q["title"]), _badge(q),
+                escape(CATS.label("lvl%d" % q["level"])) if q["level"] else "query outside the catalog",
+                (" &middot; " + escape(q["uc"])) if q["uc"] else "",
+                (" &middot; reads <code>%s</code> on CH, <code>%s</code> on OS-OPT" % tbl) if tbl else "",
+                (" &middot; window " + escape(q["window"])) if q["window"] else "",
+                ("<p>%s</p>" % escape(q["what"])) if q["what"] else "",
+                ('<p class="warn sm">%s</p>' % escape(q["why"])) if q["why"] else "", nums, rd_note, _pair(q["rd"]), full))
+
+
+def queries_html(qs: list, full_ids: set) -> str:
+    out = ['<p class="mut sm">Every query of the catalog, by level, with the texts sent to each system. A query id in '
+           'the latency table opens its entry here in the side panel.</p>']
+    for lv in sorted({q["level"] for q in qs}):
+        out.append("<h3>%s</h3>" % escape(CATS.label("lvl%d" % lv) if lv else "Other queries"))
+        out += [query_entry(q, full_ids) for q in qs if q["level"] == lv]
+    return "".join(out)
+
+
+# ------------------------------------------------------------------ page
+
+def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozenset()) -> str:
+    qs = query_rows(doc, wa, cat)
+    units = _units(doc)
+    trows = test_rows(doc, wa, qs)
+    tiers = sorted(((doc.get("systems") or {}).get("datasets") or {}))
+    n = len(doc.get("runs") or [])
+    secs = [("summary", "Test summary", kpis(doc, qs, units) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
+             '</div><div>%s</div></div><h3>Tests run</h3>%s' % (systems_html(doc), dataset_html(doc), tests_html(trows, full_ids))),
+            ("latency", "Latency per query", latency_html(doc, qs)),
+            ("tables", "Appendix 1. Table definitions", tables_html(root)),
+            ("queries", "Appendix 2. Query set", queries_html(qs, full_ids))]
+    body = "".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in secs)
+    return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
+            'content="width=device-width,initial-scale=1"><title>%s (concise)</title><style>%s</style></head><body>%s'
+            '<main class="cv"><header id="top"><h1 style="font-size:22px;margin:14px 0 2px">%s</h1><div class="sub">'
+            'Concise view: %d scored round%s, one fresh stack each%s; OS-OPT (Amazon OpenSearch Service, Optimized '
+            'engine) vs CH (open-source ClickHouse). The <a href="%s">full report</a> has every test, gate, chart and '
+            'explanation.</div><nav class="cnav" aria-label="Contents">%s</nav></header>%s</main>%s%s</body></html>' % (
+                escape(name), BASE_CSS + panel.CSS + CSS,
+                panel.top_bar(name, howto=False, views=("concise", {"concise": FILE, "full": FULL})), escape(name), n,
+                "" if n == 1 else "s", ("; tier " + escape(", ".join(tiers))) if tiers else "", FULL,
+                "".join('<a href="#%s">%s</a>' % (a, escape(t)) for a, t, _ in secs), body, panel.PANEL,
+                panel.script()))
+
+
+def write(doc: dict, out_dir: str, name: str, root: str, wa: dict | None = None, full_html: str = "") -> str:
+    """Write <out_dir>/concise.html. A failure writes a page that says so and links the full report, so the switch in
+    the full report never leads to a missing file; the error goes to stderr."""
+    p = os.path.join(out_dir, FILE)
+    try:
+        from .. import catalog
+        try:
+            cat = catalog.load()
+        except Exception:  # noqa: BLE001  the view still builds without the unsupported notes
+            cat = None
+        if wa is None:
+            from .explain import appendix_json
+            wa = appendix_json(root)
+        ids = set(re.findall(r'<section class="xe" id="(ex-[^"]+)"', full_html or ""))
+        html = render(doc, name, root, wa or {}, cat, ids)
+    except Exception as e:  # noqa: BLE001  the full report is written already; it must stay usable
+        print("concise view not built: %s: %s" % (type(e).__name__, e), file=sys.stderr)
+        html = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>%s (concise)</title></head><body>'
+                '<p>The concise view could not be built for this report (%s). See the <a href="%s">full report</a>.</p>'
+                '</body></html>' % (escape(name), escape(type(e).__name__), FULL))
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(html)
+    os.replace(tmp, p)
+    return p
+
+
+def main(argv=None) -> int:
+    import argparse
+    from ..catalog import REPO_ROOT
+    ap = argparse.ArgumentParser(description="Write the concise view of a merged campaign report (D-122).")
+    ap.add_argument("report_json")
+    ap.add_argument("out_html")
+    ap.add_argument("--name", default=None)
+    a = ap.parse_args(argv)
+    with open(a.report_json) as f:
+        doc = json.load(f)
+    full = os.path.join(os.path.dirname(os.path.abspath(a.report_json)), FULL)
+    full_html = open(full, encoding="utf-8").read() if os.path.exists(full) else ""
+    out_dir = os.path.dirname(os.path.abspath(a.out_html))
+    p = write(doc, out_dir, a.name or os.path.basename(out_dir), REPO_ROOT, full_html=full_html)
+    if os.path.abspath(a.out_html) != p:
+        os.replace(p, a.out_html)
+    print(a.out_html)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

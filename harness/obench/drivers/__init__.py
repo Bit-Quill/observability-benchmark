@@ -12,6 +12,7 @@ EXECUTORS = {
     "compat": "obench.drivers.hooks:run_compat",
     "calibrate": "obench.drivers.calibrate:run",
     "ingest": "obench.drivers.ingest:run_ingest",
+    "ingest_ndjson": "obench.drivers.ingest_ndjson:run_ingest_ndjson",
     "storage": "obench.drivers.ingest:run_storage",
     "validate": "obench.drivers.validate:run",
     "serial": "obench.drivers.serial:run_serial",

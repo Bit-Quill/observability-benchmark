@@ -201,6 +201,33 @@ def test_round_reports_are_published_under_the_merged_report_and_relinked(tmp_pa
     assert any("round report" in x for x in T.compare(shown, {}, {}, fetch_text=lambda q: "" if "round" in q else "x"))
 
 
+def test_evidence_files_are_published_under_the_merged_report_and_relinked(tmp_path):
+    """D-121: evidence.json (the index) and its per-round files, renamed like the round reports."""
+    from obench.mc import publish as P
+    from obench.mc import tunnel_server as TS
+    h = tmp_path / "home"
+    (h / "state").mkdir(parents=True)
+    d = h / "www" / "reports" / "c1-v2"
+    d.mkdir(parents=True)
+    (d / "index.html").write_text('<a href="evidence.json">evidence.json</a>')
+    (d / "campaign-report.json").write_text(json.dumps({"runs": []}))
+    (d / "evidence.json").write_text(json.dumps({"files": [{"file": "evidence-rx-a1-r1.json"}]}, indent=1))
+    (d / "evidence-rx-a1-r1.json").write_text(json.dumps({"sets": [], "note": "account 123456789012"}))
+    b = tmp_path / "b.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "accounts": {}}))
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    camp = {"campaign": "c1", "jobs": []}
+    assert p.publish_merged_reports(camp, {"stacks": {}}) == []
+    assert camp["merged_report"]["evidence"] == "reports/c1/merged-c1-v2-evidence.json"
+    rep = tmp_path / "out" / "reports"
+    assert 'href="merged-c1-v2-evidence.json"' in (rep / "merged-c1-v2.html").read_text()
+    idx = json.loads((rep / "merged-c1-v2-evidence.json").read_text())
+    assert idx["files"][0]["file"] == "merged-c1-v2-evidence-rx-a1-r1.json"
+    part = (rep / "merged-c1-v2-evidence-rx-a1-r1.json").read_text()
+    assert "123456789012" not in part
+    assert TS.REP.match("/reports/c1/merged-c1-v2-evidence-rx-a1-r1.json")
+
+
 def test_rounded_floats():
     assert CT.rounded({"a": [1.123456789, math.inf], "b": 2}) == {"a": [1.1235, None], "b": 2}
 
