@@ -47,6 +47,9 @@ svg a:hover text{fill:var(--os);text-decoration:underline}
 overflow:auto;z-index:10;background:var(--panel);border-left:2px solid var(--border);padding:14px 20px 40px}
 .qp .close{float:right}.qp dl{display:grid;grid-template-columns:150px 1fr;gap:3px 12px}.qp dt{color:var(--muted)}
 .qp dd{margin:0}
+.sbs th.ch{border-top:3px solid var(--ch)}.sbs th.os{border-top:3px solid var(--os)}
+.sbs td.pair,.sbs th.pair{text-align:center;border-left:1px solid var(--grid);border-right:1px solid var(--grid)}
+details{margin:6px 0}details>summary{cursor:pointer}
 """
 
 

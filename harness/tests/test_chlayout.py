@@ -58,7 +58,8 @@ def test_merged_report_labels_previous_rounds(runs, tmp_path):
     d = json.loads((tmp_path / "m" / "campaign-report.json").read_text())
     assert d["ch_layout"]["previous"] and d["notes"]["D-88"] == chlayout.NOTE and FULL in h
     p2 = build_campaign([str(runs / "cur")], str(tmp_path / "c"), name="t")
-    assert "previous CH layout" not in Path(p2).read_text()
+    # the schema section cites D-88, so the explanations appendix quotes its text; the labels must not appear above it
+    assert "previous CH layout" not in Path(p2).read_text().split('id="explanations"')[0]
 
 
 FULL = "previous CH layout (tokenbf_v1 on Body, index not used by these queries), D-88"

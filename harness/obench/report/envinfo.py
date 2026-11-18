@@ -20,7 +20,7 @@ import os
 import re
 from html import escape
 
-from .html import fmt, table
+from .html import fmt, status_span, table
 
 SUMMARY = "dataset-summary.json"
 # published AWS specs of the instance types without a host audit (OS-OPT nodes are managed: no shell)
@@ -169,7 +169,7 @@ def summarize(man, chk, sha=None) -> dict:
             "regions": (chk or {}).get("cluster_region") or {},
             "severity": (chk or {}).get("severity_text") or {},
             "timestamps": man.get("timestamps") or {}, "row_order": man.get("row_order"),
-            "check_ok": (chk or {}).get("ok")}
+            "check_ok": (chk or {}).get("ok"), "checksums": man.get("checksums") or {}}
 
 
 def datasets(run_path, env, lock) -> dict:
@@ -179,9 +179,9 @@ def datasets(run_path, env, lock) -> dict:
     want = list((lock.get("datasets") or {}).keys()) or list((env.get("datasets") or {}).keys())[:1]
     changed = False
     for tier in want:
-        if tier in cached:
+        if tier in cached and "checksums" in cached[tier]:
             continue
-        man, chk = _fetch(env, tier)
+        man, chk = _fetch(env, tier)       # also refreshes a summary saved before it kept the manifest checksums
         if man:
             cached[tier] = summarize(man, chk, ((lock.get("datasets") or {}).get(tier) or {}).get("sha256"))
             changed = True
@@ -259,42 +259,492 @@ def _ch_table(sql):
     return cols, idx, keys
 
 
+# Why the CH and OS-OPT layouts look different although they hold the same rows (D-15, D-29, D-38, D-88, D-100,
+# D-102, D-103). Shown above the schema tables so a reader does not take the naming and type differences for a
+# difference in the data.
+SCHEMA_WHY = (
+    '<h4>Why the two schemas look different</h4>'
+    '<p class="note">Both systems hold the same rows with the same values: every ClickHouse column has exactly one '
+    'OS-OPT field, and gate G-03 checks after every load that both hold the row count and the content checksums of '
+    'the dataset manifest. What differs is how each product names, types and indexes those values. Each side uses '
+    'the layout its own documentation recommends for OpenTelemetry data, with the smallest changes needed to run the '
+    'same queries on both.</p><ul class="note">'
+    '<li><b>Field names.</b> ClickHouse uses the column names of the OpenTelemetry Collector ClickHouse exporter '
+    '(<code>ServiceName</code>, <code>Timestamp</code>), the layout its users get by default (D-15, D-88). OS-OPT '
+    'uses the AWS-documented OTel index templates, whose fields are dotted (<code>service.name</code>). On the build '
+    'under test an index sort on a dotted field failed primaries during bulk load, so the same template settings '
+    'are used with underscore names (<code>service_name</code>) (D-15). The verbatim AWS templates are re-tested '
+    'every run (G-15). Only the names differ; the table below maps each column to its field.</li>'
+    '<li><b>Types.</b> The two type systems have no common vocabulary. Each value gets the type that holds it '
+    'exactly on its side (same precision, same range); the "why" column of the mapping table gives the reason per '
+    'pair. Timestamps are nanosecond on both (D-29).</li>'
+    '<li><b>Field count.</b> Both tables have the same number of top-level columns and fields: 23 for logs and 24 '
+    'for spans. Span events are one ClickHouse column (<code>Events</code>, an array of tuples with time, name and '
+    'attributes) and one OS-OPT <code>nested</code> object (<code>events</code>) with the same three subfields. '
+    'The OS-OPT table lists those three subfields under <code>events</code>.</li>'
+    '<li><b>Sort order and partitions.</b> Both sort the logs by service, then time (CH <code>ORDER BY</code>, '
+    'OS-OPT <code>index.sort</code>), because most queries filter one service over a time range (D-88). The time '
+    'direction differs (CH ascending, OS-OPT descending as in the AWS template); it changes only the on-disk order. '
+    'ClickHouse also partitions by day; an OpenSearch index has no partitions, and it skips data by the index sort '
+    'and its per-segment time ranges instead.</li>'
+    '<li><b>Indexes.</b> OS-OPT indexes every field without being asked (an inverted index, plus column values for '
+    'aggregations); <code>body</code> is a <code>text</code> field, split into words. ClickHouse indexes only the '
+    'sort key and the indexes listed under each table: a word index on <code>lower(Body)</code> and on trace ids and '
+    'attribute maps, as the exporter creates them on ClickHouse 26.2 and later (D-88). Full-text queries on both '
+    'sides read an index; gate G-19 checks this for ClickHouse before every timed run. No Parquet bloom filter on '
+    'OS-OPT: the Optimized engine does not support it (D-102).</li>'
+    '<li><b>Attribute maps.</b> CH <code>Map</code> columns and OS-OPT <code>flat_object</code> fields hold the same '
+    'key-value attributes. No timed query filters, groups or sorts on them; queries use the promoted top-level '
+    'columns, so the partial <code>flat_object</code> support on OS-OPT does not enter the timings (D-103).</li>'
+    '<li><b>Two more OS-OPT log indexes.</b> The OTel Logs Benchmark Query Set (PPL) v1.2 runs as written, on the '
+    'mapping it specifies (<code>obench-qlogs</code>, with <code>@timestamp</code> and dotted names, no index sort), '
+    'loaded from the same logs (D-38). <code>obench-qlogs-tpl</code> is the same mapping with the AWS template\'s '
+    'settings, timed as an unscored addendum (D-100). ClickHouse serves that query set from <code>otel_logs</code>.'
+    '</li></ul>')
+
+_NAME_EXCEPT = {"LogType": "logtype", "Duration": "duration_ns", "Events": "events"}
+
+
+def _snake(name):
+    return _NAME_EXCEPT.get(name) or re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+
+
+def _why_type(ch, os_t, col):
+    if col == "Body":
+        return ("OS-OPT splits <code>text</code> into words in its inverted index; CH stores the string as is and "
+                "keeps a word index on <code>lower(Body)</code>")
+    if ch.startswith("DateTime64(9"):
+        return "the same nanosecond precision on both (D-29)"
+    if ch.startswith("Map"):
+        return "key-value attributes; no timed query reads a key (D-103)"
+    if "LowCardinality" in ch and "low_cardinality" in os_t:
+        return "both store a dictionary of the few distinct values; exact match only"
+    if "LowCardinality" in ch:
+        return ("an exact-match string on both; CH dictionary-encodes it, OS-OPT keeps a plain keyword without "
+                "low_cardinality")
+    if ch.startswith("String") and os_t.startswith("keyword"):
+        return "an exact-value string (ids, names), matched whole and not split into words"
+    if ch.startswith("Array(Tuple"):
+        return "span events: one CH array column, one OS-OPT nested object with three leaf fields"
+    if re.match(r"(Nullable\()?U?Int", ch):
+        return (("OpenSearch has no unsigned integer types; the values fit in the signed type" if "UInt" in ch
+                 else "the same signed integer range")
+                + ("; every OS-OPT field may be missing, CH marks it with Nullable" if "Nullable" in ch else ""))
+    if "Nullable" in ch:
+        return "every OS-OPT field may be missing; CH marks it with Nullable"
+    return ""
+
+
+def _os_props(d):
+    props = (d.get("mappings") or {}).get("properties") or {}
+    flat = []
+
+    def walk(pr, pre=""):
+        for k, v in sorted(pr.items()):
+            if "properties" in v:
+                if v.get("type"):
+                    flat.append((pre + k, v["type"]))
+                walk(v["properties"], pre + k + ".")
+            else:
+                t = str(v.get("type", "object"))
+                if v.get("low_cardinality"):
+                    t += " (low_cardinality)"
+                if v.get("fields"):
+                    t += " (subfields %s)" % ", ".join(sorted(v["fields"]))
+                flat.append((pre + k, t))
+    walk(props)
+    return flat
+
+
+def _mapping_rows(cols, os_flat):
+    osd = dict(os_flat)
+    rows = []
+    for col, typ in cols:
+        f = _snake(col)
+        if f in osd:
+            ot = osd[f]
+        else:
+            leaves = sorted(k for k in osd if k.startswith(f + "."))
+            ot = ", ".join("%s %s" % (k, osd[k]) for k in leaves) if leaves else ""
+            f = f + ".*" if leaves else "(none)"
+        rows.append([escape(col), escape(typ), escape(f), escape(ot), _why_type(typ, ot, col)])
+    return rows
+
+
+def _name_rule(col, f, leaves):
+    if leaves:
+        return "one object, same subfields"
+    if col in _NAME_EXCEPT:
+        return "renamed"
+    return "snake_case"
+
+
+def _sbs(cols, os_flat, chn, osn):
+    """Side-by-side table: each CH column on the left, its OS-OPT field on the right, the pairing in the middle.
+    Returns (html, matched, only_ch, only_os)."""
+    osd = dict(os_flat)
+    top = [k for k, _ in os_flat if "." not in k]
+    used, rows = set(), []
+    for col, typ, f, ot, why in _mapping_rows(cols, os_flat):
+        base = f[:-2] if f.endswith(".*") else f
+        ok = f != "(none)"
+        if ok:
+            used.add(base)
+        subs = sorted(k for k in osd if k.startswith(base + "."))
+        leaves = f.endswith(".*") or bool(subs)
+        if subs and f in osd:
+            ot = "%s<br>%s" % (ot, "<br>".join("<code>%s</code> %s" % (escape(k), escape(osd[k])) for k in subs))
+        rows.append('<tr><td><code>%s</code></td><td>%s</td><td class="pair">%s<br><span class="note">%s</span></td>'
+                    '<td><code>%s</code></td><td>%s</td><td class="note">%s</td></tr>' % (
+                        col, typ, status_span("match" if ok else "mismatch"),
+                        _name_rule(col, base, leaves) if ok else "no field", base if ok else "(none)", ot or "",
+                        why))
+    only_os = [k for k in top if k not in used]
+    for k in only_os:
+        rows.append('<tr><td>(none)</td><td></td><td class="pair">%s</td><td><code>%s</code></td><td>%s</td>'
+                    '<td></td></tr>' % (status_span("mismatch"), escape(k), escape(osd[k])))
+    matched = len(used)
+    only_ch = len(cols) - matched
+    head = ('<table class="sbs"><tr><th colspan="2" class="ch">ClickHouse <code>%s</code></th><th></th>'
+            '<th colspan="2" class="os">OS-OPT <code>%s</code></th><th></th></tr>'
+            '<tr><th>column</th><th>type</th><th class="pair">pair</th><th>field</th><th>type</th>'
+            '<th>why the types differ</th></tr>' % (escape(chn), escape(osn)))
+    return head + "".join(rows) + "</table>", matched, only_ch, len(only_os)
+
+
+def _layout_rows(ch_keys, ch_idx, os_doc, os_flat, ncols):
+    st = os_doc.get("settings") or {}
+    st = st.get("index", st) if isinstance(st.get("index"), dict) else st
+    fld = st.get("index.sort.field") or st.get("sort.field") or []
+    order = st.get("index.sort.order") or st.get("sort.order") or []
+    sort = ", ".join("%s %s" % (f, o) for f, o in zip(fld, order + [""] * len(fld))) or "none"
+    body = dict(os_flat).get("body")
+    text_ch = ["%s on %s" % tuple(i.split(" ")[:2]) for i in ch_idx if "body" in i.split(" TYPE")[0].lower()]
+    top = sum(1 for k, _ in os_flat if "." not in k)
+    rows = [["top-level columns / fields", "%d" % ncols, "%d" % top,
+             status_span("match" if ncols == top else "mismatch")],
+            ["sort key", "<code>%s</code>" % escape(ch_keys.get("ORDER BY") or ""), "<code>%s</code>" % escape(sort),
+             "same keys; time direction may differ (on-disk order only)"],
+            ["partitions", "<code>%s</code>" % escape(ch_keys.get("PARTITION BY") or "none"),
+             "none (an index has no partitions)", "OS-OPT skips data by index sort and segment time ranges"]]
+    if text_ch or body:
+        rows.append(["full-text index on body", escape("; ".join(text_ch)) or "none",
+                     "<code>body</code> %s" % escape(body) if body else "n/a", "both read an index (G-19 checks CH)"])
+    return rows
+
+
+_CHECK = {"count": "rows", "sum_rid_mod_p": "sum(row_id mod p)", "sum_rid7919_mod_p": "sum(row_id*7919 mod p)",
+          "sum_body_chars": "sum(body characters)", "sum_duration_mod_p": "sum(duration mod p)"}
+
+
+def _load_check(run_path, system):
+    a = _unit(run_path, "TC-ING-01-" + system)
+    return (_rj(os.path.join(a, "load-check.json"), {}) or {}).get("targets") or {} if a else {}
+
+
+def identity_rows(run_path, ds=None, rnd=None) -> list:
+    """G-03 side by side: per data set and check, the manifest value, the value each system computed itself after the
+    load, and whether all three agree. Empty when the run has no load-check records."""
+    ch, os_ = _load_check(run_path, "ch"), _load_check(run_path, "os")
+    if not ch and not os_:
+        return []
+    exp_all = {}
+    for d in (ds or {}).values():
+        exp_all = d.get("checksums") or exp_all
+    rows = []
+    for t in [t for t in ("logs", "spans", "qlogs") if t in ch or t in os_]:
+        sig = "spans" if t == "spans" else "logs"
+        exp = exp_all.get(sig) or {}
+        ce, oe = (ch.get(t) or {}).get("engine") or {}, (os_.get(t) or {}).get("engine") or {}
+        for k in [k for k in _CHECK if k in ce or k in oe or k in exp]:
+            cv = ce.get(k) if t in ch else None
+            ov = oe.get(k)
+            vals = [v for v in (cv, ov) if v is not None]
+            # with the manifest value at hand each value is compared; without it the recorded G-03 verdict decides
+            ok = bool(vals) and len(set(vals + ([exp[k]] if k in exp else []))) == 1 and (k in exp or all(
+                (x.get(t) or {}).get("equal", True) for x in (ch, os_) if t in x))
+            rows.append(([escape(str(rnd))] if rnd is not None else []) + [
+                escape(t), _CHECK[k], fmt(exp.get(k)) if k in exp else "n/a",
+                fmt(cv) if t in ch else '<span class="note">served from otel_logs</span>', fmt(ov),
+                status_span("match" if ok else "mismatch")])
+    return rows
+
+
+IDENTITY_NOTE = (
+    '<p class="note">After each load, each system computes these values over everything it holds, with one query of '
+    'its own (CH SQL, OS-OPT PPL); p = 1,000,003. Gate G-03 passes only when both equal the dataset manifest. A lost '
+    'or duplicated row changes the row count and the sums; a changed body or duration changes the last sum. '
+    '<code>qlogs</code> is the extra OS-OPT index for the PPL query set, loaded from the same logs.</p>')
+
+
+def identity_html(rows, merged=False) -> str:
+    if not rows:
+        return '<p class="note">No load-check records in this run (G-03 values not shown).</p>'
+    q = ""
+    try:
+        from ..loaders.ch_insert import identity_sql
+        from ..loaders.os_bulk import identity_ppl
+        q = ("<details><summary>Exact queries</summary><pre>%s\n%s</pre><pre>%s\n%s</pre></details>" % tuple(
+            escape(x) for x in (identity_sql("<db>", "logs"), identity_sql("<db>", "spans"),
+                                identity_ppl("obench-logs", "logs"), identity_ppl("obench-spans", "spans"))))
+    except Exception:                       # the report can be built without the loader dependencies
+        pass
+    bad = sum(1 for r in rows if "mismatch" in r[-1])
+    head = ["round run"] if merged else []
+    return ('<p><b>%s</b></p>' % ("All %d values match on both systems and the manifest." % len(rows) if not bad
+                                  else "%d of %d values differ." % (bad, len(rows)))
+            + IDENTITY_NOTE + table(head + ["data", "check", "manifest", "CH", "OS-OPT", ""], rows) + q)
+
+
 def schema_html(repo_root, lock) -> str:
-    out = []
     hashes = ((lock.get("ch_schema") or {}).get("files")) or {}
+    ch, osx = {}, {}
     for name in ("otel_logs.sql", "otel_spans.sql"):
-        p = os.path.join(repo_root, "schemas", "clickhouse", name)
         try:
-            sql = open(p, encoding="utf-8").read()
+            ch[name] = _ch_table(open(os.path.join(repo_root, "schemas", "clickhouse", name), encoding="utf-8").read())
         except OSError:
-            continue
-        cols, idx, keys = _ch_table(sql)
-        out.append("<h3>ClickHouse %s</h3><p class=\"note\">%d columns; engine %s; partition %s; order by %s; %s. "
+            pass
+    for name in ("obench-logs-index.json", "obench-spans-index.json", "obench-qlogs-index.json",
+                 "obench-qlogs-tpl-index.json"):
+        d = _rj(os.path.join(repo_root, "schemas", "opensearch", name))
+        if d:
+            osx[name] = d
+    summary, side = [], []
+    for chn, osn in (("otel_logs.sql", "obench-logs-index.json"), ("otel_spans.sql", "obench-spans-index.json")):
+        if chn in ch and osn in osx:
+            cols, idx, keys = ch[chn]
+            flat = _os_props(osx[osn])
+            html, m, oc, oo = _sbs(cols, flat, chn[:-4], osn[:-11])
+            summary.append([escape(chn[:-4]) + " / " + escape(osn[:-11]), len(cols),
+                            sum(1 for k, _ in flat if "." not in k), m, oc, oo,
+                            status_span("match" if not oc and not oo else "mismatch")])
+            side.append("<h4>%s side by side</h4>" % ("Logs" if "logs" in chn else "Spans")
+                        + table(["", "ClickHouse", "OS-OPT", ""], _layout_rows(keys, idx, osx[osn], flat, len(cols)))
+                        + html)
+    raw = []
+    for name, (cols, idx, keys) in ch.items():
+        raw.append("<h4>ClickHouse %s</h4><p class=\"note\">%d columns; engine %s; partition %s; order by %s; %s. "
                    "Recorded hash %s.</p>" % (escape(name[:-4]), len(cols), escape(keys["ENGINE ="]),
                                               escape(keys["PARTITION BY"]), escape(keys["ORDER BY"]),
                                               escape(keys["SETTINGS"] or "default settings"),
                                               escape(str(hashes.get(name, "n/a"))[:12]))
                    + table(["column", "type"], [[escape(a), escape(b)] for a, b in cols])
                    + (table(["data-skipping / text index"], [[escape(i)] for i in idx]) if idx else ""))
-    for name in ("obench-logs-index.json", "obench-spans-index.json"):
-        d = _rj(os.path.join(repo_root, "schemas", "opensearch", name))
-        if not d:
-            continue
+    for name, d in osx.items():
         st = (d.get("settings") or {}).get("index", d.get("settings") or {})
-        props = (d.get("mappings") or {}).get("properties") or {}
-        flat = []
+        props = _os_props(d)
+        top = sum(1 for a, b in props if "." not in a)
+        sub = sum(1 for a, b in props if "." in a)
+        raw.append("<h4>OS-OPT %s</h4><p class=\"note\">%d top-level fields%s; index settings %s.</p>" % (
+            escape(name[:-11]), top,
+            (", plus %d subfields inside object fields, listed under their parent" % sub) if sub else "",
+            escape(json.dumps(st, sort_keys=True)[:600])) + table(["field", "type"],
+                                                                  [[escape(a), escape(b)] for a, b in props]))
+    why = SCHEMA_WHY.replace("<h4>Why the two schemas look different</h4>", "", 1)
+    return ('<p class="note">ClickHouse on the left, OS-OPT on the right. Every column is paired with exactly one '
+            'field; a column or field without a partner would be listed and marked.</p>'
+            + table(["table / index", "CH columns", "OS-OPT fields", "paired", "only CH", "only OS-OPT", ""], summary)
+            + "<details><summary><b>Why the two schemas look different</b> (names, types, sort, indexes)</summary>"
+            + why + "</details>" + "".join(side)
+            + "<details><summary><b>Full schema files</b> (every ClickHouse table and OS-OPT index as loaded)"
+            "</summary>" + "".join(raw) + "</details>")
 
-        def walk(pr, pre=""):
-            for k, v in sorted(pr.items()):
-                if "properties" in v:
-                    walk(v["properties"], pre + k + ".")
-                else:
-                    flat.append([escape(pre + k), escape(str(v.get("type", "object"))) + (
-                        " (%s)" % escape(", ".join(sorted(v["fields"]))) if v.get("fields") else "")])
-        walk(props)
-        out.append("<h3>OS-OPT %s</h3><p class=\"note\">%d fields; index settings %s.</p>" % (
-            escape(name[:-11]), len(flat), escape(json.dumps(st, sort_keys=True)[:600])) + table(["field", "type"], flat))
-    return "".join(out)
+
+# ------------------------------------------------------------------ D-120: the live OS-OPT domain and indices
+
+def os_live(run_path) -> dict:
+    """The os-indices.json the OS-OPT load unit captured ({} when the run predates D-120 or the capture failed)."""
+    a = _unit(run_path, "TC-ING-01-os")
+    return (_rj(os.path.join(a, "os-indices.json"), {}) or {}) if a else {}
+
+
+def _flat(d, pre=""):
+    out = {}
+    for k, v in (d or {}).items():
+        if isinstance(v, dict):
+            out.update(_flat(v, pre + k + "."))
+        else:
+            out[pre + k] = v
+    return out
+
+
+def _template_name(index):
+    return re.sub(r"-r\d+$", "", index) + "-index.json"
+
+
+def _fields(mapping) -> dict:
+    """{dotted field path: its mapping parameters}, the same for a dotted name and for nested `properties`."""
+    out = {}
+
+    def walk(props, pre):
+        for k, v in (props or {}).items():
+            p = pre + k
+            if not isinstance(v, dict):
+                continue
+            params = {a: b for a, b in v.items() if a != "properties"}
+            if params:
+                out[p] = params
+            walk(v.get("properties"), p + ".")
+    walk((mapping or {}).get("properties"), "")
+    return out
+
+
+def _setting_keys(st) -> dict:
+    return {re.sub(r"^index\.", "", k): v for k, v in _flat(st or {}).items()}
+
+
+def _same(a, b) -> bool:
+    return str(a).lower() == str(b).lower() if not isinstance(a, (list, dict)) else (
+        json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True))
+
+
+def template_diff(index, live, repo_root) -> dict:
+    """Live index against the repo index file it was created from. settings_changed / mapping_diff: what the file sets
+    with another value live, or that is missing live (key -> (file, live)). settings_added / mapping_added: what the
+    service set on its own, for the record."""
+    d = _rj(os.path.join(repo_root, "schemas", "opensearch", _template_name(index)))
+    if not d:
+        return {"template": None}
+    ts, ls = _setting_keys(d.get("settings")), _setting_keys(live.get("settings"))
+    changed = {k: (v, ls.get(k)) for k, v in ts.items() if not _same(v, ls.get(k))}
+    added = sorted(k for k in ls if k not in ts)
+    tf, lf = _fields(d.get("mappings")), _fields(live.get("mapping"))
+    mdiff, madd = {}, []
+    for f in sorted(set(tf) | set(lf)):
+        a, b = tf.get(f), lf.get(f)
+        if a is None or b is None:
+            mdiff[f] = (a, b)
+            continue
+        for p, v in a.items():
+            if not _same(v, b.get(p)):
+                mdiff["%s.%s" % (f, p)] = (v, b.get(p))
+        madd += ["%s.%s=%s" % (f, p, json.dumps(v)) for p, v in b.items() if p not in a]
+    tl = {k: v for k, v in (d.get("mappings") or {}).items() if k != "properties"}
+    ll = {k: v for k, v in (live.get("mapping") or {}).items() if k != "properties"}
+    for k in set(tl) | set(ll):
+        if not _same(tl.get(k), ll.get(k)):
+            mdiff[k] = (tl.get(k), ll.get(k))
+    return {"template": _template_name(index), "settings_changed": changed, "settings_added": added,
+            "mapping_diff": mdiff, "mapping_added": madd}
+
+
+def _yn(v):
+    return "n/a" if v is None else ("yes" if v else "no")
+
+
+def domain_rows(dom: dict) -> list:
+    dn, m, e = dom.get("data_nodes") or {}, dom.get("masters") or {}, dom.get("ebs") or {}
+    return [["domain ARN", "<code>%s</code>" % escape(str(dom.get("arn")))],
+            ["engine / service software", "%s / <b>%s</b>" % (escape(str(dom.get("engine_version"))),
+                                                               escape(str(dom.get("service_software"))))],
+            ["data nodes", "%s x %s" % (dn.get("count"), escape(str(dn.get("instance_type"))))],
+            ["dedicated masters", "%s x %s" % (m.get("count"), escape(str(m.get("instance_type")))) if m else "none"],
+            ["storage per data node", "%s %s GB, %s IOPS, %s MiB/s" % (escape(str(e.get("type"))), e.get("gb"),
+                                                                       e.get("iops"), e.get("throughput"))],
+            ["zone awareness / Multi-AZ standby / warm", "%s / %s / %s" % (
+                _yn(dom.get("zone_awareness")), _yn(dom.get("multi_az_standby")), _yn(dom.get("warm")))],
+            ["encryption at rest / node to node", "%s / %s" % (_yn(dom.get("encryption_at_rest")),
+                                                               _yn(dom.get("node_to_node_encryption")))],
+            ["HTTPS / TLS policy", "%s / %s" % (_yn(dom.get("enforce_https")), escape(str(dom.get("tls_policy"))))],
+            ["fine-grained access control", _yn(dom.get("fine_grained_access"))],
+            ["advanced options", "<code>%s</code>" % escape(json.dumps(dom.get("advanced_options") or {},
+                                                                        sort_keys=True))],
+            ["automatic software update / blue-green on latest", "%s / %s" % (
+                _yn(dom.get("auto_software_update")), _yn(dom.get("blue_green_latest_software")))]]
+
+
+def _live_index_rows(rec, repo_root, rnd=None):
+    rows, diffs = [], {}
+    for ix, d in sorted((rec.get("indices") or {}).items()):
+        st = d.get("settings") or {}
+        srt = st.get("sort") or {}
+        td = template_diff(ix, d, repo_root)
+        diffs[ix] = td
+        same = td.get("template") and not td["settings_changed"] and not td["mapping_diff"]
+        rows.append(([escape(str(rnd))] if rnd is not None else []) + [
+            "<code>%s</code>" % escape(ix), fmt(d.get("docs")), "%s / %s" % (d.get("primaries"), d.get("replicas")),
+            _gb(d.get("store_bytes")) if d.get("store_bytes") is not None else "n/a",
+            escape(", ".join("%s %s" % x for x in zip(srt.get("field") or [], srt.get("order") or [])) or "none"),
+            escape(str((st.get("composite") or {}).get("primary_data_format") or "n/a")),
+            len((d.get("mapping") or {}).get("properties") or {}),
+            status_span("match" if same else "mismatch") + (
+                "" if same else " " + escape("; ".join(
+                    ["%s: file %s, live %s" % (k, a, b) for k, (a, b) in td.get("settings_changed", {}).items()]
+                    + ["mapping %s: file %s, live %s" % (k, a, b) for k, (a, b) in
+                       list(td.get("mapping_diff", {}).items())[:5]]) or "no template file"))])
+    return rows, diffs
+
+
+LIVE_NOTE = ('<p class="note">Read from the domain right after the OS-OPT load of the round (<code>describe-domain'
+             '</code>, <code>_cat/indices</code>, <code>_settings</code>, <code>_mapping</code>). The account id in the '
+             'ARN is replaced by <code>&lt;account&gt;</code>. "template" compares each live index with the repo file it '
+             'was created from: every setting and mapping field the file sets must be live with the same value. '
+             'Settings the service adds on its own (data format, remote store, replication type) are listed under '
+             'each index, not counted as a difference.</p>')
+LIVE_HEAD = ["index", "docs", "primaries / replicas", "store", "index sort", "primary format", "top-level fields",
+             "template"]
+
+
+def _live_raw(rec, diffs):
+    out = []
+    for ix, d in sorted((rec.get("indices") or {}).items()):
+        added = (diffs.get(ix) or {}).get("settings_added") or []
+        madd = (diffs.get(ix) or {}).get("mapping_added") or []
+        out.append("<h4>%s</h4><p class=\"note\">Settings the service added: %s. Mapping parameters the service "
+                   "added: %s.</p><pre>%s</pre><pre>%s</pre>" % (
+            escape(ix), escape(", ".join(added) or "none"), escape(", ".join(madd) or "none"),
+            escape("settings = " + json.dumps(d.get("settings") or {}, indent=1, sort_keys=True)),
+            escape("mapping = " + json.dumps(d.get("mapping") or {}, indent=1, sort_keys=True))))
+    return ("<details><summary><b>Live index settings and mappings</b> (as the domain returned them)</summary>"
+            + "".join(out) + "</details>")
+
+
+def os_live_html(rec, repo_root) -> str:
+    if not rec or not rec.get("domain"):
+        return ('<p class="note">No live OS-OPT capture in this run%s (runs before D-120 have none).</p>'
+                % ((": " + escape(str(rec.get("error")))) if rec and rec.get("error") else ""))
+    rows, diffs = _live_index_rows(rec, repo_root)
+    return (LIVE_NOTE + table(["", ""], domain_rows(rec["domain"])) + table(LIVE_HEAD, rows)
+            + _live_raw(rec, diffs) + _captured(rec))
+
+
+def _captured(rec, rid=None):
+    return '<p class="note">%sCaptured %s%s.</p>' % (escape(rid) + ": " if rid else "", escape(str(rec.get("captured_at"))),
+                                                    ", " + escape(str(rec["note"])) if rec.get("note") else "")
+
+
+def _live_sig(rec):
+    """What must match across rounds: the domain configuration without its name and ARN, and each index's settings
+    and mapping without the round suffix of its name."""
+    dom = {k: v for k, v in (rec.get("domain") or {}).items() if k not in ("arn", "domain_name",
+                                                                          "vpc_availability_zones")}
+    ix = {re.sub(r"-r\d+$", "", k): {"settings": v.get("settings"), "mapping": v.get("mapping")}
+          for k, v in (rec.get("indices") or {}).items()}
+    return json.dumps({"domain": dom, "indices": ix}, sort_keys=True)
+
+
+def os_live_campaign_html(infos, repo_root) -> str:
+    recs = [(i["id"], os_live(i["path"])) for i in infos]
+    have = [(rid, r) for rid, r in recs if r.get("domain")]
+    if not have:
+        return os_live_html({}, repo_root)
+    sigs = {_live_sig(r) for _, r in have}
+    note = ("Every round with a capture (%d of %d) had the same domain configuration and the same index settings and "
+            "mappings." % (len(have), len(recs)) if len(sigs) == 1
+            else "<b>The rounds' domains or indices differ</b>: compare the rows below.")
+    drows = [[escape(rid), "<code>%s</code>" % escape(str(r["domain"].get("arn"))),
+              escape(str(r["domain"].get("service_software"))),
+              escape(", ".join(r["domain"].get("vpc_availability_zones") or []))] for rid, r in have]
+    drows += [[escape(rid), "not captured", "", ""] for rid, r in recs if not r.get("domain")]
+    irows = []
+    for rid, r in have:
+        irows += _live_index_rows(r, repo_root, rid)[0]
+    _, diffs = _live_index_rows(have[0][1], repo_root)
+    return (LIVE_NOTE + '<p><b>%s</b></p>' % note
+            + table(["round run", "domain ARN", "service software", "AZ"], drows)
+            + "<h4>Domain configuration (%s)</h4>" % escape(have[0][0]) + table(["", ""], domain_rows(have[0][1]["domain"]))
+            + table(["round run"] + LIVE_HEAD, irows) + _live_raw(have[0][1], diffs)
+            + "".join(_captured(r, rid) for rid, r in have))
 
 
 # ------------------------------------------------------------------ sections
@@ -337,7 +787,9 @@ def run_section(run_path, repo_root) -> str:
                                           hardware_rows(info["env"], info["audits"]))
             + table(["", ""], placement_rows(info))
             + "<h3>Data</h3>" + dataset_html(info["datasets"])
-            + "<h3>Schema</h3>" + schema_html(repo_root, info["lock"]))
+            + "<h3>Same rows on both systems (G-03)</h3>" + identity_html(identity_rows(run_path, info["datasets"]))
+            + "<h3>Schema side by side</h3>" + schema_html(repo_root, info["lock"])
+            + "<h3>OS-OPT domain and live indices</h3>" + os_live_html(os_live(run_path), repo_root))
 
 
 def campaign_section(run_paths, repo_root) -> tuple:
@@ -365,8 +817,12 @@ def campaign_section(run_paths, repo_root) -> tuple:
                                                      "storage", "notes"], hw)
             + table(["", ""], placement_rows(infos[0]))
             + "<h3>Data</h3>" + dataset_html(ds)
-            + "<h3>Schema</h3>" + schema_html(repo_root, infos[0]["lock"]))
+            + "<h3>Same rows on both systems (G-03)</h3>"
+            + identity_html([r for i in infos for r in identity_rows(i["path"], ds, i["id"])], merged=True)
+            + "<h3>Schema side by side</h3>" + schema_html(repo_root, infos[0]["lock"])
+            + "<h3>OS-OPT domain and live indices</h3>" + os_live_campaign_html(infos, repo_root))
     doc = {"versions": {i["id"]: i["versions"] for i in infos}, "same_versions": same_v, "datasets": ds,
            "hardware": {i["id"]: {k: i["env"].get(k) for k in ("os", "ch", "clients", "topology", "region", "az_id",
-                                                                "ami", "client_spec")} for i in infos}}
+                                                                "ami", "client_spec")} for i in infos},
+           "os_live": {i["id"]: os_live(i["path"]) for i in infos}}
     return html, doc
