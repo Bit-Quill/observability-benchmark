@@ -80,9 +80,9 @@ def test_unbuilt_pins_cover_prebuilt_and_samples(oc):
 
 def test_up_refuses_an_unbuilt_spec_before_anything_else(oc, monkeypatch):
     e = oc.Env.__new__(oc.Env)
-    e.a = type("A", (), {"spec": "campaigns/p0-s-v2.yaml", "ssh_cidr": ["192.0.2.0/24"]})()
+    e.a = type("A", (), {"spec": "campaigns/p0-quick.yaml", "ssh_cidr": ["192.0.2.0/24"]})()
     monkeypatch.setattr(e, "preflight", lambda *a: pytest.fail("preflight ran"), raising=False)
-    with pytest.raises(SystemExit, match=r"dataset.pins.S not built yet"):
+    with pytest.raises(SystemExit, match=r"dataset.pins.XS.* not built yet"):
         e.up()
 
 

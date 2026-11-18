@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Query catalog: the unified query set (43 queries, Q1 to Q43), ordered from simplest (level 1) to most complex
-# (level 9). Each query carries two categories, and reports score both:
+# Query catalog: the unified query set (44 queries: Q1 to Q43, ordered from simplest (level 1) to most complex
+# (level 9), and Q44, a level 6 query added after the numbering, D-127). Each query carries two categories, and
+# reports score both:
 #   level      the complexity class of the query (exactly one per query), names under `levels`;
 #   use_cases  who would run it (one or more per query, so use-case groups overlap), names under `use_cases`.
 # Other fields:
@@ -721,7 +722,7 @@ queries:
     use_cases: [sre, search, dash]
     data: logs
     source: S3
-    covers: [T1-14, QA2]
+    covers: [QA2]
     intent: How often does this error string occur.
     window: 1h
     selectivity: term pool spans 0.01%, 0.1%, 1%
@@ -879,6 +880,31 @@ queries:
       ORDER BY Timestamp DESC LIMIT 100
     equivalence: {rule: sorted_prefix, key: ts, n: 100, note: ilike and LIKE on lower(Body) match the same rows (fragments are lowercase ASCII)}
     source_notes: ['Changed: mapped to the benchmark schema; ''%redis%'', absent from the benchmark data, became the plan''s LIKE fragments (${frag}); a 7-day window, the whole dataset, stands in for the missing time filter.']
+
+  # D-127: added after the set was numbered, so its id is Q44 although it is a level 6 query
+  - id: Q44
+    title: Count of logs containing every one of several terms, in any order, last hour
+    level: 6
+    use_cases: [sre, search, dash]
+    data: logs
+    source: T1-14
+    intent: How often do these words occur together in one log line, wherever they are in it.
+    window: 1h
+    selectivity: phrase pool spans 0.01%, 0.1%, 1%
+    params: [window, phrase]
+    translation: provisional
+    risk: match with operator='AND' on OS-OPT (every analysed term of the query string must be in the document)
+    ppl: |
+      source=${os_logs}
+      | where timestamp >= '${t0}' and timestamp < '${t1}' and match(body, '${phrase_t2} ${phrase_t1}', operator='AND')
+      | stats count() as hits
+    clickhouse_sql: |
+      SELECT count() AS hits
+      FROM otel_logs
+      WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
+        AND hasToken(lower(Body), lower('${phrase_t2}')) AND hasToken(lower(Body), lower('${phrase_t1}'))
+    equivalence: {rule: exact, note: 'match with operator AND counts a document when it holds every analysed term of the query string, in any order and at any distance; CH counts a row when hasToken finds each term on lower(Body), the text index expression (D-88). The terms are the two words of a pool phrase given in reverse order, so every execution checks that order does not matter: generated bodies hold them in phrase order. Pool words are [a-z0-9]+ tokens delimited by characters both tokenizers split on (as for Q26); harness/tests/test_d127_multiterm.py checks the four texts (PPL, CH, ClickStack cs_mat and cs_map) on reversed, separated and missing terms'}
+    source_notes: ['From the T1-14 form match(body, ''${phrase}'', operator=''AND'') | stats count() as hits (D-127). Q26 counted one term only and no longer covers T1-14.']
 
   # ---------------- level 7: Parsing (rex, parse, spath, patterns) ----------------
   - id: Q33

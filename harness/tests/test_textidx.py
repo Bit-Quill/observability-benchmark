@@ -61,7 +61,7 @@ def test_markers():
 
 def test_catalog_full_text_queries_filter_on_the_index_expression(cat):
     ft = sorted(q for q in cat.ids() if textidx.is_fulltext(cat.get(q).text("ch", "chsql")))
-    assert ft == ["Q26", "Q27", "Q28", "Q29", "Q30", "Q32"]
+    assert ft == ["Q26", "Q27", "Q28", "Q29", "Q30", "Q32", "Q44"]
     # an exclusion (Q37) is not a full-text filter the index can answer: it must not name the index expression
     assert "lower(Body)" not in cat.get("Q37").text("ch", "chsql")
     for q in cat.ids():

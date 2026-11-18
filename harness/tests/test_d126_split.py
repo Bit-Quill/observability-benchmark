@@ -10,7 +10,7 @@ from obench.campaign import campreport
 from obench.campaign.spec import load_spec
 
 ROOT = Path(__file__).resolve().parents[2]
-SPECS = {"p0-xs-v2": ("XS", "plans/p0-XS.yaml", "plans/clickstack-XS.yaml"),        # D-127
+SPECS = {"p0-xs-v2": ("XS", "plans/p0-XS.yaml", "plans/clickstack-XS.yaml"),        # D-129
          "p0-s-v2": ("S", "plans/p0-S.yaml", "plans/clickstack-S.yaml"),
          "p0-m-v2": ("M", "plans/p0-M.yaml", "plans/clickstack-M.yaml")}
 

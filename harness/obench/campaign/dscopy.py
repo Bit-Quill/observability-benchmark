@@ -83,6 +83,53 @@ def copy(src, dst, pinned=None, workers=16, region="us-west-2", profile=None, sr
     return out
 
 
+def verify(src, pinned=None, region="us-west-2", profile=None, s3=None, workers=16) -> dict:
+    """Read-only check of a dataset at its source, before anything is deployed: the manifest's SHA-256 equals the pin,
+    a ready marker (`_VERIFIED` from tools/regen, or `_READY` from a copy) is there, and every file of the manifest
+    exists with its manifest size. Copies (`copy`) check each file's SHA-256 too; the source objects of tools/regen
+    carry no full-object SHA-256 checksum, so sizes are what can be checked without reading them."""
+    s3 = s3 or boto3.Session(profile_name=profile, region_name=region).client("s3")
+    sb, sk = _split(src)
+    out = {"src": src, "problems": []}
+    try:
+        raw = s3.get_object(Bucket=sb, Key=sk + "manifest.json")["Body"].read()
+    except s3.exceptions.ClientError as e:
+        out["problems"].append("no manifest.json (%s)" % e.response.get("Error", {}).get("Code", e))
+        out["ok"] = False
+        return out
+    out["manifest_sha256"] = msha = hashlib.sha256(raw).hexdigest()
+    if pinned and msha != pinned:
+        out["problems"].append("manifest sha256 %s is not the pin %s" % (msha, pinned))
+    man = json.loads(raw)
+    out["rows"] = man.get("rows")
+    markers = []
+    for m in ("_VERIFIED", "_READY"):
+        try:
+            s3.head_object(Bucket=sb, Key=sk + m)
+            markers.append(m)
+        except s3.exceptions.ClientError:
+            pass
+    out["markers"] = markers
+    if not markers:
+        out["problems"].append("no ready marker (_VERIFIED or _READY)")
+
+    def one(f):
+        try:
+            n = s3.head_object(Bucket=sb, Key=sk + f["path"])["ContentLength"]
+        except s3.exceptions.ClientError:
+            return "%s missing" % f["path"]
+        if "bytes" in f and n != f["bytes"]:
+            return "%s has %d bytes, the manifest %d" % (f["path"], n, f["bytes"])
+        return None
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        bad = [p for p in ex.map(one, man["files"]) if p]
+    out["files"] = len(man["files"])
+    out["bytes"] = sum(f.get("bytes", 0) for f in man["files"])
+    out["problems"] += bad[:20] + (["... and %d more files" % (len(bad) - 20)] if len(bad) > 20 else [])
+    out["ok"] = not out["problems"]
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="obench-dscopy")
     ap.add_argument("--src", required=True)

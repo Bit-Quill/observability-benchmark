@@ -66,6 +66,9 @@ def literals(params: dict, pools: dict, q: dict, i: int = 0) -> dict:
                 pool = pool.get("0d") or next(iter(pool.values()), [])
             pool = [x["value"] if isinstance(x, dict) and "value" in x else x for x in pool]
             vals[p] = pool[i % len(pool)] if pool else None
+        if p == "phrase" and vals.get(p):         # its two words, as obench.render.literals derives them (Q44)
+            parts = str(vals[p]).split(" ")
+            vals["phrase_t1"], vals["phrase_t2"] = parts[0], parts[-1]
     return vals
 
 

@@ -3,7 +3,7 @@
 # D-123), on its own: three rounds of plans/p0-XS.yaml, each on a freshly deployed headline-v2 stack (D-116), and after
 # each round the ClickStack addendum (D-124, plans/clickstack-XS.yaml) on that round's kept stack. Its tier S and M
 # counterparts are campaigns/p0-s-v2.yaml and campaigns/p0-m-v2.yaml; none shares a job with another, so each launches
-# alone (D-126, D-127), under its own campaign id with its own merged report.
+# alone (D-126, D-129), under its own campaign id with its own merged report.
 # Two placements (D-115), each its own VPC with one subnet in one AZ ID (deploy/placement-net.sh):
 #   usw2-az2: XS round 1, then XS round 3
 #   usw2-az1: XS round 2
