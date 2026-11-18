@@ -550,6 +550,203 @@ def schema_html(repo_root, lock) -> str:
             "</summary>" + "".join(raw) + "</details>")
 
 
+# ------------------------------------------------------------------ D-120: the live OS-OPT domain and indices
+
+def os_live(run_path) -> dict:
+    """The os-indices.json the OS-OPT load unit captured ({} when the run predates D-120 or the capture failed)."""
+    a = _unit(run_path, "TC-ING-01-os")
+    return (_rj(os.path.join(a, "os-indices.json"), {}) or {}) if a else {}
+
+
+def _flat(d, pre=""):
+    out = {}
+    for k, v in (d or {}).items():
+        if isinstance(v, dict):
+            out.update(_flat(v, pre + k + "."))
+        else:
+            out[pre + k] = v
+    return out
+
+
+def _template_name(index):
+    return re.sub(r"-r\d+$", "", index) + "-index.json"
+
+
+def _fields(mapping) -> dict:
+    """{dotted field path: its mapping parameters}, the same for a dotted name and for nested `properties`."""
+    out = {}
+
+    def walk(props, pre):
+        for k, v in (props or {}).items():
+            p = pre + k
+            if not isinstance(v, dict):
+                continue
+            params = {a: b for a, b in v.items() if a != "properties"}
+            if params:
+                out[p] = params
+            walk(v.get("properties"), p + ".")
+    walk((mapping or {}).get("properties"), "")
+    return out
+
+
+def _setting_keys(st) -> dict:
+    return {re.sub(r"^index\.", "", k): v for k, v in _flat(st or {}).items()}
+
+
+def _same(a, b) -> bool:
+    return str(a).lower() == str(b).lower() if not isinstance(a, (list, dict)) else (
+        json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True))
+
+
+def template_diff(index, live, repo_root) -> dict:
+    """Live index against the repo index file it was created from. settings_changed / mapping_diff: what the file sets
+    with another value live, or that is missing live (key -> (file, live)). settings_added / mapping_added: what the
+    service set on its own, for the record."""
+    d = _rj(os.path.join(repo_root, "schemas", "opensearch", _template_name(index)))
+    if not d:
+        return {"template": None}
+    ts, ls = _setting_keys(d.get("settings")), _setting_keys(live.get("settings"))
+    changed = {k: (v, ls.get(k)) for k, v in ts.items() if not _same(v, ls.get(k))}
+    added = sorted(k for k in ls if k not in ts)
+    tf, lf = _fields(d.get("mappings")), _fields(live.get("mapping"))
+    mdiff, madd = {}, []
+    for f in sorted(set(tf) | set(lf)):
+        a, b = tf.get(f), lf.get(f)
+        if a is None or b is None:
+            mdiff[f] = (a, b)
+            continue
+        for p, v in a.items():
+            if not _same(v, b.get(p)):
+                mdiff["%s.%s" % (f, p)] = (v, b.get(p))
+        madd += ["%s.%s=%s" % (f, p, json.dumps(v)) for p, v in b.items() if p not in a]
+    tl = {k: v for k, v in (d.get("mappings") or {}).items() if k != "properties"}
+    ll = {k: v for k, v in (live.get("mapping") or {}).items() if k != "properties"}
+    for k in set(tl) | set(ll):
+        if not _same(tl.get(k), ll.get(k)):
+            mdiff[k] = (tl.get(k), ll.get(k))
+    return {"template": _template_name(index), "settings_changed": changed, "settings_added": added,
+            "mapping_diff": mdiff, "mapping_added": madd}
+
+
+def _yn(v):
+    return "n/a" if v is None else ("yes" if v else "no")
+
+
+def domain_rows(dom: dict) -> list:
+    dn, m, e = dom.get("data_nodes") or {}, dom.get("masters") or {}, dom.get("ebs") or {}
+    return [["domain ARN", "<code>%s</code>" % escape(str(dom.get("arn")))],
+            ["engine / service software", "%s / <b>%s</b>" % (escape(str(dom.get("engine_version"))),
+                                                               escape(str(dom.get("service_software"))))],
+            ["data nodes", "%s x %s" % (dn.get("count"), escape(str(dn.get("instance_type"))))],
+            ["dedicated masters", "%s x %s" % (m.get("count"), escape(str(m.get("instance_type")))) if m else "none"],
+            ["storage per data node", "%s %s GB, %s IOPS, %s MiB/s" % (escape(str(e.get("type"))), e.get("gb"),
+                                                                       e.get("iops"), e.get("throughput"))],
+            ["zone awareness / Multi-AZ standby / warm", "%s / %s / %s" % (
+                _yn(dom.get("zone_awareness")), _yn(dom.get("multi_az_standby")), _yn(dom.get("warm")))],
+            ["encryption at rest / node to node", "%s / %s" % (_yn(dom.get("encryption_at_rest")),
+                                                               _yn(dom.get("node_to_node_encryption")))],
+            ["HTTPS / TLS policy", "%s / %s" % (_yn(dom.get("enforce_https")), escape(str(dom.get("tls_policy"))))],
+            ["fine-grained access control", _yn(dom.get("fine_grained_access"))],
+            ["advanced options", "<code>%s</code>" % escape(json.dumps(dom.get("advanced_options") or {},
+                                                                        sort_keys=True))],
+            ["automatic software update / blue-green on latest", "%s / %s" % (
+                _yn(dom.get("auto_software_update")), _yn(dom.get("blue_green_latest_software")))]]
+
+
+def _live_index_rows(rec, repo_root, rnd=None):
+    rows, diffs = [], {}
+    for ix, d in sorted((rec.get("indices") or {}).items()):
+        st = d.get("settings") or {}
+        srt = st.get("sort") or {}
+        td = template_diff(ix, d, repo_root)
+        diffs[ix] = td
+        same = td.get("template") and not td["settings_changed"] and not td["mapping_diff"]
+        rows.append(([escape(str(rnd))] if rnd is not None else []) + [
+            "<code>%s</code>" % escape(ix), fmt(d.get("docs")), "%s / %s" % (d.get("primaries"), d.get("replicas")),
+            _gb(d.get("store_bytes")) if d.get("store_bytes") is not None else "n/a",
+            escape(", ".join("%s %s" % x for x in zip(srt.get("field") or [], srt.get("order") or [])) or "none"),
+            escape(str((st.get("composite") or {}).get("primary_data_format") or "n/a")),
+            len((d.get("mapping") or {}).get("properties") or {}),
+            status_span("match" if same else "mismatch") + (
+                "" if same else " " + escape("; ".join(
+                    ["%s: file %s, live %s" % (k, a, b) for k, (a, b) in td.get("settings_changed", {}).items()]
+                    + ["mapping %s: file %s, live %s" % (k, a, b) for k, (a, b) in
+                       list(td.get("mapping_diff", {}).items())[:5]]) or "no template file"))])
+    return rows, diffs
+
+
+LIVE_NOTE = ('<p class="note">Read from the domain right after the OS-OPT load of the round (<code>describe-domain'
+             '</code>, <code>_cat/indices</code>, <code>_settings</code>, <code>_mapping</code>). The account id in the '
+             'ARN is replaced by <code>&lt;account&gt;</code>. "template" compares each live index with the repo file it '
+             'was created from: every setting and mapping field the file sets must be live with the same value. '
+             'Settings the service adds on its own (data format, remote store, replication type) are listed under '
+             'each index, not counted as a difference.</p>')
+LIVE_HEAD = ["index", "docs", "primaries / replicas", "store", "index sort", "primary format", "top-level fields",
+             "template"]
+
+
+def _live_raw(rec, diffs):
+    out = []
+    for ix, d in sorted((rec.get("indices") or {}).items()):
+        added = (diffs.get(ix) or {}).get("settings_added") or []
+        madd = (diffs.get(ix) or {}).get("mapping_added") or []
+        out.append("<h4>%s</h4><p class=\"note\">Settings the service added: %s. Mapping parameters the service "
+                   "added: %s.</p><pre>%s</pre><pre>%s</pre>" % (
+            escape(ix), escape(", ".join(added) or "none"), escape(", ".join(madd) or "none"),
+            escape("settings = " + json.dumps(d.get("settings") or {}, indent=1, sort_keys=True)),
+            escape("mapping = " + json.dumps(d.get("mapping") or {}, indent=1, sort_keys=True))))
+    return ("<details><summary><b>Live index settings and mappings</b> (as the domain returned them)</summary>"
+            + "".join(out) + "</details>")
+
+
+def os_live_html(rec, repo_root) -> str:
+    if not rec or not rec.get("domain"):
+        return ('<p class="note">No live OS-OPT capture in this run%s (runs before D-120 have none).</p>'
+                % ((": " + escape(str(rec.get("error")))) if rec and rec.get("error") else ""))
+    rows, diffs = _live_index_rows(rec, repo_root)
+    return (LIVE_NOTE + table(["", ""], domain_rows(rec["domain"])) + table(LIVE_HEAD, rows)
+            + _live_raw(rec, diffs) + _captured(rec))
+
+
+def _captured(rec, rid=None):
+    return '<p class="note">%sCaptured %s%s.</p>' % (escape(rid) + ": " if rid else "", escape(str(rec.get("captured_at"))),
+                                                    ", " + escape(str(rec["note"])) if rec.get("note") else "")
+
+
+def _live_sig(rec):
+    """What must match across rounds: the domain configuration without its name and ARN, and each index's settings
+    and mapping without the round suffix of its name."""
+    dom = {k: v for k, v in (rec.get("domain") or {}).items() if k not in ("arn", "domain_name",
+                                                                          "vpc_availability_zones")}
+    ix = {re.sub(r"-r\d+$", "", k): {"settings": v.get("settings"), "mapping": v.get("mapping")}
+          for k, v in (rec.get("indices") or {}).items()}
+    return json.dumps({"domain": dom, "indices": ix}, sort_keys=True)
+
+
+def os_live_campaign_html(infos, repo_root) -> str:
+    recs = [(i["id"], os_live(i["path"])) for i in infos]
+    have = [(rid, r) for rid, r in recs if r.get("domain")]
+    if not have:
+        return os_live_html({}, repo_root)
+    sigs = {_live_sig(r) for _, r in have}
+    note = ("Every round with a capture (%d of %d) had the same domain configuration and the same index settings and "
+            "mappings." % (len(have), len(recs)) if len(sigs) == 1
+            else "<b>The rounds' domains or indices differ</b>: compare the rows below.")
+    drows = [[escape(rid), "<code>%s</code>" % escape(str(r["domain"].get("arn"))),
+              escape(str(r["domain"].get("service_software"))),
+              escape(", ".join(r["domain"].get("vpc_availability_zones") or []))] for rid, r in have]
+    drows += [[escape(rid), "not captured", "", ""] for rid, r in recs if not r.get("domain")]
+    irows = []
+    for rid, r in have:
+        irows += _live_index_rows(r, repo_root, rid)[0]
+    _, diffs = _live_index_rows(have[0][1], repo_root)
+    return (LIVE_NOTE + '<p><b>%s</b></p>' % note
+            + table(["round run", "domain ARN", "service software", "AZ"], drows)
+            + "<h4>Domain configuration (%s)</h4>" % escape(have[0][0]) + table(["", ""], domain_rows(have[0][1]["domain"]))
+            + table(["round run"] + LIVE_HEAD, irows) + _live_raw(have[0][1], diffs)
+            + "".join(_captured(r, rid) for rid, r in have))
+
+
 # ------------------------------------------------------------------ sections
 
 def collect(run_path) -> dict:
@@ -591,7 +788,8 @@ def run_section(run_path, repo_root) -> str:
             + table(["", ""], placement_rows(info))
             + "<h3>Data</h3>" + dataset_html(info["datasets"])
             + "<h3>Same rows on both systems (G-03)</h3>" + identity_html(identity_rows(run_path, info["datasets"]))
-            + "<h3>Schema side by side</h3>" + schema_html(repo_root, info["lock"]))
+            + "<h3>Schema side by side</h3>" + schema_html(repo_root, info["lock"])
+            + "<h3>OS-OPT domain and live indices</h3>" + os_live_html(os_live(run_path), repo_root))
 
 
 def campaign_section(run_paths, repo_root) -> tuple:
@@ -621,8 +819,10 @@ def campaign_section(run_paths, repo_root) -> tuple:
             + "<h3>Data</h3>" + dataset_html(ds)
             + "<h3>Same rows on both systems (G-03)</h3>"
             + identity_html([r for i in infos for r in identity_rows(i["path"], ds, i["id"])], merged=True)
-            + "<h3>Schema side by side</h3>" + schema_html(repo_root, infos[0]["lock"]))
+            + "<h3>Schema side by side</h3>" + schema_html(repo_root, infos[0]["lock"])
+            + "<h3>OS-OPT domain and live indices</h3>" + os_live_campaign_html(infos, repo_root))
     doc = {"versions": {i["id"]: i["versions"] for i in infos}, "same_versions": same_v, "datasets": ds,
            "hardware": {i["id"]: {k: i["env"].get(k) for k in ("os", "ch", "clients", "topology", "region", "az_id",
-                                                                "ami", "client_spec")} for i in infos}}
+                                                                "ami", "client_spec")} for i in infos},
+           "os_live": {i["id"]: os_live(i["path"]) for i in infos}}
     return html, doc
