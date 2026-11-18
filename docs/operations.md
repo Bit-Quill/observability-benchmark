@@ -251,6 +251,25 @@ answers are archived can be compared again without running a query: `$PY -m oben
 <unit> --reason "<why>"` (add `--dry-run` to see the verdicts first; D-81). A whole round is repeated with the
 `restart-<job>@<tag>` signal, not by hand.
 
+### 5.3b Same-format ingest on a kept stack (TC-ING-02, D-119)
+
+TC-ING-02 is optional, P2 and not scored. It loads ClickHouse from the NDJSON documents OS-OPT receives in TC-ING-01
+and reads the round's TC-ING-01 results for the OS-OPT NDJSON and ClickHouse Parquet rates. Run it on client A of a
+round's stack after the round's plan has ended (a kept stack, `teardown: false`, or before teardown), as a post-plan
+on the same load:
+
+```bash
+$PY -m obench.cli run --plan ../plans/ing02-M.yaml --round-index N --env ~/run/env-run.json --runs ~/runs \
+    --reuse-load --results-from ~/runs/<round run>      # tier S: ../plans/ing02-S.yaml
+$PY -m obench.cli report <post-plan run id> --runs ~/runs
+```
+
+It writes only into `<round load database>_ndjson` and drops that database when it ends, also after a failure; the
+round's loaded data and OS-OPT are not touched. Duration: about the round's ClickHouse TC-ING-01 time times the
+CH NDJSON / CH Parquet ratio (expect it to be slower), plus `(ramp_s + step_s)` per `extra_conc` value. In a
+campaign, give the job `post_plan: plans/ing02-M.yaml` with a `post_plan_signal`; the merged report then shows the
+section "Same-format bulk ingest (TC-ING-02, not scored)".
+
 ### 5.3a Recover a halted round on its loaded data (engine rerun support, D-86)
 
 ```bash
