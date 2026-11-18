@@ -117,12 +117,12 @@ Control under the campaign. Every report says "QUICK MODE: functional check, not
 results. When the job shows `done` (its stacks are torn down and verified), run `./deploy/down.sh --profile P
 --campaign-id <id>`.
 
-**P0 campaign in two placements (D-115, D-126).** `campaigns/p0-s-v2.yaml` (tier S, 100M rows per signal) and
-`campaigns/p0-m-v2.yaml` (tier M, 1B) each run the P0 tests three rounds on `headline-v2` stacks in two AZ IDs,
+**P0 campaign in two placements (D-115, D-126, D-129).** `campaigns/p0-xs-v2.yaml` (tier XS, 10M rows per signal),
+`campaigns/p0-s-v2.yaml` (tier S, 100M) and `campaigns/p0-m-v2.yaml` (tier M, 1B) each run the P0 tests three rounds on `headline-v2` stacks in two AZ IDs,
 then the ClickStack addendum (D-124) on each round's kept stack. They share nothing: launch either alone, each under
-its own campaign id, and each builds its own merged report. Both pin built data: tier S at 100M was built with
-`tools/regen/build-datasets.sh --tiers S` and its reference files are in `samples/v4/` (D-128); the M spec reuses the
-existing tier M data. Before `up`, the read-only dataset preflight confirms the spec's data is complete in the bucket
+its own campaign id, and each builds its own merged report. All three pin built data: tiers XS (10M) and S (100M)
+were built with `tools/regen/build-datasets.sh --tiers XS` and `--tiers S` and their reference files are in
+`samples/v4/` (D-128, D-129); the M spec reuses the existing tier M data. Before `up`, the read-only dataset preflight confirms the spec's data is complete in the bucket
 (`up` runs the same check before it creates anything):
 
 ```
