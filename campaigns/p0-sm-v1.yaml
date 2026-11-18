@@ -15,7 +15,7 @@ region: us-west-2
 estimate_h: 9
 pins:
   az_id: usw2-az2                  # the controller's AZ ID; each stack's own comes from `placements`
-  os_service_software: OS_SERVICE_SOFTWARE   # set from the p0-quick domains before up (G-01)
+  os_service_software: OpenSearch_3_7_R20261023-P2   # what the p0-quick domains got (G-01)
   ch_tag: v26.10.5.57-stable
   types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
 placements:
