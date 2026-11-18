@@ -124,6 +124,44 @@ def _client_bad(s: dict, lateness_ms: float) -> bool:
         (s.get("client_cpu_pct") or 0) >= CLIENT_CPU_LIMIT
 
 
+def _limits_broken(st: dict, slo_ms: float, max_err: float) -> list:
+    """The system limits a step broke, in stop-reason order."""
+    why = []
+    p99 = st.get("p99_ms")
+    if p99 is None or (isinstance(p99, float) and math.isnan(p99)) or p99 > slo_ms:
+        why.append("slo")
+    if (st.get("error_rate") or 0) >= max_err:
+        why.append("errors")
+    if (st.get("sys_cpu_pct") or 0) >= CPU_LIMIT:
+        why.append("cpu")
+    if (st.get("os_search_rejected") or 0) > 0 or (st.get("os_search_queue_max") or 0) >= SEARCH_QUEUE_LIMIT:
+        why.append("thread_pool")
+    if (st.get("disk_util_max_pct") or 0) >= DISK_UTIL_LIMIT:
+        why.append("disk")
+    if st.get("offered_rps") and (st.get("achieved_rps") or 0) < 0.9 * st["offered_rps"]:
+        why.append("throughput")
+    # every in-flight slot taken: requests waited for a slot (and timers for a thread) because answers were slow, so
+    # the lag is the system's backpressure, not a client limit (a slow system with a full search queue and an idle
+    # client looks like this)
+    if _cap_full(st):
+        why.append("backpressure")
+    return why
+
+
+def _invalid_but_saturated(st: dict, slo_ms: float, max_err: float, lateness_ms: float) -> bool:
+    """D-111: an invalid step that still shows the system saturated. Its ingest was short, a sender was down or writes
+    failed, so the system carried no more than its planned write load; a limit it broke anyway, with a healthy query
+    client, is the system's. A step whose ingest ran above its target is left out: the extra writes may be what broke
+    the limit. So is a step that was not measured (no ingest reading for its window): its missing latency would read
+    as a broken SLO."""
+    ing = st.get("ingest") or {}
+    if "target_rows_s" not in ing:
+        return False        # no ingest reading for the window (`no step window`): nothing was measured
+    over_target = (ing.get("rows_per_s") or 0) > ing["target_rows_s"]
+    client_healthy = not _client_bad(st, lateness_ms) and not st.get("driver_stall")
+    return client_healthy and not over_target and bool(_limits_broken(st, slo_ms, max_err))
+
+
 def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float, lateness_ms: float) -> dict:
     """Saturation record for one sweep (steps with telemetry), relative to the step named `reading_step`.
     A step is judged from all its samples (first run and knee repeats) with stats.merge_samples, the rule the
@@ -131,8 +169,10 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
     saturated system not saturated). The client is the limit when it was on most samples."""
     from .driver_pause import STALL_LABEL, describe
     from .stats import merge_samples
-    # D-108: a first attempt replaced by its rerun; D-111: an invalid step, which the reading also leaves out
-    steps = [s for s in steps if not s.get("superseded") and not s.get("invalid")]
+    # D-108: a first attempt replaced by its rerun. D-111: an invalid step, which the reading also leaves out, unless
+    # it still shows the system saturated
+    steps = [s for s in steps if not s.get("superseded") and
+             (not s.get("invalid") or _invalid_but_saturated(s, slo_ms, max_err, lateness_ms))]
     base = sorted((s for s in steps if not s.get("repeat")), key=lambda s: s.get("offered_rps") or 0)
     if not base:
         return {"saturated": False, "label": "not saturated: no steps", "stop_reason": None}
@@ -162,26 +202,8 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
                     "reading_inflight_cap_hit": True, "backpressure": _bp(cur)}
         return {"saturated": False, "label": "not saturated: no step above the reading", "stop_reason": "sweep ended",
                 "reading_step": reading_step, "step_above": None}
-    why = []
-    p99 = above.get("p99_ms")
-    if p99 is None or (isinstance(p99, float) and math.isnan(p99)) or p99 > slo_ms:
-        why.append("slo")
-    if (above.get("error_rate") or 0) >= max_err:
-        why.append("errors")
-    if (above.get("sys_cpu_pct") or 0) >= CPU_LIMIT:
-        why.append("cpu")
-    if (above.get("os_search_rejected") or 0) > 0 or (above.get("os_search_queue_max") or 0) >= SEARCH_QUEUE_LIMIT:
-        why.append("thread_pool")
-    if (above.get("disk_util_max_pct") or 0) >= DISK_UTIL_LIMIT:
-        why.append("disk")
-    if above.get("offered_rps") and (above.get("achieved_rps") or 0) < 0.9 * above["offered_rps"]:
-        why.append("throughput")
-    # every in-flight slot taken: requests waited for a slot (and timers for a thread) because answers were slow, so
-    # the lag is the system's backpressure, not a client limit (a slow system with a full search queue and an idle
-    # client looks like this)
+    why = _limits_broken(above, slo_ms, max_err)
     cap_hit = _cap_full(above)
-    if cap_hit:
-        why.append("backpressure")
     client_bad = above["_client_bad"]
     rec = {"reading_step": reading_step, "step_above": above["step"], "stop_reason": ",".join(why) or "none",
            "step_above_lag_p99_ms": above.get("lag_p99_ms"), "step_above_sys_cpu_pct": above.get("sys_cpu_pct"),
@@ -200,6 +222,9 @@ def verdict(steps: list, reading_step: str | None, slo_ms: float, max_err: float
         rec.update(saturated=False, label=CLIENT_LIMIT_LABEL)
     elif why:
         rec.update(saturated=True, label="saturated: " + ",".join(why))
+        if above.get("invalid"):
+            rec["step_above_invalid"] = above["invalid"]
+            rec["label"] += " (D-111: the step above is invalid, %s, and still broke the limit)" % above["invalid"]
     else:
         rec.update(saturated=False, label="not saturated: the step above met every limit")
     return rec
