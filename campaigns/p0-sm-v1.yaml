@@ -30,7 +30,8 @@ dataset:
     XS: 3fd4e840d914c39f9caf5d0a1273b0b6d063bf1e887bdf774166436e22226aeb
   manifest_sha256: 7e178ecd4f2c17c1bab75d2f34b717dfebb480b4920b8a96ed4a9a3eb872049b
   prebuilt:
-    M: {prefix: datasets/v3/M/42/os-bulk, manifest_sha256: 99c1d8039ef04bdbe177b5a64642da27febf6be99d871973b8da2f3e64952bdf}
+    # the bodies tools/regen/regen.sh built from the M pin above (its regen-summary.json, prebuilt_M)
+    M: {prefix: datasets/v3/M/42/os-bulk, manifest_sha256: eb3a0e2dbb9a0a4f4e18bc31307704a5d618e8b4eccacfe770a18503dc9bcb70}
   samples:
     XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
 
