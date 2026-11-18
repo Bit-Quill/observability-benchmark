@@ -153,3 +153,37 @@ def test_up_maps_each_placement_to_a_subnet_in_its_az(tmp_path):
     e.a.placement_subnet = ["usw2-az4=p-a"]
     with pytest.raises(SystemExit, match="does not place"):
         e.placement_subnets(ec2, az, "ctl")
+
+
+class _Keys:
+    def __init__(self, keys):
+        self.keys = set(keys)
+
+    def exists(self, *args, **kw):
+        return args[args.index("--key") + 1] in self.keys
+
+
+@pytest.mark.parametrize("marker,present,ready", [
+    ("_VERIFIED", {"_READY"}, True),        # up's copy writes _READY after the same per-file check
+    ("_VERIFIED", {"_VERIFIED"}, True),
+    ("_READY", {"_VERIFIED"}, False),       # _VERIFIED alone is not marked ready
+    (None, {"_READY"}, True),
+    ("_VERIFIED", set(), False)])
+def test_dataset_marker_accepts_ready_for_verified(eng, marker, present, ready):
+    ds = eng.spec.doc["dataset"]
+    ds["tiers"] = {"S": "datasets/v3/S/42"}
+    ds.pop("samples", None)
+    if marker:
+        ds["ready_marker"] = marker
+    else:
+        ds.pop("ready_marker", None)
+    eng.aws = lambda ak: _Keys({"datasets/v3/S/42/" + m for m in present})
+    js = {"account": "a"}
+    assert eng.datasets_ready(eng.spec.jobs[0], js) is ready
+    if not ready:
+        assert "(%s" % (marker or "_READY") in js["note"]     # the note names the marker it waits for
+
+
+def test_p0_specs_use_the_marker_up_writes():
+    for n in ("p0-quick", "p0-sm-v1"):
+        assert "ready_marker" not in load_spec(str(ROOT / "campaigns" / (n + ".yaml"))).doc["dataset"]

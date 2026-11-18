@@ -24,7 +24,6 @@ placements:
 dataset:
   tier: M
   tiers: {M: datasets/v3/M/42, S: datasets/v3/S/42, XS: datasets/v3/XS/42}
-  ready_marker: _VERIFIED
   pins:
     M: 7e178ecd4f2c17c1bab75d2f34b717dfebb480b4920b8a96ed4a9a3eb872049b
     S: 9fd4e319d41d6100320ef8e6aaf7e209d5483d2dfc3f0afe00a655859f5840ea
@@ -33,7 +32,7 @@ dataset:
   prebuilt:
     M: {prefix: datasets/v3/M/42/os-bulk, manifest_sha256: 99c1d8039ef04bdbe177b5a64642da27febf6be99d871973b8da2f3e64952bdf}
   samples:
-    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: XSR_MANIFEST}
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
 
 # The loader settings frozen by the headline campaign's TC-ING-01 sweeps (same instance types and client count); the
 # load is a prerequisite here, its rates are recorded and not scored (ingest is P2)
