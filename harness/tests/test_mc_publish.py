@@ -185,6 +185,20 @@ def test_clickhouse_version_is_not_an_address():
     assert d["ch_versions"] == ["26.10.5.57"] and d["version"] == "26.10.5.57" and d["addr"] == P.REDACTED
 
 
+def test_report_redaction_keeps_hashes():
+    """12 digits inside a hash or trace id are not an account id, and a 64-hex value labelled a hash in the cell
+    before it (HTML tags between) is kept; a bare account id and an unlabelled 64-hex value are still replaced."""
+    pub = object.__new__(P.Publisher)
+    trace = "2e3540e9d06a2e" + "123456789012" + "e87292aa"
+    sha = "c" * 64
+    html = "<tr><td>manifest sha256</td><td><code>%s</code></td></tr><td>%s</td>" % (sha, trace)
+    assert pub.redact_report(html) == html and P.denied(html) == ["64-hex id"]   # 64-hex: decided by redact_report
+    bad = "<td>bucket obench-data-123456789012</td><td>%s</td>" % ("d" * 64)
+    out = pub.redact_report(bad)
+    assert "123456789012" not in out and "d" * 64 not in out and P.denied("acct 123456789012")
+    assert P.deny_scrub({"trace_id": trace})["trace_id"] == trace
+
+
 def test_campaign_plan_comes_first_with_query_coverage(tmp_path):
     """The explanation of a test names the selected campaign's plan (merged parameters, per-tier values, plan
     defaults) and the queries it runs: planned by the selector, minus the queries one engine cannot run as written."""
