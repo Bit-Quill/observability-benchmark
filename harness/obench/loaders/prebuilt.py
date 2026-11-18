@@ -160,17 +160,57 @@ def merge(parts: list, out: str, expect_parts: int | None = None) -> dict:
 
 
 # ---------------------------------------------------------------------------------------------- loading
-def iter_bodies(env: dict, entry: dict, bucket: str, prefix: str):
-    """Yield (raw body bytes, docs) of one object, streamed from S3 frame by frame."""
-    import boto3
-    s3 = boto3.client("s3", region_name=env["region"])
+REOPEN_TRIES = 6
+
+
+def iter_bodies(env: dict, entry: dict, bucket: str, prefix: str, client=None, sleep=None):
+    """Yield (raw body bytes, docs) of one object, streamed from S3 frame by frame.
+
+    One object is read over the whole load (an hour or more at the loader's rate), and S3 can end such a stream
+    early: the read then returns fewer bytes than the frame holds, or raises. The stream is opened again with a
+    Range request at the first byte not yet read, up to REOPEN_TRIES times per frame with a growing pause; a frame
+    is yielded only once it is whole, so no body is sent twice or cut. Each reopen is logged to stderr (the
+    worker log)."""
+    import sys
+    import time as _time
+    if client is None:
+        import boto3
+        client = boto3.client("s3", region_name=env["region"])
+    sleep = sleep or _time.sleep
+    key = prefix.rstrip("/") + "/" + entry["path"]
     codec = pa.Codec("zstd")
-    obj = s3.get_object(Bucket=bucket, Key=prefix.rstrip("/") + "/" + entry["path"])["Body"]
+
+    def open_at(pos):
+        kw = {"Range": "bytes=%d-" % pos} if pos else {}
+        return client.get_object(Bucket=bucket, Key=key, **kw)["Body"]
+    obj, pos = open_at(0), 0
     for off, clen, rlen, nd in entry["bodies"]:
-        comp = obj.read(clen)
-        if len(comp) != clen:
-            raise IOError("short read in %s at %d" % (entry["path"], off))
-        yield codec.decompress(comp, decompressed_size=rlen, asbytes=True), nd
+        if off != pos:                          # frames are contiguous; reopen if the manifest says otherwise
+            obj, pos = open_at(off), off
+        buf, tries = bytearray(), 0
+        while len(buf) < clen:
+            try:
+                chunk = obj.read(clen - len(buf))
+                err = None
+            except Exception as e:  # noqa: BLE001  a reset connection or a read timeout ends the stream
+                chunk, err = b"", e
+            if chunk:
+                buf += chunk
+                continue
+            tries += 1
+            if tries > REOPEN_TRIES:
+                raise IOError("short read in %s at %d (%d of %d bytes) after %d reopens%s" % (
+                    entry["path"], off, len(buf), clen, REOPEN_TRIES, ": %s" % err if err else ""))
+            print("prebuilt: stream of %s ended at byte %d (%s); reopening, try %d" % (
+                entry["path"], off + len(buf), type(err).__name__ if err else "short read", tries), file=sys.stderr)
+            sleep(min(2 ** tries, 30))
+            try:
+                obj.close()
+            except Exception:  # noqa: BLE001
+                pass
+            obj = open_at(off + len(buf))
+        pos = off + clen
+        yield codec.decompress(bytes(buf), decompressed_size=rlen, asbytes=True), nd
 
 
 def main(argv=None) -> int:
