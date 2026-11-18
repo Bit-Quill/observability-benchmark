@@ -6,7 +6,7 @@
 #       [--az-id ID] [--subnet SUBNET] [--type TYPE] [--root-gb GB] [--workers N] [--ssh-from CIDR] [--ttl ISO]
 #       [--state DIR] [--keep] [--no-prebuilt]
 # The bucket must exist. --tiers is a subset of "XS S M" (default "XS S"); with M the builder defaults to an
-# r8g.32xlarge with 800 GB, otherwise a c7g.2xlarge with 60 GB, and M's pre-built OS-OPT bulk bodies are built too
+# r8g.48xlarge with 800 GB, otherwise a c7g.2xlarge with 60 GB, and M's pre-built OS-OPT bulk bodies are built too
 # unless --no-prebuilt. --ssh-from defaults to this host's public address
 # (OBENCH_PROBE_IP, else https://checkip.amazonaws.com) as /32; the builder is reached on its public address, or
 # through OBENCH_SSH_PROXY (an ssh ProxyCommand) when set. --subnet defaults to the default subnet of --az-id
@@ -33,7 +33,7 @@ done
 [ -n "$BUCKET" ] || { echo "--bucket is required" >&2; exit 2; }
 for t in $TIERS; do case $t in XS|S|M) ;; *) echo "--tiers: unknown tier $t (XS, S, M)" >&2; exit 2;; esac; done
 case " $TIERS " in
-  *" M "*) TYPE=${TYPE:-r8g.32xlarge}; ROOT_GB=${ROOT_GB:-800};;
+  *" M "*) TYPE=${TYPE:-r8g.48xlarge}; ROOT_GB=${ROOT_GB:-800};;
   *) TYPE=${TYPE:-c7g.2xlarge}; ROOT_GB=${ROOT_GB:-60};;
 esac
 STATE=${STATE:-$HOME/.obench/datasets-$NAME}

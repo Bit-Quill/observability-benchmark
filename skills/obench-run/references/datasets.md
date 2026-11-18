@@ -35,6 +35,6 @@ option.
 
 ## Tier M
 
-`--tiers "XS S M"` builds all three on an `r8g.32xlarge` with 800 GB (64+ vCPU and about 140 GB of disk are needed),
+`--tiers "XS S M"` builds all three on an `r8g.48xlarge` with 800 GB (64+ vCPU and about 140 GB of disk are needed),
 plus M's pre-built OS-OPT bulk bodies, which the headline specs pin in `dataset.prebuilt` (`--no-prebuilt` skips
 them). [docs/data-generation.md](../../../docs/data-generation.md) section 10 has the details.
