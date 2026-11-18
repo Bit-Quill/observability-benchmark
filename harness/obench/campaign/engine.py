@@ -845,6 +845,7 @@ class Engine:
                 js["trial_resumes"] = js.get("trial_resumes", 0) + 1
                 self.event(job.id, "auto_resume", "%s slot %d: one automatic resume (state %s, %s)" % (
                     run, t["slot"], state, (st or {}).get("halted")), "warn")
+                self.stop_leftovers(job, env, cr)
                 self.launch_script(env, "tune-t%d" % t["slot"], "~/runs/%s.done" % cr, resume=True)
                 return
             t["failed"] = "conductor ended in %s: %s" % (state, (st or {}).get("halted"))
@@ -1785,7 +1786,21 @@ class Engine:
         js.setdefault("auto_resumes", []).append({"conductor_run": js.get("conductor_run"), "at": iso(),
                                                  "reason": str(reason)[:300]})
         self.event(job.id, "auto_resume", "%s: one automatic resume after: %s" % (js["run"], reason), "warn")
+        self.stop_leftovers(job, env, js.get("conductor_run"))
         self.launch(env, job, resume=True)
+
+    def stop_leftovers(self, job, env, cr):
+        """Before a resume, end every process on both clients whose arguments name the stopped conductor run `cr`
+        (driver workers, a unit run on client B), so the resumed step does not run beside the stopped run's queries
+        (D-97). Alerts `leftovers` when one survives SIGKILL or the script fails."""
+        if not cr:
+            return
+        cli_b = env["clients"][1]["private_dns"] if len(env.get("clients") or []) > 1 else ""
+        r = self.ssh(env, LEFTOVER_SCRIPT.format(cr=cr, cli_b=cli_b), timeout=90)
+        if r.returncode != 0 or "LEFT=" in r.stdout:
+            out = (r.stdout + r.stderr).strip()[-300:] or "rc=%d" % r.returncode
+            self.event(job.id, "leftovers", "%s: processes of %s may still run before the resume: %s" % (
+                self.state["jobs"][job.id].get("run"), cr, out), "alert")
 
     def finish_sweep(self, job, js, env):
         run = js["run"]
@@ -2004,6 +2019,21 @@ $PY -m obench.campaign.dropattempt --env ~/run/env-run.json --run-id $CR --round
 mv ~/runs/$CR ~/runs/$CR.aborted-{n}
 echo "ABORT=ok archived {archive}" > ~/camp/abort-{job}-{n}.done
 }} >> ~/camp/abort-{job}-{n}.log 2>&1
+""".replace("{intra}", INTRA_OPTS)
+
+# Run on client A before an automatic resume. The trailing `/` and `( |$)` keep `<cr>-tp` and `<cr>-a2` out; the
+# brackets keep the patterns from matching the shells that carry them. Ingest stream senders name no run (they are
+# `multiprocessing.spawn` children) and are not matched: they end through their own parent-death guard (D-111).
+LEFTOVER_SCRIPT = r"""P='[/]runs/{cr}/|[-]-run-id {cr}( |$)'
+B={cli_b}
+for s in TERM KILL; do
+  pkill -$s -f -- "$P"
+  [ -n "$B" ] && ssh {intra} ubuntu@$B "pkill -$s -f -- '$P'"
+  sleep 5
+done
+pgrep -f -- "$P" > /dev/null && echo LEFT=client-a
+[ -z "$B" ] || ssh {intra} ubuntu@$B "pgrep -f -- '$P' > /dev/null && echo LEFT=client-b; true"
+true
 """.replace("{intra}", INTRA_OPTS)
 
 CODE_SCRIPT = """#!/bin/bash
