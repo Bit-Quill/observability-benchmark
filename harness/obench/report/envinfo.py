@@ -271,7 +271,7 @@ def dataset_html(ds: dict, pods_by_round: dict | None = None) -> str:
                       "%s rows with planted search text" % (fmt(sh.get("users")), sh.get("nodes"),
                                                             sh.get("replicas_per_service"), sh.get("incidents"),
                                                             fmt(sh.get("planted_text_rows")))],
-            # D-125 (P0-18): the generator's pool of pod names is a setting; the loaded tables hold fewer distinct ones
+            # D-125: the generator's pool of pod names is a setting; the loaded tables hold fewer distinct ones
             ["pod name pool (generator setting)", fmt(sh.get("pod_names_total"))],
             ["distinct pod names in the loaded tables", _pods_text(pods_by_round if pods_by_round is not None
                                                                      else {None: d.get("loaded_pods") or {}})],

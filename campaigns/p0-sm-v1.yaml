@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# Ran on the v3 volumes (XS 100k, S 10M rows per signal); new P0 campaigns use p0-sm-v2.yaml (D-123).
+# Ran on the v3 volumes (XS 100k, S 10M rows per signal); new P0 campaigns use p0-s-v2.yaml and p0-m-v2.yaml (D-123, D-126).
 # P0 campaign (test plan section 5.1): serial query latency and its prerequisites on tiers S and M, three rounds per
 # tier, every round on a freshly deployed headline-v2 stack (D-116). Two placements (D-115), each its own VPC with
 # one subnet in one AZ ID (deploy/placement-net.sh), run one stack at a time each, so two rounds run at once:
