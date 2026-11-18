@@ -107,10 +107,13 @@ Details: [data-generation.md](data-generation.md).
 
 | Tier | Logs | Spans | Window | Use |
 |---|---|---|---|---|
-| XS | 100k | 100k | 7 days, same end | unit tests, CI; manifest committed (`samples/xs/`) |
-| S | ~10M | ~10M | 7 days, same end | pilot, smoke, compat checks, T1 tuning; manifest committed (`samples/S.manifest.json`) |
+| XS | ~10M | ~10M | 7 days, same end | quick mode, smoke volume scaling (TC-SCL-01); manifest committed after its first build (`samples/v4/XS.manifest.json`) |
+| S | ~100M | ~100M | 7 days, same end | smoke, quick mode, P0 tier S, T1 tuning; manifest committed after its first build (`samples/v4/S.manifest.json`) |
 | **M** | **1.0B** | **1.0B** | **7 days, fixed end `2026-01-08T00:00:00Z`** | **headline** |
 | L (optional) | 10B | 5B | 7 days | scale step TC-SCL-01, only if time and budget allow |
+
+Volumes of D-123 (2026-11-18). Campaigns before it ran XS with 100k and S with 10M rows per signal (`datasets/v3/`);
+their specs keep those pins. Unit tests use the generator's own small overrides, not a tier.
 
 | Property | Rule |
 |---|---|

@@ -4,6 +4,8 @@
 # `budget_s` is each test's time budget (one value, or one per tier); a unit that runs longer than `budget_factor` x
 # its budget fails and the run continues. Each budget is at least 1.2 x the longest unit of that test (any system,
 # either tier) in quick runs 13-23 of 2026-11-08, rounded up to 5 s; budgets that already had that margin are kept.
+# D-123: XS has 10M and S 100M rows per signal since then (the runs above used 100k and 10M); the load budgets
+# (TC-ING-01, TC-SCL-01) are scaled by the row counts, the other budgets are kept until a quick run re-measures them.
 # A unit's time includes the G-04 settle wait before it (ClickHouse background merges after earlier inserts), which
 # is why the short tests have the widest margins.
 # Gates that need full-size data are reported as not applicable (quick_na below).
@@ -16,7 +18,7 @@ rounds: 1
 budget_factor: 3
 halt: {failed_units: 1000}       # a functional check reports every unit; only qualification and G-03 halt
 quick_na:
-  G-15: the regenerated template re-test sample is not available yet; COMPAT reads the v3 XS tier instead
+  G-15: not scored in quick mode; COMPAT reads the 100k-row G-15 sample (samples/v3/XS-sortbug-repro, D-123)
   TC-SER-03: cold test needs G-16 (node reboots), not run on leased stacks
   TC-SCL-02: tier L step, optional
 # Sweeps use a fixed capacity of 200 req/s (steps 50, 200 and 300 req/s): at XS and S the serial medians are a few ms,
@@ -36,9 +38,9 @@ test_overrides:
   TC-ENV-03: {params: {seconds: 5, budget_s: 60}}
   TC-ENV-04: {params: {max_moves: 0, budget_s: 115}}
   TC-CAL-01: {params: {noops: 100, cross_iters: 10, budget_s: 40}}
-  COMPAT: {params: {g15_dataset: datasets/v3/XS/42, budget_s: 120}}
-  TC-SCL-01: {params: {load_tier: S, max_iter: 1, min_iter: 1, warmup: 0, budget_s: 455, quick_tiers: [XS]}}
-  TC-ING-01: {params: {budget_s: {XS: 60, S: 450}}}
+  COMPAT: {params: {g15_dataset: samples/v3/XS-sortbug-repro, budget_s: 120}}
+  TC-SCL-01: {params: {load_tier: S, max_iter: 1, min_iter: 1, warmup: 0, budget_s: 4550, quick_tiers: [XS]}}
+  TC-ING-01: {params: {budget_s: {XS: 450, S: 4500}}}
   TC-STO-01: {params: {budget_s: 40}}
   TC-VAL-01: {params: {literal_sets: 1, budget_s: 45}}
   TC-VAL-02: {params: {literal_sets: 2, budget_s: 90}}

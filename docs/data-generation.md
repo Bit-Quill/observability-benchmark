@@ -302,8 +302,10 @@ every other key is low (section 3.1), and span events (low).
 
 | Tier | Logs | Spans | Window | Pods per service / hosts / users | Rows per file | Parquet size | Status |
 |---|---|---|---|---|---|---|---|
-| XS | 99,911 | 97,223 | 7 d | 4 / 8 / 5k | 100k | 12.5 MB, 2 files | built (v0.3.0); `samples/xs/{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/XS/42/` |
-| S | 10,009,439 | 9,981,445 | 7 d | 8 / 24 / 200k | 1M | 1.17 GB, 21 files | built (v0.3.0); `samples/S.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/S/42/` |
+| XS | 10M target | 10M target | 7 d | 8 / 24 / 200k | 1M | about 1.2 GB, about 21 files | defined (D-123), not built yet; data in `s3://<bucket>/datasets/v4/XS/42/`, `samples/v4/XS.*.json` after the first build |
+| S | 100M target | 100M target | 7 d | 16 / 48 / 1M | 1M | about 12 GB, about 200 files | defined (D-123), not built yet; data in `s3://<bucket>/datasets/v4/S/42/`, `samples/v4/S.*.json` after the first build |
+| XS (v3) | 99,911 | 97,223 | 7 d | 4 / 8 / 5k | 100k | 12.5 MB, 2 files | built (v0.3.0), used before D-123; `samples/xs/{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/XS/42/`; the G-15 sample keeps this definition (`--tier XS-sortbug-repro`) |
+| S (v3) | 10,009,439 | 9,981,445 | 7 d | 8 / 24 / 200k | 1M | 1.17 GB, 21 files | built (v0.3.0), used before D-123; `samples/S.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/S/42/` |
 | **M** | **1,001,805,104** | **1,000,042,527** | 7 d | 32 / 96 / 5M | 10M | 126.6 GB, 202 files | built (v0.3.0); `samples/M.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/M/42/` |
 | L | 10B | 5B | 7 d | proposed: 32 / 200 / 20M | 10M | ~0.8 TB | optional scale step |
 
@@ -368,7 +370,10 @@ at most as many workers as fit in 90% of the available memory at 20 GiB each (33
 | upload and verify | under 10 s | under 10 s | 10 min 30 s |
 
 At the on-demand price of the host ($5.66/h in us-west-2) the whole regeneration (both seeds, XS, S, M and the G-15
-sample, without the pre-built OS-OPT bodies) takes about 40 minutes and costs about $4. Tier L (15B rows) is estimated at 2-4 h on the same host.
+sample, without the pre-built OS-OPT bodies) takes about 40 minutes and costs about $4. The figures above are for the
+v3 tiers XS (100k) and S (10M); the D-123 tiers XS (10M) and S (100M) are about 100 and 10 times larger. Scaled by
+rows, S takes about 3 minutes to generate and 5 to check on this host, and XS and S together about 20 to 30 minutes on
+the `r8g.8xlarge` that `tools/regen/build-datasets.sh` starts for them (estimates until the first build). Tier L (15B rows) is estimated at 2-4 h on the same host.
 
 ## 10. Regenerating in a fresh account
 

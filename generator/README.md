@@ -50,11 +50,15 @@ same bytes, whatever the number of workers. Status: v0.3.0 (specification: [docs
 
 | Tier | Spans target | Logs target | Rows/file | Pods/service | Hosts | Users | Where |
 |---|---|---|---|---|---|---|---|
-| XS | 100 k | 100 k | 100 k | 4 | 8 | 5 k | `samples/xs/`, data in `s3://<bucket>/datasets/v3/XS/42/` |
-| S | 10 M | 10 M | 1 M | 8 | 24 | 200 k | `samples/S.*.json`, data in `s3://<bucket>/datasets/v3/S/42/` |
+| XS | 10 M | 10 M | 1 M | 8 | 24 | 200 k | `samples/v4/XS.*.json` (after the first build), data in `s3://<bucket>/datasets/v4/XS/42/` |
+| S | 100 M | 100 M | 1 M | 16 | 48 | 1 M | `samples/v4/S.*.json` (after the first build), data in `s3://<bucket>/datasets/v4/S/42/` |
 | M | 1 B | 1 B | 10 M | 32 | 96 | 5 M | `samples/M.*.json`, data in `s3://<bucket>/datasets/v3/M/42/` |
+| XS-sortbug-repro | 100 k | 100 k | 100 k | 4 | 8 | 5 k | the G-15 sample (50-user seed), `s3://<bucket>/samples/v3/XS-sortbug-repro/` |
 
-Actual row counts differ slightly from the targets because traces are emitted whole.
+Actual row counts differ slightly from the targets because traces are emitted whole. The volumes are those of D-123
+(2026-11-18). Before it, XS had 100 k and S 10 M rows per signal (XS-sortbug-repro keeps that XS definition); those
+builds stay under `datasets/v3/XS/42/` and `datasets/v3/S/42/`, described by `samples/xs/` and `samples/S.*.json`,
+for the campaigns that ran on them.
 
 ## Reproduce
 

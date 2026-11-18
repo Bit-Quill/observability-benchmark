@@ -188,6 +188,24 @@ def tier_pin(ds, tier) -> str:
     return ds.get("manifest_sha256", "") if tier == ds.get("tier") else ""
 
 
+PIN_RX = re.compile(r"^[0-9a-f]{64}$")
+
+
+def unbuilt_pins(ds) -> list:
+    """D-123: the dataset entries of a spec whose manifest pin is not a SHA-256 yet (`unbuilt`: the tier has not been
+    built with the current tier definition). `up` refuses such a spec before it creates anything."""
+    out = []
+    for t in ds.get("tiers") or {}:
+        pin = tier_pin(ds, t)
+        if pin and not PIN_RX.match(str(pin)):
+            out.append("dataset.pins.%s" % t)
+    for kind in ("prebuilt", "samples"):
+        for name, d in (ds.get(kind) or {}).items():
+            if not PIN_RX.match(str(d.get("manifest_sha256", ""))):
+                out.append("dataset.%s.%s" % (kind, name))
+    return out
+
+
 class Env:
     def __init__(self, a):
         self.a = a
@@ -433,6 +451,10 @@ class Env:
 
     def up(self):
         spec = yaml.safe_load(open(ROOT / self.a.spec))
+        unbuilt = unbuilt_pins(spec["dataset"])
+        if unbuilt:
+            raise SystemExit("%s: %s not built yet: run tools/regen/build-datasets.sh, commit samples/v4/ and paste the "
+                             "printed pins (D-123)" % (self.a.spec, ", ".join(unbuilt)))
         cidrs = []
         for c in self.a.ssh_cidr:
             n = ipaddress.ip_network(c, strict=True)

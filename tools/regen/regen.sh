@@ -5,7 +5,8 @@
 # PILOT_BUCKET holds the stored captures; with SEED=repo nothing is read from it or written to it: pass - instead.
 # Environment (all optional):
 #   TIERS="XS S" the tiers to generate, a subset of XS S M (default: all three). A smoke or quick campaign needs XS and
-#                S only (a few minutes on an 8-vCPU host with 60 GB of disk); M needs a 64+ vCPU host and about 140 GB.
+#                S only (10M and 100M rows per signal, D-123: about 20 minutes on a 32-vCPU host with 120 GB of disk);
+#                M needs a 64+ vCPU host and about 140 GB.
 #                The pre-built bodies of step 4 are built only when M is in TIERS;
 #   PREBUILT=0   skip step 4 (the pre-built bodies are rebuilt when they are needed);
 #   REUSE=1      keep the stored seed tables and the generated tiers already in ~/regen (a dataset is reused only if
@@ -16,11 +17,12 @@
 # Expects the repository tree in ~/obench. Steps, each logged to ~/regen/regen.log:
 #   1. scrub the captures (obgen scrub-capture) and store the scrubbed captures under capture/v3/;
 #   2. seed tables from the scrubbed captures (u200: tiers XS, S, M; u50: the G-15 sample) under seed/v3/;
-#   3. generate + check each of TIERS (seed 42) to datasets/v3/<tier>/42/, the G-15 sample to
+#   3. generate + check each of TIERS (seed 42) to <version>/<tier>/42/ (datasets/v4 for XS and S, datasets/v3 for M:
+#      D-123); the G-15 sample (the frozen `XS-sortbug-repro` shape, 100k rows) to
 #      samples/v3/XS-sortbug-repro/;
 #   4. pre-built OS-OPT bulk bodies of M to datasets/v3/M/42/os-bulk/;
 #   5. every upload verified (object count and sizes against its manifest), then `_VERIFIED` (not `_READY`: the
-#      campaign marks the data ready once the spec pins these manifests) and datasets/v3/regen-summary.json.
+#      campaign marks the data ready once the spec pins these manifests) and datasets/regen-summary.json.
 # Done file ~/regen/regen.done: EXIT=0 or EXIT=<step>.
 set -uo pipefail
 B=${1:?DATA_BUCKET}; PB=${2:?PILOT_BUCKET (- with SEED=repo)}; W=${3:?WORKERS}
@@ -30,6 +32,7 @@ if [ "$SEED" != repo ] && [ "$PB" = - ]; then echo "PILOT_BUCKET is needed unles
 case " $TIERS " in *" M "*) ;; *) PREBUILT=0;; esac     # the pre-built bodies are those of tier M
 R=~/regen; mkdir -p $R; L=$R/regen.log; D=$R/regen.done; rm -f $D
 PY=~/venv/bin/python
+ds_prefix() { case $1 in M) echo datasets/v3;; *) echo datasets/v4;; esac; }   # D-123
 fail() { echo "EXIT=$1" > $D; echo "FAILED $1 $(date -u +%FT%TZ)" >> $L; exit 1; }
 verify() {   # verify LOCAL_DIR S3_URI: every manifest file present in S3 with its size
   $PY - "$1" "$2" <<'P' || return 1
@@ -85,11 +88,11 @@ for T in $TIERS; do
   echo "$(date -u +%FT%TZ) check $T"
   $PY -m obgen.cli check --seed-dir $R/seed/u200 --dir $R/out/$T --workers $W > $R/check-$T.json || fail check-$T
   echo "$(date -u +%FT%TZ) check $T done: $(cat $R/check-$T.json | cut -c1-300)"
-  upload_ds $R/out/$T s3://$B/datasets/v3/$T/42/ || fail upload-$T
+  upload_ds $R/out/$T s3://$B/$(ds_prefix $T)/$T/42/ || fail upload-$T
   echo "$T manifest $(cat $R/out/$T/.manifest.sha256)"
 done
 echo "$(date -u +%FT%TZ) G-15 sample"
-$PY -m obgen.cli generate --seed-dir $R/seed/u50 --out $R/out/XSR --tier XS --seed 42 --workers 4 || fail gen-XSR
+$PY -m obgen.cli generate --seed-dir $R/seed/u50 --out $R/out/XSR --tier XS-sortbug-repro --seed 42 --workers 4 || fail gen-XSR
 $PY -m obgen.cli check --seed-dir $R/seed/u50 --dir $R/out/XSR --workers 4 > $R/check-XSR.json || fail check-XSR
 upload_ds $R/out/XSR s3://$B/samples/v3/XS-sortbug-repro/ || fail upload-XSR
 if [ "$PREBUILT" = 1 ]; then
@@ -135,7 +138,7 @@ for c in ("u200", "u50"):
     out["seeds"][c] = {f: sha(os.path.join(r, "seed", c, f)) for f in sorted(os.listdir(os.path.join(r, "seed", c)))}
 print(json.dumps(out, indent=1))
 P
-aws s3 cp --only-show-errors --sse AES256 $R/regen-summary.json s3://$B/datasets/v3/regen-summary.json || fail summary
+aws s3 cp --only-show-errors --sse AES256 $R/regen-summary.json s3://$B/datasets/regen-summary.json || fail summary
 # D-118: the spec lines these datasets need (a campaign spec keeps the previous pins until they are pasted)
 $PY - $R/regen-summary.json > $R/spec-pins.yaml <<'P'
 import json, sys
@@ -145,12 +148,14 @@ print("  pins:")
 for t, d in s["datasets"].items():
     if t in ("XS", "S", "M"):
         print("    %s: %s" % (t, d["manifest_sha256"]))
+print("  tiers: {%s}" % ", ".join("%s: %s/%s/42" % (t, "datasets/v3" if t == "M" else "datasets/v4", t)
+                                  for t in s["datasets"] if t in ("XS", "S", "M")))
 if s.get("prebuilt_M"):
     print("  prebuilt:")
     print("    M: {prefix: datasets/v3/M/42/os-bulk, manifest_sha256: %s}" % s["prebuilt_M"]["manifest_sha256"])
 P
 cat $R/spec-pins.yaml
-aws s3 cp --only-show-errors --sse AES256 $R/spec-pins.yaml s3://$B/datasets/v3/spec-pins.yaml || fail spec-pins
+aws s3 cp --only-show-errors --sse AES256 $R/spec-pins.yaml s3://$B/datasets/spec-pins.yaml || fail spec-pins
 echo "done $(date -u +%FT%TZ)"
 echo EXIT=0 > $D
 } >> $L 2>&1
