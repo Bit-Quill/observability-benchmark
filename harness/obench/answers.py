@@ -25,7 +25,8 @@ def strip_limit(text: str) -> str:
     return LIMIT_TAIL.sub("", text.strip())
 
 
-LIMIT_BY = re.compile(r"\s+LIMIT\s+\d+\s+BY\s+[A-Za-z_][\w.`]*\s*$", re.I)
+# the key may be a quoted column or a map lookup (D-124: the ClickStack pod column or ResourceAttributes[...])
+LIMIT_BY = re.compile(r"\s+LIMIT\s+\d+\s+BY\s+(?:`[^`]+`|[A-Za-z_][\w.`]*)(?:\['[^']*'\])?\s*$", re.I)
 
 
 def predicate_text(text: str) -> str:
