@@ -169,8 +169,8 @@ def test_the_merged_report_keeps_its_sections_and_adds_the_new_ones(tmp_path):
         < page.index('id="gates"') < page.index('id="notes"')
     assert 'id="explanations"' in page and page.count('<section class="xe" id="ex-') >= 6
     doc = json.loads((out / "campaign-report.json").read_text())
-    assert set(doc) == {"runs", "merged", "throughput", "answers", "notes", "rehearsal", "tests", "ch_layout",
-                        "readings", "extra_round"}
+    assert set(doc) == {"runs", "merged", "throughput", "answers", "notes", "rehearsal", "tests", "ch_layout", "readings",
+                        "exclusions", "repro", "extra_round"}
     assert [r["round"] for r in doc["throughput"]] == ["r1", "r2"] and doc["throughput"][0]["knee_rps"] == 12.0
 
 

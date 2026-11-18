@@ -1,0 +1,505 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The merged campaign report, built by the engine when a campaign of rounds has ended (D-113).
+
+Engine side (`poll`, every engine poll): when every job of the campaign is terminal (done, halted, failed_deploy,
+rejected) and the campaign has round jobs, the engine starts one background report job on the controller and
+records it in the campaign state as `campaign_report` {state: building|ready|failed, step, started, ended, error,
+dir, built_from (every job's phase and end time it was built from), runs, sync, code, budget_s}. Events
+report_started, report_ready, report_failed (an alert). A failure never blocks or undoes anything else. When the
+job set changes later (a rerun that finishes, a restart that ends), `built_from` differs and the engine builds once
+more; a build that failed is not retried for the same job set. The operator signal `report@<tag>` (written by
+`obench campaign report`) builds again on request; `report-force@<tag>` also builds while some job is not
+terminal (a partial report of what has ended).
+
+Job side (`python -m obench.campaign.campreport TASK.json`, detached, own process group, `nice`):
+
+1. sizing: the S3 size of every run folder it needs. When the work directory's free disk is short of that size plus
+   a reserve, only the files the merged report reads are synced (READS_ONLY: no loader bodies and outputs under
+   olproc/, no engine telemetry except the ClickHouse query logs of the units obench.report.readings reads); the
+   state says why;
+2. syncing: `aws s3 sync` of each run folder from the job's data bucket into <work>/runs/<stack run>/conductor/<run>/;
+3. building: `python -m obench.cli report --campaign <rounds> --post <post-plans> [--val ..] [--repro RUN
+   --repro-post RUN] --name <campaign> --out <work>/out/<dir>` from the engine's own code tree (cwd and
+   interpreter), so the report never runs from another tree than the runs;
+4. installing: the built directory replaces <home>/www/reports/<dir>/ in one rename, where the Mission Control
+   publisher serves it (merged_dirs, REPORT_ORDER). <dir> is `<campaign>-partial` when a job ended halted or with
+   failed units, else `<campaign>`.
+
+The synced run folders are deleted afterwards, whatever the outcome (they stay in S3). Progress is in
+<work>/progress.json, which the engine reads every poll; past `budget_s` the engine stops the job's process group.
+"""
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import traceback
+
+REPORT_BUDGET_S = 3600
+ROUND_KINDS = ("round", "tuned_round")
+REPRO_KINDS = ("repro",)
+REPORT_TERMINAL = ("done", "halted", "failed_deploy", "rejected")      # engine.TERMINAL
+# kept free beside the synced folders: the report output, the engine's logs and state, the publishers' copies. A full
+# sync that left less would put the controller's own work at risk, so the job syncs only what the report reads
+RESERVE_BYTES = 10 * 1024 ** 3
+# aws s3 sync filters (later ones win) that keep only what obench.report reads from a run folder
+READS_ONLY = (("exclude", "*/olproc/*"), ("exclude", "*/telemetry/*"),
+              ("include", "*-TC-VAL-0*-both/*/telemetry/ch_query_log*"),
+              ("include", "*-TC-SER-0*-ch/*/telemetry/ch_query_log*"),
+              ("include", "*-TC-CAL-01-ch/*/telemetry/ch_query_log*"))
+ALWAYS_EXCLUDE = (("exclude", "*/prebuilt/*"), ("exclude", "prebuilt/*"))
+
+
+def _iso(t=None):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t if t is not None else time.time()))
+
+
+def _parse(s) -> float:
+    import datetime as dt
+    return dt.datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+
+
+# ------------------------------------------------------------------ engine side
+def report_jobs(eng) -> list:
+    return [j for j in eng.spec.jobs if j.kind in ROUND_KINDS + REPRO_KINDS]
+
+
+def built_from(eng) -> dict:
+    """Every job's phase and end time: the job set a report is built from (a change triggers one rebuild)."""
+    out = {}
+    for j in eng.spec.jobs:
+        js = eng.state["jobs"].get(j.id) or {}
+        out[j.id] = {"phase": js.get("phase"), "ended": js.get("ended") or js.get("phase_since"),
+                     "run": js.get("conductor_run")}
+    return out
+
+
+def all_terminal(eng) -> bool:
+    return all((eng.state["jobs"].get(j.id) or {}).get("phase") in REPORT_TERMINAL for j in eng.spec.jobs)
+
+
+def job_runs(eng, job, js) -> dict:
+    """{main, post}: the job's main conductor run and its current post-plan run (None when it has none)."""
+    post = js.get("post") or {}
+    main = js.get("main_conductor_run") if post.get("run") else js.get("conductor_run")
+    return {"main": main or js.get("conductor_run"), "post": post.get("run") if not post.get("superseded") else None}
+
+
+def failed_units(js) -> int:
+    """Units of the job's main and post-plan runs that failed for a reason other than a test result: the
+    conductor's halt count (`fault_count`; a unit fixed by a rerun no longer counts), else its failed units less
+    those it lists apart as test results (`not_counted`, D-77)."""
+    n = 0
+    for k in ("main_conductor", "conductor"):
+        c = js.get(k) or {}
+        if isinstance(c.get("fault_count"), int):
+            n += c["fault_count"]
+        else:
+            n += len(set(c.get("failed_units") or []) - set(c.get("not_counted") or []))
+    return n
+
+
+def plan_runs(eng) -> dict:
+    """The run folders of the merged report: {rounds, posts, val, repro, repro_post, partial (why), skipped}. Each
+    run {job, role, run, stack_run, s3, profile}. Rounds in round order; the first repro job is the reproduction
+    round; a stack job with `params.report: val` gives its main run as an answer-check run (TC-VAL-02)."""
+    out = {"rounds": [], "posts": [], "val": [], "repro": None, "repro_post": None, "partial": [], "skipped": []}
+
+    def ent(job, js, role, cr):
+        a = eng.acct(js.get("account") or "a")
+        return {"job": job.id, "role": role, "run": cr, "stack_run": js.get("run"),
+                "s3": "s3://%s/runs/%s/conductor/%s/" % (a.get("data_bucket") or a.get("bucket"), js.get("run"), cr),
+                "profile": a.get("profile")}
+    jobs = sorted(report_jobs(eng) + [j for j in eng.spec.jobs if (j.params or {}).get("report") == "val"],
+                  key=lambda j: (j.kind in REPRO_KINDS, j.round or 0, j.id))
+    for job in jobs:
+        js = eng.state["jobs"].get(job.id) or {}
+        r = job_runs(eng, job, js)
+        if js.get("phase") != "done":
+            out["partial"].append("%s %s" % (job.id, js.get("phase")))
+        fu = failed_units(js)
+        if fu:
+            out["partial"].append("%s: %d failed unit(s)" % (job.id, fu))
+        if not r["main"] or not js.get("run") or not js.get("account"):
+            out["skipped"].append("%s: no conductor run" % job.id)
+            continue
+        if (job.params or {}).get("report") == "val":
+            out["val"].append(ent(job, js, "val", r["main"]))
+        elif job.kind in REPRO_KINDS:
+            if out["repro"] is not None:
+                out["skipped"].append("%s: a second reproduction round (the report takes one)" % job.id)
+                continue
+            out["repro"] = ent(job, js, "repro", r["main"])
+            if r["post"]:
+                out["repro_post"] = ent(job, js, "repro_post", r["post"])
+        else:
+            out["rounds"].append(ent(job, js, "round", r["main"]))
+            if r["post"]:
+                out["posts"].append(ent(job, js, "post", r["post"]))
+    return out
+
+
+def report_dir(eng, runs) -> str:
+    return eng.spec.name + ("-partial" if runs["partial"] else "")
+
+
+def budget(eng) -> int:
+    return int((eng.spec.doc.get("report") or {}).get("budget_s") or eng.bind.get("report_budget_s")
+               or REPORT_BUDGET_S)
+
+
+def _signals(eng) -> list:
+    done = set((eng.state.get("campaign_report") or {}).get("signals_done") or [])
+    return [s for s in sorted(eng.state.get("signals") or {})
+            if (s.startswith("report@") or s.startswith("report-force@")) and s not in done]
+
+
+def due(eng) -> str | None:
+    """Why a report build should start now, or None."""
+    rp = eng.state.get("campaign_report") or {}
+    if rp.get("state") == "building" or not report_jobs(eng):
+        return None
+    sig = _signals(eng)
+    if any(s.startswith("report-force@") for s in sig):
+        return "requested (%s)" % sig[-1]
+    if not all_terminal(eng):
+        return None
+    if sig:
+        return "requested (%s)" % sig[-1]
+    if not rp.get("state"):
+        return "every job has ended"
+    if rp.get("built_from") != built_from(eng):
+        return "the job set changed since the last build"
+    return None
+
+
+def pending(eng) -> bool:
+    """A report build runs or should start: the engine does not exit meanwhile."""
+    return (eng.state.get("campaign_report") or {}).get("state") == "building" or due(eng) is not None
+
+
+def poll(eng) -> None:
+    rp = eng.state.get("campaign_report") or {}
+    if rp.get("state") == "building":
+        return step(eng, rp)
+    why = due(eng)
+    if not why:
+        return
+    try:
+        start(eng, why)
+    except Exception as e:  # noqa: BLE001  recorded, so the same job set is not retried every poll
+        eng.state["campaign_report"] = dict(eng.state.get("campaign_report") or {}, state="failed", step="starting",
+                                            started=_iso(), ended=_iso(), error="%s: %s" % (type(e).__name__, e),
+                                            built_from=built_from(eng), pid=None,
+                                            signals_done=list((eng.state.get("campaign_report") or {}).get(
+                                                "signals_done") or []) + _signals(eng))
+        eng.event(None, "report_failed", "merged report could not start: %s: %s" % (type(e).__name__, e), "alert")
+
+
+def start(eng, why: str) -> dict:
+    runs = plan_runs(eng)
+    sig = _signals(eng)
+    prev = eng.state.get("campaign_report") or {}
+    done_sigs = list(prev.get("signals_done") or []) + sig
+    name = report_dir(eng, runs)
+    work = eng.home / "campaign-report" / name
+    rec = {"state": "building", "step": "sizing", "started": _iso(), "ended": None, "error": None, "dir": name,
+           "why": why, "built_from": built_from(eng), "budget_s": budget(eng), "work": str(work),
+           "partial": runs["partial"], "skipped": runs["skipped"], "signals_done": done_sigs,
+           "runs": {k: ([x["run"] for x in v] if isinstance(v, list) else (v or {}).get("run"))
+                    for k, v in runs.items() if k in ("rounds", "posts", "val", "repro", "repro_post")},
+           "history": (prev.get("history") or [])[-9:] + ([{k: prev.get(k) for k in (
+               "state", "dir", "started", "ended", "error")}] if prev.get("state") else [])}
+    if not runs["rounds"]:
+        rec.update(state="failed", step=None, ended=_iso(), error="no round job has a conductor run")
+        eng.state["campaign_report"] = rec
+        eng.event(None, "report_failed", "merged report %s: %s" % (name, rec["error"]), "alert")
+        eng.save(upload=True)
+        return rec
+    if work.exists():
+        shutil.rmtree(work)
+    work.mkdir(parents=True)
+    from .engine import treehash
+    rec["code"] = treehash(str(eng.src))[0][:12]
+    task = {"work": str(work), "www_reports": str(eng.home / "www" / "reports"), "dir": name,
+            "name": eng.spec.name, "runs": runs, "python": eng.bind.get("python") or sys.executable,
+            "harness": str(eng.src / "harness"), "reserve_bytes": int(eng.bind.get("report_reserve_bytes")
+                                                                    or RESERVE_BYTES)}
+    (work / "task.json").write_text(json.dumps(task, indent=1))
+    cmd = ["nice", "-n", "10", task["python"], "-m", "obench.campaign.campreport", str(work / "task.json")]
+    launch = getattr(eng, "launch_report", None) or _launch
+    rec["pid"] = launch(cmd, str(eng.src / "harness"), str(work / "job.log"))
+    eng.state["campaign_report"] = rec
+    eng.event(None, "report_started", "merged report %s: %d round(s), %d post-plan(s)%s%s, budget %ds (%s)" % (
+        name, len(runs["rounds"]), len(runs["posts"]), ", reproduction round" if runs["repro"] else "",
+        (", %d answer-check run(s)" % len(runs["val"])) if runs["val"] else "", rec["budget_s"], why))
+    eng.save(upload=True)
+    return rec
+
+
+def _launch(cmd, cwd, log_path) -> int:
+    with open(log_path, "w") as log:
+        pr = subprocess.Popen(cmd, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                              start_new_session=True)
+    return pr.pid
+
+
+def _alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+    except (OSError, TypeError, ValueError):
+        return False
+    try:
+        with open("/proc/%d/stat" % int(pid)) as f:
+            return f.read().split()[2] != "Z"
+    except OSError:
+        return True
+
+
+def step(eng, rp) -> None:
+    prog = {}
+    try:
+        with open(str(rp.get("work")) + "/progress.json") as f:
+            prog = json.load(f)
+    except (OSError, ValueError, TypeError):
+        pass
+    for k in ("step", "error", "sync", "files"):
+        if prog.get(k) is not None:
+            rp[k] = prog[k]
+    state = prog.get("state") or "building"
+    if state == "building":
+        over = time.time() - _parse(rp["started"]) > float(rp.get("budget_s") or REPORT_BUDGET_S)
+        dead = not _alive(rp.get("pid"))
+        if not (over or dead):
+            return
+        if over and not dead:
+            try:
+                os.killpg(int(rp["pid"]), signal.SIGTERM)
+            except (OSError, TypeError, ValueError):
+                pass
+        state = "failed"
+        rp["error"] = ("over its budget of %ss in step %s" % (rp.get("budget_s"), rp.get("step")) if over else
+                       "the report job exited without a result in step %s" % rp.get("step"))
+    rp.update(state=state, ended=prog.get("ended") or _iso())
+    rp.pop("pid", None)
+    if state == "ready":
+        eng.event(None, "report_ready", "merged report %s ready: www/reports/%s/ (%s sync, %s)" % (
+            rp["dir"], rp["dir"], (rp.get("sync") or {}).get("mode"), rp.get("why")))
+    else:
+        eng.event(None, "report_failed", "merged report %s failed in step %s: %s" % (
+            rp["dir"], rp.get("step"), rp.get("error")), "alert")
+    eng.save(upload=True)
+
+
+ENGINE_FRESH_S = 600      # an engine saves its state every poll; older than this, no engine is running
+
+
+def request(bindings_path: str, force: bool = False, tag: str | None = None, log=print) -> int:
+    """`obench campaign report`: a running engine (its state saved within ENGINE_FRESH_S) gets the signal
+    `report@<tag>` (`report-force@<tag>` with --force) and builds on its next poll; with no engine running, the
+    same report job runs here in the foreground and its result is written to the campaign state."""
+    import glob
+    import yaml
+    from .spec import load_bindings
+    b = load_bindings(bindings_path)
+    home = __import__("pathlib").Path(b["home"])
+    tag = tag or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    name = "%s@%s" % ("report-force" if force else "report", tag)
+    d = home / "signals"
+    d.mkdir(parents=True, exist_ok=True)
+    sp = home / "state" / "campaign-state.json"
+    running = sp.exists() and time.time() - sp.stat().st_mtime < ENGINE_FRESH_S
+    (d / name).write_text("merged report requested")
+    if running:
+        log(json.dumps({"signal": name, "path": str(d / name), "engine": "running; builds on its next poll"}))
+        return 0
+    camp = json.loads(sp.read_text()).get("campaign") if sp.exists() else None
+    src = b.get("src") or str(__import__("pathlib").Path(__file__).resolve().parents[3])
+    spec = next((f for f in sorted(glob.glob(os.path.join(src, "campaigns", "*.yaml")))
+                 if (yaml.safe_load(open(f)) or {}).get("name") == camp), None)
+    if not spec:
+        log("obench campaign report: no spec named %r under %s/campaigns" % (camp, src))
+        return 2
+    from .engine import Engine
+    eng = Engine(spec, bindings_path)
+    why = due(eng)
+    if not why:
+        eng.state.setdefault("campaign_report", {}).setdefault("signals_done", []).append(name)
+        eng.save()
+        log("obench campaign report: not every job has ended; --force builds a partial report of what has")
+        return 2
+
+    def foreground(cmd, cwd, log_path):
+        with open(log_path, "w") as lf:
+            subprocess.run(cmd, cwd=cwd, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        return None                    # the job has ended: step() reads its result from progress.json
+    eng.launch_report = foreground
+    start(eng, why)
+    rp = eng.state["campaign_report"]
+    if rp.get("state") == "building":
+        step(eng, rp)
+    eng.save(upload=True)
+    log(json.dumps({k: rp.get(k) for k in ("state", "dir", "error", "started", "ended")}))
+    return 0 if rp.get("state") == "ready" else 1
+
+
+# ------------------------------------------------------------------ job side
+class Progress:
+    def __init__(self, path):
+        self.path = path
+        self.doc = {"state": "building", "step": "sizing", "started": _iso(), "ended": None, "error": None,
+                    "pid": os.getpid()}
+        self.write()
+
+    def write(self):
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(self.doc, f, indent=1)
+        os.replace(tmp, self.path)
+
+    def step(self, s):
+        self.doc["step"] = s
+        self.write()
+
+
+def _aws(args, profile=None, timeout=3600) -> str:
+    cmd = ["aws"] + (["--profile", profile] if profile else []) + list(args)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0:
+        raise RuntimeError("aws %s: %s" % (" ".join(args[:2]), r.stderr[-400:]))
+    return r.stdout
+
+
+def s3_list(uri: str, profile=None) -> list:
+    """[(key relative to uri, bytes)] of every object under the folder."""
+    out = []
+    for line in _aws(["s3", "ls", "--recursive", uri], profile, timeout=600).splitlines():
+        p = line.split(None, 3)
+        if len(p) == 4 and p[2].isdigit():
+            b, _, k = uri[5:].partition("/")
+            rel = p[3]
+            if rel.startswith(k):
+                rel = rel[len(k):]
+            out.append((rel, int(p[2])))
+    return out
+
+
+def s3_sync(uri: str, dest: str, filters, profile=None) -> None:
+    args = ["s3", "sync", uri, dest, "--only-show-errors"]
+    for kind, pat in filters:
+        args += ["--%s" % kind, pat]
+    _aws(args, profile)
+
+
+def selected(rel: str, filters) -> bool:
+    """aws s3 sync filter semantics: everything is included, the last matching filter decides."""
+    keep = True
+    for kind, pat in filters:
+        if fnmatch.fnmatchcase(rel, pat):
+            keep = kind == "include"
+    return keep
+
+
+def all_runs(runs) -> list:
+    return list(runs["rounds"]) + list(runs["posts"]) + list(runs["val"]) + \
+        [x for x in (runs.get("repro"), runs.get("repro_post")) if x]
+
+
+def run(task: dict, prog: Progress) -> None:
+    work, runs = task["work"], task["runs"]
+    root = os.path.join(work, "runs")
+    try:
+        listing = {x["run"]: s3_list(x["s3"], x.get("profile")) for x in all_runs(runs)}
+        empty = [r for r, ls in listing.items() if not ls]
+        if empty:
+            raise RuntimeError("no objects in S3 for run(s) %s" % ", ".join(empty))
+        full = sum(b for ls in listing.values() for k, b in ls if selected(k, ALWAYS_EXCLUDE))
+        reads = sum(b for ls in listing.values() for k, b in ls if selected(k, ALWAYS_EXCLUDE + READS_ONLY))
+        os.makedirs(root, exist_ok=True)
+        free = shutil.disk_usage(root).free
+        reserve = int(task.get("reserve_bytes") or RESERVE_BYTES)
+        sync = {"full_bytes": full, "reads_bytes": reads, "free_bytes": free, "reserve_bytes": reserve}
+        if full + reserve <= free:
+            sync.update(mode="full", filters=list(ALWAYS_EXCLUDE))
+        elif reads + reserve <= free:
+            sync.update(mode="reads-only", filters=list(ALWAYS_EXCLUDE + READS_ONLY),
+                        why="free disk %.1f GB is short of the run folders' %.1f GB plus %.1f GB reserve: only the "
+                            "files the report reads (%.1f GB)" % (free / 1e9, full / 1e9, reserve / 1e9, reads / 1e9))
+        else:
+            raise RuntimeError("free disk %.1f GB is short even of the files the report reads (%.1f GB plus %.1f GB "
+                               "reserve)" % (free / 1e9, reads / 1e9, reserve / 1e9))
+        prog.doc["sync"] = sync
+        prog.step("syncing")
+        t0 = time.time()
+        path = {}
+        for x in all_runs(runs):
+            path[x["run"]] = os.path.join(root, x["stack_run"] or "-", "conductor", x["run"])
+            s3_sync(x["s3"], path[x["run"]], sync["filters"], x.get("profile"))
+        sync["sync_s"] = round(time.time() - t0)
+        prog.doc["sync"] = sync
+        prog.step("building")
+        out = os.path.join(work, "out", task["dir"])
+        if os.path.exists(out):
+            shutil.rmtree(out)
+        argv = [task["python"], "-m", "obench.cli", "report", "--campaign"] + [path[x["run"]] for x in runs["rounds"]]
+        if runs["posts"]:
+            argv += ["--post"] + [path[x["run"]] for x in runs["posts"]]
+        if runs["val"]:
+            argv += ["--val"] + [path[x["run"]] for x in runs["val"]]
+        if runs.get("repro"):
+            argv += ["--repro", path[runs["repro"]["run"]]]
+            if runs.get("repro_post"):
+                argv += ["--repro-post", path[runs["repro_post"]["run"]]]
+        argv += ["--name", task["name"], "--out", out]
+        prog.doc["argv"] = argv
+        t0 = time.time()
+        with open(os.path.join(work, "build.log"), "w") as log:
+            r = subprocess.run(argv, cwd=task["harness"], stdout=log, stderr=subprocess.STDOUT,
+                               stdin=subprocess.DEVNULL)
+        prog.doc["build_s"] = round(time.time() - t0)
+        if r.returncode != 0 or not os.path.isfile(os.path.join(out, "index.html")):
+            with open(os.path.join(work, "build.log"), errors="replace") as f:
+                tail = f.read()[-500:]
+            raise RuntimeError("obench report --campaign exited %s: %s" % (r.returncode, tail))
+        prog.step("installing")
+        install(out, task["www_reports"], task["dir"])
+    finally:
+        shutil.rmtree(root, ignore_errors=True)          # the run folders stay in S3
+
+
+def install(out: str, www_reports: str, name: str) -> None:
+    """Replace www/reports/<name>/ by the built directory: the publisher sees the old report or the new one."""
+    os.makedirs(www_reports, exist_ok=True)
+    dst = os.path.join(www_reports, name)
+    old = os.path.join(os.path.dirname(out), ".old-" + name)
+    if os.path.exists(old):
+        shutil.rmtree(old)
+    if os.path.exists(dst):
+        shutil.move(dst, old)
+    shutil.move(out, dst)
+    shutil.rmtree(old, ignore_errors=True)
+
+
+def main(argv=None) -> int:
+    a = argv if argv is not None else sys.argv[1:]
+    with open(a[0]) as f:
+        task = json.load(f)
+    os.makedirs(task["work"], exist_ok=True)
+    prog = Progress(os.path.join(task["work"], "progress.json"))
+    try:
+        run(task, prog)
+        prog.doc.update(state="ready", ended=_iso())
+    except Exception as e:  # noqa: BLE001  the engine reads the error from progress.json
+        prog.doc.update(state="failed", ended=_iso(), error="%s: %s" % (type(e).__name__, str(e)[:600]),
+                        traceback=traceback.format_exc()[-2000:])
+    prog.write()
+    return 0 if prog.doc["state"] == "ready" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

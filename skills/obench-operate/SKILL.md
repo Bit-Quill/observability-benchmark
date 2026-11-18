@@ -77,6 +77,12 @@ shows the same for a person (matrix, unit panels with attempts and failures, eve
 | `teardown_unverified` | a describe call failed instead of answering not-found (often expired credentials) | rerun `deploy/down.sh` with fresh credentials |
 | `done` | archived, torn down, verified empty | `skills/obench-results` |
 
+When every job has ended (done, halted, failed_deploy or rejected), the engine builds the campaign's merged report
+in the background (D-113; `campaign_report` in the campaign state, events `report_started`, `report_ready`,
+`report_failed`) and stays up until it is ready or failed, about 6 minutes for tier S. A failure is an alert and
+changes nothing else; `skills/obench-results` section 4 has the checks and the rebuild (`$PYC campaign report
+--bindings $H/bindings.yaml`).
+
 The conductor's own state (`state.json` of the run): `preflight`, `qualifying`, `compat`, `loading`, `validating`,
 `measuring`, `reporting`, `reported`, `archived`, or a halt: `halted`, `qual_failed`, `compat_blocked` (G-01 or
 G-11), `blocked_answers` (G-03 after a load). It halts after 2 failed units (plan key `halt.failed_units`).
