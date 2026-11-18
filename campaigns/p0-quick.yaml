@@ -21,7 +21,6 @@ placements:
 dataset:
   tier: S
   tiers: {XS: datasets/v3/XS/42, S: datasets/v3/S/42}
-  ready_marker: _VERIFIED
   pins:
     XS: 3fd4e840d914c39f9caf5d0a1273b0b6d063bf1e887bdf774166436e22226aeb
     S: 9fd4e319d41d6100320ef8e6aaf7e209d5483d2dfc3f0afe00a655859f5840ea

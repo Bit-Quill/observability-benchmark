@@ -1216,17 +1216,20 @@ class Engine:
             js["unreachable"] = 0
 
     def datasets_ready(self, job, js) -> bool:
-        """Every tier of the spec has `_READY` in the job's data bucket, and the samples are there."""
+        """Every tier of the spec has its ready marker in the job's data bucket, and the samples are there. The marker
+        is `dataset.ready_marker` (default `_READY`). `_READY` also satisfies `_VERIFIED`: campaign.dscopy writes
+        `_READY` after the same per-file manifest check that `--no-ready` marks with `_VERIFIED`, so a spec that names
+        `_VERIFIED` (a dataset bucket filled by tools/regen) accepts a tier `up` copied into the campaign's bucket."""
         a = self.acct(js["account"])
+        marker = self.spec.doc["dataset"].get("ready_marker", "_READY")
+        accept = [marker] + (["_READY"] if marker == "_VERIFIED" else [])
         missing = []
         for t, pfx in self.spec.doc["dataset"]["tiers"].items():
-            r = self.aws(js["account"]).exists("s3api", "head-object", "--bucket", a["data_bucket"], "--key",
-                                               pfx.rstrip("/") + "/" + self.spec.doc["dataset"].get(
-                                                   "ready_marker", "_READY"))
-            if not r:
+            if not any(self.aws(js["account"]).exists("s3api", "head-object", "--bucket", a["data_bucket"], "--key",
+                                                      pfx.rstrip("/") + "/" + m) for m in accept):
                 missing.append(t)
         if missing:
-            js["note"] = "waiting for dataset %s in %s (_READY)" % (",".join(missing), a["data_bucket"])
+            js["note"] = "waiting for dataset %s in %s (%s)" % (",".join(missing), a["data_bucket"], " or ".join(accept))
             return False
         return self.samples_ready(job, js)
 
