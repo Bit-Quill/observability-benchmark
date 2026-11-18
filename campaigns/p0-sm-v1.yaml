@@ -46,6 +46,8 @@ frozen:
     evidence: headline-v1 sweep-pb, frozen 2026-11-07T20:57:56Z
     os: {conc: 144, bulk_mb: 10, prebuilt: true, step: os-c144-b10-pb}
 
+# M stacks are kept after their round (teardown: false), loaded, for later tests on the same data; tear them
+# down with deploy/down.sh when done
 # estimate_h: tier S rounds from the full-s-v1 P0 unit durations, tier M from full-m-v1's, plus deploy and teardown
 jobs:
   - {id: s-r1, kind: round, stack: SA1, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep], estimate_h: 4,
@@ -55,8 +57,11 @@ jobs:
   - {id: s-r3, kind: round, stack: SA3, plan: plans/p0-S.yaml, round: 3, loader_from: [sweep], estimate_h: 4,
      needs: [s-r1], params: {tiers: [S, XS]}}
   - {id: m-r1, kind: round, stack: MB1, plan: plans/p0-M.yaml, round: 1, loader_from: [sweep, sweep-pb],
-     estimate_h: 9, needs: [s-r2], params: {tiers: [M, XS]}}
+     estimate_h: 9, needs: [s-r2], teardown: false,
+     params: {tiers: [M, XS]}}
   - {id: m-r2, kind: round, stack: MA2, plan: plans/p0-M.yaml, round: 2, loader_from: [sweep, sweep-pb],
-     estimate_h: 8.5, needs: [s-r3], params: {tiers: [M, XS]}}
+     estimate_h: 8.5, needs: [s-r3], teardown: false,
+     params: {tiers: [M, XS]}}
   - {id: m-r3, kind: round, stack: MB3, plan: plans/p0-M.yaml, round: 3, loader_from: [sweep, sweep-pb],
-     estimate_h: 9, needs: [m-r1], params: {tiers: [M, XS]}}
+     estimate_h: 9, needs: [m-r1], teardown: false,
+     params: {tiers: [M, XS]}}
