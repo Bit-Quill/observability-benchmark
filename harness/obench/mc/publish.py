@@ -61,6 +61,7 @@ RESULTS_EVERY_S = 300        # archived result folders change once per unit at m
 HOSTS_EVERY_S = 600          # host list per stack
 NEW_RUN_GRACE_S = 2 * RESULTS_EVERY_S   # a round's first archived units reach S3 within two results polls
 HISTORY_PHASES = ("halted", "rejected", "failed_deploy")
+CONCISE_FILE = "concise.html"   # obench.report.concise.FILE: the concise view beside a merged report (D-122)
 SENSITIVE = re.compile(r"(^|_)(ip|ips|public_ip|private_ip|private_dns|host|hosts|ssh|key|intra_key|secret|"
                        r"secret_arn|password|endpoint|role_arn|ca_file|ca_s3|instance_id)$", re.I)
 
@@ -74,6 +75,55 @@ DENY = [re.compile(x) for x in (r"cloud\.account\.id", r"arn:", r"ip-\d{1,3}-\d{
 CONTAINER_ID = re.compile(r"\b[0-9a-f]{64}\b")
 HASH_KEY = re.compile(r"(hash|sha256|sha|digest)$", re.I)   # 64-hex values under these keys are content hashes
 REDACTED = "[redacted]"
+IPV4 = DENY[-1]
+# A ClickHouse build number (26.10.5.57) has the shape of an IPv4 address. It is a version, not an address, where the
+# same text marks it as one: its release tag (v26.10.5.57-stable) appears there, or it is the value of a key whose
+# name contains "version". Those values are kept; every other dotted quad is still an address and is replaced.
+VERSION_TAG = re.compile(r"\bv((?:\d{1,3}\.){3}\d{1,3})-(?:stable|lts|prestable|testing)\b")
+VERSION_KV = re.compile(r'"[\w.-]*version[\w.-]*"\s*:\s*(\[[^\]]*\]|"[^"]*")', re.I)
+VERSION_KEY = re.compile(r"version", re.I)
+
+
+def versions_in(txt: str) -> set:
+    """The dotted-quad values the text marks as versions (VERSION_TAG, VERSION_KV)."""
+    keep = set(VERSION_TAG.findall(txt))
+    for v in VERSION_KV.findall(txt):
+        keep.update(m.group(0) for m in IPV4.finditer(v.replace('"', " ")))
+    return keep
+
+
+ACCOUNT_ID = DENY[4]
+HEX = set("0123456789abcdefABCDEF")
+
+
+def _in_hash(txt: str, m) -> bool:
+    """12 digits inside a hex string of 16 or more characters (a content hash, a trace or span id) are part of that
+    string, not an account id."""
+    i, j = m.start(), m.end()
+    while i > 0 and txt[i - 1] in HEX:
+        i -= 1
+    while j < len(txt) and txt[j] in HEX:
+        j += 1
+    return j - i >= 16 and j - i > m.end() - m.start()
+
+
+def _kept(d, txt: str, m, keep: set) -> bool:
+    if d is IPV4:
+        return m.group(0) in keep
+    return d is ACCOUNT_ID and _in_hash(txt, m)
+
+
+def _deny_hit(d, txt: str, keep: set) -> bool:
+    return any(not _kept(d, txt, m, keep) for m in d.finditer(txt))
+
+
+def deny_sub(txt: str) -> str:
+    """Every denylisted value in the text replaced in place; versions shaped like addresses (versions_in) and digit
+    runs inside hashes (_in_hash) are kept."""
+    keep = versions_in(txt)
+    for d in DENY:
+        txt = d.sub(lambda m, d=d, t=txt: m.group(0) if _kept(d, t, m, keep) else REDACTED, txt)
+    return txt
 
 
 def deny_scrub(x, key=""):
@@ -82,7 +132,8 @@ def deny_scrub(x, key=""):
     if isinstance(x, list):
         return [deny_scrub(v, key) for v in x]
     if isinstance(x, str):
-        if any(d.search(x) for d in DENY) or (CONTAINER_ID.search(x) and not HASH_KEY.search(key)):
+        keep = versions_in(x) | ({x.strip()} if VERSION_KEY.search(key) else set())
+        if any(_deny_hit(d, x, keep) for d in DENY) or (CONTAINER_ID.search(x) and not HASH_KEY.search(key)):
             return REDACTED
         return x
     if isinstance(x, int) and not isinstance(x, bool) and len(str(abs(x))) == 12:
@@ -94,7 +145,8 @@ def deny_scrub(x, key=""):
 
 def denied(body: str) -> list:
     """Denylist matches left in a serialized document (content hashes under hash keys excepted)."""
-    hits = [d.pattern for d in DENY if d.search(body)]
+    keep = versions_in(body)
+    hits = [d.pattern for d in DENY if _deny_hit(d, body, keep)]
     for m in CONTAINER_ID.finditer(body):
         pre = body[max(0, m.start() - 40):m.start()]
         if not re.search(r'(hash|sha256|sha|digest)":"?$', pre, re.I):
@@ -261,9 +313,7 @@ def redact_text(s) -> str:
     for r in SECRETS:
         s = r.sub(REDACTED, s)
     s = SECRET_KV.sub(lambda m: m.group(1) + REDACTED, s)
-    for d in DENY:
-        s = d.sub(REDACTED, s)
-    return CONTAINER_ID.sub(REDACTED, s)
+    return CONTAINER_ID.sub(REDACTED, deny_sub(s))
 
 
 ARN_TOKEN = re.compile(r"\barn:[^\s\"',;)\]}]+")
@@ -831,9 +881,7 @@ class Publisher:
                 except OSError as e:
                     errs.append("report %s: %s" % (f, type(e).__name__))
                     continue
-                for d in DENY:
-                    txt = d.sub(REDACTED, txt)
-                txt = CONTAINER_ID.sub(REDACTED, txt)
+                txt = CONTAINER_ID.sub(REDACTED, deny_sub(txt))
                 if denied(txt):
                     errs.append("report %s refused by the denylist" % f)
                     r["file"] = None
@@ -907,13 +955,21 @@ class Publisher:
         errs, listing = [], []
         for x in self.merged_dirs(camp, st):
             ent = {"dir": x["dir"], "built": x["built"], "runs": x["runs"], "notes": x["notes"], "source": "built"}
-            for ext, src, ctype in (("html", "index.html", "text/html; charset=utf-8"),
-                                    ("json", "campaign-report.json", "application/json")):
-                f = "merged-%s.%s" % (x["dir"], ext)
+            # D-121: the answer evidence (an index and one file per round), when the report has it
+            ev = [("json", f.name, "application/json", "-" + f.name[:-5]) for f in sorted(x["path"].glob(
+                "evidence*.json")) if self.EVIDENCE_FILE.match(f.name)]
+            for ext, src, ctype, tag in [("html", "index.html", "text/html; charset=utf-8", ""),
+                                         ("json", "campaign-report.json", "application/json", "")] + ev:
+                f = "merged-%s%s.%s" % (x["dir"], tag, ext)
                 try:
                     txt = self.redact_report((x["path"] / src).read_text())
                     if ext == "html":   # the round reports beside it are published under the merged report's name
                         txt = self.ROUND_HREF.sub(lambda m: 'href="merged-%s--%s' % (x["dir"], m.group(1)), txt)
+                        txt = txt.replace('href="%s"' % CONCISE_FILE, 'href="%s"' % self.concise_name(x["dir"]))
+                    if ext == "html" or src == "evidence.json":     # the evidence files: under the same name
+                        txt = re.sub(r'(href="|"file": ")(evidence[A-Za-z0-9._-]*\.json)"',
+                                     lambda m: '%smerged-%s-%s"' % (m.group(1), x["dir"], m.group(2)[:-5]
+                                                                     + ".json"), txt)
                 except OSError as e:
                     errs.append("merged report %s: %s" % (f, type(e).__name__))
                     continue
@@ -930,9 +986,15 @@ class Publisher:
                                                   Body=txt.encode(), ContentType=ctype, CacheControl="no-store",
                                                   ServerSideEncryption="AES256")
                     self._hash["report:" + f] = h
-                ent[ext] = "reports/%s/%s" % (self.url_id(camp), f)
+                if not tag:
+                    ent[ext] = "reports/%s/%s" % (self.url_id(camp), f)
+                elif src == "evidence.json":
+                    ent["evidence"] = "reports/%s/%s" % (self.url_id(camp), f)
             if ent.get("html"):
                 ent["rounds"] = self.publish_round_reports(camp, x)
+                c = self.publish_concise(camp, x)
+                if c:
+                    ent["concise"] = c
                 listing.append(ent)
         for j in camp.get("jobs") or []:
             for tier, r in (j.get("reports") or {}).items():
@@ -944,7 +1006,40 @@ class Publisher:
         return errs
 
     ROUND_FILE = re.compile(r"^round-[A-Za-z0-9._-]{1,50}\.html$")
+    EVIDENCE_FILE = re.compile(r"^evidence(-[A-Za-z0-9._-]{1,50})?\.json$")
     ROUND_HREF = re.compile(r'href="(round-[A-Za-z0-9._-]{1,50}\.html)')
+
+    @staticmethod
+    def concise_name(d: str) -> str:
+        return "merged-%s--%s" % (d, CONCISE_FILE)
+
+    def publish_concise(self, camp, x) -> str | None:
+        """The concise view beside a merged report (D-122), published as reports/<campaign>/merged-<dir>--concise.html
+        with its links to the full report (index.html#...) pointed at merged-<dir>.html; redacted like every report.
+        None when the directory has none (built before D-122) or the page is refused."""
+        p = x["path"] / CONCISE_FILE
+        f = self.concise_name(x["dir"])
+        if not p.is_file() or len(f) > 80:
+            return None
+        try:
+            txt = self.redact_report(p.read_text())
+        except OSError:
+            return None
+        txt = txt.replace('href="index.html', 'href="merged-%s.html' % x["dir"])
+        txt = self.ROUND_HREF.sub(lambda m: 'href="merged-%s--%s' % (x["dir"], m.group(1)), txt)
+        hits = denied(txt)
+        if hits and not all(h == "64-hex id" for h in hits):
+            return None
+        h = hashlib.sha256(txt.encode()).hexdigest()
+        if self._hash.get("report:" + f) != h:
+            (self.out / "reports").mkdir(parents=True, exist_ok=True)
+            self.write_atomic("reports/" + f[:-5], txt, "html")
+            if self.bucket:
+                self.home_s3().put_object(Bucket=self.bucket, Key="%sreports/%s" % (self.prefix, f),
+                                          Body=txt.encode(), ContentType="text/html; charset=utf-8",
+                                          CacheControl="no-store", ServerSideEncryption="AES256")
+            self._hash["report:" + f] = h
+        return "reports/%s/%s" % (self.url_id(camp), f)
 
     def publish_round_reports(self, camp, x) -> list:
         """The round reports a merged report links (round-<run>.html beside its index.html), published as
@@ -983,11 +1078,10 @@ class Publisher:
     def redact_report(self, txt):
         """Denylisted values replaced in a report: account ids, ARNs, host names and addresses, instance ids; a
         64-hex value is kept only when the text just before it names it a hash (sha256, tree, manifest...)."""
-        for d in DENY:
-            txt = d.sub(REDACTED, txt)
+        txt = deny_sub(txt)
         out, last = [], 0
         for m in CONTAINER_ID.finditer(txt):
-            keep = self.HASH_CTX.search(txt[max(0, m.start() - 80):m.start()])
+            keep = self.HASH_CTX.search(re.sub(r"<[^>]*>", " ", txt[max(0, m.start() - 200):m.start()]))
             out.append(txt[last:m.start()] + (m.group(0) if keep else REDACTED))
             last = m.end()
         return "".join(out) + txt[last:]

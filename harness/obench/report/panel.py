@@ -28,6 +28,9 @@ background:var(--bg);border-bottom:1px solid var(--border);font-size:13px}.tb .t
 text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:34vw}
 .tb .lg{color:var(--muted);white-space:nowrap}.tb .lg .sw{vertical-align:-1px}.tb .lg .sq{border-radius:0}
 .tb a.tbl{color:var(--link);white-space:nowrap}.tbs{position:relative;flex:1 1 320px;max-width:460px}
+.vt{margin-left:auto;display:inline-flex;flex:none;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+.vt a{padding:3px 12px;color:var(--fg);text-decoration:none;white-space:nowrap}.vt a+a{border-left:1px solid var(--border)}
+.vt a[href]:hover,.vt a[href]:focus-visible{background:var(--code);outline:none}.vt a[aria-current]{background:var(--fg);color:var(--bg)}
 .tbs input{width:100%;font:inherit;padding:4px 8px;color:var(--fg);background:var(--panel);border:1px solid var(--border);
 border-radius:4px}.tbs ul{position:absolute;left:0;right:0;top:100%;margin:2px 0 0;padding:2px 0;list-style:none;
 max-height:60vh;overflow:auto;background:var(--panel);border:1px solid var(--border);border-radius:4px;
@@ -63,7 +66,7 @@ table.srt th[aria-sort=descending]::after{content:" \\25BC";font-size:9px}.qf{ma
 flex-wrap:wrap;align-items:center;font-size:12px;color:var(--muted)}.qf button[aria-pressed=true]{background:var(--link);
 color:var(--bg);border-color:var(--link)}
 @media (prefers-reduced-motion: reduce){.flash{transition:none}}
-@media print{.tb,.xpanel,.xcp,.qf{display:none!important}body.xp-open{margin-right:0}main table tr:first-child th{position:static}
+@media print{.tb,.xpanel,.xcp,.qf,.vt{display:none!important}body.xp-open{margin-right:0}main table tr:first-child th{position:static}
 a.xref{color:inherit;text-decoration:none}}
 """
 
@@ -177,14 +180,21 @@ each(d.querySelectorAll("div.sortable>table"),function(t){t.classList.add("srt")
 """
 
 
-def top_bar(name: str, howto: bool = True) -> str:
-    """The sticky top bar: report name, the search box (shown by the script), the system legend."""
+def top_bar(name: str, howto: bool = True, views: tuple | None = None) -> str:
+    """The sticky top bar: report name, the search box (shown by the script), the system legend. views:
+    (current, {"concise": href, "full": href}) adds the switch between the concise view and the full report (D-122)."""
+    sw = ""
+    if views:
+        cur, hrefs = views
+        sw = '<span class="vt" role="group" aria-label="Report view">%s</span>' % "".join(
+            ('<a aria-current="page">%s</a>' % lab) if k == cur else ('<a href="%s">%s</a>' % (escape(hrefs[k]), lab))
+            for k, lab in (("concise", "Concise"), ("full", "Full report")))
     return ('<div class="tb" role="banner"><a class="tbh" href="#top">%s</a><div class="tbs" role="search" hidden>'
             '<input type="search" placeholder="Search tests, queries, gates, decisions" aria-label="Search the '
             'explanations by id or title" autocomplete="off" role="combobox" aria-expanded="false" '
             'aria-controls="xsr" aria-autocomplete="list"><ul id="xsr" role="listbox" hidden></ul></div>'
             '<span class="lg"><span class="sw os"></span>OS-OPT <span class="sw ch sq"></span>CH</span>'
-            '%s</div>' % (escape(name), '<a class="tbl" href="#howto">How to read</a>' if howto else ""))
+            '%s%s</div>' % (escape(name), '<a class="tbl" href="#howto">How to read</a>' if howto else "", sw))
 
 
 PANEL = ('<aside id="xpanel" class="xpanel" hidden aria-labelledby="xpt"><div class="xph"><span class="chip xpc"></span>'

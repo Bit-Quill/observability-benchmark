@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 
-from . import render, rules
+from . import evidence, render, rules
 
 LIMIT_TAIL = re.compile(r"\s+LIMIT\s+\d+\s*;?\s*$", re.I)
 OS_ROW_CAP_DEFAULT = 10000
@@ -117,7 +117,7 @@ def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_
     ro, rc = run(os_be, os_text, purpose), run(ch_be, ch_text, purpose)
     entry = {"qid": q.id, "data": q.data, "literal_set": i, "literal_key": lk, "rule": eq.get("rule"),
              "rules": rules.rules_used(eq), "literals": {k: v for k, v in lit.items() if not k.startswith("os_")},
-             "os": _side(ro), "ch": _side(rc)}
+             "os": _side(ro), "ch": _side(rc), "texts": {"os": os_text, "ch": ch_text}}
     answers = {"os": _ans(ro), "ch": _ans(rc)}
     if not (ro.ok and rc.ok):
         entry.update(outcome="error", reason="execution failed: os %s, ch %s" % (ro.status, rc.status))
@@ -157,6 +157,8 @@ def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_
         answers["pred"] = pred
     v = rules.compare(eq, answers["os"], answers["ch"], ref=ref, pred=pred)
     entry.update(outcome=v["outcome"], reason=v["reason"], details=v["details"])
+    # D-121: what the comparison looked at (columns, pairing, cells per column, the first differing rows)
+    entry["check"] = evidence.record(eq, answers["os"], answers["ch"], ref=ref, pred=pred, outcome=v["outcome"])
     right = None
     if q.equivalence.get("join_right_count") and join_maxout:
         # G-13 / D-35: the PPL join reads at most subsearch_maxout right-side rows; count them exactly on CH
