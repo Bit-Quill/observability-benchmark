@@ -712,6 +712,10 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     urows = crows(CATS.use_cases())
     chead = ["OS-OPT/CH geomean", "between-round spread", "per round", "per round, own set (not merged)"]
     cview = [dict(p, run_id=r["run_id"]) for p, r in zip(mg["per_run"], runs)]
+    from . import envinfo
+    from ..catalog import REPO_ROOT as _ROOT
+    sys_html, sys_doc = envinfo.campaign_section(run_paths, _ROOT)
+    secs.append(("systems", "Systems, hardware and data", sys_html))
     secs.append(("across", "Latency across rounds", '<p class="note">OS-OPT/CH hot latency ratio per category: the '
                  'geometric mean of the per-round (one stack each) category ratios; above 1: CH lower latency. Spread = '
                  'largest / smallest per-round ratio (1.00 = identical rounds). Every figure here is over the '
@@ -791,7 +795,8 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
            "throughput": tput, "answers": ans, "notes": dict(notes), "tests": ct["data"],
            "ch_layout": {"previous": prev, "labels": {q: chlayout.label(q) for q in mg["queries"] if chlayout.label(q)}
                          if prev else {}},
-           "rehearsal": lean(reh) if reh else None, "readings": rd, "extra_round": er}
+           "rehearsal": lean(reh) if reh else None, "readings": rd, "extra_round": er,
+           "systems": sys_doc}
     txt = json.dumps(doc, indent=1, default=str)
     # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below
     from . import explain

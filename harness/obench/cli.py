@@ -134,7 +134,12 @@ def main(argv=None) -> int:
                         help="share of repeated serial texts ClickHouse's query condition cache served (its query log)")
         cp.add_argument("--repeat-cache-source", default=None, help="where that share was measured")
         cp.add_argument("--out", required=True)
+        cp.add_argument("--dataset-bucket", default=None,
+                        help="bucket holding the tiers' manifests, for the data section when a run has no "
+                             "dataset-summary.json (env.redacted.json hides the bucket name)")
         ca = cp.parse_args(argv[1:])
+        if ca.dataset_bucket:
+            os.environ["OBENCH_DATASET_BUCKET"] = ca.dataset_bucket
         from .report.campaign import build_campaign
         rc = {"pct": ca.repeat_cache_pct, "source": ca.repeat_cache_source} if ca.repeat_cache_pct is not None else None
         print(build_campaign(ca.campaign, ca.out, ca.rehearsal, ca.name, ca.post, ca.val, ca.secondary,
