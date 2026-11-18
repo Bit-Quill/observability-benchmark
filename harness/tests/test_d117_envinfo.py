@@ -53,7 +53,8 @@ def _run(tmp_path, name="r1", ch="26.10.5.57", manifest=True):
 
 def test_run_section_names_versions_hardware_data_schema(tmp_path):
     r = _run(tmp_path)
-    h = envinfo.run_section(r, REPO_ROOT)
+    from obench.report import schemas
+    h = envinfo.run_section(r, REPO_ROOT) + schemas.run_section(r, REPO_ROOT)      # D-125: schema in its own section
     for want in ("OpenSearch_3_7_R20261023-P2", "3.7.0", "26.10.5.57", "v26.10.5.57-stable", "or2.4xlarge.search",
                  "16 vCPU, 128 GiB (AWS published)", "m7g.large.search", "Neoverse-V2", "9000 IOPS", "1000 MiB/s",
                  "c7g.8xlarge", "usw2-az1", "obgen 0.3.0, seed 42", "7 days", "10", "otel_logs", "MergeTree",
@@ -135,7 +136,8 @@ def test_identity_side_by_side_shows_both_systems_and_the_manifest(tmp_path):
     rows = envinfo.identity_rows(r, {"S": {"checksums": V}})
     assert sum("mismatch" in x[-1] for x in rows) == 2       # OS logs and qlogs row counts
     assert "2 of 12 values differ" in envinfo.identity_html(rows)
-    assert "Same rows on both systems" in envinfo.run_section(r, REPO_ROOT)
+    from obench.report import schemas
+    assert "Same rows on both systems" in schemas.run_section(r, REPO_ROOT)
 
 
 def test_schema_side_by_side_pairs_every_column_and_flags_a_lone_field():

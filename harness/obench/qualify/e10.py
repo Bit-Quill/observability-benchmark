@@ -24,7 +24,9 @@ SPECIAL = ("params.yaml", "mixes.yaml")
 
 
 def catalog_files(catalog_dir=CATALOG) -> list:
-    return [p.name for p in sorted(Path(catalog_dir).glob("*.yaml")) if p.name not in SPECIAL]
+    # D-124: an overlay of other texts (clickstack.yaml) is not a catalog file
+    return [p.name for p in sorted(Path(catalog_dir).glob("*.yaml")) if p.name not in SPECIAL
+            and "\nschema: obench-catalog-overlay/1" not in "\n" + p.read_text(encoding="utf-8")]
 UNSUPPORTED_MARKERS = ("unsupported", "not supported", "syntaxcheckexception", "is not allowed",
                        "unsupportedoperation")
 

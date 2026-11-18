@@ -24,7 +24,8 @@ EXPR = re.compile(r"\blower\(Body\)")
 LOGS = re.compile(r"\botel_logs\b(?!_local)")
 FILE = os.path.join("compat", "g19-text-index.json")
 # unit types that time no catalog query (load, storage, gates, answer checks, the capability table)
-UNTIMED = {"qualify", "compat", "ingest", "storage", "capability", "validate", "freshness"}
+UNTIMED = {"qualify", "compat", "ingest", "storage", "capability", "validate", "freshness",
+           "cs_setup", "cs_validate", "cs_storage"}     # D-124: TC-CS-03 checks G-19 on both databases itself
 
 
 class TextIndexNotUsed(RuntimeError):

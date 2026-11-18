@@ -205,6 +205,46 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
     return res
 
 
+def _ch_ndjson_worker(env, jobs, conc, out, deadline, host_offset, spec, bulk_mb):
+    """TC-ING-02 (D-119): `conc` loader processes, each one source file at a time, one insert per OS-OPT `_bulk`
+    body (loaders.ch_ndjson), so `conc` is the number of inserts in flight, as `conc` bulks are on OS-OPT."""
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from concurrent.futures.process import BrokenProcessPool
+    from multiprocessing import get_context
+
+    from .ch_ndjson import ndjson_file
+    pb = spec.get("prebuilt")
+    entries = load_prebuilt_manifest(env, pb) if pb else None
+    work = []
+    for k, j in enumerate(jobs):
+        w = {"env": env, "target": j[0], "file": j[1], "database": spec["database"], "k": k,
+             "host_offset": host_offset, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024), "out": out,
+             "deadline": deadline, "prebuilt": None}
+        if entries is not None:
+            ent = entries[(j[0], os.path.relpath(j[1], pb["root"]))]
+            w["prebuilt"] = {"entry": ent, "bucket": pb["bucket"], "prefix": pb["prefix"]}
+        work.append(w)
+    res = []
+    ex = ProcessPoolExecutor(max_workers=max(1, min(conc, len(work) or 1)), mp_context=get_context("spawn"))
+    futs = [ex.submit(ndjson_file, w) for w in work]
+    try:
+        for f in as_completed(futs):
+            try:
+                r = f.result()
+            except BrokenProcessPool as e:
+                res.append({"error": "loader process died: %s" % e, "worker_died": True})
+                break
+            except Exception as e:  # noqa: BLE001
+                r = {"error": "%s: %s" % (type(e).__name__, e)}
+            res.append(r)
+            if r.get("error", "").startswith("unresolved"):
+                for x in futs:
+                    x.cancel()
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+    return res
+
+
 def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, host_offset=0) -> dict:
     from ..cli import load_env
     # many processes ask the instance metadata service at once: give boto3 more time and attempts (inherited by the
@@ -222,6 +262,8 @@ def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, ho
     t0 = time.time()
     if system == "os":
         res = _os_worker(env, jobs, conc, out, deadline, bulk_mb, spec.get("prebuilt"))
+    elif spec.get("ch_format") == "ndjson":
+        res = _ch_ndjson_worker(env, jobs, conc, out, deadline, host_offset, spec, bulk_mb)
     else:
         res = _ch_worker(env, jobs, conc, out, deadline, host_offset)
     stop.set()
@@ -282,9 +324,10 @@ def rows_by_file(ds: dict) -> dict:
 
 def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str, *, deadline: float | None = None,
         bulk_mb: float = 10, clients: list | None = None, targets: dict | None = None,
-        rows_of: dict | None = None, prebuilt: dict | None = None) -> dict:
+        rows_of: dict | None = None, prebuilt: dict | None = None, extra: dict | None = None) -> dict:
     """Load the files of every target at once from every client. Returns the worker results of all clients.
-    `rows_of` ({file: rows} from the manifest) gives a ClickHouse insert its row count."""
+    `rows_of` ({file: rows} from the manifest) gives a ClickHouse insert its row count. `extra` is merged into
+    each client's jobs.json (TC-ING-02: `ch_format: ndjson`, `database`)."""
     from ..remote import _rsync, local_client
     names_ = clients or client_names(env) or [None]
     me = local_client(env)
@@ -299,7 +342,8 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
         cdir = os.path.join(out_dir, "client-%s" % (cname or "local"))
         os.makedirs(cdir, exist_ok=True)
         jp = os.path.join(cdir, "jobs.json")
-        Path(jp).write_text(json.dumps({"targets": targets or env.get("targets"), "jobs": js, "prebuilt": prebuilt}))
+        Path(jp).write_text(json.dumps({"targets": targets or env.get("targets"), "jobs": js, "prebuilt": prebuilt,
+                                        **(extra or {})}))
         args = ["-m", "obench.loaders.multi", "worker", "--env", env["_path"], "--system", system, "--jobs", jp,
                 "--conc", str(c), "--out", cdir, "--bulk-mb", str(bulk_mb), "--host-offset", str(k)]
         if deadline:
@@ -352,7 +396,7 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
 # ---------------------------------------------------------------------------------------------- summary
 def _records(out_dir: str, system: str) -> list:
     recs = []
-    for p in Path(out_dir).glob("client-*/" + ("bulks-*.jsonl" if system == "os" else "inserts.jsonl")):
+    for p in Path(out_dir).glob("client-*/" + ("bulks-*.jsonl" if system == "os" else "inserts*.jsonl")):
         for line in p.read_text().splitlines():
             if line.strip():
                 recs.append(json.loads(line))
