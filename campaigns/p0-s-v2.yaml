@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: Apache-2.0
+# P0 campaign (test plan section 5.1) on tier S at the D-123 volume (100M rows per signal), on its own: three rounds of
+# plans/p0-S.yaml, each on a freshly deployed headline-v2 stack (D-116), and after each round the ClickStack addendum
+# (D-124, plans/clickstack-S.yaml) on that round's kept stack. Its tier M counterpart is campaigns/p0-m-v2.yaml; the
+# two share no job, so either launches alone (D-126), each under its own campaign id with its own merged report.
+# Two placements (D-115), each its own VPC with one subnet in one AZ ID (deploy/placement-net.sh):
+#   usw2-az2: S round 1, then S round 3
+#   usw2-az1: S round 2
+# Every stack of a round is in one AZ ID (OS-OPT data nodes, CH nodes and both clients); results are reported per
+# placement as well as merged. Client A drives OS-OPT in odd rounds and CH in even rounds, as in every campaign.
+#   deploy/up.sh --profile P --campaign-id ID --spec campaigns/p0-s-v2.yaml --ssh-cidr X/32 --dataset-root s3://B/ \
+#       --placement-subnet usw2-az2=<subnet> --placement-subnet usw2-az1=<subnet>
+schema: obench-campaign/1
+name: p0-s-v2
+topology: headline-v2              # infra/deploy/topologies.yaml: 3 OS-OPT data nodes + 3 masters, 3 CH, 2 clients
+region: us-west-2
+estimate_h: 12
+pins:
+  az_id: usw2-az2                  # the controller's AZ ID; each stack's own comes from `placements`
+  os_service_software: OpenSearch_3_7_R20261023-P2   # what the p0-quick domains got (G-01)
+  ch_tag: v26.10.5.57-stable
+  types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  usw2-az2: [SA1, SA3]
+  usw2-az1: [SB2]
+dataset:
+  tier: S
+  # D-123: tier S (100M) under datasets/v4, `unbuilt` until tools/regen/build-datasets.sh has built it (deploy/up.sh
+  # refuses the spec until then): paste its printed pin here. No P0 test reads another tier (COMPAT's G-15 reads the
+  # sample below), so no other tier is copied to the clients.
+  tiers: {S: datasets/v4/S/42}
+  pins:
+    S: unbuilt
+  manifest_sha256: unbuilt
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+# The loader settings frozen by the headline campaign's TC-ING-01 sweep (same instance types and client count); the
+# load is a prerequisite here, its rates are recorded and not scored (ingest is P2)
+frozen:
+  sweep:
+    evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+
+# Every stack is kept after its round (teardown: false, D-118): the addendum runs on it, and it stays loaded for later
+# tests on the same data; tear the stacks down with deploy/down.sh when done.
+# estimate_h: p0-sm-v1's S rounds plus about 1 h for the 10x larger load and query volume, and the addendum's copy and
+# three timed layouts on 10x the rows (estimates until the first round is measured)
+jobs:
+  - {id: s-r1, kind: round, stack: SA1, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep], estimate_h: 5,
+     teardown: false, params: {tiers: [S]}}
+  - {id: s-r2, kind: round, stack: SB2, plan: plans/p0-S.yaml, round: 2, loader_from: [sweep], estimate_h: 4.5,
+     teardown: false, params: {tiers: [S]}}
+  - {id: s-r3, kind: round, stack: SA3, plan: plans/p0-S.yaml, round: 3, loader_from: [sweep], estimate_h: 5,
+     needs: [s-r1], teardown: false, params: {tiers: [S]}}
+  # D-124: ClickHouse on the ClickStack schema, unscored, on each round's kept stack; it joins the tier S report
+  - {id: s-r1-cs, kind: addendum, stack: SA1, after: s-r1, plan: plans/clickstack-S.yaml, round: 1, estimate_h: 1.5}
+  - {id: s-r2-cs, kind: addendum, stack: SB2, after: s-r2, plan: plans/clickstack-S.yaml, round: 2, estimate_h: 1.5}
+  - {id: s-r3-cs, kind: addendum, stack: SA3, after: s-r3, plan: plans/clickstack-S.yaml, round: 3, estimate_h: 1.5}

@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-NEW_SPECS = ("smoke-v1", "quick-v1", "quick-fresh", "p0-quick", "p0-sm-v2")
+NEW_SPECS = ("smoke-v1", "quick-v1", "quick-fresh", "p0-quick", "p0-s-v2", "p0-m-v2")
 
 
 @pytest.fixture(scope="module")
@@ -69,9 +69,9 @@ def test_unbuilt_pins_cover_prebuilt_and_samples(oc):
 
 def test_up_refuses_an_unbuilt_spec_before_anything_else(oc, monkeypatch):
     e = oc.Env.__new__(oc.Env)
-    e.a = type("A", (), {"spec": "campaigns/p0-sm-v2.yaml", "ssh_cidr": ["192.0.2.0/24"]})()
+    e.a = type("A", (), {"spec": "campaigns/p0-s-v2.yaml", "ssh_cidr": ["192.0.2.0/24"]})()
     monkeypatch.setattr(e, "preflight", lambda *a: pytest.fail("preflight ran"), raising=False)
-    with pytest.raises(SystemExit, match=r"dataset.pins.S, dataset.pins.XS not built yet"):
+    with pytest.raises(SystemExit, match=r"dataset.pins.S not built yet"):
         e.up()
 
 
