@@ -413,7 +413,9 @@ def ch_check(rec, env, db) -> dict:
             d = dist_check(sql, live, (tabs.get(k + "_local") or {}).get("create") or "")
         diffs[k] = d
         bad += sum(1 for x in d if x[3] in ("differs", "missing live"))
-    ident = rec.get("identity") or {}
+    from ..qualify.chinfo import settings_same
+    ident = dict(rec.get("identity") or {})
+    ident["settings"] = settings_same(rec.get("nodes") or [])     # re-read: older captures counted host-derived ones
     return {"diffs": diffs, "differences": bad, "added": sum(1 for d in diffs.values() for x in d
                                                               if x[3] == "added by ClickHouse"),
             "nodes_same": all(ident.get(k, False) for k in ("version", "timezone", "clusters", "settings", "tables")),
@@ -472,8 +474,13 @@ def ch_live_html(rec, env, db, rid=None) -> str:
             escape(k), "no differences" if not any(x[3] in ("differs", "missing live") for x in d) else
             "<b>differences</b>", table(["element", "repo (as sent)", "live", "", "note"], _diff_rows(d))))
     n1 = (rec.get("nodes") or [{}])[0]
-    out.append("<details><summary>Changed settings (node 1; %s on every node)</summary>%s%s%s</details>" % (
+    from ..qualify.chinfo import host_derived
+    hd = host_derived(rec.get("nodes") or [])
+    out.append("<details><summary>Changed settings (node 1; %s on every node)</summary>%s%s%s%s</details>" % (
         "the same" if ident.get("settings") else "<b>not the same</b>",
+        '<p class="note">Computed by each server at start-up from its host\'s memory, so not compared between nodes: '
+        '%s.</p>' % "; ".join("<code>%s</code> per node %s" % (escape(k), ", ".join(_setting_val(x) for x in v))
+                              for k, v in sorted(hd.items())) if hd else "",
         _settings_table(n1.get("settings_changed"), "system.settings"),
         _settings_table(n1.get("merge_tree_settings_changed"), "system.merge_tree_settings"),
         _settings_table(n1.get("server_settings_changed"), "system.server_settings")))
@@ -498,10 +505,12 @@ def ch_sig(rec, db=None) -> str:
     """What must match across rounds: versions, timezones, clusters, changed settings (not those the capture's request
     sets) and every table of the round's database (DDL, columns, indexes), with that database's name replaced. Other
     databases (another layout created later on a kept stack) are listed per round, not compared."""
+    from ..qualify.chinfo import configured
+
     def strip(x):
         return re.sub(r"\bobench_r\d+", "<db>", json.dumps(x, sort_keys=True))
     nodes = [{k: n.get(k) for k in ("version", "timezone", "clusters")} | {
-        k: [s for s in n.get(k) or [] if not s.get("set_by")] for k in (
+        k: [s for s in configured(n.get(k)) if not s.get("set_by")] for k in (
             "settings_changed", "merge_tree_settings_changed", "server_settings_changed")}
         for n in rec.get("nodes") or []]
     tabs = {re.sub(r"\bobench_r\d+", "<db>", k): {kk: t.get(kk) for kk in (
