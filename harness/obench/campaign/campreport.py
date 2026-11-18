@@ -99,11 +99,20 @@ def report_jobs(eng, g=None) -> list:
     return [j for j in eng.spec.jobs if j.kind in ROUND_KINDS + REPRO_KINDS and _in(j, g)]
 
 
+ADDENDUM = "addendum"
+
+
+def _waiting_addendum(eng, j) -> bool:
+    """D-124: an addendum that has not started (it waits for its job, its stack or an operator signal) neither holds
+    a report back nor changes its job set; once it starts, the group's report waits for it and is built again."""
+    return j.kind == ADDENDUM and (eng.state["jobs"].get(j.id) or {}).get("phase") in (None, "pending")
+
+
 def built_from(eng, g=None) -> dict:
     """Every job's phase and end time: the job set a report is built from (a change triggers one rebuild)."""
     out = {}
     for j in eng.spec.jobs:
-        if not _in(j, g):
+        if not _in(j, g) or _waiting_addendum(eng, j):
             continue
         js = eng.state["jobs"].get(j.id) or {}
         out[j.id] = {"phase": js.get("phase"), "ended": js.get("ended") or js.get("phase_since"),
@@ -113,7 +122,7 @@ def built_from(eng, g=None) -> dict:
 
 def all_terminal(eng, g=None) -> bool:
     return all((eng.state["jobs"].get(j.id) or {}).get("phase") in REPORT_TERMINAL for j in eng.spec.jobs
-               if _in(j, g))
+               if _in(j, g) and not _waiting_addendum(eng, j))
 
 
 def job_runs(eng, job, js) -> dict:
@@ -141,7 +150,8 @@ def plan_runs(eng, g=None) -> dict:
     """The run folders of the merged report: {rounds, posts, val, repro, repro_post, partial (why), skipped}. Each
     run {job, role, run, stack_run, s3, profile}. Rounds in round order; the first repro job is the reproduction
     round; a stack job with `params.report: val` gives its main run as an answer-check run (TC-VAL-02)."""
-    out = {"rounds": [], "posts": [], "val": [], "repro": None, "repro_post": None, "partial": [], "skipped": []}
+    out = {"rounds": [], "posts": [], "val": [], "repro": None, "repro_post": None, "partial": [], "skipped": [],
+           "addenda": []}
 
     def ent(job, js, role, cr):
         a = eng.acct(js.get("account") or "a")
@@ -175,6 +185,14 @@ def plan_runs(eng, g=None) -> dict:
             out["rounds"].append(ent(job, js, "round", r["main"]))
             if r["post"]:
                 out["posts"].append(ent(job, js, "post", r["post"]))
+    # D-124: the addenda of the group (their own section of the report; they never make the report partial)
+    for job in [j for j in eng.spec.jobs if j.kind == ADDENDUM and _in(j, g)]:
+        js = eng.state["jobs"].get(job.id) or {}
+        cr = js.get("conductor_run")
+        if js.get("phase") == "done" and cr and js.get("run") and js.get("account"):
+            out["addenda"].append(dict(ent(job, js, "addendum", cr), after=job.after))
+        elif js.get("phase") not in (None, "pending"):
+            out["skipped"].append("addendum %s %s" % (job.id, js.get("phase")))
     return out
 
 
@@ -256,7 +274,7 @@ def start(eng, why: str, g=None) -> dict:
            "why": why, "built_from": built_from(eng, g), "budget_s": budget(eng), "work": str(work), "group": g,
            "partial": runs["partial"], "skipped": runs["skipped"], "signals_done": done_sigs,
            "runs": {k: ([x["run"] for x in v] if isinstance(v, list) else (v or {}).get("run"))
-                    for k, v in runs.items() if k in ("rounds", "posts", "val", "repro", "repro_post")},
+                    for k, v in runs.items() if k in ("rounds", "posts", "val", "repro", "repro_post", "addenda")},
            "history": (prev.get("history") or [])[-9:] + ([{k: prev.get(k) for k in (
                "state", "dir", "started", "ended", "error")}] if prev.get("state") else [])}
     if not runs["rounds"]:
@@ -458,7 +476,7 @@ def selected(rel: str, filters) -> bool:
 
 def all_runs(runs) -> list:
     return list(runs["rounds"]) + list(runs["posts"]) + list(runs["val"]) + \
-        [x for x in (runs.get("repro"), runs.get("repro_post")) if x]
+        [x for x in (runs.get("repro"), runs.get("repro_post")) if x] + list(runs.get("addenda") or [])
 
 
 def run(task: dict, prog: Progress) -> None:
@@ -502,6 +520,8 @@ def run(task: dict, prog: Progress) -> None:
             argv += ["--post"] + [path[x["run"]] for x in runs["posts"]]
         if runs["val"]:
             argv += ["--val"] + [path[x["run"]] for x in runs["val"]]
+        if runs.get("addenda"):
+            argv += ["--addendum"] + [path[x["run"]] for x in runs["addenda"]]
         if runs.get("repro"):
             argv += ["--repro", path[runs["repro"]["run"]]]
             if runs.get("repro_post"):
