@@ -11,8 +11,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-NEW_SPECS = ("smoke-v1", "quick-v1", "quick-fresh", "p0-quick", "p0-s-v2", "p0-m-v2")
-BUILT = {"p0-s-v2": {"S"}}      # tiers built since D-123 and pinned (D-128: tier S at 100M)
+NEW_SPECS = ("smoke-v1", "quick-v1", "quick-fresh", "p0-quick", "p0-xs-v2", "p0-s-v2", "p0-m-v2")
 
 
 @pytest.fixture(scope="module")
@@ -27,6 +26,12 @@ def oc():
 
 def _ds(name):
     return yaml.safe_load(open(ROOT / "campaigns" / (name + ".yaml")))["dataset"]
+
+
+
+def _sha(p):
+    import hashlib
+    return hashlib.sha256(open(p, "rb").read()).hexdigest()
 
 
 def test_tier_volumes():
@@ -47,8 +52,12 @@ def test_new_campaigns_read_the_new_tiers(oc, name):
     ds = _ds(name)
     for t, p in ds["tiers"].items():
         assert p == ("datasets/v3/M/42" if t == "M" else "datasets/v4/%s/42" % t)
+    # a tier built since D-123 has its manifest committed under samples/v4 and pinned; the others stay `unbuilt`
+    built = {t for t in ds["tiers"] if (ROOT / "samples" / "v4" / ("%s.manifest.json" % t)).exists()}
+    for t in built:
+        assert ds["pins"][t] == _sha(ROOT / "samples" / "v4" / ("%s.manifest.json" % t))
     assert sorted(oc.unbuilt_pins(ds)) == sorted("dataset.pins.%s" % t for t in ds["tiers"]
-                                                 if t != "M" and t not in BUILT.get(name, ()))
+                                                 if t != "M" and t not in built)
     # COMPAT reads the 100k-row G-15 sample, not the 10M-row tier XS
     assert (ds.get("samples") or {}).get("XS-sortbug-repro", {}).get("prefix") == "samples/v3/XS-sortbug-repro"
 

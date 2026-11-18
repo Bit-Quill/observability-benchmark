@@ -16,7 +16,7 @@ dataset:
   # D-123: XS 10M and S 100M rows per signal, under datasets/v4; `unbuilt` until tools/regen/build-datasets.sh
   # has built them (deploy/up.sh refuses the spec until then): paste its printed pins here
   tiers: {S: datasets/v4/S/42, XS: datasets/v4/XS/42}   # TC-SCL-01 in the smoke plan loads tier XS
-  pins: {S: unbuilt, XS: unbuilt}
+  pins: {S: unbuilt, XS: 7650a8a233b3d3c656b2d2eee42f6b7814a10750b337c3e70aea5aa4dc93eed5}
   manifest_sha256: unbuilt
   samples:                         # the COMPAT G-15 template re-test reads samples/v3/XS-sortbug-repro
     XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
