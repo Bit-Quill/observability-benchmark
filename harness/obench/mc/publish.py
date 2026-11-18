@@ -954,13 +954,20 @@ class Publisher:
         errs, listing = [], []
         for x in self.merged_dirs(camp, st):
             ent = {"dir": x["dir"], "built": x["built"], "runs": x["runs"], "notes": x["notes"], "source": "built"}
-            for ext, src, ctype in (("html", "index.html", "text/html; charset=utf-8"),
-                                    ("json", "campaign-report.json", "application/json")):
-                f = "merged-%s.%s" % (x["dir"], ext)
+            # D-121: the answer evidence (an index and one file per round), when the report has it
+            ev = [("json", f.name, "application/json", "-" + f.name[:-5]) for f in sorted(x["path"].glob(
+                "evidence*.json")) if self.EVIDENCE_FILE.match(f.name)]
+            for ext, src, ctype, tag in [("html", "index.html", "text/html; charset=utf-8", ""),
+                                         ("json", "campaign-report.json", "application/json", "")] + ev:
+                f = "merged-%s%s.%s" % (x["dir"], tag, ext)
                 try:
                     txt = self.redact_report((x["path"] / src).read_text())
                     if ext == "html":   # the round reports beside it are published under the merged report's name
                         txt = self.ROUND_HREF.sub(lambda m: 'href="merged-%s--%s' % (x["dir"], m.group(1)), txt)
+                    if ext == "html" or src == "evidence.json":     # the evidence files: under the same name
+                        txt = re.sub(r'(href="|"file": ")(evidence[A-Za-z0-9._-]*\.json)"',
+                                     lambda m: '%smerged-%s-%s"' % (m.group(1), x["dir"], m.group(2)[:-5]
+                                                                     + ".json"), txt)
                 except OSError as e:
                     errs.append("merged report %s: %s" % (f, type(e).__name__))
                     continue
@@ -977,7 +984,10 @@ class Publisher:
                                                   Body=txt.encode(), ContentType=ctype, CacheControl="no-store",
                                                   ServerSideEncryption="AES256")
                     self._hash["report:" + f] = h
-                ent[ext] = "reports/%s/%s" % (self.url_id(camp), f)
+                if not tag:
+                    ent[ext] = "reports/%s/%s" % (self.url_id(camp), f)
+                elif src == "evidence.json":
+                    ent["evidence"] = "reports/%s/%s" % (self.url_id(camp), f)
             if ent.get("html"):
                 ent["rounds"] = self.publish_round_reports(camp, x)
                 listing.append(ent)
@@ -991,6 +1001,7 @@ class Publisher:
         return errs
 
     ROUND_FILE = re.compile(r"^round-[A-Za-z0-9._-]{1,50}\.html$")
+    EVIDENCE_FILE = re.compile(r"^evidence(-[A-Za-z0-9._-]{1,50})?\.json$")
     ROUND_HREF = re.compile(r'href="(round-[A-Za-z0-9._-]{1,50}\.html)')
 
     def publish_round_reports(self, camp, x) -> list:

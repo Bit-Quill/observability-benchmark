@@ -1,0 +1,602 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Answer evidence in the reports (D-121).
+
+For every literal set the answer units (TC-VAL-01, TC-VAL-02) checked, the reports show what was sent, what came
+back and why the check passed or failed:
+
+  texts       the exact PPL and ClickHouse SQL sent, literal values filled in (stored by runs since D-121; for older
+              runs rendered again from the catalog with the round's literals and load names)
+  answers     OS-OPT, CH and the exact reference side by side, columns matched by name, the first rows of each, with
+              each cell marked identical, within tolerance, different or free (the rule lets the engines differ)
+  rule        the comparison rule in plain words, with its tolerances and the catalog's note
+  gates       G-02 (the verdict and its reason), G-13 (row counts against the OS-OPT size limit), G-20 (empty
+              answers), G-17 (the round's invariants), HTTP status, latency, bytes, errors in full
+  timed rows  the row counts the timed executions (TC-SER-01, other windows, D-94) returned, beside the validated ones
+  agreement   the same literal values asked in several rounds: are the answers identical (answer digests)
+
+Everything is rebuilt from the run folders (validation.json and the answers-*.jsonl files the units archive), so
+archived runs get it with no rerun. Nothing here changes a verdict or a score.
+"""
+from __future__ import annotations
+
+import json
+import os
+import statistics
+from html import escape
+
+from .. import answers as answers_mod
+from .. import context, evidence, render
+from ..rundir import read_json
+
+SYS = ("os", "ch")
+NAME = {"os": "OS-OPT", "ch": "CH", "ref": "exact reference"}
+UNITS = ("TC-VAL-01", "TC-VAL-02")
+JSON_ROWS = 20             # rows per answer in the evidence files
+JSON_BUDGET = 3_500_000    # per file: Mission Control returns it through a 6 MB (base64) Lambda response
+CELL_SHOWN = 80
+JSON_CELL = 200
+CLS_TEXT = {evidence.SAME: "identical", evidence.WITHIN: "within tolerance", evidence.DIFF: "different",
+            evidence.FREE: "allowed to differ (ties or any matching rows)", evidence.NONE: ""}
+
+CSS = """
+.ev-t td,.ev-t th{font-size:11.5px;padding:2px 6px}.ev-t td{font-family:ui-monospace,Menlo,Consolas,monospace;
+max-width:260px;overflow-wrap:anywhere}.ev-t td.e{font-family:inherit;color:var(--muted);white-space:nowrap}
+.ev-t tr.r0 td{border-top:2px solid var(--border)}.ev-t td.c-w{background:var(--warn-bg)}
+.ev-t td.c-d{color:var(--bad);font-weight:600;background:rgba(176,0,30,.08)}.ev-t td.c-f{color:var(--muted);font-style:italic}
+.ev-k{display:inline-block;padding:0 5px;margin-right:6px;border-radius:3px;font-size:11px;border:1px solid var(--border)}
+.ev-k.c-w{background:var(--warn-bg)}.ev-k.c-d{color:var(--bad);background:rgba(176,0,30,.08)}.ev-k.c-f{font-style:italic}
+details.ev>summary{font-size:13px}details.ev{border-left:3px solid var(--grid);padding-left:8px}
+details.ev.bad{border-left-color:var(--bad)}.ev dl{display:grid;grid-template-columns:130px 1fr;gap:2px 10px;margin:4px 0}
+.ev dt{color:var(--muted)}.ev dd{margin:0}.ev-t code{background:none;font-size:inherit;padding:0}
+"""
+CLS_CSS = {evidence.WITHIN: "c-w", evidence.DIFF: "c-d", evidence.FREE: "c-f"}
+
+
+# ------------------------------------------------------------------------------------------------ loading
+def _cur_dir(run: str, unit: str) -> str | None:
+    man = read_json(os.path.join(run, unit, "manifest.json"), {}) or {}
+    atts = man.get("attempts") or []
+    cur = man.get("current") or (atts[-1].get("attempt") if atts else None)
+    d = os.path.join(run, unit, "a%s" % cur) if cur else None
+    return d if d and os.path.isdir(d) else None
+
+
+def _answers(ad: str, side: str) -> dict:
+    out = {}
+    p = os.path.join(ad, "answers-%s.jsonl" % side)
+    if os.path.exists(p):
+        with open(p, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    a = json.loads(line)
+                except ValueError:
+                    continue
+                out[(a.get("qid"), a.get("literal_key"))] = a
+    return out
+
+
+def _texts(q, e: dict, env: dict, rnd: int, run_id: str, size_limit) -> dict:
+    """The texts sent: stored by the unit (D-121), else rendered again from the literals and the round's names."""
+    if e.get("texts"):
+        return dict(e["texts"], source="stored")
+    lit = dict(context.targets_for(env or {}, rnd, run_id=run_id))
+    lit.update({k: str(v) for k, v in (e.get("literals") or {}).items()})
+    lit.setdefault("os_size_limit", str(size_limit))
+    out = {"source": "rendered"}
+    for s, lang in (("os", "ppl"), ("ch", "chsql")):
+        try:
+            out[s] = render.render(q, s, lang, lit)
+        except Exception as ex:  # noqa: BLE001  a text that cannot be rebuilt is shown as missing, with the reason
+            out[s] = None
+            out[s + "_error"] = str(ex)
+    return out
+
+
+def timed_rows(run: str, rnd: int) -> dict:
+    """{qid: {system: {n, ok, errors, min, median, max, zero}}} over the hot executions of TC-SER-01 (D-94: other
+    windows than the validated ones)."""
+    out = {}
+    try:
+        import pyarrow.parquet as pq
+    except ImportError:          # pragma: no cover  pyarrow is a harness dependency
+        return out
+    for s in SYS:
+        ad = _cur_dir(run, "r%d-TC-SER-01-%s" % (rnd, s))
+        p = os.path.join(ad, "requests.parquet") if ad else None
+        if not p or not os.path.exists(p):
+            continue
+        t = pq.read_table(p, columns=["qid", "purpose", "status", "n_rows"]).to_pydict()
+        acc = {}
+        for qid, pu, st, n in zip(t["qid"], t["purpose"], t["status"], t["n_rows"]):
+            if pu != "hot":
+                continue
+            a = acc.setdefault(qid, {"n": 0, "errors": 0, "rows": []})
+            a["n"] += 1
+            if st == "ok":
+                a["rows"].append(int(n or 0))
+            else:
+                a["errors"] += 1
+        for qid, a in acc.items():
+            r = a["rows"]
+            out.setdefault(qid, {})[s] = {"n": a["n"], "ok": len(r), "errors": a["errors"],
+                                          "min": min(r) if r else None, "max": max(r) if r else None,
+                                          "median": statistics.median(r) if r else None,
+                                          "zero": sum(1 for x in r if x == 0)}
+    return out
+
+
+def load_run(run: str, cat, keep: int = 20) -> list:
+    """[{round, run, sets: [set], summary: {test: {qid: summary}}, invariants, timed}] for one run folder."""
+    run = run.rstrip("/")
+    rid = os.path.basename(run)
+    env = read_json(os.path.join(run, "env.redacted.json"), {}) or {}
+    size_limit = int(env.get("os_size_limit", answers_mod.OS_ROW_CAP_DEFAULT))
+    rounds = {}
+    for u in sorted(os.listdir(run)) if os.path.isdir(run) else []:
+        if not (u.startswith("r") and u.endswith("-both") and any("-%s-" % t in u for t in UNITS)):
+            continue
+        rnd, test = int(u.split("-", 1)[0][1:]), u.split("-", 1)[1].rsplit("-", 1)[0]
+        ad = _cur_dir(run, u)
+        val = read_json(os.path.join(ad, "validation.json"), None) if ad else None
+        if not val:
+            continue
+        rr = rounds.setdefault(rnd, {"round": rnd, "run": rid, "sets": [], "summary": {}, "invariants": None})
+        rr["summary"][test] = val.get("summary") or {}
+        if test == "TC-VAL-01":
+            rr["invariants"] = (val.get("invariants") or {}).get("status")
+        ans = {s: _answers(ad, s) for s in ("os", "ch", "ref", "pred")}
+        for e in val.get("entries") or []:
+            try:
+                q = cat.get(e["qid"])
+            except KeyError:
+                continue
+            k = (e["qid"], e.get("literal_key"))
+            eq = answers_mod.resolved_eq(q.equivalence, e.get("literals") or {})
+            have = k in ans["os"] or k in ans["ch"]
+            pred = ans["pred"].get(k)
+            rec = evidence.record(eq, ans["os"].get(k), ans["ch"].get(k), ans["ref"].get(k), pred=pred,
+                                  outcome=e.get("outcome"), keep=keep) if have else dict(e.get("check") or {})
+            rr["sets"].append({"test": test, "round": rnd, "run": rid, "qid": e["qid"],
+                               "literal_set": e.get("literal_set"), "literal_key": e.get("literal_key"),
+                               "signature": evidence.literal_signature(e.get("literals") or {}),
+                               "literals": e.get("literals") or {}, "rule": e.get("rule"),
+                               "outcome": e.get("outcome"), "reason": e.get("reason") or "",
+                               "details": e.get("details") or {}, "g13": e.get("g13") or {},
+                               "os": e.get("os") or {}, "ch": e.get("ch") or {},
+                               "sql_variant": e.get("sql_variant"),
+                               "texts": _texts(q, e, env, rnd, rid, size_limit), "record": rec,
+                               "answers_saved": have})
+        del ans
+    for rnd, rr in rounds.items():
+        rr["timed"] = timed_rows(run, rnd)
+    return [rounds[r] for r in sorted(rounds)]
+
+
+# ------------------------------------------------------------------------------------------------ summaries
+def per_query(rounds: list) -> dict:
+    """Item 3: {qid: row} over every round given: rule, sets per unit, outcome counts, worst error per engine,
+    empty sets, G-13, scored per round and why not."""
+    out = {}
+    for rr in rounds:
+        for s in rr["sets"]:
+            p = out.setdefault(s["qid"], {"qid": s["qid"], "rule": s["rule"], "sets": {}, "outcomes": {},
+                                          "worst": {"os": 0.0, "ch": 0.0}, "empty": 0, "g13_fail": 0,
+                                          "scored": [], "why": [], "free_sets": 0})
+            p["sets"][s["test"]] = p["sets"].get(s["test"], 0) + 1
+            p["outcomes"][s["outcome"]] = p["outcomes"].get(s["outcome"], 0) + 1
+            if answers_mod.empty_answer(s):
+                p["empty"] += 1
+            if s["g13"].get("status") == "fail":
+                p["g13_fail"] += 1
+            if (s["record"] or {}).get("free_rows"):
+                p["free_sets"] += 1
+            d = s["details"]
+            for side in SYS:
+                w = (d.get("worst_rel_err") or {}).get(side) or 0.0
+                p["worst"][side] = max(p["worst"][side], w)
+            te = (d.get("topn_error") or {}).get("max_rel_err")
+            if te:
+                p["worst"]["os"] = max(p["worst"]["os"], te)
+        for test, summ in rr["summary"].items():
+            for q, sm in summ.items():
+                p = out.get(q)
+                if not p:
+                    continue
+                tag = "%s r%d %s" % (rr["run"], rr["round"], test[3:])
+                p["scored"].append((tag, bool(sm.get("scored"))))
+                if not sm.get("scored"):
+                    why = [x for x in sm.get("reasons") or [] if x][:1] or [
+                        "G-13 failed" if sm.get("g13") == "fail" else sm.get("outcome") or "not scored"]
+                    p["why"].append("%s: %s" % (tag, why[0]))
+    return out
+
+
+def agreement(rounds: list) -> dict:
+    """Item 4: {qid: {asked, repeated, same: {os, ch}, differ: [..], free: n}}: literal value sets asked in more
+    than one round (same signature) and whether each engine gave the same answer every time."""
+    by = {}
+    for rr in rounds:
+        for s in rr["sets"]:
+            h = (s["record"] or {}).get("hash")
+            if not h:
+                continue
+            by.setdefault((s["qid"], s["signature"]), []).append(
+                ("%s r%d %s" % (rr["run"], rr["round"], s["test"][3:]), h, bool((s["record"] or {}).get("free_rows")),
+                 s["rule"]))
+    out = {}
+    for (q, sig), xs in by.items():
+        p = out.setdefault(q, {"asked": 0, "repeated": 0, "same": {"os": 0, "ch": 0}, "differ": [], "free": 0})
+        p["asked"] += 1
+        if len({x[0].split(" ")[0] + x[0].split(" ")[1] for x in xs}) < 2:
+            continue
+        p["repeated"] += 1
+        free = any(x[2] for x in xs) or xs[0][3] in ("any_n", "topn_ties", "sorted_prefix")
+        counted = False
+        for side in SYS:
+            hs = {x[1].get(side) for x in xs}
+            if len(hs) == 1:
+                p["same"][side] += 1
+            elif free:
+                p["free"] += 0 if counted else 1           # once per literal value set
+                counted = True
+            elif len(p["differ"]) < 5:
+                p["differ"].append("%s: %s answers differ between %s" % (sig, NAME[side], ", ".join(
+                    x[0] for x in xs)))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ HTML
+def _f(x, nd=4):
+    if x is None:
+        return "-"
+    if isinstance(x, float):
+        return ("%." + str(nd) + "g") % x
+    return escape(str(x))
+
+
+def _v(x):
+    """A cell value; in <code>, so the report's id links never touch answer data."""
+    if x is None:
+        return '<span class="note">NULL</span>'
+    return "<code>%s</code>" % escape(str(evidence.short(x, CELL_SHOWN)))
+
+
+def _answer_table(rec: dict, rows: int) -> str:
+    sm = rec.get("sample") or []
+    cols = rec.get("columns") or []
+    if not cols:
+        return '<p class="note">No rows on either system.</p>' if not rec.get("error") else ""
+    head = "<tr><th>row</th><th>system</th>%s</tr>" % "".join(
+        "<th>%s%s</th>" % (escape(c), " (key)" if c in (rec.get("keys") or []) else (
+            " (%s)" % escape(rec["metrics"][c]) if c in (rec.get("metrics") or {}) else "")) for c in cols)
+    body = []
+    for x in sm[:rows]:
+        sides = [s for s in ("os", "ch", "ref") if x.get(s) is not None or s != "ref"]
+        for j, s in enumerate(sides):
+            r = x.get(s)
+            cells = []
+            for i in range(len(cols)):
+                k = x["cls"][i] if s != "ref" else ""
+                css = CLS_CSS.get(k, "")
+                cells.append('<td%s%s>%s</td>' % (' class="%s"' % css if css else "",
+                                                   ' title="%s"' % CLS_TEXT[k] if css else "",
+                                                   _v(r[i]) if r is not None else '<span class="note">-</span>'))
+            body.append('<tr class="r%d"><td class="e">%s</td><td class="e">%s</td>%s</tr>' % (
+                j, escape(x["at"]) if j == 0 else "", NAME[s], "".join(cells)))
+    more = max(rec["rows"]["os"], rec["rows"]["ch"]) - min(len(sm), rows)
+    return ('<div style="overflow-x:auto"><table class="ev-t">%s%s</table></div>%s' % (
+        head, "".join(body), '<p class="note">%d more row(s) not shown (evidence.json and the archived '
+                             'answers-*.jsonl hold them).</p>' % more if more > 0 else ""))
+
+
+def _columns_text(rec: dict) -> str:
+    out = []
+    for c, p in (rec.get("per_column") or {}).items():
+        bits = ["%d identical" % p["same"]]
+        if p.get("within"):
+            bits.append("%d within tolerance" % p["within"])
+        if p.get("free"):
+            bits.append("%d allowed to differ" % p["free"])
+        if p.get("differ"):
+            bits.append('<span class="fail">%d different</span>' % p["differ"])
+        if p.get("max_abs") not in (None, 0):
+            bits.append("largest difference %s" % _f(p["max_abs"]))
+        if p.get("max_rel_os") is not None:
+            bits.append("vs exact: OS-OPT %s, CH %s" % (_f(p["max_rel_os"]), _f(p["max_rel_ch"])))
+        lim = ((rec.get("tolerances") or {}).get(c) or {}).get("limit")
+        if lim is not None:
+            bits.append("limit %s" % _f(lim))
+        out.append("<code>%s</code>: %s" % (escape(c), ", ".join(bits)))
+    return "<br>".join(out)
+
+
+def pairing_text(rec: dict) -> str:
+    how = rec.get("pairing") or ""
+    if how == "keys":
+        return "by the key columns %s" % ", ".join(rec.get("keys") or [])
+    if how == "position":
+        return "by position (the rule compares the order)"
+    if how == "sorted":
+        return "after sorting both answers (the rule ignores the order)"
+    if how.startswith("groups of equal "):
+        return "by groups of equal %s (rows inside a group may come in any order)" % how[len("groups of equal "):]
+    return how
+
+
+def _gate_lines(s: dict) -> str:
+    g, o, c = s["g13"], s["os"], s["ch"]
+    rec = s["record"] or {}
+    lines = []
+    v = s["outcome"]
+    why = s["reason"] or ("every compared cell is identical" if v == "match" else
+                          "every exact part is identical and every approximate value is within its tolerance"
+                          if v == "approx" else "")
+    if rec.get("free_rows") and v in ("match", "approx"):
+        why += "; %d row(s) differ where the rule allows it" % rec["free_rows"]
+    lines.append("G-02 %s: %s" % (_status(v), escape(why)))
+    if g:
+        lim = g.get("size_limit")
+        if g.get("cap_query"):
+            txt = "cap query: both must return exactly %s rows; OS-OPT %s, CH %s" % (lim, g.get("os_rows"),
+                                                                                    g.get("ch_rows"))
+        else:
+            txt = "OS-OPT %s rows, CH %s rows; both must stay under the OS-OPT size limit of %s rows, because " \
+                  "OS-OPT cuts an answer at that limit without an error%s" % (
+                      g.get("os_rows"), g.get("ch_rows"), lim, (" (this query returns at most %s rows by design)"
+                                                                % g["max_rows"]) if g.get("max_rows") else "")
+        jr = g.get("join_right")
+        if jr:
+            txt += "; join right side %s rows, limit %s" % (jr.get("rows"), jr.get("maxout"))
+        lines.append("G-13 %s: %s%s" % (_status(g.get("status")), escape(txt),
+                                         (": " + escape(g["reason"])) if g.get("reason") else ""))
+    if answers_mod.empty_answer(s):
+        lines.append("G-20: this set is empty on both systems (counts toward the query's empty share)")
+    if rec.get("predicate_rows") is not None:
+        f = rec.get("rows_fetched") or {}
+        lines.append("Rows matching the filter (ClickHouse count): %s; rows fetched again by key: OS-OPT %s, CH %s"
+                     % (rec["predicate_rows"], f.get("os", "-"), f.get("ch", "-")))
+    elif s["rule"] in ("any_n", "sorted_prefix") and s["outcome"] in ("match", "approx"):
+        lines.append("Rows matching the filter and the row-by-row check against the data were checked at run time "
+                     "(runs before D-121 did not save the fetched rows)")
+    sv = s.get("sql_variant")
+    if sv:
+        lines.append("OpenSearch SQL variant (reported, not scored): %s %s" % (_status(sv.get("outcome")),
+                                                                              escape(sv.get("reason") or "")))
+    return "".join("<li>%s</li>" % x for x in lines)
+
+
+def _status(v):
+    cls = "pass" if v in ("match", "approx", "pass", "ok") else "fail" if v in ("mismatch", "error", "fail") else ""
+    return '<span class="%s">%s</span>' % (cls, escape(str(v)))
+
+
+def _side_line(s: dict) -> str:
+    out = []
+    for side in SYS:
+        x = s[side]
+        out.append("%s: %s, HTTP %s, %s rows, %s bytes, %s ms" % (
+            NAME[side], escape(str(x.get("status"))), escape(str(x.get("http_status"))), x.get("n_rows"),
+            x.get("n_bytes"), _f(x.get("latency_ms"), 5)))
+    return "<br>".join(out)
+
+
+def set_html(s: dict, rows: int, open_: bool = False, texts: bool = True) -> str:
+    """One literal set in full: literals, texts sent, execution, rows matched, columns, gates, both answers."""
+    rec = s["record"] or {}
+    bad = s["outcome"] not in ("match", "approx")
+    lit = ", ".join("<code>%s=%s</code>" % (escape(k), escape(str(v))) for k, v in s["literals"].items()
+                    if k not in ("clickhouse_database", "load"))
+    summ = "%s set %s: %s, OS-OPT %s rows, CH %s rows%s" % (
+        s["test"], (s["literal_set"] or 0) + 1, _status(s["outcome"]), rec.get("rows", {}).get("os", s["os"].get(
+            "n_rows")), rec.get("rows", {}).get("ch", s["ch"].get("n_rows")),
+        (", reference %s rows" % rec["rows"]["ref"]) if (rec.get("rows") or {}).get("ref") is not None else "")
+    body = ["<dl><dt>Literals</dt><dd>%s</dd>" % (lit or "-")]
+    t = s.get("texts") or {}
+    if texts:
+        for side, lab in (("os", "PPL sent to OS-OPT"), ("ch", "SQL sent to CH")):
+            if t.get(side):
+                body.append("<dt>%s</dt><dd><pre>%s</pre></dd>" % (lab, escape(t[side])))
+            elif t.get(side + "_error"):
+                body.append("<dt>%s</dt><dd class=\"note\">not rebuilt: %s</dd>" % (lab, escape(t[side + "_error"])))
+    body.append("<dt>Execution</dt><dd>%s</dd>" % _side_line(s))
+    for side in SYS:
+        if s[side].get("error"):
+            body.append("<dt>%s error</dt><dd><pre>%s</pre></dd>" % (NAME[side], escape(str(s[side]["error"]))))
+    if rec.get("error"):
+        body.append("<dt>Columns</dt><dd class=\"fail\">%s</dd>" % escape(rec["error"]))
+    elif rec.get("pairing"):
+        body.append("<dt>Rows matched</dt><dd>%s; %d paired, %d only on OS-OPT, %d only on CH; %d row(s) differ%s"
+                    "</dd>" % (escape(pairing_text(rec)), rec.get("paired", 0), rec.get("only_os", 0),
+                               rec.get("only_ch", 0), rec.get("differing_rows", 0),
+                               ", %d allowed to differ by the rule" % rec["free_rows"] if rec.get("free_rows") else ""))
+        body.append("<dt>Columns</dt><dd>%s</dd>" % _columns_text(rec))
+    body.append("<dt>Gates</dt><dd><ul>%s</ul></dd></dl>" % _gate_lines(s))
+    if not s.get("answers_saved"):
+        body.append('<p class="note">The answers of this set were not saved.</p>')
+    elif rec.get("sample") is not None:
+        body.append(_answer_table(rec, rows) if rows else '<p class="note">Answer rows omitted for size; see '
+                    'evidence.json.</p>')
+        if rec.get("differing") and bad:
+            body.append('<p class="note">First differing rows: %s.</p>' % escape(", ".join(
+                "%s (%s)" % (d["at"], ", ".join(d["columns"])) for d in rec["differing"])))
+    return '<details class="ev%s"%s><summary>%s</summary>%s</details>' % (
+        " bad" if bad else "", " open" if open_ else "", summ, "".join(body))
+
+
+LEGEND = ('<p class="note">Cells: <span class="ev-k">identical</span><span class="ev-k c-w">within tolerance</span>'
+          '<span class="ev-k c-d">different</span><span class="ev-k c-f">allowed to differ (ties at a cut-off or '
+          'any matching rows)</span>. Values are shown as each engine returned them; they are compared after '
+          'normalisation (timestamps to milliseconds, numeric strings to numbers).</p>')
+
+
+# (rows per full TC-VAL-01 set, TC-VAL-01 sets shown in full, rows per failing set), largest first; the reports
+# take the first level whose evidence fits EV_BUDGET: Mission Control returns a report through a Lambda response
+# (6 MB, base64), so the whole page must stay under about 4 MB
+LEVELS = ((10, 3, 20), (5, 3, 10), (3, 1, 5), (0, 0, 5))
+EV_BUDGET = 2_200_000
+
+
+def _compact(sets: list) -> str:
+    from .html import table
+    rows = []
+    for s in sets:
+        rec = s["record"] or {}
+        lit = s["literals"]
+        win = "%s to %s" % (lit.get("t0"), lit.get("t1")) if lit.get("t0") else "-"
+        other = ", ".join("%s=%s" % (k, v) for k, v in lit.items()
+                          if k not in ("clickhouse_database", "load", "t0", "t1", "t0_m5", "window"))
+        rows.append(["%s %d" % (s["test"][3:], (s["literal_set"] or 0) + 1), escape(win) + (
+            "<br><code>%s</code>" % escape(evidence.short(other, 120)) if other else ""), _status(s["outcome"]),
+            "%s / %s" % ((rec.get("rows") or {}).get("os", "-"), (rec.get("rows") or {}).get("ch", "-")),
+            rec.get("free_rows") or "-", escape(" / ".join((rec.get("hash") or {}).get(x, "-")[:8] for x in SYS))])
+    return table(["set", "window, other literals", "G-02", "rows OS-OPT / CH", "rows allowed to differ",
+                  "answer digests OS-OPT / CH"], rows)
+
+
+def query_html(q, qq, rounds: list, agree: dict | None, full_rounds: int | None = None, level: int = 0) -> str:
+    """The evidence of one query over the given rounds. Full detail (texts, both answers) for the first TC-VAL-01
+    sets of the first full_rounds rounds and for every set that failed; every other set is one row of a table
+    (window, verdict, row counts, answer digests)."""
+    n_full, n_sets, n_bad = LEVELS[level]
+    eq = (qq.equivalence or {}) if qq else {}
+    out = ['<p><b>Rule.</b> %s</p>' % escape(evidence.rule_text(eq))]
+    if eq.get("note"):
+        out.append('<p class="note">Why this rule: %s</p>' % escape(eq["note"]))
+    out.append(LEGEND)
+    for n, rr in enumerate(rounds):
+        sets = [s for s in rr["sets"] if s["qid"] == q]
+        if not sets:
+            continue
+        full = full_rounds is None or n < full_rounds
+        out.append("<h4>%s, round %d</h4>" % (escape(rr["run"]), rr["round"]))
+        tm = (rr.get("timed") or {}).get(q)
+        val_rows = {side: sorted({s[side].get("n_rows") for s in sets if s[side].get("status") == "ok"})
+                    for side in SYS}
+        if tm:
+            out.append('<p class="note">Timed executions (TC-SER-01, hot, on their own windows): %s. The validated '
+                       'sets returned %s.</p>' % ("; ".join(
+                           "%s %d runs, rows min %s, median %s, max %s, %d empty, %d errors" % (
+                               NAME[side], tm[side]["n"], tm[side]["min"], _f(tm[side]["median"]), tm[side]["max"],
+                               tm[side]["zero"], tm[side]["errors"]) for side in SYS if side in tm), "; ".join(
+                           "%s %s rows" % (NAME[side], _range(v)) for side, v in val_rows.items())))
+        if rr.get("invariants"):
+            out.append('<p class="note">G-17 (invariants I-1 to I-6 of the loaded data, this round): %s.</p>'
+                       % _status(rr["invariants"]))
+        rest, shown, first_bad = [], 0, True
+        for s in sets:
+            bad = s["outcome"] not in ("match", "approx")
+            if bad:
+                out.append(set_html(s, n_bad, open_=first_bad))
+                first_bad = False
+            elif full and s["test"] == "TC-VAL-01" and shown < n_sets:
+                out.append(set_html(s, n_full))
+                shown += 1
+            else:
+                rest.append(s)
+        if rest:
+            out.append('<details class="ev"><summary>%d more passing set(s), one row each</summary>%s</details>'
+                       % (len(rest), _compact(rest)))
+    a = (agree or {}).get(q)
+    if a and a["repeated"]:
+        out.append('<p class="note">Across rounds: %d literal value set(s) asked in more than one round; identical '
+                   'answers every time: OS-OPT %d, CH %d%s.%s</p>' % (
+                       a["repeated"], a["same"]["os"], a["same"]["ch"],
+                       (", %d differ where the rule lets the rows differ" % a["free"]) if a["free"] else "",
+                       (" " + escape("; ".join(a["differ"]))) if a["differ"] else ""))
+    return "".join(out)
+
+
+def query_htmls(qids, cat, rounds: list, agree: dict, full_rounds: int | None = None,
+                budget: int = EV_BUDGET) -> tuple:
+    """{qid: html} at the largest level that fits the budget, and the level used."""
+    for level in range(len(LEVELS)):
+        out = {q: query_html(q, cat.queries.get(q), rounds, agree, full_rounds, level) for q in qids}
+        if sum(len(x) for x in out.values()) <= budget or level == len(LEVELS) - 1:
+            if level:
+                note = ('<p class="note">Answer tables are shortened so the report stays within its size limit: '
+                        '%d rows per shown set, %d rows per failing set. evidence.json beside the report holds up to '
+                        '%d rows per answer, and the run archive holds every row (answers-*.jsonl).</p>'
+                        % (LEVELS[level][0], LEVELS[level][2], JSON_ROWS))
+                out = {q: note + h for q, h in out.items()}
+            return out, level
+    return {}, None
+
+
+def _range(v):
+    v = [x for x in v if x is not None]
+    if not v:
+        return "-"
+    return str(v[0]) if v[0] == v[-1] else "%s to %s" % (v[0], v[-1])
+
+
+def table_html(pq: dict, agree: dict, link) -> str:
+    """Item 3: the answer validation table, one row per query; link(q) gives the query's link HTML."""
+    from .html import table
+    rows = []
+    for q in sorted(pq, key=lambda x: (x[0], len(x), x)):
+        p = pq[q]
+        oc = p["outcomes"]
+        scored = [t for t, ok in p["scored"] if ok]
+        a = agree.get(q) or {}
+        rows.append([link(q), escape(str(p["rule"])), ", ".join("%s %d" % (t[3:], n) for t, n in sorted(
+            p["sets"].items())), " ".join(_status(k) + " %d" % v for k, v in sorted(oc.items())),
+            ("%s / %s" % (_f(p["worst"]["os"]), _f(p["worst"]["ch"]))) if any(p["worst"].values()) else "-",
+            p["empty"] or "-", p["g13_fail"] or "-",
+            ("%d of %d repeated sets" % (min(a["same"]["os"], a["same"]["ch"]), a["repeated"]) + (
+                ", %d free" % a["free"] if a.get("free") else "")) if a.get("repeated") else "-",
+            ("yes" if len(scored) == len(p["scored"]) else "%d of %d" % (len(scored), len(p["scored"]))) + (
+                ": " + escape("; ".join(p["why"][:2])) if p["why"] else "")])
+    return ('<p class="note">One row per query, over every validation unit shown. Worst error: the largest relative '
+            'error of an approximate value against the exact reference (or of an OS-OPT top-N ranking value). '
+            'Identical across rounds: literal value sets asked in more than one round whose answers were identical '
+            'on both systems each time. Each query opens its evidence: the texts sent, both answers and the '
+            'reason each gate passed or failed.</p><div class="sortable">' + table(
+                ["query", "rule", "sets checked", "outcomes (sets)", "worst error OS-OPT / CH", "empty on both",
+                 "G-13 failed", "identical across rounds", "scored"], rows) + "</div>")
+
+
+# ------------------------------------------------------------------------------------------------ JSON
+def json_doc(rr: dict, n_rows: int = JSON_ROWS) -> dict:
+    """One round's evidence: every set with its texts, gate values, the check record and up to n_rows rows per
+    answer."""
+    sets = []
+    for s in rr["sets"]:
+        rec = dict(s["record"] or {})
+        sm = rec.pop("sample", None) or []
+        rec["rows_shown"] = [{"at": x["at"], "cls": "".join(c or "." for c in x["cls"]),
+                              **{side: [evidence.short(v, JSON_CELL) for v in x[side]] if x[side] is not None
+                                 else None for side in ("os", "ch", "ref")}} for x in sm[:n_rows]]
+        sets.append(dict({k: v for k, v in s.items() if k != "record"}, record=rec))
+    return {"about": ABOUT % n_rows, "run": rr["run"], "round": rr["round"], "rows_per_answer": n_rows,
+            "invariants": rr.get("invariants"), "timed": rr.get("timed"), "sets": sets}
+
+
+ABOUT = ("Answer evidence (D-121): every literal set of the answer units, the texts sent, the gate values and the "
+         "comparison of both answers, with the first %d rows of each answer (the run archive holds every row in "
+         "answers-*.jsonl). cls: one character per column, '=' identical, '~' within tolerance, '!' different, '*' "
+         "allowed to differ, '.' no counterpart.")
+
+
+def part_name(rr: dict) -> str:
+    return "evidence-%s-r%d.json" % (rr["run"], rr["round"])
+
+
+def write_json(out_dir: str, rounds: list, known=(), budget: int = JSON_BUDGET) -> str:
+    """evidence.json (an index) and one evidence-<run>-r<round>.json per round, each with the largest of 20, 10, 5,
+    0 rows per answer that fits the budget. -> the index path."""
+    from ..redact import scrub
+    files = []
+    for rr in rounds:
+        for n in (JSON_ROWS, 10, 5, 0):
+            txt = json.dumps(scrub(json_doc(rr, n), known), default=str, separators=(",", ":"))
+            if len(txt) <= budget or n == 0:
+                break
+        with open(os.path.join(out_dir, part_name(rr)), "w", encoding="utf-8") as f:
+            f.write(txt)
+        files.append({"run": rr["run"], "round": rr["round"], "file": part_name(rr), "rows_per_answer": n,
+                      "sets": len(rr["sets"]), "bytes": len(txt)})
+    p = os.path.join(out_dir, "evidence.json")
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(scrub({"about": "Answer evidence (D-121), one file per round.", "files": files}, known), f,
+                  indent=1)
+    return p

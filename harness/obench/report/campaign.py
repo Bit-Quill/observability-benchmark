@@ -739,6 +739,16 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     ct = campaign_tests.build(run_paths, list(post_paths or []) + list(secondary_paths or []), val_paths or [],
                               out_dir, method=METHOD, overlay=ov, rerender=rerender_rounds, built_dir=rounds_dir)
     tput = throughput_rows(post_paths or [], rederive_d77.overlay_index(ov))
+    # D-121: the answer evidence of every validation unit (texts, both answers, why each gate passed)
+    from . import evidence
+    from .. import catalog as catalog_mod
+    ev_cat = catalog_mod.load()
+    evr = []
+    for p_ in list(run_paths) + list(val_paths or []):
+        evr += evidence.load_run(p_, ev_cat)
+    ev_agree = evidence.agreement(evr)
+    ct["context"]["evidence"], _lvl = evidence.query_htmls(sorted({s_["qid"] for rr in evr for s_ in rr["sets"]}),
+                                                           ev_cat, evr, ev_agree, full_rounds=1)
     rd = readings_doc(run_paths, list(val_paths or []), ct["context"]["current"], repeat_cache, built_dir=rounds_dir)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, "rederive-h30.json"), "w") as f:
@@ -828,13 +838,20 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     mm = mmix.section(mmix.rows(run_paths, secondary_paths or []), table) if secondary_paths else None
     if mm:
         secs.append(mm)
-    if ans:
+    if ans or evr:
         secs.append(("validity", "Validity: answer checks (TC-VAL-01, TC-VAL-02)", (
+            "<h3>Answer validation per query (D-121)</h3>" + evidence.table_html(
+                evidence.per_query(evr), ev_agree, escape) + '<p class="note">Every literal set with its texts, '
+            'gate values and the first rows of both answers, as data: <a href="evidence.json">evidence.json</a>.</p>'
+            if evr else "") + (
             '<p class="note">TC-VAL-01 compares 3 literal sets per query; TC-VAL-02 compares all 12 sets that the serial '
             'passes and the mixes rotate through, on the same loaded data after the throughput tests. A TC-VAL-01 '
             'attempt marked re-derived was compared again offline from its archived answers (the QB14 rule now '
             'compares (pod, pod_total) and checks that each sample row lies in the window); the original attempt is '
             'kept, labelled superseded.</p>') + answers_html(ans)))
+        if evr:
+            os.makedirs(out_dir, exist_ok=True)
+            evidence.write_json(out_dir, evr)
     secs += ct["tail"]
     notes = NOTES + (((chlayout.DECISION, chlayout.NOTE),) if prev else ())
     secs.append(("notes", "Method notes", "".join('<p class="note" id="note-%s"><b>%s</b> %s</p>' % (k, k, escape(v))
@@ -877,7 +894,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
             '<header class="top" id="top"><h1>Campaign report: %s</h1><div class="sub">%d scored rounds, one stack '
             'each; OS-OPT (Amazon OpenSearch Service, Optimized engine) vs CH (open-source ClickHouse)</div></header>'
             '<div class="layout"><nav class="toc" aria-label="Contents">%s</nav><main>%s</main></div>%s%s</body>'
-            '</html>' % (escape(name), CSS + charts.CSS + explain.CSS + panel.CSS, panel.top_bar(name), title_html,
+            '</html>' % (escape(name), CSS + charts.CSS + explain.CSS + panel.CSS + evidence.CSS, panel.top_bar(name), title_html,
                          len(runs), panel.toc(toc_groups(secs, ct)), body, panel.PANEL, panel.script()))
     os.makedirs(out_dir, exist_ok=True)
     p = os.path.join(out_dir, "index.html")

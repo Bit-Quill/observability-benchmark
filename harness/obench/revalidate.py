@@ -17,7 +17,7 @@ import os
 import shutil
 import sys
 
-from . import answers, catalog as catalog_mod, rules
+from . import answers, catalog as catalog_mod, evidence, rules
 from .rundir import RunDir, now_iso, read_json, write_json
 
 KEEP_RULES = ("any_n", "sorted_prefix")
@@ -58,6 +58,8 @@ def rederive(val: dict, ans: dict, cat) -> tuple:
             v = rules.compare(eq, a_os, a_ch, ref=ans.get((e["qid"], int(e["literal_set"]), "ref")))
             n.update(outcome=v["outcome"], reason=v["reason"], details=v["details"], rule=eq.get("rule"),
                      rederived=True)
+            n["check"] = evidence.record(eq, a_os, a_ch, ref=ans.get((e["qid"], int(e["literal_set"]), "ref")),
+                                         outcome=v["outcome"])          # D-121: the record of the new verdict
         else:
             n["rederived"] = False
         if n.get("outcome") != e.get("outcome"):
