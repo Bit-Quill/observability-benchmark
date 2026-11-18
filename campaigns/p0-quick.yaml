@@ -23,7 +23,7 @@ dataset:
   # D-123: XS 10M and S 100M rows per signal, under datasets/v4; `unbuilt` until tools/regen/build-datasets.sh
   # has built them (deploy/up.sh refuses the spec until then): paste its printed pins here
   tiers: {XS: datasets/v4/XS/42, S: datasets/v4/S/42}
-  pins: {XS: unbuilt, S: unbuilt}
+  pins: {XS: 7650a8a233b3d3c656b2d2eee42f6b7814a10750b337c3e70aea5aa4dc93eed5, S: unbuilt}
   manifest_sha256: unbuilt
   samples:                         # COMPAT reads the 100k-row G-15 sample (plans/quick.yaml)
     XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
