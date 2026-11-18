@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# ClickHouse on the ClickStack schema (D-124): an unscored addendum run on a kept, loaded tier S stack after its round
+# (campaign job kind `addendum`, `--reuse-load --results-from <round run> --round-index N`). None of the round's tests
+# runs again (keep_tests: []); the round's own results give the OS-OPT numbers. TC-CS-01 copies the round's
+# obench_rN tables into the ClickStack tables of obench_rN_cs on every node and checks the copy (G-03c); TC-CS-02
+# checks the two ClickStack text sets' answers against OS-OPT and against the round's CH texts; TC-CS-03 times three
+# CH layouts in one serial session; TC-CS-04 records both databases' storage. Nothing here is scored.
+schema: obench-plan/1
+extends: p0-S.yaml
+name: clickstack-S
+keep_tests: []
+tests:
+  - {id: TC-CS-01, title: 'ClickStack tables: gates, copy and identity (G-03c)', type: cs_setup, phase: load,
+     systems: [ch], params: {budget_s: 3600}}
+  - {id: TC-CS-02, title: 'ClickStack texts: answer check', type: cs_validate, phase: validate, queries: all,
+     params: {literal_sets: 3, timeout_s: 120, unique_block: TC-VAL-01, budget_s: 3600}}
+  - {id: TC-CS-03, title: 'ClickStack layouts: serial hot latency', type: cs_serial, phase: measure, systems: [ch],
+     queries: all, params: {warmup: 10, min_iter: 5, max_iter: 20, max_s: 120, timeout_s: 60, shuffle: true,
+                            passes: [obench, cs_mat, cs_map, cs_map, cs_mat, obench], budget_s: 7200}}
+  - {id: TC-CS-04, title: 'ClickStack tables: storage', type: cs_storage, phase: measure, systems: [ch],
+     params: {budget_s: 900}}
