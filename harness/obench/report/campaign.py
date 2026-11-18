@@ -726,6 +726,9 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     from ..catalog import REPO_ROOT as _ROOT
     sys_html, sys_doc = envinfo.campaign_section(run_paths, _ROOT)
     secs.append(("systems", "Systems, hardware and data", sys_html))
+    from . import schemas as _schemas
+    sch_html, sys_doc["schemas"] = _schemas.campaign_section(run_paths, _ROOT)    # D-125
+    secs.append(("schemas", "Schemas", sch_html))
     secs.append(("across", "Latency across rounds", '<p class="note">OS-OPT/CH hot latency ratio per category: the '
                  'geometric mean of the per-round (one stack each) category ratios; above 1: CH lower latency. Spread = '
                  'largest / smallest per-round ratio (1.00 = identical rounds). Every figure here is over the '
