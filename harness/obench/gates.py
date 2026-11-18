@@ -104,7 +104,7 @@ def g14(ad, man, run):
 
 
 def g03(ad, man, run):
-    if man.get("type") != "ingest":
+    if man.get("type") not in ("ingest", "ingest_ndjson"):     # D-119: TC-ING-02 checks its scratch load
         return None
     doc, ev = _ev(ad, "load-check.json")
     if doc is None:
