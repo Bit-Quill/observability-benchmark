@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 import yaml
 
-KINDS = ("adopt", "sweep", "round", "tune", "tuned_round", "repro", "experiment", "quick")
+KINDS = ("adopt", "sweep", "round", "tune", "tuned_round", "repro", "experiment", "quick", "addendum")
 STACK_KINDS = ("sweep", "round", "tuned_round", "repro", "experiment")
 
 
@@ -27,6 +27,7 @@ class Job:
     teardown: bool = True
     estimate_h: float = 16.0
     post_plan: str | None = None      # a second conductor run on the same load after the job's plan (D-71)
+    after: str | None = None          # addendum (D-124): the finished job whose kept stack and load it runs on
 
 
 @dataclass
@@ -61,7 +62,10 @@ def load_spec(path: str) -> Spec:
                         run_needs=list(j.get("run_needs") or []), plan=j.get("plan"), round=j.get("round"),
                         loader_from=_as_list(j.get("loader_from")), scored=bool(j.get("scored", True)),
                         params=dict(j.get("params") or {}), teardown=bool(j.get("teardown", True)),
-                        estimate_h=float(j.get("estimate_h", doc.get("estimate_h", 16)))))
+                        estimate_h=float(j.get("estimate_h", doc.get("estimate_h", 16))), after=j.get("after")))
+        if j["kind"] == "addendum":
+            # D-124: no deploy, no load and no teardown of its own: the `after` job's kept stack
+            jobs[-1].teardown = False
     # post_plan: {plan, kinds, estimate_h}: every job of those kinds runs the plan after its own (D-71); a job's
     # `post_plan: null` opts out, its own `post_plan: <path>` overrides
     pp = doc.get("post_plan") or {}
@@ -70,15 +74,30 @@ def load_spec(path: str) -> Spec:
         own = raw_jobs[j.id].get("post_plan", "inherit")
         if own == "inherit":
             own = pp.get("plan") if pp and j.kind in (pp.get("kinds") or ["round", "repro", "tuned_round"]) else None
-        if own:
+        if own and j.kind != "addendum":
             j.post_plan = own
             j.estimate_h += float(pp.get("estimate_h", 4))
     ids = [j.id for j in jobs]
     if len(set(ids)) != len(ids):
         raise ValueError("duplicate job ids")
+    by = {j.id: j for j in jobs}
+    for j in jobs:
+        if j.kind != "addendum":
+            continue
+        a = by.get(j.after or "")
+        if a is None or a.kind not in STACK_KINDS:
+            raise ValueError("addendum %s: `after` must name a stack job (%r)" % (j.id, j.after))
+        if a.stack != j.stack or a.teardown:
+            raise ValueError("addendum %s: runs on the kept stack of %s (stack %s, teardown: false)" % (
+                j.id, a.id, a.stack))
+        if not j.plan or not j.round:
+            raise ValueError("addendum %s needs a plan and a round" % j.id)
+        j.post_plan = None
+        # its report group is the `after` job's (D-117), unless it names one
+        j.params.setdefault("report_group", a.params.get("report_group") or (list(a.params.get("tiers") or [None])[0]))
     frozen = set((doc.get("frozen") or {}).keys())
     for j in jobs:
-        for d in j.needs + j.run_needs + j.loader_from:
+        for d in j.needs + j.run_needs + j.loader_from + ([j.after] if j.after else []):
             if d not in ids and not (d in j.loader_from and d in frozen):
                 raise ValueError("job %s depends on unknown job %s" % (j.id, d))
     _acyclic(jobs)
@@ -122,7 +141,8 @@ def placement_of(doc: dict) -> dict:
 
 def _acyclic(jobs):
     ids = {j.id for j in jobs}
-    deps = {j.id: {d for d in j.needs + j.run_needs + j.loader_from if d in ids} for j in jobs}
+    deps = {j.id: {d for d in j.needs + j.run_needs + j.loader_from + ([j.after] if j.after else []) if d in ids}
+            for j in jobs}
     seen, stack = set(), set()
 
     def visit(n):

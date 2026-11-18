@@ -62,7 +62,8 @@ def job_view(j, spec_doc=None) -> dict:
     params = g("params") or {}
     inherited = set(((spec_doc or {}).get("frozen") or {}).keys())    # D-83: settings carried in the spec, no job
     deps = list(g("needs") or []) + list(g("run_needs") or []) + \
-        [d for d in (g("loader_from") or []) if d not in inherited] + list(params.get("start_after_terminal") or [])
+        [d for d in (g("loader_from") or []) if d not in inherited] + list(params.get("start_after_terminal") or []) + \
+        ([g("after")] if g("after") else [])         # D-124: an addendum starts after its job
     kind = g("kind")
     opted_out = isinstance(j, dict) and "post_plan" in j and j["post_plan"] is None    # a job's `post_plan: null`
     pp = None if opted_out else (g("post_plan") or params.get("post_plan") or (spec_doc or {}).get("post_plan"))
@@ -298,7 +299,7 @@ def eta(view, js, now, dep_etas, measured=None, slot=None):
         return None, "waits for %s, which has no ETA" % ", ".join(blocked)
     after = max(deps + [now] + ([slot[0]] if slot and slot[0] else []))
     lead = 0.0 if ph in ("ready",) else (DEPLOY_LEAD_S * 0.5 if ph in ("checking", "preparing") else DEPLOY_LEAD_S)
-    if view["kind"] == "tune":
+    if view["kind"] in ("tune", "addendum"):        # an addendum deploys nothing (D-124)
         lead = 0.0
     why = ("after %s" % ", ".join(view["deps"])) if view["deps"] else "from now"
     if slot and slot[0]:
@@ -764,7 +765,7 @@ def engine_stack_info(eng) -> dict:
         sb = (eng.bind.get("stacks") or {}).get(j.stack) or {}
         run = sb.get("run_id")
         up = bool(run and run in (eng.state.get("stacks") or {}) and not eng.state["stacks"][run].get("down"))
-        out[j.id] = {"pool": sb.get("account"), "new": not sb.get("existing") and not up,
+        out[j.id] = {"pool": sb.get("account"), "new": j.kind != "addendum" and not sb.get("existing") and not up,
                      "teardown": bool(getattr(j, "teardown", True))}
     return out
 
