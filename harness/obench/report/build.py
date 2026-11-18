@@ -555,6 +555,14 @@ class Report:
                          100 * worst["os"], 100 * worst["ch"])
                      + table(["rule", "checks"], [[k, v] for k, v in sorted(used.items())])
                      + table(["round", "query", "outcome", "literal sets", "G-13", "reason"], rows))
+        ev = getattr(self, "ev", None)
+        if ev:
+            from . import evidence
+            self.add("answer-evidence", "Answer validation per query (D-121)", evidence.table_html(
+                evidence.per_query(ev), evidence.agreement(ev), escape))
+        elif getattr(self, "ev_error", None):
+            self.add("answer-evidence", "Answer validation per query (D-121)", '<p class="note">Not built: %s</p>'
+                     % escape(self.ev_error))
         cap = []
         for r in m.rounds("TC-CAP-01"):
             for x in (m.result("TC-CAP-01", "both", r) or {}).get("rows", []):
@@ -892,6 +900,12 @@ class Report:
                 texts += ("<p class=\"note\">CH results of this run: %s. The predicate that ran: <code>%s</code>.</p>"
                           % (escape(lab), escape(chlayout.previous_predicate(q) or "")))
             warm = self.data.get("warm", {}).get(q, {})
+            if getattr(self, "ev", None):
+                if getattr(self, "ev_html", None) is None:
+                    from . import evidence
+                    self.ev_html = evidence.query_htmls(self.cat.ids(), self.cat, self.ev, self.ev_agree)[0]
+                if self.ev_html.get(q):
+                    texts += "<h4>Answer evidence (TC-VAL-01, TC-VAL-02)</h4>" + self.ev_html[q]
             self.panels.append(
                 '<section class="qp" id="q-%s"><a class="close" href="#queries">close &#x2715;</a><h3>%s: %s</h3><dl>'
                 '<dt>Categories</dt><dd>%s</dd><dt>Intent</dt><dd>%s</dd><dt>Window</dt><dd>%s, ending at a rotated offset '
@@ -992,7 +1006,7 @@ class Report:
 
     def render(self) -> str:
         import re
-        from . import explain, panel
+        from . import evidence, explain, panel
         from .. import catalog
         panels = "".join(self.panels)
         # the same explanations as the merged report (texts only), opened in the same side panel; this run's own
@@ -1019,7 +1033,7 @@ class Report:
                 'vs open-source ClickHouse: observability benchmark</h1><div class="sub">Run %s, built from the run '
                 'directory by obench report</div></header>%s<div class="layout"><nav class="toc">%s</nav><main>%s'
                 '<div class="qpanels">%s</div></main></div>%s%s</body></html>' % (
-                    escape(self.m.id), CSS + explain.CSS + panel.CSS, "synthetic" if self.m.synthetic else "",
+                    escape(self.m.id), CSS + explain.CSS + panel.CSS + evidence.CSS, "synthetic" if self.m.synthetic else "",
                     panel.top_bar("Run " + self.m.id, howto=False), escape(self.m.id), banner, toc, body, panels,
                     panel.PANEL, panel.script()))
 
@@ -1042,6 +1056,12 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
     m = RunModel(run_path, recorded_gates=recorded_gates)
     known = _known_accounts(m, known_accounts)
     r = Report(m)
+    from . import evidence
+    try:
+        r.ev = evidence.load_run(m.path, m.cat) if m.cat else []
+    except Exception as e:  # noqa: BLE001  the report builds without the evidence; the reason is shown
+        r.ev, r.ev_error = [], "%s: %s" % (type(e).__name__, e)
+    r.ev_agree = evidence.agreement(r.ev)
     r.serial()
     r.first_cold()
     r.sweeps()
@@ -1066,6 +1086,8 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
     html = scrub_str(r.render(), known)
     summary = scrub_str("\n".join(r.summary_lines) + "\n", known)
     p = os.path.join(out, "index.html")
+    if r.ev:
+        evidence.write_json(out, r.ev, known)
     for name, body in (("index.html", html), ("summary.md", summary)):
         tmp = os.path.join(out, name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
