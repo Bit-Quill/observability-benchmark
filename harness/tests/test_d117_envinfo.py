@@ -95,7 +95,7 @@ def test_ch_schema_parse_reads_the_repo_ddl():
 def test_schema_explains_why_the_layouts_differ_and_maps_every_column():
     from obench.report import envinfo
     h = envinfo.schema_html(REPO_ROOT, {})
-    assert "Why the two schemas look different" in h
+    assert "Why the two schemas look different" in h and "ClickHouse on the left" in h
     assert "G-03" in h and "D-15" in h
     # every CH column of both tables maps to one OS-OPT field
     for chn, osn in (("otel_logs.sql", "obench-logs-index.json"), ("otel_spans.sql", "obench-spans-index.json")):
@@ -105,3 +105,57 @@ def test_schema_explains_why_the_layouts_differ_and_maps_every_column():
         assert len(rows) == len(cols)
         assert all(r[2] != "(none)" and r[3] and r[4] for r in rows), [r for r in rows if r[2] == "(none)" or not r[4]]
     assert "low_cardinality" in h and "obench-qlogs-tpl" in h
+
+
+def _checks(run, system, vals, equal=True):
+    tg = {"logs": {"equal": equal, "engine": dict(vals["logs"])}, "spans": {"equal": True, "engine": vals["spans"]}}
+    if system == "os":
+        tg["qlogs"] = {"equal": True, "engine": vals["logs"]}
+    _w(os.path.join(run, "r1-TC-ING-01-" + system, "a1", "load-check.json"), {"tier": "S", "targets": tg})
+
+
+V = {"logs": {"count": 10, "sum_rid_mod_p": 55, "sum_rid7919_mod_p": 77, "sum_body_chars": 900},
+     "spans": {"count": 8, "sum_rid_mod_p": 36, "sum_rid7919_mod_p": 44, "sum_duration_mod_p": 123}}
+
+
+def test_identity_side_by_side_shows_both_systems_and_the_manifest(tmp_path):
+    r = _run(tmp_path)
+    _checks(r, "ch", V)
+    _checks(r, "os", V)
+    rows = envinfo.identity_rows(r, {"S": {"checksums": V}})
+    assert len(rows) == 12 and all("match" in x[-1] and "mismatch" not in x[-1] for x in rows)
+    logs_rows = [x for x in rows if x[0] == "logs" and x[1] == "rows"][0]
+    assert logs_rows[2:5] == ["10", "10", "10"]
+    assert any("served from otel_logs" in x[3] for x in rows if x[0] == "qlogs")
+    h = envinfo.identity_html(rows)
+    assert "All 12 values match" in h
+    # a value that differs is marked, and the headline says so
+    bad = {"logs": dict(V["logs"], count=9), "spans": V["spans"]}
+    _checks(r, "os", bad, equal=False)
+    rows = envinfo.identity_rows(r, {"S": {"checksums": V}})
+    assert sum("mismatch" in x[-1] for x in rows) == 2       # OS logs and qlogs row counts
+    assert "2 of 12 values differ" in envinfo.identity_html(rows)
+    assert "Same rows on both systems" in envinfo.run_section(r, REPO_ROOT)
+
+
+def test_schema_side_by_side_pairs_every_column_and_flags_a_lone_field():
+    h = envinfo.schema_html(REPO_ROOT, {})
+    assert 'class="sbs"' in h and "Logs side by side" in h and "Spans side by side" in h
+    assert "mismatch" not in h and "Full schema files" in h
+    cols = envinfo._ch_table(open(os.path.join(REPO_ROOT, "schemas", "clickhouse", "otel_logs.sql")).read())[0]
+    d = json.load(open(os.path.join(REPO_ROOT, "schemas", "opensearch", "obench-logs-index.json")))
+    flat = envinfo._os_props(d) + [("extra_field", "keyword")]
+    html, m, oc, oo = envinfo._sbs(cols, flat, "otel_logs", "obench-logs")
+    assert (m, oc, oo) == (len(cols), 0, 1) and "extra_field" in html and "mismatch" in html
+
+
+def test_old_summary_without_checksums_is_refreshed_from_the_manifest(tmp_path):
+    r = _run(tmp_path)
+    man = os.path.join(str(tmp_path), "data-r1", "S", "manifest.json")
+    d = json.load(open(man))
+    d["checksums"] = V
+    _w(man, d)
+    _w(os.path.join(r, envinfo.SUMMARY), {"S": {"tier": "S", "rows": {"logs": 10}}})
+    info = envinfo.collect(r)
+    assert info["datasets"]["S"]["checksums"]["logs"]["count"] == 10
+    assert "checksums" in json.load(open(os.path.join(r, envinfo.SUMMARY)))["S"]
