@@ -185,6 +185,20 @@ def datasets(run_path, env, lock) -> dict:
         if man:
             cached[tier] = summarize(man, chk, ((lock.get("datasets") or {}).get(tier) or {}).get("sha256"))
             changed = True
+    from .schemas import ch_live
+    cap = ch_live(run_path)
+    for tier in want:          # D-125: the Parquet schema and the loaded pod names, from the CH capture
+        d = cached.get(tier)
+        if d is None or not cap.get("nodes"):
+            continue
+        pq = (cap.get("parquet") or {}).get("signals")
+        if pq and (cap.get("parquet") or {}).get("tier") in (None, tier) and d.get("parquet_schema") != pq:
+            d["parquet_schema"] = pq
+            changed = True
+        lp = loaded_pods(cap)
+        if lp and d.get("loaded_pods") != lp:
+            d["loaded_pods"] = lp
+            changed = True
     if changed:
         try:
             with open(p + ".tmp", "w", encoding="utf-8") as f:
@@ -199,7 +213,39 @@ def _gb(b):
     return "%.2f GB" % (b / 1e9) if b else "n/a"
 
 
-def dataset_html(ds: dict) -> str:
+def _hash(h):
+    if not h:
+        return "n/a"
+    from .schemas import hash_html
+    return hash_html(h)
+
+
+def _pods_text(by_round: dict) -> str:
+    """Distinct K8sPodName per loaded table, measured after the load (ch-tables.json, D-125); one line per round
+    when the rounds differ."""
+    vals = {r: v for r, v in by_round.items() if v}
+    if not vals:
+        return "not measured (no live ClickHouse capture)"
+    def one(v):
+        return ", ".join("%s %s" % (k, fmt(n)) for k, n in sorted(v.items()))
+    if len({json.dumps(v, sort_keys=True) for v in vals.values()}) == 1:
+        v = next(iter(vals.values()))
+        return one(v) + (" (the same in every round with a capture)" if len(vals) > 1 or None not in vals else "")
+    return "; ".join("%s: %s" % (escape(str(r)), one(v)) for r, v in sorted(vals.items()))
+
+
+def loaded_pods(rec: dict) -> dict:
+    """{logs|spans: distinct pod names} from a ch-tables.json record: the loader's Distributed tables."""
+    out = {}
+    for k, n in ((rec or {}).get("pods") or {}).items():
+        t = k.split(".", 1)[-1]
+        sig = {"otel_logs": "logs", "otel_spans": "spans"}.get(t)
+        if sig and n is not None and not k.split(".", 1)[0].endswith("_cs"):
+            out[sig] = n
+    return out
+
+
+def dataset_html(ds: dict, pods_by_round: dict | None = None) -> str:
     if not ds:
         return '<p class="note">Dataset summary missing: neither the manifest nor the run\'s data bucket was readable ' \
                'when this report was built.</p>'
@@ -217,14 +263,18 @@ def dataset_html(ds: dict) -> str:
         out.append("<h3>Tier %s</h3>" % escape(str(tier)) + table(["", ""], [
             ["generator", "%s %s, seed %s" % (escape(str(d.get("generator"))), escape(str(d.get("generator_version"))),
                                               d.get("seed"))],
-            ["manifest sha256", "<code>%s</code>" % escape(str(d.get("manifest_sha256") or "n/a"))],
+            ["manifest", _hash(d.get("manifest_sha256"))],
             ["time span", "%s days, ending %s (UTC)" % (w.get("days"), escape(str(w.get("end"))))],
             ["canonical Parquet", "%s in %s files" % (_gb(tb), sum(v.get("files", 0) for v in pq.values()))],
             ["other row counts", ", ".join("%s %s" % (k, fmt(v)) for k, v in rows.items() if k not in ("logs", "spans"))],
-            ["shape", "%s simulated users, %s nodes, %s replicas per service, %s pod names, %s planted incidents, "
+            ["shape", "%s simulated users, %s nodes, %s replicas per service, %s planted incidents, "
                       "%s rows with planted search text" % (fmt(sh.get("users")), sh.get("nodes"),
-                                                            sh.get("replicas_per_service"), fmt(sh.get("pod_names_total")),
-                                                            sh.get("incidents"), fmt(sh.get("planted_text_rows")))],
+                                                            sh.get("replicas_per_service"), sh.get("incidents"),
+                                                            fmt(sh.get("planted_text_rows")))],
+            # D-125 (P0-18): the generator's pool of pod names is a setting; the loaded tables hold fewer distinct ones
+            ["pod name pool (generator setting)", fmt(sh.get("pod_names_total"))],
+            ["distinct pod names in the loaded tables", _pods_text(pods_by_round if pods_by_round is not None
+                                                                     else {None: d.get("loaded_pods") or {}})],
             ["log body formats", ", ".join("%s %.1f%%" % (k, 100 * v) for k, v in (d.get("log_formats") or {}).items())],
             ["regions", ", ".join("%s %s" % (k, fmt(v)) for k, v in sorted((d.get("regions") or {}).items()))],
             ["pod cardinality", escape(json.dumps(d.get("cardinality") or {}, sort_keys=True))],
@@ -787,9 +837,8 @@ def run_section(run_path, repo_root) -> str:
                                           hardware_rows(info["env"], info["audits"]))
             + table(["", ""], placement_rows(info))
             + "<h3>Data</h3>" + dataset_html(info["datasets"])
-            + "<h3>Same rows on both systems (G-03)</h3>" + identity_html(identity_rows(run_path, info["datasets"]))
-            + "<h3>Schema side by side</h3>" + schema_html(repo_root, info["lock"])
-            + "<h3>OS-OPT domain and live indices</h3>" + os_live_html(os_live(run_path), repo_root))
+            + '<p class="note">The schemas, the G-03 row check and the live tables and indices are in the section '
+            '<a href="#schemas">Schemas</a>.</p>')
 
 
 def campaign_section(run_paths, repo_root) -> tuple:
@@ -816,11 +865,10 @@ def campaign_section(run_paths, repo_root) -> tuple:
             + "<h3>Hardware per round</h3>" + table(["round run", "AZ ID", "role", "instances", "CPU and memory",
                                                      "storage", "notes"], hw)
             + table(["", ""], placement_rows(infos[0]))
-            + "<h3>Data</h3>" + dataset_html(ds)
-            + "<h3>Same rows on both systems (G-03)</h3>"
-            + identity_html([r for i in infos for r in identity_rows(i["path"], ds, i["id"])], merged=True)
-            + "<h3>Schema side by side</h3>" + schema_html(repo_root, infos[0]["lock"])
-            + "<h3>OS-OPT domain and live indices</h3>" + os_live_campaign_html(infos, repo_root))
+            + "<h3>Data</h3>" + dataset_html(ds, {i["id"]: (i["datasets"].get(t) or {}).get("loaded_pods") or {}
+                                                  for i in infos for t in list(i["datasets"])[:1]})
+            + '<p class="note">The schemas, the G-03 row check and the live tables and indices are in the section '
+            '<a href="#schemas">Schemas</a>.</p>')
     doc = {"versions": {i["id"]: i["versions"] for i in infos}, "same_versions": same_v, "datasets": ds,
            "hardware": {i["id"]: {k: i["env"].get(k) for k in ("os", "ch", "clients", "topology", "region", "az_id",
                                                                 "ami", "client_spec")} for i in infos},
