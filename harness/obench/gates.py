@@ -337,7 +337,10 @@ def g07(ad, man, run):
         for r in reqs:
             if r["purpose"] != "warmup":
                 by.setdefault(r["step"], []).append(r["status"])
-        bad = {s: sum(1 for x in v if x == "error") / len(v) for s, v in by.items() if s in upto and v}
+        # a timeout counts as an error (test plan, Timeouts); a rejection is counted apart (G-07). A hold or peak keeps
+        # counting errors only: the plan calls its limit breach a result, not a gate failure, and that is undecided
+        failed = ("error",) if typ in ("hold", "peak") else ("error", "timeout")
+        bad = {s: sum(1 for x in v if x in failed) / len(v) for s, v in by.items() if s in upto and v}
         bad = {s: e for s, e in bad.items() if e >= 0.001}
         # rejections (CH TOO_MANY_SIMULTANEOUS_QUERIES, OS-OPT 429 or breaker) in the steps beyond the scored ones are
         # the engine pushing back above its knee, which those steps exist to find: counted and reported, no warning
