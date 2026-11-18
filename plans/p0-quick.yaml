@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Quick mode (D-73) for the P0 scope: the tests of plans/p0-M.yaml with the quick plan's short parameters, one round,
+# on tiers XS and S. A functional check before the P0 campaign, never a comparison.
+schema: obench-plan/1
+extends: quick.yaml
+name: p0-quick
+keep_tests: [TC-ENV-01, TC-ENV-02, TC-ENV-03, TC-ENV-04, TC-CAL-01, COMPAT, TC-ING-01, TC-VAL-01, TC-VAL-02,
+             TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-05, TC-AA-01, TC-CAP-01]

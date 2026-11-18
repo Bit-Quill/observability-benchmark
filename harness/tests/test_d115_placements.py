@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: Apache-2.0
+"""D-115 placements: a spec places each logical stack in an AZ ID, the bindings give each AZ ID a subnet, the deploy
+uses the stack's subnet and the guards check the stack's own AZ ID. D-116 headline-v2 topology. Job `params.tiers`."""
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from obench.campaign.spec import load_spec, placement_of
+from obench import catalog, cli, plan
+
+from test_campaign import FakeEngine, eng, fake_env  # noqa: F401  (eng is a fixture)
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _doc(**kw):
+    d = {"schema": "obench-campaign/1", "name": "t", "jobs": [
+        {"id": "r1", "kind": "round", "stack": "A1", "plan": "plans/p0-S.yaml", "round": 1},
+        {"id": "r2", "kind": "round", "stack": "B1", "plan": "plans/p0-S.yaml", "round": 2},
+        {"id": "q", "kind": "quick", "stack": "QA", "params": {"deploy": True, "stacks": ["QA", "QB"]}}]}
+    d.update(kw)
+    return d
+
+
+def test_placement_of_maps_every_stack():
+    pl = placement_of(_doc(placements={"usw2-az2": ["A1", "QA"], "usw2-az1": ["B1", "QB"]}))
+    assert pl == {"A1": "usw2-az2", "QA": "usw2-az2", "B1": "usw2-az1", "QB": "usw2-az1"}
+    assert placement_of(_doc()) == {}
+
+
+def test_placement_of_rejects_missing_and_double_placements():
+    with pytest.raises(ValueError, match="without a placement: QB"):
+        placement_of(_doc(placements={"usw2-az2": ["A1", "QA"], "usw2-az1": ["B1"]}))
+    with pytest.raises(ValueError, match="placed in"):
+        placement_of(_doc(placements={"usw2-az2": ["A1", "B1", "QA"], "usw2-az1": ["B1", "QB"]}))
+
+
+def test_p0_specs_load_and_place_two_rounds_at_once():
+    sp = load_spec(str(ROOT / "campaigns" / "p0-sm-v1.yaml"))
+    pl = placement_of(sp.doc)
+    by = {j.id: j for j in sp.jobs}
+    assert set(pl.values()) == {"usw2-az2", "usw2-az1"} and sp.doc["topology"] == "headline-v2"
+    # one stack at a time per placement: each job needs the previous job of its placement
+    chains = {}
+    for j in sp.jobs:
+        chains.setdefault(pl[j.stack], []).append(j)
+    for jobs in chains.values():
+        assert not jobs[0].needs and all(b.needs == [a.id] for a, b in zip(jobs, jobs[1:]))
+    assert sorted((j.plan, j.round) for j in sp.jobs) == sorted(
+        [("plans/p0-S.yaml", r) for r in (1, 2, 3)] + [("plans/p0-M.yaml", r) for r in (1, 2, 3)])
+    assert by["s-r1"].params["tiers"] == ["S", "XS"] and by["m-r1"].params["tiers"] == ["M", "XS"]
+    q = load_spec(str(ROOT / "campaigns" / "p0-quick.yaml"))
+    assert set(placement_of(q.doc).values()) == {"usw2-az2", "usw2-az1"}
+
+
+P0 = {"TC-ENV-01", "TC-ENV-02", "TC-ENV-03", "TC-ENV-04", "TC-CAL-01", "COMPAT", "TC-ING-01", "TC-VAL-01",
+      "TC-VAL-02", "TC-SER-02", "TC-SER-01", "TC-SER-04", "TC-SER-05", "TC-AA-01", "TC-CAP-01"}
+
+
+@pytest.mark.parametrize("name,tier", [("p0-M", "M"), ("p0-S", "S"), ("p0-quick", "XS")])
+def test_p0_plans_hold_the_p0_tests_only(name, tier):
+    p = plan.load(str(ROOT / "plans" / (name + ".yaml")), catalog.load(), cli.executor_types())
+    assert {t.id for t in p.tests} == P0 and p.tier == tier
+
+
+def test_headline_v2_has_the_test_plan_gp3_on_both_systems():
+    t = yaml.safe_load(open(ROOT / "infra" / "deploy" / "topologies.yaml"))
+    v2, v1 = t["headline-v2"], t["headline"]
+    want = {"gb": 1000, "iops": 9000, "throughput": 1000}
+    assert v2["os"]["ebs"] == want and v2["ch"]["data"] == want
+    for k in ("instance_type", "count", "masters"):
+        assert v2["os"][k] == v1["os"][k]
+    assert v2["ch"]["instance_type"] == v1["ch"]["instance_type"] and v2["clients"] == v1["clients"]
+
+
+def _placed(eng):
+    eng.bind["accounts"]["a"]["subnets"] = {"usw2-az2": "s-az2", "usw2-az1": "s-az1"}
+    eng.bind["stacks"]["A"]["az_id"] = "usw2-az1"
+
+
+def test_deploy_uses_the_subnet_of_the_stacks_placement(eng):
+    assert "--subnet s1 " in eng.deploy_cmd("a", "ra", "/x/env.json")       # no subnets: the account's one
+    _placed(eng)
+    assert "--subnet s-az1 " in eng.deploy_cmd("a", "ra", "/x/env.json")     # stack A placed in usw2-az1
+    assert eng.stack_az("ra") == "usw2-az1"
+    assert eng.stack_az("rb") == (eng.spec.doc.get("pins") or {}).get("az_id")
+    eng.bind["stacks"]["B"]["az_id"] = "usw2-az4"
+    with pytest.raises(ValueError, match="no subnet for AZ ID usw2-az4"):
+        eng.deploy_cmd("a", "rb", "/x/env.json")
+
+
+def test_guards_check_the_stacks_own_az(eng):
+    env = fake_env("ra")                       # the fake hosts and domain are in usw2-az2
+    assert not [p for p in eng.guards("a", env, None)["problems"] if "usw2-az" in p]
+    _placed(eng)                               # stack A must be in usw2-az1
+    probs = eng.guards("a", env, None)["problems"]
+    assert any("not usw2-az1" in p for p in probs) and any(p.startswith("domain AZ") for p in probs)
+
+
+def test_job_tiers_limit_the_installed_tiers(eng, tmp_path):
+    job = eng.spec.jobs[0]
+    ds = eng.spec.doc["dataset"]
+    ds.setdefault("tiers", {}).update({"S": "datasets/v3/S/42", "M": "datasets/v3/M/42"})
+    ds["pins"] = {"S": "1" * 64, "M": "2" * 64}
+    job.params["tiers"] = ["S"]
+    eng.code_tarball = lambda: (tmp_path / "c.tgz", "h", 1)
+    eng.state["jobs"].setdefault(job.id, {})["account"] = "a"
+    js = dict(eng.state["jobs"][job.id], account="a")
+    try:
+        eng.start_prepare(job, js, fake_env("ra"))
+    except Exception:  # noqa: BLE001  the fake ssh cannot run the script; the script file is what is checked
+        pass
+    script = (eng.home / "stacks" / "ra" / "prep.sh").read_text()
+    assert "--tier S=datasets/v3/S/42" in script and "datasets/v3/M/42" not in script and "2" * 64 not in script
+
+
+def _oneclick():
+    spec = importlib.util.spec_from_file_location("oneclick", ROOT / "deploy" / "oneclick.py")
+    m = importlib.util.module_from_spec(spec)
+    sys.modules["oneclick"] = m
+    spec.loader.exec_module(m)
+    return m
+
+
+class _Ec2:
+    def __init__(self, subnets):
+        self.subnets = subnets          # id -> AZ ID
+
+    def describe_subnets(self, SubnetIds=None, Filters=None):
+        if SubnetIds:
+            return {"Subnets": [{"SubnetId": s, "AvailabilityZoneId": self.subnets[s]} for s in SubnetIds]}
+        az = next(f["Values"][0] for f in Filters if f["Name"] == "availability-zone-id")
+        return {"Subnets": [{"SubnetId": s} for s, z in self.subnets.items() if z == az and s.startswith("def-")]}
+
+
+def test_up_maps_each_placement_to_a_subnet_in_its_az(tmp_path):
+    pytest.importorskip("boto3")
+    oc = _oneclick()
+    e = oc.Env.__new__(oc.Env)
+    e.region = "us-west-2"
+    e.a = type("A", (), {"spec": "campaigns/p0-sm-v1.yaml", "az_id": "usw2-az2", "placement_subnet": []})()
+    az = {"usw2-az1": "us-west-2b", "usw2-az2": "us-west-2a"}
+    ec2 = _Ec2({"ctl": "usw2-az2", "def-b": "usw2-az1", "p-b": "usw2-az1", "p-a": "usw2-az2"})
+    assert e.placement_subnets(ec2, az, "ctl") == {"usw2-az2": "ctl", "usw2-az1": "def-b"}
+    e.a.placement_subnet = ["usw2-az1=p-b", "usw2-az2=p-a"]
+    assert e.placement_subnets(ec2, az, "ctl") == {"usw2-az2": "p-a", "usw2-az1": "p-b"}
+    e.a.placement_subnet = ["usw2-az1=p-a"]
+    with pytest.raises(SystemExit, match="is in usw2-az2, not usw2-az1"):
+        e.placement_subnets(ec2, az, "ctl")
+    e.a.placement_subnet = ["usw2-az4=p-a"]
+    with pytest.raises(SystemExit, match="does not place"):
+        e.placement_subnets(ec2, az, "ctl")

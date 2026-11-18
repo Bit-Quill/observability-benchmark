@@ -82,7 +82,42 @@ def load_spec(path: str) -> Spec:
             if d not in ids and not (d in j.loader_from and d in frozen):
                 raise ValueError("job %s depends on unknown job %s" % (j.id, d))
     _acyclic(jobs)
+    placement_of(doc)                 # validates `placements`
     return Spec(path=path, hash=hashlib.sha256(raw).hexdigest(), doc=doc, jobs=jobs)
+
+
+def spec_stack_names(doc: dict) -> set:
+    """Every logical stack the spec deploys: each stack job's `stack`, and a quick job's own `params.stacks`."""
+    names = set()
+    for j in doc.get("jobs") or []:
+        if j.get("kind") in STACK_KINDS:
+            names.add(j["stack"])
+        p = j.get("params") or {}
+        if j.get("kind") == "quick" and p.get("deploy"):
+            names.update(p.get("stacks") or [])
+    return names
+
+
+def placement_of(doc: dict) -> dict:
+    """D-115: `placements` maps an AZ ID to the logical stacks deployed there ({usw2-az2: [A1, A2], usw2-az1: [B1]});
+    each AZ ID gets a subnet of its own in the bindings (accounts.<key>.subnets). Returns stack -> AZ ID, empty when
+    the spec has no `placements` (every stack in `pins.az_id`). With `placements`, every stack the spec deploys must be
+    named exactly once."""
+    pl = doc.get("placements")
+    if not pl:
+        return {}
+    if not isinstance(pl, dict):
+        raise ValueError("placements: a map of AZ ID to a list of logical stacks")
+    out = {}
+    for az, stacks in pl.items():
+        for st in _as_list(stacks):
+            if st in out:
+                raise ValueError("placements: stack %s is placed in %s and %s" % (st, out[st], az))
+            out[st] = az
+    missing = sorted(spec_stack_names(doc) - set(out))
+    if missing:
+        raise ValueError("placements: stacks without a placement: %s" % ", ".join(missing))
+    return out
 
 
 def _acyclic(jobs):

@@ -117,6 +117,22 @@ Control under the campaign. Every report says "QUICK MODE: functional check, not
 results. When the job shows `done` (its stacks are torn down and verified), run `./deploy/down.sh --profile P
 --campaign-id <id>`.
 
+**P0 campaign in two placements (D-115).** `campaigns/p0-sm-v1.yaml` runs the P0 tests (plans/p0-S.yaml,
+plans/p0-M.yaml) three rounds per tier on `headline-v2` stacks, one stack at a time in each of two AZ IDs. Create one
+network per placement, then pass both subnets to `up`; `campaigns/p0-quick.yaml` checks both placements first:
+
+```
+./deploy/placement-net.sh up --profile P --name <id>a --az-id usw2-az2 --cidr 10.81.0.0/16   # PLACEMENT_SUBNET=usw2-az2=<subnet>
+./deploy/placement-net.sh up --profile P --name <id>b --az-id usw2-az1 --cidr 10.82.0.0/16
+./deploy/up.sh --profile P --campaign-id <id> --spec campaigns/p0-sm-v1.yaml --ssh-cidr <your /32> \
+    --dataset-root s3://<bucket>/ --subnet <usw2-az2 subnet> \
+    --placement-subnet usw2-az2=<subnet> --placement-subnet usw2-az1=<subnet>
+```
+
+After `down`, `./deploy/placement-net.sh down --profile P --name <id>a` (and `b`) removes the networks; it refuses
+while an instance or a domain still uses the VPC. A long-lived dataset bucket for `--dataset-root` comes from
+`./deploy/datasets-bucket.sh --profile P` (kept when its stack is deleted), filled with `tools/regen/build-datasets.sh`.
+
 **Full campaign.** `--spec campaigns/headline-v1.yaml`. The sweep jobs freeze the loader setting (TC-ING-01) first;
 the round jobs deploy, check and prepare their stacks meanwhile and start once the setting is frozen. The full
 scope (`plans/headline-T0.yaml` with the throughput post-plan `plans/throughput.yaml`) takes about 20 h per round.
