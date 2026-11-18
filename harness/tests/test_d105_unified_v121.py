@@ -13,7 +13,7 @@ def cat():
 
 def test_ids_run_q1_to_q43_with_levels_in_order(cat):
     ids = cat.ids()
-    assert ids == ["Q%d" % i for i in range(1, 44)]
+    assert ids == ["Q%d" % n for n in range(1, 33)] + ["Q44"] + ["Q%d" % n for n in range(33, 44)]   # D-127: Q44 is level 6
     levels = [cat.get(q).level for q in ids]
     assert levels == sorted(levels)
 

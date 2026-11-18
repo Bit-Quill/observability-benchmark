@@ -15,6 +15,10 @@ down: engine stopped -> every stack the engine deployed torn down and verified -
       entry removed (deploy/mc-hub.sh detach), or a per-deployment Mission Control stack deleted -> controller, base
       stack removed -> verify-empty: every resource named for the campaign must answer not-found. The hub itself is
       never deleted here.
+dataset-check: read-only, creates nothing: the spec's pins are built (no `unbuilt`), and every dataset it copies (each
+      tier, pre-built set and sample) is complete at --dataset-root: its manifest's SHA-256 equals the pin, a ready
+      marker is there, and every manifest file exists with its manifest size (obench.campaign.dscopy.verify). `up` runs
+      the same check before it creates anything.
 Both are idempotent: a rerun continues from what exists.
 """
 from __future__ import annotations
@@ -204,6 +208,32 @@ def unbuilt_pins(ds) -> list:
             if not PIN_RX.match(str(d.get("manifest_sha256", ""))):
                 out.append("dataset.%s.%s" % (kind, name))
     return out
+
+
+def dataset_entries(ds) -> list:
+    """(name, prefix under the dataset root, pin) of every dataset `up` copies: the tiers, the pre-built sets and the
+    samples (a sample is read from its `source` when it has one)."""
+    out = [(t, pfx, tier_pin(ds, t)) for t, pfx in (ds.get("tiers") or {}).items()]
+    out += [("prebuilt %s" % t, pb["prefix"], pb.get("manifest_sha256", "")) for t, pb in (ds.get("prebuilt") or {}).items()]
+    out += [("sample %s" % n, d.get("source") or d["prefix"], d.get("manifest_sha256", ""))
+            for n, d in (ds.get("samples") or {}).items()]
+    return out
+
+
+def dataset_check(spec_path, root, s3=None, region="us-west-2", profile=None) -> dict:
+    """The dataset preflight of a spec, read-only (see the module docstring)."""
+    from obench.campaign import dscopy
+    ds = yaml.safe_load(open(ROOT / spec_path))["dataset"]
+    rep = {"spec": str(spec_path), "dataset_root": root, "unbuilt": unbuilt_pins(ds), "datasets": []}
+    if not rep["unbuilt"]:
+        s3 = s3 or boto3.Session(profile_name=profile, region_name=region).client("s3")
+        for name, pfx, pin in dataset_entries(ds):
+            src = "%s/%s/" % (root.rstrip("/"), pfx.strip("/"))
+            v = dscopy.verify(src, pin or None, s3=s3)
+            v["name"] = name
+            rep["datasets"].append(v)
+    rep["ok"] = not rep["unbuilt"] and all(v["ok"] for v in rep["datasets"])
+    return rep
 
 
 class Env:
@@ -455,6 +485,12 @@ class Env:
         if unbuilt:
             raise SystemExit("%s: %s not built yet: run tools/regen/build-datasets.sh, commit samples/v4/ and paste the "
                              "printed pins (D-123)" % (self.a.spec, ", ".join(unbuilt)))
+        chk = dataset_check(self.a.spec, self.a.dataset_root, s3=self.sess.client("s3"))
+        if not chk["ok"]:
+            raise SystemExit("%s: dataset preflight failed at %s: %s" % (self.a.spec, self.a.dataset_root, "; ".join(
+                "%s: %s" % (v["name"], ", ".join(v["problems"])) for v in chk["datasets"] if not v["ok"])))
+        log("dataset preflight: %s" % ", ".join("%s %s... (%d files)" % (v["name"], v["manifest_sha256"][:12],
+                                                                         v["files"]) for v in chk["datasets"]))
         cidrs = []
         for c in self.a.ssh_cidr:
             n = ipaddress.ip_network(c, strict=True)
@@ -886,8 +922,8 @@ class Env:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="oneclick")
-    ap.add_argument("cmd", choices=("up", "down", "verify-empty", "account-add"))
-    ap.add_argument("--campaign-id", required=True)
+    ap.add_argument("cmd", choices=("up", "down", "verify-empty", "account-add", "dataset-check"))
+    ap.add_argument("--campaign-id")
     ap.add_argument("--spec", default="campaigns/smoke-v1.yaml", help="campaign spec, relative to the repository")
     ap.add_argument("--profile")
     ap.add_argument("--region", default="us-west-2")
@@ -912,6 +948,14 @@ def main(argv=None) -> int:
     ap.add_argument("--account-profile", action="append", default=[],
                     help="KEY=PROFILE of an extra account (account-add: the one to add; down: every added one)")
     a = ap.parse_args(argv)
+    if a.cmd == "dataset-check":
+        if not a.dataset_root:
+            raise SystemExit("--dataset-root is required")
+        rep = dataset_check(a.spec, a.dataset_root, region=a.region, profile=a.profile)
+        print(json.dumps(rep, indent=1))
+        return 0 if rep["ok"] else 3
+    if not a.campaign_id:
+        raise SystemExit("--campaign-id is required")
     if a.campaign_id == "hub" or a.campaign_id.startswith("mc-hub"):
         raise SystemExit("--campaign-id %s is reserved for the Mission Control hub" % a.campaign_id)
     if a.cmd == "up" and a.mc == "hub" and not HUB_DEPLOYMENT.match(a.campaign_id):

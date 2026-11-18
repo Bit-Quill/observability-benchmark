@@ -117,13 +117,21 @@ Control under the campaign. Every report says "QUICK MODE: functional check, not
 results. When the job shows `done` (its stacks are torn down and verified), run `./deploy/down.sh --profile P
 --campaign-id <id>`.
 
-**P0 campaign in two placements (D-115, D-126, D-127).** `campaigns/p0-xs-v2.yaml` (tier XS, 10M rows per signal),
+**P0 campaign in two placements (D-115, D-126, D-129).** `campaigns/p0-xs-v2.yaml` (tier XS, 10M rows per signal),
 `campaigns/p0-s-v2.yaml` (tier S, 100M) and `campaigns/p0-m-v2.yaml` (tier M, 1B) each run the P0 tests three rounds on `headline-v2` stacks in two AZ IDs,
 then the ClickStack addendum (D-124) on each round's kept stack. They share nothing: launch either alone, each under
-its own campaign id, and each builds its own merged report. The XS and S specs need their tier built first (D-123:
-`tools/regen/build-datasets.sh --tiers XS` or `--tiers S`, then its printed pin pasted into the spec); the M spec reuses the existing tier M
-data. Create one network per placement, then pass both subnets to `up`; `campaigns/p0-quick.yaml` checks both
-placements first:
+its own campaign id, and each builds its own merged report. All three pin built data: tiers XS (10M) and S (100M)
+were built with `tools/regen/build-datasets.sh --tiers XS` and `--tiers S` and their reference files are in
+`samples/v4/` (D-128, D-129); the M spec reuses the existing tier M data. Before `up`, the read-only dataset preflight confirms the spec's data is complete in the bucket
+(`up` runs the same check before it creates anything):
+
+```
+python3 deploy/oneclick.py dataset-check --profile P --spec campaigns/p0-s-v2.yaml --dataset-root s3://<bucket>/
+```
+
+It prints, per tier, pre-built set and sample, the manifest SHA-256, the ready markers, the file count and any problem,
+and exits 0 only when every one matches the spec's pin and every manifest file is there with its size. Create one
+network per placement, then pass both subnets to `up`; `campaigns/p0-quick.yaml` checks both placements first:
 
 ```
 ./deploy/placement-net.sh up --profile P --name <id>a --az-id usw2-az2 --cidr 10.81.0.0/16   # PLACEMENT_SUBNET=usw2-az2=<subnet>
