@@ -117,11 +117,11 @@ Control under the campaign. Every report says "QUICK MODE: functional check, not
 results. When the job shows `done` (its stacks are torn down and verified), run `./deploy/down.sh --profile P
 --campaign-id <id>`.
 
-**P0 campaign in two placements (D-115, D-126).** `campaigns/p0-s-v2.yaml` (tier S, 100M rows per signal) and
-`campaigns/p0-m-v2.yaml` (tier M, 1B) each run the P0 tests three rounds on `headline-v2` stacks in two AZ IDs,
+**P0 campaign in two placements (D-115, D-126, D-127).** `campaigns/p0-xs-v2.yaml` (tier XS, 10M rows per signal),
+`campaigns/p0-s-v2.yaml` (tier S, 100M) and `campaigns/p0-m-v2.yaml` (tier M, 1B) each run the P0 tests three rounds on `headline-v2` stacks in two AZ IDs,
 then the ClickStack addendum (D-124) on each round's kept stack. They share nothing: launch either alone, each under
-its own campaign id, and each builds its own merged report. The S spec needs tier S built first (D-123:
-`tools/regen/build-datasets.sh`, then its printed pin pasted into the spec); the M spec reuses the existing tier M
+its own campaign id, and each builds its own merged report. The XS and S specs need their tier built first (D-123:
+`tools/regen/build-datasets.sh --tiers XS` or `--tiers S`, then its printed pin pasted into the spec); the M spec reuses the existing tier M
 data. Create one network per placement, then pass both subnets to `up`; `campaigns/p0-quick.yaml` checks both
 placements first:
 
