@@ -120,3 +120,78 @@ def test_an_attempt_without_its_unit_end_event_is_not_finished(tmp_path):
 def _events(rd):
     from obench.rundir import read_jsonl
     return read_jsonl(rd.p("events.jsonl"))
+
+
+def test_a_kept_load_unit_whose_settle_watch_died_records_why(tmp_path):
+    """TC-ING-01: the resume keeps a unit whose settle watch died with the conductor and records why its time to
+    settled is missing."""
+    from obench.report.campaign_tests import _timing
+    from obench.rundir import read_json
+    runs = str(tmp_path)
+    _run(runs, "k5")
+    rd = RunDir(runs, "k5")
+    _killed_in_first_step(rd)
+    rp = rd.p(CH, "a1", "result.json")
+    res = dict(read_json(rp), settle_watch="started",
+               targets={"logs": {"rows": 10, "last_ack_wall": 1.0}, "traces": {"rows": 5, "last_ack_wall": 1.0}})
+    write_json(rp, res)
+    _run(runs, "k5", resume=True)
+    assert _rec(rd.state(), OS)["resumed_from_attempts"] == [CH]
+    got = read_json(rp)
+    assert got["settle_watch"] == "lost"
+    for t in ("logs", "traces"):
+        assert got["targets"][t]["time_to_settled_s"] is None and got["targets"][t]["settled_note"] == \
+            conductor.LOST_SETTLE
+        assert _timing(got["targets"][t], "time_to_settled_s", "settled_note") == \
+            "not measured: the conductor was killed before the settle watch ended"
+
+
+def test_a_rerun_that_closes_the_step_records_the_lost_settle_watch(tmp_path):
+    """The rerun path of D-112: a step closed by `obench rerun` never reaches the resume's check."""
+    from obench.rundir import read_json
+    runs = str(tmp_path)
+    _run(runs, "k7")
+    rd = RunDir(runs, "k7")
+    _killed_in_first_step(rd)
+    rp = rd.p(CH, "a1", "result.json")
+    write_json(rp, dict(read_json(rp), settle_watch="started", targets={"logs": {"rows": 10, "last_ack_wall": 1.0}}))
+    conductor.rerun(runs, "k7", OS, env=fake.fake_env(), reason="conductor killed")
+    assert _rec(rd.state(), OS)["status"] == "done"
+    got = read_json(rp)
+    assert got["settle_watch"] == "lost" and got["targets"]["logs"]["settled_note"] == conductor.LOST_SETTLE
+
+
+def test_a_settle_watch_that_ended_is_left_alone(tmp_path):
+    rd = RunDir(str(tmp_path), "k6")
+    os.makedirs(rd.path)
+    for u, watch, settle in (("u-ended", "ended", True), ("u-wrote", "started", True), ("u-none", None, False)):
+        ad = rd.new_attempt(u, {"test": "TC-ING-01"})
+        res = {"targets": {"logs": {"time_to_settled_s": 12.5} if settle else {"rows": 1}}}
+        if watch:
+            res["settle_watch"] = watch
+        write_json(os.path.join(ad, "result.json"), res)
+        if settle:
+            write_json(os.path.join(ad, "settle.json"), {"targets": {}})
+    assert conductor.note_lost_settle(rd, ["u-ended", "u-wrote", "u-none", "u-missing"]) == []
+
+
+def test_the_settle_watch_marks_its_start_and_its_end(tmp_path, monkeypatch):
+    import threading
+    from obench.drivers import ingest
+    from obench.rundir import read_json
+    go = threading.Event()
+
+    def watch(reader, targets, t_ack, max_s):
+        go.wait(10)
+        return {t: {"settled": True, "time_to_settled_s": 3.0} for t in targets}
+    monkeypatch.setattr(ingest, "watch_settled", watch)
+    monkeypatch.setattr(ingest, "settle_reader", lambda env, system: None)
+    ad = str(tmp_path)
+    result = {"targets": {"logs": {"rows": 1, "last_ack_wall": 1.0}}}
+    write_json(os.path.join(ad, "result.json"), result)
+    th = ingest.start_settle_watch({"kind": "aws"}, "os", ad, result)
+    assert read_json(os.path.join(ad, "result.json"))["settle_watch"] == "started"     # what a killed run leaves
+    go.set()
+    th.join(10)
+    got = read_json(os.path.join(ad, "result.json"))
+    assert got["settle_watch"] == "ended" and got["targets"]["logs"]["time_to_settled_s"] == 3.0
