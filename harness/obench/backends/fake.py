@@ -168,8 +168,8 @@ def _n_of(q, size_limit):
     return int(size_limit) if isinstance(n, str) else int(n)
 
 
-def answer(q, system, purpose, lk, os_size_limit=10000):
-    """(columns, rows) for one execution of q."""
+def answer(q, system, purpose, lk, os_size_limit=10000, text=None):
+    """(columns, rows) for one execution of q (text: the rendered query, for a sample row's window)."""
     rule, keys, metrics, count = _shape(q)
     eq = q.equivalence or {}
     r = _rng(q.id, lk)
@@ -224,6 +224,13 @@ def answer(q, system, purpose, lk, os_size_limit=10000):
         rows.append(row)
     if rule in ("topn_ties",):
         rows.sort(key=lambda x: -x[-1])
+        extra = [c for c in eq.get("columns") or [] if c not in cols]
+        if extra:      # a top-N with one sample row per group (Q40): the row's fields, its time the window start
+            m = re.search(r"'(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d+)?)Z?'", text or "")
+            t0 = m.group(1) if m else "2026-01-07 23:00:00"
+            cols = cols + extra
+            rows = [x + [t0 if c == eq.get("sample_time") else "%s-%03d" % (c.split(".")[-1], g)
+                         for c in extra] for g, x in enumerate(rows)]
     elif rule == "topn_by_approx_metric":
         rows.sort(key=lambda x: -x[1])
     return cols, rows
@@ -311,7 +318,7 @@ class FakeBackend:
     def _answer(self, qid, purpose, lk, text):
         cat = _catalog(self.env)
         if qid == "FRS-MARKER":
-            m = re.search(r"'(obm[0-9a-z_]+)'", text)
+            m = re.search(r"'([0-9a-f]{32})'", text)
             vis = _state(self.env)["markers"].get(self.system, {}).get(m.group(1) if m else "")
             return ["n"], [[1 if vis is not None and self.clock.wall_s() >= vis else 0]]
         q = cat.queries.get(qid)
@@ -331,7 +338,7 @@ class FakeBackend:
             cols = _fetch_cols(q)
             ids = set(int(x) for x in re.findall(r"\b\d{1,15}\b", text.rsplit(" IN ", 1)[-1]))
             return cols, [[x[c] for c in cols] for x in uni if x["row_id"] in ids or x["@timestamp"] in ids]
-        cols, rows = answer(q, self.system, purpose, lk, size_limit)
+        cols, rows = answer(q, self.system, purpose, lk, size_limit, text=text)
         if "%s@%s" % (qid, self.system) in (self.cfg.get("mismatch") or []) and purpose != "ref":
             cols, rows = _perturb(cols, rows)
         return cols, rows
@@ -505,9 +512,13 @@ class FakeStream:
         self.rows_per_s, self.t0 = rows_per_s, self.clock.now_ns()
 
     def marker(self, target, marker_id, ts_iso=None):
+        """-> the marker's trace id (32 hex digits, as the real stream returns)."""
+        import hashlib
+        tid = hashlib.md5(("%s|%s" % (self.system, marker_id)).encode()).hexdigest()
         lag = _rng("lag", self.system, marker_id).uniform(10.0, 15.0) if self.system == "os" else \
             _rng("lag", self.system, marker_id).uniform(0.3, 2.5)
-        _state(self.env)["markers"].setdefault(self.system, {})[marker_id] = self.clock.wall_s() + lag
+        _state(self.env)["markers"].setdefault(self.system, {})[tid] = self.clock.wall_s() + lag
+        return tid
 
     def stop(self):
         secs = (self.clock.now_ns() - self.t0) / 1e9 if self.t0 else 0.0

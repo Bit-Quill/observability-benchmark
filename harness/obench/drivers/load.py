@@ -707,7 +707,7 @@ def run_sweep(ctx) -> dict:
 
 def _lower_of(ctx, test_id, key_fn, what):
     vals = {}
-    for s in ("os", "ch"):
+    for s in ("os", "ch", "cs"):
         r = ctx.result_of(test_id, s)
         v = key_fn(r) if r else None
         if v:
@@ -756,6 +756,9 @@ def _stream(ctx):
 def _stream_failure(ist: dict, rate: float) -> str | None:
     if ist.get("error"):
         return "ingest stream failed: " + ist["error"]
+    if ist.get("visible_match") is False:       # D-142: the server holds other rows than the stream wrote
+        return "ingest stream: %s rows written, %s counted on the server under its trace ids" % (
+            ist.get("written_rows"), ist.get("visible_rows"))
     if rate > 0 and ist.get("seconds", 0) > 5 and not ist.get("rows") and not ist.get("simulated"):
         return "ingest stream wrote no rows (%s batches, %s errors)" % (ist.get("batches"), ist.get("errors"))
     return None
@@ -832,8 +835,8 @@ def run_freshness(ctx) -> dict:
             due = int((now - t0) / 1e9 * per_s) + 1
             if (now - t0) / 1e9 < dur:
                 while k < due:
-                    mid = "%s%s%05d" % (tag, ctx.system, k)
-                    stream.marker("logs", mid, None)
+                    label = "%s%s%05d" % (tag, ctx.system, k)
+                    mid = stream.marker("logs", label, None) or label      # D-142: the marker row's trace id
                     pending[mid] = clock.wall_s()
                     k += 1
             elif not pending:
