@@ -347,9 +347,9 @@ def appendix_a(rows, params):
             "OS-OPT field (listed in the index body, or one row per dynamic template) beside the ClickStack column or",
             "map key that holds the same value (`harness/obench/report/targetmap.py`), then the ClickStack columns no",
             "OS-OPT field corresponds to.", "",
-            "Not every captured key is stored: the logs drop the captured key `context`, a JSON string whose one value",
-            "is also captured as `context.total`, because OpenSearch cannot map `attributes.context` beside the object",
-            "`attributes.context.total` (D-142). The generator's session id is not loaded as a field (D-154), but it",
+            "Every captured key is stored as it is: on OS-OPT each attribute map is a `disable_objects` object, so a",
+            "dotted key is one flat field and `context` is held beside `context.total`, `upstream_cluster` beside",
+            "`upstream_cluster.name` (D-163). The generator's session id is not loaded as a field (D-154), but it",
             "appears in the `uri` of the generated access lines (`?session_id=...`) on both systems.", ""]
     from obench import chschema
     from obench.report import targetmap

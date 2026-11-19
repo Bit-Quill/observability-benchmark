@@ -109,7 +109,7 @@ def _ch_of_attr(f: str, signal: str, system: str, chc: dict) -> tuple:
     for pre, col in SPAN_MAPS.items():
         if f.startswith(pre):
             k = f[len(pre):]
-            return "%s['%s']" % (col, k.replace("@", ".")), ("key stored with @ for each ." if "@" in k else "")
+            return "%s['%s']" % (col, k), ""
     return None, ""
 
 
@@ -145,17 +145,17 @@ def pairs(signal: str, system: str = "ch", fields: dict | None = None) -> list:
 
 DIFFERENCES = (
     '<ul class="note">'
-    '<li><b>Attributes.</b> On OS-OPT each attribute map is an object whose dynamic templates map every key the data '
-    'sends to one <code>keyword</code> field (<code>resource.attributes.&lt;key&gt;</code>, '
-    '<code>attributes.&lt;key&gt;</code>, <code>span_attributes.&lt;key&gt;</code>); only keys of another type '
-    '(21 numeric or boolean log keys) are listed in the index body. Both ClickHouse schemas keep the attributes in '
+    '<li><b>Attributes.</b> On OS-OPT each attribute map is a <code>disable_objects</code> object whose dynamic '
+    'templates map every key the data sends, as captured, to one flat <code>keyword</code> field '
+    '(<code>resource.attributes.&lt;key&gt;</code>, <code>attributes.&lt;key&gt;</code>, '
+    '<code>span_attributes.&lt;key&gt;</code>; a dotted key stays one field, so <code>upstream_cluster</code> and '
+    '<code>upstream_cluster.name</code>, or <code>context</code> and <code>context.total</code>, are both held); '
+    'only keys of another type (21 numeric or boolean log keys) are listed in the index body. PPL reads a key as '
+    '<code>map.`key`</code>. Both ClickHouse schemas keep the attributes in '
     '<code>Map</code> columns and the queries read <code>Map[\'key\']</code>; pod and namespace are read from each '
     'schema\'s materialized columns. A value that does not convert to its listed type is not written to OS-OPT and '
     'is counted in the load record.</li>'
-    '<li><b>Span attribute keys.</b> On OS-OPT every <code>.</code> of a spans attribute key is stored as '
-    '<code>@</code> (<code>span_attributes.http@route</code>), the default of OpenSearch\'s own trace ingestion: '
-    'under object mapping a key that is also the dotted prefix of another key cannot be held. The service version '
-    'and the HTTP route are read from the maps on every system; only <code>service_name</code> is a top-level copy '
+    '<li><b>Span fields.</b> The service version and the HTTP route are read from the maps on every system; only <code>service_name</code> is a top-level copy '
     '(the index sort). The span events are a <code>nested</code> field on OS-OPT and the <code>Events.*</code> '
     'arrays on ClickHouse.</li>'
     '<li><b>OpenSearch 3.7.</b> The index bodies leave out four settings of the reference definitions, which were '
