@@ -2,8 +2,12 @@
 """Where each schema keeps each value: the OS-OPT target indices beside the two ClickHouse schemas (obench.chschema),
 generated from the schema files and the loaders' placement, for the reports' schema sections.
 
-pairs(signal, system) -> [(OS-OPT field, OS-OPT type, ClickHouse column or map key, ClickHouse type, note)], one row
-per OS-OPT field, then one row per ClickHouse column that no OS-OPT field corresponds to.
+pairs(signal, system, fields) -> [(OS-OPT field, OS-OPT type, ClickHouse column or map key, ClickHouse type, note)],
+one row per OS-OPT field, then one row per ClickHouse column that no OS-OPT field corresponds to. The OS-OPT fields
+are the schema file's listed fields plus its dynamic templates (obench.osmapping): without `fields`, one row per
+template (`resource.attributes.*`: every key the data sends becomes one keyword field); with `fields`, the field list
+the post-load mapping check (G-22) recorded, one row per field. A spans map key is stored with `@` for each `.`
+(obench.loaders.osdocs); its ClickHouse map key has the dots back.
 """
 from __future__ import annotations
 
@@ -31,9 +35,10 @@ SPAN_FIELDS = {"timestamp": "Timestamp", "duration_ns": "Duration", "trace_id": 
                "status_message": "StatusMessage", "scope_name": "ScopeName", "scope_version": "ScopeVersion",
                "resource_attributes": "ResourceAttributes", "span_attributes": "SpanAttributes",
                "events": "Events.Timestamp, Events.Name, Events.Attributes",
-               "service_version": "ResourceAttributes['service.version']",
-               "http_route": "SpanAttributes['http.route']", "session_id": "SpanAttributes['obench.session_id']",
+               "events.time": "Events.Timestamp", "events.name": "Events.Name",
                "end_timestamp": "(none): ClickHouse stores the start and Duration"}
+SPAN_MAPS = {"resource_attributes.": "ResourceAttributes", "span_attributes.": "SpanAttributes",
+             "events.attributes.": "Events.Attributes"}
 MAT = {"ch": "__otel_materialized_", "cs": "__hdx_materialized_"}
 
 
@@ -50,36 +55,79 @@ def ch_columns(system: str, signal: str) -> list:
     return _ch_table(chschema.local_ddl(system, "db", signal))[0]
 
 
-def pairs(signal: str, system: str = "ch") -> list:
-    props = _mapping(signal)["mappings"]["properties"]
+def os_fields(signal: str, fields: dict | None = None) -> list:
+    """[(field, type, note)] of the OS-OPT index: the recorded post-load fields when given, else the schema file's
+    listed fields and one row per dynamic template."""
+    from .. import osmapping
+    b = _mapping(signal)
+    listed = osmapping.leaves(b["mappings"]["properties"])
+    if fields:
+        return [(f, t, "" if f in listed else "dynamic template") for f, t in sorted(fields.items())]
+    out = [(f, t, "") for f, t in listed.items()]
+    for name, pm, _mt, typ in osmapping.templates(b):
+        out.append((pm, "%s (dynamic template %s)" % (typ, name), "one %s field per key the data sends" % typ))
+    return out
+
+
+def recorded_fields(run_path: str) -> dict:
+    """{signal: {field: type}} from the mapping check (G-22) of a run's OS-OPT load unit; {} when it has none."""
+    import glob
+    out = {}
+    for d in sorted(glob.glob(os.path.join(run_path, "*-TC-ING-01-os"))):
+        atts = sorted(glob.glob(os.path.join(d, "a*")), key=lambda p: int(re.sub(r"\D", "", os.path.basename(p)) or 0))
+        for a in reversed(atts):
+            try:
+                with open(os.path.join(a, "mapping-check.json"), encoding="utf-8") as fh:
+                    mc = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            for rec in (mc.get("indices") or {}).values():
+                if rec.get("target") and rec.get("fields"):
+                    out.setdefault(rec["target"], rec["fields"])
+            break
+        if out:
+            break
+    return out
+
+
+def _ch_of_attr(f: str, signal: str, system: str, chc: dict) -> tuple:
+    """(ClickHouse column or map key, note) of an attribute field or template path of the OS-OPT index."""
+    if signal == "logs":
+        if f.startswith("resource.attributes."):
+            k = f[len("resource.attributes."):]
+            mat = "%s%s" % (MAT[system], k)
+            if mat in chc:
+                return mat, "also in ResourceAttributes['%s']" % k
+            return "ResourceAttributes['%s']" % k, ""
+        if f.startswith("attributes."):
+            k = f[len("attributes."):]
+            note = "also in __hdx_materialized_session.id" if system == "cs" and k == "session.id" else ""
+            return "LogAttributes['%s']" % k, note
+        return None, ""
+    for pre, col in SPAN_MAPS.items():
+        if f.startswith(pre):
+            k = f[len(pre):]
+            return "%s['%s']" % (col, k.replace("@", ".")), ("key stored with @ for each ." if "@" in k else "")
+    return None, ""
+
+
+def pairs(signal: str, system: str = "ch", fields: dict | None = None) -> list:
     chc = dict(ch_columns(system, signal))
     used, rows = set(), []
-    for f, v in props.items():
-        typ = v.get("type", "object")
-        note = ""
+    for f, typ, tnote in os_fields(signal, fields):
+        note = tnote
+        if signal == "logs" and f in LOG_FIELDS:
+            ch = LOG_FIELDS[f]
+        elif signal == "spans" and f in SPAN_FIELDS:
+            ch = SPAN_FIELDS[f]
+        else:
+            ch, n2 = _ch_of_attr(f, signal, system, chc)
+            ch = ch or "(none)"
+            note = "; ".join(x for x in (note, n2) if x)
         if signal == "logs":
-            if f in LOG_FIELDS:
-                ch = LOG_FIELDS[f]
-            elif f.startswith("resource.attributes."):
-                k = f[len("resource.attributes."):]
-                mat = "%s%s" % (MAT[system], k)
-                ch = mat if mat in chc else "ResourceAttributes['%s']" % k
-                if mat in chc:
-                    note = "also in ResourceAttributes['%s']" % k
-            elif f.startswith("attributes."):
-                k = f[len("attributes."):]
-                ch = "LogAttributes['%s']" % k
-                if system == "cs" and k == "session.id":
-                    note = "also in __hdx_materialized_session.id"
-            else:
-                ch = "(none)"
             if f in LOG_NOT_LOADED:
                 note = LOG_NOT_LOADED[f]
             note = LOG_NOTES.get(f, note)
-        else:
-            ch = SPAN_FIELDS.get(f, "(none)")
-            if f == "events":
-                typ = "nested (time, name, attributes)"
         base = re.sub(r"\[.*$", "", ch)
         used.update(x.strip() for x in base.split(","))
         rows.append((f, typ, ch, chc.get(base, ""), note))
@@ -93,15 +141,19 @@ def pairs(signal: str, system: str = "ch") -> list:
 
 DIFFERENCES = (
     '<ul class="note">'
-    '<li><b>Attributes.</b> The OS-OPT logs index has one typed field per attribute key '
-    '(<code>resource.attributes.&lt;key&gt;</code>, <code>attributes.&lt;key&gt;</code>), while both ClickHouse '
-    'schemas keep the attributes in <code>Map</code> columns and the queries read <code>Map[\'key\']</code>; '
-    'pod and namespace are read from each schema\'s materialized columns. A key the strict mapping does not have '
-    'is not written to OS-OPT and is counted in the load record.</li>'
-    '<li><b>Span fields.</b> The OS-OPT spans index has fields of its own for the HTTP route, the service version '
-    'and the session id; ClickHouse reads them from <code>SpanAttributes</code> and <code>ResourceAttributes</code>. '
-    'The span events are a <code>nested</code> field on OS-OPT and the <code>Events.*</code> arrays on ClickHouse.'
-    '</li>'
+    '<li><b>Attributes.</b> On OS-OPT each attribute map is an object whose dynamic templates map every key the data '
+    'sends to one <code>keyword</code> field (<code>resource.attributes.&lt;key&gt;</code>, '
+    '<code>attributes.&lt;key&gt;</code>, <code>span_attributes.&lt;key&gt;</code>); only keys of another type '
+    '(21 numeric or boolean log keys) are listed in the index body. Both ClickHouse schemas keep the attributes in '
+    '<code>Map</code> columns and the queries read <code>Map[\'key\']</code>; pod and namespace are read from each '
+    'schema\'s materialized columns. A value that does not convert to its listed type is not written to OS-OPT and '
+    'is counted in the load record.</li>'
+    '<li><b>Span attribute keys.</b> On OS-OPT every <code>.</code> of a spans attribute key is stored as '
+    '<code>@</code> (<code>span_attributes.http@route</code>), the default of OpenSearch\'s own trace ingestion: '
+    'under object mapping a key that is also the dotted prefix of another key cannot be held. The service version '
+    'and the HTTP route are read from the maps on every system; only <code>service_name</code> is a top-level copy '
+    '(the index sort). The span events are a <code>nested</code> field on OS-OPT and the <code>Events.*</code> '
+    'arrays on ClickHouse.</li>'
     '<li><b>OpenSearch 3.7.</b> The index bodies leave out four settings of the reference definitions, which were '
     'written for 3.9: <code>index.composite.sorted_set_doc_values.enabled</code>, '
     '<code>index.composite.flat_object_array_values</code> and <code>index.parquet.sparse_leaf</code> (unknown on '
