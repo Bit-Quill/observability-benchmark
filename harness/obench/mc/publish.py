@@ -109,7 +109,7 @@ def _in_hash(txt: str, m) -> bool:
 
 
 CLOUD_ACCOUNT_KEY = DENY[0]
-_QUOTE = re.compile(r"^(?:&quot;|&#x27;|[\"'`])")
+_QUOTE = re.compile(r"^\\*(?:&quot;|&#x27;|[\"'`])")    # a closing quote, also JSON-escaped inside a string
 
 
 def _field_name(txt: str, m) -> bool:

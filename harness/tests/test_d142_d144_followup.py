@@ -4,6 +4,7 @@ live DDL diff against SHOW CREATE TABLE and the two reports."""
 import json
 import os
 import re
+import sys
 from collections import Counter
 from pathlib import Path
 
@@ -386,3 +387,28 @@ def test_docs_name_no_retired_layout_as_current():
         assert "identity check (G-03)" not in s and "RowId UInt64" not in s, p
     assert "os-bulk-v2" in (REPO / "docs" / "operations.md").read_text()
     assert os.path.exists(REPO / "harness" / "obench" / "loaders" / "ch_ndjson.py")
+
+
+# ------------------------------------------------------------------------------------- publish denylist (D-142 key)
+def test_the_cloud_account_key_as_a_schema_name_is_published_and_a_value_is_not():
+    from obench.mc import publish as P
+    mapping = {"resource.attributes.cloud.account.id": {"type": "keyword"}}
+    assert P.denied(json.dumps(mapping)) == []
+    assert P.denied(json.dumps({"explain": json.dumps(mapping, indent=1)})) == []        # escaped inside a string
+    assert P.denied("<td><code>resource.attributes.cloud.account.id</code></td>") == []
+    assert P.denied(json.dumps({"resource.attributes.cloud.account.id": "x"}))
+    assert P.denied(json.dumps({"explain": json.dumps({"resource.attributes.cloud.account.id": "x"})}))
+
+
+def test_the_appendix_tool_imports_no_pyarrow():
+    import subprocess
+    code = ("import sys, builtins; real = builtins.__import__\n"
+            "def imp(n, *a, **k):\n"
+            "    if n.split('.')[0] == 'pyarrow': raise ImportError('no pyarrow')\n"
+            "    return real(n, *a, **k)\n"
+            "builtins.__import__ = imp\n"
+            "sys.path.insert(0, %r)\n"
+            "from obench.loaders import ch_insert\n"
+            "print(ch_insert.insert_sql('d', 'logs', ['body'], 'cs', fmt='Parquet')[:11])\n") % str(REPO / "harness")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.startswith("INSERT INTO"), r.stderr[-500:]
