@@ -10,7 +10,7 @@ schema: obench-campaign/1
 name: full-s-v1
 topology: smoke                    # infra/deploy/topologies.yaml
 region: us-west-2
-estimate_h: 30
+estimate_h: 48
 pins:
   az_id: usw2-az2
   os_service_software: OpenSearch_3_7_R20261023-P2
@@ -25,12 +25,14 @@ dataset:
                        manifest_sha256: 3fd4e840d914c39f9caf5d0a1273b0b6d063bf1e887bdf774166436e22226aeb}
 
 # D-71: each round and the reproduction round run the throughput plan after their own plan, on the same stack and load
-post_plan: {plan: plans/throughput-S.yaml, kinds: [round, repro], estimate_h: 6}
+post_plan: {plan: plans/throughput-S.yaml, kinds: [round, repro], estimate_h: 10.5}
 
-# estimate_h: the main plan only (the post-plan's estimate is added by the spec); round 3 adds TC-SOAK-01 (2 h)
+# estimate_h: the main plan only (the post-plan's estimate is added by the spec); round 3 adds TC-SOAK-01 (2 h).
+# ClickStack (D-143) runs every test after the exporter schema on the ClickHouse lane, which then sets the wall time
+# of the open-loop and stream tests: +4 h per round, +4.5 h per post-plan (the step schedules do not shrink on S)
 jobs:
-  - {id: t0-r1, kind: round, stack: S1, plan: plans/full-S.yaml, round: 1, estimate_h: 8}
-  - {id: t0-r2, kind: round, stack: S2, plan: plans/full-S.yaml, round: 2, estimate_h: 7}
-  - {id: t0-r3, kind: round, stack: S3, plan: plans/full-S.yaml, round: 3, estimate_h: 9}
+  - {id: t0-r1, kind: round, stack: S1, plan: plans/full-S.yaml, round: 1, estimate_h: 12}
+  - {id: t0-r2, kind: round, stack: S2, plan: plans/full-S.yaml, round: 2, estimate_h: 11}
+  - {id: t0-r3, kind: round, stack: S3, plan: plans/full-S.yaml, round: 3, estimate_h: 13}
   # a fresh stack driven by the repository's reproduction instructions, round 1 of the plan, never round 1's stack
-  - {id: repro, kind: repro, stack: R, plan: plans/full-S.yaml, round: 1, needs: [t0-r1], estimate_h: 8}
+  - {id: repro, kind: repro, stack: R, plan: plans/full-S.yaml, round: 1, needs: [t0-r1], estimate_h: 12}

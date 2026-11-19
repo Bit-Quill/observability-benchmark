@@ -81,7 +81,7 @@ class Telemetry:
                 for r in w:
                     disk += [v for k, v in r.items() if k.startswith("disk_") and k.endswith("_util_pct") and v]
         out["client_cpu_pct"] = round(max(cl), 1) if cl else None
-        if system == "ch":
+        if system in ("ch", "cs"):
             out["sys_cpu_pct"] = round(max(ch), 1) if ch else None
             out["disk_util_max_pct"] = round(max(disk), 1) if disk else None
         elif system == "os":
@@ -267,7 +267,7 @@ def _sweeps(result: dict):
 
 
 def annotate(ad: str, system: str, result: dict) -> dict:
-    if not isinstance(result, dict) or system not in ("os", "ch"):
+    if not isinstance(result, dict) or system not in ("os", "ch", "cs"):
         return result
     parts = list(_sweeps(result))
     if not parts:

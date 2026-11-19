@@ -49,6 +49,15 @@ def ch_unit(unit: str) -> str:
     return unit
 
 
+def drop_other_schema(units: list, ch_sys: str) -> list:
+    """The unit names of one comparison: without the other ClickHouse schema's units, except a `-ch` unit that has no
+    `-cs` counterpart (the ClickHouse host checks), which belongs to both."""
+    have = set(units)
+    if ch_sys == "cs":
+        return [u for u in units if not (u.endswith("-ch") and (u[:-3] + "-cs") in have)]
+    return [u for u in units if not u.endswith("-cs")]
+
+
 def report_dir(base: str) -> str:
     """The report directory of the current comparison: `base` for OS-OPT / exporter, `<base>-clickstack` beside it
     for OS-OPT / ClickStack (a sibling, so every place that lists report directories finds both)."""
@@ -103,8 +112,9 @@ class RunModel:
         self.units = {}
         units = list(self.rd.units())
         # each comparison reads its own ClickHouse schema's units: the ClickStack units stand where the report reads
-        # the ClickHouse side (under the exporter's names), and the other schema's units are left out
-        units = [u for u in units if not u.endswith("-ch" if self.ch_system == "cs" else "-cs")]
+        # the ClickHouse side (under the exporter's names), and the other schema's units are left out; a unit of the
+        # ClickHouse hosts that only system ch runs (TC-ENV-*) stays in both
+        units = drop_other_schema(units, self.ch_system)
         for u in units:
             um = self.rd.unit_manifest(u)
             atts = []

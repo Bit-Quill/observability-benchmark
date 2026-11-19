@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # P0 plan on tier M (test plan section 5.1): serial query latency and its prerequisites only, with the headline plan's
-# parameters. Qualification (TC-ENV-01..04, TC-CAL-01), the COMPAT gates, the tier M load with its identity check
+# parameters. Qualification (TC-ENV-01..04, TC-CAL-01), the COMPAT gates, the tier M load with its row check
 # (TC-ING-01 runs as the load: its rates are recorded, not scored, since ingest is P2), answer equivalence
 # (TC-VAL-01, TC-VAL-02), serial latency (TC-SER-01, TC-SER-02, TC-SER-04, TC-AA-01 in round 1) and the
 # capability table (TC-CAP-01, last round). Storage (P1), ingest and throughput (P2) and the scenarios (P3) do not run.
+# Before a tier M round loads with the pre-built OS-OPT bodies (loader setting sweep-pb), those bodies are rebuilt for
+# the target schemas (docs/operations.md section 7: `python -m obench.loaders.prebuilt build` per part, then `merge`,
+# and the new pin in the campaign's dataset.prebuilt.M); the loader refuses the old ones.
 schema: obench-plan/1
 extends: headline-T0.yaml
 name: p0-M

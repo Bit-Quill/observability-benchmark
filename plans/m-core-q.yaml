@@ -37,11 +37,11 @@ test_overrides:
   # D-95 (replaces D-80): the M-Q sweep is scored at the mix's planned 2 s target and brackets 1, 5 and 10 s;
   # TC-HOLD-01 holds at the scored knee against 2 s, TC-PEAK-01 starts at its first saturated step
 tests:
-  - {id: TC-HOLD-01, title: Hold at the knee, type: hold, systems: [os, ch], queries: [mix:M-Q],
+  - {id: TC-HOLD-01, title: Hold at the knee, type: hold, queries: [mix:M-Q],
      params: {of: [TC-CON-04], rate_from: TC-CON-04, hold_s: 1200, window_s: 300, warmup_s: 60, step_downs: 2,
               lead_s: 120, timeout_s: 30, workers: 256, lateness_ms: 5, inflight_target_ms: 10000,
               per_proc_inflight: 2048, drain_max_s: 300}}
-  - {id: TC-PEAK-01, title: SLO-free peak, type: peak, systems: [os, ch], queries: [mix:M-Q],
+  - {id: TC-PEAK-01, title: SLO-free peak, type: peak, queries: [mix:M-Q],
      params: {of: [TC-CON-04], rate_from: TC-CON-04, from_pct: 150, step_pct: 25, max_steps: 4, warmup_s: 60,
               measure_s: 180, timeout_s: 30, workers: 1024, lateness_ms: 5, inflight_target_ms: 10000,
               per_proc_inflight: 2048, drain_max_s: 300}}

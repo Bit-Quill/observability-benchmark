@@ -267,7 +267,7 @@ class Conductor:
                         result.setdefault("hook_errors", []).append("%s: %s" % (gate, e))
             if not host or not os.path.exists(os.path.join(ad, "requests.parquet")):
                 rq.write(os.path.join(ad, "requests.parquet"))
-            if step.test.type in saturation.SAT_TYPES and isinstance(result, dict) and system in ("os", "ch"):
+            if step.test.type in saturation.SAT_TYPES and isinstance(result, dict) and system in SYSTEMS:
                 try:
                     result = saturation.annotate(ad, system, result)        # D-75, after the unit's telemetry
                 except Exception as e:  # noqa: BLE001  evidence is added when it can be; the unit stands
@@ -299,7 +299,7 @@ class Conductor:
                 status = "skipped"
             elif rs in ("error", "fail", "blocked") or blocking:
                 status = "invalid"
-        if status in ("done", "invalid") and system in ("os", "ch") and self.plan.doc.get("require_saturation", True):
+        if status in ("done", "invalid") and system in SYSTEMS and self.plan.doc.get("require_saturation", True):
             sat_fail = saturation.d77_failures(step.test.type, result)     # D-77: not saturated = FAIL
             if sat_fail:
                 status, err = "failed", "D-77 not saturated: " + "; ".join(sat_fail)[:1500]

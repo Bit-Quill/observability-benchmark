@@ -55,13 +55,15 @@ def read_run(path: str, built_dir: str | None = None) -> dict:
     `built_dir`: where the campaign report built the round reports of run folders without one (<dir>/<run id>/).
     In the OS-OPT / ClickStack comparison (model.ch_schema("cs")) the ClickStack units stand as the ClickHouse side,
     under the names of the exporter's units, as in model.RunModel."""
-    from .model import ch_system, report_dir
+    from .model import ch_system, drop_other_schema, report_dir
     cs = ch_system() == "cs"
     rid = os.path.basename(path.rstrip("/"))
     units = {}
-    for u0 in sorted(os.listdir(path)) if os.path.isdir(path) else []:
+    names = sorted(os.listdir(path)) if os.path.isdir(path) else []
+    keep = set(drop_other_schema(names, ch_system()))
+    for u0 in names:
         top = _rj(os.path.join(path, u0, "manifest.json"))
-        if not isinstance(top, dict) or not re.match(r"^r\d+-", u0) or u0.endswith("-ch" if cs else "-cs"):
+        if not isinstance(top, dict) or not re.match(r"^r\d+-", u0) or u0 not in keep:
             continue
         u = u0[:-3] + "-ch" if cs and u0.endswith("-cs") else u0
         atts = top.get("attempts") or []
@@ -223,9 +225,8 @@ def sec_serial(us, rounds, data):
                     + ["geomean p50 ms", "spread p50", "errors"], rows))
 
 
-QLAYOUT_NOTE = ('<p class="note">The qlogs queries run on unequal layouts: OS-OPT on the OTel set\'s own mapping '
-                '(no index sort, no low_cardinality), CH on the sorted otel_logs table it uses for every logs query '
-                '(<!--x:layout:Q=why the layouts differ-->).</p><!--qscope-->')
+QLAYOUT_NOTE = ('<p class="note">The qlogs queries read the same logs index and tables as every logs query '
+                '(<!--x:layout:Q=the layouts-->).</p><!--qscope-->')
 
 
 def _qkey(q):

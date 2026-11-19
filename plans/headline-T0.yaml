@@ -11,8 +11,8 @@
 # (ClickHouse included).
 # Systems: os (OS-OPT), ch (ClickHouse on the OpenTelemetry exporter's tables) and cs (ClickHouse on the ClickStack
 # tables, the same nodes, its own database). Both ClickHouse schemas are loaded, checked and timed the same way, and
-# OS-OPT is compared with each of them on its own. The calibration, open-loop and stream tests (TC-CAL-01, SAT-PROBE,
-# TC-CON-*, TC-MIX-01, TC-FRS-01, TC-DSH-01, TC-ALR-01, TC-ISO-01, TC-SOAK-01) run on os and ch only.
+# OS-OPT is compared with each of them on its own, so every test runs on all three systems; the two ClickHouse
+# schemas share the nodes and run one after the other (D-143).
 schema: obench-plan/1
 name: headline-T0
 tier: M
@@ -70,11 +70,12 @@ extra_queries:
     signal: logs
     window: 7d
     params: [window]
-    literals: {marker: obm_placeholder}   # the freshness executor supplies one marker id per row
+    # the freshness executor supplies each marker row's trace id (D-142: the stream's tag and the marker number)
+    literals: {marker: '00000000000000000000000000000000'}
     ppl: |
-      source=${os_logs} | where match_phrase(body, '${marker}') | stats count() as n
+      source=${os_logs} | where traceId = '${marker}' | stats count() as n
     clickhouse_sql: |
-      SELECT count() AS n FROM otel_logs WHERE hasToken(Body, '${marker}')
+      SELECT count() AS n FROM otel_logs WHERE TraceId = '${marker}'
     equivalence: {rule: exact}
   CAP-SQL-MINUS:
     title: OpenSearch SQL MINUS
@@ -115,7 +116,7 @@ tests:
   - {id: TC-ENV-04, title: CPU baseline, type: qualify, phase: qualify, systems: [ch], rounds: [1],
      params: {tool: sysbench, threads: [1, 16], max_slowdown: 0.03, max_moves: 3}}
   - {id: TC-CAL-01, title: Driver floor, type: calibrate, phase: validate, rounds: [1], queries: set:cal_cross,
-     systems: [os, ch],
+    
      params: {noops: 1000, cross_iters: 100, agree_pct: 5, agree_ms: 1, timeout_s: 10}}
   # ---------------- compat (every round: versions and settings are re-read before units) ----------------
   - {id: COMPAT, title: Compatibility and version gates, type: compat, phase: compat,
@@ -153,34 +154,34 @@ tests:
   # ---------------- concurrency ----------------
   # D-75: before the sweeps, one light query per engine at doubling rates (several driver processes on both clients
   # as the rate needs) until the system, not the client, stops it; the report states the limit it found
-  - {id: SAT-PROBE, title: Saturation probe, type: saturation_probe, queries: [Q7], systems: [os, ch],
+  - {id: SAT-PROBE, title: Saturation probe, type: saturation_probe, queries: [Q7],
      params: {query: Q7, start_rps: 50, factor: 2, steps: 7, warmup_s: 5, measure_s: 10, slo_p99_ms: 1000,
               max_error_rate: 0.01, timeout_s: 15, workers: 1024, lateness_ms: 5, inflight_target_ms: 10000,
               per_proc_inflight: 2048, drain_max_s: 300}}
-  - {id: TC-CON-01, title: Rate sweep M-SRE, type: sweep, queries: mix:M-SRE, systems: [os, ch], params: {mix: M-SRE}}
-  - {id: TC-CON-02, title: Rate sweep M-APM, type: sweep, queries: mix:M-APM, systems: [os, ch], params: {mix: M-APM}}
-  - {id: TC-CON-03, title: Rate sweep M-MIX, type: sweep, queries: mix:M-MIX, systems: [os, ch], params: {mix: M-MIX}}
+  - {id: TC-CON-01, title: Rate sweep M-SRE, type: sweep, queries: mix:M-SRE, params: {mix: M-SRE}}
+  - {id: TC-CON-02, title: Rate sweep M-APM, type: sweep, queries: mix:M-APM, params: {mix: M-APM}}
+  - {id: TC-CON-03, title: Rate sweep M-MIX, type: sweep, queries: mix:M-MIX, params: {mix: M-MIX}}
   # D-95 (replaces D-80): M-Q is scored at its planned 2 s target like the other mixes; 5 s is one of the brackets
-  - {id: TC-CON-04, title: Rate sweep M-Q, type: sweep, queries: mix:M-Q, systems: [os, ch], params: {mix: M-Q}}
-  - {id: TC-MIX-01, title: Queries under ingest, type: under_ingest, queries: mix:M-SRE, systems: [os, ch],
+  - {id: TC-CON-04, title: Rate sweep M-Q, type: sweep, queries: mix:M-Q, params: {mix: M-Q}}
+  - {id: TC-MIX-01, title: Queries under ingest, type: under_ingest, queries: mix:M-SRE,
      params: {mix: M-SRE, ingest_from: TC-ING-01, ingest_fraction: 0.5, rate_from: TC-CON-01, rate_fraction: 0.5,
               warmup_s: 60, measure_s: 300, timeout_s: 30, workers: 256}}
-  - {id: TC-FRS-01, title: Freshness lag, type: freshness, queries: [FRS-MARKER], systems: [os, ch],
+  - {id: TC-FRS-01, title: Freshness lag, type: freshness, queries: [FRS-MARKER],
      params: {markers_per_s: 1, duration_s: 600, poll_s: 0.25, give_up_s: 120, ingest_from: TC-ING-01,
               ingest_fraction: 0.5, timeout_s: 10}}
   - {id: TC-DSH-01, title: Dashboard refresh, type: dashboard, queries: [Q17, Q7, Q11, Q12, Q15, Q19, Q21, Q14, Q20],
-     systems: [os, ch],
+    
      params: {dashboards: [D-OPS, D-APM], users: [10, 25, 50, 100, 200, 400], extend_until_fail: true, max_users: 3200, target_p99_ms: 2000}}
-  - {id: TC-ALR-01, title: Alert-rule evaluation, type: alerts, systems: [os, ch],
+  - {id: TC-ALR-01, title: Alert-rule evaluation, type: alerts,
      queries: [Q17, Q26, Q25, Q15, Q7, Q14],
      params: {rules: [250, 1000, 4000, 16000], stop_p99_ms: 10000, stop_error_rate: 0.01, target_p99_ms: 2000,
               workers: 512}}
   - {id: TC-WIN-01, title: Time-range scaling, type: window, queries: set:win8,
      params: {windows: [15m, 1h, 6h, 24h, 7d], warmup: 3, iters: 10, timeout_s: 60}}
-  - {id: TC-ISO-01, title: Heavy-query isolation, type: isolation, queries: [mix:M-SRE, set:heavy], systems: [os, ch],
+  - {id: TC-ISO-01, title: Heavy-query isolation, type: isolation, queries: [mix:M-SRE, set:heavy],
      params: {mix: M-SRE, rate_from: TC-CON-01, rate_fraction: 0.5, heavy: set:heavy, heavy_window: 24h,
               streams: [0, 1, 4], measure_s: 180, warmup_s: 30, timeout_s: 30, heavy_timeout_s: 300, workers: 256}}
-  - {id: TC-SOAK-01, title: Soak, type: soak, rounds: [last], queries: mix:M-MIX, systems: [os, ch],
+  - {id: TC-SOAK-01, title: Soak, type: soak, rounds: [last], queries: mix:M-MIX,
      params: {mix: M-MIX, rate_from: TC-CON-03, rate_fraction: 0.7, duration_s: 7200, window_s: 600, timeout_s: 30,
               workers: 256}}
   - {id: TC-LIM-01, title: Limits, type: limits, rounds: [last], queries: set:limits,

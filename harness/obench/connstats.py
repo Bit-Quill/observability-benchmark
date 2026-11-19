@@ -91,7 +91,7 @@ def model_steps(rows: list, system: str, hosts: int = 3, pool: int = DEFAULT_POO
         procs = blocks(rs)
         new = meas = 0
         for b in procs:
-            if system == "ch":
+            if system in ("ch", "cs"):
                 order = sorted(range(len(b)), key=lambda k: b[k]["t_sched_ns"])
                 pools = defaultdict(list)
                 for pos, k in enumerate(order):
@@ -122,7 +122,7 @@ def summarize(units: list, worst_n: int = 5, min_requests: int = 100) -> dict:
     """units: [{"run", "unit", "test", "system", "dir", "hosts"}] of open-loop units -> the report record:
     per system the totals, per test the share, the steps with the largest share; `source` per system."""
     out = {"pool_per_host": DEFAULT_POOL, "systems": {}}
-    for sy in ("os", "ch"):
+    for sy in ("os", "ch", "cs"):
         tot = {"requests": 0, "new": 0, "sources": set(), "tests": defaultdict(lambda: [0, 0]), "steps": []}
         for u in units:
             if u["system"] != sy:
