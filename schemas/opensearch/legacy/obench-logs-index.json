@@ -1,0 +1,199 @@
+{
+  "settings": {
+    "index.number_of_shards": 6,
+    "index.number_of_replicas": 0,
+    "index.codec": "best_compression",
+    "index.queries.cache.enabled": false,
+    "index.requests.cache.enable": false,
+    "index.pluggable.dataformat": "composite",
+    "index.pluggable.dataformat.enabled": true,
+    "index.composite.primary_data_format": "parquet",
+    "index.composite.secondary_data_formats": [
+      "lucene"
+    ],
+    "index.sort.field": [
+      "service_name",
+      "@timestamp"
+    ],
+    "index.sort.order": [
+      "asc",
+      "asc"
+    ]
+  },
+  "mappings": {
+    "dynamic": "strict",
+    "date_detection": false,
+    "numeric_detection": false,
+    "dynamic_templates": [
+      {
+        "resource_attributes": {
+          "path_match": "resource.attributes.*",
+          "match_mapping_type": "string",
+          "mapping": {
+            "type": "keyword",
+            "ignore_above": 8191
+          }
+        }
+      },
+      {
+        "log_attributes": {
+          "path_match": "attributes.*",
+          "match_mapping_type": "string",
+          "mapping": {
+            "type": "keyword",
+            "ignore_above": 8191
+          }
+        }
+      }
+    ],
+    "properties": {
+      "@timestamp": {
+        "type": "date_nanos"
+      },
+      "body": {
+        "type": "text",
+        "store": true,
+        "fields": {
+          "keyword": {
+            "type": "keyword",
+            "ignore_above": 8191
+          }
+        }
+      },
+      "droppedAttributesCount": {
+        "type": "integer"
+      },
+      "flags": {
+        "type": "long"
+      },
+      "instrumentationScope.droppedAttributesCount": {
+        "type": "integer"
+      },
+      "instrumentationScope.name": {
+        "type": "keyword",
+        "ignore_above": 8191
+      },
+      "instrumentationScope.schemaUrl": {
+        "type": "keyword",
+        "ignore_above": 8191
+      },
+      "instrumentationScope.version": {
+        "type": "keyword",
+        "ignore_above": 8191
+      },
+      "observedTime": {
+        "type": "date_nanos"
+      },
+      "severity.number": {
+        "type": "integer"
+      },
+      "severity.text": {
+        "type": "keyword",
+        "ignore_above": 8191
+      },
+      "spanId": {
+        "type": "keyword",
+        "ignore_above": 8191
+      },
+      "time": {
+        "type": "date_nanos"
+      },
+      "service_name": {
+        "type": "keyword",
+        "ignore_above": 8191
+      },
+      "traceId": {
+        "type": "keyword",
+        "ignore_above": 8191
+      },
+      "resource": {
+        "properties": {
+          "droppedAttributesCount": {
+            "type": "integer"
+          },
+          "schemaUrl": {
+            "type": "keyword",
+            "ignore_above": 8191
+          },
+          "attributes": {
+            "type": "object",
+            "dynamic": true,
+            "disable_objects": true,
+            "properties": {
+              "process.args_count": {
+                "type": "long"
+              },
+              "process.pid": {
+                "type": "long"
+              }
+            }
+          }
+        }
+      },
+      "attributes": {
+        "type": "object",
+        "dynamic": true,
+        "disable_objects": true,
+        "properties": {
+          "cents": {
+            "type": "long"
+          },
+          "code.line.number": {
+            "type": "long"
+          },
+          "code.lineno": {
+            "type": "long"
+          },
+          "context.total": {
+            "type": "double"
+          },
+          "data points": {
+            "type": "long"
+          },
+          "demo.order.items.count": {
+            "type": "long"
+          },
+          "demo.shipping.amount": {
+            "type": "double"
+          },
+          "dollars": {
+            "type": "long"
+          },
+          "http.response.status_code": {
+            "type": "long"
+          },
+          "log records": {
+            "type": "long"
+          },
+          "metrics": {
+            "type": "long"
+          },
+          "otelTraceSampled": {
+            "type": "boolean"
+          },
+          "products": {
+            "type": "long"
+          },
+          "quantity": {
+            "type": "long"
+          },
+          "resource logs": {
+            "type": "long"
+          },
+          "resource metrics": {
+            "type": "long"
+          },
+          "resource spans": {
+            "type": "long"
+          },
+          "spans": {
+            "type": "long"
+          },
+          "thread.id": {
+            "type": "long"
+          }
+        }
+      }
+    }
+  }
+}

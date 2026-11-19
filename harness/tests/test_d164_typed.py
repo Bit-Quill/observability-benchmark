@@ -75,10 +75,17 @@ def test_span_documents_carry_typed_values():
     bad = Counter()
     list(docs(_spans([[(k, "x")]]), "spans", bad))
     assert bad == {"span_attributes.%s (value not long)" % k: 1}           # fails the load, as on the logs
-    ev = _listed("spans", "events.attributes.", "boolean")
-    if ev:
-        e = [[{"time": 1767830399000000001, "name": "e", "attributes": [(ev[0], "true")]}]]
-        assert list(docs(_spans([[]], events=e), "spans"))[0]["events"][0]["attributes"][ev[0]] is True
+    # the event loader: message.id (long) and demo.shipping.quote.cost.total (double) are the seed's typed event keys
+    assert osmapping.listed_types("spans")["events.attributes.message.id"] == "long"
+    assert osmapping.listed_types("spans")["events.attributes.demo.shipping.quote.cost.total"] == "double"
+    e = [[{"time": 1767830399000000001, "name": "message",
+           "attributes": [("message.id", "7"), ("demo.shipping.quote.cost.total", "12.5"), ("message.type", "SENT")]}]]
+    unm = Counter()
+    ea = list(docs(_spans([[]], events=e), "spans", unm))[0]["events"][0]["attributes"]
+    assert ea == {"message.id": 7, "demo.shipping.quote.cost.total": 12.5, "message.type": "SENT"} and not unm
+    list(docs(_spans([[]], events=[[{"time": 1767830399000000001, "name": "m",
+                                     "attributes": [("message.id", "x")]}]]), "spans", unm))
+    assert unm == {"events.attributes.message.id (value not long)": 1}
 
 
 def test_clickhouse_keeps_the_string_maps():
@@ -108,3 +115,91 @@ def test_prebuilt_bodies_hash_both_index_bodies():
     src = Path(prebuilt.__file__).read_text()
     assert "obench-spans-index.json" in src and "obench-logs-index.json" in src
     assert os_bulk.TARGETS["spans"][2] == "obench-spans-index.json"
+
+
+# ------------------------------------------------------------------------------- layouts per dataset (review)
+V3_MAN = {"files": [], "rows": {}}                       # a seed v3 dataset: no attribute_types
+
+
+def _v5_man():
+    return {"files": [], "rows": {}, "attribute_types": _table()}
+
+
+def test_layout_follows_the_manifest():
+    assert osmapping.layout_of(V3_MAN) == "legacy" and osmapping.layout_of(_v5_man()) == "typed"
+    assert os_bulk.layout({}, V3_MAN) == "legacy" and os_bulk.layout({}, _v5_man()) == "typed"
+    try:
+        os_bulk.layout({"os_attr_layout": "typed"}, V3_MAN)
+        raise AssertionError("a v3 dataset loaded into typed indexes")
+    except RuntimeError as e:
+        assert "legacy index layout" in str(e)
+    env = {"datasets": {"M": {"manifest_doc": V3_MAN}, "S": {"manifest_doc": _v5_man()}}}
+    try:
+        osmapping.env_layout(env)
+        raise AssertionError("mixed layouts accepted")
+    except RuntimeError as e:
+        assert "both index layouts" in str(e)
+    assert osmapping.env_layout({"datasets": {"M": {"manifest_doc": V3_MAN}}}) == "legacy"
+
+
+def test_legacy_bodies_are_the_bodies_before_typed_attributes():
+    legacy = {s: osmapping.body(s, "legacy") for s in ("logs", "spans")}
+    assert osmapping.typed_summary("logs", "legacy") == "2 resource + 19 log keys"
+    assert osmapping.typed_summary("spans", "legacy") == "no attribute key"
+    for s, b in legacy.items():
+        assert all(mt == "string" for _, _, mt, _ in osmapping.templates(b)), s
+    body = os_bulk.index_body({"datasets": {"M": {"manifest_doc": V3_MAN}}}, "spans")
+    assert body["mappings"] == legacy["spans"]["mappings"]
+
+
+def test_legacy_documents_keep_string_values():
+    port = "network.local.port"
+    e = [[{"time": 1767830399000000001, "name": "m", "attributes": [("message.id", "ab12")]}]]
+    unm = Counter()
+    d = list(docs(_spans([[(port, "9f3a0c1d2e4b5a69")]], events=e), "spans", unm, "legacy"))[0]
+    assert d["span_attributes"][port] == "9f3a0c1d2e4b5a69" and d["events"][0]["attributes"]["message.id"] == "ab12"
+    assert not unm
+    unm = Counter()
+    list(docs(_spans([[(port, "9f3a0c1d2e4b5a69")]]), "spans", unm, "typed"))
+    assert unm == {"span_attributes.%s (value not long)" % port: 1}      # the typed path fails a v3 dataset
+
+
+def test_types_check_before_ingest():
+    man = _v5_man()
+    for s in ("logs", "spans"):
+        assert osmapping.types_check(man, s, "typed") == []
+        assert osmapping.types_check(V3_MAN, s, "legacy") == []
+        assert osmapping.types_check(V3_MAN, s, "typed") and osmapping.types_check(man, s, "legacy")
+    bad = json.loads(json.dumps(man))
+    bad["attribute_types"]["types"]["span_attributes"]["http.route"] = "int"
+    del bad["attribute_types"]["types"]["log_attributes"]["code.line.number"]
+    assert osmapping.types_check(bad, "spans", "typed") == [
+        "span_attributes.http.route: long in the dataset's attribute_types, not listed in the body"]
+    assert osmapping.types_check(bad, "logs", "typed") == [
+        "attributes.code.line.number: string in the dataset's attribute_types, long in the body"]
+    try:
+        os_bulk.preload_check({"manifest": bad, "root": "", "tier": "XS"}, ["spans"])
+        raise AssertionError("mismatch accepted")
+    except RuntimeError as e:
+        assert "differ from the typed index bodies" in str(e)
+
+
+def test_values_without_a_json_number_fail_the_load():
+    from obench.loaders.osdocs import _typed
+    import pytest
+    for v, t in (("nan", "double"), ("inf", "double"), ("-inf", "double"), ("1e999", "double"),
+                 ("9223372036854775808", "long"), ("-9223372036854775809", "long")):
+        with pytest.raises(ValueError):
+            _typed(v, t)
+    assert _typed("9223372036854775807", "long") == 9223372036854775807 and _typed("1e300", "double") == 1e300
+    k = _listed("spans", "span_attributes.", "double")[0]
+    unm = Counter()
+    list(docs(_spans([[(k, "NaN")]]), "spans", unm))
+    assert unm == {"span_attributes.%s (value not double)" % k: 1}
+
+
+def test_both_bulk_writers_refuse_nan():
+    from obench.loaders import prebuilt
+    for mod in (os_bulk, prebuilt):
+        lines = [x for x in Path(mod.__file__).read_text().splitlines() if "json.dumps(doc" in x]
+        assert lines and all("allow_nan=False" in x for x in lines), mod.__name__

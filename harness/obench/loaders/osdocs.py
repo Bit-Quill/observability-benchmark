@@ -27,6 +27,7 @@ mappings have none.
 from __future__ import annotations
 
 import datetime as _dt
+import math
 from collections import Counter
 
 import pyarrow as pa
@@ -74,35 +75,40 @@ def _col(d, name, n, default=""):
 
 
 _TYPES = {}
+LONG_MIN, LONG_MAX = -(1 << 63), (1 << 63) - 1
 
 
-_STYPES = {}
+def span_field_types(layout: str = "typed") -> dict:
+    """{dotted field: mapping type} of the fields the spans index of `layout` lists (record fields and the typed
+    attribute keys of `resource_attributes`, `span_attributes` and `events.attributes`, D-164; none in `legacy`)."""
+    if ("spans", layout) not in _TYPES:
+        _TYPES[("spans", layout)] = osmapping.listed_types("spans", layout)
+    return _TYPES[("spans", layout)]
 
 
-def span_field_types() -> dict:
-    """{dotted field: mapping type} of the fields the spans index lists (record fields and the typed attribute keys
-    of `resource_attributes`, `span_attributes` and `events.attributes`, D-164)."""
-    if not _STYPES:
-        _STYPES.update(osmapping.listed_types("spans"))
-    return _STYPES
-
-
-def log_field_types() -> dict:
-    """{dotted field: mapping type} of the fields the logs index lists (record fields and the typed attribute keys);
-    every other attribute key is a keyword through the body's templates."""
-    if not _TYPES:
-        _TYPES.update(osmapping.listed_types("logs"))
-    return _TYPES
+def log_field_types(layout: str = "typed") -> dict:
+    """{dotted field: mapping type} of the fields the logs index of `layout` lists (record fields and the typed
+    attribute keys); every other attribute key is a keyword through the body's templates."""
+    if ("logs", layout) not in _TYPES:
+        _TYPES[("logs", layout)] = osmapping.listed_types("logs", layout)
+    return _TYPES[("logs", layout)]
 
 
 def _typed(v, typ):
-    """A map value (always a string in the data) as the mapping's type; raises ValueError when it does not convert."""
+    """A map value (always a string in the data) as the mapping's type; raises ValueError when it does not convert or
+    has no JSON value of that type: a long outside signed 64 bits, a double that is NaN or infinite (D-164)."""
     if typ in ("keyword", "text"):
         return v
     if typ in ("long", "integer"):
-        return int(v)
+        x = int(v)
+        if not LONG_MIN <= x <= LONG_MAX:
+            raise ValueError("out of the long range: %s" % v)
+        return x
     if typ == "double":
-        return float(v)
+        x = float(v)
+        if not math.isfinite(x):
+            raise ValueError("not finite: %s" % v)
+        return x
     if typ == "boolean":
         if v in ("true", "false"):
             return v == "true"
@@ -127,15 +133,15 @@ def _attrs(prefix: str, m: dict, types: dict, unmapped: Counter) -> dict:
     return out
 
 
-def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None):
-    """Documents of one batch. `unmapped` (optional) counts the attribute values the index cannot take as they are
-    (module docstring)."""
+def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None, layout: str = "typed"):
+    """Documents of one batch for the index bodies of `layout` (obench.osmapping, D-164). `unmapped` (optional)
+    counts the attribute values the index cannot take as they are (module docstring)."""
     d = plain(batch)
     n = batch.num_rows
     names = set(batch.schema.names)
     unmapped = Counter() if unmapped is None else unmapped
     if shape == "logs":
-        types = log_field_types()
+        types = log_field_types(layout)
         ts = iso_ns(batch.column("timestamp"))
         placed = [(key, _col(d, col, n)) for col, key in LOG_PLACED]
         for i in range(n):
@@ -183,7 +189,7 @@ def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None):
     end = iso_ns(pc.cast(pc.add(pc.cast(tcol, pa.int64()), batch.column("duration_ns")), tcol.type)) \
         if shape == "otel-spans" else None
     has_events = "events" in names
-    stypes = span_field_types() if dyn else {}
+    stypes = span_field_types(layout) if dyn else {}
     for i in range(n):
         ra, sa = dict(d["resource_attributes"][i] or []), dict(d["span_attributes"][i] or [])
         if dyn:          # D-164: a key the index lists with a type is written as that type

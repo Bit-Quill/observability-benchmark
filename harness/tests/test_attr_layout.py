@@ -181,7 +181,7 @@ def test_preload_check_refuses_a_conflict(tmp_path, monkeypatch):
     monkeypatch.setattr(ctx, "files_for", lambda ds, s: [str(f)] if s == "logs" else [])
     assert os_bulk.preload_check({"root": str(tmp_path), "manifest": {"files": []}}, ["logs"])["ok"]
     without = {sig: _no_dobj(sig) for sig in ("logs", "spans")}
-    monkeypatch.setattr(osmapping, "body", lambda sig: without[sig])
+    monkeypatch.setattr(osmapping, "body", lambda sig, layout="typed": without[sig])
     with pytest.raises(RuntimeError, match="a | a.b"):
         os_bulk.preload_check({"root": "", "manifest": {"files": []}}, ["logs"])
 

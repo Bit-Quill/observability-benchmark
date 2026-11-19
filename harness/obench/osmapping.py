@@ -4,9 +4,16 @@
 schemas/opensearch/obench-logs-index.json and obench-spans-index.json list the record fields (root `dynamic:
 strict`); each attribute map is an object node with `dynamic: true` and `disable_objects: true`, so every captured
 key, dotted or not, is one flat field under the map (D-163), and the `dynamic_templates` of the body map every string
-value under it to keyword (`match_mapping_type: string`). Only attribute keys of another type are listed (the logs
-body's 21 typed keys; the spans body lists none, as OpenSearch's own trace index template does). A path is
+value under it to keyword (`match_mapping_type: string`). The attribute keys of another type are listed: every int,
+double and bool key of the seed's type table, declared before ingest (`typed_summary` gives their counts); every
+string key is discovered at load and mapped by the keyword template. A path is
 `<map>.<key>` with the key as captured, whether the field is flat (`disable_objects`) or nested objects.
+
+Two layouts of the bodies (D-164), selected per dataset (`layout_of`): `typed`, the bodies above, for a dataset
+whose manifest carries the seed's `attribute_types` (every int, double or bool key of the table listed with its type);
+`legacy`, schemas/opensearch/legacy/ (the bodies before D-164: string values but the logs body's 21 listed keys), for
+a dataset without (seed v3 datasets, whose remapped identifier keys hold hex strings). `types_check` compares a
+manifest's table with the typed bodies before ingest.
 
 G-22 (`check`): after a load, every leaf of the live `_mapping` must have the type its rule gives (a listed field:
 its listed type; a field under a template's path: the template's type), no field may exist that neither the file
@@ -20,15 +27,91 @@ from pathlib import Path
 
 SCHEMA_DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch"
 FILES = {"logs": "obench-logs-index.json", "spans": "obench-spans-index.json"}
+LAYOUTS = {"typed": SCHEMA_DIR, "legacy": SCHEMA_DIR / "legacy"}
 TOTAL_FIELDS_DEFAULT = 1000
 _BODIES = {}
+# the attribute maps of each body and the seed type-table map each holds (D-164)
+ATTR_MAPS = {"logs": {"resource.attributes": "resource_attributes", "attributes": "log_attributes"},
+             "spans": {"resource_attributes": "resource_attributes", "span_attributes": "span_attributes",
+                       "events.attributes": "event_attributes"}}
+OS_TYPE = {"int": "long", "double": "double", "bool": "boolean"}
 
 
-def body(signal: str) -> dict:
-    """The index body of one signal, as written in its schema file (a fresh copy)."""
-    if signal not in _BODIES:
-        _BODIES[signal] = (SCHEMA_DIR / FILES[signal]).read_text()
-    return json.loads(_BODIES[signal])
+def body(signal: str, layout: str = "typed") -> dict:
+    """The index body of one signal in one layout, as written in its schema file (a fresh copy)."""
+    if (layout, signal) not in _BODIES:
+        _BODIES[(layout, signal)] = (LAYOUTS[layout] / FILES[signal]).read_text()
+    return json.loads(_BODIES[(layout, signal)])
+
+
+def layout_of(manifest: dict | None) -> str:
+    """`typed` for a dataset manifest that carries `attribute_types`, else `legacy` (D-164)."""
+    return "typed" if (manifest or {}).get("attribute_types") is not None else "legacy"
+
+
+def _manifest(ds: dict) -> dict | None:
+    if ds.get("manifest_doc") is not None:
+        return ds["manifest_doc"]
+    p = ds.get("manifest")
+    if isinstance(p, dict):
+        return p
+    if p and Path(p).exists():
+        return json.loads(Path(p).read_text())
+    return None
+
+
+def env_layout(env: dict) -> str | None:
+    """The layout of a run: `os_attr_layout` when the env sets it (obench.prepare does), else the one its datasets'
+    manifests give; None when the env names no readable dataset. Raises when the datasets need both layouts (one
+    run's indexes have one layout)."""
+    if (env or {}).get("os_attr_layout"):
+        return env["os_attr_layout"]
+    got = {layout_of(m) for m in (_manifest(d or {}) for d in ((env or {}).get("datasets") or {}).values())
+           if m is not None}
+    if len(got) > 1:
+        raise RuntimeError("the run's datasets need both index layouts (typed and legacy, D-164): %s"
+                           % sorted(got))
+    return got.pop() if got else None
+
+
+def typed_attr_fields(signal: str, layout: str = "typed") -> dict:
+    """{map: {key: type}} of the attribute keys a body lists, per attribute map."""
+    nm = node_map(body(signal, layout)["mappings"]["properties"])
+    return {m: {k: v.get("type") for k, v in ((nm.get(m) or {}).get("properties") or {}).items()}
+            for m in ATTR_MAPS[signal]}
+
+
+LABELS = {"resource.attributes": "resource", "attributes": "log", "resource_attributes": "resource",
+          "span_attributes": "span", "events.attributes": "event"}
+
+
+def typed_summary(signal: str, layout: str = "typed") -> str:
+    """The typed attribute keys a body declares, per map, e.g. `3 resource + 25 log keys` (`no attribute key` when
+    it lists none)."""
+    parts = ["%d %s" % (len(v), LABELS[m]) for m, v in typed_attr_fields(signal, layout).items() if v]
+    return (" + ".join(parts) + " keys") if parts else "no attribute key"
+
+
+def types_check(manifest: dict, signal: str, layout: str) -> list:
+    """Before ingest (D-164): the problems between a dataset's `attribute_types` and the body it loads into. A typed
+    body must list exactly the table's int, double and bool keys of each map with their types; a dataset without a
+    table must load into the legacy body; a table must not load into the legacy body."""
+    t = (manifest or {}).get("attribute_types")
+    if t is None:
+        return [] if layout == "legacy" else ["%s: the dataset has no attribute_types; the typed body needs them"
+                                              % signal]
+    if layout != "typed":
+        return ["%s: the dataset carries attribute_types; the %s body does not take them" % (signal, layout)]
+    out = []
+    listed = typed_attr_fields(signal, layout)
+    for m, tm in ATTR_MAPS[signal].items():
+        want = {k: OS_TYPE[v] for k, v in ((t.get("types") or {}).get(tm) or {}).items() if v in OS_TYPE}
+        have = listed.get(m) or {}
+        for k in sorted(set(want) | set(have)):
+            if want.get(k) != have.get(k):
+                out.append("%s.%s: %s in the dataset's attribute_types, %s in the body" % (
+                    m, k, want.get(k) or "string", have.get(k) or "not listed"))
+    return out
 
 
 def leaves(props: dict, pre: str = "") -> dict:
@@ -79,9 +162,9 @@ def dynamic_paths(b: dict) -> list:
     return out
 
 
-def listed_types(signal: str) -> dict:
+def listed_types(signal: str, layout: str = "typed") -> dict:
     """{dotted path: type} of the fields the schema file lists (the typed attribute keys among them)."""
-    return leaves(body(signal)["mappings"]["properties"])
+    return leaves(body(signal, layout)["mappings"]["properties"])
 
 
 def rule(path: str, b: dict, listed: dict | None = None) -> str | None:
