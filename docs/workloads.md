@@ -3,8 +3,9 @@
 Query texts: [queries/catalog/queries.yaml](../queries/catalog/queries.yaml) (the unified query set, 44 queries),
 parameters [`params.yaml`](../queries/catalog/params.yaml), mixes [`mixes.yaml`](../queries/catalog/mixes.yaml). Field
 names are those of the target schemas of [data-generation.md](data-generation.md) section 4 (D-131 to D-137): the
-OS-OPT texts use the reference definitions' field names, the ClickHouse texts the exporter's columns and maps, and the
-ClickStack texts (`queries/catalog/clickstack.yaml`) ClickStack's UI form (D-135).
+OS-OPT texts use the index bodies' field names; the ClickHouse texts that run are the ClickStack texts
+(`queries/catalog/clickstack.yaml`, ClickStack's UI form, D-135, D-158), built from the catalog's source texts on the
+OpenTelemetry tables layout.
 Catalog entries taken from the persona suites name their probe counterpart in [queries/probe/](../queries/probe/) (21
 probes, run on both engines on tier S in the pilot, [pilot report](pilot/pilot-report.md) E4). What exactly runs is
 generated from these files by `tools/workloads_appendix.py`: the data in
@@ -54,7 +55,7 @@ is query Q7 (source S1); in the catalog it reads `| where severity_number >= 17 
 
 Selectivity classes: **point** (< 1k rows match), **low** (< 0.1% of the window), **medium** (0.1-5%), **high** (> 5% or full window).
 Windows end at the fixed dataset end `2026-01-08T00:00:00Z` minus a rotated offset (`params.yaml`). Data: `logs`
-(obench-logs / otel_logs), `spans` (obench-spans / otel_spans on the exporter schema, otel_traces on ClickStack),
+(obench-logs / otel_logs), `spans` (obench-spans / otel_traces on ClickStack),
 `logs+spans` (a join). Rows marked `qlogs` below read the logs index too since D-140; the column keeps the source
 layout they were written for. Source: the source query the text comes from, with the
 source queries it covers in brackets. "Text changed": the unified set changed the source text (the catalog entry's
@@ -307,13 +308,14 @@ because they are longer than the rest of this document.
 
 ### A.1 Schemas
 
-One logical row, three physical layouts. The canonical Parquet column (generator output) is the source of
-every value; the OS-OPT documents and the rows of both ClickHouse schemas are built from it by the loaders
+One logical row, two physical layouts. The canonical Parquet column (generator output) is the source of
+every value; the OS-OPT documents and the ClickHouse (ClickStack) rows are built from it by the loaders
 (`harness/obench/loaders/osdocs.py`, `harness/obench/loaders/ch_insert.py`). The tables below list every
-OS-OPT field beside the ClickHouse exporter column or map key that holds the same value
-(`harness/obench/report/targetmap.py`), then the ClickHouse columns no OS-OPT field corresponds to.
+OS-OPT field (listed in the index body, or one row per dynamic template) beside the ClickStack column or
+map key that holds the same value (`harness/obench/report/targetmap.py`), then the ClickStack columns no
+OS-OPT field corresponds to.
 
-#### Logs: `obench-logs-index.json` (OS-OPT) and `otel_logs` (ClickHouse exporter schema)
+#### Logs: `obench-logs-index.json` (OS-OPT) and `otel_logs` (ClickHouse, ClickStack schema)
 
 | OS-OPT field | OS-OPT type | ClickHouse column | ClickHouse type | Note |
 |---|---|---|---|---|
@@ -359,24 +361,27 @@ OS-OPT field beside the ClickHouse exporter column or map key that holds the sam
 | `attributes.*` | `keyword (dynamic template log_attributes)` | `LogAttributes['*']` | `Map(LowCardinality(String), String)` | one keyword field per key the data sends |
 | (none) |  | `ScopeAttributes` | `Map(LowCardinality(String), String)` | the data has none |
 | (none) |  | `EventName` | `String` | the data has none |
-| (none) |  | `__otel_materialized_k8s.cluster.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
-| (none) |  | `__otel_materialized_k8s.container.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
-| (none) |  | `__otel_materialized_k8s.deployment.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
-| (none) |  | `__otel_materialized_k8s.namespace.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
-| (none) |  | `__otel_materialized_k8s.node.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
-| (none) |  | `__otel_materialized_k8s.pod.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
-| (none) |  | `__otel_materialized_k8s.pod.uid` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
-| (none) |  | `__otel_materialized_deployment.environment.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['d...` | computed by ClickHouse |
+| (none) |  | `__hdx_materialized_k8s.cluster.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
+| (none) |  | `__hdx_materialized_k8s.container.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
+| (none) |  | `__hdx_materialized_k8s.deployment.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
+| (none) |  | `__hdx_materialized_k8s.namespace.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
+| (none) |  | `__hdx_materialized_k8s.node.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
+| (none) |  | `__hdx_materialized_k8s.pod.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
+| (none) |  | `__hdx_materialized_k8s.pod.uid` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
+| (none) |  | `__hdx_materialized_deployment.environment.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['d...` | computed by ClickHouse |
+| (none) |  | `__hdx_materialized_session.id` | `String MATERIALIZED LogAttributes['session.id']` | computed by ClickHouse |
+| (none) |  | `ResourceAttributeItems` | `Array(String) ALIAS arrayMap((arr) -> concat(arr.1, '=', ...` | computed by ClickHouse |
+| (none) |  | `ScopeAttributeItems` | `Array(String) ALIAS arrayMap((arr) -> concat(arr.1, '=', ...` | computed by ClickHouse |
+| (none) |  | `LogAttributeItems` | `Array(String) ALIAS arrayMap((arr) -> concat(arr.1, '=', ...` | computed by ClickHouse |
 
 - OS-OPT index settings: `index.number_of_shards` = `6`; `index.number_of_replicas` = `0`; `index.codec` = `"best_compression"`; `index.queries.cache.enabled` = `false`; `index.requests.cache.enable` = `false`; `index.pluggable.dataformat` = `"composite"`; `index.pluggable.dataformat.enabled` = `true`; `index.composite.primary_data_format` = `"parquet"`; `index.composite.secondary_data_formats` = `["lucene"]`; `index.sort.field` = `["service_name", "@timestamp"]`; `index.sort.order` = `["asc", "asc"]`; `dynamic` is `strict`. The body is sent as written.
-- ClickHouse: the exporter's template (`schemas/clickhouse/exporter/`) and ClickStack's table (`schemas/clickhouse/clickstack/`), each created as `<db>.<table>_local` on every node plus a `Distributed` table over it, sharded by `if(TraceId = '', rand(), cityHash64(TraceId))`.
+- ClickHouse: ClickStack's table (`schemas/clickhouse/clickstack/`), created as `<db>.<table>_local` on every node plus a `Distributed` table over it, sharded by `if(TraceId = '', rand(), cityHash64(TraceId))`.
 
-#### Spans: `obench-spans-index.json` (OS-OPT) and `otel_spans` (ClickHouse exporter schema)
+#### Spans: `obench-spans-index.json` (OS-OPT) and `otel_traces` (ClickHouse, ClickStack schema)
 
 | OS-OPT field | OS-OPT type | ClickHouse column | ClickHouse type | Note |
 |---|---|---|---|---|
 | `timestamp` | `date_nanos` | `Timestamp` | `DateTime64(9)` |  |
-| `end_timestamp` | `date_nanos` | (none): ClickHouse stores the start and Duration |  |  |
 | `duration_ns` | `long` | `Duration` | `UInt64` |  |
 | `trace_id` | `keyword` | `TraceId` | `String` |  |
 | `span_id` | `keyword` | `SpanId` | `String` |  |
@@ -389,15 +394,23 @@ OS-OPT field beside the ClickHouse exporter column or map key that holds the sam
 | `status_message` | `keyword` | `StatusMessage` | `String` |  |
 | `scope_name` | `keyword` | `ScopeName` | `String` |  |
 | `scope_version` | `keyword` | `ScopeVersion` | `String` |  |
-| `events.time` | `date_nanos` | `Events.Timestamp` |  |  |
-| `events.name` | `keyword` | `Events.Name` |  |  |
+| `events.time` | `date_nanos` | `Events.Timestamp` | `Array(DateTime64(9))` |  |
+| `events.name` | `keyword` | `Events.Name` | `Array(LowCardinality(String))` |  |
 | `resource_attributes.*` | `keyword (dynamic template resource_attributes)` | `ResourceAttributes['*']` | `Map(LowCardinality(String), String)` | one keyword field per key the data sends |
 | `span_attributes.*` | `keyword (dynamic template span_attributes)` | `SpanAttributes['*']` | `Map(LowCardinality(String), String)` | one keyword field per key the data sends |
-| `events.attributes.*` | `keyword (dynamic template event_attributes)` | `Events.Attributes['*']` |  | one keyword field per key the data sends |
-| (none) |  | `Links` | `Nested ( TraceId String, SpanId String, TraceState String...` | the data has none |
+| `events.attributes.*` | `keyword (dynamic template event_attributes)` | `Events.Attributes['*']` | `Array(Map(LowCardinality(String), String))` | one keyword field per key the data sends |
+| `end_timestamp` | `(not stored)` | (none) |  | left out (D-159): both systems store the start and the duration; the end time is timestamp + duration_ns and no query reads it |
+| (none) |  | `Links.TraceId` | `Array(String)` | the data has none |
+| (none) |  | `Links.SpanId` | `Array(String)` | the data has none |
+| (none) |  | `Links.TraceState` | `Array(String)` | the data has none |
+| (none) |  | `Links.Attributes` | `Array(Map(LowCardinality(String), String))` | the data has none |
+| (none) |  | `__hdx_materialized_rum.sessionId` | `String MATERIALIZED ResourceAttributes['rum.sessionId']` | computed by ClickHouse |
+| (none) |  | `SampleRate` | `UInt64 MATERIALIZED greatest(toUInt64OrZero(SpanAttribute...` | computed by ClickHouse |
+| (none) |  | `ResourceAttributeItems` | `Array(String) ALIAS arrayMap((arr) -> concat(arr.1, '=', ...` | computed by ClickHouse |
+| (none) |  | `SpanAttributeItems` | `Array(String) ALIAS arrayMap((arr) -> concat(arr.1, '=', ...` | computed by ClickHouse |
 
 - OS-OPT index settings: `index.number_of_shards` = `6`; `index.number_of_replicas` = `0`; `index.codec` = `"best_compression"`; `index.queries.cache.enabled` = `false`; `index.requests.cache.enable` = `false`; `index.pluggable.dataformat` = `"composite"`; `index.pluggable.dataformat.enabled` = `true`; `index.composite.primary_data_format` = `"parquet"`; `index.composite.secondary_data_formats` = `["lucene"]`; `index.sort.field` = `["service_name", "span_name", "timestamp"]`; `index.sort.order` = `["asc", "asc", "asc"]`; `dynamic` is `strict`. The body is sent as written.
-- ClickHouse: the exporter's template (`schemas/clickhouse/exporter/`) and ClickStack's table (`schemas/clickhouse/clickstack/`), each created as `<db>.<table>_local` on every node plus a `Distributed` table over it, sharded by `if(TraceId = '', rand(), cityHash64(TraceId))`.
+- ClickHouse: ClickStack's table (`schemas/clickhouse/clickstack/`), created as `<db>.<table>_local` on every node plus a `Distributed` table over it, sharded by `if(TraceId = '', rand(), cityHash64(TraceId))`.
 
 ### A.2 One canonical row per dataset
 
@@ -412,7 +425,7 @@ OS-OPT `obench-logs-r1`, Parquet path (`POST /_bulk`): action line, then source 
 
 ```json
 {"index": {"_index": "obench-logs-r1"}}
-{"@timestamp":"2026-01-01T00:00:02.792000000Z","traceId":"0ddf2a58ad3b18c758e49ee226707a4f","spanId":"087836c1a1bc5ee8","flags":0,"severity.text":"","severity.number":0,"body":"logtype=ws:access http_status=200 method=GET uri=\"/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d\" bytes=374 duration_ms=8 user_agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.4609.32 Safari/537.36\" true_client_ip=102.72.224.2 request_id=64672460559d9a13","instrumentationScope.name":"","instrumentationScope.version":"","service_name":"frontend-proxy","resource.attributes.cloud.region":"ap-southeast-2","resource.attributes.deployment.environment.name":"bench","resource.attributes.host.arch":"arm64","resource.attributes.host.name":"node-000","resource.attributes.k8s.cluster.name":"shop-ap-southeast-2","resource.attributes.k8s.deployment.name":"frontend-proxy","resource.attributes.k8s.namespace.name":"shop-edge","resource.attributes.k8s.node.name":"node-000","resource.attributes.k8s.pod.name":"frontend-proxy-z47t45pfhv-e07kg","resource.attributes.os.description":"Linux","resource.attributes.os.type":"linux","resource.attributes.service.criticality":"critical","resource.attributes.service.instance.id":"frontend-proxy-z47t45pfhv-e07kg","resource.attributes.service.name":"frontend-proxy","resource.attributes.service.namespace":"opentelemetry-demo","resource.attributes.service.version":"3.1.0","resource.attributes.telemetry.sdk.language":"cpp","resource.attributes.telemetry.sdk.name":"envoy","resource.attributes.telemetry.sdk.version":"b579d07d3ad7ee11d32b105e91a5a39ad24718d7/1.39.1/Clean/RELEASE/BoringSSL","attributes.destination.address":"192.0.2.22","attributes.event.name":"proxy.access","attributes.server.address":"192.0.2.24:8080","attributes.source.address":"192.0.2.23","attributes.upstream.cluster":"frontend","attributes.upstream.host":"192.0.2.22:8080","attributes.user_agent.original":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/149.0.0.0 Safari/537.36","attributes.url.full":"http://frontend-proxy:8080/_next/static/chunks/3e712z4qjmeoq.js","attributes.url.path":"/_next/static/chunks/3e712z4qjmeoq.js","attributes.url.query":"-","attributes.url.template":"-","attributes.logtype":"access","attributes.http_status":"200","attributes.user.id":"u172"}
+{"@timestamp":"2026-01-01T00:00:02.792000000Z","traceId":"0ddf2a58ad3b18c758e49ee226707a4f","spanId":"087836c1a1bc5ee8","flags":0,"severity.text":"","severity.number":0,"body":"logtype=ws:access http_status=200 method=GET uri=\"/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d\" bytes=374 duration_ms=8 user_agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.4609.32 Safari/537.36\" true_client_ip=102.72.224.2 request_id=64672460559d9a13","instrumentationScope.name":"","instrumentationScope.version":"","service_name":"frontend-proxy","resource.attributes.cloud.region":"ap-southeast-2","resource.attributes.deployment.environment.name":"bench","resource.attributes.host.arch":"arm64","resource.attributes.host.name":"node-000","resource.attributes.k8s.cluster.name":"shop-ap-southeast-2","resource.attributes.k8s.deployment.name":"frontend-proxy","resource.attributes.k8s.namespace.name":"shop-edge","resource.attributes.k8s.node.name":"node-000","resource.attributes.k8s.pod.name":"frontend-proxy-z47t45pfhv-e07kg","resource.attributes.os.description":"Linux","resource.attributes.os.type":"linux","resource.attributes.service.criticality":"critical","resource.attributes.service.instance.id":"frontend-proxy-z47t45pfhv-e07kg","resource.attributes.service.name":"frontend-proxy","resource.attributes.service.namespace":"opentelemetry-demo","resource.attributes.service.version":"3.1.0","resource.attributes.telemetry.sdk.language":"cpp","resource.attributes.telemetry.sdk.name":"envoy","resource.attributes.telemetry.sdk.version":"b579d07d3ad7ee11d32b105e91a5a39ad24718d7/1.39.1/Clean/RELEASE/BoringSSL","attributes.destination.address":"192.0.2.22","attributes.event.name":"proxy.access","attributes.server.address":"192.0.2.24:8080","attributes.source.address":"192.0.2.23","attributes.upstream.cluster":"frontend","attributes.upstream.host":"192.0.2.22:8080","attributes.user_agent.original":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/149.0.0.0 Safari/537.36","attributes.url.full":"http://frontend-proxy:8080/_next/static/chunks/3e712z4qjmeoq.js","attributes.url.path":"/_next/static/chunks/3e712z4qjmeoq.js","attributes.url.query":"-","attributes.url.template":"-"}
 ```
 
 Pre-built path (`POST /obench-logs-r1/_bulk`): the action line is `{"index":{}}`, the source line is the same.
@@ -428,7 +441,6 @@ ClickHouse, both schemas (the INSERT reads this row from the Parquet file):
  "severity_text": "",
  "severity_number": 0,
  "service_name": "frontend-proxy",
- "user_id": "u172",
  "body": "logtype=ws:access http_status=200 method=GET uri=\"/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d\" bytes=374 duration_ms=8 user_agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.4609.32 Safari/537.36\" true_client_ip=102.72.224.2 request_id=64672460559d9a13",
  "scope_name": "",
  "scope_version": "",
@@ -465,9 +477,7 @@ ClickHouse, both schemas (the INSERT reads this row from the Parquet file):
   "url.path": "/_next/static/chunks/3e712z4qjmeoq.js",
   "url.query": "-",
   "url.template": "-"
- },
- "logtype": "access",
- "http_status": "200"
+ }
 }
 ```
 
@@ -482,7 +492,7 @@ OS-OPT `obench-spans-r1`, Parquet path (`POST /_bulk`): action line, then source
 
 ```json
 {"index": {"_index": "obench-spans-r1"}}
-{"timestamp":"2026-01-01T00:24:11.125552814Z","end_timestamp":"2026-01-01T00:24:11.125882014Z","duration_ns":329200,"trace_id":"aeee7704c8da1dc7f3ecd31e82218421","span_id":"bf22bcb11e5d6782","parent_span_id":"dc1acb604d391ff2","trace_state":"","span_name":"POST /oteldemo.CartService/GetCart","span_kind":"Server","service_name":"cart","status_code":"Unset","status_message":"","scope_name":"Microsoft.AspNetCore","scope_version":"","resource_attributes":{"cloud@region":"eu-west-1","deployment@environment@name":"bench","host@arch":"arm64","host@name":"node-006","k8s@cluster@name":"shop-eu-west-1","k8s@deployment@name":"cart","k8s@namespace@name":"shop-orders","k8s@node@name":"node-006","k8s@pod@name":"cart-urfu1i16bs-h7iz2","os@description":"Linux","os@type":"linux","service@criticality":"high","service@instance@id":"cart-urfu1i16bs-h7iz2","service@name":"cart","service@namespace":"opentelemetry-demo","service@version":"3.1.0","telemetry@sdk@language":"dotnet","telemetry@sdk@name":"opentelemetry","telemetry@sdk@version":"1.18.0"},"span_attributes":{"http@request@method":"POST","server@address":"cart","server@port":"7070","user_agent@original":"grpc-node-js/1.14.4","url@scheme":"http","url@path":"/oteldemo.CartService/GetCart","network@protocol@version":"2","grpc@method":"/oteldemo.CartService/GetCart","user@id":"","demo@cart@items@count":"0","grpc@status_code":"0","http@route":"/oteldemo.CartService/GetCart","http@response@status_code":"200"},"events":[{"time":"2026-01-01T00:24:11.125608914Z","name":"Fetch cart","attributes":{}}]}
+{"timestamp":"2026-01-01T00:24:11.125552814Z","duration_ns":329200,"trace_id":"aeee7704c8da1dc7f3ecd31e82218421","span_id":"bf22bcb11e5d6782","parent_span_id":"dc1acb604d391ff2","trace_state":"","span_name":"POST /oteldemo.CartService/GetCart","span_kind":"Server","service_name":"cart","status_code":"Unset","status_message":"","scope_name":"Microsoft.AspNetCore","scope_version":"","resource_attributes":{"cloud@region":"eu-west-1","deployment@environment@name":"bench","host@arch":"arm64","host@name":"node-006","k8s@cluster@name":"shop-eu-west-1","k8s@deployment@name":"cart","k8s@namespace@name":"shop-orders","k8s@node@name":"node-006","k8s@pod@name":"cart-urfu1i16bs-h7iz2","os@description":"Linux","os@type":"linux","service@criticality":"high","service@instance@id":"cart-urfu1i16bs-h7iz2","service@name":"cart","service@namespace":"opentelemetry-demo","service@version":"3.1.0","telemetry@sdk@language":"dotnet","telemetry@sdk@name":"opentelemetry","telemetry@sdk@version":"1.18.0"},"span_attributes":{"http@request@method":"POST","server@address":"cart","server@port":"7070","user_agent@original":"grpc-node-js/1.14.4","url@scheme":"http","url@path":"/oteldemo.CartService/GetCart","network@protocol@version":"2","grpc@method":"/oteldemo.CartService/GetCart","user@id":"","demo@cart@items@count":"0","grpc@status_code":"0","http@route":"/oteldemo.CartService/GetCart","http@response@status_code":"200"},"events":[{"time":"2026-01-01T00:24:11.125608914Z","name":"Fetch cart","attributes":{}}]}
 ```
 
 Pre-built path (`POST /obench-spans-r1/_bulk`): the action line is `{"index":{}}`, the source line is the same.
@@ -560,11 +570,11 @@ Logs (canonical Parquet column names; where each schema keeps them is in A.1):
 
 | timestamp | service_name | severity_text | severity_number | k8s_pod_name | logtype | http_status | trace_id | body |
 |---|---|---|---|---|---|---|---|---|
-| 2026-01-01T00:00:02.792000000Z | frontend-proxy |  | 0 | null | access | 200 | 0ddf2a58ad3b18c758e49ee226707a4f | logtype=ws:access http_status=200 method=GET uri="/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d" byt... |
-| 2026-01-01T00:01:07.737000000Z | quote | INFO | 9 | null | app |  |  | Calculated quote |
-| 2026-01-01T00:05:03.998000000Z | product-catalog | INFO | 9 | null | app |  | e377bc7a33edfd9973d4f56896f10035 | {"level":"INFO","ts":"2026-01-01T00:05:03.998Z","msg":"Found 10 products from database","trace_id":"e377bc7a33edfd9973d4... |
-| 2026-01-01T00:05:03.999000000Z | recommendation | INFO | 9 | null | app |  | e377bc7a33edfd9973d4f56896f10035 | {"LOG_LEVEL":"INFO","message":"Receive ListRecommendations for product ids:['0PUK6V6EV0', 'HQTGWGPNH4', '6E92ZMYYFZ', 'L... |
-| 2026-01-01T18:04:46.903000000Z | load-generator | ERROR | 17 | null | app |  | 781b4c86718436c05b8d5ba93041025c | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Ad... |
+| 2026-01-01T00:00:02.792000000Z | frontend-proxy |  | 0 | null | null | null | 0ddf2a58ad3b18c758e49ee226707a4f | logtype=ws:access http_status=200 method=GET uri="/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d" byt... |
+| 2026-01-01T00:01:07.737000000Z | quote | INFO | 9 | null | null | null |  | Calculated quote |
+| 2026-01-01T00:05:03.998000000Z | product-catalog | INFO | 9 | null | null | null | e377bc7a33edfd9973d4f56896f10035 | {"level":"INFO","ts":"2026-01-01T00:05:03.998Z","msg":"Found 10 products from database","trace_id":"e377bc7a33edfd9973d4... |
+| 2026-01-01T00:05:03.999000000Z | recommendation | INFO | 9 | null | null | null | e377bc7a33edfd9973d4f56896f10035 | {"LOG_LEVEL":"INFO","message":"Receive ListRecommendations for product ids:['0PUK6V6EV0', 'HQTGWGPNH4', '6E92ZMYYFZ', 'L... |
+| 2026-01-01T18:04:46.903000000Z | load-generator | ERROR | 17 | null | null | null | 781b4c86718436c05b8d5ba93041025c | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Ad... |
 
 Spans (canonical Parquet column names; where each schema keeps them is in A.1):
 

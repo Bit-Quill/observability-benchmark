@@ -232,7 +232,8 @@ repeat one test after a fix. The same `obench` commands run on client A as the e
 2. Log in to client A (section 1) and change to the code: `cd ~/obench/harness`; use `PY=/opt/obench/venv/bin/python`.
 3. Check which round's data is loaded on the stack: the job's `round` in the spec. The deploy step names each
    round's targets once (`round_targets` in `env.json`: `obench-logs-r<N>`, `obench-spans-r<N>` on OS-OPT, database
-   `obench_r<N>` for the exporter schema and `obench_r<N>_cs` for the ClickStack schema on ClickHouse), so a run with `--round-index N` reads the data that round loaded,
+   `obench_r<N>_cs` for the ClickStack schema on ClickHouse; runs recorded with the exporter schema also used
+   `obench_r<N>`), so a run with `--round-index N` reads the data that round loaded,
    whatever its run id.
 
 ### 5.2 One test, one round
