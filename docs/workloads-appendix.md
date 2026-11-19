@@ -3440,12 +3440,12 @@ Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text withou
 | What it measures | Busiest pods above 1,000 logs, one sample row each |
 | Level | level 8: dedup or eventstats |
 | Use cases | Search / investigation |
-| Source | QB14; Changed: head 20 in v1.2; head 10 as revised. Changed: the ClickHouse sample row of each pod is its smallest (Timestamp, ...) tuple, one deterministic row of the pod in the window (the tables have no row id to pick the first row by). |
+| Source | QB14; Changed: head 20 in v1.2; head 10 as revised. Changed: the ClickHouse sample row of each pod is its smallest (Timestamp, ...) tuple, one deterministic row of the pod in the window (the tables have no row id to pick the first row by). Changed: the PPL text ends with `fields` of the 12 compared columns, so OS-OPT returns the same columns as the ClickHouse texts instead of whole documents (D-147). |
 | File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 15m (offsets 0m, 15m, 30m, 45m, 60m, 75m, 90m, 105m, 120m, 135m, 150m, 165m) |
 | Selectivity | high |
 | Parameters | `window` |
-| Answer rule | `` {"rule": "topn_ties", "key": "pod_total", "compare": ["resource.attributes.k8s.pod.name", "pod_total"], "sample_time": "@timestamp", "sample_t0": "${t0}", "sample_t1": "${t1}", "columns": ["@timestamp", "traceId", "spanId", "severity.text", "severity.number", "resource.attributes.service.name", "resource.attributes.k8s.namespace.name", "resource.attributes.k8s.pod.name", "resource.attributes.cloud.region", "attributes.logtype", "body", "pod_total"], "note": "(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check); whole documents on OS-OPT, compared on the fields in `columns`"} `` |
+| Answer rule | `` {"rule": "topn_ties", "key": "pod_total", "compare": ["resource.attributes.k8s.pod.name", "pod_total"], "sample_time": "@timestamp", "sample_t0": "${t0}", "sample_t1": "${t1}", "columns": ["@timestamp", "traceId", "spanId", "severity.text", "severity.number", "resource.attributes.service.name", "resource.attributes.k8s.namespace.name", "resource.attributes.k8s.pod.name", "resource.attributes.cloud.region", "attributes.logtype", "body", "pod_total"], "note": "(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check); every system returns the 12 fields of `columns` and nothing else, so each times the same response"} `` |
 | Translation | provisional |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CON-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01, TC-CON-04 |
@@ -3464,6 +3464,7 @@ PPL:
 
 ```
 source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eventstats count() as pod_total by resource.attributes.k8s.pod.name | where pod_total > 1000 | dedup resource.attributes.k8s.pod.name | sort - pod_total | head 10
+| fields `@timestamp`, traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, attributes.logtype, body, pod_total
 ```
 
 ClickHouse SQL:
@@ -3491,6 +3492,7 @@ PPL sent to OS-OPT:
 
 ```
 source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | eventstats count() as pod_total by resource.attributes.k8s.pod.name | where pod_total > 1000 | dedup resource.attributes.k8s.pod.name | sort - pod_total | head 10
+| fields `@timestamp`, traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, attributes.logtype, body, pod_total
 ```
 
 ClickHouse SQL sent, exporter schema (database `obench_r1`):
