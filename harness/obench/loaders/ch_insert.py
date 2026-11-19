@@ -49,8 +49,10 @@ SPANS_INPUT = [("timestamp", "DateTime64(9, 'UTC')"), ("trace_id", "String"), ("
                ("http_route", "Nullable(String)"), ("scope_name", "String"), ("scope_version", "String"),
                ("resource_attributes", MAP_IN), ("span_attributes", MAP_IN), ("events", EVENTS_IN)]
 
-LOG_ATTRS = ("mapUpdate(log_attributes, mapFilter((k, v) -> v != '', map('logtype', {logtype}, "
-             "'http_status', {http_status}, 'session.id', session_id, 'user.id', user_id)))")
+from .placement import DROP_LOG_KEYS                    # noqa: E402  dropped on every system (D-141)
+LOG_ATTRS = ("mapUpdate(mapFilter((k, v) -> k NOT IN (%s), log_attributes), mapFilter((k, v) -> v != '', "
+             "map('logtype', {logtype}, 'http_status', {http_status}, 'session.id', session_id, 'user.id', user_id)))"
+             % ", ".join("'%s'" % k for k in DROP_LOG_KEYS))
 SPAN_ATTRS = ("mapUpdate(if(ifNull(http_route, '') != '' AND NOT mapContains(span_attributes, 'http.route'), "
               "mapUpdate(span_attributes, map('http.route', assumeNotNull(http_route))), span_attributes), "
               "mapFilter((k, v) -> v != '', map('obench.session_id', session_id)))")
@@ -62,8 +64,8 @@ PLACEMENT = {
              ("ServiceName", "service_name", "service_name"), ("Body", "body", "body"),
              ("ResourceAttributes", "resource_attributes", "resource_attributes"),
              ("ScopeName", "scope_name", "scope_name"), ("ScopeVersion", "scope_version", "scope_version"),
-             ("LogAttributes", LOG_ATTRS, "log_attributes, plus logtype, http_status, session_id -> 'session.id' and "
-                                          "user_id -> 'user.id' when not empty")],
+             ("LogAttributes", LOG_ATTRS, "log_attributes without the key context, plus logtype, http_status, "
+                                          "session_id -> 'session.id' and user_id -> 'user.id' when not empty")],
     "spans": [("Timestamp", "timestamp", "timestamp"), ("TraceId", "trace_id", "trace_id"),
               ("SpanId", "span_id", "span_id"), ("ParentSpanId", "parent_span_id", "parent_span_id"),
               ("TraceState", "trace_state", "trace_state"), ("SpanName", "span_name", "span_name"),
@@ -139,8 +141,9 @@ def insert_settings(env: dict) -> dict:
     return {**INSERT_SETTINGS, **ch_insert_settings(env)}
 
 
-def insert_sql(db: str, target: str, parquet_columns: list, system: str = "ch") -> str:
-    """The INSERT of one Parquet file into a schema's Distributed table (PLACEMENT)."""
+def insert_sql(db: str, target: str, parquet_columns: list, system: str = "ch", fmt: str = "Parquet") -> str:
+    """The INSERT of one Parquet file into a schema's Distributed table (PLACEMENT). fmt JSONEachRow: the same
+    statement over canonical rows sent as JSON (the ingest streams, TC-ING-02)."""
     cols = list(LOGS_INPUT if target == "logs" else SPANS_INPUT)
     fill = {}
     if target == "logs":
@@ -154,7 +157,7 @@ def insert_sql(db: str, target: str, parquet_columns: list, system: str = "ch") 
     place = PLACEMENT[target]
     exprs = [e.format(**fill) if "{" in e else e for _, e, _ in place]
     return (f"INSERT INTO {db}.{table(system, target)} ({', '.join(c for c, _, _ in place)}) "
-            f"SELECT {', '.join(exprs)} FROM input('{struct}') FORMAT Parquet")
+            f"SELECT {', '.join(exprs)} FROM input('{struct}') FORMAT {fmt}")
 
 
 def tz_check(h) -> dict:
