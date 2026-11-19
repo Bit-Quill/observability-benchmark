@@ -25,6 +25,7 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from . import __version__
+from . import attrtypes
 from . import formats as F
 from .mix import derive_key, hex64, hex128, khash, unit_float
 
@@ -192,6 +193,12 @@ class Seed:
         self.ll_unit = llu.astype(np.int64)
         self.remap_span_keys = pa.array(self.meta.get("remap_span_keys", []), pa.string())
         self.remap_log_keys = pa.array(self.meta.get("remap_log_keys", []), pa.string())
+        # D-164: the seed's type table (None for a seed without one); a remapped key keeps its type
+        self.types = attrtypes.load(seed_dir)
+        self.remap_span_types = [attrtypes.of(self.types, "span_attributes").get(k, "string")
+                                 for k in self.remap_span_keys.to_pylist()]
+        self.remap_log_types = [attrtypes.of(self.types, "log_attributes").get(k, "string")
+                                for k in self.remap_log_keys.to_pylist()]
         attrs = _c(self.spans, "span_attributes")
         self.span_http_route = self._map_get(attrs, ["http.route", "url.path", "http.target"])
         sc = self._map_get(attrs, ["http.response.status_code", "http.status_code"])
@@ -488,7 +495,9 @@ class Plan:
                 lat[m] = inc["latency_factor"]
         return vi, err, lat
 
-    def remap(self, m, inst, keys):
+    def remap(self, m, inst, keys, types=None):
+        """Per-instance values for the identifier-like keys: a hex string, or for a key typed int a decimal number
+        and for a key typed double a number with two decimals (D-164), so the value keeps its key's type."""
         if len(keys) == 0 or len(m) == 0:
             return m
         offs = m.offsets.to_numpy()
@@ -500,7 +509,14 @@ class Plan:
         mask = kidx >= 0
         if not mask.any():
             return m
-        rep = hex64(khash(self.k["attr"], inst[row[mask]], kidx[mask]))
+        h = khash(self.k["attr"], inst[row[mask]], kidx[mask])
+        rep = hex64(h)
+        kt = np.array([t for t in (types or [])] or ["string"] * len(keys), dtype=object)[kidx[mask]]
+        for t, num in (("int", lambda x: pa.array((x % np.uint64(10**9)).astype(np.int64))),
+                       ("double", lambda x: pa.array((x % np.uint64(10**8)).astype(np.int64) / 100.0))):
+            tm = kt == t
+            if tm.any():
+                rep = pc.if_else(pa.array(tm), pc.cast(num(h), pa.string()), rep)
         newv = pc.replace_with_mask(mv, pa.array(mask), rep)
         return pa.MapArray.from_arrays(pa.array(offs - base, pa.int32()), mk, newv)
 
@@ -652,7 +668,7 @@ class Plan:
             em = pa.array(err >= 0)
             status = pc.if_else(em, "Error", status)
             smsg = pc.if_else(em, pa.array([msgs[e] if e >= 0 else "" for e in err.tolist()], pa.string()), smsg)
-        attrs = self.remap(_c(S.spans, "span_attributes").take(take), rinst, S.remap_span_keys)
+        attrs = self.remap(_c(S.spans, "span_attributes").take(take), rinst, S.remap_span_keys, S.remap_span_types)
         ev = self._events(_c(S.spans, "events").take(take), ts)
         cols = {
             "row_id": None, "timestamp": pa.array(ts, pa.timestamp("ns", tz="UTC")), "trace_id": hex128(thi, tlo),
@@ -770,7 +786,8 @@ class Plan:
             "http_status": pc.if_else(is_acc, pc.cast(pa.array(status), pa.string()), ""),
             "body": body, "scope_name": both["scope_name"].take(take), "scope_version": both["scope_version"].take(take),
             "resource_attributes": self.var_res.take(var),
-            "log_attributes": self.remap(both["log_attributes"].take(take), rinst, S.remap_log_keys)}
+            "log_attributes": self.remap(both["log_attributes"].take(take), rinst, S.remap_log_keys,
+                                         S.remap_log_types)}
         return cols, n, planted, fmt
 
     def _seed_log_cols(self):
@@ -1028,6 +1045,8 @@ def generate(seed_dir, out_dir, tier_name="S", seed=42, workers=1, overrides=Non
         "incidents": plan.incidents, "seed_sha256": plan.seed_obj.sha256,
         "checksums": checks, "files": files,
     }
+    if plan.seed_obj.types is not None:   # D-164: the type of every attribute key (seed_types.json)
+        manifest["attribute_types"] = plan.seed_obj.types
     with open(os.path.join(out_dir, "manifest.json"), "w") as f:
         json.dump(manifest, f, indent=1, sort_keys=True)
     with open(os.path.join(out_dir, "gen-report.json"), "w") as f:  # run facts that are not part of the dataset
