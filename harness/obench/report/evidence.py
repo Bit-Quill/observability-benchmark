@@ -63,7 +63,8 @@ def _cur_dir(run: str, unit: str) -> str | None:
 
 def _answers(ad: str, side: str) -> dict:
     out = {}
-    p = os.path.join(ad, "answers-%s.jsonl" % side)
+    from .model import answers_file
+    p = os.path.join(ad, answers_file(side))
     if os.path.exists(p):
         with open(p, encoding="utf-8") as f:
             for line in f:
@@ -137,7 +138,8 @@ def load_run(run: str, cat, keep: int = 20) -> list:
             continue
         rnd, test = int(u.split("-", 1)[0][1:]), u.split("-", 1)[1].rsplit("-", 1)[0]
         ad = _cur_dir(run, u)
-        val = read_json(os.path.join(ad, "validation.json"), None) if ad else None
+        from .model import val_view
+        val = val_view(read_json(os.path.join(ad, "validation.json"), None) if ad else None)
         if not val:
             continue
         rr = rounds.setdefault(rnd, {"round": rnd, "run": rid, "sets": [], "summary": {}, "invariants": None})
@@ -385,7 +387,7 @@ def set_html(s: dict, rows: int, open_: bool = False, texts: bool = True) -> str
     rec = s["record"] or {}
     bad = s["outcome"] not in ("match", "approx")
     lit = ", ".join("<code>%s=%s</code>" % (escape(k), escape(str(v))) for k, v in s["literals"].items()
-                    if k not in ("clickhouse_database", "load"))
+                    if k not in ("clickhouse_database", "clickstack_database", "load"))
     summ = "%s set %s: %s, OS-OPT %s rows, CH %s rows%s" % (
         s["test"], (s["literal_set"] or 0) + 1, _status(s["outcome"]), rec.get("rows", {}).get("os", s["os"].get(
             "n_rows")), rec.get("rows", {}).get("ch", s["ch"].get("n_rows")),
@@ -444,7 +446,8 @@ def _compact(sets: list) -> str:
         lit = s["literals"]
         win = "%s to %s" % (lit.get("t0"), lit.get("t1")) if lit.get("t0") else "-"
         other = ", ".join("%s=%s" % (k, v) for k, v in lit.items()
-                          if k not in ("clickhouse_database", "load", "t0", "t1", "t0_m5", "window"))
+                          if k not in ("clickhouse_database", "clickstack_database", "load", "t0", "t1", "t0_m5",
+                                       "window"))
         rows.append(["%s %d" % (s["test"][3:], (s["literal_set"] or 0) + 1), escape(win) + (
             "<br><code>%s</code>" % escape(evidence.short(other, 120)) if other else ""), _status(s["outcome"]),
             "%s / %s" % ((rec.get("rows") or {}).get("os", "-"), (rec.get("rows") or {}).get("ch", "-")),

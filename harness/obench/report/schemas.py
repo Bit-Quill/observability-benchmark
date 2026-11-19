@@ -29,20 +29,31 @@ from .html import fmt, status_span, table
 CH_CAPTURE = "ch-tables.json"
 # what each repo schema file is for, and which test uses it (other files: the first comment line of the file)
 PURPOSE = {
-    "clickhouse/otel_logs.sql": ("ClickHouse logs table (`otel_logs_local` on every node, D-88)",
-                                 "TC-ING-01 creates and loads it; every timed CH logs query reads it"),
-    "clickhouse/otel_spans.sql": ("ClickHouse spans table (`otel_spans_local` on every node, D-88)",
-                                  "TC-ING-01 creates and loads it; every timed CH trace query reads it"),
-    "opensearch/obench-logs-index.json": ("OS-OPT logs index (AWS logs template settings, underscore names, D-15)",
+    "clickhouse/exporter/otel_logs.sql": ("the OpenTelemetry Collector ClickHouse exporter's logs table template "
+                                          "v0.159.0, unmodified (`otel_logs_local` on every node)",
+                                          "TC-ING-01 creates and loads it (system ch); every CH exporter logs query "
+                                          "reads it"),
+    "clickhouse/exporter/otel_spans.sql": ("the exporter's traces table template v0.159.0, unmodified, under the "
+                                           "table name otel_spans (`otel_spans_local` on every node)",
+                                           "TC-ING-01 creates and loads it (system ch); every CH exporter trace "
+                                           "query reads it"),
+    "clickhouse/clickstack/otel_logs.sql": ("ClickStack's logs table, unmodified below its header "
+                                            "(`otel_logs_local` on every node)",
+                                            "TC-ING-01 creates and loads it (system cs); every CH ClickStack logs "
+                                            "query reads it"),
+    "clickhouse/clickstack/otel_traces.sql": ("ClickStack's traces table, unmodified below its header "
+                                              "(`otel_traces_local` on every node)",
+                                              "TC-ING-01 creates and loads it (system cs); every CH ClickStack trace "
+                                              "query reads it"),
+    "opensearch/obench-logs-index.json": ("OS-OPT logs index: the reference definitions' body (136 dotted fields, "
+                                          "strict, sorted by service then time) without the settings 3.7 lacks",
                                           "TC-ING-01 creates and loads it; every timed OS-OPT logs query reads it"),
-    "opensearch/obench-spans-index.json": ("OS-OPT spans index (AWS traces template settings, underscore names)",
+    "opensearch/obench-spans-index.json": ("OS-OPT spans index: the reference definitions' body (19 fields) plus "
+                                           "the span events as a nested field",
                                            "TC-ING-01 creates and loads it; every timed OS-OPT trace query reads it"),
-    "opensearch/obench-qlogs-index.json": ("OS-OPT index with the mapping the OTel Logs Benchmark Query Set (PPL) "
-                                           "specifies, no index sort (D-38)",
-                                           "TC-ING-01 loads it from the same logs; the PPL query set (suite Q) "
-                                           "reads it"),
-    "opensearch/obench-qlogs-tpl-index.json": ("the suite Q mapping with the AWS logs template's settings (D-100)",
-                                               "TC-ING-01 loads it; the unscored suite Q addendum reads it"),
+    "opensearch/cluster-settings.json": ("the persistent OS-OPT cluster settings the benchmark sets "
+                                         "(search.concurrent.max_slice_count)",
+                                         "set at prepare time; gate G-14 checks them before every OS-OPT unit"),
     "opensearch/otel-logs-template.json": ("the AWS-documented OTel logs index template, unmodified",
                                            "gate G-15 re-tests it on the build under test every run"),
     "opensearch/otel-traces-template.json": ("the AWS-documented OTel traces index template, unmodified",
@@ -319,7 +330,8 @@ def dist_check(dist_sql, live_dist, live_local) -> list:
 
 def ch_live(run_path) -> dict:
     """The ch-tables.json the CH load unit captured ({} when the run predates D-125 or has no CH load)."""
-    a = _unit(run_path, "TC-ING-01-ch")
+    from .model import ch_unit
+    a = _unit(run_path, ch_unit("TC-ING-01-ch"))
     return (_rj(os.path.join(a, CH_CAPTURE), {}) or {}) if a else {}
 
 
@@ -330,8 +342,9 @@ def _load_db(run_path, rec=None, env=None):
         db = ((v or {}).get("engine") or {}).get("database")
         if db:
             return db
+    from .model import ch_system
     for k in sorted((rec or {}).get("tables") or {}):
-        if k.endswith(".otel_logs_local"):
+        if k.endswith(".otel_logs_local") and k.split(".", 1)[0].endswith("_cs") == (ch_system() == "cs"):
             return k.split(".", 1)[0]
     return None
 
@@ -385,12 +398,14 @@ def _settings_table(rows, title):
 def _expected(env, db):
     """{table: (repo-derived SQL the loader sends)} for the loader tables of database db."""
     from ..loaders import ch_insert
+    from .model import ch_system
     out = {}
     cluster = (env.get("ch") or {}).get("cluster", "obench")
-    for target, (t, _f) in ch_insert.TABLES.items():
+    for target in ("logs", "spans"):
+        t = ch_insert.table(ch_system(), target)
         try:
-            out["%s.%s_local" % (db, t)] = ch_insert.local_ddl(db, target, env)
-            out["%s.%s" % (db, t)] = ch_insert.dist_ddl(db, target, cluster)
+            out["%s.%s_local" % (db, t)] = ch_insert.local_ddl(db, target, env, ch_system())
+            out["%s.%s" % (db, t)] = ch_insert.dist_ddl(db, target, cluster, ch_system())
         except Exception:  # noqa: BLE001 - a missing file shows as no expected DDL
             pass
     return out
@@ -584,10 +599,10 @@ def _value(typ, k, bump=False):
 
 
 def loader_columns() -> dict:
-    """{signal: [(canonical column, CH column, CH type)]} as the CH loader inserts them (ch_insert)."""
+    """{signal: [(canonical column, CH column, CH type)]} as the CH loader inserts them (ch_insert.PLACEMENT; the
+    same placement in both ClickHouse schemas); a column the loader does not store has no CH column."""
     from ..loaders import ch_insert
-    return {"logs": [(s, c, t) for c, s, t in ch_insert.LOGS_COLS + ch_insert.LOGS_OPTIONAL],
-            "spans": [(s, c, t) for c, s, t in ch_insert.SPANS_COLS]}
+    return {sig: [(s, c, t) for s, c, t in rows if c] for sig, rows in ch_insert.loader_columns().items()}
 
 
 def _batch(cols, bump=None):
@@ -621,7 +636,7 @@ def doc_fields() -> dict:
     from ..loaders import osdocs
     cols = {sig: [(s, _arrow(t)) for s, _c, t in v] for sig, v in loader_columns().items()}
     out = {}
-    for shape, sig in (("logs", "logs"), ("qlogs", "logs"), ("spans", "spans")):
+    for shape, sig in (("logs", "logs"), ("spans", "spans")):
         base = _flat_doc(next(osdocs.docs(_batch(cols[sig]), shape)))
         m = {}
         for name, _t in cols[sig]:
@@ -636,8 +651,7 @@ def os_targets() -> list:
     from ..loaders import os_bulk
     out = []
     for t, (_key, shape, f) in os_bulk.TARGETS.items():
-        out.append((t, f[:-len("-index.json")], "logs" if t in os_bulk.QLOGS_SHAPES else shape,
-                    "qlogs" if t in os_bulk.QLOGS_SHAPES else shape, f))
+        out.append((t, f[:-len("-index.json")], shape, shape, f))
     return out
 
 
@@ -657,6 +671,23 @@ def _owner(key, leaves):
     return best
 
 
+# Columns and fields no canonical column writes by design (report.targetmap gives the reason per row): computed by
+# ClickHouse, empty in the data, or written from one key of an attribute map (the one-row probe below carries no key)
+EMPTY_CH = ("ResourceSchemaUrl", "ScopeSchemaUrl", "ScopeAttributes", "EventName", "Links")
+MAP_FIELD_PREFIXES = ("resource.attributes.", "attributes.")
+OS_NOT_WRITTEN = ("observedTime", "time", "droppedAttributesCount", "instrumentationScope.droppedAttributesCount",
+                  "instrumentationScope.schemaUrl", "resource.droppedAttributesCount", "resource.schemaUrl",
+                  "service_version")
+
+
+def _expected_unwritten_ch(col: str, typ: str) -> bool:
+    return " MATERIALIZED " in " %s " % typ or " ALIAS " in " %s " % typ or col.split(".", 1)[0] in EMPTY_CH
+
+
+def _expected_unwritten_os(field: str) -> bool:
+    return field.startswith(MAP_FIELD_PREFIXES) or field in OS_NOT_WRITTEN
+
+
 def field_map(ch_columns: dict, os_mappings: dict, parquet: dict | None = None) -> dict:
     """The generated map and its completeness check.
 
@@ -664,10 +695,11 @@ def field_map(ch_columns: dict, os_mappings: dict, parquet: dict | None = None) 
     repo); parquet: the canonical schema ({signal: {columns}}), when known.
     -> {"rows": {signal: [row]}, "issues": [(where, what, detail)], "indices": [index names by signal]}."""
     from ..loaders import ch_insert
+    from .model import ch_system
     lc, dfields = loader_columns(), doc_fields()
     tgt = os_targets()
     issues, rows = [], {}
-    tname = {sig: ch_insert.TABLES[sig][0] for sig in ("logs", "spans")}
+    tname = {sig: ch_insert.table(ch_system(), sig) for sig in ("logs", "spans")}
     for sig in ("logs", "spans"):
         chcols = dict(ch_columns.get(tname[sig]) or [])
         pqcols = {c[0]: c for c in ((parquet or {}).get(sig) or {}).get("columns") or []}
@@ -680,16 +712,19 @@ def field_map(ch_columns: dict, os_mappings: dict, parquet: dict | None = None) 
                    "nullable": pqcols[s][2] if s in pqcols else None}
             if ch is None:
                 row["ch"] = None
-                issues.append(("ClickHouse %s" % tname[sig], "Parquet column %s is not loaded" % s, ""))
+                if s in ch_insert.NOT_STORED.get(sig, {}):
+                    row["note"] = ch_insert.NOT_STORED[sig][s]
+                else:
+                    issues.append(("ClickHouse %s" % tname[sig], "Parquet column %s is not loaded" % s, ""))
             else:
-                live_t = chcols.get(ch[0])
+                live_t = chcols.get(ch[0]) or ("Nested" if any(c.startswith(ch[0] + ".") for c in chcols) else None)
                 row["ch"] = (ch[0], live_t or ch[1], live_t is not None)
                 if chcols and live_t is None:
                     issues.append(("ClickHouse %s" % tname[sig], "loader column %s has no column in the table"
                                    % ch[0], "the insert would fail"))
             if parquet and s not in pqcols:
                 issues.append(("Parquet %s" % sig, "loader column %s is not in the dataset files" % s,
-                               "optional" if s in {x[1] for x in ch_insert.LOGS_OPTIONAL} else ""))
+                               "optional" if s in {x[0] for x in ch_insert.LOGS_OPTIONAL} else ""))
             row["os"] = {}
             for ix, shape, _f in idx:
                 leaves = _leaf_fields(os_mappings.get(ix) or {})
@@ -699,14 +734,14 @@ def field_map(ch_columns: dict, os_mappings: dict, parquet: dict | None = None) 
         rows[sig] = sig_rows
         mapped_ch = {r["ch"][0] for r in sig_rows if r.get("ch")}
         for c, t in chcols.items():
-            if c not in mapped_ch:
+            if c not in mapped_ch and c.split(".", 1)[0] not in mapped_ch and not _expected_unwritten_ch(c, t):
                 issues.append(("ClickHouse %s" % tname[sig], "column %s (%s) is unmapped" % (c, t),
                                "no canonical column writes it"))
         for ix, shape, _f in idx:
             leaves = _leaf_fields(os_mappings.get(ix) or {})
             used = {f for r in sig_rows for f in r["os"].get(ix) or []}
             for f in sorted(leaves):
-                if f not in used:
+                if f not in used and not _expected_unwritten_os(f):
                     issues.append(("OS-OPT %s" % ix, "field %s is unmapped" % f, "no canonical column writes it"))
             for f in sorted(u for u in used if u.endswith("(not in the mapping)")):
                 issues.append(("OS-OPT %s" % ix, "document key %s" % f, "dynamic field"))
@@ -723,13 +758,14 @@ def _live_ch_columns(rec, db):
 
 
 def _repo_ch_columns(repo_root):
+    from .. import chschema
     from .envinfo import _ch_table
+    from .model import ch_system
     out = {}
-    for name in ("otel_logs", "otel_spans"):
+    for sig in ("logs", "spans"):
         try:
-            with open(os.path.join(repo_root, "schemas", "clickhouse", name + ".sql"), encoding="utf-8") as f:
-                out[name] = _ch_table(f.read())[0]
-        except OSError:
+            out[chschema.table(ch_system(), sig)] = _ch_table(chschema.local_ddl(ch_system(), "db", sig))[0]
+        except (OSError, ValueError):
             pass
     return out
 
@@ -749,11 +785,11 @@ def _mappings(os_rec, repo_root):
 
 def field_map_html(fm, ch_src, os_src) -> str:
     out = ['<p class="note">Generated from the loader code when this report was built, not written by hand: the '
-           'ClickHouse column of each canonical column is the one the insert statement names '
-           '(<code>ch_insert.LOGS_COLS</code>, <code>LOGS_OPTIONAL</code>, <code>SPANS_COLS</code>); the OS-OPT '
-           'field is found by changing that one column in a one-row batch and recording which document fields '
-           '<code>osdocs.docs</code> then writes differently. Schemas checked: ClickHouse %s, OS-OPT %s. A dash: '
-           'the index does not store that column (the suite Q indices hold only the fields the PPL query set uses).'
+           'ClickHouse column of each canonical column is the one the insert statement places it in '
+           '(<code>ch_insert.PLACEMENT</code>, the same in both ClickHouse schemas); the OS-OPT field is found by '
+           'changing that one column in a one-row batch and recording which document fields <code>osdocs.docs</code> '
+           'then writes differently. Schemas checked: ClickHouse %s, OS-OPT %s. A dash: the schema does not store '
+           'that column (its value is in a map already, or the schema has no place for it).'
            '</p>' % (escape(ch_src), escape(", ".join("%s %s" % kv for kv in sorted(os_src.items()))))]
     iss = fm["issues"]
     out.append("<p><b>%s</b></p>" % ("Complete: every column and field of every schema checked is written from a "
@@ -781,20 +817,23 @@ def field_map_html(fm, ch_src, os_src) -> str:
 # ------------------------------------------------------------------ generated statements
 
 def generated_html(env, db) -> str:
+    from .. import chschema
     from ..loaders import ch_insert, os_bulk
+    from .model import ch_system
+    cs = ch_system()
     db = db or "<db>"
     cluster = (env.get("ch") or {}).get("cluster", "obench")
     out = ['<p class="note">The statements the loaders send, generated by the loader code from the repository files '
            'with this run\'s names: on every ClickHouse node a <code>_local</code> MergeTree table and a Distributed '
-           'table over the cluster (sharding key <code>%s</code>, D-16), and the OS-OPT index create bodies (shard '
-           'count from the domain\'s data nodes, replicas from the environment).</p>' % escape(ch_insert.SHARD_KEY)]
-    for target in ch_insert.TABLES:
+           'table over the cluster (sharding key <code>%s</code>), and the OS-OPT index create bodies as written in '
+           'the repository files.</p>' % escape(chschema.SHARD_KEY)]
+    for target in ("logs", "spans"):
+        t = ch_insert.table(cs, target)
         try:
             out.append("<details><summary>ClickHouse <code>%s.%s_local</code> and <code>%s.%s</code></summary>"
                        "<pre>%s;</pre><pre>%s;</pre></details>" % (
-                           escape(db), ch_insert.TABLES[target][0], escape(db), ch_insert.TABLES[target][0],
-                           escape(ch_insert.local_ddl(db, target, env)),
-                           escape(ch_insert.dist_ddl(db, target, cluster))))
+                           escape(db), t, escape(db), t, escape(ch_insert.local_ddl(db, target, env, cs)),
+                           escape(ch_insert.dist_ddl(db, target, cluster, cs))))
         except Exception as e:  # noqa: BLE001
             out.append('<p class="note">%s: %s</p>' % (escape(target), escape(str(e)[:200])))
     rnd = re.sub(r"^obench_", "", db) if db.startswith("obench_") else "<round>"

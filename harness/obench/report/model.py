@@ -1,13 +1,77 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Read a run directory into one model for the final report, the live page and the watcher."""
+"""Read a run directory into one model for the final report, the live page and the watcher.
+
+A run scores OS-OPT against two ClickHouse schemas (systems ch and cs, obench.chschema), each comparison on its own.
+A report is built for one comparison at a time: inside `ch_schema("cs")` the model reads the ClickStack units
+(`r1-TC-SER-01-cs`, ...) and the ClickStack part of every validation document wherever the report code asks for
+the ClickHouse side (`ch`), so the same report code shows OS-OPT / exporter or OS-OPT / ClickStack.
+"""
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 
 from .. import answers
 from .. import catalog as catalog_mod
 from .. import gates as gates_mod
 from ..rundir import RunDir, read_json
+
+
+_CH = ["ch"]
+
+
+def ch_system() -> str:
+    """The ClickHouse schema the report being built compares OS-OPT with: ch (exporter) or cs (ClickStack)."""
+    return _CH[0]
+
+
+@contextmanager
+def ch_schema(system: str):
+    """Build reports for one comparison: OS-OPT / `system` (ch or cs). The ClickHouse label of the report follows."""
+    from ..systems import NAME as SYS_NAME
+    from . import html
+    if system not in ("ch", "cs"):
+        raise ValueError(system)
+    prev, label = _CH[0], html.NAME.get("ch")
+    _CH[0] = system
+    html.NAME["ch"] = SYS_NAME[system]
+    try:
+        yield system
+    finally:
+        _CH[0] = prev
+        html.NAME["ch"] = label
+
+
+def ch_unit(unit: str) -> str:
+    """A unit name of the ClickHouse side in the current comparison (r1-TC-SER-01-ch -> r1-TC-SER-01-cs)."""
+    if _CH[0] == "cs" and unit.endswith("-ch"):
+        return unit[:-3] + "-cs"
+    return unit
+
+
+def report_dir(base: str) -> str:
+    """The report directory of the current comparison: `base` for OS-OPT / exporter, `<base>-clickstack` beside it
+    for OS-OPT / ClickStack (a sibling, so every place that lists report directories finds both)."""
+    return base.rstrip("/") + "-clickstack" if _CH[0] == "cs" else base
+
+
+def answers_file(side: str) -> str:
+    """The answers file of one side of a validation unit in the current comparison (answers-ch-cs.jsonl, ...)."""
+    if _CH[0] == "cs" and side != "os":
+        return "answers-%s-cs.jsonl" % side
+    return "answers-%s.jsonl" % side
+
+
+def val_view(doc: dict | None) -> dict | None:
+    """A validation document (validation.json) as seen by the current comparison: the ClickStack entries and summary
+    in place of the exporter's when the report compares OS-OPT with ClickStack. None when the document has no part
+    for it."""
+    if not doc or _CH[0] == (doc.get("ch_system") or "ch"):
+        return doc
+    part = (doc.get("systems") or {}).get(_CH[0])
+    if not part:
+        return None
+    return dict(doc, entries=part.get("entries") or [], summary=part.get("summary") or {}, ch_system=_CH[0])
 
 
 class RunModel:
@@ -35,8 +99,13 @@ class RunModel:
                 self.plan = None
         self.merged = read_json(self.rd.p("merged.json"), {}) or {}     # obench.report.merge
         self.origins = self.merged.get("origins") or {}
+        self.ch_system = _CH[0]
         self.units = {}
-        for u in self.rd.units():
+        units = list(self.rd.units())
+        # each comparison reads its own ClickHouse schema's units: the ClickStack units stand where the report reads
+        # the ClickHouse side (under the exporter's names), and the other schema's units are left out
+        units = [u for u in units if not u.endswith("-ch" if self.ch_system == "cs" else "-cs")]
+        for u in units:
             um = self.rd.unit_manifest(u)
             atts = []
             for a in um.get("attempts", []):
@@ -45,7 +114,8 @@ class RunModel:
             cur = um.get("current") or (atts[-1]["attempt"] if atts else None)
             ad = self.rd.p(u, "a%d" % cur) if cur else None
             man = read_json(os.path.join(ad, "manifest.json"), {}) if ad else {}
-            self.units[u] = {"unit": u, "attempts": atts, "current": cur, "dir": ad, "manifest": man or {},
+            key = u[:-3] + "-ch" if self.ch_system == "cs" and u.endswith("-cs") else u
+            self.units[key] = {"unit": key, "real_unit": u, "attempts": atts, "current": cur, "dir": ad, "manifest": man or {},
                              "result": (read_json(os.path.join(ad, "result.json"), {}) or {}) if ad else {},
                              "gates": None, "status": atts[-1]["status"] if atts else "pending"}
 
@@ -121,11 +191,15 @@ class RunModel:
         u = self.units.get("r%d-TC-VAL-01-both" % round_no)
         if not u or not u["dir"]:
             return None
-        return read_json(os.path.join(u["dir"], "validation.json"))
+        return val_view(read_json(os.path.join(u["dir"], "validation.json")))
+
+    def has_system(self, system: str) -> bool:
+        """The run has units of `system` (every unit name ends in its system)."""
+        return any(u.endswith("-" + system) for u in self.rd.units())
 
     def g20_failed(self, round_no: int) -> set:
         """D-98: the queries that failed G-20 in the round's TC-VAL-02 (empty on both systems in too many literal sets)."""
         u = self.units.get("r%d-TC-VAL-02-both" % round_no)
         if not u or not u["dir"]:
             return set()
-        return answers.g20_failed(read_json(os.path.join(u["dir"], "validation.json")))
+        return answers.g20_failed(val_view(read_json(os.path.join(u["dir"], "validation.json"))))

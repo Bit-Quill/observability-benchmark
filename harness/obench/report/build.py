@@ -16,7 +16,7 @@ from .. import gates as gates_mod
 from .. import rules, stats
 from . import categories as CATS
 from . import chlayout
-from ..rundir import write_json
+from ..rundir import read_json, write_json
 from .html import CSS, NAME, SYS, bar_chart, fmt, hbars, line_chart, ratio_chart, status_span, strip, table
 from .model import RunModel
 
@@ -115,7 +115,7 @@ METHOD = {
     "qualify": "Host and network qualification hook run on the ClickHouse hosts and clients; pass/fail with the "
                "evidence file.",
     "compat": "Before measurements: versions (G-01), GA-only ClickHouse settings (G-11), OS-OPT T0 settings read back "
-              "(G-14), AWS template re-test (G-15, reported only), cold mechanism (G-16), qlogs source (G-18); "
+              "(G-14), AWS template re-test (G-15, reported only), cold mechanism (G-16); "
               "every catalog text parsed by its engine (OS _explain, CH EXPLAIN).",
     "calibrate": "No-op round trips (OS signed GET /, CH SELECT 1) and a cross-check of driver timing against an "
                  "independent HTTP client on the same connection settings.",
@@ -1029,6 +1029,7 @@ class Report:
         sc = self.scope_note()
         if sc:
             banner += '<div class="banner">%s</div>' % escape(sc)
+        banner += COMPARISONS_MARK
         return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
                 'content="width=device-width,initial-scale=1"><title>observability benchmark report %s</title>'
                 '<style>%s</style></head><body class="%s">%s<header class="top" id="top"><h1>OpenSearch Optimized engine '
@@ -1051,9 +1052,64 @@ def _known_accounts(m: RunModel, extra=()) -> list:
     return sorted(known)
 
 
+COMPARISONS_MARK = "<!--obench-comparisons-->"
+
+
+def _headline(rep: dict) -> str:
+    o = (rep or {}).get("overall")
+    return ("%.2f [%.2f, %.2f] over %d scored queries" % (o["geomean"], o["lo"], o["hi"], o["n"])) if o else "n/a"
+
+
 def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded_gates: bool = False) -> str:
-    """Write report/index.html, summary.md and report.json. Every output goes through obench.redact.scrub: no
-    account id (ARN, cluster name, bucket suffix, or an id the env names) is left in any of them."""
+    """Write the run's reports, one per comparison: OS-OPT / ClickHouse exporter schema in report/ (or out_dir), and
+    OS-OPT / ClickHouse ClickStack schema in report-clickstack/ beside it when the run has ClickStack units (system
+    cs). Each has index.html, summary.md and report.json, and opens with both headline figures (no combined figure:
+    each comparison is scored on its own). Returns the path of the exporter report's index.html."""
+    from ..redact import scrub_str
+    from .model import ch_schema, report_dir
+    base = out_dir or os.path.join(os.path.abspath(run_path), "report")
+    probe = RunModel(run_path, load_catalog=False)
+    systems = ["ch"] + (["cs"] if probe.has_system("cs") else [])
+    built = {}
+    for s in systems:
+        with ch_schema(s):
+            out = report_dir(base)
+            built[s] = (out, _build_one(run_path, out, known_accounts, recorded_gates, s))
+    reps = {s: read_json(os.path.join(out, "report.json"), {}) or {} for s, (out, _) in built.items()}
+    from ..systems import NAME as SYS_NAME
+    names = {"ch": os.path.basename(built["ch"][0].rstrip("/")),
+             "cs": os.path.basename(built["cs"][0].rstrip("/")) if "cs" in built else None}
+    for s, (out, (p, known)) in built.items():
+        items = []
+        for t in systems:
+            href = "index.html" if t == s else "../%s/index.html" % names[t]
+            items.append('<li>OS-OPT / %s: geomean hot latency ratio %s%s</li>' % (
+                escape(SYS_NAME[t]), escape(_headline(reps[t])),
+                "" if t == s else ' (<a href="%s">report</a>)' % href))
+        html_ = ('<div class="banner">Two comparisons, each scored on its own (no combined figure): this report is '
+                 'OS-OPT / %s; CH on this page means that schema.<ul>%s</ul></div>' % (
+                     escape(SYS_NAME[s]), "".join(items)))
+        with open(p, encoding="utf-8") as f:
+            txt = f.read()
+        txt = txt.replace(COMPARISONS_MARK, scrub_str(html_, known), 1)
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
+            f.write(txt)
+        os.replace(p + ".tmp", p)
+        sp = os.path.join(out, "summary.md")
+        if os.path.exists(sp):
+            with open(sp, encoding="utf-8") as f:
+                md = f.read()
+            md += "\n## Both comparisons\n\n" + "".join("- OS-OPT / %s: %s\n" % (SYS_NAME[t], _headline(reps[t]))
+                                                         for t in systems)
+            with open(sp, "w", encoding="utf-8") as f:
+                f.write(scrub_str(md, known))
+    return built["ch"][1][0]
+
+
+def _build_one(run_path: str, out: str, known_accounts, recorded_gates: bool, ch_sys: str) -> tuple:
+    """One comparison's report into `out` (inside model.ch_schema(ch_sys)). Every output goes through
+    obench.redact.scrub: no account id (ARN, cluster name, bucket suffix, or an id the env names) is left in any of
+    them. Returns (index.html path, known account ids)."""
     from ..redact import scrub, scrub_str
     m = RunModel(run_path, recorded_gates=recorded_gates)
     known = _known_accounts(m, known_accounts)
@@ -1074,8 +1130,6 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
     r.window_iso_soak_lim_scl()
     r.throughput()
     r.answers()
-    from . import clickstack as cs_report       # D-124: a ClickStack addendum run's own section
-    cs_report.run_section(r)
     r.gates_reruns()
     r.env_cost()
     r.methods()
@@ -1083,7 +1137,6 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
     r.appendix()
     r.origins()
     r.summary()
-    out = out_dir or os.path.join(m.path, "report")
     os.makedirs(out, exist_ok=True)
     # render everything first, then replace the files: a failure leaves the previous report (or none), never a
     # truncated index.html that the archive would publish as the run's report
@@ -1102,9 +1155,9 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
                                                   "overall": r.data.get("overall"), "sweeps": r.data.get("sweeps"),
                                                   "invalid_units": r.data.get("invalid_units"),
                                                   "excluded": r.data.get("excluded"),
-                                                  "synthetic": m.synthetic,
+                                                  "synthetic": m.synthetic, "ch_system": ch_sys,
                                                   "ch_layout": {"previous": chlayout.previous(m.lock), "labels": {
                                                       q: chlayout.label(q) for q in cmp_ if chlayout.label(q)}}
                                                   if chlayout.previous(m.lock) else {"previous": False},
                                                   "origins": m.origins or None}, known))
-    return p
+    return p, known

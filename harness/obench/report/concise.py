@@ -482,55 +482,54 @@ def latency_html(doc: dict, qs: list) -> str:
 # ------------------------------------------------------------------ appendices
 
 def _schemas(root: str) -> list:
+    """The two tables of the current comparison (model.ch_system): the OS-OPT index beside the ClickHouse table."""
+    from .. import chschema
+    from . import targetmap
+    from .model import ch_system
+    cs = ch_system()
     out = []
-    for chn, osn, label in (("otel_logs.sql", "obench-logs-index.json", "Logs"),
-                            ("otel_spans.sql", "obench-spans-index.json", "Spans")):
+    for sig, osn, label in (("logs", "obench-logs-index.json", "Logs"), ("spans", "obench-spans-index.json", "Spans")):
         try:
-            ddl = open(os.path.join(root, "schemas", "clickhouse", chn), encoding="utf-8").read()
+            ddl = chschema.local_ddl(cs, "<db>", sig)
             osj = open(os.path.join(root, "schemas", "opensearch", osn), encoding="utf-8").read()
-        except OSError:
+            pairs = targetmap.pairs(sig, cs)
+        except (OSError, ValueError):
             continue
         cols, idx, keys = envinfo._ch_table(ddl)
         flat = envinfo._os_props(json.loads(osj))
-        out.append({"label": label, "ch": chn[:-4], "os": osn[:-11], "cols": cols, "idx": idx, "keys": keys,
-                    "pairs": envinfo._mapping_rows(cols, flat), "ddl": ddl, "osj": osj,
+        out.append({"label": label, "ch": chschema.table(cs, sig), "os": osn[:-11], "cols": cols, "idx": idx,
+                    "keys": keys, "pairs": pairs, "ddl": ddl, "osj": osj,
                     "nos": sum(1 for k, _ in flat if "." not in k)})
     return out
 
 
 def tables_html(root: str) -> str:
-    out = ['<p class="mut sm">Each ClickHouse column beside the OS-OPT field that holds the same value, from the '
-           'schema files of this code tree. Both systems load the same rows (gate G-03 checks counts and checksums '
-           'after each load).</p>']
+    from ..systems import NAME as SYS_NAME
+    from .model import ch_system
+    out = ['<p class="mut sm">Each OS-OPT field beside the ClickHouse column or map key that holds the same value, from '
+           'the schema files of this code tree. Both systems load the same rows (gate G-03 checks counts per group '
+           'and totals after each load).</p>']
     for t in _schemas(root):
         k = t["keys"]
-        rows = "".join('<tr><td><code>%s</code></td><td class="mut">%s</td><td><code>%s</code></td><td class="mut">%s</td></tr>' % (
-            escape(c), escape(ty), escape(f if f != "(none)" else "-"), escape(re.sub(r"<[^>]+>", " ", ot or "")))
-            for c, ty, f, ot, _ in t["pairs"])
-        out.append('<h3>%s</h3><p class="sm">ClickHouse <code>%s</code>: %d columns, engine %s, partitioned by '
+        rows = "".join('<tr><td><code>%s</code></td><td class="mut">%s</td><td><code>%s</code></td><td class="mut">%s'
+                       '</td></tr>' % (escape(f), escape(ft), escape(c if c != "(none)" else "-"), escape(n or ct))
+                       for f, ft, c, ct, n in t["pairs"])
+        out.append('<h3>%s</h3><p class="sm">ClickHouse (%s) <code>%s</code>: %d columns, engine %s, partitioned by '
                    '<code>%s</code>, sorted by <code>%s</code>, %d data-skipping or text indexes. OS-OPT index '
-                   '<code>%s</code>: %d top-level fields.</p><table class="sbs2"><tr><th colspan="2" class="ch">ClickHouse '
-                   '<code>%s</code></th><th colspan="2" class="os">OS-OPT <code>%s</code></th></tr><tr><th>column</th>'
-                   '<th>type</th><th>field</th><th>type</th></tr>%s</table><details><summary class="sm">Exact '
+                   '<code>%s</code>: %d fields.</p><table class="sbs2"><tr><th colspan="2" class="os">OS-OPT '
+                   '<code>%s</code></th><th colspan="2" class="ch">ClickHouse <code>%s</code></th></tr><tr><th>field</th>'
+                   '<th>type</th><th>column</th><th>type or note</th></tr>%s</table><details><summary class="sm">Exact '
                    'ClickHouse DDL and OS-OPT index file</summary><div class="qp2"><pre>%s</pre><pre>%s</pre></div>'
-                   '</details>' % (t["label"], t["ch"], len(t["cols"]), escape(str(k.get("ENGINE ="))),
+                   '</details>' % (t["label"], escape(SYS_NAME[ch_system()]), t["ch"], len(t["cols"]), escape(str(k.get("ENGINE ="))),
                                    escape(str(k.get("PARTITION BY"))), escape(str(k.get("ORDER BY"))), len(t["idx"]),
-                                   t["os"], t["nos"], t["ch"], t["os"], rows, escape(t["ddl"].rstrip()),
+                                   t["os"], len(t["pairs"]), t["os"], t["ch"], rows, escape(t["ddl"].rstrip()),
                                    escape(t["osj"].rstrip())))
-    try:
-        q = json.loads(open(os.path.join(root, "schemas", "opensearch", "obench-qlogs-index.json"), encoding="utf-8").read())
-        fl = [(a, b) for a, b in envinfo._os_props(q) if "." not in a]
-        out.append('<h3>qlogs (OS-OPT only)</h3><p class="sm">OS-OPT also holds <code>obench-qlogs</code>: the same logs '
-                   'in the field layout the PPL query set was written for (%d fields). ClickHouse answers those queries '
-                   'from <code>otel_logs</code>.</p><div class="flds">%s</div>' % (len(fl), "".join(
-                       '<div><code>%s</code> <span class="mut">%s</span></div>' % (escape(a), escape(b)) for a, b in fl)))
-    except (OSError, ValueError):
-        pass
     return "".join(out)
 
 
 def _pair(rd: dict) -> str:
-    db = rd.get("clickhouse_database")
+    from .model import ch_system
+    db = rd.get("clickstack_database") if ch_system() == "cs" else rd.get("clickhouse_database")
     return ('<div class="qp2"><div><div class="ql"><span class="dot os"></span>PPL sent to OS-OPT</div><pre>%s</pre></div>'
             '<div><div class="ql"><span class="dot ch"></span>SQL sent to CH%s</div><pre>%s</pre></div></div>' % (
                 escape(rd.get("ppl") or "(not sent)"), (" (database %s)" % escape(db)) if db else "",

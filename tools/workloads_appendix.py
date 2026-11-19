@@ -18,7 +18,7 @@ Usage:
   python3 tools/workloads_appendix.py --check   exit 1 if either file differs from what would be written
   python3 tools/workloads_appendix.py --json OUT   one record per test and per query (Mission Control explanations)
 
-Needs Python 3.9+ and PyYAML. The renderer below applies the rotation rule of queries/catalog/params.yaml exactly as
+Needs Python 3.9+ and PyYAML (it imports the harness's schema code from harness/). The renderer below applies the rotation rule of queries/catalog/params.yaml exactly as
 the harness does, so the rendered texts are the texts sent in round 1.
 """
 from __future__ import annotations
@@ -41,12 +41,14 @@ APPENDIX = os.path.join(ROOT, "docs", "workloads-appendix.md")
 BEGIN = "<!-- BEGIN GENERATED APPENDIX -->"
 END = "<!-- END GENERATED APPENDIX -->"
 LOAD = "r1"                                   # load name of round 1 (every load has its own names)
-TARGETS = {"os_logs": "obench-logs-" + LOAD, "os_spans": "obench-spans-" + LOAD, "os_qlogs": "obench-qlogs-" + LOAD,
-           "clickhouse_database": "obench_" + LOAD}
+TARGETS = {"os_logs": "obench-logs-" + LOAD, "os_spans": "obench-spans-" + LOAD,
+           "clickhouse_database": "obench_" + LOAD, "clickstack_database": "obench_" + LOAD + "_cs"}
 CH_DB = TARGETS["clickhouse_database"]
+CS_DB = TARGETS["clickstack_database"]
+sys.path.insert(0, os.path.join(ROOT, "harness"))     # the harness's schema and placement code (stdlib + PyYAML)
 SPECIAL = ("params.yaml", "mixes.yaml")
-DATA = {"logs": "logs (obench-logs / otel_logs)", "spans": "spans (obench-spans / otel_spans)",
-        "logs+spans": "logs and spans (a join)", "qlogs": "logs, OTel v1.2 layout (obench-qlogs / otel_logs)"}
+DATA = {"logs": "logs (obench-logs / otel_logs)", "spans": "spans (obench-spans / otel_spans, ClickStack otel_traces)",
+        "logs+spans": "logs and spans (a join)"}
 MAX_STR = 400                                 # longer strings in shown rows are cut and marked
 PREVIEW_LABEL = "illustrative, tier S, seed 42, answers only"
 
@@ -327,93 +329,6 @@ def table(header, rows):
 
 
 # ------------------------------------------------------------------------------------------------- Appendix A
-CH_TO_PARQUET_EXCEPTIONS = {"Duration": "duration_ns", "LogType": "logtype", "Events": "events"}
-MEANINGS = {   # short meanings, taken from docs/data-generation.md section 4 and generator/README.md
-    "row_id": "global row position per signal; rows are in timestamp order (identity checks, tie-breaks)",
-    "timestamp": "event time (log) or span start, UTC, inside the fixed 7-day window ending 2026-01-08T00:00:00Z",
-    "observed_timestamp": "collector observation time of the log record",
-    "trace_id": "keyed-hash trace id; empty for logs without trace context",
-    "span_id": "keyed-hash span id",
-    "parent_span_id": "parent span id; empty for the root span",
-    "trace_state": "W3C trace state as captured",
-    "trace_flags": "W3C trace flags",
-    "severity_text": "severity text as the service writes it",
-    "severity_number": "OTel severity number: WARN 13-16, ERROR 17-20, 0 unset",
-    "service_name": "service.name resource attribute (promoted)",
-    "service_version": "service.version (promoted; includes the bad-release version)",
-    "host_name": "host.name (promoted)",
-    "k8s_namespace_name": "k8s.namespace.name (promoted)",
-    "k8s_pod_name": "k8s.pod.name (promoted; pods churn)",
-    "session_id": "session id (4 traces per session)",
-    "user_id": "user id (log-uniform draw from the tier's user population)",
-    "cluster_region": "cluster region (OTel v1.2 layout attribute)",
-    "logtype": "log type (OTel v1.2 layout attribute)",
-    "http_status": "HTTP status of access-log lines (OTel v1.2 layout attribute)",
-    "body": "log body: access line, two JSON styles or plain text, with planted terms",
-    "scope_name": "instrumentation scope name",
-    "scope_version": "instrumentation scope version",
-    "resource_attributes": "all resource attributes",
-    "log_attributes": "all log record attributes",
-    "span_attributes": "all span attributes",
-    "span_name": "span name",
-    "span_kind": "Server, Client, Internal, Producer or Consumer",
-    "duration_ns": "span duration in nanoseconds",
-    "status_code": "Ok, Error or Unset",
-    "status_message": "span status message",
-    "http_route": "http.route of the span; null when the span has no route",
-    "http_status_code": "HTTP response status code; null when not an HTTP span",
-    "events": "span events (time, name, attributes)",
-}
-
-
-def camel_to_snake(name):
-    if name in CH_TO_PARQUET_EXCEPTIONS:
-        return CH_TO_PARQUET_EXCEPTIONS[name]
-    s = re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", name).lower()
-    return s.replace("k8s_", "k8s_")
-
-
-def parse_ddl(path):
-    sql = read(path)
-    body = sql[sql.index("(", sql.index("CREATE TABLE")) + 1: sql.rindex(")\nENGINE")]
-    cols, idx = [], []
-    for line in body.splitlines():
-        line = line.strip().rstrip(",")
-        if not line or line.startswith("--"):
-            continue
-        if line.startswith("INDEX "):
-            idx.append(line[len("INDEX "):])
-            continue
-        m = re.match(r"(\w+)\s+(.+?)(?:\s+CODEC\((.*)\))?$", line)
-        cols.append((m.group(1), m.group(2), m.group(3) or ""))
-    tail = sql[sql.rindex(")\nENGINE") + 2:]
-    eng = {k: (re.search(r"%s\s+(.+)" % k, tail).group(1).strip().rstrip(";")
-               if re.search(r"%s\s+(.+)" % k, tail) else "") for k in ("ENGINE =", "PARTITION BY", "ORDER BY",
-                                                                       "SETTINGS")}
-    return cols, idx, eng
-
-
-def os_fields(mapping, prefix=""):
-    out = []
-    for k, v in (mapping.get("properties") or {}).items():
-        if "properties" in v and "type" in v:          # nested: one field, its sub-fields listed
-            subs = ", ".join("%s %s" % (a, b) for a, b in os_fields(v))
-            out.append((prefix + k, "%s {%s}" % (v["type"], subs)))
-        elif "properties" in v:
-            out += os_fields(v, prefix + k + ".")
-        else:
-            extra = ", ".join("%s: %s" % (a, json.dumps(b)) for a, b in v.items() if a != "type")
-            out.append((prefix + k, v["type"] + ((" (" + extra + ")") if extra else "")))
-    return out
-
-
-QLOGS_SOURCE = {   # qlogs field -> canonical Parquet column (docs/data-generation.md section 4.4)
-    "@timestamp": "timestamp", "severityText": "severity_text", "severityNumber": "severity_number", "body": "body",
-    "resource.attributes.service.name": "service_name", "resource.attributes.k8s.namespace.name": "k8s_namespace_name",
-    "resource.attributes.k8s.pod.name": "k8s_pod_name", "attributes.cluster.region": "cluster_region",
-    "attributes.logtype": "logtype", "attributes.http_status": "http_status", "row_id": "row_id"}
-
-
 def appendix_a(rows, params):
     S = os.path.join(ROOT, "schemas")
     out = ["## Appendix A. Data: schemas, one canonical row, preview, literal pools", "",
@@ -427,78 +342,61 @@ def appendix_a(rows, params):
     # ---- A.1 schemas
     out += ["### A.1 Schemas", "",
             "One logical row, three physical layouts. The canonical Parquet column (generator output) is the source of",
-            "every value; the OS-OPT documents and the ClickHouse rows are built from it without transformation other",
-            "than names and the timestamp text form (section 4 of [data-generation.md](data-generation.md)).", ""]
-    for sig, os_file, ch_file in (("logs", "obench-logs-index.json", "otel_logs.sql"),
-                                  ("spans", "obench-spans-index.json", "otel_spans.sql")):
+            "every value; the OS-OPT documents and the rows of both ClickHouse schemas are built from it by the loaders",
+            "(`harness/obench/loaders/osdocs.py`, `harness/obench/loaders/ch_insert.py`). The tables below list every",
+            "OS-OPT field beside the ClickHouse exporter column or map key that holds the same value",
+            "(`harness/obench/report/targetmap.py`), then the ClickHouse columns no OS-OPT field corresponds to.", ""]
+    from obench import chschema
+    from obench.report import targetmap
+    for sig, os_file in (("logs", "obench-logs-index.json"), ("spans", "obench-spans-index.json")):
         mp = load_json(os.path.join(S, "opensearch", os_file))
-        osf = dict(os_fields(mp["mappings"]))
-        cols, idx, eng = parse_ddl(os.path.join(S, "clickhouse", ch_file))
-        by_src = {camel_to_snake(c): (c, t) for c, t, _ in cols}
-        trows = []
-        for col, typ in rows[sig]["parquet_schema"]:
-            chc = by_src.get(col)
-            trows.append([code(col), code(typ if len(typ) <= 60 else typ[:57] + "..."), code(osf[col]) if col in osf else "(not mapped)",
-                          code("%s %s" % chc) if chc else "(no column)", MEANINGS.get(col, "")])
-        missing_os = [f for f in osf if f not in pq_types[sig]]
-        missing_ch = [c for c, _, _ in cols if camel_to_snake(c) not in pq_types[sig]]
-        if missing_os or missing_ch:
-            raise SystemExit("schema fields without a Parquet column: %s %s" % (missing_os, missing_ch))
+        trows = [[code(f) if f != "(none)" else f, code(ft) if ft else "", code(c) if not c.startswith("(none)") else c,
+                  code(ct if len(ct) <= 60 else ct[:57] + "...") if ct else "", n]
+                 for f, ft, c, ct, n in targetmap.pairs(sig, "ch")]
         st = mp.get("settings") or {}
-        out += ["#### %s: `%s` (OS-OPT) and `%s` (ClickHouse)" % (sig.capitalize(), os_file, ch_file), "",
-                table(["Parquet column", "Parquet type", "OS-OPT field type", "ClickHouse column", "Meaning"], trows),
-                "",
+        out += ["#### %s: `%s` (OS-OPT) and `%s` (ClickHouse exporter schema)" % (
+                    sig.capitalize(), os_file, chschema.table("ch", sig)), "",
+                table(["OS-OPT field", "OS-OPT type", "ClickHouse column", "ClickHouse type", "Note"], trows), "",
                 "- OS-OPT index settings: " + "; ".join("%s = %s" % (code(k), code(json.dumps(v))) for k, v in st.items())
-                + ". At creation the loader adds `index.number_of_shards` = the number of data nodes and"
-                  " `index.number_of_replicas` = the topology's replica count (0 in the headline topology);"
-                  " `dynamic` is `%s`." % mp["mappings"].get("dynamic", "true"),
-                "- ClickHouse: `ENGINE = %s`, `PARTITION BY %s`, `ORDER BY %s`, `SETTINGS %s`; skip indexes: %s. "
-                "Created as `<db>.%s_local` on every node plus a `Distributed` table over it, sharded by "
-                "`if(TraceId = '', cityHash64(RowId), cityHash64(TraceId))`." % (eng["ENGINE ="], eng["PARTITION BY"], eng["ORDER BY"], eng["SETTINGS"],
-                                             "; ".join(code(i) for i in idx), ch_file[:-4]), ""]
-    mq = load_json(os.path.join(S, "opensearch", "obench-qlogs-index.json"))
-    qrows = [[code(f), code(t), code(QLOGS_SOURCE[f])] for f, t in os_fields(mq["mappings"])]
-    out += ["#### qlogs: `obench-qlogs-index.json` (OS-OPT only)", "",
-            "The same log rows a second time, with the field names of the OTel logs query set v1.2 mapping (the "
-            "queries with `data: qlogs`). ClickHouse serves them from `otel_logs`. Settings: %s; no index sort." % "; ".join(
-                "%s = %s" % (code(k), code(json.dumps(v))) for k, v in (mq.get("settings") or {}).items()), "",
-            table(["Field", "Type", "Parquet column"], qrows), ""]
+                + "; `dynamic` is `%s`. The body is sent as written." % mp["mappings"].get("dynamic", "true"),
+                "- ClickHouse: the exporter's template (`schemas/clickhouse/exporter/`) and ClickStack's table "
+                "(`schemas/clickhouse/clickstack/`), each created as `<db>.<table>_local` on every node plus a "
+                "`Distributed` table over it, sharded by `%s`." % chschema.SHARD_KEY, ""]
     # ---- A.2 canonical row
     out += ["### A.2 One canonical row per dataset", "",
-            "From `%s` (sha256 `%s`) and `%s` (sha256 `%s`) of tier XS, seed 42, generator %s %s. The OS-OPT lines are "
-            "the bulk lines the loader sends for that row (document built by the loader's own document function); the "
-            "ClickHouse row is the Parquet row that `INSERT ... FORMAT Parquet` reads, shown as JSON keyed by "
-            "ClickHouse column. Strings longer than %d characters would be cut and marked; none is in these rows." % (
+            "From `%s` (sha256 `%s`) and `%s` (sha256 `%s`) of tier XS, seed 42, generator %s %s. The OS-OPT line is "
+            "the bulk source line the loader sends for that row (document built by the loader's own document "
+            "function); the ClickHouse row is the Parquet row that `INSERT ... FORMAT Parquet` reads (the statement "
+            "in C.1 places it into the table columns and map keys). Strings longer than %d characters would be cut "
+            "and marked; none is in these rows." % (
                 meta["files"]["logs"]["path"], meta["files"]["logs"]["sha256"][:16], meta["files"]["spans"]["path"],
                 meta["files"]["spans"]["sha256"][:16], meta["generator"], meta["version"], MAX_STR), ""]
-    for sig, targets in (("logs", ("logs", "qlogs")), ("spans", ("spans",))):
+    for sig in ("logs", "spans"):
         r = rows[sig]
-        parts = ["Row `row_id = %d`." % r["canonical_row_id"], ""]
-        for t in targets:
-            doc = cut(r["os_documents"][t])
-            idx = TARGETS["os_" + t]
-            parts += ["OS-OPT `%s`, Parquet path (`POST /_bulk`): action line, then source line" % idx, "",
-                      fence(json.dumps({"index": {"_index": idx}}) + "\n" + jline(doc), "json"), "",
-                      "Pre-built path (`POST /%s/_bulk`): the action line is `{\"index\":{}}`, the source line is the "
-                      "same." % idx, ""]
-        parts += ["ClickHouse `%s.otel_%s` (the INSERT reads this row from the Parquet file):" % (CH_DB, sig), "",
-                  fence(json.dumps(cut(r["ch_row"]), indent=1, ensure_ascii=False), "json"), ""]
-        out.append(details("<b>%s</b>: canonical row (OS-OPT bulk lines, ClickHouse row)" % sig, "\n".join(parts)))
+        idx = TARGETS["os_" + sig]
+        parts = ["Row number %d of the file." % r["canonical_row_id"], "",
+                 "OS-OPT `%s`, Parquet path (`POST /_bulk`): action line, then source line" % idx, "",
+                 fence(json.dumps({"index": {"_index": idx}}) + "\n" + jline(cut(r["os_documents"][sig])), "json"), "",
+                 "Pre-built path (`POST /%s/_bulk`): the action line is `{\"index\":{}}`, the source line is the "
+                 "same." % idx, "",
+                 "ClickHouse, both schemas (the INSERT reads this row from the Parquet file):", "",
+                 fence(json.dumps(cut(r["ch_row"]), indent=1, ensure_ascii=False), "json"), ""]
+        out.append(details("<b>%s</b>: canonical row (OS-OPT bulk lines, ClickHouse input row)" % sig, "\n".join(parts)))
     # ---- A.3 preview
     out += ["### A.3 Preview (5 rows per dataset, columns the queries use)", "",
             "Logs: the first row of each body format and the first ERROR row of the XS file. Spans: the first spans of "
             "the trace of the canonical span. Columns trimmed to those the catalog filters, groups or returns; the "
             "maps and the long attributes are left out here (see A.2). Bodies are cut at 120 characters.", ""]
-    lcols = ["RowId", "Timestamp", "ServiceName", "SeverityText", "SeverityNumber", "K8sPodName", "LogType",
-             "HttpStatus", "TraceId", "Body"]
-    scols = ["RowId", "Timestamp", "TraceId", "SpanId", "ParentSpanId", "SpanName", "SpanKind", "ServiceName",
-             "Duration", "StatusCode", "HttpRoute", "HttpStatusCode"]
+    lcols = ["timestamp", "service_name", "severity_text", "severity_number", "k8s_pod_name", "logtype",
+             "http_status", "trace_id", "body"]
+    scols = ["timestamp", "trace_id", "span_id", "parent_span_id", "span_name", "span_kind", "service_name",
+             "duration_ns", "status_code", "http_route", "http_status_code"]
     for sig, cols in (("logs", lcols), ("spans", scols)):
         prow = []
         for x in rows[sig]["preview"]:
-            prow.append([(str(x.get(c))[:120] + ("..." if len(str(x.get(c))) > 120 else "")) if c == "Body"
+            prow.append([(str(x.get(c))[:120] + ("..." if len(str(x.get(c))) > 120 else "")) if c == "body"
                          else ("null" if x.get(c) is None else x.get(c)) for c in cols])
-        out += ["%s (ClickHouse column names; the OS-OPT field of each is in A.1):" % sig.capitalize(), "",
+        out += ["%s (canonical Parquet column names; where each schema keeps them is in A.1):" % sig.capitalize(), "",
                 table(cols, prow), ""]
     # ---- A.4 pools
     pools_doc = load_pools("M")
@@ -524,9 +422,10 @@ def appendix_a(rows, params):
             table(["Window", "Length", "Offsets of the window end before the dataset end"], wrow), "",
             "Tier M pools (`hot` = elements used by validation, warm-up, hot and sweep executions):", "",
             table(["Parameter", "Source", "hot size", "First hot elements", "first_run", "cold", "Note"], prow), "",
-            "Query placeholders also include the load's names: `${os_logs}`, `${os_spans}`, `${os_qlogs}` "
-            "(OS-OPT index names, `obench-logs-<load>` and so on) and the ClickHouse database of the load, sent as the "
-            "`database` URL parameter. The rendered texts of Appendix B use the load name `%s`." % LOAD, ""]
+            "Query placeholders also include the load's names: `${os_logs}`, `${os_spans}` (OS-OPT index names, "
+            "`obench-logs-<load>` and so on) and the ClickHouse database of each schema of the load (`obench_<load>`, "
+            "`obench_<load>_cs`), sent as the `database` URL parameter. The rendered texts of Appendix B use the load "
+            "name `%s`." % LOAD, ""]
     return "\n".join(out)
 
 
@@ -749,14 +648,22 @@ def query_block(q, params, pools_doc, mem, ans):
     if q.get("opensearch_sql"):
         body += ["", "OpenSearch SQL sent:", "", fence(expand(q["opensearch_sql"], lit, q["_macros"]), "sql")]
     chx = expand(q["clickhouse_sql"], lit, q["_macros"])
-    body += ["", "ClickHouse SQL sent (database `%s`):" % CH_DB, "", fence(chx, "sql")]
+    body += ["", "ClickHouse SQL sent, exporter schema (database `%s`):" % CH_DB, "", fence(chx, "sql")]
+    cst = CS_TEXTS.get(qid)
+    csx = expand(cst["cs"], lit, {}) if cst else None
+    if csx:
+        body += ["", "ClickHouse SQL sent, ClickStack schema (database `%s`; generated, "
+                 "`queries/catalog/clickstack.yaml`):" % CS_DB, "", fence(csx, "sql")]
+        if cst.get("cs_changes"):
+            body += [""] + ["- %s -> %s: %s" % (code(c["from"]), code(c["to"]), c["reason"]) for c in cst["cs_changes"]]
     rules_used = [eq.get("rule")] + list((eq.get("metrics") or {}).values())
     if any(r in ("percentile", "distinct", "topn_by_approx_metric") for r in rules_used):
         body += ["", "Exact reference, ClickHouse only, never timed (D-25):", "", fence(exact_reference(chx), "sql")]
     if eq.get("rule") in ("any_n", "sorted_prefix"):
         body += ["", "Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final "
-                 "LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE row_id IN (<ids returned>)` "
-                 "(or `WHERE toUnixTimestamp64Milli(`@timestamp`) IN (...)` when `row_id` is not returned)."]
+                 "LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE "
+                 "toUnixTimestamp64Milli(`@timestamp`) IN (<times returned>)` when `@timestamp` and `body` are "
+                 "returned."]
     body += ["", render_answer(qid, q, ans)]
     capture("queries", qid, {
         "id": qid, "title": q["title"], "level": q.get("level"), "use_cases": q.get("use_cases") or [],
@@ -765,7 +672,8 @@ def query_block(q, params, pools_doc, mem, ans):
         "template": {"ppl": q["ppl"], "opensearch_sql": q.get("opensearch_sql"), "clickhouse_sql": q["clickhouse_sql"]},
         "rendered": {"round": 1, "literal_set": 0, "literals": shown, "ppl": expand(q["ppl"], lit, q["_macros"]),
                      "opensearch_sql": expand(q["opensearch_sql"], lit, q["_macros"]) if q.get("opensearch_sql") else None,
-                     "clickhouse_sql": chx, "clickhouse_database": CH_DB},
+                     "clickhouse_sql": chx, "clickhouse_database": CH_DB, "clickstack_sql": csx,
+                     "clickstack_database": CS_DB},
         "answer_markdown": render_answer(qid, q, ans), "markdown": "\n".join(body)})
     return details("<b>%s</b> %s" % (qid, q["title"].replace("<", "&lt;")), "\n".join(body))
 
@@ -792,10 +700,6 @@ def appendix_b(qs, params, pools_doc, mem, ans):
 
 # ------------------------------------------------------------------------------------------------- Appendix C
 CHECKS = {
-    "identity_os": "source={index} | eval a = row_id % 1000003, b = (row_id * 7919) % 1000003, c = {c} "
-                   "| stats count() as n, sum(a) as s1, sum(b) as s2, sum(c) as s3",
-    "identity_ch": "SELECT count() AS n, sum(RowId % 1000003) AS s1, sum((RowId * 7919) % 1000003) AS s2, {c} AS s3 "
-                   "FROM {db}.{t}",
     "storage_os": "GET /_cat/indices/{index}?format=json&bytes=b",
     "storage_ch": "SELECT sum(rows), sum(bytes_on_disk), sum(data_compressed_bytes),\n"
                   "        sum(data_uncompressed_bytes), count() FROM clusterAllReplicas(obench, system.parts)\n"
@@ -813,51 +717,46 @@ CHECKS = {
     "g11_3": "SELECT name, value, toString(tier) FROM system.settings WHERE name IN ('async_insert', "
              "'distributed_foreground_insert', 'max_execution_time', 'output_format_json_quote_64bit_integers', "
              "'default_format')",
-    "rowid_os": "source={index} | where row_id >= {a} and row_id <= {b} | fields row_id | head 10000",
-    "rowid_ch": "SELECT count(), uniqExact(RowId) FROM {db}.{t} WHERE RowId >= {lo} AND RowId <= {hi}",
     "facts_os": "GET /; GET /_nodes/os,jvm,process; GET /_cluster/settings?include_defaults=true&flat_settings=true; "
                 "GET /_cat/nodes?format=json&h=id,name,node.role,heap.max,ram.max,cpu,uptime",
     "telemetry_os": "GET /_nodes/stats/os,jvm,thread_pool,fs,process,indices,breaker",
     "bulk_query": "?filter_path=errors%2Citems.%2A.status%2Citems.%2A.error.type",
 }
-INVARIANTS = {   # G-17 on the loaded ClickHouse logs table; {t} = <db>.otel_logs
-    "I-1": "SELECT countIf(NOT match(Body, 'logtype=ws:access[^\\\\n]*?http_status=[0-9]+[^\\\\n]*?uri=\"[^\\\\n]*?"
-           "user_agent=\"[^\\\\n]*?true_client_ip=')) + countIf(countSubstrings(Body, 'http_status=') != 1) + "
-           "countIf(extract(Body, 'http_status=([0-9]+)') != HttpStatus) FROM {t} WHERE LogType = 'ws:access' AND "
-           "RowId < 1000000000000",
-    "I-2": "SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])logtype[^a-z0-9_]+ws[^a-z0-9_]+access([^a-z0-9_]|$)') AND "
-           "position(Body, 'logtype=ws:access') = 0) FROM {t} WHERE RowId < 1000000000000",
-    "I-3": "SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])level[^a-z0-9_]+error([^a-z0-9_]|$)') AND "
-           "position(Body, '\"level\":\"ERROR\"') = 0) FROM {t} WHERE RowId < 1000000000000",
-    "I-4": "SELECT countIf(NOT match(Body, '[A-Za-z0-9_]')) + countIf(isValidJSON(Body) AND JSONHas(Body, 'LOG_LEVEL') "
-           "AND JSONExtractString(Body, 'LOG_LEVEL') = '') FROM {t} WHERE RowId < 1000000000000",
-    "I-5": "SELECT countIf(match(Body, '[^\\\\x00-\\\\x7F]')) FROM {t} WHERE RowId < 1000000000000",
-    "I-6": "SELECT ServiceName, count(), countIf(positionCaseInsensitive(Body, 'error') > 0) FROM {t} "
-           "WHERE RowId < 1000000000000 GROUP BY ServiceName",
-}
+def invariants():
+    """G-17 on the loaded ClickHouse exporter logs table, the statements obench.qualify.invariants sends."""
+    from obench.qualify import invariants as inv
+    t = "%s.otel_logs" % CH_DB
+    out = {k: inv.check_sql(t, expr, where) for k, (_what, expr, where) in inv.CHECKS.items()}
+    out["I-6"] = ("SELECT ServiceName, count(), countIf(positionCaseInsensitive(Body, 'error') > 0) FROM %s "
+                  "GROUP BY ServiceName" % t)
+    return out
+
+
 REQUEST_RECORD = ("query_id, qid, purpose, iter, literal_key, step, stream, t_sched_ns, t_start_ns, t_end_ns, "
                   "latency_ms, latency_corr_ms, status, http_status, n_rows, n_bytes, error, server_query_id, client")
 
 
-def insert_sql(rows, sig):
-    cols = rows[sig]["ch_columns"]
-    struct = ", ".join("%s %s" % (s, t) for _, s, t in cols).replace("'", "''")
-    return ("INSERT INTO %s.otel_%s (%s) SELECT %s FROM input('%s') FORMAT Parquet" % (
-        CH_DB, sig, ", ".join(c for c, _, _ in cols), ", ".join(s for _, s, _ in cols), struct))
+def insert_sql(rows, sig, system="ch"):
+    from obench.loaders import ch_insert
+    return ch_insert.insert_sql(CS_DB if system == "cs" else CH_DB, sig, [c for c, _ in rows[sig]["parquet_schema"]],
+                                system)
 
 
 def common_checks(rows):
     lt, st = "otel_logs", "otel_spans"
     g = {}
+    from obench import rowcheck
     g["identity"] = "\n".join([
-        "Row identity (G-03), after every load, compared with the manifest's `checksums` (count, sum of row_id mod "
-        "1,000,003, sum of row_id x 7919 mod 1,000,003, and the sum of body characters for logs or of duration mod "
-        "1,000,003 for spans). OS-OPT runs it in PPL because the Optimized engine has no `_count` API:", "",
-        fence("\n".join([CHECKS["identity_os"].format(index=TARGETS["os_logs"], c="length(body)"),
-                         CHECKS["identity_os"].format(index=TARGETS["os_spans"], c="duration_ns % 1000003"),
-                         CHECKS["identity_os"].format(index=TARGETS["os_qlogs"], c="length(body)")])), "",
-        fence("\n".join([CHECKS["identity_ch"].format(c="sum(lengthUTF8(Body))", db=CH_DB, t=lt),
-                         CHECKS["identity_ch"].format(c="sum(Duration % 1000003)", db=CH_DB, t=st)]), "sql")])
+        "Row check (G-03), after every load, compared with values computed from the dataset's Parquet files: the row "
+        "count per (service, day, severity number) of the logs and per (service, day, status code) of the spans, "
+        "distinct trace ids, first and last timestamp, the rows carrying each placed value, and for spans the sum "
+        "of the durations mod 1,000,003. The tables have no row id. OS-OPT runs it in PPL because the Optimized "
+        "engine has no `_count` API:", "",
+        fence("\n".join(x for sig in ("logs", "spans") for k, x in rowcheck.os_ppl(TARGETS["os_" + sig], sig).items()
+                        if k != "group_cols")), "",
+        "ClickHouse, the same on each schema's tables (exporter shown):", "",
+        fence("\n".join(x for sig in ("logs", "spans") for k, x in rowcheck.ch_sql(CH_DB, "ch", sig).items()
+                        if k != "totals_names"), "sql")])
     g["health"] = "\n".join([
         "Cluster health (G-04), before and after every phase. OS-OPT: " + code(CHECKS["health_os"]) + "; pass when "
         "`status` is `green`, `number_of_data_nodes` equals the topology, and `relocating_shards`, "
@@ -909,65 +808,60 @@ TYPE_TEXT = {
         "- G-11 GA only, on every ClickHouse node: `%s`; `%s`; `%s`; pass when every row has tier `Production` and no "
         "name starts with `allow_experimental_` or `allow_beta_`." % (CHECKS["g11_1"], CHECKS["g11_2"], CHECKS["g11_3"]),
         "- G-14 OS-OPT settings: %s; records `analytics.shard_bucket_oversampling_factor`, "
-        "`plugins.ppl.join.subsearch_maxout` and `plugins.query.size_limit` from `transient`, `persistent` or "
-        "`defaults`; fails if the first cannot be read or any value changes within the round." % code(
+        "`plugins.ppl.join.subsearch_maxout`, `plugins.query.size_limit` and `search.concurrent.max_slice_count` from "
+        "`transient`, `persistent` or `defaults`; fails if the first cannot be read, any value changes within the "
+        "round, or a setting of `schemas/opensearch/cluster-settings.json` (set at prepare time) does not hold its "
+        "persistent value." % code(
             CHECKS["settings_os"]),
         "- G-15 template re-test (OS-OPT, reported, not blocking): indices from the unmodified AWS OTel templates "
         "(`schemas/opensearch/otel-*-template.json`) are created, loaded with the repro data set, flushed, and their "
         "shard states, health and PPL row count recorded; then deleted.",
-        "- G-18 qlogs source: each PPL text of a query on the OTel v1.2 layout (`data: qlogs`), "
-        "whitespace-normalised, equals its SHA-256 in `queries/catalog/qlogs.sha256` (the unified set's text).",
         "- Explain of every catalog text (`POST /_plugins/_ppl/_explain` and `/_plugins/_sql/_explain` with "
         "`{\"query\": ...}`; ClickHouse `EXPLAIN <text>`); a text whose target does not exist yet is marked "
         "deferred and explained again in TC-CAP-01.",
         "- Facts recorded per run: " + code(CHECKS["facts_os"]) + "."],
     "ingest": lambda t, p, rows: [
-        "Loads %s on OS-OPT and %s on ClickHouse from the tier's canonical Parquet files, one system at a time "
-        "(`exclusive`), all targets of the system at once from both clients, at the loader setting frozen by the "
-        "sweep (D-50, D-70). Leftover targets of the same name are dropped first." % (
-            ", ".join(p["targets"]["os"]), ", ".join(p["targets"]["ch"])),
-        "OS-OPT: `PUT /<index>` with the mapping file of A.1 plus `index.number_of_shards` (data nodes) and "
-        "`index.number_of_replicas` (0); then bulk requests of up to 10 MB, `Content-Type: application/x-ndjson`, "
-        "signed as in B.0. Parquet path: `POST /_bulk%s`, action line `{\"index\": {\"_index\": \"<index>\"}}`; "
-        "pre-built path (tier M): `POST /<index>/_bulk%s`, action line `{\"index\":{}}`, bodies streamed from the "
-        "pre-built set. The number of bulks in flight is the frozen setting, split over the two clients. A 429 is "
-        "retried with backoff from 1 s doubling to 30 s; items answered 429 are re-sent; no response, 502, 503 or "
-        "504 is resolved by the row-id check below, never re-sent blindly (D-69). After the load: "
-        "`POST /<index>/_refresh`." % (CHECKS["bulk_query"], CHECKS["bulk_query"]),
-        "ClickHouse, on every node: `CREATE DATABASE IF NOT EXISTS %s`, the DDL of A.1 with `obench.otel_<t>` "
-        "renamed to `%s.otel_<t>_local`, then `CREATE TABLE IF NOT EXISTS %s.otel_<t> AS %s.otel_<t>_local ENGINE = "
-        "Distributed(obench, %s, otel_<t>_local, if(TraceId = '', cityHash64(RowId), cityHash64(TraceId)))`. One insert per Parquet file, the file as the "
-        "request body, the statement in the `query` URL parameter with `async_insert=0` and "
+        "Loads %s on OS-OPT, %s on ClickHouse with the exporter schema and %s with the ClickStack schema, from the "
+        "tier's canonical Parquet files, one system at a time (`exclusive`), all targets of the system at once from "
+        "both clients, at the loader setting frozen by the sweep (D-50, D-70). Leftover targets of the same name are "
+        "dropped first." % (", ".join(p["targets"]["os"]), ", ".join(p["targets"]["ch"]),
+                            ", ".join(p["targets"].get("cs") or [])),
+        "OS-OPT: `PUT /<index>` with the index body of A.1 as written; then bulk requests of up to 10 MB, "
+        "`Content-Type: application/x-ndjson`, signed as in B.0. Parquet path: `POST /_bulk%s`, action line "
+        "`{\"index\": {\"_index\": \"<index>\"}}`; pre-built path (tier M): `POST /<index>/_bulk%s`, action line "
+        "`{\"index\":{}}`, bodies streamed from the pre-built set. The number of bulks in flight is the frozen "
+        "setting, split over the two clients. A 429 is retried with backoff from 1 s doubling to 30 s; items answered "
+        "429 are re-sent; no response, 502, 503 or 504 stops the load (without a row id the documents a bulk applied "
+        "cannot be read back). After the load: `POST /<index>/_refresh`." % (CHECKS["bulk_query"],
+                                                                             CHECKS["bulk_query"]),
+        "ClickHouse, on every node: `CREATE DATABASE IF NOT EXISTS <db>`, the schema's `<table>_local` DDL, then "
+        "`CREATE TABLE IF NOT EXISTS <db>.<table> AS <db>.<table>_local ENGINE = Distributed(obench, <db>, "
+        "<table>_local, if(TraceId = '', rand(), cityHash64(TraceId)))`. One insert per Parquet file, the file as "
+        "the request body, the statement in the `query` URL parameter with `async_insert=0` and "
         "`distributed_foreground_insert=1`; inserts are spread over the nodes, the number in flight is the frozen "
-        "setting. Logs statement:" % (CH_DB, CH_DB, CH_DB, CH_DB, CH_DB),
+        "setting; a failed insert stops the load. Logs statement (exporter schema):",
         fence(insert_sql(rows, "logs"), "sql"),
-        "Spans statement:",
+        "Spans statement (exporter schema; the ClickStack statement names `%s.otel_traces`):" % CS_DB,
         fence(insert_sql(rows, "spans"), "sql"),
-        "Ambiguous outcome (D-69). OS-OPT: `POST /<index>/_refresh`, then, 5,000 ids per request,",
-        fence(CHECKS["rowid_os"].format(index="<index>", a="<a>", b="<b>")),
-        "repeated every 30 s until two readings agree and 90 s have passed (at most 900 s); missing documents are "
-        "sent again, a document present twice fails the load. ClickHouse, the file's RowId range from the Parquet "
-        "statistics:",
-        fence(CHECKS["rowid_ch"].format(db=CH_DB, t="otel_<t>", lo="<first>", hi="<last>"), "sql"),
-        "0 rows: the file is sent again; all rows once: done; anything else fails the load.",
         "Recorded per request: end time, latency, documents or rows, bytes, HTTP status, items answered 429 and "
         "item errors; per client a 5 s CPU sample. Scored rate: logs + spans rows over the time until both "
-        "finished. Gate: G-03 (identity below) on every target."],
+        "finished. Gate: G-03 (row check below) on every target."],
     "storage": lambda t, p, rows: [
         "After the load has settled, per target: OS-OPT %s (`store.size`, `pri.store.size`; one number per index) "
-        "and the identity PPL for the row count; ClickHouse:" % code(CHECKS["storage_os"].format(index="<index>")),
+        "and a PPL row count; ClickHouse (each schema's database):" % code(CHECKS["storage_os"].format(index="<index>")),
         fence(CHECKS["storage_ch"].format(db=CH_DB, t="otel_<t>"), "sql"),
         "plus the change of the CloudWatch `RemoteStorageUsedSpace` domain metric over the load (OS-OPT)."],
     "validate": lambda t, p, rows: [
-        "Joint unit, both engines. For every query (all 63) and literal sets 0..%d of the round (`val` purpose): the "
-        "rendered PPL to OS-OPT and the ClickHouse text, then, by rule, the exact reference, the row-count and "
-        "row-fetch checks and the join right-side count (Appendix B, each query); queries with an OpenSearch SQL "
-        "variant also send it and compare it with the ClickHouse answer. Timeout %s s. Every answer is saved "
-        "(`answers-os.jsonl`, `answers-ch.jsonl`, `answers-ref.jsonl`)." % (int(p.get("literal_sets", 3)) - 1,
-                                                                          p.get("timeout_s")),
+        "Joint unit, every system. For every query and literal sets 0..%d of the round (`val` purpose): the "
+        "rendered PPL to OS-OPT once, the ClickHouse text of each schema, then, by rule, the exact reference, the "
+        "row-count and row-fetch checks and the join right-side count on that schema (Appendix B, each query); "
+        "OS-OPT is compared with each schema on its own, and the two schemas' answers with each other under the same "
+        "rules (reported). Queries with an OpenSearch SQL variant also send it and compare it with the exporter "
+        "answer. Timeout %s s. Every answer is saved (`answers-os.jsonl`, `answers-ch.jsonl`, "
+        "`answers-ch-cs.jsonl`, `answers-ref.jsonl`, ...)." % (int(p.get("literal_sets", 3)) - 1, p.get("timeout_s")),
         "Then G-17 on the loaded ClickHouse logs table (`{t}` = `%s.otel_logs`); I-6 is compared with "
         "`error_share` of the dataset's `pools.json`:" % CH_DB,
-        fence("\n".join("%s: %s" % (k, v) for k, v in INVARIANTS.items()), "sql"),
+        fence("\n".join("%s: %s" % (k, v) for k, v in invariants().items()), "sql"),
         "Gates: G-02 (outcome `match` or `approx`), G-13 (result size, join right side), G-17."],
     "first_run": lambda t, p, rows: [
         "One execution per query (all 63 except the unsupported ones), in an order shuffled with a seed derived from "
@@ -1042,7 +936,7 @@ TYPE_TEXT = {
                          p.get("target_p99_ms"))],
     "window": lambda t, p, rows: [
         "Per query and window %s: %s warm-up and %s hot executions with rotated offsets of that window, each on a "
-        "window of its own (D-94; qlogs texts change only in their time literals); a cell whose warm-up answer "
+        "window of its own (D-94; texts on 15-minute windows change only in their time literals); a cell whose warm-up answer "
         "reaches the result cap is skipped. Timeout "
         "%s s." % (p.get("windows"), p.get("warmup"), p.get("iters"), p.get("timeout_s"))],
     "isolation": lambda t, p, rows: [
@@ -1272,8 +1166,13 @@ def appendix_c_tput(qs, mixes):
 
 
 # ------------------------------------------------------------------------------------------------- main
+CS_TEXTS = {}
+
+
 def build():
     qs, params, mixes = catalog()
+    cs = load_yaml(os.path.join(ROOT, "queries", "catalog", "clickstack.yaml"))
+    CS_TEXTS.update({e["id"]: e for e in cs.get("texts") or []})
     pools_doc = load_pools("M")
     rows = load_json(os.path.join(ROOT, "samples", "appendix", "rows-XS.json"))
     ans = load_json(os.path.join(ROOT, "samples", "appendix", "answers-S.json"))
@@ -1301,7 +1200,9 @@ def build():
     return {WORKLOADS: wl_new, APPENDIX: full}
 
 
-DENY = [re.compile(r"cloud\.account\.id"), re.compile(r"\barn:aws"), re.compile(r"\bip-\d+-\d+-\d+-\d+\b"),
+# a 12-digit value next to the account id key (the key name itself is a field of the OpenTelemetry mapping); the
+# generator writes the placeholder 000000000000
+DENY = [re.compile(r"cloud\.account\.id\W{1,6}(?!000000000000)\d{12}"), re.compile(r"\barn:aws"), re.compile(r"\bip-\d+-\d+-\d+-\d+\b"),
         re.compile(r"\.compute\.internal\b")]
 
 

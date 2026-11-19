@@ -25,6 +25,7 @@ import statistics
 
 from .. import answers, stats
 from . import categories as CATS
+from .model import answers_file, ch_unit, val_view
 
 SYS = ("os", "ch")
 EMPTY_LIMIT = 0.25            # a query whose answers are empty in more than this share of its executions is marked
@@ -82,9 +83,9 @@ def scored_ids(run: str, rnd: int) -> list:
     """Queries scored in the round, as the round report scores them: passed the answer gate (TC-VAL-01 summary) and
     did not fail G-20 in the round's TC-VAL-02 (D-98)."""
     ad = unit_dir(run, "r%d-TC-VAL-01-both" % rnd)
-    v = _rj(os.path.join(ad, "validation.json"), {}) if ad else {}
+    v = val_view(_rj(os.path.join(ad, "validation.json"), {}) if ad else {})
     ad2 = unit_dir(run, "r%d-TC-VAL-02-both" % rnd)
-    empty = answers.g20_failed(_rj(os.path.join(ad2, "validation.json"), {}) if ad2 else {})
+    empty = answers.g20_failed(val_view(_rj(os.path.join(ad2, "validation.json"), {}) if ad2 else {}))
     return sorted(q for q, p in ((v or {}).get("summary") or {}).items() if p.get("scored") and q not in empty)
 
 
@@ -106,7 +107,7 @@ def first_on_load(run: str, rnd: int, extra: list = ()) -> dict:
     sibs = [x for x in extra if os.path.basename(x.rstrip("/")).startswith(rid + "-")]
     for tid in ("TC-VAL-01", "TC-VAL-02"):
         ad = next((a for a in (unit_dir(r, "r%d-%s-both" % (rnd, tid)) for r in [run] + sibs) if a), None)
-        v = _rj(os.path.join(ad, "validation.json"), {}) if ad else {}
+        v = val_view(_rj(os.path.join(ad, "validation.json"), {}) if ad else {})
         for e in (v or {}).get("entries") or []:
             k = (e.get("qid"), e.get("literal_key"))
             for s in SYS:
@@ -119,7 +120,7 @@ def first_on_load(run: str, rnd: int, extra: list = ()) -> dict:
 
 
 def _hot_medians(run: str, rnd: int, tid: str, system: str) -> dict:
-    ad = unit_dir(run, "r%d-%s-%s" % (rnd, tid, system))
+    ad = unit_dir(run, ch_unit("r%d-%s-%s" % (rnd, tid, system)))
     res = _rj(os.path.join(ad, "result.json"), {}) if ad else {}
     return {q: _med(v.get("hot") or []) for q, v in ((res or {}).get("queries") or {}).items() if v.get("hot")}
 
@@ -135,7 +136,7 @@ def ch_repeat_model(run: str, rnd: int) -> dict | None:
     rows = {}
     found = False
     for u in ("TC-VAL-01-both", "TC-VAL-02-both", "TC-SER-02-ch", "TC-SER-01-ch", "TC-CAL-01-ch"):
-        ad = unit_dir(run, "r%d-%s" % (rnd, u))
+        ad = unit_dir(run, ch_unit("r%d-%s" % (rnd, u)))
         tel = os.path.join(ad, "telemetry") if ad else ""
         for f in sorted(os.listdir(tel)) if tel and os.path.isdir(tel) else []:
             if not (f.startswith("ch_query_log") and f.endswith(".parquet")):
@@ -468,7 +469,7 @@ def qlogs_scope(runs: list, units: list) -> dict | None:
     for run in runs:
         rnd = _round_of(run)
         ad = unit_dir(run, "r%d-TC-VAL-02-both" % rnd) if rnd else None
-        v = _rj(os.path.join(ad, "validation.json"), {}) if ad else {}
+        v = val_view(_rj(os.path.join(ad, "validation.json"), {}) if ad else {})
         for e in (v or {}).get("entries") or []:
             if not _is_qlogs(e):
                 continue
@@ -479,7 +480,7 @@ def qlogs_scope(runs: list, units: list) -> dict | None:
                     qa1.setdefault((lit["t0"], lit["t1"]), e.get("literal_key"))
         if span:
             ans = {}
-            p = os.path.join(ad, "answers-ch.jsonl")
+            p = os.path.join(ad, answers_file("ch"))
             if os.path.exists(p):
                 with open(p, encoding="utf-8") as f:
                     for line in f:
