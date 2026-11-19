@@ -230,12 +230,11 @@ def read_ch(env: dict, system: str, signal: str, db: str | None = None) -> dict:
 
 
 def attr_path(path: str) -> str:
-    """A PPL reference to an attribute map key (`map.key` with the key as captured): the path in backticks, with the
-    spans maps' dots in the key turned into `@` (obench.loaders.osdocs)."""
-    head, _, key = path.partition(".") if not path.startswith("resource.attributes.") else \
-        ("resource.attributes", ".", path[len("resource.attributes."):])
-    if head in ("span_attributes", "resource_attributes", "events.attributes"):
-        return "`%s.%s`" % (head, key.replace(".", "@"))
+    """A PPL reference to an attribute map key (`map.key` with the key as captured): the map path unquoted and the
+    key in its own backticks, `resource.attributes.`service.name`` (the maps are disable_objects objects, D-163)."""
+    for head in ("resource.attributes", "events.attributes", "span_attributes", "resource_attributes", "attributes"):
+        if path.startswith(head + "."):
+            return "%s.`%s`" % (head, path[len(head) + 1:])
     return "`%s`" % path
 
 
@@ -243,8 +242,10 @@ def os_ppl(index: str, signal: str) -> dict:
     """The PPL statements of the OS-OPT reading of one index (the optimized engine has no _count or _search)."""
     a = attr_path
     if signal == "logs":
-        return {"groups": "source=%s | stats count() as n by span(`@timestamp`, 1d) as day, "
-                          "%s, `severity.number`" % (index, a("resource.attributes.service.name")),
+        # a map key grouped by `stats` is named first, so its column has the plain dotted name
+        return {"groups": "source=%s | eval `resource.attributes.service.name` = %s | stats count() as n by "
+                          "span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, `severity.number`"
+                          % (index, a("resource.attributes.service.name")),
                 "group_cols": ("resource.attributes.service.name", "day", "severity.number"),
                 "totals": "source=%s | eval acc = if(like(body, '%s%%'), 1, 0) | stats count() as rows, "
                           "min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, sum(acc) as access_lines"

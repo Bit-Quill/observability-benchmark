@@ -1,42 +1,38 @@
 # SPDX-License-Identifier: Apache-2.0
 """Canonical Parquet rows -> OpenSearch documents for each index layout (obench.osmapping).
 
-  logs   the target logs index (schemas/opensearch/obench-logs-index.json): dotted field names
-         (`resource.attributes.<key>`, `attributes.<key>`), `@timestamp` in nanoseconds, a top-level `service_name`
-         copy for the index sort. A key the file lists with a type (21 numeric or boolean keys) is written as that
-         type; every other key as its string value, which a keyword dynamic template maps. No generator field is
-         added to the maps (D-161). `observedTime` and `time` are mapped but not written.
+  logs   the target logs index (schemas/opensearch/obench-logs-index.json): the record fields under their dotted
+         names, `@timestamp` in nanoseconds, a top-level `service_name` copy for the index sort, and the two attribute
+         maps as JSON objects, `resource: {attributes: {...}}` and `attributes: {...}`, every captured key as it is
+         (the maps are `disable_objects` objects, so a dotted key is one flat field, D-163). A key the file lists with
+         a type (21 numeric or boolean keys) is written as that type; every other key as its string value, which a
+         keyword dynamic template maps. No generator field is added to the maps (D-161). `observedTime` and `time`
+         are mapped but not written.
   spans  the target spans index (schemas/opensearch/obench-spans-index.json): the span fields (start `timestamp` and
-         `duration_ns`; no end time, as on ClickHouse, D-159), the attribute maps and the span events (nested). Every `.` in a key of
-         `resource_attributes`, `span_attributes` and each event's `attributes` becomes `@` (the default of
-         OpenSearch's own trace ingestion): under object mapping a key that is also the dotted prefix of another key
-         (`upstream_cluster` and `upstream_cluster.name`) cannot be held. No field is copied to top level but
+         `duration_ns`; no end time, as on ClickHouse, D-159), the attribute maps with every captured key as it is
+         and the span events (nested, each with its attribute map). No field is copied to top level but
          `service_name` (the index sort): the service version is the resource attribute `service.version`, the HTTP
          route the captured span attribute `http.route`.
   otel-logs, otel-spans  the AWS OpenTelemetry template layouts (template re-test, G-15)
 
 Not loaded on any system (placement.NOT_LOADED): the generator's session id (a captured `session.id` attribute stays
 as captured), its separate span HTTP route column, its log `logtype` and `http_status` (D-160) and its log user
-id (D-161).
+id (D-161). Every captured attribute key is loaded, `context` beside `context.total` included (D-163).
 
-Every system must hold the same data (D-142): a value that does not convert to its listed type, two keys of one map
-that become the same key after the `@` rewrite, and (logs) a key that is both a value and the dotted prefix of
-another key of its map are not written as such and are counted per key (`unmapped`); the load fails when any count
-is above 0. The pre-load check (obench.loaders.layoutcheck) finds the last two in the dataset before anything is
-sent. The log attribute `context` is dropped on every system at placement (DROP_LOG_KEYS). No row id is written: the
-target mappings have none.
+Every system must hold the same data (D-142): a value that does not convert to its listed type is not written and
+is counted per key (`unmapped`); the load fails when any count is above 0. No row id is written: the target
+mappings have none.
 """
 from __future__ import annotations
 
 import datetime as _dt
-from bisect import bisect_left
 from collections import Counter
 
 import pyarrow as pa
 import pyarrow.compute as pc
 
 from .. import osmapping
-from .placement import DROP_LOG_KEYS, LOG_PLACED  # noqa: F401  (the same placement as loaders/ch_insert)
+from .placement import LOG_PLACED  # noqa: F401  (the same placement as loaders/ch_insert)
 
 LOGS_INDEX = osmapping.SCHEMA_DIR / osmapping.FILES["logs"]
 
@@ -87,31 +83,6 @@ def log_field_types() -> dict:
     return _TYPES
 
 
-def at_keys(m: dict, label: str, unmapped: Counter) -> dict:
-    """A map with every `.` of its keys replaced by `@` (the spans index). Two keys that become one key are
-    counted (`<label><key> (two keys become one)`), and the first is kept."""
-    out = {}
-    for k, v in m.items():
-        k2 = k.replace(".", "@")
-        if k2 in out:
-            unmapped["%s%s (two keys become one)" % (label, k2)] += 1
-            continue
-        out[k2] = v
-    return out
-
-
-def prefix_conflicts(keys) -> list:
-    """[(key, longer key)] of one map: keys that are also the dotted prefix of another key of the map. Object
-    mapping cannot hold both (`a` a value and `a.b` below the object `a`)."""
-    ks = sorted(keys)
-    out = []
-    for k in ks:
-        j = bisect_left(ks, k + ".")
-        if j < len(ks) and ks[j].startswith(k + "."):
-            out.append((k, ks[j]))
-    return out
-
-
 def _typed(v, typ):
     """A map value (always a string in the data) as the mapping's type; raises ValueError when it does not convert."""
     if typ in ("keyword", "text"):
@@ -127,21 +98,21 @@ def _typed(v, typ):
     raise ValueError("type %s" % typ)
 
 
-def _put_attrs(doc: dict, prefix: str, m: dict, types: dict, unmapped: Counter) -> None:
-    """Logs: a listed key as its type (a value that does not convert is counted, not written), any
-    other key as its string value; a key that is the dotted prefix of another key of the map is counted."""
-    for k, longer in prefix_conflicts(m):
-        unmapped["%s%s (also the prefix of %s)" % (prefix, k, longer)] += 1
+def _attrs(prefix: str, m: dict, types: dict, unmapped: Counter) -> dict:
+    """Logs: the map as written, a listed key as its type (a value that does not convert is counted, not written),
+    any other key as its string value."""
+    out = {}
     for k, v in m.items():
         f = prefix + k
         t = types.get(f)
         if t is None:
-            doc[f] = v
+            out[k] = v
             continue
         try:
-            doc[f] = _typed(v, t)
+            out[k] = _typed(v, t)
         except (TypeError, ValueError):
             unmapped[f + " (value not " + t + ")"] += 1
+    return out
 
 
 def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None):
@@ -168,12 +139,12 @@ def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None):
             # top-level `service_name` the same way.
             if ra.get("service.name"):
                 doc["service_name"] = ra["service.name"]
-            la = {k: v for k, v in (d["log_attributes"][i] or []) if k not in DROP_LOG_KEYS}
+            la = dict(d["log_attributes"][i] or [])
             for key, vals in placed:
                 if vals[i]:
                     la[key] = vals[i]
-            _put_attrs(doc, "resource.attributes.", ra, types, unmapped)
-            _put_attrs(doc, "attributes.", la, types, unmapped)
+            doc["resource"] = {"attributes": _attrs("resource.attributes.", ra, types, unmapped)}
+            doc["attributes"] = _attrs("attributes.", la, types, unmapped)
             yield doc
         return
     if shape == "otel-logs":
@@ -203,8 +174,6 @@ def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None):
     for i in range(n):
         ra, sa = dict(d["resource_attributes"][i] or []), dict(d["span_attributes"][i] or [])
         if dyn:
-            ra = at_keys(ra, "resource_attributes.", unmapped)
-            sa = at_keys(sa, "span_attributes.", unmapped)
             doc = {"timestamp": ts[i], "duration_ns": dur[i], "trace_id": d["trace_id"][i],
                    "span_id": d["span_id"][i], "parent_span_id": d["parent_span_id"][i],
                    "trace_state": d["trace_state"][i], "span_name": d["span_name"][i],
@@ -223,6 +192,5 @@ def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None):
         evs = d["events"][i] if has_events else None
         if evs:
             doc["events"] = [{"time": ns_iso(e["time"]), "name": e["name"],
-                              "attributes": at_keys(dict(e["attributes"] or []), "events.attributes.", unmapped)
-                              if dyn else dict(e["attributes"] or [])} for e in evs]
+                              "attributes": dict(e["attributes"] or [])} for e in evs]
         yield doc

@@ -118,6 +118,7 @@
           "attributes": {
             "type": "object",
             "dynamic": true,
+            "disable_objects": true,
             "properties": {
               "process.args_count": {
                 "type": "long"
@@ -132,6 +133,7 @@
       "attributes": {
         "type": "object",
         "dynamic": true,
+        "disable_objects": true,
         "properties": {
           "cents": {
             "type": "long"

@@ -49,7 +49,7 @@ def _split_top(s: str, sep: str = ",") -> list:
 def _name(s: str) -> str:
     """A column name as the checker matches it: outer backticks off, escaped backticks unescaped, no blanks (the
     engines name an unaliased expression without the blanks of its text)."""
-    s = s.strip()
+    s = re.sub(r"\.`([^`]+)`$", r".\1", s.strip())   # map.`key` (D-163): the engine names the column map.key
     if len(s) > 1 and s[0] == s[-1] == "`":
         s = s[1:-1].replace("\\`", "`")
     return "".join(s.split())

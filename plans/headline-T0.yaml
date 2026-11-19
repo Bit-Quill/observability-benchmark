@@ -80,7 +80,7 @@ extra_queries:
     window: 1h
     params: [window]
     opensearch_sql: |
-      SELECT resource.attributes.service.name FROM `${os_logs}` WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}'
+      SELECT resource.attributes.`service.name` AS `resource.attributes.service.name` FROM `${os_logs}` WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}'
       MINUS SELECT service_name FROM `${os_spans}` WHERE timestamp >= '${t0}' AND timestamp < '${t1}'
   CAP-SQL-FILTER:
     title: OpenSearch SQL aggregate FILTER (WHERE ...)
@@ -88,8 +88,8 @@ extra_queries:
     window: 1h
     params: [window]
     opensearch_sql: |
-      SELECT resource.attributes.service.name, COUNT(*) FILTER (WHERE severity.number >= 17) AS errors FROM `${os_logs}`
-      WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}' GROUP BY resource.attributes.service.name
+      SELECT resource.attributes.`service.name` AS `resource.attributes.service.name`, COUNT(*) FILTER (WHERE severity.number >= 17) AS errors FROM `${os_logs}`
+      WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}' GROUP BY resource.attributes.`service.name`
 
 defaults:                       # per executor type; a test's params override these
   serial: {timeout_s: 60, warmup: 10, min_iter: 5, max_iter: 20, max_s: 120, shuffle: true}
