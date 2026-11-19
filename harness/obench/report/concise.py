@@ -481,12 +481,34 @@ def latency_html(doc: dict, qs: list) -> str:
 
 # ------------------------------------------------------------------ appendices
 
-def _schemas(root: str) -> list:
+def field_counts(run_paths) -> dict:
+    """{signal: (leaf fields, source)} of the OS-OPT indexes: the leaf fields of the live mapping the first run's load
+    recorded (G-22, D-162), else the fields the schema file lists (the templated fields appear only after a load).
+    Leaf fields, not counting multi-fields such as body.keyword."""
+    from .. import osmapping
+    from . import targetmap
+    rec = {}
+    for p in run_paths or []:
+        rec = targetmap.recorded_fields(p) if p and os.path.isdir(p) else {}
+        if rec:
+            break
+    out = {}
+    for sig in ("logs", "spans"):
+        if rec.get(sig):
+            out[sig] = (len(rec[sig]), "the live mapping the load recorded")
+        else:
+            out[sig] = (len(osmapping.listed_types(sig)), "the schema file's listed fields; the templates add one "
+                                                          "field per attribute key at load")
+    return out
+
+
+def _schemas(root: str, run_paths=()) -> list:
     """The two tables of the current comparison (model.ch_system): the OS-OPT index beside the ClickHouse table."""
     from .. import chschema
     from . import targetmap
     from .model import ch_system
     cs = ch_system()
+    counts = field_counts(run_paths)
     out = []
     for sig, osn, label in (("logs", "obench-logs-index.json", "Logs"), ("spans", "obench-spans-index.json", "Spans")):
         try:
@@ -498,42 +520,45 @@ def _schemas(root: str) -> list:
         cols, idx, keys = envinfo._ch_table(ddl)
         flat = envinfo._os_props(json.loads(osj))
         out.append({"label": label, "ch": chschema.table(cs, sig), "os": osn[:-11], "cols": cols, "idx": idx,
-                    "keys": keys, "pairs": pairs, "ddl": ddl, "osj": osj,
+                    "keys": keys, "pairs": pairs, "ddl": ddl, "osj": osj, "fields": counts[sig],
                     "nos": sum(1 for k, _ in flat if "." not in k)})
     return out
 
 
-def tables_html(root: str) -> str:
+def tables_html(root: str, run_paths=()) -> str:
     from ..systems import NAME as SYS_NAME
     from .model import ch_system
     out = ['<p class="mut sm">Each OS-OPT field beside the ClickHouse column or map key that holds the same value, from '
            'the schema files of this code tree. Both systems load the same rows (gate G-03 checks counts per group '
            'and totals after each load).</p>']
-    for t in _schemas(root):
+    for t in _schemas(root, run_paths):
         k = t["keys"]
         rows = "".join('<tr><td><code>%s</code></td><td class="mut">%s</td><td><code>%s</code></td><td class="mut">%s'
                        '</td></tr>' % (escape(f), escape(ft), escape(c if c != "(none)" else "-"), escape(n or ct))
                        for f, ft, c, ct, n in t["pairs"])
         out.append('<h3>%s</h3><p class="sm">ClickHouse (%s) <code>%s</code>: %d columns, engine %s, partitioned by '
                    '<code>%s</code>, sorted by <code>%s</code>, %d data-skipping or text indexes. OS-OPT index '
-                   '<code>%s</code>: %d fields.</p><table class="sbs2"><tr><th colspan="2" class="os">OS-OPT '
+                   '<code>%s</code>: %d leaf fields (%s; not counting multi-fields such as body.keyword).</p>'
+                   '<table class="sbs2"><tr><th colspan="2" class="os">OS-OPT '
                    '<code>%s</code></th><th colspan="2" class="ch">ClickHouse <code>%s</code></th></tr><tr><th>field</th>'
                    '<th>type</th><th>column</th><th>type or note</th></tr>%s</table><details><summary class="sm">Exact '
                    'ClickHouse DDL and OS-OPT index file</summary><div class="qp2"><pre>%s</pre><pre>%s</pre></div>'
                    '</details>' % (t["label"], escape(SYS_NAME[ch_system()]), t["ch"], len(t["cols"]), escape(str(k.get("ENGINE ="))),
                                    escape(str(k.get("PARTITION BY"))), escape(str(k.get("ORDER BY"))), len(t["idx"]),
-                                   t["os"], len(t["pairs"]), t["os"], t["ch"], rows, escape(t["ddl"].rstrip()),
+                                   t["os"], t["fields"][0], escape(t["fields"][1]), t["os"], t["ch"], rows, escape(t["ddl"].rstrip()),
                                    escape(t["osj"].rstrip())))
     return "".join(out)
 
 
 def _pair(rd: dict) -> str:
     from .model import ch_system
-    db = rd.get("clickstack_database") if ch_system() == "cs" else rd.get("clickhouse_database")
+    cs = ch_system() == "cs"         # D-158: a ClickStack comparison shows the ClickStack text that ran
+    db = rd.get("clickstack_database") if cs else rd.get("clickhouse_database")
+    sql = rd.get("clickstack_sql") if cs else rd.get("clickhouse_sql")
     return ('<div class="qp2"><div><div class="ql"><span class="dot os"></span>PPL sent to OS-OPT</div><pre>%s</pre></div>'
-            '<div><div class="ql"><span class="dot ch"></span>SQL sent to CH%s</div><pre>%s</pre></div></div>' % (
-                escape(rd.get("ppl") or "(not sent)"), (" (database %s)" % escape(db)) if db else "",
-                escape(rd.get("clickhouse_sql") or "(not sent)")))
+            '<div><div class="ql"><span class="dot ch"></span>SQL sent to %s%s</div><pre>%s</pre></div></div>' % (
+                escape(rd.get("ppl") or "(not sent)"), "ClickHouse (ClickStack)" if cs else "CH",
+                (" (database %s)" % escape(db)) if db else "", escape(sql or "(not sent)")))
 
 
 def query_entry(q: dict, full_ids: set) -> str:
@@ -585,7 +610,8 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
     secs = [("summary", "Test summary", kpis(doc, qs, units) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
              '</div><div>%s</div></div><h3>Tests run</h3>%s' % (systems_html(doc), dataset_html(doc), tests_html(trows, full_ids))),
             ("latency", "Latency per query", latency_html(doc, qs)),
-            ("tables", "Appendix 1. Table definitions", tables_html(root)),
+            ("tables", "Appendix 1. Table definitions",
+             tables_html(root, [r.get("path") for r in doc.get("runs") or [] if isinstance(r, dict)])),
             ("queries", "Appendix 2. Query set", queries_html(qs, full_ids))]
     body = "".join('<h2 id="%s">%s</h2>%s' % (a, escape(t), h) for a, t, h in secs)
     return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
