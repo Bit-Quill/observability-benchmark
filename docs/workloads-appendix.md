@@ -4141,11 +4141,11 @@ Joint unit, every system. For every query and literal sets 0..2 of the round (`v
 Then G-17 on the loaded ClickHouse logs table (`{t}` = `obench_r1.otel_logs`); I-6 is compared with `error_share` of the dataset's `pools.json`:
 
 ```sql
-I-1: SELECT countIf(NOT match(Body, 'logtype=ws:access[^\\n]*?http_status=[0-9]+[^\\n]*?uri="[^\\n]*?user_agent="[^\\n]*?true_client_ip=')) + countIf(countSubstrings(Body, 'http_status=') != 1) + countIf(extract(Body, 'http_status=([0-9]+)') != LogAttributes['http_status']), count() FROM obench_r1.otel_logs WHERE LogAttributes['logtype'] = 'access' AND Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
-I-2: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])logtype[^a-z0-9_]+ws[^a-z0-9_]+access([^a-z0-9_]|$)') AND position(Body, 'logtype=ws:access') = 0), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
-I-3: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])level[^a-z0-9_]+error([^a-z0-9_]|$)') AND position(Body, '"level":"ERROR"') = 0), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
-I-4: SELECT countIf(NOT match(Body, '[A-Za-z0-9_]')) + countIf(isValidJSON(Body) AND JSONHas(Body, 'LOG_LEVEL') AND JSONExtractString(Body, 'LOG_LEVEL') = ''), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
-I-5: SELECT countIf(match(Body, '[^\\x00-\\x7F]')), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
+I-1: SELECT countIf(NOT match(Body, 'logtype=ws:access[^\\n]*?http_status=[0-9]+[^\\n]*?uri="[^\\n]*?user_agent="[^\\n]*?true_client_ip=')) + countIf(countSubstrings(Body, 'http_status=') != 1) + countIf(extract(Body, 'http_status=([0-9]+)') != LogAttributes['http_status']), count() FROM obench_r1.otel_logs WHERE LogAttributes['logtype'] = 'access' AND Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC') + INTERVAL 1 DAY
+I-2: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])logtype[^a-z0-9_]+ws[^a-z0-9_]+access([^a-z0-9_]|$)') AND position(Body, 'logtype=ws:access') = 0), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC') + INTERVAL 1 DAY
+I-3: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])level[^a-z0-9_]+error([^a-z0-9_]|$)') AND position(Body, '"level":"ERROR"') = 0), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC') + INTERVAL 1 DAY
+I-4: SELECT countIf(NOT match(Body, '[A-Za-z0-9_]')) + countIf(isValidJSON(Body) AND JSONHas(Body, 'LOG_LEVEL') AND JSONExtractString(Body, 'LOG_LEVEL') = ''), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC') + INTERVAL 1 DAY
+I-5: SELECT countIf(match(Body, '[^\\x00-\\x7F]')), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC') + INTERVAL 1 DAY
 I-6: SELECT ServiceName, count(), countIf(positionCaseInsensitive(Body, 'error') > 0) FROM obench_r1.otel_logs GROUP BY ServiceName
 ```
 
@@ -4171,11 +4171,11 @@ Joint unit, every system. For every query and literal sets 0..11 of the round (`
 Then G-17 on the loaded ClickHouse logs table (`{t}` = `obench_r1.otel_logs`); I-6 is compared with `error_share` of the dataset's `pools.json`:
 
 ```sql
-I-1: SELECT countIf(NOT match(Body, 'logtype=ws:access[^\\n]*?http_status=[0-9]+[^\\n]*?uri="[^\\n]*?user_agent="[^\\n]*?true_client_ip=')) + countIf(countSubstrings(Body, 'http_status=') != 1) + countIf(extract(Body, 'http_status=([0-9]+)') != LogAttributes['http_status']), count() FROM obench_r1.otel_logs WHERE LogAttributes['logtype'] = 'access' AND Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
-I-2: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])logtype[^a-z0-9_]+ws[^a-z0-9_]+access([^a-z0-9_]|$)') AND position(Body, 'logtype=ws:access') = 0), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
-I-3: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])level[^a-z0-9_]+error([^a-z0-9_]|$)') AND position(Body, '"level":"ERROR"') = 0), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
-I-4: SELECT countIf(NOT match(Body, '[A-Za-z0-9_]')) + countIf(isValidJSON(Body) AND JSONHas(Body, 'LOG_LEVEL') AND JSONExtractString(Body, 'LOG_LEVEL') = ''), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
-I-5: SELECT countIf(match(Body, '[^\\x00-\\x7F]')), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
+I-1: SELECT countIf(NOT match(Body, 'logtype=ws:access[^\\n]*?http_status=[0-9]+[^\\n]*?uri="[^\\n]*?user_agent="[^\\n]*?true_client_ip=')) + countIf(countSubstrings(Body, 'http_status=') != 1) + countIf(extract(Body, 'http_status=([0-9]+)') != LogAttributes['http_status']), count() FROM obench_r1.otel_logs WHERE LogAttributes['logtype'] = 'access' AND Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC') + INTERVAL 1 DAY
+I-2: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])logtype[^a-z0-9_]+ws[^a-z0-9_]+access([^a-z0-9_]|$)') AND position(Body, 'logtype=ws:access') = 0), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC') + INTERVAL 1 DAY
+I-3: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])level[^a-z0-9_]+error([^a-z0-9_]|$)') AND position(Body, '"level":"ERROR"') = 0), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC') + INTERVAL 1 DAY
+I-4: SELECT countIf(NOT match(Body, '[A-Za-z0-9_]')) + countIf(isValidJSON(Body) AND JSONHas(Body, 'LOG_LEVEL') AND JSONExtractString(Body, 'LOG_LEVEL') = ''), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC') + INTERVAL 1 DAY
+I-5: SELECT countIf(match(Body, '[^\\x00-\\x7F]')), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC') + INTERVAL 1 DAY
 I-6: SELECT ServiceName, count(), countIf(positionCaseInsensitive(Body, 'error') > 0) FROM obench_r1.otel_logs GROUP BY ServiceName
 ```
 

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """G-17 data invariants I-1..I-6 (docs/data-generation.md section 3.3) on the loaded ClickHouse data, with exact
 queries over the generated rows of the round's otel_logs table on the exporter schema: the rows dated before the
-dataset end (params.yaml `dataset_end`); the ingest streams write the current time (D-143), and the tables have no
-row id to tell the rows apart otherwise. Token boundaries follow the OpenSearch standard tokenizer, where `_` joins
+dataset end (params.yaml `dataset_end`) plus one day; the ingest streams write the current time (D-143), and the
+tables have no row id to tell the rows apart otherwise. Token boundaries follow the OpenSearch standard tokenizer, where `_` joins
 words (`log_level` is one token), so `_` counts as a word character. I-6 compares the per-service share of bodies containing `error` (any case)
 with the share recorded in the dataset's pools.json (`error_share`)."""
 from __future__ import annotations
@@ -15,7 +15,9 @@ def _dataset_end() -> str:
     return str(default().params["dataset_end"]).replace("T", " ").rstrip("Z")
 
 
-GEN = "Timestamp < toDateTime64('%s', 9, 'UTC')" % _dataset_end()   # generated rows only (streams write now)
+# generated rows only: the streams write the current time, months after the data (D-143). The bound is a day past the
+# dataset end because the generated rows run a few seconds past it (tier S: the last log at 00:00:10.795)
+GEN = "Timestamp < toDateTime64('%s', 9, 'UTC') + INTERVAL 1 DAY" % _dataset_end()
 
 # (what, violation count expression, filter). The filter must match at least one row: an invariant whose filter
 # selects nothing has checked nothing and fails. The generator writes logtype `access` (LogAttributes['logtype']) for

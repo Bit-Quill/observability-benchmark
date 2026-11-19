@@ -37,7 +37,7 @@ def run(monkeypatch, tmp_path):
 def test_i1_filters_the_generator_logtype():
     _, expr, where = invariants.CHECKS["I-1"]
     assert "LogAttributes['logtype'] = 'access'" in where and "ws:access" not in where
-    assert "Timestamp < toDateTime64('2026-01-08 00:00:00'" in where      # D-143: generated rows, never a stream's
+    assert "Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC') + INTERVAL 1 DAY" in where   # D-143: no stream row
     assert "logtype=ws:access" in expr                    # the body literal is unchanged
 
 
