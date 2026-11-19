@@ -8,7 +8,7 @@ chschema.SHARD_KEY. Every node must run in UTC (the tables' DateTime64(9) column
 Field placement (the same for the exporter and the ClickStack tables; PLACEMENT lists it column by column):
   * the OTel fields go to the columns of the same meaning; Duration as UInt64; the span events into
     Events.Timestamp / Events.Name / Events.Attributes;
-  * LogAttributes is the captured log attribute map without the key `context` (D-142); no generator field is
+  * LogAttributes is the captured log attribute map, every key (D-163); no generator field is
     merged into it;
   * not loaded on any system (placement.NOT_LOADED): the generator's session id (logs and spans: a captured
     `session.id` attribute stays as captured), its separate span HTTP route (the captured span attribute
@@ -51,7 +51,8 @@ SPANS_INPUT = [("timestamp", "DateTime64(9, 'UTC')"), ("trace_id", "String"), ("
                ("resource_attributes", MAP_IN), ("span_attributes", MAP_IN), ("events", EVENTS_IN)]
 
 from .placement import DROP_LOG_KEYS                    # noqa: E402  dropped on every system (D-142)
-LOG_ATTRS = "mapFilter((k, v) -> k NOT IN (%s), log_attributes)" % ", ".join("'%s'" % k for k in DROP_LOG_KEYS)
+LOG_ATTRS = ("mapFilter((k, v) -> k NOT IN (%s), log_attributes)" % ", ".join("'%s'" % k for k in DROP_LOG_KEYS)
+             if DROP_LOG_KEYS else "log_attributes")
 SPAN_ATTRS = "span_attributes"
 # (table column, expression over the input columns, placement in words)
 PLACEMENT = {
@@ -61,7 +62,7 @@ PLACEMENT = {
              ("ServiceName", "service_name", "service_name"), ("Body", "body", "body"),
              ("ResourceAttributes", "resource_attributes", "resource_attributes"),
              ("ScopeName", "scope_name", "scope_name"), ("ScopeVersion", "scope_version", "scope_version"),
-             ("LogAttributes", LOG_ATTRS, "log_attributes without the key context")],
+             ("LogAttributes", LOG_ATTRS, "log_attributes, every captured key")],
     "spans": [("Timestamp", "timestamp", "timestamp"), ("TraceId", "trace_id", "trace_id"),
               ("SpanId", "span_id", "span_id"), ("ParentSpanId", "parent_span_id", "parent_span_id"),
               ("TraceState", "trace_state", "trace_state"), ("SpanName", "span_name", "span_name"),
