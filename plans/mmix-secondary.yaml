@@ -17,12 +17,12 @@ extends: headline-T0.yaml
 name: mmix-secondary
 keep_tests: []
 tests:
-  - {id: TC-CON-03S, title: Rate sweep M-MIX (secondary knee target), type: sweep, queries: mix:M-MIX,
+  - {id: TC-CON-03S, title: Rate sweep M-MIX (secondary knee target), type: sweep, systems: [os, ch], queries: mix:M-MIX,
      params: {mix: M-MIX, knee_p99_ms: 10000, knee_target_mixes: [M-MIX], knee_rule: D-84, knee_role: secondary,
               secondary_of: TC-CON-03}}
-  - {id: TC-HOLD-01S, title: Hold at the secondary M-MIX knee, type: hold, queries: [mix:M-MIX],
+  - {id: TC-HOLD-01S, title: Hold at the secondary M-MIX knee, type: hold, systems: [os, ch], queries: [mix:M-MIX],
      params: {of: [TC-CON-03S], rate_from: TC-CON-03S, hold_s: 1200, window_s: 300, warmup_s: 60, step_downs: 2,
               lead_s: 120, timeout_s: 30, workers: 256, lateness_ms: 5}}
-  - {id: TC-PEAK-01S, title: SLO-free peak from the secondary M-MIX sweep, type: peak, queries: [mix:M-MIX],
+  - {id: TC-PEAK-01S, title: SLO-free peak from the secondary M-MIX sweep, type: peak, systems: [os, ch], queries: [mix:M-MIX],
      params: {of: [TC-CON-03S], rate_from: TC-CON-03S, from_pct: 150, step_pct: 25, max_steps: 4, warmup_s: 60,
               measure_s: 180, timeout_s: 30, workers: 1024, lateness_ms: 5}}

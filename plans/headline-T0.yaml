@@ -9,14 +9,19 @@
 # streams of TC-MIX-01 and TC-ISO-01) move their window with their per-query sequence number, so a text rarely recurs
 # within a step; alert evaluations read the window ending at their own time. Both engines keep their default caches
 # (ClickHouse included).
+# Systems: os (OS-OPT), ch (ClickHouse on the OpenTelemetry exporter's tables) and cs (ClickHouse on the ClickStack
+# tables, the same nodes, its own database). Both ClickHouse schemas are loaded, checked and timed the same way, and
+# OS-OPT is compared with each of them on its own. The calibration, open-loop and stream tests (TC-CAL-01, SAT-PROBE,
+# TC-CON-*, TC-MIX-01, TC-FRS-01, TC-DSH-01, TC-ALR-01, TC-ISO-01, TC-SOAK-01) run on os and ch only.
 schema: obench-plan/1
 name: headline-T0
 tier: M
 tuning: T0
 rounds: 3
-systems: [os, ch]
+systems: [os, ch, cs]
 halt: {failed_units: 2}
-parallel_systems: true          # OS-OPT and CH units of one step run at the same time on their own clients
+parallel_systems: true          # OS-OPT and CH units of one step run at the same time on their own clients; the two
+                                # ClickHouse schemas share the nodes and run one after the other
 archive: true                   # sync the run directory after every step (env.json `archive`)
 
 query_sets:
@@ -25,7 +30,7 @@ query_sets:
   # with verified queries of the levels it lacked (aa20, cold12, win8); a set of light queries keeps light ones (cal_cross)
   aa20: [Q2, Q4, Q5, Q7, Q8, Q11, Q12, Q14, Q15, Q16, Q17, Q19, Q20, Q21, Q26, Q28, Q30, Q31, Q34, Q40]   # provisional
   cold12: [Q26, Q4, Q23, Q19, Q43, Q12, Q30, Q31, Q17, Q34, Q35, Q22]                                    # provisional
-  cal_cross: [Q18, Q4, Q1]        # a qlogs aggregate, a logs trace lookup, a spans count (all short)
+  cal_cross: [Q18, Q4, Q1]        # a logs distinct count, a logs trace lookup, a spans count (all short)
   win8: [Q7, Q18, Q34, Q30, Q26, Q19, Q2, Q11]
   heavy: [Q30, Q31, Q35]          # Q36 (spath) is unsupported on OS-OPT; Q35 is the heavy body-parsing case
   limits: [LIM-TOPTRACE, LIM-DEDUPBODY, Q8, Q42, Q35]
@@ -49,18 +54,17 @@ extra_queries:
     equivalence: {rule: exact_ordered, key: trace_id}
   LIM-DEDUPBODY:   # D-104: QB13 of the OTel set, which the unified set leaves out; kept here as a limits probe only
     title: Any 50 distinct bodies (dedup body)
-    signal: qlogs
+    signal: logs
     window: 15m
     params: [window]
     ppl: |
-      source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | dedup body | head 50
+      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | dedup body | head 50
     clickhouse_sql: |
-      SELECT Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body,
-             ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`,
-             K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`,
-             LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id
+      SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, SeverityText AS `severity.text`,
+             SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`,
+             `__otel_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, Body AS body
       FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp <= '${t1}' LIMIT 1 BY Body LIMIT 50
-    equivalence: {rule: any_n, n: 50, distinct: body}
+    equivalence: {rule: any_n, n: 50, distinct: body, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.pod.name, body]}
   FRS-MARKER:
     title: Freshness marker visible
     signal: logs
@@ -78,7 +82,7 @@ extra_queries:
     window: 1h
     params: [window]
     opensearch_sql: |
-      SELECT service_name FROM `${os_logs}` WHERE timestamp >= '${t0}' AND timestamp < '${t1}'
+      SELECT resource.attributes.service.name FROM `${os_logs}` WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}'
       MINUS SELECT service_name FROM `${os_spans}` WHERE timestamp >= '${t0}' AND timestamp < '${t1}'
   CAP-SQL-FILTER:
     title: OpenSearch SQL aggregate FILTER (WHERE ...)
@@ -86,8 +90,8 @@ extra_queries:
     window: 1h
     params: [window]
     opensearch_sql: |
-      SELECT service_name, COUNT(*) FILTER (WHERE severity_number >= 17) AS errors FROM `${os_logs}`
-      WHERE timestamp >= '${t0}' AND timestamp < '${t1}' GROUP BY service_name
+      SELECT resource.attributes.service.name, COUNT(*) FILTER (WHERE severity.number >= 17) AS errors FROM `${os_logs}`
+      WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}' GROUP BY resource.attributes.service.name
 
 defaults:                       # per executor type; a test's params override these
   serial: {timeout_s: 60, warmup: 10, min_iter: 5, max_iter: 20, max_s: 120, shuffle: true}
@@ -111,25 +115,26 @@ tests:
   - {id: TC-ENV-04, title: CPU baseline, type: qualify, phase: qualify, systems: [ch], rounds: [1],
      params: {tool: sysbench, threads: [1, 16], max_slowdown: 0.03, max_moves: 3}}
   - {id: TC-CAL-01, title: Driver floor, type: calibrate, phase: validate, rounds: [1], queries: set:cal_cross,
+     systems: [os, ch],
      params: {noops: 1000, cross_iters: 100, agree_pct: 5, agree_ms: 1, timeout_s: 10}}
   # ---------------- compat (every round: versions and settings are re-read before units) ----------------
   - {id: COMPAT, title: Compatibility and version gates, type: compat, phase: compat,
-     params: {gates: [G-01, G-11, G-14, G-15, G-18], explain_all: true, cold_gate_round: 1}}
+     params: {gates: [G-01, G-11, G-14, G-15], explain_all: true, cold_gate_round: 1}}
   # ---------------- volume scaling (round 1, before the M load) ----------------
   - {id: TC-SCL-01, title: Volume scaling S to M, type: scaling, phase: pre_load, rounds: [1], queries: all,
      params: {load_tier: S, targets_suffix: scl, warmup: 3, min_iter: 5, max_iter: 5, max_s: 120, timeout_s: 60,
               drop_after: true}}
   # ---------------- load and storage ----------------
-  # D-100: OS-OPT also loads the qlogs documents into obench-qlogs-tpl (the AWS logs template's settings), unscored
+  # each ClickHouse schema has a load of its own from the Parquet files, timed and checked (G-03) on its own
   - {id: TC-ING-01, title: Bulk ingest, type: ingest, phase: load,
-     params: {targets: {os: [logs, spans, qlogs, qlogs_tpl], ch: [logs, spans]}, scored_targets: [logs, spans],
+     params: {targets: {os: [logs, spans], ch: [logs, spans], cs: [logs, spans]}, scored_targets: [logs, spans],
               exclusive: true}}   # one system at a time: each load uses both clients (loader setting from the sweep)
   - {id: TC-STO-01, title: Storage, type: storage, phase: load,
-     params: {targets: {os: [logs, spans, qlogs, qlogs_tpl], ch: [logs, spans]}}}
+     params: {targets: {os: [logs, spans], ch: [logs, spans], cs: [logs, spans]}}}
   # ---------------- answers ----------------
-  # D-100: the qlogs queries are also checked on obench-qlogs-tpl against the exact references (literal sets of its own)
+  # OS-OPT against each ClickHouse schema on the same literal sets, and the two schemas against each other (reported)
   - {id: TC-VAL-01, title: Answer equivalence, type: validate, phase: validate, queries: all,
-     params: {literal_sets: 3, timeout_s: 120, invariants: true, os_variants: [qlogs_tpl]}}
+     params: {literal_sets: 3, timeout_s: 120, invariants: true}}
   # D-81: every query over 12 literal sets: the pool elements and window offsets the serial passes and the mixes
   # rotate through (D-94: on windows of their own). D-98, G-20: a query empty on both systems in more than 25% of its
   # literal sets fails validation (a parameter list problem, not a system result)
@@ -140,44 +145,42 @@ tests:
   - {id: TC-SER-01, title: Serial hot latency, type: serial, queries: all}
   # D-94: the same serial pass on ClickHouse with its query condition cache off (a Production-tier setting of the
   # pinned release), texts of its own; a check beside TC-SER-01, not scored
-  - {id: TC-SER-04, title: Serial hot latency, ClickHouse query condition cache off, type: serial, systems: [ch],
+  - {id: TC-SER-04, title: Serial hot latency, ClickHouse query condition cache off, type: serial, systems: [ch, cs],
      queries: all, params: {ch_settings: {use_query_condition_cache: 0}}}
-  # D-100: the qlogs queries on the OS-OPT template layout (obench-qlogs-tpl); an addendum, not scored
-  - {id: TC-SER-05, title: OTel-layout queries on the OS-OPT template layout, type: serial, systems: [os], queries: data:qlogs,
-     params: {os_qlogs_target: qlogs_tpl}}
   - {id: TC-AA-01, title: A/A noise floor, type: aa, rounds: [1], queries: set:aa20, params: {passes: 2}}
   - {id: TC-SER-03, title: Cold latency, type: cold, rounds: [1, 2], queries: set:cold12,
      params: {requires_gate: G-16, env_profile: cold, post_cold: 2, timeout_s: 120, shuffle: true}}
   # ---------------- concurrency ----------------
   # D-75: before the sweeps, one light query per engine at doubling rates (several driver processes on both clients
   # as the rate needs) until the system, not the client, stops it; the report states the limit it found
-  - {id: SAT-PROBE, title: Saturation probe, type: saturation_probe, queries: [Q7],
+  - {id: SAT-PROBE, title: Saturation probe, type: saturation_probe, queries: [Q7], systems: [os, ch],
      params: {query: Q7, start_rps: 50, factor: 2, steps: 7, warmup_s: 5, measure_s: 10, slo_p99_ms: 1000,
               max_error_rate: 0.01, timeout_s: 15, workers: 1024, lateness_ms: 5, inflight_target_ms: 10000,
               per_proc_inflight: 2048, drain_max_s: 300}}
-  - {id: TC-CON-01, title: Rate sweep M-SRE, type: sweep, queries: mix:M-SRE, params: {mix: M-SRE}}
-  - {id: TC-CON-02, title: Rate sweep M-APM, type: sweep, queries: mix:M-APM, params: {mix: M-APM}}
-  - {id: TC-CON-03, title: Rate sweep M-MIX, type: sweep, queries: mix:M-MIX, params: {mix: M-MIX}}
+  - {id: TC-CON-01, title: Rate sweep M-SRE, type: sweep, queries: mix:M-SRE, systems: [os, ch], params: {mix: M-SRE}}
+  - {id: TC-CON-02, title: Rate sweep M-APM, type: sweep, queries: mix:M-APM, systems: [os, ch], params: {mix: M-APM}}
+  - {id: TC-CON-03, title: Rate sweep M-MIX, type: sweep, queries: mix:M-MIX, systems: [os, ch], params: {mix: M-MIX}}
   # D-95 (replaces D-80): M-Q is scored at its planned 2 s target like the other mixes; 5 s is one of the brackets
-  - {id: TC-CON-04, title: Rate sweep M-Q, type: sweep, queries: mix:M-Q, params: {mix: M-Q}}
-  - {id: TC-MIX-01, title: Queries under ingest, type: under_ingest, queries: mix:M-SRE,
+  - {id: TC-CON-04, title: Rate sweep M-Q, type: sweep, queries: mix:M-Q, systems: [os, ch], params: {mix: M-Q}}
+  - {id: TC-MIX-01, title: Queries under ingest, type: under_ingest, queries: mix:M-SRE, systems: [os, ch],
      params: {mix: M-SRE, ingest_from: TC-ING-01, ingest_fraction: 0.5, rate_from: TC-CON-01, rate_fraction: 0.5,
               warmup_s: 60, measure_s: 300, timeout_s: 30, workers: 256}}
-  - {id: TC-FRS-01, title: Freshness lag, type: freshness, queries: [FRS-MARKER],
+  - {id: TC-FRS-01, title: Freshness lag, type: freshness, queries: [FRS-MARKER], systems: [os, ch],
      params: {markers_per_s: 1, duration_s: 600, poll_s: 0.25, give_up_s: 120, ingest_from: TC-ING-01,
               ingest_fraction: 0.5, timeout_s: 10}}
   - {id: TC-DSH-01, title: Dashboard refresh, type: dashboard, queries: [Q17, Q7, Q11, Q12, Q15, Q19, Q21, Q14, Q20],
+     systems: [os, ch],
      params: {dashboards: [D-OPS, D-APM], users: [10, 25, 50, 100, 200, 400], extend_until_fail: true, max_users: 3200, target_p99_ms: 2000}}
-  - {id: TC-ALR-01, title: Alert-rule evaluation, type: alerts,
+  - {id: TC-ALR-01, title: Alert-rule evaluation, type: alerts, systems: [os, ch],
      queries: [Q17, Q26, Q25, Q15, Q7, Q14],
      params: {rules: [250, 1000, 4000, 16000], stop_p99_ms: 10000, stop_error_rate: 0.01, target_p99_ms: 2000,
               workers: 512}}
   - {id: TC-WIN-01, title: Time-range scaling, type: window, queries: set:win8,
      params: {windows: [15m, 1h, 6h, 24h, 7d], warmup: 3, iters: 10, timeout_s: 60}}
-  - {id: TC-ISO-01, title: Heavy-query isolation, type: isolation, queries: [mix:M-SRE, set:heavy],
+  - {id: TC-ISO-01, title: Heavy-query isolation, type: isolation, queries: [mix:M-SRE, set:heavy], systems: [os, ch],
      params: {mix: M-SRE, rate_from: TC-CON-01, rate_fraction: 0.5, heavy: set:heavy, heavy_window: 24h,
               streams: [0, 1, 4], measure_s: 180, warmup_s: 30, timeout_s: 30, heavy_timeout_s: 300, workers: 256}}
-  - {id: TC-SOAK-01, title: Soak, type: soak, rounds: [last], queries: mix:M-MIX,
+  - {id: TC-SOAK-01, title: Soak, type: soak, rounds: [last], queries: mix:M-MIX, systems: [os, ch],
      params: {mix: M-MIX, rate_from: TC-CON-03, rate_fraction: 0.7, duration_s: 7200, window_s: 600, timeout_s: 30,
               workers: 256}}
   - {id: TC-LIM-01, title: Limits, type: limits, rounds: [last], queries: set:limits,

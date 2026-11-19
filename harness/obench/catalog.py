@@ -20,8 +20,9 @@ import yaml
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_DIR = os.path.join(REPO_ROOT, "queries", "catalog")
 SPECIAL = ("params.yaml", "mixes.yaml")
-OVERLAY_SCHEMA = "obench-catalog-overlay/1"   # a file of other texts for catalog queries (D-124), read on its own
-# text key in the catalog -> (system, lang)
+OVERLAY_SCHEMA = "obench-catalog-overlay/1"   # a file of other texts for catalog queries (clickstack.yaml)
+# text key in the catalog -> (system, lang); the `cs` texts (ClickHouse on the ClickStack tables) come from the
+# ClickStack overlay, generated from the `ch` texts (obench.clickstack.overlay)
 TEXT_KEYS = {"ppl": ("os", "ppl"), "opensearch_sql": ("os", "sql"), "clickhouse_sql": ("ch", "chsql")}
 LANG_KEY = {v: k for k, v in TEXT_KEYS.items()}
 
@@ -39,7 +40,7 @@ class Query:
     source_file: str = ""
     level: int = 0                   # complexity level 1-9 (catalog `levels`); 0 for a plan-local extra query
     use_cases: list = field(default_factory=list)   # use-case keys (catalog `use_cases`)
-    data: str = ""                   # layout read: logs | spans | qlogs | logs+spans
+    data: str = ""                   # layout read: logs | spans | logs+spans
 
     def text(self, system: str, lang: str) -> str | None:
         return self.texts.get((system, lang))
@@ -100,7 +101,7 @@ class Catalog:
             raise KeyError("query %r is not in the catalog" % qid) from None
 
     def resolve(self, spec, query_sets: dict | None = None, timed: bool = False) -> list:
-        """Expand a query selector: 'all', a data layout ('data:qlogs'), a category ('cat:lvl6', 'cat:dash'), a named
+        """Expand a query selector: 'all', a data layout ('data:spans'), a category ('cat:lvl6', 'cat:dash'), a named
         set ('set:aa20'), a mix ('mix:M-SRE'), an id, or a list of any of these. Order is preserved, no duplicates.
         timed=True drops queries marked `unsupported` (TC-CAP-01) on either engine, so timed tests compare the same
         query set on both."""
@@ -165,7 +166,9 @@ def _hash_files(paths):
     return h.hexdigest()
 
 
-def load(catalog_dir: str | None = None) -> Catalog:
+def load(catalog_dir: str | None = None, overlays: bool = True) -> Catalog:
+    """overlays=False: the catalog without its ClickStack texts (what tools/clickstack_overlay.py generates them
+    from)."""
     d = catalog_dir or DEFAULT_DIR
     files = sorted(glob.glob(os.path.join(d, "*.yaml")))
     if not files:
@@ -173,13 +176,13 @@ def load(catalog_dir: str | None = None) -> Catalog:
     queries = {}
     params = mixes_doc = None
     levels, use_cases, aliases, sources = {}, {}, {}, {}
-    overlays = []
+    ovl = []
     for path in files:
         base = os.path.basename(path)
         with open(path, encoding="utf-8") as f:
             doc = yaml.safe_load(f)
         if (doc or {}).get("schema") == OVERLAY_SCHEMA:
-            overlays.append(path)          # D-124: an overlay of other texts (clickstack.yaml), not queries
+            ovl.append((path, doc))        # other texts of the catalog's queries (clickstack.yaml), not queries
             continue
         if base == "params.yaml":
             params = doc
@@ -212,7 +215,20 @@ def load(catalog_dir: str | None = None) -> Catalog:
                     aliases[a] = qid
             if q.get("source"):
                 sources[q["source"]] = qid
-    files = [f for f in files if f not in overlays]   # the catalog hash and file list cover the catalog itself
+    if not overlays:
+        files = [f for f in files if f not in {p for p, _ in ovl}]
+        ovl = []
+    for path, doc in ovl:
+        if doc.get("overlay") != "clickstack":
+            raise ValueError("%s: unknown overlay %r" % (os.path.basename(path), doc.get("overlay")))
+        for ent in doc.get("texts") or []:
+            q = queries.get(ent["id"])
+            if q is None:
+                raise KeyError("%s names %s, which the catalog does not have" % (os.path.basename(path), ent["id"]))
+            q.texts[("cs", "chsql")] = ent["cs"]
+            if ent.get("cs_equivalence"):
+                q.meta["cs_equivalence"] = dict(ent["cs_equivalence"])
+            q.meta["cs_changes"] = list(ent.get("cs_changes") or [])
     if params is None or mixes_doc is None:
         raise FileNotFoundError("params.yaml and mixes.yaml are required in %s" % d)
     cat = Catalog(queries=queries, params=params, mixes=mixes_doc.get("mixes") or {},
