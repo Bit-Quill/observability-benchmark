@@ -248,9 +248,8 @@ texts:
 - id: Q23
   data: spans
   cs: |
-    SELECT toStartOfDay(Timestamp) AS day, uniq(SpanAttributes['obench.session_id']) AS sessions
-    FROM otel_traces
-    WHERE ParentSpanId = '' AND SpanAttributes['obench.session_id'] != '' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+    SELECT toStartOfDay(Timestamp) AS day, uniq(TraceId) AS traces
+    FROM otel_traces WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
     GROUP BY day ORDER BY day
   cs_changes:
   - from: otel_spans

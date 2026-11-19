@@ -9,13 +9,14 @@ read for the same values:
           spans; a missing, duplicated or misplaced row changes at least one count
   totals  rows; distinct non-empty trace ids; min and max timestamp (to the millisecond: the OS-OPT aggregation of a
           date_nanos field gives milliseconds); and the rows carrying each value the loaders place in a map or an
-          attribute of their own:
-            logs   logtype, http_status, session id, user id
-            spans  session id, HTTP route, and the sum of the durations taken modulo 1000003 per row (a plain sum of
-                   tier M durations passes 2^53, where the OS-OPT sum aggregation, a double, loses digits)
+          attribute of their own, and the rows with a captured HTTP route:
+            logs   logtype, http_status, user id (the generator's session id is loaded on no system)
+            spans  the captured span attribute http.route (the generator's separate route and session id columns
+                   are loaded on no system), and the sum of the durations taken modulo 1000003 per row (a plain sum
+                   of tier M durations passes 2^53, where the OS-OPT sum aggregation, a double, loses digits)
 
 The expected values are computed once per dataset on the client that loads it and kept beside the dataset
-(rowcheck-v1.json); the distinct trace ids are counted from the first 64 bits of each id, partitioned on disk, so a
+(rowcheck-v2.json); the distinct trace ids are counted from the first 64 bits of each id, partitioned on disk, so a
 tier M dataset needs no more memory than one file. A system passes when every group count and every total equals
 the expected value. This replaces the row-id checksums of the manifest (sum of row_id mod p), which need a row id
 in every table.
@@ -27,12 +28,12 @@ import os
 import tempfile
 from collections import Counter
 
-VERSION = 1
+VERSION = 2       # 2: no session id; http_route counts the captured span attribute http.route, not a column
 P = 1000003
 LOG_GROUP = ("service", "day", "severity_number")
 SPAN_GROUP = ("service", "day", "status_code")
-LOG_PLACED = ("logtype", "http_status", "session_id", "user_id")
-SPAN_PLACED = ("session_id", "http_route")
+LOG_PLACED = ("logtype", "http_status", "user_id")
+SPAN_PLACED = ("http_route",)
 DAY_NS = 86400 * 10**9
 
 
@@ -94,7 +95,7 @@ def expected_signal(files: list, signal: str, tmp: str | None = None) -> dict:
                 names = pq.ParquetFile(f).schema_arrow.names
                 cols = ["timestamp", "trace_id", "service_name", gcol] + [c for c in placed if c in names]
                 if not logs:
-                    cols.append("duration_ns")
+                    cols = [c for c in cols if c != "http_route"] + ["duration_ns", "span_attributes"]
                 t = pq.read_table(f, columns=cols)
                 ts = pc.cast(t["timestamp"], pa.int64()).combine_chunks()
                 tot["rows"] += t.num_rows
@@ -110,9 +111,13 @@ def expected_signal(files: list, signal: str, tmp: str | None = None) -> dict:
                                        g["s_count"].to_pylist()):
                     groups[_key(s, _day(int(d) * DAY_NS), "" if gv is None else gv)] += int(n)
                 for c in placed:
-                    if c in names:
+                    if not logs and c == "http_route":
+                        v = pc.map_lookup(t["span_attributes"].combine_chunks(), "http.route", "first")
+                    elif c in names:
                         v = t[c].combine_chunks()
-                        tot[c] += int(pc.sum(pc.and_kleene(pc.is_valid(v), pc.not_equal(v, ""))).as_py() or 0)
+                    else:
+                        continue
+                    tot[c] += int(pc.sum(pc.and_kleene(pc.is_valid(v), pc.not_equal(v, ""))).as_py() or 0)
                 if not logs:
                     d = t["duration_ns"].combine_chunks().to_numpy(zero_copy_only=False).astype(np.int64)
                     tot["duration_mod_p"] += int((d % P).sum())
@@ -187,15 +192,14 @@ def ch_sql(db: str, system: str, signal: str) -> dict:
                           "GROUP BY 1, 2, 3" % t,
                 "totals": "SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), "
                           "toUnixTimestamp64Milli(max(Timestamp)), countIf(LogAttributes['logtype'] != ''), "
-                          "countIf(LogAttributes['http_status'] != ''), countIf(LogAttributes['session.id'] != ''), "
-                          "countIf(LogAttributes['user.id'] != '') FROM %s" % t,
+                          "countIf(LogAttributes['http_status'] != ''), countIf(LogAttributes['user.id'] != '') "
+                          "FROM %s" % t,
                 "totals_names": ["rows", "trace_ids", "ts_min_ms", "ts_max_ms"] + list(LOG_PLACED)}
     return {"groups": "SELECT ServiceName, toString(toDate(Timestamp)), toString(StatusCode), count() FROM %s "
                       "GROUP BY 1, 2, 3" % t,
             "totals": "SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), "
                       "toUnixTimestamp64Milli(max(Timestamp)), sum(Duration %% 1000003), "
-                      "countIf(SpanAttributes['obench.session_id'] != ''), countIf(SpanAttributes['http.route'] != '') "
-                      "FROM %s" % t,
+                      "countIf(SpanAttributes['http.route'] != '') FROM %s" % t,
             "totals_names": ["rows", "trace_ids", "ts_min_ms", "ts_max_ms", "duration_mod_p"] + list(SPAN_PLACED)}
 
 
@@ -213,24 +217,34 @@ def read_ch(env: dict, system: str, signal: str, db: str | None = None) -> dict:
             "totals": {k: (int(v) if v is not None else None) for k, v in zip(q["totals_names"], row)}}
 
 
+def attr_path(path: str) -> str:
+    """A PPL reference to an attribute map key (`map.key` with the key as captured): the path in backticks, with the
+    spans maps' dots in the key turned into `@` (obench.loaders.osdocs)."""
+    head, _, key = path.partition(".") if not path.startswith("resource.attributes.") else \
+        ("resource.attributes", ".", path[len("resource.attributes."):])
+    if head in ("span_attributes", "resource_attributes", "events.attributes"):
+        return "`%s.%s`" % (head, key.replace(".", "@"))
+    return "`%s`" % path
+
+
 def os_ppl(index: str, signal: str) -> dict:
     """The PPL statements of the OS-OPT reading of one index (the optimized engine has no _count or _search)."""
+    a = attr_path
     if signal == "logs":
         return {"groups": "source=%s | stats count() as n by span(`@timestamp`, 1d) as day, "
-                          "`resource.attributes.service.name`, `severity.number`" % index,
+                          "%s, `severity.number`" % (index, a("resource.attributes.service.name")),
                 "group_cols": ("resource.attributes.service.name", "day", "severity.number"),
                 "totals": "source=%s | stats count() as rows, min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, "
-                          "count(`attributes.logtype`) as logtype, count(`attributes.http_status`) as http_status, "
-                          "count(`attributes.session.id`) as session_id, count(`attributes.user.id`) as user_id"
-                          % index,
+                          "count(%s) as logtype, count(%s) as http_status, count(%s) as user_id"
+                          % (index, a("attributes.logtype"), a("attributes.http_status"), a("attributes.user.id")),
                 "trace_ids": "source=%s | where traceId != '' | stats count() as c by traceId | stats count() as n"
                              % index}
     return {"groups": "source=%s | stats count() as n by span(timestamp, 1d) as day, service_name, status_code"
                       % index,
             "group_cols": ("service_name", "day", "status_code"),
             "totals": "source=%s | eval d = duration_ns %% 1000003 | stats count() as rows, min(timestamp) as tmin, "
-                      "max(timestamp) as tmax, sum(d) as duration_mod_p, count(session_id) as session_id, "
-                      "count(http_route) as http_route" % index,
+                      "max(timestamp) as tmax, sum(d) as duration_mod_p, count(%s) as http_route"
+                      % (index, a("span_attributes.http.route")),
             "trace_ids": "source=%s | where trace_id != '' | stats count() as c by trace_id | stats count() as n"
                          % index}
 

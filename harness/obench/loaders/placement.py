@@ -7,6 +7,9 @@
                  also captured as `context.total`, and in OpenSearch a leaf `attributes.context` cannot sit beside the
                  object `attributes.context.total`
 """
-LOG_PLACED = (("logtype", "logtype"), ("http_status", "http_status"), ("session_id", "session.id"),
-              ("user_id", "user.id"))
+LOG_PLACED = (("logtype", "logtype"), ("http_status", "http_status"), ("user_id", "user.id"))
+# not placed on any system: the generator's session id (logs and spans; `session.id` is an opt-in OpenTelemetry
+# attribute, so only a captured value is kept) and its separate span HTTP route (the captured span attribute
+# `http.route` is the route)
+NOT_LOADED = ("session_id", "http_route")
 DROP_LOG_KEYS = ("context",)

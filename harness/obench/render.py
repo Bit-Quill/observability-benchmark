@@ -65,6 +65,7 @@ def _value(x):
 class Pools:
     """Literal pools for one dataset: params.yaml `pools` resolved against a pools.json document.
 
+    A pool's `exclude` lists values of the document it never draws (hot or reserved).
     pools.json shape: {"<key>": [value | {"value": v, "rows": n}, ...], ..., "reserved": {"first_run": {"<key>": [...]},
     "cold": {"<key>": [...]}}}. When `reserved` is absent, the last element of each pool is reserved for first-run and
     the second-last for cold, and rotation uses the rest (so the reservation is still disjoint and deterministic)."""
@@ -95,6 +96,8 @@ class Pools:
             if key not in self.doc:
                 raise RenderError("pools document has no %r (parameter %s)" % (key, name))
             full = [_value(v) for v in self.doc[key]]
+            # `exclude`: values of the pools document that the queries must not draw (left out before `size`)
+            full = [v for v in full if v not in set(sp.get("exclude") or [])]
             if "size" in sp:
                 full = full[: int(sp["size"]) + 2] if "reserved" not in self.doc else full[: int(sp["size"])]
         if not full:
@@ -103,7 +106,8 @@ class Pools:
         if key is not None and res:
             out = {"hot": full}
             for r in RESERVED:
-                out[r] = [_value(v) for v in (res.get(r) or {}).get(key, [])] or full[-1:]
+                out[r] = [v for v in (_value(x) for x in (res.get(r) or {}).get(key, []))
+                          if v not in set(sp.get("exclude") or [])] or full[-1:]
         elif len(full) >= 3:
             out = {"hot": full[:-2], "first_run": [full[-1]], "cold": [full[-2]]}
         else:  # tiny pools (e.g. slow_ns with 3 values): reuse, flagged in the literal record
