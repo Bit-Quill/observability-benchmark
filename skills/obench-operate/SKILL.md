@@ -119,7 +119,7 @@ G-11), `blocked_answers` (G-03 after a load). It halts after 2 failed units (pla
 |---|---|
 | failed units, data loaded and intact, no code change needed | `campaign rerun` (below) |
 | failed units caused by a harness bug | fix it, run the checks remotely (`skills/obench-develop`), install the tree in the engine (below), then `campaign rerun`: it installs the engine's tree on both clients first |
-| G-03 identity failure, a load stopped half-way, or a code change that needs new data | `restart-<job>@<tag>`: new attempt, data loaded again |
+| G-03 row check failure, a load stopped half-way, or a code change that needs new data | `restart-<job>@<tag>`: new attempt, data loaded again |
 | a guard rejected the stack (`rejected`, event `g01_mismatch`: the service software differs from the pin) | the stack is kept and keeps costing: tear it down with `deploy/down.sh`, move the pin (`skills/obench-run` section 4), deploy a new campaign |
 | you need the stack quiet (manual test, host fix) | `hold-<job>@<tag>`, later `release-<job>@<tag>` |
 | stop after the running unit | on client A, `cd ~/obench/harness && /opt/obench/venv/bin/python -m obench.cli stop <run> --runs ~/runs`, or Stop in Mission Control; `obench run ... --resume` with the same options and run id continues |
