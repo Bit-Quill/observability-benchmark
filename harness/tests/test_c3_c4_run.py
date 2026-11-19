@@ -55,7 +55,7 @@ def test_smoke_unit_contents(smoke_run):
     assert all(p["scored"] for p in val["summary"].values())      # incl. Q6, whose head returns max_rows (G-13 exception)
     ser = read_json(os.path.join(rd.attempt_dir("r1-TC-SER-01-os"), "result.json"))
     assert len(ser["queries"]) == 42 and all(len(v["hot"]) >= 3 for v in ser["queries"].values())
-    sw = read_json(os.path.join(rd.attempt_dir("r1-TC-CON-01-ch"), "result.json"))
+    sw = read_json(os.path.join(rd.attempt_dir("r1-TC-CON-01-cs"), "result.json"))
     sr = sw["search"]                   # D-79: the planned climb, then bisection between the last good and first bad step
     nb = sum(1 for x in sw["steps"] if x.get("search") == "bracket")     # D-95 bracket steps
     assert sw["reading"]["max_rate_at_slo"] > 0 and len(sw["steps"]) == len(sr["climb"]) + len(sr["down"]) + len(
@@ -67,10 +67,10 @@ def test_smoke_unit_contents(smoke_run):
     assert set(ing["targets"]) == {"logs", "spans"} and all(c["equal"] for c in ing["targets"].values())
     frs = read_json(os.path.join(rd.attempt_dir("r1-TC-FRS-01-os"), "result.json"))
     assert frs["visible"] == frs["markers"] > 0 and frs["lag_s"]["p50"] >= 10      # fake OS refresh 10-15 s
-    for s_ in ("ch", "cs"):                 # D-143, D-144: markers by trace id on both ClickHouse schemas
+    for s_ in ("cs",):                      # D-143, D-158: markers by trace id on the ClickStack tables
         f2 = read_json(os.path.join(rd.attempt_dir("r1-TC-FRS-01-" + s_), "result.json"))
         assert f2["visible"] == f2["markers"] > 0
-    cold = read_json(os.path.join(rd.attempt_dir("r1-TC-SER-03-ch"), "result.json"))
+    cold = read_json(os.path.join(rd.attempt_dir("r1-TC-SER-03-cs"), "result.json"))
     assert cold["cycles"] == 4 and all(v["ms"] for v in cold["queries"].values())
     gates = {g["gate"]: g["status"] for g in read_json(os.path.join(rd.attempt_dir("r1-TC-SER-01-os"), "gates.json"))}
     assert gates["G-01"] == "pass" and gates["G-04"] == "pass" and gates["G-07"] == "pass" and gates["G-10"] == "pass"
@@ -98,13 +98,14 @@ def test_report_built(smoke_run):
 
 def test_rerun_keeps_old_attempt(smoke_run):
     runs, _ = smoke_run
-    r = conductor.rerun(runs, "smoke1", "r1-TC-SER-01-ch")
+    r = conductor.rerun(runs, "smoke1", "r1-TC-SER-01-cs")
     assert r["status"] == "done"
     rd = RunDir(runs, "smoke1")
-    assert [a["attempt"] for a in rd.attempts("r1-TC-SER-01-ch")] == [1, 2]
-    assert os.path.isdir(rd.p("r1-TC-SER-01-ch", "a1")) and os.path.isdir(rd.p("r1-TC-SER-01-ch", "a2"))
+    assert [a["attempt"] for a in rd.attempts("r1-TC-SER-01-cs")] == [1, 2]
+    assert os.path.isdir(rd.p("r1-TC-SER-01-cs", "a1")) and os.path.isdir(rd.p("r1-TC-SER-01-cs", "a2"))
     html = open(rd.p("report", "index.html")).read()
-    assert "r1-TC-SER-01-ch" in html.split('id="reruns"')[1]
+    # the ClickStack comparison lists the unit under the ClickHouse side's key (model.RunModel)
+    assert "r1-TC-SER-01-c" in html.split('id="reruns"')[1]
     assert cli.main(["rerun", "smoke1", "r1-TC-STO-01-os", "--runs", runs]) == 0
     # D-79: --reason labels the earlier attempts superseded (they stay)
     assert cli.main(["rerun", "smoke1", "r1-TC-STO-01-os", "--runs", runs, "--reason", "D-79 knee search"]) == 0
@@ -176,7 +177,7 @@ def test_halts_on_failed_units_and_blocks(tmp_path):
     cat = catalog.load()
     plan, _ = cli.load_plan(SMOKE, cat)
     env = fake.fake_env()
-    env["fake"] = {"identity_fail": ["logs@ch"]}
+    env["fake"] = {"identity_fail": ["logs@cs"]}
     res = conductor.run(plan, cat, env, Selection.from_args(only="TC-ING-01,TC-SER-01", query="Q7"), runs,
                         run_id="blk", report=False)
     assert res["state"] == "blocked_answers"
@@ -280,7 +281,7 @@ def test_validation_detects_mismatch(tmp_path):
     cat = catalog.load()
     plan, _ = cli.load_plan(SMOKE, cat)
     env = fake.fake_env()
-    env["fake"] = {"mismatch": ["Q11@os", "Q3@ch"], "fail": {"Q14@os": "error"}}
+    env["fake"] = {"mismatch": ["Q11@os", "Q3@cs"], "fail": {"Q14@os": "error"}}
     res = conductor.run(plan, cat, env, Selection.from_args(only="TC-VAL-01,TC-SER-01", query="Q7,Q11,Q14,Q3"),
                         runs, run_id="mm")
     v = read_json(os.path.join(RunDir(runs, "mm").attempt_dir("r1-TC-VAL-01-both"), "validation.json"))
@@ -305,18 +306,18 @@ def _ctx(env, clk):
     cat = catalog.load()
     plan, _ = cli.load_plan(SMOKE, cat)
     from obench.select import build_steps
-    st = [s for s in build_steps(plan, Selection.from_args(only="TC-CON-01", system="ch")) if not s.prereq][0]
+    st = [s for s in build_steps(plan, Selection.from_args(only="TC-CON-01", system="cs")) if not s.prereq][0]
     env = dict(env, _clock=clk, _catalog=cat, targets={"os_logs": "a", "os_spans": "b", "os_qlogs": "c"})
-    return UnitCtx(run=RunDir("/tmp", "x"), plan=plan, cat=cat, env=env, step=st, system="ch", unit="u", ad="/tmp",
+    return UnitCtx(run=RunDir("/tmp", "x"), plan=plan, cat=cat, env=env, step=st, system="cs", unit="u", ad="/tmp",
                    clock=clk, rq=Requests())
 
 
 def test_threaded_open_loop_is_on_time():
     env = fake.fake_env()
-    env["fake"] = {"latency_scale": {"ch": 0.01}}
+    env["fake"] = {"latency_scale": {"cs": 0.01}}
     clk = clock.RealClock()
     ctx = _ctx(env, clk)
-    be = ctx.backend("ch")
+    be = ctx.backend("cs")
     items = [Item(t=0.02 * k, qid="Q7", lit=dict(t0="2026-01-07 23:00:00", t1="2026-01-08 00:00:00", os_logs="a"),
                   step="s") for k in range(50)]
     info = run_open_loop(ctx, be, items, 5.0, 32, 1.1)
@@ -330,7 +331,7 @@ def test_threaded_open_loop_is_on_time():
 def test_simulated_open_loop_queues_when_saturated():
     clk = clock.VirtualClock()
     ctx = _ctx(fake.fake_env(), clk)
-    be = ctx.backend("ch")
+    be = ctx.backend("cs")
     items = [Item(t=0.001 * k, qid="Q12", lit=dict(t0="2026-01-01 00:00:00", t1="2026-01-08 00:00:00"), step="s")
              for k in range(200)]
     info = run_open_loop(ctx, be, items, 600.0, 4, 1.0)

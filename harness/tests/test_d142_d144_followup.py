@@ -280,7 +280,7 @@ def test_ing02_runs_on_both_clickhouse_schemas():
         doc = yaml.safe_load((REPO / "plans" / p).read_text())
         t = [x for x in doc.get("tests") or [] if x["id"] == "TC-ING-02"]
         if t:
-            assert t[0]["systems"] == ["ch", "cs"], p
+            assert t[0]["systems"] == ["cs"], p          # D-158: ClickStack only
 
 
 def test_ing02_comparison_labels_the_schema():

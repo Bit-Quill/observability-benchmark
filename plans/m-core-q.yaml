@@ -23,8 +23,8 @@ keep_tests: [TC-ENV-01, TC-ENV-02, TC-ENV-03, TC-ENV-04, TC-CAL-01, COMPAT, TC-I
              TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, SAT-PROBE, TC-CON-04, TC-CAP-01]
 test_overrides:
   TC-CAL-01: {queries: set:qcal}
-  TC-ING-01: {params: {targets: {os: [logs], ch: [logs], cs: [logs]}, scored_targets: [logs]}}
-  TC-STO-01: {params: {targets: {os: [logs], ch: [logs], cs: [logs]}}}
+  TC-ING-01: {params: {targets: {os: [logs], cs: [logs]}, scored_targets: [logs]}}
+  TC-STO-01: {params: {targets: {os: [logs], cs: [logs]}}}
   # G-17 data invariants read the spans table, which this plan does not load
   TC-VAL-01: {queries: set:otel20, params: {invariants: false}}
   TC-VAL-02: {queries: set:otel20}

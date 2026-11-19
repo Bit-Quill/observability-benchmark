@@ -51,6 +51,13 @@ def _rj(p, default=None):
 
 
 def read_run(path: str, built_dir: str | None = None) -> dict:
+    """read_run in the run's primary comparison when no comparison context is active (model.run_context)."""
+    from .model import run_context
+    with run_context(path):
+        return _read_run(path, built_dir)
+
+
+def _read_run(path: str, built_dir: str | None = None) -> dict:
     """{id, path, units: {unit: {...}}, lock, prices, clients, superseded, report, report_mtime} of one run folder.
     `built_dir`: where the campaign report built the round reports of run folders without one (<dir>/<run id>/).
     In the OS-OPT / ClickStack comparison (model.ch_schema("cs")) the ClickStack units stand as the ClickHouse side,

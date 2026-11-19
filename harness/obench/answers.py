@@ -194,28 +194,6 @@ def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_
     return entry, answers
 
 
-def check_ch_pair(q, lit: dict, a: dict, b: dict, status_a: str | None, status_b: str | None) -> dict:
-    """The two ClickHouse schemas' answers to one literal set, compared under the query's rule (percentiles and
-    distinct counts with the rule's tolerance against the exact reference, as against OS-OPT): `a` and `b` are the
-    captured answers check() returned for ch and cs, `status_a` and `status_b` the execution status of each (the
-    `ch.status` of its validation entry). D-149: compared only when both executions succeeded; a failed one has no
-    rows, and two failures (two timeouts) must not compare as two equal empty answers. Both schemas hold the same
-    rows, so the exporter's exact reference and row fetches serve both."""
-    eq = resolved_eq(q.equivalence, lit)
-    if status_a != "ok" or status_b != "ok":
-        return {"outcome": "error", "reason": "execution failed: ch %s, cs %s" % (status_a, status_b)}
-    if not (a.get("ch") is not None and b.get("ch") is not None):
-        return {"outcome": "error", "reason": "an answer is missing"}
-    pa_, pb_ = a.get("pred"), b.get("pred")
-    pred = None
-    if pa_ is not None:
-        pred = {"count": pa_.get("count"),
-                "fetched": {"os": (pa_.get("fetched") or {}).get("ch"),
-                            "ch": ((pb_ or {}).get("fetched") or {}).get("ch")}}
-    v = rules.compare(eq, a["ch"], b["ch"], ref=a.get("ref"), pred=pred)
-    return {"outcome": v["outcome"], "reason": v["reason"]}
-
-
 def empty_answer(e: dict) -> bool:
     """Both systems answered and both answers have no rows (G-20)."""
     o, c = e.get("os") or {}, e.get("ch") or {}

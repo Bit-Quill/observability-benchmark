@@ -45,7 +45,7 @@ def _clean_counts(run, cands, kind):
 
 def derive_pools(env: dict, out_path: str | None = None) -> dict:
     h = ChHttp(env)
-    db = names(env)["ch_database"]
+    db = names(env)["cs_database"]          # the ClickStack schema (D-158)
 
     def run(sql):
         return h.query(sql, database=db, timeout_s=1200)["rows"]
@@ -54,12 +54,12 @@ def derive_pools(env: dict, out_path: str | None = None) -> dict:
     t24 = (end - dt.timedelta(hours=24)).strftime(fmt)
     t_end = end.strftime(fmt)
     n_logs = run("SELECT count() FROM otel_logs")[0][0]
-    n_spans = run("SELECT count() FROM otel_spans")[0][0]
+    n_spans = run("SELECT count() FROM otel_traces")[0][0]
     out = {"_meta": {"database": db, "n_logs": n_logs, "n_spans": n_spans, "derived_from": "clickhouse exact queries"}}
 
     svc = run(f"""SELECT l.s, l.c FROM
         (SELECT ServiceName s, count() c FROM otel_logs GROUP BY s HAVING c >= {max(1, n_logs // 100)}) l
-        INNER JOIN (SELECT ServiceName s FROM otel_spans GROUP BY s HAVING count() >= {max(1, n_spans // 100)}) p
+        INNER JOIN (SELECT ServiceName s FROM otel_traces GROUP BY s HAVING count() >= {max(1, n_spans // 100)}) p
         ON l.s = p.s ORDER BY l.c DESC, l.s LIMIT 12""")
     out["services_top"] = [r[0] for r in svc]
     out["_counts"] = {"services_top": {r[0]: r[1] for r in svc}}
@@ -87,20 +87,20 @@ def derive_pools(env: dict, out_path: str | None = None) -> dict:
     tr = run(f"""SELECT l.TraceId, l.c, s.c FROM
         (SELECT TraceId, count() c FROM otel_logs WHERE TraceId != '' AND Timestamp >= '{t24}' AND Timestamp < '{t_end}'
          GROUP BY TraceId HAVING c BETWEEN 5 AND 50) l
-        INNER JOIN (SELECT TraceId, count() c FROM otel_spans WHERE Timestamp >= '{t24}' AND Timestamp < '{t_end}'
+        INNER JOIN (SELECT TraceId, count() c FROM otel_traces WHERE Timestamp >= '{t24}' AND Timestamp < '{t_end}'
          GROUP BY TraceId HAVING c BETWEEN 5 AND 200) s ON l.TraceId = s.TraceId
         ORDER BY cityHash64(l.TraceId), l.TraceId LIMIT 64""")
     out["trace_ids"] = [r[0] for r in tr]
     out["_counts"]["trace_ids"] = {r[0]: [r[1], r[2]] for r in tr}
 
-    pods = run("SELECT `__otel_materialized_k8s.pod.name` p, count() c FROM otel_logs GROUP BY p ORDER BY c DESC, p "
+    pods = run("SELECT `__hdx_materialized_k8s.pod.name` p, count() c FROM otel_logs GROUP BY p ORDER BY c DESC, p "
                "LIMIT 24")
     out["pods"] = [r[0] for r in pods]
-    routes = run("""SELECT SpanAttributes['http.route'] r, count() c FROM otel_spans
+    routes = run("""SELECT SpanAttributes['http.route'] r, count() c FROM otel_traces
                     WHERE ParentSpanId = '' AND SpanAttributes['http.route'] != ''
                     GROUP BY r ORDER BY c DESC, r LIMIT 10""")
     out["routes"] = [r[0] for r in routes]
-    out["versions"] = [r[0] for r in run("SELECT DISTINCT ResourceAttributes['service.version'] v FROM otel_spans "
+    out["versions"] = [r[0] for r in run("SELECT DISTINCT ResourceAttributes['service.version'] v FROM otel_traces "
                                          "ORDER BY v")]
 
     frag = [(t, c) for t, c in sorted(toks, key=lambda r: (-r[1], r[0]))

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 import yaml
 
 from .catalog import TEXT_KEYS, Catalog, Query
-from .systems import SYSTEMS
+from .systems import CURRENT, SYSTEMS
 
 PHASES = ("qualify", "compat", "pre_load", "load", "validate", "measure")
 
@@ -133,7 +133,7 @@ def load(path: str, catalog: Catalog, executors: set | None = None) -> Plan:
     doc = read_doc(path)
     raw = json.dumps(doc, sort_keys=True, default=str).encode()
     n = int(doc["rounds"])
-    systems = list(doc.get("systems") or SYSTEMS)
+    systems = list(doc.get("systems") or CURRENT)        # D-158: OS-OPT and ClickHouse (ClickStack)
     qsets = dict(doc.get("query_sets") or {})
     defaults = dict(doc.get("defaults") or {})
     extras = dict(doc.get("extra_queries") or {})

@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Read a run directory into one model for the final report, the live page and the watcher.
 
-A run scores OS-OPT against two ClickHouse schemas (systems ch and cs, obench.chschema), each comparison on its own.
-A report is built for one comparison at a time: inside `ch_schema("cs")` the model reads the ClickStack units
-(`r1-TC-SER-01-cs`, ...) and the ClickStack part of every validation document wherever the report code asks for
-the ClickHouse side (`ch`), so the same report code shows OS-OPT / exporter or OS-OPT / ClickStack.
+A new run scores OS-OPT against ClickHouse on the ClickStack tables (system cs, D-158): one comparison, whose report
+is the run's primary report (report/). A run recorded with both ClickHouse schemas (systems ch and cs) renders two
+comparisons, OS-OPT / exporter in report/ and OS-OPT / ClickStack in report-clickstack/. A report is built for one
+comparison at a time: inside `ch_schema("cs")` the model reads the ClickStack units (`r1-TC-SER-01-cs`, ...) and the
+ClickStack part of every validation document wherever the report code asks for the ClickHouse side (`ch`), so the
+same report code shows either comparison.
 """
 from __future__ import annotations
 
@@ -17,7 +19,11 @@ from .. import gates as gates_mod
 from ..rundir import RunDir, read_json
 
 
+# the comparison read outside an explicit ch_schema() context (the unit names as recorded); report builders and the
+# live page enter ch_schema() for each comparison a run has (run_context): a new run has ClickStack only (D-158)
 _CH = ["ch"]
+_BOTH = [True]          # the run (or campaign) has both ClickHouse schemas: the ClickStack report is the sibling
+_DEPTH = [0]            # explicit ch_schema() contexts entered
 
 
 def ch_system() -> str:
@@ -26,20 +32,50 @@ def ch_system() -> str:
 
 
 @contextmanager
-def ch_schema(system: str):
-    """Build reports for one comparison: OS-OPT / `system` (ch or cs). The ClickHouse label of the report follows."""
+def ch_schema(system: str, both: bool = True):
+    """Build reports for one comparison: OS-OPT / `system` (ch or cs). The ClickHouse label of the report follows.
+    both=False: the run has no exporter units, so the ClickStack comparison is the only one and its report is the
+    primary report (report_dir)."""
     from ..systems import NAME as SYS_NAME
     from . import html
     if system not in ("ch", "cs"):
         raise ValueError(system)
-    prev, label = _CH[0], html.NAME.get("ch")
-    _CH[0] = system
+    prev, prev_both, label = _CH[0], _BOTH[0], html.NAME.get("ch")
+    _CH[0], _BOTH[0] = system, bool(both)
+    _DEPTH[0] += 1
     html.NAME["ch"] = SYS_NAME[system]
     try:
         yield system
     finally:
-        _CH[0] = prev
+        _DEPTH[0] -= 1
+        _CH[0], _BOTH[0] = prev, prev_both
         html.NAME["ch"] = label
+
+
+def single() -> bool:
+    """The current comparison is the run's only one (ClickStack, no exporter units)."""
+    return _CH[0] == "cs" and not _BOTH[0]
+
+
+def run_context(path: str):
+    """The ch_schema() context of a run folder's primary comparison: ClickStack alone when the run has no exporter
+    units (every new run, D-158), else the exporter comparison (an archived run). Inside an explicit context, that
+    context stays."""
+    from contextlib import nullcontext
+    if _DEPTH[0]:
+        return nullcontext(_CH[0])
+    names = os.listdir(path) if os.path.isdir(path) else []
+    has = {s: any(n.endswith("-" + s) for n in names) for s in ("ch", "cs")}
+    (s, both), = comparisons(has["ch"], has["cs"])[:1]
+    return ch_schema(s, both)
+
+
+def comparisons(has_ch: bool, has_cs: bool) -> list:
+    """[(ClickHouse system, both)] of the reports to build: a run with exporter units keeps its two comparisons
+    (exporter first, the primary); a run with ClickStack units only has one, the ClickStack comparison."""
+    if has_ch:
+        return [("ch", True)] + ([("cs", True)] if has_cs else [])
+    return [("cs", False)]
 
 
 def ch_unit(unit: str) -> str:
@@ -72,9 +108,11 @@ def drop_other_schema(units: list, ch_sys: str, shared: set | None = None) -> li
 
 
 def report_dir(base: str) -> str:
-    """The report directory of the current comparison: `base` for OS-OPT / exporter, `<base>-clickstack` beside it
-    for OS-OPT / ClickStack (a sibling, so every place that lists report directories finds both)."""
-    return base.rstrip("/") + "-clickstack" if _CH[0] == "cs" else base
+    """The report directory of the current comparison: `base` for the run's primary comparison (OS-OPT / exporter
+    in a run that has both schemas, OS-OPT / ClickStack in a run that has only ClickStack); `<base>-clickstack`
+    beside it for the ClickStack comparison of a run that has both (a sibling, so every place that lists report
+    directories finds both)."""
+    return base.rstrip("/") + "-clickstack" if _CH[0] == "cs" and _BOTH[0] else base
 
 
 def answers_file(side: str) -> str:

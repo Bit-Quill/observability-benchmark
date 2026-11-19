@@ -41,7 +41,7 @@ def drop(env: dict, run_id: str, round_no: int) -> dict:
             if d["status"] not in (200, 404):
                 raise RuntimeError("drop %s: HTTP %s" % (d["index"], d["status"]))
             r["os"].append(d)
-        r["ch"] = ChLoader().drop(e)
+        r["ch"] = ChLoader("ch").drop(e)        # a database an earlier run created (no new run creates it)
         r["cs"] = ChLoader("cs").drop(e)
         res.append(r)
     return {"run_id": run_id, "round": round_no, "dropped": res}

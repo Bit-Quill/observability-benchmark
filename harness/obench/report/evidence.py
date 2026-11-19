@@ -157,7 +157,14 @@ def timed_rows(run: str, rnd: int) -> dict:
 
 
 def load_run(run: str, cat, keep: int = 20) -> list:
-    """[{round, run, sets: [set], summary: {test: {qid: summary}}, invariants, timed}] for one run folder."""
+    """[{round, run, sets: [set], summary: {test: {qid: summary}}, invariants, timed}] for one run folder (in the
+    run's primary comparison outside a comparison context, model.run_context)."""
+    from .model import run_context
+    with run_context(run):
+        return _load_run(run, cat, keep)
+
+
+def _load_run(run: str, cat, keep: int = 20) -> list:
     run = run.rstrip("/")
     rid = os.path.basename(run)
     env = read_json(os.path.join(run, "env.redacted.json"), {}) or {}
