@@ -323,7 +323,8 @@ its stacks are torn down and verified empty):**
 ~/runs/<run id>/progress.json                   the running unit, its step, offered rate, interim p99
 ~/runs/<run id>/<unit>/manifest.json            the unit's attempts: status, gates_failed, error, superseded
 ~/runs/<run id>/<unit>/a<k>/                    one attempt: result.json, gates.json, requests.parquet,
-                                                answers-*.json, validation.json, health-*.json, g08-*.json,
+                                                answers-*.json, raw-*.jsonl.gz (response bodies, answer
+                                                units), validation.json, health-*.json, g08-*.json,
                                                 compat/, env/, telemetry/
 ~/runs/<run id>/report/index.html, summary.md   the run's report
 ```

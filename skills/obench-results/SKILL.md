@@ -30,7 +30,7 @@ picker, "ended ..., data frozen"); the run archives themselves go with the data 
 | a conductor run's archive | `s3://<data-bucket>/runs/<stack-run>/conductor/<run>/` (aborted attempts under `runs/<stack-run>/aborted-<n>/<run>/`) |
 | the central campaign mirror (all stacks, all accounts) and the engine's job records | `s3://<data-bucket>/runs/<campaign-id>/<stack-run>/` (`records/record-*.json`, the loader sweep, `env.json`) |
 | per run | `run.json`, `versions.lock.json` (versions and hashes), `state.json`, `events.jsonl`, `report/index.html`, `summary.md`, `report.json` |
-| per unit | `<unit>/manifest.json` (attempts), `<unit>/a<k>/` with `result.json`, `gates.json`, `requests.parquet`, `answers-*.json`, `validation.json`, `health-*.json`, `g08-*.json`, `compat/`, `env/`, `telemetry/` |
+| per unit | `<unit>/manifest.json` (attempts), `<unit>/a<k>/` with `result.json`, `gates.json`, `requests.parquet`, `answers-*.json`, `raw-*.jsonl.gz` (the answer units' response bodies as received, D-130), `validation.json`, `health-*.json`, `g08-*.json`, `compat/`, `env/`, `telemetry/` |
 | engine state and status | `$H/state/campaign-state.json`, `$H/www/campaign-status.json`, `$H/state/audit.jsonl` on the controller (gone after `down`) |
 
 [docs/design.md](../../docs/design.md) section 7 describes each file.

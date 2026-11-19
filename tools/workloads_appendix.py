@@ -858,7 +858,11 @@ TYPE_TEXT = {
         "OS-OPT is compared with each schema on its own, and the two schemas' answers with each other under the same "
         "rules (reported). Queries with an OpenSearch SQL variant also send it and compare it with the exporter "
         "answer. Timeout %s s. Every answer is saved (`answers-os.jsonl`, `answers-ch.jsonl`, "
-        "`answers-ch-cs.jsonl`, `answers-ref.jsonl`, ...)." % (int(p.get("literal_sets", 3)) - 1, p.get("timeout_s")),
+        "`answers-ch-cs.jsonl`, `answers-ref.jsonl`, ...)%s." % (
+            int(p.get("literal_sets", 3)) - 1, p.get("timeout_s"),
+            ", and each OS-OPT and ClickHouse response body as received (`raw-os.jsonl.gz`, `raw-ch.jsonl.gz`, "
+            "`raw-ch-cs.jsonl.gz`; the SQL variant's in `raw-os-sql.jsonl.gz`; D-130)"
+            if p.get("raw_responses", True) else ""),
         "Then G-17 on the loaded ClickHouse logs table (`{t}` = `%s.otel_logs`); I-6 is compared with "
         "`error_share` of the dataset's `pools.json`:" % CH_DB,
         fence("\n".join("%s: %s" % (k, v) for k, v in invariants().items()), "sql"),
