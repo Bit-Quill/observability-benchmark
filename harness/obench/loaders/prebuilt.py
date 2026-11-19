@@ -10,9 +10,9 @@ documents are the ones `osdocs.docs` builds from the same rows, in the same orde
 Manifest `<prefix>/manifest.json` (dataset-manifest shaped, so `campaign.dscopy` copies and verifies it):
 `files` [{path, sha256 (compressed object), bytes, target, source (parquet path), source_sha256, docs, raw_bytes,
 raw_sha256 (concatenated raw bodies), bodies: [[offset, comp_len, raw_len, docs], ...]}], `parquet_manifest_sha256`,
-`bulk_mb`, `code` (SHA-256 of osdocs.py, placement.py and this file; the loader refuses bodies whose `code` differs
-from its own tree's, so bodies built before a document change are rebuilt, as those of tier M are for the target
-schemas: docs/operations.md section 7).
+`bulk_mb`, `code` (SHA-256 of osdocs.py, placement.py, this file, osmapping.py and the logs index body; the loader
+refuses bodies whose `code` differs from its own tree's, so bodies built before a document change are rebuilt, as
+those of tier M are for the target schemas: docs/operations.md section 7).
 
     python -m obench.loaders.prebuilt build --env ENV --tier M --targets logs,spans --part K/N --out DIR
                                            [--procs 30] [--bulk-mb 10] [--s3 s3://bucket/prefix/]
@@ -41,6 +41,9 @@ def code_hash() -> str:
     here = Path(__file__).resolve().parent
     for f in ("osdocs.py", "placement.py", "prebuilt.py"):
         h.update((here / f).read_bytes())
+    # the documents also follow the logs index's listed types (obench.osmapping)
+    h.update((here.parent / "osmapping.py").read_bytes())
+    h.update((here.parents[2] / "schemas" / "opensearch" / "obench-logs-index.json").read_bytes())
     return h.hexdigest()
 
 
@@ -92,7 +95,7 @@ def build_one(job) -> dict:
         flush()
     if unmapped:      # D-142: bodies that leave out a value would load other data than the ClickHouse schemas hold
         os.remove(tmp)
-        raise RuntimeError("%s: unmapped attribute keys %s" % (src, dict(unmapped)))
+        raise RuntimeError("%s: unmapped attribute values %s" % (src, dict(unmapped)))
     os.replace(tmp, out)
     return {"target": target, "source": src, "out": out, "docs": ndocs, "raw_bytes": nraw,
             "raw_sha256": raw_h.hexdigest(), "bodies": bodies, "bytes": os.path.getsize(out), "sha256": _sha_file(out),
