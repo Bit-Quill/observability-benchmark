@@ -528,7 +528,7 @@ GATE_TITLES = {"G-01": "Versions as pinned", "G-02": "Answers", "G-03": "Row che
                "G-09": "Raw data archived", "G-10": "Telemetry present", "G-11": "GA only (CH)",
                "G-12": "Raw data outside git", "G-13": "Result size", "G-14": "OS-OPT settings",
                "G-15": "Template re-test", "G-16": "Cold state", "G-17": "Data invariants",
-               "G-19": "Text index used (CH)", "G-20": "Empty answers"}
+               "G-19": "Text index used (CH)", "G-20": "Empty answers", "G-21": "Segment merges (OS-OPT)"}
 _EMPTY = (None, "", "None", "null", "none")
 
 

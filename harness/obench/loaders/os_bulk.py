@@ -198,6 +198,32 @@ def _bulk_file(job):
     return st
 
 
+def merge_check(env: dict, indices: list, http=None) -> dict:
+    """G-21 (D-146): the primaries' merge and segment stats of each loaded index. On a composite (Parquet) index a
+    merge that fails is counted only in `merges.unreferenced_file_cleanups_performed` (one cleanup per failed merge);
+    the segments then never merge, and every query and storage figure is read from an unmerged index. The gate fails
+    when that count is above 0 for any index, or when the stats cannot be read."""
+    o = http or os_http(env)
+    out, problems = {}, []
+    for idx in indices:
+        code, j = o.json("GET", "/%s/_stats/merge,segments" % idx, timeout_s=120)
+        pri = (((j or {}).get("indices") or {}).get(idx) or {}).get("primaries") if isinstance(j, dict) else None
+        if code != 200 or not pri:
+            problems.append("%s: merge stats not readable (HTTP %s)" % (idx, code))
+            out[idx] = {"http": code}
+            continue
+        m, s = pri.get("merges") or {}, pri.get("segments") or {}
+        rec = {"merges_total": m.get("total"), "merge_time_ms": m.get("total_time_in_millis"),
+               "failed_merge_cleanups": m.get("unreferenced_file_cleanups_performed", 0),
+               "segments": s.get("count")}
+        out[idx] = rec
+        if (rec["failed_merge_cleanups"] or 0) > 0:
+            problems.append("%s: %s of %s merges failed (unreferenced_file_cleanups_performed), %s segments" % (
+                idx, rec["failed_merge_cleanups"], rec["merges_total"], rec["segments"]))
+    return {"gate": "G-21", "status": "fail" if problems else "pass", "detail": "; ".join(problems),
+            "indices": out}
+
+
 def apply_cluster_settings(env: dict) -> dict:
     """PUT the persistent cluster settings of schemas/opensearch/cluster-settings.json and read them back."""
     body = json.loads(CLUSTER_SETTINGS.read_text())

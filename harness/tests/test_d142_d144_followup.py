@@ -425,3 +425,43 @@ def test_logs_index_sorts_on_a_top_level_service_name_copied_by_the_loader():
     assert d["service_name"] == "cart" and d["resource.attributes.service.name"] == "cart"
     assert "service_name" not in list(docs(_logs([[]], res_attrs=[[]]), "logs"))[0]
 
+
+class _Stats:
+    def __init__(self, failed, code=200):
+        self.failed, self.code = failed, code
+
+    def json(self, method, path, body=None, **k):
+        idx = path.split("/")[1]
+        pri = {"merges": {"total": 12, "total_time_in_millis": 21000,
+                          "unreferenced_file_cleanups_performed": self.failed.get(idx, 0)},
+               "segments": {"count": 20}, "docs": {"count": 10}}
+        return self.code, {"indices": {idx: {"primaries": pri}}}
+
+
+def test_merge_gate_fails_on_any_failed_merge_and_on_unreadable_stats():
+    from obench.loaders.os_bulk import merge_check
+    ok = merge_check({}, ["l", "s"], http=_Stats({}))
+    assert ok["status"] == "pass" and ok["indices"]["l"]["failed_merge_cleanups"] == 0
+    bad = merge_check({}, ["l", "s"], http=_Stats({"l": 4228}))
+    assert bad["status"] == "fail" and "l: 4228 of 12 merges failed" in bad["detail"] and "s:" not in bad["detail"]
+    assert merge_check({}, ["l"], http=_Stats({}, code=403))["status"] == "fail"
+    from obench.drivers.ingest import merge_record
+
+    def boom(env, ix):
+        raise RuntimeError("down")
+    assert merge_record({}, ["l"], check=boom)["status"] == "fail"
+
+
+def test_merge_gate_is_blocking_on_load_units_and_halts_the_round(tmp_path):
+    from types import SimpleNamespace
+    from obench import conductor, gates
+    from obench.rundir import write_json
+    write_json(str(tmp_path / "merge-check.json"), {"gate": "G-21", "status": "fail", "detail": "x: 1 of 2"})
+    r = {x["gate"]: x for x in gates.evaluate(str(tmp_path), {"type": "ingest"})}["G-21"]
+    assert r["status"] == "fail" and r["blocking"] and r["title"] == "Segment merges (OS-OPT)"
+    assert "G-21" not in {x["gate"] for x in gates.evaluate(str(tmp_path), {"type": "serial"})}
+    c = conductor.Conductor.__new__(conductor.Conductor)
+    c.plan = SimpleNamespace(halt_failed_units=99)
+    step = SimpleNamespace(test=SimpleNamespace(type="ingest", id="TC-ING-01"))
+    st, why = c._halt_reason(step, [{"status": "invalid", "gates_failed": ["G-21"]}], {"failed_units": 1})
+    assert st == "blocked_answers" and "G-21" in why

@@ -315,6 +315,20 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
 DEFAULT_SCORED = ["logs", "spans"]
 
 
+MERGE_CHECK = "merge-check.json"
+
+
+def merge_record(env: dict, indices: list, check=None) -> dict:
+    """G-21 (D-146) record of an OS-OPT load: the merge stats of every loaded index (loaders.os_bulk.merge_check);
+    a reading that fails is a failed gate, recorded with its reason."""
+    from ..loaders.os_bulk import merge_check
+    try:
+        return (check or merge_check)(env, indices)
+    except Exception as e:  # noqa: BLE001
+        return {"gate": "G-21", "status": "fail", "detail": "merge stats: %s: %s" % (type(e).__name__, str(e)[:300]),
+                "indices": {}}
+
+
 def capture_os_indices(env: dict, indices: list, ad: str, capture=None) -> dict:
     """D-120: the domain record and each loaded index's live settings and mapping -> os-indices.json. Evidence for the
     report only: a failed capture is recorded in the file and never fails the load."""
@@ -415,6 +429,7 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
                                                           "targets": checks})
     if ctx.system == "os" and env.get("kind") != "fake":
         capture_os_indices(env, [_os_index(env, t) for t in targets], ctx.ad)
+        write_json(os.path.join(ctx.ad, MERGE_CHECK), merge_record(env, [_os_index(env, t) for t in targets]))
     if ctx.system in ("ch", "cs") and env.get("kind") != "fake":
         capture_ch_tables(env, ctx.ad, tier)
     for g in groups:
