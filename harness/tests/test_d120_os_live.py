@@ -123,7 +123,7 @@ def test_campaign_section_says_whether_rounds_match(tmp_path):
     assert "same domain configuration" in envinfo.os_live_campaign_html(infos, REPO_ROOT)
     a = tmp_path / "r3" / "r3-TC-ING-01-os" / "a1"
     a.mkdir(parents=True)
-    (a / "os-indices.json").write_text(json.dumps(_rec(mutate=lambda s, m: m["properties"].pop("attributes.user.id"), rnd=3)))
+    (a / "os-indices.json").write_text(json.dumps(_rec(mutate=lambda s, m: m["properties"].pop("spanId"), rnd=3)))
     infos.append({"id": "r3", "path": str(tmp_path / "r3")})
     assert "differ" in envinfo.os_live_campaign_html(infos, REPO_ROOT)
 

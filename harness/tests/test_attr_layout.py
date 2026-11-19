@@ -1,0 +1,259 @@
+# SPDX-License-Identifier: Apache-2.0
+"""OS-OPT attribute layout: dynamic templates on both indexes, spans keys with @, the pre-load check, the mapping gate
+(G-22), the row check on the new placement, and the queries that read the attribute maps instead of promoted fields.
+Neither the generator's session id nor its separate span route is loaded on any system."""
+import json
+from collections import Counter
+from pathlib import Path
+
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from obench import catalog, gates, osmapping, rowcheck
+from obench.loaders import ch_insert, layoutcheck, os_bulk, placement
+from obench.loaders.osdocs import at_keys, docs, prefix_conflicts
+
+REPO = Path(__file__).resolve().parents[2]
+MAPT = pa.map_(pa.string(), pa.string())
+TS = pa.timestamp("ns", tz="UTC")
+EV = pa.struct([("time", TS), ("name", pa.string()), ("attributes", MAPT)])
+
+
+def _spans(span_attrs, res_attrs=None, events=None, session="s1", route="/api/x"):
+    n = len(span_attrs)
+    t = pa.array([1767830399000000000 + i for i in range(n)], TS)
+    s = lambda v: pa.array([v] * n)  # noqa: E731
+    return pa.RecordBatch.from_pydict({
+        "timestamp": t, "trace_id": s("ab" * 16), "span_id": s("cd" * 8), "parent_span_id": s(""),
+        "trace_state": s(""), "span_name": s("GET"), "span_kind": s("Server"), "service_name": s("frontend"),
+        "service_version": s("2.0"), "session_id": s(session), "user_id": s(""), "duration_ns": pa.array([10] * n),
+        "status_code": s("Ok"), "status_message": s(""), "http_route": s(route), "scope_name": s(""),
+        "scope_version": s(""), "resource_attributes": pa.array(res_attrs or [[("service.version", "2.0")]] * n, MAPT),
+        "span_attributes": pa.array(span_attrs, MAPT),
+        "events": pa.array(events or [[]] * n, pa.list_(EV))})
+
+
+def _logs(log_attrs, res_attrs=None, session="sess"):
+    n = len(log_attrs)
+    t = pa.array([1767830399000000000 + i for i in range(n)], TS)
+    s = lambda v: pa.array([v] * n)  # noqa: E731
+    return pa.RecordBatch.from_pydict({
+        "timestamp": t, "trace_id": s("ab" * 16), "span_id": s("cd" * 8), "trace_flags": pa.array([1] * n, pa.uint8()),
+        "severity_text": s("ERROR"), "severity_number": pa.array([17] * n, pa.uint8()), "service_name": s("cart"),
+        "session_id": s(session), "user_id": s("u1"), "body": s("boom"), "scope_name": s("s"), "scope_version": s(""),
+        "logtype": s("app"), "http_status": s(""),
+        "resource_attributes": pa.array(res_attrs or [[("service.name", "cart")]] * n, MAPT),
+        "log_attributes": pa.array(log_attrs, MAPT)})
+
+
+# ------------------------------------------------------------------------------------------------ index bodies
+def test_both_bodies_use_keyword_templates_with_string_match_on_object_nodes():
+    for sig, paths in (("logs", ["resource.attributes", "attributes"]),
+                       ("spans", ["resource_attributes", "span_attributes", "events.attributes"])):
+        b = osmapping.body(sig)
+        assert b["mappings"]["dynamic"] == "strict"
+        assert osmapping.dynamic_paths(b) == paths
+        ts = osmapping.templates(b)
+        assert [pm for _, pm, _, _ in ts] == [p + ".*" for p in paths]
+        assert all(mt == "string" and t == "keyword" for _, _, mt, t in ts)
+    assert not [k for k in osmapping.listed_types("spans") if k.startswith(("span_attributes", "resource_attributes"))]
+    sp = osmapping.body("spans")["mappings"]["properties"]
+    assert not {"service_version", "http_route", "session_id"} & set(sp)
+    assert sp["events"]["type"] == "nested"
+
+
+def test_no_flat_object_body_is_left():
+    assert sorted(p.name for p in (REPO / "schemas" / "opensearch").glob("obench-*-index.json")) == [
+        "obench-logs-index.json", "obench-spans-index.json"]
+
+
+# ------------------------------------------------------------------------------------------------ documents
+def test_spans_keys_use_at_and_nothing_is_promoted_or_generated():
+    b = _spans([[("http.route", "/api/checkout"), ("upstream_cluster", "a"), ("upstream_cluster.name", "b")]],
+               events=[[{"time": 1767830399000000001, "name": "e", "attributes": [("exception.type", "X")]}]])
+    unm = Counter()
+    d = list(docs(b, "spans", unm))[0]
+    assert d["span_attributes"] == {"http@route": "/api/checkout", "upstream_cluster": "a",
+                                    "upstream_cluster@name": "b"}
+    assert d["resource_attributes"] == {"service@version": "2.0"}
+    assert d["events"][0]["attributes"] == {"exception@type": "X"}
+    assert not {"service_version", "http_route", "session_id"} & set(d)
+    assert not any("session" in k for k in d["span_attributes"]) and not unm
+
+
+def test_the_generator_route_is_never_used_on_os_opt():
+    d = list(docs(_spans([[]], route="/api/cart"), "spans"))[0]
+    assert d["span_attributes"] == {}
+
+
+def test_two_keys_that_become_one_are_counted():
+    unm = Counter()
+    assert at_keys({"a.b": "1", "a@b": "2"}, "span_attributes.", unm) == {"a@b": "1"}
+    assert unm == {"span_attributes.a@b (two keys become one)": 1}
+
+
+def test_logs_carry_no_generated_session_id():
+    d = list(docs(_logs([[("session.id", "captured")]]), "logs"))[0]
+    assert d["attributes.session.id"] == "captured" and d["attributes.user.id"] == "u1"
+    d = list(docs(_logs([[]]), "logs"))[0]
+    assert "attributes.session.id" not in d
+    assert placement.NOT_LOADED == ("session_id", "http_route")
+    assert "session_id" not in {c for c, _ in placement.LOG_PLACED}
+
+
+def test_prefix_conflicts():
+    assert prefix_conflicts({"a", "a.b", "a-c", "b"}) == [("a", "a.b")]
+    assert prefix_conflicts({"a", "ab"}) == []
+
+
+# ------------------------------------------------------------------------------------------------ ClickHouse
+def test_clickhouse_loads_neither_the_generator_route_nor_its_session_id():
+    for system in ("ch", "cs"):
+        for sig in ("logs", "spans"):
+            sql = ch_insert.insert_sql("db", sig, _spans([[]]).schema.names, system)
+            assert "http_route" not in sql and "session_id" not in sql and "obench.session_id" not in sql
+    assert ch_insert.SPAN_ATTRS == "span_attributes"
+    assert "session_id" in ch_insert.NOT_STORED["logs"] and "http_route" in ch_insert.NOT_STORED["spans"]
+
+
+# ------------------------------------------------------------------------------------------------ pre-load check
+def test_preload_check_finds_conflicts(tmp_path):
+    lf, sf = tmp_path / "logs.parquet", tmp_path / "spans.parquet"
+    pq.write_table(pa.Table.from_batches([_logs([[("a", "1"), ("a.b", "2")], [("a", "3")], [("a.b", "4")]])]), lf)
+    pq.write_table(pa.Table.from_batches([_spans([[("x.y", "1"), ("x@y", "2")], [("upstream_cluster", "u"),
+                                                                                ("upstream_cluster.name", "n")]])]), sf)
+    lr, sr = layoutcheck.scan_files([str(lf)], "logs"), layoutcheck.scan_files([str(sf)], "spans")
+    assert lr["maps"]["log_attributes"]["conflicts"] == {"a | a.b": 1} and not lr["ok"]
+    assert sr["maps"]["span_attributes"]["conflicts"] == {"x.y | x@y": 1} and not sr["ok"]
+    assert "upstream_cluster" not in json.dumps(sr["maps"])      # a prefix pair is fine once dots become @
+    assert layoutcheck.failures({"logs": lr})[0].startswith("logs log_attributes: a | a.b in 1 rows")
+
+
+def test_preload_check_passes_clean_data_and_caches(tmp_path, monkeypatch):
+    f = tmp_path / "part-000000.parquet"
+    pq.write_table(pa.Table.from_batches([_spans([[("http.route", "/a")]])]), f)
+    import obench.context as ctx
+    monkeypatch.setattr(ctx, "files_for", lambda ds, s: [str(f)] if s == "spans" else [])
+    ds = {"root": str(tmp_path), "manifest": {"files": [{"path": f.name}]}}
+    assert os_bulk.preload_check(ds, ["spans"])["ok"]
+    assert (tmp_path / "layoutcheck-v1.json").exists()
+
+
+def test_preload_check_refuses_a_conflict(tmp_path, monkeypatch):
+    f = tmp_path / "part-000000.parquet"
+    pq.write_table(pa.Table.from_batches([_logs([[("a", "1"), ("a.b", "2")]])]), f)
+    import obench.context as ctx
+    monkeypatch.setattr(ctx, "files_for", lambda ds, s: [str(f)] if s == "logs" else [])
+    with pytest.raises(RuntimeError, match="a | a.b"):
+        os_bulk.preload_check({"root": str(tmp_path), "manifest": {"files": []}}, ["logs"])
+
+
+# ------------------------------------------------------------------------------------------------ G-22
+def _live(sig, extra=None, retype=None):
+    b = osmapping.body(sig)
+    m = {"dynamic": "strict", "dynamic_templates": b["mappings"]["dynamic_templates"],
+         "properties": json.loads(json.dumps(b["mappings"]["properties"]))}
+    obj = m["properties"]["span_attributes"] if sig == "spans" else m["properties"]["attributes"]
+    obj.setdefault("properties", {}).update(extra or {"http@route" if sig == "spans" else "logtype":
+                                                     {"type": "keyword", "ignore_above": 8191}})
+    if retype:
+        obj["properties"].update(retype)
+    return m
+
+
+class _Map:
+    def __init__(self, live, limit=None):
+        self.live, self.limit = live, limit
+
+    def json(self, method, path, body=None, **k):
+        idx = path.split("/")[1]
+        if path.endswith("_mapping"):
+            return 200, {idx: {"mappings": self.live[idx]}}
+        return 200, {idx: {"settings": {}, "defaults": {"index.mapping.total_fields.limit": str(self.limit or 1000)}}}
+
+
+def test_mapping_gate_passes_template_fields_and_fails_other_types():
+    ok = os_bulk.mapping_check({}, {"spans": "s1", "logs": "l1"},
+                               http=_Map({"s1": _live("spans"), "l1": _live("logs")}))
+    assert ok["status"] == "pass" and ok["gate"] == "G-22"
+    assert ok["indices"]["s1"]["fields"]["span_attributes.http@route"] == "keyword"
+    bad = os_bulk.mapping_check({}, {"spans": "s1"}, http=_Map({"s1": _live("spans", retype={
+        "http@route": {"type": "long"}})}))
+    assert bad["status"] == "fail" and "span_attributes.http@route: long, its rule gives keyword" in bad["detail"]
+    typed = os_bulk.mapping_check({}, {"logs": "l1"}, http=_Map({"l1": _live("logs", retype={
+        "cents": {"type": "keyword"}})}))
+    assert typed["status"] == "fail" and "attributes.cents: keyword, its rule gives long" in typed["detail"]
+    lim = os_bulk.mapping_check({}, {"logs": "l1"}, http=_Map({"l1": _live("logs")}, limit=5))
+    assert lim["status"] == "fail" and "total_fields.limit 5" in lim["detail"]
+    assert os_bulk.mapping_check({}, {}, http=_Map({}))["status"] == "fail"
+
+
+def test_g22_is_a_gate_of_the_load_unit(tmp_path):
+    (tmp_path / "mapping-check.json").write_text(json.dumps({"gate": "G-22", "status": "fail", "detail": "x"}))
+    r = {x["gate"]: x for x in gates.evaluate(str(tmp_path), {"type": "ingest"})}["G-22"]
+    assert r["status"] == "fail" and r["blocking"]
+    assert "G-22" not in {x["gate"] for x in gates.evaluate(str(tmp_path), {"type": "serial"})}
+
+
+# ------------------------------------------------------------------------------------------------ row check
+def test_row_check_counts_the_captured_route_and_no_session(tmp_path):
+    f = tmp_path / "s.parquet"
+    pq.write_table(pa.Table.from_batches([_spans([[("http.route", "/a")], [], [("http.route", "")]])]), f)
+    tot = rowcheck.expected_signal([str(f)], "spans", tmp=str(tmp_path))["totals"]
+    assert tot["http_route"] == 1 and "session_id" not in tot
+    q = rowcheck.os_ppl("idx", "spans")["totals"]
+    assert "count(`span_attributes.http@route`) as http_route" in q and "session" not in q
+    lq = rowcheck.os_ppl("idx", "logs")
+    assert "session" not in lq["totals"] and "`resource.attributes.service.name`" in lq["groups"]
+    assert "session" not in json.dumps(rowcheck.ch_sql("db", "ch", "spans")) + json.dumps(
+        rowcheck.ch_sql("db", "ch", "logs"))
+    assert rowcheck.VERSION == 2
+
+
+# ------------------------------------------------------------------------------------------------ queries
+@pytest.fixture(scope="module")
+def cat():
+    return catalog.load()
+
+
+def test_span_queries_read_the_maps(cat):
+    for qid in ("Q5", "Q24", "Q43"):
+        t = cat.get(qid).text("os", "ppl")
+        assert "`span_attributes.http@route`" in t and "http_route =" not in t, qid
+    q14 = cat.get("Q14")
+    assert "service_version = `resource_attributes.service@version`" in q14.text("os", "ppl")
+    assert "`resource_attributes.service@version` AS service_version" in q14.text("os", "sql")
+    for qid in cat.ids():
+        q = cat.get(qid)
+        for lang in ("ppl", "sql"):
+            t = q.text("os", lang) or ""
+            assert "session_id" not in t and "http_route" not in t, (qid, lang)
+        assert "obench.session_id" not in (q.text("ch", "chsql") or "") + (q.text("cs", "chsql") or ""), qid
+
+
+def test_q23_is_l11(cat):
+    q = cat.get("Q23")
+    assert q.meta["source"] == "L11" and "covers" not in q.meta and q.title == "Daily distinct traces over 7 days"
+    assert "distinct_count(trace_id) as traces" in q.text("os", "ppl") and "parent_span_id" not in q.text("os", "ppl")
+    assert "uniq(TraceId) AS traces" in q.text("ch", "chsql") and "uniq(TraceId) AS traces" in q.text("cs", "chsql")
+    assert q.equivalence == {"rule": "exact_set_keys", "keys": ["day"], "metrics": {"traces": "distinct"}}
+
+
+def test_t1_sort_candidate_names_no_object_leaf():
+    import yaml
+    doc = yaml.safe_load((REPO / "plans" / "T1-candidates.yaml").read_text())
+    c = next(x for x in doc["systems"]["os"] if x["id"] == "os-sort")
+    assert c["settings"]["index_settings"]["logs"]["index.sort.field"] == ["service_name", "severity.number",
+                                                                           "@timestamp"]
+
+
+def test_route_pool_leaves_out_routes_no_captured_span_carries():
+    import yaml
+    from obench import render
+    spec = yaml.safe_load((REPO / "queries" / "catalog" / "params.yaml").read_text())["pools"]
+    assert spec["route"]["exclude"] == ["/api/data/"]
+    doc = {"frontend_routes": [{"value": v} for v in ("/api/cart", "/api/data/", "/api/checkout", "/a", "/b")],
+           "reserved": {"first_run": {"frontend_routes": ["/api/data/", "/b"]}}}
+    ls = render.Pools({"route": spec["route"]}, doc).lists("route")
+    assert "/api/data/" not in ls["hot"] and ls["first_run"] == ["/b"]

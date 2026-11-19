@@ -52,7 +52,8 @@ def test_logs_docs_on_the_target_mapping():
     from collections import Counter
     unm = Counter()
     list(docs(b, "logs", unm))
-    assert unm == {"resource.attributes.a": 1, "attributes.k": 1}     # keys the strict mapping has no field for
+    assert not unm                       # unlisted keys are written as strings, a keyword template maps them
+    assert d[0]["resource.attributes.a"] == "1" and d[1]["attributes.k"] == "v"
     o = list(docs(b, "otel-logs"))
     assert o[0]["service.name"] == "cart" and "@timestamp" in o[0]
 
