@@ -861,6 +861,9 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
         if evr:
             os.makedirs(out_dir, exist_ok=True)
             evidence.write_json(out_dir, evr)
+            # D-130: the raw-response pages of every round, so the links of the round reports copied beside this
+            # report (round-<run>.html) resolve here too
+            evidence.write_raw(out_dir, evr)
     secs += ct["tail"]
     from . import clickstack as cs_report       # D-124: the ClickStack addendum runs of these rounds, unscored
     cs_sec = cs_report.campaign_section(list(addendum_paths or []), run_paths) if addendum_paths else None

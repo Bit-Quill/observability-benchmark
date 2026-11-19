@@ -197,11 +197,15 @@ class ChBackend:
             p["max_execution_time"] = max(1, math.ceil(timeout_s))
         return p
 
-    def execute(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True) -> Result:
+    def execute(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True,
+                raw: bool = False) -> Result:
         # built before the clock starts: latency is request start to last byte (test plan, Latency), as on OS-OPT
         prep = self.http.prepare_post(text, params=self._params(query_id, timeout_s))
         st, c, h, t0, t1, err = self.http.send_prepared(prep, timeout_s=timeout_s)
-        return pool.tag(ch_result(st, c, h, t0, t1, err, capture))
+        r = ch_result(st, c, h, t0, t1, err, capture)
+        if raw:
+            r.raw = bytes(c)
+        return pool.tag(r)
 
     def size_pool(self, inflight: int):
         """Keep one pooled connection per in-flight request of this driver process, per node."""

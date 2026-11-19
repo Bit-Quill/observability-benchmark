@@ -19,9 +19,9 @@ def texts(tmp_path_factory):
     seen = []
     orig = fake.FakeBackend.execute
 
-    def rec(self, text, *, timeout_s, query_id, capture=True):
+    def rec(self, text, *, timeout_s, query_id, capture=True, **kw):     # kw: raw (D-130, the answer units)
         seen.append((self.system, self.lang, " ".join(text.split()), query_id))
-        return orig(self, text, timeout_s=timeout_s, query_id=query_id, capture=capture)
+        return orig(self, text, timeout_s=timeout_s, query_id=query_id, capture=capture, **kw)
     fake.FakeBackend.execute = rec
     try:
         os.environ["OBENCH_BOOT"] = "500"

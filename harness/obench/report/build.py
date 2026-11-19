@@ -1092,6 +1092,7 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
     p = os.path.join(out, "index.html")
     if r.ev:
         evidence.write_json(out, r.ev, known)
+        evidence.write_raw(out, r.ev, known)          # D-130: raw-<qid>.html, linked from the evidence
     for name, body in (("index.html", html), ("summary.md", summary)):
         tmp = os.path.join(out, name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:

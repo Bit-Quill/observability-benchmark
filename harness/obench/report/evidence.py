@@ -13,19 +13,22 @@ back and why the check passed or failed:
               answers), G-17 (the round's invariants), HTTP status, latency, bytes, errors in full
   timed rows  the row counts the timed executions (TC-SER-01, other windows, D-94) returned, beside the validated ones
   agreement   the same literal values asked in several rounds: are the answers identical (answer digests)
+  raw         each OS-OPT and CH response body as the engine sent it (D-130, runs that kept them): one page per query
+              beside the report (raw-<qid>.html), opened from a link, so the report page itself does not grow
 
-Everything is rebuilt from the run folders (validation.json and the answers-*.jsonl files the units archive), so
-archived runs get it with no rerun. Nothing here changes a verdict or a score.
+Everything is rebuilt from the run folders (validation.json and the answers-*.jsonl and raw-*.jsonl.gz files the
+units archive), so archived runs get it with no rerun. Nothing here changes a verdict or a score.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import statistics
 from html import escape
 
 from .. import answers as answers_mod
-from .. import context, evidence, render
+from .. import context, evidence, rawresp, render
 from ..rundir import read_json
 
 SYS = ("os", "ch")
@@ -35,6 +38,9 @@ JSON_ROWS = 20             # rows per answer in the evidence files
 JSON_BUDGET = 3_500_000    # per file: Mission Control returns it through a 6 MB (base64) Lambda response
 CELL_SHOWN = 80
 JSON_CELL = 200
+RAW_PREVIEW = 16384        # characters of each response body on its raw-response page (D-130)
+RAW_PAGE_BUDGET = 3_000_000  # per raw-response page, under the same Lambda response limit
+RAW_LEVELS = (RAW_PREVIEW, 4096, 1024, 256)   # characters per body, largest first, until a page fits the budget
 CLS_TEXT = {evidence.SAME: "identical", evidence.WITHIN: "within tolerance", evidence.DIFF: "different",
             evidence.FREE: "allowed to differ (ties or any matching rows)", evidence.NONE: ""}
 
@@ -92,6 +98,18 @@ def _texts(q, e: dict, env: dict, rnd: int, run_id: str, size_limit) -> dict:
     return out
 
 
+def _raw_of(raw: dict, k: tuple, rel: str) -> dict | None:
+    """{side: record with its preview and its archive file} of one literal set (D-130); None when no body was kept."""
+    out = {}
+    for s in SYS:
+        r = raw[s].get(k)
+        if r is not None:
+            out[s] = {x: r.get(x) for x in ("status", "http_status", "bytes", "sha256", "kept", "truncated",
+                                            "encoding", "body", "preview_cut")}
+            out[s]["file"] = "%s/%s" % (rel, rawresp.file_name(s))
+    return out or None
+
+
 def timed_rows(run: str, rnd: int) -> dict:
     """{qid: {system: {n, ok, errors, min, median, max, zero}}} over the hot executions of TC-SER-01 (D-94: other
     windows than the validated ones)."""
@@ -145,6 +163,8 @@ def load_run(run: str, cat, keep: int = 20) -> list:
         if test == "TC-VAL-01":
             rr["invariants"] = (val.get("invariants") or {}).get("status")
         ans = {s: _answers(ad, s) for s in ("os", "ch", "ref", "pred")}
+        raw = {s: rawresp.load(ad, s, preview=RAW_PREVIEW) for s in SYS}       # D-130: {} for earlier runs
+        rel = os.path.relpath(ad, run)
         for e in val.get("entries") or []:
             try:
                 q = cat.get(e["qid"])
@@ -165,8 +185,8 @@ def load_run(run: str, cat, keep: int = 20) -> list:
                                "os": e.get("os") or {}, "ch": e.get("ch") or {},
                                "sql_variant": e.get("sql_variant"),
                                "texts": _texts(q, e, env, rnd, rid, size_limit), "record": rec,
-                               "answers_saved": have})
-        del ans
+                               "answers_saved": have, "raw": _raw_of(raw, k, rel)})
+        del ans, raw
     for rnd, rr in rounds.items():
         rr["timed"] = timed_rows(run, rnd)
     return [rounds[r] for r in sorted(rounds)]
@@ -399,6 +419,11 @@ def set_html(s: dict, rows: int, open_: bool = False, texts: bool = True) -> str
             elif t.get(side + "_error"):
                 body.append("<dt>%s</dt><dd class=\"note\">not rebuilt: %s</dd>" % (lab, escape(t[side + "_error"])))
     body.append("<dt>Execution</dt><dd>%s</dd>" % _side_line(s))
+    if s.get("raw"):
+        body.append("<dt>Raw responses</dt><dd>%s</dd>" % raw_link(s))
+    elif s.get("answers_saved"):
+        body.append('<dt>Raw responses</dt><dd class="note">not kept (runs before D-130 saved only the parsed rows)'
+                    '</dd>')
     for side in SYS:
         if s[side].get("error"):
             body.append("<dt>%s error</dt><dd><pre>%s</pre></dd>" % (NAME[side], escape(str(s[side]["error"]))))
@@ -463,6 +488,10 @@ def query_html(q, qq, rounds: list, agree: dict | None, full_rounds: int | None 
     if eq.get("note"):
         out.append('<p class="note">Why this rule: %s</p>' % escape(eq["note"]))
     out.append(LEGEND)
+    if any(s.get("raw") for rr in rounds for s in rr["sets"] if s["qid"] == q):
+        out.append('<p class="note">Raw responses (D-130): <a href="%s" target="_blank" rel="noopener">every literal '
+                   'set of this query, each body as the engine sent it</a> (the first %s characters of each body; '
+                   'the run archive keeps up to 1 MiB).</p>' % (raw_name(q), "{:,}".format(RAW_PREVIEW)))
     for n, rr in enumerate(rounds):
         sets = [s for s in rr["sets"] if s["qid"] == q]
         if not sets:
@@ -566,7 +595,8 @@ def json_doc(rr: dict, n_rows: int = JSON_ROWS) -> dict:
         rec["rows_shown"] = [{"at": x["at"], "cls": "".join(c or "." for c in x["cls"]),
                               **{side: [evidence.short(v, JSON_CELL) for v in x[side]] if x[side] is not None
                                  else None for side in ("os", "ch", "ref")}} for x in sm[:n_rows]]
-        sets.append(dict({k: v for k, v in s.items() if k != "record"}, record=rec))
+        sets.append(dict({k: v for k, v in s.items() if k not in ("record", "raw")}, record=rec,
+                         raw=raw_meta(s.get("raw"))))
     return {"about": ABOUT % n_rows, "run": rr["run"], "round": rr["round"], "rows_per_answer": n_rows,
             "invariants": rr.get("invariants"), "timed": rr.get("timed"), "sets": sets}
 
@@ -579,6 +609,113 @@ ABOUT = ("Answer evidence (D-121): every literal set of the answer units, the te
 
 def part_name(rr: dict) -> str:
     return "evidence-%s-r%d.json" % (rr["run"], rr["round"])
+
+
+# ------------------------------------------------------------------------------------------------ raw responses
+def raw_meta(raw: dict | None) -> dict | None:
+    """The raw-response record of a set without its body (the evidence JSON stays within its budget)."""
+    if not raw:
+        return None
+    return {s: {k: v for k, v in r.items() if k in ("http_status", "bytes", "sha256", "truncated", "file")}
+            for s, r in raw.items()}
+
+
+def raw_name(qid: str) -> str:
+    return "raw-%s.html" % re.sub(r"[^A-Za-z0-9._-]", "_", str(qid))
+
+
+def raw_anchor(s: dict) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "-", "%s-r%s-%s-s%s" % (s["run"], s["round"], s["test"],
+                                                              (s["literal_set"] or 0) + 1))
+
+
+def raw_link(s: dict) -> str:
+    """The set's link to its section of the query's raw-response page, with the size of each body."""
+    raw = s.get("raw") or {}
+    sizes = ", ".join("%s %s bytes%s" % (NAME[x], "{:,}".format(raw[x].get("bytes") or 0),
+                                         " (HTTP %s)" % raw[x]["http_status"] if raw[x].get("http_status") not in
+                                         (None, 200) else "") for x in SYS if x in raw)
+    return '<a href="%s#%s" target="_blank" rel="noopener">%s</a>' % (raw_name(s["qid"]), raw_anchor(s), sizes)
+
+
+RAW_CSS = """
+:root{--bg:#fff;--fg:#0f141a;--muted:#5f6b7a;--border:#d1d5db;--code:#f4f4f4;--os:#0072B2;--ch:#D55E00}
+@media (prefers-color-scheme: dark){:root{--bg:#0f1b2a;--fg:#e9ebed;--muted:#9ba7b6;--border:#414d5c;--code:#232f3e;
+--os:#56B4E9;--ch:#E69F00}}
+body{margin:0;padding:16px 32px 64px;background:var(--bg);color:var(--fg);font:14px/1.5 -apple-system,"Segoe UI",
+Roboto,Arial,sans-serif;max-width:1200px}h1{font-size:20px;margin:0 0 4px}h2{font-size:15px;margin:28px 0 6px;
+padding-top:10px;border-top:1px solid var(--border)}.note{color:var(--muted)}h3{font-size:13px;margin:12px 0 4px}
+h3.os{border-left:3px solid var(--os);padding-left:6px}h3.ch{border-left:3px solid var(--ch);padding-left:6px}
+code,pre{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;background:var(--code);border-radius:4px}
+pre{padding:8px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:480px;overflow:auto;margin:4px 0}
+:target{outline:2px solid var(--os);outline-offset:6px}
+"""
+
+
+def _raw_side(x: str, r: dict, chars: int) -> str:
+    b = r.get("body") or ""
+    cut = r.get("preview_cut") or len(b) > chars
+    shown = b[:chars]
+    head = "%s: %s, HTTP %s, %s bytes, SHA-256 <code>%s</code>" % (
+        NAME[x], escape(str(r.get("status"))), escape(str(r.get("http_status"))), "{:,}".format(r.get("bytes") or 0),
+        escape(str(r.get("sha256"))))
+    notes = []
+    if r.get("encoding") == "base64":
+        notes.append("the body is not UTF-8 text, so it is shown as base64")
+    if cut:
+        notes.append("the first %s characters are shown" % "{:,}".format(len(shown)))
+    if r.get("truncated"):
+        notes.append("the archive kept the first %s bytes" % "{:,}".format(r.get("kept") or 0))
+    notes.append("the stored body: <code>%s</code> in the run archive" % escape(str(r.get("file"))))
+    note = "; ".join(notes)
+    return '<h3 class="%s">%s</h3><p class="note">%s.</p>%s' % (
+        x, head, note[:1].upper() + note[1:],
+        "<pre>%s</pre>" % escape(shown, quote=False) if shown else '<p class="note">Empty body.</p>')
+
+
+def raw_page(qid: str, sets: list, chars: int = RAW_PREVIEW) -> str:
+    """One query's raw responses (D-130): every literal set kept, the OS-OPT and CH body of each as the engine sent
+    it, at most `chars` characters each."""
+    secs = []
+    for s in sets:
+        lit = ", ".join("%s=%s" % (k, v) for k, v in (s.get("literals") or {}).items()
+                        if k not in ("clickhouse_database", "load"))
+        secs.append('<section id="%s"><h2>%s, round %s, %s set %s: %s</h2><p class="note">Literals: <code>%s</code>'
+                    '</p>%s</section>' % (
+                        raw_anchor(s), escape(str(s["run"])), s["round"], escape(s["test"]),
+                        (s["literal_set"] or 0) + 1, escape(str(s.get("outcome"))), escape(lit or "-"),
+                        "".join(_raw_side(x, s["raw"][x], chars) for x in SYS if x in s["raw"])))
+    return ('<!DOCTYPE html><html><head><meta charset="utf-8"><title>%s raw responses</title><style>%s</style>'
+            '</head><body><h1>%s: raw responses</h1><p class="note">The response body of each answer of the answer '
+            'checks (TC-VAL-01, TC-VAL-02), exactly as OS-OPT and ClickHouse sent it, before any parsing: the PPL '
+            '<code>schema</code>, <code>datarows</code>, <code>total</code> and <code>size</code>, the ClickHouse '
+            '<code>meta</code>, <code>data</code> and <code>statistics</code>, with every value as each engine wrote '
+            'it. Up to %s characters of each body are shown here; the SHA-256 is of the whole body, and the run '
+            'archive keeps the body in full up to 1 MiB.</p>%s</body></html>' % (
+                escape(qid), RAW_CSS, escape(qid), "{:,}".format(chars), "".join(secs)))
+
+
+def write_raw(out_dir: str, rounds: list, known=(), budget: int = RAW_PAGE_BUDGET) -> list:
+    """raw-<qid>.html beside the report for every query with kept bodies, each with the largest of RAW_LEVELS
+    characters per body that fits the budget. -> the file names."""
+    from ..redact import scrub_str
+    by = {}
+    for rr in rounds:
+        for s in rr["sets"]:
+            if s.get("raw"):
+                by.setdefault(s["qid"], []).append(s)
+    names = []
+    for q, sets in sorted(by.items()):
+        for n in RAW_LEVELS:
+            txt = scrub_str(raw_page(q, sets, n), known)
+            if len(txt) <= budget or n == RAW_LEVELS[-1]:
+                break
+        p = os.path.join(out_dir, raw_name(q))
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
+            f.write(txt)
+        os.replace(p + ".tmp", p)
+        names.append(raw_name(q))
+    return names
 
 
 def write_json(out_dir: str, rounds: list, known=(), budget: int = JSON_BUDGET) -> str:
