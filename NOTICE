@@ -3,14 +3,18 @@ Copyright 2026 Improving
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
-This repository does not bundle third-party source code or binaries, except two ClickStack table
-definitions (schemas/clickhouse/clickstack/otel_logs.sql and otel_traces.sql, copied unchanged from
-https://github.com/hyperdxio/hyperdx, MIT License, Copyright (c) 2023 DeploySentinel, Inc.; the
-licence text is in schemas/clickhouse/clickstack/LICENSE). It contains:
+This repository does not bundle third-party source code or binaries, except four table definitions:
+- two ClickStack table definitions (schemas/clickhouse/clickstack/otel_logs.sql and otel_traces.sql,
+  copied unchanged from https://github.com/hyperdxio/hyperdx, MIT License, Copyright (c) 2023
+  DeploySentinel, Inc.; the licence text is in schemas/clickhouse/clickstack/LICENSE);
+- two OpenTelemetry Collector ClickHouse exporter table templates
+  (schemas/clickhouse/exporter/otel_logs.sql and otel_spans.sql, copied unchanged from
+  exporter/clickhouseexporter/internal/sqltemplates/logs_table.sql and traces_table.sql of
+  https://github.com/open-telemetry/opentelemetry-collector-contrib at tag v0.159.0, Apache License
+  2.0, Copyright The OpenTelemetry Authors; the licence text is in LICENSE).
+It contains:
 - query texts, schemas and documentation written for this benchmark;
-- column naming that follows public OpenTelemetry conventions and the OpenTelemetry
-  Collector ClickHouse exporter table layout (Apache License 2.0,
-  https://github.com/open-telemetry/opentelemetry-collector-contrib);
+- column naming that follows public OpenTelemetry conventions;
 - index templates based on the OpenTelemetry templates published in the Amazon OpenSearch
   Service Developer Guide (attribution in docs/third-party.md).
 
