@@ -43,7 +43,7 @@ def run(env: dict, out: Path, *, data_dir: str, s3_base: str, log=print) -> dict
     from ..loaders import ChLoader
     from ..rowcheck import check_systems
     h = ChHttp(env)
-    db = names(env)["ch_database"]
+    db = names(env)["cs_database"]          # the ClickStack schema ChLoader() loads (D-158)
     man = json.loads(Path(data_dir, "manifest.json").read_text())
     bucket, _, prefix = s3_base[5:].partition("/")
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())

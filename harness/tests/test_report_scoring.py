@@ -57,7 +57,7 @@ def _report(run):
 def _add_serial_round_2(run, os_scale):
     """Round 2 of TC-SER-01 as a copy of round 1, its OS-OPT hot samples scaled, so a median shows which rounds
     entered it."""
-    for s in ("os", "ch"):
+    for s in ("os", "cs"):
         shutil.copytree(run / ("r1-TC-SER-01-" + s), run / ("r2-TC-SER-01-" + s))
         man = _read(run / ("r2-TC-SER-01-" + s) / "a1" / "manifest.json")
         man["round"] = 2
@@ -71,14 +71,14 @@ def _add_serial_round_2(run, os_scale):
 
 
 def test_units_that_are_not_scored_stay_out_of_the_scores(base_run, tmp_path):
-    base_rate = _read(base_run / "r1-TC-CON-01-ch" / "a1" / "result.json")["reading"]["max_rate_at_slo"]
+    base_rate = _read(base_run / "r1-TC-CON-01-cs" / "a1" / "result.json")["reading"]["max_rate_at_slo"]
     run = _copy(base_run, tmp_path)
     r2_os = _add_serial_round_2(run, os_scale=2.0)
     _set_status(run, "r1-TC-SER-01-os", "invalid")       # e.g. a blocking gate failed
-    _set_status(run, "r1-TC-CON-01-ch", "failed")        # D-77: the sweep did not saturate the system
-    res_p = run / "r1-TC-CON-01-ch" / "a1" / "result.json"
+    _set_status(run, "r1-TC-CON-01-cs", "failed")        # D-77: the sweep did not saturate the system
+    res_p = run / "r1-TC-CON-01-cs" / "a1" / "result.json"
     _write(res_p, dict(_read(res_p), d77={"failed": True, "reasons": ["not saturated: client limit"]}))
-    _set_status(run, "r1-TC-ING-01-ch", "invalid")
+    _set_status(run, "r1-TC-ING-01-cs", "invalid")
 
     rj, summary, html = _report(run)
 
@@ -87,7 +87,7 @@ def test_units_that_are_not_scored_stay_out_of_the_scores(base_run, tmp_path):
     assert rj["per_query"][q]["os_median"] == pytest.approx(statistics.median(r2_os["queries"][q]["hot"]))
     panel = html.split('id="q-%s"' % q)[1].split("</section>")[0]
     assert "<td>OS-OPT</td><td>round 2</td>" in panel and "<td>OS-OPT</td><td>round 1</td>" not in panel
-    assert "<td>CH exporter</td><td>round 1</td>" in panel           # D-139: the schema of this comparison
+    assert "<td>ClickHouse (ClickStack)</td><td>round 1</td>" in panel     # D-139, D-158: this comparison's schema
 
     # sweep: the failed unit's rate is shown as not scored and is left out of report.json
     assert rj["sweeps"]["TC-CON-01"]["ch"] is None and rj["sweeps"]["TC-CON-01"]["os"]

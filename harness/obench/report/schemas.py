@@ -31,19 +31,17 @@ CH_CAPTURE = "ch-tables.json"
 PURPOSE = {
     "clickhouse/exporter/otel_logs.sql": ("the OpenTelemetry Collector ClickHouse exporter's logs table template "
                                           "v0.159.0, unmodified (`otel_logs_local` on every node)",
-                                          "TC-ING-01 creates and loads it (system ch); every CH exporter logs query "
-                                          "reads it"),
+                                          "runs recorded with system ch only: no new run creates it (D-158)"),
     "clickhouse/exporter/otel_spans.sql": ("the exporter's traces table template v0.159.0, unmodified, under the "
                                            "table name otel_spans (`otel_spans_local` on every node)",
-                                           "TC-ING-01 creates and loads it (system ch); every CH exporter trace "
-                                           "query reads it"),
+                                           "runs recorded with system ch only: no new run creates it (D-158)"),
     "clickhouse/clickstack/otel_logs.sql": ("ClickStack's logs table, unmodified below its header "
                                             "(`otel_logs_local` on every node)",
-                                            "TC-ING-01 creates and loads it (system cs); every CH ClickStack logs "
+                                            "TC-ING-01 creates and loads it (system cs); every ClickHouse logs "
                                             "query reads it"),
     "clickhouse/clickstack/otel_traces.sql": ("ClickStack's traces table, unmodified below its header "
                                               "(`otel_traces_local` on every node)",
-                                              "TC-ING-01 creates and loads it (system cs); every CH ClickStack trace "
+                                              "TC-ING-01 creates and loads it (system cs); every ClickHouse trace "
                                               "query reads it"),
     "opensearch/obench-logs-index.json": ("OS-OPT logs index: strict record fields, the attribute maps as objects "
                                           "whose keyword dynamic templates map every key (21 typed keys listed), "

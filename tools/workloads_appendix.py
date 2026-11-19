@@ -341,27 +341,27 @@ def appendix_a(rows, params):
     pq_types = {sig: dict(rows[sig]["parquet_schema"]) for sig in ("logs", "spans")}
     # ---- A.1 schemas
     out += ["### A.1 Schemas", "",
-            "One logical row, three physical layouts. The canonical Parquet column (generator output) is the source of",
-            "every value; the OS-OPT documents and the rows of both ClickHouse schemas are built from it by the loaders",
+            "One logical row, two physical layouts. The canonical Parquet column (generator output) is the source of",
+            "every value; the OS-OPT documents and the ClickHouse (ClickStack) rows are built from it by the loaders",
             "(`harness/obench/loaders/osdocs.py`, `harness/obench/loaders/ch_insert.py`). The tables below list every",
-            "OS-OPT field beside the ClickHouse exporter column or map key that holds the same value",
-            "(`harness/obench/report/targetmap.py`), then the ClickHouse columns no OS-OPT field corresponds to.", ""]
+            "OS-OPT field (listed in the index body, or one row per dynamic template) beside the ClickStack column or",
+            "map key that holds the same value (`harness/obench/report/targetmap.py`), then the ClickStack columns no",
+            "OS-OPT field corresponds to.", ""]
     from obench import chschema
     from obench.report import targetmap
     for sig, os_file in (("logs", "obench-logs-index.json"), ("spans", "obench-spans-index.json")):
         mp = load_json(os.path.join(S, "opensearch", os_file))
         trows = [[code(f) if f != "(none)" else f, code(ft) if ft else "", code(c) if not c.startswith("(none)") else c,
                   code(ct if len(ct) <= 60 else ct[:57] + "...") if ct else "", n]
-                 for f, ft, c, ct, n in targetmap.pairs(sig, "ch")]
+                 for f, ft, c, ct, n in targetmap.pairs(sig, "cs")]
         st = mp.get("settings") or {}
-        out += ["#### %s: `%s` (OS-OPT) and `%s` (ClickHouse exporter schema)" % (
-                    sig.capitalize(), os_file, chschema.table("ch", sig)), "",
+        out += ["#### %s: `%s` (OS-OPT) and `%s` (ClickHouse, ClickStack schema)" % (
+                    sig.capitalize(), os_file, chschema.table("cs", sig)), "",
                 table(["OS-OPT field", "OS-OPT type", "ClickHouse column", "ClickHouse type", "Note"], trows), "",
                 "- OS-OPT index settings: " + "; ".join("%s = %s" % (code(k), code(json.dumps(v))) for k, v in st.items())
                 + "; `dynamic` is `%s`. The body is sent as written." % mp["mappings"].get("dynamic", "true"),
-                "- ClickHouse: the exporter's template (`schemas/clickhouse/exporter/`) and ClickStack's table "
-                "(`schemas/clickhouse/clickstack/`), each created as `<db>.<table>_local` on every node plus a "
-                "`Distributed` table over it, sharded by `%s`." % chschema.SHARD_KEY, ""]
+                "- ClickHouse: ClickStack's table (`schemas/clickhouse/clickstack/`), created as `<db>.<table>_local` "
+                "on every node plus a `Distributed` table over it, sharded by `%s`." % chschema.SHARD_KEY, ""]
     # ---- A.2 canonical row
     out += ["### A.2 One canonical row per dataset", "",
             "From `%s` (sha256 `%s`) and `%s` (sha256 `%s`) of tier XS, seed 42, generator %s %s. The OS-OPT line is "
@@ -453,7 +453,7 @@ X-ClickHouse-User: <user>
 X-ClickHouse-Key: <password, read from the secret store at start>
 Accept-Encoding: identity
 
-<rendered ClickHouse SQL text>""" % CH_DB
+<rendered ClickHouse SQL text>""" % CS_DB
 
 CH_RESPONSE = """\
 HTTP/1.1 200 OK
@@ -648,12 +648,11 @@ def query_block(q, params, pools_doc, mem, ans):
     if q.get("opensearch_sql"):
         body += ["", "OpenSearch SQL sent:", "", fence(expand(q["opensearch_sql"], lit, q["_macros"]), "sql")]
     chx = expand(q["clickhouse_sql"], lit, q["_macros"])
-    body += ["", "ClickHouse SQL sent, exporter schema (database `%s`):" % CH_DB, "", fence(chx, "sql")]
     cst = CS_TEXTS.get(qid)
     csx = expand(cst["cs"], lit, {}) if cst else None
     if csx:
-        body += ["", "ClickHouse SQL sent, ClickStack schema (database `%s`; generated, "
-                 "`queries/catalog/clickstack.yaml`):" % CS_DB, "", fence(csx, "sql")]
+        body += ["", "ClickHouse SQL sent (ClickStack schema, database `%s`; built from the catalog's source text by "
+                 "`tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):" % CS_DB, "", fence(csx, "sql")]
         if cst.get("cs_changes"):
             body += [""] + ["- %s -> %s: %s" % (code(c["from"]), code(c["to"]), c["reason"]) for c in cst["cs_changes"]]
     rules_used = [eq.get("rule")] + list((eq.get("metrics") or {}).values())
@@ -723,9 +722,9 @@ CHECKS = {
     "bulk_query": "?filter_path=errors%2Citems.%2A.status%2Citems.%2A.error.type",
 }
 def invariants():
-    """G-17 on the loaded ClickHouse exporter logs table, the statements obench.qualify.invariants sends."""
+    """G-17 on the loaded ClickStack logs table, the statements obench.qualify.invariants sends."""
     from obench.qualify import invariants as inv
-    t = "%s.otel_logs" % CH_DB
+    t = "%s.otel_logs" % CS_DB
     out = {k: inv.check_sql(t, expr, where) for k, (_what, expr, where) in inv.CHECKS.items()}
     out["I-6"] = ("SELECT ServiceName, count(), countIf(positionCaseInsensitive(Body, 'error') > 0) FROM %s "
                   "GROUP BY ServiceName" % t)
@@ -736,7 +735,7 @@ REQUEST_RECORD = ("query_id, qid, purpose, iter, literal_key, step, stream, t_sc
                   "latency_ms, latency_corr_ms, status, http_status, n_rows, n_bytes, error, server_query_id, client")
 
 
-def insert_sql(rows, sig, system="ch"):
+def insert_sql(rows, sig, system="cs"):
     from obench.loaders import ch_insert
     return ch_insert.insert_sql(CS_DB if system == "cs" else CH_DB, sig, [c for c, _ in rows[sig]["parquet_schema"]],
                                 system)
@@ -754,8 +753,8 @@ def common_checks(rows):
         "engine has no `_count` API:", "",
         fence("\n".join(x for sig in ("logs", "spans") for k, x in rowcheck.os_ppl(TARGETS["os_" + sig], sig).items()
                         if k != "group_cols")), "",
-        "ClickHouse, the same on each schema's tables (exporter shown):", "",
-        fence("\n".join(x for sig in ("logs", "spans") for k, x in rowcheck.ch_sql(CH_DB, "ch", sig).items()
+        "ClickHouse, on the ClickStack tables:", "",
+        fence("\n".join(x for sig in ("logs", "spans") for k, x in rowcheck.ch_sql(CS_DB, "cs", sig).items()
                         if k != "totals_names"), "sql")])
     g["health"] = "\n".join([
         "Cluster health (G-04), before and after every phase. OS-OPT: " + code(CHECKS["health_os"]) + "; pass when "
@@ -821,11 +820,11 @@ TYPE_TEXT = {
         "deferred and explained again in TC-CAP-01.",
         "- Facts recorded per run: " + code(CHECKS["facts_os"]) + "."],
     "ingest": lambda t, p, rows: [
-        "Loads %s on OS-OPT, %s on ClickHouse with the exporter schema and %s with the ClickStack schema, from the "
-        "tier's canonical Parquet files, one system at a time (`exclusive`), all targets of the system at once from "
-        "both clients, at the loader setting frozen by the sweep (D-50, D-70). Leftover targets of the same name are "
-        "dropped first." % (", ".join(p["targets"]["os"]), ", ".join(p["targets"]["ch"]),
-                            ", ".join(p["targets"].get("cs") or [])),
+        "Loads %s on OS-OPT and %s on ClickHouse (ClickStack schema), from the tier's canonical Parquet files, one "
+        "system at a time (`exclusive`), all targets of the system at once from both clients, at the loader setting "
+        "frozen by the sweep (D-50, D-70). An OS-OPT load starts after the pre-load check of the attribute keys and "
+        "ends with G-21 and G-22. Leftover targets of the same name are dropped first." % (
+            ", ".join(p["targets"]["os"]), ", ".join(p["targets"].get("cs") or [])),
         "OS-OPT: `PUT /<index>` with the index body of A.1 as written; then bulk requests of up to 10 MB, "
         "`Content-Type: application/x-ndjson`, signed as in B.0. Parquet path: `POST /_bulk%s`, action line "
         "`{\"index\": {\"_index\": \"<index>\"}}`; pre-built path (tier M): `POST /<index>/_bulk%s`, action line "
@@ -839,32 +838,30 @@ TYPE_TEXT = {
         "<table>_local, if(TraceId = '', rand(), cityHash64(TraceId)))`. One insert per Parquet file, the file as "
         "the request body, the statement in the `query` URL parameter with `async_insert=0` and "
         "`distributed_foreground_insert=1`; inserts are spread over the nodes, the number in flight is the frozen "
-        "setting; a failed insert stops the load. Logs statement (exporter schema):",
+        "setting; a failed insert stops the load. Logs statement:",
         fence(insert_sql(rows, "logs"), "sql"),
-        "Spans statement (exporter schema; the ClickStack statement names `%s.otel_traces`):" % CS_DB,
+        "Spans statement:",
         fence(insert_sql(rows, "spans"), "sql"),
         "Recorded per request: end time, latency, documents or rows, bytes, HTTP status, items answered 429 and "
         "item errors; per client a 5 s CPU sample. Scored rate: logs + spans rows over the time until both "
         "finished. Gate: G-03 (row check below) on every target."],
     "storage": lambda t, p, rows: [
         "After the load has settled, per target: OS-OPT %s (`store.size`, `pri.store.size`; one number per index) "
-        "and a PPL row count; ClickHouse (each schema's database):" % code(CHECKS["storage_os"].format(index="<index>")),
-        fence(CHECKS["storage_ch"].format(db=CH_DB, t="otel_<t>"), "sql"),
+        "and a PPL row count; ClickHouse (the ClickStack database):" % code(CHECKS["storage_os"].format(index="<index>")),
+        fence(CHECKS["storage_ch"].format(db=CS_DB, t="otel_logs | otel_traces"), "sql"),
         "plus the change of the CloudWatch `RemoteStorageUsedSpace` domain metric over the load (OS-OPT)."],
     "validate": lambda t, p, rows: [
         "Joint unit, every system. For every query and literal sets 0..%d of the round (`val` purpose): the "
-        "rendered PPL to OS-OPT once, the ClickHouse text of each schema, then, by rule, the exact reference, the "
-        "row-count and row-fetch checks and the join right-side count on that schema (Appendix B, each query); "
-        "OS-OPT is compared with each schema on its own, and the two schemas' answers with each other under the same "
-        "rules (reported). Queries with an OpenSearch SQL variant also send it and compare it with the exporter "
-        "answer. Timeout %s s. Every answer is saved (`answers-os.jsonl`, `answers-ch.jsonl`, "
-        "`answers-ch-cs.jsonl`, `answers-ref.jsonl`, ...)%s." % (
+        "rendered PPL to OS-OPT once, the ClickStack text, then, by rule, the exact reference, the row-count and "
+        "row-fetch checks and the join right-side count on the ClickStack tables (Appendix B, each query). Queries "
+        "with an OpenSearch SQL variant also send it and compare it with the ClickHouse answer. Timeout %s s. Every "
+        "answer is saved (`answers-os.jsonl`, `answers-ch-cs.jsonl`, `answers-ref-cs.jsonl`, ...)%s." % (
             int(p.get("literal_sets", 3)) - 1, p.get("timeout_s"),
-            ", and each OS-OPT and ClickHouse response body as received (`raw-os.jsonl.gz`, `raw-ch.jsonl.gz`, "
-            "`raw-ch-cs.jsonl.gz`; the SQL variant's in `raw-os-sql.jsonl.gz`; D-130)"
+            ", and each OS-OPT and ClickHouse response body as received (`raw-os.jsonl.gz`, `raw-ch-cs.jsonl.gz`; "
+            "the SQL variant's in `raw-os-sql.jsonl.gz`; D-130)"
             if p.get("raw_responses", True) else ""),
-        "Then G-17 on the loaded ClickHouse logs table (`{t}` = `%s.otel_logs`); I-6 is compared with "
-        "`error_share` of the dataset's `pools.json`:" % CH_DB,
+        "Then G-17 on the loaded ClickStack logs table (`{t}` = `%s.otel_logs`); I-6 is compared with "
+        "`error_share` of the dataset's `pools.json`:" % CS_DB,
         fence("\n".join("%s: %s" % (k, v) for k, v in invariants().items()), "sql"),
         "Gates: G-02 (outcome `match` or `approx`), G-13 (result size, join right side), G-17."],
     "first_run": lambda t, p, rows: [

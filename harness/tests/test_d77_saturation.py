@@ -133,7 +133,7 @@ def test_m_core_q_plan_scope():
                         "SAT-PROBE", "TC-CON-04", "TC-CAP-01", "TC-HOLD-01", "TC-PEAK-01"}
     t = {x.id: x for x in plan.tests}
     # D-99: logs scored on every system; D-140: no qlogs targets; D-144: ClickStack too
-    assert t["TC-ING-01"].params["targets"] == {"os": ["logs"], "ch": ["logs"], "cs": ["logs"]}
+    assert t["TC-ING-01"].params["targets"] == {"os": ["logs"], "cs": ["logs"]}
     assert all("cs" in x.systems for x in plan.tests if not x.id.startswith("TC-ENV-"))
     assert t["TC-ING-01"].params["scored_targets"] == ["logs"]
     assert t["SAT-PROBE"].params["query"] == "Q7" and t["TC-CON-04"].params["mix"] == "M-Q"

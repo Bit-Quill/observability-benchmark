@@ -28,6 +28,8 @@ from .context import dataset, files_for, targets_for
 from .loaders import multi
 
 TARGETS = {"os": ["logs", "spans"], "ch": ["logs", "spans"]}
+# the schema each engine's sweep loads: ClickHouse sweeps load the ClickStack tables (system cs, D-158)
+LOADS = {"os": "os", "ch": "cs"}
 SIGNAL = {"logs": "logs", "spans": "spans"}
 CPU_LIMIT = 70.0
 POOL_KEYS = ("write", "s3", "transfer", "remote", "refresh", "merge", "flush", "translog", "upload", "download")
@@ -168,11 +170,12 @@ def run_step(env, system, conc, bulk_mb, out_dir, tier="M", ramp_s=120, steady_s
     _drop(env, system, targets)
     _ensure(env, system, targets)
     stop = threading.Event()
-    sampler(env, system, tg["clickhouse_database"], os.path.join(sd, "engine.jsonl"), stop)
+    sampler(env, system, tg["clickstack_database"] if system == "ch" else tg["clickhouse_database"],
+            os.path.join(sd, "engine.jsonl"), stop)
     t0 = time.time()
     deadline = t0 + ramp_s + steady_s
     log("step %s: start, deadline in %d s" % (name, ramp_s + steady_s))
-    res = multi.run(env, system, files, conc, sd, deadline=deadline, bulk_mb=bulk_mb, targets=tg,
+    res = multi.run(env, LOADS.get(system, system), files, conc, sd, deadline=deadline, bulk_mb=bulk_mb, targets=tg,
                     rows_of=multi.rows_by_file(ds), prebuilt=pbs)
     t_end = time.time()
     stop.set()

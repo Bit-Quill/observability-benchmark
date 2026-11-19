@@ -41,6 +41,12 @@ def _open_loop(m: RunModel):
 
 
 def build(run_path: str) -> str:
+    from ..report.model import run_context
+    with run_context(run_path):
+        return _build(run_path)
+
+
+def _build(run_path: str) -> str:
     m = RunModel(run_path, load_catalog=False)
     st = m.state
     steps = [[s["key"], s["type"], s["phase"], status_span(s["status"]), ", ".join(s.get("units", []))]

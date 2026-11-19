@@ -53,15 +53,6 @@ class _Q:
     macros = {}
 
 
-def test_two_clickhouse_timeouts_never_compare_as_a_match():
-    empty = {"ch": {"columns": [], "rows": []}}
-    r = answers.check_ch_pair(_Q(), {}, empty, empty, "timeout", "timeout")      # the reviewer's case
-    assert r["outcome"] == "error" and "ch timeout, cs timeout" in r["reason"]
-    assert answers.check_ch_pair(_Q(), {}, empty, empty, "ok", "error")["outcome"] == "error"
-    ok = {"ch": {"columns": ["n"], "rows": [[1]]}}
-    assert answers.check_ch_pair(_Q(), {}, ok, ok, "ok", "ok")["outcome"] == "match"
-
-
 def test_g03_fails_on_a_check_of_nothing(tmp_path):
     write_json(str(tmp_path / "load-check.json"), {"targets": {}})
     r = {x["gate"]: x for x in gates.evaluate(str(tmp_path), {"type": "ingest"})}["G-03"]
