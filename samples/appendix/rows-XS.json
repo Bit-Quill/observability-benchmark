@@ -154,11 +154,7 @@
     "attributes.url.full": "http://frontend-proxy:8080/_next/static/chunks/3e712z4qjmeoq.js",
     "attributes.url.path": "/_next/static/chunks/3e712z4qjmeoq.js",
     "attributes.url.query": "-",
-    "attributes.url.template": "-",
-    "attributes.logtype": "access",
-    "attributes.http_status": "200",
-    "attributes.session.id": "a3a4fe3eab36026d",
-    "attributes.user.id": "u172"
+    "attributes.url.template": "-"
    }
   },
   "ch_row": {
@@ -169,8 +165,6 @@
    "severity_text": "",
    "severity_number": 0,
    "service_name": "frontend-proxy",
-   "session_id": "a3a4fe3eab36026d",
-   "user_id": "u172",
    "body": "logtype=ws:access http_status=200 method=GET uri=\"/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d\" bytes=374 duration_ms=8 user_agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.4609.32 Safari/537.36\" true_client_ip=102.72.224.2 request_id=64672460559d9a13",
    "scope_name": "",
    "scope_version": "",
@@ -207,9 +201,7 @@
     "url.path": "/_next/static/chunks/3e712z4qjmeoq.js",
     "url.query": "-",
     "url.template": "-"
-   },
-   "logtype": "access",
-   "http_status": "200"
+   }
   },
   "ch_columns": [
    [
@@ -241,14 +233,6 @@
     "String"
    ],
    [
-    "session_id",
-    "String"
-   ],
-   [
-    "user_id",
-    "String"
-   ],
-   [
     "body",
     "String"
    ],
@@ -267,14 +251,6 @@
    [
     "log_attributes",
     "Map(String, String)"
-   ],
-   [
-    "logtype",
-    "String"
-   ],
-   [
-    "http_status",
-    "String"
    ]
   ],
   "preview_row_ids": [
@@ -286,119 +262,64 @@
   ],
   "preview": [
    {
-    "row_id": 0,
     "timestamp": "2026-01-01T00:00:02.792000000Z",
-    "observed_timestamp": "2026-01-01T00:00:02.792000000Z",
     "trace_id": "0ddf2a58ad3b18c758e49ee226707a4f",
     "span_id": "087836c1a1bc5ee8",
     "trace_flags": 0,
     "severity_text": "",
     "severity_number": 0,
     "service_name": "frontend-proxy",
-    "service_version": "3.1.0",
-    "host_name": "node-000",
-    "k8s_namespace_name": "shop-edge",
-    "k8s_pod_name": "frontend-proxy-z47t45pfhv-e07kg",
-    "session_id": "a3a4fe3eab36026d",
-    "user_id": "u172",
     "body": "logtype=ws:access http_status=200 method=GET uri=\"/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d\" bytes=374 duration_ms=8 user_agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.4609.32 Safari/537.36\" true_client_ip=102.72.224.2 request_id=64672460559d9a13",
     "scope_name": "",
-    "scope_version": "",
-    "cluster_region": "ap-southeast-2",
-    "logtype": "access",
-    "http_status": "200"
+    "scope_version": ""
    },
    {
-    "row_id": 3,
     "timestamp": "2026-01-01T00:01:07.737000000Z",
-    "observed_timestamp": "2026-01-01T00:01:07.737000000Z",
     "trace_id": "",
     "span_id": "",
     "trace_flags": 1,
     "severity_text": "INFO",
     "severity_number": 9,
     "service_name": "quote",
-    "service_version": "3.1.0",
-    "host_name": "node-005",
-    "k8s_namespace_name": "shop-fulfillment",
-    "k8s_pod_name": "quote-6yfeafrb4i-afl70",
-    "session_id": "",
-    "user_id": "",
     "body": "Calculated quote",
     "scope_name": "slim-app",
-    "scope_version": "",
-    "cluster_region": "eu-west-1",
-    "logtype": "app",
-    "http_status": ""
+    "scope_version": ""
    },
    {
-    "row_id": 17,
     "timestamp": "2026-01-01T00:05:03.998000000Z",
-    "observed_timestamp": "2026-01-01T00:05:03.998000000Z",
     "trace_id": "e377bc7a33edfd9973d4f56896f10035",
     "span_id": "bee82d7e284d9ad8",
     "trace_flags": 1,
     "severity_text": "INFO",
     "severity_number": 9,
     "service_name": "product-catalog",
-    "service_version": "3.1.0",
-    "host_name": "node-000",
-    "k8s_namespace_name": "shop-catalog",
-    "k8s_pod_name": "product-catalog-834lk0q74b-yyf4j",
-    "session_id": "c980b7b31a5caf00",
-    "user_id": "u2586",
     "body": "{\"level\":\"INFO\",\"ts\":\"2026-01-01T00:05:03.998Z\",\"msg\":\"Found 10 products from database\",\"trace_id\":\"e377bc7a33edfd9973d4f56896f10035\"}",
     "scope_name": "product-catalog",
-    "scope_version": "",
-    "cluster_region": "us-west-2",
-    "logtype": "app",
-    "http_status": ""
+    "scope_version": ""
    },
    {
-    "row_id": 18,
     "timestamp": "2026-01-01T00:05:03.999000000Z",
-    "observed_timestamp": "2026-01-01T00:05:03.999000000Z",
     "trace_id": "e377bc7a33edfd9973d4f56896f10035",
     "span_id": "102006b1ccb65c7c",
     "trace_flags": 1,
     "severity_text": "INFO",
     "severity_number": 9,
     "service_name": "recommendation",
-    "service_version": "3.1.0",
-    "host_name": "node-004",
-    "k8s_namespace_name": "shop-catalog",
-    "k8s_pod_name": "recommendation-mxmmzsszmq-i9hr1",
-    "session_id": "c980b7b31a5caf00",
-    "user_id": "u2586",
     "body": "{\"LOG_LEVEL\":\"INFO\",\"message\":\"Receive ListRecommendations for product ids:['0PUK6V6EV0', 'HQTGWGPNH4', '6E92ZMYYFZ', 'LS4PSXUNUM', 'L9ECAV7KIM']\",\"logger\":\"recommendation_server\"}",
     "scope_name": "main",
-    "scope_version": "",
-    "cluster_region": "us-west-2",
-    "logtype": "app",
-    "http_status": ""
+    "scope_version": ""
    },
    {
-    "row_id": 10608,
     "timestamp": "2026-01-01T18:04:46.903000000Z",
-    "observed_timestamp": "2026-01-01T18:04:46.903000000Z",
     "trace_id": "781b4c86718436c05b8d5ba93041025c",
     "span_id": "4ce5858d481c1276",
     "trace_flags": 3,
     "severity_text": "ERROR",
     "severity_number": 17,
     "service_name": "load-generator",
-    "service_version": "3.1.0",
-    "host_name": "node-000",
-    "k8s_namespace_name": "shop-loadgen",
-    "k8s_pod_name": "load-generator-q5u4fd9dat-os5lj",
-    "session_id": "803cfb41dbfc4b74",
-    "user_id": "u247",
     "body": "Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator(\"button:has-text(\\\"Add To Cart\\\")\") ",
     "scope_name": "root",
-    "scope_version": "",
-    "cluster_region": "eu-west-1",
-    "logtype": "app",
-    "http_status": ""
+    "scope_version": ""
    }
   ],
   "unmapped": {}
@@ -506,7 +427,6 @@
   "os_documents": {
    "spans": {
     "timestamp": "2026-01-01T00:24:11.125552814Z",
-    "end_timestamp": "2026-01-01T00:24:11.125882014Z",
     "duration_ns": 329200,
     "trace_id": "aeee7704c8da1dc7f3ecd31e82218421",
     "span_id": "bf22bcb11e5d6782",
@@ -520,44 +440,41 @@
     "scope_name": "Microsoft.AspNetCore",
     "scope_version": "",
     "resource_attributes": {
-     "cloud.region": "eu-west-1",
-     "deployment.environment.name": "bench",
-     "host.arch": "arm64",
-     "host.name": "node-006",
-     "k8s.cluster.name": "shop-eu-west-1",
-     "k8s.deployment.name": "cart",
-     "k8s.namespace.name": "shop-orders",
-     "k8s.node.name": "node-006",
-     "k8s.pod.name": "cart-urfu1i16bs-h7iz2",
-     "os.description": "Linux",
-     "os.type": "linux",
-     "service.criticality": "high",
-     "service.instance.id": "cart-urfu1i16bs-h7iz2",
-     "service.name": "cart",
-     "service.namespace": "opentelemetry-demo",
-     "service.version": "3.1.0",
-     "telemetry.sdk.language": "dotnet",
-     "telemetry.sdk.name": "opentelemetry",
-     "telemetry.sdk.version": "1.18.0"
+     "cloud@region": "eu-west-1",
+     "deployment@environment@name": "bench",
+     "host@arch": "arm64",
+     "host@name": "node-006",
+     "k8s@cluster@name": "shop-eu-west-1",
+     "k8s@deployment@name": "cart",
+     "k8s@namespace@name": "shop-orders",
+     "k8s@node@name": "node-006",
+     "k8s@pod@name": "cart-urfu1i16bs-h7iz2",
+     "os@description": "Linux",
+     "os@type": "linux",
+     "service@criticality": "high",
+     "service@instance@id": "cart-urfu1i16bs-h7iz2",
+     "service@name": "cart",
+     "service@namespace": "opentelemetry-demo",
+     "service@version": "3.1.0",
+     "telemetry@sdk@language": "dotnet",
+     "telemetry@sdk@name": "opentelemetry",
+     "telemetry@sdk@version": "1.18.0"
     },
     "span_attributes": {
-     "http.request.method": "POST",
-     "server.address": "cart",
-     "server.port": "7070",
-     "user_agent.original": "grpc-node-js/1.14.4",
-     "url.scheme": "http",
-     "url.path": "/oteldemo.CartService/GetCart",
-     "network.protocol.version": "2",
-     "grpc.method": "/oteldemo.CartService/GetCart",
-     "user.id": "",
-     "demo.cart.items.count": "0",
-     "grpc.status_code": "0",
-     "http.route": "/oteldemo.CartService/GetCart",
-     "http.response.status_code": "200"
+     "http@request@method": "POST",
+     "server@address": "cart",
+     "server@port": "7070",
+     "user_agent@original": "grpc-node-js/1.14.4",
+     "url@scheme": "http",
+     "url@path": "/oteldemo.CartService/GetCart",
+     "network@protocol@version": "2",
+     "grpc@method": "/oteldemo.CartService/GetCart",
+     "user@id": "",
+     "demo@cart@items@count": "0",
+     "grpc@status_code": "0",
+     "http@route": "/oteldemo.CartService/GetCart",
+     "http@response@status_code": "200"
     },
-    "service_version": "3.1.0",
-    "session_id": "c572ec91742069f9",
-    "http_route": "/oteldemo.CartService/GetCart",
     "events": [
      {
       "time": "2026-01-01T00:24:11.125608914Z",
@@ -576,11 +493,9 @@
    "span_name": "POST /oteldemo.CartService/GetCart",
    "span_kind": "Server",
    "service_name": "cart",
-   "session_id": "c572ec91742069f9",
    "duration_ns": 329200,
    "status_code": "Unset",
    "status_message": "",
-   "http_route": "/oteldemo.CartService/GetCart",
    "scope_name": "Microsoft.AspNetCore",
    "scope_version": "",
    "resource_attributes": {
@@ -661,10 +576,6 @@
     "String"
    ],
    [
-    "session_id",
-    "String"
-   ],
-   [
     "duration_ns",
     "Int64"
    ],
@@ -675,10 +586,6 @@
    [
     "status_message",
     "String"
-   ],
-   [
-    "http_route",
-    "Nullable(String)"
    ],
    [
     "scope_name",
@@ -710,7 +617,6 @@
   ],
   "preview": [
    {
-    "row_id": 93,
     "timestamp": "2026-01-01T00:24:11.122552455Z",
     "trace_id": "aeee7704c8da1dc7f3ecd31e82218421",
     "span_id": "32294ca4d93ed910",
@@ -719,21 +625,13 @@
     "span_name": "user_view_cart",
     "span_kind": "Internal",
     "service_name": "load-generator",
-    "service_version": "3.1.0",
-    "host_name": "node-005",
-    "k8s_pod_name": "load-generator-q5u4fd9dat-u3h6j",
-    "session_id": "c572ec91742069f9",
-    "user_id": "u239",
     "duration_ns": 4765570,
     "status_code": "Unset",
     "status_message": "",
-    "http_route": null,
-    "http_status_code": null,
     "scope_name": "locustfile",
     "scope_version": ""
    },
    {
-    "row_id": 94,
     "timestamp": "2026-01-01T00:24:11.123199388Z",
     "trace_id": "aeee7704c8da1dc7f3ecd31e82218421",
     "span_id": "87f2e5125157cf62",
@@ -742,21 +640,13 @@
     "span_name": "GET",
     "span_kind": "Client",
     "service_name": "load-generator",
-    "service_version": "3.1.0",
-    "host_name": "node-005",
-    "k8s_pod_name": "load-generator-q5u4fd9dat-u3h6j",
-    "session_id": "c572ec91742069f9",
-    "user_id": "u239",
     "duration_ns": 4030041,
     "status_code": "Unset",
     "status_message": "",
-    "http_route": null,
-    "http_status_code": 200,
     "scope_name": "opentelemetry.instrumentation.requests",
     "scope_version": "0.63b0"
    },
    {
-    "row_id": 95,
     "timestamp": "2026-01-01T00:24:11.123337714Z",
     "trace_id": "aeee7704c8da1dc7f3ecd31e82218421",
     "span_id": "9307a0f4fdef011d",
@@ -765,21 +655,13 @@
     "span_name": "GET /api/cart",
     "span_kind": "Server",
     "service_name": "frontend",
-    "service_version": "3.1.0",
-    "host_name": "node-004",
-    "k8s_pod_name": "frontend-lridbuhcvb-8wasj",
-    "session_id": "c572ec91742069f9",
-    "user_id": "u239",
     "duration_ns": 2379179,
     "status_code": "Unset",
     "status_message": "",
-    "http_route": "/api/cart",
-    "http_status_code": 200,
     "scope_name": "@opentelemetry/instrumentation-http",
     "scope_version": "0.222.0"
    },
    {
-    "row_id": 96,
     "timestamp": "2026-01-01T00:24:11.123713714Z",
     "trace_id": "aeee7704c8da1dc7f3ecd31e82218421",
     "span_id": "aa6c3231ca2ebba2",
@@ -788,21 +670,13 @@
     "span_name": "GET",
     "span_kind": "Server",
     "service_name": "frontend-proxy",
-    "service_version": "3.1.0",
-    "host_name": "node-004",
-    "k8s_pod_name": "frontend-proxy-z47t45pfhv-j7983",
-    "session_id": "c572ec91742069f9",
-    "user_id": "u239",
     "duration_ns": 2933000,
     "status_code": "Unset",
     "status_message": "",
-    "http_route": null,
-    "http_status_code": 200,
     "scope_name": "envoy",
     "scope_version": "b579d07d3ad7ee11d32b105e91a5a39ad24718d7/1.39.1/Clean/RELEASE/BoringSSL"
    },
    {
-    "row_id": 101,
     "timestamp": "2026-01-01T00:24:11.125552814Z",
     "trace_id": "aeee7704c8da1dc7f3ecd31e82218421",
     "span_id": "bf22bcb11e5d6782",
@@ -811,16 +685,9 @@
     "span_name": "POST /oteldemo.CartService/GetCart",
     "span_kind": "Server",
     "service_name": "cart",
-    "service_version": "3.1.0",
-    "host_name": "node-006",
-    "k8s_pod_name": "cart-urfu1i16bs-h7iz2",
-    "session_id": "c572ec91742069f9",
-    "user_id": "u239",
     "duration_ns": 329200,
     "status_code": "Unset",
     "status_message": "",
-    "http_route": "/oteldemo.CartService/GetCart",
-    "http_status_code": 200,
     "scope_name": "Microsoft.AspNetCore",
     "scope_version": ""
    }

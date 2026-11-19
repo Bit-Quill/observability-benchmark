@@ -510,6 +510,8 @@ class Conductor:
             return "blocked_answers", "row identity (G-03) failed after the load"
         if step.test.type == "ingest" and "G-21" in failed_gates:
             return "blocked_answers", "OS-OPT segment merges failed after the load (G-21)"
+        if step.test.type == "ingest" and "G-22" in failed_gates:
+            return "blocked_answers", "an OS-OPT index mapping does not follow its schema file after the load (G-22)"
         if "G-01" in failed_gates:
             return "halted", "engine or service software version changed (G-01)"
         if st["failed_units"] >= self.plan.halt_failed_units:

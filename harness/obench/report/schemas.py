@@ -31,25 +31,25 @@ CH_CAPTURE = "ch-tables.json"
 PURPOSE = {
     "clickhouse/exporter/otel_logs.sql": ("the OpenTelemetry Collector ClickHouse exporter's logs table template "
                                           "v0.159.0, unmodified (`otel_logs_local` on every node)",
-                                          "TC-ING-01 creates and loads it (system ch); every CH exporter logs query "
-                                          "reads it"),
+                                          "runs recorded with system ch only: no new run creates it (D-158)"),
     "clickhouse/exporter/otel_spans.sql": ("the exporter's traces table template v0.159.0, unmodified, under the "
                                            "table name otel_spans (`otel_spans_local` on every node)",
-                                           "TC-ING-01 creates and loads it (system ch); every CH exporter trace "
-                                           "query reads it"),
+                                           "runs recorded with system ch only: no new run creates it (D-158)"),
     "clickhouse/clickstack/otel_logs.sql": ("ClickStack's logs table, unmodified below its header "
                                             "(`otel_logs_local` on every node)",
-                                            "TC-ING-01 creates and loads it (system cs); every CH ClickStack logs "
+                                            "TC-ING-01 creates and loads it (system cs); every ClickHouse logs "
                                             "query reads it"),
     "clickhouse/clickstack/otel_traces.sql": ("ClickStack's traces table, unmodified below its header "
                                               "(`otel_traces_local` on every node)",
-                                              "TC-ING-01 creates and loads it (system cs); every CH ClickStack trace "
+                                              "TC-ING-01 creates and loads it (system cs); every ClickHouse trace "
                                               "query reads it"),
-    "opensearch/obench-logs-index.json": ("OS-OPT logs index: the reference definitions' body (136 dotted fields, "
-                                          "strict, sorted by service then time) without the settings 3.7 lacks",
+    "opensearch/obench-logs-index.json": ("OS-OPT logs index: strict record fields, the attribute maps as objects "
+                                          "whose keyword dynamic templates map every key (21 typed keys listed), "
+                                          "sorted by service then time, without the settings 3.7 lacks",
                                           "TC-ING-01 creates and loads it; every timed OS-OPT logs query reads it"),
-    "opensearch/obench-spans-index.json": ("OS-OPT spans index: the reference definitions' body (19 fields) plus "
-                                           "the span events as a nested field",
+    "opensearch/obench-spans-index.json": ("OS-OPT spans index: strict span fields, the attribute maps as objects "
+                                           "whose keyword dynamic templates map every key (dots of a key stored as "
+                                           "@), the span events as a nested field",
                                            "TC-ING-01 creates and loads it; every timed OS-OPT trace query reads it"),
     "opensearch/cluster-settings.json": ("the persistent OS-OPT cluster settings the benchmark sets "
                                          "(search.concurrent.max_slice_count)",
@@ -741,8 +741,20 @@ def _leaf_fields(mapping) -> dict:
     return {k: v for k, v in f.items() if not any(o.startswith(k + ".") for o in f)}
 
 
+def _dynamic_paths(schema_file: str) -> list:
+    """The object paths of a repository index body whose keys a dynamic template maps (obench.osmapping)."""
+    from .. import osmapping
+    sig = next((k for k, v in osmapping.FILES.items() if v == schema_file), None)
+    return osmapping.dynamic_paths(osmapping.body(sig)) if sig else []
+
+
+def _dyn_owner(key, dyn):
+    """`<key> (dynamic template)` for a document key below an object whose keys a template maps."""
+    return ("%s (dynamic template)" % key) if any(key.startswith(d + ".") for d in dyn) else None
+
+
 def _owner(key, leaves):
-    """The mapping leaf a document key lands in: the key itself, or the flat_object / nested field above it."""
+    """The mapping leaf a document key lands in: the key itself, or the nested field above it."""
     best = None
     for f in leaves:
         if key == f or key.startswith(f + "."):
@@ -759,8 +771,7 @@ MAP_FIELD_PREFIXES = ("resource.attributes.", "attributes.")
 # resource.attributes.service.name)
 MAP_DERIVED = ("service_name",)
 OS_NOT_WRITTEN = ("observedTime", "time", "droppedAttributesCount", "instrumentationScope.droppedAttributesCount",
-                  "instrumentationScope.schemaUrl", "resource.droppedAttributesCount", "resource.schemaUrl",
-                  "service_version")
+                  "instrumentationScope.schemaUrl", "resource.droppedAttributesCount", "resource.schemaUrl")
 
 
 def _expected_unwritten_ch(col: str, typ: str) -> bool:
@@ -809,10 +820,12 @@ def field_map(ch_columns: dict, os_mappings: dict, parquet: dict | None = None) 
                 issues.append(("Parquet %s" % sig, "loader column %s is not in the dataset files" % s,
                                "optional" if s in {x[0] for x in ch_insert.LOGS_OPTIONAL} else ""))
             row["os"] = {}
-            for ix, shape, _f in idx:
+            for ix, shape, f in idx:
                 leaves = _leaf_fields(os_mappings.get(ix) or {})
+                dyn = _dynamic_paths(f)
                 keys = (dfields.get(shape) or {}).get(s) or []
-                row["os"][ix] = sorted({_owner(k, leaves) or ("%s (not in the mapping)" % k) for k in keys})
+                row["os"][ix] = sorted({_owner(k, leaves) or _dyn_owner(k, dyn) or ("%s (not in the mapping)" % k)
+                                        for k in keys})
             sig_rows.append(row)
         rows[sig] = sig_rows
         mapped_ch = {r["ch"][0] for r in sig_rows if r.get("ch")}
@@ -1023,7 +1036,7 @@ def run_section(run_path, repo_root) -> str:
     ]
     return (_summary(items)
             + "<h3>Same rows on both systems (G-03)</h3>" + envinfo.identity_html(g03)
-            + "<h3>Side by side</h3>" + envinfo.schema_html(repo_root, i["lock"])
+            + "<h3>Side by side</h3>" + envinfo.schema_html(repo_root, i["lock"], run_path)
             + "<h3>Field map</h3>" + field_map_html(fm, ch_src, os_src)
             + "<h3>Live ClickHouse tables</h3>" + ch_live_html(i["ch"], i["env"], i["db"])
             + "<h3>OS-OPT domain and live indices</h3>" + envinfo.os_live_html(i["os"], repo_root)
@@ -1097,7 +1110,7 @@ def campaign_section(run_paths, repo_root) -> tuple:
         diffs = "<h4>Differences between rounds</h4>" + table(["round run", "what", ""], drows)
     html = (_summary(items)
             + "<h3>Same rows on both systems (G-03)</h3>" + envinfo.identity_html(g03, merged=True)
-            + "<h3>Side by side</h3>" + envinfo.schema_html(repo_root, first["lock"])
+            + "<h3>Side by side</h3>" + envinfo.schema_html(repo_root, first["lock"], first["path"])
             + "<h3>Field map</h3>" + field_map_html(fm, ch_src + (" of %s" % first["id"] if have else ""), os_src)
             + "<h3>Live ClickHouse tables</h3>"
             + table(["round run", "database", "version", "nodes identical", "equals repo DDL",

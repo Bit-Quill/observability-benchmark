@@ -98,9 +98,11 @@ def _texts(q, e: dict, env: dict, rnd: int, run_id: str, size_limit) -> dict:
     lit.update({k: str(v) for k, v in (e.get("literals") or {}).items()})
     lit.setdefault("os_size_limit", str(size_limit))
     out = {"source": "rendered"}
-    for s, lang in (("os", "ppl"), ("ch", "chsql")):
+    from .model import ch_system
+    # the ClickHouse side is the comparison's schema (the ClickStack text in a ClickStack run, D-158)
+    for s, sysname, lang in (("os", "os", "ppl"), ("ch", ch_system(), "chsql")):
         try:
-            out[s] = render.render(q, s, lang, lit)
+            out[s] = render.render(q, sysname, lang, lit)
         except Exception as ex:  # noqa: BLE001  a text that cannot be rebuilt is shown as missing, with the reason
             out[s] = None
             out[s + "_error"] = str(ex)
@@ -157,7 +159,14 @@ def timed_rows(run: str, rnd: int) -> dict:
 
 
 def load_run(run: str, cat, keep: int = 20) -> list:
-    """[{round, run, sets: [set], summary: {test: {qid: summary}}, invariants, timed}] for one run folder."""
+    """[{round, run, sets: [set], summary: {test: {qid: summary}}, invariants, timed}] for one run folder (in the
+    run's primary comparison outside a comparison context, model.run_context)."""
+    from .model import run_context
+    with run_context(run):
+        return _load_run(run, cat, keep)
+
+
+def _load_run(run: str, cat, keep: int = 20) -> list:
     run = run.rstrip("/")
     rid = os.path.basename(run)
     env = read_json(os.path.join(run, "env.redacted.json"), {}) or {}

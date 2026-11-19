@@ -52,16 +52,16 @@ def run(ctx) -> dict:
     """TC-VAL-01/02. D-94: every literal set gets a window of its own (block = the test id). D-98 G-20
     (`g20_max_empty`): a query empty on both systems in more than that share of its literal sets fails.
 
-    OS-OPT is compared with each ClickHouse schema of the step (ch: the exporter tables, cs: the ClickStack tables)
-    on the same literal sets; OS-OPT runs each text once. Each comparison has its own entries and summary, so each
-    has its own scored query set: `summary` (OS-OPT / exporter) and `systems.cs.summary` (OS-OPT / ClickStack). The
-    two ClickHouse schemas' answers are also compared with each other under the same rules (`pairs.ch-cs`,
-    reported): they hold the same rows, so a difference there is the schema's or the approximate function's. D-130
+    OS-OPT is compared with each ClickHouse schema of the step on the same literal sets (D-158: new plans run the
+    ClickStack tables, cs, alone; a step recorded with ch, the exporter tables, and cs also compares the two);
+    OS-OPT runs each text once. Each comparison has its own entries and summary, so each
+    has its own scored query set: `summary` (the first ClickHouse schema of the step) and `systems.<schema>.summary`
+    (any other). The exact references and row fetches of a comparison run on its own ClickHouse schema. D-130
     (`raw_responses`, default true): the OS-OPT and ClickHouse response body of every answer is kept as received in
     raw-os.jsonl.gz, raw-ch.jsonl.gz (exporter) and raw-ch-cs.jsonl.gz (ClickStack), the OpenSearch SQL variant's in
     raw-os-sql.jsonl.gz (obench.rawresp); these executions are not timed."""
     p = ctx.params
-    chs = [s for s in ctx.step.systems if s in ("ch", "cs")] or ["ch"]
+    chs = [s for s in ctx.step.systems if s in ("ch", "cs")] or ["cs"]     # D-158: ClickStack in new runs
     os_be = ctx.backend("os", "ppl")
     ch_be = {s: ctx.backend(s, "chsql") for s in chs}
     sql_be = None
@@ -71,14 +71,13 @@ def run(ctx) -> dict:
     n_sets = int(p.get("literal_sets", 3))
     keep_raw = bool(p.get("raw_responses", True))
     entries = {s: [] for s in chs}
-    pair = []
     maxout = None if ctx.env.get("kind") == "fake" else int(ctx.env.get("os_join_maxout",
                                                                          answers.JOIN_MAXOUT_DEFAULT))
     for qid in ctx.step.queries:
         q = ctx.cat.get(qid)
         for i in range(n_sets):
             lit = render.literals(q, ctx.round, i, "val", rc, block=ub)
-            got, os_res, status = {}, None, {}
+            got, os_res = {}, None
             for s in chs:
                 if q.text(s, "chsql") is None:
                     continue
@@ -86,7 +85,6 @@ def run(ctx) -> dict:
                                        size_limit, ctx.seq, join_maxout=maxout, ch_system=s, os_result=os_res,
                                        raw=keep_raw)
                 os_res = ans.pop("_os_result")
-                status[s] = (e.get("ch") or {}).get("status")      # D-149: the ClickHouse pair needs both ok
                 _keep_raw(ctx.ad, qid, i, e, ans, ch_system=s, os_too=s == chs[0])
                 got[s] = ans
                 if s == chs[0] and p.get("include_sql_variants", True) and q.text("os", "sql") and \
@@ -107,34 +105,17 @@ def run(ctx) -> dict:
                     if side in ans and not (side == "os" and s != chs[0]):
                         _dump(os.path.join(ctx.ad, "answers-%s%s.jsonl" % (side, "" if side == "os" else suffix)),
                               [{"qid": qid, "literal_set": i, "literal_key": e["literal_key"], **ans[side]}])
-            if "ch" in got and "cs" in got:
-                pe = answers.check_ch_pair(q, lit, got["ch"], got["cs"], status["ch"], status["cs"])
-                pe.update(qid=qid, literal_set=i, literal_key=render.literal_key(lit))
-                pair.append(pe)
     summ = {s: answers.summarize(entries[s], p.get("g20_max_empty")) for s in chs}
     inv = None
     if p.get("invariants", True):
-        inv = backends.run_qualify(ctx.env, "G-17", "ch", {"round": ctx.round, "tier": ctx.plan.tier}, ctx.ad)
+        # G-17 on the comparison's ClickHouse schema (ClickStack in new runs, D-158)
+        inv = backends.run_qualify(ctx.env, "G-17", chs[0], {"round": ctx.round, "tier": ctx.plan.tier}, ctx.ad)
     first = chs[0]
-    pair_summary = {}
-    for pe in pair:
-        ps = pair_summary.setdefault(pe["qid"], {"sets": 0, "outcomes": [], "reasons": []})
-        ps["sets"] += 1
-        ps["outcomes"].append(pe["outcome"])
-        if pe.get("reason"):
-            ps["reasons"].append(pe["reason"])
-    for ps in pair_summary.values():
-        ps["outcome"] = "match" if all(o in ("match", "approx") for o in ps["outcomes"]) else \
-            next(o for o in ps["outcomes"] if o not in ("match", "approx"))
     doc = {"entries": entries[first], "summary": summ[first], "invariants": inv, "ch_system": first,
-           "systems": {s: {"entries": entries[s], "summary": summ[s]} for s in chs if s != first},
-           "pairs": {"ch-cs": {"entries": pair, "summary": pair_summary}} if pair else {}}
+           "systems": {s: {"entries": entries[s], "summary": summ[s]} for s in chs if s != first}}
     write_json(os.path.join(ctx.ad, "validation.json"), doc)
     out = {"status": "ok", **_summary_out(summ[first])}
     out["systems"] = {s: _summary_out(summ[s]) for s in chs}
-    if pair_summary:
-        out["ch_pair"] = {"differ": sorted(q for q, v in pair_summary.items() if v["outcome"] not in ("match", "approx")),
-                          "queries": len(pair_summary)}
     if p.get("g20_max_empty") is not None:
         out["g20"] = {"max_empty_share": float(p["g20_max_empty"]),
                       "failed": sorted(q for q, s in summ[first].items() if s.get("g20") == "fail"),
@@ -175,7 +156,8 @@ def run_capability(ctx) -> dict:
             val = read_json(ctx.run.p("r%d-TC-VAL-01-both" % r_, "a%d" % a["attempt"], "validation.json"))
             if val:
                 break
-        comparisons = [((val or {}).get("ch_system") or "ch", val)] + \
+        first_ch = (val or {}).get("ch_system") or "ch"         # the step's first ClickHouse schema
+        comparisons = [(first_ch, val)] + \
             [(k, v) for k, v in ((val or {}).get("systems") or {}).items()]
         for chs, vd in comparisons:
             errs = {}
@@ -191,7 +173,8 @@ def run_capability(ctx) -> dict:
                                  "round": r_, "status": "unsupported", "reason": str(why)[:500]})
                     continue
                 if not s.get("scored"):
-                    rows.append({"item": qid, "system": "both" if chs == "ch" else "os-" + chs, "kind": "answer", "round": r_,
+                    rows.append({"item": qid, "system": "both" if chs == first_ch else "os-" + chs, "kind": "answer",
+                                 "round": r_,
                                  "status": s["outcome"] if s["g13"] == "pass" else "result size (G-13)",
                                  "reason": "; ".join(s.get("reasons", [])[:2])})
     return {"status": "ok", "rows": rows}

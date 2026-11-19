@@ -235,7 +235,7 @@ vCPU and memory are the AWS-published values for each type. Each run records the
 | | OS-OPT | CH |
 |---|---|---|
 | Cluster | 1 domain, zone awareness off, VPC access, 3 data nodes + 3 dedicated cluster managers | 3 nodes, no Keeper, no replication; DDL run on every node (no `ON CLUSTER`) |
-| Data layout | `obench-logs-<load>` and `obench-spans-<load>` on the reference definitions' index bodies (D-131, D-132); 6 primary shards, 0 replicas | two schemas: the exporter's `otel_logs`, `otel_spans` in `obench_<load>` and ClickStack's `otel_logs`, `otel_traces` in `obench_<load>_cs` (D-134, D-135): `Distributed` tables over `*_local` MergeTree tables, sharding key `if(TraceId = '', rand(), cityHash64(TraceId))` (D-136) |
+| Data layout | `obench-logs-<load>` and `obench-spans-<load>` on the reference definitions' index bodies (D-131, D-132); 6 primary shards, 0 replicas | ClickStack's `otel_logs`, `otel_traces` in `obench_<load>_cs` (D-135, D-158): `Distributed` tables over `*_local` MergeTree tables, sharding key `if(TraceId = '', rand(), cityHash64(TraceId))` (D-136) |
 | Entry point | domain VPC endpoint; the service balances across data nodes | the driver round-robins the 3 nodes |
 | Durability | Parquet and Lucene files persisted to service-managed S3; local EBS holds the working copy | single copy on the node's gp3 volume (D-06) |
 | Auth | IAM (SigV4); the access policy names only the clients' role | per-run random password from Secrets Manager |
@@ -295,7 +295,7 @@ flowchart TB
     direction LR
     LOC["<b>Client local disk</b><br/>SHA-256 of every file checked"]
     OSI["<b>OS-OPT indices</b><br/>obench-logs · obench-spans"]
-    CHT["<b>CH tables</b><br/>exporter: otel_logs · otel_spans<br/>ClickStack: otel_logs · otel_traces"]
+    CHT["<b>CH tables</b><br/>ClickStack: otel_logs · otel_traces"]
   end
 
   subgraph MEAS["4 · Measure and keep"]

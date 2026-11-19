@@ -10,6 +10,6 @@ name: ing02-M
 keep_tests: []
 tests:
   - {id: TC-ING-02, title: Bulk ingest, same NDJSON on both systems, type: ingest_ndjson, phase: measure,
-     systems: [ch, cs], optional: true,
+     systems: [cs], optional: true,
      # extra_conc: optional second reading, time-boxed steps (ramp_s + step_s each) at other inserts in flight
      params: {targets: [logs, spans], extra_conc: [], ramp_s: 120, step_s: 600}}

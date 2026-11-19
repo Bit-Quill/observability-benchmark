@@ -29,7 +29,7 @@ texts:
 - id: Q3
   data: logs
   cs: |
-    SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__hdx_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, LogAttributes['logtype'] AS `attributes.logtype`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp <= '${t1}' LIMIT 10
+    SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__hdx_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp <= '${t1}' LIMIT 10
   cs_changes:
   - from: '`__otel_materialized_k8s.namespace.name`'
     to: '`__hdx_materialized_k8s.namespace.name`'
@@ -67,7 +67,7 @@ texts:
 - id: Q6
   data: logs
   cs: |
-    SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__hdx_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, LogAttributes['logtype'] AS `attributes.logtype`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes
+    SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__hdx_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes
     FROM otel_logs
     WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
     ORDER BY Timestamp DESC LIMIT 1000
@@ -248,9 +248,8 @@ texts:
 - id: Q23
   data: spans
   cs: |
-    SELECT toStartOfDay(Timestamp) AS day, uniq(SpanAttributes['obench.session_id']) AS sessions
-    FROM otel_traces
-    WHERE ParentSpanId = '' AND SpanAttributes['obench.session_id'] != '' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+    SELECT toStartOfDay(Timestamp) AS day, uniq(TraceId) AS traces
+    FROM otel_traces WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
     GROUP BY day ORDER BY day
   cs_changes:
   - from: otel_spans
@@ -293,7 +292,7 @@ texts:
 - id: Q27
   data: logs
   cs: |
-    SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__hdx_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, LogAttributes['logtype'] AS `attributes.logtype`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes
+    SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__hdx_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes
     FROM otel_logs
     WHERE hasToken(lower(Body), 'get') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
     ORDER BY Timestamp DESC LIMIT 100
@@ -361,7 +360,7 @@ texts:
 - id: Q33
   data: logs
   cs: |
-    SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__hdx_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, LogAttributes['logtype'] AS `attributes.logtype`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes, extract(Body, '(\\w+)') AS w FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp <= '${t1}' AND SeverityText = 'ERROR' LIMIT 10
+    SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__hdx_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes, extract(Body, '(\\w+)') AS w FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp <= '${t1}' AND SeverityText = 'ERROR' LIMIT 10
   cs_changes:
   - from: '`__otel_materialized_k8s.namespace.name`'
     to: '`__hdx_materialized_k8s.namespace.name`'
@@ -417,7 +416,7 @@ texts:
 - id: Q39
   data: logs
   cs: |
-    SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__hdx_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, LogAttributes['logtype'] AS `attributes.logtype`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp <= '${t1}' AND SeverityText = 'ERROR' LIMIT 1 BY `__hdx_materialized_k8s.pod.name` LIMIT 10
+    SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__hdx_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp <= '${t1}' AND SeverityText = 'ERROR' LIMIT 1 BY `__hdx_materialized_k8s.pod.name` LIMIT 10
   cs_changes:
   - from: '`__otel_materialized_k8s.namespace.name`'
     to: '`__hdx_materialized_k8s.namespace.name`'
@@ -434,12 +433,10 @@ texts:
            tupleElement(r, 4) AS `severity.text`, tupleElement(r, 5) AS `severity.number`,
            tupleElement(r, 6) AS `resource.attributes.service.name`,
            tupleElement(r, 7) AS `resource.attributes.k8s.namespace.name`, pod AS `resource.attributes.k8s.pod.name`,
-           tupleElement(r, 8) AS `resource.attributes.cloud.region`, tupleElement(r, 9) AS `attributes.logtype`,
-           tupleElement(r, 10) AS body, pod_total
+           tupleElement(r, 8) AS `resource.attributes.cloud.region`, tupleElement(r, 9) AS body, pod_total
     FROM (SELECT `__hdx_materialized_k8s.pod.name` AS pod, count() AS pod_total,
                  min((Timestamp, TraceId, SpanId, SeverityText, SeverityNumber, ServiceName,
-                      `__hdx_materialized_k8s.namespace.name`, ResourceAttributes['cloud.region'],
-                      LogAttributes['logtype'], Body)) AS r
+                      `__hdx_materialized_k8s.namespace.name`, ResourceAttributes['cloud.region'], Body)) AS r
           FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp <= '${t1}' GROUP BY pod HAVING pod_total > 1000)
     ORDER BY pod_total DESC LIMIT 10
   cs_changes:

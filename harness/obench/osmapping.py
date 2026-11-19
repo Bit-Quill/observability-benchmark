@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The OS-OPT index bodies and the rules a loaded index's mapping must follow.
+
+schemas/opensearch/obench-logs-index.json and obench-spans-index.json list the record fields (root `dynamic:
+strict`); each attribute map is an object node with `dynamic: true`, and the `dynamic_templates` of the body map
+every string value under it to keyword (`match_mapping_type: string`, so the objects that dotted keys expand into are
+not matched). Only attribute keys of another type are listed (the logs body's 21 typed keys; the spans body lists
+none, as OpenSearch's own trace index template does).
+
+G-22 (`check`): after a load, every leaf of the live `_mapping` must have the type its rule gives (a listed field:
+its listed type; a field under a template's path: the template's type), no field may exist that neither the file
+nor a template gives, and the mapped field count must stay within `index.mapping.total_fields.limit`.
+"""
+from __future__ import annotations
+
+import fnmatch
+import json
+from pathlib import Path
+
+SCHEMA_DIR = Path(__file__).resolve().parents[2] / "schemas" / "opensearch"
+FILES = {"logs": "obench-logs-index.json", "spans": "obench-spans-index.json"}
+TOTAL_FIELDS_DEFAULT = 1000
+_BODIES = {}
+
+
+def body(signal: str) -> dict:
+    """The index body of one signal, as written in its schema file (a fresh copy)."""
+    if signal not in _BODIES:
+        _BODIES[signal] = (SCHEMA_DIR / FILES[signal]).read_text()
+    return json.loads(_BODIES[signal])
+
+
+def leaves(props: dict, pre: str = "") -> dict:
+    """{dotted path: type} of every leaf field of a `properties` tree (written with dotted names or as objects:
+    both give the same paths). Object and nested nodes are not leaves; their children are. Multi-fields
+    (`fields`) are not listed."""
+    out = {}
+    for k, v in (props or {}).items():
+        path = pre + k
+        t = v.get("type")
+        if t in (None, "object", "nested"):
+            out.update(leaves(v.get("properties") or {}, path + "."))
+        else:
+            out[path] = t
+    return out
+
+
+def nodes(props: dict) -> int:
+    """The number of mapped fields as OpenSearch counts them for `index.mapping.total_fields.limit`: every object
+    and leaf node and every multi-field."""
+    n = 0
+    for v in (props or {}).values():
+        n += 1 + len(v.get("fields") or {})
+        n += nodes(v.get("properties") or {})
+    return n
+
+
+def templates(b: dict) -> list:
+    """[(name, path_match, match_mapping_type, mapping type)] of a body's dynamic templates, in order."""
+    out = []
+    for t in (b.get("mappings") or {}).get("dynamic_templates") or []:
+        (name, spec), = t.items()
+        out.append((name, spec.get("path_match"), spec.get("match_mapping_type"),
+                    (spec.get("mapping") or {}).get("type")))
+    return out
+
+
+def dynamic_paths(b: dict) -> list:
+    """The object paths whose children are added at load time (`dynamic: true`) in a body."""
+    out = []
+
+    def walk(props, pre):
+        for k, v in (props or {}).items():
+            if str(v.get("dynamic")).lower() == "true":
+                out.append(pre + k)
+            walk(v.get("properties") or {}, pre + k + ".")
+    walk((b.get("mappings") or {}).get("properties"), "")
+    return out
+
+
+def listed_types(signal: str) -> dict:
+    """{dotted path: type} of the fields the schema file lists (the typed attribute keys among them)."""
+    return leaves(body(signal)["mappings"]["properties"])
+
+
+def rule(path: str, b: dict, listed: dict | None = None) -> str | None:
+    """The type a field at `path` must have: its listed type, else the first template whose path matches, else None
+    (no rule gives the field)."""
+    listed = leaves(b["mappings"]["properties"]) if listed is None else listed
+    if path in listed:
+        return listed[path]
+    for _, pm, _mt, typ in templates(b):
+        if pm and fnmatch.fnmatchcase(path, pm):
+            return typ
+    return None
+
+
+STRUCTURAL = ("type", "fields", "properties", "dynamic")
+
+
+def node_map(props: dict, pre: str = "") -> dict:
+    """{dotted path: node} of every node of a `properties` tree, objects included (dotted names and object form give
+    the same paths)."""
+    out = {}
+    for k, v in (props or {}).items():
+        path = pre + k
+        out[path] = v
+        out.update(node_map(v.get("properties") or {}, path + "."))
+    return out
+
+
+def _kind(node: dict) -> str:
+    t = node.get("type")
+    return "nested" if t == "nested" else ("object" if t in (None, "object") else "leaf")
+
+
+def _norm(v):
+    return json.dumps(v, sort_keys=True).lower() if isinstance(v, (dict, list)) else str(v).lower()
+
+
+def _params(node: dict) -> dict:
+    return {k: v for k, v in (node or {}).items() if k not in STRUCTURAL}
+
+
+def _template_params(path: str, b: dict) -> dict | None:
+    for t in (b.get("mappings") or {}).get("dynamic_templates") or []:
+        (_name, spec), = t.items()
+        if spec.get("path_match") and fnmatch.fnmatchcase(path, spec["path_match"]):
+            return _params(spec.get("mapping") or {})
+    return None
+
+
+def check(b: dict, live: dict, limit: int | None = None) -> dict:
+    """G-22 over one index: `b` the schema file's body, `live` the index's live `mappings` ({dynamic_templates,
+    properties}). -> {ok, problems, fields {path: type}, field_count, limit, templated, listed}. A problem: a live
+    field of a type its rule does not give or that no rule gives; a listed field missing live; an object node of the
+    file that is live of another kind (object, nested) or another `dynamic`; a listed field whose multi-fields differ;
+    a mapping parameter the file or a template sets (ignore_above, store, ...) that differs live; other templates;
+    more fields than `index.mapping.total_fields.limit` (D-162)."""
+    listed = leaves(b["mappings"]["properties"])
+    got = leaves((live or {}).get("properties") or {})
+    fnodes = node_map(b["mappings"]["properties"])
+    lnodes = node_map((live or {}).get("properties") or {})
+    problems = []
+    if not got:
+        problems.append("the live mapping has no fields")
+    if live and _norm(b["mappings"].get("dynamic", "true")) != _norm((live or {}).get("dynamic", "true")):
+        problems.append("root dynamic: %s live, %s in the schema file" % (live.get("dynamic", "true"),
+                                                                           b["mappings"].get("dynamic", "true")))
+    templated = 0
+    for path, typ in sorted(got.items()):
+        want = rule(path, b, listed)
+        if want is None:
+            problems.append("%s (%s): neither the schema file nor a template gives this field" % (path, typ))
+        elif want != typ:
+            problems.append("%s: %s, its rule gives %s" % (path, typ, want))
+        want_p = _params(fnodes[path]) if path in listed else _template_params(path, b)
+        for k, v in sorted((want_p or {}).items()):
+            if _norm(v) != _norm((lnodes.get(path) or {}).get(k)):
+                problems.append("%s: %s is %s live, %s in its rule" % (path, k, (lnodes.get(path) or {}).get(k), v))
+        if path not in listed:
+            templated += 1
+    for path in sorted(p for p in listed if p not in got):
+        problems.append("%s: listed in the schema file, missing from the live mapping" % path)
+    for path, node in sorted(fnodes.items()):
+        if _kind(node) == "leaf":
+            if path in lnodes and _norm(node.get("fields") or {}) != _norm(lnodes[path].get("fields") or {}):
+                problems.append("%s: multi-fields %s live, %s in the schema file" % (
+                    path, json.dumps(lnodes[path].get("fields") or {}), json.dumps(node.get("fields") or {})))
+            continue
+        ln = lnodes.get(path)
+        if ln is None:
+            problems.append("%s: object node of the schema file missing from the live mapping" % path)
+            continue
+        if _kind(ln) != _kind(node):
+            problems.append("%s: %s live, %s in the schema file" % (path, _kind(ln), _kind(node)))
+        if "dynamic" in node and _norm(node["dynamic"]) != _norm(ln.get("dynamic", "true")):
+            problems.append("%s: dynamic %s live, %s in the schema file" % (path, ln.get("dynamic", "true"),
+                                                                             node["dynamic"]))
+    want_t, live_t = templates(b), templates({"mappings": live or {}})
+    if want_t != live_t:
+        problems.append("dynamic templates differ from the schema file: %s" % json.dumps(live_t)[:300])
+    n = nodes((live or {}).get("properties") or {})
+    lim = int(limit or TOTAL_FIELDS_DEFAULT)
+    if n > lim:
+        problems.append("%d mapped fields, above index.mapping.total_fields.limit %d" % (n, lim))
+    return {"ok": not problems, "problems": problems, "fields": got, "field_count": n, "limit": lim,
+            "templated": templated, "listed_present": sum(1 for p in got if p in listed),
+            "listed_absent": sorted(p for p in listed if p not in got)}

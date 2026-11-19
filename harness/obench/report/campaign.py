@@ -58,7 +58,14 @@ def built_report_dir(path: str, build_dir: str | None) -> str:
 
 def run_summary(path: str, build_dir: str | None = None) -> dict:
     """One run's summary. A run folder without a built report gets one in <build_dir>/<run id>/ (a temporary
-    directory when build_dir is None), never inside the run folder."""
+    directory when build_dir is None), never inside the run folder. Outside a comparison context, the run's primary
+    comparison (model.run_context)."""
+    from .model import run_context
+    with run_context(path):
+        return _run_summary(path, build_dir)
+
+
+def _run_summary(path: str, build_dir: str | None = None) -> dict:
     import tempfile
     from .build import build
     from .model import RunModel, report_dir
@@ -733,16 +740,17 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                    secondary_paths: list | None = None, deviation: str | None = None,
                    rerender_rounds: bool = False, repeat_cache: dict | None = None,
                    repro_path: str | None = None, repro_post_path: str | None = None) -> str:
-    """The merged report of each comparison: OS-OPT / ClickHouse exporter schema in out_dir, and OS-OPT / ClickHouse
-    ClickStack schema in <out_dir>-clickstack beside it when the rounds have ClickStack units (system cs). The two
-    are built the same way from the same rounds and are never combined into one figure. Returns the exporter
-    report's path. repro_path, repro_post_path: the reproduction round's main and post-plan runs (P4), shown apart
+    """The merged report of each comparison: rounds of OS-OPT and ClickHouse (ClickStack) have one, in out_dir;
+    rounds recorded with both ClickHouse schemas keep two, OS-OPT / exporter in out_dir and OS-OPT / ClickStack in
+    <out_dir>-clickstack beside it, built the same way from the same rounds and never combined into one figure.
+    Returns the primary report's path. repro_path, repro_post_path: the reproduction round's main and post-plan runs (P4), shown apart
     and not scored; its kept queries bound the common query set (D-114)."""
-    from .model import ch_schema, report_dir
-    has_cs = any(os.path.isdir(p) and any(u.endswith("-cs") for u in os.listdir(p)) for p in run_paths)
+    from .model import ch_schema, comparisons, report_dir
+    has = {s: any(os.path.isdir(p) and any(u.endswith("-" + s) for u in os.listdir(p)) for p in run_paths)
+           for s in ("ch", "cs")}
     out = None
-    for s in ["ch"] + (["cs"] if has_cs else []):
-        with ch_schema(s):
+    for s, both in comparisons(has["ch"], has["cs"]):
+        with ch_schema(s, both):
             p = _build_campaign_one(run_paths, report_dir(out_dir), rehearsal, name, post_paths, val_paths,
                                     secondary_paths, deviation, rerender_rounds, repeat_cache, repro_path,
                                     repro_post_path)
@@ -959,8 +967,12 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
 
 
 def comparison_banner(out_dir: str) -> str:
-    """Which comparison this merged report is, and where the other one is (its directory beside this one)."""
+    """Which comparison this merged report is, and where the other one is (its directory beside this one); nothing
+    when the rounds have one comparison."""
     from ..systems import NAME as SYS_NAME
+    from .model import single
+    if single():
+        return ""
     cur = ch_system()
     other = "cs" if cur == "ch" else "ch"
     base = os.path.basename(out_dir.rstrip("/"))

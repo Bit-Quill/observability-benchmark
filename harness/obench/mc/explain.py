@@ -14,7 +14,8 @@ REQUEST = {
     "os": {"method": "POST", "path": "/_plugins/_ppl", "body": {"query": "<ppl text with literals bound>"},
            "auth": "SigV4 (stripped)", "note": "OpenSearch SQL variants go to POST /_plugins/_sql"},
     "ch": {"method": "POST", "path": "/?database=<load database>&default_format=JSONCompact",
-           "body": "<clickhouse_sql text with literals bound>", "auth": "HTTP Basic over TLS (stripped)"},
+           "body": "<clickhouse_sql text (the ClickStack text) with literals bound>",
+           "auth": "HTTP Basic over TLS (stripped)"},
 }
 RESPONSE_NOTE = ("Full response bodies are not captured by the harness. What exists per unit: the request records "
                  "(status, bytes, rows, latency) in requests.parquet and the answer-check result of TC-VAL-01.")
@@ -55,6 +56,13 @@ def queries(src: Path, plan_docs: list) -> dict:
                                                       "translation", "params", "level", "use_cases", "data",
                                                       "source", "covers")}
                 out[q["id"]].update({"file": "queries/catalog/" + Path(f).name})
+    # D-158: the ClickHouse text that runs is the ClickStack one (queries/catalog/clickstack.yaml); the catalog's
+    # clickhouse_sql is its source, kept beside it
+    ov = src / "queries" / "catalog" / "clickstack.yaml"
+    for ent in ((yaml.safe_load(open(ov)) or {}).get("texts") or []) if ov.exists() else []:
+        if ent.get("id") in out and ent.get("cs"):
+            q = out[ent["id"]]
+            q["clickhouse_source_sql"], q["clickhouse_sql"] = q.get("clickhouse_sql"), ent["cs"]
     for pd in plan_docs:
         for qid, q in (pd.get("extra_queries") or {}).items():
             out.setdefault(qid, dict(q, id=qid, file="plans/" + pd.get("_file", "")))

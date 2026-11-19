@@ -327,10 +327,10 @@ def _ch_table(sql):
 # difference in the data.
 SCHEMA_WHY = (
     '<h4>Why the schemas look different</h4>'
-    '<p class="note">OS-OPT and each ClickHouse schema hold the same rows: the row check after every load (G-03) '
-    'compares each system with the dataset. Each schema is used as published (the OS-OPT index bodies of the '
-    'reference definitions, the OpenTelemetry Collector exporter\'s tables, ClickStack\'s tables); the loaders place '
-    'every value where that schema keeps it.</p>')
+    '<p class="note">OS-OPT and ClickHouse hold the same rows: the row check after every load (G-03) compares each '
+    'system with the dataset. Each schema is used as published (the OS-OPT index bodies, ClickStack\'s tables; a run '
+    'recorded with the OpenTelemetry Collector exporter\'s tables shows those as well); the loaders place every '
+    'value where that schema keeps it.</p>')
 
 
 def _os_props(d):
@@ -356,7 +356,8 @@ def _os_props(d):
 
 _CHECK = {"rows": "rows", "trace_ids": "distinct trace ids", "ts_min_ms": "first timestamp (ms)",
           "ts_max_ms": "last timestamp (ms)", "duration_mod_p": "sum(duration mod p)", "logtype": "rows with logtype",
-          "http_status": "rows with http_status", "session_id": "rows with a session id",
+          "access_lines": "access lines (body prefix)",
+          "http_status": "rows with http_status",
           "user_id": "rows with a user id", "http_route": "rows with an HTTP route", "groups": "row count per group"}
 
 
@@ -426,17 +427,20 @@ def identity_html(rows, merged=False) -> str:
             + IDENTITY_NOTE + table(head + ["data", "check", "expected", "CH", "OS-OPT", ""], rows) + q)
 
 
-def schema_html(repo_root, lock) -> str:
+def schema_html(repo_root, lock, run_path=None) -> str:
     """The target schemas side by side (report.targetmap): every OS-OPT field beside the ClickHouse column or map key
-    of the current comparison's schema, then the ClickHouse columns no OS-OPT field corresponds to."""
+    of the current comparison's schema, then the ClickHouse columns no OS-OPT field corresponds to. With a run, the
+    OS-OPT fields are the ones its load's mapping check (G-22) recorded; else the listed fields and the dynamic
+    templates of the schema files."""
     from . import targetmap
     from .model import ch_system
     from ..systems import NAME as SYS_NAME
     cs = ch_system()
     out = [SCHEMA_WHY, targetmap.DIFFERENCES]
+    rec = targetmap.recorded_fields(run_path) if run_path else {}
     for sig, idx in (("logs", "obench-logs"), ("spans", "obench-spans")):
         try:
-            rows = targetmap.pairs(sig, cs)
+            rows = targetmap.pairs(sig, cs, rec.get(sig))
         except Exception as e:  # noqa: BLE001  shown instead of the table
             out.append('<p class="note">%s: %s</p>' % (escape(sig), escape(str(e)[:200])))
             continue

@@ -2,7 +2,9 @@
 """TC-ING-01 bulk ingest (and load prerequisites) with the G-03 row check; TC-STO-01 storage.
 
 Systems: os (OS-OPT), ch and cs (the exporter and the ClickStack schema on the same ClickHouse nodes, each loaded
-from the Parquet files with a load of its own and checked on its own).
+from the Parquet files with a load of its own and checked on its own). An OS-OPT load starts only after the pre-load
+check (loaders.os_bulk.preload_check) and ends with G-21 (segment merges) and G-22 (the live mapping against its
+schema file, obench.osmapping) on each loaded index.
 
 Per target, two times from the last acknowledged write of the load:
   time to queryable  the first moment the engine's row count equals the manifest. OS-OPT is polled before the
@@ -316,6 +318,8 @@ DEFAULT_SCORED = ["logs", "spans"]
 
 
 MERGE_CHECK = "merge-check.json"
+MAPPING_CHECK = "mapping-check.json"
+PRELOAD_CHECK = "preload-check.json"
 
 
 def merge_record(env: dict, indices: list, check=None) -> dict:
@@ -326,6 +330,17 @@ def merge_record(env: dict, indices: list, check=None) -> dict:
         return (check or merge_check)(env, indices)
     except Exception as e:  # noqa: BLE001
         return {"gate": "G-21", "status": "fail", "detail": "merge stats: %s: %s" % (type(e).__name__, str(e)[:300]),
+                "indices": {}}
+
+
+def mapping_record(env: dict, indices: dict, check=None) -> dict:
+    """G-22 record of an OS-OPT load: the live mapping of every loaded index ({target: index}) against its schema
+    file's rules (loaders.os_bulk.mapping_check); a reading that fails is a failed gate, recorded with its reason."""
+    from ..loaders.os_bulk import mapping_check
+    try:
+        return (check or mapping_check)(env, indices)
+    except Exception as e:  # noqa: BLE001
+        return {"gate": "G-22", "status": "fail", "detail": "mapping: %s: %s" % (type(e).__name__, str(e)[:300]),
                 "indices": {}}
 
 
@@ -378,6 +393,15 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
     else:
         dropped = []
     ls = env.get("loader") or {}
+    if ctx.system == "os" and env.get("kind") != "fake":
+        # an attribute key the index layout cannot hold stops the load before anything is sent
+        from ..loaders.os_bulk import preload_check
+        try:
+            pre = preload_check(ds, [SIGNAL[t] for t in targets])
+        except RuntimeError as e:
+            write_json(os.path.join(ctx.ad, PRELOAD_CHECK), {"ok": False, "error": str(e)})
+            raise
+        write_json(os.path.join(ctx.ad, PRELOAD_CHECK), pre)
     if getattr(ctx, "live", None) is not None:
         from ..context import files_for as _ff
         from ..loaders.multi import rows_by_file
@@ -430,6 +454,7 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
     if ctx.system == "os" and env.get("kind") != "fake":
         capture_os_indices(env, [_os_index(env, t) for t in targets], ctx.ad)
         write_json(os.path.join(ctx.ad, MERGE_CHECK), merge_record(env, [_os_index(env, t) for t in targets]))
+        write_json(os.path.join(ctx.ad, MAPPING_CHECK), mapping_record(env, {t: _os_index(env, t) for t in targets}))
     if ctx.system in ("ch", "cs") and env.get("kind") != "fake":
         capture_ch_tables(env, ctx.ad, tier)
     for g in groups:

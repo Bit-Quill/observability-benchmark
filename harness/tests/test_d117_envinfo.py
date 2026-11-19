@@ -97,7 +97,7 @@ def test_schema_explains_why_the_schemas_differ_and_maps_every_field():
     from obench.report import envinfo
     h = envinfo.schema_html(REPO_ROOT, {})
     assert "Why the schemas look different" in h and "G-03" in h
-    assert "one typed field per attribute key" in h and "Map" in h
+    assert "dynamic templates map every key" in h and "Map" in h and "span_attributes.http@route" in h
     assert "obench-qlogs" not in h and "RowId" not in h
 
 
@@ -109,10 +109,10 @@ def _checks(run, system, vals, equal=True):
 # row check readings (obench.rowcheck): group counts and totals of each signal
 V = {"logs": {"groups": {"cart|2026-01-07|17": 6, "ad|2026-01-07|9": 4},
               "totals": {"rows": 10, "trace_ids": 4, "ts_min_ms": 1, "ts_max_ms": 9, "logtype": 2, "http_status": 2,
-                         "session_id": 0, "user_id": 0}},
+                         "user_id": 0}},
      "spans": {"groups": {"cart|2026-01-07|Ok": 8},
                "totals": {"rows": 8, "trace_ids": 3, "ts_min_ms": 1, "ts_max_ms": 9, "duration_mod_p": 123,
-                          "session_id": 1, "http_route": 2}}}
+                          "http_route": 2}}}
 
 
 def test_identity_side_by_side_shows_both_systems_and_the_dataset(tmp_path):
@@ -120,17 +120,17 @@ def test_identity_side_by_side_shows_both_systems_and_the_dataset(tmp_path):
     _checks(r, "ch", V)
     _checks(r, "os", V)
     rows = envinfo.identity_rows(r)
-    assert len(rows) == 17 and all("match" in x[-1] and "mismatch" not in x[-1] for x in rows)
+    assert len(rows) == 15 and all("match" in x[-1] and "mismatch" not in x[-1] for x in rows)
     logs_rows = [x for x in rows if x[0] == "logs" and x[1] == "rows"][0]
     assert logs_rows[2:5] == ["10", "10", "10"]
     h = envinfo.identity_html(rows)
-    assert "All 17 values match" in h
+    assert "All 15 values match" in h
     # a value that differs is marked, and the headline says so
     bad = {"logs": {"groups": V["logs"]["groups"], "totals": dict(V["logs"]["totals"], rows=9)}, "spans": V["spans"]}
     _checks(r, "os", bad, equal=False)
     rows = envinfo.identity_rows(r)
     assert sum("mismatch" in x[-1] for x in rows) == 1       # the OS-OPT logs row count
-    assert "1 of 17 values differ" in envinfo.identity_html(rows)
+    assert "1 of 15 values differ" in envinfo.identity_html(rows)
     from obench.report import schemas
     assert "Same rows on both systems" in schemas.run_section(r, REPO_ROOT)
 

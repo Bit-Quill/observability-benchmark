@@ -28,11 +28,19 @@ def test_shared_units_come_from_the_planned_steps():
     assert shared_units({}) == set()
 
 
+def archived_plan(d) -> str:
+    """The quick plan with both ClickHouse schemas, as runs recorded before D-158 ran it."""
+    p = os.path.join(str(d), "quick-ch-cs.yaml")
+    with open(p, "w") as f:
+        f.write("schema: obench-plan/1\nextends: %s\nname: quick-ch-cs\nsystems: [os, ch, cs]\n" % QUICK)
+    return p
+
+
 @pytest.fixture(scope="module")
 def run_cs(tmp_path_factory):
     os.environ["OBENCH_BOOT"] = "200"
     root = tmp_path_factory.mktemp("d148")
-    assert cli.main(["run", "--plan", QUICK, "--tier", "XS", "--round-index", "1", "--only",
+    assert cli.main(["run", "--plan", archived_plan(root), "--tier", "XS", "--round-index", "1", "--only",
                      "TC-ING-01,TC-SER-01", "--env", "fake", "--runs", str(root), "--run-id", "b"]) == 0
     return root / "b"
 
