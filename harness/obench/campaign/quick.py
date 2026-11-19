@@ -125,7 +125,7 @@ def partitions(plan, tiers: list, groups: int, qualify_once: bool = False) -> li
 def target_names(tier: str) -> dict:
     t = tier.lower()
     return {"load": "q-" + t, "os_logs": "obench-logs-q-" + t, "os_spans": "obench-spans-q-" + t,
-            "os_qlogs": "obench-qlogs-q-" + t, "clickhouse_database": "obench_q_" + t}
+            "clickhouse_database": "obench_q_" + t}
 
 
 # ------------------------------------------------------------------ the job

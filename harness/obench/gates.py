@@ -20,11 +20,11 @@ OPEN_LOOP = {"sweep", "under_ingest", "dashboard", "alerts", "isolation", "soak"
 SERIAL = {"serial", "aa", "first_run", "cold", "window", "scaling"}
 RESTARTS = {"cold"}
 G08_TOL_S = 5.0
-TITLES = {"G-01": "Versions as pinned", "G-02": "Answers", "G-03": "Row identity", "G-04": "Cluster health",
+TITLES = {"G-01": "Versions as pinned", "G-02": "Answers", "G-03": "Row check", "G-04": "Cluster health",
           "G-05": "Host parity (CH)", "G-06": "Client not saturated", "G-07": "Errors", "G-08": "No restart",
           "G-09": "Raw data archived", "G-10": "Telemetry present", "G-11": "GA only (CH)",
           "G-12": "Raw data outside git", "G-13": "Result size", "G-14": "OS-OPT settings",
-          "G-15": "Template re-test", "G-16": "Cold state", "G-17": "Data invariants", "G-18": "qlogs source",
+          "G-15": "Template re-test", "G-16": "Cold state", "G-17": "Data invariants",
           "G-19": "Text index used (CH)", "G-20": "Empty answers"}
 
 
@@ -110,7 +110,7 @@ def g03(ad, man, run):
     if doc is None:
         return g("G-03", "fail", "load-check.json missing")
     bad = [t for t, c in (doc.get("targets") or {}).items() if not c.get("equal")]
-    return g("G-03", "fail" if bad else "pass", ("identity differs: " + ", ".join(bad)) if bad else "", ev)
+    return g("G-03", "fail" if bad else "pass", ("row check differs: " + ", ".join(bad)) if bad else "", ev)
 
 
 def _requests(ad, columns=None):
@@ -502,7 +502,7 @@ EVALUATORS = [
     ("G-01", g01), ("G-02", g02), ("G-03", g03), ("G-04", g04), ("G-05", g05), ("G-06", g06), ("G-07", g07),
     ("G-08", g08), ("G-09", g09), ("G-10", g10), ("G-11", compat_gate("G-11", "g11.json")), ("G-12", g12),
     ("G-13", g13), ("G-14", g14), ("G-15", compat_gate("G-15", "template-retest.json")),
-    ("G-16", compat_gate("G-16", "g16-cold.json")), ("G-17", g17), ("G-18", compat_gate("G-18", "g18.json")),
+    ("G-16", compat_gate("G-16", "g16-cold.json")), ("G-17", g17),
     ("G-19", lambda ad, man, run: _hook_gate("G-19", ad, "compat/g19-text-index.json")),   # D-88, written by textidx
     ("G-20", g20),
 ]

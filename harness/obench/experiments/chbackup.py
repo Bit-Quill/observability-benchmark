@@ -40,7 +40,8 @@ def _parts(h, host, db):
 def run(env: dict, out: Path, *, data_dir: str, s3_base: str, log=print) -> dict:
     from ..backends.chhttp import ChHttp
     from ..env import names
-    from ..loaders import ChLoader, check_identity
+    from ..loaders import ChLoader
+    from ..rowcheck import check_systems
     h = ChHttp(env)
     db = names(env)["ch_database"]
     man = json.loads(Path(data_dir, "manifest.json").read_text())
@@ -54,9 +55,8 @@ def run(env: dict, out: Path, *, data_dir: str, s3_base: str, log=print) -> dict
     ch = ChLoader()
 
     def ident(tag):
-        rs = [ch.identity(env, "logs"), ch.identity(env, "spans")]
-        g = check_identity(man, rs)
-        res["steps"][f"identity_{tag}"] = {"pass": g["pass"], "results": rs, "checks": g["checks"]}
+        g = check_systems(env, data_dir, man, [("ch", ch, "logs"), ("ch", ch, "spans")])
+        res["steps"][f"identity_{tag}"] = {"pass": g["pass"], "results": g["results"], "checks": g["checks"]}
         return g["pass"]
     ident("before")
     res["parts_before"] = {host: _parts(h, host, db) for host in h.hosts}

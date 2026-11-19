@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The ClickStack DDL (D-124): read from schemas/clickhouse/clickstack/*.sql (the source file byte for byte below a
-header), the only substitutions obench makes, and a normalized comparison of each created table's SHOW CREATE TABLE
-with the substituted source, so a reader sees that nothing else changed.
+"""The ClickStack DDL: read from schemas/clickhouse/clickstack/*.sql (the source file byte for byte below a header),
+the only substitutions obench makes, and a normalized comparison of each created table's SHOW CREATE TABLE with the
+substituted source, so a reader sees that nothing else changed.
 
 Substitutions (each one is listed in the report):
   ${DATABASE}.otel_logs / ${DATABASE}.otel_traces -> <db>.otel_logs_local / <db>.otel_traces_local: one MergeTree
       table per node, as every obench ClickHouse table (a Distributed table of the source name sits over them);
   ${LOGS_TTL} / ${TRACES_TTL} -> INTERVAL 3650 DAY: ClickStack's migrate tool fills them from a duration (default
       720h = toIntervalDay(30)); the generated rows are dated 2026-01-01..08, so the default TTL would drop every
-      part at its first merge. G-03c shows that no row expired.
+      part at its first merge. The row check after the load (G-03) shows that no row expired.
 The goose migration marker (`-- +goose Up`, a comment line) is not sent; nothing else of the text changes.
 """
 from __future__ import annotations
@@ -22,11 +22,10 @@ SRC_DIR = REPO_ROOT + "/schemas/clickhouse/clickstack"
 HEADER_END = "-- END OF HEADER\n"
 TTL_VALUE = "INTERVAL 3650 DAY"
 REPO_URL = "https://github.com/hyperdxio/hyperdx"
-# signal -> ClickStack table, repo file, TTL placeholder, the obench table it is copied from
-TABLES = {"logs": {"table": "otel_logs", "file": "otel_logs.sql", "ttl": "LOGS_TTL", "obench": "otel_logs"},
-          "spans": {"table": "otel_traces", "file": "otel_traces.sql", "ttl": "TRACES_TTL", "obench": "otel_spans"}}
-# D-124: the Distributed table over the per-node tables never receives inserts (the copy writes each node's own
-# table, so every row stays on the shard the round's load put it on); its key follows D-16 without RowId
+# signal -> ClickStack table, repo file, TTL placeholder
+TABLES = {"logs": {"table": "otel_logs", "file": "otel_logs.sql", "ttl": "LOGS_TTL"},
+          "spans": {"table": "otel_traces", "file": "otel_traces.sql", "ttl": "TRACES_TTL"}}
+# the Distributed key of both ClickHouse schemas (obench.chschema): a trace on one node, logs without one at random
 SHARD_KEY = "if(TraceId = '', rand(), cityHash64(TraceId))"
 
 
@@ -35,11 +34,6 @@ def cs_database(db: str) -> str:
     if not re.fullmatch(r"[a-z0-9_]+", db or ""):
         raise ValueError("bad database name %r" % db)
     return db + "_cs"
-
-
-def is_ours(db: str) -> bool:
-    """Only databases this addendum creates may be dropped by it: <load db>_cs and the scratch <load db>_csdev."""
-    return bool(re.fullmatch(r"obench_[a-z0-9_]+_cs(dev)?", db or ""))
 
 
 def _read(signal: str) -> str:
@@ -77,7 +71,7 @@ def substitutions(db: str, signal: str) -> list:
                        "%s.%s sits over them" % (db, t["table"])},
             {"from": "${%s}" % t["ttl"], "to": TTL_VALUE,
              "reason": "the generated rows are dated 2026-01-01..08; ClickStack's default (720h, toIntervalDay(30)) "
-                       "would drop every part at its first merge. G-03c shows no row expired"}]
+                       "would drop every part at its first merge. The row check after the load shows no row expired"}]
 
 
 def local_ddl(db: str, signal: str) -> str:

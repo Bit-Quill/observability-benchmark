@@ -12,9 +12,9 @@ from dataclasses import dataclass, field
 import yaml
 
 from .catalog import TEXT_KEYS, Catalog, Query
+from .systems import SYSTEMS
 
 PHASES = ("qualify", "compat", "pre_load", "load", "validate", "measure")
-SYSTEMS = ("os", "ch")
 
 
 class PlanError(ValueError):
@@ -163,7 +163,7 @@ def load(path: str, catalog: Catalog, executors: set | None = None) -> Plan:
         params = dict(defaults.get(typ) or {})
         params.update(t.get("params") or {})
         try:
-            qs = catalog.resolve(t.get("queries"), qsets, timed=typ not in ("validate", "capability", "cs_validate"))
+            qs = catalog.resolve(t.get("queries"), qsets, timed=typ not in ("validate", "capability"))
         except KeyError as e:
             raise PlanError("%s: %s" % (tid, e)) from None
         tests.append(TestSpec(id=tid, type=typ, phase=phase, systems=tsys, rounds=_rounds(t.get("rounds"), n),

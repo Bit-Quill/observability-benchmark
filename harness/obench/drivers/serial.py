@@ -15,34 +15,17 @@ from .ingest import DEFAULT_TARGETS, load_targets
 MEM = re.compile(r"memory|breaker|circuit|heap|OOM|MEMORY_LIMIT", re.I)
 
 
-def _target_rctx(ctx):
-    """Render context of a serial unit; `os_qlogs_target: qlogs_tpl` (TC-SER-05, D-100) points suite Q at the
-    template-layout index of the load."""
-    rc = ctx.rctx()
-    t = ctx.params.get("os_qlogs_target")
-    if t:
-        key = "os_" + str(t)
-        if key not in rc.targets:
-            raise KeyError("render targets have no %s" % key)
-        rc.targets = dict(rc.targets, os_qlogs=rc.targets[key])
-    return rc
-
-
 def run_serial(ctx) -> dict:
-    """TC-SER-01, and TC-SER-04/05 (D-94, D-100): a serial pass with its own unique texts; `ch_settings` are sent with
-    every ClickHouse query of the unit (TC-SER-04: use_query_condition_cache = 0); `os_qlogs_target` picks the
-    OS-OPT suite Q index (TC-SER-05: qlogs_tpl)."""
+    """TC-SER-01, and TC-SER-04 (D-94): a serial pass with its own unique texts; `ch_settings` are sent with every
+    ClickHouse query of the unit (both ClickHouse schemas; TC-SER-04: use_query_condition_cache = 0)."""
     p = ctx.params
     env = ctx.env
     if p.get("ch_settings"):
         env = dict(env, ch_query_settings={**(env.get("ch_query_settings") or {}), **p["ch_settings"]})
     be = ctx.backend(env=env) if env is not ctx.env else ctx.backend()
-    out = {"status": "ok", "queries": serial_pass(ctx, be, ctx.step.queries, p, rc=_target_rctx(ctx),
-                                                  block=ublock(ctx))}
+    out = {"status": "ok", "queries": serial_pass(ctx, be, ctx.step.queries, p, rc=ctx.rctx(), block=ublock(ctx))}
     if p.get("ch_settings"):
         out["ch_settings"] = dict(p["ch_settings"])
-    if p.get("os_qlogs_target"):
-        out["os_qlogs_target"] = p["os_qlogs_target"]
     return out
 
 
@@ -209,9 +192,10 @@ def run_scaling(ctx) -> dict:
     env["_targets_key"] = suffix
     ld = load_targets(ctx, tier, DEFAULT_TARGETS[ctx.system], env=env)
     loader = ld.pop("loader")
-    if ctx.system == "ch":      # G-19 (D-88) on this unit's own targets, now that they exist
+    if ctx.system in ("ch", "cs"):      # G-19 (D-88) on this unit's own targets, now that they exist
         from .. import textidx
-        textidx.require(env, ctx.plan, ctx.cat, ctx.step, ctx.round, ctx.ad, suffix=suffix, tier=tier)
+        textidx.require(env, ctx.plan, ctx.cat, ctx.step, ctx.round, ctx.ad, suffix=suffix, tier=tier,
+                        system=ctx.system)
     be = ctx.backend(env=env)
     rc = ctx.rctx(suffix=suffix, tier=tier)
     q = serial_pass(ctx, be, ctx.step.queries, p, rc=rc, step="tier-" + tier, block=ublock(ctx))

@@ -8,7 +8,7 @@ modules by convention, imported lazily so the core runs without their dependenci
 |---|---|---|
 | Backend os/ppl | obench.backends.ppl | make(env, system, lang) |
 | Backend os/sql | obench.backends.osql | make(env, system, lang) |
-| Backend ch/chsql | obench.backends.chhttp | make(env, system, lang) |
+| Backend ch/chsql, cs/chsql | obench.backends.chhttp | make(env, system, lang) (cs: the ClickStack database) |
 | Loader | obench.loaders | make_loader(env, system) |
 | Telemetry | obench.telemetry | make_telemetry(env, system) |
 | Cold cycler | obench.cold | make_cycler(env) |
@@ -23,9 +23,9 @@ import importlib
 from .base import Backend, ColdCycler, Loader, Result, Telemetry  # noqa: F401
 
 _BACKENDS = {("os", "ppl"): "obench.backends.ppl", ("os", "sql"): "obench.backends.osql",
-             ("ch", "chsql"): "obench.backends.chhttp"}
+             ("ch", "chsql"): "obench.backends.chhttp", ("cs", "chsql"): "obench.backends.chhttp"}
 
-LANG_OF = {"os": "ppl", "ch": "chsql"}  # scored language per system
+LANG_OF = {"os": "ppl", "ch": "chsql", "cs": "chsql"}  # scored language per system
 
 
 def _fake(env):

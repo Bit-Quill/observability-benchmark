@@ -254,4 +254,10 @@ class ChBackend:
 
 
 def make(env: dict, system: str, lang: str) -> ChBackend:
+    """system ch: the exporter schema's database; cs: the ClickStack schema's (obench.chschema)."""
+    if system == "cs":
+        from ..env import names
+        b = ChBackend(env, database=names(env)["cs_database"])
+        b.system = "cs"
+        return b
     return ChBackend(env)

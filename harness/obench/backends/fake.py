@@ -257,7 +257,9 @@ class FakeBackend:
         ch = math.exp(r.uniform(math.log(lo), math.log(hi)))
         os_ = ch * math.exp(r.gauss(0.0, 0.7))
         scale = float((self.cfg.get("latency_scale") or {}).get(self.system, 1.0))
-        return (os_ if self.system == "os" else ch) * scale
+        # cs (the ClickStack schema on the same ClickHouse nodes) reads maps where the exporter schema reads the same
+        # maps or materialized columns: a little slower in the model, so the two comparisons differ
+        return (os_ if self.system == "os" else ch * (1.15 if self.system == "cs" else 1.0)) * scale
 
     def _latency_ms(self, qid, purpose, i):
         r = _rng("lat", self.system, qid, purpose, i, self._n)
@@ -382,9 +384,10 @@ def make(env, system, lang):
 
 # ----------------------------------------------------------------------------------------------------------------
 # loaders, telemetry, cold, qualification, storage, streams
-SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
-RATE = {"os": 150_000.0, "ch": 1_000_000.0}
-BYTES_PER_ROW = {"os": {"logs": 55.0, "qlogs": 60.0, "qlogs_tpl": 50.0, "spans": 48.0}, "ch": {"logs": 30.0, "qlogs": 30.0, "spans": 26.0}}
+SIGNAL = {"logs": "logs", "spans": "spans"}
+RATE = {"os": 150_000.0, "ch": 1_000_000.0, "cs": 900_000.0}
+BYTES_PER_ROW = {"os": {"logs": 55.0, "spans": 48.0}, "ch": {"logs": 30.0, "spans": 26.0},
+                 "cs": {"logs": 33.0, "spans": 28.0}}
 
 
 class FakeLoader:
@@ -406,13 +409,13 @@ class FakeLoader:
                 "time_to_settled_s": secs + (20.0 if self.system == "os" else 8.0), "files": len(files),
                 "synthetic": True}
 
-    def identity(self, env, target):
-        sig = SIGNAL[target]
-        man = env.get("_dataset_manifest") or {}
-        c = dict((man.get("checksums") or {}).get(sig) or {})
+    def row_check(self, env, target, expected: dict) -> dict:
+        """The row check reading of a synthetic load: the expected values (fake `identity_fail` takes one row away)."""
+        import copy
+        got = copy.deepcopy(expected)
         if "%s@%s" % (target, self.system) in ((env.get("fake") or {}).get("identity_fail") or []):
-            c["count"] = c.get("count", 0) - 1
-        return {"target": target, "signal": sig, **c}
+            got["totals"]["rows"] = int(got["totals"].get("rows", 0)) - 1
+        return got
 
 
 class FakeTelemetry:
