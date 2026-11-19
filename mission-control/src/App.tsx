@@ -13,7 +13,7 @@ import { columns, Matrix } from "./views/Matrix";
 import { defaultRep, ReportView, RepSel } from "./views/Report";
 import { AuditView, CommandStates, ControlButtons, LeaseButton, useControls } from "./views/Controls";
 import { QuickNotes } from "./views/QuickNotes";
-import { campaignLabel, controlsOff, orderCampaigns, stripCounts } from "./campaigns";
+import { campaignLabel, controlsOff, orderCampaigns, roundLabel, stripCounts } from "./campaigns";
 
 applyDensity(Density.Compact);
 
@@ -43,6 +43,23 @@ function Picker({ index, cid }: { index: Doc | null; cid: string | null }) {
   );
 }
 
+// The campaign's merged report (all rounds), its concise view and its round reports, as one labelled group.
+function Reports({ c }: { c: Doc }) {
+  const m: Doc | null = c.merged_report || null;
+  if (!m?.html) return <span className="k" title="built by the engine when every round of the campaign has finished">reports: merged report not built yet</span>;
+  const title = (c.merged_reports || []).map((x: Doc) => `${x.dir}: built ${utc(x.built)}${x.notes?.length ? `, notes ${x.notes.join(" ")}` : ""}`).join("\n");
+  const ext = { target: "_blank", rel: "noreferrer" };
+  return (
+    <span className="reps" title={title}>
+      <span className="k">reports</span>
+      <a className="main" href={m.html} {...ext}>Full report</a>
+      {m.concise && <a href={m.concise} {...ext}>Concise</a>}
+      {((m.rounds || []) as string[]).map((r) => <a key={r} href={r} {...ext}>Round {roundLabel(r)}</a>)}
+      <span className="k opt">{m.dir}</span>
+    </span>
+  );
+}
+
 function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; index: Doc | null; cid: string | null; running: string }) {
   const row: Doc | undefined = (index?.campaigns || []).find((x: Doc) => x.id === cid);
   const many = (index?.campaigns || []).length > 1;
@@ -67,6 +84,8 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
       {row?.status === "ended" && <span className="warn" title="the deployment was torn down; the documents and reports are kept as they were at its end">ended {van(row.ended_at)}, data frozen</span>}
       {row?.stale && row.status !== "ended" && <span className="warn" title="its publisher has not written the campaign list for 15 minutes">no update since {van(row.generated)}</span>}
       {running && <span><span className="k">quick</span><b>{running}</b></span>}
+      <Reports c={c} />
+      {/* the report links come second so they never wrap out of sight; the strip wraps instead of clipping */}
       <Popover triggerType="text" size="large" header="Overall progress" content={<div className="mono">
         {"progress = sum(estimate_h x fraction done) / sum(estimate_h)\nfraction done = units done / units (running), 1 (done), 0 (not started)\n\n"}
         {w.map((x) => `${x.id.padEnd(10)} ${String(x.w).padStart(4)} h  ${(100 * x.p).toFixed(0).padStart(3)}%  share ${(100 * x.w / tw).toFixed(1)}%`).join("\n")}</div>}>
@@ -80,12 +99,6 @@ function Strip({ c, now, index, cid, running }: { c: Doc | null; now: number; in
       <span className="opt"><span className="k" title="running and recovering jobs (a recovering job reruns failed units on its loaded data)">in progress</span><b>{counts.in_progress || 0}</b>{counts.recovering ? <span className="k"> ({counts.recovering} recovering)</span> : null} <span className="k">halted</span><b className={counts.halted ? "bad" : ""}>{counts.halted || 0}</b> <span className="k">done</span><b>{counts.done || 0}</b> <span className="k">pending</span><b>{counts.pending || 0}</b> <span className="k">held</span><b>{counts.held || 0}</b>
         <span className="k" title="failed or invalid units of the current attempts; History / superseded is not counted"> failed units</span><b className={c.failed_current ? "bad" : ""}>{c.failed_current ?? 0}</b></span>
       <span className="opt" title={`${c.spend_basis || "deployed hours x on-demand list price (instances, domain nodes, controller)"}\n${(c.stacks || []).map((s: Doc) => `${s.run}: ${num(s.up_h, 1)} h counted from ${s.counted_from || "-"}, $${num(s.spend_usd, 0)}`).join("\n")}`}><span className="k">spend</span><b>${num(c.spend_usd, 0)}</b> <span className="k">now</span>${num(rate, 2)}/h</span>
-      {c.merged_report?.html && (
-        <span title={(c.merged_reports || []).map((m: Doc) => `${m.dir}: built ${utc(m.built)}${m.notes?.length ? `, notes ${m.notes.join(" ")}` : ""}`).join("\n")}>
-          <a href={c.merged_report.html} target="_blank" rel="noreferrer">Merged report</a>
-          <span className="k opt"> {c.merged_report.dir}</span>
-        </span>
-      )}
       <span className={"opt " + (age > 600_000 || eage > 600_000 ? "warn" : "")} title={`publisher ${utc(gen)}; engine ${utc(eng)}`}>
         <span className="k">updated</span>{gen ? ago(age) : "never"}{eage > 600_000 ? " (engine status stale)" : ""}</span>
       {c.truth ? (
@@ -221,6 +234,7 @@ function Health({ c }: { c: Doc | null }) {
 
 // Merged per-tier reports and the run selector (current run, then previous runs newest first) of partitioned jobs.
 function Runs({ c, runSel, setRunSel, onReport }: { c: Doc | null; runSel: number; setRunSel: (n: number) => void; onReport: (run: string | null) => void }) {
+  const [pick, setPick] = useState("");
   const j: Doc | undefined = (c?.jobs || []).find((x: Doc) => x.parts?.length || x.previous_runs?.length);
   if (!j) return null;
   const prev: Doc[] = j.previous_runs || [];
@@ -228,14 +242,23 @@ function Runs({ c, runSel, setRunSel, onReport }: { c: Doc | null; runSel: numbe
   const runId = (started: string | null | undefined) => (started ? "run-" + started.replace(/[-:]/g, "").slice(0, 15) : null);
   const selStarted = runSel > 0 ? prev[runSel - 1]?.started : j.run_started;
   const has = (c?.report_runs || []).some((r: Doc) => r.run === runId(selStarted));
+  // every published run report of the campaign (every round and addendum job), not only this job's
+  const all: Doc[] = c?.report_runs || [];
+  const runLabel = (r: Doc) => `${r.job}${r.round != null ? `, round ${r.round}` : ""}${r.kind === "addendum" ? " (addendum)" : ""}${r.stack ? ` on ${r.stack}` : ""}, ${van(r.started)}${r.ended ? "" : " (running)"}`;
   return (
     <div className="runsel">
       <span className="k">run</span>
       <select value={runSel} onChange={(e) => setRunSel(Number(e.target.value))}>
-        <option value={0}>current ({j.phase}{j.run_started ? ", started " + van(j.run_started) : ""})</option>
-        {prev.map((r, i) => <option key={i} value={i + 1}>previous, ended {van(r.ended)}</option>)}
+        <option value={0}>{j.id}: current ({j.phase}{j.run_started ? ", started " + van(j.run_started) : ""})</option>
+        {prev.map((r, i) => <option key={i} value={i + 1}>{j.id}: previous, ended {van(r.ended)}</option>)}
       </select>
-      {has ? <a href="#" onClick={(e) => { e.preventDefault(); onReport(runId(selStarted)); }}>Report</a>
+      {all.length > 1 ? <>
+        <span className="k">run report</span>
+        <select value={pick || all[0].run} onChange={(e) => setPick(e.target.value)} title="the report of one job's run; the campaign's merged report is under reports at the top">
+          {all.map((r) => <option key={r.run} value={r.run}>{runLabel(r)}</option>)}
+        </select>
+        <a href="#" onClick={(e) => { e.preventDefault(); onReport(pick || all[0].run); }}>Open</a>
+      </> : has ? <a href="#" onClick={(e) => { e.preventDefault(); onReport(runId(selStarted)); }}>Report</a>
         : <span className="k" title="the full report is published when the run's groups have archived it">report not yet published</span>}
       {reps.length > 0 && <span className="k" title="test counts of the run's tiers">{reps.map(([tier, r]: [string, any]) => `${tier}: ${Object.entries(r.counts || {}).map(([k, v]) => `${v} ${k}`).join(", ")}`).join("; ")}</span>}
       <QuickNotes j={j} />
