@@ -2,7 +2,7 @@
 // npm test: node --experimental-strip-types --test (no dependencies)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { campaignLabel, controlsOff, orderCampaigns, stripCounts, stripKind } from "./campaigns.ts";
+import { campaignLabel, controlsOff, orderCampaigns, roundLabel, stripCounts, stripKind } from "./campaigns.ts";
 
 const rows = [
   { id: "d2-smoke-v1", campaign: "smoke-v1", deployment: "d2", status: "ended", started_at: "2026-10-30T00:00:00Z", ended_at: "2026-11-01T00:00:00Z" },
@@ -47,4 +47,9 @@ test("a job whose units are rerun counts as in progress (recovering) in the stri
   assert.equal(c.in_progress, 4);
   assert.equal(c.recovering, 3);
   assert.equal(c.halted, 1);
+});
+
+test("roundLabel: the round of a published round report link", () => {
+  assert.equal(roundLabel("reports/c1/merged-p0-xs-v2--round-r1.html"), "r1");
+  assert.equal(roundLabel("reports/c1/other.html"), "other.html");
 });

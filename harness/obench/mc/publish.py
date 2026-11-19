@@ -35,6 +35,7 @@ import argparse
 import datetime as dt
 import glob
 import hashlib
+import html
 import json
 import os
 import re
@@ -1165,13 +1166,39 @@ class Publisher:
             self.put_report_file(base + name, body, ct)
         return bool(bodies)
 
-    def group_index(self, run, tier, groups):
+    def group_index(self, run, tier, groups, job=None, merged=None):
+        """The index of a run with no merged per-tier report of its own: which job and round the run belongs to, the
+        campaign's merged report when one is built (a round campaign merges across its rounds, not per run), and the
+        report of each test group. The quick-run wording ("not available for this tier") is kept for quick runs."""
+        job, esc = job or {}, html.escape
+        up = "../../../"     # reports/<run>/<tier>/index.html -> the dashboard root, where merged report paths start
+        who = ""
+        if job.get("id"):
+            who = "<p>Job <b>%s</b>%s%s%s.</p>" % (
+                esc(str(job["id"])), " (%s)" % esc(str(job["kind"])) if job.get("kind") else "",
+                ", round %s" % esc(str(job["round"])) if job.get("round") is not None else "",
+                ", stack %s" % esc(str(job["stack"])) if job.get("stack") else "")
+        m = merged or {}
+        if m.get("html"):
+            links = ['<a href="%s%s" target="_blank" rel="noreferrer"><b>Full report</b></a>' % (up, esc(m["html"]))]
+            if m.get("concise"):
+                links.append('<a href="%s%s" target="_blank" rel="noreferrer">Concise</a>' % (up, esc(m["concise"])))
+            for r in m.get("rounds") or []:
+                lab = re.search(r"--round-([A-Za-z0-9._-]+)\.html$", r)
+                links.append('<a href="%s%s" target="_blank" rel="noreferrer">Round %s</a>' % (
+                    up, esc(r), esc(lab.group(1) if lab else r.rsplit("/", 1)[-1])))
+            head = ("<p>The campaign's merged report (all rounds, %s): %s</p><p>This run's own report of each test "
+                    "group:</p>" % (esc(str(m.get("dir") or "-")), " &middot; ".join(links)))
+        elif job.get("kind") in (None, "quick"):
+            head = "<p>The merged report for this tier is not available; the full report of each test group:</p>"
+        else:
+            head = ("<p>The campaign's merged report is built when all its rounds have finished. This run's own "
+                    "report of each test group:</p>")
         rows = "".join("<li><a href=\"%s/index.html\">%s</a> on stack %s (%s)</li>" % (
             g["id"], g["id"], g["stack"], g.get("exit") or g.get("state") or "-") for g in groups)
         return ("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>%s %s</title><style>body{font:13px "
-                "system-ui,sans-serif;margin:16px}</style></head><body><h3>%s, tier %s</h3><p>The merged report for "
-                "this tier is not available; the full report of each test group:</p><ul>%s</ul></body></html>" % (
-                    run, tier, run, tier, rows)).encode()
+                "system-ui,sans-serif;margin:16px}a{margin-right:4px}</style></head><body><h3>%s, tier %s</h3>%s%s"
+                "<ul>%s</ul></body></html>" % (run, tier, run, tier, who, head, rows)).encode()
 
     def publish_full_reports(self, camp, st, status):
         """Copy the full report/ folder of every finished group of the newest runs (redacted), write a per-tier
@@ -1182,6 +1209,10 @@ class Publisher:
         spec = self.spec((status or {}).get("campaign") or st.get("campaign"))
         tiers_of = {j.get("id"): j.get("tier") or (spec.get("dataset") or {}).get("tier")
                     for j in spec.get("jobs") or [] if isinstance(j, dict)}
+        jobs_of = {j.get("id"): {"id": j.get("id"), "kind": j.get("kind") or (st.get("jobs") or {}).get(
+            j.get("id"), {}).get("kind"), "round": j.get("round"), "stack": j.get("stack")}
+            for j in spec.get("jobs") or [] if isinstance(j, dict)}
+        merged = camp.get("merged_report") if (camp.get("merged_report") or {}).get("source") == "built" else None
         for jid, js in (st.get("jobs") or {}).items():
             runs = self.report_runs(js, sjobs.get(jid), tiers_of.get(jid))
             for r in runs:
@@ -1238,17 +1269,20 @@ class Publisher:
                                                          else "text/markdown; charset=utf-8")
                                     self._hash["idx:" + k2] = hashlib.sha256(b2).hexdigest()
                     body = (self.redact_report((mdir / "index.html").read_text()).encode() if use_merged
-                            else self.group_index(r["run"], tier, t["groups"]))
+                            else self.group_index(r["run"], tier, t["groups"], jobs_of.get(jid), merged))
                     if use_merged and denied(body.decode()) and not all(h == "64-hex id" for h in denied(body.decode())):
                         errs.append("merged report %s refused by the denylist" % key)
-                        body, use_merged = self.group_index(r["run"], tier, t["groups"]), False
+                        body = self.group_index(r["run"], tier, t["groups"], jobs_of.get(jid), merged)
+                        use_merged = False
                     h = hashlib.sha256(body).hexdigest()
                     if self._hash.get("idx:" + key) != h:
                         self.put_report_file(key, body, "text/html; charset=utf-8")
                         self._hash["idx:" + key] = h
                     t.update(index=key, merged=bool(use_merged))
                 if tiers:
-                    listing.append({"job": jid, "run": r["run"], "n": r.get("n"), "started": r["started"],
+                    jv = jobs_of.get(jid) or {}
+                    listing.append({"job": jid, "round": jv.get("round"), "kind": jv.get("kind"),
+                                    "stack": jv.get("stack"), "run": r["run"], "n": r.get("n"), "started": r["started"],
                                     "ended": r.get("ended"),
                                     "current": bool(r.get("current")), "tiers": tiers})
         listing.sort(key=lambda x: x["started"], reverse=True)
