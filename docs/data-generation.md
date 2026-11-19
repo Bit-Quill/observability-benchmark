@@ -158,7 +158,13 @@ container statistics, collector logs) are not copied.
 | `k8s.node.name` | `capture-node` |
 | `k8s.node.uid` | `00000000-0000-0000-0000-000000000000` |
 
-An integer value of one of these keys becomes the string placeholder. Every other string value keeps its shape:
+An integer value of one of these keys becomes the string placeholder. The values of `cloud.account.id` (12 digits),
+`host.id` (an EC2 instance id), `host.image.id` (an AMI id), `container.id` (64 hex digits) and `k8s.node.uid` (a UUID)
+are also collected from the parsed attributes of every file of every signal (a key-value pair in either JSON member
+order) before any string is scrubbed, and are replaced by their key's placeholder wherever they appear, so an id that a
+string names ahead of the attribute that carries it is replaced too. Only a value of the key's shape is collected; an
+empty or malformed value is replaced as the value of its key and never becomes a replacement pattern. Every other
+string value keeps its shape:
 
 | Value | Rule |
 |---|---|
@@ -172,12 +178,13 @@ generated `host.name`, `k8s.pod.name`, `service.instance.id` and `service.versio
 
 **Identity checks.** One rule set (`scrub.scan`; RE2 form `scrub.RE2` for vectorised checks) finds an ARN, a cloud
 host name, a `compute.internal` / `ec2.internal` name, an instance id other than the zero id, a private IPv4 address
-(the synthetic `true_client_ip=` field of access lines excepted), a `cloud.account.id` other than the placeholder and
-any 12-digit number in a resource attribute value. It runs at every stage:
+(the synthetic `true_client_ip=` field of access lines excepted), a `cloud.account.id` other than the placeholder, a
+12-digit number in the value of an account key (`aws.account.id`, `account_id`, `accountId`, ...) and any 12-digit
+number in a resource attribute value. It runs at every stage:
 
 | Stage | What is checked | On a finding |
 |---|---|---|
-| `obgen scrub-capture` | every string of the scrubbed capture | fails; nothing is written as done |
+| `obgen scrub-capture` | every string of the scrubbed copy, read back after it is written, with the key of every attribute; plus every collected identity value | fails; nothing is written as done |
 | `obgen seed` | every string the seed tables keep (resources, span, log and event attributes, bodies, status messages); the result is recorded in `seed_meta.json` (`scrub.identity_findings`) | fails |
 | `obgen check` | every generated file: the attribute maps (unique values per 65,536-row batch), every body and status message, and `cloud.account.id` | the file is listed in `problems`; exit status 1 |
 | load (G-17 I-7) | the loaded ClickHouse tables, with the RE2 rules in `match` | the invariant fails |
