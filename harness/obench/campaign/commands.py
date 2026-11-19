@@ -105,6 +105,8 @@ def apply(eng, c: dict) -> str:
         if t not in jobs:
             raise Rejected("job %s is not in campaign %s" % (t, eng.spec.name))
     js = eng.state["jobs"].get(t) if t in jobs else None
+    if t in jobs and jobs[t].kind == "historical":
+        raise Rejected("job %s is historical: kept for diagnosis, never scheduled (D-150)" % t)
     if a == "hold":
         _signal(eng, "hold-%s@%s" % (t, tag), str(prm.get("reason") or "held from Mission Control")[:200])
         return "hold signal written"

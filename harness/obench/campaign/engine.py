@@ -36,7 +36,7 @@ import tarfile
 import time
 from pathlib import Path
 
-from .spec import STACK_KINDS, load_bindings, load_spec
+from .spec import HISTORICAL, STACK_KINDS, load_bindings, load_spec
 
 STACK_VCPU = {"headline": 112, "headline-v2": 112, "smoke": 28, "dev": 8}     # EC2 vCPU per stack: CH hosts + 2 clients (OS-OPT is managed)
 RESTARTABLE = ("round", "tuned_round", "repro", "tune")
@@ -118,8 +118,9 @@ class Engine:
         for k, v in (self.spec.doc.get("frozen") or {}).items():
             st.setdefault("frozen", {}).setdefault(k, dict(v, inherited=True))
         for j in self.spec.jobs:
-            st["jobs"].setdefault(j.id, {"phase": "pending", "kind": j.kind, "stack": j.stack, "history": [],
-                                         "retries": 0, "resumes": 0})
+            # D-150: a historical job that already ran keeps the state it recorded; a new one is never pending
+            st["jobs"].setdefault(j.id, {"phase": HISTORICAL if j.kind == HISTORICAL else "pending", "kind": j.kind,
+                                         "stack": j.stack, "history": [], "retries": 0, "resumes": 0})
         sigdir = self.home / "signals"
         if sigdir.exists():
             for f in sigdir.iterdir():
@@ -487,8 +488,8 @@ class Engine:
         for j in self.spec.jobs:
             js = self.state["jobs"].get(j.id) or {}
             run = js.get("run")
-            if j.kind == "addendum":         # its stack is the `after` job's, which reminds already
-                continue
+            if j.kind in ("addendum", HISTORICAL):   # an addendum's stack is the `after` job's, which reminds already;
+                continue                             # a historical job's stack is not the engine's (D-150)
             if j.teardown or js.get("phase") != "done" or not run or (self.state["stacks"].get(run) or {}).get("down"):
                 continue
             last = js.get("kept_reminded")
@@ -510,7 +511,7 @@ class Engine:
         """Every job is finished, so the engine may exit. A halted job is not finished: its documented recoveries
         (`restart-<job>@<tag>`, `rerun-<job>@<tag>`, the dashboard's controls) are read only by a running engine.
         Nor is a campaign whose merged report (campreport, D-113) is building or due."""
-        if not all(self.state["jobs"][j.id]["phase"] in FINISHED for j in self.spec.jobs):
+        if not all(self.state["jobs"][j.id]["phase"] in FINISHED for j in self.spec.jobs if j.kind != HISTORICAL):
             return False
         from . import campreport
         try:
@@ -553,6 +554,8 @@ class Engine:
 
     def step(self, job):
         js = self.state["jobs"][job.id]
+        if job.kind == HISTORICAL:           # D-150: never deployed, prepared, run, rerun or torn down; no signal acts
+            return
         if job.kind == "addendum":           # D-124: a plan on a finished job's kept stack (campaign.addendum)
             from .addendum import step_addendum
             return step_addendum(self, job, js)

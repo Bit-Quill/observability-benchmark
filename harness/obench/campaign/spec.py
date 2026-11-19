@@ -7,8 +7,12 @@ from dataclasses import dataclass, field
 
 import yaml
 
-KINDS = ("adopt", "sweep", "round", "tune", "tuned_round", "repro", "experiment", "quick", "addendum")
+KINDS = ("adopt", "sweep", "round", "tune", "tuned_round", "repro", "experiment", "quick", "addendum", "historical")
 STACK_KINDS = ("sweep", "round", "tuned_round", "repro", "experiment")
+# D-150: a round that ran earlier, kept for diagnosis only. The engine never deploys, prepares, runs, reruns or tears
+# it down and never builds a report of its group; its `record` names its runs and where they are archived
+HISTORICAL = "historical"
+RECORD_KEYS = ("stack_run", "conductor_runs", "archive")
 
 
 @dataclass
@@ -28,6 +32,7 @@ class Job:
     estimate_h: float = 16.0
     post_plan: str | None = None      # a second conductor run on the same load after the job's plan (D-71)
     after: str | None = None          # addendum (D-124): the finished job whose kept stack and load it runs on
+    record: dict = field(default_factory=dict)   # historical (D-150): {stack_run, conductor_runs, archive, why}
 
 
 @dataclass
@@ -62,7 +67,11 @@ def load_spec(path: str) -> Spec:
                         run_needs=list(j.get("run_needs") or []), plan=j.get("plan"), round=j.get("round"),
                         loader_from=_as_list(j.get("loader_from")), scored=bool(j.get("scored", True)),
                         params=dict(j.get("params") or {}), teardown=bool(j.get("teardown", True)),
-                        estimate_h=float(j.get("estimate_h", doc.get("estimate_h", 16))), after=j.get("after")))
+                        estimate_h=float(j.get("estimate_h", doc.get("estimate_h", 16))), after=j.get("after"),
+                        record=dict(j.get("record") or {})))
+        if j["kind"] == HISTORICAL:
+            _check_historical(j)
+            jobs[-1].teardown, jobs[-1].estimate_h = False, 0.0
         if j["kind"] == "addendum":
             # D-124: no deploy, no load and no teardown of its own: the `after` job's kept stack
             jobs[-1].teardown = False
@@ -74,7 +83,7 @@ def load_spec(path: str) -> Spec:
         own = raw_jobs[j.id].get("post_plan", "inherit")
         if own == "inherit":
             own = pp.get("plan") if pp and j.kind in (pp.get("kinds") or ["round", "repro", "tuned_round"]) else None
-        if own and j.kind != "addendum":
+        if own and j.kind not in ("addendum", HISTORICAL):
             j.post_plan = own
             j.estimate_h += float(pp.get("estimate_h", 4))
     ids = [j.id for j in jobs]
@@ -96,13 +105,29 @@ def load_spec(path: str) -> Spec:
         # its report group is the `after` job's (D-117), unless it names one
         j.params.setdefault("report_group", a.params.get("report_group") or (list(a.params.get("tiers") or [None])[0]))
     frozen = set((doc.get("frozen") or {}).keys())
+    hist = {j.id for j in jobs if j.kind == HISTORICAL}
     for j in jobs:
         for d in j.needs + j.run_needs + j.loader_from + ([j.after] if j.after else []):
             if d not in ids and not (d in j.loader_from and d in frozen):
                 raise ValueError("job %s depends on unknown job %s" % (j.id, d))
+            if d in hist:
+                raise ValueError("job %s depends on historical job %s, which never runs" % (j.id, d))
     _acyclic(jobs)
     placement_of(doc)                 # validates `placements`
     return Spec(path=path, hash=hashlib.sha256(raw).hexdigest(), doc=doc, jobs=jobs)
+
+
+def _check_historical(j: dict) -> None:
+    """D-150: a historical job names its record and nothing the engine would act on."""
+    rec = j.get("record")
+    if not isinstance(rec, dict) or any(not rec.get(k) for k in RECORD_KEYS):
+        raise ValueError("historical job %s: `record` needs %s" % (j.get("id"), ", ".join(RECORD_KEYS)))
+    for k in ("conductor_runs", "archive"):
+        if not isinstance(rec[k], list) or not all(isinstance(x, str) and x for x in rec[k]):
+            raise ValueError("historical job %s: record.%s is a list of names" % (j.get("id"), k))
+    for k in ("needs", "run_needs", "loader_from", "after", "post_plan"):
+        if j.get(k):
+            raise ValueError("historical job %s: %s is not allowed (the job never runs)" % (j.get("id"), k))
 
 
 def spec_stack_names(doc: dict) -> set:

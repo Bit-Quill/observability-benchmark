@@ -233,6 +233,8 @@ def eta(view, js, now, dep_etas, measured=None, slot=None):
     (epoch seconds, job id): a job that waits for a free stack starts no earlier than when that job ends."""
     ph = js.get("phase")
     c = js.get("conductor") or {}
+    if view.get("kind") == "historical":           # D-150: never scheduled, so no ETA and no place on the path
+        return None, "historical: kept for diagnosis, not scheduled"
     est = view["estimate_h"] * 3600
     post = view["post_plan_h"] * 3600
     post_txt = (", + %s post-plan" % _h(post)) if post else ""
@@ -753,6 +755,13 @@ def job_failures(js: dict) -> dict:
             "run_failures": out, "auto_resumes": list(js.get("auto_resumes") or []), "ooms": list(js.get("ooms") or [])}
 
 
+def historical_note(rec: dict) -> str:
+    """D-150: the reference a historical job is listed with: why, its runs and their archive (bucket-relative)."""
+    return "historical%s; runs %s; archive %s" % (": " + rec["why"] if rec.get("why") else "",
+                                                  ", ".join(rec.get("conductor_runs") or []) or "-",
+                                                  ", ".join(rec.get("archive") or []) or "-")
+
+
 def job_eta(eng, j, js, now, etas):
     """Engine status wrapper of eta(): `etas` maps job id -> (eta, basis)."""
     return eta(job_view(j, eng.spec.doc), js, now, etas)
@@ -788,9 +797,12 @@ def build(eng):
         c = js.get("conductor") or {}
         eu, ev = _fmt(e)
         g = js.get("guards") or {}
-        jobs.append({"id": j.id, "kind": j.kind, "scored": j.scored, "stack": js.get("run") or
-                     eng.bind["stacks"][j.stack].get("run_id"), "account": js.get("account"),
-                     "phase": "held" if js.get("held") else js["phase"], "held": js.get("held"),
+        hist = j.kind == "historical"
+        stack = js.get("run") or (j.record.get("stack_run") if hist else eng.bind["stacks"][j.stack].get("run_id"))
+        jobs.append({"id": j.id, "kind": j.kind, "scored": j.scored, "stack": stack, "account": js.get("account"),
+                     # D-150: a historical job is listed as historical with its record, whatever state it recorded
+                     "phase": "historical" if hist else "held" if js.get("held") else js["phase"],
+                     "historical": dict(j.record) if hist else None, "held": None if hist else js.get("held"),
                      "hold_reason": (js.get("held") or {}).get("reason"), "underlying_phase": js["phase"],
                      "since": js.get("phase_since"), "note": js.get("note") or
                      (js["history"][-1]["note"] if js.get("history") else ""),
@@ -806,6 +818,8 @@ def build(eng):
                         if k in js}})
         if j.kind == "quick":
             jobs[-1].update(_quick_fields(js))
+        if hist:
+            jobs[-1]["note"] = historical_note(j.record)
     alerts = [e for e in st.get("events", []) if e["level"] in ("alert",)][-20:]
     out = {"campaign": st["campaign"], "checked": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime(
         "%Y-%m-%dT%H:%M:%SZ"), "spec_hash": st.get("spec_hash"), "jobs": jobs, "stacks": stacks,

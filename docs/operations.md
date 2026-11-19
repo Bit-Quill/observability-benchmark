@@ -202,6 +202,22 @@ addendum rebuilds its own `<db>_cs` tables). The ClickStack tables stay after th
 them with the stack. A merged report waits for a running addendum and is built again when it ends; an addendum that
 has not started does not hold the report back.
 
+**Historical jobs (D-150).** A job of kind `historical` is a round that ran earlier on a fault since fixed, kept so
+its runs stay findable: the engine never deploys, prepares, runs, reruns or tears it down, reads no signal for it,
+gives it no ETA and builds no report of its group, and `deploy/oneclick.py` binds no stack for it. A state in which
+it already ran keeps its recorded phase and runs; a new one starts as `historical`. The status page and Mission
+Control list it as historical with its `record`, under History, never as pending or running; Mission Control lists a
+report of a historical group (one built before the job became historical) apart from the campaign's own and never
+links it as the Full report. `campaigns/p0-xs-s-v3.yaml` has four (`xs-r1`, `xs-r2`, `xs-r3`, `s-r2`).
+
+| Key | Effect |
+|---|---|
+| `record.stack_run` | the stack run the job ran on |
+| `record.conductor_runs` | its conductor runs, aborted attempts included |
+| `record.archive` | where those runs are archived, relative to the campaign account's data bucket (`runs/<stack run>/...`) |
+| `record.why` | why it is historical (shown with it) |
+| `params.report_group` | the group its runs reported under before (its reports are listed apart) |
+
 ## 5. Running tests by hand
 
 The engine starts every conductor itself; a test can also be run by hand on a stack that is up, for example to
