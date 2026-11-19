@@ -416,8 +416,9 @@ def test_run_report_index_names_its_job_and_links_the_merged_report(tmp_path):
     job = {"id": "xs-r3-cs", "kind": "addendum", "round": 3, "stack": "XA3"}
     t = p.group_index("run-1", "XS", groups, job, m).decode()
     assert "Job <b>xs-r3-cs</b> (addendum), round 3, stack XA3." in t
-    assert 'href="../../../reports/c1/merged-p0-xs-v2.html"' in t and "Full report" in t
-    assert 'href="../../../reports/c1/merged-p0-xs-v2--concise.html"' in t and ">Round r2</a>" in t
+    # served as reports/c1/run-1/XS/index.html: the merged reports are two levels up, in reports/c1/
+    assert 'href="../../merged-p0-xs-v2.html"' in t and "Full report" in t
+    assert 'href="../../merged-p0-xs-v2--concise.html"' in t and ">Round r2</a>" in t
     assert "not available" not in t
     assert "built when all its rounds have finished" in p.group_index("run-1", "XS", groups, job, None).decode()
     assert "not available" in p.group_index("run-1", "XS", groups, {"id": "q", "kind": "quick"}, None).decode()
