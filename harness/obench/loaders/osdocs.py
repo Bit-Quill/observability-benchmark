@@ -4,12 +4,10 @@
   logs   the target logs index (schemas/opensearch/obench-logs-index.json): dotted field names
          (`resource.attributes.<key>`, `attributes.<key>`), `@timestamp` in nanoseconds, a top-level `service_name`
          copy for the index sort. A key the file lists with a type (21 numeric or boolean keys) is written as that
-         type; every other key as its string value, which a keyword dynamic template maps. The generator's own
-         fields go where the ClickHouse maps have them: logtype, http_status and user id -> attributes.logtype /
-         attributes.http_status / attributes.user.id, each only when not empty. `observedTime` and `time` are mapped
-         but not written.
-  spans  the target spans index (schemas/opensearch/obench-spans-index.json): the span fields, `end_timestamp` =
-         start + duration, the attribute maps and the span events (nested). Every `.` in a key of
+         type; every other key as its string value, which a keyword dynamic template maps. No generator field is
+         added to the maps (D-161). `observedTime` and `time` are mapped but not written.
+  spans  the target spans index (schemas/opensearch/obench-spans-index.json): the span fields (start `timestamp` and
+         `duration_ns`; no end time, as on ClickHouse, D-159), the attribute maps and the span events (nested). Every `.` in a key of
          `resource_attributes`, `span_attributes` and each event's `attributes` becomes `@` (the default of
          OpenSearch's own trace ingestion): under object mapping a key that is also the dotted prefix of another key
          (`upstream_cluster` and `upstream_cluster.name`) cannot be held. No field is copied to top level but
@@ -18,7 +16,8 @@
   otel-logs, otel-spans  the AWS OpenTelemetry template layouts (template re-test, G-15)
 
 Not loaded on any system (placement.NOT_LOADED): the generator's session id (a captured `session.id` attribute stays
-as captured) and its separate span HTTP route column.
+as captured), its separate span HTTP route column, its log `logtype` and `http_status` (D-160) and its log user
+id (D-161).
 
 Every system must hold the same data (D-142): a value that does not convert to its listed type, two keys of one map
 that become the same key after the `@` rewrite, and (logs) a key that is both a value and the dotted prefix of
@@ -197,14 +196,16 @@ def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None):
     tcol = batch.column("timestamp")
     ts = iso_ns(tcol)
     dur = d["duration_ns"]
-    end = iso_ns(pc.cast(pc.add(pc.cast(tcol, pa.int64()), batch.column("duration_ns")), tcol.type))
+    # the end time only for the AWS template layout (`end_time`); the target spans index stores none (D-159)
+    end = iso_ns(pc.cast(pc.add(pc.cast(tcol, pa.int64()), batch.column("duration_ns")), tcol.type)) \
+        if shape == "otel-spans" else None
     has_events = "events" in names
     for i in range(n):
         ra, sa = dict(d["resource_attributes"][i] or []), dict(d["span_attributes"][i] or [])
         if dyn:
             ra = at_keys(ra, "resource_attributes.", unmapped)
             sa = at_keys(sa, "span_attributes.", unmapped)
-            doc = {"timestamp": ts[i], "end_timestamp": end[i], "duration_ns": dur[i], "trace_id": d["trace_id"][i],
+            doc = {"timestamp": ts[i], "duration_ns": dur[i], "trace_id": d["trace_id"][i],
                    "span_id": d["span_id"][i], "parent_span_id": d["parent_span_id"][i],
                    "trace_state": d["trace_state"][i], "span_name": d["span_name"][i],
                    "span_kind": d["span_kind"][i], "service_name": d["service_name"][i],

@@ -327,10 +327,10 @@ def _ch_table(sql):
 # difference in the data.
 SCHEMA_WHY = (
     '<h4>Why the schemas look different</h4>'
-    '<p class="note">OS-OPT and each ClickHouse schema hold the same rows: the row check after every load (G-03) '
-    'compares each system with the dataset. Each schema is used as published (the OS-OPT index bodies of the '
-    'reference definitions, the OpenTelemetry Collector exporter\'s tables, ClickStack\'s tables); the loaders place '
-    'every value where that schema keeps it.</p>')
+    '<p class="note">OS-OPT and ClickHouse hold the same rows: the row check after every load (G-03) compares each '
+    'system with the dataset. Each schema is used as published (the OS-OPT index bodies, ClickStack\'s tables; a run '
+    'recorded with the OpenTelemetry Collector exporter\'s tables shows those as well); the loaders place every '
+    'value where that schema keeps it.</p>')
 
 
 def _os_props(d):
@@ -356,6 +356,7 @@ def _os_props(d):
 
 _CHECK = {"rows": "rows", "trace_ids": "distinct trace ids", "ts_min_ms": "first timestamp (ms)",
           "ts_max_ms": "last timestamp (ms)", "duration_mod_p": "sum(duration mod p)", "logtype": "rows with logtype",
+          "access_lines": "access lines (body prefix)",
           "http_status": "rows with http_status",
           "user_id": "rows with a user id", "http_route": "rows with an HTTP route", "groups": "row count per group"}
 

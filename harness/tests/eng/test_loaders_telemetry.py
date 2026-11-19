@@ -75,7 +75,7 @@ def test_spans_docs_with_events():
                                pa.list_(ev))}
     d = list(docs(pa.RecordBatch.from_pydict(cols), "spans"))[0]
     assert "http_route" not in d and "http_status_code" not in d and d["duration_ns"] == 1500
-    assert d["end_timestamp"] == "2026-01-07T23:59:59.000001500Z"
+    assert "end_timestamp" not in d                                    # D-159: start and duration only
     assert d["events"] == [{"time": "2026-01-07T23:59:59.000000001Z", "name": "e", "attributes": {"x": "y"}}]
     o = list(docs(pa.RecordBatch.from_pydict(cols), "otel-spans"))[0]
     assert o["end_time"] == "2026-01-07T23:59:59.000001500Z"
