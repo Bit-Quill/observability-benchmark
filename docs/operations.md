@@ -215,8 +215,8 @@ repeat one test after a fix. The same `obench` commands run on client A as the e
    conductor of it is running.
 2. Log in to client A (section 1) and change to the code: `cd ~/obench/harness`; use `PY=/opt/obench/venv/bin/python`.
 3. Check which round's data is loaded on the stack: the job's `round` in the spec. The deploy step names each
-   round's targets once (`round_targets` in `env.json`: `obench-logs-r<N>`, `obench-spans-r<N>`, `obench-qlogs-r<N>`
-   on OS-OPT, database `obench_r<N>` on ClickHouse), so a run with `--round-index N` reads the data that round loaded,
+   round's targets once (`round_targets` in `env.json`: `obench-logs-r<N>`, `obench-spans-r<N>` on OS-OPT, database
+   `obench_r<N>` for the exporter schema and `obench_r<N>_cs` for the ClickStack schema on ClickHouse), so a run with `--round-index N` reads the data that round loaded,
    whatever its run id.
 
 ### 5.2 One test, one round
@@ -535,11 +535,13 @@ cmp ../out/XS/manifest.json ../samples/v4/XS.manifest.json && echo identical   #
 - Byte identity of the Parquet files needs the `pyarrow` and `numpy` versions recorded in the manifest
   (`manifest.json` keys `pyarrow`, `numpy`). With other versions the files differ in bytes and SHA-256 while the
   per-signal row counts and checksums in the manifest stay equal; then compare those with `obgen check` and the
-  identity check, not the file hashes.
+  row check values (`rowcheck-v1.json`), not the file hashes.
 - `obgen check` verifies invariants I-1..I-6 and writes `pools.json`; it fails on any problem.
-- On the engines, gate G-03 runs the identity check after every load: per index or table, `count`, `sum(row_id %
-  1000003)`, `sum((row_id * 7919) % 1000003)` and a body or duration sum must equal the manifest
-  ([data-generation.md](data-generation.md) section 6). A mismatch blocks the run before any timing.
+- On the engines, gate G-03 runs the row check after every load (D-137): per index or table, the row count per
+  (service, day, severity number) of the logs and per (service, day, status code) of the spans, distinct trace ids
+  and the body-length and duration totals must equal the values computed from the Parquet files, and no attribute
+  key may be left without an OS-OPT field ([data-generation.md](data-generation.md) section 6). A mismatch blocks the
+  run before any timing.
 - Building the datasets into a bucket of a fresh account uses a temporary host, in one command:
   `tools/regen/build-datasets.sh --bucket <data bucket> --profile P [--tiers "XS S"]`. It starts the builder
   (`tools/regen/builder.py up`), copies the tracked tree, runs `tools/regen/boot.sh` and `SEED=repo regen.sh`, and removes
@@ -552,6 +554,28 @@ cmp ../out/XS/manifest.json ../samples/v4/XS.manifest.json && echo identical   #
     refuses a spec with an `unbuilt` pin).
   - **Tier M** (`--tiers "XS S M"`) uses an `r8g.48xlarge` with 800 GB (64+ vCPU and about 140 GB of disk are needed)
     and also builds M's pre-built bulk bodies (`--no-prebuilt` skips them).
+- **Tier M pre-built bodies must be rebuilt for the target schemas before a tier M round loads with them** (the
+  `sweep-pb` loader setting of `campaigns/p0-m-v2.yaml` and `campaigns/full-m-v1.yaml`). The bodies pinned there
+  hold the documents of the retired OS-OPT layouts, and the loader refuses any bodies whose `code` hash (osdocs.py,
+  placement.py, prebuilt.py) differs from the tree's. On a host with the tier M Parquet files (the builder, or a
+  client with `datasets.M` in its env):
+
+  ```bash
+  cd ~/obench/harness
+  printf '{"kind":"aws","region":"us-west-2","datasets":{"M":{"manifest":"%s","root":"%s"}}}\n' \
+    "$M/manifest.json" "$M" > env-pb.json                       # M = the local tier M dataset directory
+  for k in 0 1 2 3; do                                          # parts may run on several hosts at once
+    $PY -m obench.loaders.prebuilt build --env env-pb.json --tier M --targets logs,spans --part $k/4 \
+      --out pb --procs 30 --bulk-mb 10 --s3 s3://<data bucket>/datasets/v3/M/42/os-bulk-v2/
+  done
+  $PY -m obench.loaders.prebuilt merge --parts pb --out pb/manifest.json --expect-parts 4
+  aws s3 cp --sse AES256 pb/manifest.json s3://<data bucket>/datasets/v3/M/42/os-bulk-v2/manifest.json
+  sha256sum pb/manifest.json
+  ```
+
+  Then pin the new set in the spec: `dataset.prebuilt.M: {prefix: datasets/v3/M/42/os-bulk-v2, manifest_sha256:
+  <the sha256 above>}`. Building needs about 30 processes for some hours; until the pin is replaced, run tier M
+  with the Parquet loader setting only (`loader_from: [sweep]`).
 
 ## 8. Checks
 
@@ -580,7 +604,7 @@ Without AWS: `obench plan <plan>` lists the steps of any plan and selection, `ob
 | Symptom | Cause | What to do |
 |---|---|---|
 | OS-OPT requests fail with HTTP 403 `Signature expired` under load | a SigV4 signature is valid for 5 minutes; a request signed when it was queued can wait longer than that for an in-flight slot when the domain pushes back | the driver signs right before the send, after the request holds its slot (D-79); a client of your own must do the same |
-| a load ends with more rows than the manifest; G-03 fails | a `_bulk` with auto-generated ids was re-sent after an ambiguous outcome (no response, timeout, 502/503/504) that had in fact been applied | ambiguous requests are resolved by checking, never re-sent blindly (D-69); a failed identity check blocks the run: drop the targets and load again (`restart-<job>@<tag>`) |
+| a load ends with more rows than the manifest; G-03 fails | a `_bulk` with auto-generated ids was re-sent after an ambiguous outcome (no response, timeout, 502/503/504) that had in fact been applied | ambiguous requests are resolved by checking, never re-sent blindly (D-69); a failed row check blocks the run: drop the targets and load again (`restart-<job>@<tag>`) |
 | G-04 fails on ClickHouse after a load or a phase | background merges and mutations are normal after inserts | after a phase, G-04 on ClickHouse only checks that every node answers and records running merges as evidence (D-68); a fail means a node did not answer: check the host and `clickhouse-server` |
 | a sweep, hold or peak unit fails "not saturated: client limit" | the driver's own scheduling lag over the measured requests (warm-up excluded, D-82) or the client CPU passed its limit before the system saturated | the test needs more driver processes or clients (D-75, D-77); the slot wait with every slot taken is the system's backpressure and is not counted as client lag (D-76); a unit failed this way keeps its measurements |
 | a sweep step above the knee reads "not measured: driver stall", or a step `<step>-rerun` appears | one driver process stopped sending for 0.5 s or more with its requests overdue (D-108); the sweep ran that step once more and judged the rerun | nothing when the rerun saturated; when the rerun met the target at the top of the sweep, the D-77 ramp went on above it (`ramp.resumed_after`); when the rerun read the same, the unit failed with both attempts in `result.json` (`superseded`, `rerun_of`, `driver_stall` with the process, client and window) |

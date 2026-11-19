@@ -100,7 +100,7 @@ echo "$(date -u +%FT%TZ) pre-built bulk bodies of M"
 printf '{"kind":"aws","region":"us-west-2","datasets":{"M":{"manifest":"%s","root":"%s"}}}\n' \
   "$R/out/M/manifest.json" "$R/out/M" > $R/env-pb.json
 cd ~/obench/harness || fail cd-harness
-$PY -m obench.loaders.prebuilt build --env $R/env-pb.json --tier M --targets logs,spans,qlogs --part 0/1 \
+$PY -m obench.loaders.prebuilt build --env $R/env-pb.json --tier M --targets logs,spans --part 0/1 \
   --out $R/pb --procs $W --bulk-mb 10 --s3 s3://$B/datasets/v3/M/42/os-bulk/ > $R/pb-build.log 2>&1 || fail pb-build
 $PY -m obench.loaders.prebuilt merge --parts $R/pb/part-0.json --out $R/pb/manifest.json --expect-parts 1 || fail pb-merge
 aws s3 cp --only-show-errors --sse AES256 $R/pb/manifest.json s3://$B/datasets/v3/M/42/os-bulk/manifest.json || fail pb-up

@@ -184,99 +184,62 @@ any 12-digit number in a resource attribute value. It runs at every stage:
 
 ## 4. Schema and field mapping
 
-One logical schema, two physical layouts with the same values. The canonical Parquet column names are the OS-OPT field
-names (`obench` naming, D-15); ClickHouse uses the OTel collector exporter column names. The AWS OTel templates
-(dotted names, `@timestamp`, `start_time`) are kept in `schemas/opensearch/otel-*-template.json` for the per-run
-template re-test (G-15) and are not used for the measured indices. The attributes the catalog groups or filters on are
-promoted columns, so no query groups on a `flat_object` sub-field.
+The canonical Parquet files have one column per generated value (`obench` naming, D-15); they are the input of every
+loader, not a stored layout. Three target schemas hold the loaded data (D-130 to D-136):
 
-### 4.1 Logs (`schemas/opensearch/obench-logs-index.json`, `schemas/clickhouse/otel_logs.sql`)
+| System | Logs | Spans |
+|---|---|---|
+| OS-OPT | `schemas/opensearch/obench-logs-index.json`: the reference definitions' logs body, `dynamic: strict`, one typed field per attribute key (`resource.attributes.<key>`, `attributes.<key>`), 138 fields with 47 resource keys | `schemas/opensearch/obench-spans-index.json`: the reference definitions' spans body, attribute maps as `flat_object`, `events` as `nested` |
+| CH exporter (`ch`) | `schemas/clickhouse/exporter/logs_table.sql` (the OTel collector exporter v0.159.0) | `schemas/clickhouse/exporter/traces_table.sql` (`otel_spans`) |
+| CH ClickStack (`cs`) | `schemas/clickhouse/clickstack/` `otel_logs` | `otel_traces` |
 
-| Parquet / OS-OPT field | Parquet type | OS-OPT mapping | ClickHouse column |
+The reports' schema section lists every field of each schema beside the column or map key that holds the same value
+(`obench.report.targetmap`); the loaders write:
+
+| Canonical column | OS-OPT logs | OS-OPT spans | ClickHouse (both schemas) |
 |---|---|---|---|
-| `row_id` | uint64 | `long` | `RowId UInt64` |
-| `timestamp`, `observed_timestamp` | timestamp(ns, UTC) | `date_nanos` | `Timestamp`, `ObservedTimestamp DateTime64(9, 'UTC')` |
-| `trace_id`, `span_id` | string (hex) | `keyword` | `TraceId`, `SpanId String` |
-| `trace_flags` | uint8 | `integer` | `TraceFlags UInt8` |
-| `severity_text`, `severity_number` | string, uint8 | `keyword` (`low_cardinality`), `integer` | `SeverityText LowCardinality(String)`, `SeverityNumber UInt8` |
-| `service_name`, `service_version`, `host_name`, `k8s_namespace_name` | string | `keyword` (`low_cardinality`) | `LowCardinality(String)` columns |
-| `k8s_pod_name`, `session_id`, `user_id` | string | `keyword` | `K8sPodName LowCardinality(String)`, `SessionId`, `UserId String` |
-| `cluster_region`, `logtype`, `http_status` | string | `keyword` (`low_cardinality`) | `ClusterRegion`, `LogType`, `HttpStatus LowCardinality(String)` |
-| `body` | string | `text` (stored) | `Body String`, text index on `lower(Body)` (D-88) |
-| `scope_name`, `scope_version` | string | `keyword` | `ScopeName String`, `ScopeVersion LowCardinality(String)` |
-| `resource_attributes`, `log_attributes` | map<string,string> | `flat_object` | `Map(LowCardinality(String), String)` |
+| `timestamp` | `@timestamp` | `timestamp` (start), `end_timestamp` (start + duration) | `Timestamp` |
+| `trace_id`, `span_id`, `trace_flags` | `traceId`, `spanId`, `flags` | `trace_id`, `span_id` | `TraceId`, `SpanId`, `TraceFlags` |
+| `severity_text`, `severity_number`, `body` | `severity.text`, `severity.number`, `body` | | `SeverityText`, `SeverityNumber`, `Body` |
+| `service_name` | `resource.attributes.service.name` | `service_name` | `ServiceName` |
+| `resource_attributes` | one field per key, `resource.attributes.<key>` | `resource_attributes` (`flat_object`) | `ResourceAttributes` map |
+| `log_attributes`, `span_attributes` | one field per key, `attributes.<key>` | `span_attributes` (`flat_object`) | `LogAttributes`, `SpanAttributes` maps |
+| `logtype`, `http_status`, `session_id`, `user_id` (logs) | `attributes.logtype`, `attributes.http_status`, `attributes.session.id`, `attributes.user.id`, when not empty | | the same keys in `LogAttributes` |
+| `service_version`, `host_name`, `k8s_*`, `cluster_region` | in the resource attributes already; not written again | `service_version` from `service.version` | in `ResourceAttributes` already (the materialized columns copy some of them) |
+| span columns: `parent_span_id`, `trace_state`, `span_name`, `span_kind`, `duration_ns`, `status_code`, `status_message`, `scope_*`, `session_id`, `http_route`, `events` | | the same names; `events` `nested` | `ParentSpanId`, `TraceState`, `SpanName`, `SpanKind`, `Duration`, `StatusCode`, `StatusMessage`, `Scope*`, `SpanAttributes['obench.session_id']`, `SpanAttributes['http.route']`, `Events.*` |
+| `row_id`, `observed_timestamp` | not stored | not stored | not stored |
 
-### 4.2 Spans (`schemas/opensearch/obench-spans-index.json`, `schemas/clickhouse/otel_spans.sql`)
+`row_id` stays in the Parquet files (the generator's checks and the dataset's row check values use it, section 6); no
+target schema stores it. The log attribute key `context` is dropped on every system (D-141): it holds a JSON string
+whose one value is also captured as `context.total`, and an OS-OPT leaf `attributes.context` cannot sit beside the
+object `attributes.context.total`. Every other attribute key of the data has a field in the OS-OPT logs mapping; a key
+without one fails the load (G-03).
 
-| Parquet / OS-OPT field | Parquet type | OS-OPT mapping | ClickHouse column |
-|---|---|---|---|
-| `row_id` | uint64 | `long` | `RowId UInt64` |
-| `timestamp` (span start) | timestamp(ns, UTC) | `date_nanos` | `Timestamp DateTime64(9, 'UTC')` |
-| `duration_ns` | int64 | `long` | `Duration Int64` (minmax skip index) |
-| `trace_id`, `span_id`, `parent_span_id`, `trace_state` | string | `keyword` | `String` columns |
-| `span_name`, `span_kind` | string | `keyword`, `keyword` (`low_cardinality`) | `SpanName`, `SpanKind LowCardinality(String)` |
-| `service_name`, `service_version`, `host_name` | string | `keyword` (`low_cardinality`) | `LowCardinality(String)` columns |
-| `k8s_pod_name`, `session_id`, `user_id`, `http_route` | string | `keyword` | `K8sPodName`, `HttpRoute` LowCardinality, `SessionId`, `UserId String` |
-| `http_status_code` | int32 | `integer` | `HttpStatusCode Nullable(Int32)` |
-| `status_code`, `status_message` | string | `keyword` (`low_cardinality`), `keyword` | `StatusCode LowCardinality(String)`, `StatusMessage String` |
-| `resource_attributes`, `span_attributes` | map<string,string> | `flat_object` | `Map(LowCardinality(String), String)` |
-| `events` | list<struct<time, name, attributes>> | `nested` | `Events Array(Tuple(time DateTime64(9), name String, attributes Map(String, String)))` |
-| links | not generated | | |
+Mapping facts from the pilot (E2) that still hold on the columnar engine: `keyword` fields keep doc values
+(`doc_values: false` is refused); sort fields must have doc values; compression and encoding settings may only name
+fields present in the mapping.
 
-Mapping facts from the pilot (E2) that the schema follows: numeric, date and boolean fields stay `index: false`
-(`index: true` on `long` is refused on the columnar path); `keyword` fields keep doc values (`doc_values: false` is
-refused); sort fields must have doc values (a `text` sort field is refused); `geo_point` is refused; compression and
-encoding settings may only name fields present in the mapping. `low_cardinality` keywords are stored as `index: false`
-and therefore cannot be filtered by the PPL `search` command; queries use `where`.
-
-### 4.3 Value conventions (identical on both engines)
+### 4.3 Value conventions (identical on every system)
 
 `span_kind` values `Server`, `Client`, `Internal`, `Producer`, `Consumer`; status `Ok`, `Error`, `Unset`; root span
 `parent_span_id = ''`; logs without trace context have `trace_id = ''`; severity numbers per the OTel log data model
 (WARN = 13-16, ERROR = 17-20, 0 = unset); `http_route` is null on spans without a route. Using one value set avoids a
 translation table in the answer check.
 
-### 4.4 Suite Q projection of the logs (`schemas/opensearch/obench-qlogs-index.json`)
-
-The OS-OPT loader writes every log row a second time into the suite Q index, with the field names of that suite's
-mapping. Values are the same; nothing is derived or dropped beyond the columns the mapping does not have. ClickHouse
-serves suite Q from `otel_logs`, which already holds every column below.
-
-| Suite Q field | Type | Canonical Parquet column | ClickHouse column |
-|---|---|---|---|
-| `@timestamp` | `date` | `timestamp` (whole milliseconds) | `Timestamp` |
-| `severityText`, `severityNumber` | `keyword`, `integer` | `severity_text`, `severity_number` | `SeverityText`, `SeverityNumber` |
-| `body` | `text` | `body` | `Body` |
-| `resource.attributes.service.name` | `keyword` | `service_name` | `ServiceName` |
-| `resource.attributes.k8s.namespace.name` | `keyword` | `k8s_namespace_name` | `K8sNamespaceName` |
-| `resource.attributes.k8s.pod.name` | `keyword` | `k8s_pod_name` | `K8sPodName` |
-| `attributes.cluster.region`, `attributes.logtype`, `attributes.http_status` | `keyword` | `cluster_region`, `logtype`, `http_status` | `ClusterRegion`, `LogType`, `HttpStatus` |
-| `row_id` (added for the identity check) | `long` | `row_id` | `RowId` |
-
-Cardinality targets of the suite's mapped fields, as its source states them, and how the generator meets them:
-
-| Field | Source class | Tier M target |
-|---|---|---|
-| `severityText`, `severityNumber`, service, namespace, region, logtype, http_status | low | fixed sets: about 12 severity texts, 17 services, 8 namespaces, 5 regions, 4 log types, about 15 status codes |
-| `resource.attributes.k8s.pod.name` | high | about 2,000-3,000 pods in a 15-minute window, about 15,000 over 7 days (pod churn, section 3.2) |
-| `body`, `@timestamp` | high | bodies carry ids, paths, IPs and numbers; whole-millisecond timestamps |
-| body `uri`, `user_agent`, `true_client_ip` | high | uri with product and session ids; about 3,000 user agents; client IPs from a pool that grows with the tier's users |
-| body `level`, `LOG_LEVEL`, first word | low | 5 levels each; first words from the format prefixes and the seed vocabulary |
-
 ### 4.5 Field cardinality
 
 Every column above is loaded into both systems. Low cardinality is a fixed set of values that does not grow with the
-data; high cardinality is a set whose distinct values grow with it (the classes of the suite Q source, section 4.4).
+data; high cardinality is a set whose distinct values grow with it.
 The class of a field is the same at every tier, because every tier is a function of the seed tables, the tier and the
 seed integer (section 6); numbers are tier M (section 3.4).
 
-| Field (suite Q name) | Signal | Cardinality | Tier M | Read by |
+| Field (OS-OPT logs name) | Signal | Cardinality | Tier M | Read by |
 |---|---|---|---|---|
 | `timestamp` (`@timestamp`) | logs, spans | high | 7-day window ending 2026-01-08 | every query |
 | `service_name` (`resource.attributes.service.name`) | logs, spans | low | 17 log, 19 span services | all except Q8, Q15, Q16, Q21, Q23, Q24, Q29, Q32 to Q34 |
-| `severity_number`, `severity_text` (`severityNumber`, `severityText`) | logs | low | 4 numbers, 7 texts | Q2 to Q4, Q6 to Q8, Q10, Q13, Q15, Q20, Q25, Q26, Q30 to Q32, Q37, Q38, Q41 |
+| `severity_number`, `severity_text` (`severity.number`, `severity.text`) | logs | low | 4 numbers, 7 texts | Q2 to Q4, Q6 to Q8, Q10, Q13, Q15, Q20, Q25, Q26, Q30 to Q32, Q37, Q38, Q41 |
 | `k8s_pod_name` (`resource.attributes.k8s.pod.name`) | logs, spans | high | 10,142 pods over 7 days, about 558 per 15 min | Q3, Q6, Q8, Q9, Q16, Q20, Q25, Q31, Q37, Q38 |
-| `k8s_namespace_name`, `cluster_region`, `logtype`, `http_status` (`attributes.*`) | logs | low | 8 namespaces, 5 regions, 4 log types, 19 statuses | Q3, Q6, Q23, Q25, Q31, Q33, Q37, Q38 |
+| `k8s_namespace_name`, `cluster_region` (`resource.attributes.*`), `logtype`, `http_status` (`attributes.*`) | logs | low | 8 namespaces, 5 regions, 4 log types, 19 statuses | Q3, Q6, Q23, Q25, Q31, Q33, Q37, Q38 |
 | `trace_id` | logs, spans | high | 153,065,115 traces | Q2, Q4 to Q6, Q18, Q25, Q40, Q41 |
 | `span_id`, `parent_span_id` | spans (`span_id` also logs) | high | one per span | Q4, Q6, Q25 (`span_id`); Q21 (`parent_span_id`); Q40 (both) |
 | `session_id` | logs, spans | high | one per 4 traces | Q6, Q21, Q25 |
@@ -284,7 +247,6 @@ seed integer (section 6); numbers are tier M (section 3.4).
 | `span_name`, `span_kind`, `status_code`, `http_route` | spans | low | fixed sets from the seed | Q5, Q12, Q14, Q17, Q19, Q22, Q39, Q41 |
 | `duration_ns` | spans | high | grows with spans | Q5, Q14, Q17, Q19, Q22, Q39 |
 | `body` | logs | high | grows with logs | Q2 to Q4, Q6, Q23 to Q38 |
-| `row_id` | logs, spans | high | unique per row | Q3, Q6, Q25, Q31, Q37, Q38 (returned, not sorted on), G-03 |
 | from `body` at query time: `logtype=ws:access`, `http_status`, `level`, `LOG_LEVEL`, first word | logs | low | 1, about 19, 5, 5, about 40 | Q33 (`logtype`, `http_status`), Q23 (`level`), Q34 (`LOG_LEVEL`), Q31, Q32 (first word) |
 | from `body` at query time: `uri`, `true_client_ip` | logs | high | grow with logs and users | Q33 (`uri`, extracted, not used); `true_client_ip`: none |
 | from `body` at query time: `user_agent` | logs | low (bounded, about 3,000) | fixed agent pool | Q33 (extracted, not used) |
@@ -324,18 +286,18 @@ sampled-out traces and 0.7M are standalone. The repro data set for the template 
 | Proven on the real seed (pilot E6) | identical SHA-256 for every file: tier XS with 1 vs 8 workers, a 2M-row slice with 4 vs 12 workers, tier S with 14 vs 3 workers |
 | Tests | `generator/tests/test_determinism.py` (synthetic capture): 1 vs 4 workers give identical file hashes and checksums, a different seed gives different files, `row_id` ranges are contiguous and logs link to existing spans |
 | Manifest | `manifest.json`: generator version, `pyarrow` version, seed integer, seed SHA-256s, tier parameters, window, incidents, per file: path, rows, `row_id` range, size, SHA-256; per signal row counts and checksums |
-| Engine identity check (G-03) | per index/table: `count`, `sum(row_id % 1000003)`, `sum((row_id * 7919) % 1000003)`, and `sum(char_length(body))` (logs) or `sum(duration_ns % 1000003)` (spans). Each sum stays below 2^53, so a double-precision aggregator cannot round it. OS-OPT has no `_count` API; the check runs as PPL `eval` + `stats`. On tier S all four values matched the manifest on both engines (pilot E3) |
+| Row check on the engines (G-03, D-137) | the target schemas store no row id, so the manifest checksums (which use `row_id`) are checked by `obgen check` on the files only. After a load each system is checked against values computed once from the Parquet files (`rowcheck-v1.json` beside the dataset, `obench.rowcheck`): the row count per (service, day, severity number) of the logs and per (service, day, status code) of the spans, distinct trace ids, and totals of body length (logs) and duration (spans). OS-OPT runs it as PPL `stats` (the engine has no `_count`); a load with an unmapped attribute key fails the check |
 
-## 7. Ingest paths (both from the same Parquet files)
+## 7. Ingest paths (all from the same Parquet files)
 
 | | OS-OPT | CH |
 |---|---|---|
-| Format | NDJSON `_bulk` built on the client from Parquet (conversion time counted against the client saturation gate); logs are written twice, to `obench-logs` and in the suite Q projection to `obench-qlogs` (section 4.4), as two separate timed loads | `INSERT INTO otel_logs FORMAT Parquet` (pilot: `INSERT ... SELECT ... FROM input('<schema>') FORMAT Parquet` per file through `clickhouse-client`, then `OPTIMIZE TABLE ... FINAL`; the harness sends the same per-file insert over HTTPS and does not force a merge) |
+| Format | NDJSON `_bulk` of the target documents, built on the client from Parquet (conversion time counted against the client saturation gate) | per file `INSERT INTO <table> SELECT <placement> FROM input('<canonical columns>') FORMAT Parquet` over HTTPS, one per ClickHouse schema; no forced merge |
 | Request size | bulks up to 10 MB (AWS guidance for OR instances; pilot maximum 10,485,760 bytes) | one Parquet file (1M rows on S, 10M on M) per insert; the TC-ING-01 sweep may split files into row-group slices |
-| Document ids | auto-generated (append-only); `row_id` is a field | n/a |
+| Document ids | auto-generated (append-only) | n/a |
 | Concurrency | per-system sweep in P1 (rule in test plan TC-ING-01); the pilot used one process per file | same rule |
 | Backpressure | retried with exponential backoff on HTTP 429/5xx and on per-item 429, counted and reported (pilot: 0 retries and 0 item errors on tier S) | retried inserts use a new `query_id` (a retry that reuses the `query_id` of a still-running insert is refused) and are counted |
-| Done when | identity check (section 6) equals the manifest after a refresh | identity check equals the manifest; `system.merges` empty for "settled" |
+| Done when | row check (section 6) equals the dataset's values after a refresh | row check equals the dataset's values; `system.merges` empty for "settled" |
 
 ## 8. Storage of dumps
 

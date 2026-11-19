@@ -238,9 +238,9 @@ def parse_ddl(sql) -> dict:
             else:
                 mm = re.match(r"(`[^`]+`|\S+)\s+(.*)$", el, re.S)
                 if mm:
-                    cn = mm.group(1).replace("`", "")
-                    cols[cn] = norm(mm.group(2))
-                    order.append(cn)
+                    for cn, cd in _nested(mm.group(1).replace("`", ""), mm.group(2)):
+                        cols[cn] = _col_norm(cd)
+                        order.append(cn)
     rx = re.compile(r"\b(%s)\b\s*=?\s*" % "|".join(c.replace(" ", r"\s+") for c in _CLAUSES), re.I)
     marks = [(mm.start(), mm.end(), re.sub(r"\s+", " ", mm.group(1)).upper()) for mm in rx.finditer(rest)
              if _depth(rest, mm.start()) == 0]
@@ -255,6 +255,68 @@ def parse_ddl(sql) -> dict:
             settings[a.strip()] = norm(b)
     return {"name": name, "columns": cols, "column_order": order, "indices": idx,
             "clauses": {k: norm(v) for k, v in clauses.items()}, "settings": settings}
+
+
+def _close(s, i):
+    """The index of the bracket that closes the one at s[i] (quotes respected)."""
+    d, q = 0, None
+    for j in range(i, len(s)):
+        ch = s[j]
+        if q:
+            q = None if ch == q else q
+        elif ch in "'\"`":
+            q = ch
+        else:
+            d += (ch == "(") - (ch == ")")
+            if d == 0:
+                return j
+    return len(s) - 1
+
+
+def _nested(name, defn):
+    """[(column, definition)]: a `Nested(a T, b U) <rest>` column as ClickHouse shows it, one `name.a Array(T)
+    <rest>` column per field (flatten_nested, the server default); any other column as it is."""
+    m = re.match(r"\s*Nested\s*\(", defn, re.I)
+    if not m:
+        return [(name, defn)]
+    e = _close(defn, m.end() - 1)
+    inner, rest = defn[m.end():e], defn[e + 1:]
+    out = []
+    for f in _split_top(inner):
+        fm = re.match(r"(`[^`]+`|\S+)\s+(.*)$", f.strip(), re.S)
+        if fm:
+            out.append(("%s.%s" % (name, fm.group(1).replace("`", "")), "Array(%s)%s" % (fm.group(2).strip(), rest)))
+    return out
+
+
+_COL_PARTS = re.compile(r"\b(COMMENT|CODEC|TTL)\b", re.I)
+
+
+def _col_norm(defn) -> str:
+    """One column definition, normalized, with its COMMENT, CODEC and TTL parts in a fixed order (type and default
+    first, then CODEC, TTL, COMMENT): SHOW CREATE TABLE writes the comment before the codec, the exporter's templates
+    after it."""
+    parts, s, pos = {}, defn, []
+    for mm in _COL_PARTS.finditer(s):
+        if _depth(s, mm.start()) == 0 and not _in_quote(s, mm.start()):
+            pos.append((mm.start(), mm.group(1).upper()))
+    if not pos:
+        return norm(defn)
+    head = s[:pos[0][0]]
+    for k, (p0, kw) in enumerate(pos):
+        end = pos[k + 1][0] if k + 1 < len(pos) else len(s)
+        parts[kw] = s[p0:end].strip()
+    return norm(" ".join([head] + [parts[k] for k in ("CODEC", "TTL", "COMMENT") if k in parts]))
+
+
+def _in_quote(s, pos):
+    q = None
+    for ch in s[:pos]:
+        if q:
+            q = None if ch == q else q
+        elif ch in "'\"`":
+            q = ch
+    return q is not None
 
 
 def _depth(s, pos):
@@ -281,7 +343,25 @@ def _cmp(a, b):
         return "added by ClickHouse", b[len(a):].strip()
     if norm(a.replace("'", "")) == norm(b.replace("'", "")):
         return "same", "quoting only"
+    if re.sub(r"\(\)$", "", a) == re.sub(r"\(\)$", "", b):
+        return "same", "empty brackets only"
+    if _server_form(a) == _server_form(b):
+        return "same", "as ClickHouse writes the expression"
+    # a codec without its parameter: ClickHouse writes out the width it chose (Delta -> Delta(8) on DateTime64)
+    if re.sub(r"\b(Delta|DoubleDelta|Gorilla|T64)\(\d+\)", r"\1", b) == a:
+        return "added by ClickHouse", "codec parameter written out"
     return "differs", ""
+
+
+def _server_form(s: str) -> str:
+    """An expression as SHOW CREATE TABLE writes it: `(x) -> e` as `x -> e`, `x::T` as `CAST(x, 'T')`,
+    `INTERVAL n UNIT` as `toIntervalUnit(n)` (normalized text, so the forms compare equal)."""
+    s = re.sub(r"\s*(->|\+)\s*", r"\1", s)
+    s = re.sub(r"\((\w+)\)->", r"\1->", s)
+    s = re.sub(r"CAST\(([\w.`]+),'([^']+)'\)", r"\1::\2", s)
+    return re.sub(r"\+?\s*INTERVAL (\d+) (\w+?)S?\b", lambda m: "+toInterval%s(%s)" % (m.group(2).capitalize(),
+                                                                                         m.group(1)), s,
+                  flags=re.I).replace("++", "+")
 
 
 def ddl_diff(repo_sql, live_sql) -> list:
@@ -753,7 +833,10 @@ def _live_ch_columns(rec, db):
     out = {}
     for k, t in (rec.get("tables") or {}).items():
         if db and k.startswith(db + ".") and k.endswith("_local"):
-            out[t["table"][:-len("_local")]] = [(c["name"], c["type"]) for c in t.get("columns") or []]
+            # the default kind with the type: a MATERIALIZED or ALIAS column is filled by ClickHouse, not the loader
+            out[t["table"][:-len("_local")]] = [
+                (c["name"], ("%s %s %s" % (c["type"], c.get("default_kind") or "", c.get("default_expression") or ""))
+                 .strip() if c.get("default_kind") else c["type"]) for c in t.get("columns") or []]
     return out
 
 
