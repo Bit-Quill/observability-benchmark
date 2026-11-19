@@ -70,10 +70,10 @@ def test_span_documents_carry_typed_values():
     assert longs, "the capture has integer span attributes"
     k = longs[0]
     unm = Counter()
-    d = list(docs(_spans([[(k, "200"), ("http.route", "/api/cart")]]), "spans", unm))[0]
+    d = list(docs(_spans([[(k, "200"), ("http.route", "/api/cart")]]), "spans", unm, layout="typed"))[0]
     assert d["span_attributes"][k] == 200 and d["span_attributes"]["http.route"] == "/api/cart" and not unm
     bad = Counter()
-    list(docs(_spans([[(k, "x")]]), "spans", bad))
+    list(docs(_spans([[(k, "x")]]), "spans", bad, layout="typed"))
     assert bad == {"span_attributes.%s (value not long)" % k: 1}           # fails the load, as on the logs
     # the event loader: message.id (long) and demo.shipping.quote.cost.total (double) are the seed's typed event keys
     assert osmapping.listed_types("spans")["events.attributes.message.id"] == "long"
@@ -81,10 +81,10 @@ def test_span_documents_carry_typed_values():
     e = [[{"time": 1767830399000000001, "name": "message",
            "attributes": [("message.id", "7"), ("demo.shipping.quote.cost.total", "12.5"), ("message.type", "SENT")]}]]
     unm = Counter()
-    ea = list(docs(_spans([[]], events=e), "spans", unm))[0]["events"][0]["attributes"]
+    ea = list(docs(_spans([[]], events=e), "spans", unm, layout="typed"))[0]["events"][0]["attributes"]
     assert ea == {"message.id": 7, "demo.shipping.quote.cost.total": 12.5, "message.type": "SENT"} and not unm
     list(docs(_spans([[]], events=[[{"time": 1767830399000000001, "name": "m",
-                                     "attributes": [("message.id", "x")]}]]), "spans", unm))
+                                     "attributes": [("message.id", "x")]}]]), "spans", unm, layout="typed"))
     assert unm == {"events.attributes.message.id (value not long)": 1}
 
 
@@ -194,7 +194,7 @@ def test_values_without_a_json_number_fail_the_load():
     assert _typed("9223372036854775807", "long") == 9223372036854775807 and _typed("1e300", "double") == 1e300
     k = _listed("spans", "span_attributes.", "double")[0]
     unm = Counter()
-    list(docs(_spans([[(k, "NaN")]]), "spans", unm))
+    list(docs(_spans([[(k, "NaN")]]), "spans", unm, layout="typed"))
     assert unm == {"span_attributes.%s (value not double)" % k: 1}
 
 

@@ -61,11 +61,11 @@ def _sha_file(p) -> str:
 
 
 def build_one(job) -> dict:
-    """job = (target, parquet path, out path, bulk_bytes[, layout]) -> file entry (bodies index, hashes)."""
+    """job = (target, parquet path, out path, bulk_bytes, layout) -> file entry (bodies index, hashes); `layout` is the
+    dataset's index layout (D-164), which the job must name."""
     from collections import Counter
     from .osdocs import docs
-    target, src, out, limit = job[:4]
-    layout = job[4] if len(job) > 4 else "typed"
+    target, src, out, limit, layout = job
     unmapped = Counter()
     shape = SIGNAL[target]
     t0 = time.time()

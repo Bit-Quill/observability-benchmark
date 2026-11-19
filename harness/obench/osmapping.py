@@ -74,6 +74,17 @@ def env_layout(env: dict) -> str | None:
     return got.pop() if got else None
 
 
+def run_layout(env: dict) -> str:
+    """The layout of a run (env_layout) for a path that writes or checks the run's data: raises when the env names
+    none or an unknown one, so no document or body is built for a layout the run's indexes do not have."""
+    lay = env_layout(env)
+    if lay is None:
+        raise RuntimeError("the run names no index layout (env os_attr_layout or a readable dataset manifest, D-164)")
+    if lay not in LAYOUTS:
+        raise RuntimeError("unknown index layout %r (one of %s)" % (lay, sorted(LAYOUTS)))
+    return lay
+
+
 def typed_attr_fields(signal: str, layout: str = "typed") -> dict:
     """{map: {key: type}} of the attribute keys a body lists, per attribute map."""
     nm = node_map(body(signal, layout)["mappings"]["properties"])

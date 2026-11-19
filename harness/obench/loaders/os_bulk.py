@@ -34,10 +34,10 @@ CLUSTER_SETTINGS = SCHEMA_DIR / "cluster-settings.json"
 
 def layout(env: dict, manifest: dict | None = None) -> str:
     """The index layout a load uses (D-164, obench.osmapping): the dataset manifest's when given, which must agree
-    with the run's (env); else the run's; `typed` when neither names one."""
-    run = osmapping.env_layout(env)
+    with the run's (env); else the run's, and a run that names none raises (osmapping.run_layout)."""
     if manifest is None:
-        return run or "typed"
+        return osmapping.run_layout(env)
+    run = osmapping.env_layout(env)
     ds = osmapping.layout_of(manifest)
     if run and run != ds:
         raise RuntimeError("the dataset needs the %s index layout, the run's indexes have the %s layout" % (ds, run))
@@ -183,6 +183,9 @@ def _bulk_file(job):
         if prog:
             prog.close()
         return st
+    lay = opts.get("layout")
+    if not lay:
+        raise RuntimeError("%s: the load names no index layout (opts layout, D-164)" % path)
     pf = pq.ParquetFile(path)
     from collections import Counter
     unmapped = Counter()
@@ -190,7 +193,7 @@ def _bulk_file(job):
         if deadline and time.time() >= deadline:
             st["partial"] = True
             break
-        for doc in docs(batch, shape, unmapped, opts.get("layout") or "typed"):
+        for doc in docs(batch, shape, unmapped, lay):
             # allow_nan=False: no NaN or Infinity in a body (D-164; the documents never hold one)
             line = json.dumps(doc, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode() + b"\n"
             if buf and nbytes + len(line) + len(action) > limit:

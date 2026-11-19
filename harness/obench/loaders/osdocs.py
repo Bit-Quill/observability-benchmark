@@ -78,7 +78,7 @@ _TYPES = {}
 LONG_MIN, LONG_MAX = -(1 << 63), (1 << 63) - 1
 
 
-def span_field_types(layout: str = "typed") -> dict:
+def span_field_types(layout: str) -> dict:
     """{dotted field: mapping type} of the fields the spans index of `layout` lists (record fields and the typed
     attribute keys of `resource_attributes`, `span_attributes` and `events.attributes`, D-164; none in `legacy`)."""
     if ("spans", layout) not in _TYPES:
@@ -86,7 +86,7 @@ def span_field_types(layout: str = "typed") -> dict:
     return _TYPES[("spans", layout)]
 
 
-def log_field_types(layout: str = "typed") -> dict:
+def log_field_types(layout: str) -> dict:
     """{dotted field: mapping type} of the fields the logs index of `layout` lists (record fields and the typed
     attribute keys); every other attribute key is a keyword through the body's templates."""
     if ("logs", layout) not in _TYPES:
@@ -133,9 +133,14 @@ def _attrs(prefix: str, m: dict, types: dict, unmapped: Counter) -> dict:
     return out
 
 
-def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None, layout: str = "typed"):
+def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None, layout: str | None = None):
     """Documents of one batch for the index bodies of `layout` (obench.osmapping, D-164). `unmapped` (optional)
-    counts the attribute values the index cannot take as they are (module docstring)."""
+    counts the attribute values the index cannot take as they are (module docstring). The target shapes (`logs`,
+    `spans`) need the run's layout: a missing or unknown one raises ValueError, since the two layouts write other
+    documents for the same rows."""
+    if shape in ("logs", "spans") and layout not in osmapping.LAYOUTS:
+        raise ValueError("documents of shape %s need the run's index layout (one of %s), got %r"
+                         % (shape, sorted(osmapping.LAYOUTS), layout))
     d = plain(batch)
     n = batch.num_rows
     names = set(batch.schema.names)
