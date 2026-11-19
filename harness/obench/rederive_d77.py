@@ -186,7 +186,7 @@ def rederive(run_dirs: list) -> dict:
         units.sort(key=lambda x: 1 if x[2].get("type") == "hold" else 0)
         for u, att, man, res, ad in units:
             system = man.get("system") or att.get("system") or u.rsplit("-", 1)[-1]
-            if system not in ("os", "ch"):
+            if system not in ("os", "ch", "cs"):
                 continue
             rnd = att.get("round") or man.get("round")
             test = man.get("test") or att.get("test")

@@ -21,8 +21,8 @@ class _Loader:
     def drop(self, env, t):
         return t
 
-    def identity(self, env, t):
-        return dict((self.man.get("checksums") or {}).get(ingest.SIGNAL[t]) or {})
+    def row_check(self, env, t, expected=None):
+        return dict(expected or {})
 
 
 def _ingest_ctx(tmp_path, monkeypatch, targets_os, scored, kind="eks"):
@@ -47,17 +47,17 @@ def _ingest_ctx(tmp_path, monkeypatch, targets_os, scored, kind="eks"):
 
 
 def test_scored_targets_load_first_then_the_rest(tmp_path, monkeypatch):
-    ctx, calls = _ingest_ctx(tmp_path, monkeypatch, ["qlogs", "logs", "qlogs_tpl"], ["logs"])
+    ctx, calls = _ingest_ctx(tmp_path, monkeypatch, ["spans", "logs"], ["logs"])
     r = ingest.run_ingest(ctx)
-    assert [c[0] for c in calls] == [["logs"], ["qlogs", "qlogs_tpl"]]
+    assert [c[0] for c in calls] == [["logs"], ["spans"]]
     assert calls[0][1] == os.path.join(str(tmp_path), "load")
     assert calls[1][1] == os.path.join(str(tmp_path), "load", "group2")
     assert r["groups"] == [
         {"targets": ["logs"], "wall_s": 10.0, "scored": True, "rows": 100, "rows_per_s": 10.0},
-        {"targets": ["qlogs", "qlogs_tpl"], "wall_s": 20.0, "scored": False, "rows": 200, "rows_per_s": 10.0}]
+        {"targets": ["spans"], "wall_s": 20.0, "scored": False, "rows": 50, "rows_per_s": 2.5}]
     assert r["concurrent_wall_s"] == 10.0                     # the scored group's wall
     assert r["rows_per_s"] == pytest.approx(100 / 10.0)       # undiluted: scored rows over the scored finish
-    assert r["all_targets_rows_per_s"] == pytest.approx(300 / 30.0)
+    assert r["all_targets_rows_per_s"] == pytest.approx(150 / 30.0)
 
 
 def test_default_scored_targets_and_a_single_group(tmp_path, monkeypatch):
@@ -69,7 +69,7 @@ def test_default_scored_targets_and_a_single_group(tmp_path, monkeypatch):
 
 
 def test_fake_env_never_runs_the_concurrent_load(tmp_path, monkeypatch):
-    ctx, calls = _ingest_ctx(tmp_path, monkeypatch, ["logs", "qlogs"], ["logs"], kind="fake")
+    ctx, calls = _ingest_ctx(tmp_path, monkeypatch, ["logs", "spans"], ["logs"], kind="fake")
 
     class L(_Loader):
         def load(self, env, man, t, files, tdir):

@@ -168,8 +168,8 @@ def _n_of(q, size_limit):
     return int(size_limit) if isinstance(n, str) else int(n)
 
 
-def answer(q, system, purpose, lk, os_size_limit=10000):
-    """(columns, rows) for one execution of q."""
+def answer(q, system, purpose, lk, os_size_limit=10000, text=None):
+    """(columns, rows) for one execution of q (text: the rendered query, for a sample row's window)."""
     rule, keys, metrics, count = _shape(q)
     eq = q.equivalence or {}
     r = _rng(q.id, lk)
@@ -224,6 +224,13 @@ def answer(q, system, purpose, lk, os_size_limit=10000):
         rows.append(row)
     if rule in ("topn_ties",):
         rows.sort(key=lambda x: -x[-1])
+        extra = [c for c in eq.get("columns") or [] if c not in cols]
+        if extra:      # a top-N with one sample row per group (Q40): the row's fields, its time the window start
+            m = re.search(r"'(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d+)?)Z?'", text or "")
+            t0 = m.group(1) if m else "2026-01-07 23:00:00"
+            cols = cols + extra
+            rows = [x + [t0 if c == eq.get("sample_time") else "%s-%03d" % (c.split(".")[-1], g)
+                         for c in extra] for g, x in enumerate(rows)]
     elif rule == "topn_by_approx_metric":
         rows.sort(key=lambda x: -x[1])
     return cols, rows
@@ -273,7 +280,9 @@ class FakeBackend:
         ch = math.exp(r.uniform(math.log(lo), math.log(hi)))
         os_ = ch * math.exp(r.gauss(0.0, 0.7))
         scale = float((self.cfg.get("latency_scale") or {}).get(self.system, 1.0))
-        return (os_ if self.system == "os" else ch) * scale
+        # cs (the ClickStack schema on the same ClickHouse nodes) reads maps where the exporter schema reads the same
+        # maps or materialized columns: a little slower in the model, so the two comparisons differ
+        return (os_ if self.system == "os" else ch * (1.15 if self.system == "cs" else 1.0)) * scale
 
     def _latency_ms(self, qid, purpose, i):
         r = _rng("lat", self.system, qid, purpose, i, self._n)
@@ -328,7 +337,7 @@ class FakeBackend:
     def _answer(self, qid, purpose, lk, text):
         cat = _catalog(self.env)
         if qid == "FRS-MARKER":
-            m = re.search(r"'(obm[0-9a-z_]+)'", text)
+            m = re.search(r"'([0-9a-f]{32})'", text)
             vis = _state(self.env)["markers"].get(self.system, {}).get(m.group(1) if m else "")
             return ["n"], [[1 if vis is not None and self.clock.wall_s() >= vis else 0]]
         q = cat.queries.get(qid)
@@ -348,7 +357,7 @@ class FakeBackend:
             cols = _fetch_cols(q)
             ids = set(int(x) for x in re.findall(r"\b\d{1,15}\b", text.rsplit(" IN ", 1)[-1]))
             return cols, [[x[c] for c in cols] for x in uni if x["row_id"] in ids or x["@timestamp"] in ids]
-        cols, rows = answer(q, self.system, purpose, lk, size_limit)
+        cols, rows = answer(q, self.system, purpose, lk, size_limit, text=text)
         if "%s@%s" % (qid, self.system) in (self.cfg.get("mismatch") or []) and purpose != "ref":
             cols, rows = _perturb(cols, rows)
         return cols, rows
@@ -401,9 +410,10 @@ def make(env, system, lang):
 
 # ----------------------------------------------------------------------------------------------------------------
 # loaders, telemetry, cold, qualification, storage, streams
-SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
-RATE = {"os": 150_000.0, "ch": 1_000_000.0}
-BYTES_PER_ROW = {"os": {"logs": 55.0, "qlogs": 60.0, "qlogs_tpl": 50.0, "spans": 48.0}, "ch": {"logs": 30.0, "qlogs": 30.0, "spans": 26.0}}
+SIGNAL = {"logs": "logs", "spans": "spans"}
+RATE = {"os": 150_000.0, "ch": 1_000_000.0, "cs": 900_000.0}
+BYTES_PER_ROW = {"os": {"logs": 55.0, "spans": 48.0}, "ch": {"logs": 30.0, "spans": 26.0},
+                 "cs": {"logs": 33.0, "spans": 28.0}}
 
 
 class FakeLoader:
@@ -425,13 +435,13 @@ class FakeLoader:
                 "time_to_settled_s": secs + (20.0 if self.system == "os" else 8.0), "files": len(files),
                 "synthetic": True}
 
-    def identity(self, env, target):
-        sig = SIGNAL[target]
-        man = env.get("_dataset_manifest") or {}
-        c = dict((man.get("checksums") or {}).get(sig) or {})
+    def row_check(self, env, target, expected: dict) -> dict:
+        """The row check reading of a synthetic load: the expected values (fake `identity_fail` takes one row away)."""
+        import copy
+        got = copy.deepcopy(expected)
         if "%s@%s" % (target, self.system) in ((env.get("fake") or {}).get("identity_fail") or []):
-            c["count"] = c.get("count", 0) - 1
-        return {"target": target, "signal": sig, **c}
+            got["totals"]["rows"] = int(got["totals"].get("rows", 0)) - 1
+        return got
 
 
 class FakeTelemetry:
@@ -521,9 +531,13 @@ class FakeStream:
         self.rows_per_s, self.t0 = rows_per_s, self.clock.now_ns()
 
     def marker(self, target, marker_id, ts_iso=None):
+        """-> the marker's trace id (32 hex digits, as the real stream returns)."""
+        import hashlib
+        tid = hashlib.md5(("%s|%s" % (self.system, marker_id)).encode()).hexdigest()
         lag = _rng("lag", self.system, marker_id).uniform(10.0, 15.0) if self.system == "os" else \
             _rng("lag", self.system, marker_id).uniform(0.3, 2.5)
-        _state(self.env)["markers"].setdefault(self.system, {})[marker_id] = self.clock.wall_s() + lag
+        _state(self.env)["markers"].setdefault(self.system, {})[tid] = self.clock.wall_s() + lag
+        return tid
 
     def stop(self):
         secs = (self.clock.now_ns() - self.t0) / 1e9 if self.t0 else 0.0

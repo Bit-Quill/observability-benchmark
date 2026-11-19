@@ -34,7 +34,7 @@ systems:
       settings:
         index_settings:
           logs:
-            index.sort.field: [service_name, severity_number, timestamp]
+            index.sort.field: [resource.attributes.service.name, severity.number, '@timestamp']
             index.sort.order: [asc, asc, desc]
           spans:
             index.sort.field: [service_name, span_name, timestamp]

@@ -520,8 +520,6 @@ def run(task: dict, prog: Progress) -> None:
             argv += ["--post"] + [path[x["run"]] for x in runs["posts"]]
         if runs["val"]:
             argv += ["--val"] + [path[x["run"]] for x in runs["val"]]
-        if runs.get("addenda"):
-            argv += ["--addendum"] + [path[x["run"]] for x in runs["addenda"]]
         if runs.get("repro"):
             argv += ["--repro", path[runs["repro"]["run"]]]
             if runs.get("repro_post"):
@@ -545,6 +543,9 @@ def run(task: dict, prog: Progress) -> None:
             raise RuntimeError("obench report --campaign exited %s: %s" % (r.returncode, tail))
         prog.step("installing")
         install(out, task["www_reports"], task["dir"])
+        # the OS-OPT / ClickStack comparison is built beside it (obench.report.campaign.build_campaign)
+        if os.path.isfile(os.path.join(out + "-clickstack", "index.html")):
+            install(out + "-clickstack", task["www_reports"], task["dir"] + "-clickstack")
     finally:
         shutil.rmtree(root, ignore_errors=True)          # the run folders stay in S3
 

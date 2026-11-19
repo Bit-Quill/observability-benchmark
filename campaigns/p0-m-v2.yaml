@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # P0 campaign (test plan section 5.1) on tier M (1B rows per signal, unchanged by D-123), on its own: three rounds of
-# plans/p0-M.yaml, each on a freshly deployed headline-v2 stack (D-116), and after each round the ClickStack addendum
-# (D-124, plans/clickstack-M.yaml) on that round's kept stack. Its tier S counterpart is campaigns/p0-s-v2.yaml; the
+# plans/p0-M.yaml, each on a freshly deployed headline-v2 stack (D-116); each round loads and times OS-OPT and both
+# ClickHouse schemas (the exporter's and ClickStack's tables). Its tier S counterpart is campaigns/p0-s-v2.yaml; the
 # two share no job, so either launches alone (D-126), each under its own campaign id with its own merged report.
 # Two placements (D-115), each its own VPC with one subnet in one AZ ID (deploy/placement-net.sh):
 #   usw2-az1: M round 1, then M round 3
@@ -14,7 +14,7 @@ schema: obench-campaign/1
 name: p0-m-v2
 topology: headline-v2              # infra/deploy/topologies.yaml: 3 OS-OPT data nodes + 3 masters, 3 CH, 2 clients
 region: us-west-2
-estimate_h: 20
+estimate_h: 21
 pins:
   az_id: usw2-az2                  # the controller's AZ ID; each stack's own comes from `placements`
   os_service_software: OpenSearch_3_7_R20261023-P2   # what the p0-quick domains got (G-01)
@@ -48,17 +48,18 @@ frozen:
     evidence: headline-v1 sweep-pb, frozen 2026-11-07T20:57:56Z
     os: {conc: 144, bulk_mb: 10, prebuilt: true, step: os-c144-b10-pb}
 
-# Every stack is kept after its round (teardown: false, D-118): the addendum runs on it, and it stays loaded for later
-# tests on the same data; tear the stacks down with deploy/down.sh when done.
-# estimate_h: p0-sm-v1's M rounds plus deploy and teardown; the addendum from D-124's tier M estimate
+# Every stack is kept after its round (teardown: false, D-118): it stays loaded for later tests on the same data;
+# tear the stacks down with deploy/down.sh when done.
+# estimate_h: p0-sm-v1's M rounds plus deploy and teardown, plus the ClickStack schema (D-144): its load (one system
+# at a time, about 0.6 h on M) and its share of TC-VAL-01/02 and TC-SER-04 (about 0.4 h); its serial units run behind
+# the exporter's on the ClickHouse lane, which stays shorter than OS-OPT's.
+# The OS-OPT pre-built bodies (sweep-pb) must be built again for the target logs and spans documents before a tier M
+# round: the loader refuses bodies built by other document code. How: docs/operations.md section 7; then replace
+# dataset.prebuilt.M with the new prefix and manifest_sha256
 jobs:
   - {id: m-r1, kind: round, stack: MB1, plan: plans/p0-M.yaml, round: 1, loader_from: [sweep, sweep-pb],
-     estimate_h: 9, teardown: false, params: {tiers: [M]}}
+     estimate_h: 10, teardown: false, params: {tiers: [M]}}
   - {id: m-r2, kind: round, stack: MA2, plan: plans/p0-M.yaml, round: 2, loader_from: [sweep, sweep-pb],
-     estimate_h: 8.5, teardown: false, params: {tiers: [M]}}
+     estimate_h: 9.5, teardown: false, params: {tiers: [M]}}
   - {id: m-r3, kind: round, stack: MB3, plan: plans/p0-M.yaml, round: 3, loader_from: [sweep, sweep-pb],
-     estimate_h: 9, needs: [m-r1], teardown: false, params: {tiers: [M]}}
-  # D-124: ClickHouse on the ClickStack schema, unscored, on each round's kept stack; it joins the tier M report
-  - {id: m-r1-cs, kind: addendum, stack: MB1, after: m-r1, plan: plans/clickstack-M.yaml, round: 1, estimate_h: 2}
-  - {id: m-r2-cs, kind: addendum, stack: MA2, after: m-r2, plan: plans/clickstack-M.yaml, round: 2, estimate_h: 2}
-  - {id: m-r3-cs, kind: addendum, stack: MB3, after: m-r3, plan: plans/clickstack-M.yaml, round: 3, estimate_h: 2}
+     estimate_h: 10, needs: [m-r1], teardown: false, params: {tiers: [M]}}

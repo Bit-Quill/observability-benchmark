@@ -27,7 +27,7 @@ def texts(tmp_path_factory):
         os.environ["OBENCH_BOOT"] = "500"
         runs = str(tmp_path_factory.mktemp("runs"))
         only = ",".join(["TC-CAL-01", "TC-VAL-01", "TC-VAL-02", "TC-SER-02", "TC-SER-01", "TC-AA-01", "TC-SER-04",
-                         "TC-SER-05", "TC-CON-01", "TC-WIN-01", "TC-ISO-01"])
+                         "TC-CON-01", "TC-WIN-01", "TC-ISO-01"])
         rc = cli.main(["run", "--plan", os.path.join(catalog.REPO_ROOT, "plans", "smoke-S.yaml"), "--env", "fake",
                        "--runs", runs, "--run-id", "uniq1", "--only", only, "--round", "1"])
     finally:
@@ -39,7 +39,7 @@ def test_no_text_repeats_per_load(texts):
     rc, seen = texts
     assert rc == 0
     units = {q.split(":")[0] for _, _, _, q in seen}
-    for t in ("TC-VAL-01", "TC-VAL-02", "TC-SER-01", "TC-SER-04", "TC-SER-05", "TC-AA-01", "TC-WIN-01", "TC-ISO-01"):
+    for t in ("TC-VAL-01", "TC-VAL-02", "TC-SER-01", "TC-SER-04", "TC-AA-01", "TC-WIN-01", "TC-ISO-01"):
         assert any(t in u for u in units), t
     first = {}
     dup = []
@@ -54,11 +54,9 @@ def test_no_text_repeats_per_load(texts):
         else:
             first[key] = qid
     assert not dup, dup[:5]
-    # TC-SER-05 sends suite Q to the template-layout index only; TC-SER-04 runs on ClickHouse only
-    s5 = [t for s, _, t, q in seen if "TC-SER-05" in q.split(":")[0]]
-    assert s5 and all("obench-qlogs-tpl-" in t for t in s5) and all(s == "os" for s, _, _, q in seen
-                                                                      if "TC-SER-05" in q.split(":")[0])
-    assert all(s == "ch" for s, _, _, q in seen if "TC-SER-04" in q.split(":")[0])
+    # TC-SER-04 runs on the ClickHouse schemas only (D-144: both)
+    s4 = {s for s, _, _, q in seen if "TC-SER-04" in q.split(":")[0]}
+    assert s4 == {"ch", "cs"}
 
 
 def test_same_text_on_both_systems_for_the_same_execution():

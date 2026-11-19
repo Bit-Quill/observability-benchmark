@@ -74,19 +74,3 @@ jobs:
      teardown: false, params: {tiers: [S, XS], report_group: S-rerun}}
   - {id: s2-r3, kind: round, stack: SA6, plan: plans/p0-S.yaml, round: 3, loader_from: [sweep], estimate_h: 4,
      needs: [s2-r1], teardown: false, params: {tiers: [S, XS], report_group: S-rerun}}
-  # D-124: ClickHouse on the ClickStack logs and traces schema used verbatim, an unscored addendum on each kept stack
-  # after its round (job kind `addendum`: no deploy, no load, no teardown; the round's results give the OS-OPT
-  # numbers). The tier S addenda join the S-rerun merged report; the tier M addenda wait for the operator signal
-  # cs-m-go and join the tier M report
-  - {id: s2-r1-cs, kind: addendum, stack: SA4, after: s2-r1, plan: plans/clickstack-S.yaml, round: 1, estimate_h: 0.75,
-     params: {report_group: S-rerun}}
-  - {id: s2-r2-cs, kind: addendum, stack: SB5, after: s2-r2, plan: plans/clickstack-S.yaml, round: 2, estimate_h: 0.75,
-     params: {report_group: S-rerun}}
-  - {id: s2-r3-cs, kind: addendum, stack: SA6, after: s2-r3, plan: plans/clickstack-S.yaml, round: 3, estimate_h: 0.75,
-     params: {report_group: S-rerun}}
-  - {id: m-r1-cs, kind: addendum, stack: MB1, after: m-r1, plan: plans/clickstack-M.yaml, round: 1, estimate_h: 2,
-     params: {run_signal: cs-m-go}}
-  - {id: m-r2-cs, kind: addendum, stack: MA2, after: m-r2, plan: plans/clickstack-M.yaml, round: 2, estimate_h: 2,
-     params: {run_signal: cs-m-go}}
-  - {id: m-r3-cs, kind: addendum, stack: MB3, after: m-r3, plan: plans/clickstack-M.yaml, round: 3, estimate_h: 2,
-     params: {run_signal: cs-m-go}}

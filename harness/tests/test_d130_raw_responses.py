@@ -131,30 +131,28 @@ def test_report_links_one_raw_page_per_query_and_the_json_keeps_no_body(val_run,
                         for r in raws for x in r)
 
 
-def test_variant_bodies_are_kept_apart_and_shown_with_their_verdicts(val_run, tmp_path):
+def test_sql_variant_and_clickstack_bodies_are_kept_apart(val_run, tmp_path):
+    # D-140 retired the qlogs_tpl variant; the ClickStack schema's ClickHouse bodies go to raw-ch-cs.jsonl.gz (D-139)
     ad = _ad(val_run, "r1-TC-VAL-01-both")
     val = json.load(open(os.path.join(ad, "validation.json")))
     sqlv = [e for e in val["entries"] if e.get("sql_variant")]
     keys = {(r["qid"], r["literal_key"]) for r in _recs(ad, rawresp.file_name(rawresp.SQL_SIDE))}
     assert sqlv and keys == {(e["qid"], e["literal_key"]) for e in sqlv}
-    vents = val["variants"]["qlogs_tpl"]["entries"]
-    for side in rawresp.SIDES:
-        vr = _recs(ad, rawresp.file_name(side, "qlogs_tpl"))
-        assert vents and {(r["qid"], r["literal_key"]) for r in vr} == {(e["qid"], e["literal_key"]) for e in vents}
-        assert all(r["variant"] == "qlogs_tpl" for r in vr)
+    cents = val["systems"]["cs"]["entries"]
+    cr = _recs(ad, rawresp.file_name("ch", schema="cs"))
+    assert rawresp.file_name("ch", schema="cs") == "raw-ch-cs.jsonl.gz"
+    assert cents and {(r["qid"], r["literal_key"]) for r in cr} == {(e["qid"], e["literal_key"]) for e in cents
+                                                                    if e["ch"].get("status")}
     rounds = rev.load_run(val_run, catalog.load())
-    vs = rounds[0]["variant_sets"]
-    assert len(vs) == len(vents) and all(s["variant"] == "qlogs_tpl" and s["outcome"] for s in vs)
+    sq = next(x for x in rounds[0]["sets"] if x.get("raw") and rawresp.SQL_SIDE in x["raw"])
     out = tmp_path / "rep"
     build(val_run, str(out))
-    html = (out / "index.html").read_text()
-    s = vs[0]
-    a = rev.raw_anchor(s)
-    assert "qlogs_tpl" in a and 'href="%s#%s"' % (rev.raw_name(s["qid"]), a) in html and "On the qlogs_tpl index" in html
-    page = (out / rev.raw_name(s["qid"])).read_text()
-    assert 'id="%s"' % a in page and "on qlogs_tpl (not scored)" in page
-    sq = next(x for x in rounds[0]["sets"] if x.get("raw") and rawresp.SQL_SIDE in x["raw"])
     assert "OS-OPT SQL variant (reported, not scored)" in (out / rev.raw_name(sq["qid"])).read_text()
+    from obench.report.model import ch_schema
+    with ch_schema("cs"):
+        r2 = rev.load_run(val_run, catalog.load())
+    f = [x["raw"]["ch"]["file"] for x in r2[0]["sets"] if x.get("raw") and "ch" in x["raw"]]
+    assert f and all(x.endswith("raw-ch-cs.jsonl.gz") for x in f)
 
 
 def test_a_binary_body_shows_only_its_size_hash_and_archive_file(tmp_path):

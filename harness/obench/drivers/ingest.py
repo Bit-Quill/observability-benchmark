@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""TC-ING-01 bulk ingest (and load prerequisites) with the G-03 identity check; TC-STO-01 storage.
+"""TC-ING-01 bulk ingest (and load prerequisites) with the G-03 row check; TC-STO-01 storage.
+
+Systems: os (OS-OPT), ch and cs (the exporter and the ClickStack schema on the same ClickHouse nodes, each loaded
+from the Parquet files with a load of its own and checked on its own).
 
 Per target, two times from the last acknowledged write of the load:
   time to queryable  the first moment the engine's row count equals the manifest. OS-OPT is polled before the
@@ -31,8 +34,8 @@ from .. import backends
 from ..context import dataset, files_for
 from ..rundir import write_json
 
-SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
-DEFAULT_TARGETS = {"os": ["logs", "spans", "qlogs"], "ch": ["logs", "spans"]}
+SIGNAL = {"logs": "logs", "spans": "spans"}
+DEFAULT_TARGETS = {"os": ["logs", "spans"], "ch": ["logs", "spans"], "cs": ["logs", "spans"]}
 
 
 QUERYABLE_POLL_S = 1.0
@@ -111,7 +114,7 @@ def _want(ds: dict, target: str):
 
 def _os_index(env, target):
     from ..env import names
-    return names(env)[{"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs", "qlogs_tpl": "os_qlogs_tpl"}[target]]
+    return names(env)[{"logs": "os_logs", "spans": "os_spans"}[target]]
 
 
 def counts_reader(env: dict, system: str):
@@ -129,12 +132,11 @@ def counts_reader(env: dict, system: str):
             return out
         return counts
     from ..backends.chhttp import ChHttp
-    from ..env import names
-    from ..loaders.ch_insert import TABLES
-    h, db = ChHttp(env), names(env)["ch_database"]
+    from ..loaders.ch_insert import database, table
+    h, db = ChHttp(env), database(env, system)
 
     def counts(ts):
-        return {t: int(h.query("SELECT count() FROM %s.%s" % (db, TABLES[t][0]))["rows"][0][0]) for t in ts}
+        return {t: int(h.query("SELECT count() FROM %s.%s" % (db, table(system, t)))["rows"][0][0]) for t in ts}
     return counts
 
 
@@ -155,15 +157,14 @@ def settle_reader(env: dict, system: str):
             return out
         return read
     from ..backends.chhttp import ChHttp
-    from ..env import names
-    from ..loaders.ch_insert import TABLES
-    h, db = ChHttp(env), names(env)["ch_database"]
+    from ..loaders.ch_insert import database, table
+    h, db = ChHttp(env), database(env, system)
 
     def read(ts):
         out = {t: [0, 0] for t in ts}
         for host in h.hosts:
             for t in ts:
-                local = TABLES[t][0] + "_local"
+                local = table(system, t) + "_local"
                 r = h.query("SELECT (SELECT count() FROM system.merges WHERE database = '%s' AND table = '%s'), "
                             "(SELECT count() FROM system.parts WHERE database = '%s' AND table = '%s' AND active)"
                             % (db, local, db, local), host=host, timeout_s=60)
@@ -189,7 +190,7 @@ def start_settle_watch(env: dict, system: str, ad: str, result: dict):
     from ..rundir import read_json
     tg = (result or {}).get("targets") or {}
     t_ack = {t: v["last_ack_wall"] for t, v in tg.items() if isinstance(v, dict) and v.get("last_ack_wall")}
-    if not t_ack or env.get("kind") == "fake" or system not in ("os", "ch"):
+    if not t_ack or env.get("kind") == "fake" or system not in ("os", "ch", "cs"):
         return None
     max_s = float(env.get("health_settle_s", SETTLE_MAX_S))
 
@@ -216,17 +217,10 @@ def start_settle_watch(env: dict, system: str, ad: str, result: dict):
     return th
 
 
-def identity_equal(manifest_checksums: dict, got: dict) -> tuple:
-    """Every checksum of the manifest equals the engine's value (count plus content sums, test-plan section 4)."""
-    diff = {k: {"manifest": v, "engine": got.get(k)} for k, v in (manifest_checksums or {}).items()
-            if got.get(k) is None or int(got.get(k)) != int(v)}
-    return (not diff and bool(manifest_checksums)), diff
-
-
-def _normalize_load_stats(st: dict, ident: dict) -> None:
+def _normalize_load_stats(st: dict, rows_loaded: int) -> None:
     """Fill the contract keys (rows, seconds, errors, rejected) from the engine loaders' own statistics."""
     tot = st.get("totals") or {}
-    st.setdefault("rows", int(tot.get("docs") or ident.get("count") or 0))
+    st.setdefault("rows", int(tot.get("docs") or rows_loaded or 0))
     st.setdefault("seconds", float(st.get("wall_s") or 0.0))
     if not isinstance(st.get("errors"), (int, float)):
         st["errors"] = int(tot.get("item_errors") or 0) + (len(st["errors"]) if isinstance(st.get("errors"), list) else 0)
@@ -250,7 +244,7 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
             OsLoader().ensure_index(env, t)
     else:
         for t in targets:
-            ChLoader().ensure_schema(env, t)
+            ChLoader(system).ensure_schema(env, t)
     lp = multi.load_path(env, ds, system, ls)        # pre-built or Parquet path and its setting (D-70)
     conc = lp["conc"]
     files = {t: files_for(ds, SIGNAL[t]) for t in targets}
@@ -265,7 +259,7 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     recs = multi._records(out_dir, system)
     from ..env import names
     nm = names(env)
-    key = {"logs": "os_logs", "spans": "os_spans", "qlogs": "os_qlogs", "qlogs_tpl": "os_qlogs_tpl"}
+    key = {"logs": "os_logs", "spans": "os_spans"}
     per = {}
     for t in targets:
         mine = [r for r in recs if (r.get("index") == nm[key[t]] if system == "os" else r.get("target") == t)]
@@ -283,10 +277,16 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
                   "bulk_mb": lp["bulk_mb"], "clients": res["clients"], "worker_rc": res["rc"],
                   "prebuilt": lp["path"] == "prebuilt",
                   "load_path": {k: v for k, v in lp.items() if k != "prebuilt"}, "_end": end}
-    # every ambiguous request (no response, 5xx) and how it was resolved (D-69)
+    # every ambiguous request (no response, 5xx): it stopped the load, since no row id tells what it applied
     for w in res["workers"]:
         for pf in w.get("per_file") or []:
-            if not isinstance(pf, dict) or not pf.get("ambiguous"):
+            if not isinstance(pf, dict):
+                continue
+            t = pf.get("target") or next((x for x in targets if nm[key[x]] == pf.get("index")), None)
+            if t in per:     # D-142: attribute keys the strict OS-OPT mapping could not take, per key
+                for k, v in (pf.get("unmapped") or {}).items():
+                    per[t].setdefault("unmapped", {})[k] = per[t].get("unmapped", {}).get(k, 0) + v
+            if not pf.get("ambiguous"):
                 continue
             t = pf.get("target") or next((x for x in targets if nm[key[x]] == pf.get("index")), None)
             if t in per:
@@ -313,6 +313,20 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
 
 
 DEFAULT_SCORED = ["logs", "spans"]
+
+
+MERGE_CHECK = "merge-check.json"
+
+
+def merge_record(env: dict, indices: list, check=None) -> dict:
+    """G-21 (D-146) record of an OS-OPT load: the merge stats of every loaded index (loaders.os_bulk.merge_check);
+    a reading that fails is a failed gate, recorded with its reason."""
+    from ..loaders.os_bulk import merge_check
+    try:
+        return (check or merge_check)(env, indices)
+    except Exception as e:  # noqa: BLE001
+        return {"gate": "G-21", "status": "fail", "detail": "merge stats: %s: %s" % (type(e).__name__, str(e)[:300]),
+                "indices": {}}
 
 
 def capture_os_indices(env: dict, indices: list, ad: str, capture=None) -> dict:
@@ -393,18 +407,30 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
             os.makedirs(tdir, exist_ok=True)
             st = loader.load(env, ds["manifest"], t, files, tdir)
             st.setdefault("last_ack_wall", time.time())
-            if env.get("kind") != "fake" and ctx.system == "ch" and "time_to_queryable_s" not in st:
-                st.update(queryable(env, "ch", ds, {t: st["last_ack_wall"]}).get(t) or {})
+            if env.get("kind") != "fake" and ctx.system in ("ch", "cs") and "time_to_queryable_s" not in st:
+                st.update(queryable(env, ctx.system, ds, {t: st["last_ack_wall"]}).get(t) or {})
             per[t] = st
-        ident = loader.identity(env, t)
-        _normalize_load_stats(st, ident)
-        ok, diff = identity_equal((ds["manifest"].get("checksums") or {}).get(SIGNAL[t]), ident)
-        checks[t] = {"equal": ok, "engine": ident, "diff": diff}
+    # G-03: the row check of every target against the dataset (obench.rowcheck)
+    from .. import rowcheck
+    exp = rowcheck.expected(ds, sorted({SIGNAL[t] for t in targets}))
+    for t in targets:
+        try:
+            got = loader.row_check(env, t, exp[SIGNAL[t]])
+            unm = (per.get(t) or {}).get("unmapped") or {}
+            ok, diff = rowcheck.with_unmapped(*rowcheck.compare(exp[SIGNAL[t]], got), unm)
+            checks[t] = {"equal": ok, "engine": got, "expected": exp[SIGNAL[t]], "diff": diff,
+                         "unmapped": sum(unm.values())}
+        except Exception as e:  # noqa: BLE001  a reading that fails is a failed check, recorded with its reason
+            got, checks[t] = {}, {"equal": False, "error": "%s: %s" % (type(e).__name__, str(e)[:500]),
+                                  "expected": exp[SIGNAL[t]]}
+        _normalize_load_stats(per[t], int((got.get("totals") or {}).get("rows") or 0))
     write_json(os.path.join(ctx.ad, "load-check.json"), {"tier": tier, "manifest": ds.get("manifest_path"),
+                                                          "check": "row check (obench.rowcheck)",
                                                           "targets": checks})
     if ctx.system == "os" and env.get("kind") != "fake":
         capture_os_indices(env, [_os_index(env, t) for t in targets], ctx.ad)
-    if ctx.system == "ch" and env.get("kind") != "fake":
+        write_json(os.path.join(ctx.ad, MERGE_CHECK), merge_record(env, [_os_index(env, t) for t in targets]))
+    if ctx.system in ("ch", "cs") and env.get("kind") != "fake":
         capture_ch_tables(env, ctx.ad, tier)
     for g in groups:
         g["rows"] = sum(int(per[t].get("rows") or 0) for t in g["targets"])
@@ -427,8 +453,8 @@ def run_ingest(ctx) -> dict:
     rows = sum(r["targets"][t]["rows"] for t in scored)
     if r.get("concurrent_wall_s") is not None:
         # the scored targets load at once, before the unscored ones (D-51): the scored rate is the scored rows over
-        # the time until the last scored target finished; the rate over every target (OS-OPT also loads qlogs and
-        # qlogs_tpl) is every row over the walls of both groups, reported beside it
+        # the time until the last scored target finished; the rate over every target is every row over the walls of
+        # both groups, reported beside it
         secs = max(r["targets"][t]["seconds"] for t in scored) if scored else 0.0
         all_rows = sum(v["rows"] for v in r["targets"].values())
         total = sum(g["wall_s"] for g in r.get("groups") or []) or r["concurrent_wall_s"]

@@ -78,9 +78,19 @@ def test_unbuilt_pins_cover_prebuilt_and_samples(oc):
         ["dataset.pins.S"]                    # XS has no pin at all: copied without one, as before
 
 
-def test_up_refuses_an_unbuilt_spec_before_anything_else(oc, monkeypatch):
+def _unbuilt_quick(tmp_path):
+    """campaigns/p0-quick.yaml with its tier XS pin not built yet (every committed spec is built now)."""
+    import re
+    s = (ROOT / "campaigns" / "p0-quick.yaml").read_text()
+    s = re.sub(r"(?m)^(    XS: )[0-9a-f]{64}$", r"\1unbuilt", s)
+    p = tmp_path / "p0-quick-unbuilt.yaml"
+    p.write_text(s)
+    return str(p)
+
+
+def test_up_refuses_an_unbuilt_spec_before_anything_else(oc, monkeypatch, tmp_path):
     e = oc.Env.__new__(oc.Env)
-    e.a = type("A", (), {"spec": "campaigns/p0-quick.yaml", "ssh_cidr": ["192.0.2.0/24"]})()
+    e.a = type("A", (), {"spec": _unbuilt_quick(tmp_path), "ssh_cidr": ["192.0.2.0/24"], "dataset_root": None})()
     monkeypatch.setattr(e, "preflight", lambda *a: pytest.fail("preflight ran"), raising=False)
     with pytest.raises(SystemExit, match=r"dataset.pins.XS.* not built yet"):
         e.up()

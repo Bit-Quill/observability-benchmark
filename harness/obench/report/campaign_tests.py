@@ -52,28 +52,35 @@ def _rj(p, default=None):
 
 def read_run(path: str, built_dir: str | None = None) -> dict:
     """{id, path, units: {unit: {...}}, lock, prices, clients, superseded, report, report_mtime} of one run folder.
-    `built_dir`: where the campaign report built the round reports of run folders without one (<dir>/<run id>/)."""
+    `built_dir`: where the campaign report built the round reports of run folders without one (<dir>/<run id>/).
+    In the OS-OPT / ClickStack comparison (model.ch_schema("cs")) the ClickStack units stand as the ClickHouse side,
+    under the names of the exporter's units, as in model.RunModel."""
+    from .model import ch_system, drop_other_schema, report_dir, shared_units
+    cs = ch_system() == "cs"
     rid = os.path.basename(path.rstrip("/"))
     units = {}
-    for u in sorted(os.listdir(path)) if os.path.isdir(path) else []:
-        top = _rj(os.path.join(path, u, "manifest.json"))
-        if not isinstance(top, dict) or not re.match(r"^r\d+-", u):
+    names = sorted(os.listdir(path)) if os.path.isdir(path) else []
+    keep = set(drop_other_schema(names, ch_system(), shared_units(_rj(os.path.join(path, "state.json"), {}))))
+    for u0 in names:
+        top = _rj(os.path.join(path, u0, "manifest.json"))
+        if not isinstance(top, dict) or not re.match(r"^r\d+-", u0) or u0 not in keep:
             continue
+        u = u0[:-3] + "-ch" if cs and u0.endswith("-cs") else u0
         atts = top.get("attempts") or []
         cur = top.get("current") or (atts[-1].get("attempt") if atts else None)
         att = next((a for a in atts if a.get("attempt") == cur), atts[-1] if atts else {})
-        ad = os.path.join(path, u, "a%s" % cur)
+        ad = os.path.join(path, u0, "a%s" % cur)
         am = _rj(os.path.join(ad, "manifest.json"), {}) or {}
         parts = u.split("-")
         units[u] = {"unit": u, "round": int(parts[0][1:]), "test": att.get("test") or am.get("test") or
-                    "-".join(parts[1:-1]), "system": att.get("system") or parts[-1], "type": am.get("type"),
+                    "-".join(parts[1:-1]), "system": parts[-1], "type": am.get("type"),
                     "params": am.get("params") or {}, "status": att.get("status"), "attempts": atts,
                     "current": cur, "gates_failed": att.get("gates_failed") or [],
                     "result": _rj(os.path.join(ad, "result.json"), {}) or {}, "dir": ad}
     env = _rj(os.path.join(path, "env.redacted.json"), {}) or {}
-    rep = os.path.join(path, "report", "index.html")
+    rep = os.path.join(report_dir(os.path.join(path, "report")), "index.html")
     if not os.path.exists(rep) and built_dir:
-        rep = os.path.join(built_dir, rid, "index.html")
+        rep = os.path.join(report_dir(os.path.join(built_dir, rid)), "index.html")
     return {"id": rid, "path": path, "units": units, "lock": _rj(os.path.join(path, "versions.lock.json"), {}) or {},
             "prices": env.get("prices") or (_rj(os.path.join(path, "run.json"), {}) or {}).get("prices") or {},
             "clients": len(env.get("clients") or []) or 2,
@@ -218,9 +225,8 @@ def sec_serial(us, rounds, data):
                     + ["geomean p50 ms", "spread p50", "errors"], rows))
 
 
-QLAYOUT_NOTE = ('<p class="note">The qlogs queries run on unequal layouts: OS-OPT on the OTel set\'s own mapping '
-                '(no index sort, no low_cardinality), CH on the sorted otel_logs table it uses for every logs query '
-                '(<!--x:layout:Q=why the layouts differ-->).</p><!--qscope-->')
+QLAYOUT_NOTE = ('<p class="note">The qlogs queries read the same logs index and tables as every logs query '
+                '(<!--x:layout:Q=the layouts-->).</p><!--qscope-->')
 
 
 def _qkey(q):
@@ -980,9 +986,11 @@ def rerender_round(r, dest, done) -> bool:
     the archived report. done[run] = used."""
     import tempfile
     from .build import build as build_round
-    with tempfile.TemporaryDirectory() as d:
+    from .model import report_dir
+    with tempfile.TemporaryDirectory() as td:
+        d = report_dir(os.path.join(td, "r"))
         try:
-            build_round(r["path"], out_dir=d, recorded_gates=True)     # the run's own gate verdicts
+            build_round(r["path"], out_dir=os.path.join(td, "r"), recorded_gates=True)  # the run's own gate verdicts
             new = _rj(os.path.join(d, "report.json")) or {}
             old = _rj(os.path.join(os.path.dirname(r["report"]), "report.json")) or {}
             # every key of the archived report.json is unchanged (later code may add keys, e.g. ch_layout)

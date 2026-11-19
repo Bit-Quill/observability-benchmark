@@ -15,8 +15,8 @@ from html import escape
 from .. import gates as gates_mod
 from .. import rules, stats
 from . import categories as CATS
-from . import chlayout
-from ..rundir import write_json
+from . import chlayout, textcheck
+from ..rundir import read_json, write_json
 from .html import CSS, NAME, SYS, bar_chart, fmt, hbars, line_chart, ratio_chart, status_span, strip, table
 from .model import RunModel
 
@@ -115,7 +115,7 @@ METHOD = {
     "qualify": "Host and network qualification hook run on the ClickHouse hosts and clients; pass/fail with the "
                "evidence file.",
     "compat": "Before measurements: versions (G-01), GA-only ClickHouse settings (G-11), OS-OPT T0 settings read back "
-              "(G-14), AWS template re-test (G-15, reported only), cold mechanism (G-16), qlogs source (G-18); "
+              "(G-14), AWS template re-test (G-15, reported only), cold mechanism (G-16); "
               "every catalog text parsed by its engine (OS _explain, CH EXPLAIN).",
     "calibrate": "No-op round trips (OS signed GET /, CH SELECT 1) and a cross-check of driver timing against an "
                  "independent HTTP client on the same connection settings.",
@@ -211,11 +211,15 @@ class Report:
         excluded = {}
         if scored is not None:
             # from the validation summaries, not from the hot samples: a query that failed on a system has none
-            _, empty, validated = self._gate_sets(rounds)
+            _, empty, validated, changed = self._gate_sets(rounds)
 
             def in_order(qs):   # as `ids` below: catalog order, then queries outside the catalog
                 return [q for q in self.cat.ids() if q in qs] + sorted(q for q in qs if q not in self.cat.queries)
-            excluded = {"answers": in_order(validated - scored - empty), "empty": in_order(empty)}
+            # D-147: a query whose text changed since the round ran is listed apart, with the reason
+            excluded = {"answers": in_order(validated - scored - empty - set(changed)), "empty": in_order(empty)}
+            if changed:
+                excluded["changed"] = in_order(changed)
+            self.data["changed_reasons"] = changed
         aa = 0.0
         for s in SYS:
             res = m.scored_result("TC-AA-01", s, 1) or {}
@@ -281,8 +285,9 @@ class Report:
         return e["reading"].replace(": os", ": " + NAME["os"]).replace(": ch", ": " + NAME["ch"])
 
     def _gate_sets(self, rounds):
-        """(scored, G-20 failures, every validated query), or None when TC-VAL-01 did not run. Scored: passed the
-        answer gate in every round and not failed G-20; the G-20 failures are those that passed the answer gate."""
+        """(scored, G-20 failures, every validated query, {changed query: reason}), or None when TC-VAL-01 did not
+        run. Scored: passed the answer gate in every round, not failed G-20, and ran the catalog's current text
+        (D-147: obench.report.textcheck); the G-20 failures are those that passed the answer gate."""
         rounds = rounds or [1]
         vals = [v for v in (self.m.validation(r) for r in rounds) if v]
         if not vals:
@@ -293,17 +298,28 @@ class Report:
             sc = s if sc is None else sc & s
         empty = set().union(*(self.m.g20_failed(r) for r in rounds)) & sc   # D-98: G-20 in TC-VAL-02
         validated = set().union(*((v.get("summary") or {}).keys() for v in vals))
-        return sc - empty, empty, validated
+        changed = {}
+        cat = getattr(self, "cat", None)
+        if cat is None:
+            from .. import catalog
+            cat = catalog.default()
+        for v in vals:
+            for q, why in textcheck.changed(cat, v).items():
+                changed.setdefault(q, why)
+        return sc - empty - set(changed), empty - set(changed), validated, changed
 
     def _scored(self, rounds):
         sets = self._gate_sets(rounds)
         if sets is None:
             return None, "The answer gate (TC-VAL-01) did not run in this run: every query is shown and scored provisionally."
-        sc, empty, _ = sets
+        sc, empty, _, changed = sets
         note = "Scored: queries that passed the answer gate in every round (%d)." % len(sc)
         if empty:
             note += (" Not scored because their answers were empty on both systems in too many parameter sets "
                      "(G-20, TC-VAL-02): %s." % ", ".join(sorted(empty)))
+        if changed:
+            note += (" Not scored because the catalog text changed since the round ran, so the round measured another "
+                     "text (D-147): %s." % "; ".join("%s: %s" % (q, changed[q]) for q in sorted(changed)))
         return sc, note
 
     # ------------------------------------------------------------------ first-run, cold
@@ -984,6 +1000,9 @@ class Report:
             self.summary_lines.append("- Excluded by the answer gate: %s" % (", ".join(ex.get("answers", [])) or "none"))
             if ex.get("empty"):
                 self.summary_lines.append("- Not scored, answers empty on both systems (G-20): %s" % ", ".join(ex["empty"]))
+            if ex.get("changed"):
+                self.summary_lines.append("- Not scored, query text changed since the round ran (D-147): %s"
+                                          % ", ".join(ex["changed"]))
         self.summary_lines.append("- Units: %d, rerun attempt rows: %d" % (len(m.units), d.get("reruns", 0)))
         if m.state.get("halted"):
             self.summary_lines.append("- Halted: %s" % m.state["halted"].get("reason"))
@@ -1029,6 +1048,7 @@ class Report:
         sc = self.scope_note()
         if sc:
             banner += '<div class="banner">%s</div>' % escape(sc)
+        banner += COMPARISONS_MARK
         return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
                 'content="width=device-width,initial-scale=1"><title>observability benchmark report %s</title>'
                 '<style>%s</style></head><body class="%s">%s<header class="top" id="top"><h1>OpenSearch Optimized engine '
@@ -1051,9 +1071,64 @@ def _known_accounts(m: RunModel, extra=()) -> list:
     return sorted(known)
 
 
+COMPARISONS_MARK = "<!--obench-comparisons-->"
+
+
+def _headline(rep: dict) -> str:
+    o = (rep or {}).get("overall")
+    return ("%.2f [%.2f, %.2f] over %d scored queries" % (o["geomean"], o["lo"], o["hi"], o["n"])) if o else "n/a"
+
+
 def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded_gates: bool = False) -> str:
-    """Write report/index.html, summary.md and report.json. Every output goes through obench.redact.scrub: no
-    account id (ARN, cluster name, bucket suffix, or an id the env names) is left in any of them."""
+    """Write the run's reports, one per comparison: OS-OPT / ClickHouse exporter schema in report/ (or out_dir), and
+    OS-OPT / ClickHouse ClickStack schema in report-clickstack/ beside it when the run has ClickStack units (system
+    cs). Each has index.html, summary.md and report.json, and opens with both headline figures (no combined figure:
+    each comparison is scored on its own). Returns the path of the exporter report's index.html."""
+    from ..redact import scrub_str
+    from .model import ch_schema, report_dir
+    base = out_dir or os.path.join(os.path.abspath(run_path), "report")
+    probe = RunModel(run_path, load_catalog=False)
+    systems = ["ch"] + (["cs"] if probe.has_system("cs") else [])
+    built = {}
+    for s in systems:
+        with ch_schema(s):
+            out = report_dir(base)
+            built[s] = (out, _build_one(run_path, out, known_accounts, recorded_gates, s))
+    reps = {s: read_json(os.path.join(out, "report.json"), {}) or {} for s, (out, _) in built.items()}
+    from ..systems import NAME as SYS_NAME
+    names = {"ch": os.path.basename(built["ch"][0].rstrip("/")),
+             "cs": os.path.basename(built["cs"][0].rstrip("/")) if "cs" in built else None}
+    for s, (out, (p, known)) in built.items():
+        items = []
+        for t in systems:
+            href = "index.html" if t == s else "../%s/index.html" % names[t]
+            items.append('<li>OS-OPT / %s: geomean hot latency ratio %s%s</li>' % (
+                escape(SYS_NAME[t]), escape(_headline(reps[t])),
+                "" if t == s else ' (<a href="%s">report</a>)' % href))
+        html_ = ('<div class="banner">Two comparisons, each scored on its own (no combined figure): this report is '
+                 'OS-OPT / %s; CH on this page means that schema.<ul>%s</ul></div>' % (
+                     escape(SYS_NAME[s]), "".join(items)))
+        with open(p, encoding="utf-8") as f:
+            txt = f.read()
+        txt = txt.replace(COMPARISONS_MARK, scrub_str(html_, known), 1)
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
+            f.write(txt)
+        os.replace(p + ".tmp", p)
+        sp = os.path.join(out, "summary.md")
+        if os.path.exists(sp):
+            with open(sp, encoding="utf-8") as f:
+                md = f.read()
+            md += "\n## Both comparisons\n\n" + "".join("- OS-OPT / %s: %s\n" % (SYS_NAME[t], _headline(reps[t]))
+                                                         for t in systems)
+            with open(sp, "w", encoding="utf-8") as f:
+                f.write(scrub_str(md, known))
+    return built["ch"][1][0]
+
+
+def _build_one(run_path: str, out: str, known_accounts, recorded_gates: bool, ch_sys: str) -> tuple:
+    """One comparison's report into `out` (inside model.ch_schema(ch_sys)). Every output goes through
+    obench.redact.scrub: no account id (ARN, cluster name, bucket suffix, or an id the env names) is left in any of
+    them. Returns (index.html path, known account ids)."""
     from ..redact import scrub, scrub_str
     m = RunModel(run_path, recorded_gates=recorded_gates)
     known = _known_accounts(m, known_accounts)
@@ -1075,8 +1150,6 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
     r.window_iso_soak_lim_scl()
     r.throughput()
     r.answers()
-    from . import clickstack as cs_report       # D-124: a ClickStack addendum run's own section
-    cs_report.run_section(r)
     r.gates_reruns()
     r.env_cost()
     r.methods()
@@ -1084,7 +1157,6 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
     r.appendix()
     r.origins()
     r.summary()
-    out = out_dir or os.path.join(m.path, "report")
     os.makedirs(out, exist_ok=True)
     # render everything first, then replace the files: a failure leaves the previous report (or none), never a
     # truncated index.html that the archive would publish as the run's report
@@ -1104,9 +1176,9 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
                                                   "overall": r.data.get("overall"), "sweeps": r.data.get("sweeps"),
                                                   "invalid_units": r.data.get("invalid_units"),
                                                   "excluded": r.data.get("excluded"),
-                                                  "synthetic": m.synthetic,
+                                                  "synthetic": m.synthetic, "ch_system": ch_sys,
                                                   "ch_layout": {"previous": chlayout.previous(m.lock), "labels": {
                                                       q: chlayout.label(q) for q in cmp_ if chlayout.label(q)}}
                                                   if chlayout.previous(m.lock) else {"previous": False},
                                                   "origins": m.origins or None}, known))
-    return p
+    return p, known

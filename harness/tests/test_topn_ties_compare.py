@@ -60,7 +60,12 @@ def test_offline_rederivation_flips_only_the_projected_query():
         {"qid": "Q34", "literal_set": 0, "literals": LIT, "outcome": "match", "reason": "", "rule": "x"},
         {"qid": "Q18", "literal_set": 0, "literals": LIT, "outcome": "error", "reason": "execution failed"},
         {"qid": "QB13", "literal_set": 0, "literals": LIT, "outcome": "match", "reason": "", "rule": "any_n"}]}
-    ans = {("Q40", 0, "os"): _ans(good), ("Q40", 0, "ch"): _ans(other),
+    full = catalog.load().get("Q40").equivalence["columns"]       # Q40 returns the scalar fields of its sample row
+
+    def _full(rows):
+        a = _ans(rows)
+        return {"columns": full, "rows": [[r[COLS.index(c)] if c in COLS else "x" for c in full] for r in a["rows"]]}
+    ans = {("Q40", 0, "os"): _full(good), ("Q40", 0, "ch"): _full(other),
            ("QB13", 0, "os"): _ans(good), ("QB13", 0, "ch"): _ans(other)}
     new, changes = rederive(val, ans, catalog.load())
     assert [c["qid"] for c in changes] == ["Q40"] and changes[0]["new"] == "match"

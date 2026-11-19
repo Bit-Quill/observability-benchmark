@@ -12,7 +12,7 @@ operator meets most, with the file that shows each.
 | `report_failed` event | engine events; `report_error` in the run's `state.json` | the run's report did not build on client A | rebuild it from the archive (`skills/obench-results`) |
 | `g01_mismatch` alert, job `rejected` | engine events, `guard_problems` | the new domain's service-software build differs from `pins.os_service_software` | the stack is kept: `deploy/down.sh`, move the pin, new campaign |
 | OS-OPT 403 `Signature expired` under load | `requests.parquet`, G-07 | a request signed while queued (the driver signs after taking its slot, D-79) | a client of your own must do the same |
-| G-03 fails after a load (more rows than the manifest) | ingest unit `gates.json`, run state `blocked_answers` | an ambiguous bulk request was re-sent | `restart-<job>@<tag>` (drops the targets, loads again) |
+| G-03 fails after a load (a group count or total differs from the dataset) | ingest unit `gates.json` and `load-check.json` (`diff`), run state `blocked_answers` | a load stopped on a request with an unknown outcome, or a value placed under the wrong key | `restart-<job>@<tag>` (drops the targets, loads again) |
 | G-04 fails on ClickHouse | `gates.json` detail | a node did not answer | check the host and `clickhouse-server` (`journalctl -u clickhouse-server`) |
 | G-08 fails | `g08-before.json`, `g08-after.json` | a ClickHouse process or OS-OPT JVM restarted during the phase | find what restarted it (host journal); rerun the unit |
 | "D-77 not saturated: client limit" | `result.json` `d77.reasons` | the client, not the system, stopped the test | more driver processes or clients (D-75, D-77); not counted toward the halt rule |

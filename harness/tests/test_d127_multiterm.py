@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-127: Q44, the T1-14 multi-term count. Its four texts (OS-OPT PPL, scored ClickHouse, ClickStack cs_mat and
-cs_map) are rendered from the catalog and the overlay, then each is interpreted on a small corpus: the time bounds,
+"""D-127: Q44, the T1-14 multi-term count. Its three texts (OS-OPT PPL, the exporter schema's and ClickStack's
+ClickHouse texts) are rendered from the catalog and the overlay, then each is interpreted on a small corpus: the time bounds,
 the terms and how they are combined are read from the rendered text itself, and each engine's matching rule is
 applied (OS-OPT match: standard-analyzer tokens, lowercased, operator OR unless operator='AND'; ClickHouse hasToken:
 maximal runs of ASCII letters and digits of lower(Body)). The corpus holds the terms in order, reversed, separated by
@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 
 from obench import catalog, render, textidx
-from obench.clickstack import overlay
 
 ROOT = Path(__file__).resolve().parents[2]
 T0, T1 = "2026-01-08 10:00:00", "2026-01-08 11:00:00"
@@ -38,8 +37,8 @@ EXPECTED = sum(1 for *_, c in CORPUS if c)
 
 # ------------------------------------------------------------------ interpreters of the rendered texts
 def _ppl_count(text: str) -> int:
-    lo = re.search(r"timestamp\s*>=\s*'([^']+)'", text).group(1)
-    hi = re.search(r"timestamp\s*<\s*'([^']+)'", text).group(1)
+    lo = re.search(r"timestamp`?\s*>=\s*'([^']+)'", text).group(1)
+    hi = re.search(r"timestamp`?\s*<\s*'([^']+)'", text).group(1)
     m = re.search(r"match\(\s*body\s*,\s*'([^']*)'\s*(?:,\s*operator\s*=\s*'(\w+)')?\s*\)", text)
     assert m, text
     terms = re.findall(r"[a-z0-9_]+", m.group(1).lower())       # standard analyzer on these ASCII words
@@ -86,18 +85,16 @@ def _lit():
 
 
 def _texts(cat) -> dict:
-    lay = overlay.layouts(cat)
     q = cat.get("Q44")
     return {"os_ppl": render.render(q, "os", "ppl", _lit()),
             "ch": render.render(q, "ch", "chsql", _lit()),
-            "cs_mat": render.render(lay["cs_mat"]["Q44"], "ch", "chsql", _lit()),
-            "cs_map": render.render(lay["cs_map"]["Q44"], "ch", "chsql", _lit())}
+            "cs": render.render(q, "cs", "chsql", _lit())}
 
 
-def test_all_four_forms_count_the_same_documents(cat):
+def test_all_three_forms_count_the_same_documents(cat):
     t = _texts(cat)
     got = {"os_ppl": _ppl_count(t["os_ppl"])}
-    got.update({k: _ch_count(t[k]) for k in ("ch", "cs_mat", "cs_map")})
+    got.update({k: _ch_count(t[k]) for k in ("ch", "cs")})
     assert EXPECTED == 4
     assert got == {k: EXPECTED for k in got}, (got, t)
 
@@ -105,7 +102,7 @@ def test_all_four_forms_count_the_same_documents(cat):
 def test_terms_are_supplied_in_reverse_order(cat):
     t = _texts(cat)
     assert "'%s %s'" % (B, A) in t["os_ppl"] and "operator='AND'" in t["os_ppl"]
-    for k in ("ch", "cs_mat", "cs_map"):
+    for k in ("ch", "cs"):
         assert t[k].index("lower('%s')" % B) < t[k].index("lower('%s')" % A)
 
 

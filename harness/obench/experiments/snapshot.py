@@ -50,11 +50,11 @@ def _wait_snapshot(http, snap, timeout_s=7200):
     return last, None
 
 
-def _identity(env, man):
-    from ..loaders import OsLoader, check_identity
-    rs = [OsLoader().identity(env, t) for t in ("logs", "spans", "qlogs")]
-    g = check_identity(man, rs)
-    return g, rs
+def _identity(env, man, data_dir):
+    from ..loaders import OsLoader
+    from ..rowcheck import check_systems
+    g = check_systems(env, data_dir, man, [("os", OsLoader(), t) for t in ("logs", "spans")])
+    return g, g["results"]
 
 
 def _lat_texts(env, pools):
@@ -92,7 +92,7 @@ def run(env: dict, out: Path, *, data_dir: str, pools_path: str, restore_env: di
     src = os_http(env)
     man = json.loads(Path(data_dir, "manifest.json").read_text())
     nm = names(env)
-    indices = [nm["os_logs"], nm["os_spans"], nm["os_qlogs"]]
+    indices = [nm["os_logs"], nm["os_spans"]]
     res = {"experiment": "x3", "source": env["os"]["domain"], "restore": restore_env and restore_env["os"]["domain"],
            "indices": indices, "steps": {}}
     st = res["steps"]
@@ -143,7 +143,7 @@ def run(env: dict, out: Path, *, data_dir: str, pools_path: str, restore_env: di
                "initializing": (h or {}).get("initializing_shards"), "unassigned": (h or {}).get("unassigned_shards")}
         polls.append(rec)
         if rec["status"] == "green" and not rec["initializing"] and not rec["unassigned"]:
-            g, rs = _identity(restore_env, man)
+            g, rs = _identity(restore_env, man, data_dir)
             rec["identity_pass"] = g["pass"]
             if g["pass"]:
                 break
@@ -155,7 +155,7 @@ def run(env: dict, out: Path, *, data_dir: str, pools_path: str, restore_env: di
     st["restored_indices"] = j
     code, j = src.json("GET", f"/_cat/indices/{','.join(indices)}?format=json&bytes=b")
     st["source_indices"] = j
-    g, rs = _identity(restore_env, man)
+    g, rs = _identity(restore_env, man, data_dir)
     st["identity_restored"] = {"pass": g["pass"], "results": rs, "checks": g["checks"]}
     save(out, "result.json", res)
     pools = json.loads(Path(pools_path).read_text())

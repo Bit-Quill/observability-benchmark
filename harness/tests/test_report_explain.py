@@ -9,7 +9,6 @@ import re
 from html import unescape
 
 from obench import catalog
-from obench.qualify import g18
 from obench.report import explain as X
 
 from test_report_viz import main_run
@@ -93,10 +92,9 @@ def test_explanation_numbers_equal_the_report_json(tmp_path):
     assert "invalid" in q and "done" in q
 
 
-def test_query_texts_equal_the_catalog_and_the_g18_digests(tmp_path):
+def test_query_texts_equal_the_catalog(tmp_path):
     html, _ = _build(tmp_path)
     cat = catalog.load()
-    pinned = json.loads(g18.PIN.read_text())["queries"]
     wa = X.appendix_json(catalog.REPO_ROOT)
     n = 0
     for dom, body in entries_of(html).items():
@@ -109,8 +107,6 @@ def test_query_texts_equal_the_catalog_and_the_g18_digests(tmp_path):
         assert pre["template-clickhouse_sql"] == q.text("ch", "chsql").rstrip("\n")
         assert pre["rendered-ppl"] == wa["queries"][qid]["rendered"]["ppl"]
         assert pre["rendered-clickhouse_sql"] == wa["queries"][qid]["rendered"]["clickhouse_sql"]
-        if qid in pinned:
-            assert g18.digest(pre["template-ppl"]) == pinned[qid], qid
         n += 1
     assert n >= 2
 

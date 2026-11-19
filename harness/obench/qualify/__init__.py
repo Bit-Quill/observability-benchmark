@@ -60,13 +60,12 @@ def run(env: dict, test_id: str, system: str, params: dict, out_dir: str) -> dic
         from .invariants import run as g17
         tier = params.get("tier") or "S"
         r = g17(env, out_dir, ((env.get("datasets") or {}).get(tier) or {}).get("pools"))
-    elif test_id == "G-18":
-        from .g18 import check
-        r = check()
     elif test_id == "G-16":
         from ..cold import EngColdCycler
         c = EngColdCycler()
-        res = {s: c.cycle(env, s, out_dir) for s in ((system,) if system in ("os", "ch") else ("ch", "os"))}
+        from ..systems import engine
+        res = {s: c.cycle(env, s, out_dir) for s in ((engine(system),) if engine(system) in ("os", "ch")
+                                                    else ("ch", "os"))}
         r = {"gate": "G-16", "pass": all(x["g16_pass"] for x in res.values()), "cycles": res}
     else:
         return {"status": "skip", "reason": f"{test_id} is not an engine-side check"}

@@ -21,6 +21,7 @@ import time
 import traceback
 
 from . import backends, clock as clockmod, gates as gates_mod, remote, saturation, textidx
+from .systems import SYSTEMS, engine, is_ch
 from .context import dataset, targets_for
 from .report import chlayout, schemas
 from .drivers import get as get_executor
@@ -32,7 +33,7 @@ from .unitlive import LiveWriter, UnitLive
 STATE_OF_PHASE = {"qualify": "qualifying", "compat": "compat", "pre_load": "loading", "load": "loading",
                   "validate": "validating", "measure": "measuring"}
 DEFAULT_HOOKS = {"before": ["G-01", "G-14", "G-04", "G-08", "G-05"], "after": ["G-04", "G-08"]}
-HOOK_SYSTEMS = {"G-14": {"os"}, "G-05": {"ch"}}
+HOOK_SYSTEMS = {"G-14": {"os"}, "G-05": {"ch", "cs"}}
 HOOK_FILES = {"G-01": "compat/g01.json", "G-14": "compat/g14.json", "G-05": "env/g05.json",
               "G-04": "health-%s.json", "G-08": "g08-%s.json"}
 SECRET_WORDS = ("secret", "password", "token", "credential", "private_key")
@@ -160,13 +161,13 @@ class Conductor:
 
     # ---------------------------------------------------------------- units
     def _hook(self, gate, system, phase, env, ad, joint=False):
-        if system not in HOOK_SYSTEMS.get(gate, {"os", "ch"}):
+        if system not in HOOK_SYSTEMS.get(gate, set(SYSTEMS)):
             return
         if gate in ("G-01", "G-14", "G-05") and phase == "after":
             return
         ev = backends.run_qualify(env, gate, system, {"phase": phase}, ad)
         name = HOOK_FILES[gate] % phase if "%s" in HOOK_FILES[gate] else HOOK_FILES[gate]
-        if joint:   # a joint unit holds the evidence of both systems: health-before-os.json, ...
+        if joint:   # a joint unit holds the evidence of every system: health-before-os.json, ...
             name = name.replace(".json", "-%s.json" % system)
         write_json(os.path.join(ad, name), ev)
 
@@ -198,7 +199,7 @@ class Conductor:
                                   "planned_s": planned_s(step.test.type, step.test.params,
                                                          float(self.env.get("time_scale", 1.0)))}
         clk = env["_clock"]
-        systems = ["os", "ch"] if system == "both" else [system]
+        systems = list(step.systems) if system == "both" else [system]
         man = {"unit": unit, "test": step.test.id, "type": step.test.type, "phase": step.test.phase,
                "round": step.round, "system": system, "client": client, "step": step.key, "prereq": step.prereq,
                "queries": step.queries, "params": step.test.params, "targets": env["targets"],
@@ -219,8 +220,10 @@ class Conductor:
                 for gate in self.hooks.get("before", []):
                     self._hook(gate, s, "before", env, ad, system == "both")
             # a scaling unit (TC-SCL-01) loads its own targets inside the unit: its driver runs G-19 after that load
-            if "ch" in systems and step.test.type != "scaling":
-                textidx.require(env, self.plan, self.cat, step, step.round, ad)    # G-19 (D-88), raises on no use
+            for s in systems:
+                if is_ch(s) and step.test.type != "scaling":
+                    # G-19 (D-88) on the schema's own texts and tables, raises on no use
+                    textidx.require(env, self.plan, self.cat, step, step.round, ad, system=s)
             # one collector set per unit: a joint unit gets one telemetry for both systems (two would share and
             # overwrite the same telemetry files)
             for s in (["both"] if system == "both" else systems):
@@ -264,7 +267,7 @@ class Conductor:
                         result.setdefault("hook_errors", []).append("%s: %s" % (gate, e))
             if not host or not os.path.exists(os.path.join(ad, "requests.parquet")):
                 rq.write(os.path.join(ad, "requests.parquet"))
-            if step.test.type in saturation.SAT_TYPES and isinstance(result, dict) and system in ("os", "ch"):
+            if step.test.type in saturation.SAT_TYPES and isinstance(result, dict) and system in SYSTEMS:
                 try:
                     result = saturation.annotate(ad, system, result)        # D-75, after the unit's telemetry
                 except Exception as e:  # noqa: BLE001  evidence is added when it can be; the unit stands
@@ -296,7 +299,7 @@ class Conductor:
                 status = "skipped"
             elif rs in ("error", "fail", "blocked") or blocking:
                 status = "invalid"
-        if status in ("done", "invalid") and system in ("os", "ch") and self.plan.doc.get("require_saturation", True):
+        if status in ("done", "invalid") and system in SYSTEMS and self.plan.doc.get("require_saturation", True):
             sat_fail = saturation.d77_failures(step.test.type, result)     # D-77: not saturated = FAIL
             if sat_fail:
                 status, err = "failed", "D-77 not saturated: " + "; ".join(sat_fail)[:1500]
@@ -337,17 +340,23 @@ class Conductor:
         return {"result": result, "requests": rq.n_rows, "failed": failed}
 
     def run_step(self, step, only=None) -> list:
-        """The step's units (joint: one unit for both systems). `only`: run just these units of the step (a resumed
-        step whose other units already ended done, D-112)."""
+        """The step's units (joint: one unit for all systems). `only`: run just these units of the step (a resumed
+        step whose other units already ended done, D-112). With `parallel_systems`, each engine runs its units in a
+        lane of its own: OS-OPT beside ClickHouse, and the two ClickHouse schemas one after the other (they share
+        the nodes, so they never run at the same time)."""
         if step.joint:
             return [self.run_unit(step, "both", step.units()[0])]
         pairs = [(s, u) for s, u in zip(step.systems, step.units()) if only is None or u in only]
         if self.plan.doc.get("parallel_systems") and len(pairs) > 1 and not step.test.params.get("exclusive"):
             out = [None] * len(pairs)
+            lanes = {}
+            for k, (s, u) in enumerate(pairs):
+                lanes.setdefault(engine(s), []).append((k, s, u))
 
-            def go(k, s, u):
-                out[k] = self.run_unit(step, s, u)
-            ths = [threading.Thread(target=go, args=(k, s, u)) for k, (s, u) in enumerate(pairs)]
+            def go(lane):
+                for k, s, u in lane:
+                    out[k] = self.run_unit(step, s, u)
+            ths = [threading.Thread(target=go, args=(lane,)) for lane in lanes.values()]
             for t in ths:
                 t.start()
             for t in ths:
@@ -499,6 +508,8 @@ class Conductor:
             return "compat_blocked", "a blocking compat gate failed (G-01 or G-11)"
         if step.test.type == "ingest" and ("G-03" in failed_gates or any(r.get("result_status") == "fail" for r in res)):
             return "blocked_answers", "row identity (G-03) failed after the load"
+        if step.test.type == "ingest" and "G-21" in failed_gates:
+            return "blocked_answers", "OS-OPT segment merges failed after the load (G-21)"
         if "G-01" in failed_gates:
             return "halted", "engine or service software version changed (G-01)"
         if st["failed_units"] >= self.plan.halt_failed_units:

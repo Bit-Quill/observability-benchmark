@@ -89,6 +89,7 @@ def test_p0_s_v2_dataset_check_covers_the_tier_and_the_sample(oc):
     assert all(any("is not the pin" in p for p in v["problems"]) for v in rep["datasets"])
 
 
-def test_dataset_check_stops_at_unbuilt_pins_without_reading_s3(oc):
-    rep = oc.dataset_check("campaigns/p0-quick.yaml", "s3://b/", s3=object())
+def test_dataset_check_stops_at_unbuilt_pins_without_reading_s3(oc, tmp_path):
+    from test_d123_tiers import _unbuilt_quick
+    rep = oc.dataset_check(_unbuilt_quick(tmp_path), "s3://b/", s3=object())
     assert not rep["ok"] and "dataset.pins.XS" in rep["unbuilt"] and rep["datasets"] == []

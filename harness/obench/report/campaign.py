@@ -31,6 +31,8 @@ from . import categories as CATS
 from . import chlayout, charts, concise, panel, viz
 from .campaign_tests import QLAYOUT_NOTE, _qkey
 from .html import CSS, table
+from .model import ch_system, val_view
+from ..systems import LONG_NAME as SYS_LONG
 
 
 def _geo(v):
@@ -44,12 +46,14 @@ def _spread(v):
 
 
 def built_report_dir(path: str, build_dir: str | None) -> str:
-    """The report directory of a run folder: its own report/ when it has one, else <build_dir>/<run id>/ (a report
-    built for the campaign report; the run folder itself is read-only)."""
-    own = os.path.join(path, "report")
+    """The report directory of a run folder for the current comparison (model.report_dir): its own report/ (or
+    report-clickstack/) when it has one, else <build_dir>/<run id>/ (or <run id>-clickstack/), a report built for the
+    campaign report; the run folder itself is read-only."""
+    from .model import report_dir
+    own = report_dir(os.path.join(path, "report"))
     if os.path.exists(os.path.join(own, "report.json")) or not build_dir:
         return own
-    return os.path.join(build_dir, os.path.basename(path.rstrip("/")))
+    return report_dir(os.path.join(build_dir, os.path.basename(path.rstrip("/"))))
 
 
 def run_summary(path: str, build_dir: str | None = None) -> dict:
@@ -57,17 +61,17 @@ def run_summary(path: str, build_dir: str | None = None) -> dict:
     directory when build_dir is None), never inside the run folder."""
     import tempfile
     from .build import build
-    from .model import RunModel
+    from .model import RunModel, report_dir
     rj = os.path.join(built_report_dir(path, build_dir), "report.json")
     if not os.path.exists(rj):
         # a run that halted has no report of its own: build one from the gate verdicts its attempts recorded, as
-        # below, since gates judged again on a copy synced without telemetry fail G-10
+        # below, since gates judged again on a copy synced without telemetry fail G-10 (both comparisons are built)
         if build_dir:
-            build(path, os.path.dirname(rj), recorded_gates=True)
+            build(path, os.path.join(build_dir, os.path.basename(path.rstrip("/"))), recorded_gates=True)
         else:
             with tempfile.TemporaryDirectory() as td:
-                build(path, td, recorded_gates=True)
-                with open(os.path.join(td, "report.json")) as f:
+                build(path, os.path.join(td, "r"), recorded_gates=True)
+                with open(os.path.join(report_dir(os.path.join(td, "r")), "report.json")) as f:
                     rep = json.load(f)
     if os.path.exists(rj):
         with open(rj) as f:
@@ -107,10 +111,11 @@ def run_summary(path: str, build_dir: str | None = None) -> dict:
 
 def gate_view(m, recorded: dict | None = None) -> dict:
     """A run's answer gate as its round report applies it (obench.report.build): the queries scored (None when the
-    gate did not run); the queries it left out, {"answers": [...], "empty": [...]} (TC-VAL-01 not passed in every
-    round; G-20 in TC-VAL-02), the same lists as the run summary, taken from the validation summaries; why each was
-    left out; and each compared query's bootstrap replicates of its OS-OPT/CH ratio (for the CI of a geomean over
-    another query set). recorded: the `excluded` of the run's report.json, which the run summary printed; used
+    gate did not run); the queries it left out, {"answers": [...], "empty": [...], "changed": [...]} (TC-VAL-01 not
+    passed in every round; G-20 in TC-VAL-02; D-147: the catalog text changed since the round ran, always judged
+    here against the current catalog, listed only when not empty), the same lists as the run summary, taken from the
+    validation summaries; why each was left out; and each compared query's bootstrap replicates of its OS-OPT/CH
+    ratio (for the CI of a geomean over another query set). recorded: the `excluded` of the run's report.json, which the run summary printed; used
     instead of the lists computed here when the report has it."""
     from .build import Report
     from ..rundir import read_json
@@ -120,7 +125,11 @@ def gate_view(m, recorded: dict | None = None) -> dict:
     cmp_, sc = d.get("cmp") or {}, d.get("scored")
     boots = {q: e["_boot"] for q, e in cmp_.items() if e.get("_boot") is not None}
     ex = recorded if recorded is not None and sc is not None else (d.get("excluded") or {})
-    ex = {"answers": list(ex.get("answers") or []), "empty": list(ex.get("empty") or [])}
+    # D-147: the queries whose text changed since the round ran, judged against the current catalog (a report.json
+    # built earlier has no such list, and its other lists may name them)
+    chg = list((d.get("excluded") or {}).get("changed") or [])
+    ex = {"answers": [q for q in ex.get("answers") or [] if q not in chg],
+          "empty": [q for q in ex.get("empty") or [] if q not in chg], **({"changed": chg} if chg else {})}
     rounds = m.rounds("TC-SER-01") or [1]
     why = {}
     for q in ex["answers"]:
@@ -142,9 +151,11 @@ def gate_view(m, recorded: dict | None = None) -> dict:
         g = []
         for r in rounds:
             u = m.units.get("r%d-TC-VAL-02-both" % r) or {}
-            v2 = (read_json(os.path.join(u["dir"], "validation.json")) or {}) if u.get("dir") else {}
+            v2 = (val_view(read_json(os.path.join(u["dir"], "validation.json"))) or {}) if u.get("dir") else {}
             g += [x for x in ((v2.get("summary") or {}).get(q) or {}).get("reasons") or [] if x.startswith("G-20")]
         why[q] = "TC-VAL-02 " + (g[-1] if g else "G-20: answers empty on both systems")
+    for q in ex.get("changed") or []:
+        why[q] = (d.get("changed_reasons") or {}).get(q) or "query text changed since the round ran"
     return {"scored_ids": sorted(sc) if sc is not None else None, "excluded": ex, "reasons": why, "boots": boots}
 
 
@@ -246,7 +257,8 @@ def exclusion_rows(runs: list, common: list) -> list:
     qs = set()
     for r in runs:
         ex = r.get("excluded") or {}
-        qs |= set(r.get("per_query") or {}) | set(ex.get("answers") or []) | set(ex.get("empty") or [])
+        qs |= set(r.get("per_query") or {}) | set(ex.get("answers") or []) | set(ex.get("empty") or []) | \
+            set(ex.get("changed") or [])
     rows = []
     for q in sorted(qs - cs, key=_qkey):
         per = []
@@ -259,6 +271,8 @@ def exclusion_rows(runs: list, common: list) -> list:
                 per.append("answer gate: " + (why or "not passed"))
             elif q in (ex.get("empty") or []):
                 per.append(why or "TC-VAL-02 G-20: answers empty on both systems")
+            elif q in (ex.get("changed") or []):
+                per.append(why or "query text changed since the round ran")
             elif not ((r.get("per_query") or {}).get(q) or {}).get("ratio"):
                 per.append("no hot latency on both systems")
             else:
@@ -328,7 +342,7 @@ def _ratio_cell(x):
     return ("n rt-ch" if x > 1.005 else "n rt-os" if x < 0.995 else "n", _f(x))
 
 
-TOC = (("Summary", ("glance", "stacks")), ("Latency", ("across", "exclusions", "readings", "queries", "clickstack")), ("Tests", ("round-reports", "tests")),
+TOC = (("Summary", ("glance", "stacks")), ("Latency", ("across", "exclusions", "readings", "queries")), ("Tests", ("round-reports", "tests")),
        ("Throughput", ("knees", "mmix", "throughput")), ("Validity", ("validity", "gates")), ("Cost", ("cost",)),
        ("Records", ("attempts", "not-run", "notes", "repro", "rehearsal", "explanations")))
 
@@ -568,7 +582,7 @@ def answer_rows(paths: list) -> list:
             if not os.path.exists(vp):
                 continue
             with open(vp) as f:
-                val = json.load(f)
+                val = val_view(json.load(f)) or {}
             per = {}
             for e in val.get("entries") or []:
                 p = per.setdefault(e["qid"], {"match": 0, "approx": 0, "bad": [], "worst": 0.0, "sets": 0})
@@ -718,10 +732,30 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                    post_paths: list | None = None, val_paths: list | None = None,
                    secondary_paths: list | None = None, deviation: str | None = None,
                    rerender_rounds: bool = False, repeat_cache: dict | None = None,
-                   repro_path: str | None = None, repro_post_path: str | None = None,
-                   addendum_paths: list | None = None) -> str:
-    """repro_path, repro_post_path: the reproduction round's main and post-plan runs (P4), shown apart and not
-    scored; its kept queries bound the common query set (D-114)."""
+                   repro_path: str | None = None, repro_post_path: str | None = None) -> str:
+    """The merged report of each comparison: OS-OPT / ClickHouse exporter schema in out_dir, and OS-OPT / ClickHouse
+    ClickStack schema in <out_dir>-clickstack beside it when the rounds have ClickStack units (system cs). The two
+    are built the same way from the same rounds and are never combined into one figure. Returns the exporter
+    report's path. repro_path, repro_post_path: the reproduction round's main and post-plan runs (P4), shown apart
+    and not scored; its kept queries bound the common query set (D-114)."""
+    from .model import ch_schema, report_dir
+    has_cs = any(os.path.isdir(p) and any(u.endswith("-cs") for u in os.listdir(p)) for p in run_paths)
+    out = None
+    for s in ["ch"] + (["cs"] if has_cs else []):
+        with ch_schema(s):
+            p = _build_campaign_one(run_paths, report_dir(out_dir), rehearsal, name, post_paths, val_paths,
+                                    secondary_paths, deviation, rerender_rounds, repeat_cache, repro_path,
+                                    repro_post_path)
+            out = out or p
+    return out
+
+
+def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = None, name: str = "campaign",
+                        post_paths: list | None = None, val_paths: list | None = None,
+                        secondary_paths: list | None = None, deviation: str | None = None,
+                        rerender_rounds: bool = False, repeat_cache: dict | None = None,
+                        repro_path: str | None = None, repro_post_path: str | None = None) -> str:
+    """One comparison's merged report (inside model.ch_schema)."""
     rounds_dir = os.path.join(out_dir, "rounds")      # reports built for run folders that have none (read-only)
     runs = [run_summary(p, rounds_dir) for p in run_paths]
     ans = answer_rows(list(run_paths) + list(val_paths or [])) if (post_paths or val_paths) else []
@@ -867,10 +901,6 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     evidence.write_raw(out_dir, evr)
     evidence.relink_raw_files(out_dir, ev_where)
     secs += ct["tail"]
-    from . import clickstack as cs_report       # D-124: the ClickStack addendum runs of these rounds, unscored
-    cs_sec = cs_report.campaign_section(list(addendum_paths or []), run_paths) if addendum_paths else None
-    if cs_sec:
-        secs.append(cs_sec[0])
     notes = NOTES + (((chlayout.DECISION, chlayout.NOTE),) if prev else ())
     secs.append(("notes", "Method notes", "".join('<p class="note" id="note-%s"><b>%s</b> %s</p>' % (k, k, escape(v))
                                                   for k, v in notes)))
@@ -888,7 +918,8 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
            "ch_layout": {"previous": prev, "labels": {q: chlayout.label(q) for q in mg["queries"] if chlayout.label(q)}
                          if prev else {}},
            "rehearsal": lean(reh) if reh else None, "readings": rd, "extra_round": er,
-           "systems": sys_doc, **({"clickstack": cs_sec[1]} if cs_sec else {})}
+           "systems": sys_doc}
+    doc["ch_system"] = ch_system()
     txt = json.dumps(doc, indent=1, default=str)
     # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below
     from . import explain
@@ -910,11 +941,12 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     html = ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
             'content="width=device-width,initial-scale=1"><title>%s</title><style>%s</style></head><body>%s'
             '<header class="top" id="top"><h1>Campaign report: %s</h1><div class="sub">%d scored rounds, one stack '
-            'each; OS-OPT (Amazon OpenSearch Service, Optimized engine) vs CH (open-source ClickHouse)</div></header>'
-            '<div class="layout"><nav class="toc" aria-label="Contents">%s</nav><main>%s</main></div>%s%s</body>'
+            'each; OS-OPT (Amazon OpenSearch Service, Optimized engine) vs CH (open-source ClickHouse, %s)</div>'
+            '</header>%s<div class="layout"><nav class="toc" aria-label="Contents">%s</nav><main>%s</main></div>%s%s</body>'
             '</html>' % (escape(name), CSS + charts.CSS + explain.CSS + panel.CSS + evidence.CSS,
                           panel.top_bar(name, views=("full", {"concise": concise.FILE, "full": concise.FULL})), title_html,
-                         len(runs), panel.toc(toc_groups(secs, ct)), body, panel.PANEL, panel.script()))
+                         len(runs), escape(SYS_LONG[ch_system()].split(", ", 1)[1]), comparison_banner(out_dir),
+                         panel.toc(toc_groups(secs, ct)), body, panel.PANEL, panel.script()))
     os.makedirs(out_dir, exist_ok=True)
     p = os.path.join(out_dir, "index.html")
     with open(p, "w") as f:
@@ -924,6 +956,18 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     # D-122: the concise view beside it (test summary, latency per query, table definitions, query set)
     concise.write(json.loads(txt), out_dir, name, REPO_ROOT, wa=ex.wa, full_html=html)
     return p
+
+
+def comparison_banner(out_dir: str) -> str:
+    """Which comparison this merged report is, and where the other one is (its directory beside this one)."""
+    from ..systems import NAME as SYS_NAME
+    cur = ch_system()
+    other = "cs" if cur == "ch" else "ch"
+    base = os.path.basename(out_dir.rstrip("/"))
+    odir = base + "-clickstack" if cur == "ch" else base[:-len("-clickstack")]
+    return ('<div class="banner">Two comparisons, each scored on its own and never combined: this report is OS-OPT / '
+            '%s; CH on this page means that schema. The OS-OPT / %s comparison of the same rounds is the merged '
+            'report %s.</div>' % (escape(SYS_NAME[cur]), escape(SYS_NAME[other]), escape(odir)))
 
 
 def readings_doc(run_paths: list, val_paths: list, current: list, repeat_cache: dict | None = None,

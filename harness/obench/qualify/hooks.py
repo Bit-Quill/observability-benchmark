@@ -11,7 +11,9 @@
   G-08 no restart       process start times (OS JVM start per node name, CH server start per host), in seconds
                         rounded down to 10 s so the reading is stable between two calls
   G-14 OS-OPT settings  the effective values of the recorded settings; pass when recorded, fail when a value changed
-                        since the first unit of the same round (the service default cannot be changed by customers)
+                        since the first unit of the same round (the service defaults cannot be changed by customers),
+                        and fail when a setting the benchmark pins (schemas/opensearch/cluster-settings.json, applied
+                        at prepare time: search.concurrent.max_slice_count) does not have its pinned value
 """
 from __future__ import annotations
 
@@ -20,7 +22,13 @@ import time
 from pathlib import Path
 
 G14_SETTINGS = ("analytics.shard_bucket_oversampling_factor", "plugins.ppl.join.subsearch_maxout",
-                "plugins.query.size_limit")
+                "plugins.query.size_limit", "search.concurrent.max_slice_count")
+
+
+def pinned_os_settings() -> dict:
+    """The persistent cluster settings the benchmark sets (schemas/opensearch/cluster-settings.json)."""
+    from ..env import REPO
+    return dict(json.loads((REPO / "schemas" / "opensearch" / "cluster-settings.json").read_text())["persistent"])
 
 
 def _run_dir(out_dir: str) -> Path:
@@ -143,6 +151,12 @@ def g14(env: dict, out_dir: str) -> dict:
     problems = []
     if G14_SETTINGS[0] not in got:
         problems.append(f"{G14_SETTINGS[0]} not readable (http {code})")
+    pinned = pinned_os_settings()
+    for k, v in pinned.items():
+        if k not in got:
+            problems.append(f"{k} not readable (pinned {v})")
+        elif str(got[k]["value"]) != str(v) or got[k]["from"] != "persistent":
+            problems.append(f"{k} = {got[k]['value']} ({got[k]['from']}), pinned {v} (persistent)")
     if base_p.exists():
         base = json.loads(base_p.read_text())
         for k, v in got.items():
@@ -153,7 +167,9 @@ def g14(env: dict, out_dir: str) -> dict:
         base_p.write_text(json.dumps(got, indent=1, sort_keys=True))
     return {"gate": "G-14", "pass": not problems, "status": "fail" if problems else "pass", "recorded": got,
             "detail": "; ".join(problems) or "recorded: " + ", ".join(f"{k}={v['value']}" for k, v in got.items()),
-            "note": "record gate: the service default is used and recorded (customers cannot change it)"}
+            "pinned": pinned,
+            "note": "record gate: the service defaults are used and recorded (customers cannot change them); the "
+                    "pinned settings must hold their pinned value"}
 
 
 def run_hook(env: dict, gate: str, system: str, params: dict, out_dir: str) -> dict:

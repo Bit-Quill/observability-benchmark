@@ -41,7 +41,7 @@ def _cross_queries(env, pools):
 
 def e2e(a) -> int:
     from ..cold import EngColdCycler
-    from ..loaders import ChLoader, OsLoader, check_identity, fetch_dataset, files_for
+    from ..loaders import ChLoader, OsLoader, fetch_dataset, files_for
     from ..loaders.pools import derive_pools
     from ..telemetry import EngTelemetry, pull_cloudwatch
     from . import cal, compat, hosts
@@ -99,18 +99,17 @@ def e2e(a) -> int:
         for t in ("logs", "spans"):
             r = ch.load(env, man, t, files_for(a.data_dir, man, t), str(out / "load"))
             res[f"ch_{t}"] = {"errors": r["errors"], "files": r["files"]}
-        for t, sig in (("logs", "logs"), ("spans", "spans"), ("qlogs", "logs")):
+        for t, sig in (("logs", "logs"), ("spans", "spans")):
             r = os_.load(env, man, t, files_for(a.data_dir, man, sig), str(out / "load"))
             res[f"os_{t}"] = r["totals"]
         return res
     step("load", load)
 
     def identity():
+        from ..rowcheck import check_systems
         ch, os_ = ChLoader(), OsLoader()
-        rs = [ch.identity(env, "logs"), ch.identity(env, "spans"), os_.identity(env, "logs"),
-              os_.identity(env, "spans"), os_.identity(env, "qlogs")]
-        g = check_identity(state["man"], rs)
-        g["results"] = rs
+        g = check_systems(env, a.data_dir, state["man"], [("ch", ch, "logs"), ("ch", ch, "spans"),
+                                                          ("os", os_, "logs"), ("os", os_, "spans")])
         (out / "load-check.json").write_text(json.dumps(g, indent=1))
         return {"pass": g["pass"], "checks": [(c["system"], c["target"], c["ok"]) for c in g["checks"]]}
     step("identity", identity)

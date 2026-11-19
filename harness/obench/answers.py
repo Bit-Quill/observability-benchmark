@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Answer checker (TC-VAL-01): runs one query with one literal set on both engines, the exact reference and the row
-checks its rule needs, applies the rule and the result-size gate G-13. The helper queries are derived from the
-query's own ClickHouse text, so no rule needs a hand-written check query:
+"""Answer checker (TC-VAL-01): runs one query with one literal set on OS-OPT and on one ClickHouse schema (`ch`, the
+exporter tables, or `cs`, the ClickStack tables), the exact reference and the row checks its rule needs, applies the
+rule and the result-size gate G-13. The helper queries are derived from that schema's own ClickHouse text, so no rule
+needs a hand-written check query:
 
   exact reference   quantile( -> quantileExact(, uniq( -> uniqExact(               (D-25)
   rank band         quantile(p)( -> quantileExact(p -/+ w)(, w = min(0.01, (1-p)/2)  (D-25, percentile metrics)
@@ -103,13 +104,26 @@ def g13(q, eq, os_res, ch_res, size_limit: int, right: dict | None = None) -> di
     return out
 
 
+def equivalence_for(q, ch_system: str = "ch") -> dict:
+    """The query's answer rule for one ClickHouse schema: the catalog's, with the ClickStack overlay's own fields
+    (a join's right-side count on the ClickStack tables) for cs."""
+    eq = dict(q.equivalence or {})
+    if ch_system == "cs":
+        eq.update((getattr(q, "meta", None) or {}).get("cs_equivalence") or {})
+    return eq
+
+
 def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_limit: int, seq: list,
-          purpose: str = "val", join_maxout: int | None = JOIN_MAXOUT_DEFAULT, raw: bool = False) -> dict:
-    """One literal set of one query on both engines. Returns the validation entry and the captured answers. raw
-    (D-130): answers["raw"] also holds the OS-OPT and CH response bodies as received ({"os": bytes, "ch": bytes});
+          purpose: str = "val", join_maxout: int | None = JOIN_MAXOUT_DEFAULT, ch_system: str = "ch",
+          os_result=None, raw: bool = False) -> dict:
+    """One literal set of one query on OS-OPT and one ClickHouse schema. Returns the validation entry and the
+    captured answers; answers["_os_result"] is the OS-OPT result, which a caller checking the same literal set on
+    the other ClickHouse schema passes back as `os_result` (OS-OPT then runs the text once). raw (D-130):
+    answers["raw"] also holds the OS-OPT and ClickHouse response bodies as received ({"os": bytes, "ch": bytes});
     the helper queries (reference, counts, fetches) keep none."""
     lk = render.literal_key(lit)
-    eq = resolved_eq(q.equivalence, lit)
+    eq_src = equivalence_for(q, ch_system)
+    eq = resolved_eq(eq_src, lit)
 
     def run(be, text, p, body=False):
         seq[0] += 1
@@ -117,14 +131,15 @@ def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_
         return be.execute(text, timeout_s=timeout_s, query_id=query_id(unit, q.id, p, lk, seq[0]), capture=True,
                           **kw)
 
-    os_text, ch_text = render.render(q, "os", "ppl", lit), render.render(q, "ch", "chsql", lit)
-    ro, rc = run(os_be, os_text, purpose, raw), run(ch_be, ch_text, purpose, raw)
+    os_text, ch_text = render.render(q, "os", "ppl", lit), render.render(q, ch_system, "chsql", lit)
+    ro = os_result if os_result is not None else run(os_be, os_text, purpose, raw)
+    rc = run(ch_be, ch_text, purpose, raw)
     entry = {"qid": q.id, "data": q.data, "literal_set": i, "literal_key": lk, "rule": eq.get("rule"),
              "rules": rules.rules_used(eq), "literals": {k: v for k, v in lit.items() if not k.startswith("os_")},
-             "os": _side(ro), "ch": _side(rc), "texts": {"os": os_text, "ch": ch_text}}
-    answers = {"os": _ans(ro), "ch": _ans(rc)}
+             "os": _side(ro), "ch": _side(rc), "texts": {"os": os_text, "ch": ch_text}, "ch_system": ch_system}
+    answers = {"os": _ans(ro), "ch": _ans(rc), "_os_result": ro}
     if raw:
-        answers["raw"] = {"os": ro.raw, "ch": rc.raw}
+        answers["raw"] = {"os": getattr(ro, "raw", None), "ch": getattr(rc, "raw", None)}
     if not (ro.ok and rc.ok):
         entry.update(outcome="error", reason="execution failed: os %s, ch %s" % (ro.status, rc.status))
         return entry, answers
@@ -166,17 +181,39 @@ def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_
     # D-121: what the comparison looked at (columns, pairing, cells per column, the first differing rows)
     entry["check"] = evidence.record(eq, answers["os"], answers["ch"], ref=ref, pred=pred, outcome=v["outcome"])
     right = None
-    if q.equivalence.get("join_right_count") and join_maxout:
+    if eq_src.get("join_right_count") and join_maxout:
         # G-13 / D-35: the PPL join reads at most subsearch_maxout right-side rows; count them exactly on CH
-        jr = run(ch_be, render.expand(q.equivalence["join_right_count"], lit, q.macros).strip(), "joinright")
+        jr = run(ch_be, render.expand(eq_src["join_right_count"], lit, q.macros).strip(), "joinright")
         try:
             n = int(rules.norm(jr.rows[0][0])) if jr.ok and jr.rows else None
         except (TypeError, ValueError):
             n = None
         right = {"maxout": int(join_maxout), "rows": n,
                  "error": None if n is not None else (jr.error or "no count in the answer")}
-    entry["g13"] = g13(q, q.equivalence, ro, rc, size_limit, right)   # unrendered: the cap query names ${os_size_limit}
+    entry["g13"] = g13(q, eq_src, ro, rc, size_limit, right)   # unrendered: the cap query names ${os_size_limit}
     return entry, answers
+
+
+def check_ch_pair(q, lit: dict, a: dict, b: dict, status_a: str | None, status_b: str | None) -> dict:
+    """The two ClickHouse schemas' answers to one literal set, compared under the query's rule (percentiles and
+    distinct counts with the rule's tolerance against the exact reference, as against OS-OPT): `a` and `b` are the
+    captured answers check() returned for ch and cs, `status_a` and `status_b` the execution status of each (the
+    `ch.status` of its validation entry). D-149: compared only when both executions succeeded; a failed one has no
+    rows, and two failures (two timeouts) must not compare as two equal empty answers. Both schemas hold the same
+    rows, so the exporter's exact reference and row fetches serve both."""
+    eq = resolved_eq(q.equivalence, lit)
+    if status_a != "ok" or status_b != "ok":
+        return {"outcome": "error", "reason": "execution failed: ch %s, cs %s" % (status_a, status_b)}
+    if not (a.get("ch") is not None and b.get("ch") is not None):
+        return {"outcome": "error", "reason": "an answer is missing"}
+    pa_, pb_ = a.get("pred"), b.get("pred")
+    pred = None
+    if pa_ is not None:
+        pred = {"count": pa_.get("count"),
+                "fetched": {"os": (pa_.get("fetched") or {}).get("ch"),
+                            "ch": ((pb_ or {}).get("fetched") or {}).get("ch")}}
+    v = rules.compare(eq, a["ch"], b["ch"], ref=a.get("ref"), pred=pred)
+    return {"outcome": v["outcome"], "reason": v["reason"]}
 
 
 def empty_answer(e: dict) -> bool:

@@ -6,17 +6,19 @@
 #   use_cases  who would run it (one or more per query, so use-case groups overlap), names under `use_cases`.
 # Other fields:
 #   data       the layout a query reads: logs (obench-logs / otel_logs), spans (obench-spans / otel_spans),
-#              logs+spans (a join of both), qlogs (the same log rows indexed with the mapping of the OTel logs query
-#              set v1.2, obench-qlogs on OS-OPT; ClickHouse serves them from otel_logs, which carries the same
-#              promoted columns).
+#              logs+spans (a join of both).
 #   source     the query of a source set this text comes from: S, A and L ids are the persona suites, QA and QB ids
 #              the OTel logs query set v1.2 (A1 -> QA1, B1 -> QB1), T1 ids the engine test queries. `covers` lists
 #              source queries that do not run on their own because this query covers them; `excluded` lists source
 #              queries no query covers. `source_notes` says how the text differs from its source.
-#   ppl        the OS-OPT text exactly as the unified set gives it, with ${...} placeholders (params.yaml).
-#   clickhouse_sql  the ClickHouse text; every output column is aliased to the PPL name (backticks where needed), so
-#              the checker matches columns by name. PPL returns object fields as nested objects; the checker
-#              flattens them to dotted names. qlogs timestamps are compared as epoch milliseconds.
+#   ppl        the OS-OPT text on the target indices, with ${...} placeholders (params.yaml). The logs index has
+#              one dotted field per attribute key (`resource.attributes.service.name`, `attributes.logtype`); the
+#              spans index has root fields and two flat_object maps (a flat_object path is written unquoted).
+#   clickhouse_sql  the ClickHouse text on the exporter tables (attributes read from the maps, pod and namespace
+#              of a log row from the exporter's materialized columns); every output column is aliased to the PPL
+#              name (backticks where needed), so the checker matches columns by name. PPL returns object fields as
+#              nested objects; the checker flattens them to dotted names. Timestamps are compared as epoch
+#              milliseconds. The ClickStack texts are generated from these (queries/catalog/clickstack.yaml).
 #   opensearch_sql  OpenSearch SQL form of the same query (TC-VAL-01 and TC-CAP-01 only; reported, not timed).
 #   equivalence  the answer rule (docs/workloads.md section 3); `columns` limits the row comparison to those fields.
 #   max_rows   a query whose head returns this many rows by design (G-13 allows it; otherwise answers stay under
@@ -28,11 +30,12 @@
 #              form, a mismatch, or only empty answers). Every query runs first in experiment E10 (tier S, both
 #              engines) and in TC-VAL-01 before it is timed. `risk` names a PPL feature that may behave differently
 #              on OS-OPT.
-# Field names: docs/data-generation.md section 4 (obench naming, T0). Placeholders: ${os_logs}, ${os_spans},
-# ${os_qlogs} = OS-OPT indexes of this load; ClickHouse tables otel_logs and otel_spans (Distributed over *_local) in the
-# load's database; ${t0}, ${t1} = window start and end; other ${...} from params.yaml.
+# Field names: schemas/opensearch/obench-{logs,spans}-index.json and schemas/clickhouse/exporter/ (the target
+# schemas). Placeholders: ${os_logs}, ${os_spans} = OS-OPT indexes of this load; ClickHouse tables otel_logs and
+# otel_spans (Distributed over *_local) in the load's database; ${t0}, ${t1} = window start and end; other ${...}
+# from params.yaml.
 schema: obench-catalog/3
-source_version: "unified query set v1.22"
+source_version: "unified query set v1.23"
 levels:
   1: Filter, then count or fetch rows
   2: Group-by count
@@ -56,21 +59,17 @@ excluded:   # source queries no query of the set covers (they are not run)
   QB6: sorts by body
   QB13: dedup body groups by body
 macros:
-  # every field of the logs layout (obench-logs), with the PPL names
+  # a whole log row on the exporter table: the stored fields, the ones OS-OPT holds as fields of their own named as
+  # the OS-OPT document fields (the queries that return whole rows compare the scalar fields in their `columns`),
+  # and the attribute maps; the ClickStack overlay reads the same row from its own tables
   l_all: >-
-    RowId AS row_id, Timestamp AS timestamp, ObservedTimestamp AS observed_timestamp, TraceId AS trace_id,
-    SpanId AS span_id, TraceFlags AS trace_flags, SeverityText AS severity_text, SeverityNumber AS severity_number,
-    ServiceName AS service_name, ServiceVersion AS service_version, HostName AS host_name,
-    K8sNamespaceName AS k8s_namespace_name, K8sPodName AS k8s_pod_name, SessionId AS session_id, UserId AS user_id,
-    ClusterRegion AS cluster_region, LogType AS logtype, HttpStatus AS http_status, Body AS body,
-    ScopeName AS scope_name, ScopeVersion AS scope_version, ResourceAttributes AS resource_attributes,
-    LogAttributes AS log_attributes
-  # every field of the OTel v1.2 layout (obench-qlogs), in mapping order, with the PPL (flattened) names
-  q_all: >-
-    Timestamp AS `@timestamp`, SeverityText AS severityText, SeverityNumber AS severityNumber, Body AS body,
-    ServiceName AS `resource.attributes.service.name`, K8sNamespaceName AS `resource.attributes.k8s.namespace.name`,
-    K8sPodName AS `resource.attributes.k8s.pod.name`, ClusterRegion AS `attributes.cluster.region`,
-    LogType AS `attributes.logtype`, HttpStatus AS `attributes.http_status`, RowId AS row_id
+    Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags,
+    SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`,
+    `__otel_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`,
+    `__otel_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`,
+    ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`,
+    LogAttributes['logtype'] AS `attributes.logtype`, Body AS body, ScopeName AS `instrumentationScope.name`,
+    ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes
   t_ch: "Timestamp >= '${t0}' AND Timestamp <= '${t1}'"
 queries:
   # ---------------- level 1: Filter, then count or fetch rows ----------------
@@ -108,35 +107,36 @@ queries:
     probe: S5
     ppl: |
       source=${os_logs}
-      | where service_name = '${err_service}' and severity_number >= 13 and timestamp >= '${t0}' and timestamp < '${t1}'
-      | sort - timestamp
+      | where resource.attributes.service.name = '${err_service}' and severity.number >= 13 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+      | sort - `@timestamp`
       | head 100
-      | fields timestamp, severity_text, body, trace_id
+      | fields `@timestamp`, severity.text, body, traceId
     clickhouse_sql: |
-      SELECT Timestamp AS timestamp, SeverityText AS severity_text, Body AS body, TraceId AS trace_id
+      SELECT Timestamp AS `@timestamp`, SeverityText AS `severity.text`, Body AS body, TraceId AS traceId
       FROM otel_logs
       WHERE ServiceName = '${err_service}' AND SeverityNumber >= 13 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       ORDER BY Timestamp DESC LIMIT 100
-    equivalence: {rule: sorted_prefix, key: timestamp, n: 100}
+    equivalence: {rule: sorted_prefix, key: '@timestamp', n: 100}
     source_notes: ['Changed: row_id removed.']
 
   - id: Q3
     title: Any 10 logs in the window
     level: 1
     use_cases: [search]
-    data: qlogs
+    data: logs
     source: QB2
     covers: [QB4]
     intent: First page of Discover before a sort is applied; measures early termination.
     window: 15m
     selectivity: high
     params: [window]
-    translation: verified
+    translation: provisional
     ppl: |
-      source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | head 10
+      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | head 10
     clickhouse_sql: |
-      SELECT ${q_all} FROM otel_logs WHERE ${t_ch} LIMIT 10
-    equivalence: {rule: any_n, n: 10}
+      SELECT ${l_all} FROM otel_logs WHERE ${t_ch} LIMIT 10
+    equivalence: {rule: any_n, n: 10, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, attributes.logtype, body], note: 'whole documents on OS-OPT; rows compared on the scalar fields in `columns`'}
+    source_notes: ['Changed: run on the target logs index (one field per attribute key); rows compared on the scalar fields every document has.']
 
   - id: Q4
     title: All logs of one trace
@@ -153,22 +153,22 @@ queries:
     probe: S6
     ppl: |
       source=${os_logs}
-      | where timestamp >= '${t0}' and timestamp < '${t1}' and trace_id = '${trace_id}'
-      | sort timestamp
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and traceId = '${trace_id}'
+      | sort `@timestamp`
       | head 100
-      | fields timestamp, service_name, span_id, severity_text, body
+      | fields `@timestamp`, resource.attributes.service.name, spanId, severity.text, body
     opensearch_sql: |
-      SELECT timestamp, service_name, span_id, severity_text, body
+      SELECT `@timestamp`, resource.attributes.service.name, spanId, severity.text, body
       FROM `${os_logs}`
-      WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND trace_id = '${trace_id}'
-      ORDER BY timestamp LIMIT 100
+      WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}' AND traceId = '${trace_id}'
+      ORDER BY `@timestamp` LIMIT 100
     clickhouse_sql: |
-      SELECT Timestamp AS timestamp, ServiceName AS service_name, SpanId AS span_id,
-             SeverityText AS severity_text, Body AS body
+      SELECT Timestamp AS `@timestamp`, ServiceName AS `resource.attributes.service.name`, SpanId AS spanId,
+             SeverityText AS `severity.text`, Body AS body
       FROM otel_logs
       WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND TraceId = '${trace_id}'
       ORDER BY Timestamp LIMIT 100
-    equivalence: {rule: sorted_prefix, key: timestamp, n: 100, note: 'a pooled trace has 5-50 log records, so head 100 cuts nothing'}
+    equivalence: {rule: sorted_prefix, key: '@timestamp', n: 100, note: 'a pooled trace has 5-50 log records, so head 100 cuts nothing'}
     source_notes: ['Changed: row_id removed and head 100 added.']
 
   - id: Q5
@@ -193,7 +193,7 @@ queries:
     clickhouse_sql: |
       SELECT Timestamp AS timestamp, TraceId AS trace_id, Duration AS duration_ns, StatusCode AS status_code
       FROM otel_spans
-      WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND SpanAttributes['http.route'] = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       ORDER BY Duration DESC LIMIT 100
     equivalence: {rule: sorted_prefix, key: duration_ns, n: 100}
     source_notes: ['Changed: row_id removed.']
@@ -211,13 +211,13 @@ queries:
     translation: provisional
     risk: every field of the logs layout is returned, including the flat_object attribute fields
     ppl: |
-      source=${os_logs} | where timestamp >= '${t0}' and timestamp < '${t1}' | sort - timestamp | head 1000
+      source=${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | sort - `@timestamp` | head 1000
     clickhouse_sql: |
       SELECT ${l_all}
       FROM otel_logs
       WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
       ORDER BY Timestamp DESC LIMIT 1000
-    equivalence: {rule: sorted_prefix, key: timestamp, n: 1000, columns: [row_id, timestamp, trace_id, span_id, severity_text, severity_number, service_name, k8s_pod_name, body], note: rows compared on the scalar fields listed in `columns` (the attribute maps are returned but not compared); ties on timestamp at the cut-off are not compared row by row}
+    equivalence: {rule: sorted_prefix, key: '@timestamp', n: 1000, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.pod.name, body], note: rows compared on the scalar fields listed in `columns` (the attribute maps are returned but not compared); ties on timestamp at the cut-off are not compared row by row}
     max_rows: 1000
     source_notes: ['Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter.']
 
@@ -233,24 +233,24 @@ queries:
     window: 1h
     selectivity: 'low (ERROR+ is 0.03% of logs at tier M: load-generator and otelcol-contrib throughout, incident services during their incidents; D-98)'
     params: [window]
-    translation: verified
+    translation: provisional
     probe: S1
     ppl: |
       source=${os_logs}
-      | where timestamp >= '${t0}' and timestamp < '${t1}' and severity_number >= 17
-      | stats count() as errors by service_name
-      | sort - errors, service_name
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and severity.number >= 17
+      | stats count() as errors by resource.attributes.service.name
+      | sort - errors, resource.attributes.service.name
     opensearch_sql: |
-      SELECT service_name, COUNT(*) AS errors
+      SELECT resource.attributes.service.name, COUNT(*) AS errors
       FROM `${os_logs}`
-      WHERE timestamp >= '${t0}' AND timestamp < '${t1}' AND severity_number >= 17
-      GROUP BY service_name ORDER BY errors DESC, service_name
+      WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}' AND severity.number >= 17
+      GROUP BY resource.attributes.service.name ORDER BY errors DESC, resource.attributes.service.name
     clickhouse_sql: |
-      SELECT ServiceName AS service_name, count() AS errors
+      SELECT ServiceName AS `resource.attributes.service.name`, count() AS errors
       FROM otel_logs
       WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND SeverityNumber >= 17
-      GROUP BY ServiceName ORDER BY errors DESC, service_name
-    equivalence: {rule: exact_ordered, key: service_name}
+      GROUP BY ServiceName ORDER BY errors DESC, `resource.attributes.service.name`
+    equivalence: {rule: exact_ordered, key: resource.attributes.service.name}
 
   - id: Q8
     title: Top 20 pods by error log count over 7 days
@@ -263,19 +263,19 @@ queries:
     window: 7d
     selectivity: ERROR+ only
     params: [window]
-    translation: verified
+    translation: provisional
     probe: none (not probed; S1 form with a pod key and head)
     ppl: |
       source=${os_logs}
-      | where severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
-      | stats count() as n by k8s_pod_name
-      | sort - n, k8s_pod_name
+      | where severity.number >= 17 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+      | stats count() as n by resource.attributes.k8s.pod.name
+      | sort - n, resource.attributes.k8s.pod.name
       | head 20
     clickhouse_sql: |
-      SELECT K8sPodName AS k8s_pod_name, count() AS n FROM otel_logs
+      SELECT `__otel_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, count() AS n FROM otel_logs
       WHERE SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-      GROUP BY k8s_pod_name ORDER BY n DESC, k8s_pod_name LIMIT 20
-    equivalence: {rule: exact_ordered, key: k8s_pod_name, note: 'pod names are ASCII, so the tie-break by name sorts identically on both engines'}
+      GROUP BY `resource.attributes.k8s.pod.name` ORDER BY n DESC, `resource.attributes.k8s.pod.name` LIMIT 20
+    equivalence: {rule: exact_ordered, key: resource.attributes.k8s.pod.name, note: 'pod names are ASCII, so the tie-break by name sorts identically on both engines'}
 
   - id: Q9
     title: Biggest traces
@@ -309,18 +309,18 @@ queries:
     window: 1h
     selectivity: low
     params: [window, service]
-    translation: verified
+    translation: provisional
     probe: none (not probed; same form as L1 with a pod key)
     ppl: |
       source=${os_logs}
-      | where service_name = '${service}' and timestamp >= '${t0}' and timestamp < '${t1}'
-      | stats count() as n by span(timestamp, 5m) as bucket, k8s_pod_name
-      | sort bucket, k8s_pod_name
+      | where resource.attributes.service.name = '${service}' and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+      | stats count() as n by span(`@timestamp`, 5m) as bucket, resource.attributes.k8s.pod.name
+      | sort bucket, resource.attributes.k8s.pod.name
     clickhouse_sql: |
-      SELECT toStartOfFiveMinutes(Timestamp) AS bucket, K8sPodName AS k8s_pod_name, count() AS n
+      SELECT toStartOfFiveMinutes(Timestamp) AS bucket, `__otel_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, count() AS n
       FROM otel_logs
       WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-      GROUP BY bucket, k8s_pod_name ORDER BY bucket, k8s_pod_name
+      GROUP BY bucket, `resource.attributes.k8s.pod.name` ORDER BY bucket, `resource.attributes.k8s.pod.name`
     equivalence: {rule: exact_set, note: '12 buckets x up to 32 pods per service at tier M stays below 1,000 rows'}
 
   - id: Q11
@@ -338,8 +338,8 @@ queries:
     probe: S2
     ppl: |
       source=${os_logs}
-      | where service_name = '${err_service}' and severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
-      | stats count() as errors by span(timestamp, 1m) as minute
+      | where resource.attributes.service.name = '${err_service}' and severity.number >= 17 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+      | stats count() as errors by span(`@timestamp`, 1m) as minute
       | sort minute
     clickhouse_sql: |
       SELECT toStartOfMinute(Timestamp) AS minute, count() AS errors
@@ -359,17 +359,17 @@ queries:
     window: 7d
     selectivity: full scan of the window (aggregation)
     params: [window]
-    translation: verified
+    translation: provisional
     probe: L1 (probe uses 1-hour buckets; 6-hour buckets keep the result below 1,000 rows)
     ppl: |
       source=${os_logs}
-      | where timestamp >= '${t0}' and timestamp < '${t1}'
-      | stats count() as n by span(timestamp, 6h) as bucket, service_name
-      | sort bucket, service_name
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+      | stats count() as n by span(`@timestamp`, 6h) as bucket, resource.attributes.service.name
+      | sort bucket, resource.attributes.service.name
     clickhouse_sql: |
-      SELECT toStartOfInterval(Timestamp, INTERVAL 6 HOUR) AS bucket, ServiceName AS service_name, count() AS n
+      SELECT toStartOfInterval(Timestamp, INTERVAL 6 HOUR) AS bucket, ServiceName AS `resource.attributes.service.name`, count() AS n
       FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
-      GROUP BY bucket, service_name ORDER BY bucket, service_name
+      GROUP BY bucket, `resource.attributes.service.name` ORDER BY bucket, `resource.attributes.service.name`
     equivalence: {rule: exact_set, note: '6-hour bucket edges are aligned to 00:00 UTC on both engines; checked in TC-VAL-01'}
     source_notes: ['Covers QA7 except its timechart command, which no query in the set uses.']
 
@@ -426,7 +426,7 @@ queries:
       WHERE service_name = '${service}' AND timestamp >= '${t0}' AND timestamp < '${t1}'
       GROUP BY service_version ORDER BY service_version
     clickhouse_sql: |
-      SELECT ServiceVersion AS service_version, count() AS calls,
+      SELECT ResourceAttributes['service.version'] AS service_version, count() AS calls,
              countIf(StatusCode = 'Error') AS errors
       FROM otel_spans
       WHERE ServiceName = '${service}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
@@ -444,19 +444,19 @@ queries:
     window: 7d
     selectivity: full scan of the window
     params: [window]
-    translation: verified
+    translation: provisional
     probe: L4 (probe groups on severity_text; the catalog groups on the severity class because severity_text is inconsistent across SDKs)
     ppl: |
       source=${os_logs}
-      | where timestamp >= '${t0}' and timestamp < '${t1}'
-      | eval sev_class = floor((severity_number + 3) / 4)
-      | stats count() as n by span(timestamp, 1d) as day, service_name, sev_class
-      | sort day, service_name, sev_class
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+      | eval sev_class = floor((severity.number + 3) / 4)
+      | stats count() as n by span(`@timestamp`, 1d) as day, resource.attributes.service.name, sev_class
+      | sort day, resource.attributes.service.name, sev_class
     clickhouse_sql: |
-      SELECT toStartOfDay(Timestamp) AS day, ServiceName AS service_name, intDiv(SeverityNumber + 3, 4) AS sev_class,
+      SELECT toStartOfDay(Timestamp) AS day, ServiceName AS `resource.attributes.service.name`, intDiv(SeverityNumber + 3, 4) AS sev_class,
              count() AS n
       FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
-      GROUP BY day, service_name, sev_class ORDER BY day, service_name, sev_class
+      GROUP BY day, `resource.attributes.service.name`, sev_class ORDER BY day, `resource.attributes.service.name`, sev_class
     equivalence: {rule: exact_set, note: 'sev_class 0 = unset, 1 TRACE, 2 DEBUG, 3 INFO, 4 WARN, 5 ERROR, 6 FATAL (OTel severity number ranges); the eval form is not probed and is checked first in TC-VAL-01'}
 
   - id: Q16
@@ -495,16 +495,16 @@ queries:
     window: 7d
     selectivity: all logs
     params: [window]
-    translation: verified
+    translation: provisional
     probe: none (not probed; the eval/stats form of the load check, which was equal on tier S)
     ppl: |
       source=${os_logs}
-      | where timestamp >= '${t0}' and timestamp < '${t1}'
-      | eval err = if(severity_number >= 17, 1, 0)
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+      | eval err = if(severity.number >= 17, 1, 0)
       | stats count() as total, sum(err) as errors
     opensearch_sql: |
-      SELECT COUNT(*) AS total, SUM(CASE WHEN severity_number >= 17 THEN 1 ELSE 0 END) AS errors
-      FROM `${os_logs}` WHERE timestamp >= '${t0}' AND timestamp < '${t1}'
+      SELECT COUNT(*) AS total, SUM(CASE WHEN severity.number >= 17 THEN 1 ELSE 0 END) AS errors
+      FROM `${os_logs}` WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}'
     clickhouse_sql: |
       SELECT count() AS total, countIf(SeverityNumber >= 17) AS errors
       FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
@@ -516,16 +516,16 @@ queries:
     title: Distinct pods in the window
     level: 5
     use_cases: [dash]
-    data: qlogs
+    data: logs
     source: QA8
     window: 15m
     selectivity: high
     params: [window]
-    translation: verified
+    translation: provisional
     ppl: |
-      source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats dc(`resource.attributes.k8s.pod.name`) as pods
+      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats dc(`resource.attributes.k8s.pod.name`) as pods
     clickhouse_sql: |
-      SELECT uniq(K8sPodName) AS pods FROM otel_logs WHERE ${t_ch}
+      SELECT uniq(`__otel_materialized_k8s.pod.name`) AS pods FROM otel_logs WHERE ${t_ch}
     equivalence: {rule: distinct}
 
   - id: Q19
@@ -626,24 +626,24 @@ queries:
     window: 24h
     selectivity: medium
     params: [window]
-    translation: verified
+    translation: provisional
     probe: S8
     ppl: |
       source=${os_logs}
-      | where severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}'
-      | stats distinct_count(k8s_pod_name) as pods by service_name
-      | sort service_name
+      | where severity.number >= 17 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+      | stats distinct_count(resource.attributes.k8s.pod.name) as pods by resource.attributes.service.name
+      | sort resource.attributes.service.name
     opensearch_sql: |
-      SELECT service_name, COUNT(DISTINCT k8s_pod_name) AS pods
+      SELECT resource.attributes.service.name, COUNT(DISTINCT resource.attributes.k8s.pod.name) AS pods
       FROM `${os_logs}`
-      WHERE severity_number >= 17 AND timestamp >= '${t0}' AND timestamp < '${t1}'
-      GROUP BY service_name ORDER BY service_name
+      WHERE severity.number >= 17 AND `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}'
+      GROUP BY resource.attributes.service.name ORDER BY resource.attributes.service.name
     clickhouse_sql: |
-      SELECT ServiceName AS service_name, uniq(K8sPodName) AS pods
+      SELECT ServiceName AS `resource.attributes.service.name`, uniq(`__otel_materialized_k8s.pod.name`) AS pods
       FROM otel_logs
       WHERE SeverityNumber >= 17 AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
-      GROUP BY ServiceName ORDER BY service_name
-    equivalence: {rule: distinct, key: service_name, note: 'default approximate functions on both sides, each compared with the exact reference'}
+      GROUP BY ServiceName ORDER BY `resource.attributes.service.name`
+    equivalence: {rule: distinct, key: resource.attributes.service.name, note: 'default approximate functions on both sides, each compared with the exact reference'}
 
   - id: Q23
     title: Daily distinct sessions over 7 days
@@ -664,9 +664,9 @@ queries:
       | stats distinct_count(session_id) as sessions by span(timestamp, 1d) as day
       | sort day
     clickhouse_sql: |
-      SELECT toStartOfDay(Timestamp) AS day, uniq(SessionId) AS sessions
+      SELECT toStartOfDay(Timestamp) AS day, uniq(SpanAttributes['obench.session_id']) AS sessions
       FROM otel_spans
-      WHERE ParentSpanId = '' AND SessionId != '' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      WHERE ParentSpanId = '' AND SpanAttributes['obench.session_id'] != '' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       GROUP BY day ORDER BY day
     equivalence: {rule: exact_set_keys, keys: [day], metrics: {sessions: distinct}}
 
@@ -690,7 +690,7 @@ queries:
     clickhouse_sql: |
       SELECT toStartOfHour(Timestamp) AS hour, quantile(0.99)(Duration) AS p99, count() AS n
       FROM otel_spans
-      WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND SpanAttributes['http.route'] = '${route}' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       GROUP BY hour ORDER BY hour
     equivalence: {rule: exact_set_keys, keys: [hour], count: n, metrics: {n: exact, p99: percentile}}
 
@@ -699,7 +699,7 @@ queries:
     title: Error rate per namespace (phrase inside eval)
     level: 6
     use_cases: [dash]
-    data: qlogs
+    data: logs
     source: QA11
     window: 15m
     selectivity: high
@@ -708,11 +708,11 @@ queries:
     risk: match_phrase used inside eval/IF rather than where
     unsupported: {os: 'PPL on OS-OPT: match_phrase inside eval/IF is refused (UnsupportedFunctionException: MATCH_PHRASE is not supported as a scalar function); kept as written, listed in TC-CAP-01, not timed on either engine'}
     ppl: |
-      source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eval is_error = IF(match_phrase(body, '"level":"ERROR"'), 1, 0) | stats count() as total, sum(is_error) as errors by resource.attributes.k8s.namespace.name | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
+      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eval is_error = IF(match_phrase(body, '"level":"ERROR"'), 1, 0) | stats count() as total, sum(is_error) as errors by resource.attributes.k8s.namespace.name | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
     clickhouse_sql: |
       SELECT count() AS total, countIf(positionCaseInsensitive(Body, '"level":"error"') > 0) AS errors,
-             K8sNamespaceName AS `resource.attributes.k8s.namespace.name`, errors * 100.0 / total AS error_rate
-      FROM otel_logs WHERE ${t_ch} GROUP BY K8sNamespaceName ORDER BY error_rate DESC LIMIT 10
+             `__otel_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, errors * 100.0 / total AS error_rate
+      FROM otel_logs WHERE ${t_ch} GROUP BY `__otel_materialized_k8s.namespace.name` ORDER BY error_rate DESC LIMIT 10
     equivalence: {rule: exact_set_keys, metrics: {total: exact, errors: exact, error_rate: float}, note: 'fewer than 20 namespaces, so no cut-off; invariant I-3. The phrase is counted inside countIf over every row of the window, which no index can narrow, so this text is unchanged by D-88'}
     source_notes: ['Changed: head 20 in v1.2; head 10 as revised.', 'Not timed: OS-OPT rejects match_phrase inside eval (HTTP 400).']
 
@@ -727,11 +727,11 @@ queries:
     window: 1h
     selectivity: term pool spans 0.01%, 0.1%, 1%
     params: [window, term]
-    translation: verified
+    translation: provisional
     probe: S3
     ppl: |
       source=${os_logs}
-      | where timestamp >= '${t0}' and timestamp < '${t1}' and match(body, '${term}')
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and match(body, '${term}')
       | stats count() as hits
     clickhouse_sql: |
       SELECT count() AS hits
@@ -753,13 +753,13 @@ queries:
     translation: provisional
     risk: every field of the logs layout is returned, including the flat_object attribute fields
     ppl: |
-      source=${os_logs} | where match(body, 'GET') and timestamp >= '${t0}' and timestamp < '${t1}' | sort - timestamp | head 100
+      source=${os_logs} | where match(body, 'GET') and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | sort - `@timestamp` | head 100
     clickhouse_sql: |
       SELECT ${l_all}
       FROM otel_logs
       WHERE hasToken(lower(Body), 'get') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       ORDER BY Timestamp DESC LIMIT 100
-    equivalence: {rule: sorted_prefix, key: timestamp, n: 100, columns: [row_id, timestamp, trace_id, span_id, severity_text, severity_number, service_name, k8s_pod_name, body], note: 'match on one analysed token and hasToken on lower(Body) (text index, D-88) select the same rows on the generated bodies; rows compared on the scalar fields in `columns`'}
+    equivalence: {rule: sorted_prefix, key: '@timestamp', n: 100, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.pod.name, body], note: 'match on one analysed token and hasToken on lower(Body) (text index, D-88) select the same rows on the generated bodies; rows compared on the scalar fields in `columns`'}
     source_notes: ['Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window.']
 
   - id: Q28
@@ -777,16 +777,16 @@ queries:
     probe: S4
     ppl: |
       source=${os_logs}
-      | where timestamp >= '${t0}' and timestamp < '${t1}' and match_phrase(body, '${phrase}')
-      | sort - timestamp
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and match_phrase(body, '${phrase}')
+      | sort - `@timestamp`
       | head 100
-      | fields timestamp, service_name, severity_text, body
+      | fields `@timestamp`, resource.attributes.service.name, severity.text, body
     clickhouse_sql: |
-      SELECT Timestamp AS timestamp, ServiceName AS service_name, SeverityText AS severity_text, Body AS body
+      SELECT Timestamp AS `@timestamp`, ServiceName AS `resource.attributes.service.name`, SeverityText AS `severity.text`, Body AS body
       FROM otel_logs
       WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND hasPhrase(lower(Body), lower('${phrase}'))
       ORDER BY Timestamp DESC LIMIT 100
-    equivalence: {rule: sorted_prefix, key: timestamp, n: 100, note: 'match_phrase and hasPhrase both match the phrase tokens adjacent and in order; hasPhrase on lower(Body) uses the text index as a hint and checks each row (D-88); pool phrases are words separated by one space in every occurrence, so the rows equal those of the case-insensitive substring the previous layout used'}
+    equivalence: {rule: sorted_prefix, key: '@timestamp', n: 100, note: 'match_phrase and hasPhrase both match the phrase tokens adjacent and in order; hasPhrase on lower(Body) uses the text index as a hint and checks each row (D-88); pool phrases are words separated by one space in every occurrence, so the rows equal those of the case-insensitive substring the previous layout used'}
     source_notes: ['Changed: row_id removed.']
 
   - id: Q29
@@ -799,12 +799,12 @@ queries:
     window: 24h
     selectivity: 0.01%-1%
     params: [window, service, term]
-    translation: verified
+    translation: provisional
     probe: none (not probed; S3 predicate with the S2 bucket form)
     ppl: |
       source=${os_logs}
-      | where service_name = '${service}' and timestamp >= '${t0}' and timestamp < '${t1}' and match(body, '${term}')
-      | stats count() as n by span(timestamp, 5m) as bucket
+      | where resource.attributes.service.name = '${service}' and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and match(body, '${term}')
+      | stats count() as n by span(`@timestamp`, 5m) as bucket
       | sort bucket
     clickhouse_sql: |
       SELECT toStartOfFiveMinutes(Timestamp) AS bucket, count() AS n
@@ -825,18 +825,18 @@ queries:
     window: 24h
     selectivity: 0.1%-5%
     params: [window, frag]
-    translation: verified
+    translation: provisional
     probe: L6
     ppl: |
       source=${os_logs}
-      | where timestamp >= '${t0}' and timestamp < '${t1}' and like(body, '%${frag}%')
-      | stats count() as n by service_name
-      | sort service_name
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and like(body, '%${frag}%')
+      | stats count() as n by resource.attributes.service.name
+      | sort resource.attributes.service.name
     clickhouse_sql: |
-      SELECT ServiceName AS service_name, count() AS n FROM otel_logs
+      SELECT ServiceName AS `resource.attributes.service.name`, count() AS n FROM otel_logs
       WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' AND lower(Body) LIKE lower('%${frag}%')
-      GROUP BY service_name ORDER BY service_name
-    equivalence: {rule: exact_ordered, key: service_name, note: 'PPL like() is case-insensitive on OS-OPT, so ClickHouse matches the lowercased pattern against lower(Body), which the text index answers by a dictionary scan (D-88); the same rows as Body ILIKE for ASCII fragments on bodies without U+212A, the one character ILIKE folds onto an ASCII letter (checked by the D-88 identity run)'}
+      GROUP BY `resource.attributes.service.name` ORDER BY `resource.attributes.service.name`
+    equivalence: {rule: exact_ordered, key: resource.attributes.service.name, note: 'PPL like() is case-insensitive on OS-OPT, so ClickHouse matches the lowercased pattern against lower(Body), which the text index answers by a dictionary scan (D-88); the same rows as Body ILIKE for ASCII fragments on bodies without U+212A, the one character ILIKE folds onto an ASCII letter (checked by the D-88 identity run)'}
 
   - id: Q31
     title: Regular expression on body, count, last 24 hours
@@ -848,11 +848,11 @@ queries:
     window: 24h
     selectivity: 0.1%-5%
     params: [window, regex]
-    translation: verified
+    translation: provisional
     probe: none (the PPL regex command works on OS-OPT; its match semantics were not compared with ClickHouse in the pilot)
     ppl: |
       source=${os_logs}
-      | where timestamp >= '${t0}' and timestamp < '${t1}'
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
       | regex body='${regex}'
       | stats count() as n
     clickhouse_sql: |
@@ -872,9 +872,9 @@ queries:
     params: [window, frag]
     translation: provisional
     ppl: |
-      source=${os_logs} | where ilike(body, '%${frag}%') and timestamp >= '${t0}' and timestamp < '${t1}' | eval ts = timestamp | sort - ts | head 100 | fields ts, service_name, severity_text, body
+      source=${os_logs} | where ilike(body, '%${frag}%') and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | eval ts = `@timestamp` | sort - ts | head 100 | fields ts, resource.attributes.service.name, severity.text, body
     clickhouse_sql: |
-      SELECT Timestamp AS ts, ServiceName AS service_name, SeverityText AS severity_text, Body AS body
+      SELECT Timestamp AS ts, ServiceName AS `resource.attributes.service.name`, SeverityText AS `severity.text`, Body AS body
       FROM otel_logs
       WHERE lower(Body) LIKE lower('%${frag}%') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       ORDER BY Timestamp DESC LIMIT 100
@@ -896,14 +896,14 @@ queries:
     risk: match with operator='AND' on OS-OPT (every analysed term of the query string must be in the document)
     ppl: |
       source=${os_logs}
-      | where timestamp >= '${t0}' and timestamp < '${t1}' and match(body, '${phrase_t2} ${phrase_t1}', operator='AND')
+      | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and match(body, '${phrase_t2} ${phrase_t1}', operator='AND')
       | stats count() as hits
     clickhouse_sql: |
       SELECT count() AS hits
       FROM otel_logs
       WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
         AND hasToken(lower(Body), lower('${phrase_t2}')) AND hasToken(lower(Body), lower('${phrase_t1}'))
-    equivalence: {rule: exact, note: 'match with operator AND counts a document when it holds every analysed term of the query string, in any order and at any distance; CH counts a row when hasToken finds each term on lower(Body), the text index expression (D-88). The terms are the two words of a pool phrase given in reverse order, so every execution checks that order does not matter: generated bodies hold them in phrase order. Pool words are [a-z0-9]+ tokens delimited by characters both tokenizers split on (as for Q26); harness/tests/test_d127_multiterm.py checks the four texts (PPL, CH, ClickStack cs_mat and cs_map) on reversed, separated and missing terms'}
+    equivalence: {rule: exact, note: 'match with operator AND counts a document when it holds every analysed term of the query string, in any order and at any distance; CH counts a row when hasToken finds each term on lower(Body), the text index expression (D-88). The terms are the two words of a pool phrase given in reverse order, so every execution checks that order does not matter: generated bodies hold them in phrase order. Pool words are [a-z0-9]+ tokens delimited by characters both tokenizers split on (as for Q26); harness/tests/test_d127_multiterm.py checks the texts (PPL, CH exporter, CH ClickStack) on reversed, separated and missing terms'}
     source_notes: ['From the T1-14 form match(body, ''${phrase}'', operator=''AND'') | stats count() as hits (D-127). Q26 counted one term only and no longer covers T1-14.']
 
   # ---------------- level 7: Parsing (rex, parse, spath, patterns) ----------------
@@ -911,7 +911,7 @@ queries:
     title: ERROR logs with the first word extracted
     level: 7
     use_cases: [search]
-    data: qlogs
+    data: logs
     source: QB7
     window: 15m
     selectivity: low
@@ -919,25 +919,25 @@ queries:
     translation: provisional
     risk: rex (experimental since 3.3)
     ppl: |
-      source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severityText = 'ERROR' | rex field=body '(?<w>\w+)' | head 10
+      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severity.text = 'ERROR' | rex field=body '(?<w>\w+)' | head 10
     clickhouse_sql: |
-      SELECT ${q_all}, extract(Body, '(\\w+)') AS w FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' LIMIT 10
-    equivalence: {rule: any_n, n: 10, note: w is also checked per row against the exact extraction}
-    source_notes: ['Changed: head 100 in v1.2; head 10 as revised.']
+      SELECT ${l_all}, extract(Body, '(\\w+)') AS w FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' LIMIT 10
+    equivalence: {rule: any_n, n: 10, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, attributes.logtype, body, w], note: 'w is also checked per row against the exact extraction; rows compared on the scalar fields in `columns`'}
+    source_notes: ['Changed: head 100 in v1.2; head 10 as revised.', 'Changed: severityText is severity.text in the target logs index.']
 
   - id: Q34
     title: ERROR logs grouped by first word
     level: 7
     use_cases: [search]
-    data: qlogs
+    data: logs
     source: QB8
     window: 15m
     selectivity: low
     params: [window]
-    translation: verified
+    translation: provisional
     risk: rex
     ppl: |
-      source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severityText = 'ERROR' | rex field=body '(?<w>\w+)' | stats count() by w
+      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severity.text = 'ERROR' | rex field=body '(?<w>\w+)' | stats count() by w
     clickhouse_sql: |
       SELECT count() AS `count()`, extract(Body, '(\\w+)') AS w FROM otel_logs
       WHERE ${t_ch} AND SeverityText = 'ERROR' GROUP BY w
@@ -947,20 +947,20 @@ queries:
     title: Access-log status per minute in us-east regions (rex parsing)
     level: 7
     use_cases: [search]
-    data: qlogs
+    data: logs
     source: QB9
     covers: [QB10]
     window: 15m
     selectivity: medium
     params: [window]
-    translation: verified
+    translation: provisional
     risk: search-command wildcard on a keyword; rex; unused rex outputs (uri, useragent)
     ppl: |
-      source = ${os_qlogs} attributes.cluster.region=us-east-* | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | rex field=body "logtype=(?<logtype>[^\s]+)" | rex field=body "http_status=(?<httpstatus>\d+)" | rex field=body "uri=\"(?<uri>[^\"]+)\"" | rex field=body "user_agent=\"(?<useragent>[^\"]+)\"" | where LIKE(logtype, 'ws:access') | stats count() as cnt by httpstatus, span(`@timestamp`, 1m)
+      source = ${os_logs} resource.attributes.cloud.region=us-east-* | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | rex field=body "logtype=(?<logtype>[^\s]+)" | rex field=body "http_status=(?<httpstatus>\d+)" | rex field=body "uri=\"(?<uri>[^\"]+)\"" | rex field=body "user_agent=\"(?<useragent>[^\"]+)\"" | where LIKE(logtype, 'ws:access') | stats count() as cnt by httpstatus, span(`@timestamp`, 1m)
     clickhouse_sql: |
       SELECT count() AS cnt, extract(Body, 'http_status=(\\d+)') AS httpstatus, toStartOfMinute(Timestamp) AS `span(\`@timestamp\`,1m)`
       FROM otel_logs
-      WHERE ClusterRegion LIKE 'us-east-%' AND ${t_ch} AND extract(Body, 'logtype=([^\\s]+)') ILIKE 'ws:access'
+      WHERE ResourceAttributes['cloud.region'] LIKE 'us-east-%' AND ${t_ch} AND extract(Body, 'logtype=([^\\s]+)') ILIKE 'ws:access'
       GROUP BY httpstatus, `span(\`@timestamp\`,1m)`
     equivalence: {rule: exact_set, note: 'uri and user_agent are extracted but unused in the PPL text; the ClickHouse text omits them; whether OS-OPT prunes them is read from the archived explain plan. The filter is on a value extracted from Body (PPL rex), which the text index on lower(Body) cannot answer, so this text is unchanged by D-88'}
 
@@ -968,7 +968,7 @@ queries:
     title: Count by LOG_LEVEL parsed from JSON bodies (spath)
     level: 7
     use_cases: [search]
-    data: qlogs
+    data: logs
     source: QB11
     window: 15m
     selectivity: high
@@ -977,7 +977,7 @@ queries:
     risk: spath (experimental since 3.3) on every row of the window; null group for non-JSON bodies
     unsupported: {os: 'PPL on OS-OPT: `spath input=body` without a path adds no LOG_LEVEL field (HTTP 400, field not among the index fields), also on JSON bodies; kept as written, listed in TC-CAP-01, not timed on either engine'}
     ppl: |
-      source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | spath input=body | stats count() as cnt by LOG_LEVEL
+      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | spath input=body | stats count() as cnt by LOG_LEVEL
     clickhouse_sql: |
       SELECT count() AS cnt, nullIf(JSONExtractString(Body, 'LOG_LEVEL'), '') AS LOG_LEVEL FROM otel_logs
       WHERE ${t_ch} GROUP BY LOG_LEVEL
@@ -997,7 +997,7 @@ queries:
     translation: provisional
     risk: OpenSearch runs `patterns` on the coordinator over the rows returned to it (OpenSearch PPL documentation), so with more matching rows than plugins.query.size_limit its counts may cover only part of the window; TC-VAL-01 compares the counts with ClickHouse
     ppl: |
-      source=${os_logs} | where service_name = 'cart' and isnotnull(body) and not like(body, '%ValkeyCartStore%') and timestamp >= '${t0}' and timestamp < '${t1}' | patterns body | stats count() as n by patterns_field | sort - n | head 20
+      source=${os_logs} | where resource.attributes.service.name = 'cart' and isnotnull(body) and not like(body, '%ValkeyCartStore%') and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | patterns body | stats count() as n by patterns_field | sort - n | head 20
     clickhouse_sql: |
       SELECT replaceRegexpAll(Body, '[a-zA-Z0-9]+', '<*>') AS patterns_field, count() AS n
       FROM otel_logs
@@ -1019,7 +1019,7 @@ queries:
     translation: provisional
     risk: OpenSearch may evaluate `parse` and the stats after it on the coordinator over the rows returned to it, which plugins.query.size_limit caps; TC-VAL-01 compares the counts with ClickHouse
     ppl: |
-      source = ${os_logs} | where service_name = 'frontend-proxy' and timestamp >= '${t0}' and timestamp < '${t1}' | parse body '^logtype=ws:access http_status=\d+ method=(?<method>\S+) uri="(?<path>[^"?]+)[^"]*" bytes=\d+ duration_ms=(?<dur>\d+)[\s\S]*' | where method != '' | eval d = cast(dur as int) | stats count() as n, avg(d) as avg_ms, percentile(d, 95) as p95_ms, max(d) as max_ms by method, path | sort - n, method, path | head 20
+      source = ${os_logs} | where resource.attributes.service.name = 'frontend-proxy' and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | parse body '^logtype=ws:access http_status=\d+ method=(?<method>\S+) uri="(?<path>[^"?]+)[^"]*" bytes=\d+ duration_ms=(?<dur>\d+)[\s\S]*' | where method != '' | eval d = cast(dur as int) | stats count() as n, avg(d) as avg_ms, percentile(d, 95) as p95_ms, max(d) as max_ms by method, path | sort - n, method, path | head 20
     clickhouse_sql: |
       SELECT method, path, count() AS n, avg(d) AS avg_ms, quantile(0.95)(d) AS p95_ms, max(d) AS max_ms
       FROM (SELECT extractGroups(Body, '^logtype=ws:access http_status=\\d+ method=(\\S+) uri="([^"?]+)[^"]*" bytes=\\d+ duration_ms=(\\d+)[\\s\\S]*') AS g,
@@ -1035,24 +1035,24 @@ queries:
     title: One ERROR log per pod, any 10 pods
     level: 8
     use_cases: [search]
-    data: qlogs
+    data: logs
     source: QB12
     window: 15m
     selectivity: low
     params: [window]
     translation: provisional
     ppl: |
-      source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severityText = 'ERROR' | dedup `resource.attributes.k8s.pod.name` | head 10
+      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severity.text = 'ERROR' | dedup `resource.attributes.k8s.pod.name` | head 10
     clickhouse_sql: |
-      SELECT ${q_all} FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' LIMIT 1 BY K8sPodName LIMIT 10
-    equivalence: {rule: any_n, n: 10, distinct: resource.attributes.k8s.pod.name}
-    source_notes: ['Changed: head 100 in v1.2; head 10 as revised.']
+      SELECT ${l_all} FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' LIMIT 1 BY `__otel_materialized_k8s.pod.name` LIMIT 10
+    equivalence: {rule: any_n, n: 10, distinct: resource.attributes.k8s.pod.name, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, attributes.logtype, body]}
+    source_notes: ['Changed: head 100 in v1.2; head 10 as revised.', 'Changed: severityText is severity.text in the target logs index.']
 
   - id: Q40
     title: Busiest pods above 1,000 logs, one sample row each
     level: 8
     use_cases: [search]
-    data: qlogs
+    data: logs
     source: QB14
     window: 15m
     selectivity: high
@@ -1060,20 +1060,23 @@ queries:
     translation: provisional
     risk: eventstats (experimental since 3.1) over every row of the window
     ppl: |
-      source = ${os_qlogs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eventstats count() as pod_total by resource.attributes.k8s.pod.name | where pod_total > 1000 | dedup resource.attributes.k8s.pod.name | sort - pod_total | head 10
+      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eventstats count() as pod_total by resource.attributes.k8s.pod.name | where pod_total > 1000 | dedup resource.attributes.k8s.pod.name | sort - pod_total | head 10
+      | fields `@timestamp`, traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, attributes.logtype, body, pod_total
     clickhouse_sql: |
-      SELECT tupleElement(r, 1) AS `@timestamp`, tupleElement(r, 2) AS severityText, tupleElement(r, 3) AS severityNumber,
-             tupleElement(r, 4) AS body, tupleElement(r, 5) AS `resource.attributes.service.name`,
-             tupleElement(r, 6) AS `resource.attributes.k8s.namespace.name`, K8sPodName AS `resource.attributes.k8s.pod.name`,
-             tupleElement(r, 7) AS `attributes.cluster.region`, tupleElement(r, 8) AS `attributes.logtype`,
-             tupleElement(r, 9) AS `attributes.http_status`, tupleElement(r, 10) AS row_id, pod_total
-      FROM (SELECT K8sPodName, count() AS pod_total,
-                   argMin((Timestamp, SeverityText, SeverityNumber, Body, ServiceName, K8sNamespaceName, ClusterRegion,
-                           LogType, HttpStatus, RowId), RowId) AS r
-            FROM otel_logs WHERE ${t_ch} GROUP BY K8sPodName HAVING pod_total > 1000)
+      SELECT tupleElement(r, 1) AS `@timestamp`, tupleElement(r, 2) AS traceId, tupleElement(r, 3) AS spanId,
+             tupleElement(r, 4) AS `severity.text`, tupleElement(r, 5) AS `severity.number`,
+             tupleElement(r, 6) AS `resource.attributes.service.name`,
+             tupleElement(r, 7) AS `resource.attributes.k8s.namespace.name`, pod AS `resource.attributes.k8s.pod.name`,
+             tupleElement(r, 8) AS `resource.attributes.cloud.region`, tupleElement(r, 9) AS `attributes.logtype`,
+             tupleElement(r, 10) AS body, pod_total
+      FROM (SELECT `__otel_materialized_k8s.pod.name` AS pod, count() AS pod_total,
+                   min((Timestamp, TraceId, SpanId, SeverityText, SeverityNumber, ServiceName,
+                        `__otel_materialized_k8s.namespace.name`, ResourceAttributes['cloud.region'],
+                        LogAttributes['logtype'], Body)) AS r
+            FROM otel_logs WHERE ${t_ch} GROUP BY pod HAVING pod_total > 1000)
       ORDER BY pod_total DESC LIMIT 10
-    equivalence: {rule: topn_ties, key: pod_total, compare: [resource.attributes.k8s.pod.name, pod_total], sample_time: '@timestamp', sample_t0: '${t0}', sample_t1: '${t1}', note: '(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check)'}
-    source_notes: ['Changed: head 20 in v1.2; head 10 as revised.']
+    equivalence: {rule: topn_ties, key: pod_total, compare: [resource.attributes.k8s.pod.name, pod_total], sample_time: '@timestamp', sample_t0: '${t0}', sample_t1: '${t1}', columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, attributes.logtype, body, pod_total], note: '(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check); every system returns the 12 fields of `columns` and nothing else, so each times the same response'}
+    source_notes: ['Changed: head 20 in v1.2; head 10 as revised.', 'Changed: the ClickHouse sample row of each pod is its smallest (Timestamp, ...) tuple, one deterministic row of the pod in the window (the tables have no row id to pick the first row by).', 'Changed: the PPL text ends with `fields` of the 12 compared columns, so OS-OPT returns the same columns as the ClickHouse texts instead of whole documents (D-147).']
 
   - id: Q41
     title: Slow operations (eventstats)
@@ -1147,21 +1150,21 @@ queries:
     probe: A7 (probe groups by root service and span name; same join form)
     ppl: |
       source=${os_logs}
-      | where severity_number >= 17 and timestamp >= '${t0}' and timestamp < '${t1}' and trace_id != ''
-      | join left = l right = s ON l.trace_id = s.trace_id
+      | where severity.number >= 17 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and traceId != ''
+      | join left = l right = s ON l.traceId = s.trace_id
           [ source=${os_spans} | where service_name = 'frontend' and span_kind = 'Server'
               and http_route = '/api/checkout' and timestamp >= '${t0_m5}' and timestamp < '${t1}' ]
-      | stats count() as error_logs, distinct_count(l.trace_id) as traces by l.service_name
-      | sort - error_logs, l.service_name
+      | stats count() as error_logs, distinct_count(l.traceId) as traces by l.resource.attributes.service.name
+      | sort - error_logs, l.resource.attributes.service.name
     clickhouse_sql: |
-      SELECT l.ServiceName AS `l.service_name`, count() AS error_logs, uniq(l.TraceId) AS traces
+      SELECT l.ServiceName AS `l.resource.attributes.service.name`, count() AS error_logs, uniq(l.TraceId) AS traces
       FROM otel_logs AS l
       INNER JOIN (SELECT TraceId FROM otel_spans_local
-                  WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND HttpRoute = '/api/checkout'
+                  WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND SpanAttributes['http.route'] = '/api/checkout'
                     AND Timestamp >= '${t0_m5}' AND Timestamp < '${t1}') AS s
         ON l.TraceId = s.TraceId
       WHERE l.SeverityNumber >= 17 AND l.Timestamp >= '${t0}' AND l.Timestamp < '${t1}' AND l.TraceId != ''
-      GROUP BY `l.service_name` ORDER BY error_logs DESC, `l.service_name`
-    equivalence: {rule: exact_set_keys, keys: [l.service_name], metrics: {error_logs: exact, traces: distinct}, join_right_count: 'SELECT count() FROM otel_spans WHERE ServiceName = ''frontend'' AND SpanKind = ''Server'' AND HttpRoute = ''/api/checkout'' AND Timestamp >= ''${t0_m5}'' AND Timestamp < ''${t1}'''}
+      GROUP BY `l.resource.attributes.service.name` ORDER BY error_logs DESC, `l.resource.attributes.service.name`
+    equivalence: {rule: exact_set_keys, keys: [l.resource.attributes.service.name], metrics: {error_logs: exact, traces: distinct}, join_right_count: 'SELECT count() FROM otel_spans WHERE ServiceName = ''frontend'' AND SpanKind = ''Server'' AND SpanAttributes[''http.route''] = ''/api/checkout'' AND Timestamp >= ''${t0_m5}'' AND Timestamp < ''${t1}'''}
     notes: 'the right side starts 5 minutes before the log window so traces whose request started earlier are found; right-side row count must stay below plugins.ppl.join.subsearch_maxout (D-35). D-98: the earlier form joined root spans with a route (2 health-check routes whose traces never carry error logs) and was empty in every window; error logs inside checkout traces exist during the scripted incidents (payment error burst, cart bad release), so the window rotates over the hours that contain them (window 1h-inc). One route keeps the right side under the join limit at tier M.'
     source_notes: [Not timed until its right side is counted against the join limit.]

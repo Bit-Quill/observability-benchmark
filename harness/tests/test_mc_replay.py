@@ -677,7 +677,7 @@ def test_an_empty_reason_is_never_shown(tmp_path):
     cond = S.conductor_view({"phase": "halted", "observed_at": iso(NOW)}, NOW)
     r = S.unit_states(["r1-TC-ING-01-os"], ev, cond, NOW)["r1-TC-ING-01-os"]["reason"]
     assert r and "None" not in r and "no error text" in r
-    assert S.failure_reason("invalid", "None", ["G-03"]) == "gate G-03 (Row identity) failed"
+    assert S.failure_reason("invalid", "None", ["G-03"]) == "gate G-03 (Row check) failed"
     # the publisher fills the reason from the unit's archived result (the rehearsal's load, 2026-11-07)
     b = mcore_home(tmp_path)
     p = P.Publisher(str(b), None, str(tmp_path / "out"))
@@ -690,7 +690,7 @@ def test_an_empty_reason_is_never_shown(tmp_path):
                                              "detail": "row identity failed on logs"}}}}
     st = json.loads((tmp_path / "headline-v1" / "state" / "campaign-state.json").read_text())
     u = p.results_doc(st, {})["stacks"]["hl1107a"]["runs"]["hl1107a"]["unit_status"]["r1-TC-ING-01-os"]
-    assert u["status"] == "invalid" and u["reason"] == "gate G-03 (Row identity) failed; row identity failed on logs"
+    assert u["status"] == "invalid" and u["reason"] == "gate G-03 (Row check) failed; row identity failed on logs"
 
 
 def test_a_superseded_attempt_is_history_not_a_current_failure(tmp_path):
