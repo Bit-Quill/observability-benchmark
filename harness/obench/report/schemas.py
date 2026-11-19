@@ -43,13 +43,14 @@ PURPOSE = {
                                               "(`otel_traces_local` on every node)",
                                               "TC-ING-01 creates and loads it (system cs); every ClickHouse trace "
                                               "query reads it"),
-    "opensearch/obench-logs-index.json": ("OS-OPT logs index: strict record fields, the attribute maps as objects "
-                                          "whose keyword dynamic templates map every key (21 typed keys listed), "
+    "opensearch/obench-logs-index.json": ("OS-OPT logs index: strict record fields, the attribute maps as "
+                                          "disable_objects objects whose keyword dynamic templates map every key "
+                                          "(21 typed keys listed), "
                                           "sorted by service then time, without the settings 3.7 lacks",
                                           "TC-ING-01 creates and loads it; every timed OS-OPT logs query reads it"),
-    "opensearch/obench-spans-index.json": ("OS-OPT spans index: strict span fields, the attribute maps as objects "
-                                           "whose keyword dynamic templates map every key (dots of a key stored as "
-                                           "@), the span events as a nested field",
+    "opensearch/obench-spans-index.json": ("OS-OPT spans index: strict span fields, the attribute maps as "
+                                           "disable_objects objects whose keyword dynamic templates map every key "
+                                           "as captured, the span events as a nested field",
                                            "TC-ING-01 creates and loads it; every timed OS-OPT trace query reads it"),
     "opensearch/cluster-settings.json": ("the persistent OS-OPT cluster settings the benchmark sets "
                                          "(search.concurrent.max_slice_count)",

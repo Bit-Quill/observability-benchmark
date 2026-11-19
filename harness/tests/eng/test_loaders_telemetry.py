@@ -53,7 +53,7 @@ def test_logs_docs_on_the_target_mapping():
     unm = Counter()
     list(docs(b, "logs", unm))
     assert not unm                       # unlisted keys are written as strings, a keyword template maps them
-    assert d[0]["resource.attributes.a"] == "1" and d[1]["attributes.k"] == "v"
+    assert d[0]["resource"]["attributes"]["a"] == "1" and d[1]["attributes"]["k"] == "v"
     o = list(docs(b, "otel-logs"))
     assert o[0]["service.name"] == "cart" and "@timestamp" in o[0]
 

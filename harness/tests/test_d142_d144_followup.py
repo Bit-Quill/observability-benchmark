@@ -50,33 +50,34 @@ def test_mapping_lists_only_the_typed_attribute_keys_and_templates_the_rest():
         ("resource_attributes", "resource.attributes.*", "string", "keyword"),
         ("log_attributes", "attributes.*", "string", "keyword")]
     assert osmapping.rule("resource.attributes.browser.language", b) == "keyword"
-    assert "attributes.context" not in listed and listed["attributes.context.total"] == "double"
+    assert "attributes.context" not in listed and listed["attributes.context.total"] == "double"   # context: template
 
 
-def test_context_is_dropped_on_os_opt_and_context_total_kept():
+def test_context_is_kept_beside_context_total_on_os_opt():
     b = _logs([[("context", '{"total": 1.5}'), ("context.total", "1.5")]])
     unm = Counter()
-    d = list(docs(b, "logs", unm))[0]
-    assert "attributes.context" not in d and d["attributes.context.total"] == 1.5
+    d = list(docs(b, "logs", unm))[0]["attributes"]
+    assert d["context"] == '{"total": 1.5}' and d["context.total"] == 1.5           # D-163
     assert not unm
-    assert placement.DROP_LOG_KEYS == ("context",)
+    assert placement.DROP_LOG_KEYS == ()
 
 
-def test_context_is_dropped_on_both_clickhouse_schemas():
+def test_context_is_kept_on_both_clickhouse_schemas():
     for system in ("ch", "cs"):
         for fmt in ("Parquet", "JSONEachRow"):
             sql = ch_insert.insert_sql("db", "logs", _logs([[]]).schema.names, system, fmt=fmt)
-            assert "mapFilter((k, v) -> k NOT IN ('context'), log_attributes)" in sql, (system, fmt)
+            assert "mapFilter" not in sql and "'context'" not in sql, (system, fmt)        # D-163: every key
             assert sql.endswith("FORMAT " + fmt)
 
 
-def test_unlisted_keys_are_written_as_strings_and_prefix_keys_counted():
+def test_unlisted_keys_are_written_as_strings_and_prefix_keys_kept():
     b = _logs([[("no.such.key", "x"), ("a", "1"), ("a.b", "2")]],
               res_attrs=[[("service.name", "cart"), ("other.unknown", "y")]])
     unm = Counter()
     d = list(docs(b, "logs", unm))[0]
-    assert d["attributes.no.such.key"] == "x" and d["resource.attributes.other.unknown"] == "y"
-    assert unm == {"attributes.a (also the prefix of a.b)": 1}
+    assert d["attributes"] == {"no.such.key": "x", "a": "1", "a.b": "2"}          # D-163: a and a.b both kept
+    assert d["resource"]["attributes"]["other.unknown"] == "y" and not unm
+    unm["attributes.a (value not long)"] += 1
     unm["attributes.x (value not long)"] += 1
     ok, diff = rowcheck.with_unmapped(True, {}, dict(unm))
     assert not ok and diff["unmapped"] == {"expected": 0, "got": 2, "keys": dict(sorted(unm.items()))}
@@ -428,7 +429,7 @@ def test_logs_index_sorts_on_a_top_level_service_name_copied_by_the_loader():
     assert props["service_name"] == {"type": "keyword", "ignore_above": 8191}
     assert all("." not in f for f in st["index.sort.field"] if f != "@timestamp")      # no object leaf (D-145)
     d = list(docs(_logs([[]], res_attrs=[[("service.name", "cart")]]), "logs"))[0]
-    assert d["service_name"] == "cart" and d["resource.attributes.service.name"] == "cart"
+    assert d["service_name"] == "cart" and d["resource"]["attributes"]["service.name"] == "cart"
     assert "service_name" not in list(docs(_logs([[]], res_attrs=[[]]), "logs"))[0]
 
 

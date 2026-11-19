@@ -111,11 +111,13 @@
       },
       "resource_attributes": {
         "type": "object",
-        "dynamic": true
+        "dynamic": true,
+        "disable_objects": true
       },
       "span_attributes": {
         "type": "object",
-        "dynamic": true
+        "dynamic": true,
+        "disable_objects": true
       },
       "events": {
         "type": "nested",
@@ -128,7 +130,8 @@
           },
           "attributes": {
             "type": "object",
-            "dynamic": true
+            "dynamic": true,
+            "disable_objects": true
           }
         }
       }

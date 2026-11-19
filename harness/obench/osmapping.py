@@ -2,10 +2,11 @@
 """The OS-OPT index bodies and the rules a loaded index's mapping must follow.
 
 schemas/opensearch/obench-logs-index.json and obench-spans-index.json list the record fields (root `dynamic:
-strict`); each attribute map is an object node with `dynamic: true`, and the `dynamic_templates` of the body map
-every string value under it to keyword (`match_mapping_type: string`, so the objects that dotted keys expand into are
-not matched). Only attribute keys of another type are listed (the logs body's 21 typed keys; the spans body lists
-none, as OpenSearch's own trace index template does).
+strict`); each attribute map is an object node with `dynamic: true` and `disable_objects: true`, so every captured
+key, dotted or not, is one flat field under the map (D-163), and the `dynamic_templates` of the body map every string
+value under it to keyword (`match_mapping_type: string`). Only attribute keys of another type are listed (the logs
+body's 21 typed keys; the spans body lists none, as OpenSearch's own trace index template does). A path is
+`<map>.<key>` with the key as captured, whether the field is flat (`disable_objects`) or nested objects.
 
 G-22 (`check`): after a load, every leaf of the live `_mapping` must have the type its rule gives (a listed field:
 its listed type; a field under a template's path: the template's type), no field may exist that neither the file
@@ -95,7 +96,7 @@ def rule(path: str, b: dict, listed: dict | None = None) -> str | None:
     return None
 
 
-STRUCTURAL = ("type", "fields", "properties", "dynamic")
+STRUCTURAL = ("type", "fields", "properties", "dynamic", "disable_objects")
 
 
 def node_map(props: dict, pre: str = "") -> dict:
@@ -134,9 +135,9 @@ def check(b: dict, live: dict, limit: int | None = None) -> dict:
     """G-22 over one index: `b` the schema file's body, `live` the index's live `mappings` ({dynamic_templates,
     properties}). -> {ok, problems, fields {path: type}, field_count, limit, templated, listed}. A problem: a live
     field of a type its rule does not give or that no rule gives; a listed field missing live; an object node of the
-    file that is live of another kind (object, nested) or another `dynamic`; a listed field whose multi-fields differ;
-    a mapping parameter the file or a template sets (ignore_above, store, ...) that differs live; other templates;
-    more fields than `index.mapping.total_fields.limit` (D-162)."""
+    file that is live of another kind (object, nested), another `dynamic` or another `disable_objects` (D-163); a
+    listed field whose multi-fields differ; a mapping parameter the file or a template sets (ignore_above, store,
+    ...) that differs live; other templates; more fields than `index.mapping.total_fields.limit` (D-162)."""
     listed = leaves(b["mappings"]["properties"])
     got = leaves((live or {}).get("properties") or {})
     fnodes = node_map(b["mappings"]["properties"])
@@ -177,6 +178,9 @@ def check(b: dict, live: dict, limit: int | None = None) -> dict:
         if "dynamic" in node and _norm(node["dynamic"]) != _norm(ln.get("dynamic", "true")):
             problems.append("%s: dynamic %s live, %s in the schema file" % (path, ln.get("dynamic", "true"),
                                                                              node["dynamic"]))
+        if _norm(node.get("disable_objects", False)) != _norm(ln.get("disable_objects", False)):
+            problems.append("%s: disable_objects %s live, %s in the schema file" % (
+                path, ln.get("disable_objects", False), node.get("disable_objects", False)))
     want_t, live_t = templates(b), templates({"mappings": live or {}})
     if want_t != live_t:
         problems.append("dynamic templates differ from the schema file: %s" % json.dumps(live_t)[:300])
