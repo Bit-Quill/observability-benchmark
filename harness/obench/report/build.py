@@ -909,10 +909,19 @@ class Report:
             texts = "<h4>PPL (OS-OPT)</h4><pre>%s</pre>" % escape(qq.text("os", "ppl") or "")
             if qq.text("os", "sql"):
                 texts += "<h4>OpenSearch SQL (reported, not scored)</h4><pre>%s</pre>" % escape(qq.text("os", "sql"))
-            ch = qq.text("ch", "chsql") or ""
+            # the text of the comparison's ClickHouse schema: the ClickStack text in a ClickStack run (D-158), the
+            # exporter text in the exporter comparison of an archived run
+            from ..systems import NAME as SYS_NAME
+            from .model import ch_system
+            chs = ch_system()
+            ch = qq.text(chs, "chsql") or ""
             for k, v in (qq.macros or {}).items():
                 ch = ch.replace("${%s}" % k, v)
-            texts += "<h4>ClickHouse SQL (CH)</h4><pre>%s</pre>" % escape(ch)
+            from ..context import targets_for
+            tg = targets_for(self.m.env or {}, round1 or 1, run_id=self.m.id)
+            texts += "<h4>ClickHouse SQL (%s, database <code>%s</code>)</h4><pre>%s</pre>" % (
+                escape(SYS_NAME[chs]), escape(tg["clickstack_database" if chs == "cs" else "clickhouse_database"]),
+                escape(ch))
             lab = chlayout.label(q) if chlayout.previous(self.m.lock) else None
             if lab:
                 texts += ("<p class=\"note\">CH results of this run: %s. The predicate that ran: <code>%s</code>.</p>"

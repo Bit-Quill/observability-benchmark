@@ -346,7 +346,11 @@ def appendix_a(rows, params):
             "(`harness/obench/loaders/osdocs.py`, `harness/obench/loaders/ch_insert.py`). The tables below list every",
             "OS-OPT field (listed in the index body, or one row per dynamic template) beside the ClickStack column or",
             "map key that holds the same value (`harness/obench/report/targetmap.py`), then the ClickStack columns no",
-            "OS-OPT field corresponds to.", ""]
+            "OS-OPT field corresponds to.", "",
+            "Not every captured key is stored: the logs drop the captured key `context`, a JSON string whose one value",
+            "is also captured as `context.total`, because OpenSearch cannot map `attributes.context` beside the object",
+            "`attributes.context.total` (D-142). The generator's session id is not loaded as a field (D-154), but it",
+            "appears in the `uri` of the generated access lines (`?session_id=...`) on both systems.", ""]
     from obench import chschema
     from obench.report import targetmap
     for sig, os_file in (("logs", "obench-logs-index.json"), ("spans", "obench-spans-index.json")):
@@ -668,7 +672,8 @@ def query_block(q, params, pools_doc, mem, ans):
         "id": qid, "title": q["title"], "level": q.get("level"), "use_cases": q.get("use_cases") or [],
         "data": q.get("data"), "source": q.get("source"), "file": "queries/catalog/" + q["_file"],
         "facts": facts, "limits": limits_of(q),
-        "template": {"ppl": q["ppl"], "opensearch_sql": q.get("opensearch_sql"), "clickhouse_sql": q["clickhouse_sql"]},
+        "template": {"ppl": q["ppl"], "opensearch_sql": q.get("opensearch_sql"), "clickhouse_sql": q["clickhouse_sql"],
+                     "clickstack_sql": (CS_TEXTS.get(qid) or {}).get("cs")},
         "rendered": {"round": 1, "literal_set": 0, "literals": shown, "ppl": expand(q["ppl"], lit, q["_macros"]),
                      "opensearch_sql": expand(q["opensearch_sql"], lit, q["_macros"]) if q.get("opensearch_sql") else None,
                      "clickhouse_sql": chx, "clickhouse_database": CH_DB, "clickstack_sql": csx,

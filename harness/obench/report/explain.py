@@ -1101,15 +1101,21 @@ class Explainer:
         lits = rd.get("literals") or {}
         tx.append('<p class="note">Literals: %s</p>' % ", ".join("<code>%s=%s</code>" % (escape(a), escape(str(b)))
                                                                 for a, b in lits.items()))
+        from .model import ch_system
+        cs = ch_system() == "cs"          # D-158: a ClickStack comparison shows the ClickStack text that ran
+        ck = "clickstack" if cs else "clickhouse"
         tx.append(self._pair([("ppl", "PPL sent to OS-OPT", rd.get("ppl"), "rendered"),
-                              ("clickhouse_sql", "ClickHouse SQL sent to CH (database %s)" % rd.get(
-                                  "clickhouse_database"), rd.get("clickhouse_sql"), "rendered")]))
+                              ("clickhouse_sql", "ClickHouse SQL sent to %s (database %s)" % (
+                                  "ClickHouse (ClickStack)" if cs else "CH", rd.get(ck + "_database")),
+                               rd.get(ck + "_sql"), "rendered")]))
         if rd.get("opensearch_sql"):
             tx.append(self._pair([("opensearch_sql", "OpenSearch SQL sent to OS-OPT (reported, not scored)",
                                    rd.get("opensearch_sql"), "rendered")]))
         tx.append("<h4>As stored in the catalog</h4>")
         tx.append(self._pair([("ppl", "OS-OPT, PPL", tm.get("ppl"), "template"),
-                              ("clickhouse_sql", "ClickHouse SQL", tm.get("clickhouse_sql"), "template")]))
+                              ("clickhouse_sql", "ClickHouse SQL" + (" (ClickStack)" if cs else ""),
+                               tm.get("clickstack_sql") if cs and tm.get("clickstack_sql") else tm.get("clickhouse_sql"),
+                               "template")]))
         if tm.get("opensearch_sql"):
             tx.append(self._pair([("opensearch_sql", "OS-OPT, OpenSearch SQL (reported, not scored)",
                                    tm.get("opensearch_sql"), "template")]))
