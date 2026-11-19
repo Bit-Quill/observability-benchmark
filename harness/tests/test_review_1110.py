@@ -351,7 +351,7 @@ def test_suite_q_layout_note_links_its_explanation():
     html = ex.linkify(ct.QLAYOUT_NOTE)
     assert 'href="#ex-layout-Q"' in html
     app = ex.appendix()
-    assert "qlogs layouts" in app and "obench-qlogs" in app and "low_cardinality" in app
+    assert "OTel logs set layouts" in app and "D-139" in app and "obench-qlogs" in app   # earlier runs only
 
 
 def _slow_settle_watch(env, system, ad, result):

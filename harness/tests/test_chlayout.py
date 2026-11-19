@@ -25,8 +25,8 @@ def runs(tmp_path_factory):
     # the same run as a pre-D-88 run reads: no ch_schema record in versions.lock.json
     shutil.copytree(root / "cur", root / "prev")
     lock = json.loads((root / "prev" / "versions.lock.json").read_text())
-    assert lock["ch_schema"]["text_index"] is True and set(lock["ch_schema"]["files"]) == {"otel_logs.sql",
-                                                                                         "otel_spans.sql"}
+    assert lock["ch_schema"]["text_index"] is True and set(lock["ch_schema"]["files"]) == {
+        "exporter/otel_logs.sql", "exporter/otel_spans.sql", "clickstack/otel_logs.sql", "clickstack/otel_traces.sql"}
     del lock["ch_schema"]
     (root / "prev" / "versions.lock.json").write_text(json.dumps(lock))
     shutil.rmtree(root / "prev" / "report", ignore_errors=True)

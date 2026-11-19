@@ -46,7 +46,8 @@ def test_catalog_has_44_queries_with_both_texts(cat):
 
 
 def test_resolve_selectors(cat):
-    assert cat.resolve("data:qlogs") == ["Q3", "Q18", "Q25", "Q33", "Q34", "Q35", "Q36", "Q39", "Q40"]
+    assert cat.resolve("data:qlogs") == []            # D-139: the former qlogs queries read the logs index
+    assert len(cat.resolve("data:logs")) == 30 and len(cat.resolve("data:spans")) == 13
     assert cat.resolve("cat:lvl9") == ["Q42", "Q43"] and "Q7" in cat.resolve("cat:dash")
     # source ids of archived runs take the categories of the query that runs their text; covered ids have none
     assert cat.categories_of("S1") == cat.categories_of("Q7") and cat.categories_of("QB8") == cat.categories_of("Q34")
@@ -120,9 +121,8 @@ def test_exact_reference():
 def test_headline_plan_covers_section7(cat):
     p = load("headline-T0.yaml", cat)
     ids = section7_ids()
-    assert len(ids) == 38          # D-94, D-100: TC-SER-04 and TC-SER-05; D-119: TC-ING-02; D-124: TC-CS-01..04
+    assert len(ids) == 33          # D-94: TC-SER-04; D-119: TC-ING-02; D-139: TC-SER-05 and TC-CS-01..04 retired
     post = {t.id for t in load("throughput.yaml", cat).tests}     # D-71: run after the round's plan
-    post |= {t.id for t in load("clickstack-S.yaml", cat).tests}  # D-124: the addendum on a kept stack
     assert {"TC-CON-05", "TC-HOLD-01", "TC-PEAK-01"} <= post
     post |= {t.id for t in load("m-core-q-val12.yaml", cat).tests}  # D-81: TC-VAL-02 runs before the teardown
     assert "TC-VAL-02" in post

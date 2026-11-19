@@ -17,7 +17,8 @@ FAKE = "stream_fakes:FakeSender"
 
 
 def _env(**kw):
-    e = {"stream_class": FAKE, "stream_stall_s": 3.0, "stream_bulk_deadline_s": 1.0, "stream_procs": 2}
+    e = {"stream_class": FAKE, "stream_stall_s": 3.0, "stream_bulk_deadline_s": 1.0, "stream_procs": 2,
+         "stream_no_verify": True}
     e.update(kw)
     return e
 
@@ -73,7 +74,8 @@ def test_blocked_sender_detected_dumped_restarted(tmp_path):
     # the restart writes the upper half of its own id range
     first = {c["k"]: c["first_id"] for c in st._procs if c["gen"] == 0}
     again = next(c["first_id"] for c in st._procs if c["gen"] == 1)
-    assert again - first[1] == 10**10 // 2
+    from obench.loaders.stream import PROC_ID_SPAN
+    assert again - first[1] == PROC_ID_SPAN // 2
 
 
 def test_second_stall_fails_fast_naming_sender(tmp_path):

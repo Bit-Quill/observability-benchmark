@@ -62,7 +62,7 @@ def test_p0_specs_load_and_place_two_rounds_at_once():
 
 
 P0 = {"TC-ENV-01", "TC-ENV-02", "TC-ENV-03", "TC-ENV-04", "TC-CAL-01", "COMPAT", "TC-ING-01", "TC-VAL-01",
-      "TC-VAL-02", "TC-SER-02", "TC-SER-01", "TC-SER-04", "TC-SER-05", "TC-AA-01", "TC-CAP-01"}
+      "TC-VAL-02", "TC-SER-02", "TC-SER-01", "TC-SER-04", "TC-AA-01", "TC-CAP-01"}
 
 
 @pytest.mark.parametrize("name,tier", [("p0-M", "M"), ("p0-S", "S"), ("p0-quick", "XS")])

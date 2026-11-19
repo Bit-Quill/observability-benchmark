@@ -87,7 +87,7 @@ def test_units_that_are_not_scored_stay_out_of_the_scores(base_run, tmp_path):
     assert rj["per_query"][q]["os_median"] == pytest.approx(statistics.median(r2_os["queries"][q]["hot"]))
     panel = html.split('id="q-%s"' % q)[1].split("</section>")[0]
     assert "<td>OS-OPT</td><td>round 2</td>" in panel and "<td>OS-OPT</td><td>round 1</td>" not in panel
-    assert "<td>CH</td><td>round 1</td>" in panel
+    assert "<td>CH exporter</td><td>round 1</td>" in panel           # D-138: the schema of this comparison
 
     # sweep: the failed unit's rate is shown as not scored and is left out of report.json
     assert rj["sweeps"]["TC-CON-01"]["ch"] is None and rj["sweeps"]["TC-CON-01"]["os"]

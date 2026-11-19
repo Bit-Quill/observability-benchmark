@@ -62,91 +62,40 @@ def test_encoded_and_query_free_paths_are_sent_unchanged(path):
 
 # ------------------------------------------------------------------------------------------------ ambiguous bulk
 class _Os504:
-    """Index that applies every bulk and answers 504; with `drop_first`, the first bulk applies all but its first
-    document."""
-    def __init__(self, drop_first=False):
-        self.ids, self.drop_first, self.bulks = [], drop_first, 0
+    def __init__(self):
+        self.docs, self.bulks = 0, 0
 
     def json(self, method, path, body=None, **k):
-        if path.endswith("/_refresh"):
-            return 200, {}
-        if path == "/_plugins/_ppl":
-            lo, hi = map(int, re.findall(r"row_id >= (\d+) and row_id <= (\d+)", body["query"])[0])
-            return 200, {"schema": [{"name": "row_id"}], "datarows": [[x] for x in self.ids if lo <= x <= hi]}
         if "_bulk" in path:
-            lines = body.rstrip(b"\n").split(b"\n")
-            ids = [json.loads(lines[i])["row_id"] for i in range(1, len(lines), 2)]
             self.bulks += 1
-            if self.drop_first and self.bulks == 1:
-                self.ids += ids[1:]
-                return 504, {"_text": "Gateway Timeout"}
-            self.ids += ids
-            return (200, {"errors": False, "items": []}) if self.drop_first else (504, {"_text": "Gateway Timeout"})
+            self.docs += body.rstrip(b"\n").count(b"\n") // 2 + 1
+            return (200, {"errors": False, "items": []}) if self.bulks == 1 else (504, {"_text": "Gateway Timeout"})
         raise AssertionError(path)
 
 
 def _pairs(lo, hi):
     return [x for i in range(lo, hi + 1)
-            for x in (b'{"index":{}}\n', json.dumps({"row_id": i, "body": "x"}).encode() + b"\n")]
+            for x in (b'{"index":{}}\n', json.dumps({"traceId": "%032x" % i, "body": "x"}).encode() + b"\n")]
 
 
-def _load_504(monkeypatch, cdir, index="ix", srv=None):
-    srv = srv or _Os504()
+def test_a_504_bulk_stops_the_load_and_counts_as_an_error_in_the_sweep_summary(monkeypatch, tmp_path):
+    # D-137: without a row id an applied 504 cannot be told from a dropped one; the load stops, the bulk is an error
+    srv = _Os504()
+    cdir = tmp_path / "client-local"
     monkeypatch.setattr(os_bulk, "OsHttp", lambda ep, region: srv)
-    monkeypatch.setattr(os_bulk, "RESOLVE", {"settle_s": 0.0, "poll_s": 0.0, "max_s": 5.0})
     monkeypatch.setattr(os_bulk.time, "sleep", lambda s: None)
     from obench.loaders import prebuilt
-    bodies = [(b"".join(_pairs(0, 9)), 10), (b"".join(_pairs(10, 19)), 10)]
+    bodies = [(b"".join(_pairs(0, 9)), 10), (b"".join(_pairs(10, 19)), 10), (b"".join(_pairs(20, 29)), 10)]
     monkeypatch.setattr(prebuilt, "iter_bodies", lambda env, entry, b, p: iter(bodies))
-    job = ("f.parquet", "logs", index, "https://x", "us-west-2",
+    job = ("f.parquet", "logs", "ix", "https://x", "us-west-2",
            {"progress": str(cdir), "prebuilt": {"entry": {"path": "logs/f.ndjson.zst"}, "bucket": "b", "prefix": "p"}})
-    return srv, os_bulk._bulk_file(job)
-
-
-def test_applied_504_bulks_are_rows_not_errors_in_the_sweep_summary(monkeypatch, tmp_path):
-    srv, st = _load_504(monkeypatch, tmp_path / "client-local")
-    assert sorted(srv.ids) == list(range(20)) and [a["outcome"] for a in st["ambiguous"]] == ["applied"] * 2
+    with pytest.raises(os_bulk.AmbiguousBulkError):
+        os_bulk._bulk_file(job)
+    assert srv.bulks == 2
     recs = multi._records(str(tmp_path), "os")
-    assert [(r["code"], r["docs"], r["ambiguous_code"]) for r in recs] == [(200, 10, 504), (200, 10, 504)]
+    assert [(r["code"], r["docs"]) for r in recs] == [(200, 10), (504, 10)]
     s = multi.summarize(str(tmp_path), "os", 0.0, time.time() + 60)
-    assert s["errors"] == 0 and s["requests"] == 2
-    assert s["per_target"]["ix"]["rows_per_s"] * s["window_s"] == pytest.approx(20)
-
-
-def test_partly_applied_504_bulk_counts_each_document_once_across_the_resend(monkeypatch, tmp_path):
-    srv, st = _load_504(monkeypatch, tmp_path / "client-local", srv=_Os504(drop_first=True))
-    assert sorted(srv.ids) == list(range(20)) and [a["outcome"] for a in st["ambiguous"]] == ["partly applied"]
-    recs = multi._records(str(tmp_path), "os")
-    assert sorted((r["code"], r["docs"]) for r in recs) == [(200, 1), (200, 9), (200, 10)]
-    s = multi.summarize(str(tmp_path), "os", 0.0, time.time() + 60)
-    assert s["errors"] == 0 and s["per_target"]["ix"]["rows_per_s"] * s["window_s"] == pytest.approx(20)
-
-
-def test_applied_504_bulks_are_rows_not_errors_in_the_ingest_summary(monkeypatch, tmp_path):
-    from obench import tuning
-    from obench.backends import ppl
-    from obench.drivers import ingest
-    out = tmp_path / "load"
-    out.mkdir()
-    monkeypatch.setattr(os_bulk.OsLoader, "ensure_index", lambda self, env, t: {})
-    monkeypatch.setattr(multi, "load_path", lambda env, ds, system, ls: {"path": "prebuilt", "conc": 1,
-                                                                         "bulk_mb": 10, "prebuilt": {}})
-    monkeypatch.setattr(ingest, "files_for", lambda ds, sig: ["f.parquet"])
-    monkeypatch.setattr(multi, "rows_by_file", lambda ds: {})
-    monkeypatch.setattr(tuning, "os_after_load", lambda env, idx: None)
-    monkeypatch.setattr(ingest, "queryable", lambda env, system, ds, acks: {})
-
-    class _Refresh:
-        def json(self, *a, **k):
-            return 200, {}
-    monkeypatch.setattr(ppl, "os_http", lambda env: _Refresh())
-
-    def run(env, system, files, conc, out_dir, **k):
-        _, st = _load_504(monkeypatch, os.path.join(out_dir, "client-local"), index="obench-logs-r1")
-        return {"rc": {"local": 0}, "workers": [{"per_file": [st]}], "clients": ["local"]}
-    monkeypatch.setattr(multi, "run", run)
-    per = ingest._load_concurrent({}, "os", {"tier": "M", "manifest": {}}, ["logs"], str(out), {})
-    assert per["logs"]["rows"] == 20 and per["logs"]["errors"] == 0 and per["logs"]["ambiguous_requests"] == 2
+    assert s["requests"] == 2 and s["errors"] == 1
 
 
 # ------------------------------------------------------------------------------------------------ G-07 and classes
@@ -196,14 +145,13 @@ def test_ch_stream_inserts_with_the_settings_of_its_test(load_settings):
             sent.append(params)
             return 200, b"", {}, 0, 1, None
     s._tl.ch = _Ch()
-    d = {k: "" for k in ("timestamp", "observed_timestamp", "trace_id", "span_id", "severity_text", "service_name",
-                         "service_version", "host_name", "k8s_namespace_name", "k8s_pod_name", "session_id",
-                         "user_id", "cluster_region", "logtype", "http_status", "body", "scope_name", "scope_version")}
-    d.update(row_id=1, trace_flags=0, severity_number=9, resource_attributes={}, log_attributes={})
-    assert s._send([d]) == (True, False)
-    # TC-CON-05 and its hold: the TC-ING-01 request forms; TC-MIX-01 and TC-FRS-01: `async_insert=0` only
-    assert sent[0] == ({"async_insert": 0, "distributed_foreground_insert": 1} if load_settings else
-                       {"async_insert": 0})
+    from test_d141_d143_followup import _logs
+    assert s._send(_logs([[]])) == (True, False)
+    # TC-CON-05 and its hold: the TC-ING-01 request forms; TC-MIX-01 and TC-FRS-01: `async_insert=0` only; both
+    # parse the JSON rows' nanosecond timestamps (D-142)
+    js = {"date_time_input_format": "best_effort"}
+    assert sent[0] == ({"async_insert": 0, "distributed_foreground_insert": 1, **js} if load_settings else
+                       {"async_insert": 0, **js})
 
 
 # ------------------------------------------------------------------------------------------------ timed window

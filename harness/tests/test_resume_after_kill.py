@@ -12,8 +12,8 @@ from obench.select import Selection
 
 SMOKE = os.path.join(catalog.REPO_ROOT, "plans", "smoke-S.yaml")
 SEL = dict(only="TC-SER-01,TC-SER-02", query="Q7", reuse_load=True)
-OS, CH = "r1-TC-SER-02-os", "r1-TC-SER-02-ch"    # the plan runs TC-SER-02 first
-NEXT = ("r1-TC-SER-01-os", "r1-TC-SER-01-ch")
+OS, CH, CS = "r1-TC-SER-02-os", "r1-TC-SER-02-ch", "r1-TC-SER-02-cs"    # the plan runs TC-SER-02 first
+NEXT = ("r1-TC-SER-01-os", "r1-TC-SER-01-ch", "r1-TC-SER-01-cs")
 
 
 def _run(runs, run_id, resume=False):
@@ -28,7 +28,7 @@ def _killed_in_first_step(rd):
     next step pending, and the unit it was running with an attempt that never ended (no unit_end event)."""
     st = rd.state()
     first, nxt = _rec(st, OS), _rec(st, NEXT[0])
-    assert set(first["units"]) == {OS, CH} and set(nxt["units"]) == set(NEXT)
+    assert set(first["units"]) == {OS, CH, CS} and set(nxt["units"]) == set(NEXT)
     assert st["steps"].index(first) < st["steps"].index(nxt)
     for rec, status in ((first, "running"), (nxt, "pending")):
         rec["status"] = status
@@ -70,8 +70,9 @@ def test_resume_closes_a_killed_step_whose_units_all_ended_done(tmp_path):
     st = rd.state()
     rec = _rec(st, OS)
     assert rec["key"] == key and rec["status"] == "done"
-    assert {r["unit"]: (r["status"], r["attempt"]) for r in rec["units_result"]} == {OS: ("done", 3), CH: ("done", 1)}
-    assert [_n(rd, u) for u in NEXT] == [1, 1] and _rec(st, NEXT[0])["status"] == "done"   # the next step ran
+    assert {r["unit"]: (r["status"], r["attempt"]) for r in rec["units_result"]} == {OS: ("done", 3), CH: ("done", 1),
+                                                                                   CS: ("done", 1)}
+    assert [_n(rd, u) for u in NEXT] == [1, 1, 1] and _rec(st, NEXT[0])["status"] == "done"   # the next step ran
     evs = [e for e in _events(rd) if e.get("kind") == "step_closed"]
     assert evs and evs[-1]["step"] == key
 
@@ -85,7 +86,7 @@ def test_a_passing_rerun_of_the_open_unit_closes_the_interrupted_step(tmp_path):
     rec = _rec(rd.state(), OS)
     assert rec["status"] == "done" and [r["unit"] for r in rec["units_result"]] == rec["units"]
     _run(runs, "k2", resume=True)
-    assert (_n(rd, OS), _n(rd, CH)) == (3, 1) and [_n(rd, u) for u in NEXT] == [1, 1]
+    assert (_n(rd, OS), _n(rd, CH), _n(rd, CS)) == (3, 1, 1) and [_n(rd, u) for u in NEXT] == [1, 1, 1]
 
 
 def test_resume_reruns_only_the_units_not_done(tmp_path):
@@ -97,8 +98,8 @@ def test_resume_reruns_only_the_units_not_done(tmp_path):
     assert res["state"] == "reported"
     assert (_n(rd, OS), _n(rd, CH)) == (3, 1)          # the killed unit ran again (a3); the done unit did not
     rec = _rec(rd.state(), OS)
-    assert rec["status"] == "done" and rec["resumed_from_attempts"] == [CH]
-    assert {r["unit"]: r["status"] for r in rec["units_result"]} == {OS: "done", CH: "done"}
+    assert rec["status"] == "done" and rec["resumed_from_attempts"] == [CH, CS]
+    assert {r["unit"]: r["status"] for r in rec["units_result"]} == {OS: "done", CH: "done", CS: "done"}
 
 
 def test_an_attempt_without_its_unit_end_event_is_not_finished(tmp_path):
@@ -136,7 +137,7 @@ def test_a_kept_load_unit_whose_settle_watch_died_records_why(tmp_path):
                targets={"logs": {"rows": 10, "last_ack_wall": 1.0}, "traces": {"rows": 5, "last_ack_wall": 1.0}})
     write_json(rp, res)
     _run(runs, "k5", resume=True)
-    assert _rec(rd.state(), OS)["resumed_from_attempts"] == [CH]
+    assert _rec(rd.state(), OS)["resumed_from_attempts"] == [CH, CS]
     got = read_json(rp)
     assert got["settle_watch"] == "lost"
     for t in ("logs", "traces"):
