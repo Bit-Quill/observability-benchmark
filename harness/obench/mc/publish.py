@@ -925,12 +925,12 @@ class Publisher:
         """The campaign segment of the dashboard URLs (api/<id>/..., reports/<id>/...): its key in a hub, else its id."""
         return str(self.key or camp.get("campaign") or "")
 
-    def merged_dirs(self, camp, st) -> list:
+    def merged_dirs(self, camp, st, tiers=()) -> list:
         """Built merged report directories (www/reports/<dir>/index.html + campaign-report.json, in the controller's
         www) that belong to this campaign: the directory is named after it (<campaign> or <campaign>-...), or a run
         it merges is on one of this campaign's stacks. A directory named after a registered campaign (the longest
         matching id) belongs to that campaign only, even when another campaign shares one of its stacks. Newest
-        first."""
+        first. `tiers`: the campaign's own report groups (report_groups), whose reports rank as its own (D-150)."""
         cid = str(camp.get("campaign") or "")
         ids = set(self.campaign_ids) | {cid}
         root = Path(self.root_home) / "www" / "reports"
@@ -953,27 +953,61 @@ class Publisher:
             if name == cid or name.startswith(cid + "-") or (stacks & mine):
                 out.append({"dir": name, "built": iso(d.stat().st_mtime), "path": d.parent,
                             "runs": len(rep.get("runs") or []), "notes": sorted((rep.get("notes") or {}).keys())})
-        return sorted(out, key=lambda x: (self.report_rank(cid, x["dir"]), x["built"]), reverse=True)
+        return sorted(out, key=lambda x: (self.report_rank(cid, x["dir"], tiers), x["built"]), reverse=True)
 
     # the campaign's own report names, best first: the final report with the latest overlay (D-84 secondary runs,
     # then the H-30 re-derived verdicts), the final report, then the partial reports the same way
     REPORT_ORDER = ("-d84", "-h30", "", "-partial-d84", "-partial-h30", "-partial")
+    CLICKSTACK = "-clickstack"
 
     @classmethod
-    def report_rank(cls, cid: str, name: str) -> int:
-        """Higher is shown first; reports not named after the campaign rank lowest (then newest first)."""
-        for k, suf in enumerate(cls.REPORT_ORDER):
-            if name == cid + suf:
-                return len(cls.REPORT_ORDER) - k
+    def report_rank(cls, cid: str, name: str, tiers=()) -> int:
+        """Higher is shown first; reports not named after the campaign rank lowest (then newest first). The
+        campaign's own reports are <campaign> and, per report group in `tiers`, <campaign>-<group> (D-117), each in
+        the forms of REPORT_ORDER and each with its ClickStack sibling (-clickstack, ranked just below it); any other
+        name, a historical group's report among them (D-150), ranks 0 and is never the primary report."""
+        cs = name.endswith(cls.CLICKSTACK)
+        core = name[:-len(cls.CLICKSTACK)] if cs else name
+        for base in [cid] + ["%s-%s" % (cid, t) for t in tiers if t]:
+            for k, suf in enumerate(cls.REPORT_ORDER):
+                if core == base + suf:
+                    return 2 * (len(cls.REPORT_ORDER) - k) - (1 if cs else 0)
         return 0
+
+    @staticmethod
+    def report_groups(spec: dict) -> tuple:
+        """(own, historical): the report groups of the spec's round and repro jobs, and those only historical jobs
+        name (D-150). A job's group is `params.report_group`, else its first `params.tiers` entry (campreport)."""
+        def grp(j):
+            p = j.get("params") or {}
+            return p.get("report_group") or (list(p.get("tiers") or [None])[0])
+        jobs = [j for j in spec.get("jobs") or [] if isinstance(j, dict)]
+        own = {grp(j) for j in jobs if j.get("kind") in ("round", "tuned_round", "repro")} - {None}
+        hist = {grp(j) for j in jobs if j.get("kind") == "historical"} - {None} - own
+        return sorted(own), sorted(hist)
+
+    @classmethod
+    def historical_group(cls, cid: str, name: str, hist) -> str | None:
+        """The historical group whose report a directory holds (<campaign>-<group>[-partial][-clickstack]), else
+        None."""
+        core = name[:-len(cls.CLICKSTACK)] if name.endswith(cls.CLICKSTACK) else name
+        for g in hist:
+            if core in ("%s-%s%s" % (cid, g, suf) for suf in cls.REPORT_ORDER):
+                return g
+        return None
 
     def publish_merged_reports(self, camp, st):
         """Publish each built merged report of the campaign (merged_dirs) as reports/<campaign>/merged-<dir>.html and
         .json, redacted like the run reports; the campaign header links the newest as "Merged report", together with
         the merged per-tier reports the engine recorded for its jobs (publish_reports)."""
         errs, listing = [], []
-        for x in self.merged_dirs(camp, st):
+        cid = str(camp.get("campaign") or "")
+        own, hist = self.report_groups(self.spec(cid))
+        for x in self.merged_dirs(camp, st, own):
             ent = {"dir": x["dir"], "built": x["built"], "runs": x["runs"], "notes": x["notes"], "source": "built"}
+            hg = self.historical_group(cid, x["dir"], hist)
+            if hg:
+                ent["historical"] = hg
             # D-121: the answer evidence (an index and one file per round), when the report has it
             ev = [("json", f.name, "application/json", "-" + f.name[:-5]) for f in sorted(x["path"].glob(
                 "evidence*.json")) if self.EVIDENCE_FILE.match(f.name)]
@@ -1022,8 +1056,11 @@ class Publisher:
                 if (r or {}).get("file"):
                     listing.append({"dir": "%s %s" % (j["id"], tier), "built": j.get("ended"), "source": "engine",
                                     "html": "reports/%s/%s" % (self.url_id(camp), r["file"])})
-        camp["merged_reports"] = listing or None
-        camp["merged_report"] = listing[0] if listing else None
+        # D-150: a historical group's report is listed apart and is never the campaign's primary (Full) report
+        current = [x for x in listing if not x.get("historical")]
+        camp["merged_reports"] = current or None
+        camp["historical_reports"] = [x for x in listing if x.get("historical")] or None
+        camp["merged_report"] = current[0] if current else None
         return errs
 
     ROUND_FILE = re.compile(r"^round-[A-Za-z0-9._-]{1,50}\.html$")
@@ -1660,6 +1697,12 @@ class Publisher:
             j["stack_states"] = {k: {"state": v.get("state")} for k, v in ((sjobs.get(jid) or {}).get("leases")
                                                                          or {}).items()} or None
             j["history_label"] = self.history_label(js, j)
+            sjob = sj_spec.get(jid) or {}
+            if sjob.get("kind") == "historical":     # D-150: listed with its record, never as pending or running
+                rec = sjob.get("record") or {}
+                j.update(kind="historical", phase="historical", held=None, hold_reason=None, historical=rec,
+                         history_label={"label": "historical", "at": js.get("ended") or js.get("phase_since"),
+                                        "why": cstatus.historical_note(rec)})
             jobs.append(j)
         spec = self.spec(status.get("campaign") or st.get("campaign"))
         sj = {j["id"]: j for j in spec.get("jobs", [])}
