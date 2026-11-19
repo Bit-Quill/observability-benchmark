@@ -97,7 +97,7 @@ def test_schema_explains_why_the_schemas_differ_and_maps_every_field():
     from obench.report import envinfo
     h = envinfo.schema_html(REPO_ROOT, {})
     assert "Why the schemas look different" in h and "G-03" in h
-    assert "dynamic templates map every key" in h and "Map" in h and "span_attributes.http@route" in h
+    assert "disable_objects" in h and "upstream_cluster.name" in h and "Map" in h
     assert "obench-qlogs" not in h and "RowId" not in h
 
 
