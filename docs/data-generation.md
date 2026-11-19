@@ -185,26 +185,25 @@ any 12-digit number in a resource attribute value. It runs at every stage:
 ## 4. Schema and field mapping
 
 The canonical Parquet files have one column per generated value (`obench` naming, D-15); they are the input of every
-loader, not a stored layout. Three target schemas hold the loaded data (D-131 to D-137):
+loader, not a stored layout. Two target schemas hold the loaded data (D-131 to D-137, D-151, D-158; runs recorded with the exporter tables, system ch, used `schemas/clickhouse/exporter/`):
 
 | System | Logs | Spans |
 |---|---|---|
 | OS-OPT | `schemas/opensearch/obench-logs-index.json`: `dynamic: strict` record fields; the attribute maps as objects whose keyword dynamic templates map every key (`resource.attributes.<key>`, `attributes.<key>`), the 21 numeric or boolean keys listed (D-151); sorted by the top-level `service_name`, a copy of `resource.attributes.service.name` (D-145) | `schemas/opensearch/obench-spans-index.json`: `dynamic: strict` span fields, the attribute maps as objects with keyword dynamic templates, each `.` of a key stored as `@` (D-152), `events` as `nested` |
-| CH exporter (`ch`) | `schemas/clickhouse/exporter/logs_table.sql` (the OTel collector exporter v0.159.0) | `schemas/clickhouse/exporter/traces_table.sql` (`otel_spans`) |
-| CH ClickStack (`cs`) | `schemas/clickhouse/clickstack/` `otel_logs` | `otel_traces` |
+| ClickHouse (ClickStack, `cs`) | `schemas/clickhouse/clickstack/` `otel_logs` | `otel_traces` |
 
 The reports' schema section lists every field of each schema beside the column or map key that holds the same value
 (`obench.report.targetmap`); the loaders write:
 
 | Canonical column | OS-OPT logs | OS-OPT spans | ClickHouse (both schemas) |
 |---|---|---|---|
-| `timestamp` | `@timestamp` | `timestamp` (start), `end_timestamp` (start + duration) | `Timestamp` |
+| `timestamp` | `@timestamp` | `timestamp` (start; no end time, D-159) | `Timestamp` |
 | `trace_id`, `span_id`, `trace_flags` | `traceId`, `spanId`, `flags` | `trace_id`, `span_id` | `TraceId`, `SpanId`, `TraceFlags` |
 | `severity_text`, `severity_number`, `body` | `severity.text`, `severity.number`, `body` | | `SeverityText`, `SeverityNumber`, `Body` |
 | `service_name` | `resource.attributes.service.name`, copied to `service_name` (the sort key, D-145) | `service_name` | `ServiceName` |
 | `resource_attributes` | one field per key, `resource.attributes.<key>` | one field per key, `resource_attributes.<key with @>` | `ResourceAttributes` map |
 | `log_attributes`, `span_attributes` | one field per key, `attributes.<key>` | one field per key, `span_attributes.<key with @>` | `LogAttributes`, `SpanAttributes` maps |
-| `logtype`, `http_status`, `user_id` (logs) | `attributes.logtype`, `attributes.http_status`, `attributes.user.id`, when not empty | | the same keys in `LogAttributes` |
+| `logtype`, `http_status`, `user_id` (logs) | not stored (D-160, D-161): access lines hold the first two in the body (`logtype=ws:access http_status=...`); the captured logs carry their own `userId` and `user_id` keys | | not stored |
 | `service_version`, `host_name`, `k8s_*`, `cluster_region` | in the resource attributes already; not written again | in the resource attributes already; not written again | in `ResourceAttributes` already (the materialized columns copy some of them) |
 | span columns: `parent_span_id`, `trace_state`, `span_name`, `span_kind`, `duration_ns`, `status_code`, `status_message`, `scope_*`, `events` | | the same names; `events` `nested` | `ParentSpanId`, `TraceState`, `SpanName`, `SpanKind`, `Duration`, `StatusCode`, `StatusMessage`, `Scope*`, `Events.*` |
 | `row_id`, `observed_timestamp`, `session_id` (logs and spans), `http_route` (spans) | not stored | not stored | not stored; the generator's session id and route column are loaded on no system, the route is the captured span attribute `http.route` (D-153, D-154) |
