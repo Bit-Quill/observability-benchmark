@@ -85,15 +85,18 @@ def listed_types(signal: str) -> dict:
 
 
 def rule(path: str, b: dict, listed: dict | None = None) -> str | None:
-    """The type a field at `path` must have: its listed type, else the first template whose path matches, else None
-    (no rule gives the field)."""
+    """The type a field at `path` must have: its listed type, else the type of the string template whose path matches
+    (keyword), else None (no rule gives the field). D-164: the typed templates of a map (long, double, boolean) are a
+    safety net only. The loader writes every key the type table types int, double or bool as a listed field and
+    every other key as a string, so an unlisted field of a template's non-string type means a value was written
+    with a type the table does not give its key, and G-22 fails it."""
     listed = leaves(b["mappings"]["properties"]) if listed is None else listed
     if path in listed:
         return listed[path]
-    for _, pm, _mt, typ in templates(b):
-        if pm and fnmatch.fnmatchcase(path, pm):
-            return typ
-    return None
+    cands = [(mt, typ) for _, pm, mt, typ in templates(b) if pm and fnmatch.fnmatchcase(path, pm)]
+    if not cands:
+        return None
+    return next((typ for mt, typ in cands if mt == "string"), cands[0][1])
 
 
 STRUCTURAL = ("type", "fields", "properties", "dynamic", "disable_objects")
@@ -124,11 +127,16 @@ def _params(node: dict) -> dict:
 
 
 def _template_params(path: str, b: dict) -> dict | None:
+    """The mapping parameters of the template that gives a templated field (the string one, D-164)."""
+    found = None
     for t in (b.get("mappings") or {}).get("dynamic_templates") or []:
         (_name, spec), = t.items()
         if spec.get("path_match") and fnmatch.fnmatchcase(path, spec["path_match"]):
-            return _params(spec.get("mapping") or {})
-    return None
+            p = _params(spec.get("mapping") or {})
+            if spec.get("match_mapping_type") == "string":
+                return p
+            found = p if found is None else found
+    return found
 
 
 def check(b: dict, live: dict, limit: int | None = None) -> dict:

@@ -44,6 +44,7 @@ def code_hash() -> str:
     # the documents also follow the logs index's listed types (obench.osmapping)
     h.update((here.parent / "osmapping.py").read_bytes())
     h.update((here.parents[2] / "schemas" / "opensearch" / "obench-logs-index.json").read_bytes())
+    h.update((here.parents[2] / "schemas" / "opensearch" / "obench-spans-index.json").read_bytes())   # D-164
     return h.hexdigest()
 
 

@@ -28,6 +28,33 @@
     "numeric_detection": false,
     "dynamic_templates": [
       {
+        "resource_attributes_long": {
+          "path_match": "resource_attributes.*",
+          "match_mapping_type": "long",
+          "mapping": {
+            "type": "long"
+          }
+        }
+      },
+      {
+        "resource_attributes_double": {
+          "path_match": "resource_attributes.*",
+          "match_mapping_type": "double",
+          "mapping": {
+            "type": "double"
+          }
+        }
+      },
+      {
+        "resource_attributes_boolean": {
+          "path_match": "resource_attributes.*",
+          "match_mapping_type": "boolean",
+          "mapping": {
+            "type": "boolean"
+          }
+        }
+      },
+      {
         "resource_attributes": {
           "path_match": "resource_attributes.*",
           "match_mapping_type": "string",
@@ -38,12 +65,66 @@
         }
       },
       {
+        "span_attributes_long": {
+          "path_match": "span_attributes.*",
+          "match_mapping_type": "long",
+          "mapping": {
+            "type": "long"
+          }
+        }
+      },
+      {
+        "span_attributes_double": {
+          "path_match": "span_attributes.*",
+          "match_mapping_type": "double",
+          "mapping": {
+            "type": "double"
+          }
+        }
+      },
+      {
+        "span_attributes_boolean": {
+          "path_match": "span_attributes.*",
+          "match_mapping_type": "boolean",
+          "mapping": {
+            "type": "boolean"
+          }
+        }
+      },
+      {
         "span_attributes": {
           "path_match": "span_attributes.*",
           "match_mapping_type": "string",
           "mapping": {
             "type": "keyword",
             "ignore_above": 8191
+          }
+        }
+      },
+      {
+        "event_attributes_long": {
+          "path_match": "events.attributes.*",
+          "match_mapping_type": "long",
+          "mapping": {
+            "type": "long"
+          }
+        }
+      },
+      {
+        "event_attributes_double": {
+          "path_match": "events.attributes.*",
+          "match_mapping_type": "double",
+          "mapping": {
+            "type": "double"
+          }
+        }
+      },
+      {
+        "event_attributes_boolean": {
+          "path_match": "events.attributes.*",
+          "match_mapping_type": "boolean",
+          "mapping": {
+            "type": "boolean"
           }
         }
       },
@@ -112,12 +193,136 @@
       "resource_attributes": {
         "type": "object",
         "dynamic": true,
-        "disable_objects": true
+        "disable_objects": true,
+        "properties": {
+          "host.cpu.cache.l2.size": {
+            "type": "long"
+          },
+          "process.args_count": {
+            "type": "long"
+          },
+          "process.pid": {
+            "type": "long"
+          }
+        }
       },
       "span_attributes": {
         "type": "object",
         "dynamic": true,
-        "disable_objects": true
+        "disable_objects": true,
+        "properties": {
+          "code.line.number": {
+            "type": "long"
+          },
+          "db.npgsql.connection_id": {
+            "type": "long"
+          },
+          "db.redis.database_index": {
+            "type": "long"
+          },
+          "demo.ad.context_keys.count": {
+            "type": "long"
+          },
+          "demo.ad.count": {
+            "type": "long"
+          },
+          "demo.cart.items.count": {
+            "type": "long"
+          },
+          "demo.feature_flag.recommendation_cache": {
+            "type": "boolean"
+          },
+          "demo.order.amount": {
+            "type": "double"
+          },
+          "demo.order.items.count": {
+            "type": "long"
+          },
+          "demo.payment.card_valid": {
+            "type": "boolean"
+          },
+          "demo.payment.charged": {
+            "type": "boolean"
+          },
+          "demo.product.count": {
+            "type": "long"
+          },
+          "demo.product.filtered.count": {
+            "type": "long"
+          },
+          "demo.product.quantity": {
+            "type": "long"
+          },
+          "demo.product.recommended.count": {
+            "type": "long"
+          },
+          "demo.shipping.amount": {
+            "type": "double"
+          },
+          "demo.shipping.quote.cost.total": {
+            "type": "double"
+          },
+          "demo.shipping.quote.items_count": {
+            "type": "long"
+          },
+          "feature_flag.count": {
+            "type": "long"
+          },
+          "http.request_content_length": {
+            "type": "long"
+          },
+          "http.response.status_code": {
+            "type": "long"
+          },
+          "http.response_content_length": {
+            "type": "long"
+          },
+          "http.response_content_length_uncompressed": {
+            "type": "long"
+          },
+          "kafka.record.queue_time_ms": {
+            "type": "long"
+          },
+          "messaging.batch.message_count": {
+            "type": "long"
+          },
+          "messaging.kafka.destination.partition": {
+            "type": "long"
+          },
+          "messaging.kafka.message.offset": {
+            "type": "long"
+          },
+          "messaging.kafka.producer.duration_ms": {
+            "type": "long"
+          },
+          "messaging.kafka.producer.success": {
+            "type": "boolean"
+          },
+          "messaging.message.body.size": {
+            "type": "long"
+          },
+          "net.host.port": {
+            "type": "long"
+          },
+          "net.sock.peer.port": {
+            "type": "long"
+          },
+          "network.local.port": {
+            "type": "long"
+          },
+          "network.peer.port": {
+            "type": "long"
+          },
+          "next.rsc": {
+            "type": "boolean"
+          },
+          "rpc.grpc.status_code": {
+            "type": "long"
+          },
+          "thread.id": {
+            "type": "long"
+          }
+        }
       },
       "events": {
         "type": "nested",
@@ -131,7 +336,18 @@
           "attributes": {
             "type": "object",
             "dynamic": true,
-            "disable_objects": true
+            "disable_objects": true,
+            "properties": {
+              "demo.shipping.quote.cost.total": {
+                "type": "double"
+              },
+              "message.id": {
+                "type": "long"
+              },
+              "message.uncompressed_size": {
+                "type": "long"
+              }
+            }
           }
         }
       }
