@@ -497,9 +497,10 @@ class Plan:
 
     def remap(self, m, inst, keys, types=None):
         """Per-instance values for the identifier-like keys: a hex string, or for a key typed int a decimal number
-        and for a key typed double a number with two decimals (D-164), so the value keeps its key's type. A port key
-        (`attrtypes.is_port`) gets a port in 1024..65535: it stays a valid port and varies per instance as the other
-        remapped keys do."""
+        and for a key typed double a number with two decimals (D-164), so the value keeps its key's type. With a
+        seed type table, a port key (`attrtypes.is_port`) gets a port in 1024..65535: it stays a valid port and
+        varies per instance as the other remapped keys do. A seed without a type table (v3 and older) keeps the hex
+        value for every key, port keys included, so its datasets stay byte for byte as they were."""
         if len(keys) == 0 or len(m) == 0:
             return m
         offs = m.offsets.to_numpy()
@@ -514,7 +515,8 @@ class Plan:
         h = khash(self.k["attr"], inst[row[mask]], kidx[mask])
         rep = hex64(h)
         kt = np.array([t for t in (types or [])] or ["string"] * len(keys), dtype=object)[kidx[mask]]
-        kp = np.array([attrtypes.is_port(k) for k in keys.to_pylist()], dtype=bool)[kidx[mask]]
+        typed = self.seed_obj.types is not None
+        kp = np.array([typed and attrtypes.is_port(k) for k in keys.to_pylist()], dtype=bool)[kidx[mask]]
         for t, num in (("int", lambda x: pa.array((x % np.uint64(10**9)).astype(np.int64))),
                        ("double", lambda x: pa.array((x % np.uint64(10**8)).astype(np.int64) / 100.0)),
                        ("port", lambda x: pa.array((x % np.uint64(65536 - 1024)).astype(np.int64) + 1024))):

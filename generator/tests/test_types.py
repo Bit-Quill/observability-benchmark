@@ -164,6 +164,48 @@ def test_remapped_ports_stay_ports(ds, seed_dir):
             assert len(v) and pc.min(v).as_py() >= 1024 and pc.max(v).as_py() <= 65535
 
 
+V3_SEED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "seed", "v3", "u200")
+
+
+def test_a_seed_without_a_type_table_keeps_hex_port_values():
+    """The port rule needs a type table: seed v3 has none, and its remapped `network.local.port` keeps the hex value
+    it always had, so a seed v3 dataset rebuilds to the same bytes."""
+    import numpy as np
+
+    from obgen.gen import TIERS, Plan
+    from obgen.mix import hex64, khash
+    p = Plan(V3_SEED, TIERS["XS"], 42)
+    S = p.seed_obj
+    keys = S.remap_span_keys
+    assert S.types is None and "network.local.port" in keys.to_pylist()
+    m = pa.array([[("network.local.port", "8080"), ("http.route", "/x")]] * 2, pa.map_(pa.string(), pa.string()))
+    got = p.remap(m, np.array([0, 7]), keys, S.remap_span_types).to_pylist()
+    assert [r[0][1] for r in got] == ["e5d9dca675db3124", "33f1df8f46fa5440"]
+    assert [r[1] for r in got] == [("http.route", "/x")] * 2
+    ki = keys.to_pylist().index("network.local.port")
+    assert [r[0][1] for r in got] == hex64(khash(p.k["attr"], np.array([0, 7]), np.array([ki, ki]))).to_pylist()
+
+
+def test_check_cli_prints_the_reason_of_an_early_failure(ds, seed_dir, tmp_path):
+    import subprocess
+    import sys
+    root, _ = ds
+    bad = tmp_path / "seed"
+    os.makedirs(bad)
+    for f in os.listdir(seed_dir):
+        open(bad / f, "wb").write(open(os.path.join(seed_dir, f), "rb").read())
+    t = attrtypes.load(seed_dir)
+    t["types"]["span_attributes"]["http.route"] = "int"
+    (bad / "seed_types.json").write_text(json.dumps(t))
+    gen_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+    r = subprocess.run([sys.executable, "-m", "obgen.cli", "check", "--seed-dir", str(bad), "--dir", root],
+                       capture_output=True, text=True, cwd=gen_dir)
+    assert r.returncode == 1, r.stderr
+    out = json.loads(r.stdout)
+    assert out["ok"] is False and "differ from the seed" in out["problems"][0]
+    assert "invariants" not in out and "wall_s" in out
+
+
 def test_nonfinite_and_out_of_range_values_type_the_key_string(tmp_path):
     from obgen.seed import Types
     t = Types()
