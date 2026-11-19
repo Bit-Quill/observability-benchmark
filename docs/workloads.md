@@ -315,6 +315,11 @@ OS-OPT field (listed in the index body, or one row per dynamic template) beside 
 map key that holds the same value (`harness/obench/report/targetmap.py`), then the ClickStack columns no
 OS-OPT field corresponds to.
 
+Not every captured key is stored: the logs drop the captured key `context`, a JSON string whose one value
+is also captured as `context.total`, because OpenSearch cannot map `attributes.context` beside the object
+`attributes.context.total` (D-142). The generator's session id is not loaded as a field (D-154), but it
+appears in the `uri` of the generated access lines (`?session_id=...`) on both systems.
+
 #### Logs: `obench-logs-index.json` (OS-OPT) and `otel_logs` (ClickHouse, ClickStack schema)
 
 | OS-OPT field | OS-OPT type | ClickHouse column | ClickHouse type | Note |

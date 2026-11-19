@@ -13,7 +13,7 @@
 #              queries no query covers. `source_notes` says how the text differs from its source.
 #   ppl        the OS-OPT text on the target indices, with ${...} placeholders (params.yaml). Both indexes map
 #              every attribute key to a field of its own through dynamic templates: the logs index under dotted
-#              paths (`resource.attributes.service.name`, `attributes.user.id`), the spans index with each `.` of a
+#              paths (`resource.attributes.service.name`, `attributes.http.response.status_code`), the spans index with each `.` of a
 #              key stored as `@` (`span_attributes.http@route`, `resource_attributes.service@version`), written in
 #              backticks.
 #   clickhouse_sql  the source of the ClickHouse text, on the OpenTelemetry tables layout (attributes read from the

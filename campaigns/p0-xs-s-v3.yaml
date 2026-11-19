@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # P0 campaign (test plan section 5.1) on tiers XS and S on the target schemas (D-131 to D-144), in one campaign: the
 # rounds of campaigns/p0-xs-v2.yaml (plans/p0-XS.yaml) and of campaigns/p0-s-v2.yaml (plans/p0-S.yaml), each on a
-# freshly deployed headline-v2 stack (D-116); every round loads and times OS-OPT and both ClickHouse schemas (the
-# exporter's and ClickStack's tables, D-144). The two tiers are separate job groups: D-117 builds one merged report per
+# freshly deployed headline-v2 stack (D-116); its rounds ran and timed OS-OPT and both ClickHouse schemas (the
+# exporter's and ClickStack's tables, D-144). Launched on the current code, the plans it names deploy, load and time
+# OS-OPT and ClickHouse on the ClickStack tables only (D-158). The two tiers are separate job groups: D-117 builds one merged report per
 # tier (<campaign>-XS, <campaign>-S), so rounds of two tiers are never merged into one ratio. No addendum jobs (D-140).
 # Six rounds are scheduled: xs2-r1..3, s-r1, s2-r2 and s-r3. Four earlier rounds (xs-r1..3, s-r2) are historical
 # jobs (D-150): kept for diagnosis with their runs and archive, never deployed, run or reported by the engine.
