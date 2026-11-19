@@ -49,7 +49,9 @@ def main(argv=None):
         except CheckPoolError as e:
             print(json.dumps({"ok": False, "problems": [str(e)]}))
             return 2
-        print(json.dumps({k: r[k] for k in ("ok", "problems", "invariants", "format_share", "cardinality", "wall_s")}))
+        # an early failure (a type table mismatch, D-164) has no scan results: print the fields it has
+        print(json.dumps({k: r[k] for k in ("ok", "problems", "invariants", "format_share", "cardinality", "wall_s")
+                          if k in r}))
         return 0 if r["ok"] else 1
     if a.cmd == "scrub-capture":
         from .scrub import scrub_capture
