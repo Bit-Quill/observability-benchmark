@@ -127,10 +127,32 @@ def test_preload_check_finds_conflicts(tmp_path):
     pq.write_table(pa.Table.from_batches([_spans([[("x.y", "1"), ("x@y", "2")], [("upstream_cluster", "u"),
                                                                                 ("upstream_cluster.name", "n")]])]), sf)
     lr, sr = layoutcheck.scan_files([str(lf)], "logs"), layoutcheck.scan_files([str(sf)], "spans")
-    assert lr["maps"]["log_attributes"]["conflicts"] == {"a | a.b": 1} and not lr["ok"]
-    assert sr["maps"]["span_attributes"]["conflicts"] == {"x.y | x@y": 1} and not sr["ok"]
+    assert lr["maps"]["log_attributes"]["conflicts"] == ["a | a.b"] and not lr["ok"]
+    assert lr["maps"]["log_attributes"]["rows_with_both"] == {"a | a.b": 1}           # information only
+    assert sr["maps"]["span_attributes"]["conflicts"] == ["x.y | x@y"] and not sr["ok"]
     assert "upstream_cluster" not in json.dumps(sr["maps"])      # a prefix pair is fine once dots become @
-    assert layoutcheck.failures({"logs": lr})[0].startswith("logs log_attributes: a | a.b in 1 rows")
+    assert layoutcheck.failures({"logs": lr})[0].startswith("logs log_attributes: a | a.b (both keys in the dataset")
+
+
+def test_preload_check_fails_a_pair_that_never_shares_a_row(tmp_path):
+    """D-162: one shared index maps `a` from one document and then rejects `a.b` in another."""
+    lf, sf = tmp_path / "logs.parquet", tmp_path / "spans.parquet"
+    pq.write_table(pa.Table.from_batches([_logs([[("a", "1")], [("a.b", "2")]])]), lf)
+    pq.write_table(pa.Table.from_batches([_spans([[("x.y", "1")], [("x@y", "2")]])]), sf)
+    lr, sr = layoutcheck.scan_files([str(lf)], "logs"), layoutcheck.scan_files([str(sf)], "spans")
+    assert lr["maps"]["log_attributes"]["conflicts"] == ["a | a.b"] and not lr["ok"]
+    assert lr["maps"]["log_attributes"]["rows_with_both"] == {"a | a.b": 0}
+    assert sr["maps"]["span_attributes"]["conflicts"] == ["x.y | x@y"] and not sr["ok"]
+
+
+def test_preload_check_passes_an_xs_shaped_layout(tmp_path):
+    lf, sf = tmp_path / "logs.parquet", tmp_path / "spans.parquet"
+    pq.write_table(pa.Table.from_batches([_logs([[("code.lineno", "3"), ("thread.id", "1")], [("userId", "u")]],
+                                                res_attrs=[[("service.name", "cart"), ("k8s.pod.name", "p")]] * 2)]),
+                   lf)
+    pq.write_table(pa.Table.from_batches([_spans([[("upstream_cluster", "a"), ("upstream_cluster.name", "b")],
+                                                  [("db.system", "x")], [("db.system.name", "y")]])]), sf)
+    assert layoutcheck.scan_files([str(lf)], "logs")["ok"] and layoutcheck.scan_files([str(sf)], "spans")["ok"]
 
 
 def test_preload_check_passes_clean_data_and_caches(tmp_path, monkeypatch):
@@ -140,7 +162,7 @@ def test_preload_check_passes_clean_data_and_caches(tmp_path, monkeypatch):
     monkeypatch.setattr(ctx, "files_for", lambda ds, s: [str(f)] if s == "spans" else [])
     ds = {"root": str(tmp_path), "manifest": {"files": [{"path": f.name}]}}
     assert os_bulk.preload_check(ds, ["spans"])["ok"]
-    assert (tmp_path / "layoutcheck-v1.json").exists()
+    assert (tmp_path / "layoutcheck-v2.json").exists()
 
 
 def test_preload_check_refuses_a_conflict(tmp_path, monkeypatch):
@@ -293,3 +315,48 @@ def test_q40_and_the_sample_rows_return_no_logtype():
     assert "logtype" not in q40.text("os", "ppl") and "logtype" not in q40.text("cs", "chsql")
     assert len(q40.equivalence["columns"]) == 11
     assert "logtype" not in cat.get("Q3").macros["l_all"]
+
+
+# ------------------------------------------------------------------------------------------------ G-22, stricter (D-162)
+def _problems(sig, mutate):
+    live = _live(sig)
+    mutate(live["properties"])
+    return osmapping.check(osmapping.body(sig), live)["problems"]
+
+
+def test_g22_passes_the_file_as_written():
+    for sig in ("logs", "spans"):
+        assert osmapping.check(osmapping.body(sig), _live(sig))["ok"], sig
+
+
+def test_g22_fails_a_listed_field_missing_live():
+    p = _problems("logs", lambda pr: pr["attributes"]["properties"].pop("thread.id"))
+    assert any("attributes.thread.id: listed in the schema file, missing" in x for x in p)
+
+
+def test_g22_fails_an_object_of_another_kind_or_dynamic():
+    def nested(pr):
+        pr["events"]["type"] = "object"
+    assert any("events: object live, nested in the schema file" in x for x in _problems("spans", nested))
+
+    def strict(pr):
+        pr["span_attributes"]["dynamic"] = "strict"
+    assert any("span_attributes: dynamic strict live" in x for x in _problems("spans", strict))
+
+
+def test_g22_fails_changed_multi_fields_and_parameters():
+    def nokw(pr):
+        pr["body"].pop("fields")
+    assert any("body: multi-fields {} live" in x for x in _problems("logs", nokw))
+
+    def store(pr):
+        pr["body"]["store"] = False
+    assert any("body: store is False live, True in its rule" in x for x in _problems("logs", store))
+
+    def ignore(pr):
+        pr["attributes"]["properties"]["logtype"]["ignore_above"] = 256
+    assert any("attributes.logtype: ignore_above is 256 live, 8191 in its rule" in x for x in _problems("logs", ignore))
+
+    def listed(pr):
+        pr["traceId"]["ignore_above"] = 100
+    assert any("traceId: ignore_above is 100 live" in x for x in _problems("logs", listed))
