@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Dataset fetch and the G-03 identity gate.
+"""Dataset fetch.
 
 fetch_dataset copies a generated dataset (manifest.json + logs/*.parquet + spans/*.parquet) from S3 to a local
-directory and checks every file's SHA-256 against the manifest. check_identity compares the per-target counts and
-checksums of every loaded index/table with the manifest (logs, qlogs and spans on OS-OPT; logs and spans on CH).
+directory and checks every file's SHA-256 against the manifest. The row check of a load (G-03) is obench.rowcheck.
 """
 from __future__ import annotations
 
@@ -49,17 +48,3 @@ def files_for(local_dir: str, manifest: dict, signal: str) -> list:
     """Files of one signal in manifest order (the generator writes them in row and time order)."""
     return [str(Path(local_dir) / f["path"]) for f in sorted(manifest["files"], key=lambda f: f["path"])
             if f["signal"] == signal]
-
-
-def check_identity(manifest: dict, results: list) -> dict:
-    """G-03: every result equals the manifest checksums of its signal."""
-    out = {"gate": "G-03", "pass": True, "checks": []}
-    for r in results:
-        sig = "spans" if r["target"] == "spans" else "logs"
-        exp = manifest["checksums"][sig]
-        diff = {k: {"expected": v, "got": r.get(k)} for k, v in exp.items() if r.get(k) != v}
-        ok = not diff and "error" not in r
-        out["checks"].append({"system": r["system"], "target": r["target"], "ok": ok, "diff": diff,
-                              "error": r.get("error")})
-        out["pass"] &= ok
-    return out

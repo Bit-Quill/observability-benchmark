@@ -1,93 +1,562 @@
 {
  "settings": {
+  "index.number_of_shards": 6,
+  "index.number_of_replicas": 0,
+  "index.codec": "best_compression",
+  "index.queries.cache.enabled": false,
+  "index.requests.cache.enable": false,
+  "index.pluggable.dataformat": "composite",
+  "index.pluggable.dataformat.enabled": true,
+  "index.composite.primary_data_format": "parquet",
+  "index.composite.secondary_data_formats": [
+   "lucene"
+  ],
   "index.sort.field": [
    "service_name",
-   "timestamp"
+   "@timestamp"
   ],
   "index.sort.order": [
    "asc",
-   "desc"
+   "asc"
   ]
  },
  "mappings": {
   "dynamic": "strict",
+  "date_detection": false,
+  "numeric_detection": false,
   "properties": {
-   "row_id": {
+   "@timestamp": {
+    "type": "date_nanos"
+   },
+   "body": {
+    "type": "text",
+    "store": true,
+    "fields": {
+     "keyword": {
+      "type": "keyword",
+      "ignore_above": 8191
+     }
+    }
+   },
+   "droppedAttributesCount": {
+    "type": "integer"
+   },
+   "flags": {
     "type": "long"
    },
-   "timestamp": {
-    "type": "date_nanos"
-   },
-   "observed_timestamp": {
-    "type": "date_nanos"
-   },
-   "trace_id": {
-    "type": "keyword"
-   },
-   "span_id": {
-    "type": "keyword"
-   },
-   "trace_flags": {
+   "instrumentationScope.droppedAttributesCount": {
     "type": "integer"
    },
-   "severity_text": {
+   "instrumentationScope.name": {
     "type": "keyword",
-    "low_cardinality": true
+    "ignore_above": 8191
    },
-   "severity_number": {
+   "instrumentationScope.schemaUrl": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "instrumentationScope.version": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "observedTime": {
+    "type": "date_nanos"
+   },
+   "severity.number": {
     "type": "integer"
+   },
+   "severity.text": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "spanId": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "time": {
+    "type": "date_nanos"
    },
    "service_name": {
     "type": "keyword",
-    "low_cardinality": true
+    "ignore_above": 8191
    },
-   "service_version": {
+   "traceId": {
     "type": "keyword",
-    "low_cardinality": true
+    "ignore_above": 8191
    },
-   "host_name": {
+   "resource.attributes.browser.language": {
     "type": "keyword",
-    "low_cardinality": true
+    "ignore_above": 8191
    },
-   "k8s_namespace_name": {
+   "resource.attributes.cloud.account.id": {
     "type": "keyword",
-    "low_cardinality": true
+    "ignore_above": 8191
    },
-   "k8s_pod_name": {
-    "type": "keyword"
-   },
-   "session_id": {
-    "type": "keyword"
-   },
-   "user_id": {
-    "type": "keyword"
-   },
-   "cluster_region": {
+   "resource.attributes.cloud.availability_zone": {
     "type": "keyword",
-    "low_cardinality": true
+    "ignore_above": 8191
    },
-   "logtype": {
+   "resource.attributes.cloud.platform": {
     "type": "keyword",
-    "low_cardinality": true
+    "ignore_above": 8191
    },
-   "http_status": {
+   "resource.attributes.cloud.provider": {
     "type": "keyword",
-    "low_cardinality": true
+    "ignore_above": 8191
    },
-   "body": {
-    "type": "text"
+   "resource.attributes.cloud.region": {
+    "type": "keyword",
+    "ignore_above": 8191
    },
-   "scope_name": {
-    "type": "keyword"
+   "resource.attributes.container.id": {
+    "type": "keyword",
+    "ignore_above": 8191
    },
-   "scope_version": {
-    "type": "keyword"
+   "resource.attributes.container.image.name": {
+    "type": "keyword",
+    "ignore_above": 8191
    },
-   "resource_attributes": {
-    "type": "flat_object"
+   "resource.attributes.container.image.tag": {
+    "type": "keyword",
+    "ignore_above": 8191
    },
-   "log_attributes": {
-    "type": "flat_object"
+   "resource.attributes.deployment.environment.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.host.arch": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.host.id": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.host.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.host.type": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.k8s.cluster.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.k8s.container.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.k8s.deployment.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.k8s.namespace.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.k8s.node.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.k8s.pod.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.k8s.pod.uid": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.k8s.replicaset.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.os.description": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.os.type": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.process.args_count": {
+    "type": "long"
+   },
+   "resource.attributes.process.command": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.process.command_args": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.process.command_line": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.process.executable.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.process.executable.path": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.process.owner": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.process.pid": {
+    "type": "long"
+   },
+   "resource.attributes.process.runtime.description": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.process.runtime.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.process.runtime.version": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.service.criticality": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.service.instance.id": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.service.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.service.namespace": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.service.version": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.telemetry.auto.version": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.telemetry.distro.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.telemetry.distro.version": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.telemetry.sdk.language": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.telemetry.sdk.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.telemetry.sdk.version": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.attributes.user_agent.original": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "resource.droppedAttributesCount": {
+    "type": "integer"
+   },
+   "resource.schemaUrl": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.@OrderResult": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.amount": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.app.order.id": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.app.user.id": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.cardType": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.cents": {
+    "type": "long"
+   },
+   "attributes.code.file.path": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.code.filepath": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.code.function.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.code.line.number": {
+    "type": "long"
+   },
+   "attributes.code.lineno": {
+    "type": "long"
+   },
+   "attributes.code.namespace": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.context.total": {
+    "type": "double"
+   },
+   "attributes.currency.from": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.currency.to": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.data points": {
+    "type": "long"
+   },
+   "attributes.demo.order.amount": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.demo.order.id": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.demo.order.items.count": {
+    "type": "long"
+   },
+   "attributes.demo.product.id": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.demo.product.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.demo.shipping.amount": {
+    "type": "double"
+   },
+   "attributes.demo.shipping.tracking.id": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.destination.address": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.dollars": {
+    "type": "long"
+   },
+   "attributes.event.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.exception.message": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.exception.stacktrace": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.exception.type": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.feature_flag_key": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.feature_flag_provider_name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.feature_flag_variant": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.http.request.method": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.http.response.status_code": {
+    "type": "long"
+   },
+   "attributes.http_status": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.lastFourDigits": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.log records": {
+    "type": "long"
+   },
+   "attributes.log.file.path": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.log.iostream": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.logtype": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.loyalty_level": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.metrics": {
+    "type": "long"
+   },
+   "attributes.otelServiceName": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.otelSpanID": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.otelTraceID": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.otelTraceSampled": {
+    "type": "boolean"
+   },
+   "attributes.productId": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.products": {
+    "type": "long"
+   },
+   "attributes.quantity": {
+    "type": "long"
+   },
+   "attributes.quote_service_addr": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.resource logs": {
+    "type": "long"
+   },
+   "attributes.resource metrics": {
+    "type": "long"
+   },
+   "attributes.resource spans": {
+    "type": "long"
+   },
+   "attributes.scraper": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.server.address": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.service.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.session.id": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.source.address": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.spans": {
+    "type": "long"
+   },
+   "attributes.thread.id": {
+    "type": "long"
+   },
+   "attributes.thread.name": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.tracking_id": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.transaction_id": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.transactionId": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.upstream.cluster": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.upstream.host": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.url.full": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.url.path": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.url.query": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.url.template": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.user.id": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.user_agent.original": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.user_currency": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.user_id": {
+    "type": "keyword",
+    "ignore_above": 8191
+   },
+   "attributes.userId": {
+    "type": "keyword",
+    "ignore_above": 8191
    }
   }
  }

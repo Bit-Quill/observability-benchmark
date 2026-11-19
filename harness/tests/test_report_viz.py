@@ -225,7 +225,8 @@ def test_every_chart_point_equals_the_table_data_and_the_source(tmp_path):
     out2 = tmp_path / "out2"
     build_campaign([str(a[0]), str(b[0])], str(out2), name="synthetic", post_paths=[str(a[1]), str(b[1])],
                    secondary_paths=[str(a[2]), str(b[2])])
-    assert (out2 / "index.html").read_text() == html
+    # D-139: the banner names the other comparison's directory, which follows the output directory's name
+    assert (out2 / "index.html").read_text().replace("out2-clickstack", "out-clickstack") == html
 
 
 def test_the_matrix_labels_a_re_derived_verdict_with_the_run_time_one():

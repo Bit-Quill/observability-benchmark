@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # P0 campaign (test plan section 5.1) on tier XS at the D-123 volume (10M rows per signal, the volume tier S had before
-# D-123), on its own: three rounds of plans/p0-XS.yaml, each on a freshly deployed headline-v2 stack (D-116), and after
-# each round the ClickStack addendum (D-124, plans/clickstack-XS.yaml) on that round's kept stack. Its tier S and M
+# D-123), on its own: three rounds of plans/p0-XS.yaml, each on a freshly deployed headline-v2 stack (D-116); each round
+# loads and times OS-OPT and both ClickHouse schemas (the exporter's and ClickStack's tables). Its tier S and M
 # counterparts are campaigns/p0-s-v2.yaml and campaigns/p0-m-v2.yaml; none shares a job with another, so each launches
 # alone (D-126, D-129), under its own campaign id with its own merged report.
 # Two placements (D-115), each its own VPC with one subnet in one AZ ID (deploy/placement-net.sh):
@@ -15,7 +15,7 @@ schema: obench-campaign/1
 name: p0-xs-v2
 topology: headline-v2              # infra/deploy/topologies.yaml: 3 OS-OPT data nodes + 3 masters, 3 CH, 2 clients
 region: us-west-2
-estimate_h: 10
+estimate_h: 10.5
 pins:
   az_id: usw2-az2                  # the controller's AZ ID; each stack's own comes from `placements`
   os_service_software: OpenSearch_3_7_R20261023-P2   # what the p0-quick domains got (G-01)
@@ -43,18 +43,16 @@ frozen:
     os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
     ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
 
-# Every stack is kept after its round (teardown: false, D-118): the addendum runs on it, and it stays loaded for later
-# tests on the same data; tear the stacks down with deploy/down.sh when done.
-# estimate_h: p0-sm-v1's S rounds (10M rows per signal, the volume of tier XS now), and the addendum's copy and three
-# timed layouts at that volume (estimates until the first round is measured)
+# Every stack is kept after its round (teardown: false, D-118): it stays loaded for later tests on the same data;
+# tear the stacks down with deploy/down.sh when done.
+# estimate_h: p0-sm-v1's S rounds (10M rows per signal, the volume of tier XS now) plus the ClickStack schema (D-144):
+# its load (TC-ING-01 loads one system at a time, about 1 min on XS), its share of TC-VAL-01/02 and TC-SER-04 (about
+# 3 min) and its serial units behind the exporter's on the ClickHouse lane (shorter than OS-OPT's lane, so they add
+# nothing); about +0.2 h per round. Round 1 of p0xs1 ran its tests in 32 min without ClickStack.
 jobs:
-  - {id: xs-r1, kind: round, stack: XA1, plan: plans/p0-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 4,
+  - {id: xs-r1, kind: round, stack: XA1, plan: plans/p0-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 4.2,
      teardown: false, params: {tiers: [XS]}}
-  - {id: xs-r2, kind: round, stack: XB2, plan: plans/p0-XS.yaml, round: 2, loader_from: [sweep], estimate_h: 3.5,
+  - {id: xs-r2, kind: round, stack: XB2, plan: plans/p0-XS.yaml, round: 2, loader_from: [sweep], estimate_h: 3.7,
      teardown: false, params: {tiers: [XS]}}
-  - {id: xs-r3, kind: round, stack: XA3, plan: plans/p0-XS.yaml, round: 3, loader_from: [sweep], estimate_h: 4,
+  - {id: xs-r3, kind: round, stack: XA3, plan: plans/p0-XS.yaml, round: 3, loader_from: [sweep], estimate_h: 4.2,
      needs: [xs-r1], teardown: false, params: {tiers: [XS]}}
-  # D-124: ClickHouse on the ClickStack schema, unscored, on each round's kept stack; it joins the tier XS report
-  - {id: xs-r1-cs, kind: addendum, stack: XA1, after: xs-r1, plan: plans/clickstack-XS.yaml, round: 1, estimate_h: 1}
-  - {id: xs-r2-cs, kind: addendum, stack: XB2, after: xs-r2, plan: plans/clickstack-XS.yaml, round: 2, estimate_h: 1}
-  - {id: xs-r3-cs, kind: addendum, stack: XA3, after: xs-r3, plan: plans/clickstack-XS.yaml, round: 3, estimate_h: 1}

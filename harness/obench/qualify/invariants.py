@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """G-17 data invariants I-1..I-6 (docs/data-generation.md section 3.3) on the loaded ClickHouse data, with exact
-queries over the generated rows (row ids below the stream base 10^12) of the round's otel_logs table. Token boundaries follow the OpenSearch standard tokenizer, where `_` joins
+queries over the generated rows of the round's otel_logs table on the exporter schema: the rows dated before the
+dataset end (params.yaml `dataset_end`) plus one day; the ingest streams write the current time (D-143), and the
+tables have no row id to tell the rows apart otherwise. Token boundaries follow the OpenSearch standard tokenizer, where `_` joins
 words (`log_level` is one token), so `_` counts as a word character. I-6 compares the per-service share of bodies containing `error` (any case)
 with the share recorded in the dataset's pools.json (`error_share`)."""
 from __future__ import annotations
@@ -8,18 +10,25 @@ from __future__ import annotations
 import json
 import os
 
-GEN = "RowId < 1000000000000"          # generated rows only (stream rows have ids from 10^12)
+def _dataset_end() -> str:
+    from ..catalog import default
+    return str(default().params["dataset_end"]).replace("T", " ").rstrip("Z")
+
+
+# generated rows only: the streams write the current time, months after the data (D-143). The bound is a day past the
+# dataset end because the generated rows run a few seconds past it (tier S: the last log at 00:00:10.795)
+GEN = "Timestamp < toDateTime64('%s', 9, 'UTC') + INTERVAL 1 DAY" % _dataset_end()
 
 # (what, violation count expression, filter). The filter must match at least one row: an invariant whose filter
-# selects nothing has checked nothing and fails. The generator writes LogType `access` for access lines; their body
-# starts with the literal `logtype=ws:access`.
+# selects nothing has checked nothing and fails. The generator writes logtype `access` (LogAttributes['logtype']) for
+# access lines; their body starts with the literal `logtype=ws:access`.
 CHECKS = {
     "I-1": ("access bodies carry logtype, http_status, uri, user_agent, true_client_ip once and in order, and the "
             "status equals the http_status attribute",
             "countIf(NOT match(Body, 'logtype=ws:access[^\\\\n]*?http_status=[0-9]+[^\\\\n]*?uri=\"[^\\\\n]*?"
             "user_agent=\"[^\\\\n]*?true_client_ip=')) + countIf(countSubstrings(Body, 'http_status=') != 1) "
-            "+ countIf(extract(Body, 'http_status=([0-9]+)') != HttpStatus)",
-            "LogType = 'access' AND " + GEN),
+            "+ countIf(extract(Body, 'http_status=([0-9]+)') != LogAttributes['http_status'])",
+            "LogAttributes['logtype'] = 'access' AND " + GEN),
     "I-2": ("the tokens logtype and ws:access are adjacent only in the literal logtype=ws:access",
             "countIf(match(lower(Body), '(^|[^a-z0-9_])logtype[^a-z0-9_]+ws[^a-z0-9_]+access([^a-z0-9_]|$)') "
             "AND position(Body, 'logtype=ws:access') = 0)", GEN),
@@ -112,7 +121,7 @@ def run(env: dict, out_dir: str, pools_path: str | None = None) -> dict:
         want = (json.load(open(pools_path)).get("error_share") or {})
     if want:
         rows = h.query(f"SELECT ServiceName, count(), countIf(positionCaseInsensitive(Body, 'error') > 0) FROM {t} "
-                       f"WHERE RowId < 1000000000000 GROUP BY ServiceName", timeout_s=600)["rows"]
+                       f"WHERE {GEN} GROUP BY ServiceName", timeout_s=600)["rows"]
         got = {s: {"rows": int(n), "error_rows": int(e)} for s, n, e in rows}
         diff = {s: {"pools": w, "loaded": got.get(s)} for s, w in want.items()
                 if not got.get(s) or got[s]["rows"] != w["rows"] or got[s]["error_rows"] != w["error_rows"]}

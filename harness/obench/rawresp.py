@@ -33,10 +33,11 @@ SIDES = ("os", "ch")
 SQL_SIDE = "os_sql"    # the OpenSearch SQL variant of a query, beside its PPL answer
 
 
-def file_name(side: str, variant: str | None = None) -> str:
+def file_name(side: str, variant: str | None = None, schema: str = "ch") -> str:
     """raw-os.jsonl.gz, raw-ch.jsonl.gz; raw-os-sql.jsonl.gz for the SQL variant; raw-<variant>-<side>.jsonl.gz for
-    an os_variants index."""
-    return "raw-%s%s.jsonl.gz" % ("%s-" % variant if variant else "", "os-sql" if side == SQL_SIDE else side)
+    an os_variants index; raw-ch-cs.jsonl.gz for the ClickHouse side of the ClickStack schema (schema cs)."""
+    cs = "-cs" if schema == "cs" and side == "ch" else ""
+    return "raw-%s%s%s.jsonl.gz" % ("%s-" % variant if variant else "", "os-sql" if side == SQL_SIDE else side, cs)
 
 
 def _text(b: bytes, cut: bool) -> tuple:
@@ -73,11 +74,11 @@ def append(path: str, rec: dict) -> None:
         f.write(json.dumps(rec, separators=(",", ":")) + "\n")
 
 
-def load(ad: str, side: str, preview: int | None = None, variant: str | None = None) -> dict:
+def load(ad: str, side: str, preview: int | None = None, variant: str | None = None, schema: str = "ch") -> dict:
     """{(qid, literal_key): record} of one attempt folder ({} when it kept no bodies, e.g. a run before D-130). With
     preview, each body is cut to that many characters and preview_cut says whether it was."""
     out = {}
-    p = os.path.join(ad, file_name(side, variant))
+    p = os.path.join(ad, file_name(side, variant, schema))
     if not os.path.exists(p):
         return out
     try:

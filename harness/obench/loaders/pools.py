@@ -93,12 +93,15 @@ def derive_pools(env: dict, out_path: str | None = None) -> dict:
     out["trace_ids"] = [r[0] for r in tr]
     out["_counts"]["trace_ids"] = {r[0]: [r[1], r[2]] for r in tr}
 
-    pods = run("SELECT K8sPodName, count() c FROM otel_logs GROUP BY K8sPodName ORDER BY c DESC, K8sPodName LIMIT 24")
+    pods = run("SELECT `__otel_materialized_k8s.pod.name` p, count() c FROM otel_logs GROUP BY p ORDER BY c DESC, p "
+               "LIMIT 24")
     out["pods"] = [r[0] for r in pods]
-    routes = run("""SELECT HttpRoute, count() c FROM otel_spans WHERE ParentSpanId = '' AND HttpRoute IS NOT NULL
-                    GROUP BY HttpRoute ORDER BY c DESC, HttpRoute LIMIT 10""")
+    routes = run("""SELECT SpanAttributes['http.route'] r, count() c FROM otel_spans
+                    WHERE ParentSpanId = '' AND SpanAttributes['http.route'] != ''
+                    GROUP BY r ORDER BY c DESC, r LIMIT 10""")
     out["routes"] = [r[0] for r in routes]
-    out["versions"] = [r[0] for r in run("SELECT DISTINCT ServiceVersion FROM otel_spans ORDER BY ServiceVersion")]
+    out["versions"] = [r[0] for r in run("SELECT DISTINCT ResourceAttributes['service.version'] v FROM otel_spans "
+                                         "ORDER BY v")]
 
     frag = [(t, c) for t, c in sorted(toks, key=lambda r: (-r[1], r[0]))
             if 6 <= len(t) <= 12 and n_logs * 0.001 <= c <= n_logs * 0.01][:8]

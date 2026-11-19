@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-126: the P0 campaign on the D-123 volumes is two independent specs, p0-s-v2 (tier S, 100M) and p0-m-v2 (tier M,
-1B), each with a ClickStack addendum (D-124) after every round and one merged report of its own."""
+"""D-126: the P0 campaign on the D-123 volumes is independent specs, p0-xs-v2, p0-s-v2 (tier S, 100M) and p0-m-v2
+(tier M, 1B), each with one merged report of its own; ClickStack runs inside every round (D-140, D-144), so no spec has
+an addendum job."""
 from pathlib import Path
 
 import pytest
@@ -10,9 +11,9 @@ from obench.campaign import campreport
 from obench.campaign.spec import load_spec
 
 ROOT = Path(__file__).resolve().parents[2]
-SPECS = {"p0-xs-v2": ("XS", "plans/p0-XS.yaml", "plans/clickstack-XS.yaml"),        # D-129
-         "p0-s-v2": ("S", "plans/p0-S.yaml", "plans/clickstack-S.yaml"),
-         "p0-m-v2": ("M", "plans/p0-M.yaml", "plans/clickstack-M.yaml")}
+SPECS = {"p0-xs-v2": ("XS", "plans/p0-XS.yaml"),        # D-129
+         "p0-s-v2": ("S", "plans/p0-S.yaml"),
+         "p0-m-v2": ("M", "plans/p0-M.yaml")}
 
 
 def _spec(name):
@@ -20,24 +21,18 @@ def _spec(name):
 
 
 @pytest.mark.parametrize("name", sorted(SPECS))
-def test_one_tier_three_rounds_and_an_addendum_after_each(name):
-    tier, plan, cs_plan = SPECS[name]
+def test_one_tier_three_rounds_and_no_addendum(name):
+    tier, plan = SPECS[name]
     s = _spec(name)
     ds = s.doc["dataset"]
     assert ds["tier"] == tier and list(ds["tiers"]) == [tier]
     rounds = [j for j in s.jobs if j.kind == "round"]
-    adds = [j for j in s.jobs if j.kind == "addendum"]
-    assert [j.round for j in rounds] == [1, 2, 3]
+    assert [j.round for j in rounds] == [1, 2, 3] and not [j for j in s.jobs if j.kind == "addendum"]
     assert all(j.plan == plan and j.params["tiers"] == [tier] and not j.teardown for j in rounds)
     ids = {j.id for j in s.jobs}
     assert all(set(j.needs) <= ids for j in s.jobs)         # nothing waits on a job of the other tier's spec
-    assert sorted(a.after for a in adds) == sorted(j.id for j in rounds)
-    by = {j.id: j for j in rounds}
-    for a in adds:
-        assert a.plan == cs_plan and a.stack == by[a.after].stack and a.round == by[a.after].round
-        assert "run_signal" not in a.params                 # starts when its round is done
     eng = type("E", (), {"spec": s})()
-    assert campreport.groups(eng) == [None]                 # one merged report, rounds and addenda together
+    assert campreport.groups(eng) == [None]                 # one merged report
 
 
 def test_the_specs_share_no_stack_and_m_reuses_its_pins():

@@ -27,8 +27,8 @@ from pathlib import Path
 from .context import dataset, files_for, targets_for
 from .loaders import multi
 
-TARGETS = {"os": ["logs", "spans", "qlogs"], "ch": ["logs", "spans"]}
-SIGNAL = {"logs": "logs", "qlogs": "logs", "spans": "spans"}
+TARGETS = {"os": ["logs", "spans"], "ch": ["logs", "spans"]}
+SIGNAL = {"logs": "logs", "spans": "spans"}
 CPU_LIMIT = 70.0
 POOL_KEYS = ("write", "s3", "transfer", "remote", "refresh", "merge", "flush", "translog", "upload", "download")
 

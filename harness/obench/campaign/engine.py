@@ -834,7 +834,7 @@ class Engine:
         # data first, so one copy of tier M is stored at a time
         rt = (env.get("round_targets") or {}).get("1") or {
             "load": "tune", "os_logs": "obench-logs-tune", "os_spans": "obench-spans-tune",
-            "os_qlogs": "obench-qlogs-tune", "clickhouse_database": "obench_tune"}
+            "clickhouse_database": "obench_tune"}
         self.write_run_env(env, {"loader": loader, "datasets_prebuilt": self.prebuilt_binding(js["account"]),
                                  "tuning": {"os": sl["os"], "ch": sl["ch"]}, "round_targets": {"1": rt},
                                  "campaign": {"name": self.spec.name, "job": job.id, "kind": job.kind,

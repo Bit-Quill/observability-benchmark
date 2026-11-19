@@ -23,7 +23,7 @@ This document says what the benchmark must answer, which situations it covers, a
 | # | Principle | Rule |
 |---|---|---|
 | P1 | Same hardware where it can be controlled | equal node count, vCPU, memory and volumes; every difference that cannot be removed is listed in the report (test plan 3.1) |
-| P2 | Same bytes | both systems load the same Parquet files in the same order; row identity and checksums are compared after every load (G-03) |
+| P2 | Same bytes | every system loads the same Parquet files in the same order; row counts by group and value totals are compared with the files after every load (G-03, D-138) |
 | P3 | Same question | every query's answers are compared before it is timed; approximate aggregates are compared with an exact reference, never with each other (G-02) |
 | P4 | Documented baseline first | the headline (T0) uses each system's documented configuration; tuning (T1) runs the same number of committed candidates per system and picks by one rule fixed in advance (D-62) |
 | P5 | Same measurement | one driver, one client clock, keep-alive connections, uncompressed responses, the same seeded arrival and literal sequence on both systems |
@@ -35,12 +35,12 @@ This document says what the benchmark must answer, which situations it covers, a
 
 ## 3. Workload sources
 
-| Suite | Queries | Signal | Origin | Layout on OS-OPT | What it adds |
+| Suite | Queries | Signal | Origin | Index on OS-OPT | What it adds |
 |---|---|---|---|---|---|
-| S | 12 | logs | SRE / on-call workflows | `obench-logs` (documented template settings) | error triage, tails, trace lookup, term and phrase search |
+| S | 12 | logs | SRE / on-call workflows | `obench-logs` (the reference definitions' logs body, D-131) | error triage, tails, trace lookup, term and phrase search |
 | A | 12 | spans, logs | developer / APM workflows | `obench-spans`, `obench-logs` | percentiles, RED metrics, waterfalls, joins |
 | L | 12 | logs, spans | analyst / capacity workflows | same | 7-day ranges, high-cardinality distinct counts, regex and LIKE scans |
-| Q | 27 | logs | OTel logs query set v1.2, written independently (QA dashboard/alerting 12, QB search/investigation 15) | `obench-qlogs` (the mapping the set specifies) | fields parsed from the body at query time (`rex`, `spath`, phrases over key=value and JSON bodies), unsorted `head` (early termination), `dedup`, `eventstats`, `timechart`, conditional `eval`, high-cardinality pod groups, a 10,000-row fetch |
+| Q | 27 | logs | OTel logs query set v1.2, written independently (QA dashboard/alerting 12, QB search/investigation 15) | `obench-logs` (one index for every logs query since D-140) | fields parsed from the body at query time (`rex`, `spath`, phrases over key=value and JSON bodies), unsorted `head` (early termination), `dedup`, `eventstats`, `timechart`, conditional `eval`, high-cardinality pod groups, a 10,000-row fetch |
 
 Where source queries asked the same question, the unified set runs one and records the others as covered (D-104): for example Q7 (S1) covers QA3.
 Suite Q may still grow. It is re-synced from its source before the plan is frozen; queries added after the freeze run
@@ -130,7 +130,7 @@ prevents it here.
 | F33 | Tests that run after the round's plan see a different state (aged caches, merged parts) | same order on both systems; the report states that the post-plan ran after the other tests on the same load; scored tests are unaffected because the post-plan writes only scratch targets (D-71) |
 | F34 | A harness fault found only in a full-size round | quick mode: every test case on tiers XS and S, about a minute each, with per-test budgets, before full-size work (D-73) |
 | F35 | The live view shows a unit as running, or a run as complete, when it is not (a step record left `running` after a halt, a stale status file, a report that never published) | one status rule for every display: final status from `unit_end` events, running only with a live and fresh conductor heartbeat, stopped after a halt, unknown when liveness is stale; data older than 2 poll intervals is greyed; a run is complete only when its report loads through the gate; a timer compares the dashboard with the engine's files every 2 minutes (D-74) |
-| F36 | A load request whose outcome is unknown (no response, timeout, 502/503/504) is re-sent and its rows are indexed twice | ambiguous outcomes are resolved by checking, never re-sent blindly; the row identity check after every load fails the run on any duplicate (D-69, G-03) |
+| F36 | A load request whose outcome is unknown (no response, timeout, 502/503/504) is re-sent and its rows are indexed twice | ambiguous outcomes are resolved by checking, never re-sent blindly; the row check after every load fails the run on any duplicate (D-69, D-138, G-03) |
 | F37 | Requests signed when they are queued expire while they wait for an in-flight slot (SigV4 signatures are valid for 5 minutes), so the step measures failed signatures, not the system | requests are signed right before the send, after they hold their slot; latency still counts from the scheduled send time (D-79) |
 | F38 | A sweep planned from a capacity estimate starts above the system's limit and finds no knee, so hold and peak have nothing to start from | two-sided knee search: step down from a saturated first step, step up past the planned steps, bisect to within 10% (D-79) |
 | F39 | A p99 target at or below the single-query latency of a mix's slowest queries cannot be met at any rate, so the sweep measures query latency instead of throughput | the knee target of a mix lies above its single-query latency with margin, the same for both systems; the mix's own target is reported as a secondary reading (D-80) |
@@ -162,7 +162,7 @@ in that order if time permits (D-101). A round that completes the P0 tests is a 
 | Not run | TC-SER-03 (cold; not run on the tested build, D-43) |
 
 If time or budget runs short, P3 goes first, then P2, then P1. The P0 tests and the answer gate are never cut; every
-round still loads tier M and passes the identity check (G-03), since every test reads loaded data, and only the ingest
+round still loads tier M and passes the row check (G-03), since every test reads loaded data, and only the ingest
 measurement (TC-ING-01) is a stretch goal.
 
 ## 8. Scoring

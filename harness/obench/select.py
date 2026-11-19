@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from .plan import PHASES, Plan, TestSpec
 
-JOINT_TYPES = {"validate", "capability", "cs_validate"}   # executors that compare or list both systems in one unit
+JOINT_TYPES = {"validate", "capability"}   # executors that compare or list every system in one unit
 NEEDS_DATA = {"validate", "measure"}
 STACK_TYPES = {"qualify", "calibrate", "compat"}   # run on every fresh stack (--round-index)
 

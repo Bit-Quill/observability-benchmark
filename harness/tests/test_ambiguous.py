@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-69: an ambiguous bulk / insert is resolved by checking, never re-sent blindly; engine follow-ups (dscopy relay,
+"""D-69, D-138: an ambiguous bulk / insert is never re-sent blindly and, without a row id, stops the load; engine follow-ups (dscopy relay,
 tune after a halted rehearsal, restart without a run)."""
 import json
 import re
@@ -7,7 +7,7 @@ import re
 import pytest
 
 from obench.campaign import engine as eng_mod
-from obench.loaders import ch_insert, os_bulk
+from obench.loaders import os_bulk
 
 from test_campaign import eng  # noqa: F401  (fixture)
 
@@ -15,60 +15,29 @@ from test_campaign import eng  # noqa: F401  (fixture)
 def _pairs(lo, hi):
     out = []
     for i in range(lo, hi + 1):
-        out += [b'{"index":{}}\n', json.dumps({"row_id": i, "body": "x"}).encode() + b"\n"]
+        out += [b'{"index":{}}\n', json.dumps({"traceId": "%032x" % i, "body": "x"}).encode() + b"\n"]
     return out
 
 
 class FakeOs:
-    """Index of row_ids. `plan` gives the outcome of successive bulk POSTs: ok, apply_502 (applied, 502 returned),
-    drop_502 (not applied), half_502 (first half applied)."""
+    """`plan` gives the outcome of successive bulk POSTs: ok, apply_502 (applied, 502 returned), drop_502."""
     def __init__(self, plan=()):
-        self.ids, self.plan, self.bulks = [], list(plan), 0
+        self.docs, self.plan, self.bulks = 0, list(plan), 0
 
     def json(self, method, path, body=None, **k):
-        if path.endswith("/_refresh"):
-            return 200, {}
-        if path == "/_plugins/_ppl":
-            lo, hi = map(int, re.findall(r"row_id >= (\d+) and row_id <= (\d+)", body["query"])[0])
-            return 200, {"schema": [{"name": "row_id"}], "datarows": [[x] for x in self.ids if lo <= x <= hi]}
         if "_bulk" in path:
             self.bulks += 1
-            lines = body.rstrip(b"\n").split(b"\n")
-            ids = [json.loads(lines[i])["row_id"] for i in range(1, len(lines), 2)]
+            n = body.rstrip(b"\n").count(b"\n") // 2 + 1
             mode = self.plan.pop(0) if self.plan else "ok"
             if mode in ("ok", "apply_502"):
-                self.ids += ids
-            elif mode == "half_502":
-                self.ids += ids[: len(ids) // 2]
+                self.docs += n
             return (200, {"errors": False}) if mode == "ok" else (502, {"_text": "Bad Gateway"})
         raise AssertionError(path)
-
-
-FAST = {"settle_s": 0.0, "poll_s": 0.0, "max_s": 5.0}
-
-
-@pytest.mark.parametrize("mode,outcome,resent", [("apply_502", "applied", 0), ("drop_502", "not applied", 10),
-                                                 ("half_502", "partly applied", 5)])
-def test_resolve_ambiguous_outcomes(mode, outcome, resent):
-    o = FakeOs([mode])
-    pairs = _pairs(100, 109)
-    o.json("POST", "/ix/_bulk", b"".join(pairs))
-    missing, rec = os_bulk.resolve_ambiguous(o, "ix", pairs, sleep=lambda s: None, **FAST)
-    assert rec["outcome"] == outcome and rec["resent"] == resent and len(missing) == 2 * resent
-    assert rec["rows"] == [100, 109] and rec["duplicates"] == 0
-
-
-def test_resolve_ambiguous_duplicates_fail_fast():
-    o = FakeOs()
-    o.ids = list(range(100, 110)) + [103]
-    with pytest.raises(os_bulk.AmbiguousBulkError, match="indexed twice"):
-        os_bulk.resolve_ambiguous(o, "ix", _pairs(100, 109), sleep=lambda s: None, **FAST)
 
 
 def _run_file(monkeypatch, tmp_path, plan):
     srv = FakeOs(plan)
     monkeypatch.setattr(os_bulk, "OsHttp", lambda ep, region: srv)
-    monkeypatch.setattr(os_bulk, "RESOLVE", FAST)
     monkeypatch.setattr(os_bulk.time, "sleep", lambda s: None)
     from obench.loaders import prebuilt
     bodies = [(b"".join(_pairs(0, 9)), 10), (b"".join(_pairs(10, 19)), 10)]
@@ -76,56 +45,59 @@ def _run_file(monkeypatch, tmp_path, plan):
     job = ("f.parquet", "logs", "ix", "https://x", "us-west-2",
            {"progress": str(tmp_path), "prebuilt": {"entry": {"path": "logs/f.ndjson.zst"}, "bucket": "b",
                                                      "prefix": "p"}})
-    return srv, os_bulk._bulk_file(job)
+    return srv, job
 
 
-def test_bulk_file_never_duplicates_on_502(monkeypatch, tmp_path):
-    srv, st = _run_file(monkeypatch, tmp_path, ["apply_502", "drop_502"])
-    assert sorted(srv.ids) == list(range(20))          # each document exactly once
-    assert [a["outcome"] for a in st["ambiguous"]] == ["applied", "not applied"]
-    assert st["other_retries"] == 2 and st["docs"] == 20
+def test_an_ambiguous_bulk_stops_the_load_and_is_never_resent(monkeypatch, tmp_path):
+    # D-138: the target indices have no row id, so a bulk whose outcome is unknown cannot be checked; the load stops
+    srv, job = _run_file(monkeypatch, tmp_path, ["ok", "apply_502"])
+    with pytest.raises(os_bulk.AmbiguousBulkError, match="cannot be checked without a row id"):
+        os_bulk._bulk_file(job)
+    assert srv.bulks == 2 and srv.docs == 20                 # each body sent once, the ambiguous one not again
+    assert (tmp_path / "ABORT").read_text() == "f.parquet"   # the client's other files stop too
+    recs = [json.loads(x) for f in tmp_path.glob("bulks-*.jsonl") for x in f.read_text().splitlines()]
+    assert [r["code"] for r in recs] == [200, 502]
 
 
-def test_bulk_file_partial_then_resend_and_abort_file(monkeypatch, tmp_path):
-    srv, st = _run_file(monkeypatch, tmp_path, ["half_502"])
-    assert sorted(srv.ids) == list(range(20)) and st["ambiguous"][0]["resent"] == 5
+def test_an_aborted_client_sends_no_further_bulk(monkeypatch, tmp_path):
     (tmp_path / "ABORT").write_text("x")
+    srv, job = _run_file(monkeypatch, tmp_path, [])
     with pytest.raises(os_bulk.AmbiguousBulkError, match="aborted"):
-        _run_file(monkeypatch, tmp_path, [])
+        os_bulk._bulk_file(job)
+    assert srv.bulks == 0
 
 
-# ------------------------------------------------------------------ ClickHouse
-def _parquet(tmp_path, lo, hi):
+def test_a_failed_clickhouse_insert_stops_the_client(monkeypatch, tmp_path):
     import pyarrow as pa
     import pyarrow.parquet as pq
-    p = tmp_path / "part.parquet"
-    pq.write_table(pa.table({"row_id": pa.array(range(lo, hi + 1), pa.uint64())}), str(p), row_group_size=4)
-    return str(p)
 
+    from obench.loaders import multi
+    files = []
+    for i in range(3):
+        p = tmp_path / ("part-%d.parquet" % i)
+        pq.write_table(pa.table({"body": ["x"]}), str(p))
+        files.append(("logs", str(p), 1))
+    posts = []
 
-class FakeCh:
-    def __init__(self, n, uniq):
-        self.n, self.uniq, self.q = n, uniq, []
+    class _H:
+        hosts = ["h1"]
 
-    def query(self, sql, timeout_s=600, **k):
-        self.q.append(sql)
-        return {"rows": [[self.n, self.uniq]]}
+        def __init__(self, env):
+            pass
 
+        def size_pool(self, n):
+            pass
 
-@pytest.mark.parametrize("n,uniq,outcome", [(0, 0, "not applied"), (10, 10, "applied")])
-def test_resolve_insert(tmp_path, n, uniq, outcome):
-    f = _parquet(tmp_path, 50, 59)
-    assert ch_insert.file_row_range(f) == (50, 59)
-    h = FakeCh(n, uniq)
-    r = ch_insert.resolve_insert(h, "db", "logs", f, 10, settle_s=0, poll_s=0, sleep=lambda s: None)
-    assert r["outcome"] == outcome and "RowId >= 50 AND RowId <= 59" in h.q[0] and "db.otel_logs " in h.q[0]
+        def post(self, sql, params=None, host=None, data=None, timeout_s=None):
+            posts.append(sql)
+            return (502, b"Bad Gateway", {}, 0, 0, None) if len(posts) == 1 else (200, b"", {}, 0, 0, None)
 
-
-@pytest.mark.parametrize("n,uniq", [(5, 5), (20, 10)])
-def test_resolve_insert_partial_or_duplicate_fails(tmp_path, n, uniq):
-    f = _parquet(tmp_path, 50, 59)
-    with pytest.raises(ch_insert.AmbiguousInsertError):
-        ch_insert.resolve_insert(FakeCh(n, uniq), "db", "spans", f, 10, settle_s=0, poll_s=0, sleep=lambda s: None)
+    import obench.backends.chhttp as chhttp
+    monkeypatch.setattr(chhttp, "ChHttp", _H)
+    (tmp_path / "o").mkdir()
+    res = multi._ch_worker({"ch": {}}, files, 1, str(tmp_path / "o"), None, 0, "cs")
+    assert len(posts) == 1 and posts[0].startswith("INSERT INTO obench_")
+    assert sum(1 for r in res if "aborted" in str(r.get("error", ""))) == 2
 
 
 # ------------------------------------------------------------------ dscopy relay between accounts

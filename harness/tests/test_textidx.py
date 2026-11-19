@@ -114,9 +114,9 @@ def test_g19_on_a_scaling_unit_runs_after_its_own_load(tmp_path, monkeypatch):
     from obench.select import Selection
     calls, orig = [], textidx.require
 
-    def spy(env, plan, cat, step, round_no, ad, suffix=None, tier=None):
+    def spy(env, plan, cat, step, round_no, ad, suffix=None, tier=None, **kw):
         calls.append((step.key, suffix, tier))
-        return orig(env, plan, cat, step, round_no, ad, suffix=suffix, tier=tier)
+        return orig(env, plan, cat, step, round_no, ad, suffix=suffix, tier=tier, **kw)
     monkeypatch.setattr(textidx, "require", spy)
     runs = str(tmp_path)
     cat = catalog.load()

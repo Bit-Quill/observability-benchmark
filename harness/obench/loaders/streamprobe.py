@@ -20,7 +20,7 @@ from ..env import load_env, names
 def scratch(env: dict) -> dict:
     nm = names(env)
     e = dict(env)
-    e["targets"] = {"os_logs": nm["os_logs"] + "-sp", "os_spans": nm["os_spans"], "os_qlogs": nm["os_qlogs"],
+    e["targets"] = {"os_logs": nm["os_logs"] + "-sp", "os_spans": nm["os_spans"],
                     "clickhouse_database": nm["ch_database"] + "_sp"}
     return e
 
@@ -33,7 +33,7 @@ def run(env: dict, system: str, rate: float, seconds: float, tier: str = "S", ou
     e = scratch(env)
     if not e.get("stream_source_files"):
         e["stream_source_files"] = files_for(dataset(e, tier), "logs")[:4]
-    loader = OsLoader() if system == "os" else ChLoader()
+    loader = OsLoader() if system == "os" else ChLoader(system)
     (loader.ensure_index(e, "logs", recreate=True) if system == "os" else loader.ensure_schema(e, "logs"))
     st = Stream(e, system)
     t0 = time.time()
@@ -59,7 +59,7 @@ def run(env: dict, system: str, rate: float, seconds: float, tier: str = "S", ou
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="obench.loaders.streamprobe")
     ap.add_argument("--env", required=True)
-    ap.add_argument("--system", choices=("os", "ch"), required=True)
+    ap.add_argument("--system", choices=("os", "ch", "cs"), required=True)
     ap.add_argument("--rows-per-s", type=float, required=True)
     ap.add_argument("--seconds", type=float, default=90)
     ap.add_argument("--tier", default="S")

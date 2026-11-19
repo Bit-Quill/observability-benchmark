@@ -2,8 +2,8 @@
 """Multi-client, multi-target bulk load: the TC-ING-01 load at a frozen loader setting and each step of the loader
 sweep (obench.sweep).
 
-All targets of a system load at the same time: the files of every target are interleaved (logs, spans, qlogs, logs,
-...) and dealt round robin to the clients, and each client runs `conc / clients` loaders over its share. OS-OPT: one
+All targets of a system load at the same time: the files of every target are interleaved (logs, spans, logs, ...)
+and dealt round robin to the clients, and each client runs `conc / clients` loaders over its share. OS-OPT: one
 loader process per file at a time, `_bulk` requests up to `bulk_mb` MB, so `conc` is the number of bulk requests in
 flight. ClickHouse: one `INSERT ... FORMAT Parquet` per file, so `conc` is the number of inserts in flight; inserts
 are spread over the nodes. The other client is driven over SSH with the run's intra key (as obench.remote); both
@@ -14,7 +14,7 @@ Every client writes per-request records (`bulks-*.jsonl` / `inserts.jsonl`) and 
 rows/s and MB/s (aggregate and per target) over a steady window, request latency percentiles, 429s, item errors and
 client CPU.
 
-    python -m obench.loaders.multi worker --env ENV --system os|ch --jobs JOBS.json --conc N --out DIR
+    python -m obench.loaders.multi worker --env ENV --system os|ch|cs --jobs JOBS.json --conc N --out DIR
                                           [--deadline EPOCH] [--bulk-mb 10] [--host-offset K]
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ import threading
 import time
 from pathlib import Path
 
-SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
+SIGNAL = {"logs": "logs", "spans": "spans"}
 WORKER_PY = "/opt/obench/venv/bin/python"
 LIVE_COPY_S = 20.0
 
@@ -91,6 +91,11 @@ def load_prebuilt_manifest(env, pb: dict) -> dict:
     if pb.get("sha256") and hashlib.sha256(body).hexdigest() != pb["sha256"]:
         raise RuntimeError("pre-built manifest sha256 differs from the pinned value")
     man = json.loads(body)
+    from .prebuilt import code_hash
+    if man.get("code") != code_hash():
+        # the bodies are what osdocs.docs wrote when they were built: other document code, other documents
+        raise RuntimeError("the pre-built bodies were built by other document code (code %s, current %s): build them "
+                           "again for this tree" % (str(man.get("code"))[:12], code_hash()[:12]))
     return {(f["target"], f["source"]): f for f in man["files"]}
 
 
@@ -108,12 +113,9 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
         o_ = dict(opts)
         if entries is not None:
             rel = os.path.relpath(j[1], prebuilt["root"])
-            # D-100: qlogs_tpl takes the same pre-built documents as qlogs (same shape, other index settings)
-            ent = entries.get((j[0], rel)) or (entries[("qlogs", rel)] if j[0] == "qlogs_tpl" else entries[(j[0], rel)])
+            ent = entries[(j[0], rel)]
             o_["prebuilt"] = {"entry": ent, "bucket": prebuilt["bucket"], "prefix": prebuilt["prefix"]}
-        work.append((j[1], "qlogs" if j[0] in ("qlogs", "qlogs_tpl") else TARGETS[j[0]][1], nm[TARGETS[j[0]][0]],
-                     o.endpoint,
-                     env["region"], o_))
+        work.append((j[1], TARGETS[j[0]][1], nm[TARGETS[j[0]][0]], o.endpoint, env["region"], o_))
     # ProcessPoolExecutor, not multiprocessing.Pool: a loader process that dies (e.g. killed for memory) breaks the
     # executor and is reported, where Pool silently loses the task and waits for it forever
     from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -135,17 +137,16 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
     return res
 
 
-def _ch_worker(env, jobs, conc, out, deadline, host_offset):
+def _ch_worker(env, jobs, conc, out, deadline, host_offset, system="ch"):
     from concurrent.futures import ThreadPoolExecutor
 
     import pyarrow.parquet as pq
 
     from ..backends.chhttp import ChHttp
-    from ..env import names
-    from .ch_insert import AmbiguousInsertError, insert_settings, insert_sql, resolve_insert
+    from .ch_insert import database, insert_settings, insert_sql
     h = ChHttp(env)
     h.size_pool(max(1, conc))               # one pooled connection per insert thread and node
-    db = names(env)["ch_database"]
+    db = database(env, system)
     lock = threading.Lock()
     abort = threading.Event()
     ins = insert_settings(env)
@@ -160,27 +161,18 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
             return {"file": os.path.basename(f), "target": t, "error": "load aborted: an insert of this client could "
                     "not be resolved exactly"}
         host = h.hosts[(k + host_offset) % len(h.hosts)]
-        sql = insert_sql(db, t, pq.ParquetFile(f).schema_arrow.names)
+        sql = insert_sql(db, t, pq.ParquetFile(f).schema_arrow.names, system)
         amb = []
-        for _attempt in range(3):
-            t0 = time.time()
-            with open(f, "rb") as fh:
-                st, c, hdr, _, _, err = h.post(sql, params=ins, host=host, data=fh, timeout_s=3600)
-            t1 = time.time()
-            if not err and st == 200:
-                break
-            # a failed insert may still have written rows on some shards: check before re-sending (D-69)
-            try:
-                r = resolve_insert(h, db, t, f, int(manifest_rows or 0))
-            except AmbiguousInsertError as e:
-                abort.set()
-                return {"file": os.path.basename(f), "target": t, "status": st, "error": "unresolved: %s" % e}
-            r.update(status=st, error=str(err or c[:300].decode("utf-8", "replace"))[:300],
-                     latency_s=round(t1 - t0, 3))
-            amb.append(r)
-            if r["outcome"] == "applied":
-                st, err = 200, None
-                break
+        t0 = time.time()
+        with open(f, "rb") as fh:
+            st, c, hdr, _, _, err = h.post(sql, params=ins, host=host, data=fh, timeout_s=3600)
+        t1 = time.time()
+        if err or st != 200:
+            # a failed insert may have written rows on some shards, and the tables have no row id to read that back:
+            # the client stops sending, and the row check (G-03) shows what is missing
+            abort.set()
+            amb.append({"status": st, "error": str(err or c[:300].decode("utf-8", "replace"))[:300],
+                        "latency_s": round(t1 - t0, 3), "outcome": "unresolved"})
         summ = {}
         try:
             summ = json.loads((hdr or {}).get("X-ClickHouse-Summary") or "{}")
@@ -205,25 +197,18 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset):
     return res
 
 
-def _ch_ndjson_worker(env, jobs, conc, out, deadline, host_offset, spec, bulk_mb):
-    """TC-ING-02 (D-119): `conc` loader processes, each one source file at a time, one insert per OS-OPT `_bulk`
-    body (loaders.ch_ndjson), so `conc` is the number of inserts in flight, as `conc` bulks are on OS-OPT."""
+def _ch_ndjson_worker(env, jobs, conc, out, deadline, host_offset, spec, bulk_mb, system="ch"):
+    """TC-ING-02 (D-119, D-143): `conc` loader processes, each one source file at a time, one insert per OS-OPT
+    `_bulk` body of that file (loaders.ch_ndjson), so `conc` is the number of inserts in flight, as `conc` bulks are
+    on OS-OPT."""
     from concurrent.futures import ProcessPoolExecutor, as_completed
     from concurrent.futures.process import BrokenProcessPool
     from multiprocessing import get_context
 
     from .ch_ndjson import ndjson_file
-    pb = spec.get("prebuilt")
-    entries = load_prebuilt_manifest(env, pb) if pb else None
-    work = []
-    for k, j in enumerate(jobs):
-        w = {"env": env, "target": j[0], "file": j[1], "database": spec["database"], "k": k,
+    work = [{"env": env, "target": j[0], "file": j[1], "database": spec["database"], "system": system, "k": k,
              "host_offset": host_offset, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024), "out": out,
-             "deadline": deadline, "prebuilt": None}
-        if entries is not None:
-            ent = entries[(j[0], os.path.relpath(j[1], pb["root"]))]
-            w["prebuilt"] = {"entry": ent, "bucket": pb["bucket"], "prefix": pb["prefix"]}
-        work.append(w)
+             "deadline": deadline} for k, j in enumerate(jobs)]
     res = []
     ex = ProcessPoolExecutor(max_workers=max(1, min(conc, len(work) or 1)), mp_context=get_context("spawn"))
     futs = [ex.submit(ndjson_file, w) for w in work]
@@ -237,7 +222,7 @@ def _ch_ndjson_worker(env, jobs, conc, out, deadline, host_offset, spec, bulk_mb
             except Exception as e:  # noqa: BLE001
                 r = {"error": "%s: %s" % (type(e).__name__, e)}
             res.append(r)
-            if r.get("error", "").startswith("unresolved"):
+            if r.get("error"):           # a failed insert stops the load (no row id to resolve it)
                 for x in futs:
                     x.cancel()
     finally:
@@ -263,9 +248,9 @@ def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, ho
     if system == "os":
         res = _os_worker(env, jobs, conc, out, deadline, bulk_mb, spec.get("prebuilt"))
     elif spec.get("ch_format") == "ndjson":
-        res = _ch_ndjson_worker(env, jobs, conc, out, deadline, host_offset, spec, bulk_mb)
+        res = _ch_ndjson_worker(env, jobs, conc, out, deadline, host_offset, spec, bulk_mb, system)
     else:
-        res = _ch_worker(env, jobs, conc, out, deadline, host_offset)
+        res = _ch_worker(env, jobs, conc, out, deadline, host_offset, system)
     stop.set()
     failed = [r for r in res if isinstance(r, dict) and r.get("error")]
     summ = {"system": system, "conc": conc, "files": len(jobs), "t0": t0, "t1": time.time(), "per_file": res,
@@ -327,7 +312,7 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
         rows_of: dict | None = None, prebuilt: dict | None = None, extra: dict | None = None) -> dict:
     """Load the files of every target at once from every client. Returns the worker results of all clients.
     `rows_of` ({file: rows} from the manifest) gives a ClickHouse insert its row count. `extra` is merged into
-    each client's jobs.json (TC-ING-02: `ch_format: ndjson`, `database`)."""
+    each client's jobs.json."""
     from ..remote import _rsync, local_client
     names_ = clients or client_names(env) or [None]
     me = local_client(env)
@@ -479,7 +464,7 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     w = sub.add_parser("worker")
     w.add_argument("--env", required=True)
-    w.add_argument("--system", choices=("os", "ch"), required=True)
+    w.add_argument("--system", choices=("os", "ch", "cs"), required=True)
     w.add_argument("--jobs", required=True)
     w.add_argument("--conc", type=int, required=True)
     w.add_argument("--out", required=True)

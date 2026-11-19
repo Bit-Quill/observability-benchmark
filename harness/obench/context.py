@@ -20,13 +20,13 @@ def targets_for(env: dict, round_no: int, suffix: str | None = None, run_id: str
     rt = env.get("round_targets") or {}
     key = suffix or str(round_no)
     if key in rt:
-        out = dict(rt[key])
-        if "os_qlogs" in out:     # D-100: older env files name no template-layout index
-            out.setdefault("os_qlogs_tpl", out["os_qlogs"].replace("obench-qlogs-", "obench-qlogs-tpl-", 1))
-        return out
-    tag = "%s-r%d%s" % (_short(run_id or env.get("run_id")), round_no, ("-" + suffix) if suffix else "")
-    return {"os_logs": "obench-logs-" + tag, "os_spans": "obench-spans-" + tag, "os_qlogs": "obench-qlogs-" + tag,
-            "os_qlogs_tpl": "obench-qlogs-tpl-" + tag, "clickhouse_database": "obench_" + tag.replace("-", "_")}
+        out = {k: v for k, v in rt[key].items() if k not in ("os_qlogs", "os_qlogs_tpl")}
+    else:
+        tag = "%s-r%d%s" % (_short(run_id or env.get("run_id")), round_no, ("-" + suffix) if suffix else "")
+        out = {"os_logs": "obench-logs-" + tag, "os_spans": "obench-spans-" + tag,
+               "clickhouse_database": "obench_" + tag.replace("-", "_")}
+    out["clickstack_database"] = out["clickhouse_database"] + "_cs"
+    return out
 
 
 def dataset(env: dict, tier: str) -> dict:

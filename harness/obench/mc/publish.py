@@ -108,9 +108,27 @@ def _in_hash(txt: str, m) -> bool:
     return j - i >= 16 and j - i > m.end() - m.start()
 
 
+CLOUD_ACCOUNT_KEY = DENY[0]
+_QUOTE = re.compile(r"^\\*(?:&quot;|&#x27;|[\"'`])")    # a closing quote, also JSON-escaped inside a string
+
+
+def _field_name(txt: str, m) -> bool:
+    """The key as a schema name where the text shows the schema, not a value (D-142): the OS-OPT logs mapping's field
+    `resource.attributes.cloud.account.id` or the ClickHouse map access `ResourceAttributes['cloud.account.id']`,
+    followed by a tag (a table cell or code element), `: {` (a mapping) or `]` (the map access). A key followed by a
+    value is still denied, and the 12-digit rule still denies any account id itself."""
+    before = txt[max(0, m.start() - 30):m.start()]
+    if not (before.endswith("resource.attributes.") or re.search(r"ResourceAttributes\[(?:&#x27;|')$", before)):
+        return False
+    after = _QUOTE.sub("", txt[m.end():m.end() + 24])
+    return after.startswith(("<", "]")) or re.match(r"\s*:\s*\{", after) is not None
+
+
 def _kept(d, txt: str, m, keep: set) -> bool:
     if d is IPV4:
         return m.group(0) in keep
+    if d is CLOUD_ACCOUNT_KEY:
+        return _field_name(txt, m)
     return d is ACCOUNT_ID and _in_hash(txt, m)
 
 
@@ -1753,9 +1771,10 @@ class Publisher:
             m = json.loads(s3.get_object(Bucket=env.get("data_bucket") or env["bucket"],
                                          Key=pfx.rstrip("/") + "/manifest.json")["Body"].read())
             r = m.get("rows") or {}
-            # OpenSearch loads logs twice (the logs and qlogs layouts) and spans; ClickHouse logs and spans
-            tot = {"os": 2 * int(r.get("logs", 0)) + int(r.get("spans", 0)),
-                   "ch": int(r.get("logs", 0)) + int(r.get("spans", 0))}
+            # every system loads the logs and the spans once (OS-OPT, and each ClickHouse schema)
+            tot = {"os": int(r.get("logs", 0)) + int(r.get("spans", 0)),
+                   "ch": int(r.get("logs", 0)) + int(r.get("spans", 0)),
+                   "cs": int(r.get("logs", 0)) + int(r.get("spans", 0))}
         self._totals[run] = tot
         return tot
 

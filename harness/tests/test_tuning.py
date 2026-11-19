@@ -93,10 +93,8 @@ def test_os_candidate_settings_applied():
     c = cands()
     sl = tuning.slot(c, [x["id"] for x in c["systems"]["os"]].index("os-sort"))
     b = os_bulk.index_body(_env({"os": sl["os"]}), "logs")
-    assert b["settings"]["index.sort.field"] == ["service_name", "severity_number", "timestamp"]
-    assert b["settings"]["index.number_of_shards"] == 3
-    q = os_bulk.index_body(_env({"os": sl["os"]}), "qlogs")
-    assert "index.sort.field" not in q["settings"]
+    assert b["settings"]["index.sort.field"] == ["resource.attributes.service.name", "severity.number", "@timestamp"]
+    assert b["settings"]["index.number_of_shards"] == 6
     load = tuning.slot(c, [x["id"] for x in c["systems"]["os"]].index("os-refresh-off"))["os"]
     e = _env({"os": load})
     assert os_bulk.index_body(e, "spans")["settings"]["index.refresh_interval"] == "-1"
@@ -119,14 +117,14 @@ def test_ch_candidate_ddl_applied():
     order = tuning.slot(c, ids.index("ch-order"))["ch"]
     sql = ch_insert.local_ddl("d", "logs", _env({"ch": order}))
     assert "ORDER BY (ServiceName, SeverityNumber, toDateTime(Timestamp), Timestamp)" in sql
-    assert sql.count("ORDER BY") == 1 and "d.otel_logs_local" in sql
+    assert sql.count("ORDER BY") == 1 and "`d`.`otel_logs_local`" in sql
     add = {"ddl": {"spans": {"add_indexes": ["INDEX idx_http_route HttpRoute TYPE set(100) GRANULARITY 1"]}}}
     sp = ch_insert.local_ddl("d", "spans", _env({"ch": add}))
     assert "INDEX idx_duration Duration TYPE minmax GRANULARITY 1,\n    INDEX idx_http_route HttpRoute" in sp
     assert "INDEX idx_http_route HttpRoute TYPE set(100) GRANULARITY 1\n)\nENGINE" in sp
     ts = tuning.ch_apply_ddl(ch_insert.local_ddl("d", "logs"), {"tuning": {"ch": {"ddl": {"logs": {
         "table_settings": {"min_bytes_for_wide_part": 0}}}}}}, "logs")
-    assert "SETTINGS index_granularity = 8192, min_bytes_for_wide_part = 0" in ts
+    assert "SETTINGS index_granularity = 8192, ttl_only_drop_parts = 1, min_bytes_for_wide_part = 0" in ts
     ins = tuning.slot(c, ids.index("ch-insert-blocks"))["ch"]
     st = ch_insert.insert_settings(_env({"ch": ins}))
     assert st["async_insert"] == 0 and st["min_insert_block_size_bytes"] == 1073741824
@@ -256,7 +254,7 @@ def test_tune_job_runs_trials_and_freezes_selection(eng, tmp_path):  # noqa: F81
         eng.step(t)
         if k == 0:                                # slot 0 finished, slot 1 started
             upd = [x for x in eng.ssh_log if "env-run.json" in x and "tuning" in x][-1]
-            assert '"ch": {}' in upd and "severity_number" in upd            # refused CH slot runs the baseline
+            assert '"ch": {}' in upd and "severity.number" in upd            # refused CH slot runs the baseline
     assert js["phase"] == "archiving"
     sel = eng.state["tuned"]["tune"]
     assert sel["systems"]["os"]["layout"] == c["systems"]["os"][1]["id"]
@@ -274,7 +272,7 @@ def test_tune_job_runs_trials_and_freezes_selection(eng, tmp_path):  # noqa: F81
         eng.step(j)
     assert eng.state["jobs"]["t1-r1"]["phase"] == "running"
     upd = [x for x in eng.ssh_log if "env-run.json" in x and "tuning" in x][-1]
-    assert "severity_number" in upd
+    assert "severity.number" in upd
     rec = eng.state["jobs"]["t1-r1"]["record"]
     assert rec["tuning_selection"]["from"] == "tune" and rec["tuning"]["os"]
 

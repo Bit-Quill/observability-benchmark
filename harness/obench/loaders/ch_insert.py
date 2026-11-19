@@ -1,123 +1,139 @@
 # SPDX-License-Identifier: Apache-2.0
-"""ClickHouse loader: canonical Parquet file -> `INSERT ... SELECT ... FROM input(...) FORMAT Parquet` over HTTPS
-into the Distributed table (foreground distributed insert, synchronous insert), files in manifest order, a few files
-in parallel spread over the nodes. DDL runs on every node: `<db>.<table>_local` MergeTree tables from
-schemas/clickhouse/*.sql plus `<db>.<table>` Distributed over the cluster, sharded by if(TraceId = '', cityHash64(RowId), cityHash64(TraceId)) (D-16).
+"""ClickHouse loader for both ClickHouse schemas (obench.chschema): canonical Parquet file -> `INSERT ... SELECT ...
+FROM input(...) FORMAT Parquet` over HTTPS into the schema's Distributed table (foreground distributed insert,
+synchronous insert), files in manifest order, a few files in parallel spread over the nodes. DDL runs on every node:
+the schema's `<table>_local` MergeTree tables plus the Distributed tables over the cluster, sharded on
+chschema.SHARD_KEY. Every node must run in UTC (the tables' DateTime64(9) columns have no zone).
+
+Field placement (the same for the exporter and the ClickStack tables; PLACEMENT lists it column by column):
+  * the OTel fields go to the columns of the same meaning; Duration as UInt64; the span events into
+    Events.Timestamp / Events.Name / Events.Attributes;
+  * the generator's logtype, http_status, session id and user id go into LogAttributes['logtype'],
+    ['http_status'], ['session.id'], ['user.id'], each only when not empty;
+  * the span's session id goes into SpanAttributes['obench.session_id'] (the captured span maps already use
+    session.id for other values), when not empty; the HTTP route into SpanAttributes['http.route'] where the map
+    lacks that key;
+  * the service version, host, pod, namespace and region the generator also writes as columns are not stored
+    again: they are in ResourceAttributes already (the materialized columns of both schemas copy some of them);
+  * not stored: observed time (neither schema has a column for it), Links (the data has none).
+A failed insert may have written rows on some shards; the tables have no row id to read that back, so the load
+stops at once (AmbiguousInsertError) and the row check (G-03) would show the difference.
 """
 from __future__ import annotations
 
 import json
-import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .. import chschema
 from ..backends.chhttp import ChHttp
-from ..env import REPO, names
+from ..env import names
 
-SCHEMA_DIR = REPO / "schemas" / "clickhouse"
 INSERT_SETTINGS = {"async_insert": 0, "distributed_foreground_insert": 1}
-TABLES = {"logs": ("otel_logs", "otel_logs.sql"), "spans": ("otel_spans", "otel_spans.sql")}
+UTC_NAMES = ("UTC", "Etc/UTC", "Etc/Universal", "Universal", "Etc/Zulu", "Zulu")
+MAP_IN = "Map(String, String)"
+EVENTS_IN = "Array(Tuple(time DateTime64(9, 'UTC'), name String, attributes Map(String, String)))"
 
-LOGS_COLS = [("RowId", "row_id", "UInt64"), ("Timestamp", "timestamp", "DateTime64(9, 'UTC')"),
-             ("ObservedTimestamp", "observed_timestamp", "DateTime64(9, 'UTC')"), ("TraceId", "trace_id", "String"),
-             ("SpanId", "span_id", "String"), ("TraceFlags", "trace_flags", "UInt8"),
-             ("SeverityText", "severity_text", "String"), ("SeverityNumber", "severity_number", "UInt8"),
-             ("ServiceName", "service_name", "String"), ("ServiceVersion", "service_version", "String"),
-             ("HostName", "host_name", "String"), ("K8sNamespaceName", "k8s_namespace_name", "String"),
-             ("K8sPodName", "k8s_pod_name", "String"), ("SessionId", "session_id", "String"),
-             ("UserId", "user_id", "String"), ("Body", "body", "String"), ("ScopeName", "scope_name", "String"),
-             ("ScopeVersion", "scope_version", "String"),
-             ("ResourceAttributes", "resource_attributes", "Map(String, String)"),
-             ("LogAttributes", "log_attributes", "Map(String, String)")]
-LOGS_OPTIONAL = [("ClusterRegion", "cluster_region", "String"), ("LogType", "logtype", "String"),
-                 ("HttpStatus", "http_status", "String")]
-SPANS_COLS = [("RowId", "row_id", "UInt64"), ("Timestamp", "timestamp", "DateTime64(9, 'UTC')"),
-              ("TraceId", "trace_id", "String"), ("SpanId", "span_id", "String"),
-              ("ParentSpanId", "parent_span_id", "String"), ("TraceState", "trace_state", "String"),
-              ("SpanName", "span_name", "String"), ("SpanKind", "span_kind", "String"),
-              ("ServiceName", "service_name", "String"), ("ServiceVersion", "service_version", "String"),
-              ("HostName", "host_name", "String"), ("K8sPodName", "k8s_pod_name", "String"),
-              ("SessionId", "session_id", "String"), ("UserId", "user_id", "String"),
-              ("Duration", "duration_ns", "Int64"), ("StatusCode", "status_code", "String"),
-              ("StatusMessage", "status_message", "String"), ("HttpRoute", "http_route", "Nullable(String)"),
-              ("HttpStatusCode", "http_status_code", "Nullable(Int32)"), ("ScopeName", "scope_name", "String"),
-              ("ScopeVersion", "scope_version", "String"),
-              ("ResourceAttributes", "resource_attributes", "Map(String, String)"),
-              ("SpanAttributes", "span_attributes", "Map(String, String)"),
-              ("Events", "events", "Array(Tuple(time DateTime64(9, 'UTC'), name String, attributes Map(String, String)))")]
+# canonical Parquet column -> the type input() reads it as; optional columns (older generator versions) read as ''
+LOGS_INPUT = [("timestamp", "DateTime64(9, 'UTC')"), ("trace_id", "String"), ("span_id", "String"),
+              ("trace_flags", "UInt8"), ("severity_text", "String"), ("severity_number", "UInt8"),
+              ("service_name", "String"), ("session_id", "String"), ("user_id", "String"), ("body", "String"),
+              ("scope_name", "String"), ("scope_version", "String"), ("resource_attributes", MAP_IN),
+              ("log_attributes", MAP_IN)]
+LOGS_OPTIONAL = [("logtype", "String"), ("http_status", "String")]
+SPANS_INPUT = [("timestamp", "DateTime64(9, 'UTC')"), ("trace_id", "String"), ("span_id", "String"),
+               ("parent_span_id", "String"), ("trace_state", "String"), ("span_name", "String"),
+               ("span_kind", "String"), ("service_name", "String"), ("session_id", "String"),
+               ("duration_ns", "Int64"), ("status_code", "String"), ("status_message", "String"),
+               ("http_route", "Nullable(String)"), ("scope_name", "String"), ("scope_version", "String"),
+               ("resource_attributes", MAP_IN), ("span_attributes", MAP_IN), ("events", EVENTS_IN)]
+
+from .placement import DROP_LOG_KEYS                    # noqa: E402  dropped on every system (D-142)
+LOG_ATTRS = ("mapUpdate(mapFilter((k, v) -> k NOT IN (%s), log_attributes), mapFilter((k, v) -> v != '', "
+             "map('logtype', {logtype}, 'http_status', {http_status}, 'session.id', session_id, 'user.id', user_id)))"
+             % ", ".join("'%s'" % k for k in DROP_LOG_KEYS))
+SPAN_ATTRS = ("mapUpdate(if(ifNull(http_route, '') != '' AND NOT mapContains(span_attributes, 'http.route'), "
+              "mapUpdate(span_attributes, map('http.route', assumeNotNull(http_route))), span_attributes), "
+              "mapFilter((k, v) -> v != '', map('obench.session_id', session_id)))")
+# (table column, expression over the input columns, placement in words)
+PLACEMENT = {
+    "logs": [("Timestamp", "timestamp", "timestamp"), ("TraceId", "trace_id", "trace_id"),
+             ("SpanId", "span_id", "span_id"), ("TraceFlags", "trace_flags", "trace_flags"),
+             ("SeverityText", "severity_text", "severity_text"), ("SeverityNumber", "severity_number", "severity_number"),
+             ("ServiceName", "service_name", "service_name"), ("Body", "body", "body"),
+             ("ResourceAttributes", "resource_attributes", "resource_attributes"),
+             ("ScopeName", "scope_name", "scope_name"), ("ScopeVersion", "scope_version", "scope_version"),
+             ("LogAttributes", LOG_ATTRS, "log_attributes without the key context, plus logtype, http_status, "
+                                          "session_id -> 'session.id' and user_id -> 'user.id' when not empty")],
+    "spans": [("Timestamp", "timestamp", "timestamp"), ("TraceId", "trace_id", "trace_id"),
+              ("SpanId", "span_id", "span_id"), ("ParentSpanId", "parent_span_id", "parent_span_id"),
+              ("TraceState", "trace_state", "trace_state"), ("SpanName", "span_name", "span_name"),
+              ("SpanKind", "span_kind", "span_kind"), ("ServiceName", "service_name", "service_name"),
+              ("ResourceAttributes", "resource_attributes", "resource_attributes"),
+              ("ScopeName", "scope_name", "scope_name"), ("ScopeVersion", "scope_version", "scope_version"),
+              ("SpanAttributes", SPAN_ATTRS, "span_attributes, plus http_route -> 'http.route' where the map lacks "
+                                             "it and session_id -> 'obench.session_id' when not empty"),
+              ("Duration", "toUInt64(duration_ns)", "duration_ns"), ("StatusCode", "status_code", "status_code"),
+              ("StatusMessage", "status_message", "status_message"),
+              ("`Events.Timestamp`", "arrayMap(e -> tupleElement(e, 'time'), events)", "events[].time"),
+              ("`Events.Name`", "arrayMap(e -> tupleElement(e, 'name'), events)", "events[].name"),
+              ("`Events.Attributes`", "arrayMap(e -> tupleElement(e, 'attributes'), events)", "events[].attributes")],
+}
+NOT_STORED = {"logs": {"row_id": "no row id in the target schemas", "observed_timestamp": "no column in either schema",
+                       "service_version": "ResourceAttributes['service.version'] holds it",
+                       "host_name": "ResourceAttributes['host.name'] holds it",
+                       "k8s_namespace_name": "ResourceAttributes['k8s.namespace.name'] holds it",
+                       "k8s_pod_name": "ResourceAttributes['k8s.pod.name'] holds it",
+                       "cluster_region": "ResourceAttributes['cloud.region'] holds it"},
+              "spans": {"row_id": "no row id in the target schemas",
+                        "service_version": "ResourceAttributes['service.version'] holds it",
+                        "host_name": "ResourceAttributes['host.name'] holds it",
+                        "k8s_pod_name": "ResourceAttributes['k8s.pod.name'] holds it",
+                        "user_id": "not placed (no query reads the span's user id)",
+                        "http_status_code": "SpanAttributes holds the status code the generator read it from"}}
 
 
-def local_ddl(db: str, target: str, env: dict | None = None) -> str:
-    table, f = TABLES[target]
-    sql = (SCHEMA_DIR / f).read_text()
-    sql = re.sub(rf"\bobench\.{table}\b", f"{db}.{table}_local", sql)
-    if env and (env.get("tuning") or {}).get("ch"):
+def loader_columns() -> dict:
+    """{signal: [(canonical column, table column it is placed in or None, input type)]}: each canonical column read
+    from the Parquet file and the first column of PLACEMENT whose expression uses it."""
+    import re
+    out = {}
+    for sig, inp in (("logs", LOGS_INPUT + LOGS_OPTIONAL), ("spans", SPANS_INPUT)):
+        rows = []
+        for name, typ in inp:
+            col = next((c for c, e, _ in PLACEMENT[sig]
+                        if re.search(r"(?<![\w'])%s\b" % name, e.replace("{%s}" % name, name))), None)
+            col = col.strip("`") if col else None
+            if col and "." in col:          # a Nested group (Events.Timestamp, ...): the group's name
+                col = col.split(".", 1)[0]
+            rows.append((name, col, typ))
+        out[sig] = rows
+    return out
+
+
+def table(system: str, target: str) -> str:
+    return chschema.table(system, target)
+
+
+def database(env: dict, system: str) -> str:
+    return chschema.database(names(env), system)
+
+
+def local_ddl(db: str, target: str, env: dict | None = None, system: str = "ch") -> str:
+    sql = chschema.local_ddl(system, db, target)
+    if system == "ch" and env and (env.get("tuning") or {}).get("ch"):
         from ..tuning import ch_apply_ddl
         sql = ch_apply_ddl(sql, env, target)                       # T1 only: env `tuning`
-    return sql.strip().rstrip(";")
+    return sql
+
+
+def dist_ddl(db: str, target: str, cluster: str, system: str = "ch") -> str:
+    return chschema.dist_ddl(system, db, target, cluster)
 
 
 class AmbiguousInsertError(RuntimeError):
-    """A failed insert whose rows could not be made exactly-once (rows partly present, or no stable reading)."""
-
-
-def file_row_range(path: str) -> tuple:
-    """(first, last) row_id of a canonical Parquet file, from its column statistics (no data read)."""
-    import pyarrow.parquet as pq
-    md = pq.ParquetFile(path).metadata
-    col = md.schema.to_arrow_schema().get_field_index("row_id")
-    lo, hi = None, None
-    for g in range(md.num_row_groups):
-        s = md.row_group(g).column(col).statistics
-        if s is None or not s.has_min_max:
-            t = pq.read_table(path, columns=["row_id"]).column(0)
-            import pyarrow.compute as pc
-            mm = pc.min_max(t)
-            return int(mm["min"].as_py()), int(mm["max"].as_py())
-        lo = s.min if lo is None else min(lo, s.min)
-        hi = s.max if hi is None else max(hi, s.max)
-    return int(lo), int(hi)
-
-
-def resolve_insert(h, db: str, target: str, path: str, rows: int, *, settle_s: float = 60.0, poll_s: float = 30.0,
-                   max_s: float = 900.0, sleep=time.sleep, clock=time.monotonic) -> dict:
-    """After a failed insert of one file: count its rows (by RowId) in the Distributed table until two readings
-    `poll_s` apart agree and `settle_s` has passed. 0 rows: not applied (the caller sends it again); all rows once:
-    applied; anything else (some shards written, duplicates): AmbiguousInsertError, so the load fails at once (D-69)."""
-    lo, hi = file_row_range(path)
-    return resolve_range(h, db, target, lo, hi, rows, settle_s=settle_s, poll_s=poll_s, max_s=max_s, sleep=sleep,
-                         clock=clock)
-
-
-def resolve_range(h, db: str, target: str, lo: int, hi: int, rows: int, *, settle_s: float = 60.0,
-                  poll_s: float = 30.0, max_s: float = 900.0, sleep=time.sleep, clock=time.monotonic) -> dict:
-    """resolve_insert for the rows lo..hi (by RowId) of one failed insert, a file (Parquet) or a body (NDJSON)."""
-    t = TABLES[target][0]
-    q = f"SELECT count(), uniqExact(RowId) FROM {db}.{t} WHERE RowId >= {lo} AND RowId <= {hi}"
-    t0 = clock()
-    prev, reads = None, 0
-    while True:
-        sleep(poll_s)
-        r = h.query(q, timeout_s=600)
-        got = tuple(int(x) for x in r["rows"][0])
-        reads += 1
-        if prev is not None and got == prev and clock() - t0 >= settle_s:
-            break
-        if clock() - t0 > max_s:
-            raise AmbiguousInsertError("%s.%s: no stable count of rows %d..%d" % (db, t, lo, hi))
-        prev = got
-    n, uniq = got
-    rec = {"rows": [lo, hi], "expected": rows, "present": n, "distinct": uniq, "reads": reads,
-           "waited_s": round(clock() - t0, 1)}
-    if n == 0:
-        rec["outcome"] = "not applied"
-    elif n == uniq == rows:
-        rec["outcome"] = "applied"
-    else:
-        raise AmbiguousInsertError("%s.%s: %d rows (%d distinct) of %d present for rows %d..%d" % (
-            db, t, n, uniq, rows, lo, hi))
-    return rec
+    """A failed insert: the tables have no row id, so whether some shards took its rows cannot be read back."""
 
 
 def insert_settings(env: dict) -> dict:
@@ -125,50 +141,59 @@ def insert_settings(env: dict) -> dict:
     return {**INSERT_SETTINGS, **ch_insert_settings(env)}
 
 
-# D-16: shard by TraceId (keeps trace-local joins); a row without trace context (standalone logs, TraceId = '')
-# shards by RowId, so those rows spread over every shard instead of all hashing to cityHash64('') on one shard
-SHARD_KEY = "if(TraceId = '', cityHash64(RowId), cityHash64(TraceId))"
-
-
-def dist_ddl(db: str, target: str, cluster: str) -> str:
-    t = TABLES[target][0]
-    return (f"CREATE TABLE IF NOT EXISTS {db}.{t} AS {db}.{t}_local "
-            f"ENGINE = Distributed({cluster}, {db}, {t}_local, {SHARD_KEY})")
-
-
-def insert_sql(db: str, target: str, parquet_columns: list) -> str:
-    cols = list(LOGS_COLS if target == "logs" else SPANS_COLS)
+def insert_sql(db: str, target: str, parquet_columns: list, system: str = "ch", fmt: str = "Parquet") -> str:
+    """The INSERT of one Parquet file into a schema's Distributed table (PLACEMENT). fmt JSONEachRow: the same
+    statement over canonical rows sent as JSON (the ingest streams, TC-ING-02)."""
+    cols = list(LOGS_INPUT if target == "logs" else SPANS_INPUT)
+    fill = {}
     if target == "logs":
-        cols += [c for c in LOGS_OPTIONAL if c[1] in parquet_columns]
-    struct = ", ".join(f"{src} {typ}" for _, src, typ in cols).replace("'", "''")
-    return (f"INSERT INTO {db}.{TABLES[target][0]} ({', '.join(c for c, _, _ in cols)}) "
-            f"SELECT {', '.join(src for _, src, _ in cols)} FROM input('{struct}') FORMAT Parquet")
+        for c, typ in LOGS_OPTIONAL:
+            if c in parquet_columns:
+                cols.append((c, typ))
+                fill[c] = c
+            else:
+                fill[c] = "''"
+    struct = ", ".join(f"{c} {typ}" for c, typ in cols).replace("'", "''")
+    place = PLACEMENT[target]
+    exprs = [e.format(**fill) if "{" in e else e for _, e, _ in place]
+    return (f"INSERT INTO {db}.{table(system, target)} ({', '.join(c for c, _, _ in place)}) "
+            f"SELECT {', '.join(exprs)} FROM input('{struct}') FORMAT {fmt}")
 
 
-def identity_sql(db: str, target: str) -> str:
-    t = TABLES[target][0]
-    c = "sum(lengthUTF8(Body))" if target == "logs" else "sum(Duration % 1000003)"
-    return (f"SELECT count() AS n, sum(RowId % 1000003) AS s1, sum((RowId * 7919) % 1000003) AS s2, {c} AS s3 "
-            f"FROM {db}.{t}")
+def tz_check(h) -> dict:
+    """Every node's server and session time zone is UTC."""
+    rows = {}
+    for host in h.hosts:
+        r = h.query("SELECT serverTimezone(), timezone()", host=host)["rows"][0]
+        rows[host] = {"server": r[0], "session": r[1]}
+    ok = all(v["server"] in UTC_NAMES and v["session"] in UTC_NAMES for v in rows.values())
+    return {"ok": ok, "nodes": rows}
 
 
 class ChLoader:
-    system = "ch"
+    """system: `ch` (the exporter tables) or `cs` (the ClickStack tables), obench.chschema."""
+
+    def __init__(self, system: str = "ch"):
+        self.system = chschema.check_system(system)
 
     def ensure_schema(self, env: dict, target: str) -> dict:
         h = ChHttp(env)
-        db = names(env)["ch_database"]
+        db = database(env, self.system)
+        tz = tz_check(h)
+        if not tz["ok"]:
+            raise RuntimeError("a ClickHouse node is not in UTC (the DateTime64(9) columns have no zone): %s"
+                               % tz["nodes"])
         for host in h.hosts:
             h.command(f"CREATE DATABASE IF NOT EXISTS {db}", host=host)
-            h.command(local_ddl(db, target, env), host=host)
-            h.command(dist_ddl(db, target, env["ch"].get("cluster", "obench")), host=host)
-        return {"database": db, "target": target, "hosts": h.hosts}
+            h.command(local_ddl(db, target, env, self.system), host=host)
+            h.command(dist_ddl(db, target, env["ch"].get("cluster", "obench"), self.system), host=host)
+        return {"database": db, "target": target, "hosts": h.hosts, "system": self.system}
 
     def load(self, env: dict, dataset_manifest: dict, target: str, files: list, out_dir: str) -> dict:
         import pyarrow.parquet as pq
         self.ensure_schema(env, target)
         h = ChHttp(env)
-        db = names(env)["ch_database"]
+        db = database(env, self.system)
         procs = int(env.get("loader", {}).get("ch_procs", 3))
         h.size_pool(procs)                  # one pooled connection per insert thread and node
 
@@ -176,7 +201,7 @@ class ChLoader:
             i, f = i_f
             host = h.hosts[i % len(h.hosts)]
             cols = pq.ParquetFile(f).schema_arrow.names
-            sql = insert_sql(db, target, cols)
+            sql = insert_sql(db, target, cols, self.system)
             t0 = time.monotonic()
             with open(f, "rb") as fh:
                 st, c, hdr, _, _, err = h.post(sql, params=insert_settings(env), host=host, data=fh, timeout_s=1800)
@@ -188,26 +213,22 @@ class ChLoader:
         t0 = time.monotonic()
         with ThreadPoolExecutor(max_workers=procs) as ex:
             res = list(ex.map(one, list(enumerate(files))))
-        out = {"system": "ch", "target": target, "database": db, "files": len(files), "procs": procs,
+        out = {"system": self.system, "target": target, "database": db, "files": len(files), "procs": procs,
                "errors": sum(1 for r in res if "error" in r), "wall_s": round(time.monotonic() - t0, 3),
                "settings": insert_settings(env), "per_file": res}
         Path(out_dir).mkdir(parents=True, exist_ok=True)
-        Path(out_dir, f"load-ch-{target}.json").write_text(json.dumps(out, indent=1))
+        Path(out_dir, f"load-{self.system}-{target}.json").write_text(json.dumps(out, indent=1))
         return out
 
-    def identity(self, env: dict, target: str) -> dict:
-        h = ChHttp(env)
-        db = names(env)["ch_database"]
-        r = h.query(identity_sql(db, target))
-        n, s1, s2, s3 = r["rows"][0]
-        k3 = "sum_body_chars" if target == "logs" else "sum_duration_mod_p"
-        return {"system": "ch", "target": target, "database": db, "count": int(n), "sum_rid_mod_p": int(s1),
-                "sum_rid7919_mod_p": int(s2), k3: int(s3)}
+    def row_check(self, env: dict, target: str, expected: dict | None = None) -> dict:
+        """The G-03 reading of one table (obench.rowcheck)."""
+        from ..rowcheck import read_ch
+        return read_ch(env, self.system, target)
 
     def drop(self, env: dict, target: str | None = None) -> dict:
-        """Drop the run's database (all targets at once; a second call for another target is a no-op)."""
+        """Drop the schema's database (all targets at once; a second call for another target is a no-op)."""
         h = ChHttp(env)
-        db = names(env)["ch_database"]
+        db = database(env, self.system)
         for host in h.hosts:
             # a tier M table can exceed the server's default drop limit; the limit is a Production-tier query setting
             h.command(f"DROP DATABASE IF EXISTS {db} SYNC", host=host, settings={"max_table_size_to_drop": 0})

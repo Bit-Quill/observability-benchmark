@@ -35,13 +35,14 @@ def drop(env: dict, run_id: str, round_no: int) -> dict:
     res = []
     for t in names_of(env, run_id, round_no):
         e = dict(env, targets=t, run_id=run_id, round=round_no)
-        r = {"targets": t, "os": [], "ch": None}
-        for tgt in ("logs", "spans", "qlogs"):
+        r = {"targets": t, "os": [], "ch": None, "cs": None}
+        for tgt in ("logs", "spans"):
             d = OsLoader().drop(e, tgt)
             if d["status"] not in (200, 404):
                 raise RuntimeError("drop %s: HTTP %s" % (d["index"], d["status"]))
             r["os"].append(d)
         r["ch"] = ChLoader().drop(e)
+        r["cs"] = ChLoader("cs").drop(e)
         res.append(r)
     return {"run_id": run_id, "round": round_no, "dropped": res}
 

@@ -27,16 +27,18 @@ def _live_local(db, target, mutate=None):
         mutate(cols)
     lines = ["    `%s` %s" % (c, cols[c]) for c in p["column_order"]]
     lines += ["    INDEX %s %s GRANULARITY 1" % (k, v) for k, v in p["indices"].items()]
-    t = ch_insert.TABLES[target][0]
+    t = ch_insert.table("ch", target)
     cl = p["clauses"]
     return ("CREATE TABLE %s.%s_local\n(\n%s\n)\nENGINE = %s\nPARTITION BY %s\nORDER BY %s\nSETTINGS %s" % (
         db, t, ",\n".join(lines), cl["ENGINE"], cl["PARTITION BY"], cl["ORDER BY"],
         ", ".join("%s = %s" % kv for kv in p["settings"].items())))
 
 
-def _live_dist(db, target, key=ch_insert.SHARD_KEY):
+def _live_dist(db, target, key=None):
+    from obench.chschema import SHARD_KEY
+    key = key or (SHARD_KEY[target] if isinstance(SHARD_KEY, dict) else SHARD_KEY)
     p = schemas.parse_ddl(ch_insert.local_ddl(db, target))
-    t = ch_insert.TABLES[target][0]
+    t = ch_insert.table("ch", target)
     return "CREATE TABLE %s.%s\n(\n%s\n)\nENGINE = Distributed('obench', '%s', '%s_local', %s)" % (
         db, t, ",\n".join("    `%s` %s" % (c, p["columns"][c]) for c in p["column_order"]), db, t, key)
 
@@ -45,16 +47,20 @@ def _cols(db, target, name):
     p = schemas.parse_ddl(ch_insert.local_ddl(db, target))
     out = []
     for c in p["column_order"]:
-        typ = re.sub(r"\s+CODEC\(.*$", "", p["columns"][c])
+        typ = re.sub(r"\s*COMMENT\s*'[^']*'", "", re.sub(r"\s*CODEC\(.*$", "", p["columns"][c]))
         codec = (re.search(r"(CODEC\(.*\))$", p["columns"][c]) or [None, ""])[1]
-        out.append([db, name, c, typ, "", "", codec])
+        kind, expr = "", ""
+        m = re.match(r"(.*?)(MATERIALIZED|ALIAS|DEFAULT)\s*(.*)$", typ)
+        if m:                               # system.columns: type, default_kind, default_expression apart
+            typ, kind, expr = m.group(1).strip(), m.group(2), m.group(3).strip()
+        out.append([db, name, c, typ, kind, expr, codec])
     return out
 
 
 def _raw_node(db=DB, mutate=None, version="26.10.5.57", server=None):
     tables, cols, create = [], [], {}
     for target in ("logs", "spans"):
-        t = ch_insert.TABLES[target][0]
+        t = ch_insert.table("ch", target)
         tables.append([db, t, "Distributed", "", "", "", None, None])
         tables.append([db, t + "_local", "MergeTree", "toDate(Timestamp)", "ServiceName", "ServiceName",
                        "3336480", "123456789"])
@@ -139,7 +145,7 @@ class FakeCh:
         if sql.startswith("SHOW CREATE TABLE"):
             k = sql.split()[-1].replace("`", "")
             return {"columns": ["statement"], "rows": [[r["create"][k]]]}
-        if "uniqExact(K8sPodName)" in sql:
+        if "uniqExact(`__otel_materialized_k8s.pod.name`)" in sql:
             return {"columns": ["n"], "rows": [[2491 if "otel_logs" in sql else 2803]]}
         for k in ("ident", "tables", "columns", "clusters"):
             if sql == chinfo.node_queries({"settings": {"tier"}})[k]:
@@ -164,7 +170,7 @@ def test_capture_is_read_only_and_records_no_hosts_addresses_or_accounts(tmp_pat
     assert not re.search(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])", txt.replace("26.10.5.57", ""))
     assert "s3cret" not in txt and "<hidden>" in txt
     assert rec["nodes"][0]["version"] == "26.10.5.57" and rec["nodes_count"] == 2 and rec["note"] == "backfill"
-    assert rec["pods"] == {"obench_r1.otel_logs": 2491, "obench_r1.otel_spans": 2803}
+    assert rec["pods"] == {"obench_r1.otel_logs": 2491}      # the exporter's spans table has no pod column
     assert "error" in rec["parquet"]                       # this env names no dataset: recorded, not raised
 
 
@@ -236,21 +242,21 @@ def test_field_map_is_complete_on_the_repo_schemas():
     fm = schemas.field_map(schemas._repo_ch_columns(REPO_ROOT), _repo_maps())
     assert fm["issues"] == [], fm["issues"]
     logs = {r["column"]: r for r in fm["rows"]["logs"]}
-    assert logs["k8s_pod_name"]["ch"][0] == "K8sPodName"
-    assert logs["k8s_pod_name"]["os"]["obench-logs"] == ["k8s_pod_name"]
-    assert logs["k8s_pod_name"]["os"]["obench-qlogs"] == ["resource.attributes.k8s.pod.name"]
-    assert logs["timestamp"]["os"]["obench-qlogs"] == ["@timestamp"]
-    assert logs["resource_attributes"]["os"]["obench-logs"] == ["resource_attributes"]
-    assert logs["trace_id"]["os"]["obench-qlogs"] == []                 # suite Q stores fewer fields
+    assert logs["timestamp"]["ch"][0] == "Timestamp" and logs["timestamp"]["os"]["obench-logs"] == ["@timestamp"]
+    assert logs["trace_id"]["os"]["obench-logs"] == ["traceId"]
+    assert logs["logtype"]["ch"][0] == "LogAttributes" and logs["logtype"]["os"]["obench-logs"] == ["attributes.logtype"]
+    assert "k8s_pod_name" not in logs and "row_id" not in logs      # not stored: the resource attributes hold it
     spans = {r["column"]: r for r in fm["rows"]["spans"]}
     assert spans["events"]["ch"][0] == "Events"
     assert set(spans["events"]["os"]["obench-spans"]) >= {"events.time", "events.name"}
-    assert fm["indices"]["logs"] == ["obench-logs", "obench-qlogs", "obench-qlogs-tpl"]
+    assert fm["indices"] == {"logs": ["obench-logs"], "spans": ["obench-spans"]}
 
 
 def test_field_map_flags_a_loader_column_without_a_table_column(monkeypatch):
     pytest.importorskip("pyarrow")
-    monkeypatch.setattr(ch_insert, "LOGS_COLS", ch_insert.LOGS_COLS + [("NewCol", "new_col", "String")])
+    monkeypatch.setattr(ch_insert, "LOGS_INPUT", ch_insert.LOGS_INPUT + [("new_col", "String")])
+    monkeypatch.setattr(ch_insert, "PLACEMENT", dict(ch_insert.PLACEMENT, logs=ch_insert.PLACEMENT["logs"] +
+                                                       [("NewCol", "new_col", "new_col")]))
     fm = schemas.field_map(schemas._repo_ch_columns(REPO_ROOT), _repo_maps())
     assert ("ClickHouse otel_logs", "loader column NewCol has no column in the table", "the insert would fail") \
         in fm["issues"]
@@ -321,10 +327,11 @@ def test_recorded_schema_hashes_are_compared():
     lock = {"schema_files": schemas.file_hashes(REPO_ROOT)}
     html, rows = schemas.files_html(REPO_ROOT, lock)
     assert rows and all("match" in r[-1] and "mismatch" not in r[-1] for r in rows)
-    lock["schema_files"]["clickhouse/otel_logs.sql"] = "0" * 64
+    lock["schema_files"]["clickhouse/exporter/otel_logs.sql"] = "0" * 64
     assert sum("mismatch" in r[-1] for r in schemas.files_html(REPO_ROOT, lock)[1]) == 1
     assert "not recorded by this run" in schemas.files_html(REPO_ROOT, {})[0]
-    assert set(lock["schema_files"]) >= {"clickhouse/otel_logs.sql", "opensearch/otel-traces-template.json"}
+    assert set(lock["schema_files"]) >= {"clickhouse/exporter/otel_logs.sql", "clickhouse/clickstack/otel_traces.sql",
+                                         "opensearch/otel-traces-template.json"}
 
 
 def test_new_schema_files_and_databases_appear_without_code_changes(tmp_path):
@@ -384,7 +391,6 @@ def test_sections_survive_the_publish_filter_unchanged(tmp_path):
     # text names it a hash (the ClickStack source files' "sha256 of the source file:" header) and replaces otherwise
     assert all(x == "64-hex id" for x in publish.denied(h))
     assert publish.Publisher.redact_report(publish.Publisher, h) == h
-    for name in ("otel_logs.sql", "obench-spans-index.json"):
-        sha = schemas.file_hashes(REPO_ROOT)["clickhouse/" + name if name.endswith(".sql") else "opensearch/" + name]
-        assert schemas.hash_html(sha) in h
+    for name in ("clickhouse/exporter/otel_logs.sql", "opensearch/obench-spans-index.json"):
+        assert schemas.hash_html(schemas.file_hashes(REPO_ROOT)[name]) in h
     assert "v26.10.5.57" in h and "[redacted]" not in h

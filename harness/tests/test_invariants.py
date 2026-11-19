@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""G-17 invariants: the I-1 filter uses the LogType the generator writes, and a filter matching 0 rows fails."""
+"""G-17 invariants: the I-1 filter uses the logtype the generator writes (LogAttributes['logtype'] on the exporter
+schema), and a filter matching 0 rows fails."""
 import pytest
 
 from obench.qualify import invariants
@@ -13,7 +14,7 @@ class FakeCh:
         self.sql.append(sql)
         if "GROUP BY ServiceName" in sql:
             return {"rows": [["frontend", 10, 1]]}
-        n = self.rows.get("access" if "LogType = 'access'" in sql else "all", 0)
+        n = self.rows.get("access" if "LogAttributes['logtype'] = 'access'" in sql else "all", 0)
         return {"rows": [[0, n]]}
 
 
@@ -35,7 +36,8 @@ def run(monkeypatch, tmp_path):
 
 def test_i1_filters_the_generator_logtype():
     _, expr, where = invariants.CHECKS["I-1"]
-    assert "LogType = 'access'" in where and "ws:access" not in where
+    assert "LogAttributes['logtype'] = 'access'" in where and "ws:access" not in where
+    assert "Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC') + INTERVAL 1 DAY" in where   # D-143: no stream row
     assert "logtype=ws:access" in expr                    # the body literal is unchanged
 
 

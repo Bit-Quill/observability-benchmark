@@ -12,7 +12,11 @@ from __future__ import annotations
 
 import time
 
-from obench.loaders.stream import PROC_ID_SPAN, ROW_ID_BASE, Stream
+import pyarrow as pa
+
+from obench.loaders.stream import BATCH_BASE, PROC_ID_SPAN, Stream
+
+_TS = pa.timestamp("ns", tz="UTC")
 
 
 class FakeSender(Stream):
@@ -20,14 +24,17 @@ class FakeSender(Stream):
         return (self.env.get("fake_hang") or {}).get(str(self._slot))
 
     def _gen(self):
-        return 1 if (self._next_id - ROW_ID_BASE) % PROC_ID_SPAN >= PROC_ID_SPAN // 2 else 0
+        return 1 if (self._next_id - BATCH_BASE) % PROC_ID_SPAN >= PROC_ID_SPAN // 2 else 0
 
     def _rows(self):
         if self._mode() == "main_always":
             while True:
                 time.sleep(3600)
+        b = pa.RecordBatch.from_pydict({"timestamp": pa.array([0] * 1000, _TS), "observed_timestamp":
+                                        pa.array([0] * 1000, _TS), "trace_id": pa.array([""] * 1000),
+                                        "body": pa.array(["x"] * 1000)})
         while True:
-            yield {"row_id": 0, "timestamp": "", "observed_timestamp": "", "body": "x"}
+            yield b
 
     def _send(self, docs_):
         m = self._mode()

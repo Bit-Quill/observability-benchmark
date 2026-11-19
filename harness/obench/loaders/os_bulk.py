@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """OpenSearch loader: canonical Parquet -> `_bulk` NDJSON in bodies up to 10 MB, one process per file, files in
-manifest order. Request-level 429/502/503/504 and connection errors are retried with exponential backoff; per-item
-429s are re-sent until accepted (bounded). Every retry and every item error is counted and reported.
+manifest order. Request-level 429s are retried with exponential backoff; per-item 429s are re-sent until accepted
+(bounded). A bulk without a response or with a gateway error (502/503/504) may or may not have been applied: the
+indices have no row id to read that back, so the load stops (AmbiguousBulkError). Every retry and every item error
+is counted and reported, and so are the attribute keys the strict logs mapping does not take (`unmapped`).
 
-Identity (G-03) runs in PPL (`eval` + `stats`), because the Optimized engine has no `_count` API.
+The row check (G-03, obench.rowcheck) runs in PPL, because the Optimized engine has no `_count` API.
 """
 from __future__ import annotations
 
@@ -20,102 +22,28 @@ from ..env import REPO, names
 from .osdocs import docs
 
 BULK_BYTES = 10 * 1024 * 1024
-P = 1000003
 TARGETS = {"logs": ("os_logs", "logs", "obench-logs-index.json"),
-           "spans": ("os_spans", "spans", "obench-spans-index.json"),
-           "qlogs": ("os_qlogs", "logs", "obench-qlogs-index.json"),
-           # D-100: the suite Q documents in an index with the AWS logs template's settings
-           "qlogs_tpl": ("os_qlogs_tpl", "logs", "obench-qlogs-tpl-index.json")}
-QLOGS_SHAPES = ("qlogs", "qlogs_tpl")      # targets whose documents have the suite Q shape
+           "spans": ("os_spans", "spans", "obench-spans-index.json")}
 SCHEMA_DIR = REPO / "schemas" / "opensearch"
+CLUSTER_SETTINGS = SCHEMA_DIR / "cluster-settings.json"
 
 
 def index_body(env: dict, target: str) -> dict:
+    """The index body as written in the schema file (shards, replicas and every setting included); T1 tuning
+    settings (env `tuning`, empty in T0) are added on top."""
     body = json.loads((SCHEMA_DIR / TARGETS[target][2]).read_text())
     body.setdefault("settings", {})
-    body["settings"]["index.number_of_shards"] = int(env["os"]["count"])
-    body["settings"]["index.number_of_replicas"] = int(env["os"].get("replicas", 0))
     from ..tuning import os_create_settings
     body["settings"].update(os_create_settings(env, target))     # T1 only: env `tuning` (empty in T0)
     return body
 
 
-def identity_ppl(index: str, target: str) -> str:
-    c = "length(body)" if target in ("logs",) + QLOGS_SHAPES else "duration_ns % 1000003"
-    return (f"source={index} | eval a = row_id % 1000003, b = (row_id * 7919) % 1000003, c = {c} "
-            "| stats count() as n, sum(a) as s1, sum(b) as s2, sum(c) as s3")
-
-
-def _identity_dict(target, n, s1, s2, s3):
-    k3 = "sum_body_chars" if target in ("logs",) + QLOGS_SHAPES else "sum_duration_mod_p"
-    return {"count": int(n), "sum_rid_mod_p": int(s1), "sum_rid7919_mod_p": int(s2), k3: int(s3)}
-
-
 AMBIGUOUS = (0, 502, 503, 504)     # no response or a gateway error: the bulk may or may not have been applied
-RESOLVE = {"settle_s": 90.0, "poll_s": 30.0, "max_s": 900.0}
 
 
 class AmbiguousBulkError(RuntimeError):
-    """An ambiguous bulk whose documents could not be made exactly-once (duplicates, or no stable reading)."""
-
-
-def doc_ids(pairs: list) -> list:
-    """row_id of every document of a bulk given as [action line, document line, ...]."""
-    return [int(json.loads(pairs[k + 1])["row_id"]) for k in range(0, len(pairs), 2)]
-
-
-def present_ids(o, index: str, lo: int, hi: int, page: int = 5000) -> list:
-    """row_id values the index holds in [lo, hi], duplicates included (PPL, `page` ids per query)."""
-    out = []
-    for a in range(lo, hi + 1, page):
-        b = min(hi, a + page - 1)
-        q = "source=%s | where row_id >= %d and row_id <= %d | fields row_id | head 10000" % (index, a, b)
-        code, j = o.json("POST", "/_plugins/_ppl", {"query": q}, timeout_s=300)
-        if code != 200 or "datarows" not in j:
-            raise RuntimeError("row_id check on %s: HTTP %s %s" % (index, code, str(j)[:300]))
-        rows = [int(r[0]) for r in j["datarows"]]
-        if len(rows) >= 10000:
-            raise AmbiguousBulkError("row_id check on %s: %d or more documents in [%d, %d]" % (index, len(rows), a, b))
-        out += rows
-    return out
-
-
-def resolve_ambiguous(o, index: str, pairs: list, *, settle_s: float = 90.0, poll_s: float = 30.0,
-                      max_s: float = 900.0, sleep=time.sleep, clock=time.monotonic) -> tuple:
-    """After an ambiguous bulk: refresh and read which of its documents (by row_id) the index holds until two
-    readings at least `poll_s` apart agree and `settle_s` has passed (a request the gateway gave up on may still be
-    applied). Returns (pairs still to send, record). A document present twice cannot be undone (no deletes on the
-    columnar path): AmbiguousBulkError, so the load fails at once instead of after the full load."""
-    ids = doc_ids(pairs)
-    want = set(ids)
-    lo, hi = min(ids), max(ids)
-    t0 = clock()
-    prev, reads = None, 0
-    while True:
-        sleep(poll_s)
-        o.json("POST", "/%s/_refresh" % index, timeout_s=600)
-        got = sorted(x for x in present_ids(o, index, lo, hi) if x in want)
-        reads += 1
-        if prev is not None and got == prev and clock() - t0 >= settle_s:
-            break
-        if clock() - t0 > max_s:
-            raise AmbiguousBulkError("%s: no stable reading of rows %d..%d within %.0f s" % (index, lo, hi, max_s))
-        prev = got
-    seen = {}
-    for x in got:
-        seen[x] = seen.get(x, 0) + 1
-    dups = sum(c - 1 for c in seen.values() if c > 1)
-    rec = {"rows": [lo, hi], "docs": len(ids), "present": len(seen), "duplicates": dups, "reads": reads,
-           "waited_s": round(clock() - t0, 1)}
-    if dups:
-        raise AmbiguousBulkError("%s: %d documents of rows %d..%d are indexed twice" % (index, dups, lo, hi))
-    missing = []
-    for k, x in enumerate(ids):
-        if x not in seen:
-            missing += pairs[2 * k: 2 * k + 2]
-    rec["resent"] = len(missing) // 2
-    rec["outcome"] = "applied" if not missing else ("not applied" if len(seen) == 0 else "partly applied")
-    return missing, rec
+    """A bulk whose outcome is unknown. The target index has no row id, so which of its documents were applied
+    cannot be read back; the load stops at once (the row check, G-03, would fail on the difference anyway)."""
 
 
 def _bulk_file(job):
@@ -149,7 +77,7 @@ def _bulk_file(job):
         for _ in range(40):
             t1 = time.time()
             code, j = o.json("POST", bulk_path, body, timeout_s=300, ndjson=True)
-            if prog and code not in AMBIGUOUS:     # recorded by flush() once resolved (D-69)
+            if prog and code not in AMBIGUOUS:     # an ambiguous request is recorded by flush()
                 codes = [next(iter(it.values())).get("status", 200) for it in (j.get("items") or [])] \
                     if isinstance(j, dict) and j.get("errors") else []
                 prog.write(json.dumps({"t": round(time.time(), 3), "lat": round(time.time() - t1, 4), "index": index,
@@ -186,27 +114,18 @@ def _bulk_file(job):
                 pending = [x + b"\n" for x in raw.rstrip(b"\n").split(b"\n")]
             st["bulks"] += 1
             if code in AMBIGUOUS:
-                # resolved by checking which documents of this bulk the index holds (D-69)
-                try:
-                    missing, rec = resolve_ambiguous(o, index, pending, **RESOLVE)
-                except AmbiguousBulkError:
-                    if abort_file:
-                        open(abort_file, "w").write(st["file"])
-                    raise
-                rec.update(code=code, error=str(j.get("error") or j.get("_text") or "")[:300],
-                           latency_s=j.get("_latency_s"))
-                st.setdefault("ambiguous", []).append(rec)
-                if prog and rec["present"]:
-                    # the documents the index holds are rows and no error, as for an applied ClickHouse insert
+                # the index has no row id: which documents of this bulk were applied cannot be read back
+                st.setdefault("ambiguous", []).append({"code": code, "docs": len(pending) // 2,
+                                                       "error": str(j.get("error") or j.get("_text") or "")[:300],
+                                                       "latency_s": j.get("_latency_s"), "outcome": "unresolved"})
+                if prog:
                     prog.write(json.dumps({"t": j.get("_t"), "lat": j.get("_latency_s"), "index": index,
-                                           "docs": rec["present"],
-                                           "bytes": round(j.get("_bytes", 0) * rec["present"] / rec["docs"]),
-                                           "code": 200, "ambiguous_code": code, "items_429": 0,
-                                           "items_err": 0}) + "\n")
-                if not missing:
-                    break
-                pending = missing
-                continue
+                                           "docs": len(pending) // 2, "bytes": j.get("_bytes", 0), "code": code,
+                                           "items_429": 0, "items_err": 0}) + "\n")
+                if abort_file:
+                    open(abort_file, "w").write(st["file"])
+                raise AmbiguousBulkError("%s: bulk of %d documents answered %s; its outcome cannot be checked "
+                                         "without a row id" % (index, len(pending) // 2, code))
             if code >= 300:
                 st["item_errors"] += len(pending) // 2
                 st["error_samples"].append(str(j)[:500])
@@ -230,10 +149,6 @@ def _bulk_file(job):
             time.sleep(min(2 ** attempt, 30))
         else:
             st["item_errors"] += len(pending) // 2
-            if prog and code in AMBIGUOUS:      # still missing after the last resend: a failed request
-                prog.write(json.dumps({"t": j.get("_t"), "lat": j.get("_latency_s"), "index": index,
-                                       "docs": len(pending) // 2, "bytes": j.get("_bytes", 0), "code": code,
-                                       "items_429": 0, "items_err": 0}) + "\n")
         buf, nbytes = [], 0
 
     st["partial"] = False
@@ -253,11 +168,13 @@ def _bulk_file(job):
             prog.close()
         return st
     pf = pq.ParquetFile(path)
+    from collections import Counter
+    unmapped = Counter()
     for batch in pf.iter_batches(batch_size=20000):
         if deadline and time.time() >= deadline:
             st["partial"] = True
             break
-        for doc in docs(batch, shape):
+        for doc in docs(batch, shape, unmapped):
             line = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
             if buf and nbytes + len(line) + len(action) > limit:
                 flush()
@@ -275,9 +192,62 @@ def _bulk_file(job):
     flush()
     st["wall_s"] = round(time.monotonic() - t0, 3)
     st["index"] = index
+    st["unmapped"] = dict(unmapped)
     if prog:
         prog.close()
     return st
+
+
+def merge_check(env: dict, indices: list, http=None) -> dict:
+    """G-21 (D-146, D-149): the primaries' merge and segment stats of each loaded index. On a composite (Parquet)
+    index a merge that fails is counted only in `merges.unreferenced_file_cleanups_performed` (one cleanup per
+    failed merge); the segments then never merge, and every query and storage figure is read from an unmerged index.
+    The gate passes only on complete evidence: per index HTTP 200, a shard header with `failed` 0 and `successful`
+    equal to `total` (a partial response leaves shards out of the sums), and the counter present in the primaries;
+    it fails when the count is above 0, when any of that is missing, or when no index is given. `_shards` is
+    recorded per index."""
+    o = http or os_http(env)
+    out, problems = {}, []
+    if not indices:
+        problems.append("no index to check")
+    for idx in indices:
+        code, j = o.json("GET", "/%s/_stats/merge,segments" % idx, timeout_s=120)
+        j = j if isinstance(j, dict) else {}
+        sh = j.get("_shards") if isinstance(j.get("_shards"), dict) else None
+        pri = ((j.get("indices") or {}).get(idx) or {}).get("primaries")
+        if code != 200 or not pri:
+            problems.append("%s: merge stats not readable (HTTP %s)" % (idx, code))
+            out[idx] = {"http": code, "shards": sh}
+            continue
+        m, s = pri.get("merges") or {}, pri.get("segments") or {}
+        rec = {"merges_total": m.get("total"), "merge_time_ms": m.get("total_time_in_millis"),
+               "failed_merge_cleanups": m.get("unreferenced_file_cleanups_performed"),
+               "segments": s.get("count"), "shards": sh}
+        out[idx] = rec
+        if sh is None or not isinstance(sh.get("total"), int) or sh.get("failed") != 0 or \
+                sh.get("successful") != sh.get("total") or not sh.get("total"):
+            problems.append("%s: incomplete shard response (_shards %s): the sums leave shards out" % (
+                idx, json.dumps(sh, sort_keys=True) if sh is not None else "missing"))
+        if rec["failed_merge_cleanups"] is None:
+            problems.append("%s: merges.unreferenced_file_cleanups_performed missing from the primaries: failed merges "
+                            "cannot be counted" % idx)
+        elif rec["failed_merge_cleanups"] > 0:
+            problems.append("%s: %s of %s merges failed (unreferenced_file_cleanups_performed), %s segments" % (
+                idx, rec["failed_merge_cleanups"], rec["merges_total"], rec["segments"]))
+    return {"gate": "G-21", "status": "fail" if problems else "pass", "detail": "; ".join(problems),
+            "indices": out}
+
+
+def apply_cluster_settings(env: dict) -> dict:
+    """PUT the persistent cluster settings of schemas/opensearch/cluster-settings.json and read them back."""
+    body = json.loads(CLUSTER_SETTINGS.read_text())
+    o = os_http(env)
+    code, j = o.json("PUT", "/_cluster/settings", body)
+    rc, rj = o.json("GET", "/_cluster/settings?flat_settings=true")
+    got = (rj or {}).get("persistent") or {} if isinstance(rj, dict) else {}
+    want = {k: str(v) for k, v in body["persistent"].items()}
+    return {"status": code, "settings": body["persistent"], "read_back": {k: got.get(k) for k in want},
+            "ok": code == 200 and all(str(got.get(k)) == v for k, v in want.items())}
 
 
 class OsLoader:
@@ -303,7 +273,7 @@ class OsLoader:
         idx = names(env)[key]
         o = os_http(env)
         procs = int(env.get("loader", {}).get("os_procs", 8))
-        jobs = [(f, "qlogs" if target in QLOGS_SHAPES else shape, idx, o.endpoint, env["region"]) for f in files]
+        jobs = [(f, shape, idx, o.endpoint, env["region"]) for f in files]
         t0 = time.monotonic()
         with get_context("spawn").Pool(min(procs, max(1, len(jobs)))) as pool:
             res = pool.map(_bulk_file, jobs, chunksize=1)
@@ -312,31 +282,33 @@ class OsLoader:
         from ..tuning import os_after_load
         os_after_load(env, idx, o)
         from ..drivers.ingest import queryable
-        sig = "logs" if target in QLOGS_SHAPES else shape
+        sig = shape
         whole = len(files) == sum(1 for f in (dataset_manifest or {}).get("files", []) if f.get("signal") == sig)
         q = (queryable(env, "os", {"manifest": dataset_manifest}, {target: t_ack}).get(target) or {}) if whole else {}
         rc, rj = o.json("POST", f"/{idx}/_refresh", timeout_s=600)   # after the natural refresh was measured
         tot = {k: sum(r[k] for r in res) for k in ("docs", "bulks", "retries_429", "other_retries",
                                                      "item_retries_429", "item_errors")}
         tot["ambiguous"] = sum(len(r.get("ambiguous") or []) for r in res)
+        unm = {}
+        for r in res:
+            for k, v in (r.get("unmapped") or {}).items():
+                unm[k] = unm.get(k, 0) + v
         out = {"system": "os", "target": target, "index": idx, "files": len(files), "procs": procs, "totals": tot,
                "last_ack_wall": t_ack, **q,
                "bulk_bytes_max": max([r["bulk_bytes_max"] for r in res] or [0]), "wall_s": round(wall, 3),
                "refresh": {"status": rc, "shards": rj.get("_shards") if isinstance(rj, dict) else None},
-               "per_file": res}
+               "unmapped": unm, "per_file": res}
         Path(out_dir).mkdir(parents=True, exist_ok=True)
         Path(out_dir, f"load-os-{target}.json").write_text(json.dumps(out, indent=1))
+        if unm:
+            # D-142: every system must hold the same values; a key or value the strict mapping refuses fails the load
+            out["error"] = "unmapped attribute keys: %s" % json.dumps(dict(sorted(unm.items())))[:600]
         return out
 
-    def identity(self, env: dict, target: str) -> dict:
-        from ..backends.ppl import PplBackend
-        idx = names(env)[TARGETS[target][0]]
-        r = PplBackend(env).execute(identity_ppl(idx, target), timeout_s=600, query_id=f"identity-{idx}")
-        if r.status != "ok":
-            return {"system": "os", "target": target, "index": idx, "error": r.error}
-        row = dict(zip(r.columns, r.rows[0]))
-        return {"system": "os", "target": target, "index": idx,
-                **_identity_dict(target, row["n"], row["s1"] or 0, row["s2"] or 0, row["s3"] or 0)}
+    def row_check(self, env: dict, target: str, expected: dict | None = None) -> dict:
+        """The G-03 reading of one index (obench.rowcheck)."""
+        from ..rowcheck import read_os
+        return read_os(env, names(env)[TARGETS[target][0]], target)
 
     def drop(self, env: dict, target: str) -> dict:
         idx = names(env)[TARGETS[target][0]]
