@@ -402,3 +402,23 @@ def test_round_job_report_shows_the_spec_tier(tmp_path):
         {"name": "c1", "dataset": {"tier": "S"}, "jobs": [{"id": "smoke", "kind": "round"}]}))
     p.bind["src"] = str(tmp_path / "src")
     assert (p.spec("c1").get("dataset") or {}).get("tier") == "S"
+
+
+def test_run_report_index_names_its_job_and_links_the_merged_report(tmp_path):
+    """A round campaign merges across its rounds, so a run's own index says which job and round it belongs to and
+    links the campaign's merged report (full, concise, each round) instead of calling it not available; the
+    quick-run wording stays for quick runs and for a round campaign whose merged report is not built yet."""
+    b, h = home(tmp_path)
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    groups = [{"id": "addendum", "stack": "XA3", "exit": 0}]
+    m = {"dir": "p0-xs-v2", "html": "reports/c1/merged-p0-xs-v2.html", "concise": "reports/c1/merged-p0-xs-v2--concise.html",
+         "rounds": ["reports/c1/merged-p0-xs-v2--round-r1.html", "reports/c1/merged-p0-xs-v2--round-r2.html"]}
+    job = {"id": "xs-r3-cs", "kind": "addendum", "round": 3, "stack": "XA3"}
+    t = p.group_index("run-1", "XS", groups, job, m).decode()
+    assert "Job <b>xs-r3-cs</b> (addendum), round 3, stack XA3." in t
+    assert 'href="../../../reports/c1/merged-p0-xs-v2.html"' in t and "Full report" in t
+    assert 'href="../../../reports/c1/merged-p0-xs-v2--concise.html"' in t and ">Round r2</a>" in t
+    assert "not available" not in t
+    assert "built when all its rounds have finished" in p.group_index("run-1", "XS", groups, job, None).decode()
+    assert "not available" in p.group_index("run-1", "XS", groups, {"id": "q", "kind": "quick"}, None).decode()
+    assert "not available" in p.group_index("run-1", "XS", groups).decode()
