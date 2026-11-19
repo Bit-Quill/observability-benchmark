@@ -66,7 +66,7 @@ is built from the archived run folders (`obench report --campaign ... --post ...
 | Step | Needs |
 |---|---|
 | Final hardware mapping (P1) | OR2 node type confirmed, or the report states "assumed" |
-| First timed unit (P2) | G-01 (service software pinned), G-02 on S and M, G-03 identity check, G-17 invariants, G-18 suite Q source, E10 complete, TC-ENV and TC-CAL pass |
+| First timed unit (P2) | G-01 (service software pinned), G-02 on S and M, G-03 row check, G-17 invariants, G-18 suite Q source, E10 complete, TC-ENV and TC-CAL pass |
 | Cold test TC-SER-03 (P2) | G-16 passed in P1 (not met on the tested build, D-43); the 12 cold queries fixed in plan v1.0 |
 | Load M in every round | tier M generated once and verified against its SHA-256 manifest |
 | T1 rounds (P3) | T1 selection record frozen by the `tune` job |

@@ -36,13 +36,18 @@ PREVIOUS = {
 def schema_record() -> dict:
     """versions.lock.json `ch_schema`: hash of each CH DDL file and whether the logs table has the text index."""
     out = {"decision": DECISION, "files": {}}
-    for f in sorted(os.listdir(SCHEMA_DIR)):
-        if f.endswith(".sql"):
-            with open(os.path.join(SCHEMA_DIR, f), "rb") as fh:
-                b = fh.read()
-            out["files"][f] = hashlib.sha256(b).hexdigest()
-            if f == "otel_logs.sql":
-                out["text_index"] = INDEX.encode() in b
+    logs = []
+    for d, _dirs, files in sorted(os.walk(SCHEMA_DIR)):
+        for f in sorted(files):
+            if f.endswith(".sql"):
+                with open(os.path.join(d, f), "rb") as fh:
+                    b = fh.read()
+                rel = os.path.relpath(os.path.join(d, f), SCHEMA_DIR)
+                out["files"][rel] = hashlib.sha256(b).hexdigest()
+                if f == "otel_logs.sql":       # the exporter's and ClickStack's logs tables (D-133, D-134)
+                    logs.append(INDEX.encode() in b)
+    if logs:
+        out["text_index"] = all(logs)
     return out
 
 

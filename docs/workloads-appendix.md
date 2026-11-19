@@ -3970,7 +3970,7 @@ Runs on the ClickHouse hosts and the clients over SSH (OS-OPT is a managed servi
 |---|---|
 | Type / phase | calibrate / validate |
 | Rounds | 1 |
-| Systems | os, ch |
+| Systems | os, ch, cs |
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"noops": 1000, "cross_iters": 100, "agree_pct": 5, "agree_ms": 1, "timeout_s": 10}` |
@@ -4066,7 +4066,7 @@ OS-OPT: `PUT /<index>` with the index body of A.1 as written; then bulk requests
 ClickHouse, on every node: `CREATE DATABASE IF NOT EXISTS <db>`, the schema's `<table>_local` DDL, then `CREATE TABLE IF NOT EXISTS <db>.<table> AS <db>.<table>_local ENGINE = Distributed(obench, <db>, <table>_local, if(TraceId = '', rand(), cityHash64(TraceId)))`. One insert per Parquet file, the file as the request body, the statement in the `query` URL parameter with `async_insert=0` and `distributed_foreground_insert=1`; inserts are spread over the nodes, the number in flight is the frozen setting; a failed insert stops the load. Logs statement (exporter schema):
 
 ```sql
-INSERT INTO obench_r1.otel_logs (Timestamp, TraceId, SpanId, TraceFlags, SeverityText, SeverityNumber, ServiceName, Body, ResourceAttributes, ScopeName, ScopeVersion, LogAttributes) SELECT timestamp, trace_id, span_id, trace_flags, severity_text, severity_number, service_name, body, resource_attributes, scope_name, scope_version, mapUpdate(log_attributes, mapFilter((k, v) -> v != '', map('logtype', logtype, 'http_status', http_status, 'session.id', session_id, 'user.id', user_id))) FROM input('timestamp DateTime64(9, ''UTC''), trace_id String, span_id String, trace_flags UInt8, severity_text String, severity_number UInt8, service_name String, session_id String, user_id String, body String, scope_name String, scope_version String, resource_attributes Map(String, String), log_attributes Map(String, String), logtype String, http_status String') FORMAT Parquet
+INSERT INTO obench_r1.otel_logs (Timestamp, TraceId, SpanId, TraceFlags, SeverityText, SeverityNumber, ServiceName, Body, ResourceAttributes, ScopeName, ScopeVersion, LogAttributes) SELECT timestamp, trace_id, span_id, trace_flags, severity_text, severity_number, service_name, body, resource_attributes, scope_name, scope_version, mapUpdate(mapFilter((k, v) -> k NOT IN ('context'), log_attributes), mapFilter((k, v) -> v != '', map('logtype', logtype, 'http_status', http_status, 'session.id', session_id, 'user.id', user_id))) FROM input('timestamp DateTime64(9, ''UTC''), trace_id String, span_id String, trace_flags UInt8, severity_text String, severity_number UInt8, service_name String, session_id String, user_id String, body String, scope_name String, scope_version String, resource_attributes Map(String, String), log_attributes Map(String, String), logtype String, http_status String') FORMAT Parquet
 ```
 
 Spans statement (exporter schema; the ClickStack statement names `obench_r1_cs.otel_traces`):
@@ -4141,11 +4141,11 @@ Joint unit, every system. For every query and literal sets 0..2 of the round (`v
 Then G-17 on the loaded ClickHouse logs table (`{t}` = `obench_r1.otel_logs`); I-6 is compared with `error_share` of the dataset's `pools.json`:
 
 ```sql
-I-1: SELECT countIf(NOT match(Body, 'logtype=ws:access[^\\n]*?http_status=[0-9]+[^\\n]*?uri="[^\\n]*?user_agent="[^\\n]*?true_client_ip=')) + countIf(countSubstrings(Body, 'http_status=') != 1) + countIf(extract(Body, 'http_status=([0-9]+)') != LogAttributes['http_status']), count() FROM obench_r1.otel_logs WHERE LogAttributes['logtype'] = 'access' AND 1
-I-2: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])logtype[^a-z0-9_]+ws[^a-z0-9_]+access([^a-z0-9_]|$)') AND position(Body, 'logtype=ws:access') = 0), count() FROM obench_r1.otel_logs WHERE 1
-I-3: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])level[^a-z0-9_]+error([^a-z0-9_]|$)') AND position(Body, '"level":"ERROR"') = 0), count() FROM obench_r1.otel_logs WHERE 1
-I-4: SELECT countIf(NOT match(Body, '[A-Za-z0-9_]')) + countIf(isValidJSON(Body) AND JSONHas(Body, 'LOG_LEVEL') AND JSONExtractString(Body, 'LOG_LEVEL') = ''), count() FROM obench_r1.otel_logs WHERE 1
-I-5: SELECT countIf(match(Body, '[^\\x00-\\x7F]')), count() FROM obench_r1.otel_logs WHERE 1
+I-1: SELECT countIf(NOT match(Body, 'logtype=ws:access[^\\n]*?http_status=[0-9]+[^\\n]*?uri="[^\\n]*?user_agent="[^\\n]*?true_client_ip=')) + countIf(countSubstrings(Body, 'http_status=') != 1) + countIf(extract(Body, 'http_status=([0-9]+)') != LogAttributes['http_status']), count() FROM obench_r1.otel_logs WHERE LogAttributes['logtype'] = 'access' AND Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
+I-2: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])logtype[^a-z0-9_]+ws[^a-z0-9_]+access([^a-z0-9_]|$)') AND position(Body, 'logtype=ws:access') = 0), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
+I-3: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])level[^a-z0-9_]+error([^a-z0-9_]|$)') AND position(Body, '"level":"ERROR"') = 0), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
+I-4: SELECT countIf(NOT match(Body, '[A-Za-z0-9_]')) + countIf(isValidJSON(Body) AND JSONHas(Body, 'LOG_LEVEL') AND JSONExtractString(Body, 'LOG_LEVEL') = ''), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
+I-5: SELECT countIf(match(Body, '[^\\x00-\\x7F]')), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
 I-6: SELECT ServiceName, count(), countIf(positionCaseInsensitive(Body, 'error') > 0) FROM obench_r1.otel_logs GROUP BY ServiceName
 ```
 
@@ -4171,11 +4171,11 @@ Joint unit, every system. For every query and literal sets 0..11 of the round (`
 Then G-17 on the loaded ClickHouse logs table (`{t}` = `obench_r1.otel_logs`); I-6 is compared with `error_share` of the dataset's `pools.json`:
 
 ```sql
-I-1: SELECT countIf(NOT match(Body, 'logtype=ws:access[^\\n]*?http_status=[0-9]+[^\\n]*?uri="[^\\n]*?user_agent="[^\\n]*?true_client_ip=')) + countIf(countSubstrings(Body, 'http_status=') != 1) + countIf(extract(Body, 'http_status=([0-9]+)') != LogAttributes['http_status']), count() FROM obench_r1.otel_logs WHERE LogAttributes['logtype'] = 'access' AND 1
-I-2: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])logtype[^a-z0-9_]+ws[^a-z0-9_]+access([^a-z0-9_]|$)') AND position(Body, 'logtype=ws:access') = 0), count() FROM obench_r1.otel_logs WHERE 1
-I-3: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])level[^a-z0-9_]+error([^a-z0-9_]|$)') AND position(Body, '"level":"ERROR"') = 0), count() FROM obench_r1.otel_logs WHERE 1
-I-4: SELECT countIf(NOT match(Body, '[A-Za-z0-9_]')) + countIf(isValidJSON(Body) AND JSONHas(Body, 'LOG_LEVEL') AND JSONExtractString(Body, 'LOG_LEVEL') = ''), count() FROM obench_r1.otel_logs WHERE 1
-I-5: SELECT countIf(match(Body, '[^\\x00-\\x7F]')), count() FROM obench_r1.otel_logs WHERE 1
+I-1: SELECT countIf(NOT match(Body, 'logtype=ws:access[^\\n]*?http_status=[0-9]+[^\\n]*?uri="[^\\n]*?user_agent="[^\\n]*?true_client_ip=')) + countIf(countSubstrings(Body, 'http_status=') != 1) + countIf(extract(Body, 'http_status=([0-9]+)') != LogAttributes['http_status']), count() FROM obench_r1.otel_logs WHERE LogAttributes['logtype'] = 'access' AND Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
+I-2: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])logtype[^a-z0-9_]+ws[^a-z0-9_]+access([^a-z0-9_]|$)') AND position(Body, 'logtype=ws:access') = 0), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
+I-3: SELECT countIf(match(lower(Body), '(^|[^a-z0-9_])level[^a-z0-9_]+error([^a-z0-9_]|$)') AND position(Body, '"level":"ERROR"') = 0), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
+I-4: SELECT countIf(NOT match(Body, '[A-Za-z0-9_]')) + countIf(isValidJSON(Body) AND JSONHas(Body, 'LOG_LEVEL') AND JSONExtractString(Body, 'LOG_LEVEL') = ''), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
+I-5: SELECT countIf(match(Body, '[^\\x00-\\x7F]')), count() FROM obench_r1.otel_logs WHERE Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC')
 I-6: SELECT ServiceName, count(), countIf(positionCaseInsensitive(Body, 'error') > 0) FROM obench_r1.otel_logs GROUP BY ServiceName
 ```
 
@@ -4275,7 +4275,7 @@ Runs only when G-16 passed (not met on the tested build, D-43). Per query, in a 
 |---|---|
 | Type / phase | saturation_probe / run |
 | Rounds | every round |
-| Systems | os, ch |
+| Systems | os, ch, cs |
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"query": "Q7", "start_rps": 50, "factor": 2, "steps": 7, "warmup_s": 5, "measure_s": 10, "slo_p99_ms": 1000, "max_error_rate": 0.01, "timeout_s": 15, "workers": 1024, "lateness_ms": 5, "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300}` |
@@ -4290,7 +4290,7 @@ Runs only when G-16 passed (not met on the tested build, D-43). Per query, in a 
 |---|---|
 | Type / phase | sweep / run |
 | Rounds | every round |
-| Systems | os, ch |
+| Systems | os, ch, cs |
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-SRE"}` |
@@ -4309,7 +4309,7 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 |---|---|
 | Type / phase | sweep / run |
 | Rounds | every round |
-| Systems | os, ch |
+| Systems | os, ch, cs |
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-APM"}` |
@@ -4328,7 +4328,7 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 |---|---|
 | Type / phase | sweep / run |
 | Rounds | every round |
-| Systems | os, ch |
+| Systems | os, ch, cs |
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-MIX"}` |
@@ -4347,7 +4347,7 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 |---|---|
 | Type / phase | sweep / run |
 | Rounds | every round |
-| Systems | os, ch |
+| Systems | os, ch, cs |
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "warmup_s": 60, "measure_s": 180, "steps_pct": [10, 25, 40, 55, 70, 85, 100, 120, 150], "knee_repeats": 3, "workers": 256, "capacity": {"from": "TC-SER-01", "workers": 64}, "max_error_rate": 0.001, "lateness_ms": 5, "bracket_targets_ms": [1000, 5000, 10000], "inflight_target_ms": 10000, "per_proc_inflight": 2048, "drain_max_s": 300, "mix": "M-Q"}` |
@@ -4366,7 +4366,7 @@ Gates: G-06 (scheduler lag p99 < 5 ms, client CPU p95 < 70%), G-07 (errors < 0.1
 |---|---|
 | Type / phase | under_ingest / run |
 | Rounds | every round |
-| Systems | os, ch |
+| Systems | os, ch, cs |
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"mix": "M-SRE", "ingest_from": "TC-ING-01", "ingest_fraction": 0.5, "rate_from": "TC-CON-01", "rate_fraction": 0.5, "warmup_s": 60, "measure_s": 300, "timeout_s": 30, "workers": 256}` |
@@ -4383,7 +4383,7 @@ A steady log stream at 0.5 of the lower of the two TC-ING-01 rates (the same abs
 |---|---|
 | Type / phase | freshness / run |
 | Rounds | every round |
-| Systems | os, ch |
+| Systems | os, ch, cs |
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"markers_per_s": 1, "duration_s": 600, "poll_s": 0.25, "give_up_s": 120, "ingest_from": "TC-ING-01", "ingest_fraction": 0.5, "timeout_s": 10}` |
@@ -4397,25 +4397,25 @@ While a log stream runs at 0.5 of the lower TC-ING-01 rate: 1 marker row(s) per 
 PPL template:
 
 ```
-source=${os_logs} | where match_phrase(body, '${marker}') | stats count() as n
+source=${os_logs} | where traceId = '${marker}' | stats count() as n
 ```
 
 Rendered (round 1, `probe` set 0):
 
 ```
-source=obench-logs-r1 | where match_phrase(body, 'obm_placeholder') | stats count() as n
+source=obench-logs-r1 | where traceId = '00000000000000000000000000000000' | stats count() as n
 ```
 
 ClickHouse SQL template:
 
 ```sql
-SELECT count() AS n FROM otel_logs WHERE hasToken(Body, '${marker}')
+SELECT count() AS n FROM otel_logs WHERE TraceId = '${marker}'
 ```
 
 Rendered (round 1, `probe` set 0):
 
 ```sql
-SELECT count() AS n FROM otel_logs WHERE hasToken(Body, 'obm_placeholder')
+SELECT count() AS n FROM otel_logs WHERE TraceId = '00000000000000000000000000000000'
 ```
 
 </details>
@@ -4429,7 +4429,7 @@ SELECT count() AS n FROM otel_logs WHERE hasToken(Body, 'obm_placeholder')
 |---|---|
 | Type / phase | dashboard / run |
 | Rounds | every round |
-| Systems | os, ch |
+| Systems | os, ch, cs |
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "refresh_s": 30, "warmup_s": 60, "measure_s": 180, "dashboards": ["D-OPS", "D-APM"], "users": [10, 25, 50, 100, 200, 400], "extend_until_fail": true, "max_users": 3200, "target_p99_ms": 2000}` |
@@ -4446,7 +4446,7 @@ Virtual users, half on each of D-OPS, D-APM; each refreshes its dashboard every 
 |---|---|
 | Type / phase | alerts / run |
 | Rounds | every round |
-| Systems | os, ch |
+| Systems | os, ch, cs |
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 30, "period_s": 60, "warmup_s": 60, "measure_s": 180, "window": "15m", "rules": [250, 1000, 4000, 16000], "stop_p99_ms": 10000, "stop_error_rate": 0.01, "target_p99_ms": 2000, "workers": 512}` |
@@ -4480,7 +4480,7 @@ Per query and window ['15m', '1h', '6h', '24h', '7d']: 3 warm-up and 10 hot exec
 |---|---|
 | Type / phase | isolation / run |
 | Rounds | every round |
-| Systems | os, ch |
+| Systems | os, ch, cs |
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"mix": "M-SRE", "rate_from": "TC-CON-01", "rate_fraction": 0.5, "heavy": "set:heavy", "heavy_window": "24h", "streams": [0, 1, 4], "measure_s": 180, "warmup_s": 30, "timeout_s": 30, "heavy_timeout_s": 300, "workers": 256}` |
@@ -4497,7 +4497,7 @@ Mix M-SRE open-loop at 0.5 of the lower TC-CON-01 knee, 30 s warm-up + 180 s mea
 |---|---|
 | Type / phase | soak / run |
 | Rounds | last |
-| Systems | os, ch |
+| Systems | os, ch, cs |
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"mix": "M-MIX", "rate_from": "TC-CON-03", "rate_fraction": 0.7, "duration_s": 7200, "window_s": 600, "timeout_s": 30, "workers": 256}` |

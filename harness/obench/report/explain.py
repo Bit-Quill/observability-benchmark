@@ -1255,7 +1255,7 @@ class Explainer:
 
     # ---- layout
     def e_layout(self, key):
-        return self._wrap(key, "qlogs layouts", "test plan sections 3.1 and 3.2", "<p>%s</p>" % self.text(
+        return self._wrap(key, "OTel logs set layouts", "test plan sections 3.1 and 3.2", "<p>%s</p>" % self.text(
             escape(QLAYOUT_TEXT)))
 
     # ---- rotation
@@ -1305,11 +1305,11 @@ class Explainer:
                      self.better("merged|categories|%s|geomean" % su, None, "p50_ms")]
                     for su in CATS.ordered(mg["categories"])]
             cards.append('<div class="gc"><div class="gl">Hot latency per level and use case</div>%s<div class="gd">'
-                         'Levels 1 (filter and count) to 9 (join) partition the queries; use cases overlap. The qlogs '
-                         'queries run on unequal layouts: OS-OPT on the OTel set\'s own mapping, CH on its sorted '
-                         'otel_logs table (%s).</div></div>' % (
+                         'Levels 1 (filter and count) to 9 (join) partition the queries; use cases overlap. The queries '
+                         'of the OTel logs set read the same logs index and tables as every logs query (%s).'
+                         '</div></div>' % (
                              _t(["", "OS-OPT/CH", "comparison"], rows, num=(1,)),
-                             self.trig("layout:Q", "why the layouts differ")))
+                             self.trig("layout:Q", "the layouts")))
         if pt.get("TC-ING-01") or pt.get("TC-STO-01"):
             cards.append('<div class="gc wide"><div class="gl">Ingest and storage</div>%s<div class="gd">Bulk load of the '
                          'same files (%s), stored size after load (%s).</div></div>' % (
@@ -1319,16 +1319,16 @@ class Explainer:
             cards.append('<div class="gc wide"><div class="gl">Throughput: knee per mix at its planned target (highest '
                          'rate whose p99 meets the target)</div>%s<div class="gd">Per round; open-loop rate sweeps. '
                          '"At least X (tool limit)": the in-flight cap, not the system, set the reading (D-93). '
-                         '<a href="#knees">Knees at 1, 2, 5 and 10 s</a>; %s. M-Q (its qlogs queries) runs on unequal '
-                         'layouts (%s).</div></div>' % (RH.knee_glance(self), self.trig("grp:throughput",
+                         '<a href="#knees">Knees at 1, 2, 5 and 10 s</a>; %s. M-Q reads the same logs index and tables '
+                         'as every logs query (%s).</div></div>' % (RH.knee_glance(self), self.trig("grp:throughput",
                                                                                          "Throughput group"),
-                                                         self.trig("layout:Q", "why the layouts differ")))
+                                                         self.trig("layout:Q", "the layouts")))
         elif sw:
             cards.append('<div class="gc wide"><div class="gl">Throughput: knee per mix (highest rate whose p99 meets '
-                         'the target)</div>%s<div class="gd">Geomean over rounds; open-loop rate sweeps. %s. M-Q (its qlogs '
-                         'queries) runs on unequal layouts (%s).</div></div>'
+                         'the target)</div>%s<div class="gd">Geomean over rounds; open-loop rate sweeps. %s. M-Q reads the '
+                         'same logs index and tables as every logs query (%s).</div></div>'
                          % (self._knee_table(), self.trig("grp:throughput", "Throughput group"),
-                            self.trig("layout:Q", "why the layouts differ")))
+                            self.trig("layout:Q", "the layouts")))
         cost = tests.get("cost") or {}
         if cost:
             cards.append('<div class="gc wide"><div class="gl">Cost per round and price-performance</div>%s</div>'
@@ -1363,15 +1363,12 @@ class Explainer:
         return '<div class="glance">%s</div>' % "".join(out)
 
 
-QLAYOUT_TEXT = ("The qlogs queries (the queries of the unified set that read the OTel logs query set v1.2 layout, catalog "
-                "data: qlogs) do not run on equal layouts. OS-OPT serves them from obench-qlogs, the mapping that "
-                "query set specifies, as written, plus row_id (D-38): no index sort and no low_cardinality field. CH "
-                "serves them from the same otel_logs table as every other logs query: sorted by service and time "
-                "(ORDER BY ServiceName, toDateTime(Timestamp), Timestamp), with LowCardinality columns. Their "
-                "results therefore compare OS-OPT on the layout the query set specifies with CH on its exporter "
-                "layout, serially and in the M-Q mix (TC-CON-04, its hold and peak). Applying the AWS template "
-                "settings (index sort, low_cardinality) to obench-qlogs is a T1 option. Every other query sorts by "
-                "service and time on both sides.")
+QLAYOUT_TEXT = ("The queries taken from the OTel logs query set v1.2 (the M-Q mix) read the same logs index and "
+                "tables as every other logs query since the target schemas (D-139): OS-OPT's obench-logs, sorted by "
+                "service and time with one typed field per attribute key, and each ClickHouse schema's otel_logs, "
+                "sorted by service and time with the attributes in maps. How the schemas keep attributes differs as "
+                "the schema section states (D-140). Runs before D-139 served them on OS-OPT from obench-qlogs, the "
+                "mapping that query set specifies (no index sort, no low_cardinality field, D-38).")
 
 
 HOWTO = ('<details class="howto" id="howto"><summary>How to read this report</summary><dl>'
