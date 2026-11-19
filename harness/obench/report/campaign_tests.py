@@ -55,12 +55,12 @@ def read_run(path: str, built_dir: str | None = None) -> dict:
     `built_dir`: where the campaign report built the round reports of run folders without one (<dir>/<run id>/).
     In the OS-OPT / ClickStack comparison (model.ch_schema("cs")) the ClickStack units stand as the ClickHouse side,
     under the names of the exporter's units, as in model.RunModel."""
-    from .model import ch_system, drop_other_schema, report_dir
+    from .model import ch_system, drop_other_schema, report_dir, shared_units
     cs = ch_system() == "cs"
     rid = os.path.basename(path.rstrip("/"))
     units = {}
     names = sorted(os.listdir(path)) if os.path.isdir(path) else []
-    keep = set(drop_other_schema(names, ch_system()))
+    keep = set(drop_other_schema(names, ch_system(), shared_units(_rj(os.path.join(path, "state.json"), {}))))
     for u0 in names:
         top = _rj(os.path.join(path, u0, "manifest.json"))
         if not isinstance(top, dict) or not re.match(r"^r\d+-", u0) or u0 not in keep:
