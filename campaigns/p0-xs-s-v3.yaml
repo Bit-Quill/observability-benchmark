@@ -24,8 +24,8 @@ pins:
   ch_tag: v26.10.5.57-stable
   types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
 placements:
-  usw2-az2: [XA1, XA3, SA1, SA3]
-  usw2-az1: [XB2, SB2]
+  usw2-az2: [XA1, XA3, SA1, SA3, XA4, XA6]
+  usw2-az1: [XB2, SB2, XB5, SB5]
 dataset:
   tier: S
   # D-123: tiers XS (10M) and S (100M rows per signal) under datasets/v4, built by tools/regen/build-datasets.sh
@@ -52,15 +52,27 @@ frozen:
 # of each tier is kept loaded for checks (teardown: false, D-118) until its TTL; tear it down with deploy/down.sh.
 # estimate_h per round: the D-144 figures of p0-xs-v2 and p0-s-v2.
 jobs:
+  # xs-r1..3 and s-r2 ran with the OS-OPT logs index sorted on an object leaf, whose segment merges all failed on
+  # this engine (D-145): their own report group keeps them out of the XS and S merged reports; the reruns below use
+  # the fixed index body and the G-21 merge gate (D-146)
   - {id: xs-r1, kind: round, stack: XA1, plan: plans/p0-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 4.2,
-     teardown: true, params: {tiers: [XS]}}
+     teardown: true, params: {tiers: [XS], report_group: XS-unmerged-os-logs}}
   - {id: xs-r2, kind: round, stack: XB2, plan: plans/p0-XS.yaml, round: 2, loader_from: [sweep], estimate_h: 3.7,
-     teardown: true, params: {tiers: [XS]}}
+     teardown: true, params: {tiers: [XS], report_group: XS-unmerged-os-logs}}
   - {id: xs-r3, kind: round, stack: XA3, plan: plans/p0-XS.yaml, round: 3, loader_from: [sweep], estimate_h: 4.2,
-     needs: [xs-r1], teardown: false, params: {tiers: [XS]}}
+     needs: [xs-r1], teardown: false, params: {tiers: [XS], report_group: XS-unmerged-os-logs}}
   - {id: s-r1, kind: round, stack: SA1, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep], estimate_h: 5.3,
      teardown: true, params: {tiers: [S]}}
   - {id: s-r2, kind: round, stack: SB2, plan: plans/p0-S.yaml, round: 2, loader_from: [sweep], estimate_h: 4.8,
-     teardown: true, params: {tiers: [S]}}
+     teardown: true, params: {tiers: [S], report_group: S-unmerged-os-logs}}
   - {id: s-r3, kind: round, stack: SA3, plan: plans/p0-S.yaml, round: 3, loader_from: [sweep], estimate_h: 5.3,
      needs: [s-r1], teardown: false, params: {tiers: [S]}}
+  # the reruns on the fixed OS-OPT logs index (D-145, D-146), the same placements; s-r1 restarts on its own stack
+  - {id: xs2-r1, kind: round, stack: XA4, plan: plans/p0-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 2.5,
+     teardown: true, params: {tiers: [XS]}}
+  - {id: xs2-r2, kind: round, stack: XB5, plan: plans/p0-XS.yaml, round: 2, loader_from: [sweep], estimate_h: 2.5,
+     teardown: true, params: {tiers: [XS]}}
+  - {id: xs2-r3, kind: round, stack: XA6, plan: plans/p0-XS.yaml, round: 3, loader_from: [sweep], estimate_h: 2.5,
+     needs: [xs2-r1], teardown: false, params: {tiers: [XS]}}
+  - {id: s2-r2, kind: round, stack: SB5, plan: plans/p0-S.yaml, round: 2, loader_from: [sweep], estimate_h: 5.3,
+     teardown: true, params: {tiers: [S]}}
