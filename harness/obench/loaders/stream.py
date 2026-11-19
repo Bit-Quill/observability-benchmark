@@ -6,7 +6,7 @@ wall-clock time as timestamp (freshness is measured against it; the scored windo
 before, so no other test reads a stream row). Targets: logs only. One sender thread posts a batch every `batch_s`
 seconds, sized rows_per_s * batch_s, at absolute deadlines.
 
-Markers without a row id (D-142): every batch carries a trace id of its own, a valid OpenTelemetry trace id (32 hex
+Markers without a row id (D-143): every batch carries a trace id of its own, a valid OpenTelemetry trace id (32 hex
 digits): the stream's 16-digit tag (from the run, round, unit and system) followed by the batch number in hex, each
 sender process numbering its own range. Every row of a batch has that trace id (its span id stays the captured
 one), so a batch is what a trace of that many records looks like, and on ClickHouse its rows sit on one node as any
@@ -600,7 +600,7 @@ class Stream:
         return int(r["rows"][0][0])
 
     def verify(self, written: int, max_s: float | None = None) -> dict:
-        """D-142: wait until the server counts the rows the stream wrote (markers included), at most max_s."""
+        """D-143: wait until the server counts the rows the stream wrote (markers included), at most max_s."""
         max_s = float(self.env.get("stream_verify_s") or VERIFY_S) if max_s is None else max_s
         t0 = time.time()
         seen = None
@@ -754,7 +754,7 @@ class Stream:
                                              else 1), 1)
             if self.stats.get("cpu_s") else None})
         if self.env.get("kind") != "fake" and not self.env.get("stream_no_verify"):
-            # D-142: the rows the server holds under the stream's trace ids, against the rows the senders wrote
+            # D-143: the rows the server holds under the stream's trace ids, against the rows the senders wrote
             written = int(self.stats.get("rows") or 0) + sum(1 for m in self.stats["markers"] if m.get("ok"))
             out.update(self.verify(written))
             out["written_rows"] = written

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """G-17 data invariants I-1..I-6 (docs/data-generation.md section 3.3) on the loaded ClickHouse data, with exact
 queries over the generated rows of the round's otel_logs table on the exporter schema: the rows dated before the
-dataset end (params.yaml `dataset_end`); the ingest streams write the current time (D-142), and the tables have no
+dataset end (params.yaml `dataset_end`); the ingest streams write the current time (D-143), and the tables have no
 row id to tell the rows apart otherwise. Token boundaries follow the OpenSearch standard tokenizer, where `_` joins
 words (`log_level` is one token), so `_` counts as a word character. I-6 compares the per-service share of bodies containing `error` (any case)
 with the share recorded in the dataset's pools.json (`error_share`)."""

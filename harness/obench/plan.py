@@ -142,7 +142,7 @@ def load(path: str, catalog: Catalog, executors: set | None = None) -> Plan:
             raise PlanError("extra query %s collides with a catalog query" % qid)
         texts = {sl: q[k] for k, sl in TEXT_KEYS.items() if q.get(k)}
         if q.get("clickhouse_sql"):
-            # the ClickStack text: written in the plan, else the ClickHouse text in ClickStack's UI form (D-134)
+            # the ClickStack text: written in the plan, else the ClickHouse text in ClickStack's UI form (D-135)
             if q.get("clickstack_sql"):
                 texts[("cs", "chsql")] = q["clickstack_sql"]
             else:

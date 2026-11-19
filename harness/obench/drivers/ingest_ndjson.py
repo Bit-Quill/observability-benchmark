@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""TC-ING-02 (D-119, D-142): bulk ingest with JSON documents on every system. P2, optional, not scored.
+"""TC-ING-02 (D-119, D-143): bulk ingest with JSON documents on every system. P2, optional, not scored.
 
 TC-ING-01 measures each system on its own bulk path: OS-OPT `_bulk` NDJSON, ClickHouse `FORMAT Parquet`. This test
 loads a ClickHouse schema (`ch` or `cs`) from JSON documents cut as OS-OPT's `_bulk` bodies (loaders.ch_ndjson: the

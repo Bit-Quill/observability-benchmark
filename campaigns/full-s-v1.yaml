@@ -28,7 +28,7 @@ dataset:
 post_plan: {plan: plans/throughput-S.yaml, kinds: [round, repro], estimate_h: 10.5}
 
 # estimate_h: the main plan only (the post-plan's estimate is added by the spec); round 3 adds TC-SOAK-01 (2 h).
-# ClickStack (D-143) runs every test after the exporter schema on the ClickHouse lane, which then sets the wall time
+# ClickStack (D-144) runs every test after the exporter schema on the ClickHouse lane, which then sets the wall time
 # of the open-loop and stream tests: +4 h per round, +4.5 h per post-plan (the step schedules do not shrink on S)
 jobs:
   - {id: t0-r1, kind: round, stack: S1, plan: plans/full-S.yaml, round: 1, estimate_h: 12}

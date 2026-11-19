@@ -47,7 +47,7 @@ frozen:
 post_plan: {plan: plans/throughput.yaml, kinds: [round, repro], estimate_h: 10}
 
 # estimate_h: the main plan from the measured tier M unit durations (load, serial, knee-searched sweeps), the
-# post-plan's own estimate added by the spec. ClickStack (D-143) runs every test after the exporter schema on the
+# post-plan's own estimate added by the spec. ClickStack (D-144) runs every test after the exporter schema on the
 # ClickHouse lane: the open-loop and stream tests (TC-CON-01..04, TC-MIX-01, TC-FRS-01, TC-DSH-01, TC-ALR-01,
 # TC-ISO-01; in the post-plan TC-CON-05, its hold and the peaks) take as long on each ClickHouse schema as on OS-OPT,
 # so the ClickHouse lane sets their wall time at about twice its former length: +5.5 h per round (its load 0.6 h,

@@ -1364,10 +1364,10 @@ class Explainer:
 
 
 QLAYOUT_TEXT = ("The queries taken from the OTel logs query set v1.2 (the M-Q mix) read the same logs index and "
-                "tables as every other logs query since the target schemas (D-139): OS-OPT's obench-logs, sorted by "
+                "tables as every other logs query since the target schemas (D-140): OS-OPT's obench-logs, sorted by "
                 "service and time with one typed field per attribute key, and each ClickHouse schema's otel_logs, "
                 "sorted by service and time with the attributes in maps. How the schemas keep attributes differs as "
-                "the schema section states (D-140). Runs before D-139 served them on OS-OPT from obench-qlogs, the "
+                "the schema section states (D-141). Runs before D-140 served them on OS-OPT from obench-qlogs, the "
                 "mapping that query set specifies (no index sort, no low_cardinality field, D-38).")
 
 

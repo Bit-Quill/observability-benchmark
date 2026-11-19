@@ -14,7 +14,7 @@
 
 The logs mapping is strict: an attribute key the mapping lacks, or a value that does not convert to the mapped type,
 is not written and is counted per key (`unmapped`); the load fails when any count is above 0 (every system must hold
-the same data, D-141). The log attribute `context` is dropped on every system at placement (DROP_LOG_KEYS): its
+the same data, D-142). The log attribute `context` is dropped on every system at placement (DROP_LOG_KEYS): its
 value is a JSON string whose one key is kept as `context.total`, and in OpenSearch a leaf `attributes.context`
 cannot sit beside the object `attributes.context.total`. No row id is written: the target mappings have none.
 """

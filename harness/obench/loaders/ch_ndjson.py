@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""TC-ING-02 (D-119, D-142): ClickHouse bulk load from JSON documents, cut as OS-OPT's `_bulk` bodies.
+"""TC-ING-02 (D-119, D-143): ClickHouse bulk load from JSON documents, cut as OS-OPT's `_bulk` bodies.
 
 Each OS-OPT `_bulk` body of a Parquet file (up to `bulk_mb` MB, built exactly as `prebuilt.build_one` cuts them)
 becomes one insert of the same rows into a ClickHouse schema (`ch` or `cs`): the rows of the body as canonical

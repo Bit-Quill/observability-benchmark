@@ -537,7 +537,7 @@ cmp ../out/XS/manifest.json ../samples/v4/XS.manifest.json && echo identical   #
   per-signal row counts and checksums in the manifest stay equal; then compare those with `obgen check` and the
   row check values (`rowcheck-v1.json`), not the file hashes.
 - `obgen check` verifies invariants I-1..I-6 and writes `pools.json`; it fails on any problem.
-- On the engines, gate G-03 runs the row check after every load (D-137): per index or table, the row count per
+- On the engines, gate G-03 runs the row check after every load (D-138): per index or table, the row count per
   (service, day, severity number) of the logs and per (service, day, status code) of the spans, distinct trace ids
   and the body-length and duration totals must equal the values computed from the Parquet files, and no attribute
   key may be left without an OS-OPT field ([data-generation.md](data-generation.md) section 6). A mismatch blocks the

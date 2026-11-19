@@ -49,7 +49,7 @@ SPANS_INPUT = [("timestamp", "DateTime64(9, 'UTC')"), ("trace_id", "String"), ("
                ("http_route", "Nullable(String)"), ("scope_name", "String"), ("scope_version", "String"),
                ("resource_attributes", MAP_IN), ("span_attributes", MAP_IN), ("events", EVENTS_IN)]
 
-from .placement import DROP_LOG_KEYS                    # noqa: E402  dropped on every system (D-141)
+from .placement import DROP_LOG_KEYS                    # noqa: E402  dropped on every system (D-142)
 LOG_ATTRS = ("mapUpdate(mapFilter((k, v) -> k NOT IN (%s), log_attributes), mapFilter((k, v) -> v != '', "
              "map('logtype', {logtype}, 'http_status', {http_status}, 'session.id', session_id, 'user.id', user_id)))"
              % ", ".join("'%s'" % k for k in DROP_LOG_KEYS))

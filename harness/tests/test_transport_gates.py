@@ -79,7 +79,7 @@ def _pairs(lo, hi):
 
 
 def test_a_504_bulk_stops_the_load_and_counts_as_an_error_in_the_sweep_summary(monkeypatch, tmp_path):
-    # D-137: without a row id an applied 504 cannot be told from a dropped one; the load stops, the bulk is an error
+    # D-138: without a row id an applied 504 cannot be told from a dropped one; the load stops, the bulk is an error
     srv = _Os504()
     cdir = tmp_path / "client-local"
     monkeypatch.setattr(os_bulk, "OsHttp", lambda ep, region: srv)
@@ -145,10 +145,10 @@ def test_ch_stream_inserts_with_the_settings_of_its_test(load_settings):
             sent.append(params)
             return 200, b"", {}, 0, 1, None
     s._tl.ch = _Ch()
-    from test_d141_d143_followup import _logs
+    from test_d142_d144_followup import _logs
     assert s._send(_logs([[]])) == (True, False)
     # TC-CON-05 and its hold: the TC-ING-01 request forms; TC-MIX-01 and TC-FRS-01: `async_insert=0` only; both
-    # parse the JSON rows' nanosecond timestamps (D-142)
+    # parse the JSON rows' nanosecond timestamps (D-143)
     js = {"date_time_input_format": "best_effort"}
     assert sent[0] == ({"async_insert": 0, "distributed_foreground_insert": 1, **js} if load_settings else
                        {"async_insert": 0, **js})

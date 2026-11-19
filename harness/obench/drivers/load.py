@@ -756,7 +756,7 @@ def _stream(ctx):
 def _stream_failure(ist: dict, rate: float) -> str | None:
     if ist.get("error"):
         return "ingest stream failed: " + ist["error"]
-    if ist.get("visible_match") is False:       # D-142: the server holds other rows than the stream wrote
+    if ist.get("visible_match") is False:       # D-143: the server holds other rows than the stream wrote
         return "ingest stream: %s rows written, %s counted on the server under its trace ids" % (
             ist.get("written_rows"), ist.get("visible_rows"))
     if rate > 0 and ist.get("seconds", 0) > 5 and not ist.get("rows") and not ist.get("simulated"):
@@ -836,7 +836,7 @@ def run_freshness(ctx) -> dict:
             if (now - t0) / 1e9 < dur:
                 while k < due:
                     label = "%s%s%05d" % (tag, ctx.system, k)
-                    mid = stream.marker("logs", label, None) or label      # D-142: the marker row's trace id
+                    mid = stream.marker("logs", label, None) or label      # D-143: the marker row's trace id
                     pending[mid] = clock.wall_s()
                     k += 1
             elif not pending:

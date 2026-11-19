@@ -54,7 +54,7 @@ def test_no_text_repeats_per_load(texts):
         else:
             first[key] = qid
     assert not dup, dup[:5]
-    # TC-SER-04 runs on the ClickHouse schemas only (D-143: both)
+    # TC-SER-04 runs on the ClickHouse schemas only (D-144: both)
     s4 = {s for s, _, _, q in seen if "TC-SER-04" in q.split(":")[0]}
     assert s4 == {"ch", "cs"}
 

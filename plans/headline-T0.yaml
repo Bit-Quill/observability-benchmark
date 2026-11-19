@@ -12,7 +12,7 @@
 # Systems: os (OS-OPT), ch (ClickHouse on the OpenTelemetry exporter's tables) and cs (ClickHouse on the ClickStack
 # tables, the same nodes, its own database). Both ClickHouse schemas are loaded, checked and timed the same way, and
 # OS-OPT is compared with each of them on its own, so every test runs on all three systems; the two ClickHouse
-# schemas share the nodes and run one after the other (D-143).
+# schemas share the nodes and run one after the other (D-144).
 schema: obench-plan/1
 name: headline-T0
 tier: M
@@ -70,7 +70,7 @@ extra_queries:
     signal: logs
     window: 7d
     params: [window]
-    # the freshness executor supplies each marker row's trace id (D-142: the stream's tag and the marker number)
+    # the freshness executor supplies each marker row's trace id (D-143: the stream's tag and the marker number)
     literals: {marker: '00000000000000000000000000000000'}
     ppl: |
       source=${os_logs} | where traceId = '${marker}' | stats count() as n

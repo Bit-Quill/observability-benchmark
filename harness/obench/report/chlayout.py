@@ -44,7 +44,7 @@ def schema_record() -> dict:
                     b = fh.read()
                 rel = os.path.relpath(os.path.join(d, f), SCHEMA_DIR)
                 out["files"][rel] = hashlib.sha256(b).hexdigest()
-                if f == "otel_logs.sql":       # the exporter's and ClickStack's logs tables (D-133, D-134)
+                if f == "otel_logs.sql":       # the exporter's and ClickStack's logs tables (D-134, D-135)
                     logs.append(INDEX.encode() in b)
     if logs:
         out["text_index"] = all(logs)

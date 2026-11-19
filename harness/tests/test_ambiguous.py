@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-69, D-137: an ambiguous bulk / insert is never re-sent blindly and, without a row id, stops the load; engine follow-ups (dscopy relay,
+"""D-69, D-138: an ambiguous bulk / insert is never re-sent blindly and, without a row id, stops the load; engine follow-ups (dscopy relay,
 tune after a halted rehearsal, restart without a run)."""
 import json
 import re
@@ -49,7 +49,7 @@ def _run_file(monkeypatch, tmp_path, plan):
 
 
 def test_an_ambiguous_bulk_stops_the_load_and_is_never_resent(monkeypatch, tmp_path):
-    # D-137: the target indices have no row id, so a bulk whose outcome is unknown cannot be checked; the load stops
+    # D-138: the target indices have no row id, so a bulk whose outcome is unknown cannot be checked; the load stops
     srv, job = _run_file(monkeypatch, tmp_path, ["ok", "apply_502"])
     with pytest.raises(os_bulk.AmbiguousBulkError, match="cannot be checked without a row id"):
         os_bulk._bulk_file(job)

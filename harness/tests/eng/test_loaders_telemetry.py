@@ -34,7 +34,7 @@ def logs_batch():
 
 
 def mapped_logs_batch():
-    """logs_batch with attribute keys the OS-OPT logs mapping has fields for (D-141)."""
+    """logs_batch with attribute keys the OS-OPT logs mapping has fields for (D-142)."""
     b = logs_batch()
     i, j = b.schema.names.index("resource_attributes"), b.schema.names.index("log_attributes")
     cols = list(b.columns)
@@ -92,7 +92,7 @@ def test_index_body_and_row_check_texts(env):
 def test_clickhouse_sql():
     ddl = local_ddl("obench_r1", "logs")
     assert "obench_r1" in ddl and "otel_logs_local" in ddl
-    key = "if(TraceId = '', rand(), cityHash64(TraceId))"           # D-135: no row id to fall back on
+    key = "if(TraceId = '', rand(), cityHash64(TraceId))"           # D-136: no row id to fall back on
     assert "Distributed(obench, obench_r1, otel_spans_local, %s)" % key in dist_ddl("obench_r1", "spans", "obench")
     s = insert_sql("obench_r1", "logs", ["row_id", "body"])
     assert "DateTime64(9, ''UTC'')" in s and "RowId" not in s and s.endswith("FORMAT Parquet")

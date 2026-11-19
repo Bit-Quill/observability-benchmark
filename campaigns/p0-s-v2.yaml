@@ -46,7 +46,7 @@ frozen:
 # Every stack is kept after its round (teardown: false, D-118): it stays loaded for later tests on the same data;
 # tear the stacks down with deploy/down.sh when done.
 # estimate_h: p0-sm-v1's S rounds plus about 1 h for the 10x larger load and query volume, plus the ClickStack schema
-# (D-143): its load (one system at a time, about 0.1 h on S), its share of TC-VAL-01/02 and TC-SER-04 (about 0.2 h);
+# (D-144): its load (one system at a time, about 0.1 h on S), its share of TC-VAL-01/02 and TC-SER-04 (about 0.2 h);
 # its serial units run behind the exporter's on the ClickHouse lane, which stays shorter than OS-OPT's (estimates
 # until the first round is measured)
 jobs:

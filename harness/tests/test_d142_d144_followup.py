@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-141 (attribute-key parity), D-142 (streams and TC-ING-02 without row ids), D-143 (ClickStack in every test), the
+"""D-142 (attribute-key parity), D-143 (streams and TC-ING-02 without row ids), D-144 (ClickStack in every test), the
 live DDL diff against SHOW CREATE TABLE and the two reports."""
 import json
 import os
@@ -36,7 +36,7 @@ def _logs(log_attrs, res_attrs=None, n=None):
         "log_attributes": pa.array(log_attrs, MAPT)})
 
 
-# ------------------------------------------------------------------------------------------------ D-141 placement
+# ------------------------------------------------------------------------------------------------ D-142 placement
 def test_mapping_has_every_resource_key_of_the_data_in_sorted_order():
     m = json.loads((REPO / "schemas" / "opensearch" / "obench-logs-index.json").read_text())["mappings"]
     props = m["properties"]
@@ -133,7 +133,7 @@ def test_os_loader_load_fails_on_unmapped_keys(monkeypatch, tmp_path):
     assert "unmapped attribute keys" in out["error"] and out["unmapped"] == {"attributes.k": 2}
 
 
-# ------------------------------------------------------------------------------------------- D-142 marker streams
+# ------------------------------------------------------------------------------------------- D-143 marker streams
 def _stream(system="ch"):
     from obench.loaders.stream import Stream
     s = Stream.__new__(Stream)
@@ -219,7 +219,7 @@ def test_g17_reads_the_generated_rows_only():
     assert invariants.GEN.startswith("Timestamp < toDateTime64('2026-01-08 00:00:00'")
 
 
-# ---------------------------------------------------------------------------------------- D-142 TC-ING-02 bodies
+# ---------------------------------------------------------------------------------------- D-143 TC-ING-02 bodies
 def test_ndjson_bodies_carry_the_rows_of_each_os_opt_body(tmp_path):
     f = tmp_path / "part-000000.parquet"
     pq.write_table(pa.Table.from_batches([_logs([[("context", "{}"), ("k", "v")]] * 50, n=50)]), f)
@@ -282,7 +282,7 @@ def test_ing02_comparison_labels_the_schema():
     assert c is not None
 
 
-# ------------------------------------------------------------------------------------ D-143 ClickStack everywhere
+# ------------------------------------------------------------------------------------ D-144 ClickStack everywhere
 def test_every_reported_test_runs_on_clickstack():
     from obench import catalog, plan
     from obench.cli import executor_types
@@ -311,7 +311,7 @@ def test_campaign_estimates_include_clickstack():
                  ("full-s-v1.yaml", 48)):
         doc = yaml.safe_load((REPO / "campaigns" / p).read_text())
         assert doc["estimate_h"] == h, p
-        assert "D-143" in (REPO / "campaigns" / p).read_text()
+        assert "D-144" in (REPO / "campaigns" / p).read_text()
 
 
 # ------------------------------------------------------------------------------------------ ClickStack Items texts

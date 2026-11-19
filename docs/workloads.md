@@ -2,9 +2,9 @@
 
 Query texts: [queries/catalog/queries.yaml](../queries/catalog/queries.yaml) (the unified query set, 44 queries),
 parameters [`params.yaml`](../queries/catalog/params.yaml), mixes [`mixes.yaml`](../queries/catalog/mixes.yaml). Field
-names are those of the target schemas of [data-generation.md](data-generation.md) section 4 (D-130 to D-136): the
+names are those of the target schemas of [data-generation.md](data-generation.md) section 4 (D-131 to D-137): the
 OS-OPT texts use the reference definitions' field names, the ClickHouse texts the exporter's columns and maps, and the
-ClickStack texts (`queries/catalog/clickstack.yaml`) ClickStack's UI form (D-134).
+ClickStack texts (`queries/catalog/clickstack.yaml`) ClickStack's UI form (D-135).
 Catalog entries taken from the persona suites name their probe counterpart in [queries/probe/](../queries/probe/) (21
 probes, run on both engines on tier S in the pilot, [pilot report](pilot/pilot-report.md) E4). What exactly runs is
 generated from these files by `tools/workloads_appendix.py`: the data in
@@ -55,7 +55,7 @@ is query Q7 (source S1); in the catalog it reads `| where severity_number >= 17 
 Selectivity classes: **point** (< 1k rows match), **low** (< 0.1% of the window), **medium** (0.1-5%), **high** (> 5% or full window).
 Windows end at the fixed dataset end `2026-01-08T00:00:00Z` minus a rotated offset (`params.yaml`). Data: `logs`
 (obench-logs / otel_logs), `spans` (obench-spans / otel_spans on the exporter schema, otel_traces on ClickStack),
-`logs+spans` (a join). Rows marked `qlogs` below read the logs index too since D-139; the column keeps the source
+`logs+spans` (a join). Rows marked `qlogs` below read the logs index too since D-140; the column keeps the source
 layout they were written for. Source: the source query the text comes from, with the
 source queries it covers in brackets. "Text changed": the unified set changed the source text (the catalog entry's
 `source_notes` say how; section 2.3).
@@ -131,7 +131,7 @@ Source: the OTel logs PPL query set, version 1.2, with its index mapping and fie
 nine of its 27 queries as their own rows (Q3 (QB2), Q18 (QA8), Q25 (QA11), Q33 (QB7), Q34 (QB8), Q35 (QB9), Q36 (QB11), Q39 (QB12), Q40 (QB14)) and covers 13 more with other rows; five are left out
 (section 5). The PPL texts run as the unified set gives them: the v1.2 text with the index name and the two time
 literals substituted, and `head` reduced to 10 in Q25, Q33, Q39 and Q40 (gate G-18 pins each text in `qlogs.sha256`).
-Since D-139 they read the logs index of every system, with the target field names, and G-18 no longer pins their
+Since D-140 they read the logs index of every system, with the target field names, and G-18 no longer pins their
 texts. Every one of these queries
 uses a 15-minute window ending at a rotated offset; the window is the only literal, so hot iterations rotate the window
 offset.
@@ -220,7 +220,7 @@ Applied in TC-VAL-01 with 3 literal sets per query before any timing, and again 
 | topn_by_approx_metric | item sets equal except items whose exact metric is within the metric's tolerance of the cut-off value |
 | topn_ties | for a text without a tie-break: rows ranked strictly above the cut-off value are equal on both engines; rows at the cut-off value come from the same tied group, and the row count is the same; the OS-OPT rows run in the ClickHouse direction. With `compare`, only the named columns are compared, and with `sample_time` (plus `sample_t0`, `sample_t1`) every row's sample timestamp must lie inside the query window: a query that returns one sample row per group (Q40) may return any row of that group (D-81) |
 | sorted_prefix | for sorted row fetches without a tie-break (Q2, Q4, Q5, Q6, Q27, Q28, Q32): with `columns`, only the named fields are compared (Q6, Q27 return every field, attribute maps included); the sequence of sort-key values is equal; rows with equal keys may come in any order; the last tied group at the cut-off may hold different rows of that group; every returned row satisfies the predicate; the row count is min(n, number of matching rows), and the verdict is `error` when the count query fails, as for any_n |
-| any_n | for unsorted `head` (Q3, Q33, Q39): the row count is min(n, number of matching rows); every row exists in the load and satisfies the query's predicate (checked by the scalar fields the query returns, `columns`, D-137: no schema stores a row id); extracted fields equal their exact value for that row; with `distinct`, the key values are distinct |
+| any_n | for unsorted `head` (Q3, Q33, Q39): the row count is min(n, number of matching rows); every row exists in the load and satisfies the query's predicate (checked by the scalar fields the query returns, `columns`, D-138: no schema stores a row id); extracted fields equal their exact value for that row; with `distinct`, the key values are distinct |
 | float_abs | absolute difference <= the stated tolerance (Q13: 0.0001, for Apdex rounded to 4 decimals; Q41: 0.0001, for rates rounded to 4 decimals); two NULLs are equal; one NULL differs |
 | float | relative difference <= 1e-9 (summation order); the pilot's `avg` values were equal within it |
 | percentile | each engine's value is compared with the exact reference of the same group: relative difference <= 10%, or the value lies between the exact quantiles at the edges of its rank band (levels p -/+ w, w = min(0.01, (1 - p) / 2), D-25), for groups with n >= 1,000; groups with n < 1,000 are not compared (their `n` still is, exactly); a NULL exact value passes only with NULL on both engines |
