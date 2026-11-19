@@ -29,12 +29,13 @@ systems:
     - id: os-sort
       kind: layout
       reason: sort by the fields the persona queries filter on after the service (severity for the SRE log queries,
-        span name for the APM span queries) before time, so the filtered rows are contiguous
+        span name for the APM span queries) before time, so the filtered rows are contiguous; the logs key is the
+        top-level service_name copy, since a sort key that names a leaf of an object makes the segment merges fail
       doc: Optimized engine index settings, index.sort.field / index.sort.order
       settings:
         index_settings:
           logs:
-            index.sort.field: [resource.attributes.service.name, severity.number, '@timestamp']
+            index.sort.field: [service_name, severity.number, '@timestamp']
             index.sort.order: [asc, asc, desc]
           spans:
             index.sort.field: [service_name, span_name, timestamp]

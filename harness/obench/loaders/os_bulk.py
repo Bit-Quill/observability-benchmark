@@ -3,9 +3,12 @@
 manifest order. Request-level 429s are retried with exponential backoff; per-item 429s are re-sent until accepted
 (bounded). A bulk without a response or with a gateway error (502/503/504) may or may not have been applied: the
 indices have no row id to read that back, so the load stops (AmbiguousBulkError). Every retry and every item error
-is counted and reported, and so are the attribute keys the strict logs mapping does not take (`unmapped`).
+is counted and reported, and so are the attribute values the index cannot take as they are (`unmapped`).
 
-The row check (G-03, obench.rowcheck) runs in PPL, because the Optimized engine has no `_count` API.
+Before a load the pre-load check (preload_check, obench.loaders.layoutcheck) must find no attribute key the index
+layout cannot hold. The row check (G-03, obench.rowcheck) runs in PPL, because the Optimized engine has no `_count`
+API. After every load: G-21 (merge_check) and G-22 (mapping_check, the live mapping of each loaded index against its
+schema file's rules, obench.osmapping).
 """
 from __future__ import annotations
 
@@ -17,13 +20,14 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 
+from .. import osmapping
 from ..backends.ppl import OsHttp, os_http
 from ..env import REPO, names
 from .osdocs import docs
 
 BULK_BYTES = 10 * 1024 * 1024
-TARGETS = {"logs": ("os_logs", "logs", "obench-logs-index.json"),
-           "spans": ("os_spans", "spans", "obench-spans-index.json")}
+TARGETS = {"logs": ("os_logs", "logs", osmapping.FILES["logs"]),
+           "spans": ("os_spans", "spans", osmapping.FILES["spans"])}
 SCHEMA_DIR = REPO / "schemas" / "opensearch"
 CLUSTER_SETTINGS = SCHEMA_DIR / "cluster-settings.json"
 
@@ -238,6 +242,45 @@ def merge_check(env: dict, indices: list, http=None) -> dict:
             "indices": out}
 
 
+def mapping_check(env: dict, indices: dict, http=None) -> dict:
+    """G-22: the live `_mapping` of each loaded index ({target: index}) against the rules of its schema file
+    (obench.osmapping.check): every field of the type its rule gives, no field that no rule gives, the field count
+    within `index.mapping.total_fields.limit`. The field list and types are recorded per index. Fails on any
+    problem, on an unreadable mapping, and when no index is given."""
+    o = http or os_http(env)
+    out, problems = {}, []
+    if not indices:
+        problems.append("no index to check")
+    for target, idx in indices.items():
+        code, j = o.json("GET", "/%s/_mapping" % idx, timeout_s=120)
+        live = ((j or {}).get(idx) or {}).get("mappings") if isinstance(j, dict) else None
+        sc, sj = o.json("GET", "/%s/_settings?include_defaults=true&flat_settings=true" % idx, timeout_s=120)
+        st = ((sj or {}).get(idx) or {}) if isinstance(sj, dict) else {}
+        lim = (st.get("settings") or {}).get("index.mapping.total_fields.limit") or \
+            (st.get("defaults") or {}).get("index.mapping.total_fields.limit")
+        if code != 200 or not isinstance(live, dict):
+            problems.append("%s: mapping not readable (HTTP %s)" % (idx, code))
+            out[idx] = {"http": code}
+            continue
+        r = osmapping.check(osmapping.body(target), live, int(lim) if lim else None)
+        r["limit_source"] = "index settings" if lim else "default (not readable: HTTP %s)" % sc
+        out[idx] = dict(r, target=target)
+        problems += ["%s: %s" % (idx, x) for x in r["problems"][:20]]
+    return {"gate": "G-22", "status": "fail" if problems else "pass",
+            "detail": "; ".join(problems)[:2000], "indices": out}
+
+
+def preload_check(ds: dict, targets: list) -> dict:
+    """The pre-load check (obench.loaders.layoutcheck) for the targets about to load. Raises RuntimeError on an
+    attribute key the index layout cannot hold."""
+    from . import layoutcheck
+    res = layoutcheck.check(ds, sorted(set(targets)))
+    bad = layoutcheck.failures(res)
+    if bad:
+        raise RuntimeError("pre-load check: attribute keys the index layout cannot hold: %s" % "; ".join(bad)[:800])
+    return {"ok": True, "signals": res}
+
+
 def apply_cluster_settings(env: dict) -> dict:
     """PUT the persistent cluster settings of schemas/opensearch/cluster-settings.json and read them back."""
     body = json.loads(CLUSTER_SETTINGS.read_text())
@@ -301,8 +344,8 @@ class OsLoader:
         Path(out_dir).mkdir(parents=True, exist_ok=True)
         Path(out_dir, f"load-os-{target}.json").write_text(json.dumps(out, indent=1))
         if unm:
-            # D-142: every system must hold the same values; a key or value the strict mapping refuses fails the load
-            out["error"] = "unmapped attribute keys: %s" % json.dumps(dict(sorted(unm.items())))[:600]
+            # D-142: every system must hold the same values; a value the index cannot take as it is fails the load
+            out["error"] = "unmapped attribute values: %s" % json.dumps(dict(sorted(unm.items())))[:600]
         return out
 
     def row_check(self, env: dict, target: str, expected: dict | None = None) -> dict:
