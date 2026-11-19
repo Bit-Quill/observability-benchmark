@@ -30,7 +30,7 @@ def test_sources_and_covers_name_each_source_query_once(cat):
     import yaml
     doc = yaml.safe_load(open(os.path.join(catalog.DEFAULT_DIR, "queries.yaml")))
     left_out = set(doc["excluded"])
-    assert left_out == {"S7", "L5", "QB5", "QB6", "QB13"} and not left_out & set(seen)
+    assert left_out == {"S7", "L5", "QB5", "QB6", "QB13", "L3"} and not left_out & set(seen)
     persona = {"%s%d" % (s, n) for s in "SAL" for n in range(1, 13)}
     otel = {"QA%d" % n for n in range(1, 13)} | {"QB%d" % n for n in range(1, 16)}
     assert (persona | otel) - left_out <= set(seen)

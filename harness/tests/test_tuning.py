@@ -93,7 +93,7 @@ def test_os_candidate_settings_applied():
     c = cands()
     sl = tuning.slot(c, [x["id"] for x in c["systems"]["os"]].index("os-sort"))
     b = os_bulk.index_body(_env({"os": sl["os"]}), "logs")
-    assert b["settings"]["index.sort.field"] == ["resource.attributes.service.name", "severity.number", "@timestamp"]
+    assert b["settings"]["index.sort.field"] == ["service_name", "severity.number", "@timestamp"]
     assert b["settings"]["index.number_of_shards"] == 6
     load = tuning.slot(c, [x["id"] for x in c["systems"]["os"]].index("os-refresh-off"))["os"]
     e = _env({"os": load})

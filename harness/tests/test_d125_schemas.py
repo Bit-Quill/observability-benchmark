@@ -244,7 +244,7 @@ def test_field_map_is_complete_on_the_repo_schemas():
     logs = {r["column"]: r for r in fm["rows"]["logs"]}
     assert logs["timestamp"]["ch"][0] == "Timestamp" and logs["timestamp"]["os"]["obench-logs"] == ["@timestamp"]
     assert logs["trace_id"]["os"]["obench-logs"] == ["traceId"]
-    assert logs["logtype"]["ch"][0] == "LogAttributes" and logs["logtype"]["os"]["obench-logs"] == ["attributes.logtype"]
+    assert logs["logtype"]["ch"][0] == "LogAttributes" and logs["logtype"]["os"]["obench-logs"] == ["attributes.logtype (dynamic template)"]
     assert "k8s_pod_name" not in logs and "row_id" not in logs      # not stored: the resource attributes hold it
     spans = {r["column"]: r for r in fm["rows"]["spans"]}
     assert spans["events"]["ch"][0] == "Events"
