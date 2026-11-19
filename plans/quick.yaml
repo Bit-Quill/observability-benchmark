@@ -47,7 +47,6 @@ test_overrides:
   TC-SER-02: {params: {budget_s: 30}}
   TC-SER-01: {params: {budget_s: 40}}
   TC-SER-04: {params: {budget_s: 40}}
-  TC-SER-05: {params: {budget_s: 40}}
   TC-AA-01: {params: {budget_s: 40}}
   TC-SER-03: {params: {budget_s: 30}}
   TC-CON-01: {params: {budget_s: 330}}
@@ -66,15 +65,15 @@ test_overrides:
   SAT-PROBE: {params: {start_rps: 50, steps: 6, warmup_s: 3, measure_s: 8, budget_s: 300, quick_tiers: [S]}}
 # D-71 throughput tests, shortened: one write level, one source sweep each, short holds and two peak steps
 tests:
-  - {id: TC-CON-05, title: Read sweep under ingest M-MIX, type: sweep_ingest, queries: mix:M-MIX,
+  - {id: TC-CON-05, title: Read sweep under ingest M-MIX, type: sweep_ingest, systems: [os, ch], queries: mix:M-MIX,
      # ingest_tolerance 0.12 in quick mode only: each sender posts one batch a second, so a 15 s step counts its
      # rows with a granularity of about 1/15 (7%); the 180 s steps of the full plan keep the 5% rule
      params: {mix: M-MIX, levels: [50], ingest_from: TC-ING-01, capacity_from: TC-CON-03, steps_pct: [25, 100, 150],
               warmup_s: 5, measure_s: 15, knee_repeats: 1, lead_s: 10, ingest_tolerance: 0.12, timeout_s: 15,
               workers: 256, lateness_ms: 5, budget_s: 380}}
-  - {id: TC-HOLD-01, title: Hold at the knee, type: hold, queries: [mix:M-SRE],
+  - {id: TC-HOLD-01, title: Hold at the knee, type: hold, systems: [os, ch], queries: [mix:M-SRE],
      params: {of: [TC-CON-01], rate_from: TC-CON-01, hold_s: 40, window_s: 20, warmup_s: 5, step_downs: 1,
               timeout_s: 15, workers: 256, lateness_ms: 5, budget_s: 120}}
-  - {id: TC-PEAK-01, title: SLO-free peak, type: peak, queries: [mix:M-SRE],
+  - {id: TC-PEAK-01, title: SLO-free peak, type: peak, systems: [os, ch], queries: [mix:M-SRE],
      params: {of: [TC-CON-01], rate_from: TC-CON-01, from_pct: 150, step_pct: 25, max_steps: 2, warmup_s: 5,
               measure_s: 15, timeout_s: 15, workers: 1024, lateness_ms: 5, budget_s: 330}}

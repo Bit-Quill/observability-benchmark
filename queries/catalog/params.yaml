@@ -8,8 +8,8 @@ timestamp_format: "YYYY-MM-DD hh:mm:ss"  # UTC, whole seconds; spans carry nanos
 targets:
   os_logs: "obench-logs-<load>"      # OS-OPT index names of the current load (new names per load)
   os_spans: "obench-spans-<load>"
-  os_qlogs: "obench-qlogs-<load>"    # OTel v1.2 layout, queries with data: qlogs (schemas/opensearch/obench-qlogs-index.json)
-  clickhouse_database: "obench_<load>" # holds otel_logs, otel_spans (Distributed) and *_local tables
+  clickhouse_database: "obench_<load>" # the exporter schema: otel_logs, otel_spans (Distributed) and *_local tables
+  clickstack_database: "obench_<load>_cs" # the ClickStack schema: otel_logs, otel_traces (Distributed) and *_local tables
 derived:
   t0_m5: "t0 - 5m"                    # Q43: root spans may start before the log window
   os_size_limit: "plugins.query.size_limit read from the domain before each unit (10000 by default)"
