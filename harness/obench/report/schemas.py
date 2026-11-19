@@ -767,7 +767,8 @@ def _owner(key, leaves):
 # Columns and fields no canonical column writes by design (report.targetmap gives the reason per row): computed by
 # ClickHouse, empty in the data, or written from one key of an attribute map (the one-row probe below carries no key)
 EMPTY_CH = ("ResourceSchemaUrl", "ScopeSchemaUrl", "ScopeAttributes", "EventName", "Links")
-MAP_FIELD_PREFIXES = ("resource.attributes.", "attributes.")
+MAP_FIELD_PREFIXES = ("resource.attributes.", "attributes.", "resource_attributes.", "span_attributes.",
+                      "events.attributes.")      # D-164: the spans index lists its typed attribute keys too
 # fields the loader fills from an attribute map key, as the per-key fields are (D-145: the logs sort key copies
 # resource.attributes.service.name)
 MAP_DERIVED = ("service_name",)

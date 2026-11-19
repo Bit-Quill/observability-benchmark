@@ -55,9 +55,9 @@ def test_both_bodies_use_keyword_templates_with_string_match_on_object_nodes():
         assert b["mappings"]["dynamic"] == "strict"
         assert osmapping.dynamic_paths(b) == paths
         ts = osmapping.templates(b)
-        assert [pm for _, pm, _, _ in ts] == [p + ".*" for p in paths]
-        assert all(mt == "string" and t == "keyword" for _, _, mt, t in ts)
-    assert not [k for k in osmapping.listed_types("spans") if k.startswith(("span_attributes", "resource_attributes"))]
+        assert [pm for _, pm, _, _ in ts] == [p + ".*" for p in paths for _ in range(4)]          # D-164: by type
+        assert all((mt, t) in (("long", "long"), ("double", "double"), ("boolean", "boolean"), ("string", "keyword"))
+                   for _, _, mt, t in ts)
     sp = osmapping.body("spans")["mappings"]["properties"]
     assert not {"service_version", "http_route", "session_id"} & set(sp)
     assert sp["events"]["type"] == "nested"
@@ -345,8 +345,8 @@ def test_g22_passes_the_file_as_written():
 
 
 def test_g22_fails_a_listed_field_missing_live():
-    p = _problems("logs", lambda pr: pr["attributes"]["properties"].pop("thread.id"))
-    assert any("attributes.thread.id: listed in the schema file, missing" in x for x in p)
+    p = _problems("logs", lambda pr: pr["attributes"]["properties"].pop("code.line.number"))
+    assert any("attributes.code.line.number: listed in the schema file, missing" in x for x in p)
 
 
 def test_g22_fails_an_object_of_another_kind_or_dynamic():

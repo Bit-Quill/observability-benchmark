@@ -43,12 +43,15 @@ def test_mapping_lists_only_the_typed_attribute_keys_and_templates_the_rest():
     b = json.loads((REPO / "schemas" / "opensearch" / "obench-logs-index.json").read_text())
     listed = osmapping.leaves(b["mappings"]["properties"])
     attr = {k: v for k, v in listed.items() if k.startswith(("resource.attributes.", "attributes."))}
-    assert len(attr) == 21 and all(v in ("long", "double", "boolean") for v in attr.values())
+    # D-164: every int, double and bool key of the seed v4 type table (25 log keys, 3 resource keys)
+    assert len(attr) == 28 and all(v in ("long", "double", "boolean") for v in attr.values())
     assert len(listed) - len(attr) == 17                 # 15 record fields and 2 resource fields
     assert osmapping.dynamic_paths(b) == ["resource.attributes", "attributes"]
     assert [(n, pm, mt, t) for n, pm, mt, t in osmapping.templates(b)] == [
-        ("resource_attributes", "resource.attributes.*", "string", "keyword"),
-        ("log_attributes", "attributes.*", "string", "keyword")]
+        (m + s, p, mt, t) for m, p in (("resource_attributes", "resource.attributes.*"),
+                                       ("log_attributes", "attributes.*"))
+        for s, mt, t in (("_long", "long", "long"), ("_double", "double", "double"),
+                         ("_boolean", "boolean", "boolean"), ("", "string", "keyword"))]
     assert osmapping.rule("resource.attributes.browser.language", b) == "keyword"
     assert "attributes.context" not in listed and listed["attributes.context.total"] == "double"   # context: template
 
