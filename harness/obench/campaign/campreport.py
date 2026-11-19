@@ -41,7 +41,8 @@ import time
 import traceback
 
 REPORT_BUDGET_S = 3600
-ROUND_KINDS = ("round", "tuned_round")
+ROUND_KINDS = ("round", "tuned_round")      # a historical job (D-150) is in no report group
+HISTORICAL = "historical"
 REPRO_KINDS = ("repro",)
 REPORT_TERMINAL = ("done", "halted", "failed_deploy", "rejected")      # engine.TERMINAL
 # kept free beside the synced folders: the report output, the engine's logs and state, the publishers' copies. A full
@@ -109,10 +110,11 @@ def _waiting_addendum(eng, j) -> bool:
 
 
 def built_from(eng, g=None) -> dict:
-    """Every job's phase and end time: the job set a report is built from (a change triggers one rebuild)."""
+    """Every job's phase and end time: the job set a report is built from (a change triggers one rebuild). A
+    historical job (D-150) is never part of it."""
     out = {}
     for j in eng.spec.jobs:
-        if not _in(j, g) or _waiting_addendum(eng, j):
+        if not _in(j, g) or _waiting_addendum(eng, j) or j.kind == HISTORICAL:
             continue
         js = eng.state["jobs"].get(j.id) or {}
         out[j.id] = {"phase": js.get("phase"), "ended": js.get("ended") or js.get("phase_since"),
@@ -122,7 +124,7 @@ def built_from(eng, g=None) -> dict:
 
 def all_terminal(eng, g=None) -> bool:
     return all((eng.state["jobs"].get(j.id) or {}).get("phase") in REPORT_TERMINAL for j in eng.spec.jobs
-               if _in(j, g) and not _waiting_addendum(eng, j))
+               if _in(j, g) and not _waiting_addendum(eng, j) and j.kind != HISTORICAL)
 
 
 def job_runs(eng, job, js) -> dict:

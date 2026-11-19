@@ -4,9 +4,11 @@
 # freshly deployed headline-v2 stack (D-116); every round loads and times OS-OPT and both ClickHouse schemas (the
 # exporter's and ClickStack's tables, D-144). The two tiers are separate job groups: D-117 builds one merged report per
 # tier (<campaign>-XS, <campaign>-S), so rounds of two tiers are never merged into one ratio. No addendum jobs (D-140).
+# Six rounds are scheduled: xs2-r1..3, s-r1, s2-r2 and s-r3. Four earlier rounds (xs-r1..3, s-r2) are historical
+# jobs (D-150): kept for diagnosis with their runs and archive, never deployed, run or reported by the engine.
 # Two placements (D-115), each its own VPC with one subnet in one AZ ID (deploy/placement-net.sh):
-#   usw2-az2: XS rounds 1 and 3, S rounds 1 and 3
-#   usw2-az1: XS round 2, S round 2
+#   usw2-az2: XS rounds 1 and 3 (XA4, XA6), S rounds 1 and 3 (SA1, SA3)
+#   usw2-az1: XS round 2 (XB5), S round 2 (SB5)
 # Every stack of a round is in one AZ ID (OS-OPT data nodes, CH nodes and both clients); results are reported per
 # placement as well as merged. Client A drives OS-OPT in odd rounds and CH in even rounds, as in every campaign.
 #   deploy/up.sh --profile P --campaign-id ID --spec campaigns/p0-xs-s-v3.yaml --ssh-cidr X/32 --dataset-root s3://B/ \
@@ -17,6 +19,7 @@ topology: headline-v2              # infra/deploy/topologies.yaml: 3 OS-OPT data
 region: us-west-2
 # estimate_h: the two tiers run side by side (rounds 1 and 2 of both tiers start at once; round 3 of each tier after
 # its round 1): the S rounds set the wall time, 5.3 h + 5.3 h, plus the teardown of round 1 and the merged reports
+# (XS: 2.5 h + 2.5 h); the historical jobs add nothing
 estimate_h: 11.5
 pins:
   az_id: usw2-az2                  # the controller's AZ ID; each stack's own comes from `placements`
@@ -24,8 +27,8 @@ pins:
   ch_tag: v26.10.5.57-stable
   types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
 placements:
-  usw2-az2: [XA1, XA3, SA1, SA3, XA4, XA6]
-  usw2-az1: [XB2, SB2, XB5, SB5]
+  usw2-az2: [SA1, SA3, XA4, XA6]
+  usw2-az1: [SB5, XB5]
 dataset:
   tier: S
   # D-123: tiers XS (10M) and S (100M rows per signal) under datasets/v4, built by tools/regen/build-datasets.sh
@@ -52,22 +55,32 @@ frozen:
 # of each tier is kept loaded for checks (teardown: false, D-118) until its TTL; tear it down with deploy/down.sh.
 # estimate_h per round: the D-144 figures of p0-xs-v2 and p0-s-v2.
 jobs:
-  # xs-r1..3 and s-r2 ran with the OS-OPT logs index sorted on an object leaf, whose segment merges all failed on
-  # this engine (D-145): their own report group keeps them out of the XS and S merged reports; the reruns below use
-  # the fixed index body and the G-21 merge gate (D-146)
-  - {id: xs-r1, kind: round, stack: XA1, plan: plans/p0-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 4.2,
-     teardown: true, params: {tiers: [XS], report_group: XS-unmerged-os-logs}}
-  - {id: xs-r2, kind: round, stack: XB2, plan: plans/p0-XS.yaml, round: 2, loader_from: [sweep], estimate_h: 3.7,
-     teardown: true, params: {tiers: [XS], report_group: XS-unmerged-os-logs}}
-  - {id: xs-r3, kind: round, stack: XA3, plan: plans/p0-XS.yaml, round: 3, loader_from: [sweep], estimate_h: 4.2,
-     needs: [xs-r1], teardown: false, params: {tiers: [XS], report_group: XS-unmerged-os-logs}}
+  # Historical (D-150): xs-r1..3 and s-r2 ran with the OS-OPT logs index sorted on an object leaf, whose segment
+  # merges all failed on this engine (D-145), and with the earlier Q40 text (D-147). The engine keeps them for
+  # diagnosis only. `record`: the stack run, its conductor runs and their archive prefixes in the campaign account's
+  # data bucket (bindings accounts.<key>.data_bucket; the engine also mirrors runs/<stack run>/ to `mirror`).
+  - {id: xs-r1, kind: historical, stack: XA1, plan: plans/p0-XS.yaml, round: 1,
+     params: {tiers: [XS], report_group: XS-unmerged-os-logs},
+     record: {stack_run: p0xs3xa1, conductor_runs: [p0xs3xa1-xs-r1], archive: [runs/p0xs3xa1/conductor/p0xs3xa1-xs-r1/],
+              why: OS-OPT logs index unmerged (D-145)}}
+  - {id: xs-r2, kind: historical, stack: XB2, plan: plans/p0-XS.yaml, round: 2,
+     params: {tiers: [XS], report_group: XS-unmerged-os-logs},
+     record: {stack_run: p0xs3xb2, conductor_runs: [p0xs3xb2-xs-r2], archive: [runs/p0xs3xb2/conductor/p0xs3xb2-xs-r2/],
+              why: OS-OPT logs index unmerged (D-145)}}
+  - {id: xs-r3, kind: historical, stack: XA3, plan: plans/p0-XS.yaml, round: 3,
+     params: {tiers: [XS], report_group: XS-unmerged-os-logs},
+     record: {stack_run: p0xs3xa3, conductor_runs: [p0xs3xa3-xs-r3], archive: [runs/p0xs3xa3/conductor/p0xs3xa3-xs-r3/],
+              why: OS-OPT logs index unmerged (D-145)}}
+  - {id: s-r2, kind: historical, stack: SB2, plan: plans/p0-S.yaml, round: 2,
+     params: {tiers: [S], report_group: S-unmerged-os-logs},
+     record: {stack_run: p0xs3sb2, conductor_runs: [p0xs3sb2-s-r2, p0xs3sb2-s-r2-a2],
+              archive: [runs/p0xs3sb2/aborted-1/p0xs3sb2-s-r2/, runs/p0xs3sb2/conductor/p0xs3sb2-s-r2-a2/],
+              why: OS-OPT logs index unmerged (D-145)}}
+  # the six scheduled rounds, on the fixed OS-OPT logs index (D-145, D-146); s-r1 restarted on its own stack
   - {id: s-r1, kind: round, stack: SA1, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep], estimate_h: 5.3,
      teardown: true, params: {tiers: [S]}}
-  - {id: s-r2, kind: round, stack: SB2, plan: plans/p0-S.yaml, round: 2, loader_from: [sweep], estimate_h: 4.8,
-     teardown: true, params: {tiers: [S], report_group: S-unmerged-os-logs}}
   - {id: s-r3, kind: round, stack: SA3, plan: plans/p0-S.yaml, round: 3, loader_from: [sweep], estimate_h: 5.3,
      needs: [s-r1], teardown: false, params: {tiers: [S]}}
-  # the reruns on the fixed OS-OPT logs index (D-145, D-146), the same placements; s-r1 restarts on its own stack
   - {id: xs2-r1, kind: round, stack: XA4, plan: plans/p0-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 2.5,
      teardown: true, params: {tiers: [XS]}}
   - {id: xs2-r2, kind: round, stack: XB5, plan: plans/p0-XS.yaml, round: 2, loader_from: [sweep], estimate_h: 2.5,
