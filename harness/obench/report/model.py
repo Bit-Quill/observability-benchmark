@@ -49,12 +49,25 @@ def ch_unit(unit: str) -> str:
     return unit
 
 
-def drop_other_schema(units: list, ch_sys: str) -> list:
-    """The unit names of one comparison: without the other ClickHouse schema's units, except a `-ch` unit that has no
-    `-cs` counterpart (the ClickHouse host checks), which belongs to both."""
-    have = set(units)
+def shared_units(state: dict | None) -> set:
+    """D-148: the `-ch` units that belong to both comparisons, from the plan the run recorded (state.json `steps`):
+    the units of the tests the plan runs on the ClickHouse hosts only (system ch without cs: TC-ENV-* today). Which
+    units happened to run does not enter, so a planned `-cs` unit that never ran is missing from the ClickStack
+    comparison instead of being stood in for by the exporter's unit. Empty when the run recorded no steps."""
+    out = set()
+    for st in (state or {}).get("steps") or []:
+        if "ch" in (st.get("systems") or []) and "cs" not in (st.get("systems") or []):
+            out |= {u for u in st.get("units") or [] if u.endswith("-ch")}
+    return out
+
+
+def drop_other_schema(units: list, ch_sys: str, shared: set | None = None) -> list:
+    """The unit names of one comparison: without the other ClickHouse schema's units. In the ClickStack comparison
+    a `-ch` unit stays only when it is in `shared` (shared_units: a ClickHouse host check the plan runs once for both
+    schemas), never because no `-cs` unit exists."""
     if ch_sys == "cs":
-        return [u for u in units if not (u.endswith("-ch") and (u[:-3] + "-cs") in have)]
+        shared = shared or set()
+        return [u for u in units if not u.endswith("-ch") or u in shared]
     return [u for u in units if not u.endswith("-cs")]
 
 
@@ -112,9 +125,9 @@ class RunModel:
         self.units = {}
         units = list(self.rd.units())
         # each comparison reads its own ClickHouse schema's units: the ClickStack units stand where the report reads
-        # the ClickHouse side (under the exporter's names), and the other schema's units are left out; a unit of the
-        # ClickHouse hosts that only system ch runs (TC-ENV-*) stays in both
-        units = drop_other_schema(units, self.ch_system)
+        # the ClickHouse side (under the exporter's names), and the other schema's units are left out; a unit the
+        # recorded plan runs on the ClickHouse hosts for system ch only (TC-ENV-*) stays in both (D-148)
+        units = drop_other_schema(units, self.ch_system, shared_units(self.state))
         for u in units:
             um = self.rd.unit_manifest(u)
             atts = []

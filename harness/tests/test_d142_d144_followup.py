@@ -340,8 +340,8 @@ def test_each_report_reads_its_own_schema_units():
     units = ["r1-TC-SER-01-os", "r1-TC-SER-01-ch", "r1-TC-SER-01-cs", "r1-TC-ENV-01-ch", "r1-TC-VAL-01-both"]
     assert drop_other_schema(units, "ch") == ["r1-TC-SER-01-os", "r1-TC-SER-01-ch", "r1-TC-ENV-01-ch",
                                               "r1-TC-VAL-01-both"]
-    assert drop_other_schema(units, "cs") == ["r1-TC-SER-01-os", "r1-TC-SER-01-cs", "r1-TC-ENV-01-ch",
-                                              "r1-TC-VAL-01-both"]
+    assert drop_other_schema(units, "cs", {"r1-TC-ENV-01-ch"}) == [   # D-148: the shared set comes from the plan
+        "r1-TC-SER-01-os", "r1-TC-SER-01-cs", "r1-TC-ENV-01-ch", "r1-TC-VAL-01-both"]
     with __import__("obench.report.model", fromlist=["ch_schema"]).ch_schema("cs"):
         assert report_dir("/x/report").endswith("-clickstack")
 
