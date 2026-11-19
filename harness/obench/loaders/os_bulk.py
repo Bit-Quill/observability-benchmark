@@ -261,7 +261,7 @@ class OsLoader:
         Path(out_dir).mkdir(parents=True, exist_ok=True)
         Path(out_dir, f"load-os-{target}.json").write_text(json.dumps(out, indent=1))
         if unm:
-            # D-141: every system must hold the same values; a key or value the strict mapping refuses fails the load
+            # D-142: every system must hold the same values; a key or value the strict mapping refuses fails the load
             out["error"] = "unmapped attribute keys: %s" % json.dumps(dict(sorted(unm.items())))[:600]
         return out
 

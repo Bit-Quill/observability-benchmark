@@ -90,7 +90,7 @@ def build_one(job) -> dict:
                 nb += 1
                 ndocs += 1
         flush()
-    if unmapped:      # D-141: bodies that leave out a value would load other data than the ClickHouse schemas hold
+    if unmapped:      # D-142: bodies that leave out a value would load other data than the ClickHouse schemas hold
         os.remove(tmp)
         raise RuntimeError("%s: unmapped attribute keys %s" % (src, dict(unmapped)))
     os.replace(tmp, out)

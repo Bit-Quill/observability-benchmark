@@ -185,7 +185,7 @@ any 12-digit number in a resource attribute value. It runs at every stage:
 ## 4. Schema and field mapping
 
 The canonical Parquet files have one column per generated value (`obench` naming, D-15); they are the input of every
-loader, not a stored layout. Three target schemas hold the loaded data (D-130 to D-136):
+loader, not a stored layout. Three target schemas hold the loaded data (D-131 to D-137):
 
 | System | Logs | Spans |
 |---|---|---|
@@ -210,7 +210,7 @@ The reports' schema section lists every field of each schema beside the column o
 | `row_id`, `observed_timestamp` | not stored | not stored | not stored |
 
 `row_id` stays in the Parquet files (the generator's checks and the dataset's row check values use it, section 6); no
-target schema stores it. The log attribute key `context` is dropped on every system (D-141): it holds a JSON string
+target schema stores it. The log attribute key `context` is dropped on every system (D-142): it holds a JSON string
 whose one value is also captured as `context.total`, and an OS-OPT leaf `attributes.context` cannot sit beside the
 object `attributes.context.total`. Every other attribute key of the data has a field in the OS-OPT logs mapping; a key
 without one fails the load (G-03).
@@ -286,7 +286,7 @@ sampled-out traces and 0.7M are standalone. The repro data set for the template 
 | Proven on the real seed (pilot E6) | identical SHA-256 for every file: tier XS with 1 vs 8 workers, a 2M-row slice with 4 vs 12 workers, tier S with 14 vs 3 workers |
 | Tests | `generator/tests/test_determinism.py` (synthetic capture): 1 vs 4 workers give identical file hashes and checksums, a different seed gives different files, `row_id` ranges are contiguous and logs link to existing spans |
 | Manifest | `manifest.json`: generator version, `pyarrow` version, seed integer, seed SHA-256s, tier parameters, window, incidents, per file: path, rows, `row_id` range, size, SHA-256; per signal row counts and checksums |
-| Row check on the engines (G-03, D-137) | the target schemas store no row id, so the manifest checksums (which use `row_id`) are checked by `obgen check` on the files only. After a load each system is checked against values computed once from the Parquet files (`rowcheck-v1.json` beside the dataset, `obench.rowcheck`): the row count per (service, day, severity number) of the logs and per (service, day, status code) of the spans, distinct trace ids, and totals of body length (logs) and duration (spans). OS-OPT runs it as PPL `stats` (the engine has no `_count`); a load with an unmapped attribute key fails the check |
+| Row check on the engines (G-03, D-138) | the target schemas store no row id, so the manifest checksums (which use `row_id`) are checked by `obgen check` on the files only. After a load each system is checked against values computed once from the Parquet files (`rowcheck-v1.json` beside the dataset, `obench.rowcheck`): the row count per (service, day, severity number) of the logs and per (service, day, status code) of the spans, distinct trace ids, and totals of body length (logs) and duration (spans). OS-OPT runs it as PPL `stats` (the engine has no `_count`); a load with an unmapped attribute key fails the check |
 
 ## 7. Ingest paths (all from the same Parquet files)
 

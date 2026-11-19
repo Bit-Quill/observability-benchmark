@@ -67,7 +67,7 @@ def test_smoke_unit_contents(smoke_run):
     assert set(ing["targets"]) == {"logs", "spans"} and all(c["equal"] for c in ing["targets"].values())
     frs = read_json(os.path.join(rd.attempt_dir("r1-TC-FRS-01-os"), "result.json"))
     assert frs["visible"] == frs["markers"] > 0 and frs["lag_s"]["p50"] >= 10      # fake OS refresh 10-15 s
-    for s_ in ("ch", "cs"):                 # D-142, D-143: markers by trace id on both ClickHouse schemas
+    for s_ in ("ch", "cs"):                 # D-143, D-144: markers by trace id on both ClickHouse schemas
         f2 = read_json(os.path.join(rd.attempt_dir("r1-TC-FRS-01-" + s_), "result.json"))
         assert f2["visible"] == f2["markers"] > 0
     cold = read_json(os.path.join(rd.attempt_dir("r1-TC-SER-03-ch"), "result.json"))

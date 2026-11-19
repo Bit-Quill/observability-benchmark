@@ -321,7 +321,7 @@ def gate(checks: list) -> dict:
 
 
 def with_unmapped(ok: bool, diff: dict, unmapped: dict | None) -> tuple:
-    """D-141: a load that left attribute keys without an OS-OPT field holds other data than the other systems, so
+    """D-142: a load that left attribute keys without an OS-OPT field holds other data than the other systems, so
     the row check fails with the keys and their counts, whatever the counts and totals say."""
     if not unmapped:
         return ok, diff

@@ -50,7 +50,7 @@ frozen:
 
 # Every stack is kept after its round (teardown: false, D-118): it stays loaded for later tests on the same data;
 # tear the stacks down with deploy/down.sh when done.
-# estimate_h: p0-sm-v1's M rounds plus deploy and teardown, plus the ClickStack schema (D-143): its load (one system
+# estimate_h: p0-sm-v1's M rounds plus deploy and teardown, plus the ClickStack schema (D-144): its load (one system
 # at a time, about 0.6 h on M) and its share of TC-VAL-01/02 and TC-SER-04 (about 0.4 h); its serial units run behind
 # the exporter's on the ClickHouse lane, which stays shorter than OS-OPT's.
 # The OS-OPT pre-built bodies (sweep-pb) must be built again for the target logs and spans documents before a tier M

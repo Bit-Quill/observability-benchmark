@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-126: the P0 campaign on the D-123 volumes is independent specs, p0-xs-v2, p0-s-v2 (tier S, 100M) and p0-m-v2
-(tier M, 1B), each with one merged report of its own; ClickStack runs inside every round (D-139, D-143), so no spec has
+(tier M, 1B), each with one merged report of its own; ClickStack runs inside every round (D-140, D-144), so no spec has
 an addendum job."""
 from pathlib import Path
 

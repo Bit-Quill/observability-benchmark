@@ -46,7 +46,7 @@ def test_catalog_has_44_queries_with_both_texts(cat):
 
 
 def test_resolve_selectors(cat):
-    assert cat.resolve("data:qlogs") == []            # D-139: the former qlogs queries read the logs index
+    assert cat.resolve("data:qlogs") == []            # D-140: the former qlogs queries read the logs index
     assert len(cat.resolve("data:logs")) == 30 and len(cat.resolve("data:spans")) == 13
     assert cat.resolve("cat:lvl9") == ["Q42", "Q43"] and "Q7" in cat.resolve("cat:dash")
     # source ids of archived runs take the categories of the query that runs their text; covered ids have none
@@ -121,7 +121,7 @@ def test_exact_reference():
 def test_headline_plan_covers_section7(cat):
     p = load("headline-T0.yaml", cat)
     ids = section7_ids()
-    assert len(ids) == 33          # D-94: TC-SER-04; D-119: TC-ING-02; D-139: TC-SER-05 and TC-CS-01..04 retired
+    assert len(ids) == 33          # D-94: TC-SER-04; D-119: TC-ING-02; D-140: TC-SER-05 and TC-CS-01..04 retired
     post = {t.id for t in load("throughput.yaml", cat).tests}     # D-71: run after the round's plan
     assert {"TC-CON-05", "TC-HOLD-01", "TC-PEAK-01"} <= post
     post |= {t.id for t in load("m-core-q-val12.yaml", cat).tests}  # D-81: TC-VAL-02 runs before the teardown

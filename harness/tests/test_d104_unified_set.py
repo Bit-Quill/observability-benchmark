@@ -121,7 +121,7 @@ def test_mixes_dashboards_alerts_and_query_sets_name_catalog_queries(cat):
 
 
 def test_no_query_reads_a_qlogs_layout(cat):
-    # D-139: the nine queries of the OTel logs set read the logs index of every system; G-18's text pins are retired
+    # D-140: the nine queries of the OTel logs set read the logs index of every system; G-18's text pins are retired
     assert cat.resolve("data:qlogs") == []
     import importlib.util
     assert importlib.util.find_spec("obench.qualify.g18") is None

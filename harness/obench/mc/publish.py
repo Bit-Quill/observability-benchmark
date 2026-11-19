@@ -113,7 +113,7 @@ _QUOTE = re.compile(r"^(?:&quot;|&#x27;|[\"'`])")
 
 
 def _field_name(txt: str, m) -> bool:
-    """The key as a schema name where the text shows the schema, not a value (D-141): the OS-OPT logs mapping's field
+    """The key as a schema name where the text shows the schema, not a value (D-142): the OS-OPT logs mapping's field
     `resource.attributes.cloud.account.id` or the ClickHouse map access `ResourceAttributes['cloud.account.id']`,
     followed by a tag (a table cell or code element), `: {` (a mapping) or `]` (the map access). A key followed by a
     value is still denied, and the 12-digit rule still denies any account id itself."""

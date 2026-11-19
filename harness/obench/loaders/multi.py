@@ -198,7 +198,7 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset, system="ch"):
 
 
 def _ch_ndjson_worker(env, jobs, conc, out, deadline, host_offset, spec, bulk_mb, system="ch"):
-    """TC-ING-02 (D-119, D-142): `conc` loader processes, each one source file at a time, one insert per OS-OPT
+    """TC-ING-02 (D-119, D-143): `conc` loader processes, each one source file at a time, one insert per OS-OPT
     `_bulk` body of that file (loaders.ch_ndjson), so `conc` is the number of inserts in flight, as `conc` bulks are
     on OS-OPT."""
     from concurrent.futures import ProcessPoolExecutor, as_completed
