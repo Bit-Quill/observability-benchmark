@@ -435,7 +435,7 @@ class _Stats:
         pri = {"merges": {"total": 12, "total_time_in_millis": 21000,
                           "unreferenced_file_cleanups_performed": self.failed.get(idx, 0)},
                "segments": {"count": 20}, "docs": {"count": 10}}
-        return self.code, {"indices": {idx: {"primaries": pri}}}
+        return self.code, {"_shards": {"total": 6, "successful": 6, "failed": 0}, "indices": {idx: {"primaries": pri}}}
 
 
 def test_merge_gate_fails_on_any_failed_merge_and_on_unreadable_stats():

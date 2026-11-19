@@ -199,25 +199,39 @@ def _bulk_file(job):
 
 
 def merge_check(env: dict, indices: list, http=None) -> dict:
-    """G-21 (D-146): the primaries' merge and segment stats of each loaded index. On a composite (Parquet) index a
-    merge that fails is counted only in `merges.unreferenced_file_cleanups_performed` (one cleanup per failed merge);
-    the segments then never merge, and every query and storage figure is read from an unmerged index. The gate fails
-    when that count is above 0 for any index, or when the stats cannot be read."""
+    """G-21 (D-146, D-149): the primaries' merge and segment stats of each loaded index. On a composite (Parquet)
+    index a merge that fails is counted only in `merges.unreferenced_file_cleanups_performed` (one cleanup per
+    failed merge); the segments then never merge, and every query and storage figure is read from an unmerged index.
+    The gate passes only on complete evidence: per index HTTP 200, a shard header with `failed` 0 and `successful`
+    equal to `total` (a partial response leaves shards out of the sums), and the counter present in the primaries;
+    it fails when the count is above 0, when any of that is missing, or when no index is given. `_shards` is
+    recorded per index."""
     o = http or os_http(env)
     out, problems = {}, []
+    if not indices:
+        problems.append("no index to check")
     for idx in indices:
         code, j = o.json("GET", "/%s/_stats/merge,segments" % idx, timeout_s=120)
-        pri = (((j or {}).get("indices") or {}).get(idx) or {}).get("primaries") if isinstance(j, dict) else None
+        j = j if isinstance(j, dict) else {}
+        sh = j.get("_shards") if isinstance(j.get("_shards"), dict) else None
+        pri = ((j.get("indices") or {}).get(idx) or {}).get("primaries")
         if code != 200 or not pri:
             problems.append("%s: merge stats not readable (HTTP %s)" % (idx, code))
-            out[idx] = {"http": code}
+            out[idx] = {"http": code, "shards": sh}
             continue
         m, s = pri.get("merges") or {}, pri.get("segments") or {}
         rec = {"merges_total": m.get("total"), "merge_time_ms": m.get("total_time_in_millis"),
-               "failed_merge_cleanups": m.get("unreferenced_file_cleanups_performed", 0),
-               "segments": s.get("count")}
+               "failed_merge_cleanups": m.get("unreferenced_file_cleanups_performed"),
+               "segments": s.get("count"), "shards": sh}
         out[idx] = rec
-        if (rec["failed_merge_cleanups"] or 0) > 0:
+        if sh is None or not isinstance(sh.get("total"), int) or sh.get("failed") != 0 or \
+                sh.get("successful") != sh.get("total") or not sh.get("total"):
+            problems.append("%s: incomplete shard response (_shards %s): the sums leave shards out" % (
+                idx, json.dumps(sh, sort_keys=True) if sh is not None else "missing"))
+        if rec["failed_merge_cleanups"] is None:
+            problems.append("%s: merges.unreferenced_file_cleanups_performed missing from the primaries: failed merges "
+                            "cannot be counted" % idx)
+        elif rec["failed_merge_cleanups"] > 0:
             problems.append("%s: %s of %s merges failed (unreferenced_file_cleanups_performed), %s segments" % (
                 idx, rec["failed_merge_cleanups"], rec["merges_total"], rec["segments"]))
     return {"gate": "G-21", "status": "fail" if problems else "pass", "detail": "; ".join(problems),
