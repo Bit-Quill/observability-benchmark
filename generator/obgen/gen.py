@@ -497,7 +497,9 @@ class Plan:
 
     def remap(self, m, inst, keys, types=None):
         """Per-instance values for the identifier-like keys: a hex string, or for a key typed int a decimal number
-        and for a key typed double a number with two decimals (D-164), so the value keeps its key's type."""
+        and for a key typed double a number with two decimals (D-164), so the value keeps its key's type. A port key
+        (`attrtypes.is_port`) gets a port in 1024..65535: it stays a valid port and varies per instance as the other
+        remapped keys do."""
         if len(keys) == 0 or len(m) == 0:
             return m
         offs = m.offsets.to_numpy()
@@ -512,9 +514,11 @@ class Plan:
         h = khash(self.k["attr"], inst[row[mask]], kidx[mask])
         rep = hex64(h)
         kt = np.array([t for t in (types or [])] or ["string"] * len(keys), dtype=object)[kidx[mask]]
+        kp = np.array([attrtypes.is_port(k) for k in keys.to_pylist()], dtype=bool)[kidx[mask]]
         for t, num in (("int", lambda x: pa.array((x % np.uint64(10**9)).astype(np.int64))),
-                       ("double", lambda x: pa.array((x % np.uint64(10**8)).astype(np.int64) / 100.0))):
-            tm = kt == t
+                       ("double", lambda x: pa.array((x % np.uint64(10**8)).astype(np.int64) / 100.0)),
+                       ("port", lambda x: pa.array((x % np.uint64(65536 - 1024)).astype(np.int64) + 1024))):
+            tm = kp if t == "port" else (kt == t) & ~kp
             if tm.any():
                 rep = pc.if_else(pa.array(tm), pc.cast(num(h), pa.string()), rep)
         newv = pc.replace_with_mask(mv, pa.array(mask), rep)

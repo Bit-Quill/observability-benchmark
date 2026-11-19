@@ -107,19 +107,71 @@ def test_generated_values_parse_as_their_type(ds, seed_dir):
     assert r["attribute_type_errors"] == {}
 
 
-def test_check_fails_a_value_of_another_type(ds, seed_dir, tmp_path):
+def test_bad_values_types_ranges_and_ports():
+    keys = pa.array(["code.lineno", "code.lineno", "amount", "userId", "app.cached", "amount", "amount", "amount",
+                     "code.lineno", "code.lineno", "net.peer.port", "net.peer.port", "net.peer.port", "amount"])
+    vals = pa.array(["42", "x", "1.5e3", "anything", "maybe", "nan", "inf", "1e999",
+                     "9223372036854775808", "-9223372036854775808", "0", "70000", "8080", "-inf"])
+    types = {"code.lineno": "int", "amount": "double", "userId": "string", "app.cached": "bool",
+             "net.peer.port": "int"}
+    assert attrtypes.bad_values(keys, vals, types) == {"code.lineno": 2, "app.cached": 1, "amount": 4,
+                                                       "net.peer.port": 2}
+
+
+def test_check_scan_fails_a_value_of_another_type(ds, seed_dir):
+    from obgen.check import _types
+    root, _ = ds
+    t = json.loads(json.dumps(attrtypes.load(seed_dir)))
+    t["types"]["span_attributes"]["http.route"] = "int"
+    f = os.path.join(root, "spans", sorted(os.listdir(os.path.join(root, "spans")))[0])
+    assert _types(f, "spans", t)["span_attributes"]["http.route"] > 0
+
+
+def test_table_problems_four_cases(seed_dir):
+    from obgen.check import table_problems
     t = attrtypes.load(seed_dir)
-    keys = pa.array(["code.lineno", "code.lineno", "amount", "userId", "app.cached"])
-    vals = pa.array(["42", "x", "1.5e3", "anything", "maybe"])
-    types = dict(t["types"]["log_attributes"], **{"app.cached": "bool"})
-    assert attrtypes.bad_values(keys, vals, types) == {"code.lineno": 1, "app.cached": 1}
-    # the check reports the dataset as failed when the seed table types a key the data does not follow
+    other = json.loads(json.dumps(t))
+    other["types"]["span_attributes"]["http.route"] = "int"
+    assert table_problems({"attribute_types": t}, t) == []                         # both, equal
+    assert table_problems({}, None) == []                                          # both absent: legacy
+    assert "no attribute_types" in table_problems({}, t)[0]                        # seed only
+    assert "no type table" in table_problems({"attribute_types": t}, None)[0]      # manifest only
+    assert "span_attributes.http.route" in table_problems({"attribute_types": other}, t)[0]
+
+
+def test_check_fails_before_scanning_when_the_tables_differ(ds, seed_dir, tmp_path):
     root, _ = ds
     bad = tmp_path / "seed"
     os.makedirs(bad)
     for f in os.listdir(seed_dir):
         open(bad / f, "wb").write(open(os.path.join(seed_dir, f), "rb").read())
+    t = attrtypes.load(seed_dir)
     t["types"]["span_attributes"]["http.route"] = "int"
     (bad / "seed_types.json").write_text(json.dumps(t))
     r = check(root, str(bad))
-    assert not r["ok"] and r["attribute_type_errors"]["span_attributes"]["http.route"] > 0
+    assert not r["ok"] and "differ from the seed" in r["problems"][0] and "attribute_type_errors" not in r
+
+
+def test_remapped_ports_stay_ports(ds, seed_dir):
+    root, _ = ds
+    meta = json.load(open(os.path.join(seed_dir, "seed_meta.json")))
+    port_keys = [k for k in meta["remap_span_keys"] if attrtypes.is_port(k)]
+    assert port_keys
+    for f in sorted(os.listdir(os.path.join(root, "spans"))):
+        sa = pq.read_table(os.path.join(root, "spans", f), columns=["span_attributes"])["span_attributes"]
+        for k in port_keys:
+            v = pc.cast(pc.map_lookup(sa.combine_chunks(), k, "first").drop_null(), pa.int64())
+            assert len(v) and pc.min(v).as_py() >= 1024 and pc.max(v).as_py() <= 65535
+
+
+def test_nonfinite_and_out_of_range_values_type_the_key_string(tmp_path):
+    from obgen.seed import Types
+    t = Types()
+    t.add("span_attributes", [{"key": "r", "value": {"doubleValue": "NaN"}},
+                              {"key": "r", "value": {"doubleValue": 0.5}},
+                              {"key": "i", "value": {"doubleValue": float("inf")}},
+                              {"key": "big", "value": {"intValue": str(1 << 64)}},
+                              {"key": "ok", "value": {"intValue": "3"}}])
+    tab = t.table()
+    assert tab["types"]["span_attributes"] == {"big": "string", "i": "string", "ok": "int", "r": "string"}
+    assert tab["mixed"]["span_attributes"]["r"] == {"doubleValue": 1, "doubleValue_nonfinite": 1}
