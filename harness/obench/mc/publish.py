@@ -1171,7 +1171,10 @@ class Publisher:
         campaign's merged report when one is built (a round campaign merges across its rounds, not per run), and the
         report of each test group. The quick-run wording ("not available for this tier") is kept for quick runs."""
         job, esc = job or {}, html.escape
-        up = "../../../"     # reports/<run>/<tier>/index.html -> the dashboard root, where merged report paths start
+        # this page is served as reports/<campaign>/<run>/<tier>/index.html and the merged reports beside it as
+        # reports/<campaign>/<file>, so each link is ../../<file>
+        def up(path):
+            return "../../" + str(path).rsplit("/", 1)[-1]
         who = ""
         if job.get("id"):
             who = "<p>Job <b>%s</b>%s%s%s.</p>" % (
@@ -1180,13 +1183,13 @@ class Publisher:
                 ", stack %s" % esc(str(job["stack"])) if job.get("stack") else "")
         m = merged or {}
         if m.get("html"):
-            links = ['<a href="%s%s" target="_blank" rel="noreferrer"><b>Full report</b></a>' % (up, esc(m["html"]))]
+            links = ['<a href="%s" target="_blank" rel="noreferrer"><b>Full report</b></a>' % esc(up(m["html"]))]
             if m.get("concise"):
-                links.append('<a href="%s%s" target="_blank" rel="noreferrer">Concise</a>' % (up, esc(m["concise"])))
+                links.append('<a href="%s" target="_blank" rel="noreferrer">Concise</a>' % esc(up(m["concise"])))
             for r in m.get("rounds") or []:
                 lab = re.search(r"--round-([A-Za-z0-9._-]+)\.html$", r)
-                links.append('<a href="%s%s" target="_blank" rel="noreferrer">Round %s</a>' % (
-                    up, esc(r), esc(lab.group(1) if lab else r.rsplit("/", 1)[-1])))
+                links.append('<a href="%s" target="_blank" rel="noreferrer">Round %s</a>' % (
+                    esc(up(r)), esc(lab.group(1) if lab else r.rsplit("/", 1)[-1])))
             head = ("<p>The campaign's merged report (all rounds, %s): %s</p><p>This run's own report of each test "
                     "group:</p>" % (esc(str(m.get("dir") or "-")), " &middot; ".join(links)))
         elif job.get("kind") in (None, "quick"):
