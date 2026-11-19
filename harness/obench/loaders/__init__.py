@@ -8,13 +8,22 @@ from __future__ import annotations
 
 from .ch_insert import ChLoader
 from .dataset import fetch_dataset, files_for
-from .os_bulk import OsLoader
 
 __all__ = ["ChLoader", "OsLoader", "fetch_dataset", "files_for", "make_loader", "make_stream", "storage"]
 
 
+def __getattr__(name):
+    # OsLoader imports pyarrow (the OS-OPT documents): loaded on first use, so the tools that only read the
+    # ClickHouse statements (tools/workloads_appendix.py on an operator host's python3) need no pyarrow
+    if name == "OsLoader":
+        from .os_bulk import OsLoader
+        return OsLoader
+    raise AttributeError(name)
+
+
 def make_loader(env: dict, system: str):
     if system == "os":
+        from .os_bulk import OsLoader
         return OsLoader()
     if system in ("ch", "cs"):
         return ChLoader(system)
