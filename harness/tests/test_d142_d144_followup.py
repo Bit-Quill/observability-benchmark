@@ -217,7 +217,7 @@ def test_fake_stream_marker_is_a_trace_id_the_fake_backend_finds():
 
 def test_g17_reads_the_generated_rows_only():
     from obench.qualify import invariants
-    assert invariants.GEN.startswith("Timestamp < toDateTime64('2026-01-08 00:00:00'")
+    assert invariants.GEN == "Timestamp < toDateTime64('2026-01-08 00:00:00', 9, 'UTC') + INTERVAL 1 DAY"
 
 
 # ---------------------------------------------------------------------------------------- D-143 TC-ING-02 bodies
