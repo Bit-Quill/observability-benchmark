@@ -109,7 +109,9 @@ def g03(ad, man, run):
     doc, ev = _ev(ad, "load-check.json")
     if doc is None:
         return g("G-03", "fail", "load-check.json missing")
-    bad = [t for t, c in (doc.get("targets") or {}).items() if not c.get("equal")]
+    if not doc.get("targets"):                                   # D-149: a check of nothing is no evidence
+        return g("G-03", "fail", "load-check.json checks no target", ev)
+    bad = [t for t, c in (doc.get("targets") or {}).items() if c.get("equal") is not True]
     return g("G-03", "fail" if bad else "pass", ("row check differs: " + ", ".join(bad)) if bad else "", ev)
 
 
@@ -487,9 +489,14 @@ def g20(ad, man, run):
 
 
 def g17(ad, man, run):
+    """D-149: a validation unit that ran the invariants (`invariants`, default true) and recorded none fails."""
     v = _validation(ad)
-    if v is None or not v.get("invariants"):
+    if v is None:
         return None
+    if not v.get("invariants"):
+        if (man.get("params") or {}).get("invariants", True) is False:
+            return None
+        return g("G-17", "fail", "no invariants recorded in validation.json", "validation.json")
     inv = v["invariants"]
     return g("G-17", "pass" if inv.get("status") == "pass" else "fail", "", "validation.json")
 

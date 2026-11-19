@@ -278,6 +278,8 @@ def read_os(env: dict, index: str, signal: str) -> dict:
 def compare(exp: dict, got: dict) -> tuple:
     """(equal, diff) of one signal's reading against the expected values. A synthetic stub compares its totals only."""
     diff = {}
+    if not exp.get("totals"):                  # D-149: nothing expected is nothing checked
+        diff["totals"] = {"expected": None, "got": got.get("totals"), "error": "no expected totals"}
     for k, v in (exp.get("totals") or {}).items():
         g = (got.get("totals") or {}).get(k)
         if g != v:
@@ -311,7 +313,7 @@ def check_systems(env: dict, root: str, manifest: dict, items: list) -> dict:
 
 def gate(checks: list) -> dict:
     """G-03 over a set of readings: [{system, target, equal, diff, error}]."""
-    out = {"gate": "G-03", "pass": True, "checks": []}
+    out = {"gate": "G-03", "pass": bool(checks), "checks": []}     # D-149: no reading is no pass
     for c in checks:
         ok = bool(c.get("equal")) and not c.get("error")
         out["checks"].append({"system": c.get("system"), "target": c.get("target"), "ok": ok,
