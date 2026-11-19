@@ -132,7 +132,7 @@ def test_report_links_one_raw_page_per_query_and_the_json_keeps_no_body(val_run,
 
 
 def test_sql_variant_and_clickstack_bodies_are_kept_apart(val_run, tmp_path):
-    # D-139 retired the qlogs_tpl variant; the ClickStack schema's ClickHouse bodies go to raw-ch-cs.jsonl.gz (D-139)
+    # D-140 retired the qlogs_tpl variant; the ClickStack schema's ClickHouse bodies go to raw-ch-cs.jsonl.gz (D-139)
     ad = _ad(val_run, "r1-TC-VAL-01-both")
     val = json.load(open(os.path.join(ad, "validation.json")))
     sqlv = [e for e in val["entries"] if e.get("sql_variant")]
