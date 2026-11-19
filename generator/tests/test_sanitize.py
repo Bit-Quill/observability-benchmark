@@ -61,3 +61,24 @@ def test_arrow_findings_matches_scan():
             "i-00000000000000000", "2f903184-ec9e-4290-b6cd-123456789012", "Linux"]
     assert arrow_findings(pa.array(vals)) == sum(1 for v in vals if scan(v))
     assert arrow_findings(pa.array(["000000000000", "4" * 12]), resource=True) == 1
+
+
+def test_account_id_is_replaced_in_every_string(tmp_path):
+    import json
+    from obgen.scrub import ACCOUNT_PLACEHOLDER, scrub_capture
+    acct = "".join(str((i * 7 + 3) % 10) for i in range(12))
+    cap, out = tmp_path / "cap", tmp_path / "out"
+    cap.mkdir()
+    cmd = {"key": "process.command_line", "value": {"stringValue": "mon --bucket data-x-%s --prefix runs" % acct}}
+    # the metrics line names the account before any resource carries cloud.account.id
+    (cap / "metrics.jsonl").write_text(json.dumps({"resourceMetrics": [{"resource": {"attributes": [cmd]}}]}) + "\n")
+    res = {"attributes": [{"key": "cloud.account.id", "value": {"stringValue": acct}}]}
+    (cap / "traces.jsonl").write_text(json.dumps({"resourceSpans": [{"resource": res, "scopeSpans": []}]}) + "\n")
+    r = scrub_capture(str(cap), str(out))
+    text = (out / "metrics.jsonl").read_text() + (out / "traces.jsonl").read_text()
+    assert acct not in text and ("data-x-" + ACCOUNT_PLACEHOLDER) in text and r["identity_findings"] == {}
+    # an id given by hand is replaced in a capture whose resources carry the placeholder only
+    (cap / "traces.jsonl").unlink()
+    r = scrub_capture(str(cap), str(tmp_path / "out2"), [acct])
+    assert acct not in (tmp_path / "out2" / "metrics.jsonl").read_text()
+    assert r["replaced"]["account_id_in_value"] == 1

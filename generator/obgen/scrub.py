@@ -53,9 +53,12 @@ def _h(*parts) -> bytes:
 class Scrubber:
     """Deterministic rewrite of capture strings; `counts` records what was replaced (per rule)."""
 
-    def __init__(self):
+    def __init__(self, accounts=()):
         self.ips: dict = {}
         self.counts: dict = {}
+        # the capture host's account ids: replaced wherever they appear in a string (a bucket name in a process
+        # command line of the host metrics, for one), not only as the value of `cloud.account.id`
+        self.accounts: set = {a for a in accounts if a and a != ACCOUNT_PLACEHOLDER}
 
     def _n(self, k):
         self.counts[k] = self.counts.get(k, 0) + 1
@@ -78,6 +81,10 @@ class Scrubber:
         out = RX_IPV4.sub(lambda m: self.ip(m.group(1)), s)
         out = RX_EC2_HOST.sub(self._host, out)
         out = RX_UUID1.sub(self._uuid1, out)
+        for a in self.accounts:
+            if a in out:
+                out = out.replace(a, ACCOUNT_PLACEHOLDER)
+                self._n("account_id_in_value")
         if out != s:
             self._n("values")
         return out
@@ -94,6 +101,8 @@ class Scrubber:
 
     def attr(self, key: str, val: str) -> str:
         if key in KEY_PLACEHOLDERS:
+            if key == "cloud.account.id" and val != ACCOUNT_PLACEHOLDER:
+                self.accounts.add(val)
             if val != KEY_PLACEHOLDERS[key]:
                 self._n(key)
             return KEY_PLACEHOLDERS[key]
@@ -198,16 +207,36 @@ def _scrub_any(v: dict, scr: Scrubber, key: str):
             _scrub_kv(kv, scr)
 
 
-def scrub_capture(cap_dir: str, out_dir: str) -> dict:
+RX_ACCOUNT_ATTR = re.compile(r'"cloud\.account\.id"\s*,\s*"value"\s*:\s*\{\s*"stringValue"\s*:\s*"([0-9]{12})"')
+
+
+def capture_accounts(cap_dir: str) -> set:
+    """The `cloud.account.id` values of a capture (every file, read once before scrubbing, so a string that names
+    the account ahead of the first resource that carries it is replaced too)."""
+    import glob
+    import os
+    out = set()
+    for sig in CAPTURE_SIGNALS:
+        for p in sorted(glob.glob(os.path.join(cap_dir, sig + "*.jsonl"))):
+            with open(p) as fi:
+                for line in fi:
+                    out.update(RX_ACCOUNT_ATTR.findall(line))
+    out.discard(ACCOUNT_PLACEHOLDER)
+    return out
+
+
+def scrub_capture(cap_dir: str, out_dir: str, accounts=()) -> dict:
     """Write a scrubbed copy of a collector `file` exporter capture: every OTLP JSON line of traces*, logs* and
     metrics* with its attributes, bodies and status messages passed through `Scrubber`; run.json copied with a
     `scrubbed` record. Host-side files of the capture (process lists, container stats, collector logs) are not
-    copied. Fails if anything `scan` reports is left in any string."""
+    copied. Every account id of the capture (`capture_accounts`, plus `accounts`) is replaced in every string. Fails
+    if anything `scan` reports, or an account id, is left in any string."""
     import glob
     import json
     import os
     os.makedirs(out_dir, exist_ok=True)
-    scr = Scrubber()
+    scr = Scrubber(set(accounts) | capture_accounts(cap_dir))
+    acc = sorted(scr.accounts)
     files, found = {}, {}
 
     def look(obj):
@@ -218,7 +247,7 @@ def scrub_capture(cap_dir: str, out_dir: str) -> dict:
             for vv in obj:
                 look(vv)
         elif isinstance(obj, str):
-            for h in scan(obj):
+            for h in scan(obj) + ["account_id"] * any(a in obj for a in acc):
                 found[h] = found.get(h, 0) + 1
     for sig in CAPTURE_SIGNALS:
         for p in sorted(glob.glob(os.path.join(cap_dir, sig + "*.jsonl"))):
