@@ -44,5 +44,5 @@ def test_the_specs_share_no_stack_and_m_reuses_its_pins():
     dm = m.doc["dataset"]
     assert dm["tiers"]["M"] == v1["tiers"]["M"] and dm["pins"]["M"] == v1["pins"]["M"] == dm["manifest_sha256"]
     assert dm["prebuilt"]["M"] == v1["prebuilt"]["M"]
-    assert s.doc["dataset"]["tiers"]["S"] == "datasets/v4/S/42"
+    assert s.doc["dataset"]["tiers"]["S"] == "datasets/v5/S/42"                    # D-164
     assert not (ROOT / "campaigns" / "p0-sm-v2.yaml").exists()

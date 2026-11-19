@@ -76,7 +76,7 @@ def test_verify_passes_a_complete_dataset_and_names_each_problem():
 def test_p0_s_v2_dataset_check_covers_the_tier_and_the_sample(oc):
     ds = yaml.safe_load(open(ROOT / "campaigns" / "p0-s-v2.yaml"))["dataset"]
     ents = oc.dataset_entries(ds)
-    assert [(n, p) for n, p, _ in ents] == [("S", "datasets/v4/S/42"),
+    assert [(n, p) for n, p, _ in ents] == [("S", "datasets/v5/S/42"),
                                              ("sample XS-sortbug-repro", "samples/v3/XS-sortbug-repro")]
     assert oc.unbuilt_pins(ds) == []
     # a fake root whose manifests hash to the spec's pins cannot be built, so the check must refuse it by the pin
