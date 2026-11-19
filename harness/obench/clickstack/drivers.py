@@ -248,17 +248,18 @@ class _Projected:
     def __init__(self, be):
         self.be, self.system, self.lang, self.cache = be, be.system, be.lang, {}
 
-    def execute(self, text, *, timeout_s, query_id, capture=True):
+    def execute(self, text, *, timeout_s, query_id, capture=True, raw=False):
         if text in self.cache:
             return self.cache[text]
-        r = self.be.execute(text, timeout_s=timeout_s, query_id=query_id, capture=True)
+        kw = {"raw": True} if raw else {}           # D-130: only asked of backends that keep bodies
+        r = self.be.execute(text, timeout_s=timeout_s, query_id=query_id, capture=True, **kw)
         cols = list(r.columns or [])
         keep = [i for i, c in enumerate(cols) if c not in overlay.DROPPED_OUTPUTS]
         if r.ok and len(keep) != len(cols):
             rows = [[row[i] for i in keep] for row in (r.rows or [])]
             r = Result(status=r.status, t_start_ns=r.t_start_ns, t_end_ns=r.t_end_ns, columns=[cols[i] for i in keep],
                        rows=rows, n_rows=r.n_rows, n_bytes=r.n_bytes, http_status=r.http_status, error=r.error,
-                       server_query_id=r.server_query_id)
+                       server_query_id=r.server_query_id, raw=r.raw)
         self.cache[text] = r
         return r
 

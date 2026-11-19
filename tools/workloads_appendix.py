@@ -963,8 +963,10 @@ TYPE_TEXT = {
         "rendered PPL to OS-OPT and the ClickHouse text, then, by rule, the exact reference, the row-count and "
         "row-fetch checks and the join right-side count (Appendix B, each query); queries with an OpenSearch SQL "
         "variant also send it and compare it with the ClickHouse answer. Timeout %s s. Every answer is saved "
-        "(`answers-os.jsonl`, `answers-ch.jsonl`, `answers-ref.jsonl`)." % (int(p.get("literal_sets", 3)) - 1,
-                                                                          p.get("timeout_s")),
+        "(`answers-os.jsonl`, `answers-ch.jsonl`, `answers-ref.jsonl`)%s." % (
+            int(p.get("literal_sets", 3)) - 1, p.get("timeout_s"),
+            ", and each OS-OPT and ClickHouse response body as received (`raw-os.jsonl.gz`, `raw-ch.jsonl.gz`, "
+            "D-130)" if p.get("raw_responses", True) else ""),
         "Then G-17 on the loaded ClickHouse logs table (`{t}` = `%s.otel_logs`); I-6 is compared with "
         "`error_share` of the dataset's `pools.json`:" % CH_DB,
         fence("\n".join("%s: %s" % (k, v) for k, v in INVARIANTS.items()), "sql"),
