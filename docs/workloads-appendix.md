@@ -57,7 +57,7 @@ X-ClickHouse-Query-Id: <query id>
 Example, Q7 with the literal set of B.1: OS-OPT body
 
 ```json
-{"query":"source=obench-logs-r1\n| where `@timestamp` >= '2026-01-07 23:00:00' and `@timestamp` < '2026-01-08 00:00:00' and severity.number >= 17\n| stats count() as errors by resource.attributes.service.name\n| sort - errors, resource.attributes.service.name"}
+{"query":"source=obench-logs-r1\n| where `@timestamp` >= '2026-01-07 23:00:00' and `@timestamp` < '2026-01-08 00:00:00' and severity.number >= 17\n| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats count() as errors by `resource.attributes.service.name`\n| sort - errors, `resource.attributes.service.name`"}
 ```
 
 and the ClickHouse body is the SQL text itself:
@@ -169,7 +169,7 @@ PPL:
 
 ```
 source=${os_logs}
-| where resource.attributes.service.name = '${err_service}' and severity.number >= 13 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+| where resource.attributes.`service.name` = '${err_service}' and severity.number >= 13 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
 | sort - `@timestamp`
 | head 100
 | fields `@timestamp`, severity.text, body, traceId
@@ -190,7 +190,7 @@ PPL sent to OS-OPT:
 
 ```
 source=obench-logs-r1
-| where resource.attributes.service.name = 'load-generator' and severity.number >= 13 and `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` < '2026-01-08 00:00:00'
+| where resource.attributes.`service.name` = 'load-generator' and severity.number >= 13 and `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` < '2026-01-08 00:00:00'
 | sort - `@timestamp`
 | head 100
 | fields `@timestamp`, severity.text, body, traceId
@@ -309,13 +309,13 @@ source=${os_logs}
 | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and traceId = '${trace_id}'
 | sort `@timestamp`
 | head 100
-| fields `@timestamp`, resource.attributes.service.name, spanId, severity.text, body
+| fields `@timestamp`, resource.attributes.`service.name`, spanId, severity.text, body
 ```
 
 OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
 
 ```sql
-SELECT `@timestamp`, resource.attributes.service.name, spanId, severity.text, body
+SELECT `@timestamp`, resource.attributes.`service.name` AS `resource.attributes.service.name`, spanId, severity.text, body
 FROM `${os_logs}`
 WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}' AND traceId = '${trace_id}'
 ORDER BY `@timestamp` LIMIT 100
@@ -340,13 +340,13 @@ source=obench-logs-r1
 | where `@timestamp` >= '2026-01-07 00:00:00' and `@timestamp` < '2026-01-08 00:00:00' and traceId = 'c6f63b57205618353e9961f5c2c52400'
 | sort `@timestamp`
 | head 100
-| fields `@timestamp`, resource.attributes.service.name, spanId, severity.text, body
+| fields `@timestamp`, resource.attributes.`service.name`, spanId, severity.text, body
 ```
 
 OpenSearch SQL sent:
 
 ```sql
-SELECT `@timestamp`, resource.attributes.service.name, spanId, severity.text, body
+SELECT `@timestamp`, resource.attributes.`service.name` AS `resource.attributes.service.name`, spanId, severity.text, body
 FROM `obench-logs-r1`
 WHERE `@timestamp` >= '2026-01-07 00:00:00' AND `@timestamp` < '2026-01-08 00:00:00' AND traceId = 'c6f63b57205618353e9961f5c2c52400'
 ORDER BY `@timestamp` LIMIT 100
@@ -376,7 +376,7 @@ Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text withou
 | What it measures | Find example slow requests. |
 | Level | level 1: Filter, then count or fetch rows |
 | Use cases | Developer / APM |
-| Source | A4 (also covers T1-07); Changed: row_id removed. Changed: the route is the captured span attribute http.route (span_attributes.http@route on OS-OPT). |
+| Source | A4 (also covers T1-07); Changed: row_id removed. Changed: the route is the captured span attribute http.route (span_attributes.`http.route` on OS-OPT). |
 | File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans, ClickStack otel_traces) |
 | Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
 | Selectivity | low |
@@ -399,7 +399,7 @@ PPL:
 
 ```
 source=${os_spans}
-| where service_name = 'frontend' and span_kind = 'Server' and `span_attributes.http@route` = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
+| where service_name = 'frontend' and span_kind = 'Server' and span_attributes.`http.route` = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
 | sort - duration_ns
 | head 100
 | fields timestamp, trace_id, duration_ns, status_code
@@ -420,7 +420,7 @@ PPL sent to OS-OPT:
 
 ```
 source=obench-spans-r1
-| where service_name = 'frontend' and span_kind = 'Server' and `span_attributes.http@route` = '/api/data' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| where service_name = 'frontend' and span_kind = 'Server' and span_attributes.`http.route` = '/api/data' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
 | sort - duration_ns
 | head 100
 | fields timestamp, trace_id, duration_ns, status_code
@@ -549,17 +549,17 @@ PPL:
 ```
 source=${os_logs}
 | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and severity.number >= 17
-| stats count() as errors by resource.attributes.service.name
-| sort - errors, resource.attributes.service.name
+| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats count() as errors by `resource.attributes.service.name`
+| sort - errors, `resource.attributes.service.name`
 ```
 
 OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
 
 ```sql
-SELECT resource.attributes.service.name, COUNT(*) AS errors
+SELECT resource.attributes.`service.name` AS `resource.attributes.service.name`, COUNT(*) AS errors
 FROM `${os_logs}`
 WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}' AND severity.number >= 17
-GROUP BY resource.attributes.service.name ORDER BY errors DESC, resource.attributes.service.name
+GROUP BY resource.attributes.`service.name` ORDER BY errors DESC, resource.attributes.`service.name`
 ```
 
 ClickHouse SQL:
@@ -578,17 +578,17 @@ PPL sent to OS-OPT:
 ```
 source=obench-logs-r1
 | where `@timestamp` >= '2026-01-07 23:00:00' and `@timestamp` < '2026-01-08 00:00:00' and severity.number >= 17
-| stats count() as errors by resource.attributes.service.name
-| sort - errors, resource.attributes.service.name
+| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats count() as errors by `resource.attributes.service.name`
+| sort - errors, `resource.attributes.service.name`
 ```
 
 OpenSearch SQL sent:
 
 ```sql
-SELECT resource.attributes.service.name, COUNT(*) AS errors
+SELECT resource.attributes.`service.name` AS `resource.attributes.service.name`, COUNT(*) AS errors
 FROM `obench-logs-r1`
 WHERE `@timestamp` >= '2026-01-07 23:00:00' AND `@timestamp` < '2026-01-08 00:00:00' AND severity.number >= 17
-GROUP BY resource.attributes.service.name ORDER BY errors DESC, resource.attributes.service.name
+GROUP BY resource.attributes.`service.name` ORDER BY errors DESC, resource.attributes.`service.name`
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -637,8 +637,8 @@ PPL:
 ```
 source=${os_logs}
 | where severity.number >= 17 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
-| stats count() as n by resource.attributes.k8s.pod.name
-| sort - n, resource.attributes.k8s.pod.name
+| eval `resource.attributes.k8s.pod.name` = resource.attributes.`k8s.pod.name` | stats count() as n by `resource.attributes.k8s.pod.name`
+| sort - n, `resource.attributes.k8s.pod.name`
 | head 20
 ```
 
@@ -657,8 +657,8 @@ PPL sent to OS-OPT:
 ```
 source=obench-logs-r1
 | where severity.number >= 17 and `@timestamp` >= '2026-01-01 00:00:00' and `@timestamp` < '2026-01-08 00:00:00'
-| stats count() as n by resource.attributes.k8s.pod.name
-| sort - n, resource.attributes.k8s.pod.name
+| eval `resource.attributes.k8s.pod.name` = resource.attributes.`k8s.pod.name` | stats count() as n by `resource.attributes.k8s.pod.name`
+| sort - n, `resource.attributes.k8s.pod.name`
 | head 20
 ```
 
@@ -773,9 +773,9 @@ PPL:
 
 ```
 source=${os_logs}
-| where resource.attributes.service.name = '${service}' and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
-| stats count() as n by span(`@timestamp`, 5m) as bucket, resource.attributes.k8s.pod.name
-| sort bucket, resource.attributes.k8s.pod.name
+| where resource.attributes.`service.name` = '${service}' and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+| eval `resource.attributes.k8s.pod.name` = resource.attributes.`k8s.pod.name` | stats count() as n by span(`@timestamp`, 5m) as bucket, `resource.attributes.k8s.pod.name`
+| sort bucket, `resource.attributes.k8s.pod.name`
 ```
 
 ClickHouse SQL:
@@ -793,9 +793,9 @@ PPL sent to OS-OPT:
 
 ```
 source=obench-logs-r1
-| where resource.attributes.service.name = 'checkout' and `@timestamp` >= '2026-01-07 23:00:00' and `@timestamp` < '2026-01-08 00:00:00'
-| stats count() as n by span(`@timestamp`, 5m) as bucket, resource.attributes.k8s.pod.name
-| sort bucket, resource.attributes.k8s.pod.name
+| where resource.attributes.`service.name` = 'checkout' and `@timestamp` >= '2026-01-07 23:00:00' and `@timestamp` < '2026-01-08 00:00:00'
+| eval `resource.attributes.k8s.pod.name` = resource.attributes.`k8s.pod.name` | stats count() as n by span(`@timestamp`, 5m) as bucket, `resource.attributes.k8s.pod.name`
+| sort bucket, `resource.attributes.k8s.pod.name`
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -844,7 +844,7 @@ PPL:
 
 ```
 source=${os_logs}
-| where resource.attributes.service.name = '${err_service}' and severity.number >= 17 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
+| where resource.attributes.`service.name` = '${err_service}' and severity.number >= 17 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
 | stats count() as errors by span(`@timestamp`, 1m) as minute
 | sort minute
 ```
@@ -864,7 +864,7 @@ PPL sent to OS-OPT:
 
 ```
 source=obench-logs-r1
-| where resource.attributes.service.name = 'payment' and severity.number >= 17 and `@timestamp` >= '2026-01-07 18:00:00' and `@timestamp` < '2026-01-08 00:00:00'
+| where resource.attributes.`service.name` = 'payment' and severity.number >= 17 and `@timestamp` >= '2026-01-07 18:00:00' and `@timestamp` < '2026-01-08 00:00:00'
 | stats count() as errors by span(`@timestamp`, 1m) as minute
 | sort minute
 ```
@@ -914,8 +914,8 @@ PPL:
 ```
 source=${os_logs}
 | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
-| stats count() as n by span(`@timestamp`, 6h) as bucket, resource.attributes.service.name
-| sort bucket, resource.attributes.service.name
+| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats count() as n by span(`@timestamp`, 6h) as bucket, `resource.attributes.service.name`
+| sort bucket, `resource.attributes.service.name`
 ```
 
 ClickHouse SQL:
@@ -933,8 +933,8 @@ PPL sent to OS-OPT:
 ```
 source=obench-logs-r1
 | where `@timestamp` >= '2026-01-01 00:00:00' and `@timestamp` < '2026-01-08 00:00:00'
-| stats count() as n by span(`@timestamp`, 6h) as bucket, resource.attributes.service.name
-| sort bucket, resource.attributes.service.name
+| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats count() as n by span(`@timestamp`, 6h) as bucket, `resource.attributes.service.name`
+| sort bucket, `resource.attributes.service.name`
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -1062,7 +1062,7 @@ PPL:
 ```
 source=${os_spans}
 | where service_name = '${service}' and timestamp >= '${t0}' and timestamp < '${t1}'
-| eval is_err = if(status_code = 'Error', 1, 0), service_version = `resource_attributes.service@version`
+| eval is_err = if(status_code = 'Error', 1, 0), service_version = resource_attributes.`service.version`
 | stats count() as calls, sum(is_err) as errors by service_version
 | sort service_version
 ```
@@ -1070,11 +1070,11 @@ source=${os_spans}
 OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
 
 ```sql
-SELECT `resource_attributes.service@version` AS service_version, COUNT(*) AS calls,
+SELECT resource_attributes.`service.version` AS service_version, COUNT(*) AS calls,
        SUM(CASE WHEN status_code = 'Error' THEN 1 ELSE 0 END) AS errors
 FROM `${os_spans}`
 WHERE service_name = '${service}' AND timestamp >= '${t0}' AND timestamp < '${t1}'
-GROUP BY `resource_attributes.service@version` ORDER BY service_version
+GROUP BY resource_attributes.`service.version` ORDER BY service_version
 ```
 
 ClickHouse SQL:
@@ -1094,7 +1094,7 @@ PPL sent to OS-OPT:
 ```
 source=obench-spans-r1
 | where service_name = 'product-catalog' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| eval is_err = if(status_code = 'Error', 1, 0), service_version = `resource_attributes.service@version`
+| eval is_err = if(status_code = 'Error', 1, 0), service_version = resource_attributes.`service.version`
 | stats count() as calls, sum(is_err) as errors by service_version
 | sort service_version
 ```
@@ -1102,11 +1102,11 @@ source=obench-spans-r1
 OpenSearch SQL sent:
 
 ```sql
-SELECT `resource_attributes.service@version` AS service_version, COUNT(*) AS calls,
+SELECT resource_attributes.`service.version` AS service_version, COUNT(*) AS calls,
        SUM(CASE WHEN status_code = 'Error' THEN 1 ELSE 0 END) AS errors
 FROM `obench-spans-r1`
 WHERE service_name = 'product-catalog' AND timestamp >= '2026-01-07 00:00:00' AND timestamp < '2026-01-08 00:00:00'
-GROUP BY `resource_attributes.service@version` ORDER BY service_version
+GROUP BY resource_attributes.`service.version` ORDER BY service_version
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -1158,8 +1158,8 @@ PPL:
 source=${os_logs}
 | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
 | eval sev_class = floor((severity.number + 3) / 4)
-| stats count() as n by span(`@timestamp`, 1d) as day, resource.attributes.service.name, sev_class
-| sort day, resource.attributes.service.name, sev_class
+| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, sev_class
+| sort day, `resource.attributes.service.name`, sev_class
 ```
 
 ClickHouse SQL:
@@ -1179,8 +1179,8 @@ PPL sent to OS-OPT:
 source=obench-logs-r1
 | where `@timestamp` >= '2026-01-01 00:00:00' and `@timestamp` < '2026-01-08 00:00:00'
 | eval sev_class = floor((severity.number + 3) / 4)
-| stats count() as n by span(`@timestamp`, 1d) as day, resource.attributes.service.name, sev_class
-| sort day, resource.attributes.service.name, sev_class
+| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, sev_class
+| sort day, `resource.attributes.service.name`, sev_class
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -1396,7 +1396,7 @@ Limits that apply:
 PPL:
 
 ```
-source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats dc(`resource.attributes.k8s.pod.name`) as pods
+source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | stats dc(resource.attributes.`k8s.pod.name`) as pods
 ```
 
 ClickHouse SQL:
@@ -1412,7 +1412,7 @@ Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <=
 PPL sent to OS-OPT:
 
 ```
-source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | stats dc(`resource.attributes.k8s.pod.name`) as pods
+source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | stats dc(resource.attributes.`k8s.pod.name`) as pods
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -1782,17 +1782,17 @@ PPL:
 ```
 source=${os_logs}
 | where severity.number >= 17 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}'
-| stats distinct_count(resource.attributes.k8s.pod.name) as pods by resource.attributes.service.name
-| sort resource.attributes.service.name
+| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats distinct_count(resource.attributes.`k8s.pod.name`) as pods by `resource.attributes.service.name`
+| sort `resource.attributes.service.name`
 ```
 
 OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
 
 ```sql
-SELECT resource.attributes.service.name, COUNT(DISTINCT resource.attributes.k8s.pod.name) AS pods
+SELECT resource.attributes.`service.name` AS `resource.attributes.service.name`, COUNT(DISTINCT resource.attributes.`k8s.pod.name`) AS pods
 FROM `${os_logs}`
 WHERE severity.number >= 17 AND `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}'
-GROUP BY resource.attributes.service.name ORDER BY resource.attributes.service.name
+GROUP BY resource.attributes.`service.name` ORDER BY resource.attributes.`service.name`
 ```
 
 ClickHouse SQL:
@@ -1811,17 +1811,17 @@ PPL sent to OS-OPT:
 ```
 source=obench-logs-r1
 | where severity.number >= 17 and `@timestamp` >= '2026-01-07 00:00:00' and `@timestamp` < '2026-01-08 00:00:00'
-| stats distinct_count(resource.attributes.k8s.pod.name) as pods by resource.attributes.service.name
-| sort resource.attributes.service.name
+| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats distinct_count(resource.attributes.`k8s.pod.name`) as pods by `resource.attributes.service.name`
+| sort `resource.attributes.service.name`
 ```
 
 OpenSearch SQL sent:
 
 ```sql
-SELECT resource.attributes.service.name, COUNT(DISTINCT resource.attributes.k8s.pod.name) AS pods
+SELECT resource.attributes.`service.name` AS `resource.attributes.service.name`, COUNT(DISTINCT resource.attributes.`k8s.pod.name`) AS pods
 FROM `obench-logs-r1`
 WHERE severity.number >= 17 AND `@timestamp` >= '2026-01-07 00:00:00' AND `@timestamp` < '2026-01-08 00:00:00'
-GROUP BY resource.attributes.service.name ORDER BY resource.attributes.service.name
+GROUP BY resource.attributes.`service.name` ORDER BY resource.attributes.`service.name`
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -1968,7 +1968,7 @@ PPL:
 
 ```
 source=${os_spans}
-| where service_name = 'frontend' and span_kind = 'Server' and `span_attributes.http@route` = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
+| where service_name = 'frontend' and span_kind = 'Server' and span_attributes.`http.route` = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
 | stats percentile(duration_ns, 99) as p99, count() as n by span(timestamp, 1h) as hour
 | sort hour
 ```
@@ -1988,7 +1988,7 @@ PPL sent to OS-OPT:
 
 ```
 source=obench-spans-r1
-| where service_name = 'frontend' and span_kind = 'Server' and `span_attributes.http@route` = '/' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| where service_name = 'frontend' and span_kind = 'Server' and span_attributes.`http.route` = '/' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
 | stats percentile(duration_ns, 99) as p99, count() as n by span(timestamp, 1h) as hour
 | sort hour
 ```
@@ -2053,7 +2053,7 @@ Limits that apply:
 PPL:
 
 ```
-source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eval is_error = IF(match_phrase(body, '"level":"ERROR"'), 1, 0) | stats count() as total, sum(is_error) as errors by resource.attributes.k8s.namespace.name | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
+source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eval is_error = IF(match_phrase(body, '"level":"ERROR"'), 1, 0) | eval `resource.attributes.k8s.namespace.name` = resource.attributes.`k8s.namespace.name` | stats count() as total, sum(is_error) as errors by `resource.attributes.k8s.namespace.name` | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
 ```
 
 ClickHouse SQL:
@@ -2071,7 +2071,7 @@ Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <=
 PPL sent to OS-OPT:
 
 ```
-source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | eval is_error = IF(match_phrase(body, '"level":"ERROR"'), 1, 0) | stats count() as total, sum(is_error) as errors by resource.attributes.k8s.namespace.name | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
+source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | eval is_error = IF(match_phrase(body, '"level":"ERROR"'), 1, 0) | eval `resource.attributes.k8s.namespace.name` = resource.attributes.`k8s.namespace.name` | stats count() as total, sum(is_error) as errors by `resource.attributes.k8s.namespace.name` | eval error_rate = errors * 100.0 / total | sort - error_rate | head 10
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -2258,7 +2258,7 @@ source=${os_logs}
 | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and match_phrase(body, '${phrase}')
 | sort - `@timestamp`
 | head 100
-| fields `@timestamp`, resource.attributes.service.name, severity.text, body
+| fields `@timestamp`, resource.attributes.`service.name`, severity.text, body
 ```
 
 ClickHouse SQL:
@@ -2279,7 +2279,7 @@ source=obench-logs-r1
 | where `@timestamp` >= '2026-01-07 00:00:00' and `@timestamp` < '2026-01-08 00:00:00' and match_phrase(body, 'q3686h3kr mzm29hsvw')
 | sort - `@timestamp`
 | head 100
-| fields `@timestamp`, resource.attributes.service.name, severity.text, body
+| fields `@timestamp`, resource.attributes.`service.name`, severity.text, body
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -2328,7 +2328,7 @@ PPL:
 
 ```
 source=${os_logs}
-| where resource.attributes.service.name = '${service}' and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and match(body, '${term}')
+| where resource.attributes.`service.name` = '${service}' and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and match(body, '${term}')
 | stats count() as n by span(`@timestamp`, 5m) as bucket
 | sort bucket
 ```
@@ -2349,7 +2349,7 @@ PPL sent to OS-OPT:
 
 ```
 source=obench-logs-r1
-| where resource.attributes.service.name = 'cart' and `@timestamp` >= '2026-01-07 00:00:00' and `@timestamp` < '2026-01-08 00:00:00' and match(body, 'st579xw7r')
+| where resource.attributes.`service.name` = 'cart' and `@timestamp` >= '2026-01-07 00:00:00' and `@timestamp` < '2026-01-08 00:00:00' and match(body, 'st579xw7r')
 | stats count() as n by span(`@timestamp`, 5m) as bucket
 | sort bucket
 ```
@@ -2400,8 +2400,8 @@ PPL:
 ```
 source=${os_logs}
 | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and like(body, '%${frag}%')
-| stats count() as n by resource.attributes.service.name
-| sort resource.attributes.service.name
+| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats count() as n by `resource.attributes.service.name`
+| sort `resource.attributes.service.name`
 ```
 
 ClickHouse SQL:
@@ -2419,8 +2419,8 @@ PPL sent to OS-OPT:
 ```
 source=obench-logs-r1
 | where `@timestamp` >= '2026-01-07 00:00:00' and `@timestamp` < '2026-01-08 00:00:00' and like(body, '%t28s982z%')
-| stats count() as n by resource.attributes.service.name
-| sort resource.attributes.service.name
+| eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats count() as n by `resource.attributes.service.name`
+| sort `resource.attributes.service.name`
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -2530,7 +2530,7 @@ Limits that apply:
 PPL:
 
 ```
-source=${os_logs} | where ilike(body, '%${frag}%') and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | eval ts = `@timestamp` | sort - ts | head 100 | fields ts, resource.attributes.service.name, severity.text, body
+source=${os_logs} | where ilike(body, '%${frag}%') and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | eval ts = `@timestamp` | sort - ts | head 100 | fields ts, resource.attributes.`service.name`, severity.text, body
 ```
 
 ClickHouse SQL:
@@ -2547,7 +2547,7 @@ ORDER BY Timestamp DESC LIMIT 100
 PPL sent to OS-OPT:
 
 ```
-source=obench-logs-r1 | where ilike(body, '%hy9gj4qh%') and `@timestamp` >= '2026-01-01 00:00:00' and `@timestamp` < '2026-01-08 00:00:00' | eval ts = `@timestamp` | sort - ts | head 100 | fields ts, resource.attributes.service.name, severity.text, body
+source=obench-logs-r1 | where ilike(body, '%hy9gj4qh%') and `@timestamp` >= '2026-01-01 00:00:00' and `@timestamp` < '2026-01-08 00:00:00' | eval ts = `@timestamp` | sort - ts | head 100 | fields ts, resource.attributes.`service.name`, severity.text, body
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -2923,7 +2923,7 @@ Limits that apply:
 PPL:
 
 ```
-source=${os_logs} | where resource.attributes.service.name = 'cart' and isnotnull(body) and not like(body, '%ValkeyCartStore%') and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | patterns body | stats count() as n by patterns_field | sort - n | head 20
+source=${os_logs} | where resource.attributes.`service.name` = 'cart' and isnotnull(body) and not like(body, '%ValkeyCartStore%') and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | patterns body | stats count() as n by patterns_field | sort - n | head 20
 ```
 
 ClickHouse SQL:
@@ -2940,7 +2940,7 @@ GROUP BY patterns_field ORDER BY n DESC LIMIT 20
 PPL sent to OS-OPT:
 
 ```
-source=obench-logs-r1 | where resource.attributes.service.name = 'cart' and isnotnull(body) and not like(body, '%ValkeyCartStore%') and `@timestamp` >= '2026-01-01 00:00:00' and `@timestamp` < '2026-01-08 00:00:00' | patterns body | stats count() as n by patterns_field | sort - n | head 20
+source=obench-logs-r1 | where resource.attributes.`service.name` = 'cart' and isnotnull(body) and not like(body, '%ValkeyCartStore%') and `@timestamp` >= '2026-01-01 00:00:00' and `@timestamp` < '2026-01-08 00:00:00' | patterns body | stats count() as n by patterns_field | sort - n | head 20
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -2988,7 +2988,7 @@ Limits that apply:
 PPL:
 
 ```
-source = ${os_logs} | where resource.attributes.service.name = 'frontend-proxy' and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | parse body '^logtype=ws:access http_status=\d+ method=(?<method>\S+) uri="(?<path>[^"?]+)[^"]*" bytes=\d+ duration_ms=(?<dur>\d+)[\s\S]*' | where method != '' | eval d = cast(dur as int) | stats count() as n, avg(d) as avg_ms, percentile(d, 95) as p95_ms, max(d) as max_ms by method, path | sort - n, method, path | head 20
+source = ${os_logs} | where resource.attributes.`service.name` = 'frontend-proxy' and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | parse body '^logtype=ws:access http_status=\d+ method=(?<method>\S+) uri="(?<path>[^"?]+)[^"]*" bytes=\d+ duration_ms=(?<dur>\d+)[\s\S]*' | where method != '' | eval d = cast(dur as int) | stats count() as n, avg(d) as avg_ms, percentile(d, 95) as p95_ms, max(d) as max_ms by method, path | sort - n, method, path | head 20
 ```
 
 ClickHouse SQL:
@@ -3007,7 +3007,7 @@ GROUP BY method, path ORDER BY n DESC, method, path LIMIT 20
 PPL sent to OS-OPT:
 
 ```
-source = obench-logs-r1 | where resource.attributes.service.name = 'frontend-proxy' and `@timestamp` >= '2026-01-01 00:00:00' and `@timestamp` < '2026-01-08 00:00:00' | parse body '^logtype=ws:access http_status=\d+ method=(?<method>\S+) uri="(?<path>[^"?]+)[^"]*" bytes=\d+ duration_ms=(?<dur>\d+)[\s\S]*' | where method != '' | eval d = cast(dur as int) | stats count() as n, avg(d) as avg_ms, percentile(d, 95) as p95_ms, max(d) as max_ms by method, path | sort - n, method, path | head 20
+source = obench-logs-r1 | where resource.attributes.`service.name` = 'frontend-proxy' and `@timestamp` >= '2026-01-01 00:00:00' and `@timestamp` < '2026-01-08 00:00:00' | parse body '^logtype=ws:access http_status=\d+ method=(?<method>\S+) uri="(?<path>[^"?]+)[^"]*" bytes=\d+ duration_ms=(?<dur>\d+)[\s\S]*' | where method != '' | eval d = cast(dur as int) | stats count() as n, avg(d) as avg_ms, percentile(d, 95) as p95_ms, max(d) as max_ms by method, path | sort - n, method, path | head 20
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -3068,7 +3068,7 @@ Limits that apply:
 PPL:
 
 ```
-source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severity.text = 'ERROR' | dedup `resource.attributes.k8s.pod.name` | head 10
+source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severity.text = 'ERROR' | dedup resource.attributes.`k8s.pod.name` | head 10
 ```
 
 ClickHouse SQL:
@@ -3084,7 +3084,7 @@ Macros of the file used here: `${l_all}` = `` Timestamp AS `@timestamp`, TraceId
 PPL sent to OS-OPT:
 
 ```
-source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' and severity.text = 'ERROR' | dedup `resource.attributes.k8s.pod.name` | head 10
+source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' and severity.text = 'ERROR' | dedup resource.attributes.`k8s.pod.name` | head 10
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -3133,8 +3133,8 @@ Limits that apply:
 PPL:
 
 ```
-source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eventstats count() as pod_total by resource.attributes.k8s.pod.name | where pod_total > 1000 | dedup resource.attributes.k8s.pod.name | sort - pod_total | head 10
-| fields `@timestamp`, traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, body, pod_total
+source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eventstats count() as pod_total by resource.attributes.`k8s.pod.name` | where pod_total > 1000 | dedup resource.attributes.`k8s.pod.name` | sort - pod_total | head 10
+| fields `@timestamp`, traceId, spanId, severity.text, severity.number, resource.attributes.`service.name`, resource.attributes.`k8s.namespace.name`, resource.attributes.`k8s.pod.name`, resource.attributes.`cloud.region`, body, pod_total
 ```
 
 ClickHouse SQL:
@@ -3159,8 +3159,8 @@ Macros of the file used here: `${t_ch}` = `Timestamp >= '${t0}' AND Timestamp <=
 PPL sent to OS-OPT:
 
 ```
-source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | eventstats count() as pod_total by resource.attributes.k8s.pod.name | where pod_total > 1000 | dedup resource.attributes.k8s.pod.name | sort - pod_total | head 10
-| fields `@timestamp`, traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, body, pod_total
+source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 23:45:00' and `@timestamp` <= '2026-01-08 00:00:00' | eventstats count() as pod_total by resource.attributes.`k8s.pod.name` | where pod_total > 1000 | dedup resource.attributes.`k8s.pod.name` | sort - pod_total | head 10
+| fields `@timestamp`, traceId, spanId, severity.text, severity.number, resource.attributes.`service.name`, resource.attributes.`k8s.namespace.name`, resource.attributes.`k8s.pod.name`, resource.attributes.`cloud.region`, body, pod_total
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -3399,9 +3399,9 @@ source=${os_logs}
 | where severity.number >= 17 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and traceId != ''
 | join left = l right = s ON l.traceId = s.trace_id
     [ source=${os_spans} | where service_name = 'frontend' and span_kind = 'Server'
-        and `span_attributes.http@route` = '/api/checkout' and timestamp >= '${t0_m5}' and timestamp < '${t1}' ]
-| stats count() as error_logs, distinct_count(l.traceId) as traces by l.resource.attributes.service.name
-| sort - error_logs, l.resource.attributes.service.name
+        and span_attributes.`http.route` = '/api/checkout' and timestamp >= '${t0_m5}' and timestamp < '${t1}' ]
+| eval `l.resource.attributes.service.name` = l.resource.attributes.`service.name` | stats count() as error_logs, distinct_count(l.traceId) as traces by `l.resource.attributes.service.name`
+| sort - error_logs, `l.resource.attributes.service.name`
 ```
 
 ClickHouse SQL:
@@ -3426,9 +3426,9 @@ source=obench-logs-r1
 | where severity.number >= 17 and `@timestamp` >= '2026-01-07 23:00:00' and `@timestamp` < '2026-01-08 00:00:00' and traceId != ''
 | join left = l right = s ON l.traceId = s.trace_id
     [ source=obench-spans-r1 | where service_name = 'frontend' and span_kind = 'Server'
-        and `span_attributes.http@route` = '/api/checkout' and timestamp >= '2026-01-07 22:55:00' and timestamp < '2026-01-08 00:00:00' ]
-| stats count() as error_logs, distinct_count(l.traceId) as traces by l.resource.attributes.service.name
-| sort - error_logs, l.resource.attributes.service.name
+        and span_attributes.`http.route` = '/api/checkout' and timestamp >= '2026-01-07 22:55:00' and timestamp < '2026-01-08 00:00:00' ]
+| eval `l.resource.attributes.service.name` = l.resource.attributes.`service.name` | stats count() as error_logs, distinct_count(l.traceId) as traces by `l.resource.attributes.service.name`
+| sort - error_logs, `l.resource.attributes.service.name`
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -3485,11 +3485,11 @@ Telemetry during every phase: OS-OPT `GET /_nodes/stats/os,jvm,thread_pool,fs,pr
 Row check (G-03), after every load, compared with values computed from the dataset's Parquet files: the row count per (service, day, severity number) of the logs and per (service, day, status code) of the spans, distinct trace ids, first and last timestamp, the rows carrying each placed value, and for spans the sum of the durations mod 1,000,003. The tables have no row id. OS-OPT runs it in PPL because the Optimized engine has no `_count` API:
 
 ```
-source=obench-logs-r1 | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, `severity.number`
+source=obench-logs-r1 | eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, `severity.number`
 source=obench-logs-r1 | eval acc = if(like(body, 'logtype=ws:access%'), 1, 0) | stats count() as rows, min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, sum(acc) as access_lines
 source=obench-logs-r1 | where traceId != '' | stats count() as c by traceId | stats count() as n
 source=obench-spans-r1 | stats count() as n by span(timestamp, 1d) as day, service_name, status_code
-source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(`span_attributes.http@route`) as http_route
+source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(span_attributes.`http.route`) as http_route
 source=obench-spans-r1 | where trace_id != '' | stats count() as c by trace_id | stats count() as n
 ```
 
@@ -3641,11 +3641,11 @@ Loads tier S into its own names (suffix `scl`) with the TC-ING-01 requests, chec
 Row check (G-03), after every load, compared with values computed from the dataset's Parquet files: the row count per (service, day, severity number) of the logs and per (service, day, status code) of the spans, distinct trace ids, first and last timestamp, the rows carrying each placed value, and for spans the sum of the durations mod 1,000,003. The tables have no row id. OS-OPT runs it in PPL because the Optimized engine has no `_count` API:
 
 ```
-source=obench-logs-r1 | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, `severity.number`
+source=obench-logs-r1 | eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, `severity.number`
 source=obench-logs-r1 | eval acc = if(like(body, 'logtype=ws:access%'), 1, 0) | stats count() as rows, min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, sum(acc) as access_lines
 source=obench-logs-r1 | where traceId != '' | stats count() as c by traceId | stats count() as n
 source=obench-spans-r1 | stats count() as n by span(timestamp, 1d) as day, service_name, status_code
-source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(`span_attributes.http@route`) as http_route
+source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(span_attributes.`http.route`) as http_route
 source=obench-spans-r1 | where trace_id != '' | stats count() as c by trace_id | stats count() as n
 ```
 
@@ -3679,7 +3679,7 @@ OS-OPT: `PUT /<index>` with the index body of A.1 as written; then bulk requests
 ClickHouse, on every node: `CREATE DATABASE IF NOT EXISTS <db>`, the schema's `<table>_local` DDL, then `CREATE TABLE IF NOT EXISTS <db>.<table> AS <db>.<table>_local ENGINE = Distributed(obench, <db>, <table>_local, if(TraceId = '', rand(), cityHash64(TraceId)))`. One insert per Parquet file, the file as the request body, the statement in the `query` URL parameter with `async_insert=0` and `distributed_foreground_insert=1`; inserts are spread over the nodes, the number in flight is the frozen setting; a failed insert stops the load. Logs statement:
 
 ```sql
-INSERT INTO obench_r1_cs.otel_logs (Timestamp, TraceId, SpanId, TraceFlags, SeverityText, SeverityNumber, ServiceName, Body, ResourceAttributes, ScopeName, ScopeVersion, LogAttributes) SELECT timestamp, trace_id, span_id, trace_flags, severity_text, severity_number, service_name, body, resource_attributes, scope_name, scope_version, mapFilter((k, v) -> k NOT IN ('context'), log_attributes) FROM input('timestamp DateTime64(9, ''UTC''), trace_id String, span_id String, trace_flags UInt8, severity_text String, severity_number UInt8, service_name String, body String, scope_name String, scope_version String, resource_attributes Map(String, String), log_attributes Map(String, String)') FORMAT Parquet
+INSERT INTO obench_r1_cs.otel_logs (Timestamp, TraceId, SpanId, TraceFlags, SeverityText, SeverityNumber, ServiceName, Body, ResourceAttributes, ScopeName, ScopeVersion, LogAttributes) SELECT timestamp, trace_id, span_id, trace_flags, severity_text, severity_number, service_name, body, resource_attributes, scope_name, scope_version, log_attributes FROM input('timestamp DateTime64(9, ''UTC''), trace_id String, span_id String, trace_flags UInt8, severity_text String, severity_number UInt8, service_name String, body String, scope_name String, scope_version String, resource_attributes Map(String, String), log_attributes Map(String, String)') FORMAT Parquet
 ```
 
 Spans statement:
@@ -3693,11 +3693,11 @@ Recorded per request: end time, latency, documents or rows, bytes, HTTP status, 
 Row check (G-03), after every load, compared with values computed from the dataset's Parquet files: the row count per (service, day, severity number) of the logs and per (service, day, status code) of the spans, distinct trace ids, first and last timestamp, the rows carrying each placed value, and for spans the sum of the durations mod 1,000,003. The tables have no row id. OS-OPT runs it in PPL because the Optimized engine has no `_count` API:
 
 ```
-source=obench-logs-r1 | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, `severity.number`
+source=obench-logs-r1 | eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, `severity.number`
 source=obench-logs-r1 | eval acc = if(like(body, 'logtype=ws:access%'), 1, 0) | stats count() as rows, min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, sum(acc) as access_lines
 source=obench-logs-r1 | where traceId != '' | stats count() as c by traceId | stats count() as n
 source=obench-spans-r1 | stats count() as n by span(timestamp, 1d) as day, service_name, status_code
-source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(`span_attributes.http@route`) as http_route
+source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(span_attributes.`http.route`) as http_route
 source=obench-spans-r1 | where trace_id != '' | stats count() as c by trace_id | stats count() as n
 ```
 
@@ -4197,11 +4197,11 @@ Loads tier L into its own names (suffix `scl2`) with the TC-ING-01 requests, che
 Row check (G-03), after every load, compared with values computed from the dataset's Parquet files: the row count per (service, day, severity number) of the logs and per (service, day, status code) of the spans, distinct trace ids, first and last timestamp, the rows carrying each placed value, and for spans the sum of the durations mod 1,000,003. The tables have no row id. OS-OPT runs it in PPL because the Optimized engine has no `_count` API:
 
 ```
-source=obench-logs-r1 | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, `severity.number`
+source=obench-logs-r1 | eval `resource.attributes.service.name` = resource.attributes.`service.name` | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, `severity.number`
 source=obench-logs-r1 | eval acc = if(like(body, 'logtype=ws:access%'), 1, 0) | stats count() as rows, min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, sum(acc) as access_lines
 source=obench-logs-r1 | where traceId != '' | stats count() as c by traceId | stats count() as n
 source=obench-spans-r1 | stats count() as n by span(timestamp, 1d) as day, service_name, status_code
-source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(`span_attributes.http@route`) as http_route
+source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(span_attributes.`http.route`) as http_route
 source=obench-spans-r1 | where trace_id != '' | stats count() as c by trace_id | stats count() as n
 ```
 
@@ -4237,14 +4237,14 @@ Explains every catalog text on its engine (B.0 explain endpoints, `EXPLAIN` on C
 OpenSearch SQL template:
 
 ```sql
-SELECT resource.attributes.service.name FROM `${os_logs}` WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}'
+SELECT resource.attributes.`service.name` AS `resource.attributes.service.name` FROM `${os_logs}` WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}'
 MINUS SELECT service_name FROM `${os_spans}` WHERE timestamp >= '${t0}' AND timestamp < '${t1}'
 ```
 
 Rendered (round 1, `probe` set 0):
 
 ```sql
-SELECT resource.attributes.service.name FROM `obench-logs-r1` WHERE `@timestamp` >= '2026-01-07 23:00:00' AND `@timestamp` < '2026-01-08 00:00:00'
+SELECT resource.attributes.`service.name` AS `resource.attributes.service.name` FROM `obench-logs-r1` WHERE `@timestamp` >= '2026-01-07 23:00:00' AND `@timestamp` < '2026-01-08 00:00:00'
 MINUS SELECT service_name FROM `obench-spans-r1` WHERE timestamp >= '2026-01-07 23:00:00' AND timestamp < '2026-01-08 00:00:00'
 ```
 
@@ -4256,15 +4256,15 @@ MINUS SELECT service_name FROM `obench-spans-r1` WHERE timestamp >= '2026-01-07 
 OpenSearch SQL template:
 
 ```sql
-SELECT resource.attributes.service.name, COUNT(*) FILTER (WHERE severity.number >= 17) AS errors FROM `${os_logs}`
-WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}' GROUP BY resource.attributes.service.name
+SELECT resource.attributes.`service.name` AS `resource.attributes.service.name`, COUNT(*) FILTER (WHERE severity.number >= 17) AS errors FROM `${os_logs}`
+WHERE `@timestamp` >= '${t0}' AND `@timestamp` < '${t1}' GROUP BY resource.attributes.`service.name`
 ```
 
 Rendered (round 1, `probe` set 0):
 
 ```sql
-SELECT resource.attributes.service.name, COUNT(*) FILTER (WHERE severity.number >= 17) AS errors FROM `obench-logs-r1`
-WHERE `@timestamp` >= '2026-01-07 23:00:00' AND `@timestamp` < '2026-01-08 00:00:00' GROUP BY resource.attributes.service.name
+SELECT resource.attributes.`service.name` AS `resource.attributes.service.name`, COUNT(*) FILTER (WHERE severity.number >= 17) AS errors FROM `obench-logs-r1`
+WHERE `@timestamp` >= '2026-01-07 23:00:00' AND `@timestamp` < '2026-01-08 00:00:00' GROUP BY resource.attributes.`service.name`
 ```
 
 </details>

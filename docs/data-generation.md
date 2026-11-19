@@ -189,7 +189,7 @@ loader, not a stored layout. Two target schemas hold the loaded data (D-131 to D
 
 | System | Logs | Spans |
 |---|---|---|
-| OS-OPT | `schemas/opensearch/obench-logs-index.json`: `dynamic: strict` record fields; the attribute maps as objects whose keyword dynamic templates map every key (`resource.attributes.<key>`, `attributes.<key>`), the 21 numeric or boolean keys listed (D-151); sorted by the top-level `service_name`, a copy of `resource.attributes.service.name` (D-145) | `schemas/opensearch/obench-spans-index.json`: `dynamic: strict` span fields, the attribute maps as objects with keyword dynamic templates, each `.` of a key stored as `@` (D-152), `events` as `nested` |
+| OS-OPT | `schemas/opensearch/obench-logs-index.json`: `dynamic: strict` record fields; the attribute maps as `disable_objects` objects whose keyword dynamic templates map every captured key to one flat field (`resource.attributes.<key>`, `attributes.<key>`), the 21 numeric or boolean keys listed (D-151, D-163); sorted by the top-level `service_name`, a copy of `resource.attributes.service.name` (D-145) | `schemas/opensearch/obench-spans-index.json`: `dynamic: strict` span fields, the attribute maps as `disable_objects` objects with keyword dynamic templates, every key as captured (D-163), `events` as `nested` |
 | ClickHouse (ClickStack, `cs`) | `schemas/clickhouse/clickstack/` `otel_logs` | `otel_traces` |
 
 The reports' schema section lists every field of each schema beside the column or map key that holds the same value
@@ -209,11 +209,11 @@ The reports' schema section lists every field of each schema beside the column o
 | `row_id`, `observed_timestamp`, `session_id` (logs and spans), `http_route` (spans) | not stored | not stored | not stored; the generator's session id and route column are loaded on no system, the route is the captured span attribute `http.route` (D-153, D-154) |
 
 `row_id` stays in the Parquet files (the generator's checks and the dataset's row check values use it, section 6); no
-target schema stores it. The logs drop the captured key `context` on every system (D-142): it holds a JSON string
-whose one value is also captured as `context.total`, and OpenSearch cannot map a leaf `attributes.context` beside the
-object `attributes.context.total`, so not every captured key is stored. Every other captured attribute key of the
-data has a field in the OS-OPT logs mapping (a dynamic template creates it, D-151); a value that does not convert to
-a listed type fails the load.
+target schema stores it. Every captured attribute key is stored as it is on every system (D-163): on OS-OPT each
+attribute map is a `disable_objects` object, so a dotted key is one flat field, and a key that is also the dotted
+prefix of another (`context` and `context.total`, `upstream_cluster` and `upstream_cluster.name`) is held beside it;
+a dynamic template creates the field of an unlisted key (D-151). A value that does not convert to a listed type
+fails the load.
 
 The generator's session id is not loaded as a field on any system (D-154), but it appears in the `uri` of the
 generated access lines (`?session_id=...`), so the body text of those lines carries it on both systems.
