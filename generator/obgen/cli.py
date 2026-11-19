@@ -26,6 +26,9 @@ def main(argv=None):
     x = sub.add_parser("scrub-capture", help="copy a capture without capture-host identity (scrub.py)")
     x.add_argument("--capture", required=True)
     x.add_argument("--out", required=True)
+    x.add_argument("--account-id", action="append", default=[],
+                   help="an account id to replace in every string besides those the capture's cloud.account.id "
+                        "values give (repeatable)")
     g = sub.add_parser("generate", help="amplify a seed into canonical Parquet")
     g.add_argument("--seed-dir", required=True)
     g.add_argument("--out", required=True)
@@ -50,7 +53,7 @@ def main(argv=None):
         return 0 if r["ok"] else 1
     if a.cmd == "scrub-capture":
         from .scrub import scrub_capture
-        print(json.dumps(scrub_capture(a.capture, a.out)))
+        print(json.dumps(scrub_capture(a.capture, a.out, a.account_id)))
         return 0
     if a.cmd == "seed":
         meta = build_seed(a.capture, a.out, a.trim_start_s, a.trim_end_s)
