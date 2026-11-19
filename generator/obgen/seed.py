@@ -18,6 +18,7 @@ arrays and kvlists as JSON); the type each key had in the capture is kept in see
 import glob
 import hashlib
 import json
+import math
 import os
 import re
 from collections import Counter, defaultdict
@@ -56,14 +57,29 @@ def _anyvalue(v):
 
 
 KIND_TYPE = {"intValue": "int", "doubleValue": "double", "boolValue": "bool", "stringValue": "string",
-             "arrayValue": "string", "kvlistValue": "string", "bytesValue": "string"}
+             "arrayValue": "string", "kvlistValue": "string", "bytesValue": "string",
+             # D-164: a value with no JSON number of its type (a NaN or infinite double, an integer outside signed 64
+             # bits) counts as a string kind, so its key is typed string: no value is dropped
+             "doubleValue_nonfinite": "string", "intValue_out_of_range": "string"}
+LONG_MIN, LONG_MAX = -(1 << 63), (1 << 63) - 1
 TYPE_MAPS = ("resource_attributes", "log_attributes", "span_attributes", "event_attributes")
 
 
 def _kind(v) -> str:
     """The OTLP value kind of an AnyValue (`intValue`, ...; `empty` for a missing value)."""
+    v = v or {}
+    if "doubleValue" in v:
+        try:
+            return "doubleValue" if math.isfinite(float(v["doubleValue"])) else "doubleValue_nonfinite"
+        except (TypeError, ValueError):
+            return "doubleValue_nonfinite"
+    if "intValue" in v:
+        try:
+            return "intValue" if LONG_MIN <= int(v["intValue"]) <= LONG_MAX else "intValue_out_of_range"
+        except (TypeError, ValueError):
+            return "intValue_out_of_range"
     for k in KIND_TYPE:
-        if k in (v or {}):
+        if k in v:
             return k
     return "empty"
 

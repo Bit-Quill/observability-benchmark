@@ -307,12 +307,54 @@ def trace_pool(plan: Plan, lo_ns, hi_ns, n, salt):
     return out
 
 
+def table_problems(man: dict, seed_types: dict | None) -> list:
+    """D-164: the manifest's `attribute_types` against the seed's seed_types.json. Both absent (a dataset of a seed
+    without a type table): no problem. One of them absent, or the two different: a problem."""
+    mt = man.get("attribute_types")
+    if mt is None and seed_types is None:
+        return []
+    if mt is None:
+        return ["the seed has a type table (seed_types.json) but the manifest has no attribute_types"]
+    if seed_types is None:
+        return ["the manifest has attribute_types but the seed has no type table (seed_types.json)"]
+    if mt != seed_types:
+        diff = sorted("%s.%s" % (m, k) for m in set(mt.get("types", {})) | set(seed_types.get("types", {}))
+                      for k in set((mt.get("types") or {}).get(m) or {}) | set((seed_types.get("types") or {}).get(m)
+                                                                                 or {})
+                      if ((mt.get("types") or {}).get(m) or {}).get(k) !=
+                      ((seed_types.get("types") or {}).get(m) or {}).get(k))
+        return ["the manifest's attribute_types differ from the seed's seed_types.json: %s" % (
+            ", ".join(diff[:20]) or "outside the type maps (mixed keys or version)")]
+    return []
+
+
+def _check_types(plan) -> dict | None:
+    """The type table the value check applies: the seed's, with every remapped port key checked as a port (int)
+    whatever its type, since the generator writes a port for it (D-164)."""
+    t = plan.seed_obj.types
+    if t is None:
+        return None
+    t = json.loads(json.dumps(t))
+    for m, keys in (("span_attributes", plan.seed_obj.remap_span_keys),
+                    ("log_attributes", plan.seed_obj.remap_log_keys)):
+        for k in keys.to_pylist():
+            if attrtypes.is_port(k):
+                t["types"].setdefault(m, {})[k] = "int"
+    return t
+
+
 def check(root, seed_dir, workers=1, file_timeout_s=3600):
     t0 = time.time()
     with open(os.path.join(root, "manifest.json")) as fh:
         man = json.load(fh)
     tier = Tier(**man["tier"])
     plan = Plan(seed_dir, tier, man["seed"])
+    tprob = table_problems(man, plan.seed_obj.types)
+    if tprob:               # before any scan: the values cannot be checked against a table that is not the data's
+        result = {"ok": False, "problems": tprob, "dataset_rows": man.get("rows"), "wall_s": round(time.time() - t0, 1)}
+        with open(os.path.join(root, "check.json"), "w") as fh:
+            json.dump(result, fh, indent=1, sort_keys=True)
+        return result
     patterns = plan.planted.patterns()
     end = plan.end_ns
     day = 86400 * NS
@@ -320,7 +362,7 @@ def check(root, seed_dir, workers=1, file_timeout_s=3600):
           for d in range(min(6, tier.days))}
     traces = sorted({x["value"] for v in tp.values() for x in v})
     ctx = {"root": root, "patterns": patterns, "traces": traces, "start_ns": plan.start_ns,
-           "types": plan.seed_obj.types}
+           "types": _check_types(plan)}
     jobs = [(root, f) for f in man["files"]]
     workers = mem_cap(workers)
     if workers <= 1:
