@@ -53,3 +53,9 @@ export function stripCounts(jobs: Row[]): Record<string, number> {
   c.in_progress = (c.running || 0) + (c.recovering || 0);
   return c;
 }
+
+// The label of a published round report link: merged-<dir>--round-<label>.html -> <label>.
+export function roundLabel(href: string): string {
+  const m = /--round-([A-Za-z0-9._-]+)\.html$/.exec(href);
+  return m ? m[1] : href.split("/").pop() || href;
+}

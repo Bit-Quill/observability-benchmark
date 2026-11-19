@@ -21,8 +21,11 @@ body { font-variant-numeric: tabular-nums; }
 .g-halt { position: absolute; top: -2px; width: 3px; height: 15px; background: #d91515; z-index: 3; }
 .g-axis { display: flex; justify-content: space-between; margin-left: 150px; margin-right: 128px; font-size: 10px; color: #5f6b7a; }
 .mc { container-type: inline-size; }
-.strip { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+/* The strip wraps to a second line rather than clipping: a clipped strip hid whatever came last (the report links)
+   at window widths between the .opt breakpoint and the strip's full width. Each item stays on one line. */
 .strip > *, .strip span, .strip b { white-space: nowrap; }
+.strip .reps a { margin-right: 6px; }
+.strip .reps a.main { font-weight: 600; }
 @container (max-width: 1100px) { .strip .opt { display: none; } }
 .mx th.gh { border-bottom: 1px solid #d1d5db; }
 .mx th.sub { font-weight: 400; color: #5f6b7a; font-size: 10px; }
