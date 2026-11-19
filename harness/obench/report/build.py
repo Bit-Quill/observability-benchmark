@@ -1120,6 +1120,7 @@ def _build_one(run_path: str, out: str, known_accounts, recorded_gates: bool, ch
     except Exception as e:  # noqa: BLE001  the report builds without the evidence; the reason is shown
         r.ev, r.ev_error = [], "%s: %s" % (type(e).__name__, e)
     r.ev_agree = evidence.agreement(r.ev)
+    evidence.raw_plan(r.ev, known)        # D-130: the raw page that holds each set, which its links point at
     r.serial()
     r.first_cold()
     r.sweeps()
@@ -1145,6 +1146,7 @@ def _build_one(run_path: str, out: str, known_accounts, recorded_gates: bool, ch
     p = os.path.join(out, "index.html")
     if r.ev:
         evidence.write_json(out, r.ev, known)
+    evidence.write_raw(out, r.ev, known)              # D-130: raw-<qid>.html, linked from the evidence; drops stale ones
     for name, body in (("index.html", html), ("summary.md", summary)):
         tmp = os.path.join(out, name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:

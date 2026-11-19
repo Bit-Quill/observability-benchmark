@@ -984,6 +984,7 @@ class Publisher:
                     txt = self.redact_report((x["path"] / src).read_text())
                     if ext == "html":   # the round reports beside it are published under the merged report's name
                         txt = self.ROUND_HREF.sub(lambda m: 'href="merged-%s--%s' % (x["dir"], m.group(1)), txt)
+                        txt = self.raw_relink(txt, x["dir"])
                         txt = txt.replace('href="%s"' % CONCISE_FILE, 'href="%s"' % self.concise_name(x["dir"]))
                     if ext == "html" or src == "evidence.json":     # the evidence files: under the same name
                         txt = re.sub(r'(href="|"file": ")(evidence[A-Za-z0-9._-]*\.json)"',
@@ -1011,6 +1012,7 @@ class Publisher:
                     ent["evidence"] = "reports/%s/%s" % (self.url_id(camp), f)
             if ent.get("html"):
                 ent["rounds"] = self.publish_round_reports(camp, x)
+                self.publish_raw_pages(camp, x)
                 c = self.publish_concise(camp, x)
                 if c:
                     ent["concise"] = c
@@ -1027,6 +1029,76 @@ class Publisher:
     ROUND_FILE = re.compile(r"^round-[A-Za-z0-9._-]{1,50}\.html$")
     EVIDENCE_FILE = re.compile(r"^evidence(-[A-Za-z0-9._-]{1,50})?\.json$")
     ROUND_HREF = re.compile(r'href="(round-[A-Za-z0-9._-]{1,50}\.html)')
+    RAW_FILE = re.compile(r"^raw-[A-Za-z0-9._-]{1,50}\.html$")
+    RAW_HREF = re.compile(r'href="(raw-[A-Za-z0-9._-]{1,50}\.html)')
+
+    @classmethod
+    def raw_relink(cls, txt: str, d: str) -> str:
+        """D-130: links to the raw-response pages beside a merged report point at their published names."""
+        return cls.RAW_HREF.sub(lambda m: 'href="merged-%s--%s' % (d, m.group(1)), txt)
+
+    def publish_raw_pages(self, camp, x) -> list:
+        """The raw-response pages beside a merged report (raw-<qid>.html and its parts, D-130), published as
+        reports/<campaign>/merged-<dir>--raw-<qid>.html, redacted like every report. A page whose name would be too
+        long or that the denylist refuses is left out (its links then answer 404). Published pages the report no
+        longer has are removed (prune_raw), so a saved link cannot show the bodies of an earlier attempt."""
+        out, keep = [], set()
+        for p in sorted(x["path"].glob("raw-*.html")):
+            f = "merged-%s--%s" % (x["dir"], p.name)
+            if not self.RAW_FILE.match(p.name) or len(f) > 80:
+                continue
+            try:
+                txt = self.raw_relink(self.redact_report(p.read_text()), x["dir"])   # a split page links its parts
+            except OSError:
+                continue
+            hits = denied(txt)
+            if hits and not all(h == "64-hex id" for h in hits):
+                continue
+            h = hashlib.sha256(txt.encode()).hexdigest()
+            if self._hash.get("report:" + f) != h:
+                (self.out / "reports").mkdir(parents=True, exist_ok=True)
+                self.write_atomic("reports/" + f[:-5], txt, "html")
+                if self.bucket:
+                    self.home_s3().put_object(Bucket=self.bucket, Key="%sreports/%s" % (self.prefix, f),
+                                              Body=txt.encode(), ContentType="text/html; charset=utf-8",
+                                              CacheControl="no-store", ServerSideEncryption="AES256")
+                self._hash["report:" + f] = h
+            keep.add("reports/" + f)
+            out.append("reports/%s/%s" % (self.url_id(camp), f))
+        self.prune_raw("reports/merged-%s--raw-" % x["dir"], keep)
+        return out
+
+    def prune_raw(self, key_prefix: str, keep: set) -> list:
+        """D-130: the published raw-response pages under key_prefix (a path under out/ and a key under the bucket
+        prefix) that are not in keep are removed, locally and in the bucket. The bucket is listed only when the kept
+        set differs from the last one pruned to, or after a restart. -> the keys removed."""
+        gone = []
+        d = (self.out / key_prefix).parent
+        for f in sorted(d.glob(key_prefix.rsplit("/", 1)[-1] + "*.html")) if d.is_dir() else []:
+            k = "%s/%s" % (key_prefix.rsplit("/", 1)[0], f.name)
+            if k not in keep and f.is_file():
+                f.unlink()
+                gone.append(k)
+        mark = "rawset:" + key_prefix
+        h = hashlib.sha256("\n".join(sorted(keep)).encode()).hexdigest()
+        if self.bucket and self._hash.get(mark) != h:
+            try:
+                s3 = self.home_s3()
+                dels = []
+                for pg in s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket,
+                                                                       Prefix=self.prefix + key_prefix):
+                    dels += [{"Key": o["Key"]} for o in pg.get("Contents", [])
+                             if o["Key"].endswith(".html") and o["Key"][len(self.prefix):] not in keep]
+                for i in range(0, len(dels), 1000):
+                    s3.delete_objects(Bucket=self.bucket, Delete={"Objects": dels[i:i + 1000], "Quiet": True})
+                gone += [k for k in (o["Key"][len(self.prefix):] for o in dels) if k not in gone]
+                self._hash[mark] = h
+            except Exception:  # noqa: BLE001  retried on the next pass: the mark is not set
+                pass
+        for k in gone:
+            self._hash.pop("report:" + k.rsplit("/", 1)[-1], None)
+            self._hash.pop("idx:" + k, None)
+        return gone
 
     @staticmethod
     def concise_name(d: str) -> str:
@@ -1071,7 +1143,7 @@ class Publisher:
             if len(f) > 80:
                 continue
             try:
-                txt = self.redact_report(p.read_text())
+                txt = self.raw_relink(self.redact_report(p.read_text()), x["dir"])
             except OSError:
                 continue
             hits = denied(txt)
@@ -1281,7 +1353,10 @@ class Publisher:
                         mdir = self.status_path.parent / ("quick-%s" % tier)
                     use_merged = r.get("n") is not None and (mdir / "index.html").exists()
                     if use_merged:
+                        raws = set()
                         for f in sorted(mdir.iterdir()):
+                            if self.RAW_FILE.match(f.name) and f.stat().st_size < 5e6:
+                                raws.add("reports/%s/%s/%s" % (r["run"], tier, f.name))
                             if f.name != "index.html" and self.REPORT_FILES.match(f.name) and f.stat().st_size < 5e6:
                                 k2 = "reports/%s/%s/%s" % (r["run"], tier, f.name)
                                 b2 = self.redact_report(f.read_text()).encode()
@@ -1289,6 +1364,7 @@ class Publisher:
                                     self.put_report_file(k2, b2, "application/json" if f.suffix == ".json"
                                                          else "text/markdown; charset=utf-8")
                                     self._hash["idx:" + k2] = hashlib.sha256(b2).hexdigest()
+                        self.prune_raw("reports/%s/%s/raw-" % (r["run"], tier), raws)
                     body = (self.redact_report((mdir / "index.html").read_text()).encode() if use_merged
                             else self.group_index(r["run"], tier, t["groups"], jobs_of.get(jid), merged))
                     if use_merged and denied(body.decode()) and not all(h == "64-hex id" for h in denied(body.decode())):

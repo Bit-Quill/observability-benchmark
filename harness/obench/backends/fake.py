@@ -244,6 +244,22 @@ def _perturb(cols, rows):
     return cols, rows
 
 
+def fake_body(system, status, err, cols, rows) -> bytes:
+    """D-130: a response body in the engine's own format, PPL `schema` + `datarows` or ClickHouse JSONCompact with
+    its `statistics`; an error body is the error text, a timeout has none."""
+    if status == "timeout":
+        return b""
+    if status != "ok":
+        return str(err or status).encode()
+    if system == "os":
+        j = {"schema": [{"name": c, "type": "string"} for c in cols], "datarows": rows, "total": len(rows),
+             "size": len(rows), "status": 200}
+    else:
+        j = {"meta": [{"name": c, "type": "String"} for c in cols], "data": rows, "rows": len(rows),
+             "statistics": {"elapsed": 0.001, "rows_read": len(rows), "bytes_read": 0}}
+    return json.dumps(j, default=str).encode()
+
+
 # ----------------------------------------------------------------------------------------------------------------
 # backend
 class FakeBackend:
@@ -290,7 +306,7 @@ class FakeBackend:
         """D-97 drain signal of the fake: nothing outlives its request."""
         return 0, "fake"
 
-    def execute(self, text, *, timeout_s, query_id, capture=True):
+    def execute(self, text, *, timeout_s, query_id, capture=True, raw=False):
         self._n += 1
         p = parse_query_id(query_id)
         qid, purpose = p["qid"], p["purpose"]
@@ -311,9 +327,12 @@ class FakeBackend:
         if status == "ok":
             cols, rows = self._answer(qid, purpose, p["lk"], text)
         sqid = query_id if self.system == "ch" else None
-        return Result(status=status, t_start_ns=t0, t_end_ns=t1, columns=cols, rows=rows if capture else None,
-                      n_rows=len(rows), n_bytes=len(json.dumps(rows, default=str)) if status == "ok" else 0,
-                      http_status=http, error=err, server_query_id=sqid)
+        res = Result(status=status, t_start_ns=t0, t_end_ns=t1, columns=cols, rows=rows if capture else None,
+                     n_rows=len(rows), n_bytes=len(json.dumps(rows, default=str)) if status == "ok" else 0,
+                     http_status=http, error=err, server_query_id=sqid)
+        if raw:
+            res.raw = fake_body(self.system, status, err, cols, rows)
+        return res
 
     def _answer(self, qid, purpose, lk, text):
         cat = _catalog(self.env)
