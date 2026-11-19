@@ -340,8 +340,8 @@ def test_each_report_reads_its_own_schema_units():
     units = ["r1-TC-SER-01-os", "r1-TC-SER-01-ch", "r1-TC-SER-01-cs", "r1-TC-ENV-01-ch", "r1-TC-VAL-01-both"]
     assert drop_other_schema(units, "ch") == ["r1-TC-SER-01-os", "r1-TC-SER-01-ch", "r1-TC-ENV-01-ch",
                                               "r1-TC-VAL-01-both"]
-    assert drop_other_schema(units, "cs") == ["r1-TC-SER-01-os", "r1-TC-SER-01-cs", "r1-TC-ENV-01-ch",
-                                              "r1-TC-VAL-01-both"]
+    assert drop_other_schema(units, "cs", {"r1-TC-ENV-01-ch"}) == [   # D-148: the shared set comes from the plan
+        "r1-TC-SER-01-os", "r1-TC-SER-01-cs", "r1-TC-ENV-01-ch", "r1-TC-VAL-01-both"]
     with __import__("obench.report.model", fromlist=["ch_schema"]).ch_schema("cs"):
         assert report_dir("/x/report").endswith("-clickstack")
 
@@ -435,7 +435,7 @@ class _Stats:
         pri = {"merges": {"total": 12, "total_time_in_millis": 21000,
                           "unreferenced_file_cleanups_performed": self.failed.get(idx, 0)},
                "segments": {"count": 20}, "docs": {"count": 10}}
-        return self.code, {"indices": {idx: {"primaries": pri}}}
+        return self.code, {"_shards": {"total": 6, "successful": 6, "failed": 0}, "indices": {idx: {"primaries": pri}}}
 
 
 def test_merge_gate_fails_on_any_failed_merge_and_on_unreadable_stats():

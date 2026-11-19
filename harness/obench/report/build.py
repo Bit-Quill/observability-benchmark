@@ -15,7 +15,7 @@ from html import escape
 from .. import gates as gates_mod
 from .. import rules, stats
 from . import categories as CATS
-from . import chlayout
+from . import chlayout, textcheck
 from ..rundir import read_json, write_json
 from .html import CSS, NAME, SYS, bar_chart, fmt, hbars, line_chart, ratio_chart, status_span, strip, table
 from .model import RunModel
@@ -211,11 +211,15 @@ class Report:
         excluded = {}
         if scored is not None:
             # from the validation summaries, not from the hot samples: a query that failed on a system has none
-            _, empty, validated = self._gate_sets(rounds)
+            _, empty, validated, changed = self._gate_sets(rounds)
 
             def in_order(qs):   # as `ids` below: catalog order, then queries outside the catalog
                 return [q for q in self.cat.ids() if q in qs] + sorted(q for q in qs if q not in self.cat.queries)
-            excluded = {"answers": in_order(validated - scored - empty), "empty": in_order(empty)}
+            # D-147: a query whose text changed since the round ran is listed apart, with the reason
+            excluded = {"answers": in_order(validated - scored - empty - set(changed)), "empty": in_order(empty)}
+            if changed:
+                excluded["changed"] = in_order(changed)
+            self.data["changed_reasons"] = changed
         aa = 0.0
         for s in SYS:
             res = m.scored_result("TC-AA-01", s, 1) or {}
@@ -281,8 +285,9 @@ class Report:
         return e["reading"].replace(": os", ": " + NAME["os"]).replace(": ch", ": " + NAME["ch"])
 
     def _gate_sets(self, rounds):
-        """(scored, G-20 failures, every validated query), or None when TC-VAL-01 did not run. Scored: passed the
-        answer gate in every round and not failed G-20; the G-20 failures are those that passed the answer gate."""
+        """(scored, G-20 failures, every validated query, {changed query: reason}), or None when TC-VAL-01 did not
+        run. Scored: passed the answer gate in every round, not failed G-20, and ran the catalog's current text
+        (D-147: obench.report.textcheck); the G-20 failures are those that passed the answer gate."""
         rounds = rounds or [1]
         vals = [v for v in (self.m.validation(r) for r in rounds) if v]
         if not vals:
@@ -293,17 +298,28 @@ class Report:
             sc = s if sc is None else sc & s
         empty = set().union(*(self.m.g20_failed(r) for r in rounds)) & sc   # D-98: G-20 in TC-VAL-02
         validated = set().union(*((v.get("summary") or {}).keys() for v in vals))
-        return sc - empty, empty, validated
+        changed = {}
+        cat = getattr(self, "cat", None)
+        if cat is None:
+            from .. import catalog
+            cat = catalog.default()
+        for v in vals:
+            for q, why in textcheck.changed(cat, v).items():
+                changed.setdefault(q, why)
+        return sc - empty - set(changed), empty - set(changed), validated, changed
 
     def _scored(self, rounds):
         sets = self._gate_sets(rounds)
         if sets is None:
             return None, "The answer gate (TC-VAL-01) did not run in this run: every query is shown and scored provisionally."
-        sc, empty, _ = sets
+        sc, empty, _, changed = sets
         note = "Scored: queries that passed the answer gate in every round (%d)." % len(sc)
         if empty:
             note += (" Not scored because their answers were empty on both systems in too many parameter sets "
                      "(G-20, TC-VAL-02): %s." % ", ".join(sorted(empty)))
+        if changed:
+            note += (" Not scored because the catalog text changed since the round ran, so the round measured another "
+                     "text (D-147): %s." % "; ".join("%s: %s" % (q, changed[q]) for q in sorted(changed)))
         return sc, note
 
     # ------------------------------------------------------------------ first-run, cold
@@ -984,6 +1000,9 @@ class Report:
             self.summary_lines.append("- Excluded by the answer gate: %s" % (", ".join(ex.get("answers", [])) or "none"))
             if ex.get("empty"):
                 self.summary_lines.append("- Not scored, answers empty on both systems (G-20): %s" % ", ".join(ex["empty"]))
+            if ex.get("changed"):
+                self.summary_lines.append("- Not scored, query text changed since the round ran (D-147): %s"
+                                          % ", ".join(ex["changed"]))
         self.summary_lines.append("- Units: %d, rerun attempt rows: %d" % (len(m.units), d.get("reruns", 0)))
         if m.state.get("halted"):
             self.summary_lines.append("- Halted: %s" % m.state["halted"].get("reason"))

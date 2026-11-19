@@ -35,6 +35,19 @@ def _keep_raw(ad: str, qid: str, i: int, e: dict, ans: dict, ch_system: str = "c
             rawresp.append(os.path.join(ad, rawresp.file_name(side, schema=ch_system)), rec)
 
 
+def sql_variant_verdict(q, lit: dict, r, entry: dict, ans: dict) -> dict:
+    """The OpenSearch SQL variant's answer `r` against the ClickHouse answer of the same literal set. D-149: an error
+    unless both executions succeeded (a failed ClickHouse execution has no rows, which an empty variant answer would
+    match)."""
+    if not r.ok:
+        return {"outcome": "error", "reason": r.error}
+    if (entry.get("ch") or {}).get("status") != "ok":
+        return {"outcome": "error", "reason": "ClickHouse execution failed: %s" % (entry.get("ch") or {}).get("status")}
+    v = rules.compare(answers.resolved_eq(q.equivalence, lit), {"columns": r.columns, "rows": r.rows}, ans["ch"],
+                      ref=ans.get("ref"), pred=ans.get("pred"))
+    return {"outcome": v["outcome"], "reason": v["reason"]}
+
+
 def run(ctx) -> dict:
     """TC-VAL-01/02. D-94: every literal set gets a window of its own (block = the test id). D-98 G-20
     (`g20_max_empty`): a query empty on both systems in more than that share of its literal sets fails.
@@ -65,7 +78,7 @@ def run(ctx) -> dict:
         q = ctx.cat.get(qid)
         for i in range(n_sets):
             lit = render.literals(q, ctx.round, i, "val", rc, block=ub)
-            got, os_res = {}, None
+            got, os_res, status = {}, None, {}
             for s in chs:
                 if q.text(s, "chsql") is None:
                     continue
@@ -73,6 +86,7 @@ def run(ctx) -> dict:
                                        size_limit, ctx.seq, join_maxout=maxout, ch_system=s, os_result=os_res,
                                        raw=keep_raw)
                 os_res = ans.pop("_os_result")
+                status[s] = (e.get("ch") or {}).get("status")      # D-149: the ClickHouse pair needs both ok
                 _keep_raw(ctx.ad, qid, i, e, ans, ch_system=s, os_too=s == chs[0])
                 got[s] = ans
                 if s == chs[0] and p.get("include_sql_variants", True) and q.text("os", "sql") and \
@@ -86,13 +100,7 @@ def run(ctx) -> dict:
                                        getattr(r, "raw", None))
                     if rec is not None:
                         rawresp.append(os.path.join(ctx.ad, rawresp.file_name(rawresp.SQL_SIDE)), rec)
-                    if r.ok:
-                        v = rules.compare(answers.resolved_eq(q.equivalence, lit),
-                                          {"columns": r.columns, "rows": r.rows}, ans["ch"], ref=ans.get("ref"),
-                                          pred=ans.get("pred"))
-                        e["sql_variant"] = {"outcome": v["outcome"], "reason": v["reason"]}
-                    else:
-                        e["sql_variant"] = {"outcome": "error", "reason": r.error}
+                    e["sql_variant"] = sql_variant_verdict(q, lit, r, e, ans)
                 entries[s].append(e)
                 suffix = "" if s == "ch" else "-" + s
                 for side in ("os", "ch", "ref", "pred"):     # pred (D-121): the predicate count and fetched rows
@@ -100,7 +108,7 @@ def run(ctx) -> dict:
                         _dump(os.path.join(ctx.ad, "answers-%s%s.jsonl" % (side, "" if side == "os" else suffix)),
                               [{"qid": qid, "literal_set": i, "literal_key": e["literal_key"], **ans[side]}])
             if "ch" in got and "cs" in got:
-                pe = answers.check_ch_pair(q, lit, got["ch"], got["cs"])
+                pe = answers.check_ch_pair(q, lit, got["ch"], got["cs"], status["ch"], status["cs"])
                 pe.update(qid=qid, literal_set=i, literal_key=render.literal_key(lit))
                 pair.append(pe)
     summ = {s: answers.summarize(entries[s], p.get("g20_max_empty")) for s in chs}

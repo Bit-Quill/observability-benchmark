@@ -756,6 +756,8 @@ def _stream(ctx):
 def _stream_failure(ist: dict, rate: float) -> str | None:
     if ist.get("error"):
         return "ingest stream failed: " + ist["error"]
+    if ist.get("visible_error"):                # D-149: the server count failed, so nothing was verified
+        return "ingest stream: rows on the server not counted: " + ist["visible_error"]
     if ist.get("visible_match") is False:       # D-143: the server holds other rows than the stream wrote
         return "ingest stream: %s rows written, %s counted on the server under its trace ids" % (
             ist.get("written_rows"), ist.get("visible_rows"))
