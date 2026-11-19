@@ -82,3 +82,87 @@ def test_account_id_is_replaced_in_every_string(tmp_path):
     r = scrub_capture(str(cap), str(tmp_path / "out2"), [acct])
     assert acct not in (tmp_path / "out2" / "metrics.jsonl").read_text()
     assert r["replaced"]["account_id_in_value"] == 1
+
+
+def _acct(m):
+    return "".join(str((i * m + 5) % 10) for i in range(12))
+
+
+def test_identity_collected_from_parsed_attributes_in_any_member_order(tmp_path):
+    from obgen.scrub import ACCOUNT_PLACEHOLDER, capture_identity, scrub_capture
+    acct, inst = _acct(3), "i-0" + "fedcba9876543210"
+    cap, out = tmp_path / "cap", tmp_path / "out"
+    cap.mkdir()
+    # an earlier trace string names the account and the instance; only a later log resource carries them as
+    # attributes, serialised with `value` ahead of `key`
+    span = {"name": "s", "attributes": [{"key": "aws.s3.bucket", "value": {"stringValue": "data-%s-x" % acct}}],
+            "status": {"message": "on %s" % inst}}
+    line = '{"resourceSpans":[{"resource":{"attributes":[]},"scopeSpans":[{"spans":[%s]}]}]}\n' % _dumps(span)
+    (cap / "traces.jsonl").write_text(line)
+    res = ('{"attributes":[{"value":{"stringValue":"%s"},"key":"cloud.account.id"},'
+           '{"value":{"stringValue":"%s"},"key":"host.id"}]}' % (acct, inst))
+    (cap / "logs.jsonl").write_text('{"resourceLogs":[{"resource":%s,"scopeLogs":[]}]}\n' % res)
+    assert capture_identity(str(cap)) == {acct: "cloud.account.id", inst: "host.id"}
+    r = scrub_capture(str(cap), str(out))
+    text = (out / "traces.jsonl").read_text() + (out / "logs.jsonl").read_text()
+    assert acct not in text and inst not in text and r["identity_findings"] == {}
+    assert ("data-%s-x" % ACCOUNT_PLACEHOLDER) in text and "on i-00000000000000000" in text
+    assert r["replaced"]["account_id_in_value"] == 1 and r["replaced"]["host.id_in_value"] == 1
+    assert scrub_capture(str(cap), str(tmp_path / "out2")) == r                     # deterministic
+    assert (tmp_path / "out2" / "traces.jsonl").read_text() == (out / "traces.jsonl").read_text()
+
+
+def _dumps(o):
+    import json
+    return json.dumps(o, separators=(",", ":"))
+
+
+def test_empty_or_malformed_identity_value_is_never_a_pattern(tmp_path):
+    import json
+    from obgen.scrub import Scrubber, scrub_capture
+    s = Scrubber(identity={"": "cloud.account.id", "1234": "cloud.account.id"})
+    assert s.identity == {}
+    for bad in ("", "12345", "4" * 13, "abcdefabcdef", " " + "4" * 11):
+        assert s.attr("cloud.account.id", bad) == "000000000000"
+    assert s.attr("host.id", "") == "i-00000000000000000" and s.attr("container.id", "x") == "0" * 64
+    assert s.identity == {}
+    for v in ("frontend", "GET /api/cart", "a", "data-bucket-x"):
+        assert s.value(v) == v
+    # the same through a capture: an empty cloud.account.id first, other strings after it stay as they are
+    cap, out = tmp_path / "cap", tmp_path / "out"
+    cap.mkdir()
+    res = {"attributes": [{"key": "cloud.account.id", "value": {"stringValue": ""}},
+                          {"key": "service.name", "value": {"stringValue": "cart"}}]}
+    rec = {"body": {"stringValue": "User viewing cart"},
+           "attributes": [{"key": "user_id", "value": {"stringValue": "u-42"}}]}
+    (cap / "logs.jsonl").write_text(_dumps({"resourceLogs": [{"resource": res, "scopeLogs": [
+        {"logRecords": [rec, rec]}]}]}) + "\n")
+    r = scrub_capture(str(cap), str(out))
+    got = json.loads((out / "logs.jsonl").read_text())["resourceLogs"][0]
+    assert got["resource"]["attributes"][1]["value"]["stringValue"] == "cart"
+    for lr in got["scopeLogs"][0]["logRecords"]:
+        assert lr == rec
+    assert r["identity_values"] == 0 and "account_id_in_value" not in r["replaced"]
+    import pytest
+    with pytest.raises(SystemExit):
+        scrub_capture(str(cap), str(tmp_path / "out3"), [""])
+
+
+def test_final_scan_does_not_depend_on_the_collected_set(tmp_path):
+    import pytest
+    from obgen.scrub import capture_findings, scan, scrub_capture
+    acct = _acct(7)
+    assert scan(acct, key="aws.account.id") == ["account_id"] and scan(acct, key="accountId") == ["account_id"]
+    assert not scan(acct, key="accounting.total") and not scan("000000000000", key="account_id")
+    cap = tmp_path / "cap"
+    cap.mkdir()
+    # an account-like key that `IDENTITY_SHAPES` does not collect, and an ARN: neither is in the collected set
+    rec = {"attributes": [{"value": {"stringValue": acct}, "key": "aws.account.id"}],
+           "body": {"stringValue": "assumed arn:" + "aws:iam::%s:role/r" % acct}}
+    (cap / "logs.jsonl").write_text(_dumps({"resourceLogs": [{"resource": {"attributes": []},
+                                                              "scopeLogs": [{"logRecords": [rec]}]}]}) + "\n")
+    f = capture_findings(str(cap))
+    assert f == {"account_id": 1, "arn": 1}
+    assert capture_findings(str(cap), [acct])["known_identity"] == 2
+    with pytest.raises(SystemExit, match="account_id"):
+        scrub_capture(str(cap), str(tmp_path / "out"))
