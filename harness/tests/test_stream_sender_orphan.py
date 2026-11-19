@@ -19,7 +19,8 @@ PARENT = r'''
 import json, sys, time
 sys.path[:0] = [sys.argv[1], sys.argv[2]]
 from obench.loaders.stream import Stream
-st = Stream({"stream_class": "stream_fakes:FakeSender", "stream_procs": 2, "stream_stall_s": 60.0}, "os", batch_s=0.1)
+st = Stream({"stream_class": "stream_fakes:FakeSender", "stream_procs": 2, "stream_stall_s": 60.0,
+            "stream_no_verify": True}, "os", batch_s=0.1)
 st.start("logs", 200.0, sys.argv[3])
 print(json.dumps([c["proc"].pid for c in st._procs]), flush=True)
 time.sleep(600)

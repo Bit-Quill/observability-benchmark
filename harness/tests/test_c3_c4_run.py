@@ -64,10 +64,12 @@ def test_smoke_unit_contents(smoke_run):
     assert all(x.get("inflight_cap_required") is not None for x in sw["steps"])     # D-96 cap record
     assert all("drain_s" in x for x in sw["steps"])                                  # D-97 drain record
     ing = read_json(os.path.join(rd.attempt_dir("r1-TC-ING-01-os"), "load-check.json"))
-    assert set(ing["targets"]) == {"logs", "spans", "qlogs", "qlogs_tpl"} and all(c["equal"] for c in
-                                                                                  ing["targets"].values())
+    assert set(ing["targets"]) == {"logs", "spans"} and all(c["equal"] for c in ing["targets"].values())
     frs = read_json(os.path.join(rd.attempt_dir("r1-TC-FRS-01-os"), "result.json"))
     assert frs["visible"] == frs["markers"] > 0 and frs["lag_s"]["p50"] >= 10      # fake OS refresh 10-15 s
+    for s_ in ("ch", "cs"):                 # D-142, D-143: markers by trace id on both ClickHouse schemas
+        f2 = read_json(os.path.join(rd.attempt_dir("r1-TC-FRS-01-" + s_), "result.json"))
+        assert f2["visible"] == f2["markers"] > 0
     cold = read_json(os.path.join(rd.attempt_dir("r1-TC-SER-03-ch"), "result.json"))
     assert cold["cycles"] == 4 and all(v["ms"] for v in cold["queries"].values())
     gates = {g["gate"]: g["status"] for g in read_json(os.path.join(rd.attempt_dir("r1-TC-SER-01-os"), "gates.json"))}

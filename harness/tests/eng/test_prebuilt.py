@@ -9,11 +9,11 @@ import pyarrow.parquet as pq
 from obench.loaders import os_bulk, prebuilt
 from obench.loaders.osdocs import docs
 
-from test_loaders_telemetry import logs_batch
+from test_loaders_telemetry import mapped_logs_batch
 
 
 def _parquet(tmp_path, n=50):
-    b = logs_batch()
+    b = mapped_logs_batch()
     t = pa.Table.from_batches([b] * (n // 2))
     p = tmp_path / "data" / "logs" / "part-000000.parquet"
     p.parent.mkdir(parents=True)
@@ -23,8 +23,8 @@ def _parquet(tmp_path, n=50):
 
 def test_build_matches_parquet_docs_and_splits_bodies(tmp_path):
     p, t = _parquet(tmp_path, 50)
-    out = tmp_path / "pb" / "qlogs" / "part-000000.bulk.zst"
-    e = prebuilt.build_one(("qlogs", str(p), str(out), 2000))       # tiny bodies: several frames
+    out = tmp_path / "pb" / "logs" / "part-000000.bulk.zst"
+    e = prebuilt.build_one(("logs", str(p), str(out), 2000))       # tiny bodies: several frames
     assert e["docs"] == 50 and len(e["bodies"]) > 3
     assert sum(b[3] for b in e["bodies"]) == 50
     data = out.read_bytes()
@@ -33,7 +33,7 @@ def test_build_matches_parquet_docs_and_splits_bodies(tmp_path):
     lines = raw.rstrip(b"\n").split(b"\n")
     assert lines[0::2] == [b'{"index":{}}'] * 50
     want = [json.loads(json.dumps(d, separators=(",", ":"), ensure_ascii=False))
-            for b in t.to_batches() for d in docs(b, "qlogs")]
+            for b in t.to_batches() for d in docs(b, "logs")]
     assert [json.loads(x) for x in lines[1::2]] == want
     assert all(r <= 2000 or n == 1 for _, _, r, n in e["bodies"])
     import hashlib

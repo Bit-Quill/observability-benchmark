@@ -82,7 +82,7 @@ def test_unmatched_lines_are_dropped_on_both_engines(q38):
 
 def test_query_set_version():
     doc = yaml.safe_load(open(os.path.join(catalog.DEFAULT_DIR, "queries.yaml")))
-    assert doc["source_version"] == "unified query set v1.22"
+    assert doc["source_version"] == "unified query set v1.23"
 
 
 # First rows of the answer on tier S (seed 42, 7 days): PPL puts the aggregates before the group keys; the exact

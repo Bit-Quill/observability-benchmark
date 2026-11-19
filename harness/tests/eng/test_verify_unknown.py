@@ -31,6 +31,17 @@ class FakeAws(Aws):
         self.unknown_delay_s = 0
         self.n = 0
 
+    def __call__(self, *args, check=True, parse=True):
+        """Never the real CLI: a delete in a test must not reach any account (no subprocess at all)."""
+        self.calls.append([str(a) for a in args])
+        code, out, err = self._raw([str(a) for a in args])
+        if code != 0:
+            if check:
+                from obench.env import AwsError
+                raise AwsError(list(args), err)
+            return None
+        return out
+
     def _raw(self, args):
         self.n += 1
         op = args[1]

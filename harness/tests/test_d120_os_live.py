@@ -27,18 +27,21 @@ def _tpl(name):
 def _live(name, mutate=None, rnd=1):
     t = _tpl(name)
     st = {"index": {"uuid": "u", "creation_date": "1", "provided_name": "p", "version": {"created": "1"},
-                    "number_of_shards": "3", "number_of_replicas": "0", "replication": {"type": "SEGMENT"}}}
+                    "number_of_shards": "6", "number_of_replicas": "0", "replication": {"type": "SEGMENT"}}}
     for k, v in (t.get("settings") or {}).items():
         node = st["index"]
         parts = k.replace("index.", "", 1).split(".")
-        for p in parts[:-1]:
+        for i, p in enumerate(parts[:-1]):
+            if isinstance(node.get(p), str):     # a.b set and a.b.c too: the domain keeps "b.c" beside "b"
+                parts = parts[:i] + [".".join(parts[i:])]
+                break
             node = node.setdefault(p, {})
         node[parts[-1]] = [str(x) for x in v] if isinstance(v, list) else str(v)
     mp = json.loads(json.dumps(t["mappings"]))
     if mutate:
         mutate(st, mp)
     ix = "%s-r%d" % (name, rnd)
-    return ix, {ix: {"settings": st}}, {ix: {"mappings": mp}}, [{"index": ix, "docs.count": "10", "pri": "3",
+    return ix, {ix: {"settings": st}}, {ix: {"mappings": mp}}, [{"index": ix, "docs.count": "10", "pri": "6",
                                                                 "rep": "0", "store.size": "2048"}]
 
 
@@ -53,7 +56,7 @@ def test_build_keeps_config_drops_volatile_and_scrubs_account():
     assert r["domain"]["arn"] == "arn:aws:es:us-west-2:<account>:domain/obench-x1"
     assert "123456789012" not in json.dumps(r)
     ix = r["indices"]["obench-logs-r1"]
-    assert ix["docs"] == 10 and ix["primaries"] == 3 and ix["store_bytes"] == 2048 and not ix["missing"]
+    assert ix["docs"] == 10 and ix["primaries"] == 6 and ix["store_bytes"] == 2048 and not ix["missing"]
     assert not set(osinfo.VOLATILE) & set(ix["settings"])
     assert r["domain"]["masters"] == {"instance_type": "m7g.large.search", "count": 3}
 
@@ -69,17 +72,17 @@ def test_template_diff_matches_and_lists_service_additions():
 def test_template_diff_flags_a_changed_sort_and_field_type():
     def mut(st, mp):
         st["index"]["sort"]["order"] = ["desc", "desc"]
-        mp["properties"]["trace_id"]["type"] = "text"
+        mp["properties"]["traceId"]["type"] = "text"
     r = _rec(mutate=mut)
     d = envinfo.template_diff("obench-logs-r1", r["indices"]["obench-logs-r1"], REPO_ROOT)
     assert "sort.order" in d["settings_changed"]
-    assert d["mapping_diff"]["trace_id.type"] == ("keyword", "text")
+    assert d["mapping_diff"]["traceId.type"] == ("keyword", "text")
     html = envinfo.os_live_html(r, REPO_ROOT)
-    assert "mismatch" in html and "trace_id.type" in html
+    assert "mismatch" in html and "traceId.type" in html
 
 
 def test_nested_and_dotted_field_names_compare_equal():
-    def mut(st, mp):  # qlogs file uses dotted names; the domain returns nested properties
+    def mut(st, mp):  # the logs file uses dotted names; the domain returns nested properties
         p = mp["properties"]
         for k in [k for k in p if "." in k]:
             node = p
@@ -88,8 +91,8 @@ def test_nested_and_dotted_field_names_compare_equal():
             for q in parts[:-1]:
                 node = node.setdefault(q, {}).setdefault("properties", {})
             node[parts[-1]] = v
-    r = _rec("obench-qlogs", mut)
-    d = envinfo.template_diff("obench-qlogs-r1", r["indices"]["obench-qlogs-r1"], REPO_ROOT)
+    r = _rec("obench-logs", mut)
+    d = envinfo.template_diff("obench-logs-r1", r["indices"]["obench-logs-r1"], REPO_ROOT)
     assert d["mapping_diff"] == {}
 
 
@@ -100,7 +103,7 @@ def test_run_section_shows_domain_and_indices(tmp_path):
     html = envinfo.os_live_html(envinfo.os_live(str(tmp_path / "run")), REPO_ROOT)
     assert "arn:aws:es:us-west-2:&lt;account&gt;:domain/obench-x1" in html
     assert "OpenSearch_3_7_R20261023-P2" in html and "9000 IOPS" in html and "obench-logs-r1" in html
-    assert "dynamic" in html and "&quot;row_id&quot;" in html          # the full mapping is embedded
+    assert "dynamic" in html and "&quot;traceId&quot;" in html          # the full mapping is embedded
     rec = dict(_rec(), note="after the round, from the kept stack")
     assert "after the round, from the kept stack" in envinfo.os_live_html(rec, REPO_ROOT)
 
@@ -120,7 +123,7 @@ def test_campaign_section_says_whether_rounds_match(tmp_path):
     assert "same domain configuration" in envinfo.os_live_campaign_html(infos, REPO_ROOT)
     a = tmp_path / "r3" / "r3-TC-ING-01-os" / "a1"
     a.mkdir(parents=True)
-    (a / "os-indices.json").write_text(json.dumps(_rec(mutate=lambda s, m: m["properties"].pop("user_id"), rnd=3)))
+    (a / "os-indices.json").write_text(json.dumps(_rec(mutate=lambda s, m: m["properties"].pop("attributes.user.id"), rnd=3)))
     infos.append({"id": "r3", "path": str(tmp_path / "r3")})
     assert "differ" in envinfo.os_live_campaign_html(infos, REPO_ROOT)
 

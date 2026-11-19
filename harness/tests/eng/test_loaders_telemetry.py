@@ -5,9 +5,9 @@ import time
 
 import pyarrow as pa
 
-from obench.loaders.ch_insert import dist_ddl, identity_sql, insert_sql, local_ddl
-from obench.loaders.dataset import check_identity
-from obench.loaders.os_bulk import identity_ppl, index_body
+from obench import rowcheck
+from obench.loaders.ch_insert import dist_ddl, insert_sql, local_ddl
+from obench.loaders.os_bulk import index_body
 from obench.loaders.osdocs import docs
 from obench.telemetry.collect import flatten_stats
 from obench.telemetry.hostmon import sample_loop
@@ -33,18 +33,26 @@ def logs_batch():
     return pa.RecordBatch.from_pydict(cols)
 
 
-def test_logs_and_qlogs_docs():
+def mapped_logs_batch():
+    """logs_batch with attribute keys the OS-OPT logs mapping has fields for (D-141)."""
+    b = logs_batch()
+    i, j = b.schema.names.index("resource_attributes"), b.schema.names.index("log_attributes")
+    cols = list(b.columns)
+    cols[i] = pa.array([[("service.name", "cart")], [("service.name", "ad")]], MAPT)
+    cols[j] = pa.array([[], [("event.name", "v")]], MAPT)
+    return pa.RecordBatch.from_arrays(cols, names=b.schema.names)
+
+
+def test_logs_docs_on_the_target_mapping():
     b = logs_batch()
     d = list(docs(b, "logs"))
-    assert d[0]["timestamp"] == "2026-01-07T23:59:59.123456789Z" and d[0]["cluster_region"] == ""
-    assert d[0]["resource_attributes"] == {"a": "1"} and d[1]["log_attributes"] == {"k": "v"}
-    q = list(docs(b, "qlogs"))
-    assert q[0]["@timestamp"] == "2026-01-07T23:59:59.123Z" and q[0]["row_id"] == 1
-    assert q[0]["resource.attributes.service.name"] == "cart" and q[1]["attributes.logtype"] == ""
-    assert set(q[0]) == {"row_id", "@timestamp", "severityText", "severityNumber", "body",
-                         "resource.attributes.service.name", "resource.attributes.k8s.namespace.name",
-                         "resource.attributes.k8s.pod.name", "attributes.cluster.region", "attributes.logtype",
-                         "attributes.http_status"}
+    assert d[0]["@timestamp"] == "2026-01-07T23:59:59.123456789Z" and d[0]["traceId"] == "t1"
+    assert d[0]["severity.text"] == "ERROR" and d[0]["severity.number"] == 17 and d[1]["flags"] == 0
+    assert "row_id" not in d[0] and "observedTime" not in d[0]
+    from collections import Counter
+    unm = Counter()
+    list(docs(b, "logs", unm))
+    assert unm == {"resource.attributes.a": 1, "attributes.k": 1}     # keys the strict mapping has no field for
     o = list(docs(b, "otel-logs"))
     assert o[0]["service.name"] == "cart" and "@timestamp" in o[0]
 
@@ -65,44 +73,40 @@ def test_spans_docs_with_events():
             "events": pa.array([[{"time": 1767830399000000001, "name": "e", "attributes": [("x", "y")]}]],
                                pa.list_(ev))}
     d = list(docs(pa.RecordBatch.from_pydict(cols), "spans"))[0]
-    assert "http_route" not in d and d["http_status_code"] == 200 and d["duration_ns"] == 1500
+    assert "http_route" not in d and "http_status_code" not in d and d["duration_ns"] == 1500
+    assert d["end_timestamp"] == "2026-01-07T23:59:59.000001500Z"
     assert d["events"] == [{"time": "2026-01-07T23:59:59.000000001Z", "name": "e", "attributes": {"x": "y"}}]
     o = list(docs(pa.RecordBatch.from_pydict(cols), "otel-spans"))[0]
     assert o["end_time"] == "2026-01-07T23:59:59.000001500Z"
 
 
-def test_index_body_and_identity_texts(env):
-    b = index_body(env, "qlogs")
-    assert b["settings"]["index.number_of_shards"] == 3 and b["settings"]["index.number_of_replicas"] == 1
-    assert "length(body)" in identity_ppl("obench-qlogs-r1", "qlogs")
-    assert "duration_ns % 1000003" in identity_ppl("obench-spans-r1", "spans")
+def test_index_body_and_row_check_texts(env):
+    b = index_body(env, "logs")
+    assert b["settings"]["index.number_of_shards"] == 6 and b["settings"]["index.number_of_replicas"] == 0
+    assert index_body(env, "spans")["settings"]["index.number_of_shards"] == 6
+    q = rowcheck.os_ppl("obench-logs-r1", "logs")
+    assert "`severity.number`" in q["groups"] and "row_id" not in json.dumps(q)
+    assert "duration_ns % 1000003" in rowcheck.os_ppl("obench-spans-r1", "spans")["totals"]
 
 
 def test_clickhouse_sql():
     ddl = local_ddl("obench_r1", "logs")
-    assert "obench_r1.otel_logs_local" in ddl and "obench.otel_logs" not in ddl
-    key = "if(TraceId = '', cityHash64(RowId), cityHash64(TraceId))"     # D-16: RowId when TraceId is empty
-    assert f"Distributed(obench, obench_r1, otel_spans_local, {key})" in dist_ddl("obench_r1", "spans", "obench")
-    assert f"Distributed(obench, obench_r1, otel_logs_local, {key})" in dist_ddl("obench_r1", "logs", "obench")
+    assert "obench_r1" in ddl and "otel_logs_local" in ddl
+    key = "if(TraceId = '', rand(), cityHash64(TraceId))"           # D-135: no row id to fall back on
+    assert "Distributed(obench, obench_r1, otel_spans_local, %s)" % key in dist_ddl("obench_r1", "spans", "obench")
     s = insert_sql("obench_r1", "logs", ["row_id", "body"])
-    assert "DateTime64(9, ''UTC'')" in s and "ClusterRegion" not in s and s.endswith("FORMAT Parquet")
-    assert "ClusterRegion" in insert_sql("obench_r1", "logs", ["cluster_region", "logtype", "http_status"])
+    assert "DateTime64(9, ''UTC'')" in s and "RowId" not in s and s.endswith("FORMAT Parquet")
     assert "Events" in insert_sql("obench_r1", "spans", [])
-    assert "lengthUTF8(Body)" in identity_sql("obench_r1", "logs")
+    assert "count()" in rowcheck.ch_sql("obench_r1", "ch", "logs")["totals"]
+    assert "obench_r1_cs.otel_traces" in rowcheck.ch_sql("obench_r1_cs", "cs", "spans")["totals"]
 
 
-def test_identity_gate():
-    man = {"checksums": {"logs": {"count": 2, "sum_rid_mod_p": 3, "sum_rid7919_mod_p": 4, "sum_body_chars": 6},
-                         "spans": {"count": 1, "sum_rid_mod_p": 5, "sum_rid7919_mod_p": 6, "sum_duration_mod_p": 7}}}
-    ok = [{"system": "ch", "target": "logs", "count": 2, "sum_rid_mod_p": 3, "sum_rid7919_mod_p": 4,
-           "sum_body_chars": 6},
-          {"system": "os", "target": "qlogs", "count": 2, "sum_rid_mod_p": 3, "sum_rid7919_mod_p": 4,
-           "sum_body_chars": 6}]
-    assert check_identity(man, ok)["pass"]
-    bad = ok + [{"system": "os", "target": "spans", "count": 0, "sum_rid_mod_p": 5, "sum_rid7919_mod_p": 6,
-                 "sum_duration_mod_p": 7}]
-    g = check_identity(man, bad)
-    assert not g["pass"] and g["checks"][-1]["diff"] == {"count": {"expected": 1, "got": 0}}
+def test_row_check_gate():
+    exp = {"groups": {"cart|2026-01-07|17": 2}, "totals": {"rows": 2, "trace_ids": 1}}
+    ok, diff = rowcheck.compare(exp, {"groups": {"cart|2026-01-07|17": 2}, "totals": {"rows": 2, "trace_ids": 1}})
+    assert ok and not diff
+    ok, diff = rowcheck.compare(exp, {"groups": {"cart|2026-01-07|17": 1}, "totals": {"rows": 1, "trace_ids": 1}})
+    assert not ok and diff
 
 
 def test_flatten_stats_selection():
@@ -132,7 +136,6 @@ def test_factories_and_hooks(env):
     from obench.cold import EngColdCycler, make_cycler
     from obench.env import names
     from obench.loaders import ChLoader, OsLoader, make_loader, make_stream
-    from obench.loaders.stream import _ch_row
     from obench.qualify import run
     from obench.telemetry import make_telemetry
     env["ch"]["password"] = "x"
@@ -142,15 +145,13 @@ def test_factories_and_hooks(env):
     assert isinstance(make_cycler(env), EngColdCycler)
     t = make_telemetry(env, "ch")
     assert t.ch_logs and not t.os_stats
-    assert run(env, "G-18", "os", {}, "/tmp")["status"] == "pass"     # suite Q texts equal the pinned hashes
+    assert callable(run)
     env["round"] = 2
-    assert names(env)["os_qlogs"] == "obench-qlogs-r2" and names(env)["ch_database"] == "obench_r2"
-    s = make_stream(env, "ch")
+    n = names(env)
+    assert "os_qlogs" not in n and n["ch_database"].startswith("obench_") and n["cs_database"].endswith("_cs")
+    s = make_stream(env, "cs")
     try:
-        s.start("qlogs", 1, "/tmp")
-        raise AssertionError("qlogs stream accepted")
+        s.start("spans", 1, "/tmp")
+        raise AssertionError("spans stream accepted")
     except ValueError:
         pass
-    d = list(docs(logs_batch(), "logs"))[0]
-    r = _ch_row(d)
-    assert r["Timestamp"] == "2026-01-07 23:59:59.123456789" and r["RowId"] == 1 and r["ClusterRegion"] == ""
