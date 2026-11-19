@@ -9,19 +9,16 @@
 # streams of TC-MIX-01 and TC-ISO-01) move their window with their per-query sequence number, so a text rarely recurs
 # within a step; alert evaluations read the window ending at their own time. Both engines keep their default caches
 # (ClickHouse included).
-# Systems: os (OS-OPT), ch (ClickHouse on the OpenTelemetry exporter's tables) and cs (ClickHouse on the ClickStack
-# tables, the same nodes, its own database). Both ClickHouse schemas are loaded, checked and timed the same way, and
-# OS-OPT is compared with each of them on its own, so every test runs on all three systems; the two ClickHouse
-# schemas share the nodes and run one after the other (D-144).
+# Systems: os (OS-OPT) and cs (ClickHouse on the ClickStack tables, D-158): every test runs on both, and OS-OPT is
+# compared with ClickHouse (ClickStack), one comparison. The ClickHouse host checks (TC-ENV-*) run on cs.
 schema: obench-plan/1
 name: headline-T0
 tier: M
 tuning: T0
 rounds: 3
-systems: [os, ch, cs]
+systems: [os, cs]
 halt: {failed_units: 2}
-parallel_systems: true          # OS-OPT and CH units of one step run at the same time on their own clients; the two
-                                # ClickHouse schemas share the nodes and run one after the other
+parallel_systems: true          # OS-OPT and CH units of one step run at the same time on their own clients
 archive: true                   # sync the run directory after every step (env.json `archive`)
 
 query_sets:
@@ -108,12 +105,12 @@ defaults:                       # per executor type; a test's params override th
 
 tests:
   # ---------------- qualification (round 1) ----------------
-  - {id: TC-ENV-01, title: CH host parity, type: qualify, phase: qualify, systems: [ch], rounds: [1]}
-  - {id: TC-ENV-02, title: CH storage baseline, type: qualify, phase: qualify, systems: [ch], rounds: [1],
+  - {id: TC-ENV-01, title: CH host parity, type: qualify, phase: qualify, systems: [cs], rounds: [1]}
+  - {id: TC-ENV-02, title: CH storage baseline, type: qualify, phase: qualify, systems: [cs], rounds: [1],
      params: {tool: fio, seconds: 60, max_spread: 0.10}}
-  - {id: TC-ENV-03, title: Network baseline, type: qualify, phase: qualify, systems: [ch], rounds: [1],
+  - {id: TC-ENV-03, title: Network baseline, type: qualify, phase: qualify, systems: [cs], rounds: [1],
      params: {tool: iperf3, streams: 8, seconds: 30, max_spread: 0.10}}
-  - {id: TC-ENV-04, title: CPU baseline, type: qualify, phase: qualify, systems: [ch], rounds: [1],
+  - {id: TC-ENV-04, title: CPU baseline, type: qualify, phase: qualify, systems: [cs], rounds: [1],
      params: {tool: sysbench, threads: [1, 16], max_slowdown: 0.03, max_moves: 3}}
   - {id: TC-CAL-01, title: Driver floor, type: calibrate, phase: validate, rounds: [1], queries: set:cal_cross,
     
@@ -128,10 +125,10 @@ tests:
   # ---------------- load and storage ----------------
   # each ClickHouse schema has a load of its own from the Parquet files, timed and checked (G-03) on its own
   - {id: TC-ING-01, title: Bulk ingest, type: ingest, phase: load,
-     params: {targets: {os: [logs, spans], ch: [logs, spans], cs: [logs, spans]}, scored_targets: [logs, spans],
+     params: {targets: {os: [logs, spans], cs: [logs, spans]}, scored_targets: [logs, spans],
               exclusive: true}}   # one system at a time: each load uses both clients (loader setting from the sweep)
   - {id: TC-STO-01, title: Storage, type: storage, phase: load,
-     params: {targets: {os: [logs, spans], ch: [logs, spans], cs: [logs, spans]}}}
+     params: {targets: {os: [logs, spans], cs: [logs, spans]}}}
   # ---------------- answers ----------------
   # OS-OPT against each ClickHouse schema on the same literal sets, and the two schemas against each other (reported)
   - {id: TC-VAL-01, title: Answer equivalence, type: validate, phase: validate, queries: all,
@@ -146,7 +143,7 @@ tests:
   - {id: TC-SER-01, title: Serial hot latency, type: serial, queries: all}
   # D-94: the same serial pass on ClickHouse with its query condition cache off (a Production-tier setting of the
   # pinned release), texts of its own; a check beside TC-SER-01, not scored
-  - {id: TC-SER-04, title: Serial hot latency, ClickHouse query condition cache off, type: serial, systems: [ch, cs],
+  - {id: TC-SER-04, title: Serial hot latency, ClickHouse query condition cache off, type: serial, systems: [cs],
      queries: all, params: {ch_settings: {use_query_condition_cache: 0}}}
   - {id: TC-AA-01, title: A/A noise floor, type: aa, rounds: [1], queries: set:aa20, params: {passes: 2}}
   - {id: TC-SER-03, title: Cold latency, type: cold, rounds: [1, 2], queries: set:cold12,

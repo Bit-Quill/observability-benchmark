@@ -43,17 +43,17 @@ def test_procs_for_and_split():
 
 def test_open_loop_in_several_processes(tmp_path):
     env = fake.fake_env()
-    env.update(clock="real", fake={"latency_scale": {"ch": 0.01}})
+    env.update(clock="real", fake={"latency_scale": {"cs": 0.01}})
     cat = catalog.load()
     plan, _ = cli.load_plan(SMOKE, cat)
-    st = [s for s in build_steps(plan, Selection.from_args(only="TC-CON-01", system="ch")) if not s.prereq][0]
+    st = [s for s in build_steps(plan, Selection.from_args(only="TC-CON-01", system="cs")) if not s.prereq][0]
     clk = clock.RealClock()
     env = dict(env, _clock=clk, _catalog=cat, targets={"os_logs": "a", "os_spans": "b", "os_qlogs": "c"})
     ad = str(tmp_path / "u")
     os.makedirs(ad)
-    ctx = UnitCtx(run=RunDir(str(tmp_path), "x"), plan=plan, cat=cat, env=env, step=st, system="ch", unit="u", ad=ad,
+    ctx = UnitCtx(run=RunDir(str(tmp_path), "x"), plan=plan, cat=cat, env=env, step=st, system="cs", unit="u", ad=ad,
                   clock=clk, rq=Requests())
-    be = ctx.backend("ch")
+    be = ctx.backend("cs")
     items = [Item(t=0.01 * k, qid="Q7", lit=dict(t0="2026-01-07 23:00:00", t1="2026-01-08 00:00:00", os_logs="a"),
                   step="s", purpose="sweep", i=k) for k in range(90)]
     info = run_open_loop_mp(ctx, be, items, 5.0, 32, 1.0, 3)
@@ -115,24 +115,24 @@ def test_throughput_units_run_with_evidence(quick_runs):
     assert rc == 0, st.get("halted")
     bad = [(s["key"], s["status"], s.get("units_result")) for s in st["steps"] if s["status"] != "done"]
     assert not bad, bad
-    pr, _ = _res(runs, "q1", "r1-SAT-PROBE-ch")
+    pr, _ = _res(runs, "q1", "r1-SAT-PROBE-cs")
     assert pr["steps"] and pr["saturation"]["label"] and "procs" in pr["steps"][0]
     c5, _ = _res(runs, "q1", "r1-TC-CON-05-os")
     lv = c5["levels"]["50"]
     assert lv["ingest_rows_s"] > 0 and lv["steps"][0]["step"].startswith("L50-") and "saturation" in lv
     assert c5["frontier"]["50"] is not None and lv["scratch"]["os_logs"].endswith("-tp50")
-    ho, _ = _res(runs, "q1", "r1-TC-HOLD-01-ch")
+    ho, _ = _res(runs, "q1", "r1-TC-HOLD-01-cs")
     h = ho["holds"]["TC-CON-01"]
     assert h["knee_rps"] > 0 and h["steps"][0]["windows"] and h["label"] and "saturation" in h
     # the fake draws each query's latency from its id, so which system it saturates first at the quick rates
     # depends on the catalog ids; each peak unit records its steps and stop, and at least one carries load
-    peaks = [_res(runs, "q1", "r1-TC-PEAK-01-%s" % s)[0]["peaks"]["TC-CON-01"] for s in ("os", "ch")]
+    peaks = [_res(runs, "q1", "r1-TC-PEAK-01-%s" % s)[0]["peaks"]["TC-CON-01"] for s in ("os", "cs")]
     assert all(1 <= len(p["steps"]) <= 2 and p["stop"] for p in peaks)
     assert max(p["peak"]["achieved_rps"] for p in peaks) > 0
     sw, _ = _res(runs, "q1", "r1-TC-CON-01-os")
     assert sw["saturation"]["label"] and "stop_reason" in sw and "t0_wall" in sw["steps"][0]
     rd = RunDir(runs, "q1")
-    gates = {g["gate"] for g in read_json(os.path.join(rd.attempt_dir("r1-TC-HOLD-01-ch"), "gates.json"))}
+    gates = {g["gate"] for g in read_json(os.path.join(rd.attempt_dir("r1-TC-HOLD-01-cs"), "gates.json"))}
     assert "G-06" in gates
     html = open(os.path.join(runs, "q1", "report", "index.html")).read()
     html = re.sub(r'<a class="xref[^"]*" href="#[^"]*">([^<]*)</a>', r"\1", html)          # ids are links to their explanations

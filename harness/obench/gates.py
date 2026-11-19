@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Gate evaluators G-01..G-20 (test-plan section 11). Each reads the files of one unit attempt (and, where the gate
+"""Gate evaluators G-01..G-22 (test-plan section 11). Each reads the files of one unit attempt (and, where the gate
 is run-level, the run directory) and returns {"gate", "status": pass|fail|warn|n/a, "blocking", "detail",
 "evidence"}. Evidence files are written by the conductor's unit hooks and by the executors; the evaluators never
 talk to an engine."""
@@ -25,7 +25,8 @@ TITLES = {"G-01": "Versions as pinned", "G-02": "Answers", "G-03": "Row check", 
           "G-09": "Raw data archived", "G-10": "Telemetry present", "G-11": "GA only (CH)",
           "G-12": "Raw data outside git", "G-13": "Result size", "G-14": "OS-OPT settings",
           "G-15": "Template re-test", "G-16": "Cold state", "G-17": "Data invariants",
-          "G-19": "Text index used (CH)", "G-20": "Empty answers", "G-21": "Segment merges (OS-OPT)"}
+          "G-19": "Text index used (CH)", "G-20": "Empty answers", "G-21": "Segment merges (OS-OPT)",
+          "G-22": "Attribute mapping (OS-OPT)"}
 
 
 def g(gate, status, detail="", evidence=None, **kw):
@@ -514,6 +515,10 @@ EVALUATORS = [
     ("G-20", g20),
     # D-146: an OS-OPT load whose segment merges failed leaves the index unmerged (written by drivers/ingest.py)
     ("G-21", lambda ad, man, run: _hook_gate("G-21", ad, "merge-check.json")
+     if man.get("type") in ("ingest", "scaling") else None),
+    # an OS-OPT index whose live mapping breaks its schema file's rules (a field of another type, a field no rule
+    # gives, too many fields) holds other data than the file describes (written by drivers/ingest.py)
+    ("G-22", lambda ad, man, run: _hook_gate("G-22", ad, "mapping-check.json")
      if man.get("type") in ("ingest", "scaling") else None),
 ]
 

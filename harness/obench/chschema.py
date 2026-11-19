@@ -31,7 +31,7 @@ EXPORTER_FILES = {"logs": "otel_logs.sql", "spans": "otel_spans.sql"}
 EXPORTER_ENGINE = "MergeTree()"         # the exporter's default table engine (config.go tableEngineString)
 SHARD_KEY = "if(TraceId = '', rand(), cityHash64(TraceId))"
 LABEL = {"ch": "ClickHouse, OpenTelemetry exporter schema", "cs": "ClickHouse, ClickStack schema"}
-SHORT = {"ch": "CH exporter", "cs": "CH ClickStack"}
+SHORT = {"ch": "CH exporter", "cs": "ClickHouse (ClickStack)"}
 
 
 def check_system(system: str) -> str:

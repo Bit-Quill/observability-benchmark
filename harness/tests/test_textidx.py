@@ -123,7 +123,7 @@ def test_g19_on_a_scaling_unit_runs_after_its_own_load(tmp_path, monkeypatch):
     plan, _ = cli.load_plan(os.path.join(catalog.REPO_ROOT, "plans", "smoke-S.yaml"), cat)
     res = conductor.run(plan, cat, fake.fake_env(), Selection.from_args(only="TC-SCL-01"), runs, run_id="g19s")
     rd = RunDir(runs, "g19s")
-    units = {u: rd.attempts(u)[-1]["status"] for u in ("r1-TC-SCL-01-os", "r1-TC-SCL-01-ch")}
-    assert units == {"r1-TC-SCL-01-os": "done", "r1-TC-SCL-01-ch": "done"}, (units, res.get("state"))
+    units = {u: rd.attempts(u)[-1]["status"] for u in ("r1-TC-SCL-01-os", "r1-TC-SCL-01-cs")}
+    assert units == {"r1-TC-SCL-01-os": "done", "r1-TC-SCL-01-cs": "done"}, (units, res.get("state"))
     assert calls and all(s is not None for _, s, _ in calls), calls        # never on the round's targets
-    assert os.path.exists(rd.p("r1-TC-SCL-01-ch", "a1", "compat", "g19-text-index.json"))
+    assert os.path.exists(rd.p("r1-TC-SCL-01-cs", "a1", "compat", "g19-text-index.json"))

@@ -52,7 +52,8 @@ def test_logs_docs_on_the_target_mapping():
     from collections import Counter
     unm = Counter()
     list(docs(b, "logs", unm))
-    assert unm == {"resource.attributes.a": 1, "attributes.k": 1}     # keys the strict mapping has no field for
+    assert not unm                       # unlisted keys are written as strings, a keyword template maps them
+    assert d[0]["resource.attributes.a"] == "1" and d[1]["attributes.k"] == "v"
     o = list(docs(b, "otel-logs"))
     assert o[0]["service.name"] == "cart" and "@timestamp" in o[0]
 
@@ -74,7 +75,7 @@ def test_spans_docs_with_events():
                                pa.list_(ev))}
     d = list(docs(pa.RecordBatch.from_pydict(cols), "spans"))[0]
     assert "http_route" not in d and "http_status_code" not in d and d["duration_ns"] == 1500
-    assert d["end_timestamp"] == "2026-01-07T23:59:59.000001500Z"
+    assert "end_timestamp" not in d                                    # D-159: start and duration only
     assert d["events"] == [{"time": "2026-01-07T23:59:59.000000001Z", "name": "e", "attributes": {"x": "y"}}]
     o = list(docs(pa.RecordBatch.from_pydict(cols), "otel-spans"))[0]
     assert o["end_time"] == "2026-01-07T23:59:59.000001500Z"

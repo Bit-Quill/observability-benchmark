@@ -8,11 +8,12 @@ chschema.SHARD_KEY. Every node must run in UTC (the tables' DateTime64(9) column
 Field placement (the same for the exporter and the ClickStack tables; PLACEMENT lists it column by column):
   * the OTel fields go to the columns of the same meaning; Duration as UInt64; the span events into
     Events.Timestamp / Events.Name / Events.Attributes;
-  * the generator's logtype, http_status, session id and user id go into LogAttributes['logtype'],
-    ['http_status'], ['session.id'], ['user.id'], each only when not empty;
-  * the span's session id goes into SpanAttributes['obench.session_id'] (the captured span maps already use
-    session.id for other values), when not empty; the HTTP route into SpanAttributes['http.route'] where the map
-    lacks that key;
+  * LogAttributes is the captured log attribute map without the key `context` (D-142); no generator field is
+    merged into it;
+  * not loaded on any system (placement.NOT_LOADED): the generator's session id (logs and spans: a captured
+    `session.id` attribute stays as captured), its separate span HTTP route (the captured span attribute
+    http.route is the route), its log `logtype` and `http_status` (the access lines hold both in the body) and
+    its log user id (D-161);
   * the service version, host, pod, namespace and region the generator also writes as columns are not stored
     again: they are in ResourceAttributes already (the materialized columns of both schemas copy some of them);
   * not stored: observed time (neither schema has a column for it), Links (the data has none).
@@ -38,24 +39,20 @@ EVENTS_IN = "Array(Tuple(time DateTime64(9, 'UTC'), name String, attributes Map(
 # canonical Parquet column -> the type input() reads it as; optional columns (older generator versions) read as ''
 LOGS_INPUT = [("timestamp", "DateTime64(9, 'UTC')"), ("trace_id", "String"), ("span_id", "String"),
               ("trace_flags", "UInt8"), ("severity_text", "String"), ("severity_number", "UInt8"),
-              ("service_name", "String"), ("session_id", "String"), ("user_id", "String"), ("body", "String"),
+              ("service_name", "String"), ("body", "String"),
               ("scope_name", "String"), ("scope_version", "String"), ("resource_attributes", MAP_IN),
               ("log_attributes", MAP_IN)]
-LOGS_OPTIONAL = [("logtype", "String"), ("http_status", "String")]
+LOGS_OPTIONAL = []          # optional input columns of older generator versions (none read since D-160)
 SPANS_INPUT = [("timestamp", "DateTime64(9, 'UTC')"), ("trace_id", "String"), ("span_id", "String"),
                ("parent_span_id", "String"), ("trace_state", "String"), ("span_name", "String"),
-               ("span_kind", "String"), ("service_name", "String"), ("session_id", "String"),
-               ("duration_ns", "Int64"), ("status_code", "String"), ("status_message", "String"),
-               ("http_route", "Nullable(String)"), ("scope_name", "String"), ("scope_version", "String"),
+               ("span_kind", "String"), ("service_name", "String"), ("duration_ns", "Int64"),
+               ("status_code", "String"), ("status_message", "String"),
+               ("scope_name", "String"), ("scope_version", "String"),
                ("resource_attributes", MAP_IN), ("span_attributes", MAP_IN), ("events", EVENTS_IN)]
 
 from .placement import DROP_LOG_KEYS                    # noqa: E402  dropped on every system (D-142)
-LOG_ATTRS = ("mapUpdate(mapFilter((k, v) -> k NOT IN (%s), log_attributes), mapFilter((k, v) -> v != '', "
-             "map('logtype', {logtype}, 'http_status', {http_status}, 'session.id', session_id, 'user.id', user_id)))"
-             % ", ".join("'%s'" % k for k in DROP_LOG_KEYS))
-SPAN_ATTRS = ("mapUpdate(if(ifNull(http_route, '') != '' AND NOT mapContains(span_attributes, 'http.route'), "
-              "mapUpdate(span_attributes, map('http.route', assumeNotNull(http_route))), span_attributes), "
-              "mapFilter((k, v) -> v != '', map('obench.session_id', session_id)))")
+LOG_ATTRS = "mapFilter((k, v) -> k NOT IN (%s), log_attributes)" % ", ".join("'%s'" % k for k in DROP_LOG_KEYS)
+SPAN_ATTRS = "span_attributes"
 # (table column, expression over the input columns, placement in words)
 PLACEMENT = {
     "logs": [("Timestamp", "timestamp", "timestamp"), ("TraceId", "trace_id", "trace_id"),
@@ -64,16 +61,14 @@ PLACEMENT = {
              ("ServiceName", "service_name", "service_name"), ("Body", "body", "body"),
              ("ResourceAttributes", "resource_attributes", "resource_attributes"),
              ("ScopeName", "scope_name", "scope_name"), ("ScopeVersion", "scope_version", "scope_version"),
-             ("LogAttributes", LOG_ATTRS, "log_attributes without the key context, plus logtype, http_status, "
-                                          "session_id -> 'session.id' and user_id -> 'user.id' when not empty")],
+             ("LogAttributes", LOG_ATTRS, "log_attributes without the key context")],
     "spans": [("Timestamp", "timestamp", "timestamp"), ("TraceId", "trace_id", "trace_id"),
               ("SpanId", "span_id", "span_id"), ("ParentSpanId", "parent_span_id", "parent_span_id"),
               ("TraceState", "trace_state", "trace_state"), ("SpanName", "span_name", "span_name"),
               ("SpanKind", "span_kind", "span_kind"), ("ServiceName", "service_name", "service_name"),
               ("ResourceAttributes", "resource_attributes", "resource_attributes"),
               ("ScopeName", "scope_name", "scope_name"), ("ScopeVersion", "scope_version", "scope_version"),
-              ("SpanAttributes", SPAN_ATTRS, "span_attributes, plus http_route -> 'http.route' where the map lacks "
-                                             "it and session_id -> 'obench.session_id' when not empty"),
+              ("SpanAttributes", SPAN_ATTRS, "span_attributes"),
               ("Duration", "toUInt64(duration_ns)", "duration_ns"), ("StatusCode", "status_code", "status_code"),
               ("StatusMessage", "status_message", "status_message"),
               ("`Events.Timestamp`", "arrayMap(e -> tupleElement(e, 'time'), events)", "events[].time"),
@@ -85,12 +80,18 @@ NOT_STORED = {"logs": {"row_id": "no row id in the target schemas", "observed_ti
                        "host_name": "ResourceAttributes['host.name'] holds it",
                        "k8s_namespace_name": "ResourceAttributes['k8s.namespace.name'] holds it",
                        "k8s_pod_name": "ResourceAttributes['k8s.pod.name'] holds it",
-                       "cluster_region": "ResourceAttributes['cloud.region'] holds it"},
+                       "cluster_region": "ResourceAttributes['cloud.region'] holds it",
+                       "session_id": "not loaded on any system: a captured LogAttributes['session.id'] stays as is",
+                       "logtype": "not loaded on any system (D-160): access lines hold it in the body",
+                       "http_status": "not loaded on any system (D-160): access lines hold it in the body",
+                       "user_id": "not loaded on any system (D-161): the captured logs use userId and user_id"},
               "spans": {"row_id": "no row id in the target schemas",
                         "service_version": "ResourceAttributes['service.version'] holds it",
                         "host_name": "ResourceAttributes['host.name'] holds it",
                         "k8s_pod_name": "ResourceAttributes['k8s.pod.name'] holds it",
-                        "user_id": "not placed (no query reads the span's user id)",
+                        "user_id": "not loaded on any system (D-161): a captured user.id stays in SpanAttributes",
+                        "http_route": "not loaded on any system: the captured span attribute http.route is the route",
+                        "session_id": "not loaded on any system (a generated value, no OpenTelemetry span field)",
                         "http_status_code": "SpanAttributes holds the status code the generator read it from"}}
 
 
@@ -173,7 +174,7 @@ def tz_check(h) -> dict:
 class ChLoader:
     """system: `ch` (the exporter tables) or `cs` (the ClickStack tables), obench.chschema."""
 
-    def __init__(self, system: str = "ch"):
+    def __init__(self, system: str = "cs"):           # D-158: ClickStack is the ClickHouse system of new runs
         self.system = chschema.check_system(system)
 
     def ensure_schema(self, env: dict, target: str) -> dict:

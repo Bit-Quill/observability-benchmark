@@ -20,19 +20,19 @@ SMOKE = os.path.join(catalog.REPO_ROOT, "plans", "smoke-S.yaml")
 def _ctx(env, clk, test="TC-CON-01"):
     cat = catalog.load()
     plan, _ = cli.load_plan(SMOKE, cat)
-    st = [s for s in build_steps(plan, Selection.from_args(only=test, system="ch")) if not s.prereq][0]
+    st = [s for s in build_steps(plan, Selection.from_args(only=test, system="cs")) if not s.prereq][0]
     env = dict(env, _clock=clk, _catalog=cat, targets={"os_logs": "a", "os_spans": "b", "os_qlogs": "c"})
     rq = Requests()
-    return UnitCtx(run=RunDir("/tmp", "x"), plan=plan, cat=cat, env=env, step=st, system="ch", unit="u", ad="/tmp",
+    return UnitCtx(run=RunDir("/tmp", "x"), plan=plan, cat=cat, env=env, step=st, system="cs", unit="u", ad="/tmp",
                    clock=clk, rq=rq, live=UnitLive(rq, clk, "/tmp"))
 
 
 def test_open_loop_counters_while_running():
     env = fake.fake_env()
-    env["fake"] = {"latency_scale": {"ch": 0.01}}
+    env["fake"] = {"latency_scale": {"cs": 0.01}}
     clk = clock.RealClock()
     ctx = _ctx(env, clk)
-    be = ctx.backend("ch")
+    be = ctx.backend("cs")
     items = [Item(t=0.02 * k, qid="Q7", lit=dict(t0="2026-01-07 23:00:00", t1="2026-01-08 00:00:00", os_logs="a"),
                   step="s") for k in range(60)]
     th = threading.Thread(target=run_open_loop, args=(ctx, be, items, 5.0, 32, 1.3))
@@ -50,7 +50,7 @@ def test_open_loop_counters_while_running():
 def test_serial_counters_and_planned():
     clk = clock.VirtualClock()
     ctx = _ctx(fake.fake_env(), clk, "TC-SER-01")
-    serial_pass(ctx, ctx.backend("ch"), ["Q7", "Q11"], {"warmup": 2, "min_iter": 3, "max_iter": 4, "max_s": 1,
+    serial_pass(ctx, ctx.backend("cs"), ["Q7", "Q11"], {"warmup": 2, "min_iter": 3, "max_iter": 4, "max_s": 1,
                                                         "shuffle": False})
     c = ctx.live.snapshot()
     assert c["requests_planned"] == 2 * (2 + 4) and c["requests_done"] >= 2 * (2 + 3)

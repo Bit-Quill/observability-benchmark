@@ -59,7 +59,8 @@ def run(env: dict, test_id: str, system: str, params: dict, out_dir: str) -> dic
     elif test_id == "G-17":
         from .invariants import run as g17
         tier = params.get("tier") or "S"
-        r = g17(env, out_dir, ((env.get("datasets") or {}).get(tier) or {}).get("pools"))
+        r = g17(env, out_dir, ((env.get("datasets") or {}).get(tier) or {}).get("pools"),
+                system=system if system in ("ch", "cs") else "cs")
     elif test_id == "G-16":
         from ..cold import EngColdCycler
         c = EngColdCycler()

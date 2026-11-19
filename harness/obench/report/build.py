@@ -909,10 +909,19 @@ class Report:
             texts = "<h4>PPL (OS-OPT)</h4><pre>%s</pre>" % escape(qq.text("os", "ppl") or "")
             if qq.text("os", "sql"):
                 texts += "<h4>OpenSearch SQL (reported, not scored)</h4><pre>%s</pre>" % escape(qq.text("os", "sql"))
-            ch = qq.text("ch", "chsql") or ""
+            # the text of the comparison's ClickHouse schema: the ClickStack text in a ClickStack run (D-158), the
+            # exporter text in the exporter comparison of an archived run
+            from ..systems import NAME as SYS_NAME
+            from .model import ch_system
+            chs = ch_system()
+            ch = qq.text(chs, "chsql") or ""
             for k, v in (qq.macros or {}).items():
                 ch = ch.replace("${%s}" % k, v)
-            texts += "<h4>ClickHouse SQL (CH)</h4><pre>%s</pre>" % escape(ch)
+            from ..context import targets_for
+            tg = targets_for(self.m.env or {}, round1 or 1, run_id=self.m.id)
+            texts += "<h4>ClickHouse SQL (%s, database <code>%s</code>)</h4><pre>%s</pre>" % (
+                escape(SYS_NAME[chs]), escape(tg["clickstack_database" if chs == "cs" else "clickhouse_database"]),
+                escape(ch))
             lab = chlayout.label(q) if chlayout.previous(self.m.lock) else None
             if lab:
                 texts += ("<p class=\"note\">CH results of this run: %s. The predicate that ran: <code>%s</code>.</p>"
@@ -1080,24 +1089,32 @@ def _headline(rep: dict) -> str:
 
 
 def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded_gates: bool = False) -> str:
-    """Write the run's reports, one per comparison: OS-OPT / ClickHouse exporter schema in report/ (or out_dir), and
-    OS-OPT / ClickHouse ClickStack schema in report-clickstack/ beside it when the run has ClickStack units (system
-    cs). Each has index.html, summary.md and report.json, and opens with both headline figures (no combined figure:
-    each comparison is scored on its own). Returns the path of the exporter report's index.html."""
+    """Write the run's reports, one per comparison. A run of OS-OPT and ClickHouse (ClickStack) has one: report/ (or
+    out_dir). A run recorded with both ClickHouse schemas keeps two: OS-OPT / exporter in report/ and OS-OPT /
+    ClickStack in report-clickstack/ beside it, each opening with both headline figures (no combined figure). Each
+    has index.html, summary.md and report.json. Returns the path of the primary report's index.html."""
     from ..redact import scrub_str
-    from .model import ch_schema, report_dir
+    from .model import ch_schema, comparisons, report_dir
     base = out_dir or os.path.join(os.path.abspath(run_path), "report")
     probe = RunModel(run_path, load_catalog=False)
-    systems = ["ch"] + (["cs"] if probe.has_system("cs") else [])
+    cmp_ = comparisons(probe.has_system("ch"), probe.has_system("cs"))
+    systems = [s for s, _ in cmp_]
     built = {}
-    for s in systems:
-        with ch_schema(s):
+    for s, both in cmp_:
+        with ch_schema(s, both):
             out = report_dir(base)
             built[s] = (out, _build_one(run_path, out, known_accounts, recorded_gates, s))
+    if len(systems) == 1:
+        (out, (p, known)), = built.values()
+        with open(p, encoding="utf-8") as f:
+            txt = f.read()
+        with open(p + ".tmp", "w", encoding="utf-8") as f:
+            f.write(txt.replace(COMPARISONS_MARK, "", 1))
+        os.replace(p + ".tmp", p)
+        return p
     reps = {s: read_json(os.path.join(out, "report.json"), {}) or {} for s, (out, _) in built.items()}
     from ..systems import NAME as SYS_NAME
-    names = {"ch": os.path.basename(built["ch"][0].rstrip("/")),
-             "cs": os.path.basename(built["cs"][0].rstrip("/")) if "cs" in built else None}
+    names = {s: os.path.basename(built[s][0].rstrip("/")) for s in built}
     for s, (out, (p, known)) in built.items():
         items = []
         for t in systems:

@@ -63,7 +63,7 @@ def changed(cat, validation: dict | None) -> dict:
                 continue
             tpl = q.text(system, lang)
             if tpl is None or not matches(tpl, q.macros, lit, texts[side]):
-                diff.append({"os": "OS-OPT", "ch": "CH exporter", "cs": "CH ClickStack"}[system])
+                diff.append({"os": "OS-OPT", "ch": "CH exporter", "cs": "ClickHouse (ClickStack)"}[system])
         if diff:
             out[qid] = ("query text changed since the round ran (%s): its measurements are of the earlier text"
                         % ", ".join(diff))

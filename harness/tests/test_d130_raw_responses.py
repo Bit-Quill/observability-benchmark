@@ -103,8 +103,8 @@ def _ad(run, unit):
 def test_the_answer_unit_keeps_every_body_and_the_timed_unit_none(val_run):
     ad = _ad(val_run, "r1-TC-VAL-01-both")
     entries = json.load(open(os.path.join(ad, "validation.json")))["entries"]
-    for side, key in (("os", "datarows"), ("ch", "statistics")):
-        with gzip.open(os.path.join(ad, rawresp.file_name(side)), "rt", encoding="utf-8") as f:
+    for side, key in (("os", "datarows"), ("ch", "statistics")):      # D-158: ClickStack, raw-ch-cs.jsonl.gz
+        with gzip.open(os.path.join(ad, rawresp.file_name(side, schema="cs")), "rt", encoding="utf-8") as f:
             recs = [json.loads(x) for x in f]
         assert len(recs) == len(entries)
         ok = [r for r in recs if r["status"] == "ok"]
@@ -138,7 +138,8 @@ def test_sql_variant_and_clickstack_bodies_are_kept_apart(val_run, tmp_path):
     sqlv = [e for e in val["entries"] if e.get("sql_variant")]
     keys = {(r["qid"], r["literal_key"]) for r in _recs(ad, rawresp.file_name(rawresp.SQL_SIDE))}
     assert sqlv and keys == {(e["qid"], e["literal_key"]) for e in sqlv}
-    cents = val["systems"]["cs"]["entries"]
+    assert val["ch_system"] == "cs" and not val.get("systems")      # D-158: one ClickHouse schema
+    cents = val["entries"]
     cr = _recs(ad, rawresp.file_name("ch", schema="cs"))
     assert rawresp.file_name("ch", schema="cs") == "raw-ch-cs.jsonl.gz"
     assert cents and {(r["qid"], r["literal_key"]) for r in cr} == {(e["qid"], e["literal_key"]) for e in cents

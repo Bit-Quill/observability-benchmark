@@ -38,15 +38,19 @@ def _logs(log_attrs, res_attrs=None, n=None):
 
 
 # ------------------------------------------------------------------------------------------------ D-142 placement
-def test_mapping_has_every_resource_key_of_the_data_in_sorted_order():
-    m = json.loads((REPO / "schemas" / "opensearch" / "obench-logs-index.json").read_text())["mappings"]
-    props = m["properties"]
-    res = [k for k in props if k.startswith("resource.attributes.")]
-    assert len(props) == 139 and len(res) == 47          # D-145: plus the top-level service_name
-    assert res == sorted(res)
-    for k in ("resource.attributes.browser.language", "resource.attributes.user_agent.original"):
-        assert props[k] == {"type": "keyword", "ignore_above": 8191}
-    assert "attributes.context" not in props and "attributes.context.total" in props
+def test_mapping_lists_only_the_typed_attribute_keys_and_templates_the_rest():
+    from obench import osmapping
+    b = json.loads((REPO / "schemas" / "opensearch" / "obench-logs-index.json").read_text())
+    listed = osmapping.leaves(b["mappings"]["properties"])
+    attr = {k: v for k, v in listed.items() if k.startswith(("resource.attributes.", "attributes."))}
+    assert len(attr) == 21 and all(v in ("long", "double", "boolean") for v in attr.values())
+    assert len(listed) - len(attr) == 17                 # 15 record fields and 2 resource fields
+    assert osmapping.dynamic_paths(b) == ["resource.attributes", "attributes"]
+    assert [(n, pm, mt, t) for n, pm, mt, t in osmapping.templates(b)] == [
+        ("resource_attributes", "resource.attributes.*", "string", "keyword"),
+        ("log_attributes", "attributes.*", "string", "keyword")]
+    assert osmapping.rule("resource.attributes.browser.language", b) == "keyword"
+    assert "attributes.context" not in listed and listed["attributes.context.total"] == "double"
 
 
 def test_context_is_dropped_on_os_opt_and_context_total_kept():
@@ -66,12 +70,14 @@ def test_context_is_dropped_on_both_clickhouse_schemas():
             assert sql.endswith("FORMAT " + fmt)
 
 
-def test_unmapped_keys_are_counted_and_fail_the_row_check():
-    b = _logs([[("no.such.key", "x")]], res_attrs=[[("service.name", "cart"), ("other.unknown", "y")]])
+def test_unlisted_keys_are_written_as_strings_and_prefix_keys_counted():
+    b = _logs([[("no.such.key", "x"), ("a", "1"), ("a.b", "2")]],
+              res_attrs=[[("service.name", "cart"), ("other.unknown", "y")]])
     unm = Counter()
     d = list(docs(b, "logs", unm))[0]
-    assert "attributes.no.such.key" not in d
-    assert unm == {"attributes.no.such.key": 1, "resource.attributes.other.unknown": 1}
+    assert d["attributes.no.such.key"] == "x" and d["resource.attributes.other.unknown"] == "y"
+    assert unm == {"attributes.a (also the prefix of a.b)": 1}
+    unm["attributes.x (value not long)"] += 1
     ok, diff = rowcheck.with_unmapped(True, {}, dict(unm))
     assert not ok and diff["unmapped"] == {"expected": 0, "got": 2, "keys": dict(sorted(unm.items()))}
     assert rowcheck.with_unmapped(True, {"x": 1}, {}) == (True, {"x": 1})
@@ -87,8 +93,8 @@ def test_a_value_of_the_wrong_type_counts_as_unmapped():
 def test_prebuilt_bodies_are_refused_at_build_time_with_unmapped_keys(tmp_path):
     from obench.loaders import prebuilt
     f = tmp_path / "part-000000.parquet"
-    pq.write_table(pa.Table.from_batches([_logs([[("no.such.key", "x")]])]), f)
-    with pytest.raises(RuntimeError, match="unmapped attribute keys"):
+    pq.write_table(pa.Table.from_batches([_logs([[("context.total", "not a number")]])]), f)
+    with pytest.raises(RuntimeError, match="unmapped attribute values"):
         prebuilt.build_one(("logs", str(f), str(tmp_path / "out" / "logs.bulk.zst"), 10 * 1024 * 1024))
 
 
@@ -131,7 +137,7 @@ def test_os_loader_load_fails_on_unmapped_keys(monkeypatch, tmp_path):
     loader = os_bulk.OsLoader()
     monkeypatch.setattr(loader, "ensure_index", lambda *a, **k: None)
     out = loader.load({"kind": "aws", "region": "us-west-2"}, {"files": []}, "logs", ["f.parquet"], str(tmp_path))
-    assert "unmapped attribute keys" in out["error"] and out["unmapped"] == {"attributes.k": 2}
+    assert "unmapped attribute values" in out["error"] and out["unmapped"] == {"attributes.k": 2}
 
 
 # ------------------------------------------------------------------------------------------- D-143 marker streams
@@ -274,7 +280,7 @@ def test_ing02_runs_on_both_clickhouse_schemas():
         doc = yaml.safe_load((REPO / "plans" / p).read_text())
         t = [x for x in doc.get("tests") or [] if x["id"] == "TC-ING-02"]
         if t:
-            assert t[0]["systems"] == ["ch", "cs"], p
+            assert t[0]["systems"] == ["cs"], p          # D-158: ClickStack only
 
 
 def test_ing02_comparison_labels_the_schema():
