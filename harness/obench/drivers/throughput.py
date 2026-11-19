@@ -209,7 +209,7 @@ def run_sweep_ingest(ctx) -> dict:
         if env2.get("kind") != "fake":
             from ..loaders.ch_insert import ChLoader
             from ..loaders.os_bulk import OsLoader
-            (OsLoader().ensure_index(env2, "logs") if ctx.system == "os" else ChLoader().ensure_schema(env2, "logs"))
+            (OsLoader().ensure_index(env2, "logs") if ctx.system == "os" else ChLoader(ctx.system).ensure_schema(env2, "logs"))
         stream = _stream(ctx)
         stream.env = env2                   # writes go to the level's scratch targets
         stream.start("logs", rate, ctx.ad)
@@ -317,7 +317,7 @@ def run_hold(ctx) -> dict:
             if env2.get("kind") != "fake":
                 from ..loaders.ch_insert import ChLoader
                 from ..loaders.os_bulk import OsLoader
-                (OsLoader().ensure_index(env2, "logs") if ctx.system == "os" else ChLoader().ensure_schema(env2, "logs"))
+                (OsLoader().ensure_index(env2, "logs") if ctx.system == "os" else ChLoader(ctx.system).ensure_schema(env2, "logs"))
             stream = _stream(ctx)
             stream.env = env2
             stream.start("logs", r["ingest_rows_s"], ctx.ad)

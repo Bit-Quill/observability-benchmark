@@ -14,7 +14,7 @@ schema: obench-campaign/1
 name: p0-s-v2
 topology: headline-v2              # infra/deploy/topologies.yaml: 3 OS-OPT data nodes + 3 masters, 3 CH, 2 clients
 region: us-west-2
-estimate_h: 12
+estimate_h: 13
 pins:
   az_id: usw2-az2                  # the controller's AZ ID; each stack's own comes from `placements`
   os_service_software: OpenSearch_3_7_R20261023-P2   # what the p0-quick domains got (G-01)
@@ -45,13 +45,14 @@ frozen:
 
 # Every stack is kept after its round (teardown: false, D-118): it stays loaded for later tests on the same data;
 # tear the stacks down with deploy/down.sh when done.
-# estimate_h: p0-sm-v1's S rounds plus about 1 h for the 10x larger load and query volume; the ClickStack schema's load
-# and timed tests are inside each round now and are not in these figures yet (estimates until the first round is
-# measured)
+# estimate_h: p0-sm-v1's S rounds plus about 1 h for the 10x larger load and query volume, plus the ClickStack schema
+# (D-143): its load (one system at a time, about 0.1 h on S), its share of TC-VAL-01/02 and TC-SER-04 (about 0.2 h);
+# its serial units run behind the exporter's on the ClickHouse lane, which stays shorter than OS-OPT's (estimates
+# until the first round is measured)
 jobs:
-  - {id: s-r1, kind: round, stack: SA1, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep], estimate_h: 5,
+  - {id: s-r1, kind: round, stack: SA1, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep], estimate_h: 5.3,
      teardown: false, params: {tiers: [S]}}
-  - {id: s-r2, kind: round, stack: SB2, plan: plans/p0-S.yaml, round: 2, loader_from: [sweep], estimate_h: 4.5,
+  - {id: s-r2, kind: round, stack: SB2, plan: plans/p0-S.yaml, round: 2, loader_from: [sweep], estimate_h: 4.8,
      teardown: false, params: {tiers: [S]}}
-  - {id: s-r3, kind: round, stack: SA3, plan: plans/p0-S.yaml, round: 3, loader_from: [sweep], estimate_h: 5,
+  - {id: s-r3, kind: round, stack: SA3, plan: plans/p0-S.yaml, round: 3, loader_from: [sweep], estimate_h: 5.3,
      needs: [s-r1], teardown: false, params: {tiers: [S]}}

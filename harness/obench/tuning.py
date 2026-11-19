@@ -138,7 +138,8 @@ def ch_apply_ddl(sql: str, env: dict, target: str) -> str:
             raise ValueError("ch ddl %s: ORDER BY not found once" % target)
     if d.get("add_indexes"):
         add = ",\n    ".join(d["add_indexes"])
-        sql, n = re.subn(r"\n\)\s*\nENGINE", ",\n    %s\n)\nENGINE" % add, sql, count=1)
+        # the exporter's templates close the column list on the ENGINE line (`) ENGINE = MergeTree()`)
+        sql, n = re.subn(r"\n\)\s*ENGINE", ",\n    %s\n)\nENGINE" % add, sql, count=1)
         if n != 1:
             raise ValueError("ch ddl %s: column list end not found" % target)
     if d.get("table_settings"):

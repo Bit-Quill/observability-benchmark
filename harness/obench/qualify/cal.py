@@ -183,15 +183,19 @@ def cal01(env: dict, out_dir: str, *, n_noop: int = 1000, n_cross: int = 100, cr
                                                       capture=False), n_cross, rec(qid))
         c2, e2 = curl_os(env, osb.http, osb.path, [json.dumps({"query": t}).encode() for t in after])
         out["cross"].append(entry("os", qid, dms, err, c1, e1, c2, e2))
-    for qid, sql in (cross or {}).get("ch", []):
-        before, drv, after = passes(sql, n_cross)
-        host = chb.http.hosts[0]
-        pinned = ChBackend(env, database=chb.database, pin_host=host)
-        c1, e1 = curl_ch(env, chb.http, host, before, chb.database)
-        dms, err = _driver(pinned, lambda i: pinned.execute(drv[i], timeout_s=60, query_id=f"cal-{qid}-{i}",
-                                                            capture=False), n_cross, rec(qid))
-        c2, e2 = curl_ch(env, chb.http, host, after, chb.database)
-        out["cross"].append(entry("ch", qid, dms, err, c1, e1, c2, e2, host=host))
+    from ..chschema import database
+    from ..env import names
+    for chs in ("ch", "cs"):           # the two ClickHouse schemas: the same nodes, each its own database
+        db = database(names(env), chs)
+        for qid, sql in (cross or {}).get(chs, []):
+            before, drv, after = passes(sql, n_cross)
+            host = chb.http.hosts[0]
+            pinned = ChBackend(env, database=db, pin_host=host)
+            c1, e1 = curl_ch(env, chb.http, host, before, db)
+            dms, err = _driver(pinned, lambda i: pinned.execute(drv[i], timeout_s=60, query_id=f"cal-{qid}-{i}",
+                                                                capture=False), n_cross, rec(qid))
+            c2, e2 = curl_ch(env, chb.http, host, after, db)
+            out["cross"].append(entry(chs, qid, dms, err, c1, e1, c2, e2, host=host))
     out["request_errors"] = sum(c["request_errors"] for c in out["cross"])
     out["pass"] = all(c["agree"] for c in out["cross"]) and all(v.get("errors") == 0 for v in out["noop"].values())
     d = Path(out_dir) / "env"
