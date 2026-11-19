@@ -508,6 +508,8 @@ class Conductor:
             return "compat_blocked", "a blocking compat gate failed (G-01 or G-11)"
         if step.test.type == "ingest" and ("G-03" in failed_gates or any(r.get("result_status") == "fail" for r in res)):
             return "blocked_answers", "row identity (G-03) failed after the load"
+        if step.test.type == "ingest" and "G-21" in failed_gates:
+            return "blocked_answers", "OS-OPT segment merges failed after the load (G-21)"
         if "G-01" in failed_gates:
             return "halted", "engine or service software version changed (G-01)"
         if st["failed_units"] >= self.plan.halt_failed_units:

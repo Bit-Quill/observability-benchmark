@@ -78,3 +78,4 @@ all three fields.
 | G-18 | retired with the target schemas (D-140); earlier runs checked that the qlogs query texts were the pinned unified-set texts |
 | G-19 | ClickHouse full-text queries are answered by the text index, not a full scan |
 | G-20 | no scored query answers nothing on both systems for most of its parameter sets |
+| G-21 | the OS-OPT segment merges succeeded during the load, so the index is read merged |

@@ -25,7 +25,7 @@ TITLES = {"G-01": "Versions as pinned", "G-02": "Answers", "G-03": "Row check", 
           "G-09": "Raw data archived", "G-10": "Telemetry present", "G-11": "GA only (CH)",
           "G-12": "Raw data outside git", "G-13": "Result size", "G-14": "OS-OPT settings",
           "G-15": "Template re-test", "G-16": "Cold state", "G-17": "Data invariants",
-          "G-19": "Text index used (CH)", "G-20": "Empty answers"}
+          "G-19": "Text index used (CH)", "G-20": "Empty answers", "G-21": "Segment merges (OS-OPT)"}
 
 
 def g(gate, status, detail="", evidence=None, **kw):
@@ -505,6 +505,9 @@ EVALUATORS = [
     ("G-16", compat_gate("G-16", "g16-cold.json")), ("G-17", g17),
     ("G-19", lambda ad, man, run: _hook_gate("G-19", ad, "compat/g19-text-index.json")),   # D-88, written by textidx
     ("G-20", g20),
+    # D-146: an OS-OPT load whose segment merges failed leaves the index unmerged (written by drivers/ingest.py)
+    ("G-21", lambda ad, man, run: _hook_gate("G-21", ad, "merge-check.json")
+     if man.get("type") in ("ingest", "scaling") else None),
 ]
 
 
