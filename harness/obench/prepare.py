@@ -80,6 +80,11 @@ def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = Tru
         ov = windowed_overlay(pools, tier)
         if ov:
             env["datasets"][tier]["pools_overlay"] = ov
+    from .osmapping import env_layout
+    env.pop("os_attr_layout", None)
+    lay = env_layout(env)          # D-164: one index layout for the run's datasets; raises when they need both
+    if lay:
+        env["os_attr_layout"] = lay
     env["prices"] = {**(env.get("prices") or {}), **sut_prices(env)}
     env.setdefault("os_size_limit", 10000)
     env.setdefault("os_join_maxout", 50000)

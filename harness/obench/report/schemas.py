@@ -24,6 +24,7 @@ import os
 import re
 from html import escape
 
+from .. import osmapping
 from .html import fmt, status_span, table
 
 CH_CAPTURE = "ch-tables.json"
@@ -43,15 +44,30 @@ PURPOSE = {
                                               "(`otel_traces_local` on every node)",
                                               "TC-ING-01 creates and loads it (system cs); every ClickHouse trace "
                                               "query reads it"),
-    "opensearch/obench-logs-index.json": ("OS-OPT logs index: strict record fields, the attribute maps as "
-                                          "disable_objects objects whose keyword dynamic templates map every key "
-                                          "(21 typed keys listed), "
-                                          "sorted by service then time, without the settings 3.7 lacks",
-                                          "TC-ING-01 creates and loads it; every timed OS-OPT logs query reads it"),
-    "opensearch/obench-spans-index.json": ("OS-OPT spans index: strict span fields, the attribute maps as "
-                                           "disable_objects objects whose keyword dynamic templates map every key "
-                                           "as captured, the span events as a nested field",
-                                           "TC-ING-01 creates and loads it; every timed OS-OPT trace query reads it"),
+    "opensearch/obench-logs-index.json": ("OS-OPT logs index (typed layout, D-164): strict record fields, the "
+                                          "attribute maps as disable_objects objects with the typed attribute keys "
+                                          "declared before ingest (%s) and every string key discovered at load "
+                                          "through the keyword dynamic template, sorted by service then time, "
+                                          "without the settings 3.7 lacks" % osmapping.typed_summary("logs"),
+                                          "TC-ING-01 creates and loads it for a dataset with attribute types; every "
+                                          "timed OS-OPT logs query reads it"),
+    "opensearch/obench-spans-index.json": ("OS-OPT spans index (typed layout, D-164): strict span fields, the "
+                                           "attribute maps as disable_objects objects with the typed attribute keys "
+                                           "declared before ingest (%s) and every string key discovered at load "
+                                           "through the keyword dynamic template, the span events as a nested field"
+                                           % osmapping.typed_summary("spans"),
+                                           "TC-ING-01 creates and loads it for a dataset with attribute types; every "
+                                           "timed OS-OPT trace query reads it"),
+    "opensearch/legacy/obench-logs-index.json": ("OS-OPT logs index, legacy layout (D-164): the body before typed "
+                                                 "attributes (%s declared)" % osmapping.typed_summary("logs",
+                                                                                                    "legacy"),
+                                                 "TC-ING-01 creates it for a dataset without attribute types (seed "
+                                                 "v3)"),
+    "opensearch/legacy/obench-spans-index.json": ("OS-OPT spans index, legacy layout (D-164): the body before typed "
+                                                  "attributes (%s declared)" % osmapping.typed_summary("spans",
+                                                                                                     "legacy"),
+                                                  "TC-ING-01 creates it for a dataset without attribute types (seed "
+                                                  "v3)"),
     "opensearch/cluster-settings.json": ("the persistent OS-OPT cluster settings the benchmark sets "
                                          "(search.concurrent.max_slice_count)",
                                          "set at prepare time; gate G-14 checks them before every OS-OPT unit"),

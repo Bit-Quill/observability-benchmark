@@ -106,7 +106,9 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
     from .os_bulk import TARGETS, _bulk_file
     o = os_http(env)
     nm = names(env)
-    opts = {"progress": out, "deadline": deadline, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024)}
+    from .os_bulk import layout
+    opts = {"progress": out, "deadline": deadline, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024),
+            "layout": layout(env)}                  # D-164: the run's index layout
     entries = load_prebuilt_manifest(env, prebuilt) if prebuilt else None
     work = []
     for j in jobs:

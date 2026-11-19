@@ -397,7 +397,7 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
         # an attribute key the index layout cannot hold stops the load before anything is sent
         from ..loaders.os_bulk import preload_check
         try:
-            pre = preload_check(ds, [SIGNAL[t] for t in targets])
+            pre = preload_check(ds, [SIGNAL[t] for t in targets], env)
         except RuntimeError as e:
             write_json(os.path.join(ctx.ad, PRELOAD_CHECK), {"ok": False, "error": str(e)})
             raise
