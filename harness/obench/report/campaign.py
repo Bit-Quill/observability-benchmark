@@ -753,6 +753,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
     for p_ in list(run_paths) + list(val_paths or []):
         evr += evidence.load_run(p_, ev_cat)
     ev_agree = evidence.agreement(evr)
+    ev_where = evidence.raw_plan(evr)      # D-130: the raw page that holds each set, over every round
     ct["context"]["evidence"], _lvl = evidence.query_htmls(sorted({s_["qid"] for rr in evr for s_ in rr["sets"]}),
                                                            ev_cat, evr, ev_agree, full_rounds=1)
     rd = readings_doc(run_paths, list(val_paths or []), ct["context"]["current"], repeat_cache, built_dir=rounds_dir)
@@ -861,9 +862,10 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
         if evr:
             os.makedirs(out_dir, exist_ok=True)
             evidence.write_json(out_dir, evr)
-            # D-130: the raw-response pages of every round, so the links of the round reports copied beside this
-            # report (round-<run>.html) resolve here too
-            evidence.write_raw(out_dir, evr)
+    # D-130: the raw-response pages of every round (stale ones removed), and the links of the round reports copied
+    # beside this report (round-<run>.html) pointed at the page that holds each set here
+    evidence.write_raw(out_dir, evr)
+    evidence.relink_raw_files(out_dir, ev_where)
     secs += ct["tail"]
     from . import clickstack as cs_report       # D-124: the ClickStack addendum runs of these rounds, unscored
     cs_sec = cs_report.campaign_section(list(addendum_paths or []), run_paths) if addendum_paths else None

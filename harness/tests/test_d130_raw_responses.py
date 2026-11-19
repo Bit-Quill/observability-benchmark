@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-130: the answer units keep each OS-OPT and ClickHouse response body as received (raw-os.jsonl.gz,
-raw-ch.jsonl.gz); the timed units keep none; every report links one raw-response page per query, the evidence JSON
-carries only each body's size and hash, and Mission Control publishes the pages beside a merged report."""
+raw-ch.jsonl.gz; the SQL variant's and each os_variants index's in files of their own); the timed units keep none;
+every report links one raw-response page per query (split when even the shortest previews pass its byte budget), a
+body that is not UTF-8 shows only its size and hash, the evidence JSON carries only each body's size and hash, a
+rebuild drops raw pages it no longer has, and Mission Control publishes the pages beside a merged report and removes
+the ones the report no longer has."""
 import base64
 import gzip
 import hashlib
@@ -53,6 +56,9 @@ def test_line_keeps_size_hash_and_cuts_inside_a_character():
     assert r["sha256"] == hashlib.sha256(body).hexdigest() and r["encoding"] == "utf-8"
     b = rawresp.line("Q1", 0, "k", {}, b"\xff\xfe\x00", cap=5)
     assert b["encoding"] == "base64" and base64.b64decode(b["body"]) == b"\xff\xfe\x00" and not b["truncated"]
+    c = rawresp.line("Q1", 0, "k", {}, b"ab\xffcd", cap=3)   # 0xff starts no character: kept, not trimmed
+    assert c["encoding"] == "base64" and base64.b64decode(c["body"]) == b"ab\xff" and c["kept"] == 3
+    assert c["truncated"] and c["bytes"] == 5
     assert rawresp.line("Q1", 0, "k", {}, None) is None        # the backend was not asked for the body
 
 
@@ -76,9 +82,17 @@ def test_records_append_and_load_with_a_preview_and_survive_a_cut_file(tmp_path)
 def val_run(tmp_path_factory):
     os.environ["OBENCH_BOOT"] = "200"
     runs = str(tmp_path_factory.mktemp("rawruns"))
-    assert cli.main(["run", "--plan", QUICK, "--tier", "XS", "--round-index", "1", "--only",
-                     "TC-SER-01,TC-VAL-01", "--env", "fake", "--runs", runs, "--run-id", "rw1"]) == 0
+    plan = tmp_path_factory.mktemp("rawplan") / "quick-variants.yaml"     # TC-VAL-01 also on qlogs_tpl, as headline
+    plan.write_text(yaml.safe_dump({"schema": "obench-plan/1", "extends": QUICK, "test_overrides": {
+        "TC-VAL-01": {"params": {"os_variants": ["qlogs_tpl"]}}}}))
+    assert cli.main(["run", "--plan", str(plan), "--tier", "XS", "--round-index", "1", "--only",
+                     "TC-SER-01,TC-VAL-01,TC-VAL-02", "--env", "fake", "--runs", runs, "--run-id", "rw1"]) == 0
     return os.path.join(runs, "rw1")
+
+
+def _recs(ad, name):
+    with gzip.open(os.path.join(ad, name), "rt", encoding="utf-8") as f:
+        return [json.loads(x) for x in f]
 
 
 def _ad(run, unit):
@@ -117,6 +131,102 @@ def test_report_links_one_raw_page_per_query_and_the_json_keeps_no_body(val_run,
                         for r in raws for x in r)
 
 
+def test_variant_bodies_are_kept_apart_and_shown_with_their_verdicts(val_run, tmp_path):
+    ad = _ad(val_run, "r1-TC-VAL-01-both")
+    val = json.load(open(os.path.join(ad, "validation.json")))
+    sqlv = [e for e in val["entries"] if e.get("sql_variant")]
+    keys = {(r["qid"], r["literal_key"]) for r in _recs(ad, rawresp.file_name(rawresp.SQL_SIDE))}
+    assert sqlv and keys == {(e["qid"], e["literal_key"]) for e in sqlv}
+    vents = val["variants"]["qlogs_tpl"]["entries"]
+    for side in rawresp.SIDES:
+        vr = _recs(ad, rawresp.file_name(side, "qlogs_tpl"))
+        assert vents and {(r["qid"], r["literal_key"]) for r in vr} == {(e["qid"], e["literal_key"]) for e in vents}
+        assert all(r["variant"] == "qlogs_tpl" for r in vr)
+    rounds = rev.load_run(val_run, catalog.load())
+    vs = rounds[0]["variant_sets"]
+    assert len(vs) == len(vents) and all(s["variant"] == "qlogs_tpl" and s["outcome"] for s in vs)
+    out = tmp_path / "rep"
+    build(val_run, str(out))
+    html = (out / "index.html").read_text()
+    s = vs[0]
+    a = rev.raw_anchor(s)
+    assert "qlogs_tpl" in a and 'href="%s#%s"' % (rev.raw_name(s["qid"]), a) in html and "On the qlogs_tpl index" in html
+    page = (out / rev.raw_name(s["qid"])).read_text()
+    assert 'id="%s"' % a in page and "on qlogs_tpl (not scored)" in page
+    sq = next(x for x in rounds[0]["sets"] if x.get("raw") and rawresp.SQL_SIDE in x["raw"])
+    assert "OS-OPT SQL variant (reported, not scored)" in (out / rev.raw_name(sq["qid"])).read_text()
+
+
+def test_a_binary_body_shows_only_its_size_hash_and_archive_file(tmp_path):
+    body = b"\xff\xfe error at ip-10-1-2-3.us-west-2.compute.internal for account 123456789012\n"
+    ad = tmp_path / "rx" / "r1-TC-VAL-01-both" / "a1"
+    ad.mkdir(parents=True)
+    rec = rawresp.line("Q1", 0, "k", {"status": "error", "http_status": 500}, body)
+    assert rec["encoding"] == "base64"
+    rawresp.append(str(ad / rawresp.file_name("os")), rec)
+    r = rev._raw_of({"os": rawresp.load(str(ad), "os", preview=rev.RAW_PREVIEW)}, ("Q1", "k"), "r1-TC-VAL-01-both/a1")
+    assert r["os"]["body"] is None
+    s = {"test": "TC-VAL-01", "round": 1, "run": "rx", "qid": "Q1", "literal_set": 0, "literals": {},
+         "outcome": "error", "raw": r}
+    assert rev.write_raw(str(tmp_path / "rep"), [{"run": "rx", "round": 1, "sets": [s]}]) == ["raw-Q1.html"]
+    page = (tmp_path / "rep" / "raw-Q1.html").read_text()
+    assert "123456789012" not in page and "compute.internal" not in page and rec["body"][:16] not in page
+    assert hashlib.sha256(body).hexdigest() in page and "%d bytes" % len(body) in page and "not UTF-8" in page
+    assert "r1-TC-VAL-01-both/a1/raw-os.jsonl.gz" in page and "<pre>" not in page
+
+
+def _set(i, body, chars=None):
+    return {"test": "TC-VAL-02", "round": 1, "run": "rx", "qid": "Q1", "literal_set": i, "literals": {},
+            "outcome": "match", "raw": {"os": {"status": "ok", "http_status": 200, "bytes": len(body.encode()),
+                                               "sha256": "0" * 64, "kept": len(body.encode()), "truncated": False,
+                                               "encoding": "utf-8", "body": body, "preview_cut": False,
+                                               "file": "a1/raw-os.jsonl.gz"}}}
+
+
+def test_the_page_budget_is_in_utf8_bytes(tmp_path):
+    one = [_set(0, "\u20ac" * 300)]                  # 300 characters, 900 bytes
+    full, small = rev.raw_page("Q1", one, rev.RAW_PREVIEW), rev.raw_page("Q1", one, rev.RAW_LEVELS[-1])
+    budget = len(small.encode())
+    assert len(full) <= budget < len(full.encode())   # fits in characters, not in bytes
+    assert rev.write_raw(str(tmp_path), [{"run": "rx", "round": 1, "sets": one}], budget=budget) == ["raw-Q1.html"]
+    page = (tmp_path / "raw-Q1.html").read_text()
+    assert len(page.encode()) <= budget and "\u20ac" * 256 in page and "\u20ac" * 257 not in page
+
+
+def test_a_page_that_does_not_fit_at_the_floor_is_split(tmp_path, monkeypatch):
+    monkeypatch.setattr(rev, "RAW_NAV_RESERVE", 512)
+    sets = [_set(i, "\u20ac" * 300) for i in range(6)]
+    w = len(rev._raw_doc("Q1", [], rev.RAW_LEVELS[-1]).encode())
+    sec = len(rev._raw_section(sets[0], rev.RAW_LEVELS[-1]).encode())
+    budget = w + 512 + int(2.5 * sec)                # two sets per page
+    rounds = [{"run": "rx", "round": 1, "sets": sets}]
+    where = rev.raw_plan(rounds, budget=budget)
+    names = rev.write_raw(str(tmp_path), rounds, budget=budget)
+    assert names == ["raw-Q1.html", "raw-Q1-part2.html", "raw-Q1-part3.html"]
+    for n in names:
+        page = (tmp_path / n).read_text()
+        assert len(page.encode()) <= budget and "split over 3 pages" in page
+        assert all('href="%s"' % m in page for m in names if m != n)
+    for s in sets:
+        a = rev.raw_anchor(s)
+        assert where[a] == s["raw_page"] and 'id="%s"' % a in (tmp_path / s["raw_page"]).read_text()
+        assert 'href="%s#%s"' % (s["raw_page"], a) in rev.raw_link(s)
+    # a round report copied beside a campaign report: its links follow the campaign's pages
+    (tmp_path / "round-rx.html").write_text('<a href="raw-Q1.html#%s">x</a>' % rev.raw_anchor(sets[5]))
+    rev.relink_raw_files(str(tmp_path), where)
+    assert 'href="raw-Q1-part3.html#%s"' % rev.raw_anchor(sets[5]) in (tmp_path / "round-rx.html").read_text()
+
+
+def test_a_passing_tc_val_02_row_links_its_own_section(val_run):
+    cat = catalog.load()
+    rounds = rev.load_run(val_run, cat)
+    rev.raw_plan(rounds)
+    s = next(x for x in rounds[0]["sets"] if x["test"] == "TC-VAL-02" and x["outcome"] in ("match", "approx")
+             and x.get("raw"))
+    html = rev.query_html(s["qid"], cat.queries.get(s["qid"]), rounds, None)
+    assert 'href="%s#%s"' % (s["raw_page"], rev.raw_anchor(s)) in html and "raw responses</th>" in html
+
+
 def test_a_page_too_large_shows_less_of_each_body(val_run, tmp_path):
     rounds = rev.load_run(val_run, catalog.load())
     s = next(x for x in rounds[0]["sets"] if x.get("raw"))
@@ -137,7 +247,14 @@ def test_runs_before_d130_say_the_bodies_were_not_kept(val_run, tmp_path):
     rounds = rev.load_run(str(old), catalog.load())
     s = next(x for x in rounds[0]["sets"] if x["answers_saved"])
     assert s["raw"] is None and "not kept (runs before D-130" in rev.set_html(s, 5)
-    assert rev.write_raw(str(tmp_path / "rep"), rounds) == []
+    rep = tmp_path / "rep"
+    rep.mkdir()
+    (rep / "raw-Q1.html").write_text("an earlier attempt")       # a rebuild without bodies drops the old pages
+    (rep / "raw-Q1-part2.html").write_text("an earlier attempt")
+    assert rev.write_raw(str(rep), rounds) == [] and not [x for x in os.listdir(rep) if x.startswith("raw-")]
+    (rep / "raw-Q9.html").write_text("an earlier attempt")
+    build(str(old), str(rep))
+    assert not (rep / "raw-Q9.html").exists()
 
 
 def test_merged_report_raw_pages_are_published_and_relinked(tmp_path):
@@ -163,3 +280,44 @@ def test_merged_report_raw_pages_are_published_and_relinked(tmp_path):
     assert want in (rep / "merged-c1-v2--round-rx.html").read_text()
     assert "datarows" in (rep / "merged-c1-v2--raw-Q1.html").read_text()
     assert TS.REP.match("/reports/c1/merged-c1-v2--raw-Q1.html")
+    # the next build has no Q1 bodies and splits Q2: Q1's published page goes, Q2's parts link each other
+    (d / "raw-Q1.html").unlink()
+    (d / "raw-Q2.html").write_text('<a href="raw-Q2-part2.html">2</a><section id="a"></section>')
+    (d / "raw-Q2-part2.html").write_text('<a href="raw-Q2.html">1</a><section id="b"></section>')
+    assert p.publish_merged_reports(camp, {"stacks": {}}) == []
+    assert not (rep / "merged-c1-v2--raw-Q1.html").exists()
+    assert 'href="merged-c1-v2--raw-Q2-part2.html"' in (rep / "merged-c1-v2--raw-Q2.html").read_text()
+    assert 'href="merged-c1-v2--raw-Q2.html"' in (rep / "merged-c1-v2--raw-Q2-part2.html").read_text()
+
+
+class _S3:
+    def __init__(self, keys):
+        self.keys, self.lists = set(keys), 0
+
+    def get_paginator(self, name):
+        assert name == "list_objects_v2"
+        return self
+
+    def paginate(self, Bucket, Prefix):
+        self.lists += 1
+        return [{"Contents": [{"Key": k} for k in sorted(self.keys) if k.startswith(Prefix)]}]
+
+    def delete_objects(self, Bucket, Delete):
+        self.keys -= {o["Key"] for o in Delete["Objects"]}
+
+
+def test_published_raw_pages_the_report_no_longer_has_are_removed_from_the_bucket(tmp_path):
+    from obench.mc import publish as P
+    h = tmp_path / "home"
+    (h / "state").mkdir(parents=True)
+    b = tmp_path / "b.yaml"
+    b.write_text(yaml.safe_dump({"home": str(h), "accounts": {}}))
+    p = P.Publisher(str(b), None, str(tmp_path / "out"))
+    s3 = _S3({"pfx/reports/merged-c1-v2--raw-Q1.html", "pfx/reports/merged-c1-v2--raw-Q2.html",
+              "pfx/reports/merged-c1-v2-h30--raw-Q1.html", "pfx/reports/merged-c1-v2.html"})
+    p.bucket, p.prefix, p.home_s3 = "bkt", "pfx/", lambda: s3
+    keep = {"reports/merged-c1-v2--raw-Q2.html"}
+    assert p.prune_raw("reports/merged-c1-v2--raw-", keep) == ["reports/merged-c1-v2--raw-Q1.html"]
+    assert s3.keys == {"pfx/reports/merged-c1-v2--raw-Q2.html", "pfx/reports/merged-c1-v2-h30--raw-Q1.html",
+                       "pfx/reports/merged-c1-v2.html"}
+    assert p.prune_raw("reports/merged-c1-v2--raw-", keep) == [] and s3.lists == 1   # unchanged set: no listing
