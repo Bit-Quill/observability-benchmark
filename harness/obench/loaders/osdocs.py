@@ -1,21 +1,35 @@
 # SPDX-License-Identifier: Apache-2.0
 """Canonical Parquet rows -> OpenSearch documents for each index layout.
 
-  logs   obench-logs   (canonical column names, underscore fields, date_nanos timestamps)
-  spans  obench-spans  (same rules; span events as nested objects)
-  qlogs  obench-qlogs  (suite Q layout: `@timestamp` in milliseconds, dotted resource/attribute names, `row_id`)
+  logs   the target logs index (schemas/opensearch/obench-logs-index.json): dotted field names, one typed field per
+         attribute key (`resource.attributes.<key>`, `attributes.<key>`), `@timestamp` in nanoseconds. The generator's
+         own fields go where the mapping has them: logtype, http_status, session id and user id ->
+         attributes.logtype / attributes.http_status / attributes.session.id / attributes.user.id, each only when
+         not empty (as in the ClickHouse maps). `observedTime` and `time` are mapped but not written.
+  spans  the target spans index (schemas/opensearch/obench-spans-index.json): the span fields, `end_timestamp` =
+         start + duration, `service_version` from the resource attribute service.version, `session_id` (the
+         generator's, when not empty), `http_route` (when the row has one), the attribute maps as flat_object and
+         the span events as nested objects
   otel-logs, otel-spans  the AWS OpenTelemetry template layouts (template re-test, G-15)
-Columns missing from the canonical files (older generator versions) are written as empty strings, the same value the
-ClickHouse columns default to, so both engines hold the same values.
+
+The logs mapping is strict: an attribute key the mapping lacks, or a value that does not convert to the mapped type,
+is not written and is counted per key (`unmapped`); the load records the counts, so a key the mapping does not
+cover is reported instead of failing the document. No row id is written: the target mappings have none.
 """
 from __future__ import annotations
 
 import datetime as _dt
+import json
+from collections import Counter
+from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.compute as pc
 
-SUITE_Q_ATTRS = ("cluster_region", "logtype", "http_status")
+LOGS_INDEX = Path(__file__).resolve().parents[3] / "schemas" / "opensearch" / "obench-logs-index.json"
+# the generator's own log fields -> the attribute key they are written under (OpenSearch and ClickHouse alike)
+LOG_PLACED = (("logtype", "logtype"), ("http_status", "http_status"), ("session_id", "session.id"),
+              ("user_id", "user.id"))
 
 
 def iso_ns(col) -> list:
@@ -53,71 +67,107 @@ def _col(d, name, n, default=""):
     return v if v is not None else [default] * n
 
 
-def docs(batch: pa.RecordBatch, shape: str):
+_TYPES = {}
+
+
+def log_field_types() -> dict:
+    """{dotted field: mapping type} of the target logs index."""
+    if not _TYPES:
+        with open(LOGS_INDEX, encoding="utf-8") as f:
+            _TYPES.update({k: v["type"] for k, v in json.load(f)["mappings"]["properties"].items()})
+    return _TYPES
+
+
+def _typed(v, typ):
+    """A map value (always a string in the data) as the mapping's type; raises ValueError when it does not convert."""
+    if typ in ("keyword", "text"):
+        return v
+    if typ in ("long", "integer"):
+        return int(v)
+    if typ == "double":
+        return float(v)
+    if typ == "boolean":
+        if v in ("true", "false"):
+            return v == "true"
+        raise ValueError(v)
+    raise ValueError("type %s" % typ)
+
+
+def _put_attrs(doc: dict, prefix: str, m: dict, types: dict, unmapped: Counter) -> None:
+    for k, v in m.items():
+        f = prefix + k
+        t = types.get(f)
+        if t is None:
+            unmapped[f] += 1
+            continue
+        try:
+            doc[f] = _typed(v, t)
+        except (TypeError, ValueError):
+            unmapped[f + " (value not " + t + ")"] += 1
+
+
+def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None):
+    """Documents of one batch. `unmapped` (optional) counts the attribute keys and values the strict logs mapping
+    cannot take."""
     d = plain(batch)
     n = batch.num_rows
     names = set(batch.schema.names)
-    if shape in ("logs", "qlogs", "otel-logs"):
-        ts = iso_ms(batch.column("timestamp")) if shape == "qlogs" else iso_ns(batch.column("timestamp"))
-        ots = iso_ns(batch.column("observed_timestamp")) if shape != "qlogs" else None
-        extra = {k: _col(d, k, n) for k in SUITE_Q_ATTRS}
+    unmapped = Counter() if unmapped is None else unmapped
+    if shape == "logs":
+        types = log_field_types()
+        ts = iso_ns(batch.column("timestamp"))
+        placed = [(key, _col(d, col, n)) for col, key in LOG_PLACED]
         for i in range(n):
-            if shape == "qlogs":
-                yield {"row_id": d["row_id"][i], "@timestamp": ts[i], "severityText": d["severity_text"][i],
-                       "severityNumber": d["severity_number"][i], "body": d["body"][i],
-                       "resource.attributes.service.name": d["service_name"][i],
-                       "resource.attributes.k8s.namespace.name": d["k8s_namespace_name"][i],
-                       "resource.attributes.k8s.pod.name": d["k8s_pod_name"][i],
-                       "attributes.cluster.region": extra["cluster_region"][i],
-                       "attributes.logtype": extra["logtype"][i], "attributes.http_status": extra["http_status"][i]}
-                continue
+            doc = {"@timestamp": ts[i], "traceId": d["trace_id"][i], "spanId": d["span_id"][i],
+                   "flags": d["trace_flags"][i], "severity.text": d["severity_text"][i],
+                   "severity.number": d["severity_number"][i], "body": d["body"][i],
+                   "instrumentationScope.name": d["scope_name"][i],
+                   "instrumentationScope.version": d["scope_version"][i]}
+            _put_attrs(doc, "resource.attributes.", dict(d["resource_attributes"][i] or []), types, unmapped)
+            la = dict(d["log_attributes"][i] or [])
+            for key, vals in placed:
+                if vals[i]:
+                    la[key] = vals[i]
+            _put_attrs(doc, "attributes.", la, types, unmapped)
+            yield doc
+        return
+    if shape == "otel-logs":
+        ts = iso_ns(batch.column("timestamp"))
+        ots = iso_ns(batch.column("observed_timestamp"))
+        for i in range(n):
             ra, la = dict(d["resource_attributes"][i] or []), dict(d["log_attributes"][i] or [])
-            if shape == "logs":
-                yield {"row_id": d["row_id"][i], "timestamp": ts[i], "observed_timestamp": ots[i],
-                       "trace_id": d["trace_id"][i], "span_id": d["span_id"][i], "trace_flags": d["trace_flags"][i],
-                       "severity_text": d["severity_text"][i], "severity_number": d["severity_number"][i],
-                       "service_name": d["service_name"][i], "service_version": d["service_version"][i],
-                       "host_name": d["host_name"][i], "k8s_namespace_name": d["k8s_namespace_name"][i],
-                       "k8s_pod_name": d["k8s_pod_name"][i], "session_id": d["session_id"][i],
-                       "user_id": d["user_id"][i], "cluster_region": extra["cluster_region"][i],
-                       "logtype": extra["logtype"][i], "http_status": extra["http_status"][i],
-                       "body": d["body"][i], "scope_name": d["scope_name"][i],
-                       "scope_version": d["scope_version"][i], "resource_attributes": ra, "log_attributes": la}
-            else:
-                yield {"row_id": d["row_id"][i], "@timestamp": ts[i], "observed_timestamp": ots[i],
-                       "body": d["body"][i], "severity.text": d["severity_text"][i],
-                       "severity.number": d["severity_number"][i], "trace_id": d["trace_id"][i],
-                       "span_id": d["span_id"][i], "service.name": d["service_name"][i],
-                       "service.version": d["service_version"][i], "host.name": d["host_name"][i],
-                       "k8s.namespace.name": d["k8s_namespace_name"][i], "k8s.pod.name": d["k8s_pod_name"][i],
-                       "resource.attributes": ra, "attributes": la, "scope.name": d["scope_name"][i],
-                       "scope.version": d["scope_version"][i]}
+            yield {"row_id": d["row_id"][i], "@timestamp": ts[i], "observed_timestamp": ots[i],
+                   "body": d["body"][i], "severity.text": d["severity_text"][i],
+                   "severity.number": d["severity_number"][i], "trace_id": d["trace_id"][i],
+                   "span_id": d["span_id"][i], "service.name": d["service_name"][i],
+                   "service.version": d["service_version"][i], "host.name": d["host_name"][i],
+                   "k8s.namespace.name": d["k8s_namespace_name"][i], "k8s.pod.name": d["k8s_pod_name"][i],
+                   "resource.attributes": ra, "attributes": la, "scope.name": d["scope_name"][i],
+                   "scope.version": d["scope_version"][i]}
         return
     if shape not in ("spans", "otel-spans"):
         raise ValueError(f"unknown document shape {shape}")
-    ts = iso_ns(batch.column("timestamp"))
+    tcol = batch.column("timestamp")
+    ts = iso_ns(tcol)
     dur = d["duration_ns"]
-    end = None
-    if shape == "otel-spans":
-        tcol = batch.column("timestamp")
-        end = iso_ns(pc.cast(pc.add(pc.cast(tcol, pa.int64()), batch.column("duration_ns")), tcol.type))
+    end = iso_ns(pc.cast(pc.add(pc.cast(tcol, pa.int64()), batch.column("duration_ns")), tcol.type))
     has_events = "events" in names
     for i in range(n):
         ra, sa = dict(d["resource_attributes"][i] or []), dict(d["span_attributes"][i] or [])
         if shape == "spans":
-            doc = {"row_id": d["row_id"][i], "timestamp": ts[i], "trace_id": d["trace_id"][i],
+            doc = {"timestamp": ts[i], "end_timestamp": end[i], "duration_ns": dur[i], "trace_id": d["trace_id"][i],
                    "span_id": d["span_id"][i], "parent_span_id": d["parent_span_id"][i],
                    "trace_state": d["trace_state"][i], "span_name": d["span_name"][i],
                    "span_kind": d["span_kind"][i], "service_name": d["service_name"][i],
-                   "service_version": d["service_version"][i], "host_name": d["host_name"][i],
-                   "k8s_pod_name": d["k8s_pod_name"][i], "session_id": d["session_id"][i],
-                   "user_id": d["user_id"][i], "duration_ns": dur[i], "status_code": d["status_code"][i],
-                   "status_message": d["status_message"][i], "scope_name": d["scope_name"][i],
-                   "scope_version": d["scope_version"][i], "resource_attributes": ra, "span_attributes": sa}
-            if d["http_route"][i] is not None:
+                   "status_code": d["status_code"][i], "status_message": d["status_message"][i],
+                   "scope_name": d["scope_name"][i], "scope_version": d["scope_version"][i],
+                   "resource_attributes": ra, "span_attributes": sa}
+            if ra.get("service.version"):
+                doc["service_version"] = ra["service.version"]
+            if d["session_id"][i]:
+                doc["session_id"] = d["session_id"][i]
+            if d["http_route"][i]:
                 doc["http_route"] = d["http_route"][i]
-            if d["http_status_code"][i] is not None:
-                doc["http_status_code"] = d["http_status_code"][i]
         else:
             doc = {"row_id": d["row_id"][i], "trace_id": d["trace_id"][i], "span_id": d["span_id"][i],
                    "parent_span_id": d["parent_span_id"][i], "trace_state": d["trace_state"][i],

@@ -10,7 +10,7 @@
 - the `changed` rows of `system.settings`, `system.merge_tree_settings` and `system.server_settings`, with their
   tier where the table has one.
 It then checks that every node has the same DDL, columns and indexes for each table, counts the distinct pod names
-of every Distributed table that has a `K8sPodName` column (D-125 (3), the loaded data rather than the generator's
+of every Distributed table that has a materialized pod column (D-125 (3), the loaded data rather than the generator's
 pool), and reads the Arrow schema of every canonical Parquet file of the dataset (column, type, nullable; footers
 only).
 
@@ -40,6 +40,8 @@ _NOT_SYS = "database NOT IN (%s)" % ", ".join("'%s'" % d for d in SYSTEM_DBS)
 OPTIONAL = {"settings": ("tier",), "merge_tree_settings": ("tier",), "server_settings": ("tier",),
             "data_skipping_indices": ("type_full",)}
 
+
+POD_COLUMNS = ("__otel_materialized_k8s.pod.name", "__hdx_materialized_k8s.pod.name")
 
 def _q(table, cols, where="", order=""):
     return "SELECT %s FROM system.%s%s%s" % (", ".join(cols), table, " WHERE " + where if where else "",
@@ -222,11 +224,14 @@ def dataset_parquet(env: dict, tier: str | None = None) -> dict:
 # ------------------------------------------------------------------ live capture
 
 def pod_counts(h, tables: dict) -> dict:
-    """Distinct K8sPodName per Distributed table that has the column (the data as loaded, over every shard)."""
+    """Distinct pod names per Distributed table that has a materialized pod column (the exporter's
+    `__otel_materialized_k8s.pod.name`, ClickStack's `__hdx_materialized_k8s.pod.name`): the data as loaded, over
+    every shard."""
     out = {}
     for k, t in sorted(tables.items()):
-        if t.get("engine") == "Distributed" and any(c["name"] == "K8sPodName" for c in t.get("columns") or []):
-            r = h.query("SELECT uniqExact(K8sPodName) FROM `%s`.`%s`" % (t["database"], t["table"]),
+        pc = next((c["name"] for c in t.get("columns") or [] if c["name"] in POD_COLUMNS), None)
+        if t.get("engine") == "Distributed" and pc:
+            r = h.query("SELECT uniqExact(`%s`) FROM `%s`.`%s`" % (pc, t["database"], t["table"]),
                         timeout_s=900)
             out[k] = _int(r["rows"][0][0])
     return out

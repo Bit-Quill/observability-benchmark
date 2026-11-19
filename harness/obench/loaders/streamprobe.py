@@ -20,7 +20,7 @@ from ..env import load_env, names
 def scratch(env: dict) -> dict:
     nm = names(env)
     e = dict(env)
-    e["targets"] = {"os_logs": nm["os_logs"] + "-sp", "os_spans": nm["os_spans"], "os_qlogs": nm["os_qlogs"],
+    e["targets"] = {"os_logs": nm["os_logs"] + "-sp", "os_spans": nm["os_spans"],
                     "clickhouse_database": nm["ch_database"] + "_sp"}
     return e
 

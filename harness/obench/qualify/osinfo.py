@@ -105,7 +105,7 @@ def main(argv=None) -> int:
     else:
         from ..env import names
         n = names(env)
-        ix = [n[k] for k in ("os_logs", "os_spans", "os_qlogs", "os_qlogs_tpl") if n.get(k)]
+        ix = [n[k] for k in ("os_logs", "os_spans") if n.get(k)]
     capture(env, ix, a.out, a.note)
     return 0
 

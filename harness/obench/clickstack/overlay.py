@@ -1,21 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The ClickStack text sets (D-124): queries/catalog/clickstack.yaml holds, for every catalog query with a ClickHouse
-text, two texts on the ClickStack tables, each change with its reason:
+"""The ClickStack texts: queries/catalog/clickstack.yaml holds, for every catalog query with a ClickHouse text, the
+same query on the ClickStack tables, written the way ClickStack's own UI (HyperDX) renders it, each change with its
+reason. The catalog loader reads them as the `cs` texts of its queries (system cs, obench.chschema).
 
-  cs_mat  what ClickStack's own UI sends: HyperDX replaces a map lookup by the MATERIALIZED column whose expression it
-          is (common-utils renderChartConfig.ts `fastifySQL`, applied to select, group-by and where expressions, with
-          the lookup table of metadata.ts `getMaterializedColumnsLookupTable`), so the pod and namespace of a log row
-          are read from `__hdx_materialized_k8s.pod.name` / `__hdx_materialized_k8s.namespace.name`; every other
-          attribute is a map lookup (the traces table has no k8s materialized column);
-  cs_map  map lookups only (ResourceAttributes['k8s.pod.name'], ...): no value extracted at load time is read.
+The rules, from HyperDX's query renderer at the pinned commit (common-utils renderChartConfig.ts and queryParser.ts):
+  materialized  a map lookup that a MATERIALIZED column of the table computes is read from that column
+                (renderChartConfig.ts `fastifySQL` with metadata.ts `getMaterializedColumnsLookupTable`): the pod and
+                namespace of a log row from `__hdx_materialized_k8s.pod.name` / `.namespace.name` (the exporter texts
+                read the exporter's `__otel_materialized_*` columns of the same expressions), the log session id
+                from `__hdx_materialized_session.id`; the traces table has no k8s materialized column
+  kv items      a string equality on a map key, Map['k'] = 'v', becomes has(<Map>Items, concat('k', '=', 'v')) when
+                the table has the items column with a text(tokenizer = 'array') index, as both ClickStack tables have
+                for every attribute map (queryParser.ts SQLSerializer.eq, the 'KV items index optimization'); an
+                empty value also matches an absent key, as Map['k'] = '' does: (has(...) OR NOT mapContains(Map, 'k'))
+  tables        otel_spans / otel_spans_local -> otel_traces / otel_traces_local
+Everything else is unchanged: other operators (ranges, LIKE, numeric comparisons, inequality) and map lookups in
+select and group-by lists stay map lookups, full-text predicates on lower(Body) stay (ClickStack has the same
+idx_lower_body), ServiceName stays a column.
 
-Both: otel_spans / otel_spans_local -> otel_traces / otel_traces_local; ServiceName stays a column (it is one in the
-OTel exporter schema too); full-text predicates on lower(Body) are unchanged (ClickStack has the same idx_lower_body);
-row_id and observed_timestamp outputs are dropped (ClickStack has neither column).
-
-The file is generated from the catalog by `python tools/clickstack_overlay.py` (`--check` in the tests), so a catalog
-text change shows up as a stale overlay instead of a silently different query. This module reads it into Query
-objects per layout: `layouts(cat)` -> {"obench": {qid: Query}, "cs_mat": {...}, "cs_map": {...}}.
+The file is generated from the catalog by `python tools/clickstack_overlay.py` (`--check` reports a stale file), so a
+catalog text change shows up as a stale overlay instead of a silently different query.
 """
 from __future__ import annotations
 
@@ -29,195 +33,135 @@ from ..catalog import DEFAULT_DIR
 
 PATH = os.path.join(DEFAULT_DIR, "clickstack.yaml")
 SCHEMA = "obench-catalog-overlay/1"
-LAYOUTS = ("cs_mat", "cs_map")
-ALL_LAYOUTS = ("obench",) + LAYOUTS
-DROPPED_OUTPUTS = ("row_id", "observed_timestamp")
-MAT = {"K8sPodName": "`__hdx_materialized_k8s.pod.name`",
-       "K8sNamespaceName": "`__hdx_materialized_k8s.namespace.name`"}
-# obench column -> (ClickStack map lookup, reason); `{attrs}` = LogAttributes on logs, SpanAttributes on spans
-MAP = {
-    "K8sPodName": ("ResourceAttributes['k8s.pod.name']", "ClickStack has no pod column; the value is the resource "
-                   "attribute k8s.pod.name (equal to the obench column on every row)"),
-    "K8sNamespaceName": ("ResourceAttributes['k8s.namespace.name']", "ClickStack has no namespace column; the value is "
-                         "the resource attribute k8s.namespace.name (equal on every row)"),
-    "ServiceVersion": ("ResourceAttributes['service.version']", "ClickStack has no service version column; the value "
-                       "is the resource attribute service.version (equal on every row)"),
-    "HostName": ("ResourceAttributes['host.name']", "ClickStack has no host column; the value is the resource "
-                 "attribute host.name (equal on every row)"),
-    "ClusterRegion": ("ResourceAttributes['cloud.region']", "ClickStack has no region column; the value is the resource "
-                      "attribute cloud.region (equal on every row)"),
-    "SessionId": ("{attrs}['obench.session_id']", "the generator's session id, placed in the attribute map under its "
-                  "own key (the captured span maps hold other session.id values)"),
-    "UserId": ("{attrs}['obench.user_id']", "the generator's user id, placed under its own key"),
-    "LogType": ("LogAttributes['logtype']", "suite Q's log attribute, placed under the name the suite Q mapping uses"),
-    "HttpStatus": ("LogAttributes['http_status']", "suite Q's log attribute, placed under the name the suite Q mapping "
-                   "uses ('' where the row has none, as the obench column)"),
-    "HttpRoute": ("SpanAttributes['http.route']", "ClickStack has no route column; the copy put HttpRoute into the "
-                  "span attribute http.route where the map lacked it ('' where neither has one, as no route matches)"),
-}
 TABLES = [(r"\botel_spans_local\b", "otel_traces_local"), (r"\botel_spans\b", "otel_traces")]
 TABLE_REASON = "the ClickStack traces table is otel_traces (otel_traces_local on each node)"
-ROW_ID_REASON = ("row_id and observed_timestamp are not returned: ClickStack has neither column; the OS-OPT and "
-                 "obench answers are compared without them")
+MAT_REASON = ("ClickStack's UI reads its MATERIALIZED column %s, which ClickHouse fills from the same map key at "
+              "insert (the exporter text reads the exporter's materialized column of that expression)")
+SESSION_REASON = ("ClickStack's UI reads its MATERIALIZED column `__hdx_materialized_session.id` "
+                  "(= LogAttributes['session.id'], filled at insert) in place of the map lookup")
+KV_REASON = ("ClickStack's UI turns a string equality on a map key into a lookup in the key=value items column, "
+             "which has a text index (queryParser.ts, KV items index optimization)")
+KV_EMPTY_REASON = KV_REASON + "; an empty value also matches an absent key, as the map lookup does"
+ITEMS = {"ResourceAttributes": "ResourceAttributeItems", "ScopeAttributes": "ScopeAttributeItems",
+         "LogAttributes": "LogAttributeItems", "SpanAttributes": "SpanAttributeItems"}
+# which maps have an items column, per signal (the ClickStack logs and traces tables)
+ITEMS_OF = {"logs": ("ResourceAttributes", "ScopeAttributes", "LogAttributes"),
+            "spans": ("ResourceAttributes", "SpanAttributes")}
+KV_EQ = re.compile(r"(?<![\w.`])((?:[a-z]\.)?)(ResourceAttributes|ScopeAttributes|LogAttributes|SpanAttributes)"
+                   r"\['((?:[^'\\]|\\.)*)'\]\s*=\s*'((?:[^'\\]|\\.|'')*)'")
 
 
-def _attrs(data: str) -> str:
-    return "SpanAttributes" if data == "spans" else "LogAttributes"
-
-
-def column_expr(col: str, layout: str, data: str) -> str:
-    if layout == "cs_mat" and col in MAT and data in ("logs", "qlogs"):
-        return MAT[col]
-    return MAP[col][0].replace("{attrs}", _attrs(data))
-
-
-def rewrite(text: str, layout: str, data: str) -> tuple:
-    """(text, changes): a catalog CH text on the ClickStack tables. changes: [(from, to, reason)]."""
-    changes = []
-    for pat, rep in TABLES:
-        if re.search(pat, text):
-            text = re.sub(pat, rep, text)
-            changes.append((pat.strip("\\b"), rep, TABLE_REASON))
-    for col in MAP:
-        pat = r"(?<![\w.`])%s\b" % col
-        if re.search(pat, text):
-            e = column_expr(col, layout, data)
-            text = re.sub(pat, e.replace("\\", "\\\\"), text)
-            why = MAP[col][1]
-            if layout == "cs_mat" and col in MAT and data in ("logs", "qlogs"):
-                why = ("ClickStack's UI reads its MATERIALIZED column %s (= ResourceAttributes[...], filled at insert) "
-                       "in place of the map lookup" % MAT[col])
-            changes.append((col, e, why))
-    return text, changes
-
-
-def _macros(cat_macros: dict, layout: str) -> dict:
-    out = {}
-    for k, v in cat_macros.items():
-        v = re.sub(r"\s*RowId AS row_id,?", "", v)
-        v = re.sub(r"ObservedTimestamp AS observed_timestamp,\s*", "", v)
-        v = v.rstrip().rstrip(",")
-        data = "qlogs" if k == "q_all" else "logs"
-        out[k] = rewrite(v, layout, data)[0] if layout != "obench" else v
+def _segment_signal(text: str, data: str) -> list:
+    """[(signal, piece)]: a join text reads both tables; each piece of the text gets the signal of the table it is
+    closest after (FROM otel_logs ... / FROM otel_spans ...)."""
+    if data != "logs+spans":
+        return [("spans" if data == "spans" else "logs", text)]
+    out, last, sig = [], 0, "logs"
+    for m in re.finditer(r"\bFROM\s+(otel_logs|otel_spans|otel_traces)(?:_local)?\b", text):
+        out.append((sig, text[last:m.start()]))
+        sig = "logs" if m.group(1) == "otel_logs" else "spans"
+        last = m.start()
+    out.append((sig, text[last:]))
     return out
 
 
-# Q40: the obench text picks each pod's sample row by argMin(..., RowId); ClickStack has no row id, so the sample is
-# the smallest tuple (earliest Timestamp, then the other fields), one deterministic row of the pod in the window
-Q40 = """SELECT tupleElement(r, 1) AS `@timestamp`, tupleElement(r, 2) AS severityText, tupleElement(r, 3) AS severityNumber,
-       tupleElement(r, 4) AS body, tupleElement(r, 5) AS `resource.attributes.service.name`,
-       tupleElement(r, 6) AS `resource.attributes.k8s.namespace.name`, pod AS `resource.attributes.k8s.pod.name`,
-       tupleElement(r, 7) AS `attributes.cluster.region`, tupleElement(r, 8) AS `attributes.logtype`,
-       tupleElement(r, 9) AS `attributes.http_status`, pod_total
-FROM (SELECT {pod} AS pod, count() AS pod_total,
-             min((Timestamp, SeverityText, SeverityNumber, Body, ServiceName, {ns}, {region},
-                  {logtype}, {http_status})) AS r
-      FROM otel_logs WHERE ${{t_ch}} GROUP BY pod HAVING pod_total > 1000)
-ORDER BY pod_total DESC LIMIT 10
-"""
-Q40_REASON = ("the sample row of each pod is the smallest (Timestamp, ...) tuple instead of the row with the smallest "
-              "RowId (ClickStack has no row id): still one deterministic row of that pod in the window; the rule "
-              "compares (pod, pod_total) and checks that each sample row lies in the window, as for the obench text")
+def kv_items(text: str, data: str, changes: list) -> str:
+    out = []
+    for sig, piece in _segment_signal(text, data):
+        def rep(m, sig=sig):
+            pre, mp, key, val = m.groups()
+            if mp not in ITEMS_OF[sig]:
+                return m.group(0)
+            has = "has(%s%s, concat('%s', '=', '%s'))" % (pre, ITEMS[mp], key, val)
+            if val == "":
+                new = "(%s OR NOT mapContains(%s%s, '%s'))" % (has, pre, mp, key)
+                changes.append((m.group(0), new, KV_EMPTY_REASON))
+            else:
+                new = has
+                changes.append((m.group(0), new, KV_REASON))
+            return new
+        out.append(KV_EQ.sub(rep, piece))
+    return "".join(out)
+
+
+def rewrite(text: str, data: str) -> tuple:
+    """(text, changes): an exporter CH text on the ClickStack tables, in ClickStack's UI form. changes:
+    [(from, to, reason)]."""
+    changes = []
+    for m in sorted(set(re.findall(r"`__otel_materialized_[^`]+`", text))):
+        new = m.replace("__otel_materialized_", "__hdx_materialized_")
+        text = text.replace(m, new)
+        changes.append((m, new, MAT_REASON % new))
+    if data in ("logs", "logs+spans"):
+        pat = r"(?<![\w.`])((?:[a-z]\.)?)LogAttributes\['session\.id'\]"
+        if re.search(pat, text):
+            text = re.sub(pat, lambda m: m.group(1) + "`__hdx_materialized_session.id`", text)
+            changes.append(("LogAttributes['session.id']", "`__hdx_materialized_session.id`", SESSION_REASON))
+    text = kv_items(text, data, changes)
+    for pat, rep in TABLES:
+        if re.search(pat, text):
+            text = re.sub(pat, rep, text)
+            changes.append((pat.replace("\\b", ""), rep, TABLE_REASON))
+    return text, changes
+
+
+def _dedup(changes: list) -> list:
+    seen, out = set(), []
+    for c in changes:
+        if c not in seen:
+            seen.add(c)
+            out.append(c)
+    return out
+
+
+def expand_macros(text: str, macros: dict) -> str:
+    for _ in range(5):
+        new = re.sub(r"\$\{([A-Za-z_]\w*)\}", lambda m: macros.get(m.group(1), m.group(0)), text)
+        if new == text:
+            break
+        text = new
+    return text
 
 
 def generate(cat) -> dict:
-    """The overlay document for a catalog (written by tools/clickstack_overlay.py)."""
-    first = next(iter(cat.queries.values()))
+    """The overlay document for a catalog (written by tools/clickstack_overlay.py). Each text carries the catalog's
+    macros already expanded (the ClickStack form of a macro depends on where it is used)."""
     entries = []
     for qid, q in cat.queries.items():
         if q.extra or q.text("ch", "chsql") is None:
             continue
-        src = q.text("ch", "chsql")
-        ent = {"id": qid, "data": q.data}
-        for lay in LAYOUTS:
-            if qid == "Q40":
-                f = {c: column_expr(c, lay, "qlogs") for c in ("K8sPodName", "K8sNamespaceName", "ClusterRegion",
-                                                                 "LogType", "HttpStatus")}
-                txt = Q40.format(pod=f["K8sPodName"], ns=f["K8sNamespaceName"], region=f["ClusterRegion"],
-                                 logtype=f["LogType"], http_status=f["HttpStatus"])
-                ch = [("argMin(..., RowId) AS r", "min((...)) AS r", Q40_REASON), ("RowId AS row_id", "-", ROW_ID_REASON)]
-                ch += [(c, f[c], MAP[c][1] if not (lay == "cs_mat" and c in MAT) else
-                        "ClickStack's UI reads its MATERIALIZED column %s in place of the map lookup" % MAT[c])
-                       for c in f]
-            else:
-                txt, ch = rewrite(src, lay, q.data)
-                if re.search(r"\$\{(l_all|q_all)\}", src):
-                    ch.append(("${l_all} / ${q_all}", "the same macro on the ClickStack columns", ROW_ID_REASON))
-            ent[lay] = txt
-            ent[lay + "_changes"] = [{"from": a, "to": b, "reason": c} for a, b, c in ch]
+        src = expand_macros(q.text("ch", "chsql"), q.macros).strip() + "\n"
+        txt, ch = rewrite(src, q.data)
+        ent = {"id": qid, "data": q.data, "cs": txt, "cs_changes": [{"from": a, "to": b, "reason": c}
+                                                                     for a, b, c in _dedup(ch)]}
         eq = equivalence_override(q)
         if eq:
-            ent["equivalence"] = eq["equivalence"]
-            ent["equivalence_reason"] = eq["reason"]
-        if not ent["cs_mat_changes"] and not ent["cs_map_changes"]:
+            ent["cs_equivalence"] = eq["equivalence"]
+            ent["cs_equivalence_reason"] = eq["reason"]
+        if not ent["cs_changes"]:
             ent["note"] = "unchanged: the text reads only columns the ClickStack table has under the same name"
         entries.append(ent)
-    return {"schema": SCHEMA, "overlay": "clickstack", "decision": "D-124",
+    return {"schema": SCHEMA, "overlay": "clickstack",
             "generated_by": "tools/clickstack_overlay.py from the catalog (do not edit by hand)",
-            "layouts": {"cs_mat": "map lookups, with ClickStack's MATERIALIZED column where its UI uses one (pod, "
-                                  "namespace of a log row)",
-                        "cs_map": "map lookups only: no value extracted at load time is read"},
-            "macros": {lay: _macros(first.macros, lay) for lay in LAYOUTS},
+            "system": "cs: ClickHouse on the ClickStack tables, in the form ClickStack's UI renders",
             "texts": entries}
 
 
 def equivalence_override(q) -> dict | None:
+    """The fields of a query's answer rule that read a table: a join's right-side count, on the ClickStack tables."""
     eq = copy.deepcopy(q.equivalence or {})
-    why = []
-    if eq.get("columns") and "row_id" in eq["columns"]:
-        eq["columns"] = [c for c in eq["columns"] if c not in DROPPED_OUTPUTS]
-        why.append("`columns` without row_id (ClickStack has no row id)")
     if eq.get("join_right_count"):
-        t, _ = rewrite(eq["join_right_count"], "cs_map", "spans")
+        t, _ = rewrite(eq["join_right_count"], "spans")
         if t != eq["join_right_count"]:
-            eq["join_right_count"] = t
-            why.append("the join's right-side count reads the ClickStack traces table")
-    return {"equivalence": eq, "reason": "; ".join(why)} if why else None
+            return {"equivalence": {"join_right_count": t},
+                    "reason": "the join's right-side count reads the ClickStack traces table"}
+    return None
 
 
 # ------------------------------------------------------------------ reading
 def load_doc(path: str | None = None) -> dict:
     with open(path or PATH, encoding="utf-8") as f:
         doc = yaml.safe_load(f)
-    if (doc or {}).get("schema") != SCHEMA:
-        raise ValueError("%s: schema must be %s" % (path or PATH, SCHEMA))
+    if (doc or {}).get("schema") != SCHEMA or doc.get("overlay") != "clickstack":
+        raise ValueError("%s: not the ClickStack overlay (schema %s)" % (path or PATH, SCHEMA))
     return doc
-
-
-def layouts(cat, path: str | None = None) -> dict:
-    """{layout: {qid: Query}}: "obench" = the catalog's own queries; cs_mat / cs_map = copies with the overlay's CH
-    text, macros and equivalence (OS texts unchanged)."""
-    doc = load_doc(path)
-    out = {"obench": {q: v for q, v in cat.queries.items() if not v.extra}}
-    for lay in LAYOUTS:
-        m = {}
-        for ent in doc["texts"]:
-            base = cat.queries.get(ent["id"])
-            if base is None:
-                raise KeyError("overlay names %s, which the catalog does not have" % ent["id"])
-            q = copy.copy(base)
-            q.texts = dict(base.texts)
-            q.texts[("ch", "chsql")] = ent[lay]
-            q.macros = dict(base.macros, **(doc.get("macros") or {}).get(lay, {}))
-            if ent.get("equivalence"):
-                q.equivalence = dict(ent["equivalence"])
-            q.meta = dict(base.meta, clickstack_layout=lay, clickstack_changes=ent.get(lay + "_changes") or [])
-            m[ent["id"]] = q
-        out[lay] = m
-    return out
-
-
-class LayoutCatalog:
-    """A catalog view whose get() returns one layout's queries (for the serial pass, G-19 and the answer check);
-    everything else is the catalog's."""
-
-    def __init__(self, cat, queries: dict):
-        self._cat, self._q = cat, queries
-
-    def get(self, qid):
-        if qid in self._q:
-            return self._q[qid]
-        return self._cat.get(qid)
-
-    def __getattr__(self, k):
-        return getattr(self._cat, k)

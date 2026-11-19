@@ -78,7 +78,7 @@ def _scratch_env(env, level):
     nm = names(env)
     e = dict(env)
     tg = dict(env.get("targets") or {})
-    tg.update(os_logs="%s-tp%d" % (nm["os_logs"], level), os_spans=nm["os_spans"], os_qlogs=nm["os_qlogs"],
+    tg.update(os_logs="%s-tp%d" % (nm["os_logs"], level), os_spans=nm["os_spans"],
               clickhouse_database="%s_tp%d" % (nm["ch_database"], level))
     e["targets"] = tg
     e["stream_load_settings"] = True        # its stream writes the TC-ING-01 request forms (loaders.stream)

@@ -12,7 +12,7 @@ Manifest `<prefix>/manifest.json` (dataset-manifest shaped, so `campaign.dscopy`
 raw_sha256 (concatenated raw bodies), bodies: [[offset, comp_len, raw_len, docs], ...]}], `parquet_manifest_sha256`,
 `bulk_mb`, `code` (SHA-256 of osdocs.py and this file).
 
-    python -m obench.loaders.prebuilt build --env ENV --tier M --targets logs,spans,qlogs --part K/N --out DIR
+    python -m obench.loaders.prebuilt build --env ENV --tier M --targets logs,spans --part K/N --out DIR
                                            [--procs 30] [--bulk-mb 10] [--s3 s3://bucket/prefix/]
     python -m obench.loaders.prebuilt merge --parts DIR_OR_S3_PREFIX ... --out manifest.json
 """
@@ -30,7 +30,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 ACTION = b'{"index":{}}\n'
-SIGNAL = {"logs": "logs", "qlogs": "logs", "qlogs_tpl": "logs", "spans": "spans"}
+SIGNAL = {"logs": "logs", "spans": "spans"}
 LEVEL = 3
 
 
@@ -54,7 +54,7 @@ def build_one(job) -> dict:
     """job = (target, parquet path, out path, bulk_bytes) -> file entry (bodies index, hashes)."""
     from .osdocs import docs
     target, src, out, limit = job
-    shape = "qlogs" if target in ("qlogs", "qlogs_tpl") else SIGNAL[target]
+    shape = SIGNAL[target]
     t0 = time.time()
     raw_h = hashlib.sha256()
     bodies, off, ndocs, nraw = [], 0, 0, 0
@@ -219,7 +219,7 @@ def main(argv=None) -> int:
     b = sub.add_parser("build")
     b.add_argument("--env", required=True)
     b.add_argument("--tier", default="M")
-    b.add_argument("--targets", default="logs,spans,qlogs")
+    b.add_argument("--targets", default="logs,spans")
     b.add_argument("--part", default="0/1")
     b.add_argument("--out", required=True)
     b.add_argument("--procs", type=int, default=30)

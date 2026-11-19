@@ -165,7 +165,7 @@ class Pools:
 class RenderContext:
     params: dict                      # params.yaml
     pools: Pools
-    targets: dict                     # os_logs, os_spans, os_qlogs, clickhouse_database
+    targets: dict                     # os_logs, os_spans, clickhouse_database, clickstack_database
     os_size_limit: int = 10000
     ranks: dict = field(default_factory=dict)   # D-94: query id -> rank (catalog ids sorted, then plan extras)
 
@@ -323,7 +323,7 @@ def render(q, system: str, lang: str, lit: dict) -> str:
 
 def literal_key(lit: dict) -> str:
     """Stable short id of a literal set (for requests.parquet and the report)."""
-    keys = sorted(k for k in lit if not k.startswith("os_") and k != "clickhouse_database")
+    keys = sorted(k for k in lit if not k.startswith("os_") and k not in ("clickhouse_database", "clickstack_database"))
     return hashlib.sha256(json.dumps({k: lit[k] for k in keys}, sort_keys=True).encode()).hexdigest()[:12]
 
 

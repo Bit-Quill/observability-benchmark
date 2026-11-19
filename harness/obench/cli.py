@@ -126,7 +126,6 @@ def main(argv=None) -> int:
         cp.add_argument("--post", nargs="*", default=[], help="the rounds' throughput post-plan runs (D-80)")
         cp.add_argument("--val", nargs="*", default=[], help="the rounds' answer-check runs (TC-VAL-02)")
         cp.add_argument("--secondary", nargs="*", default=[], help="the rounds' secondary M-MIX runs (D-84)")
-        cp.add_argument("--addendum", nargs="*", default=[], help="the rounds' ClickStack addendum runs (D-124)")
         cp.add_argument("--deviation", default=None, help="a deviation from the plan, shown first in the report")
         cp.add_argument("--name", default="campaign")
         cp.add_argument("--rerender-rounds", action="store_true",
@@ -145,7 +144,7 @@ def main(argv=None) -> int:
         rc = {"pct": ca.repeat_cache_pct, "source": ca.repeat_cache_source} if ca.repeat_cache_pct is not None else None
         print(build_campaign(ca.campaign, ca.out, ca.rehearsal, ca.name, ca.post, ca.val, ca.secondary,
                              ca.deviation, ca.rerender_rounds, rc, repro_path=ca.repro,
-                             repro_post_path=ca.repro_post, addendum_paths=ca.addendum))
+                             repro_post_path=ca.repro_post))
         return 0
     if argv and argv[0] == "experiment":
         from .experiments import main as experiment_main
@@ -157,7 +156,7 @@ def main(argv=None) -> int:
     def filters(p):
         p.add_argument("--only")
         p.add_argument("--query")
-        p.add_argument("--system", choices=("os", "ch"))
+        p.add_argument("--system", choices=("os", "ch", "cs"))
         p.add_argument("--round", type=int)
         p.add_argument("--round-index", type=int, help="run round N alone on a fresh stack (with its qualification)")
         p.add_argument("--tier", help="dataset tier (XS, S, M, L), overriding the plan's tier")

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Qualification (TC-ENV-01..04) and compat gates (G-01, G-11, G-14, G-15, G-16, G-18, query texts parse)."""
+"""Qualification (TC-ENV-01..04) and compat gates (G-01, G-11, G-14, G-15, G-16, query texts parse)."""
 from __future__ import annotations
 
 import os
@@ -8,8 +8,8 @@ from .. import backends, render
 from ..rundir import write_json
 
 GATE_FILES = {"G-01": "g01.json", "G-11": "g11.json", "G-14": "g14.json", "G-15": "template-retest.json",
-              "G-16": "g16-cold.json", "G-18": "g18.json"}
-GATE_SYSTEMS = {"G-11": {"ch"}, "G-14": {"os"}, "G-15": {"os"}, "G-18": {"os"}}
+              "G-16": "g16-cold.json"}
+GATE_SYSTEMS = {"G-11": {"ch", "cs"}, "G-14": {"os"}, "G-15": {"os"}}
 BLOCKING_COMPAT = {"G-01", "G-11"}
 
 
@@ -27,7 +27,7 @@ def run_compat(ctx) -> dict:
         gates.append("G-16")
     out, blocked = {}, []
     for gate in gates:
-        if ctx.system not in GATE_SYSTEMS.get(gate, {"os", "ch"}):
+        if ctx.system not in GATE_SYSTEMS.get(gate, {"os", "ch", "cs"}):
             continue
         pre = (ctx.env.get("gates_passed") or {})
         if gate == "G-16" and "G-16" in pre:

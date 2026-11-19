@@ -4,8 +4,9 @@
     python -m obench.prepare --env /opt/obench/env.json --out ~/run/env.json --dest /opt/obench/data \
         --tier S=datasets/S/<seed> [--tier XS=datasets/XS/<seed>] [--archive]
 
-Fetches every listed dataset from the data bucket into DEST/<tier>/ (SHA-256 checked against its manifest), and
-writes a run env: the deployed env.json plus `datasets` (manifest, root, pools per tier), the SUT prices per hour
+Sets the pinned OS-OPT cluster settings (schemas/opensearch/cluster-settings.json; G-14 checks them before every
+OS-OPT unit), fetches every listed dataset from the data bucket into DEST/<tier>/ (SHA-256 checked against its
+manifest), and writes a run env: the deployed env.json plus `datasets` (manifest, root, pools per tier), the SUT prices per hour
 per system (from the topology's node prices), the result-size and join limits, and the archive command that copies
 the run directory to s3://<data bucket>/runs/<env run>/conductor/<run id>/ after every step.
 """
@@ -53,6 +54,11 @@ def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = Tru
     env["kind"] = "aws"
     env["deploy_run_id"] = env["run_id"]      # the conductor replaces run_id with its own run id per lane
     env.setdefault("datasets", {})
+    from .loaders.os_bulk import apply_cluster_settings
+    cs = apply_cluster_settings(env)
+    env["os_cluster_settings"] = cs
+    if not cs["ok"]:
+        raise RuntimeError("OS-OPT cluster settings not applied: %s" % json.dumps(cs, default=str)[:800])
     for tier, prefix in tiers.items():
         d = Path(dest) / tier
         r = fetch_dataset(env, prefix, str(d), workers=32)

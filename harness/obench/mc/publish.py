@@ -1677,9 +1677,10 @@ class Publisher:
             m = json.loads(s3.get_object(Bucket=env.get("data_bucket") or env["bucket"],
                                          Key=pfx.rstrip("/") + "/manifest.json")["Body"].read())
             r = m.get("rows") or {}
-            # OpenSearch loads logs twice (the logs and qlogs layouts) and spans; ClickHouse logs and spans
-            tot = {"os": 2 * int(r.get("logs", 0)) + int(r.get("spans", 0)),
-                   "ch": int(r.get("logs", 0)) + int(r.get("spans", 0))}
+            # every system loads the logs and the spans once (OS-OPT, and each ClickHouse schema)
+            tot = {"os": int(r.get("logs", 0)) + int(r.get("spans", 0)),
+                   "ch": int(r.get("logs", 0)) + int(r.get("spans", 0)),
+                   "cs": int(r.get("logs", 0)) + int(r.get("spans", 0))}
         self._totals[run] = tot
         return tot
 

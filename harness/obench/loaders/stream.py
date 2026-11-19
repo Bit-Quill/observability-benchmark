@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Steady-rate ingest and freshness markers (TC-MIX-01, TC-FRS-01).
 
+Not available on the target schemas: a stream writes the previous row layout (row ids above `row_id_base`, the
+obench column names) and finds its markers by row id, and the target tables and indices have neither. Stream()
+raises StreamUnavailable until the streams have a marker design without a row id.
+
 A stream replays rows of the load's own canonical log files at a fixed rate into the target, with new row ids above
 `row_id_base` (default 10^12, far above every generated id) so the identity check of the load can still separate
 them, and the current wall-clock time as timestamp (freshness is measured against it). Targets: logs only (the suite Q
@@ -192,8 +196,14 @@ def _child(env, system, files, rows_per_s, batch_s, first_id, stop_ev, stats_pat
         os._exit(0)
 
 
+class StreamUnavailable(RuntimeError):
+    """Stream ingest writes the previous row layout, which the target schemas do not have."""
+
+
 class Stream:
     def __init__(self, env: dict, system: str, source_files: list | None = None, batch_s: float = 1.0):
+        raise StreamUnavailable("stream ingest (TC-MIX-01, TC-FRS-01 and the tests under ingest) writes row ids and "
+                                "the previous column names; the target schemas have neither")
         self.env, self.system, self.batch_s = env, system, batch_s
         self.source_files = source_files or env.get("stream_source_files") or []
         self._stop = threading.Event()
