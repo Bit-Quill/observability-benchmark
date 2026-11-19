@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """TC-ING-02 (D-119, D-143): ClickHouse bulk load from JSON documents, cut as OS-OPT's `_bulk` bodies.
 
-Each OS-OPT `_bulk` body of a Parquet file (up to `bulk_mb` MB, built exactly as `prebuilt.build_one` cuts them)
+Each OS-OPT `_bulk` body of a Parquet file (up to `bulk_mb` MB, built exactly as `prebuilt.build_one` cuts them, from
+the documents of the run's index layout, D-164)
 becomes one insert of the same rows into a ClickHouse schema (`ch` or `cs`): the rows of the body as canonical
 JSON documents (the Parquet column names, one object per line), posted as the same `INSERT ... SELECT <placement>
 FROM input('<structure>') FORMAT JSONEachRow` statement the Parquet load sends with `FORMAT Parquet`
@@ -20,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections import Counter
 
 from .ch_insert import dist_ddl, insert_settings, insert_sql, local_ddl
 
@@ -68,16 +70,22 @@ def canonical_rows(batch) -> list:
     return out
 
 
-def iter_bodies(path: str, target: str, limit: int):
+def iter_bodies(path: str, target: str, limit: int, layout: str):
     """Yield (OS-OPT `_bulk` body bytes, JSONEachRow bytes of the same rows, rows) of one Parquet file, the bodies
-    cut as prebuilt.build_one cuts them (the same OS-OPT document bytes decide where a body ends)."""
+    cut as prebuilt.build_one cuts them (the same OS-OPT document bytes, in the run's index layout `layout`, decide
+    where a body ends, D-164). An attribute value the layout cannot take raises RuntimeError (D-142), as a bulk load
+    and the pre-built bodies do."""
     import pyarrow.parquet as pq
 
     from .osdocs import docs
     buf, nbytes, rows = [], 0, []
+    unmapped = Counter()
     for batch in pq.ParquetFile(path).iter_batches(batch_size=20000):
         canon = canonical_rows(batch)
-        for doc, c in zip(docs(batch, target), canon):
+        bdocs = list(docs(batch, target, unmapped, layout))
+        if unmapped:
+            raise RuntimeError("%s: unmapped attribute values %s" % (os.path.basename(path), dict(unmapped)))
+        for doc, c in zip(bdocs, canon):
             line = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
             if buf and nbytes + len(line) + len(ACTION) > limit:
                 yield b"".join(buf), _jsonl(rows), len(rows)
@@ -117,12 +125,16 @@ def drop_scratch(env: dict, db: str, h=None) -> None:
 def ndjson_file(job: dict) -> dict:
     """Load one source file's bodies, one insert per body, in body order (a spawned loader process).
 
-    job: env, target, file, database, system, host_offset, k, bulk_bytes, out, deadline. Each insert writes a record
+    job: env, target, file, database, system, host_offset, k, bulk_bytes, out, deadline, layout (the run's index
+    layout, which cuts the bodies; osmapping.run_layout of env when absent, which raises when the env names none).
+    Each insert writes a record
     to `inserts-<pid>.jsonl` (the ClickHouse record shape that multi.summarize reads). A failed insert ends the
     file's load with its error."""
     from ..backends.chhttp import ChHttp
     import pyarrow.parquet as pq
     env, t, f, db = job["env"], job["target"], job["file"], job["database"]
+    from ..osmapping import run_layout
+    lay = job.get("layout") or run_layout(env)
     system = job.get("system") or "ch"
     h = ChHttp(env)
     h.size_pool(1)
@@ -133,7 +145,7 @@ def ndjson_file(job: dict) -> dict:
     prog = open(os.path.join(job["out"], "inserts-%d.jsonl" % os.getpid()), "a", buffering=1)
     st = {"file": os.path.basename(f), "target": t, "bodies": 0, "rows": 0, "partial": False}
     try:
-        for i, (raw, rows_json, nd) in enumerate(iter_bodies(f, t, int(job["bulk_bytes"]))):
+        for i, (raw, rows_json, nd) in enumerate(iter_bodies(f, t, int(job["bulk_bytes"]), lay)):
             if deadline and time.time() >= deadline:
                 st["partial"] = True
                 break

@@ -59,7 +59,7 @@ def test_mapping_lists_only_the_typed_attribute_keys_and_templates_the_rest():
 def test_context_is_kept_beside_context_total_on_os_opt():
     b = _logs([[("context", '{"total": 1.5}'), ("context.total", "1.5")]])
     unm = Counter()
-    d = list(docs(b, "logs", unm))[0]["attributes"]
+    d = list(docs(b, "logs", unm, layout="typed"))[0]["attributes"]
     assert d["context"] == '{"total": 1.5}' and d["context.total"] == 1.5           # D-163
     assert not unm
     assert placement.DROP_LOG_KEYS == ()
@@ -77,7 +77,7 @@ def test_unlisted_keys_are_written_as_strings_and_prefix_keys_kept():
     b = _logs([[("no.such.key", "x"), ("a", "1"), ("a.b", "2")]],
               res_attrs=[[("service.name", "cart"), ("other.unknown", "y")]])
     unm = Counter()
-    d = list(docs(b, "logs", unm))[0]
+    d = list(docs(b, "logs", unm, layout="typed"))[0]
     assert d["attributes"] == {"no.such.key": "x", "a": "1", "a.b": "2"}          # D-163: a and a.b both kept
     assert d["resource"]["attributes"]["other.unknown"] == "y" and not unm
     unm["attributes.a (value not long)"] += 1
@@ -90,8 +90,9 @@ def test_unlisted_keys_are_written_as_strings_and_prefix_keys_kept():
 def test_a_value_of_the_wrong_type_counts_as_unmapped():
     b = _logs([[("context.total", "not a number")]])
     unm = Counter()
-    list(docs(b, "logs", unm))
-    assert list(unm) == ["attributes.context.total (value not %s)" % log_field_types()["attributes.context.total"]]
+    list(docs(b, "logs", unm, layout="typed"))
+    typ = log_field_types("typed")["attributes.context.total"]
+    assert list(unm) == ["attributes.context.total (value not %s)" % typ]
 
 
 def test_prebuilt_bodies_are_refused_at_build_time_with_unmapped_keys(tmp_path):
@@ -99,7 +100,7 @@ def test_prebuilt_bodies_are_refused_at_build_time_with_unmapped_keys(tmp_path):
     f = tmp_path / "part-000000.parquet"
     pq.write_table(pa.Table.from_batches([_logs([[("context.total", "not a number")]])]), f)
     with pytest.raises(RuntimeError, match="unmapped attribute values"):
-        prebuilt.build_one(("logs", str(f), str(tmp_path / "out" / "logs.bulk.zst"), 10 * 1024 * 1024))
+        prebuilt.build_one(("logs", str(f), str(tmp_path / "out" / "logs.bulk.zst"), 10 * 1024 * 1024, "typed"))
 
 
 def test_prebuilt_code_hash_covers_the_placement():
@@ -234,7 +235,7 @@ def test_g17_reads_the_generated_rows_only():
 def test_ndjson_bodies_carry_the_rows_of_each_os_opt_body(tmp_path):
     f = tmp_path / "part-000000.parquet"
     pq.write_table(pa.Table.from_batches([_logs([[("context", "{}"), ("k", "v")]] * 50, n=50)]), f)
-    bodies = list(ch_ndjson.iter_bodies(str(f), "logs", 4000))
+    bodies = list(ch_ndjson.iter_bodies(str(f), "logs", 4000, "typed"))
     assert len(bodies) > 1 and sum(b[2] for b in bodies) == 50
     for raw, rows, n in bodies:
         assert raw.count(ch_ndjson.ACTION) == n and rows.count(b"\n") == n
@@ -272,7 +273,8 @@ def test_ndjson_worker_stops_on_a_failed_insert(monkeypatch, tmp_path):
     import obench.backends.chhttp as chhttp
     monkeypatch.setattr(chhttp, "ChHttp", _H)
     st = ch_ndjson.ndjson_file({"env": {"ch": {}}, "target": "logs", "file": str(f), "database": "db_ndjson",
-                                "system": "cs", "k": 0, "bulk_bytes": 2000, "out": str(tmp_path / "o")})
+                                "system": "cs", "k": 0, "bulk_bytes": 2000, "out": str(tmp_path / "o"),
+                                "layout": "typed"})
     assert len(posts) == 2 and "boom" in st["error"] and st["bodies"] == 1
     assert posts[0][0].startswith("INSERT INTO db_ndjson.otel_logs") and "JSONEachRow" in posts[0][0]
     assert posts[0][1] != posts[1][1]
@@ -431,9 +433,9 @@ def test_logs_index_sorts_on_a_top_level_service_name_copied_by_the_loader():
     assert st["index.sort.field"] == ["service_name", "@timestamp"] and st["index.sort.order"] == ["asc", "asc"]
     assert props["service_name"] == {"type": "keyword", "ignore_above": 8191}
     assert all("." not in f for f in st["index.sort.field"] if f != "@timestamp")      # no object leaf (D-145)
-    d = list(docs(_logs([[]], res_attrs=[[("service.name", "cart")]]), "logs"))[0]
+    d = list(docs(_logs([[]], res_attrs=[[("service.name", "cart")]]), "logs", layout="typed"))[0]
     assert d["service_name"] == "cart" and d["resource"]["attributes"]["service.name"] == "cart"
-    assert "service_name" not in list(docs(_logs([[]], res_attrs=[[]]), "logs"))[0]
+    assert "service_name" not in list(docs(_logs([[]], res_attrs=[[]]), "logs", layout="typed"))[0]
 
 
 class _Stats:

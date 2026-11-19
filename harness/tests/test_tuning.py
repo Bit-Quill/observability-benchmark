@@ -80,7 +80,7 @@ def test_candidates_validation(tmp_path):
 
 # ------------------------------------------------------------------ settings application
 def _env(tu=None):
-    return {"os": {"count": 3, "replicas": 0}, **({"tuning": tu} if tu is not None else {})}
+    return {"os": {"count": 3, "replicas": 0}, "os_attr_layout": "typed", **({"tuning": tu} if tu is not None else {})}
 
 
 def test_t0_layout_unchanged_without_tuning():

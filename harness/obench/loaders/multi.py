@@ -207,10 +207,12 @@ def _ch_ndjson_worker(env, jobs, conc, out, deadline, host_offset, spec, bulk_mb
     from concurrent.futures.process import BrokenProcessPool
     from multiprocessing import get_context
 
+    from ..osmapping import run_layout
     from .ch_ndjson import ndjson_file
+    lay = run_layout(env)          # D-164: the OS-OPT documents of the run's layout cut the bodies
     work = [{"env": env, "target": j[0], "file": j[1], "database": spec["database"], "system": system, "k": k,
              "host_offset": host_offset, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024), "out": out,
-             "deadline": deadline} for k, j in enumerate(jobs)]
+             "deadline": deadline, "layout": lay} for k, j in enumerate(jobs)]
     res = []
     ex = ProcessPoolExecutor(max_workers=max(1, min(conc, len(work) or 1)), mp_context=get_context("spawn"))
     futs = [ex.submit(ndjson_file, w) for w in work]

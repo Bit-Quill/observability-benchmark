@@ -73,7 +73,7 @@ def test_spans_keep_every_captured_key_and_nothing_is_promoted_or_generated():
     b = _spans([[("http.route", "/api/checkout"), ("upstream_cluster", "a"), ("upstream_cluster.name", "b")]],
                events=[[{"time": 1767830399000000001, "name": "e", "attributes": [("exception.type", "X")]}]])
     unm = Counter()
-    d = list(docs(b, "spans", unm))[0]
+    d = list(docs(b, "spans", unm, layout="typed"))[0]
     assert d["span_attributes"] == {"http.route": "/api/checkout", "upstream_cluster": "a",
                                     "upstream_cluster.name": "b"}                      # D-163: no @ rewrite
     assert d["resource_attributes"] == {"service.version": "2.0"}
@@ -83,21 +83,21 @@ def test_spans_keep_every_captured_key_and_nothing_is_promoted_or_generated():
 
 
 def test_the_generator_route_is_never_used_on_os_opt():
-    d = list(docs(_spans([[]], route="/api/cart"), "spans"))[0]
+    d = list(docs(_spans([[]], route="/api/cart"), "spans", layout="typed"))[0]
     assert d["span_attributes"] == {}
 
 
 def test_logs_carry_no_generated_session_id():
-    d = list(docs(_logs([[("session.id", "captured")]]), "logs"))[0]["attributes"]
+    d = list(docs(_logs([[("session.id", "captured")]]), "logs", layout="typed"))[0]["attributes"]
     assert d["session.id"] == "captured" and "user.id" not in d                     # D-161
     assert "logtype" not in d and "http_status" not in d                            # D-160
-    assert "session.id" not in list(docs(_logs([[]]), "logs"))[0]["attributes"]
+    assert "session.id" not in list(docs(_logs([[]]), "logs", layout="typed"))[0]["attributes"]
     assert placement.NOT_LOADED == ("session_id", "http_route", "logtype", "http_status", "user_id")
     assert placement.LOG_PLACED == ()
 
 
 def test_logs_keep_context_beside_context_total():
-    d = list(docs(_logs([[("context", '{"total": 1.5}'), ("context.total", "1.5")]]), "logs"))[0]
+    d = list(docs(_logs([[("context", '{"total": 1.5}'), ("context.total", "1.5")]]), "logs", layout="typed"))[0]
     assert d["attributes"] == {"context": '{"total": 1.5}', "context.total": 1.5}         # D-163
     assert placement.DROP_LOG_KEYS == ()
 
@@ -211,19 +211,19 @@ class _Map:
 
 
 def test_mapping_gate_passes_template_fields_and_fails_other_types():
-    ok = os_bulk.mapping_check({}, {"spans": "s1", "logs": "l1"},
+    ok = os_bulk.mapping_check({"os_attr_layout": "typed"}, {"spans": "s1", "logs": "l1"},
                                http=_Map({"s1": _live("spans"), "l1": _live("logs")}))
     assert ok["status"] == "pass" and ok["gate"] == "G-22"
     assert ok["indices"]["s1"]["fields"]["span_attributes.http.route"] == "keyword"
-    bad = os_bulk.mapping_check({}, {"spans": "s1"}, http=_Map({"s1": _live("spans", retype={
+    bad = os_bulk.mapping_check({"os_attr_layout": "typed"}, {"spans": "s1"}, http=_Map({"s1": _live("spans", retype={
         "http.route": {"type": "long"}})}))
     assert bad["status"] == "fail" and "span_attributes.http.route: long, its rule gives keyword" in bad["detail"]
-    typed = os_bulk.mapping_check({}, {"logs": "l1"}, http=_Map({"l1": _live("logs", retype={
+    typed = os_bulk.mapping_check({"os_attr_layout": "typed"}, {"logs": "l1"}, http=_Map({"l1": _live("logs", retype={
         "cents": {"type": "keyword"}})}))
     assert typed["status"] == "fail" and "attributes.cents: keyword, its rule gives long" in typed["detail"]
-    lim = os_bulk.mapping_check({}, {"logs": "l1"}, http=_Map({"l1": _live("logs")}, limit=5))
+    lim = os_bulk.mapping_check({"os_attr_layout": "typed"}, {"logs": "l1"}, http=_Map({"l1": _live("logs")}, limit=5))
     assert lim["status"] == "fail" and "total_fields.limit 5" in lim["detail"]
-    assert os_bulk.mapping_check({}, {}, http=_Map({}))["status"] == "fail"
+    assert os_bulk.mapping_check({"os_attr_layout": "typed"}, {}, http=_Map({}))["status"] == "fail"
 
 
 def test_g22_is_a_gate_of_the_load_unit(tmp_path):
@@ -305,7 +305,7 @@ def test_route_pool_leaves_out_routes_no_captured_span_carries():
 def test_spans_store_start_and_duration_only():
     from obench.report import targetmap
     assert "end_timestamp" not in osmapping.body("spans")["mappings"]["properties"]
-    d = list(docs(_spans([[]]), "spans"))[0]
+    d = list(docs(_spans([[]]), "spans", layout="typed"))[0]
     assert "end_timestamp" not in d and d["duration_ns"] == 10
     row = [r for r in targetmap.pairs("spans", "cs") if r[0] == "end_timestamp"]
     assert row and row[0][1] == "(not stored)" and "D-159" in row[0][4]

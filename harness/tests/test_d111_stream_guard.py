@@ -18,7 +18,7 @@ FAKE = "stream_fakes:FakeSender"
 
 def _env(**kw):
     e = {"stream_class": FAKE, "stream_stall_s": 3.0, "stream_bulk_deadline_s": 1.0, "stream_procs": 2,
-         "stream_no_verify": True}
+         "stream_no_verify": True, "os_attr_layout": "typed"}
     e.update(kw)
     return e
 

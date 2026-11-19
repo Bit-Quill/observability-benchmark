@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """X1: `_bulk` latency against request size and against requests in flight, on an OS-OPT domain.
 
-Bodies are built once from the tier's log files (the `logs` document layout) and written to disk, so the client spends
+Bodies are built once from the tier's log files (the `logs` documents of the index layout the dataset's manifest
+needs, D-164, and the scratch indexes have that layout's body) and written to disk, so the client spends
 no CPU on encoding while it measures. Each in-flight request has its own process (no shared interpreter lock), signs
 its request before the clock starts and sends the next one as soon as the previous answer is read (closed loop).
 Each step loads into a fresh scratch index that is deleted afterwards. Per request: send and answer wall times,
@@ -26,25 +27,40 @@ MB = 1024 * 1024
 FILTER = "filter_path=took%2Cerrors%2Citems.%2A.error.type"
 
 
+def dataset_layout(data_dir: str) -> str:
+    """The index layout the dataset in data_dir needs (its manifest, D-164)."""
+    from ..osmapping import layout_of
+    return layout_of(json.loads(Path(data_dir, "manifest.json").read_text()))
+
+
 def build_bodies(data_dir: str, out: Path, sizes_mb: list, n_bodies: int = 8, max_docs: int = 400_000) -> dict:
-    """NDJSON bodies per size from the first log files: out/bodies/<size>/<i>.ndjson + index.json (docs, bytes)."""
+    """NDJSON bodies per size from the first log files: out/bodies/<size>/<i>.ndjson + index.json (docs, bytes), the
+    documents of the dataset's index layout (index.json `layout`; bodies of another layout are built again). An
+    attribute value the layout cannot take raises RuntimeError (D-142)."""
+    from collections import Counter
+
     import pyarrow.parquet as pq
 
     from ..loaders.osdocs import docs
+    man = json.loads(Path(data_dir, "manifest.json").read_text())
+    from ..osmapping import layout_of
+    lay = layout_of(man)
     idx = out / "bodies" / "index.json"
     if idx.exists():
         have = json.loads(idx.read_text())
-        if all(str(s) in have for s in sizes_mb):
+        if have.pop("layout", None) == lay and all(str(s) in have for s in sizes_mb):
             return have
-    man = json.loads(Path(data_dir, "manifest.json").read_text())
     files = [str(Path(data_dir) / f["path"]) for f in sorted(man["files"], key=lambda f: f["path"])
              if f["signal"] == "logs"]
     action = json.dumps({"index": {}}).encode() + b"\n"
     lines = []
+    unmapped = Counter()
     for f in files:
         for batch in pq.ParquetFile(f).iter_batches(batch_size=20000):
-            for d in docs(batch, "logs"):
+            for d in docs(batch, "logs", unmapped, lay):
                 lines.append(action + json.dumps(d, separators=(",", ":"), ensure_ascii=False).encode() + b"\n")
+            if unmapped:
+                raise RuntimeError("%s: unmapped attribute values %s" % (f, dict(unmapped)))
             if len(lines) >= max_docs:
                 break
         if len(lines) >= max_docs:
@@ -69,7 +85,7 @@ def build_bodies(data_dir: str, out: Path, sizes_mb: list, n_bodies: int = 8, ma
             p.write_bytes(b"".join(buf))
             recs.append({"file": str(p), "docs": len(buf), "bytes": nb})
         res[str(s)] = recs
-    idx.write_text(json.dumps(res, indent=1))
+    idx.write_text(json.dumps(dict(res, layout=lay), indent=1))
     return res
 
 
@@ -110,12 +126,12 @@ def _worker(args):
 
 
 def run_step(env: dict, out: Path, sampler: NodeSampler, bodies: dict, size, conc: int, *, warmup_s: float,
-             measure_s: float, extra_settings: dict | None, label: str) -> dict:
+             measure_s: float, extra_settings: dict | None, label: str, layout: str) -> dict:
     from ..backends.ppl import os_http
     from ..loaders.os_bulk import index_body
     http = os_http(env)
     index = f"exp-{label}".lower().replace(".", "-")
-    body = index_body(env, "logs")
+    body = index_body(env, "logs", layout_=layout)       # the body of the layout the bodies were built for
     if extra_settings:
         body["settings"].update(extra_settings)
     http.json("DELETE", f"/{index}")
@@ -173,19 +189,20 @@ def run(env: dict, out: Path, *, data_dir: str, sizes=(0.01, 0.1, 1, 5, 10), con
     out = Path(out)
     all_sizes = sorted(set(list(sizes) + [conc_size] + ([small_size] if conc_small else [])))
     bodies = build_bodies(data_dir, out, all_sizes)
+    lay = dataset_layout(data_dir)
     http = os_http(env)
     sampler = NodeSampler(http, out / "nodes_stats.jsonl").start()
     steps = []
     res = {"experiment": prefix, "domain": env["os"]["domain"], "instance_type": env["os"]["instance_type"],
            "data_nodes": env["os"]["count"], "service_software": (env["os"].get("service_software") or {})
            .get("CurrentVersion"), "warmup_s": warmup_s, "measure_s": measure_s, "steps": steps,
-           "client": os.uname().nodename, "client_cpus": os.cpu_count()}
+           "client": os.uname().nodename, "client_cpus": os.cpu_count(), "layout": lay}
 
     def step(size, conc, phase):
         label = f"{prefix}-{phase}-s{size}-c{conc}"
         log(f"step {label}")
         r = run_step(env, out, sampler, bodies, size, conc, warmup_s=warmup_s, measure_s=measure_s,
-                     extra_settings=extra_settings, label=label)
+                     extra_settings=extra_settings, label=label, layout=lay)
         r["phase"] = phase
         steps.append(r)
         save(out, "result.json", res)

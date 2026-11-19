@@ -727,17 +727,18 @@ def _flat_doc(d, pre=""):
     return out
 
 
-def doc_fields() -> dict:
+def doc_fields(layout: str) -> dict:
     """{shape: {canonical column: [document keys it changes]}}: each column's value is changed on its own in a
-    one-row batch and the document keys osdocs.docs writes differently are recorded. Derived from the loader code."""
+    one-row batch and the document keys osdocs.docs writes for the index layout `layout` (D-164) differently are
+    recorded. Derived from the loader code."""
     from ..loaders import osdocs
     cols = {sig: [(s, _arrow(t)) for s, _c, t in v] for sig, v in loader_columns().items()}
     out = {}
     for shape, sig in (("logs", "logs"), ("spans", "spans")):
-        base = _flat_doc(next(osdocs.docs(_batch(cols[sig]), shape)))
+        base = _flat_doc(next(osdocs.docs(_batch(cols[sig]), shape, None, layout)))
         m = {}
         for name, _t in cols[sig]:
-            alt = _flat_doc(next(osdocs.docs(_batch(cols[sig], name), shape)))
+            alt = _flat_doc(next(osdocs.docs(_batch(cols[sig], name), shape, None, layout)))
             m[name] = sorted(k for k in set(base) | set(alt) if base.get(k) != alt.get(k))
         out[shape] = m
     return out
@@ -800,15 +801,16 @@ def _expected_unwritten_os(field: str) -> bool:
     return field.startswith(MAP_FIELD_PREFIXES) or field in OS_NOT_WRITTEN or field in MAP_DERIVED
 
 
-def field_map(ch_columns: dict, os_mappings: dict, parquet: dict | None = None) -> dict:
+def field_map(ch_columns: dict, os_mappings: dict, parquet: dict | None = None, layout: str = "typed") -> dict:
     """The generated map and its completeness check.
 
     ch_columns: {table: [(name, type)]} of the loader tables (live or repo); os_mappings: {index: mapping} (live or
-    repo); parquet: the canonical schema ({signal: {columns}}), when known.
+    repo); parquet: the canonical schema ({signal: {columns}}), when known; layout: the index layout whose documents
+    are derived (the run's when it records one; the canonical columns land in the same fields in both, D-164).
     -> {"rows": {signal: [row]}, "issues": [(where, what, detail)], "indices": [index names by signal]}."""
     from ..loaders import ch_insert
     from .model import ch_system
-    lc, dfields = loader_columns(), doc_fields()
+    lc, dfields = loader_columns(), doc_fields(layout)
     tgt = os_targets()
     issues, rows = [], {}
     tname = {sig: ch_insert.table(ch_system(), sig) for sig in ("logs", "spans")}
@@ -996,7 +998,7 @@ def _os_ok(os_rec, repo_root):
     if not os_rec or not os_rec.get("indices"):
         return None
     for ix, d in os_rec["indices"].items():
-        td = template_diff(ix, d, repo_root)
+        td = template_diff(ix, d, repo_root, os_rec.get("layout"))      # the run's layout (envinfo.os_live)
         if not td.get("template") or td["settings_changed"] or td["mapping_diff"]:
             return False
     return True
@@ -1023,7 +1025,7 @@ def _fm(i, repo_root):
     chc = live or _repo_ch_columns(repo_root)
     maps, src = _mappings(i["os"], repo_root)
     try:
-        fm = field_map(chc, maps, parquet_of(i["path"], i["ds"]))
+        fm = field_map(chc, maps, parquet_of(i["path"], i["ds"]), (i["os"] or {}).get("layout") or "typed")
     except Exception as e:  # noqa: BLE001 - the loader code needs pyarrow; the rest of the section does not
         fm = {"rows": {"logs": [], "spans": []}, "indices": {"logs": [], "spans": []},
               "issues": [("field map", "not generated", "%s: %s" % (type(e).__name__, str(e)[:200]))]}
