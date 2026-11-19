@@ -287,23 +287,36 @@ def dataset_html(ds: dict, pods_by_round: dict | None = None) -> str:
 # ------------------------------------------------------------------ schema
 
 def _ch_table(sql):
-    """(columns [(name, type)], indexes, {ENGINE =, PARTITION BY, ORDER BY, SETTINGS}) of one CREATE TABLE file."""
-    sql = "\n".join(l for l in sql.splitlines() if not l.strip().startswith("--"))
+    """(columns [(name, type)], indexes, {ENGINE =, PARTITION BY, ORDER BY, SETTINGS}) of one CREATE TABLE statement:
+    backticked names, COMMENT and CODEC clauses and Nested columns (one entry, its fields in the type) included."""
+    from ..clickstack.ddl import _split_top
+    sql = "\n".join(ln for ln in sql.splitlines() if not ln.strip().startswith("--"))
     c = sql.find("CREATE TABLE")
-    e = sql.find("ENGINE", c)
-    body = sql[sql.find("(", c) + 1: sql.rfind(")", c, e)]
+    i = sql.find("(", c)
+    depth, q, j = 0, None, i
+    for j in range(i, len(sql)):
+        ch = sql[j]
+        if q:
+            q = None if ch == q else q
+        elif ch in "'`":
+            q = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                break
     cols, idx = [], []
-    for line in body.splitlines():
-        line = line.strip().rstrip(",")
-        if not line:
+    for it in _split_top(sql[i + 1:j]):
+        it = " ".join(it.split())
+        if it.startswith("INDEX "):
+            idx.append(it[6:])
             continue
-        if line.startswith("INDEX "):
-            idx.append(line[6:])
-        else:
-            m = re.match(r"(\w+)\s+(.+?)(\s+CODEC\(.*\))?$", line)
-            if m:
-                cols.append((m.group(1), m.group(2)))
-    tail = sql[e:]
+        m = re.match(r"(`[^`]+`|[\w.]+)\s+(.+)$", it)
+        if m:
+            typ = re.split(r"\s+(?:COMMENT\s+'|CODEC\()", m.group(2))[0].strip()
+            cols.append((m.group(1).strip("`"), typ))
+    tail = sql[j + 1:]
     keys = {k: ((re.search(re.escape(k) + r"\s+(.+)", tail) or [None, ""])[1] or "").strip().rstrip(";")
             for k in ("ENGINE =", "PARTITION BY", "ORDER BY", "SETTINGS")}
     return cols, idx, keys
@@ -313,76 +326,11 @@ def _ch_table(sql):
 # D-102, D-103). Shown above the schema tables so a reader does not take the naming and type differences for a
 # difference in the data.
 SCHEMA_WHY = (
-    '<h4>Why the two schemas look different</h4>'
-    '<p class="note">Both systems hold the same rows with the same values: every ClickHouse column has exactly one '
-    'OS-OPT field, and gate G-03 checks after every load that both hold the row count and the content checksums of '
-    'the dataset manifest. What differs is how each product names, types and indexes those values. Each side uses '
-    'the layout its own documentation recommends for OpenTelemetry data, with the smallest changes needed to run the '
-    'same queries on both.</p><ul class="note">'
-    '<li><b>Field names.</b> ClickHouse uses the column names of the OpenTelemetry Collector ClickHouse exporter '
-    '(<code>ServiceName</code>, <code>Timestamp</code>), the layout its users get by default (D-15, D-88). OS-OPT '
-    'uses the AWS-documented OTel index templates, whose fields are dotted (<code>service.name</code>). On the build '
-    'under test an index sort on a dotted field failed primaries during bulk load, so the same template settings '
-    'are used with underscore names (<code>service_name</code>) (D-15). The verbatim AWS templates are re-tested '
-    'every run (G-15). Only the names differ; the table below maps each column to its field.</li>'
-    '<li><b>Types.</b> The two type systems have no common vocabulary. Each value gets the type that holds it '
-    'exactly on its side (same precision, same range); the "why" column of the mapping table gives the reason per '
-    'pair. Timestamps are nanosecond on both (D-29).</li>'
-    '<li><b>Field count.</b> Both tables have the same number of top-level columns and fields: 23 for logs and 24 '
-    'for spans. Span events are one ClickHouse column (<code>Events</code>, an array of tuples with time, name and '
-    'attributes) and one OS-OPT <code>nested</code> object (<code>events</code>) with the same three subfields. '
-    'The OS-OPT table lists those three subfields under <code>events</code>.</li>'
-    '<li><b>Sort order and partitions.</b> Both sort the logs by service, then time (CH <code>ORDER BY</code>, '
-    'OS-OPT <code>index.sort</code>), because most queries filter one service over a time range (D-88). The time '
-    'direction differs (CH ascending, OS-OPT descending as in the AWS template); it changes only the on-disk order. '
-    'ClickHouse also partitions by day; an OpenSearch index has no partitions, and it skips data by the index sort '
-    'and its per-segment time ranges instead.</li>'
-    '<li><b>Indexes.</b> OS-OPT indexes every field without being asked (an inverted index, plus column values for '
-    'aggregations); <code>body</code> is a <code>text</code> field, split into words. ClickHouse indexes only the '
-    'sort key and the indexes listed under each table: a word index on <code>lower(Body)</code> and on trace ids and '
-    'attribute maps, as the exporter creates them on ClickHouse 26.2 and later (D-88). Full-text queries on both '
-    'sides read an index; gate G-19 checks this for ClickHouse before every timed run. No Parquet bloom filter on '
-    'OS-OPT: the Optimized engine does not support it (D-102).</li>'
-    '<li><b>Attribute maps.</b> CH <code>Map</code> columns and OS-OPT <code>flat_object</code> fields hold the same '
-    'key-value attributes. No timed query filters, groups or sorts on them; queries use the promoted top-level '
-    'columns, so the partial <code>flat_object</code> support on OS-OPT does not enter the timings (D-103).</li>'
-    '<li><b>Two more OS-OPT log indexes.</b> The OTel Logs Benchmark Query Set (PPL) v1.2 runs as written, on the '
-    'mapping it specifies (<code>obench-qlogs</code>, with <code>@timestamp</code> and dotted names, no index sort), '
-    'loaded from the same logs (D-38). <code>obench-qlogs-tpl</code> is the same mapping with the AWS template\'s '
-    'settings, timed as an unscored addendum (D-100). ClickHouse serves that query set from <code>otel_logs</code>.'
-    '</li></ul>')
-
-_NAME_EXCEPT = {"LogType": "logtype", "Duration": "duration_ns", "Events": "events"}
-
-
-def _snake(name):
-    return _NAME_EXCEPT.get(name) or re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
-
-
-def _why_type(ch, os_t, col):
-    if col == "Body":
-        return ("OS-OPT splits <code>text</code> into words in its inverted index; CH stores the string as is and "
-                "keeps a word index on <code>lower(Body)</code>")
-    if ch.startswith("DateTime64(9"):
-        return "the same nanosecond precision on both (D-29)"
-    if ch.startswith("Map"):
-        return "key-value attributes; no timed query reads a key (D-103)"
-    if "LowCardinality" in ch and "low_cardinality" in os_t:
-        return "both store a dictionary of the few distinct values; exact match only"
-    if "LowCardinality" in ch:
-        return ("an exact-match string on both; CH dictionary-encodes it, OS-OPT keeps a plain keyword without "
-                "low_cardinality")
-    if ch.startswith("String") and os_t.startswith("keyword"):
-        return "an exact-value string (ids, names), matched whole and not split into words"
-    if ch.startswith("Array(Tuple"):
-        return "span events: one CH array column, one OS-OPT nested object with three leaf fields"
-    if re.match(r"(Nullable\()?U?Int", ch):
-        return (("OpenSearch has no unsigned integer types; the values fit in the signed type" if "UInt" in ch
-                 else "the same signed integer range")
-                + ("; every OS-OPT field may be missing, CH marks it with Nullable" if "Nullable" in ch else ""))
-    if "Nullable" in ch:
-        return "every OS-OPT field may be missing; CH marks it with Nullable"
-    return ""
+    '<h4>Why the schemas look different</h4>'
+    '<p class="note">OS-OPT and each ClickHouse schema hold the same rows: the row check after every load (G-03) '
+    'compares each system with the dataset. Each schema is used as published (the OS-OPT index bodies of the '
+    'reference definitions, the OpenTelemetry Collector exporter\'s tables, ClickStack\'s tables); the loaders place '
+    'every value where that schema keeps it.</p>')
 
 
 def _os_props(d):
@@ -406,125 +354,54 @@ def _os_props(d):
     return flat
 
 
-def _mapping_rows(cols, os_flat):
-    osd = dict(os_flat)
-    rows = []
-    for col, typ in cols:
-        f = _snake(col)
-        if f in osd:
-            ot = osd[f]
-        else:
-            leaves = sorted(k for k in osd if k.startswith(f + "."))
-            ot = ", ".join("%s %s" % (k, osd[k]) for k in leaves) if leaves else ""
-            f = f + ".*" if leaves else "(none)"
-        rows.append([escape(col), escape(typ), escape(f), escape(ot), _why_type(typ, ot, col)])
-    return rows
-
-
-def _name_rule(col, f, leaves):
-    if leaves:
-        return "one object, same subfields"
-    if col in _NAME_EXCEPT:
-        return "renamed"
-    return "snake_case"
-
-
-def _sbs(cols, os_flat, chn, osn):
-    """Side-by-side table: each CH column on the left, its OS-OPT field on the right, the pairing in the middle.
-    Returns (html, matched, only_ch, only_os)."""
-    osd = dict(os_flat)
-    top = [k for k, _ in os_flat if "." not in k]
-    used, rows = set(), []
-    for col, typ, f, ot, why in _mapping_rows(cols, os_flat):
-        base = f[:-2] if f.endswith(".*") else f
-        ok = f != "(none)"
-        if ok:
-            used.add(base)
-        subs = sorted(k for k in osd if k.startswith(base + "."))
-        leaves = f.endswith(".*") or bool(subs)
-        if subs and f in osd:
-            ot = "%s<br>%s" % (ot, "<br>".join("<code>%s</code> %s" % (escape(k), escape(osd[k])) for k in subs))
-        rows.append('<tr><td><code>%s</code></td><td>%s</td><td class="pair">%s<br><span class="note">%s</span></td>'
-                    '<td><code>%s</code></td><td>%s</td><td class="note">%s</td></tr>' % (
-                        col, typ, status_span("match" if ok else "mismatch"),
-                        _name_rule(col, base, leaves) if ok else "no field", base if ok else "(none)", ot or "",
-                        why))
-    only_os = [k for k in top if k not in used]
-    for k in only_os:
-        rows.append('<tr><td>(none)</td><td></td><td class="pair">%s</td><td><code>%s</code></td><td>%s</td>'
-                    '<td></td></tr>' % (status_span("mismatch"), escape(k), escape(osd[k])))
-    matched = len(used)
-    only_ch = len(cols) - matched
-    head = ('<table class="sbs"><tr><th colspan="2" class="ch">ClickHouse <code>%s</code></th><th></th>'
-            '<th colspan="2" class="os">OS-OPT <code>%s</code></th><th></th></tr>'
-            '<tr><th>column</th><th>type</th><th class="pair">pair</th><th>field</th><th>type</th>'
-            '<th>why the types differ</th></tr>' % (escape(chn), escape(osn)))
-    return head + "".join(rows) + "</table>", matched, only_ch, len(only_os)
-
-
-def _layout_rows(ch_keys, ch_idx, os_doc, os_flat, ncols):
-    st = os_doc.get("settings") or {}
-    st = st.get("index", st) if isinstance(st.get("index"), dict) else st
-    fld = st.get("index.sort.field") or st.get("sort.field") or []
-    order = st.get("index.sort.order") or st.get("sort.order") or []
-    sort = ", ".join("%s %s" % (f, o) for f, o in zip(fld, order + [""] * len(fld))) or "none"
-    body = dict(os_flat).get("body")
-    text_ch = ["%s on %s" % tuple(i.split(" ")[:2]) for i in ch_idx if "body" in i.split(" TYPE")[0].lower()]
-    top = sum(1 for k, _ in os_flat if "." not in k)
-    rows = [["top-level columns / fields", "%d" % ncols, "%d" % top,
-             status_span("match" if ncols == top else "mismatch")],
-            ["sort key", "<code>%s</code>" % escape(ch_keys.get("ORDER BY") or ""), "<code>%s</code>" % escape(sort),
-             "same keys; time direction may differ (on-disk order only)"],
-            ["partitions", "<code>%s</code>" % escape(ch_keys.get("PARTITION BY") or "none"),
-             "none (an index has no partitions)", "OS-OPT skips data by index sort and segment time ranges"]]
-    if text_ch or body:
-        rows.append(["full-text index on body", escape("; ".join(text_ch)) or "none",
-                     "<code>body</code> %s" % escape(body) if body else "n/a", "both read an index (G-19 checks CH)"])
-    return rows
-
-
-_CHECK = {"count": "rows", "sum_rid_mod_p": "sum(row_id mod p)", "sum_rid7919_mod_p": "sum(row_id*7919 mod p)",
-          "sum_body_chars": "sum(body characters)", "sum_duration_mod_p": "sum(duration mod p)"}
+_CHECK = {"rows": "rows", "trace_ids": "distinct trace ids", "ts_min_ms": "first timestamp (ms)",
+          "ts_max_ms": "last timestamp (ms)", "duration_mod_p": "sum(duration mod p)", "logtype": "rows with logtype",
+          "http_status": "rows with http_status", "session_id": "rows with a session id",
+          "user_id": "rows with a user id", "http_route": "rows with an HTTP route", "groups": "row count per group"}
 
 
 def _load_check(run_path, system):
-    a = _unit(run_path, "TC-ING-01-" + system)
+    from .model import ch_unit
+    a = _unit(run_path, ch_unit("TC-ING-01-" + system) if system == "ch" else "TC-ING-01-" + system)
     return (_rj(os.path.join(a, "load-check.json"), {}) or {}).get("targets") or {} if a else {}
 
 
 def identity_rows(run_path, ds=None, rnd=None) -> list:
-    """G-03 side by side: per data set and check, the manifest value, the value each system computed itself after the
-    load, and whether all three agree. Empty when the run has no load-check records."""
+    """G-03 side by side: per signal and check, the value expected from the dataset's Parquet files, the value each
+    system read after its load (ClickHouse: the schema of the current comparison), and whether they agree. Empty
+    when the run has no load-check records."""
     ch, os_ = _load_check(run_path, "ch"), _load_check(run_path, "os")
     if not ch and not os_:
         return []
-    exp_all = {}
-    for d in (ds or {}).values():
-        exp_all = d.get("checksums") or exp_all
     rows = []
-    for t in [t for t in ("logs", "spans", "qlogs") if t in ch or t in os_]:
-        sig = "spans" if t == "spans" else "logs"
-        exp = exp_all.get(sig) or {}
+    for t in [t for t in ("logs", "spans") if t in ch or t in os_]:
+        exp = (ch.get(t) or os_.get(t) or {}).get("expected") or {}
         ce, oe = (ch.get(t) or {}).get("engine") or {}, (os_.get(t) or {}).get("engine") or {}
-        for k in [k for k in _CHECK if k in ce or k in oe or k in exp]:
-            cv = ce.get(k) if t in ch else None
-            ov = oe.get(k)
-            vals = [v for v in (cv, ov) if v is not None]
-            # with the manifest value at hand each value is compared; without it the recorded G-03 verdict decides
-            ok = bool(vals) and len(set(vals + ([exp[k]] if k in exp else []))) == 1 and (k in exp or all(
-                (x.get(t) or {}).get("equal", True) for x in (ch, os_) if t in x))
+        for k in [k for k in _CHECK if k in (exp.get("totals") or {}) or k == "groups"]:
+            if k == "groups":
+                ev, cv, ov = len(exp.get("groups") or {}), ce.get("groups"), oe.get("groups")
+                okc = cv is not None and cv == exp.get("groups")
+                oko = ov is not None and ov == exp.get("groups")
+                cv = len(cv) if cv is not None else None
+                ov = len(ov) if ov is not None else None
+            else:
+                ev = (exp.get("totals") or {}).get(k)
+                cv, ov = (ce.get("totals") or {}).get(k), (oe.get("totals") or {}).get(k)
+                okc, oko = cv == ev, ov == ev
+            ok = (okc or t not in ch) and (oko or t not in os_)
             rows.append(([escape(str(rnd))] if rnd is not None else []) + [
-                escape(t), _CHECK[k], fmt(exp.get(k)) if k in exp else "n/a",
-                fmt(cv) if t in ch else '<span class="note">served from otel_logs</span>', fmt(ov),
+                escape(t), _CHECK[k] + (" (groups)" if k == "groups" else ""), fmt(ev), fmt(cv), fmt(ov),
                 status_span("match" if ok else "mismatch")])
     return rows
 
 
 IDENTITY_NOTE = (
-    '<p class="note">After each load, each system computes these values over everything it holds, with one query of '
-    'its own (CH SQL, OS-OPT PPL); p = 1,000,003. Gate G-03 passes only when both equal the dataset manifest. A lost '
-    'or duplicated row changes the row count and the sums; a changed body or duration changes the last sum. '
-    '<code>qlogs</code> is the extra OS-OPT index for the PPL query set, loaded from the same logs.</p>')
+    '<p class="note">After each load, each system is read for what its rows add up to, per signal: the row count per '
+    '(service, day, severity number) of the logs and per (service, day, status code) of the spans, and the totals '
+    'below; p = 1,000,003. The expected values come from the dataset\'s Parquet files. Gate G-03 passes only when '
+    'every value of every system equals them. A lost, duplicated or misplaced row changes a group count; a value '
+    'placed in the wrong map key changes its count. The tables have no row id, so this replaces the row-id checksums '
+    'of earlier runs.</p>')
 
 
 def identity_html(rows, merged=False) -> str:
@@ -532,72 +409,42 @@ def identity_html(rows, merged=False) -> str:
         return '<p class="note">No load-check records in this run (G-03 values not shown).</p>'
     q = ""
     try:
-        from ..loaders.ch_insert import identity_sql
-        from ..loaders.os_bulk import identity_ppl
-        q = ("<details><summary>Exact queries</summary><pre>%s\n%s</pre><pre>%s\n%s</pre></details>" % tuple(
-            escape(x) for x in (identity_sql("<db>", "logs"), identity_sql("<db>", "spans"),
-                                identity_ppl("obench-logs", "logs"), identity_ppl("obench-spans", "spans"))))
+        from .. import rowcheck
+        from .model import ch_system
+        cs = ch_system()
+        stm = [rowcheck.ch_sql("<db>", cs, sig) for sig in ("logs", "spans")]
+        ppl = [rowcheck.os_ppl("<index>", sig) for sig in ("logs", "spans")]
+        q = "<details><summary>Exact queries</summary><pre>%s</pre><pre>%s</pre></details>" % (
+            escape("\n".join(x["groups"] + "\n" + x["totals"] for x in stm)),
+            escape("\n".join(x["groups"] + "\n" + x["totals"] + "\n" + x["trace_ids"] for x in ppl)))
     except Exception:                       # the report can be built without the loader dependencies
         pass
     bad = sum(1 for r in rows if "mismatch" in r[-1])
     head = ["round run"] if merged else []
-    return ('<p><b>%s</b></p>' % ("All %d values match on both systems and the manifest." % len(rows) if not bad
+    return ('<p><b>%s</b></p>' % ("All %d values match on both systems and the dataset." % len(rows) if not bad
                                   else "%d of %d values differ." % (bad, len(rows)))
-            + IDENTITY_NOTE + table(head + ["data", "check", "manifest", "CH", "OS-OPT", ""], rows) + q)
+            + IDENTITY_NOTE + table(head + ["data", "check", "expected", "CH", "OS-OPT", ""], rows) + q)
 
 
 def schema_html(repo_root, lock) -> str:
-    hashes = ((lock.get("ch_schema") or {}).get("files")) or {}
-    ch, osx = {}, {}
-    for name in ("otel_logs.sql", "otel_spans.sql"):
+    """The target schemas side by side (report.targetmap): every OS-OPT field beside the ClickHouse column or map key
+    of the current comparison's schema, then the ClickHouse columns no OS-OPT field corresponds to."""
+    from . import targetmap
+    from .model import ch_system
+    from ..systems import NAME as SYS_NAME
+    cs = ch_system()
+    out = [SCHEMA_WHY, targetmap.DIFFERENCES]
+    for sig, idx in (("logs", "obench-logs"), ("spans", "obench-spans")):
         try:
-            ch[name] = _ch_table(open(os.path.join(repo_root, "schemas", "clickhouse", name), encoding="utf-8").read())
-        except OSError:
-            pass
-    for name in ("obench-logs-index.json", "obench-spans-index.json", "obench-qlogs-index.json",
-                 "obench-qlogs-tpl-index.json"):
-        d = _rj(os.path.join(repo_root, "schemas", "opensearch", name))
-        if d:
-            osx[name] = d
-    summary, side = [], []
-    for chn, osn in (("otel_logs.sql", "obench-logs-index.json"), ("otel_spans.sql", "obench-spans-index.json")):
-        if chn in ch and osn in osx:
-            cols, idx, keys = ch[chn]
-            flat = _os_props(osx[osn])
-            html, m, oc, oo = _sbs(cols, flat, chn[:-4], osn[:-11])
-            summary.append([escape(chn[:-4]) + " / " + escape(osn[:-11]), len(cols),
-                            sum(1 for k, _ in flat if "." not in k), m, oc, oo,
-                            status_span("match" if not oc and not oo else "mismatch")])
-            side.append("<h4>%s side by side</h4>" % ("Logs" if "logs" in chn else "Spans")
-                        + table(["", "ClickHouse", "OS-OPT", ""], _layout_rows(keys, idx, osx[osn], flat, len(cols)))
-                        + html)
-    raw = []
-    for name, (cols, idx, keys) in ch.items():
-        raw.append("<h4>ClickHouse %s</h4><p class=\"note\">%d columns; engine %s; partition %s; order by %s; %s. "
-                   "Recorded hash %s.</p>" % (escape(name[:-4]), len(cols), escape(keys["ENGINE ="]),
-                                              escape(keys["PARTITION BY"]), escape(keys["ORDER BY"]),
-                                              escape(keys["SETTINGS"] or "default settings"),
-                                              escape(str(hashes.get(name, "n/a"))[:12]))
-                   + table(["column", "type"], [[escape(a), escape(b)] for a, b in cols])
-                   + (table(["data-skipping / text index"], [[escape(i)] for i in idx]) if idx else ""))
-    for name, d in osx.items():
-        st = (d.get("settings") or {}).get("index", d.get("settings") or {})
-        props = _os_props(d)
-        top = sum(1 for a, b in props if "." not in a)
-        sub = sum(1 for a, b in props if "." in a)
-        raw.append("<h4>OS-OPT %s</h4><p class=\"note\">%d top-level fields%s; index settings %s.</p>" % (
-            escape(name[:-11]), top,
-            (", plus %d subfields inside object fields, listed under their parent" % sub) if sub else "",
-            escape(json.dumps(st, sort_keys=True)[:600])) + table(["field", "type"],
-                                                                  [[escape(a), escape(b)] for a, b in props]))
-    why = SCHEMA_WHY.replace("<h4>Why the two schemas look different</h4>", "", 1)
-    return ('<p class="note">ClickHouse on the left, OS-OPT on the right. Every column is paired with exactly one '
-            'field; a column or field without a partner would be listed and marked.</p>'
-            + table(["table / index", "CH columns", "OS-OPT fields", "paired", "only CH", "only OS-OPT", ""], summary)
-            + "<details><summary><b>Why the two schemas look different</b> (names, types, sort, indexes)</summary>"
-            + why + "</details>" + "".join(side)
-            + "<details><summary><b>Full schema files</b> (every ClickHouse table and OS-OPT index as loaded)"
-            "</summary>" + "".join(raw) + "</details>")
+            rows = targetmap.pairs(sig, cs)
+        except Exception as e:  # noqa: BLE001  shown instead of the table
+            out.append('<p class="note">%s: %s</p>' % (escape(sig), escape(str(e)[:200])))
+            continue
+        out.append("<h4>%s</h4>" % ("Logs" if sig == "logs" else "Spans") + table(
+            ["OS-OPT %s field" % idx, "type", "%s column" % SYS_NAME[cs], "type", ""],
+            [["<code>%s</code>" % escape(a), escape(b), "<code>%s</code>" % escape(c), escape(d), escape(e)]
+             for a, b, c, d, e in rows]))
+    return "".join(out)
 
 
 # ------------------------------------------------------------------ D-120: the live OS-OPT domain and indices

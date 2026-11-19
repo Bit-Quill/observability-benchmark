@@ -6,9 +6,9 @@
 
 DATASET_DIR is a generated tier XS, seed 42 (`obgen generate --tier XS --seed 42`). The first file of each signal is
 checked against the committed manifest's SHA-256 first. For logs and spans the file holds: the canonical Parquet
-schema; one canonical row as the OS-OPT documents the loader builds for each index layout (harness
-`obench.loaders.osdocs.docs`) and as the ClickHouse row the INSERT reads (the column list of
-`obench.loaders.ch_insert`); and preview rows (scalar columns only). The row ids are fixed:
+schema; one canonical row as the OS-OPT document the loader builds for its index (harness `obench.loaders.osdocs.docs`)
+and as the Parquet row the ClickHouse INSERT reads (`obench.loaders.ch_insert`, the same for both ClickHouse schemas),
+keyed by canonical column; and preview rows (scalar columns only). The row positions in the file are fixed:
   logs   canonical 0; previews 0, 3, 17, 18 (the first row of each body format: access line, plain text, JSON with
          `level`, JSON with `LOG_LEVEL`) and 10608 (the first plain error line);
   spans  canonical 101 (a server span with an event and an HTTP status); previews 93-96 and 101 (one trace, from its
@@ -31,7 +31,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(ROOT, "harness"))
 from obench.loaders import ch_insert, osdocs  # noqa: E402
 
-PICK = {"logs": {"canonical": 0, "preview": [0, 3, 17, 18, 10608], "shapes": ["logs", "qlogs"]},
+PICK = {"logs": {"canonical": 0, "preview": [0, 3, 17, 18, 10608], "shapes": ["logs"]},
         "spans": {"canonical": 101, "preview": [93, 94, 95, 96, 101], "shapes": ["spans"]}}
 
 
@@ -63,18 +63,19 @@ def _value(col, i):
 
 
 def ch_columns(sig, names):
+    """[(canonical column, input type)] the INSERT reads from the file."""
     if sig == "logs":
-        return list(ch_insert.LOGS_COLS) + [c for c in ch_insert.LOGS_OPTIONAL if c[1] in names]
-    return list(ch_insert.SPANS_COLS)
+        return list(ch_insert.LOGS_INPUT) + [c for c in ch_insert.LOGS_OPTIONAL if c[0] in names]
+    return list(ch_insert.SPANS_INPUT)
 
 
 def ch_row(t, cols, i, scalar_only=False):
     out = {}
-    for ch, src, typ in cols:
+    for src, _typ in cols:
         col = t[src].combine_chunks()
         if scalar_only and (pa.types.is_map(col.type) or pa.types.is_list(col.type)):
             continue
-        out[ch] = _value(col, i)
+        out[src] = _value(col, i)
     return out
 
 
@@ -117,6 +118,7 @@ def build(d, manifest):
             "parquet_schema": [[f_.name, str(f_.type)] for f_ in t.schema],
             "canonical_row_id": pick["canonical"],
             "os_documents": {s: next(iter(osdocs.docs(can.to_batches()[0], s))) for s in pick["shapes"]},
+            "unmapped": {},
             "ch_row": ch_row(can, cols, 0),
             "ch_columns": [list(c) for c in cols],
             "preview_row_ids": pick["preview"],
