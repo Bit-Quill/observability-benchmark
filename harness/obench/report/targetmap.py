@@ -18,7 +18,8 @@ LOG_FIELDS = {"@timestamp": "Timestamp", "traceId": "TraceId", "spanId": "SpanId
               "severity.text": "SeverityText", "severity.number": "SeverityNumber", "body": "Body",
               "instrumentationScope.name": "ScopeName", "instrumentationScope.version": "ScopeVersion",
               "instrumentationScope.schemaUrl": "ScopeSchemaUrl", "resource.schemaUrl": "ResourceSchemaUrl",
-              "resource.attributes.service.name": "ServiceName"}
+              "resource.attributes.service.name": "ServiceName", "service_name": "ServiceName"}
+LOG_NOTES = {"service_name": "a copy of resource.attributes.service.name, the index sort key (D-145)"}
 LOG_NOT_LOADED = {"observedTime": "not loaded: neither ClickHouse schema has a column for the observed time",
                   "time": "not loaded: it would only repeat @timestamp",
                   "droppedAttributesCount": "not loaded: the exporter stores no dropped-attribute counts",
@@ -74,6 +75,7 @@ def pairs(signal: str, system: str = "ch") -> list:
                 ch = "(none)"
             if f in LOG_NOT_LOADED:
                 note = LOG_NOT_LOADED[f]
+            note = LOG_NOTES.get(f, note)
         else:
             ch = SPAN_FIELDS.get(f, "(none)")
             if f == "events":

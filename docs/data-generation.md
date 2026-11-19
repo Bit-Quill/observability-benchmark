@@ -189,7 +189,7 @@ loader, not a stored layout. Three target schemas hold the loaded data (D-131 to
 
 | System | Logs | Spans |
 |---|---|---|
-| OS-OPT | `schemas/opensearch/obench-logs-index.json`: the reference definitions' logs body, `dynamic: strict`, one typed field per attribute key (`resource.attributes.<key>`, `attributes.<key>`), 138 fields with 47 resource keys | `schemas/opensearch/obench-spans-index.json`: the reference definitions' spans body, attribute maps as `flat_object`, `events` as `nested` |
+| OS-OPT | `schemas/opensearch/obench-logs-index.json`: the reference definitions' logs body, `dynamic: strict`, one typed field per attribute key (`resource.attributes.<key>`, `attributes.<key>`), 139 fields with 47 resource keys; sorted by the top-level `service_name`, a copy of `resource.attributes.service.name` (D-145) | `schemas/opensearch/obench-spans-index.json`: the reference definitions' spans body, attribute maps as `flat_object`, `events` as `nested` |
 | CH exporter (`ch`) | `schemas/clickhouse/exporter/logs_table.sql` (the OTel collector exporter v0.159.0) | `schemas/clickhouse/exporter/traces_table.sql` (`otel_spans`) |
 | CH ClickStack (`cs`) | `schemas/clickhouse/clickstack/` `otel_logs` | `otel_traces` |
 
@@ -201,7 +201,7 @@ The reports' schema section lists every field of each schema beside the column o
 | `timestamp` | `@timestamp` | `timestamp` (start), `end_timestamp` (start + duration) | `Timestamp` |
 | `trace_id`, `span_id`, `trace_flags` | `traceId`, `spanId`, `flags` | `trace_id`, `span_id` | `TraceId`, `SpanId`, `TraceFlags` |
 | `severity_text`, `severity_number`, `body` | `severity.text`, `severity.number`, `body` | | `SeverityText`, `SeverityNumber`, `Body` |
-| `service_name` | `resource.attributes.service.name` | `service_name` | `ServiceName` |
+| `service_name` | `resource.attributes.service.name`, copied to `service_name` (the sort key, D-145) | `service_name` | `ServiceName` |
 | `resource_attributes` | one field per key, `resource.attributes.<key>` | `resource_attributes` (`flat_object`) | `ResourceAttributes` map |
 | `log_attributes`, `span_attributes` | one field per key, `attributes.<key>` | `span_attributes` (`flat_object`) | `LogAttributes`, `SpanAttributes` maps |
 | `logtype`, `http_status`, `session_id`, `user_id` (logs) | `attributes.logtype`, `attributes.http_status`, `attributes.session.id`, `attributes.user.id`, when not empty | | the same keys in `LogAttributes` |

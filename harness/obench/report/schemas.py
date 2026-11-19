@@ -755,6 +755,9 @@ def _owner(key, leaves):
 # ClickHouse, empty in the data, or written from one key of an attribute map (the one-row probe below carries no key)
 EMPTY_CH = ("ResourceSchemaUrl", "ScopeSchemaUrl", "ScopeAttributes", "EventName", "Links")
 MAP_FIELD_PREFIXES = ("resource.attributes.", "attributes.")
+# fields the loader fills from an attribute map key, as the per-key fields are (D-145: the logs sort key copies
+# resource.attributes.service.name)
+MAP_DERIVED = ("service_name",)
 OS_NOT_WRITTEN = ("observedTime", "time", "droppedAttributesCount", "instrumentationScope.droppedAttributesCount",
                   "instrumentationScope.schemaUrl", "resource.droppedAttributesCount", "resource.schemaUrl",
                   "service_version")
@@ -765,7 +768,7 @@ def _expected_unwritten_ch(col: str, typ: str) -> bool:
 
 
 def _expected_unwritten_os(field: str) -> bool:
-    return field.startswith(MAP_FIELD_PREFIXES) or field in OS_NOT_WRITTEN
+    return field.startswith(MAP_FIELD_PREFIXES) or field in OS_NOT_WRITTEN or field in MAP_DERIVED
 
 
 def field_map(ch_columns: dict, os_mappings: dict, parquet: dict | None = None) -> dict:
