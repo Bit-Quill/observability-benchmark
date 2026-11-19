@@ -42,7 +42,7 @@ def test_mapping_has_every_resource_key_of_the_data_in_sorted_order():
     m = json.loads((REPO / "schemas" / "opensearch" / "obench-logs-index.json").read_text())["mappings"]
     props = m["properties"]
     res = [k for k in props if k.startswith("resource.attributes.")]
-    assert len(props) == 138 and len(res) == 47
+    assert len(props) == 139 and len(res) == 47          # D-145: plus the top-level service_name
     assert res == sorted(res)
     for k in ("resource.attributes.browser.language", "resource.attributes.user_agent.original"):
         assert props[k] == {"type": "keyword", "ignore_above": 8191}
@@ -412,3 +412,16 @@ def test_the_appendix_tool_imports_no_pyarrow():
             "print(ch_insert.insert_sql('d', 'logs', ['body'], 'cs', fmt='Parquet')[:11])\n") % str(REPO / "harness")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.startswith("INSERT INTO"), r.stderr[-500:]
+
+
+# ------------------------------------------------------------------------------- D-145 sort key, D-146 merge gate
+def test_logs_index_sorts_on_a_top_level_service_name_copied_by_the_loader():
+    body = json.loads((REPO / "schemas" / "opensearch" / "obench-logs-index.json").read_text())
+    st, props = body["settings"], body["mappings"]["properties"]
+    assert st["index.sort.field"] == ["service_name", "@timestamp"] and st["index.sort.order"] == ["asc", "asc"]
+    assert props["service_name"] == {"type": "keyword", "ignore_above": 8191}
+    assert all("." not in f for f in st["index.sort.field"] if f != "@timestamp")      # no object leaf (D-145)
+    d = list(docs(_logs([[]], res_attrs=[[("service.name", "cart")]]), "logs"))[0]
+    assert d["service_name"] == "cart" and d["resource.attributes.service.name"] == "cart"
+    assert "service_name" not in list(docs(_logs([[]], res_attrs=[[]]), "logs"))[0]
+

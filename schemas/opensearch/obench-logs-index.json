@@ -12,7 +12,7 @@
    "lucene"
   ],
   "index.sort.field": [
-   "resource.attributes.service.name",
+   "service_name",
    "@timestamp"
   ],
   "index.sort.order": [
@@ -75,6 +75,10 @@
    },
    "time": {
     "type": "date_nanos"
+   },
+   "service_name": {
+    "type": "keyword",
+    "ignore_above": 8191
    },
    "traceId": {
     "type": "keyword",
