@@ -7,11 +7,12 @@ attribute keys of a dataset that the layout cannot hold, found in the Parquet fi
   logs   the keys stay dotted and map to object paths: a key that is a value and also the dotted prefix of another
          key of the same map (`a` and `a.b`) cannot be held, since `a` would be a leaf and an object at once
 
-Per signal: the distinct keys of each map over the dataset give the candidate pairs (a pair can only conflict when
-both keys occur somewhere), then the rows holding both keys of a candidate pair are counted, one file at a time, with
-vectorized Arrow and numpy operations. The result is kept beside the dataset (layoutcheck-v1.json, keyed by the
-manifest's file list), so a dataset is scanned once. A pair found in any row fails the check; the load does not
-start.
+Per signal: the distinct keys of each map over the dataset give the conflicting pairs. A pair conflicts whenever both
+keys occur anywhere in the dataset, not only in one row: every document goes into one shared index, which maps `a`
+from the first document that has it and then rejects `a.b` in another (D-162). The rows holding both keys of a pair
+are counted as well, one file at a time with vectorized Arrow and numpy operations, for information only. The
+result is kept beside the dataset (layoutcheck-v2.json, keyed by the manifest's file list), so a dataset is scanned
+once. Any pair fails the check; the load does not start.
 """
 from __future__ import annotations
 
@@ -21,7 +22,7 @@ from collections import Counter
 
 from .placement import DROP_LOG_KEYS, LOG_PLACED
 
-VERSION = 1
+VERSION = 2          # 2: a pair conflicts when both keys occur in the dataset (rows holding both: information)
 MAPS = {"logs": ("resource_attributes", "log_attributes"), "spans": ("resource_attributes", "span_attributes")}
 
 
@@ -93,7 +94,8 @@ def _event_keys(t):
 
 
 def scan_files(files: list, signal: str) -> dict:
-    """{maps: {map: {distinct_keys, conflicts: {"a | b": rows}}}, rows, ok} of one signal's Parquet files."""
+    """{maps: {map: {distinct_keys, conflicts: ["a | b", ...], rows_with_both: {"a | b": rows}}}, rows, ok} of one
+    signal's Parquet files."""
     import pyarrow.parquet as pq
     per = {}
     rows = 0
@@ -126,12 +128,12 @@ def scan_files(files: list, signal: str) -> dict:
                 k, r = (_log_keys(t, t.num_rows) if m == "log_attributes" else _span_keys(t)
                         if m == "span_attributes" else _event_keys(t) if m == "events" else keys_and_rows(t[m]))
                 for a, b in cands[m]:
-                    n = _both(k, r, a, b)
-                    if n:
-                        counts[m]["%s | %s" % (a, b)] += n
+                    counts[m]["%s | %s" % (a, b)] += _both(k, r, a, b)
     for m in names:
-        per[m if m != "events" else "events.attributes"] = {"distinct_keys": len(seen[m]),
-                                                           "conflicts": dict(sorted(counts[m].items()))}
+        pairs = sorted("%s | %s" % (a, b) for a, b in cands[m])
+        per[m if m != "events" else "events.attributes"] = {
+            "distinct_keys": len(seen[m]), "conflicts": pairs,
+            "rows_with_both": {p: int(counts[m][p]) for p in pairs}}
     return {"signal": signal, "rows": rows, "maps": per,
             "rule": "spans: two keys equal after . -> @" if signal == "spans" else
             "logs: a key that is also the dotted prefix of another key",
@@ -173,6 +175,7 @@ def check(ds: dict, signals=("logs", "spans")) -> dict:
 
 
 def failures(res: dict) -> list:
-    """["<signal> <map>: <a> | <b> in N rows", ...] of a check result."""
-    return ["%s %s: %s in %d rows" % (s, m, pair, n) for s, r in res.items() for m, v in (r.get("maps") or {}).items()
-            for pair, n in (v.get("conflicts") or {}).items()]
+    """["<signal> <map>: <a> | <b> (both keys in the dataset; N rows hold both)", ...] of a check result."""
+    return ["%s %s: %s (both keys in the dataset; %d rows hold both)" % (s, m, pair, (v.get("rows_with_both") or {})
+                                                                        .get(pair, 0))
+            for s, r in res.items() for m, v in (r.get("maps") or {}).items() for pair in (v.get("conflicts") or [])]
