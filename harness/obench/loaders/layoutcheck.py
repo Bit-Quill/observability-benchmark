@@ -1,18 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Pre-load check of the OS-OPT index layout (attribute maps as objects with keyword dynamic templates): the
-attribute keys of a dataset that the layout cannot hold, found in the Parquet files before any document is sent.
+"""Pre-load check of the OS-OPT index layout: the attribute keys of a dataset that the index bodies cannot hold, found
+in the Parquet files before any document is sent.
 
-  spans  every `.` of a key becomes `@` (obench.loaders.osdocs): two keys of one map (resource attributes, span
-         attributes, one event's attributes) that become the same key would lose a value
-  logs   the keys stay dotted and map to object paths: a key that is a value and also the dotted prefix of another
-         key of the same map (`a` and `a.b`) cannot be held, since `a` would be a leaf and an object at once
+The keys are loaded as captured (obench.loaders.osdocs). A key that is also the dotted prefix of another key of the
+same map (`upstream_cluster` and `upstream_cluster.name`, logs `context` and `context.total`) can be held only when
+the map's object in the index body sets `disable_objects: true`, which keeps every dotted key one flat field
+(D-163); under plain object mapping `a` would be a leaf and an object at once. Every document goes into one shared
+index, so a pair conflicts whenever both keys occur anywhere in the dataset, not only in one row: the index maps `a`
+from the first document that has it and rejects `a.b` in a later one (D-162).
 
-Per signal: the distinct keys of each map over the dataset give the conflicting pairs. A pair conflicts whenever both
-keys occur anywhere in the dataset, not only in one row: every document goes into one shared index, which maps `a`
-from the first document that has it and then rejects `a.b` in another (D-162). The rows holding both keys of a pair
-are counted as well, one file at a time with vectorized Arrow and numpy operations, for information only. The
-result is kept beside the dataset (layoutcheck-v2.json, keyed by the manifest's file list), so a dataset is scanned
-once. Any pair fails the check; the load does not start.
+The scan (the distinct keys of each map, the prefix pairs among them and the rows holding both keys of a pair, one
+file at a time with vectorized Arrow and numpy operations) is information; it is kept beside the dataset
+(layoutcheck-v3.json, keyed by the manifest's file list), so a dataset is scanned once. The verdict is taken against
+the index bodies at each check: it fails when a map with a prefix pair has no `disable_objects` in its body.
 """
 from __future__ import annotations
 
@@ -22,7 +22,11 @@ from collections import Counter
 
 from .placement import DROP_LOG_KEYS, LOG_PLACED
 
-VERSION = 2          # 2: a pair conflicts when both keys occur in the dataset (rows holding both: information)
+VERSION = 3          # 3: keys as captured, prefix pairs on every map; the verdict is taken against the index bodies
+# scanned map -> (signal of the index body, its object path)
+BODY_PATH = {("logs", "resource_attributes"): ("resource", "attributes"), ("logs", "log_attributes"): ("attributes",),
+             ("spans", "resource_attributes"): ("resource_attributes",),
+             ("spans", "span_attributes"): ("span_attributes",), ("spans", "events"): ("events", "attributes")}
 MAPS = {"logs": ("resource_attributes", "log_attributes"), "spans": ("resource_attributes", "span_attributes")}
 
 
@@ -39,15 +43,9 @@ def keys_and_rows(col):
     return np.asarray(keys.to_numpy(zero_copy_only=False), dtype=object), rows
 
 
-def candidates(keys, layout_signal: str) -> list:
-    """[(a, b)] key pairs of one map that conflict when both occur: logs, a value key that is the dotted prefix of
-    another; spans, two keys that are equal after `.` -> `@`."""
+def candidates(keys, layout_signal: str = "") -> list:
+    """[(a, b)] key pairs of one map where `a` is also the dotted prefix of `b` (both signals)."""
     ks = sorted(set(keys))
-    if layout_signal == "spans":
-        by = {}
-        for k in ks:
-            by.setdefault(k.replace(".", "@"), []).append(k)
-        return [(v[0], o) for v in by.values() if len(v) > 1 for o in v[1:]]
     return [(a, b) for a in ks for b in ks if b.startswith(a + ".")]
 
 
@@ -63,7 +61,8 @@ def _log_keys(t, n):
     import numpy as np
     import pyarrow.compute as pc
     k, r = keys_and_rows(t["log_attributes"])
-    keep = ~np.isin(k, np.array(DROP_LOG_KEYS, dtype=object))
+    keep = ~np.isin(k, np.array(list(DROP_LOG_KEYS) or [""], dtype=object)) if DROP_LOG_KEYS else \
+        np.ones(len(k), dtype=bool)
     ks, rs = [k[keep]], [r[keep]]
     for col, key in LOG_PLACED:
         if col in t.column_names:
@@ -94,8 +93,8 @@ def _event_keys(t):
 
 
 def scan_files(files: list, signal: str) -> dict:
-    """{maps: {map: {distinct_keys, conflicts: ["a | b", ...], rows_with_both: {"a | b": rows}}}, rows, ok} of one
-    signal's Parquet files."""
+    """{maps: {map: {distinct_keys, prefix_pairs: ["a | b", ...], rows_with_both: {"a | b": rows}}}, rows} of one
+    signal's Parquet files (information; check() gives the verdict)."""
     import pyarrow.parquet as pq
     per = {}
     rows = 0
@@ -131,13 +130,24 @@ def scan_files(files: list, signal: str) -> dict:
                     counts[m]["%s | %s" % (a, b)] += _both(k, r, a, b)
     for m in names:
         pairs = sorted("%s | %s" % (a, b) for a, b in cands[m])
-        per[m if m != "events" else "events.attributes"] = {
-            "distinct_keys": len(seen[m]), "conflicts": pairs,
-            "rows_with_both": {p: int(counts[m][p]) for p in pairs}}
+        per[m] = {"distinct_keys": len(seen[m]), "prefix_pairs": pairs,
+                  "rows_with_both": {p: int(counts[m][p]) for p in pairs}}
     return {"signal": signal, "rows": rows, "maps": per,
-            "rule": "spans: two keys equal after . -> @" if signal == "spans" else
-            "logs: a key that is also the dotted prefix of another key",
-            "ok": not any(v["conflicts"] for v in per.values())}
+            "rule": "a key that is also the dotted prefix of another key of the map, anywhere in the dataset"}
+
+
+def verdict(scan: dict, body: dict) -> dict:
+    """The scan of one signal judged against its index body: per map, `disable_objects` of its body object and the
+    pairs that conflict (the prefix pairs when the object does not set it)."""
+    out = dict(scan, maps={})
+    for m, v in (scan.get("maps") or {}).items():
+        node = {"properties": (body.get("mappings") or {}).get("properties") or {}}
+        for part in BODY_PATH.get((scan.get("signal"), m), ()):
+            node = (node.get("properties") or {}).get(part) or {}
+        dobj = str(node.get("disable_objects")).lower() == "true"
+        out["maps"][m] = dict(v, disable_objects=dobj, conflicts=[] if dobj else list(v.get("prefix_pairs") or []))
+    out["ok"] = not any(v["conflicts"] for v in out["maps"].values())
+    return out
 
 
 def _manifest_id(man: dict) -> str:
@@ -145,9 +155,11 @@ def _manifest_id(man: dict) -> str:
     return hashlib.sha256(json.dumps(man.get("files") or [], sort_keys=True).encode()).hexdigest()
 
 
-def check(ds: dict, signals=("logs", "spans")) -> dict:
-    """{signal: scan} of a dataset (obench.context.dataset), computed once and kept beside it as
-    layoutcheck-v1.json. A dataset without Parquet files (fake environments) passes with nothing scanned."""
+def check(ds: dict, signals=("logs", "spans"), bodies: dict | None = None) -> dict:
+    """{signal: verdict} of a dataset (obench.context.dataset) against the index bodies (default: the schema files,
+    obench.osmapping); the scan is computed once and kept beside the dataset. A dataset without Parquet files (fake
+    environments) passes with nothing scanned."""
+    from .. import osmapping
     from ..context import files_for
     root = ds.get("root") or ""
     man = ds.get("manifest") or {}
@@ -163,7 +175,7 @@ def check(ds: dict, signals=("logs", "spans")) -> dict:
     for s in todo:
         files = files_for(ds, s)
         if not files or not all(os.path.exists(f) for f in files):
-            out[s] = {"signal": s, "rows": 0, "maps": {}, "ok": True, "synthetic": True}
+            out[s] = {"signal": s, "rows": 0, "maps": {}, "synthetic": True}
             continue
         out[s] = scan_files(files, s)
     if path and todo and not all(out[s].get("synthetic") for s in todo):
@@ -171,11 +183,11 @@ def check(ds: dict, signals=("logs", "spans")) -> dict:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"version": VERSION, "manifest_sha": _manifest_id(man), "signals": out}, f, indent=1)
         os.replace(tmp, path)
-    return {s: out[s] for s in signals}
+    return {s: verdict(out[s], (bodies or {}).get(s) or osmapping.body(s)) for s in signals}
 
 
 def failures(res: dict) -> list:
-    """["<signal> <map>: <a> | <b> (both keys in the dataset; N rows hold both)", ...] of a check result."""
-    return ["%s %s: %s (both keys in the dataset; %d rows hold both)" % (s, m, pair, (v.get("rows_with_both") or {})
-                                                                        .get(pair, 0))
+    """["<signal> <map>: <a> | <b> (...)", ...] of a check result."""
+    return ["%s %s: %s (both keys in the dataset, %d rows hold both; the map sets no disable_objects)" % (
+                s, m, pair, (v.get("rows_with_both") or {}).get(pair, 0))
             for s, r in res.items() for m, v in (r.get("maps") or {}).items() for pair in (v.get("conflicts") or [])]
