@@ -1,26 +1,31 @@
 # SPDX-License-Identifier: Apache-2.0
 """Steady-rate ingest and freshness markers (TC-MIX-01, TC-FRS-01).
 
-Not available on the target schemas: a stream writes the previous row layout (row ids above `row_id_base`, the
-obench column names) and finds its markers by row id, and the target tables and indices have neither. Stream()
-raises StreamUnavailable until the streams have a marker design without a row id.
+A stream replays rows of the load's own canonical log files at a fixed rate into the target, with the current
+wall-clock time as timestamp (freshness is measured against it; the scored windows end at the dataset end, months
+before, so no other test reads a stream row). Targets: logs only. One sender thread posts a batch every `batch_s`
+seconds, sized rows_per_s * batch_s, at absolute deadlines.
 
-A stream replays rows of the load's own canonical log files at a fixed rate into the target, with new row ids above
-`row_id_base` (default 10^12, far above every generated id) so the identity check of the load can still separate
-them, and the current wall-clock time as timestamp (freshness is measured against it). Targets: logs only (the suite Q
-layout is not a freshness target). One sender thread posts a batch every `batch_s` seconds, sized
-rows_per_s * batch_s, at absolute deadlines. Markers are single rows written in their own request; their `body`
-carries the marker id, so a poller can look them up.
+Markers without a row id (D-142): every batch carries a trace id of its own, a valid OpenTelemetry trace id (32 hex
+digits): the stream's 16-digit tag (from the run, round, unit and system) followed by the batch number in hex, each
+sender process numbering its own range. Every row of a batch has that trace id (its span id stays the captured
+one), so a batch is what a trace of that many records looks like, and on ClickHouse its rows sit on one node as any
+trace's do. After the stop the rows of the stream are counted on the server by that tag (`visible_rows`, against
+the rows the senders wrote). A freshness marker is one row written in its own request with a trace id from the
+marker range; the poller finds it by `traceId` / `TraceId` (plan query FRS-MARKER), which every schema indexes. The
+scored literal pools never hold a stream tag.
 
-OS-OPT writes `_bulk` NDJSON; ClickHouse writes `INSERT ... FORMAT JSONEachRow` with `async_insert=0`, and with the
-bulk loader's settings (`distributed_foreground_insert=1`) when env `stream_load_settings` is set: the writes of
-TC-CON-05 and its hold use the TC-ING-01 request forms (workloads appendix C.2).
+OS-OPT writes `_bulk` NDJSON of the target documents (loaders.osdocs); a ClickHouse schema (`ch` or `cs`) writes
+the canonical rows as `INSERT ... SELECT <placement> FROM input(...) FORMAT JSONEachRow` (loaders.ch_insert) with
+`async_insert=0`, and with the bulk loader's settings (`distributed_foreground_insert=1`) when env
+`stream_load_settings` is set: the writes of TC-CON-05 and its hold use the TC-ING-01 request forms (workloads
+appendix C.2).
 
 D-111 sender liveness: every sender process writes a heartbeat (time of its last answered bulk, bulks, rows) into a
 shared array, and a watcher thread of the parent reads it once a second. A sender with no answered bulk for
 `stall_s` (default max(30 s, 10 x batch_s, bulk deadline + 10 s)), counted from its start for the first bulk, is
 stalled: its Python stacks are dumped (faulthandler on SIGUSR1) to `stream-<system>-child<k>.traceback.txt` in the
-out dir, it is terminated, and it is restarted once with the upper half of its own row-id range. A second stall of the
+out dir, it is terminated, and it is restarted once with the upper half of its own batch-number range. A second stall of the
 same sender fails the stream: `check()` raises StreamStalled, which the driver calls before every step. Every bulk has
 a total deadline (`stream_bulk_deadline_s`, default 60 s): a bulk not answered by then counts as a failed write and
 frees its in-flight slot. The intervals in which a sender was down are in `senders_down`.
@@ -39,12 +44,13 @@ import threading
 import time
 from pathlib import Path
 
-ROW_ID_BASE = 10**12
-MARKER_ID_OFFSET = 5 * 10**11
-PROC_ID_SPAN = 10**10           # each sender process writes its own row-id range below the marker range
+BATCH_BASE = 0
+MARKER_ID_OFFSET = 2**63        # markers number from the top half of the 64-bit batch number
+PROC_ID_SPAN = 2**40            # each sender process numbers its batches in its own range below the marker range
+VERIFY_S = 120.0                # after the stop, how long the stream's rows may take to become countable
 # rows/s one sender keeps up with: an OS-OPT `_bulk` answer waits for the translog upload, so it takes longer than a
 # ClickHouse JSONEachRow insert of the same rows
-PER_PROC_ROWS_S = {"os": 2000.0, "ch": 4000.0}
+PER_PROC_ROWS_S = {"os": 2000.0, "ch": 4000.0, "cs": 4000.0}
 MAX_PROCS = 48
 INFLIGHT = 4                    # bulks in flight per sender
 CPU_LOG_S = 10.0                # senders log their CPU seconds this often (D-89)
@@ -196,14 +202,8 @@ def _child(env, system, files, rows_per_s, batch_s, first_id, stop_ev, stats_pat
         os._exit(0)
 
 
-class StreamUnavailable(RuntimeError):
-    """Stream ingest writes the previous row layout, which the target schemas do not have."""
-
-
 class Stream:
     def __init__(self, env: dict, system: str, source_files: list | None = None, batch_s: float = 1.0):
-        raise StreamUnavailable("stream ingest (TC-MIX-01, TC-FRS-01 and the tests under ingest) writes row ids and "
-                                "the previous column names; the target schemas have neither")
         self.env, self.system, self.batch_s = env, system, batch_s
         self.source_files = source_files or env.get("stream_source_files") or []
         self._stop = threading.Event()
@@ -215,7 +215,8 @@ class Stream:
         self.inflight = max(1, int(env.get("stream_inflight", INFLIGHT)))
         self._tl = threading.local()
         self._lock = threading.Lock()
-        self._next_id = int(env.get("stream_row_id_base", ROW_ID_BASE))
+        self._next_id = int(env.get("stream_batch_base", BATCH_BASE))
+        self.tag = env.get("stream_trace_tag") or stream_tag(env, system)
         self.deadline_s = bulk_deadline(env)
         self.stall_s = stall_after(env, batch_s)
         self.stop_join_s = float(env.get("stream_stop_join_s") or STOP_JOIN_S)
@@ -226,28 +227,47 @@ class Stream:
 
     # ---- row source
     def _rows(self):
+        """Canonical record batches of the source files, cycled."""
         import pyarrow.parquet as pq
-        from .osdocs import docs
         while not self._stop.is_set():
             if not self.source_files:
                 raise RuntimeError("stream needs source files (env['stream_source_files'] or source_files=)")
             for f in self.source_files:
                 for b in pq.ParquetFile(f).iter_batches(batch_size=5000):
-                    for d in docs(b, "logs"):
-                        yield d
+                    yield b
+
+    def _take(self, it, n):
+        """The next n canonical rows (record batch slices; the rest of a source batch is kept for the next call)."""
+        pieces, need = [], n
+        while need:
+            rest = getattr(self, "_rest", None)
+            if rest is None or rest.num_rows == 0:
+                rest = next(it)
+            k = min(need, rest.num_rows)
+            pieces.append(rest.slice(0, k))
+            self._rest = rest.slice(k)
+            need -= k
+        return pieces
+
+    def trace_id(self, n: int) -> str:
+        """The trace id of batch (or marker) number n: the stream tag and n, 32 hex digits."""
+        return "%s%016x" % (self.tag, n % 2**64)
 
     def _send(self, docs_):
+        """docs_: one canonical record batch (every row with the batch's trace id and time)."""
         from ..env import names
         nm = names(self.env)
         tl = self._tl
         took = None
         if self.system == "os":
             from ..backends.ppl import os_http
+            from .osdocs import docs
             if getattr(tl, "http", None) is None:
                 tl.http = os_http(self.env)
             idx = nm["os_logs"]
             act = json.dumps({"index": {"_index": idx}})
-            body = "".join(act + "\n" + json.dumps(d, separators=(",", ":")) + "\n" for d in docs_).encode()
+            body = "".join(act + "\n" + json.dumps(d, separators=(",", ":")) + "\n" for d in docs(docs_, "logs")
+                           ).encode()
             t0 = time.monotonic()
             code, j = tl.http.json("POST", "/_bulk", body, ndjson=True, timeout_s=60)
             ok = code == 200 and not j.get("errors")
@@ -256,14 +276,18 @@ class Stream:
             tl.answered = code != 0
         else:
             from ..backends.chhttp import ChHttp
-            from .ch_insert import insert_settings
+            from .ch_insert import database, insert_settings, insert_sql
+            from .ch_ndjson import JSON_SETTINGS, _jsonl, canonical_rows
             if getattr(tl, "ch", None) is None:
                 tl.ch = ChHttp(self.env)
-            rows = "\n".join(json.dumps(_ch_row(d)) for d in docs_).encode()
-            prm = insert_settings(self.env) if self.env.get("stream_load_settings") else {"async_insert": 0}
+            if getattr(tl, "sql", None) is None:
+                tl.sql = insert_sql(database(self.env, self.system), "logs", docs_.schema.names, self.system,
+                                    fmt="JSONEachRow")
+            rows = _jsonl(canonical_rows(docs_))
+            prm = dict(insert_settings(self.env) if self.env.get("stream_load_settings") else {"async_insert": 0},
+                       **JSON_SETTINGS)
             t0 = time.monotonic()
-            st, c, _, _, _, err = tl.ch.post(f"INSERT INTO {nm['ch_database']}.otel_logs FORMAT JSONEachRow",
-                                             params=prm, data=rows, timeout_s=60)
+            st, c, _, _, _, err = tl.ch.post(tl.sql, params=prm, data=rows, timeout_s=60)
             ok, rej = (st == 200 and not err), (st == 503)
             tl.answered = st is not None
         ms = round((time.monotonic() - t0) * 1e3, 2)
@@ -274,14 +298,18 @@ class Stream:
         return ok, rej
 
     def _next_docs(self, it, n, ts_iso):
-        out = []
-        for _ in range(n):
-            d = next(it)
-            d["row_id"] = self._next_id
-            d["timestamp"] = d["observed_timestamp"] = ts_iso
-            self._next_id += 1
-            out.append(d)
-        return out
+        """The next batch: n source rows with the current time and the batch's own trace id (one per batch)."""
+        import pyarrow as pa
+        tid = self.trace_id(self._next_id)
+        self._next_id += 1
+        b = pa.Table.from_batches(self._take(it, n)).combine_chunks()
+        ns = _iso_ns(ts_iso)
+        for name in ("timestamp", "observed_timestamp"):
+            if name in b.column_names:
+                b = b.set_column(b.column_names.index(name), name,
+                                 pa.array([ns] * n, pa.int64()).cast(b.schema.field(name).type))
+        b = b.set_column(b.column_names.index("trace_id"), "trace_id", pa.array([tid] * n, pa.string()))
+        return b.to_batches(max_chunksize=n)[0]
 
     def _orphaned(self) -> bool:
         """A sender process whose parent is gone (the guard thread ends the process; the send loop stops first)."""
@@ -432,6 +460,7 @@ class Stream:
             self._mp_stop = _StopFlag(ctx)
             self._prog_arr = ctx.Array("d", PROG_W * n, lock=False)
             self._slim = {k: v for k, v in self.env.items() if not k.startswith("_")}
+            self._slim["stream_trace_tag"] = self.tag     # every sender writes under the same tag
             self._base_id = self._next_id
             self._rate_each = rows_per_s / n
             self._stalls, self._down = [], []
@@ -441,11 +470,11 @@ class Stream:
             self._watch_stop = threading.Event()
             self._wd = threading.Thread(target=self._watch, name="stream-watch", daemon=True)
             self._wd.start()
-        # markers use their own id range so they never collide with the sender's rows
+        # markers number from their own range so they never collide with the senders' batches
         self._next_id += MARKER_ID_OFFSET
 
     def _launch(self, k: int, gen: int) -> dict:
-        """Start sender k (gen 1 = its restart, writing the upper half of the sender's own row-id range)."""
+        """Start sender k (gen 1 = its restart, numbering from the upper half of the sender's own range)."""
         sfx = "-r%d" % gen if gen else ""
         sp = str(Path(self.out_dir) / f".stream-{self.system}-child{k}{sfx}.json")
         tb = str(Path(self.out_dir) / f"stream-{self.system}-child{k}{sfx}.traceback.txt")
@@ -540,14 +569,51 @@ class Stream:
         if self._fail:
             raise StreamStalled(self._fail)
 
-    def marker(self, target: str, marker_id: str, ts: str) -> None:
+    def marker(self, target: str, marker_id: str, ts: str) -> str:
+        """Write one marker row (its own request) -> its trace id, which the poller looks up."""
         self.target = target
+        if self._next_id < MARKER_ID_OFFSET:
+            self._next_id += MARKER_ID_OFFSET
         it = self._rows()
-        d = self._next_docs(it, 1, ts or _now_iso())
-        d[0]["body"] = f"obench-marker {marker_id}"
+        b = self._next_docs(it, 1, ts or _now_iso())
+        tid = b.column(b.schema.names.index("trace_id"))[0].as_py()
         t = time.time()
-        ok, _ = self._send(d)
-        self.stats["markers"].append({"id": marker_id, "row_id": d[0]["row_id"], "sent": t, "ok": ok})
+        ok, _ = self._send(b)
+        self.stats["markers"].append({"id": marker_id, "trace_id": tid, "sent": t, "ok": ok})
+        return tid
+
+    def visible_rows(self) -> int | None:
+        """The stream's rows the server counts now (every row whose trace id starts with the stream's tag)."""
+        from ..env import names
+        nm = names(self.env)
+        if self.system == "os":
+            from ..backends.ppl import PplBackend, os_http
+            os_http(self.env).json("POST", "/%s/_refresh" % nm["os_logs"], timeout_s=120)
+            r = PplBackend(self.env).execute("source=%s | where like(traceId, '%s%%') | stats count() as n"
+                                             % (nm["os_logs"], self.tag), timeout_s=120,
+                                             query_id="stream-count-" + self.tag)
+            return int(r.rows[0][0]) if r.ok and r.rows else None
+        from ..backends.chhttp import ChHttp
+        from .ch_insert import database
+        r = ChHttp(self.env).query("SELECT count() FROM %s.otel_logs WHERE startsWith(TraceId, '%s')"
+                                   % (database(self.env, self.system), self.tag), timeout_s=120)
+        return int(r["rows"][0][0])
+
+    def verify(self, written: int, max_s: float | None = None) -> dict:
+        """D-142: wait until the server counts the rows the stream wrote (markers included), at most max_s."""
+        max_s = float(self.env.get("stream_verify_s") or VERIFY_S) if max_s is None else max_s
+        t0 = time.time()
+        seen = None
+        while True:
+            try:
+                seen = self.visible_rows()
+            except Exception as e:  # noqa: BLE001  recorded; the stream's own counts stand
+                return {"visible_rows": None, "visible_error": "%s: %s" % (type(e).__name__, str(e)[:200])}
+            if seen == written or time.time() - t0 >= max_s:
+                break
+            time.sleep(2.0)
+        return {"visible_rows": seen, "visible_match": seen == written, "visible_wait_s": round(time.time() - t0, 1),
+                "trace_tag": self.tag}
 
     @staticmethod
     def _read_child(c) -> dict | None:
@@ -687,6 +753,11 @@ class Stream:
                                          max(1, getattr(self, "procs", 1) if getattr(self, "_procs", None)
                                              else 1), 1)
             if self.stats.get("cpu_s") else None})
+        if self.env.get("kind") != "fake" and not self.env.get("stream_no_verify"):
+            # D-142: the rows the server holds under the stream's trace ids, against the rows the senders wrote
+            written = int(self.stats.get("rows") or 0) + sum(1 for m in self.stats["markers"] if m.get("ok"))
+            out.update(self.verify(written))
+            out["written_rows"] = written
         if getattr(self, "out_dir", None):
             Path(self.out_dir).mkdir(parents=True, exist_ok=True)
             Path(self.out_dir, f"stream-{self.system}.json").write_text(json.dumps(out, indent=1))
@@ -698,14 +769,15 @@ def _now_iso():
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t // 10**9)) + f".{(t % 10**9) // 10**6:03d}000000Z"
 
 
-def _ch_row(d):
-    return {"RowId": d["row_id"], "Timestamp": d["timestamp"].replace("T", " ").rstrip("Z"),
-            "ObservedTimestamp": d["observed_timestamp"].replace("T", " ").rstrip("Z"), "TraceId": d["trace_id"],
-            "SpanId": d["span_id"], "TraceFlags": d["trace_flags"], "SeverityText": d["severity_text"],
-            "SeverityNumber": d["severity_number"], "ServiceName": d["service_name"],
-            "ServiceVersion": d["service_version"], "HostName": d["host_name"],
-            "K8sNamespaceName": d["k8s_namespace_name"], "K8sPodName": d["k8s_pod_name"],
-            "SessionId": d["session_id"], "UserId": d["user_id"], "ClusterRegion": d["cluster_region"],
-            "LogType": d["logtype"], "HttpStatus": d["http_status"], "Body": d["body"], "ScopeName": d["scope_name"],
-            "ScopeVersion": d["scope_version"], "ResourceAttributes": d["resource_attributes"],
-            "LogAttributes": d["log_attributes"]}
+def _iso_ns(ts: str) -> int:
+    """'YYYY-MM-DDThh:mm:ss.fffffffffZ' -> epoch nanoseconds."""
+    import calendar
+    base, _, frac = ts.rstrip("Z").partition(".")
+    return calendar.timegm(time.strptime(base, "%Y-%m-%dT%H:%M:%S")) * 10**9 + int((frac or "0").ljust(9, "0")[:9])
+
+
+def stream_tag(env: dict, system: str) -> str:
+    """16 hex digits that name one stream: run, round, unit directory, system and start time."""
+    import hashlib
+    key = "%s|%s|%s|%s|%s" % (env.get("run_id"), env.get("round"), env.get("_unit_dir", ""), system, time.time_ns())
+    return hashlib.sha256(key.encode()).hexdigest()[:16]

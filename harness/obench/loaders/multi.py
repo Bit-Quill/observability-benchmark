@@ -197,6 +197,39 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset, system="ch"):
     return res
 
 
+def _ch_ndjson_worker(env, jobs, conc, out, deadline, host_offset, spec, bulk_mb, system="ch"):
+    """TC-ING-02 (D-119, D-142): `conc` loader processes, each one source file at a time, one insert per OS-OPT
+    `_bulk` body of that file (loaders.ch_ndjson), so `conc` is the number of inserts in flight, as `conc` bulks are
+    on OS-OPT."""
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from concurrent.futures.process import BrokenProcessPool
+    from multiprocessing import get_context
+
+    from .ch_ndjson import ndjson_file
+    work = [{"env": env, "target": j[0], "file": j[1], "database": spec["database"], "system": system, "k": k,
+             "host_offset": host_offset, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024), "out": out,
+             "deadline": deadline} for k, j in enumerate(jobs)]
+    res = []
+    ex = ProcessPoolExecutor(max_workers=max(1, min(conc, len(work) or 1)), mp_context=get_context("spawn"))
+    futs = [ex.submit(ndjson_file, w) for w in work]
+    try:
+        for f in as_completed(futs):
+            try:
+                r = f.result()
+            except BrokenProcessPool as e:
+                res.append({"error": "loader process died: %s" % e, "worker_died": True})
+                break
+            except Exception as e:  # noqa: BLE001
+                r = {"error": "%s: %s" % (type(e).__name__, e)}
+            res.append(r)
+            if r.get("error"):           # a failed insert stops the load (no row id to resolve it)
+                for x in futs:
+                    x.cancel()
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+    return res
+
+
 def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, host_offset=0) -> dict:
     from ..cli import load_env
     # many processes ask the instance metadata service at once: give boto3 more time and attempts (inherited by the
@@ -214,6 +247,8 @@ def worker(env_path, system, jobs_path, conc, out, deadline=None, bulk_mb=10, ho
     t0 = time.time()
     if system == "os":
         res = _os_worker(env, jobs, conc, out, deadline, bulk_mb, spec.get("prebuilt"))
+    elif spec.get("ch_format") == "ndjson":
+        res = _ch_ndjson_worker(env, jobs, conc, out, deadline, host_offset, spec, bulk_mb, system)
     else:
         res = _ch_worker(env, jobs, conc, out, deadline, host_offset, system)
     stop.set()

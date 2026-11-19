@@ -140,10 +140,18 @@ def load(path: str, catalog: Catalog, executors: set | None = None) -> Plan:
     for qid, q in extras.items():   # plan-local probe queries (limits, freshness markers, capability probes)
         if qid in catalog.queries and not catalog.queries[qid].source_file.startswith("plan:"):
             raise PlanError("extra query %s collides with a catalog query" % qid)
+        texts = {sl: q[k] for k, sl in TEXT_KEYS.items() if q.get(k)}
+        if q.get("clickhouse_sql"):
+            # the ClickStack text: written in the plan, else the ClickHouse text in ClickStack's UI form (D-134)
+            if q.get("clickstack_sql"):
+                texts[("cs", "chsql")] = q["clickstack_sql"]
+            else:
+                from .clickstack.overlay import rewrite
+                texts[("cs", "chsql")] = rewrite(q["clickhouse_sql"], q.get("signal") or "logs")[0]
         catalog.queries[qid] = Query(
             id=qid, title=q.get("title", qid), data=q.get("signal", ""),
             window=str(q.get("window", "1h")), params=list(q.get("params") or ["window"]),
-            texts={sl: q[k] for k, sl in TEXT_KEYS.items() if q.get(k)}, equivalence=dict(q.get("equivalence") or {}),
+            texts=texts, equivalence=dict(q.get("equivalence") or {}),
             meta={k: v for k, v in q.items() if k not in TEXT_KEYS}, source_file="plan:" + os.path.basename(path))
     tests, seen = [], set()
     for t in doc.get("tests") or []:

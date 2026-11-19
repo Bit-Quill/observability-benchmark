@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """G-17 data invariants I-1..I-6 (docs/data-generation.md section 3.3) on the loaded ClickHouse data, with exact
-queries over every row of the round's otel_logs table on the exporter schema (G-17 runs in TC-VAL-01, right after the
-load and before any stream adds rows, so every row is a generated one; the tables have no row id to tell them apart). Token boundaries follow the OpenSearch standard tokenizer, where `_` joins
+queries over the generated rows of the round's otel_logs table on the exporter schema: the rows dated before the
+dataset end (params.yaml `dataset_end`); the ingest streams write the current time (D-142), and the tables have no
+row id to tell the rows apart otherwise. Token boundaries follow the OpenSearch standard tokenizer, where `_` joins
 words (`log_level` is one token), so `_` counts as a word character. I-6 compares the per-service share of bodies containing `error` (any case)
 with the share recorded in the dataset's pools.json (`error_share`)."""
 from __future__ import annotations
@@ -9,7 +10,12 @@ from __future__ import annotations
 import json
 import os
 
-GEN = "1"                              # every row: G-17 runs before any stream adds rows
+def _dataset_end() -> str:
+    from ..catalog import default
+    return str(default().params["dataset_end"]).replace("T", " ").rstrip("Z")
+
+
+GEN = "Timestamp < toDateTime64('%s', 9, 'UTC')" % _dataset_end()   # generated rows only (streams write now)
 
 # (what, violation count expression, filter). The filter must match at least one row: an invariant whose filter
 # selects nothing has checked nothing and fails. The generator writes logtype `access` (LogAttributes['logtype']) for
@@ -113,7 +119,7 @@ def run(env: dict, out_dir: str, pools_path: str | None = None) -> dict:
         want = (json.load(open(pools_path)).get("error_share") or {})
     if want:
         rows = h.query(f"SELECT ServiceName, count(), countIf(positionCaseInsensitive(Body, 'error') > 0) FROM {t} "
-                       f"GROUP BY ServiceName", timeout_s=600)["rows"]
+                       f"WHERE {GEN} GROUP BY ServiceName", timeout_s=600)["rows"]
         got = {s: {"rows": int(n), "error_rows": int(e)} for s, n, e in rows}
         diff = {s: {"pools": w, "loaded": got.get(s)} for s, w in want.items()
                 if not got.get(s) or got[s]["rows"] != w["rows"] or got[s]["error_rows"] != w["error_rows"]}
