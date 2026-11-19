@@ -13,14 +13,17 @@
 #              queries no query covers. `source_notes` says how the text differs from its source.
 #   ppl        the OS-OPT text on the target indices, with ${...} placeholders (params.yaml). Both indexes map
 #              every attribute key to a field of its own through dynamic templates: the logs index under dotted
-#              paths (`resource.attributes.service.name`, `attributes.logtype`), the spans index with each `.` of a
+#              paths (`resource.attributes.service.name`, `attributes.user.id`), the spans index with each `.` of a
 #              key stored as `@` (`span_attributes.http@route`, `resource_attributes.service@version`), written in
 #              backticks.
-#   clickhouse_sql  the ClickHouse text on the exporter tables (attributes read from the maps, pod and namespace
-#              of a log row from the exporter's materialized columns); every output column is aliased to the PPL
-#              name (backticks where needed), so the checker matches columns by name. PPL returns object fields as
-#              nested objects; the checker flattens them to dotted names. Timestamps are compared as epoch
-#              milliseconds. The ClickStack texts are generated from these (queries/catalog/clickstack.yaml).
+#   clickhouse_sql  the source of the ClickHouse text, on the OpenTelemetry tables layout (attributes read from the
+#              maps, pod and namespace of a log row from the materialized columns); every output column is aliased
+#              to the PPL name (backticks where needed), so the checker matches columns by name. PPL returns object
+#              fields as nested objects; the checker flattens them to dotted names. Timestamps are compared as epoch
+#              milliseconds. The text that runs (system cs, ClickHouse on the ClickStack tables, D-158) is the one in
+#              queries/catalog/clickstack.yaml, built from this one by tools/clickstack_overlay.py (a deterministic
+#              build step; a test fails when the file is stale). Runs recorded with the exporter tables (system ch)
+#              ran this text as written.
 #   opensearch_sql  OpenSearch SQL form of the same query (TC-VAL-01 and TC-CAP-01 only; reported, not timed).
 #   equivalence  the answer rule (docs/workloads.md section 3); `columns` limits the row comparison to those fields.
 #   max_rows   a query whose head returns this many rows by design (G-13 allows it; otherwise answers stay under
@@ -32,9 +35,10 @@
 #              form, a mismatch, or only empty answers). Every query runs first in experiment E10 (tier S, both
 #              engines) and in TC-VAL-01 before it is timed. `risk` names a PPL feature that may behave differently
 #              on OS-OPT.
-# Field names: schemas/opensearch/obench-{logs,spans}-index.json and schemas/clickhouse/exporter/ (the target
-# schemas). Placeholders: ${os_logs}, ${os_spans} = OS-OPT indexes of this load; ClickHouse tables otel_logs and
-# otel_spans (Distributed over *_local) in the load's database; ${t0}, ${t1} = window start and end; other ${...}
+# Field names: schemas/opensearch/obench-{logs,spans}-index.json and, for the source texts, the OpenTelemetry tables
+# layout (schemas/clickhouse/exporter/; the ClickStack texts run on schemas/clickhouse/clickstack/). Placeholders:
+# ${os_logs}, ${os_spans} = OS-OPT indexes of this load; ClickHouse tables otel_logs and otel_spans (otel_traces on
+# ClickStack; Distributed over *_local) in the load's database; ${t0}, ${t1} = window start and end; other ${...}
 # from params.yaml.
 schema: obench-catalog/3
 source_version: "unified query set v1.23"
@@ -71,7 +75,7 @@ macros:
     `__otel_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`,
     `__otel_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`,
     ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`,
-    LogAttributes['logtype'] AS `attributes.logtype`, Body AS body, ScopeName AS `instrumentationScope.name`,
+    Body AS body, ScopeName AS `instrumentationScope.name`,
     ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes
   t_ch: "Timestamp >= '${t0}' AND Timestamp <= '${t1}'"
 queries:
@@ -138,7 +142,7 @@ queries:
       source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | head 10
     clickhouse_sql: |
       SELECT ${l_all} FROM otel_logs WHERE ${t_ch} LIMIT 10
-    equivalence: {rule: any_n, n: 10, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, attributes.logtype, body], note: 'whole documents on OS-OPT; rows compared on the scalar fields in `columns`'}
+    equivalence: {rule: any_n, n: 10, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, body], note: 'whole documents on OS-OPT; rows compared on the scalar fields in `columns`'}
     source_notes: ['Changed: run on the target logs index (one field per attribute key); rows compared on the scalar fields every document has.']
 
   - id: Q4
@@ -923,7 +927,7 @@ queries:
       source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severity.text = 'ERROR' | rex field=body '(?<w>\w+)' | head 10
     clickhouse_sql: |
       SELECT ${l_all}, extract(Body, '(\\w+)') AS w FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' LIMIT 10
-    equivalence: {rule: any_n, n: 10, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, attributes.logtype, body, w], note: 'w is also checked per row against the exact extraction; rows compared on the scalar fields in `columns`'}
+    equivalence: {rule: any_n, n: 10, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, body, w], note: 'w is also checked per row against the exact extraction; rows compared on the scalar fields in `columns`'}
     source_notes: ['Changed: head 100 in v1.2; head 10 as revised.', 'Changed: severityText is severity.text in the target logs index.']
 
   - id: Q34
@@ -1046,7 +1050,7 @@ queries:
       source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' and severity.text = 'ERROR' | dedup `resource.attributes.k8s.pod.name` | head 10
     clickhouse_sql: |
       SELECT ${l_all} FROM otel_logs WHERE ${t_ch} AND SeverityText = 'ERROR' LIMIT 1 BY `__otel_materialized_k8s.pod.name` LIMIT 10
-    equivalence: {rule: any_n, n: 10, distinct: resource.attributes.k8s.pod.name, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, attributes.logtype, body]}
+    equivalence: {rule: any_n, n: 10, distinct: resource.attributes.k8s.pod.name, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, body]}
     source_notes: ['Changed: head 100 in v1.2; head 10 as revised.', 'Changed: severityText is severity.text in the target logs index.']
 
   - id: Q40
@@ -1062,22 +1066,20 @@ queries:
     risk: eventstats (experimental since 3.1) over every row of the window
     ppl: |
       source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` <= '${t1}' | eventstats count() as pod_total by resource.attributes.k8s.pod.name | where pod_total > 1000 | dedup resource.attributes.k8s.pod.name | sort - pod_total | head 10
-      | fields `@timestamp`, traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, attributes.logtype, body, pod_total
+      | fields `@timestamp`, traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, body, pod_total
     clickhouse_sql: |
       SELECT tupleElement(r, 1) AS `@timestamp`, tupleElement(r, 2) AS traceId, tupleElement(r, 3) AS spanId,
              tupleElement(r, 4) AS `severity.text`, tupleElement(r, 5) AS `severity.number`,
              tupleElement(r, 6) AS `resource.attributes.service.name`,
              tupleElement(r, 7) AS `resource.attributes.k8s.namespace.name`, pod AS `resource.attributes.k8s.pod.name`,
-             tupleElement(r, 8) AS `resource.attributes.cloud.region`, tupleElement(r, 9) AS `attributes.logtype`,
-             tupleElement(r, 10) AS body, pod_total
+             tupleElement(r, 8) AS `resource.attributes.cloud.region`, tupleElement(r, 9) AS body, pod_total
       FROM (SELECT `__otel_materialized_k8s.pod.name` AS pod, count() AS pod_total,
                    min((Timestamp, TraceId, SpanId, SeverityText, SeverityNumber, ServiceName,
-                        `__otel_materialized_k8s.namespace.name`, ResourceAttributes['cloud.region'],
-                        LogAttributes['logtype'], Body)) AS r
+                        `__otel_materialized_k8s.namespace.name`, ResourceAttributes['cloud.region'], Body)) AS r
             FROM otel_logs WHERE ${t_ch} GROUP BY pod HAVING pod_total > 1000)
       ORDER BY pod_total DESC LIMIT 10
-    equivalence: {rule: topn_ties, key: pod_total, compare: [resource.attributes.k8s.pod.name, pod_total], sample_time: '@timestamp', sample_t0: '${t0}', sample_t1: '${t1}', columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, attributes.logtype, body, pod_total], note: '(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check); every system returns the 12 fields of `columns` and nothing else, so each times the same response'}
-    source_notes: ['Changed: head 20 in v1.2; head 10 as revised.', 'Changed: the ClickHouse sample row of each pod is its smallest (Timestamp, ...) tuple, one deterministic row of the pod in the window (the tables have no row id to pick the first row by).', 'Changed: the PPL text ends with `fields` of the 12 compared columns, so OS-OPT returns the same columns as the ClickHouse texts instead of whole documents (D-147).']
+    equivalence: {rule: topn_ties, key: pod_total, compare: [resource.attributes.k8s.pod.name, pod_total], sample_time: '@timestamp', sample_t0: '${t0}', sample_t1: '${t1}', columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.namespace.name, resource.attributes.k8s.pod.name, resource.attributes.cloud.region, body, pod_total], note: '(pod, pod_total) compared; the sample row of each pod is any row of that pod in the window (predicate check); every system returns the 11 fields of `columns` and nothing else, so each times the same response'}
+    source_notes: ['Changed: head 20 in v1.2; head 10 as revised.', 'Changed: the ClickHouse sample row of each pod is its smallest (Timestamp, ...) tuple, one deterministic row of the pod in the window (the tables have no row id to pick the first row by).', 'Changed: the PPL text ends with `fields` of the 11 compared columns, so OS-OPT returns the same columns as the ClickHouse texts instead of whole documents (D-147).']
 
   - id: Q41
     title: Slow operations (eventstats)

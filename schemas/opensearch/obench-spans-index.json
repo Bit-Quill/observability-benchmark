@@ -62,9 +62,6 @@
       "timestamp": {
         "type": "date_nanos"
       },
-      "end_timestamp": {
-        "type": "date_nanos"
-      },
       "duration_ns": {
         "type": "long"
       },

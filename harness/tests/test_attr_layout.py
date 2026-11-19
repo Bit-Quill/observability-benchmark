@@ -95,11 +95,12 @@ def test_two_keys_that_become_one_are_counted():
 
 def test_logs_carry_no_generated_session_id():
     d = list(docs(_logs([[("session.id", "captured")]]), "logs"))[0]
-    assert d["attributes.session.id"] == "captured" and d["attributes.user.id"] == "u1"
+    assert d["attributes.session.id"] == "captured" and "attributes.user.id" not in d      # D-161
+    assert "attributes.logtype" not in d and "attributes.http_status" not in d          # D-160
     d = list(docs(_logs([[]]), "logs"))[0]
     assert "attributes.session.id" not in d
-    assert placement.NOT_LOADED == ("session_id", "http_route")
-    assert "session_id" not in {c for c, _ in placement.LOG_PLACED}
+    assert placement.NOT_LOADED == ("session_id", "http_route", "logtype", "http_status", "user_id")
+    assert placement.LOG_PLACED == ()
 
 
 def test_prefix_conflicts():
@@ -113,6 +114,8 @@ def test_clickhouse_loads_neither_the_generator_route_nor_its_session_id():
         for sig in ("logs", "spans"):
             sql = ch_insert.insert_sql("db", sig, _spans([[]]).schema.names, system)
             assert "http_route" not in sql and "session_id" not in sql and "obench.session_id" not in sql
+            assert "'logtype'" not in sql and "'http_status'" not in sql and "user_id" not in sql
+    assert ch_insert.LOG_ATTRS == "mapFilter((k, v) -> k NOT IN ('context'), log_attributes)"
     assert ch_insert.SPAN_ATTRS == "span_attributes"
     assert "session_id" in ch_insert.NOT_STORED["logs"] and "http_route" in ch_insert.NOT_STORED["spans"]
 
@@ -206,6 +209,9 @@ def test_row_check_counts_the_captured_route_and_no_session(tmp_path):
     assert "count(`span_attributes.http@route`) as http_route" in q and "session" not in q
     lq = rowcheck.os_ppl("idx", "logs")
     assert "session" not in lq["totals"] and "`resource.attributes.service.name`" in lq["groups"]
+    assert "like(body, 'logtype=ws:access%')" in lq["totals"] and "attributes.logtype" not in lq["totals"]
+    assert "startsWith(Body, 'logtype=ws:access')" in rowcheck.ch_sql("db", "cs", "logs")["totals"]
+    assert "user" not in lq["totals"] and "user" not in rowcheck.ch_sql("db", "cs", "logs")["totals"]   # D-161
     assert "session" not in json.dumps(rowcheck.ch_sql("db", "ch", "spans")) + json.dumps(
         rowcheck.ch_sql("db", "ch", "logs"))
     assert rowcheck.VERSION == 2
@@ -257,3 +263,33 @@ def test_route_pool_leaves_out_routes_no_captured_span_carries():
            "reserved": {"first_run": {"frontend_routes": ["/api/data/", "/b"]}}}
     ls = render.Pools({"route": spec["route"]}, doc).lists("route")
     assert "/api/data/" not in ls["hot"] and ls["first_run"] == ["/b"]
+
+
+def test_spans_store_start_and_duration_only():
+    from obench.report import targetmap
+    assert "end_timestamp" not in osmapping.body("spans")["mappings"]["properties"]
+    d = list(docs(_spans([[]]), "spans"))[0]
+    assert "end_timestamp" not in d and d["duration_ns"] == 10
+    row = [r for r in targetmap.pairs("spans", "cs") if r[0] == "end_timestamp"]
+    assert row and row[0][1] == "(not stored)" and "D-159" in row[0][4]
+
+
+def test_access_lines_counted_from_the_generator_and_the_body(tmp_path):
+    f = tmp_path / "l.parquet"
+    b = _logs([[], [], []])
+    i = b.schema.names.index("logtype")
+    cols = list(b.columns)
+    cols[i] = pa.array(["access", "app", "access"])
+    pq.write_table(pa.Table.from_batches([pa.RecordBatch.from_arrays(cols, names=b.schema.names)]), f)
+    tot = rowcheck.expected_signal([str(f)], "logs", tmp=str(tmp_path))["totals"]
+    assert tot["access_lines"] == 2 and "logtype" not in tot and "http_status" not in tot and "user_id" not in tot
+
+
+def test_q40_and_the_sample_rows_return_no_logtype():
+    cat = catalog.load()
+    for qid in ("Q3", "Q33", "Q39", "Q40"):
+        assert "attributes.logtype" not in (cat.get(qid).equivalence.get("columns") or []), qid
+    q40 = cat.get("Q40")
+    assert "logtype" not in q40.text("os", "ppl") and "logtype" not in q40.text("cs", "chsql")
+    assert len(q40.equivalence["columns"]) == 11
+    assert "logtype" not in cat.get("Q3").macros["l_all"]

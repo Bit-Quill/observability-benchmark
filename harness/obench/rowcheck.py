@@ -10,7 +10,9 @@ read for the same values:
   totals  rows; distinct non-empty trace ids; min and max timestamp (to the millisecond: the OS-OPT aggregation of a
           date_nanos field gives milliseconds); and the rows carrying each value the loaders place in a map or an
           attribute of their own, and the rows with a captured HTTP route:
-            logs   logtype, http_status, user id (the generator's session id is loaded on no system)
+            logs   the access lines: the expected count is the generator's (rows of its `logtype` column `access`),
+                   each system counts the bodies that start with `logtype=ws:access` (the generator's logtype,
+                   http_status, session id and user id are loaded on no system, D-154, D-160, D-161)
             spans  the captured span attribute http.route (the generator's separate route and session id columns
                    are loaded on no system), and the sum of the durations taken modulo 1000003 per row (a plain sum
                    of tier M durations passes 2^53, where the OS-OPT sum aggregation, a double, loses digits)
@@ -28,11 +30,13 @@ import os
 import tempfile
 from collections import Counter
 
-VERSION = 2       # 2: no session id; http_route counts the captured span attribute http.route, not a column
+VERSION = 2       # 2: no session id, no logtype/http_status (access lines by body prefix); http_route counts the
+                  # captured span attribute http.route, not a column
 P = 1000003
 LOG_GROUP = ("service", "day", "severity_number")
 SPAN_GROUP = ("service", "day", "status_code")
-LOG_PLACED = ("logtype", "http_status", "user_id")
+LOG_PLACED = ()
+ACCESS_PREFIX = "logtype=ws:access"           # the start of every generated access line (generator/obgen/gen.py)
 SPAN_PLACED = ("http_route",)
 DAY_NS = 86400 * 10**9
 
@@ -94,6 +98,8 @@ def expected_signal(files: list, signal: str, tmp: str | None = None) -> dict:
             for f in files:
                 names = pq.ParquetFile(f).schema_arrow.names
                 cols = ["timestamp", "trace_id", "service_name", gcol] + [c for c in placed if c in names]
+                if logs:
+                    cols += ["logtype"] if "logtype" in names else ["body"]
                 if not logs:
                     cols = [c for c in cols if c != "http_route"] + ["duration_ns", "span_attributes"]
                 t = pq.read_table(f, columns=cols)
@@ -118,6 +124,11 @@ def expected_signal(files: list, signal: str, tmp: str | None = None) -> dict:
                     else:
                         continue
                     tot[c] += int(pc.sum(pc.and_kleene(pc.is_valid(v), pc.not_equal(v, ""))).as_py() or 0)
+                if logs:      # the generator's own count of access lines (its logtype column), else the body prefix
+                    v = t["logtype"].combine_chunks() if "logtype" in names else None
+                    m = pc.equal(v, "access") if v is not None else \
+                        pc.starts_with(t["body"].combine_chunks(), pattern=ACCESS_PREFIX)
+                    tot["access_lines"] += int(pc.sum(pc.fill_null(m, False)).as_py() or 0)
                 if not logs:
                     d = t["duration_ns"].combine_chunks().to_numpy(zero_copy_only=False).astype(np.int64)
                     tot["duration_mod_p"] += int((d % P).sum())
@@ -140,6 +151,8 @@ def expected_signal(files: list, signal: str, tmp: str | None = None) -> dict:
         tot["trace_ids"] = _distinct(td, n_parts)
     for c in placed:
         tot.setdefault(c, 0)
+    if logs:
+        tot.setdefault("access_lines", 0)
     out = {"groups": dict(sorted(groups.items())), "totals": dict(tot)}
     out["totals"]["ts_min_ms"] = (tmin // 10**6) if tmin is not None else None
     out["totals"]["ts_max_ms"] = (tmax // 10**6) if tmax is not None else None
@@ -191,10 +204,9 @@ def ch_sql(db: str, system: str, signal: str) -> dict:
         return {"groups": "SELECT ServiceName, toString(toDate(Timestamp)), toString(SeverityNumber), count() FROM %s "
                           "GROUP BY 1, 2, 3" % t,
                 "totals": "SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), "
-                          "toUnixTimestamp64Milli(max(Timestamp)), countIf(LogAttributes['logtype'] != ''), "
-                          "countIf(LogAttributes['http_status'] != ''), countIf(LogAttributes['user.id'] != '') "
-                          "FROM %s" % t,
-                "totals_names": ["rows", "trace_ids", "ts_min_ms", "ts_max_ms"] + list(LOG_PLACED)}
+                          "toUnixTimestamp64Milli(max(Timestamp)), countIf(startsWith(Body, '%s')) FROM %s"
+                          % (ACCESS_PREFIX, t),
+                "totals_names": ["rows", "trace_ids", "ts_min_ms", "ts_max_ms"] + list(LOG_PLACED) + ["access_lines"]}
     return {"groups": "SELECT ServiceName, toString(toDate(Timestamp)), toString(StatusCode), count() FROM %s "
                       "GROUP BY 1, 2, 3" % t,
             "totals": "SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), "
@@ -234,9 +246,9 @@ def os_ppl(index: str, signal: str) -> dict:
         return {"groups": "source=%s | stats count() as n by span(`@timestamp`, 1d) as day, "
                           "%s, `severity.number`" % (index, a("resource.attributes.service.name")),
                 "group_cols": ("resource.attributes.service.name", "day", "severity.number"),
-                "totals": "source=%s | stats count() as rows, min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, "
-                          "count(%s) as logtype, count(%s) as http_status, count(%s) as user_id"
-                          % (index, a("attributes.logtype"), a("attributes.http_status"), a("attributes.user.id")),
+                "totals": "source=%s | eval acc = if(like(body, '%s%%'), 1, 0) | stats count() as rows, "
+                          "min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, sum(acc) as access_lines"
+                          % (index, ACCESS_PREFIX),
                 "trace_ids": "source=%s | where traceId != '' | stats count() as c by traceId | stats count() as n"
                              % index}
     return {"groups": "source=%s | stats count() as n by span(timestamp, 1d) as day, service_name, status_code"
@@ -283,6 +295,8 @@ def read_os(env: dict, index: str, signal: str) -> dict:
         tot[c] = int(v.get(c) or 0)
     if signal == "spans":
         tot["duration_mod_p"] = int(v.get("duration_mod_p") or 0)
+    else:
+        tot["access_lines"] = int(v.get("access_lines") or 0)
     d = run(q["trace_ids"], "trace_ids")
     tot["trace_ids"] = int(d.rows[0][0]) if d.rows else 0
     return {"groups": dict(sorted(groups.items())), "index": index, "totals": tot}

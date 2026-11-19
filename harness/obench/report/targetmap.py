@@ -35,8 +35,10 @@ SPAN_FIELDS = {"timestamp": "Timestamp", "duration_ns": "Duration", "trace_id": 
                "status_message": "StatusMessage", "scope_name": "ScopeName", "scope_version": "ScopeVersion",
                "resource_attributes": "ResourceAttributes", "span_attributes": "SpanAttributes",
                "events": "Events.Timestamp, Events.Name, Events.Attributes",
-               "events.time": "Events.Timestamp", "events.name": "Events.Name",
-               "end_timestamp": "(none): ClickHouse stores the start and Duration"}
+               "events.time": "Events.Timestamp", "events.name": "Events.Name"}
+# fields of the reference mapping the target index leaves out, with the reason (shown as rows of their own)
+SPAN_LEFT_OUT = {"end_timestamp": "left out (D-159): both systems store the start and the duration; the end time is "
+                                  "timestamp + duration_ns and no query reads it"}
 SPAN_MAPS = {"resource_attributes.": "ResourceAttributes", "span_attributes.": "SpanAttributes",
              "events.attributes.": "Events.Attributes"}
 MAT = {"ch": "__otel_materialized_", "cs": "__hdx_materialized_"}
@@ -131,6 +133,8 @@ def pairs(signal: str, system: str = "ch", fields: dict | None = None) -> list:
         base = re.sub(r"\[.*$", "", ch)
         used.update(x.strip() for x in base.split(","))
         rows.append((f, typ, ch, chc.get(base, ""), note))
+    if signal == "spans":
+        rows += [(f, "(not stored)", "(none)", "", why) for f, why in SPAN_LEFT_OUT.items()]
     for c, t in chc.items():
         if c not in used and not any(c.startswith(u + ".") or u.startswith(c + ".") for u in used):
             why = "the data has none" if c.startswith(("Links", "ScopeAttributes", "EventName")) else \
