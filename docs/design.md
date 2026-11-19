@@ -178,7 +178,7 @@ Moving a pin, before a campaign starts:
 | `runs/<id>/<unit>/a<k>/` | one attempt (D-48; a rerun adds `a<k+1>` and keeps the earlier ones): `manifest.json` (round, system, client, executing host, targets, timings), `requests.parquet`, `result.json`, `gates.json`, `health-*.json`, `g08-*.json`, `compat/`, `env/`, `telemetry/` |
 | `runs/<id>/<unit>/a<k>/requests.parquet` | one row per request: query id, literal set, scheduled/start/end ns (monotonic clock of the executing client), status, bytes, rows, errors; CH `query_id` for joining `system.query_log` diagnostics |
 | `runs/<id>/<unit>/a<k>/answers-*.jsonl`, `validation.json` | answers and comparison per rule |
-| `runs/<id>/<unit>/a<k>/raw-os.jsonl.gz`, `raw-ch.jsonl.gz` | answer units only: each OS-OPT and CH response body as received, with its HTTP status, size and SHA-256, up to 1 MiB per body (D-130) |
+| `runs/<id>/<unit>/a<k>/raw-os.jsonl.gz`, `raw-ch.jsonl.gz`, `raw-os-sql.jsonl.gz`, `raw-<variant>-os.jsonl.gz`, `raw-<variant>-ch.jsonl.gz` | answer units only: each OS-OPT and CH response body as received (the OpenSearch SQL variant's and each `os_variants` index's in their own files), with its HTTP status, size and SHA-256, up to 1 MiB per body (D-130) |
 | `runs/<id>/<unit>/a<k>/telemetry/*.parquet` | host and engine telemetry, `coverage.json` |
 | `runs/<id>/live/`, `runs/<id>/report/`, `ARCHIVE-CHECK.json` | live page, built report and `summary.md`, archive check (G-09) |
 
