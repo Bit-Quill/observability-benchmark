@@ -408,7 +408,7 @@ Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text withou
 | What it measures | Find example slow requests. |
 | Level | level 1: Filter, then count or fetch rows |
 | Use cases | Developer / APM |
-| Source | A4 (also covers T1-07); Changed: row_id removed. |
+| Source | A4 (also covers T1-07); Changed: row_id removed. Changed: the route is the captured span attribute http.route (span_attributes.http@route on OS-OPT). |
 | File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans, ClickStack otel_traces) |
 | Window | 24h (offsets 0d, 1d, 2d, 3d, 4d, 5d) |
 | Selectivity | low |
@@ -431,7 +431,7 @@ PPL:
 
 ```
 source=${os_spans}
-| where service_name = 'frontend' and span_kind = 'Server' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
+| where service_name = 'frontend' and span_kind = 'Server' and `span_attributes.http@route` = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
 | sort - duration_ns
 | head 100
 | fields timestamp, trace_id, duration_ns, status_code
@@ -452,7 +452,7 @@ PPL sent to OS-OPT:
 
 ```
 source=obench-spans-r1
-| where service_name = 'frontend' and span_kind = 'Server' and http_route = '/api/data' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| where service_name = 'frontend' and span_kind = 'Server' and `span_attributes.http@route` = '/api/data' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
 | sort - duration_ns
 | head 100
 | fields timestamp, trace_id, duration_ns, status_code
@@ -505,7 +505,7 @@ Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text withou
 | Mixes | none |
 | Dashboards / alerts | none |
 | Query sets | none |
-| PPL feature at risk | every field of the logs layout is returned, including the flat_object attribute fields |
+| PPL feature at risk | every field of the logs layout is returned, including every attribute field the templates created |
 
 Limits that apply:
 
@@ -1173,7 +1173,7 @@ PPL:
 ```
 source=${os_spans}
 | where service_name = '${service}' and timestamp >= '${t0}' and timestamp < '${t1}'
-| eval is_err = if(status_code = 'Error', 1, 0)
+| eval is_err = if(status_code = 'Error', 1, 0), service_version = `resource_attributes.service@version`
 | stats count() as calls, sum(is_err) as errors by service_version
 | sort service_version
 ```
@@ -1181,11 +1181,11 @@ source=${os_spans}
 OpenSearch SQL variant (TC-VAL-01 and TC-CAP-01 only):
 
 ```sql
-SELECT service_version, COUNT(*) AS calls,
+SELECT `resource_attributes.service@version` AS service_version, COUNT(*) AS calls,
        SUM(CASE WHEN status_code = 'Error' THEN 1 ELSE 0 END) AS errors
 FROM `${os_spans}`
 WHERE service_name = '${service}' AND timestamp >= '${t0}' AND timestamp < '${t1}'
-GROUP BY service_version ORDER BY service_version
+GROUP BY `resource_attributes.service@version` ORDER BY service_version
 ```
 
 ClickHouse SQL:
@@ -1205,7 +1205,7 @@ PPL sent to OS-OPT:
 ```
 source=obench-spans-r1
 | where service_name = 'product-catalog' and timestamp >= '2026-01-07 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| eval is_err = if(status_code = 'Error', 1, 0)
+| eval is_err = if(status_code = 'Error', 1, 0), service_version = `resource_attributes.service@version`
 | stats count() as calls, sum(is_err) as errors by service_version
 | sort service_version
 ```
@@ -1213,11 +1213,11 @@ source=obench-spans-r1
 OpenSearch SQL sent:
 
 ```sql
-SELECT service_version, COUNT(*) AS calls,
+SELECT `resource_attributes.service@version` AS service_version, COUNT(*) AS calls,
        SUM(CASE WHEN status_code = 'Error' THEN 1 ELSE 0 END) AS errors
 FROM `obench-spans-r1`
 WHERE service_name = 'product-catalog' AND timestamp >= '2026-01-07 00:00:00' AND timestamp < '2026-01-08 00:00:00'
-GROUP BY service_version ORDER BY service_version
+GROUP BY `resource_attributes.service@version` ORDER BY service_version
 ```
 
 ClickHouse SQL sent, exporter schema (database `obench_r1`):
@@ -2038,20 +2038,20 @@ GROUP BY ServiceName ORDER BY `resource.attributes.service.name`
 </details>
 
 <details>
-<summary><b>Q23</b> Daily distinct sessions over 7 days</summary>
+<summary><b>Q23</b> Daily distinct traces over 7 days</summary>
 
 | Item | Value |
 |---|---|
-| What it measures | User activity, high-cardinality distinct. |
+| What it measures | High-cardinality distinct over the full range. |
 | Level | level 5: Percentile or distinct count |
 | Use cases | Analyst / capacity |
-| Source | L3 (also covers L11) |
+| Source | L11 |
 | File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans, ClickStack otel_traces) |
 | Window | 7d (offsets 0d) |
-| Selectivity | root spans |
+| Selectivity | all spans |
 | Parameters | `window` |
-| Answer rule | `{"rule": "exact_set_keys", "keys": ["day"], "metrics": {"sessions": "distinct"}}` |
-| Translation | verified (probe L3 (probe counts users and sessions over all spans)) |
+| Answer rule | `{"rule": "exact_set_keys", "keys": ["day"], "metrics": {"traces": "distinct"}}` |
+| Translation | provisional (probe none) |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SER-03, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
 | Mixes | none |
@@ -2068,17 +2068,16 @@ PPL:
 
 ```
 source=${os_spans}
-| where parent_span_id = '' and session_id != '' and timestamp >= '${t0}' and timestamp < '${t1}'
-| stats distinct_count(session_id) as sessions by span(timestamp, 1d) as day
+| where timestamp >= '${t0}' and timestamp < '${t1}'
+| stats distinct_count(trace_id) as traces by span(timestamp, 1d) as day
 | sort day
 ```
 
 ClickHouse SQL:
 
 ```sql
-SELECT toStartOfDay(Timestamp) AS day, uniq(SpanAttributes['obench.session_id']) AS sessions
-FROM otel_spans
-WHERE ParentSpanId = '' AND SpanAttributes['obench.session_id'] != '' AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+SELECT toStartOfDay(Timestamp) AS day, uniq(TraceId) AS traces
+FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'
 GROUP BY day ORDER BY day
 ```
 
@@ -2088,26 +2087,24 @@ PPL sent to OS-OPT:
 
 ```
 source=obench-spans-r1
-| where parent_span_id = '' and session_id != '' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
-| stats distinct_count(session_id) as sessions by span(timestamp, 1d) as day
+| where timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| stats distinct_count(trace_id) as traces by span(timestamp, 1d) as day
 | sort day
 ```
 
 ClickHouse SQL sent, exporter schema (database `obench_r1`):
 
 ```sql
-SELECT toStartOfDay(Timestamp) AS day, uniq(SpanAttributes['obench.session_id']) AS sessions
-FROM otel_spans
-WHERE ParentSpanId = '' AND SpanAttributes['obench.session_id'] != '' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+SELECT toStartOfDay(Timestamp) AS day, uniq(TraceId) AS traces
+FROM otel_spans WHERE Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
 GROUP BY day ORDER BY day
 ```
 
 ClickHouse SQL sent, ClickStack schema (database `obench_r1_cs`; generated, `queries/catalog/clickstack.yaml`):
 
 ```sql
-SELECT toStartOfDay(Timestamp) AS day, uniq(SpanAttributes['obench.session_id']) AS sessions
-FROM otel_traces
-WHERE ParentSpanId = '' AND SpanAttributes['obench.session_id'] != '' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+SELECT toStartOfDay(Timestamp) AS day, uniq(TraceId) AS traces
+FROM otel_traces WHERE Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
 GROUP BY day ORDER BY day
 ```
 
@@ -2116,13 +2113,24 @@ GROUP BY day ORDER BY day
 Exact reference, ClickHouse only, never timed (D-25):
 
 ```sql
-SELECT toStartOfDay(Timestamp) AS day, uniqExact(SpanAttributes['obench.session_id']) AS sessions
-FROM otel_spans
-WHERE ParentSpanId = '' AND SpanAttributes['obench.session_id'] != '' AND Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
+SELECT toStartOfDay(Timestamp) AS day, uniqExact(TraceId) AS traces
+FROM otel_spans WHERE Timestamp >= '2026-01-01 00:00:00' AND Timestamp < '2026-01-08 00:00:00'
 GROUP BY day ORDER BY day
 ```
 
-*Response preview (illustrative, tier S, seed 42, answers only).* The captured answer was produced by an earlier text of this query, so it is not shown.
+*Response preview (illustrative, tier S, seed 42, answers only).* Captured with t0=`2026-01-01 00:00:00`, t1=`2026-01-08 00:00:00`.
+
+Answer check: **approx** under rule `exact_set_keys`.
+
+ClickHouse exact reference (rule `exact_set_keys`; both engines' approximate values were within its tolerance): 7 rows; columns `day` (string), `traces` (integer)
+
+| day | traces |
+|---|---|
+| 2026-01-01 00:00:00 | 218665 |
+| 2026-01-02 00:00:00 | 218664 |
+| 2026-01-03 00:00:00 | 218664 |
+
+OS-OPT columns, in response order: `traces`, `day`; rows not shown because the check was `approx`, not an exact match.
 
 </details>
 
@@ -2157,7 +2165,7 @@ PPL:
 
 ```
 source=${os_spans}
-| where service_name = 'frontend' and span_kind = 'Server' and http_route = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
+| where service_name = 'frontend' and span_kind = 'Server' and `span_attributes.http@route` = '${route}' and timestamp >= '${t0}' and timestamp < '${t1}'
 | stats percentile(duration_ns, 99) as p99, count() as n by span(timestamp, 1h) as hour
 | sort hour
 ```
@@ -2177,7 +2185,7 @@ PPL sent to OS-OPT:
 
 ```
 source=obench-spans-r1
-| where service_name = 'frontend' and span_kind = 'Server' and http_route = '/' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
+| where service_name = 'frontend' and span_kind = 'Server' and `span_attributes.http@route` = '/' and timestamp >= '2026-01-01 00:00:00' and timestamp < '2026-01-08 00:00:00'
 | stats percentile(duration_ns, 99) as p99, count() as n by span(timestamp, 1h) as hour
 | sort hour
 ```
@@ -2387,7 +2395,7 @@ WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-01-08 00:00:00' A
 | Mixes | none |
 | Dashboards / alerts | none |
 | Query sets | none |
-| PPL feature at risk | every field of the logs layout is returned, including the flat_object attribute fields |
+| PPL feature at risk | every field of the logs layout is returned, including every attribute field the templates created |
 
 Limits that apply:
 
@@ -3775,7 +3783,7 @@ source=${os_logs}
 | where severity.number >= 17 and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' and traceId != ''
 | join left = l right = s ON l.traceId = s.trace_id
     [ source=${os_spans} | where service_name = 'frontend' and span_kind = 'Server'
-        and http_route = '/api/checkout' and timestamp >= '${t0_m5}' and timestamp < '${t1}' ]
+        and `span_attributes.http@route` = '/api/checkout' and timestamp >= '${t0_m5}' and timestamp < '${t1}' ]
 | stats count() as error_logs, distinct_count(l.traceId) as traces by l.resource.attributes.service.name
 | sort - error_logs, l.resource.attributes.service.name
 ```
@@ -3802,7 +3810,7 @@ source=obench-logs-r1
 | where severity.number >= 17 and `@timestamp` >= '2026-01-07 23:00:00' and `@timestamp` < '2026-01-08 00:00:00' and traceId != ''
 | join left = l right = s ON l.traceId = s.trace_id
     [ source=obench-spans-r1 | where service_name = 'frontend' and span_kind = 'Server'
-        and http_route = '/api/checkout' and timestamp >= '2026-01-07 22:55:00' and timestamp < '2026-01-08 00:00:00' ]
+        and `span_attributes.http@route` = '/api/checkout' and timestamp >= '2026-01-07 22:55:00' and timestamp < '2026-01-08 00:00:00' ]
 | stats count() as error_logs, distinct_count(l.traceId) as traces by l.resource.attributes.service.name
 | sort - error_logs, l.resource.attributes.service.name
 ```
@@ -3875,10 +3883,10 @@ Row check (G-03), after every load, compared with values computed from the datas
 
 ```
 source=obench-logs-r1 | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, `severity.number`
-source=obench-logs-r1 | stats count() as rows, min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, count(`attributes.logtype`) as logtype, count(`attributes.http_status`) as http_status, count(`attributes.session.id`) as session_id, count(`attributes.user.id`) as user_id
+source=obench-logs-r1 | stats count() as rows, min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, count(`attributes.logtype`) as logtype, count(`attributes.http_status`) as http_status, count(`attributes.user.id`) as user_id
 source=obench-logs-r1 | where traceId != '' | stats count() as c by traceId | stats count() as n
 source=obench-spans-r1 | stats count() as n by span(timestamp, 1d) as day, service_name, status_code
-source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(session_id) as session_id, count(http_route) as http_route
+source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(`span_attributes.http@route`) as http_route
 source=obench-spans-r1 | where trace_id != '' | stats count() as c by trace_id | stats count() as n
 ```
 
@@ -3886,9 +3894,9 @@ ClickHouse, the same on each schema's tables (exporter shown):
 
 ```sql
 SELECT ServiceName, toString(toDate(Timestamp)), toString(SeverityNumber), count() FROM obench_r1.otel_logs GROUP BY 1, 2, 3
-SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), countIf(LogAttributes['logtype'] != ''), countIf(LogAttributes['http_status'] != ''), countIf(LogAttributes['session.id'] != ''), countIf(LogAttributes['user.id'] != '') FROM obench_r1.otel_logs
+SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), countIf(LogAttributes['logtype'] != ''), countIf(LogAttributes['http_status'] != ''), countIf(LogAttributes['user.id'] != '') FROM obench_r1.otel_logs
 SELECT ServiceName, toString(toDate(Timestamp)), toString(StatusCode), count() FROM obench_r1.otel_spans GROUP BY 1, 2, 3
-SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), sum(Duration % 1000003), countIf(SpanAttributes['obench.session_id'] != ''), countIf(SpanAttributes['http.route'] != '') FROM obench_r1.otel_spans
+SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), sum(Duration % 1000003), countIf(SpanAttributes['http.route'] != '') FROM obench_r1.otel_spans
 ```
 
 ### C.1 Tests
@@ -4031,10 +4039,10 @@ Row check (G-03), after every load, compared with values computed from the datas
 
 ```
 source=obench-logs-r1 | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, `severity.number`
-source=obench-logs-r1 | stats count() as rows, min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, count(`attributes.logtype`) as logtype, count(`attributes.http_status`) as http_status, count(`attributes.session.id`) as session_id, count(`attributes.user.id`) as user_id
+source=obench-logs-r1 | stats count() as rows, min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, count(`attributes.logtype`) as logtype, count(`attributes.http_status`) as http_status, count(`attributes.user.id`) as user_id
 source=obench-logs-r1 | where traceId != '' | stats count() as c by traceId | stats count() as n
 source=obench-spans-r1 | stats count() as n by span(timestamp, 1d) as day, service_name, status_code
-source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(session_id) as session_id, count(http_route) as http_route
+source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(`span_attributes.http@route`) as http_route
 source=obench-spans-r1 | where trace_id != '' | stats count() as c by trace_id | stats count() as n
 ```
 
@@ -4042,9 +4050,9 @@ ClickHouse, the same on each schema's tables (exporter shown):
 
 ```sql
 SELECT ServiceName, toString(toDate(Timestamp)), toString(SeverityNumber), count() FROM obench_r1.otel_logs GROUP BY 1, 2, 3
-SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), countIf(LogAttributes['logtype'] != ''), countIf(LogAttributes['http_status'] != ''), countIf(LogAttributes['session.id'] != ''), countIf(LogAttributes['user.id'] != '') FROM obench_r1.otel_logs
+SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), countIf(LogAttributes['logtype'] != ''), countIf(LogAttributes['http_status'] != ''), countIf(LogAttributes['user.id'] != '') FROM obench_r1.otel_logs
 SELECT ServiceName, toString(toDate(Timestamp)), toString(StatusCode), count() FROM obench_r1.otel_spans GROUP BY 1, 2, 3
-SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), sum(Duration % 1000003), countIf(SpanAttributes['obench.session_id'] != ''), countIf(SpanAttributes['http.route'] != '') FROM obench_r1.otel_spans
+SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), sum(Duration % 1000003), countIf(SpanAttributes['http.route'] != '') FROM obench_r1.otel_spans
 ```
 
 </details>
@@ -4068,13 +4076,13 @@ OS-OPT: `PUT /<index>` with the index body of A.1 as written; then bulk requests
 ClickHouse, on every node: `CREATE DATABASE IF NOT EXISTS <db>`, the schema's `<table>_local` DDL, then `CREATE TABLE IF NOT EXISTS <db>.<table> AS <db>.<table>_local ENGINE = Distributed(obench, <db>, <table>_local, if(TraceId = '', rand(), cityHash64(TraceId)))`. One insert per Parquet file, the file as the request body, the statement in the `query` URL parameter with `async_insert=0` and `distributed_foreground_insert=1`; inserts are spread over the nodes, the number in flight is the frozen setting; a failed insert stops the load. Logs statement (exporter schema):
 
 ```sql
-INSERT INTO obench_r1.otel_logs (Timestamp, TraceId, SpanId, TraceFlags, SeverityText, SeverityNumber, ServiceName, Body, ResourceAttributes, ScopeName, ScopeVersion, LogAttributes) SELECT timestamp, trace_id, span_id, trace_flags, severity_text, severity_number, service_name, body, resource_attributes, scope_name, scope_version, mapUpdate(mapFilter((k, v) -> k NOT IN ('context'), log_attributes), mapFilter((k, v) -> v != '', map('logtype', logtype, 'http_status', http_status, 'session.id', session_id, 'user.id', user_id))) FROM input('timestamp DateTime64(9, ''UTC''), trace_id String, span_id String, trace_flags UInt8, severity_text String, severity_number UInt8, service_name String, session_id String, user_id String, body String, scope_name String, scope_version String, resource_attributes Map(String, String), log_attributes Map(String, String), logtype String, http_status String') FORMAT Parquet
+INSERT INTO obench_r1.otel_logs (Timestamp, TraceId, SpanId, TraceFlags, SeverityText, SeverityNumber, ServiceName, Body, ResourceAttributes, ScopeName, ScopeVersion, LogAttributes) SELECT timestamp, trace_id, span_id, trace_flags, severity_text, severity_number, service_name, body, resource_attributes, scope_name, scope_version, mapUpdate(mapFilter((k, v) -> k NOT IN ('context'), log_attributes), mapFilter((k, v) -> v != '', map('logtype', logtype, 'http_status', http_status, 'user.id', user_id))) FROM input('timestamp DateTime64(9, ''UTC''), trace_id String, span_id String, trace_flags UInt8, severity_text String, severity_number UInt8, service_name String, user_id String, body String, scope_name String, scope_version String, resource_attributes Map(String, String), log_attributes Map(String, String), logtype String, http_status String') FORMAT Parquet
 ```
 
 Spans statement (exporter schema; the ClickStack statement names `obench_r1_cs.otel_traces`):
 
 ```sql
-INSERT INTO obench_r1.otel_spans (Timestamp, TraceId, SpanId, ParentSpanId, TraceState, SpanName, SpanKind, ServiceName, ResourceAttributes, ScopeName, ScopeVersion, SpanAttributes, Duration, StatusCode, StatusMessage, `Events.Timestamp`, `Events.Name`, `Events.Attributes`) SELECT timestamp, trace_id, span_id, parent_span_id, trace_state, span_name, span_kind, service_name, resource_attributes, scope_name, scope_version, mapUpdate(if(ifNull(http_route, '') != '' AND NOT mapContains(span_attributes, 'http.route'), mapUpdate(span_attributes, map('http.route', assumeNotNull(http_route))), span_attributes), mapFilter((k, v) -> v != '', map('obench.session_id', session_id))), toUInt64(duration_ns), status_code, status_message, arrayMap(e -> tupleElement(e, 'time'), events), arrayMap(e -> tupleElement(e, 'name'), events), arrayMap(e -> tupleElement(e, 'attributes'), events) FROM input('timestamp DateTime64(9, ''UTC''), trace_id String, span_id String, parent_span_id String, trace_state String, span_name String, span_kind String, service_name String, session_id String, duration_ns Int64, status_code String, status_message String, http_route Nullable(String), scope_name String, scope_version String, resource_attributes Map(String, String), span_attributes Map(String, String), events Array(Tuple(time DateTime64(9, ''UTC''), name String, attributes Map(String, String)))') FORMAT Parquet
+INSERT INTO obench_r1.otel_spans (Timestamp, TraceId, SpanId, ParentSpanId, TraceState, SpanName, SpanKind, ServiceName, ResourceAttributes, ScopeName, ScopeVersion, SpanAttributes, Duration, StatusCode, StatusMessage, `Events.Timestamp`, `Events.Name`, `Events.Attributes`) SELECT timestamp, trace_id, span_id, parent_span_id, trace_state, span_name, span_kind, service_name, resource_attributes, scope_name, scope_version, span_attributes, toUInt64(duration_ns), status_code, status_message, arrayMap(e -> tupleElement(e, 'time'), events), arrayMap(e -> tupleElement(e, 'name'), events), arrayMap(e -> tupleElement(e, 'attributes'), events) FROM input('timestamp DateTime64(9, ''UTC''), trace_id String, span_id String, parent_span_id String, trace_state String, span_name String, span_kind String, service_name String, duration_ns Int64, status_code String, status_message String, scope_name String, scope_version String, resource_attributes Map(String, String), span_attributes Map(String, String), events Array(Tuple(time DateTime64(9, ''UTC''), name String, attributes Map(String, String)))') FORMAT Parquet
 ```
 
 Recorded per request: end time, latency, documents or rows, bytes, HTTP status, items answered 429 and item errors; per client a 5 s CPU sample. Scored rate: logs + spans rows over the time until both finished. Gate: G-03 (row check below) on every target.
@@ -4083,10 +4091,10 @@ Row check (G-03), after every load, compared with values computed from the datas
 
 ```
 source=obench-logs-r1 | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, `severity.number`
-source=obench-logs-r1 | stats count() as rows, min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, count(`attributes.logtype`) as logtype, count(`attributes.http_status`) as http_status, count(`attributes.session.id`) as session_id, count(`attributes.user.id`) as user_id
+source=obench-logs-r1 | stats count() as rows, min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, count(`attributes.logtype`) as logtype, count(`attributes.http_status`) as http_status, count(`attributes.user.id`) as user_id
 source=obench-logs-r1 | where traceId != '' | stats count() as c by traceId | stats count() as n
 source=obench-spans-r1 | stats count() as n by span(timestamp, 1d) as day, service_name, status_code
-source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(session_id) as session_id, count(http_route) as http_route
+source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(`span_attributes.http@route`) as http_route
 source=obench-spans-r1 | where trace_id != '' | stats count() as c by trace_id | stats count() as n
 ```
 
@@ -4094,9 +4102,9 @@ ClickHouse, the same on each schema's tables (exporter shown):
 
 ```sql
 SELECT ServiceName, toString(toDate(Timestamp)), toString(SeverityNumber), count() FROM obench_r1.otel_logs GROUP BY 1, 2, 3
-SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), countIf(LogAttributes['logtype'] != ''), countIf(LogAttributes['http_status'] != ''), countIf(LogAttributes['session.id'] != ''), countIf(LogAttributes['user.id'] != '') FROM obench_r1.otel_logs
+SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), countIf(LogAttributes['logtype'] != ''), countIf(LogAttributes['http_status'] != ''), countIf(LogAttributes['user.id'] != '') FROM obench_r1.otel_logs
 SELECT ServiceName, toString(toDate(Timestamp)), toString(StatusCode), count() FROM obench_r1.otel_spans GROUP BY 1, 2, 3
-SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), sum(Duration % 1000003), countIf(SpanAttributes['obench.session_id'] != ''), countIf(SpanAttributes['http.route'] != '') FROM obench_r1.otel_spans
+SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), sum(Duration % 1000003), countIf(SpanAttributes['http.route'] != '') FROM obench_r1.otel_spans
 ```
 
 </details>
@@ -4587,10 +4595,10 @@ Row check (G-03), after every load, compared with values computed from the datas
 
 ```
 source=obench-logs-r1 | stats count() as n by span(`@timestamp`, 1d) as day, `resource.attributes.service.name`, `severity.number`
-source=obench-logs-r1 | stats count() as rows, min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, count(`attributes.logtype`) as logtype, count(`attributes.http_status`) as http_status, count(`attributes.session.id`) as session_id, count(`attributes.user.id`) as user_id
+source=obench-logs-r1 | stats count() as rows, min(`@timestamp`) as tmin, max(`@timestamp`) as tmax, count(`attributes.logtype`) as logtype, count(`attributes.http_status`) as http_status, count(`attributes.user.id`) as user_id
 source=obench-logs-r1 | where traceId != '' | stats count() as c by traceId | stats count() as n
 source=obench-spans-r1 | stats count() as n by span(timestamp, 1d) as day, service_name, status_code
-source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(session_id) as session_id, count(http_route) as http_route
+source=obench-spans-r1 | eval d = duration_ns % 1000003 | stats count() as rows, min(timestamp) as tmin, max(timestamp) as tmax, sum(d) as duration_mod_p, count(`span_attributes.http@route`) as http_route
 source=obench-spans-r1 | where trace_id != '' | stats count() as c by trace_id | stats count() as n
 ```
 
@@ -4598,9 +4606,9 @@ ClickHouse, the same on each schema's tables (exporter shown):
 
 ```sql
 SELECT ServiceName, toString(toDate(Timestamp)), toString(SeverityNumber), count() FROM obench_r1.otel_logs GROUP BY 1, 2, 3
-SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), countIf(LogAttributes['logtype'] != ''), countIf(LogAttributes['http_status'] != ''), countIf(LogAttributes['session.id'] != ''), countIf(LogAttributes['user.id'] != '') FROM obench_r1.otel_logs
+SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), countIf(LogAttributes['logtype'] != ''), countIf(LogAttributes['http_status'] != ''), countIf(LogAttributes['user.id'] != '') FROM obench_r1.otel_logs
 SELECT ServiceName, toString(toDate(Timestamp)), toString(StatusCode), count() FROM obench_r1.otel_spans GROUP BY 1, 2, 3
-SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), sum(Duration % 1000003), countIf(SpanAttributes['obench.session_id'] != ''), countIf(SpanAttributes['http.route'] != '') FROM obench_r1.otel_spans
+SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(Timestamp)), toUnixTimestamp64Milli(max(Timestamp)), sum(Duration % 1000003), countIf(SpanAttributes['http.route'] != '') FROM obench_r1.otel_spans
 ```
 
 </details>
@@ -4668,7 +4676,7 @@ One trial per candidate slot on one stack: slot k loads OS-OPT candidate k and C
 | System | Candidate | Kind | Settings |
 |---|---|---|---|
 | os | `os-t0` | baseline | `{}` |
-| os | `os-sort` | layout | `{"index_settings": {"logs": {"index.sort.field": ["resource.attributes.service.name", "severity.number", "@timestamp"], "index.sort.order": ["asc", "asc", "desc"]}, "spans": {"index.sort.field": ["service_name", "span_name", "timestamp"], "index.sort.order": ["asc", "asc", "desc"]}}}` |
+| os | `os-sort` | layout | `{"index_settings": {"logs": {"index.sort.field": ["service_name", "severity.number", "@timestamp"], "index.sort.order": ["asc", "asc", "desc"]}, "spans": {"index.sort.field": ["service_name", "span_name", "timestamp"], "index.sort.order": ["asc", "asc", "desc"]}}}` |
 | os | `os-refresh-off` | load | `{"load_settings": {"index.refresh_interval": "-1"}, "after_load_settings": {"index.refresh_interval": null}}` |
 | ch | `ch-t0` | baseline | `{}` |
 | ch | `ch-order` | layout | `{"ddl": {"logs": {"order_by": "ServiceName, SeverityNumber, toDateTime(Timestamp), Timestamp"}}}` |

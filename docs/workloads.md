@@ -121,7 +121,7 @@ source queries it covers in brackets. "Text changed": the unified set changed th
 | Distinct counts | `distinct_count` is approximate at high cardinality (-1.07% for 1.5M traces on tier S, up to 1.84% for QB10 (now covered by Q35) at full size, exact at 17,919 on XS) | `distinct_count` on OS-OPT, `uniq` on ClickHouse, both checked against an exact reference |
 | Column order | PPL `stats` returns aggregates before group-by keys | both texts alias every output to the same name; the checker matches columns by name |
 | Filters | `search` cannot filter `low_cardinality`/`index: false` fields; `where` works on every field | all filters use `where` |
-| Attributes | `flat_object` key access works without backticks; `lookup` against an index with `flat_object` fields fails | the attributes queries group or filter on are promoted columns (`service_name`, `service_version`, `k8s_pod_name`, `http_route`, `session_id`, `user_id`) |
+| Attributes | every attribute key is a keyword field of its own through dynamic templates (D-151); a spans key is stored with `@` for each `.` and read only in backticks (`` `span_attributes.http@route` ``; unquoted it is a syntax error, D-152); a PPL `join` subsearch filters on such a key | the queries read the attribute maps on every system (`span_attributes.http@route` / `SpanAttributes['http.route']`, `resource_attributes.service@version` / `ResourceAttributes['service.version']`); the only top-level copy is `service_name`, the index sort (D-145, D-153) |
 | Unsupported | SQL `MINUS`, SQL `COUNT(*) FILTER (WHERE ...)`, `timechart` without a field named `@timestamp` | not used; time buckets use `stats ... by span(timestamp, <interval>)` |
 | Result size | every PPL and SQL response is capped at 10,000 rows with no truncation flag (`total` = `size` = 10,000) | every catalog query returns fewer than 1,000 rows on tier M by design, except Q6, whose `head 1000` returns exactly 1,000 (`max_rows`); gate G-13 treats a response at the cap as truncated |
 
@@ -332,132 +332,41 @@ OS-OPT field beside the ClickHouse exporter column or map key that holds the sam
 | `time` | `date_nanos` | (none) |  | not loaded: it would only repeat @timestamp |
 | `service_name` | `keyword` | `ServiceName` | `LowCardinality(String)` | a copy of resource.attributes.service.name, the index sort key (D-145) |
 | `traceId` | `keyword` | `TraceId` | `String` |  |
-| `resource.attributes.browser.language` | `keyword` | `ResourceAttributes['browser.language']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.cloud.account.id` | `keyword` | `ResourceAttributes['cloud.account.id']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.cloud.availability_zone` | `keyword` | `ResourceAttributes['cloud.availability_zone']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.cloud.platform` | `keyword` | `ResourceAttributes['cloud.platform']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.cloud.provider` | `keyword` | `ResourceAttributes['cloud.provider']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.cloud.region` | `keyword` | `ResourceAttributes['cloud.region']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.container.id` | `keyword` | `ResourceAttributes['container.id']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.container.image.name` | `keyword` | `ResourceAttributes['container.image.name']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.container.image.tag` | `keyword` | `ResourceAttributes['container.image.tag']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.deployment.environment.name` | `keyword` | `__otel_materialized_deployment.environment.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['d...` | also in ResourceAttributes['deployment.environment.name'] |
-| `resource.attributes.host.arch` | `keyword` | `ResourceAttributes['host.arch']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.host.id` | `keyword` | `ResourceAttributes['host.id']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.host.name` | `keyword` | `ResourceAttributes['host.name']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.host.type` | `keyword` | `ResourceAttributes['host.type']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.k8s.cluster.name` | `keyword` | `__otel_materialized_k8s.cluster.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | also in ResourceAttributes['k8s.cluster.name'] |
-| `resource.attributes.k8s.container.name` | `keyword` | `__otel_materialized_k8s.container.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | also in ResourceAttributes['k8s.container.name'] |
-| `resource.attributes.k8s.deployment.name` | `keyword` | `__otel_materialized_k8s.deployment.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | also in ResourceAttributes['k8s.deployment.name'] |
-| `resource.attributes.k8s.namespace.name` | `keyword` | `__otel_materialized_k8s.namespace.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | also in ResourceAttributes['k8s.namespace.name'] |
-| `resource.attributes.k8s.node.name` | `keyword` | `__otel_materialized_k8s.node.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | also in ResourceAttributes['k8s.node.name'] |
-| `resource.attributes.k8s.pod.name` | `keyword` | `__otel_materialized_k8s.pod.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | also in ResourceAttributes['k8s.pod.name'] |
-| `resource.attributes.k8s.pod.uid` | `keyword` | `__otel_materialized_k8s.pod.uid` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | also in ResourceAttributes['k8s.pod.uid'] |
-| `resource.attributes.k8s.replicaset.name` | `keyword` | `ResourceAttributes['k8s.replicaset.name']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.os.description` | `keyword` | `ResourceAttributes['os.description']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.os.type` | `keyword` | `ResourceAttributes['os.type']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.process.args_count` | `long` | `ResourceAttributes['process.args_count']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.process.command` | `keyword` | `ResourceAttributes['process.command']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.process.command_args` | `keyword` | `ResourceAttributes['process.command_args']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.process.command_line` | `keyword` | `ResourceAttributes['process.command_line']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.process.executable.name` | `keyword` | `ResourceAttributes['process.executable.name']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.process.executable.path` | `keyword` | `ResourceAttributes['process.executable.path']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.process.owner` | `keyword` | `ResourceAttributes['process.owner']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.process.pid` | `long` | `ResourceAttributes['process.pid']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.process.runtime.description` | `keyword` | `ResourceAttributes['process.runtime.description']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.process.runtime.name` | `keyword` | `ResourceAttributes['process.runtime.name']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.process.runtime.version` | `keyword` | `ResourceAttributes['process.runtime.version']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.service.criticality` | `keyword` | `ResourceAttributes['service.criticality']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.service.instance.id` | `keyword` | `ResourceAttributes['service.instance.id']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.service.name` | `keyword` | `ServiceName` | `LowCardinality(String)` |  |
-| `resource.attributes.service.namespace` | `keyword` | `ResourceAttributes['service.namespace']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.service.version` | `keyword` | `ResourceAttributes['service.version']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.telemetry.auto.version` | `keyword` | `ResourceAttributes['telemetry.auto.version']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.telemetry.distro.name` | `keyword` | `ResourceAttributes['telemetry.distro.name']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.telemetry.distro.version` | `keyword` | `ResourceAttributes['telemetry.distro.version']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.telemetry.sdk.language` | `keyword` | `ResourceAttributes['telemetry.sdk.language']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.telemetry.sdk.name` | `keyword` | `ResourceAttributes['telemetry.sdk.name']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.telemetry.sdk.version` | `keyword` | `ResourceAttributes['telemetry.sdk.version']` | `Map(LowCardinality(String), String)` |  |
-| `resource.attributes.user_agent.original` | `keyword` | `ResourceAttributes['user_agent.original']` | `Map(LowCardinality(String), String)` |  |
 | `resource.droppedAttributesCount` | `integer` | (none) |  | not loaded: no dropped-attribute counts |
 | `resource.schemaUrl` | `keyword` | `ResourceSchemaUrl` | `LowCardinality(String)` |  |
-| `attributes.@OrderResult` | `keyword` | `LogAttributes['@OrderResult']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.amount` | `keyword` | `LogAttributes['amount']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.app.order.id` | `keyword` | `LogAttributes['app.order.id']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.app.user.id` | `keyword` | `LogAttributes['app.user.id']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.cardType` | `keyword` | `LogAttributes['cardType']` | `Map(LowCardinality(String), String)` |  |
+| `resource.attributes.process.args_count` | `long` | `ResourceAttributes['process.args_count']` | `Map(LowCardinality(String), String)` |  |
+| `resource.attributes.process.pid` | `long` | `ResourceAttributes['process.pid']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.cents` | `long` | `LogAttributes['cents']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.code.file.path` | `keyword` | `LogAttributes['code.file.path']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.code.filepath` | `keyword` | `LogAttributes['code.filepath']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.code.function.name` | `keyword` | `LogAttributes['code.function.name']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.code.line.number` | `long` | `LogAttributes['code.line.number']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.code.lineno` | `long` | `LogAttributes['code.lineno']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.code.namespace` | `keyword` | `LogAttributes['code.namespace']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.context.total` | `double` | `LogAttributes['context.total']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.currency.from` | `keyword` | `LogAttributes['currency.from']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.currency.to` | `keyword` | `LogAttributes['currency.to']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.data points` | `long` | `LogAttributes['data points']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.demo.order.amount` | `keyword` | `LogAttributes['demo.order.amount']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.demo.order.id` | `keyword` | `LogAttributes['demo.order.id']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.demo.order.items.count` | `long` | `LogAttributes['demo.order.items.count']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.demo.product.id` | `keyword` | `LogAttributes['demo.product.id']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.demo.product.name` | `keyword` | `LogAttributes['demo.product.name']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.demo.shipping.amount` | `double` | `LogAttributes['demo.shipping.amount']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.demo.shipping.tracking.id` | `keyword` | `LogAttributes['demo.shipping.tracking.id']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.destination.address` | `keyword` | `LogAttributes['destination.address']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.dollars` | `long` | `LogAttributes['dollars']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.event.name` | `keyword` | `LogAttributes['event.name']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.exception.message` | `keyword` | `LogAttributes['exception.message']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.exception.stacktrace` | `keyword` | `LogAttributes['exception.stacktrace']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.exception.type` | `keyword` | `LogAttributes['exception.type']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.feature_flag_key` | `keyword` | `LogAttributes['feature_flag_key']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.feature_flag_provider_name` | `keyword` | `LogAttributes['feature_flag_provider_name']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.feature_flag_variant` | `keyword` | `LogAttributes['feature_flag_variant']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.http.request.method` | `keyword` | `LogAttributes['http.request.method']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.http.response.status_code` | `long` | `LogAttributes['http.response.status_code']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.http_status` | `keyword` | `LogAttributes['http_status']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.lastFourDigits` | `keyword` | `LogAttributes['lastFourDigits']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.log records` | `long` | `LogAttributes['log records']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.log.file.path` | `keyword` | `LogAttributes['log.file.path']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.log.iostream` | `keyword` | `LogAttributes['log.iostream']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.logtype` | `keyword` | `LogAttributes['logtype']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.loyalty_level` | `keyword` | `LogAttributes['loyalty_level']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.metrics` | `long` | `LogAttributes['metrics']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.otelServiceName` | `keyword` | `LogAttributes['otelServiceName']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.otelSpanID` | `keyword` | `LogAttributes['otelSpanID']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.otelTraceID` | `keyword` | `LogAttributes['otelTraceID']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.otelTraceSampled` | `boolean` | `LogAttributes['otelTraceSampled']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.productId` | `keyword` | `LogAttributes['productId']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.products` | `long` | `LogAttributes['products']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.quantity` | `long` | `LogAttributes['quantity']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.quote_service_addr` | `keyword` | `LogAttributes['quote_service_addr']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.resource logs` | `long` | `LogAttributes['resource logs']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.resource metrics` | `long` | `LogAttributes['resource metrics']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.resource spans` | `long` | `LogAttributes['resource spans']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.scraper` | `keyword` | `LogAttributes['scraper']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.server.address` | `keyword` | `LogAttributes['server.address']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.service.name` | `keyword` | `LogAttributes['service.name']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.session.id` | `keyword` | `LogAttributes['session.id']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.source.address` | `keyword` | `LogAttributes['source.address']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.spans` | `long` | `LogAttributes['spans']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.thread.id` | `long` | `LogAttributes['thread.id']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.thread.name` | `keyword` | `LogAttributes['thread.name']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.tracking_id` | `keyword` | `LogAttributes['tracking_id']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.transaction_id` | `keyword` | `LogAttributes['transaction_id']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.transactionId` | `keyword` | `LogAttributes['transactionId']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.upstream.cluster` | `keyword` | `LogAttributes['upstream.cluster']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.upstream.host` | `keyword` | `LogAttributes['upstream.host']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.url.full` | `keyword` | `LogAttributes['url.full']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.url.path` | `keyword` | `LogAttributes['url.path']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.url.query` | `keyword` | `LogAttributes['url.query']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.url.template` | `keyword` | `LogAttributes['url.template']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.user.id` | `keyword` | `LogAttributes['user.id']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.user_agent.original` | `keyword` | `LogAttributes['user_agent.original']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.user_currency` | `keyword` | `LogAttributes['user_currency']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.user_id` | `keyword` | `LogAttributes['user_id']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.userId` | `keyword` | `LogAttributes['userId']` | `Map(LowCardinality(String), String)` |  |
+| `resource.attributes.*` | `keyword (dynamic template resource_attributes)` | `ResourceAttributes['*']` | `Map(LowCardinality(String), String)` | one keyword field per key the data sends |
+| `attributes.*` | `keyword (dynamic template log_attributes)` | `LogAttributes['*']` | `Map(LowCardinality(String), String)` | one keyword field per key the data sends |
 | (none) |  | `ScopeAttributes` | `Map(LowCardinality(String), String)` | the data has none |
 | (none) |  | `EventName` | `String` | the data has none |
+| (none) |  | `__otel_materialized_k8s.cluster.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
+| (none) |  | `__otel_materialized_k8s.container.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
+| (none) |  | `__otel_materialized_k8s.deployment.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
+| (none) |  | `__otel_materialized_k8s.namespace.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
+| (none) |  | `__otel_materialized_k8s.node.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
+| (none) |  | `__otel_materialized_k8s.pod.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
+| (none) |  | `__otel_materialized_k8s.pod.uid` | `LowCardinality(String) MATERIALIZED ResourceAttributes['k...` | computed by ClickHouse |
+| (none) |  | `__otel_materialized_deployment.environment.name` | `LowCardinality(String) MATERIALIZED ResourceAttributes['d...` | computed by ClickHouse |
 
 - OS-OPT index settings: `index.number_of_shards` = `6`; `index.number_of_replicas` = `0`; `index.codec` = `"best_compression"`; `index.queries.cache.enabled` = `false`; `index.requests.cache.enable` = `false`; `index.pluggable.dataformat` = `"composite"`; `index.pluggable.dataformat.enabled` = `true`; `index.composite.primary_data_format` = `"parquet"`; `index.composite.secondary_data_formats` = `["lucene"]`; `index.sort.field` = `["service_name", "@timestamp"]`; `index.sort.order` = `["asc", "asc"]`; `dynamic` is `strict`. The body is sent as written.
 - ClickHouse: the exporter's template (`schemas/clickhouse/exporter/`) and ClickStack's table (`schemas/clickhouse/clickstack/`), each created as `<db>.<table>_local` on every node plus a `Distributed` table over it, sharded by `if(TraceId = '', rand(), cityHash64(TraceId))`.
@@ -476,16 +385,15 @@ OS-OPT field beside the ClickHouse exporter column or map key that holds the sam
 | `span_name` | `keyword` | `SpanName` | `LowCardinality(String)` |  |
 | `span_kind` | `keyword` | `SpanKind` | `LowCardinality(String)` |  |
 | `service_name` | `keyword` | `ServiceName` | `LowCardinality(String)` |  |
-| `service_version` | `keyword` | `ResourceAttributes['service.version']` | `Map(LowCardinality(String), String)` |  |
-| `session_id` | `keyword` | `SpanAttributes['obench.session_id']` | `Map(LowCardinality(String), String)` |  |
 | `status_code` | `keyword` | `StatusCode` | `LowCardinality(String)` |  |
 | `status_message` | `keyword` | `StatusMessage` | `String` |  |
-| `http_route` | `keyword` | `SpanAttributes['http.route']` | `Map(LowCardinality(String), String)` |  |
 | `scope_name` | `keyword` | `ScopeName` | `String` |  |
 | `scope_version` | `keyword` | `ScopeVersion` | `String` |  |
-| `resource_attributes` | `flat_object` | `ResourceAttributes` | `Map(LowCardinality(String), String)` |  |
-| `span_attributes` | `flat_object` | `SpanAttributes` | `Map(LowCardinality(String), String)` |  |
-| `events` | `nested (time, name, attributes)` | `Events.Timestamp, Events.Name, Events.Attributes` |  |  |
+| `events.time` | `date_nanos` | `Events.Timestamp` |  |  |
+| `events.name` | `keyword` | `Events.Name` |  |  |
+| `resource_attributes.*` | `keyword (dynamic template resource_attributes)` | `ResourceAttributes['*']` | `Map(LowCardinality(String), String)` | one keyword field per key the data sends |
+| `span_attributes.*` | `keyword (dynamic template span_attributes)` | `SpanAttributes['*']` | `Map(LowCardinality(String), String)` | one keyword field per key the data sends |
+| `events.attributes.*` | `keyword (dynamic template event_attributes)` | `Events.Attributes['*']` |  | one keyword field per key the data sends |
 | (none) |  | `Links` | `Nested ( TraceId String, SpanId String, TraceState String...` | the data has none |
 
 - OS-OPT index settings: `index.number_of_shards` = `6`; `index.number_of_replicas` = `0`; `index.codec` = `"best_compression"`; `index.queries.cache.enabled` = `false`; `index.requests.cache.enable` = `false`; `index.pluggable.dataformat` = `"composite"`; `index.pluggable.dataformat.enabled` = `true`; `index.composite.primary_data_format` = `"parquet"`; `index.composite.secondary_data_formats` = `["lucene"]`; `index.sort.field` = `["service_name", "span_name", "timestamp"]`; `index.sort.order` = `["asc", "asc", "asc"]`; `dynamic` is `strict`. The body is sent as written.
@@ -504,7 +412,7 @@ OS-OPT `obench-logs-r1`, Parquet path (`POST /_bulk`): action line, then source 
 
 ```json
 {"index": {"_index": "obench-logs-r1"}}
-{"@timestamp":"2026-01-01T00:00:02.792000000Z","traceId":"0ddf2a58ad3b18c758e49ee226707a4f","spanId":"087836c1a1bc5ee8","flags":0,"severity.text":"","severity.number":0,"body":"logtype=ws:access http_status=200 method=GET uri=\"/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d\" bytes=374 duration_ms=8 user_agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.4609.32 Safari/537.36\" true_client_ip=102.72.224.2 request_id=64672460559d9a13","instrumentationScope.name":"","instrumentationScope.version":"","service_name":"frontend-proxy","resource.attributes.cloud.region":"ap-southeast-2","resource.attributes.deployment.environment.name":"bench","resource.attributes.host.arch":"arm64","resource.attributes.host.name":"node-000","resource.attributes.k8s.cluster.name":"shop-ap-southeast-2","resource.attributes.k8s.deployment.name":"frontend-proxy","resource.attributes.k8s.namespace.name":"shop-edge","resource.attributes.k8s.node.name":"node-000","resource.attributes.k8s.pod.name":"frontend-proxy-z47t45pfhv-e07kg","resource.attributes.os.description":"Linux","resource.attributes.os.type":"linux","resource.attributes.service.criticality":"critical","resource.attributes.service.instance.id":"frontend-proxy-z47t45pfhv-e07kg","resource.attributes.service.name":"frontend-proxy","resource.attributes.service.namespace":"opentelemetry-demo","resource.attributes.service.version":"3.1.0","resource.attributes.telemetry.sdk.language":"cpp","resource.attributes.telemetry.sdk.name":"envoy","resource.attributes.telemetry.sdk.version":"b579d07d3ad7ee11d32b105e91a5a39ad24718d7/1.39.1/Clean/RELEASE/BoringSSL","attributes.destination.address":"192.0.2.22","attributes.event.name":"proxy.access","attributes.server.address":"192.0.2.24:8080","attributes.source.address":"192.0.2.23","attributes.upstream.cluster":"frontend","attributes.upstream.host":"192.0.2.22:8080","attributes.user_agent.original":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/149.0.0.0 Safari/537.36","attributes.url.full":"http://frontend-proxy:8080/_next/static/chunks/3e712z4qjmeoq.js","attributes.url.path":"/_next/static/chunks/3e712z4qjmeoq.js","attributes.url.query":"-","attributes.url.template":"-","attributes.logtype":"access","attributes.http_status":"200","attributes.session.id":"a3a4fe3eab36026d","attributes.user.id":"u172"}
+{"@timestamp":"2026-01-01T00:00:02.792000000Z","traceId":"0ddf2a58ad3b18c758e49ee226707a4f","spanId":"087836c1a1bc5ee8","flags":0,"severity.text":"","severity.number":0,"body":"logtype=ws:access http_status=200 method=GET uri=\"/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d\" bytes=374 duration_ms=8 user_agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.4609.32 Safari/537.36\" true_client_ip=102.72.224.2 request_id=64672460559d9a13","instrumentationScope.name":"","instrumentationScope.version":"","service_name":"frontend-proxy","resource.attributes.cloud.region":"ap-southeast-2","resource.attributes.deployment.environment.name":"bench","resource.attributes.host.arch":"arm64","resource.attributes.host.name":"node-000","resource.attributes.k8s.cluster.name":"shop-ap-southeast-2","resource.attributes.k8s.deployment.name":"frontend-proxy","resource.attributes.k8s.namespace.name":"shop-edge","resource.attributes.k8s.node.name":"node-000","resource.attributes.k8s.pod.name":"frontend-proxy-z47t45pfhv-e07kg","resource.attributes.os.description":"Linux","resource.attributes.os.type":"linux","resource.attributes.service.criticality":"critical","resource.attributes.service.instance.id":"frontend-proxy-z47t45pfhv-e07kg","resource.attributes.service.name":"frontend-proxy","resource.attributes.service.namespace":"opentelemetry-demo","resource.attributes.service.version":"3.1.0","resource.attributes.telemetry.sdk.language":"cpp","resource.attributes.telemetry.sdk.name":"envoy","resource.attributes.telemetry.sdk.version":"b579d07d3ad7ee11d32b105e91a5a39ad24718d7/1.39.1/Clean/RELEASE/BoringSSL","attributes.destination.address":"192.0.2.22","attributes.event.name":"proxy.access","attributes.server.address":"192.0.2.24:8080","attributes.source.address":"192.0.2.23","attributes.upstream.cluster":"frontend","attributes.upstream.host":"192.0.2.22:8080","attributes.user_agent.original":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/149.0.0.0 Safari/537.36","attributes.url.full":"http://frontend-proxy:8080/_next/static/chunks/3e712z4qjmeoq.js","attributes.url.path":"/_next/static/chunks/3e712z4qjmeoq.js","attributes.url.query":"-","attributes.url.template":"-","attributes.logtype":"access","attributes.http_status":"200","attributes.user.id":"u172"}
 ```
 
 Pre-built path (`POST /obench-logs-r1/_bulk`): the action line is `{"index":{}}`, the source line is the same.
@@ -520,7 +428,6 @@ ClickHouse, both schemas (the INSERT reads this row from the Parquet file):
  "severity_text": "",
  "severity_number": 0,
  "service_name": "frontend-proxy",
- "session_id": "a3a4fe3eab36026d",
  "user_id": "u172",
  "body": "logtype=ws:access http_status=200 method=GET uri=\"/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d\" bytes=374 duration_ms=8 user_agent=\"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.4609.32 Safari/537.36\" true_client_ip=102.72.224.2 request_id=64672460559d9a13",
  "scope_name": "",
@@ -575,7 +482,7 @@ OS-OPT `obench-spans-r1`, Parquet path (`POST /_bulk`): action line, then source
 
 ```json
 {"index": {"_index": "obench-spans-r1"}}
-{"timestamp":"2026-01-01T00:24:11.125552814Z","end_timestamp":"2026-01-01T00:24:11.125882014Z","duration_ns":329200,"trace_id":"aeee7704c8da1dc7f3ecd31e82218421","span_id":"bf22bcb11e5d6782","parent_span_id":"dc1acb604d391ff2","trace_state":"","span_name":"POST /oteldemo.CartService/GetCart","span_kind":"Server","service_name":"cart","status_code":"Unset","status_message":"","scope_name":"Microsoft.AspNetCore","scope_version":"","resource_attributes":{"cloud.region":"eu-west-1","deployment.environment.name":"bench","host.arch":"arm64","host.name":"node-006","k8s.cluster.name":"shop-eu-west-1","k8s.deployment.name":"cart","k8s.namespace.name":"shop-orders","k8s.node.name":"node-006","k8s.pod.name":"cart-urfu1i16bs-h7iz2","os.description":"Linux","os.type":"linux","service.criticality":"high","service.instance.id":"cart-urfu1i16bs-h7iz2","service.name":"cart","service.namespace":"opentelemetry-demo","service.version":"3.1.0","telemetry.sdk.language":"dotnet","telemetry.sdk.name":"opentelemetry","telemetry.sdk.version":"1.18.0"},"span_attributes":{"http.request.method":"POST","server.address":"cart","server.port":"7070","user_agent.original":"grpc-node-js/1.14.4","url.scheme":"http","url.path":"/oteldemo.CartService/GetCart","network.protocol.version":"2","grpc.method":"/oteldemo.CartService/GetCart","user.id":"","demo.cart.items.count":"0","grpc.status_code":"0","http.route":"/oteldemo.CartService/GetCart","http.response.status_code":"200"},"service_version":"3.1.0","session_id":"c572ec91742069f9","http_route":"/oteldemo.CartService/GetCart","events":[{"time":"2026-01-01T00:24:11.125608914Z","name":"Fetch cart","attributes":{}}]}
+{"timestamp":"2026-01-01T00:24:11.125552814Z","end_timestamp":"2026-01-01T00:24:11.125882014Z","duration_ns":329200,"trace_id":"aeee7704c8da1dc7f3ecd31e82218421","span_id":"bf22bcb11e5d6782","parent_span_id":"dc1acb604d391ff2","trace_state":"","span_name":"POST /oteldemo.CartService/GetCart","span_kind":"Server","service_name":"cart","status_code":"Unset","status_message":"","scope_name":"Microsoft.AspNetCore","scope_version":"","resource_attributes":{"cloud@region":"eu-west-1","deployment@environment@name":"bench","host@arch":"arm64","host@name":"node-006","k8s@cluster@name":"shop-eu-west-1","k8s@deployment@name":"cart","k8s@namespace@name":"shop-orders","k8s@node@name":"node-006","k8s@pod@name":"cart-urfu1i16bs-h7iz2","os@description":"Linux","os@type":"linux","service@criticality":"high","service@instance@id":"cart-urfu1i16bs-h7iz2","service@name":"cart","service@namespace":"opentelemetry-demo","service@version":"3.1.0","telemetry@sdk@language":"dotnet","telemetry@sdk@name":"opentelemetry","telemetry@sdk@version":"1.18.0"},"span_attributes":{"http@request@method":"POST","server@address":"cart","server@port":"7070","user_agent@original":"grpc-node-js/1.14.4","url@scheme":"http","url@path":"/oteldemo.CartService/GetCart","network@protocol@version":"2","grpc@method":"/oteldemo.CartService/GetCart","user@id":"","demo@cart@items@count":"0","grpc@status_code":"0","http@route":"/oteldemo.CartService/GetCart","http@response@status_code":"200"},"events":[{"time":"2026-01-01T00:24:11.125608914Z","name":"Fetch cart","attributes":{}}]}
 ```
 
 Pre-built path (`POST /obench-spans-r1/_bulk`): the action line is `{"index":{}}`, the source line is the same.
@@ -592,11 +499,9 @@ ClickHouse, both schemas (the INSERT reads this row from the Parquet file):
  "span_name": "POST /oteldemo.CartService/GetCart",
  "span_kind": "Server",
  "service_name": "cart",
- "session_id": "c572ec91742069f9",
  "duration_ns": 329200,
  "status_code": "Unset",
  "status_message": "",
- "http_route": "/oteldemo.CartService/GetCart",
  "scope_name": "Microsoft.AspNetCore",
  "scope_version": "",
  "resource_attributes": {
@@ -655,21 +560,21 @@ Logs (canonical Parquet column names; where each schema keeps them is in A.1):
 
 | timestamp | service_name | severity_text | severity_number | k8s_pod_name | logtype | http_status | trace_id | body |
 |---|---|---|---|---|---|---|---|---|
-| 2026-01-01T00:00:02.792000000Z | frontend-proxy |  | 0 | frontend-proxy-z47t45pfhv-e07kg | access | 200 | 0ddf2a58ad3b18c758e49ee226707a4f | logtype=ws:access http_status=200 method=GET uri="/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d" byt... |
-| 2026-01-01T00:01:07.737000000Z | quote | INFO | 9 | quote-6yfeafrb4i-afl70 | app |  |  | Calculated quote |
-| 2026-01-01T00:05:03.998000000Z | product-catalog | INFO | 9 | product-catalog-834lk0q74b-yyf4j | app |  | e377bc7a33edfd9973d4f56896f10035 | {"level":"INFO","ts":"2026-01-01T00:05:03.998Z","msg":"Found 10 products from database","trace_id":"e377bc7a33edfd9973d4... |
-| 2026-01-01T00:05:03.999000000Z | recommendation | INFO | 9 | recommendation-mxmmzsszmq-i9hr1 | app |  | e377bc7a33edfd9973d4f56896f10035 | {"LOG_LEVEL":"INFO","message":"Receive ListRecommendations for product ids:['0PUK6V6EV0', 'HQTGWGPNH4', '6E92ZMYYFZ', 'L... |
-| 2026-01-01T18:04:46.903000000Z | load-generator | ERROR | 17 | load-generator-q5u4fd9dat-os5lj | app |  | 781b4c86718436c05b8d5ba93041025c | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Ad... |
+| 2026-01-01T00:00:02.792000000Z | frontend-proxy |  | 0 | null | access | 200 | 0ddf2a58ad3b18c758e49ee226707a4f | logtype=ws:access http_status=200 method=GET uri="/_next/static/chunks/3e712z4qjmeoq.js?session_id=a3a4fe3eab36026d" byt... |
+| 2026-01-01T00:01:07.737000000Z | quote | INFO | 9 | null | app |  |  | Calculated quote |
+| 2026-01-01T00:05:03.998000000Z | product-catalog | INFO | 9 | null | app |  | e377bc7a33edfd9973d4f56896f10035 | {"level":"INFO","ts":"2026-01-01T00:05:03.998Z","msg":"Found 10 products from database","trace_id":"e377bc7a33edfd9973d4... |
+| 2026-01-01T00:05:03.999000000Z | recommendation | INFO | 9 | null | app |  | e377bc7a33edfd9973d4f56896f10035 | {"LOG_LEVEL":"INFO","message":"Receive ListRecommendations for product ids:['0PUK6V6EV0', 'HQTGWGPNH4', '6E92ZMYYFZ', 'L... |
+| 2026-01-01T18:04:46.903000000Z | load-generator | ERROR | 17 | null | app |  | 781b4c86718436c05b8d5ba93041025c | Error in add to cart task: Page.click: Timeout 60000ms exceeded. Call log:   - waiting for locator("button:has-text(\"Ad... |
 
 Spans (canonical Parquet column names; where each schema keeps them is in A.1):
 
 | timestamp | trace_id | span_id | parent_span_id | span_name | span_kind | service_name | duration_ns | status_code | http_route | http_status_code |
 |---|---|---|---|---|---|---|---|---|---|---|
 | 2026-01-01T00:24:11.122552455Z | aeee7704c8da1dc7f3ecd31e82218421 | 32294ca4d93ed910 |  | user_view_cart | Internal | load-generator | 4765570 | Unset | null | null |
-| 2026-01-01T00:24:11.123199388Z | aeee7704c8da1dc7f3ecd31e82218421 | 87f2e5125157cf62 | 32294ca4d93ed910 | GET | Client | load-generator | 4030041 | Unset | null | 200 |
-| 2026-01-01T00:24:11.123337714Z | aeee7704c8da1dc7f3ecd31e82218421 | 9307a0f4fdef011d | c5528739b09ea357 | GET /api/cart | Server | frontend | 2379179 | Unset | /api/cart | 200 |
-| 2026-01-01T00:24:11.123713714Z | aeee7704c8da1dc7f3ecd31e82218421 | aa6c3231ca2ebba2 | 87f2e5125157cf62 | GET | Server | frontend-proxy | 2933000 | Unset | null | 200 |
-| 2026-01-01T00:24:11.125552814Z | aeee7704c8da1dc7f3ecd31e82218421 | bf22bcb11e5d6782 | dc1acb604d391ff2 | POST /oteldemo.CartService/GetCart | Server | cart | 329200 | Unset | /oteldemo.CartService/GetCart | 200 |
+| 2026-01-01T00:24:11.123199388Z | aeee7704c8da1dc7f3ecd31e82218421 | 87f2e5125157cf62 | 32294ca4d93ed910 | GET | Client | load-generator | 4030041 | Unset | null | null |
+| 2026-01-01T00:24:11.123337714Z | aeee7704c8da1dc7f3ecd31e82218421 | 9307a0f4fdef011d | c5528739b09ea357 | GET /api/cart | Server | frontend | 2379179 | Unset | null | null |
+| 2026-01-01T00:24:11.123713714Z | aeee7704c8da1dc7f3ecd31e82218421 | aa6c3231ca2ebba2 | 87f2e5125157cf62 | GET | Server | frontend-proxy | 2933000 | Unset | null | null |
+| 2026-01-01T00:24:11.125552814Z | aeee7704c8da1dc7f3ecd31e82218421 | bf22bcb11e5d6782 | dc1acb604d391ff2 | POST /oteldemo.CartService/GetCart | Server | cart | 329200 | Unset | null | null |
 
 ### A.4 Literal pools and how a literal set is chosen
 
@@ -697,7 +602,7 @@ Tier M pools (`hot` = elements used by validation, warm-up, hot and sweep execut
 | `pod` | `pools.json#pods_alive` | 368 | `cart-urfu1i16bs-g47mc`, `cart-urfu1i16bs-yyf4j`, `cart-urfu1i16bs-zm9jn` ... | 1 | 1 | D-98: pods whose whole life covers the execution's window (generator pod lifetimes), busiest replicas of the top services |
 | `err_service` | `pools.json#error_services` | 5 | `load-generator`, `otelcol-contrib`, `payment` ... | 1 | 1 | D-98: services with log records of severity >= ERROR inside the window (always: load-generator, otelcol-contrib; incident services in their incident's interval) |
 | `err_span_service` | `pools.json#error_span_services` | 4 | `frontend-proxy`, `load-generator`, `payment` ... | 1 | 1 | D-98: services with spans of status Error inside the window |
-| `route` | `pools.json#frontend_routes` | 8 | `/api/products/[productId]/index`, `/api/cart`, `/api/recommendations` ... | 1 | 1 | D-98: http.route values of frontend request (server) spans, which have non-zero durations |
+| `route` | `pools.json#frontend_routes` | 8 | `/api/products/[productId]/index`, `/api/cart`, `/api/recommendations` ... | 1 | 1 | D-98: http.route values of frontend request (server) spans, which have non-zero durations; only routes that occur as a captured span attribute http.route: /api/data/ is the generator's route column only (from url.path), no captured span carries it |
 | `version` | `pools.json#versions` | 2 | `3.1.0`, `3.1.0-r2` | 1 | 1 | service.version values; incident 'bad release' included |
 | `frag` | `pools.json#like_fragments` | 8 | `tgqghwjt`, `v3nq5jym`, `hy9gj4qh` ... | 1 | 1 | lowercase substrings, no % or _ inside; matched case-insensitively on both engines |
 | `regex` | `pools.json#regexes` | 6 | `jt2txjkhg`, `rr74np6js\|y9gxw4hp8`, `j744v[0-9]rswm6` ... | 1 | 1 | portable subset: literals, [a-z0-9] classes, .*, \|; same result in RE2 and Java |
