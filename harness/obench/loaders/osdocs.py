@@ -13,8 +13,10 @@
   otel-logs, otel-spans  the AWS OpenTelemetry template layouts (template re-test, G-15)
 
 The logs mapping is strict: an attribute key the mapping lacks, or a value that does not convert to the mapped type,
-is not written and is counted per key (`unmapped`); the load records the counts, so a key the mapping does not
-cover is reported instead of failing the document. No row id is written: the target mappings have none.
+is not written and is counted per key (`unmapped`); the load fails when any count is above 0 (every system must hold
+the same data, D-141). The log attribute `context` is dropped on every system at placement (DROP_LOG_KEYS): its
+value is a JSON string whose one key is kept as `context.total`, and in OpenSearch a leaf `attributes.context`
+cannot sit beside the object `attributes.context.total`. No row id is written: the target mappings have none.
 """
 from __future__ import annotations
 
@@ -27,9 +29,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 LOGS_INDEX = Path(__file__).resolve().parents[3] / "schemas" / "opensearch" / "obench-logs-index.json"
-# the generator's own log fields -> the attribute key they are written under (OpenSearch and ClickHouse alike)
-LOG_PLACED = (("logtype", "logtype"), ("http_status", "http_status"), ("session_id", "session.id"),
-              ("user_id", "user.id"))
+from .placement import DROP_LOG_KEYS, LOG_PLACED  # noqa: F401  (the same placement as loaders/ch_insert)
 
 
 def iso_ns(col) -> list:
@@ -124,7 +124,7 @@ def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None):
                    "instrumentationScope.name": d["scope_name"][i],
                    "instrumentationScope.version": d["scope_version"][i]}
             _put_attrs(doc, "resource.attributes.", dict(d["resource_attributes"][i] or []), types, unmapped)
-            la = dict(d["log_attributes"][i] or [])
+            la = {k: v for k, v in (d["log_attributes"][i] or []) if k not in DROP_LOG_KEYS}
             for key, vals in placed:
                 if vals[i]:
                     la[key] = vals[i]

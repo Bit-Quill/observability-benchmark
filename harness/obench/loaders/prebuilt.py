@@ -10,7 +10,9 @@ documents are the ones `osdocs.docs` builds from the same rows, in the same orde
 Manifest `<prefix>/manifest.json` (dataset-manifest shaped, so `campaign.dscopy` copies and verifies it):
 `files` [{path, sha256 (compressed object), bytes, target, source (parquet path), source_sha256, docs, raw_bytes,
 raw_sha256 (concatenated raw bodies), bodies: [[offset, comp_len, raw_len, docs], ...]}], `parquet_manifest_sha256`,
-`bulk_mb`, `code` (SHA-256 of osdocs.py and this file).
+`bulk_mb`, `code` (SHA-256 of osdocs.py, placement.py and this file; the loader refuses bodies whose `code` differs
+from its own tree's, so bodies built before a document change are rebuilt, as those of tier M are for the target
+schemas: docs/operations.md section 7).
 
     python -m obench.loaders.prebuilt build --env ENV --tier M --targets logs,spans --part K/N --out DIR
                                            [--procs 30] [--bulk-mb 10] [--s3 s3://bucket/prefix/]
@@ -37,7 +39,7 @@ LEVEL = 3
 def code_hash() -> str:
     h = hashlib.sha256()
     here = Path(__file__).resolve().parent
-    for f in ("osdocs.py", "prebuilt.py"):
+    for f in ("osdocs.py", "placement.py", "prebuilt.py"):
         h.update((here / f).read_bytes())
     return h.hexdigest()
 
@@ -52,8 +54,10 @@ def _sha_file(p) -> str:
 
 def build_one(job) -> dict:
     """job = (target, parquet path, out path, bulk_bytes) -> file entry (bodies index, hashes)."""
+    from collections import Counter
     from .osdocs import docs
     target, src, out, limit = job
+    unmapped = Counter()
     shape = SIGNAL[target]
     t0 = time.time()
     raw_h = hashlib.sha256()
@@ -77,7 +81,7 @@ def build_one(job) -> dict:
             nraw += len(raw)
             buf, nbytes, nb = [], 0, 0
         for batch in pq.ParquetFile(src).iter_batches(batch_size=20000):
-            for doc in docs(batch, shape):
+            for doc in docs(batch, shape, unmapped):
                 line = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
                 if buf and nbytes + len(line) + len(ACTION) > limit:
                     flush()
@@ -86,6 +90,9 @@ def build_one(job) -> dict:
                 nb += 1
                 ndocs += 1
         flush()
+    if unmapped:      # D-141: bodies that leave out a value would load other data than the ClickHouse schemas hold
+        os.remove(tmp)
+        raise RuntimeError("%s: unmapped attribute keys %s" % (src, dict(unmapped)))
     os.replace(tmp, out)
     return {"target": target, "source": src, "out": out, "docs": ndocs, "raw_bytes": nraw,
             "raw_sha256": raw_h.hexdigest(), "bodies": bodies, "bytes": os.path.getsize(out), "sha256": _sha_file(out),

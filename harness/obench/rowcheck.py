@@ -199,12 +199,13 @@ def ch_sql(db: str, system: str, signal: str) -> dict:
             "totals_names": ["rows", "trace_ids", "ts_min_ms", "ts_max_ms", "duration_mod_p"] + list(SPAN_PLACED)}
 
 
-def read_ch(env: dict, system: str, signal: str) -> dict:
+def read_ch(env: dict, system: str, signal: str, db: str | None = None) -> dict:
+    """The reading of one schema's table; db: another database with the same schema (a scratch load)."""
     from .backends.chhttp import ChHttp
     from .chschema import database
     from .env import names
     h = ChHttp(env)
-    db = database(names(env), system)
+    db = db or database(names(env), system)
     q = ch_sql(db, system, signal)
     groups = {_key(s, d, g): int(n) for s, d, g, n in h.query(q["groups"], timeout_s=1800)["rows"]}
     row = h.query(q["totals"], timeout_s=1800)["rows"][0]
@@ -317,3 +318,13 @@ def gate(checks: list) -> dict:
                               "diff": c.get("diff") or {}, "error": c.get("error")})
         out["pass"] &= ok
     return out
+
+
+def with_unmapped(ok: bool, diff: dict, unmapped: dict | None) -> tuple:
+    """D-141: a load that left attribute keys without an OS-OPT field holds other data than the other systems, so
+    the row check fails with the keys and their counts, whatever the counts and totals say."""
+    if not unmapped:
+        return ok, diff
+    diff = dict(diff or {})
+    diff["unmapped"] = {"expected": 0, "got": sum(unmapped.values()), "keys": dict(sorted(unmapped.items()))}
+    return False, diff

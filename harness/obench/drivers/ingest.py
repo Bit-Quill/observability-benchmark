@@ -280,7 +280,13 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     # every ambiguous request (no response, 5xx): it stopped the load, since no row id tells what it applied
     for w in res["workers"]:
         for pf in w.get("per_file") or []:
-            if not isinstance(pf, dict) or not pf.get("ambiguous"):
+            if not isinstance(pf, dict):
+                continue
+            t = pf.get("target") or next((x for x in targets if nm[key[x]] == pf.get("index")), None)
+            if t in per:     # D-141: attribute keys the strict OS-OPT mapping could not take, per key
+                for k, v in (pf.get("unmapped") or {}).items():
+                    per[t].setdefault("unmapped", {})[k] = per[t].get("unmapped", {}).get(k, 0) + v
+            if not pf.get("ambiguous"):
                 continue
             t = pf.get("target") or next((x for x in targets if nm[key[x]] == pf.get("index")), None)
             if t in per:
@@ -396,8 +402,10 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
     for t in targets:
         try:
             got = loader.row_check(env, t, exp[SIGNAL[t]])
-            ok, diff = rowcheck.compare(exp[SIGNAL[t]], got)
-            checks[t] = {"equal": ok, "engine": got, "expected": exp[SIGNAL[t]], "diff": diff}
+            unm = (per.get(t) or {}).get("unmapped") or {}
+            ok, diff = rowcheck.with_unmapped(*rowcheck.compare(exp[SIGNAL[t]], got), unm)
+            checks[t] = {"equal": ok, "engine": got, "expected": exp[SIGNAL[t]], "diff": diff,
+                         "unmapped": sum(unm.values())}
         except Exception as e:  # noqa: BLE001  a reading that fails is a failed check, recorded with its reason
             got, checks[t] = {}, {"equal": False, "error": "%s: %s" % (type(e).__name__, str(e)[:500]),
                                   "expected": exp[SIGNAL[t]]}
