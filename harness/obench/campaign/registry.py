@@ -70,7 +70,8 @@ def upsert(eng):
                "status_path": str(eng.home / "www" / "campaign-status.json"), "state_path": str(eng.state_path),
                "engine_unit": eng.bind.get("engine_unit") or "obench-campaign.service",
                "started_at": eng.state.get("created"), "last_poll_at": _iso(),
-               "active": not all(eng.state["jobs"][j.id]["phase"] in ("done", "rejected") for j in eng.spec.jobs),
+               "active": not all(eng.state["jobs"][j.id]["phase"] in ("done", "rejected") for j in eng.spec.jobs
+                                 if j.kind != "historical"),                     # D-150: never scheduled
                "spec": os.path.relpath(eng.spec.path, eng.src) if str(eng.spec.path).startswith(str(eng.src))
                else str(eng.spec.path)}
         d["campaigns"] = [c for c in d["campaigns"] if c.get("id") != ent["id"]] + [ent]

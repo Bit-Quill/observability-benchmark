@@ -266,17 +266,20 @@ function Runs({ c, runSel, setRunSel, onReport }: { c: Doc | null; runSel: numbe
   );
 }
 
-// Earlier attempts, held jobs whose run had halted (the rehearsal) and their units: dated and labelled, collapsed,
-// never counted as current failures.
+// Earlier attempts, held jobs whose run had halted (the rehearsal), historical jobs (D-150: kept for diagnosis, never
+// scheduled) and their units and reports: dated and labelled, collapsed, never counted as current work or failures.
 function History({ camp, cols, explain, results, sel, onPick }: { camp: Doc | null; cols: ReturnType<typeof columns>; explain: Doc | null; results: Doc | null; sel: Sel | null; onPick: (s: Sel) => void }) {
   const jobs: Doc[] = camp?.jobs || [];
-  const halted = jobs.filter((j) => j.history_label);
+  const past = jobs.filter((j) => j.history_label);
   const sup = jobs.flatMap((j) => ((j.superseded_attempts || []) as Doc[]).map((a) => ({ j, a })));
-  if (!halted.length && !sup.length) return null;
+  const reps: Doc[] = camp?.historical_reports || [];
+  if (!past.length && !sup.length && !reps.length) return null;
+  const ext = { target: "_blank", rel: "noreferrer" };
   return (
     <details className="hist">
-      <summary className="sec">History / superseded ({halted.length} halted job{halted.length === 1 ? "" : "s"}, {sup.length} superseded attempt{sup.length === 1 ? "" : "s"}; not current, not counted)</summary>
-      {halted.map((j) => <div key={j.id}><b>{j.id}</b> <span className="k">halted</span>{van(j.history_label.at)}: {j.history_label.why}{j.hold_reason ? `; held since ${van(j.held_since)}: ${j.hold_reason}` : ""}{j.plan ? ` (plan ${j.plan_name || j.plan})` : ""}</div>)}
+      <summary className="sec">History / superseded ({past.length} earlier job{past.length === 1 ? "" : "s"}, {sup.length} superseded attempt{sup.length === 1 ? "" : "s"}; not current, not counted)</summary>
+      {past.map((j) => <div key={j.id}><b>{j.id}</b> <span className="k">{j.history_label.label || "halted"}</span>{van(j.history_label.at)}: {j.history_label.why}{j.hold_reason ? `; held since ${van(j.held_since)}: ${j.hold_reason}` : ""}{j.plan ? ` (plan ${j.plan_name || j.plan})` : ""}</div>)}
+      {reps.filter((r) => r.html).map((r) => <div key={r.dir}><span className="k">historical report</span> <a href={r.html} {...ext}>{r.dir}</a> <span className="k">built {utc(r.built)}</span></div>)}
       {sup.map(({ j, a }) => <div key={j.id + a.conductor_run + a.attempt}><b>{j.id}</b> <span className="k">superseded</span>attempt {a.attempt} ({a.conductor_run || "-"}), ended {van(a.ended)}{a.state ? `, ${a.state}` : ""}: {a.why}</div>)}
       {cols.length > 0 && <Matrix cols={cols} explain={explain} results={results} sel={sel} onPick={onPick} />}
     </details>

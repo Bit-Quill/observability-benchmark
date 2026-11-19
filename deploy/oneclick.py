@@ -135,9 +135,12 @@ def eip_check(quota: float, allocated: int, wanted: list, existing: set) -> dict
 
 def spec_stacks(spec) -> list:
     """Every stack the campaign deploys: each job's `stack`, and a quick job's own stacks (`params.stacks` with
-    `params.deploy`). Stacks a quick job leases from another campaign are not this campaign's."""
+    `params.deploy`). Stacks a quick job leases from another campaign are not this campaign's, nor the stack a
+    historical job ran on (D-150: the engine never deploys it)."""
     names = set()
     for j in spec["jobs"]:
+        if j.get("kind") == "historical":
+            continue
         names.add(j["stack"])
         p = j.get("params") or {}
         if p.get("deploy"):
@@ -156,7 +159,7 @@ def concurrent_stacks(spec) -> list:
     job in its `needs` is done (run_needs wait on a stack that is already up, so they do not count), so two jobs
     overlap unless one needs the other, directly or through other jobs. The answer is the stacks of the set of
     mutually independent jobs with the most stacks (jobs that share a stack count it once)."""
-    jobs = {j["id"]: j for j in spec["jobs"]}
+    jobs = {j["id"]: j for j in spec["jobs"] if j.get("kind") != "historical"}     # D-150: never deployed
     after = {}
 
     def needs_all(jid, seen=()):
