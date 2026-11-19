@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: Apache-2.0
+# P0 campaign (test plan section 5.1) on tiers XS and S on the target schemas (D-131 to D-144), in one campaign: the
+# rounds of campaigns/p0-xs-v2.yaml (plans/p0-XS.yaml) and of campaigns/p0-s-v2.yaml (plans/p0-S.yaml), each on a
+# freshly deployed headline-v2 stack (D-116); every round loads and times OS-OPT and both ClickHouse schemas (the
+# exporter's and ClickStack's tables, D-144). The two tiers are separate job groups: D-117 builds one merged report per
+# tier (<campaign>-XS, <campaign>-S), so rounds of two tiers are never merged into one ratio. No addendum jobs (D-140).
+# Two placements (D-115), each its own VPC with one subnet in one AZ ID (deploy/placement-net.sh):
+#   usw2-az2: XS rounds 1 and 3, S rounds 1 and 3
+#   usw2-az1: XS round 2, S round 2
+# Every stack of a round is in one AZ ID (OS-OPT data nodes, CH nodes and both clients); results are reported per
+# placement as well as merged. Client A drives OS-OPT in odd rounds and CH in even rounds, as in every campaign.
+#   deploy/up.sh --profile P --campaign-id ID --spec campaigns/p0-xs-s-v3.yaml --ssh-cidr X/32 --dataset-root s3://B/ \
+#       --placement-subnet usw2-az2=<subnet> --placement-subnet usw2-az1=<subnet>
+schema: obench-campaign/1
+name: p0-xs-s-v3
+topology: headline-v2              # infra/deploy/topologies.yaml: 3 OS-OPT data nodes + 3 masters, 3 CH, 2 clients
+region: us-west-2
+# estimate_h: the two tiers run side by side (rounds 1 and 2 of both tiers start at once; round 3 of each tier after
+# its round 1): the S rounds set the wall time, 5.3 h + 5.3 h, plus the teardown of round 1 and the merged reports
+estimate_h: 11.5
+pins:
+  az_id: usw2-az2                  # the controller's AZ ID; each stack's own comes from `placements`
+  os_service_software: OpenSearch_3_7_R20261023-P2   # what the p0-quick domains got (G-01)
+  ch_tag: v26.10.5.57-stable
+  types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  usw2-az2: [XA1, XA3, SA1, SA3]
+  usw2-az1: [XB2, SB2]
+dataset:
+  tier: S
+  # D-123: tiers XS (10M) and S (100M rows per signal) under datasets/v4, built by tools/regen/build-datasets.sh
+  # (reference files samples/v4/XS.*.json and samples/v4/S.*.json, whose manifests are these pins). Each round copies
+  # only its own tier to its clients (params.tiers); COMPAT's G-15 reads the sample below.
+  tiers: {XS: datasets/v4/XS/42, S: datasets/v4/S/42}
+  pins:
+    XS: 7650a8a233b3d3c656b2d2eee42f6b7814a10750b337c3e70aea5aa4dc93eed5
+    S: 5024a15fbbf1fcb2e4d1e2361043babe6dc8450550411a7300f6cd58f2de2f73
+  manifest_sha256: 5024a15fbbf1fcb2e4d1e2361043babe6dc8450550411a7300f6cd58f2de2f73
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+# The loader settings frozen by the headline campaign's TC-ING-01 sweep (same instance types and client count); the
+# load is a prerequisite here, its rates are recorded and not scored (ingest is P2). Tiers XS and S load Parquet, so no
+# pre-built bodies are needed.
+frozen:
+  sweep:
+    evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+
+# Rounds 1 and 2 of each tier are torn down by the engine once their results are archived (teardown: true); round 3
+# of each tier is kept loaded for checks (teardown: false, D-118) until its TTL; tear it down with deploy/down.sh.
+# estimate_h per round: the D-144 figures of p0-xs-v2 and p0-s-v2.
+jobs:
+  - {id: xs-r1, kind: round, stack: XA1, plan: plans/p0-XS.yaml, round: 1, loader_from: [sweep], estimate_h: 4.2,
+     teardown: true, params: {tiers: [XS]}}
+  - {id: xs-r2, kind: round, stack: XB2, plan: plans/p0-XS.yaml, round: 2, loader_from: [sweep], estimate_h: 3.7,
+     teardown: true, params: {tiers: [XS]}}
+  - {id: xs-r3, kind: round, stack: XA3, plan: plans/p0-XS.yaml, round: 3, loader_from: [sweep], estimate_h: 4.2,
+     needs: [xs-r1], teardown: false, params: {tiers: [XS]}}
+  - {id: s-r1, kind: round, stack: SA1, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep], estimate_h: 5.3,
+     teardown: true, params: {tiers: [S]}}
+  - {id: s-r2, kind: round, stack: SB2, plan: plans/p0-S.yaml, round: 2, loader_from: [sweep], estimate_h: 4.8,
+     teardown: true, params: {tiers: [S]}}
+  - {id: s-r3, kind: round, stack: SA3, plan: plans/p0-S.yaml, round: 3, loader_from: [sweep], estimate_h: 5.3,
+     needs: [s-r1], teardown: false, params: {tiers: [S]}}
