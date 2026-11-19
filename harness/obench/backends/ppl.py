@@ -226,10 +226,14 @@ class PplBackend:
     def __init__(self, env: dict, http: OsHttp | None = None):
         self.http = http or os_http(env)
 
-    def execute(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True) -> Result:
+    def execute(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True,
+                raw: bool = False) -> Result:
         st, c, t0, t1, err = self.http.send("POST", self.path, {"query": text}, timeout_s=timeout_s,
                                             headers={"X-Opaque-Id": query_id})
-        return pool.tag(os_result(st, c, err, t0, t1, capture))
+        r = os_result(st, c, err, t0, t1, capture)
+        if raw:
+            r.raw = bytes(c)
+        return pool.tag(r)
 
     def size_pool(self, inflight: int):
         """Keep one pooled connection per in-flight request of this driver process (one endpoint host)."""
