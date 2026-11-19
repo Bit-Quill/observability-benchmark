@@ -209,10 +209,14 @@ The reports' schema section lists every field of each schema beside the column o
 | `row_id`, `observed_timestamp`, `session_id` (logs and spans), `http_route` (spans) | not stored | not stored | not stored; the generator's session id and route column are loaded on no system, the route is the captured span attribute `http.route` (D-153, D-154) |
 
 `row_id` stays in the Parquet files (the generator's checks and the dataset's row check values use it, section 6); no
-target schema stores it. The log attribute key `context` is dropped on every system (D-142): it holds a JSON string
-whose one value is also captured as `context.total`, and an OS-OPT leaf `attributes.context` cannot sit beside the
-object `attributes.context.total`. Every other attribute key of the data has a field in the OS-OPT logs mapping; a key
-without one fails the load (G-03).
+target schema stores it. The logs drop the captured key `context` on every system (D-142): it holds a JSON string
+whose one value is also captured as `context.total`, and OpenSearch cannot map a leaf `attributes.context` beside the
+object `attributes.context.total`, so not every captured key is stored. Every other captured attribute key of the
+data has a field in the OS-OPT logs mapping (a dynamic template creates it, D-151); a value that does not convert to
+a listed type fails the load.
+
+The generator's session id is not loaded as a field on any system (D-154), but it appears in the `uri` of the
+generated access lines (`?session_id=...`), so the body text of those lines carries it on both systems.
 
 Mapping facts from the pilot (E2) that still hold on the columnar engine: `keyword` fields keep doc values
 (`doc_values: false` is refused); sort fields must have doc values; compression and encoding settings may only name
