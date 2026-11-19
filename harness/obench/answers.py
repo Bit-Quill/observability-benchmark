@@ -104,21 +104,27 @@ def g13(q, eq, os_res, ch_res, size_limit: int, right: dict | None = None) -> di
 
 
 def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_limit: int, seq: list,
-          purpose: str = "val", join_maxout: int | None = JOIN_MAXOUT_DEFAULT) -> dict:
-    """One literal set of one query on both engines. Returns the validation entry and the captured answers."""
+          purpose: str = "val", join_maxout: int | None = JOIN_MAXOUT_DEFAULT, raw: bool = False) -> dict:
+    """One literal set of one query on both engines. Returns the validation entry and the captured answers. raw
+    (D-130): answers["raw"] also holds the OS-OPT and CH response bodies as received ({"os": bytes, "ch": bytes});
+    the helper queries (reference, counts, fetches) keep none."""
     lk = render.literal_key(lit)
     eq = resolved_eq(q.equivalence, lit)
 
-    def run(be, text, p):
+    def run(be, text, p, body=False):
         seq[0] += 1
-        return be.execute(text, timeout_s=timeout_s, query_id=query_id(unit, q.id, p, lk, seq[0]), capture=True)
+        kw = {"raw": True} if body else {}      # a backend without raw support is only ever called without it
+        return be.execute(text, timeout_s=timeout_s, query_id=query_id(unit, q.id, p, lk, seq[0]), capture=True,
+                          **kw)
 
     os_text, ch_text = render.render(q, "os", "ppl", lit), render.render(q, "ch", "chsql", lit)
-    ro, rc = run(os_be, os_text, purpose), run(ch_be, ch_text, purpose)
+    ro, rc = run(os_be, os_text, purpose, raw), run(ch_be, ch_text, purpose, raw)
     entry = {"qid": q.id, "data": q.data, "literal_set": i, "literal_key": lk, "rule": eq.get("rule"),
              "rules": rules.rules_used(eq), "literals": {k: v for k, v in lit.items() if not k.startswith("os_")},
              "os": _side(ro), "ch": _side(rc), "texts": {"os": os_text, "ch": ch_text}}
     answers = {"os": _ans(ro), "ch": _ans(rc)}
+    if raw:
+        answers["raw"] = {"os": ro.raw, "ch": rc.raw}
     if not (ro.ok and rc.ok):
         entry.update(outcome="error", reason="execution failed: os %s, ch %s" % (ro.status, rc.status))
         return entry, answers

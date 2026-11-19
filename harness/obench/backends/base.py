@@ -27,6 +27,8 @@ class Result:
     server_query_id: str | None = None  # ClickHouse query_id; None on OS-OPT
     new_conn: bool | None = None     # the request opened a connection (TCP + TLS); None: not recorded
     connect_ms: float | None = None  # time in connect() (TCP connect + TLS handshake) when new_conn
+    # D-130: the response body exactly as received; only when execute(raw=True) (the answer units)
+    raw: bytes | None = field(default=None, repr=False, compare=False)
 
     @property
     def ok(self) -> bool:
@@ -42,7 +44,9 @@ class Backend(Protocol):
     system: str                      # "os" | "ch"
     lang: str                        # "ppl" | "sql" | "chsql"
 
-    def execute(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True) -> Result: ...
+    # raw=True also keeps the body as received in Result.raw (D-130); callers that do not need it never pass it
+    def execute(self, text: str, *, timeout_s: float, query_id: str, capture: bool = True,
+                raw: bool = False) -> Result: ...
 
     def noop(self) -> Result: ...    # TC-CAL-01: OS signed GET /, CH SELECT 1 (pooled connection)
 
