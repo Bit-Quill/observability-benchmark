@@ -39,7 +39,8 @@ pools:
   pod:         {source: pools.json#pods_alive,     by: within, note: "D-98: pods whose whole life covers the execution's window (generator pod lifetimes), busiest replicas of the top services"}
   err_service: {source: pools.json#error_services, by: overlap, note: "D-98: services with log records of severity >= ERROR inside the window (always: load-generator, otelcol-contrib; incident services in their incident's interval)"}
   err_span_service: {source: pools.json#error_span_services, by: overlap, note: "D-98: services with spans of status Error inside the window"}
-  route:       {source: pools.json#frontend_routes, size: 8, note: "D-98: http.route values of frontend request (server) spans, which have non-zero durations"}
+  route:       {source: pools.json#frontend_routes, size: 8, exclude: [/api/data/],
+                note: "D-98: http.route values of frontend request (server) spans, which have non-zero durations; only routes that occur as a captured span attribute http.route: /api/data/ is the generator's route column only (from url.path), no captured span carries it"}
   version:     {source: pools.json#versions,       note: "service.version values; incident 'bad release' included"}
   frag:        {source: pools.json#like_fragments, size: 8,  note: "lowercase substrings, no % or _ inside; matched case-insensitively on both engines"}
   regex:       {source: pools.json#regexes,        size: 6,  note: "portable subset: literals, [a-z0-9] classes, .*, |; same result in RE2 and Java"}
