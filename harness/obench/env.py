@@ -9,6 +9,7 @@ cycles). It is written by `deploy`, uploaded to s3://<bucket>/runs/<run_id>/env.
   python -m obench.env wait     --env runs/d1/env.json         # domain active + every host bootstrapped
   python -m obench.env status   --env runs/d1/env.json
   python -m obench.env extend   --env runs/d1/env.json --ttl 2026-11-09T06:00Z
+  python -m obench.env start    --env runs/d1/env.json         # a stopped stack: hosts running, addresses refreshed
   python -m obench.env teardown --env runs/d1/env.json --force --confirm d1
   python -m obench.env pull     --run-id d1 --bucket B --out /opt/obench/env.json      (on a run host)
 
@@ -712,6 +713,129 @@ def extend(env_path, aws: Aws, ttl: str) -> dict:
     return {"run_id": env["run_id"], "ttl": env["ttl"]}
 
 
+TORN_DOWN = ("torn_down", "teardown_incomplete", "teardown_unverified")
+
+
+def _keyscan(addr: str) -> str:
+    p = subprocess.run(["ssh-keyscan", "-T", "10", addr], capture_output=True, text=True)
+    return p.stdout if p.returncode == 0 else ""
+
+
+def refresh_known_hosts(kh: Path, drop: list, scan: list, keyscan=_keyscan, tries=30, delay_s=10.0,
+                        log=None) -> dict:
+    """The stack's known_hosts after a start: the entries of the hosts' old and new public addresses are removed (a
+    new address may have belonged to another host before), then the new addresses of `scan` are recorded on first
+    contact, as an SSH connection with StrictHostKeyChecking=accept-new does after a deploy. {addr: key lines}."""
+    log = log or (lambda m: print(m, file=sys.stderr, flush=True))
+    kh = Path(kh)
+    lines = kh.read_text().splitlines() if kh.exists() else []
+    gone = {a for a in drop if a}
+
+    def host_of(line):
+        f = line.split()
+        return f[0].split(",") if f and not line.startswith("#") else []
+    keep = [ln for ln in lines if not gone.intersection(host_of(ln))]
+    added = {}
+    for addr in [a for a in scan if a]:
+        got = []
+        for i in range(tries):
+            got = [ln for ln in keyscan(addr).splitlines() if ln.strip() and not ln.startswith("#")
+                   and host_of(ln) == [addr]]
+            if got:
+                break
+            log("ssh host key of %s not readable yet (%d/%d)" % (addr, i + 1, tries))
+            if i < tries - 1:
+                time.sleep(delay_s)
+        if not got:
+            raise SystemExit("no ssh host key from %s: the host does not answer on port 22" % addr)
+        keep += got
+        added[addr] = len(got)
+    kh.parent.mkdir(parents=True, exist_ok=True)
+    tmp = kh.with_suffix(".tmp")
+    tmp.write_text("".join(ln + "\n" for ln in keep))
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, kh)
+    return {"dropped": sorted(gone), "recorded": added}
+
+
+def start(env_path, aws: Aws, timeout_s=1200, poll_s=15.0, keyscan=_keyscan, upload=True) -> dict:
+    """Start a stopped stack: its EC2 instances (`resources.instances`) are started and waited for until they are
+    running with their instance and system status checks ok. The new public addresses go into every host record of
+    env.json (and its copy in S3), and the stack's known_hosts (next to env.json) is refreshed. Idempotent: running
+    instances are not started again. A torn-down stack (env state, or an instance terminated or missing) is refused.
+    The OpenSearch domain is managed and not stopped, so it is not touched."""
+    log = aws.log
+    env = load_env(env_path)
+    run = env["run_id"]
+    if env.get("state") in TORN_DOWN:
+        raise SystemExit("refusing start: %s is %s" % (run, env["state"]))
+    ids = list(env["resources"]["instances"])
+    if not ids:
+        raise SystemExit("refusing start: %s has no instances in env.json" % run)
+
+    def describe():
+        d = aws.must("ec2", "describe-instances", "--instance-ids", *ids)
+        return {i["InstanceId"]: i for r in d.get("Reservations", []) for i in r["Instances"]}
+    by = describe()
+    missing = [i for i in ids if i not in by]
+    dead = [i for i in ids if i in by and by[i]["State"]["Name"] in ("shutting-down", "terminated")]
+    if missing or dead:
+        raise SystemExit("refusing start: %s is torn down (instances terminated %s, missing %s)" % (run, dead,
+                                                                                                missing))
+    t_end = time.time() + timeout_s
+    started = []
+    while True:
+        states = {i: by[i]["State"]["Name"] for i in ids}
+        stopped = [i for i in ids if states[i] == "stopped" and i not in started]
+        if stopped:
+            aws("ec2", "start-instances", "--instance-ids", *stopped)
+            started += stopped
+            log("%s: started %s" % (run, " ".join(stopped)))
+        if all(s == "running" for s in states.values()):
+            break
+        if time.time() > t_end:
+            raise SystemExit("%s: instances not running after %d s: %s" % (run, timeout_s, states))
+        time.sleep(poll_s)
+        by = describe()
+    while True:
+        d = aws.must("ec2", "describe-instance-status", "--instance-ids", *ids, "--include-all-instances")
+        st = {s["InstanceId"]: ((s.get("InstanceStatus") or {}).get("Status"),
+                                (s.get("SystemStatus") or {}).get("Status")) for s in d.get("InstanceStatuses", [])}
+        if all(st.get(i) == ("ok", "ok") for i in ids):
+            break
+        if time.time() > t_end:
+            raise SystemExit("%s: status checks not ok after %d s: %s" % (run, timeout_s, st))
+        time.sleep(poll_s)
+    by = describe()
+    old, new = [], []
+    for h in env["ch"]["hosts"] + env["clients"]:
+        i = by[h["instance_id"]]
+        old.append(h.get("public_ip"))
+        h["public_ip"] = i.get("PublicIpAddress")
+        new.append(h["public_ip"])
+        if "public_dns" in h:
+            h["public_dns"] = i.get("PublicDnsName") or None
+        for k, src in (("private_ip", "PrivateIpAddress"), ("private_dns", "PrivateDnsName")):
+            if i.get(src):
+                h[k] = i[src]
+    env["started"] = _iso(_now())
+    save_env(env, env_path)
+    if upload:
+        tmp = Path(tempfile.mkdtemp(prefix="obench-env-"))
+        try:
+            (tmp / "env.json").write_text(json.dumps(env, indent=1, sort_keys=True))
+            aws("s3", "cp", str(tmp / "env.json"), f"s3://{env['bucket']}/runs/{run}/env.json", parse=False)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    # the engine and the operator reach the clients over SSH (client A drives each unit, B through A's intra key)
+    kh = refresh_known_hosts(Path(env_path).parent / "known_hosts", old + new,
+                             [c["public_ip"] for c in env["clients"]], keyscan=keyscan,
+                             delay_s=min(10.0, poll_s), log=log)
+    return {"run_id": run, "started": started, "already_running": [i for i in ids if i not in started],
+            "clients": {c["name"]: c["public_ip"] for c in env["clients"]},
+            "ch": {h["name"]: h["public_ip"] for h in env["ch"]["hosts"]}, "known_hosts": kh}
+
+
 def teardown(env_path, aws: Aws, force=False, confirm=None) -> dict:
     env = load_env(env_path)
     run = env["run_id"]
@@ -873,6 +997,9 @@ def main(argv=None) -> int:
     e = sub.add_parser("extend")
     common(e)
     e.add_argument("--ttl", required=True)
+    s = sub.add_parser("start", help="start a stopped stack's hosts; refresh env.json addresses and known_hosts")
+    common(s)
+    s.add_argument("--timeout", type=int, default=1200, help="seconds for running + status checks ok")
     t = sub.add_parser("teardown")
     common(t)
     t.add_argument("--force", action="store_true")
@@ -899,6 +1026,8 @@ def main(argv=None) -> int:
         print(json.dumps(status(load_env(a.env), aws), indent=1, default=str))
     elif a.cmd == "extend":
         print(json.dumps(extend(a.env, aws, a.ttl)))
+    elif a.cmd == "start":
+        print(json.dumps(start(a.env, aws, timeout_s=a.timeout), indent=1))
     elif a.cmd == "teardown":
         r = teardown(a.env, aws, a.force, a.confirm)
         print(json.dumps(r, indent=1))
@@ -911,7 +1040,8 @@ def main(argv=None) -> int:
 
 
 def cli(command: str, argv: list) -> int:
-    """Entry point for `obench deploy|status|extend|teardown|verify|wait|pull ...` (dispatched by obench.cli)."""
+    """Entry point for `obench deploy|status|extend|start|teardown|verify|wait|pull ...` and `obench env <command>
+    ...` (dispatched by obench.cli)."""
     return main([command, *argv])
 
 

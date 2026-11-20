@@ -15,6 +15,10 @@ down: engine stopped -> every stack the engine deployed torn down and verified -
       entry removed (deploy/mc-hub.sh detach), or a per-deployment Mission Control stack deleted -> controller, base
       stack removed -> verify-empty: every resource named for the campaign must answer not-found. The hub itself is
       never deleted here.
+start: a stopped deployment back up (D-168): the controller (found by its Name tag; its Elastic IP keeps the address)
+      is started and waited for until it runs with status checks ok and answers on SSH; then `obench env start` runs
+      on the controller for each listed stack only (its hosts started, the new addresses in env.json, the stack's
+      known_hosts refreshed). Nothing else is started: the engine's own services come up as they were enabled.
 dataset-check: read-only, creates nothing: the spec's pins are built (no `unbuilt`), and every dataset it copies (each
       tier, pre-built set and sample) is complete at --dataset-root: its manifest's SHA-256 equals the pin, a ready
       marker is there, and every manifest file exists with its manifest size (obench.campaign.dscopy.verify). `up` runs
@@ -57,6 +61,7 @@ def run(cmd, **kw):
     return subprocess.run(cmd, check=True, **kw)
 
 
+RUN_ID = re.compile(r"^[a-z][a-z0-9]{0,11}$")   # a stack's run id (obench.env RUN_RX)
 VCPU_QUOTA = "L-1216C47A"          # EC2 Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances, in vCPU
 VCPU_OF = {"large": 2, "xlarge": 4, "2xlarge": 8, "4xlarge": 16, "8xlarge": 32}
 # besides the stacks: the controller (c7g.large, 2 vCPU) and the temporary dashboard build host (c7g.xlarge, 4 vCPU),
@@ -802,6 +807,75 @@ class Env:
             log("DOWN=ok verified empty")
         return rc
 
+    # ------------------------------------------------------------ start
+    def controller_address(self) -> str:
+        """The controller's Elastic IP: from the bindings in the state directory, else the base stack's output."""
+        b = yaml.safe_load(open(self.bpath)) if self.bpath.exists() else None
+        ip = ((b or {}).get("controller") or {}).get("eip")
+        if not ip:
+            try:
+                ip = self.stack_outputs("obench-%s-base" % self.cid)["ControllerIp"]
+            except Exception:  # noqa: BLE001
+                ip = None
+        if not ip:
+            raise SystemExit("no controller address for %s in %s or the base stack" % (self.cid, self.bpath))
+        return ip
+
+    def start(self, stacks, poll_s=10.0, timeout_s=1200) -> dict:
+        for r in stacks:
+            if not RUN_ID.match(r):
+                raise SystemExit("--stacks: %r is not a stack run id" % r)
+        ec2 = self.sess.client("ec2")
+        name = provision.CTL % self.cid
+        ip = self.controller_address()
+        t_end = time.time() + timeout_s
+
+        def find():
+            ex = ec2.describe_instances(Filters=[{"Name": "tag:Name", "Values": [name]}, {
+                "Name": "instance-state-name", "Values": ["pending", "running", "stopping", "stopped"]}])
+            return [i for r in ex["Reservations"] for i in r["Instances"]]
+        found = find()
+        if len(found) != 1:
+            raise SystemExit("controller %s: %d live instances (%s); deploy/up.sh creates it" % (
+                name, len(found), ", ".join(i["InstanceId"] for i in found) or "none"))
+        iid = found[0]["InstanceId"]
+        started = False
+        while True:
+            st = found[0]["State"]["Name"]
+            if st == "stopped" and not started:
+                log("[1/3] start the controller %s" % iid)
+                ec2.start_instances(InstanceIds=[iid])
+                started = True
+            elif st == "running":
+                break
+            if time.time() > t_end:
+                raise SystemExit("controller %s still %s after %d s" % (iid, st, timeout_s))
+            time.sleep(poll_s)
+            found = [i for i in find() if i["InstanceId"] == iid] or found
+        if not started:
+            log("[1/3] controller %s already running" % iid)
+        while True:
+            s = ec2.describe_instance_status(InstanceIds=[iid], IncludeAllInstances=True)["InstanceStatuses"]
+            ok = [x for x in s if (x.get("InstanceStatus") or {}).get("Status") == "ok"
+                  and (x.get("SystemStatus") or {}).get("Status") == "ok"]
+            if ok:
+                break
+            if time.time() > t_end:
+                raise SystemExit("controller %s: status checks not ok after %d s" % (iid, timeout_s))
+            time.sleep(poll_s)
+        have = found[0].get("PublicIpAddress")
+        if have != ip:
+            raise SystemExit("controller %s has address %s, not its Elastic IP %s" % (iid, have, ip))
+        log("[2/3] controller %s at %s: wait for SSH" % (iid, ip))
+        self.wait_ssh(ip)
+        log("[3/3] stacks: %s" % (", ".join(stacks) or "none listed"))
+        for r in stacks:
+            e = "%s/stacks/%s/env.json" % (HOME, r)
+            self.ssh(ip, "test -f %s || { echo 'no %s on the controller'; exit 3; }; cd %s/src/harness && "
+                         "%s/venv/bin/python -m obench.env start --env %s" % (e, e, HOME, HOME, e), timeout=1800)
+        log("START=ok")
+        return {"controller": iid, "started": started, "ip": ip, "stacks": list(stacks)}
+
     # ------------------------------------------------------------ account-add
     def account_add(self, key, prof) -> int:
         """Add an extra account to a running campaign environment: a private data bucket there, a role the
@@ -925,7 +999,7 @@ class Env:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="oneclick")
-    ap.add_argument("cmd", choices=("up", "down", "verify-empty", "account-add", "dataset-check"))
+    ap.add_argument("cmd", choices=("up", "down", "start", "verify-empty", "account-add", "dataset-check"))
     ap.add_argument("--campaign-id")
     ap.add_argument("--spec", default="campaigns/smoke-v1.yaml", help="campaign spec, relative to the repository")
     ap.add_argument("--profile")
@@ -948,6 +1022,8 @@ def main(argv=None) -> int:
     ap.add_argument("--controls", choices=("true", "false"), default="false", help="Mission Control run controls")
     ap.add_argument("--mc", choices=("hub", "own"), default="hub", help="Mission Control: the account's hub "
                     "(obench-mc-hub, D-109; default) or a stack for this deployment alone")
+    ap.add_argument("--stacks", default="", help="start: comma-separated run ids of the stacks to start "
+                    "(default: none, the controller only)")
     ap.add_argument("--account-profile", action="append", default=[],
                     help="KEY=PROFILE of an extra account (account-add: the one to add; down: every added one)")
     a = ap.parse_args(argv)
@@ -980,6 +1056,9 @@ def main(argv=None) -> int:
         if not a.dataset_root:
             raise SystemExit("--dataset-root is required")
         e.up()
+        return 0
+    if a.cmd == "start":
+        e.start([x.strip() for x in a.stacks.split(",") if x.strip()])
         return 0
     if a.cmd == "verify-empty":
         return e.verify_empty()
