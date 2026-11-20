@@ -142,11 +142,46 @@ class Pools:
                 raise RenderError("pool %s has no elements for window offset %s" % (key, label))
             return seq
         out = []
+        rate = self._rates(sp, doc)
         for e in doc:
             a, b = parse_ts(e["from"]), parse_ts(e["to"])
             ok = (a <= t0 and t1 <= b) if sp["by"] == "within" else (a < t1 and t0 < b)
+            if ok and rate is not None:
+                # `density`: the element's rows expected inside the window, at its value's average rate over the
+                # union of its intervals, must reach min_rows
+                v = _value(e)
+                ok = rate.get(v, 0.0) * (min(b, t1) - max(a, t0)) >= float(sp["density"]["min_rows"])
             if ok:
                 out.append(_value(e))
+        return out
+
+    def _rates(self, sp, doc) -> dict | None:
+        """`density` of a windowed pool: {value: rows per second}, the rows of each value counted by the pools document
+        key `density.source` ({value: {"error_rows": n}}, pools.json#severity_error_share) divided by the seconds the
+        union of that value's intervals covers. None when the pool has no `density`, or when the document has no such
+        key (a dataset generated before obgen wrote it): the pool then keeps the overlap rule alone."""
+        dn = sp.get("density")
+        if not dn:
+            return None
+        key = dn["source"].split("#", 1)[1]
+        rows = self.doc.get(key)
+        if not isinstance(rows, dict):
+            return None
+        spans = {}
+        for e in doc:
+            spans.setdefault(_value(e), []).append((parse_ts(e["from"]), parse_ts(e["to"])))
+        out = {}
+        for v, iv in spans.items():
+            covered, end = 0, None
+            for a, b in sorted(iv):
+                if end is None or a > end:
+                    covered += b - a
+                    end = b
+                elif b > end:
+                    covered += b - end
+                    end = b
+            n = (rows.get(v) or {}).get(dn.get("field", "error_rows"), 0)
+            out[v] = float(n) / covered if covered > 0 else 0.0
         return out
 
     def pick(self, name, qid, round_no, i, purpose, window=None):
