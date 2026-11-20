@@ -55,6 +55,7 @@ font-size:12px}tr.dim td{color:var(--muted)}tr.dim td.cos,tr.dim td.cch{opacity:
 font-size:10.5px;color:var(--muted);font-weight:400}.bdg{font-size:10.5px;border-radius:8px;padding:0 6px;margin-left:4px;
 white-space:nowrap;border:1px solid var(--warn-bd);background:var(--warn-bg);color:var(--fg);cursor:help}
 .bdg.untimed{border-color:var(--border);background:var(--code)}.why{font-size:11.5px;color:var(--muted)}
+.xpl{font-size:11.5px;color:var(--muted);margin:2px 0}
 .qp2{display:grid;grid-template-columns:1fr 1fr;gap:10px}.qp2 pre{margin:2px 0 6px;max-height:260px;overflow:auto}
 .ql{font-size:11.5px;color:var(--muted)}section.cq{border-top:1px solid var(--grid);padding:6px 0 4px}
 section.cq h3{font-size:13.5px;margin:2px 0}section.cq .xk{font-size:12px;color:var(--muted);margin:0 0 4px}
@@ -140,6 +141,7 @@ def query_rows(doc: dict, wa: dict, cat=None) -> list:
     common = set((mg.get("common") or {}).get("ids") or [])
     excl = {e["qid"]: e.get("per_run") or [] for e in doc.get("exclusions") or []}
     wq = wa.get("queries") or {}
+    notes = doc.get("validation_notes") or {}       # the catalog's explanation of each outcome other than match
     out = []
     for qid in list(wq) + [q for q in mq if q not in wq]:
         w, v = wq.get(qid) or {}, mq.get(qid) or {}
@@ -158,7 +160,7 @@ def query_rows(doc: dict, wa: dict, cat=None) -> list:
                     "ratio": v.get("geomean"), "spread": v.get("spread"), "per": v.get("per_stack") or [],
                     "os": v.get("os_ms"), "ch": v.get("ch_ms"), "per_os": v.get("per_stack_os_ms") or [],
                     "per_ch": v.get("per_stack_ch_ms") or [], "readings": v.get("readings") or [],
-                    "rd": w.get("rendered") or {}})
+                    "rd": w.get("rendered") or {}, "notes": notes.get(qid) or []})
     return out
 
 
@@ -447,6 +449,12 @@ class _Axis:
                 % (_ms(q["os"]), _ms(q["ch"]), min(a, b), abs(a - b), a, b))
 
 
+def _notes(q, tag="div") -> str:
+    """The catalog's explanation of each validation outcome other than match that occurred (TC-VAL-01, TC-VAL-02)."""
+    return "".join('<%s class="xpl"><b>%s:</b> %s</%s>' % (tag, escape(n["outcome"]), escape(n["text"]), tag)
+                   for n in q.get("notes") or [])
+
+
 def _badge(q) -> str:
     if q["status"] == "scored":
         return ""
@@ -469,7 +477,7 @@ def latency_html(doc: dict, qs: list) -> str:
             rows.append('<tr id="lat-%s"%s><td><a href="#q-%s"><code>%s</code></a></td><td>%s%s%s</td>'
                         '<td class="n cos">%s</td><td class="n cch">%s</td><td class="n">%s</td><td class="db">%s</td></tr>' % (
                             qid, "" if q["status"] == "scored" else ' class="dim"', qid, qid, escape(q["title"]),
-                            _badge(q), ('<div class="why">%s</div>' % escape(q["why"])) if q["why"] else "",
+                            _badge(q), (('<div class="why">%s</div>' % escape(q["why"])) if q["why"] else "") + _notes(q),
                             _ms(q["os"]), _ms(q["ch"]), _x(q["ratio"]), ax.dots(q)))
     return ('<p class="mut sm">Hot median latency of each query, the geometric mean over the rounds. <span class="dot os">'
             '</span>OS-OPT <span class="dot ch"></span>CH, log scale; the grey line is the gap. Ratio: OS-OPT / CH, so '
@@ -587,7 +595,8 @@ def query_entry(q: dict, full_ids: set) -> str:
                 (" &middot; reads <code>%s</code> on CH, <code>%s</code> on OS-OPT" % tbl) if tbl else "",
                 (" &middot; window " + escape(q["window"])) if q["window"] else "",
                 ("<p>%s</p>" % escape(q["what"])) if q["what"] else "",
-                ('<p class="warn sm">%s</p>' % escape(q["why"])) if q["why"] else "", nums, rd_note, _pair(q["rd"]), full))
+                (('<p class="warn sm">%s</p>' % escape(q["why"])) if q["why"] else "") + _notes(q, "p"), nums, rd_note,
+                _pair(q["rd"]), full))
 
 
 def queries_html(qs: list, full_ids: set) -> str:

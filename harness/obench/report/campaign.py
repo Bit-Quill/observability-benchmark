@@ -795,6 +795,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     for p_ in list(run_paths) + list(val_paths or []):
         evr += evidence.load_run(p_, ev_cat)
     ev_agree = evidence.agreement(evr)
+    ev_notes = evidence.explanations(evr, ev_cat)   # the catalog's explanation of each outcome other than match
     ev_where = evidence.raw_plan(evr)      # D-130: the raw page that holds each set, over every round
     ct["context"]["evidence"], _lvl = evidence.query_htmls(sorted({s_["qid"] for rr in evr for s_ in rr["sets"]}),
                                                            ev_cat, evr, ev_agree, full_rounds=1)
@@ -893,7 +894,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     if ans or evr:
         secs.append(("validity", "Validity: answer checks (TC-VAL-01, TC-VAL-02)", (
             "<h3>Answer validation per query (D-121)</h3>" + evidence.table_html(
-                evidence.per_query(evr), ev_agree, escape) + '<p class="note">Every literal set with its texts, '
+                evidence.per_query(evr), ev_agree, escape, ev_notes) + '<p class="note">Every literal set with its texts, '
             'gate values and the first rows of both answers, as data: <a href="evidence.json">evidence.json</a>.</p>'
             if evr else "") + (
             '<p class="note">TC-VAL-01 compares 3 literal sets per query; TC-VAL-02 compares all 12 sets that the serial '
@@ -926,7 +927,9 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
            "ch_layout": {"previous": prev, "labels": {q: chlayout.label(q) for q in mg["queries"] if chlayout.label(q)}
                          if prev else {}},
            "rehearsal": lean(reh) if reh else None, "readings": rd, "extra_round": er,
-           "systems": sys_doc}
+           "systems": sys_doc,
+           # per query, the catalog's explanation of each validation outcome other than match that occurred
+           "validation_notes": {q: [{"outcome": o, "text": t} for o, t in rows] for q, rows in ev_notes.items()}}
     doc["ch_system"] = ch_system()
     txt = json.dumps(doc, indent=1, default=str)
     # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below
