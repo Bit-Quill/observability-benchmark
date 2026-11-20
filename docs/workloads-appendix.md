@@ -3269,7 +3269,7 @@ WHERE total >= 20 ORDER BY rate DESC LIMIT 20
 | What it measures | Service map edges. |
 | Level | level 9: Join |
 | Use cases | Developer / APM |
-| Source | A5; Not timed: at tier M its right side exceeds the join limit, so the answer is truncated. |
+| Source | A5; The right side holds every span of the window, which the OPTIMIZED engine reads in full (D-182). |
 | File | `queries/catalog/queries.yaml`; reads spans (obench-spans / otel_spans, ClickStack otel_traces) |
 | Window | 1h (offsets 0h, 1h, 2h, 3h, 4h, 5h, 6h, 7h, 8h, 9h, 10h, 11h) |
 | Selectivity | high (self-join of all spans in window) |
@@ -3285,7 +3285,7 @@ WHERE total >= 20 ORDER BY rate DESC LIMIT 20
 Limits that apply:
 
 - OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-- PPL join right side read up to `plugins.ppl.join.subsearch_maxout` (service default 50,000) without an error: the right-side rows are counted on ClickHouse per literal set with `SELECT count() FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'`, and a count at or above the limit fails G-13
+- PPL join right side: the rows are counted on ClickHouse per literal set with `SELECT count() FROM otel_spans WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}'`; a count at or above `plugins.ppl.join.subsearch_maxout` (service default 50,000) fails G-13 only when the OS-OPT `_explain` plan caps the right side (`JOIN_SUBSEARCH_MAXOUT`), which the OPTIMIZED engine's plan does not (D-182)
 
 **Templates** (as stored in the catalog):
 
@@ -3372,7 +3372,7 @@ OS-OPT answer (matched exactly): 22 rows; columns `calls` (integer), `p.service_
 | What it measures | Logs-to-traces correlation. Which services log errors inside the traces of checkout requests. |
 | Level | level 9: Join |
 | Use cases | Developer / APM |
-| Source | A7; Not timed until its right side is counted against the join limit. |
+| Source | A7; Its right side is counted per literal set and checked against the join limit when the OS-OPT plan applies one (D-182). |
 | File | `queries/catalog/queries.yaml`; reads logs and spans (a join) |
 | Window | 1h-inc (offsets 0m, 5m, 10m, 15m, 20m, 25m, 26h, 1580m, 1600m, 27h, 28h, 29h) |
 | Selectivity | medium |
@@ -3388,7 +3388,7 @@ OS-OPT answer (matched exactly): 22 rows; columns `calls` (integer), `p.service_
 Limits that apply:
 
 - OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
-- PPL join right side read up to `plugins.ppl.join.subsearch_maxout` (service default 50,000) without an error: the right-side rows are counted on ClickHouse per literal set with `SELECT count() FROM otel_spans WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND SpanAttributes['http.route'] = '/api/checkout' AND Timestamp >= '${t0_m5}' AND Timestamp < '${t1}'`, and a count at or above the limit fails G-13
+- PPL join right side: the rows are counted on ClickHouse per literal set with `SELECT count() FROM otel_spans WHERE ServiceName = 'frontend' AND SpanKind = 'Server' AND SpanAttributes['http.route'] = '/api/checkout' AND Timestamp >= '${t0_m5}' AND Timestamp < '${t1}'`; a count at or above `plugins.ppl.join.subsearch_maxout` (service default 50,000) fails G-13 only when the OS-OPT `_explain` plan caps the right side (`JOIN_SUBSEARCH_MAXOUT`), which the OPTIMIZED engine's plan does not (D-182)
 
 **Templates** (as stored in the catalog):
 

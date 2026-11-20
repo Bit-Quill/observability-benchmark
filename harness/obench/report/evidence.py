@@ -515,6 +515,8 @@ def _gate_lines(s: dict) -> str:
         jr = g.get("join_right")
         if jr:
             txt += "; join right side %s rows, limit %s" % (jr.get("rows"), jr.get("maxout"))
+            if jr.get("in_plan") is False:
+                txt += " (not applied: the OS-OPT plan has no join limit, D-182)"
         lines.append("G-13 %s: %s%s" % (_status(g.get("status")), escape(txt),
                                          (": " + escape(g["reason"])) if g.get("reason") else ""))
     if answers_mod.empty_answer(s):

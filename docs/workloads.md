@@ -117,7 +117,7 @@ source queries it covers in brackets. "Text changed": the unified set changed th
 | Several terms, any order | not in the pilot; `match(body, 'a b', operator='AND')` is documented to count a document that holds every analysed term, in any order and at any distance | one `hasToken(lower(Body), lower(term))` per term, joined with AND; the terms are a pool phrase in reverse order (D-127) (Q44) |
 | Phrase | `match_phrase()` equals ClickHouse `positionCaseInsensitive() > 0` for single-space phrases | `hasPhrase(lower(Body), phrase)`, the same rows, the text index narrowing them (D-88) (Q28) |
 | Ties at a cut-off | sorting by count then by the text value still gave different top-N sets on text keys (L5) | ASCII keyword keys sort by count, then by name (Q7, Q8, Q38); the sources that grouped by text (S7, L5, QB6, QB13) are not in the unified set; row fetches without a tie-break use `sorted_prefix` (section 3) |
-| Joins | PPL `join left = a right = b ON ... [ subsearch ]` works and equalled ClickHouse on tier S (Q42, Q43); the right side is capped at `plugins.ppl.join.subsearch_maxout` (50,000 on the tested build) without an error | ClickHouse joins the shard-local right side (D-16); the right-side row count is checked per literal set (D-35, gate G-13) |
+| Joins | PPL `join left = a right = b ON ... [ subsearch ]` works and equalled ClickHouse on tier S (Q42, Q43); the right side is not capped on the OPTIMIZED engine: `plugins.ppl.join.subsearch_maxout` (50,000) is recorded but not applied (D-182); a join too large for the query memory pool fails with HTTP 500 | ClickHouse joins the shard-local right side (D-16); the right-side row count is checked per literal set (D-35, gate G-13) |
 | Percentiles | `percentile`, `percentile_approx`, `p99` and SQL `PERCENTILE` return the same approximate values | `percentile` on OS-OPT, `quantile` on ClickHouse, both checked against an exact reference (section 3) |
 | Distinct counts | `distinct_count` is approximate at high cardinality (-1.07% for 1.5M traces on tier S, up to 1.84% for QB10 (now covered by Q35) at full size, exact at 17,919 on XS) | `distinct_count` on OS-OPT, `uniq` on ClickHouse, both checked against an exact reference |
 | Column order | PPL `stats` returns aggregates before group-by keys | both texts alias every output to the same name; the checker matches columns by name |
@@ -190,16 +190,16 @@ The unified set changes some source texts and notes how each query is run. The n
 | Q39 | QB12 | Changed: head 100 in v1.2; head 10 as revised. |
 | Q40 | QB14 | Changed: head 20 in v1.2; head 10 as revised. |
 | Q41 | T1-03 | Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter. |
-| Q42 | A5 | Not timed: at tier M its right side exceeds the join limit, so the answer is truncated. |
-| Q43 | A7 | Not timed until its right side is counted against the join limit. |
+| Q42 | A5 | The right side holds every span of the window, which the OPTIMIZED engine reads in full (D-182). |
+| Q43 | A7 | Its right side is counted per literal set and checked against the join limit when the OS-OPT plan applies one (D-182). |
 
 Removing the `row_id` tie-break from Q2, Q4, Q5 and Q28 leaves rows with equal sort keys in any order, so their rule is
 `sorted_prefix` on the sort key (section 3) instead of `exact_ordered` on `row_id`. The engine test queries (T1) are
 written for the benchmark schema and have provisional ClickHouse texts until E10 and TC-VAL-01 confirm them. Two of them
 run their aggregation after a coordinator-side command (`patterns` in Q37, `parse` in Q38); if OS-OPT caps the rows it
 processes there at `plugins.query.size_limit`, TC-VAL-01 reports a mismatch and the query is not scored. Q42's right
-side is counted against `plugins.ppl.join.subsearch_maxout` in every answer check, as Q43's is (G-13): a join whose
-right side reaches it is excluded from scoring.
+side is counted in every answer check, as Q43's is (G-13); a join whose right side reaches
+`plugins.ppl.join.subsearch_maxout` is excluded from scoring only when the OS-OPT plan caps the right side (D-182).
 
 Q13 (T1-02, Apdex) counts server and consumer spans per service as satisfied (at most 0.5 s) or tolerating (more than
 0.5 s, at most 2 s) and sorts by the rounded score, then by service. Its answer check compares the three counts exactly
