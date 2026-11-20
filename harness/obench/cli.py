@@ -11,7 +11,8 @@
     obench live <run-id> [--runs DIR]                           rebuild the live page once
     obench watch <run-id> [--runs DIR] [--s3 URI] [--interval S] [--timeout S]
     obench plan <plan> [--only ..] [--query ..] [--system ..] [--round ..]   list the steps a run would execute
-    obench deploy|wait|status|extend|teardown|verify|pull ...  environment commands (obench.env)
+    obench deploy|wait|status|extend|start|teardown|verify|pull ...  environment commands (obench.env), also as
+    obench env <command> ...
     obench ingest-sweep --env E --system os|ch --grid ..        TC-ING-01 loader sweep (obench.sweep)
     obench campaign run|status|signal|plan ...                  campaign engine (obench.campaign)
     obench experiment ...                                       pilot-style experiments (obench.experiments)
@@ -31,7 +32,7 @@ from . import plan as plan_mod
 from . import render
 from .select import Selection, build_steps
 
-ENV_COMMANDS = ("deploy", "status", "extend", "teardown", "verify", "wait", "pull")
+ENV_COMMANDS = ("deploy", "status", "extend", "start", "teardown", "verify", "wait", "pull")
 MODULE_COMMANDS = {"ingest-sweep": "obench.sweep", "campaign": "obench.campaign.cli", "targets": "obench.targets"}
 
 
@@ -108,6 +109,8 @@ def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     from .rundir import raise_nofile
     raise_nofile()                      # H-33: a conductor's in-process units and its pipes share one limit
+    if argv[:1] == ["env"] and argv[1:2] and argv[1] in ENV_COMMANDS:
+        argv = argv[1:]                 # `obench env start ...` is `obench start ...`
     if argv and argv[0] in ENV_COMMANDS:
         try:
             envmod = importlib.import_module("obench.env")

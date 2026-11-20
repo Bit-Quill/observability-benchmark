@@ -105,7 +105,8 @@ class _LoadTail:
                     continue
                 if r.get("ambiguous_code") in AMBIGUOUS:
                     self.amb += 1         # an ambiguous answer the index had applied: rows, and still an ambiguous one
-                n = int(r.get("docs") or 0) - int(r.get("items_429") or 0) - int(r.get("items_err") or 0)
+                n = int(r.get("docs") or 0) - int(r.get("items_429") or 0) - int(r.get("items_err") or 0) - \
+                    int(r.get("items_retry") or 0)
                 self.err += int(r.get("items_err") or 0)
                 self.retries += int(r.get("items_429") or 0)
                 self.rows += n
