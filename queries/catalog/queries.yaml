@@ -575,6 +575,7 @@ queries:
       GROUP BY service_name, span_name ORDER BY service_name, span_name
     equivalence: {rule: exact_set_keys, keys: [service_name, span_name], count: n, metrics: {n: exact, p50: percentile, p95: percentile, p99: percentile}}
     explain:
+      mismatch: "In {sets} of {of} literal sets a group's p50 lies more than 10% from the exact quantile (`quantileExact`) and outside the exact quantiles at the edges of its rank band: OpenSearch `percentile` is approximate (t-digest) and ClickHouse `quantile` is approximate too (reservoir sampling of up to 8,192 values). Counts are exact. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}[[, over {groups} compared groups]]. Kept as written, with no workaround."
       approx: "OpenSearch `percentile` is approximate (t-digest) and ClickHouse `quantile` is approximate too (reservoir sampling of up to 8,192 values); each group's value is compared with the exact quantile (`quantileExact`) and passes within 10% or between the exact quantiles at the edges of its rank band; only groups of 1,000 rows or more are compared. Counts are exact. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}[[, over {groups} compared groups]]."
 
   - id: Q20
@@ -604,6 +605,7 @@ queries:
       GROUP BY service_name ORDER BY service_name
     equivalence: {rule: exact_set_keys, keys: [service_name], metrics: {traces: distinct}}
     explain:
+      mismatch: "In {sets} of {of} literal sets a distinct trace count differs from the exact count (`uniqExact`) by more than the rule's 2%: OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling). Largest difference here: OS-OPT {worst_os}, CH {worst_ch}. Kept as written, with no workaround."
       approx: "OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}."
 
   - id: Q21
@@ -1198,6 +1200,7 @@ queries:
       GROUP BY `l.resource.attributes.service.name` ORDER BY error_logs DESC, `l.resource.attributes.service.name`
     equivalence: {rule: exact_set_keys, keys: [l.resource.attributes.service.name], metrics: {error_logs: exact, traces: distinct}, join_right_count: 'SELECT count() FROM otel_spans WHERE ServiceName = ''frontend'' AND SpanKind = ''Server'' AND SpanAttributes[''http.route''] = ''/api/checkout'' AND Timestamp >= ''${t0_m5}'' AND Timestamp < ''${t1}'''}
     explain:
+      mismatch: "In {sets} of {of} literal sets a distinct trace count differs from the exact count (`uniqExact`) by more than the rule's 2%: OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling). The error log counts are exact. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}. Kept as written, with no workaround."
       approx: "The error log counts are exact; the distinct traces are approximate. OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}."
     notes: 'the right side starts 5 minutes before the log window so traces whose request started earlier are found; right-side row count must stay below plugins.ppl.join.subsearch_maxout (D-35). D-98: the earlier form joined root spans with a route (2 health-check routes whose traces never carry error logs) and was empty in every window; error logs inside checkout traces exist during the scripted incidents (payment error burst, cart bad release), so the window rotates over the hours that contain them (window 1h-inc). One route keeps the right side under the join limit at tier M.'
     source_notes: [Not timed until its right side is counted against the join limit.]
