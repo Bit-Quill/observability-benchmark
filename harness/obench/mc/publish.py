@@ -736,6 +736,9 @@ class Publisher:
         roles = self.plan_roles(spec)
         plans = sorted(roles)
         d = explain_mod.build(self.bind.get("src") or "", plans)
+        if (self.bind.get("os") or {}).get("external"):     # D-175: an external domain takes HTTP Basic, not SigV4
+            d["request"] = dict(d["request"], os=dict(d["request"]["os"], auth="HTTP Basic over TLS (stripped; "
+                                                                               "external OpenSearch domain, D-171)"))
         d["code"] = explain_mod.code_locations(Path(self.bind.get("src") or ""))
         # the workloads-appendix records (tools/workloads_appendix.py --json, generated from the repository at
         # deploy time): facts, conditions per plan, exact templates and rendered texts, answer previews

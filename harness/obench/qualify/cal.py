@@ -107,7 +107,17 @@ def _q(s: str) -> str:
 
 
 def curl_os(env, http, path, bodies: list) -> tuple[list, int]:
-    """bodies: the JSON request bodies (bytes), one request each."""
+    """bodies: the JSON request bodies (bytes), one request each. The same authentication as the driver's client:
+    SigV4 for a domain of the stack, HTTP Basic from its mode-600 file for an external one (D-175); the credentials
+    are written only into the client config, mode 600 in a temporary directory that is removed after the call."""
+    auth_file = getattr(http, "basic_auth_file", None)
+    if auth_file:
+        from ..backends.ppl import read_basic_auth
+        name, secret = read_basic_auth(auth_file)
+        with tempfile.TemporaryDirectory() as td:
+            blocks = [f"url = {_q(http.endpoint + path)}", "basic", "user = " + _q(name + ":" + secret),
+                      'header = "Content-Type: application/json"', 'header = "Accept-Encoding: identity"']
+            return _curl(blocks, _bodies(td, bodies, ".json"))
     import boto3
     c = boto3.Session().get_credentials().get_frozen_credentials()
     with tempfile.TemporaryDirectory() as td:
