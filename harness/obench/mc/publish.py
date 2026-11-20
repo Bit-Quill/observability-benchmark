@@ -256,10 +256,26 @@ def read_json(p):
         return None
 
 
+UNIT_RE = r"(r\d+)-([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)-(%s)" % cstatus.UNIT_SYSTEMS   # round, test, system of a unit id
+
+
+def unit_key_parts(key):
+    """'.../r1-TC-SER-01-cs/a1/result.json' -> ('r1', 'TC-SER-01', 'cs', 'a1'): the unit's own system suffix."""
+    m = re.search(r"/%s/(a\d+)/result\.json$" % UNIT_RE, key)
+    return m.groups() if m else None
+
+
 def unit_parts(key):
     """'.../r1-TC-SER-01-os/a1/result.json' -> ('r1', 'TC-SER-01', 'os', 'a1'); test ids with a letter suffix
-    (TC-CON-03S) and without a number (SAT-PROBE, COMPAT) too."""
-    m = re.search(r"/(r\d+)-([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)-(os|ch|both)/(a\d+)/result\.json$", key)
+    (TC-CON-03S) and without a number (SAT-PROBE, COMPAT) too. The third part is the Mission Control side: a
+    ClickStack unit (-cs) is on the ClickHouse side ('ch')."""
+    p = unit_key_parts(key)
+    return (p[0], p[1], cstatus.system_side(p[2]), p[3]) if p else None
+
+
+def unit_id_parts(unit):
+    """'r1-TC-SER-01-cs' -> ('r1', 'TC-SER-01', 'cs'), else None."""
+    m = re.match(r"^%s$" % UNIT_RE, unit or "")
     return m.groups() if m else None
 
 
@@ -870,7 +886,9 @@ class Publisher:
         meta = {u["unit"]: u for u in units}
         for k, v in ust.items():
             m = meta.get(k) or {}
-            v.update({"test": m.get("test") or re.sub(r"^r\d+-|-(os|ch|both)$", "", k), "system": m.get("system"),
+            v.update({"test": m.get("test") or re.sub(r"^r\d+-|-(%s)$" % cstatus.UNIT_SYSTEMS, "", k),
+                      "system": m.get("system") or cstatus.unit_system(k), "side": cstatus.unit_side(k),
+                      "system_label": cstatus.SYSTEM_LABEL.get(m.get("system") or cstatus.unit_system(k)),
                       "duration_s": m.get("duration_s"), "attempts": m.get("attempts"), "step": m.get("step")})
         done = sum(1 for v in ust.values() if v["status"] in cstatus.FINAL)
         running = [k for k, v in ust.items() if v["status"] == "running"]
@@ -2119,12 +2137,12 @@ class Publisher:
                     if x["test"] == "TC-ING-01" and x["role"] == "main":
                         for u in x["units"]:
                             if not cstatus._ts((units.get(u) or {}).get("ended_at")):
-                                proj[u] = ((m["os_end"] if u.endswith("-os") else m["load_end"]),
+                                proj[u] = ((m["os_end"] if cstatus.unit_side(u) == "os" else m["load_end"]),
                                            "measured projection: " + str(m.get("load_basis") or m.get("basis")))
                                 a = (units.get(u) or {}).get("started_at")
                                 a = a if isinstance(a, (int, float)) else cstatus._ts(a)
-                                if u.endswith("-ch"):
-                                    a = m["os_end"]          # ClickHouse loads after OpenSearch (exclusive)
+                                if cstatus.unit_side(u) == "ch":
+                                    a = m["os_end"]          # ClickHouse (either schema) loads after OpenSearch
                                 if a and proj[u][0] > a:
                                     extra[("TC-ING-01", cstatus.unit_system(u))] = proj[u][0] - a
             prepared.append((j, v, js, t, steps, units, proj, src, s_j))
@@ -2141,7 +2159,10 @@ class Publisher:
             rows, run_end = cstatus.round_schedule(steps, start_t, t - post_s, t, units, weights, now, proj)
             out = []
             for r in rows:
-                out.append(dict(r, start=iso(r["start"]) if r["start"] else None,
+                # `system` is the Mission Control side the app draws (a ClickStack unit on the ClickHouse side);
+                # `unit_system` keeps the unit's own suffix (os, ch, cs, both)
+                out.append(dict(r, system=r["side"], unit_system=r["system"],
+                                start=iso(r["start"]) if r["start"] else None,
                                 end=iso(r["end"]) if r["end"] else None))
             j["schedule"] = out or None
             j["schedule_source"] = src or None
@@ -2375,7 +2396,8 @@ class Publisher:
                         continue
                     parts = unit_parts(key)
                     if not parts or c["etags"].get(key) == o["ETag"]:
-                        mm = re.search(r"/(r\d+-[A-Z][A-Z0-9-]*-(?:os|ch|both))/manifest\.json$", key)
+                        mm = re.search(r"/(r\d+-[A-Z][A-Z0-9-]*-(?:%s))/manifest\.json$" % cstatus.UNIT_SYSTEMS,
+                                       key)
                         if mm and c["etags"].get(key) != o["ETag"]:
                             # the unit's attempt list: earlier attempts a rerun replaced, with the reason
                             c["etags"][key] = o["ETag"]
@@ -2394,8 +2416,10 @@ class Publisher:
                         res = json.loads(s3.get_object(Bucket=bucket, Key=key)["Body"].read())
                     except ValueError:
                         continue
-                    rnd, test, side, attempt = parts
-                    u = {"job": jid, "crun": cr, "round": rnd, "test": test, "side": side, "attempt": attempt,
+                    rnd, test, system, attempt = unit_key_parts(key)
+                    side = cstatus.system_side(system)
+                    u = {"job": jid, "crun": cr, "round": rnd, "test": test, "side": side, "system": system,
+                         "system_label": cstatus.SYSTEM_LABEL.get(system, system), "attempt": attempt,
                          "status": res.get("status"), "at": o["LastModified"].strftime("%Y-%m-%dT%H:%M:%SZ")}
                     if failure_text(res.get("error")):
                         u["error"] = str(res["error"])[:300]
@@ -2518,7 +2542,10 @@ class Publisher:
                                             js.get("observed_at")})
                 ust = cstatus.unit_states(plan_units, evs, cond, now, self.poll_s)
                 rerun_overlay(ust, jst, cr)          # Units being rerun now, from the engine's live state
-                arch = {"r%s-%s-%s" % (str(u["round"]).lstrip("r"), u["test"], u["side"]): u
+                for k, v in ust.items():             # the Mission Control side (a ClickStack unit is on CH)
+                    v.setdefault("side", cstatus.unit_side(k))
+                    v.setdefault("system", cstatus.unit_system(k))
+                arch = {"r%s-%s-%s" % (str(u["round"]).lstrip("r"), u["test"], u.get("system") or u["side"]): u
                         for u in c["units"].values() if u.get("crun") == cr}
                 # the conductor's own per-unit error (state.json units_result), e.g. a hold with no knee to hold
                 urs = {x["unit"]: x for y in csteps for x in (y.get("units_result") or [])
@@ -2540,7 +2567,7 @@ class Publisher:
                                                               h.get("superseded"))
                                for h in jst.get("post_history") or [] if isinstance(h, dict) and h.get("superseded")]
                     for k, v in ust.items():
-                        m = re.match(r"^r\d+-(.+)-(os|ch|both)$", k)
+                        m = re.match(r"^r\d+-(.+)-(%s)$" % cstatus.UNIT_SYSTEMS, k)
                         if m and m.group(1) in rerun:
                             v.update(was=v.get("status"), status="superseded",
                                      superseded_by={"conductor_run": post["run"], "decision": dec,
@@ -2739,8 +2766,9 @@ class Publisher:
                         continue
                     if v.get("status") in ("stopped", "unknown") and not v.get("started_at"):
                         continue             # never started: not an attempt (the matrix shows it stopped)
-                    m = re.match(r"^(r\d+)-(.+)-(os|ch|both)$", unit)
-                    rnd, test, side = m.groups() if m else (None, unit, None)
+                    m = re.match(r"^(r\d+)-(.+)-(%s)$" % cstatus.UNIT_SYSTEMS, unit)
+                    rnd, test, system = m.groups() if m else (None, unit, None)
+                    side = cstatus.system_side(system) if system else None
                     attempt = v.get("attempt") or "a1"
                     s3 = s3 or self.session(acct).client("s3")
                     d = self._unit_detail(s3, bucket, "%s%s/%s/" % (prefix, unit, attempt),
@@ -2762,7 +2790,9 @@ class Publisher:
                         sup = None           # the post-plan does not rerun this test: the main plan's attempt counts
                     rec = {"job": jid, "stack": js.get("stack"), "stack_run": fr["stack_run"], "conductor_run": fr["cr"],
                            "run_label": fr["label"], "run_kind": fr["kind"], "unit": unit, "round": rnd, "test": test,
-                           "side": side, "attempt": attempt, "status": v.get("status"),
+                           "side": side, "system": system,
+                           "system_label": cstatus.SYSTEM_LABEL.get(system, system) if system else None,
+                           "attempt": attempt, "status": v.get("status"),
                            "started": v.get("started_at"), "ended": v.get("ended_at") or (
                                fr.get("ended") if v.get("status") == "stopped" else None),
                            "counts": sup is None, "superseded_by": sup,

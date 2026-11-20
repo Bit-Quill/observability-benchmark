@@ -2,6 +2,7 @@
 // Failure records (failures.json, schema obench-mc-failures/1): what failed, how, where, when and whether it counts.
 import ExpandableSection from "@cloudscape-design/components/expandable-section";
 import { Doc, num, utc, van } from "../data";
+import { unitOnSide } from "../campaigns";
 
 export function failureRecords(results: Doc | null): Doc[] {
   return (results?._failures?.records || []) as Doc[];
@@ -72,7 +73,7 @@ export function Attempts({ results, job, test, side, current }: { results: Doc |
     rec: recs.find((r) => r.conductor_run === current.cr) });
   for (const x of runs.slice().reverse()) {
     if (x.conductor_run === current.cr || x.kind === "current") continue;
-    const us = Object.entries((x.units || {}) as Doc).filter(([u]) => u.includes(`-${test}-${side}`) || u.includes(`-${test}-both`));
+    const us = Object.entries((x.units || {}) as Doc).filter(([u]) => u.slice(0, u.lastIndexOf("-")).endsWith(`-${test}`) && unitOnSide(u, side));
     for (const [u, v] of us) {
       if (!(v as Doc).started) continue;
       const rec = recs.find((r) => r.conductor_run === x.conductor_run && r.unit === u);
