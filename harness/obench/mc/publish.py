@@ -436,6 +436,10 @@ def bad_gates(gates, manifest=None, result=None) -> list:
         elif rec["id"] == "G-07" and rec["limit"] is None:
             rec.update(measured=vals.get("rejected", vals.get("error_rate")),
                        limit=res.get("max_error_rate", params.get("max_error_rate")))
+        if rec["id"] == "G-07" and isinstance(vals.get("failed"), list) and vals["failed"]:
+            # D-173: what the client recorded for each failed execution (its requests.parquet), first ones only
+            rec["failed_total"] = vals.get("failed_total") or len(vals["failed"])
+            rec["failed_executions"] = json.loads(redact_text(json.dumps(vals["failed"][:5], default=str)))
         if rec["measured"] is None and vals:
             rec["values"] = json.loads(json.dumps(vals, default=str)[:1000]) if len(json.dumps(vals, default=str)) <= 1000 \
                 else {"truncated": True}
@@ -526,6 +530,12 @@ def short_cause(status, error, gates, sweep, d77=None) -> str:
         g = gates[0]
         val = (" (%s%s against %s)" % (g.get("measured"), " " + g["unit"] if g.get("unit") else "", g.get("limit"))
                if g.get("measured") is not None and g.get("limit") is not None else "")
+        fx = g.get("failed_executions") or []
+        if fx and isinstance(fx[0], dict) and fx[0].get("line"):    # D-173: the failure the client saw, one line
+            n = int(g.get("failed_total") or len(fx))
+            return "%s: gate %s %s %s: %d failed execution%s, first: %s" % (
+                status, g.get("id"), g.get("name") or "", g.get("status"), n, "" if n == 1 else "s",
+                str(fx[0]["line"])[:300])
         return "%s: gate %s %s %s%s" % (status, g.get("id"), g.get("name") or "", g.get("status"), val)
     if (sweep or {}).get("verdict"):
         return "%s: %s" % (status, sweep["verdict"][:160])
