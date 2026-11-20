@@ -307,7 +307,7 @@ queries:
       GROUP BY trace_id ORDER BY span_count DESC, trace_id LIMIT 20
     equivalence: {rule: exact_ordered, key: trace_id, note: 'many traces share the largest span count, so the trace_id tie-break decides the top 20; trace ids are lowercase hex, which sorts identically on both engines'}
     explain:
-      mismatch: "OpenSearch PPL `stats ... by trace_id` keeps at most `plugins.query.buckets` groups (10,000 by default) before the sort, and the 7-day window holds far more traces (about 1.5 million at tier XS), so its top 20 comes from a partial set[[ (largest trace {os:span_count} spans on OS-OPT, against the true {ch:span_count} on CH)]]. Kept as written, with no workaround."
+      mismatch: "OpenSearch PPL `stats ... by trace_id` keeps at most `plugins.query.buckets` groups (10,000 by default) before the sort, and the 7-day window holds far more traces (about 1.5 million at tier XS), so its top 20 comes from a partial set[[ (largest trace {os:span_count} spans on {os_name}, against the true {ch:span_count} on CH)]]. Kept as written, with no workaround."
     source_notes: ['Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter; trace_id added as a second sort key, because many traces share the largest span count (at tier S, 1,545 traces have 169 spans), so without it the top 20 is not one fixed answer.']
 
   # ---------------- level 3: Time buckets ----------------
@@ -541,7 +541,7 @@ queries:
       SELECT uniq(`__otel_materialized_k8s.pod.name`) AS pods FROM otel_logs WHERE ${t_ch}
     equivalence: {rule: distinct}
     explain:
-      approx: "OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}."
+      approx: "OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
 
   - id: Q19
     title: p50/p95/p99 duration by service and span name, last hour
@@ -575,8 +575,8 @@ queries:
       GROUP BY service_name, span_name ORDER BY service_name, span_name
     equivalence: {rule: exact_set_keys, keys: [service_name, span_name], count: n, metrics: {n: exact, p50: percentile, p95: percentile, p99: percentile}}
     explain:
-      mismatch: "In {sets} of {of} literal sets a group's p50 lies more than 10% from the exact quantile (`quantileExact`) and outside the exact quantiles at the edges of its rank band: OpenSearch `percentile` is approximate (t-digest) and ClickHouse `quantile` is approximate too (reservoir sampling of up to 8,192 values). Counts are exact. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}[[, over {groups} compared groups]]. Kept as written, with no workaround."
-      approx: "OpenSearch `percentile` is approximate (t-digest) and ClickHouse `quantile` is approximate too (reservoir sampling of up to 8,192 values); each group's value is compared with the exact quantile (`quantileExact`) and passes within 10% or between the exact quantiles at the edges of its rank band; only groups of 1,000 rows or more are compared. Counts are exact. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}[[, over {groups} compared groups]]."
+      mismatch: "In {sets} of {of} literal sets a group's p50 lies more than 10% from the exact quantile (`quantileExact`) and outside the exact quantiles at the edges of its rank band: OpenSearch `percentile` is approximate (t-digest) and ClickHouse `quantile` is approximate too (reservoir sampling of up to 8,192 values). Counts are exact. Largest difference here: {os_name} {worst_os}, CH {worst_ch}[[, over {groups} compared groups]]. Kept as written, with no workaround."
+      approx: "OpenSearch `percentile` is approximate (t-digest) and ClickHouse `quantile` is approximate too (reservoir sampling of up to 8,192 values); each group's value is compared with the exact quantile (`quantileExact`) and passes within 10% or between the exact quantiles at the edges of its rank band; only groups of 1,000 rows or more are compared. Counts are exact. Largest difference here: {os_name} {worst_os}, CH {worst_ch}[[, over {groups} compared groups]]."
 
   - id: Q20
     title: Distinct traces per service, last hour
@@ -605,8 +605,8 @@ queries:
       GROUP BY service_name ORDER BY service_name
     equivalence: {rule: exact_set_keys, keys: [service_name], metrics: {traces: distinct}}
     explain:
-      mismatch: "In {sets} of {of} literal sets a distinct trace count differs from the exact count (`uniqExact`) by more than the rule's 2%: OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling). Largest difference here: OS-OPT {worst_os}, CH {worst_ch}. Kept as written, with no workaround."
-      approx: "OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}."
+      mismatch: "In {sets} of {of} literal sets a distinct trace count differs from the exact count (`uniqExact`) by more than the rule's 2%: OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling). Largest difference here: {os_name} {worst_os}, CH {worst_ch}. Kept as written, with no workaround."
+      approx: "OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
 
   - id: Q21
     title: RED per service (server spans), 15-minute buckets over 6 hours
@@ -636,7 +636,7 @@ queries:
       GROUP BY bucket, service_name ORDER BY bucket, service_name
     equivalence: {rule: exact_set_keys, keys: [bucket, service_name], count: calls, metrics: {calls: exact, errors: exact, p95: percentile}}
     explain:
-      approx: "The p95 is approximate. OpenSearch `percentile` is approximate (t-digest) and ClickHouse `quantile` is approximate too (reservoir sampling of up to 8,192 values); each group's value is compared with the exact quantile (`quantileExact`) and passes within 10% or between the exact quantiles at the edges of its rank band; only groups of 1,000 rows or more are compared. Calls and errors are exact. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}."
+      approx: "The p95 is approximate. OpenSearch `percentile` is approximate (t-digest) and ClickHouse `quantile` is approximate too (reservoir sampling of up to 8,192 values); each group's value is compared with the exact quantile (`quantileExact`) and passes within 10% or between the exact quantiles at the edges of its rank band; only groups of 1,000 rows or more are compared. Calls and errors are exact. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
 
   - id: Q22
     title: Distinct pods with errors per service, last 24 hours
@@ -668,7 +668,7 @@ queries:
       GROUP BY ServiceName ORDER BY `resource.attributes.service.name`
     equivalence: {rule: distinct, key: resource.attributes.service.name, note: 'default approximate functions on both sides, each compared with the exact reference'}
     explain:
-      approx: "OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}."
+      approx: "OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
 
   - id: Q23
     title: Daily distinct traces over 7 days
@@ -693,7 +693,8 @@ queries:
       GROUP BY day ORDER BY day
     equivalence: {rule: exact_set_keys, keys: [day], metrics: {traces: distinct}}
     explain:
-      approx: "OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}."
+      mismatch: "In {sets} of {of} literal sets a daily distinct trace count differs from the exact count (`uniqExact`) by more than the rule's 2%: OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling). Largest difference here: {os_name} {worst_os}, CH {worst_ch}. Kept as written, with no workaround."
+      approx: "OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
 
   - id: Q24
     title: Hourly p99 of one endpoint over 7 days
@@ -719,7 +720,7 @@ queries:
       GROUP BY hour ORDER BY hour
     equivalence: {rule: exact_set_keys, keys: [hour], count: n, metrics: {n: exact, p99: percentile}}
     explain:
-      approx: "The p99 is approximate. OpenSearch `percentile` is approximate (t-digest) and ClickHouse `quantile` is approximate too (reservoir sampling of up to 8,192 values); each group's value is compared with the exact quantile (`quantileExact`) and passes within 10% or between the exact quantiles at the edges of its rank band; only groups of 1,000 rows or more are compared. Counts are exact. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}."
+      approx: "The p99 is approximate. OpenSearch `percentile` is approximate (t-digest) and ClickHouse `quantile` is approximate too (reservoir sampling of up to 8,192 values); each group's value is compared with the exact quantile (`quantileExact`) and passes within 10% or between the exact quantiles at the edges of its rank band; only groups of 1,000 rows or more are compared. Counts are exact. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
 
   # ---------------- level 6: Text search (match, match_phrase, LIKE, regex) ----------------
   - id: Q25
@@ -742,7 +743,7 @@ queries:
       FROM otel_logs WHERE ${t_ch} GROUP BY `__otel_materialized_k8s.namespace.name` ORDER BY error_rate DESC LIMIT 10
     equivalence: {rule: exact_set_keys, metrics: {total: exact, errors: exact, error_rate: float}, note: 'fewer than 20 namespaces, so no cut-off; invariant I-3. The phrase is counted inside countIf over every row of the window, which no index can narrow, so this text is unchanged by D-88'}
     explain:
-      error: "OS-OPT 3.7 refuses `match_phrase` inside `eval`/`IF` (\"MATCH_PHRASE is not supported as a scalar function\"). Kept as written, not timed, and listed in TC-CAP-01."
+      error: "{os_name}[[, OpenSearch {os_version},]] refuses `match_phrase` inside `eval`/`IF` (MATCH_PHRASE is not supported as a scalar function). Kept as written, not timed, and listed in TC-CAP-01."
     source_notes: ['Changed: head 20 in v1.2; head 10 as revised.', 'Not timed: OS-OPT rejects match_phrase inside eval (HTTP 400).']
 
   - id: Q26
@@ -1014,7 +1015,7 @@ queries:
       WHERE ${t_ch} GROUP BY LOG_LEVEL
     equivalence: {rule: exact_set, note: bodies that are not JSON or have no LOG_LEVEL key form the null group; the generator never writes an empty LOG_LEVEL value}
     explain:
-      error: "On OS-OPT 3.7, `spath input=body` without a path adds no field, so the `stats ... by LOG_LEVEL` that follows fails. Kept as written, not timed, and listed in TC-CAP-01."
+      error: "On {os_name}[[, OpenSearch {os_version},]] `spath input=body` without a path adds no field, so the `stats ... by LOG_LEVEL` that follows fails. Kept as written, not timed, and listed in TC-CAP-01."
     source_notes: ['Not timed: on OS-OPT, spath input=body doesn''t make LOG_LEVEL a field (HTTP 400).']
 
   - id: Q37
@@ -1062,7 +1063,7 @@ queries:
       GROUP BY method, path ORDER BY n DESC, method, path LIMIT 20
     equivalence: {rule: exact_ordered, keys: [method, path], count: n, metrics: {n: exact, avg_ms: float, p95_ms: percentile, max_ms: exact}, note: 'the same pattern without group names (RE2); it is anchored at the start and ends in [\s\S]*, so a whole-string match (Java) and a search (RE2) take the same lines and groups; lines it does not match give an empty method and are dropped on both engines (where method != '''')'}
     explain:
-      approx: "The p95 is approximate. OpenSearch `percentile` is approximate (t-digest) and ClickHouse `quantile` is approximate too (reservoir sampling of up to 8,192 values); each group's value is compared with the exact quantile (`quantileExact`) and passes within 10% or between the exact quantiles at the edges of its rank band; only groups of 1,000 rows or more are compared. The average is a float compared within a relative 1e-9 (summation order); counts and maxima are exact. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}."
+      approx: "The p95 is approximate. OpenSearch `percentile` is approximate (t-digest) and ClickHouse `quantile` is approximate too (reservoir sampling of up to 8,192 values); each group's value is compared with the exact quantile (`quantileExact`) and passes within 10% or between the exact quantiles at the edges of its rank band; only groups of 1,000 rows or more are compared. The average is a float compared within a relative 1e-9 (summation order); counts and maxima are exact. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
     source_notes: ['Changed: mapped to the benchmark schema; a 7-day window, the whole dataset, stands in for the missing time filter; the pattern parses the key=value access lines the generator writes (logtype=ws:access ... method= uri="..." bytes= duration_ms=) instead of the Envoy access-log format of the source, which no generated line has; path is the uri up to its query string; lines the pattern does not match are dropped.']
 
   # ---------------- level 8: dedup or eventstats ----------------
@@ -1200,7 +1201,7 @@ queries:
       GROUP BY `l.resource.attributes.service.name` ORDER BY error_logs DESC, `l.resource.attributes.service.name`
     equivalence: {rule: exact_set_keys, keys: [l.resource.attributes.service.name], metrics: {error_logs: exact, traces: distinct}, join_right_count: 'SELECT count() FROM otel_spans WHERE ServiceName = ''frontend'' AND SpanKind = ''Server'' AND SpanAttributes[''http.route''] = ''/api/checkout'' AND Timestamp >= ''${t0_m5}'' AND Timestamp < ''${t1}'''}
     explain:
-      mismatch: "In {sets} of {of} literal sets a distinct trace count differs from the exact count (`uniqExact`) by more than the rule's 2%: OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling). The error log counts are exact. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}. Kept as written, with no workaround."
-      approx: "The error log counts are exact; the distinct traces are approximate. OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: OS-OPT {worst_os}, CH {worst_ch}."
+      mismatch: "In {sets} of {of} literal sets a distinct trace count differs from the exact count (`uniqExact`) by more than the rule's 2%: OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling). The error log counts are exact. Largest difference here: {os_name} {worst_os}, CH {worst_ch}. Kept as written, with no workaround."
+      approx: "The error log counts are exact; the distinct traces are approximate. OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
     notes: 'the right side starts 5 minutes before the log window so traces whose request started earlier are found; right-side row count must stay below plugins.ppl.join.subsearch_maxout (D-35). D-98: the earlier form joined root spans with a route (2 health-check routes whose traces never carry error logs) and was empty in every window; error logs inside checkout traces exist during the scripted incidents (payment error burst, cart bad release), so the window rotates over the hours that contain them (window 1h-inc). One route keeps the right side under the join limit at tier M.'
     source_notes: [Not timed until its right side is counted against the join limit.]

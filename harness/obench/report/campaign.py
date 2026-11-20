@@ -967,6 +967,8 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     p = os.path.join(out_dir, "index.html")
     with open(p, "w") as f:
         f.write(html)
+    if ext_label:          # D-177: the JSON names the external target as the pages do; else written as before
+        txt = json.dumps(extos.relabel_obj(json.loads(txt), ext_label), indent=1, default=str)
     with open(os.path.join(out_dir, "campaign-report.json"), "w") as f:
         f.write(txt)
     # D-122: the concise view beside it (test summary, latency per query, table definitions, query set)
