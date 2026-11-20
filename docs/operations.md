@@ -66,6 +66,7 @@ it `<stack-run>-<job>-a<attempt>`, and a post-plan of that run `<run>-tp`, `<run
     --dataset-root s3://<bucket>/ [--allow-cidr <browser /32>] [--controls true] [--no-start] [--ttl <UTC time>]
 ./deploy/account-add.sh --profile P --campaign-id <id> --account-profile b=<profile of the extra account>
 ./deploy/down.sh --profile P --campaign-id <id> [--account-profile b=<profile>]
+./deploy/start.sh --profile P --campaign-id <id> [--stacks <run id>,<run id>]
 ```
 
 `deploy/up.sh --help` lists every option with its default. `up` runs 7 steps and logs each as `[n/7]`: preflight
@@ -84,6 +85,20 @@ controller's allowlist entry or a live index file, else `down` logs that there i
 deletes a per-deployment Mission Control stack, removes the controller and the base stack, then checks that every
 resource named for the campaign answers not-found in every account (`DOWN=ok verified empty`; the report is `verify-empty.json` in the state directory). All three scripts can be run
 again: they continue from what exists. Pass every `--account-profile` again to `down`.
+
+**Start a stopped deployment** (D-168). A stopped controller and stopped kept stacks come back with
+`deploy/start.sh`. It finds the controller by its Name tag (`obench-<id>-ctl`), starts it and waits until it runs
+with both status checks ok, on its Elastic IP (the address does not change), and answers on SSH. Then, on the
+controller, it runs `obench env start --env /opt/obench-campaign/stacks/<run id>/env.json` for each stack in
+`--stacks`, and for no other. `obench env start` starts the stack's EC2 hosts (`resources.instances`), waits until
+they run with both status checks ok, writes their new public addresses into every host record of env.json and its
+S3 copy (`runs/<run id>/env.json`), and refreshes the stack's `known_hosts` next to env.json: the entries of the old
+and new addresses are removed and the clients' host keys recorded, as the first connection after a deploy does. The
+OS-OPT domain is not stopped by the TTL schedule (it is deleted 12 hours after the TTL), so nothing starts it. Both
+commands can be run again; a stack whose env.json says torn down, or whose instances are terminated or gone, is
+refused. Starting the controller also starts whatever engine units were enabled on it: stop them first if their jobs
+must not run. A stack stopped at its TTL needs `obench extend` before or right after the start, or the schedules
+stop it again (and delete the domain) at the old TTL.
 
 **TTL.** `--ttl` (default: now + 60 days, so that stacks kept loaded between rounds and campaigns are not stopped
 mid-work) is the `TTL` tag of everything `up` creates, the dashboard stack's `Ttl`, and

@@ -443,7 +443,7 @@ def summarize(out_dir: str, system: str, t_from: float, t_to: float) -> dict:
                 continue
             key = r.get("index")
             ok = r.get("code") == 200
-            rows = (r["docs"] - r.get("items_429", 0) - r.get("items_err", 0)) if ok else 0
+            rows = (r["docs"] - r.get("items_429", 0) - r.get("items_err", 0) - r.get("items_retry", 0)) if ok else 0
             b = r["bytes"] * (rows / r["docs"]) if r["docs"] else 0
             n429 += (1 if r.get("code") == 429 else 0) + r.get("items_429", 0)
             nerr += r.get("items_err", 0) + (0 if ok or r.get("code") == 429 else 1)
