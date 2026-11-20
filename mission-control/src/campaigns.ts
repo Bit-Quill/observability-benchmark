@@ -59,3 +59,21 @@ export function roundLabel(href: string): string {
   const m = /--round-([A-Za-z0-9._-]+)\.html$/.exec(href);
   return m ? m[1] : href.split("/").pop() || href;
 }
+
+// The Mission Control side of a unit id (r1-TC-SER-01-os, -ch, -cs, -both): the grid has an OpenSearch side and a
+// ClickHouse side, and a ClickStack unit (-cs, the ClickStack schema on the same ClickHouse cluster) is on the
+// ClickHouse side. A joint unit (-both) is on both.
+export function unitSide(unit: string): string {
+  const s = unit.slice(unit.lastIndexOf("-") + 1);
+  return s === "cs" ? "ch" : s;
+}
+
+export function unitOnSide(unit: string, side: string): boolean {
+  const s = unitSide(unit);
+  return s === side || s === "both";
+}
+
+// The name of a system of a test (os, ch, cs) as the panels show it.
+export function systemLabel(s: string): string {
+  return s === "os" ? "OpenSearch" : s === "cs" ? "ClickHouse (ClickStack)" : "ClickHouse";
+}
