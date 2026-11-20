@@ -11,7 +11,7 @@ import yaml
 from obench import catalog, cli, context, plan, prepare, render
 
 ROOT = catalog.REPO_ROOT
-SAMPLES = {"XS": "samples/xs/pools.json", "S": "samples/S.pools.json", "M": "samples/M.pools.json"}
+SAMPLES = {"XS": "samples/xs/pools.json", "S": "samples/S.pools.json", "M": "samples/v5/M.pools.json"}  # M: D-167
 PLANS = sorted(f for f in glob.glob(os.path.join(ROOT, "plans", "*.yaml"))
                if (yaml.safe_load(open(f, encoding="utf-8")) or {}).get("schema") == "obench-plan/1")
 
