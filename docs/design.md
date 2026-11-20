@@ -174,7 +174,7 @@ Moving a pin, before a campaign starts:
 |---|---|
 | `runs/<id>/versions.lock.json` | versions, hashes, plan, catalog, dataset manifest |
 | `runs/<id>/run.json`, `state.json`, `events.jsonl`, `STOP` | run header and selection, conductor state and step list, one event per change, stop request |
-| `runs/<id>/<unit>/manifest.json` | unit, its attempts and the current attempt (units are `r<round>-<test>-<os, ch or both>`; a load added only as a prerequisite is `r<round>-LOAD-<system>`) |
+| `runs/<id>/<unit>/manifest.json` | unit, its attempts and the current attempt (units are `r<round>-<test>-<os, ch, cs or both>`, cs being ClickHouse with the ClickStack schema; a load added only as a prerequisite is `r<round>-LOAD-<system>`) |
 | `runs/<id>/<unit>/a<k>/` | one attempt (D-48; a rerun adds `a<k+1>` and keeps the earlier ones): `manifest.json` (round, system, client, executing host, targets, timings), `requests.parquet`, `result.json`, `gates.json`, `health-*.json`, `g08-*.json`, `compat/`, `env/`, `telemetry/` |
 | `runs/<id>/<unit>/a<k>/requests.parquet` | one row per request: query id, literal set, scheduled/start/end ns (monotonic clock of the executing client), status, bytes, rows, errors; CH `query_id` for joining `system.query_log` diagnostics |
 | `runs/<id>/<unit>/a<k>/answers-*.jsonl`, `validation.json` | answers and comparison per rule |

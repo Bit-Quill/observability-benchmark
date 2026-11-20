@@ -407,7 +407,9 @@ local copy on the controller (`/opt/obench-campaign/mirror/<stack-run>/`).
   the reproduction round's two runs and any answer-check runs (jobs with `params.report: val`) from the data bucket
   into `<home>/campaign-report/<dir>/runs/`, runs `obench report --campaign ... --post ... [--val ...] [--repro RUN
   --repro-post RUN] --name <campaign>` from the engine's code tree and installs the result as
-  `<home>/www/reports/<dir>/`; Mission Control and the hub list it as the campaign's merged report. `<dir>` is
+  `<home>/www/reports/<dir>/`, `<home>` being the campaign's own home (the controller's home, or
+  `instances/<id>/home` for a campaign run by its own engine instance, D-73); Mission Control and the hub read it
+  from there and list it as the campaign's merged report. `<dir>` is
   `<campaign>` or, when a job did not end done or a run has failed units, `<campaign>-partial`. The synced folders are
   deleted afterwards (they stay in S3); when the free disk is short of their size plus 10 GB it syncs only the files
   the report reads (a few GB per tier S campaign instead of tens).
