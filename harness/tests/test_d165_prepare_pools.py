@@ -149,7 +149,7 @@ def test_pools_mismatch_reads_the_manifest_fields():
 
 def test_sample_v5_pools_belong_to_their_manifests():
     root = prepare.REPO
-    for tier in ("XS", "S"):
+    for tier in ("XS", "S", "M"):                                     # M since D-167
         man = json.load(open("%s/samples/v5/%s.manifest.json" % (root, tier), encoding="utf-8"))
         doc = json.load(open("%s/samples/v5/%s.pools.json" % (root, tier), encoding="utf-8"))
         assert prepare.pools_mismatch(doc, man) == []

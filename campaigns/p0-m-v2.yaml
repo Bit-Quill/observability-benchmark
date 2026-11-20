@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# P0 campaign (test plan section 5.1) on tier M (1B rows per signal, unchanged by D-123), on its own: three rounds of
+# P0 campaign (test plan section 5.1) on tier M (1B rows per signal; datasets v5 from seed v4, D-167), on its own: three rounds of
 # plans/p0-M.yaml, each on a freshly deployed headline-v2 stack (D-116); each round loads and times OS-OPT and both
 # ClickHouse schemas (the exporter's and ClickStack's tables). Its tier S counterpart is campaigns/p0-s-v2.yaml; the
 # two share no job, so either launches alone (D-126), each under its own campaign id with its own merged report.
@@ -25,15 +25,17 @@ placements:
   usw2-az2: [MA2]
 dataset:
   tier: M
-  # Tier M is unchanged by D-123: its v3 data and pins are reused, nothing is rebuilt. No P0 test reads another tier
-  # (COMPAT's G-15 reads the sample below), so no other tier is copied to the clients.
-  tiers: {M: datasets/v3/M/42}
+  # D-167: tier M v5, from seed v4 with typed attribute values (D-164), as the v5 XS and S; it loads into the typed
+  # OS-OPT bodies. No P0 test reads another tier (COMPAT's G-15 reads the sample below), so no other tier is copied to
+  # the clients.
+  tiers: {M: datasets/v5/M/42}
   pins:
-    M: 7e178ecd4f2c17c1bab75d2f34b717dfebb480b4920b8a96ed4a9a3eb872049b
-  manifest_sha256: 7e178ecd4f2c17c1bab75d2f34b717dfebb480b4920b8a96ed4a9a3eb872049b
+    M: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
+  manifest_sha256: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
   prebuilt:
-    # the bodies tools/regen/regen.sh built from the M pin above (its regen-summary.json, prebuilt_M)
-    M: {prefix: datasets/v3/M/42/os-bulk, manifest_sha256: eb3a0e2dbb9a0a4f4e18bc31307704a5d618e8b4eccacfe770a18503dc9bcb70}
+    # the typed bodies tools/regen/regen.sh built from the M pin above (its regen-summary.json, prebuilt_M), with the
+    # document code of D-167 (loaders.prebuilt code_hash 0f16abce2117...)
+    M: {prefix: datasets/v5/M/42/os-bulk, manifest_sha256: 921c1cbe20fe7e998f586a2305308b8ed1168183c56ae2ffd9aeb7f9ceeedf61}
   samples:
     XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
 
@@ -53,9 +55,9 @@ frozen:
 # estimate_h: p0-sm-v1's M rounds plus deploy and teardown, plus the ClickStack schema (D-144): its load (one system
 # at a time, about 0.6 h on M) and its share of TC-VAL-01/02 and TC-SER-04 (about 0.4 h); its serial units run behind
 # the exporter's on the ClickHouse lane, which stays shorter than OS-OPT's.
-# The OS-OPT pre-built bodies (sweep-pb) must be built again for the target logs and spans documents before a tier M
-# round: the loader refuses bodies built by other document code. How: docs/operations.md section 7; then replace
-# dataset.prebuilt.M with the new prefix and manifest_sha256
+# The OS-OPT pre-built bodies (sweep-pb) are those of the document code they were built with: the loader refuses
+# bodies built by other document code, so a change to it needs them built again before a tier M round. How:
+# docs/operations.md section 7; then replace dataset.prebuilt.M with the new prefix and manifest_sha256
 jobs:
   - {id: m-r1, kind: round, stack: MB1, plan: plans/p0-M.yaml, round: 1, loader_from: [sweep, sweep-pb],
      estimate_h: 10, teardown: false, params: {tiers: [M]}}

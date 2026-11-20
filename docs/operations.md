@@ -127,9 +127,10 @@ results. When the job shows `done` (its stacks are torn down and verified), run 
 **P0 campaign in two placements (D-115, D-126, D-129).** `campaigns/p0-xs-v2.yaml` (tier XS, 10M rows per signal),
 `campaigns/p0-s-v2.yaml` (tier S, 100M) and `campaigns/p0-m-v2.yaml` (tier M, 1B) each run the P0 tests three rounds on `headline-v2` stacks in two AZ IDs,
 then the ClickStack addendum (D-124) on each round's kept stack. They share nothing: launch either alone, each under
-its own campaign id, and each builds its own merged report. All three pin built data: tiers XS (10M) and S (100M)
-are datasets/v5, generated from seed v4 with its attribute type table (D-164), and their reference files are in
-`samples/v5/`; the M spec reuses the existing tier M data (seed v3, the legacy OS-OPT bodies). Before `up`, the read-only dataset preflight confirms the spec's data is complete in the bucket
+its own campaign id, and each builds its own merged report. All three pin built data: tiers XS (10M), S (100M)
+and M (1B) are datasets/v5, generated from seed v4 with its attribute type table (D-164, D-167), and their reference
+files are in `samples/v5/`; the M spec also pins M's typed pre-built OS-OPT bodies (`datasets/v5/M/42/os-bulk`).
+The finished campaigns' specs (`p0-sm-v1`, `headline-v1`, `full-m-v1`) keep tier M v3. Before `up`, the read-only dataset preflight confirms the spec's data is complete in the bucket
 (`up` runs the same check before it creates anything):
 
 ```
@@ -546,8 +547,8 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
 
 ## 7. Regenerating and verifying the data
 
-The scrubbed seed tables are committed (`generator/seed/v4/u200/` for tiers XS and S, D-164;
-`generator/seed/v3/u200/` for tier M; `generator/seed/v3/u50/` for the G-15 sample). [data-generation.md](data-generation.md) section 10 gives the commands; in short, from a clone:
+The scrubbed seed tables are committed (`generator/seed/v4/u200/` for tiers XS, S and M, D-164, D-167;
+`generator/seed/v3/u200/` for the v3 datasets; `generator/seed/v3/u50/` for the G-15 sample). [data-generation.md](data-generation.md) section 10 gives the commands; in short, from a clone:
 
 ```bash
 python3 -m venv venv && venv/bin/pip install 'pyarrow==18.1.0' 'numpy==2.1.3'   # the versions samples/v5 records
@@ -568,26 +569,37 @@ cmp ../out/XS/manifest.json ../samples/v5/XS.manifest.json && echo identical   #
   key may be left without an OS-OPT field ([data-generation.md](data-generation.md) section 6). A mismatch blocks the
   run before any timing.
 - Building the datasets into a bucket of a fresh account uses a temporary host, in one command:
-  `tools/regen/build-datasets.sh --bucket <data bucket> --profile P [--tiers "XS S"]`. It starts the builder
+  `tools/regen/build-datasets.sh --bucket <data bucket> --profile P [--tiers "XS S"] [--first-build TIERS]
+  [--legacy-v3]`. It starts the builder
   (`tools/regen/builder.py up`), copies the tracked tree, runs `tools/regen/boot.sh` and `SEED=repo regen.sh`, and removes
   the builder on every exit (data-generation.md section 10). `--dataset-root` of `up` then points at that bucket.
   - **Only the tiers a smoke or quick campaign needs (XS and S, the default):** an `r8g.8xlarge` builder with 150 GB,
-    about 20 to 30 minutes (XS 10M and S 100M rows per signal, D-123), and nothing needs a seed or pilot bucket. They go
-    from seed v4 to `datasets/v5/<tier>/42/` (tier M from seed v3 to `datasets/v3/M/42/`, D-164). It also writes the
-    G-15 sample (100k rows) to `samples/v3/XS-sortbug-repro/`, which the smoke, quick and P0 specs copy. `regen.sh`
-    uploads a tier only when its manifest equals the repository's reference (`samples/v5/<tier>.manifest.json`,
-    `samples/M.manifest.json`) and the prefix holds no other manifest, so a pinned prefix never gets other bytes.
-    Each such tier is generated in a venv with the numpy and pyarrow versions its reference records (one venv per
-    version pair; the Parquet bytes match only with the same versions), and a reference without them is refused. On
-    the first build of a version the script ends with `DATASETS=new`: commit the reference files it wrote to
-    `samples/v5/` and paste the printed pins over the specs' `unbuilt` values (`up` refuses a spec with an `unbuilt`
-    pin).
-  - **Tier M** (`--tiers "XS S M"`) uses an `r8g.48xlarge` with 800 GB (64+ vCPU and about 140 GB of disk are needed)
-    and also builds M's pre-built bulk bodies (`--no-prebuilt` skips them).
-- **Tier M pre-built bodies must be rebuilt for the target schemas before a tier M round loads with them** (the
-  `sweep-pb` loader setting of `campaigns/p0-m-v2.yaml` and `campaigns/full-m-v1.yaml`). The bodies pinned there
-  hold the documents of the retired OS-OPT layouts, and the loader refuses any bodies whose `code` hash (osdocs.py,
-  placement.py, prebuilt.py) differs from the tree's. On a host with the tier M Parquet files (the builder, or a
+    about 20 to 30 minutes (XS 10M and S 100M rows per signal, D-123), and nothing needs a seed or pilot bucket. Every
+    tier goes from seed v4 to `datasets/v5/<tier>/42/` (D-164, D-167). It also writes the G-15 sample (100k rows) to
+    `samples/v3/XS-sortbug-repro/`, which the smoke, quick and P0 specs copy. `regen.sh` uploads a tier only when
+    its manifest equals the repository's reference (`samples/v5/<tier>.manifest.json`) and the prefix holds no other
+    manifest, so a pinned prefix never gets other bytes. Each such tier is generated in a venv with the numpy and
+    pyarrow versions its reference records (one venv per version pair; the Parquet bytes match only with the same
+    versions), and a reference without them is refused.
+  - **First build of a tier** (no `samples/v5/<tier>.manifest.json` yet): name it with `--first-build <tier>`; without
+    it the script refuses the tier, and it refuses `--first-build` for a tier that has a reference. The tier is
+    generated with the numpy and pyarrow pair both `samples/v5/XS` and `samples/v5/S` record (2.1.3 and 18.1.0), so
+    every v5 tier shares one pair, and goes only to a prefix with no other manifest. The script then copies its
+    manifest, pools and check to `samples/v5/` and ends with `DATASETS=new`: commit them and paste the printed pins
+    (`STATE/logs/spec-pins.yaml`) into the specs (`up` refuses a spec with an `unbuilt` pin). Tier M v5 was built this
+    way (`--tiers M --first-build M`, D-167).
+  - **Tier M** (`--tiers M`) uses an `r8g.48xlarge` with 800 GB (64+ vCPU and about 140 GB of disk are needed) and
+    also builds M's pre-built bulk bodies into `datasets/v5/M/42/os-bulk/` (`--no-prebuilt` skips them): with
+    192 workers about 40 minutes (generate 3.5 min, check 10 min, upload 10.5 min, bodies 12 min, D-167).
+  - **Legacy v3 builds** (`--legacy-v3 --tiers "M S"`): seed v3 to `datasets/v3/<tier>/42/`, compared with
+    `samples/M.manifest.json` and `samples/S.manifest.json` (numpy 2.5.4, pyarrow 26.0.1), tier S with the v3 volumes
+    (10M rows per signal); M's bodies go to `datasets/v3/M/42/os-bulk/`. Both reproduce their v3 manifests byte for
+    byte (D-167).
+- **Tier M pre-built bodies must match the tree's document code.** The loader refuses any bodies whose `code` hash
+  (osdocs.py, placement.py, prebuilt.py, osmapping.py and both layouts' index bodies) differs from the tree's.
+  `campaigns/p0-m-v2.yaml` pins the typed bodies `build-datasets.sh` built with tier M v5 (`datasets/v5/M/42/os-bulk`,
+  D-167); `campaigns/full-m-v1.yaml` still pins v3 bodies of retired layouts. After a change to the document code,
+  rebuild them before a tier M round loads with them (the `sweep-pb` loader setting). On a host with the tier M Parquet files (the builder, or a
   client with `datasets.M` in its env):
 
   ```bash
@@ -596,14 +608,14 @@ cmp ../out/XS/manifest.json ../samples/v5/XS.manifest.json && echo identical   #
     "$M/manifest.json" "$M" > env-pb.json                       # M = the local tier M dataset directory
   for k in 0 1 2 3; do                                          # parts may run on several hosts at once
     $PY -m obench.loaders.prebuilt build --env env-pb.json --tier M --targets logs,spans --part $k/4 \
-      --out pb --procs 30 --bulk-mb 10 --s3 s3://<data bucket>/datasets/v3/M/42/os-bulk-v2/
+      --out pb --procs 30 --bulk-mb 10 --s3 s3://<data bucket>/datasets/v5/M/42/os-bulk-v2/
   done
   $PY -m obench.loaders.prebuilt merge --parts pb --out pb/manifest.json --expect-parts 4
-  aws s3 cp --sse AES256 pb/manifest.json s3://<data bucket>/datasets/v3/M/42/os-bulk-v2/manifest.json
+  aws s3 cp --sse AES256 pb/manifest.json s3://<data bucket>/datasets/v5/M/42/os-bulk-v2/manifest.json
   sha256sum pb/manifest.json
   ```
 
-  Then pin the new set in the spec: `dataset.prebuilt.M: {prefix: datasets/v3/M/42/os-bulk-v2, manifest_sha256:
+  Then pin the new set in the spec: `dataset.prebuilt.M: {prefix: datasets/v5/M/42/os-bulk-v2, manifest_sha256:
   <the sha256 above>}`. Building needs about 30 processes for some hours; until the pin is replaced, run tier M
   with the Parquet loader setting only (`loader_from: [sweep]`).
 
