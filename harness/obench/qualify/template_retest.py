@@ -13,6 +13,7 @@ in both, so the layout changes no byte that is sent; it is resolved from the man
 from __future__ import annotations
 
 import json
+import re
 import time
 from pathlib import Path
 
@@ -33,8 +34,7 @@ def dataset_layout(manifest, dataset: str) -> str:
 
 
 def retest(env: dict, out_dir: str, dataset: str, data_dir: str | None = None) -> dict:
-    from ..loaders.dataset import fetch_dataset, files_for
-    from ..loaders.os_bulk import _bulk_file
+    from ..loaders.dataset import fetch_dataset
     http = os_http(env)
     sd = REPO / "schemas" / "opensearch"
     data_dir = data_dir or f"/opt/obench/data/{dataset.rstrip('/').split('/')[-1]}"
@@ -48,18 +48,37 @@ def retest(env: dict, out_dir: str, dataset: str, data_dir: str | None = None) -
                        "(a template would also apply to its owner's indices); each G-15 index is created with the "
                        "template's own settings and mappings in its create request instead")
     for sig, (tname, tfile, shape) in TEMPLATES.items():
-        tpl = json.loads((sd / tfile).read_text())
+        _one(env, http, out, sd, sig, tname, tfile, shape, suffix, external, data_dir, man, lay)
+    out["templates_ok"] = all(r.get("all_started") and r.get("ppl_count") == r.get("manifest_rows")
+                              for r in out["indices"].values())
+    d = Path(out_dir) / "compat"
+    d.mkdir(parents=True, exist_ok=True)
+    from ..redact import scrub
+    (d / "template-retest.json").write_text(json.dumps(scrub(out, env_accounts(env)), indent=1, default=str))
+    out["pass"] = True
+    return out
+
+
+def _one(env, http, out, sd, sig, tname, tfile, shape, suffix, external, data_dir, man, lay):
+    """One template: create its index, load, flush and read it, and (D-175) always delete the index and, on a domain
+    of the stack, the template in `finally`: a load or read that raises no longer leaves them behind. The record is
+    stored before the error is raised again, so a failed G-15 still shows what it did."""
+    from ..loaders.dataset import files_for
+    from ..loaders.os_bulk import _bulk_file
+    tpl = json.loads((sd / tfile).read_text())
+    idx = tpl["index_patterns"][0].replace("*", suffix)
+    rec = {}
+    out["indices"][idx] = rec
+    try:
         settings = {"index.number_of_shards": int(env["os"]["count"]), "index.number_of_replicas": 0}
         if external:
-            rec = {"template_put": "not created (external domain)"}
+            rec["template_put"] = "not created (external domain)"
             body = {"settings": dict((tpl.get("template") or {}).get("settings") or {}, **settings),
                     "mappings": (tpl.get("template") or {}).get("mappings") or {}}
         else:
             code, j = http.json("PUT", f"/_index_template/{tname}", tpl)
-            rec = {"template_put": code}
+            rec["template_put"] = code
             body = {"settings": settings}
-        pattern = tpl["index_patterns"][0]
-        idx = pattern.replace("*", suffix)
         code, j = http.json("PUT", f"/{idx}", body)
         rec["create"] = {"status": code, "error": j.get("error") if isinstance(j, dict) else None}
         if 200 <= code < 300:       # OsHttp.json returns 0 on a transport error
@@ -77,15 +96,45 @@ def retest(env: dict, out_dir: str, dataset: str, data_dir: str | None = None) -
             rec["manifest_rows"] = man["checksums"][sig]["count"]
             rec["all_started"] = isinstance(rec["shards"], list) and all(s.get("state") == "STARTED"
                                                                           for s in rec["shards"])
-        http.json("DELETE", f"/{idx}")
+    except Exception as e:
+        rec["error"] = "%s: %s" % (type(e).__name__, str(e)[:500])
+        raise
+    finally:
+        rec["deleted"] = http.json("DELETE", f"/{idx}")[0]
         if not external:
             http.json("DELETE", f"/_index_template/{tname}")
-        out["indices"][idx] = rec
-    out["templates_ok"] = all(r.get("all_started") and r.get("ppl_count") == r.get("manifest_rows")
-                              for r in out["indices"].values())
-    d = Path(out_dir) / "compat"
-    d.mkdir(parents=True, exist_ok=True)
-    from ..redact import scrub
-    (d / "template-retest.json").write_text(json.dumps(scrub(out, env_accounts(env)), indent=1, default=str))
-    out["pass"] = True
+
+
+G15_INDEX = re.compile(r"^otel-(?:logs|traces)-g15-[0-9]+$")
+
+
+def leftovers(env: dict, drop: bool = False) -> dict:
+    """D-175: the G-15 indexes (`otel-logs-g15-<t>`, `otel-traces-g15-<t>`) left on the run's domain by a G-15 that
+    stopped before its cleanup; with `drop`, each is deleted (only names of exactly that form). Nothing else is read
+    or changed."""
+    http = os_http(env)
+    code, rows = http.json("GET", "/_cat/indices/otel-*-g15-*?format=json&h=index,docs.count&expand_wildcards=all")
+    found = sorted(r["index"] for r in (rows if isinstance(rows, list) else []) if G15_INDEX.match(r.get("index", "")))
+    out = {"status": code, "found": found, "deleted": {}}
+    if drop:
+        for ix in found:
+            out["deleted"][ix] = http.json("DELETE", "/" + ix)[0]
     return out
+
+
+def main(argv=None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(prog="obench.qualify.template_retest",
+                                 description="list (default) or drop the G-15 indexes left on the run's domain")
+    ap.add_argument("leftovers", choices=["leftovers"])
+    ap.add_argument("--env", required=True, help="the run env (e.g. ~/run/env-run.json on a client)")
+    ap.add_argument("--drop", action="store_true", help="delete them (otel-logs-g15-<t>, otel-traces-g15-<t> only)")
+    a = ap.parse_args(argv)
+    env = json.loads(Path(a.env).expanduser().read_text())
+    r = leftovers(env, a.drop)
+    print(json.dumps(r, indent=1))
+    return 0 if r["status"] == 200 and all(200 <= c < 300 or c == 404 for c in r["deleted"].values()) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
