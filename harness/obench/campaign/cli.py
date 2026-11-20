@@ -26,7 +26,8 @@ def main(argv=None) -> int:
     rr = sub.add_parser("rerun", help="rerun failed units of a halted job on its loaded data, then resume it")
     rr.add_argument("--bindings", required=True)
     rr.add_argument("job")
-    rr.add_argument("units", help="comma-separated units, e.g. r2-TC-DSH-01-os,r2-TC-DSH-01-ch")
+    rr.add_argument("units", help="comma-separated units ending in -os, -ch, -cs or -both, "
+                    "e.g. r2-TC-DSH-01-os,r2-TC-DSH-01-cs")
     rr.add_argument("--reason", required=True, help="why (kept with the replaced attempts)")
     rr.add_argument("--tag", default=None, help="signal tag (default: the current UTC time)")
     rp = sub.add_parser("report", help="build the merged report of an ended campaign again (D-113)")
@@ -67,10 +68,13 @@ def main(argv=None) -> int:
     if a.cmd == "rerun":
         import re
         import time
+        from .status import UNIT_SYSTEMS
         units = [u.strip() for u in a.units.split(",") if u.strip()]
+        # a unit id ends in its system (status.UNIT_SYSTEMS): a ClickStack unit (-cs) is rerun like a -ch unit
         if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,40}$", a.job) or not units or not all(
-                re.match(r"^r\d+-[A-Z][A-Z0-9-]*-(os|ch|both)$", u) for u in units):
-            sys.stderr.write("obench campaign rerun: give a job id and units like r1-TC-MIX-01-os\n")
+                re.match(r"^r\d+-[A-Z][A-Z0-9-]*-(%s)$" % UNIT_SYSTEMS, u) for u in units):
+            sys.stderr.write("obench campaign rerun: give a job id and units like r1-TC-MIX-01-os or "
+                             "r1-TC-MIX-01-cs (suffix -os, -ch, -cs or -both)\n")
             return 2
         tag = a.tag or time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         d = home / "signals"
