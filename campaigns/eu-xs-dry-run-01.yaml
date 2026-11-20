@@ -14,7 +14,8 @@ region: eu-west-1
 estimate_h: 4.2
 pins:
   az_id: euw1-az3                  # the AZ ID closest to the domain (deploy/az-probe.sh); also the stack's (`placements`)
-  os_version: "3.9"                # G-01 on the external domain: GET / version.number is 3.9 or 3.9.<patch>
+  os_version: "3.9.0"              # G-01 on the external domain: GET / version.number only (its build_hash is
+                                   # recorded as reported; the domain reports "unknown")
   os_label: OS 3.9 (external)      # the OpenSearch system's name in the reports
   ch_tag: v26.10.5.57-stable
   types: {ch: r8g.4xlarge, client: c7g.8xlarge}
