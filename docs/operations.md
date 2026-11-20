@@ -276,7 +276,8 @@ $PY -m obench.cli rerun <run id> <unit> --env ~/run/env-run.json --runs ~/runs -
 $PY -m obench.cli report <run id> --runs ~/runs
 ```
 
-`<unit>` is `r<round>-<test>-<os|ch|both>`, for example `r1-TC-SER-01-os`. The rerun adds attempt `a<k+1>` beside
+`<unit>` is `r<round>-<test>-<os|ch|cs|both>`, for example `r1-TC-SER-01-os` or `r1-TC-SER-01-cs` (ClickHouse,
+ClickStack schema; it runs on the client the round assigns to ClickHouse). The rerun adds attempt `a<k+1>` beside
 the earlier ones (nothing is deleted), runs on the loaded data, updates the run state, archives the run folder again
 and labels every earlier attempt superseded with the reason. Rebuild the report afterwards. Validation units whose
 answers are archived can be compared again without running a query: `$PY -m obench.revalidate ~/runs/<run id>
@@ -305,8 +306,12 @@ section "Same-format bulk ingest (TC-ING-02, not scored)".
 ### 5.3a Recover a halted round on its loaded data (engine rerun support, D-86)
 
 ```bash
-$PY -m obench.cli campaign rerun --bindings <bindings.yaml> <job> r2-TC-DSH-01-os,r2-TC-DSH-01-ch --reason "<why>"
+$PY -m obench.cli campaign rerun --bindings <bindings.yaml> <job> r2-TC-DSH-01-os,r2-TC-DSH-01-cs --reason "<why>"
 ```
+
+The units are unit ids as in section 5.3, `r<round>-<test>-<os|ch|cs|both>`; any other suffix is refused (exit code 2)
+and no signal is written. A ClickStack unit (`-cs`) is rerun like a `-ch` unit, on the client the round assigns to
+ClickHouse (client A in even rounds, client B in odd rounds).
 
 The command writes the signal `rerun-<job>@<UTC time>` with the units and the reason. On its next poll the engine
 checks that the job is halted (or between steps), that no obench run or rerun process runs on client A and that both
