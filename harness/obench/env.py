@@ -13,6 +13,12 @@ cycles). It is written by `deploy`, uploaded to s3://<bucket>/runs/<run_id>/env.
   python -m obench.env teardown --env runs/d1/env.json --force --confirm d1
   python -m obench.env pull     --run-id d1 --bucket B --out /opt/obench/env.json      (on a run host)
 
+D-171: a topology whose `os` says `external: true` deploys no OpenSearch domain. `deploy --os-external FILE` names the
+external domain the run uses instead (FILE: {"endpoint", "auth": "basic", "basic_auth_file", "declared"}, never the
+password itself): env.json then carries `os.external: true` and its endpoint, and every lifecycle step (deploy, wait,
+status, extend, start, teardown, verify, the TTL schedules) leaves the domain alone. A command that reads an env.json
+uses its region unless --region is given.
+
 Provisioning uses the AWS CLI. Every resource carries the tags Project=obench, Owner, Run and TTL. Hosts get public
 IPs in the given subnet (SSH only from the listed /32 addresses); the domain and ClickHouse ports accept traffic only
 from the client security group. EventBridge Scheduler stops the EC2 hosts at TTL and deletes the domain 12 h later.
@@ -272,13 +278,15 @@ def host_policy(env: dict) -> dict:
     a, r, run, b = env["account"], env["region"], env["run_id"], env["bucket"]
     db = env.get("data_bucket") or b
     dom = f"arn:aws:es:{r}:{a}:domain/{env['os']['domain']}"
-    return {"Version": "2012-10-17", "Statement": [
+    # D-171: an external domain is not in this account; the hosts get no OpenSearch permission at all
+    es = [] if env["os"].get("external") else [
         {"Effect": "Allow", "Action": ["es:ESHttpGet", "es:ESHttpPost", "es:ESHttpPut", "es:ESHttpDelete",
                                        "es:ESHttpHead"], "Resource": [dom, dom + "/*"]},
         {"Effect": "Allow", "Action": ["es:DescribeDomain", "es:DescribeDomains", "es:DescribeDomainNodes",
                                        "es:DescribeDomainConfig", "es:StartDomainMaintenance",
                                        "es:GetDomainMaintenanceStatus", "es:ListDomainMaintenances"],
-         "Resource": dom},
+         "Resource": dom}]
+    return {"Version": "2012-10-17", "Statement": es + [
         {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": f"arn:aws:s3:::{b}"},
         {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"], "Resource": f"arn:aws:s3:::{b}/runs/{run}/*"},
         {"Effect": "Allow", "Action": ["s3:GetObject"],
@@ -299,9 +307,9 @@ def sched_policy(env: dict) -> dict:
     a, r = env["account"], env["region"]
     return {"Version": "2012-10-17", "Statement": [
         {"Effect": "Allow", "Action": ["ec2:StopInstances"], "Resource": f"arn:aws:ec2:{r}:{a}:instance/*",
-         "Condition": {"StringEquals": {"aws:ResourceTag/Run": env["run_id"]}}},
+         "Condition": {"StringEquals": {"aws:ResourceTag/Run": env["run_id"]}}}] + ([] if env["os"].get("external") else [
         {"Effect": "Allow", "Action": ["es:DeleteDomain"],
-         "Resource": f"arn:aws:es:{r}:{a}:domain/{env['os']['domain']}"}]}
+         "Resource": f"arn:aws:es:{r}:{a}:domain/{env['os']['domain']}"}])}
 
 
 def trust(service: str) -> dict:
@@ -357,6 +365,45 @@ def make_tls(tmp: Path, run_id: str, region: str) -> dict:
 
 
 # --------------------------------------------------------------------------------------------------------- deploy
+EXTERNAL_KEYS = ("endpoint", "auth", "basic_auth_file")
+
+
+def _declared_nodes(v) -> dict:
+    """"3 x or2.4xlarge.search" -> {"count": 3, "instance_type": "or2.4xlarge.search"}; anything else -> {}."""
+    m = re.match(r"^\s*(\d+)\s*[xX×]\s*(\S+)\s*$", str(v or ""))
+    return {"count": int(m.group(1)), "instance_type": m.group(2)} if m else {}
+
+
+def _declared_ebs(v) -> dict | None:
+    """"gp3 1000 GiB / 9000 IOPS / 1000 MiB/s per node" -> {"gb": 1000, "iops": 9000, "throughput": 1000}."""
+    m = re.search(r"(\d+)\s*GiB\D+(\d+)\s*IOPS\D+(\d+)\s*MiB/s", str(v or ""))
+    return {"gb": int(m.group(1)), "iops": int(m.group(2)), "throughput": int(m.group(3))} if m else None
+
+
+def external_os(path) -> dict:
+    """D-171: env `os` of an external OpenSearch domain from FILE ({"endpoint", "auth": "basic", "basic_auth_file",
+    "declared": {...}, "version_pin", "label"}). The file names the path of the credentials file on the hosts, never the password: a file
+    with a `password` (or `user`) key is refused. The node counts and types come from what the domain's owner declared
+    (`declared`), and are shown as declared, not verified."""
+    d = json.loads(Path(path).read_text())
+    if "password" in d or "user" in d:
+        raise SystemExit("--os-external %s: must not hold credentials; name basic_auth_file instead" % path)
+    missing = [k for k in EXTERNAL_KEYS if not d.get(k)]
+    if missing or d.get("auth") != "basic":
+        raise SystemExit("--os-external %s: needs %s with auth basic (missing %s)" % (path, EXTERNAL_KEYS, missing))
+    if not str(d["endpoint"]).startswith("https://"):
+        raise SystemExit("--os-external %s: the endpoint must be https://" % path)
+    dec = dict(d.get("declared") or {})
+    data, masters = _declared_nodes(dec.get("data_nodes")), _declared_nodes(dec.get("masters"))
+    return {"external": True, "auth": "basic", "basic_auth_file": d["basic_auth_file"],
+            "endpoint": str(d["endpoint"]).rstrip("/"), "domain": None, "declared": dec,
+            "engine_version": dec.get("version"), "engine_mode": None, "use_case": None,
+            "instance_type": data.get("instance_type"), "count": data.get("count", 3),
+            "masters": masters or None, "ebs": _declared_ebs(dec.get("storage")), "replicas": 0,
+            "service_software": None, "version_pin": str(d["version_pin"]) if d.get("version_pin") else None,
+            "label": d.get("label")}
+
+
 def deploy(a) -> dict:
     topo_all = load_topologies()
     if a.topology not in topo_all:
@@ -364,6 +411,10 @@ def deploy(a) -> dict:
     if not RUN_RX.match(a.run_id):
         raise SystemExit(f"run id must match {RUN_RX.pattern}")
     topo = topo_all[a.topology]
+    ext_file = getattr(a, "os_external", None)
+    if bool((topo.get("os") or {}).get("external")) != bool(ext_file):
+        raise SystemExit("topology %s %s an external OpenSearch domain: %s --os-external" % (
+            a.topology, "uses" if ext_file is None else "does not use", "pass" if ext_file is None else "drop"))
     aws = Aws(a.profile, a.region, a.dry_run)
     log = aws.log
     env_path = Path(a.env)
@@ -381,7 +432,8 @@ def deploy(a) -> dict:
         "data_bucket": data_bucket, "s3_prefix": f"runs/{run}", "vpc": sub.get("VpcId"), "subnet": a.subnet,
         "az": sub.get("AvailabilityZone"), "az_id": sub.get("AvailabilityZoneId"), "ami": ami, "load": "r1",
         "round_targets": round_targets(),
-        "os": {"domain": f"obench-{run}", "engine_version": a.os_version, "engine_mode": "OPTIMIZED",
+        "os": external_os(ext_file) if ext_file else
+              {"domain": f"obench-{run}", "engine_version": a.os_version, "engine_mode": "OPTIMIZED",
                "use_case": "OBSERVABILITY", **{k: topo["os"][k] for k in ("instance_type", "count", "masters", "ebs",
                                                                           "replicas")},
                "endpoint": None, "service_software": None},
@@ -465,7 +517,8 @@ def deploy(a) -> dict:
             return res["sgs"][name]
         csg = sg("client", "obench client hosts: ssh from operator /32s")
         hsg = sg("ch", "obench clickhouse hosts: https/ssh/iperf from clients, native tcp between nodes")
-        dsg = sg("domain", "obench domain: 443 from clients")
+        external = bool(env["os"].get("external"))      # D-171: no domain, so no domain security group
+        dsg = None if external else sg("domain", "obench domain: 443 from clients")
 
         def ingress(g, perms):
             aws("ec2", "authorize-security-group-ingress", "--group-id", g, "--ip-permissions", json.dumps(perms))
@@ -478,35 +531,41 @@ def deploy(a) -> dict:
                       {"IpProtocol": "tcp", "FromPort": 8443, "ToPort": 8443, "UserIdGroupPairs": [{"GroupId": csg}]},
                       {"IpProtocol": "tcp", "FromPort": 5201, "ToPort": 5201, "UserIdGroupPairs": [{"GroupId": csg}]},
                       {"IpProtocol": "tcp", "FromPort": 9000, "ToPort": 9000, "UserIdGroupPairs": [{"GroupId": hsg}]}])
-        ingress(dsg, [{"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443, "UserIdGroupPairs": [{"GroupId": csg}]}])
+        if not external:
+            ingress(dsg, [{"IpProtocol": "tcp", "FromPort": 443, "ToPort": 443,
+                           "UserIdGroupPairs": [{"GroupId": csg}]}])
 
         # OS-OPT domain first: it takes the longest. The access policy names only the host role.
         o = env["os"]
         dom = o["domain"]
-        cc = {"InstanceType": o["instance_type"], "InstanceCount": o["count"], "ZoneAwarenessEnabled": False,
-              "DedicatedMasterEnabled": bool(o["masters"])}
-        if o["masters"]:
-            cc.update({"DedicatedMasterType": o["masters"]["instance_type"],
-                       "DedicatedMasterCount": o["masters"]["count"]})
-        ap = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"AWS": o["role_arn"]},
-                                                       "Action": "es:ESHttp*",
-                                                       "Resource": f"arn:aws:es:{region}:{acct}:domain/{dom}/*"}]}
-        ensure_os_service_linked_role(aws, log)
-        if not a.dry_run:
-            time.sleep(12)  # IAM propagation before the domain validates the policy principal
-        _retry(lambda: aws(
-            "opensearch", "create-domain", "--domain-name", dom, "--engine-version", o["engine_version"],
-            "--engine-mode", o["engine_mode"], "--use-case", o["use_case"], "--cluster-config", json.dumps(cc),
-            "--ebs-options", json.dumps({"EBSEnabled": True, "VolumeType": "gp3", "VolumeSize": o["ebs"]["gb"],
-                                         "Iops": o["ebs"]["iops"], "Throughput": o["ebs"]["throughput"]}),
-            "--vpc-options", json.dumps({"SubnetIds": [a.subnet], "SecurityGroupIds": [dsg]}),
-            "--encryption-at-rest-options", "Enabled=true", "--node-to-node-encryption-options", "Enabled=true",
-            "--domain-endpoint-options", "EnforceHTTPS=true,TLSSecurityPolicy=Policy-Min-TLS-1-2-PFS-2023-10",
-            "--access-policies", json.dumps(ap, separators=(",", ":")),
-            "--software-update-options", "AutoSoftwareUpdateEnabled=false",
-            "--tag-list", json.dumps(tag_list(env, dom))), "create-domain", tries=4, delay=20, log=log)
-        res["domain"] = dom
-        save()
+        if external:
+            log("external OpenSearch domain (D-171): no domain is created")
+
+        if not external:
+            cc = {"InstanceType": o["instance_type"], "InstanceCount": o["count"], "ZoneAwarenessEnabled": False,
+                  "DedicatedMasterEnabled": bool(o["masters"])}
+            if o["masters"]:
+                cc.update({"DedicatedMasterType": o["masters"]["instance_type"],
+                           "DedicatedMasterCount": o["masters"]["count"]})
+            ap = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"AWS": o["role_arn"]},
+                                                           "Action": "es:ESHttp*",
+                                                           "Resource": f"arn:aws:es:{region}:{acct}:domain/{dom}/*"}]}
+            ensure_os_service_linked_role(aws, log)
+            if not a.dry_run:
+                time.sleep(12)  # IAM propagation before the domain validates the policy principal
+            _retry(lambda: aws(
+                "opensearch", "create-domain", "--domain-name", dom, "--engine-version", o["engine_version"],
+                "--engine-mode", o["engine_mode"], "--use-case", o["use_case"], "--cluster-config", json.dumps(cc),
+                "--ebs-options", json.dumps({"EBSEnabled": True, "VolumeType": "gp3", "VolumeSize": o["ebs"]["gb"],
+                                             "Iops": o["ebs"]["iops"], "Throughput": o["ebs"]["throughput"]}),
+                "--vpc-options", json.dumps({"SubnetIds": [a.subnet], "SecurityGroupIds": [dsg]}),
+                "--encryption-at-rest-options", "Enabled=true", "--node-to-node-encryption-options", "Enabled=true",
+                "--domain-endpoint-options", "EnforceHTTPS=true,TLSSecurityPolicy=Policy-Min-TLS-1-2-PFS-2023-10",
+                "--access-policies", json.dumps(ap, separators=(",", ":")),
+                "--software-update-options", "AutoSoftwareUpdateEnabled=false",
+                "--tag-list", json.dumps(tag_list(env, dom))), "create-domain", tries=4, delay=20, log=log)
+            res["domain"] = dom
+            save()
 
         # Harness code for the hosts
         tb = code_tarball(tmp / "code.tgz")
@@ -579,9 +638,10 @@ def put_schedules(aws: Aws, env: dict, update=False) -> None:
     ttl = parse_ttl(env["ttl"])
     ids = [h["instance_id"] for h in env["ch"]["hosts"] + env["clients"]]
     items = [(f"obench-{run}-stop-hosts", ttl, "arn:aws:scheduler:::aws-sdk:ec2:stopInstances",
-              {"InstanceIds": ids}),
-             (f"obench-{run}-delete-domain", ttl + dt.timedelta(hours=12),
-              "arn:aws:scheduler:::aws-sdk:opensearch:deleteDomain", {"DomainName": env["os"]["domain"]})]
+              {"InstanceIds": ids})]
+    if not env["os"].get("external"):          # D-171: an external domain has no TTL guard of ours
+        items.append((f"obench-{run}-delete-domain", ttl + dt.timedelta(hours=12),
+                      "arn:aws:scheduler:::aws-sdk:opensearch:deleteDomain", {"DomainName": env["os"]["domain"]}))
     for name, when, arn, inp in items:
         target = {"Arn": arn, "RoleArn": role_arn, "Input": json.dumps(inp)}
         args = ("--name", name, "--schedule-expression", f"at({when.strftime('%Y-%m-%dT%H:%M:%S')})",
@@ -608,8 +668,11 @@ def s3_json(aws: Aws, bucket: str, key: str):
 def status(env: dict, aws: Aws) -> dict:
     o = env["os"]
     out = {"run_id": env["run_id"], "topology": env["topology"], "ttl": env["ttl"], "now": _iso(_now())}
-    d = aws("opensearch", "describe-domain", "--domain-name", o["domain"], check=False)
-    if d:
+    d = None if o.get("external") else aws("opensearch", "describe-domain", "--domain-name", o["domain"], check=False)
+    if o.get("external"):
+        out["domain"] = {"external": True, "processing": False, "note": "external OpenSearch domain (D-171): not in "
+                         "this account, not described"}
+    elif d:
         ds = d["DomainStatus"]
         out["domain"] = {"processing": ds.get("Processing"), "created": ds.get("Created"),
                          "deleted": ds.get("Deleted"), "endpoint": (ds.get("Endpoints") or {}).get("vpc"),
@@ -635,6 +698,8 @@ def status(env: dict, aws: Aws) -> dict:
     created = parse_ttl(env["created"])
     hours = (_now() - created).total_seconds() / 3600
     p = env.get("prices", {})
+    if env["os"].get("external"):      # D-171: the external domain is not billed to this account
+        p = dict(p, os_node=0, os_master=0)
     rate = (env["os"]["count"] * p.get("os_node", 0) +
             ((env["os"].get("masters") or {}).get("count", 0)) * p.get("os_master", 0) +
             env["ch"]["count"] * p.get("ch_node", 0) + len(env["clients"]) * p.get("client", 0))
@@ -666,7 +731,7 @@ def wait_ready(env_path, aws: Aws, timeout_s=3600) -> dict:
         dom = st["domain"] or {}
         boot = st["bootstrap"]
         failed = [n for n, b in boot.items() if b and b.get("ok") is False]
-        dom_ok = dom.get("endpoint") and dom.get("processing") is False
+        dom_ok = dom.get("external") or (dom.get("endpoint") and dom.get("processing") is False)
         boot_ok = all(b and b.get("ok") for b in boot.values())
         print(json.dumps({"t": _iso(_now()), "domain_ok": bool(dom_ok), "boot": boot}), flush=True)
         if failed:
@@ -701,8 +766,9 @@ def extend(env_path, aws: Aws, ttl: str) -> dict:
     ec2_ids += [v["VolumeId"] for v in vols.get("Volumes", [])]
     if ec2_ids:
         aws("ec2", "create-tags", "--resources", *ec2_ids, "--tags", t)
-    arn = f"arn:aws:es:{env['region']}:{env['account']}:domain/{env['os']['domain']}"
-    aws("opensearch", "add-tags", "--arn", arn, "--tag-list", t, check=False)
+    if not env["os"].get("external"):          # D-171: an external domain is not ours to tag
+        arn = f"arn:aws:es:{env['region']}:{env['account']}:domain/{env['os']['domain']}"
+        aws("opensearch", "add-tags", "--arn", arn, "--tag-list", t, check=False)
     for r in res["roles"]:
         aws("iam", "tag-role", "--role-name", r, "--tags", t, check=False)
     if res.get("secret_arn"):
@@ -937,8 +1003,11 @@ def verify_empty(env: dict, aws: Aws) -> dict:
             out[key] = unknown_value
             unverified.append({"check": key, "error": str(e)[:300]})
 
-    check("domain", lambda: aws.exists("opensearch", "describe-domain", "--domain-name", env["os"]["domain"])
-          is not None, True)
+    if env["os"].get("external"):            # D-171: the run made no domain, and an external one is not ours
+        out["domain"] = False
+    else:
+        check("domain", lambda: aws.exists("opensearch", "describe-domain", "--domain-name", env["os"]["domain"])
+              is not None, True)
     check("instances", lambda: len([i for r in aws.must("ec2", "describe-instances", "--filters", flt, live)
                                     .get("Reservations", []) for i in r["Instances"]]), -1)
     check("volumes", lambda: len(aws.must("ec2", "describe-volumes", "--filters", flt).get("Volumes", [])), -1)
@@ -973,7 +1042,7 @@ def main(argv=None) -> int:
     def common(p, env_required=True):
         p.add_argument("--env", required=env_required)
         p.add_argument("--profile", default=os.environ.get("AWS_PROFILE"))
-        p.add_argument("--region", default="us-west-2")
+        p.add_argument("--region", default=None, help="default: the env's own region, else us-west-2")
     d = sub.add_parser("deploy")
     common(d)
     d.add_argument("--topology", required=True)
@@ -990,6 +1059,8 @@ def main(argv=None) -> int:
     d.add_argument("--ch-version", default=tg["ch_version"])
     d.add_argument("--ch-channel", default=tg["ch_channel"])
     d.add_argument("--os-version", default=tg["os_engine_version"])
+    d.add_argument("--os-external", help="D-171: JSON naming the external OpenSearch domain (endpoint, auth basic, "
+                   "basic_auth_file on the hosts, declared hardware); required by a topology with os.external")
     d.add_argument("--no-schedules", action="store_true")
     d.add_argument("--dry-run", action="store_true")
     for c in ("wait", "status"):
@@ -1015,6 +1086,10 @@ def main(argv=None) -> int:
     if a.cmd == "pull":
         pull(a.run_id, a.bucket, a.out, a.region)
         return 0
+    if a.region is None:
+        # a command on a deployed env runs in the env's region (D-171: a stack outside us-west-2)
+        e = getattr(a, "env", None)
+        a.region = (load_env(e).get("region") if a.cmd != "deploy" and e and Path(e).exists() else None) or "us-west-2"
     aws = Aws(a.profile, a.region, getattr(a, "dry_run", False))
     if a.cmd == "deploy":
         env = deploy(a)

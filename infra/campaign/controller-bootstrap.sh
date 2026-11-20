@@ -16,10 +16,11 @@ $H/venv/bin/pip install -q -e "$H/src/harness[test]"
 mkdir -p ~/.aws
 # one profile per other account in the bindings: the engine assumes that account's campaign role from here
 {
-echo "[default]"; echo "region = us-west-2"
+echo "[default]"
 $H/venv/bin/python - "$H/bindings.yaml" <<'P'
 import sys, yaml
 b = yaml.safe_load(open(sys.argv[1]))
+print("region = %s" % b.get("region", "us-west-2"))      # the deployment's region (D-171)
 for k, a in b["accounts"].items():
     if a.get("profile"):
         print("[profile %s]\nrole_arn = arn:aws:iam::%s:role/obench-%s-xacct\ncredential_source = Ec2InstanceMetadata\n"

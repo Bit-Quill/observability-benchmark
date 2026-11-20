@@ -42,16 +42,29 @@ def retest(env: dict, out_dir: str, dataset: str, data_dir: str | None = None) -
     lay = dataset_layout(man, dataset)
     out = {"gate": "G-15", "dataset": dataset, "layout": lay, "indices": {}}
     suffix = f"g15-{int(time.time())}"
+    external = bool(env["os"].get("external"))
+    if external:
+        out["note"] = ("external domain (D-171): no index template is created or deleted on a domain that is not ours "
+                       "(a template would also apply to its owner's indices); each G-15 index is created with the "
+                       "template's own settings and mappings in its create request instead")
     for sig, (tname, tfile, shape) in TEMPLATES.items():
-        code, j = http.json("PUT", f"/_index_template/{tname}", json.loads((sd / tfile).read_text()))
-        pattern = json.loads((sd / tfile).read_text())["index_patterns"][0]
+        tpl = json.loads((sd / tfile).read_text())
+        settings = {"index.number_of_shards": int(env["os"]["count"]), "index.number_of_replicas": 0}
+        if external:
+            rec = {"template_put": "not created (external domain)"}
+            body = {"settings": dict((tpl.get("template") or {}).get("settings") or {}, **settings),
+                    "mappings": (tpl.get("template") or {}).get("mappings") or {}}
+        else:
+            code, j = http.json("PUT", f"/_index_template/{tname}", tpl)
+            rec = {"template_put": code}
+            body = {"settings": settings}
+        pattern = tpl["index_patterns"][0]
         idx = pattern.replace("*", suffix)
-        rec = {"template_put": code}
-        code, j = http.json("PUT", f"/{idx}", {"settings": {"index.number_of_shards": int(env["os"]["count"]),
-                                                             "index.number_of_replicas": 0}})
+        code, j = http.json("PUT", f"/{idx}", body)
         rec["create"] = {"status": code, "error": j.get("error") if isinstance(j, dict) else None}
         if 200 <= code < 300:       # OsHttp.json returns 0 on a transport error
-            loads = [_bulk_file((f, shape, idx, http.endpoint, env["region"], {"layout": lay}))
+            loads = [_bulk_file((f, shape, idx, http.endpoint, env["region"],
+                                 {"layout": lay, **getattr(http, "auth_opts", dict)()}))
                      for f in files_for(data_dir, man, sig)]
             rec["load"] = {k: sum(x[k] for x in loads) for k in ("docs", "item_errors", "retries_429")}
             rec["flush"] = http.json("POST", f"/{idx}/_flush", timeout_s=300)[0]
@@ -65,7 +78,8 @@ def retest(env: dict, out_dir: str, dataset: str, data_dir: str | None = None) -
             rec["all_started"] = isinstance(rec["shards"], list) and all(s.get("state") == "STARTED"
                                                                           for s in rec["shards"])
         http.json("DELETE", f"/{idx}")
-        http.json("DELETE", f"/_index_template/{tname}")
+        if not external:
+            http.json("DELETE", f"/_index_template/{tname}")
         out["indices"][idx] = rec
     out["templates_ok"] = all(r.get("all_started") and r.get("ppl_count") == r.get("manifest_rows")
                               for r in out["indices"].values())

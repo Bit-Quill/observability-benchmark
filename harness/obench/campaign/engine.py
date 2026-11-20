@@ -41,7 +41,7 @@ from pathlib import Path
 
 from .spec import HISTORICAL, STACK_KINDS, load_bindings, load_spec
 
-STACK_VCPU = {"headline": 112, "headline-v2": 112, "smoke": 28, "dev": 8}     # EC2 vCPU per stack: CH hosts + 2 clients (OS-OPT is managed)
+STACK_VCPU = {"headline": 112, "headline-v2": 112, "headline-v2-extos": 112, "smoke": 28, "dev": 8}     # EC2 vCPU per stack: CH hosts + 2 clients (OS-OPT is managed)
 RESTARTABLE = ("round", "tuned_round", "repro", "tune")
 # phases in which a held job is still stepped: something of it is in flight (a conductor run, an archive, a teardown)
 HOLD_PASSES = ("running", "trials", "archiving", "tearing_down", "teardown_unverified", "aborting", "deploying",
@@ -395,6 +395,13 @@ class Engine:
         for k, t in spec_types.items():
             if exp.get("types", {}).get(k) and t != exp["types"][k]:
                 problems.append("%s type %s, not %s" % (k, t, exp["types"][k]))
+        if env["os"].get("external"):
+            # D-171: the domain is not in this account. Its version (G-01), health (G-04) and node restarts (G-08)
+            # are read over HTTP by the conductor on the clients; the engine checks only the EC2 hosts here
+            return {"at": iso(), "ok": not problems, "problems": problems, "warnings": warn,
+                    "service_software": None, "domain_processing": None, "domain_az_ids": None,
+                    "update_in_window": False, "instances": len(insts),
+                    "os_external": "external OpenSearch domain: not described (not in this account)"}
         dd = aws.must("opensearch", "describe-domain", "--domain-name", env["os"]["domain"])
         ds = dd.get("DomainStatus") or {}
         sso = ds.get("ServiceSoftwareOptions") or {}
@@ -1010,6 +1017,18 @@ class Engine:
         self.save(upload=True)
 
     # ------------------------------------------------------------------ stack jobs
+    def os_external(self) -> dict | None:
+        """D-171: the bindings' external OpenSearch target (`os.external: true`), or None. A topology with an external
+        `os` needs it, and bindings with it need such a topology."""
+        from ..env import load_topologies
+        o = self.bind.get("os") or {}
+        topo = self.spec.doc.get("topology", "headline")
+        wants = bool(((load_topologies().get(topo) or {}).get("os") or {}).get("external"))
+        if bool(o.get("external")) != wants:
+            raise RuntimeError("topology %s %s an external OpenSearch domain, but the bindings %s os.external" % (
+                topo, "uses" if wants else "does not use", "lack" if wants else "set"))
+        return o if wants else None
+
     def deploy_cmd(self, acct_key, run, env_p) -> str:
         a = self.acct(acct_key)
         ttl = self.bind.get("ttl") or iso(now() + 60 * 86400)
@@ -1019,6 +1038,19 @@ class Engine:
         tag = (self.spec.doc.get("pins") or {}).get("ch_tag") or ""
         m = re.match(r"^v(\d+(?:\.\d+){3})-(\w+)$", tag)
         chv = ("--ch-version %s --ch-channel %s " % (m.group(1), m.group(2))) if m else ""
+        region = self.spec.doc.get("region", "us-west-2")
+        if region != "us-west-2":                 # obench.env deploy's default region (D-171: a stack elsewhere)
+            chv += "--region %s " % region
+        ext = self.os_external()
+        if ext:
+            p = Path(env_p).parent / "os-external.json"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps({"endpoint": ext["endpoint"], "auth": ext.get("auth", "basic"),
+                                     "basic_auth_file": EXTERNAL_AUTH_CLIENT,
+                                     "declared": ext.get("declared") or {},
+                                     "version_pin": (self.spec.doc.get("pins") or {}).get("os_version"),
+                                     "label": (self.spec.doc.get("pins") or {}).get("os_label")}, indent=1))
+            chv += "--os-external %s " % p
         return ("%s -m obench.env deploy --topology %s --run-id %s --env %s %s --bucket %s --data-bucket %s "
                 "--subnet %s %s --ttl %s --key-dir %s %s&& %s -m obench.env wait --env %s %s" % (
                     self.py(), self.spec.doc.get("topology", "headline"), run, env_p, prof, a["bucket"],
@@ -1561,8 +1593,35 @@ class Engine:
             r = self.scp_to(env, local, remote)
             if r.returncode != 0:
                 raise RuntimeError("scp %s: %s" % (local, r.stderr[-300:]))
+        if env["os"].get("external"):
+            self.copy_external_auth(env, cli_b)
         self.ssh(env, "nohup bash ~/camp/prep.sh > /dev/null 2>&1 < /dev/null &", timeout=30)
         return {"started": iso(), "code_hash": h}
+
+    def copy_external_auth(self, env, cli_b) -> None:
+        """D-171: the external domain's credentials file (the bindings' `os.basic_auth_file` on the controller, mode
+        600) to EXTERNAL_AUTH_CLIENT on client A and from there to client B, mode 600 in a mode-700 directory. Never
+        under ~/run, which the archive uploads; the file's content is never read or logged here."""
+        src = (self.bind.get("os") or {}).get("basic_auth_file")
+        if not src or not Path(src).is_file():
+            raise RuntimeError("external OpenSearch domain: the bindings' os.basic_auth_file is missing")
+        if os.stat(src).st_mode & 0o077:
+            raise RuntimeError("external OpenSearch domain: %s must be mode 600" % src)
+        d = os.path.dirname(EXTERNAL_AUTH_CLIENT)
+        r = self.ssh(env, "install -d -m 700 %s" % d)
+        if r.returncode != 0:
+            raise RuntimeError("auth dir on client A: " + r.stderr[-300:])
+        r = self.scp_to(env, src, EXTERNAL_AUTH_CLIENT)
+        if r.returncode != 0:
+            raise RuntimeError("scp auth file: " + r.stderr[-300:])
+        cmd = "ch" + "mod 600 %s" % EXTERNAL_AUTH_CLIENT
+        if cli_b:
+            o = shlex.quote("ssh " + INTRA_OPTS)
+            cmd += (" && ssh %s ubuntu@%s 'install -d -m 700 %s' && rsync -a -e %s %s ubuntu@%s:%s"
+                    % (INTRA_OPTS, cli_b, d, o, EXTERNAL_AUTH_CLIENT, cli_b, EXTERNAL_AUTH_CLIENT))
+        r = self.ssh(env, cmd)
+        if r.returncode != 0:
+            raise RuntimeError("auth file to the clients: " + r.stderr[-300:])
 
     def prebuilt_binding(self, acct_key) -> dict:
         """{tier: {bucket, prefix, sha256}} of the pre-built OS-OPT bulk sets in this account's data bucket."""
@@ -2059,6 +2118,8 @@ class Engine:
 
 def stack_rate(env: dict) -> float:
     p = env.get("prices") or {}
+    if env["os"].get("external"):      # D-171: the external domain is not billed to this account
+        p = dict(p, os_node=0, os_master=0)
     return (env["os"]["count"] * p.get("os_node", 0) + ((env["os"].get("masters") or {}).get("count", 0)) *
             p.get("os_master", 0) + env["ch"]["count"] * p.get("ch_node", 0) +
             len(env.get("clients") or []) * p.get("client", 0))
@@ -2109,6 +2170,8 @@ def round_units_status(st: dict, conductor_run: str | None) -> list:
 
 
 ARCHIVE_EXCLUDE = "--exclude '*/prebuilt/*' --exclude 'prebuilt/*'"
+# D-171: where the clients keep an external OpenSearch domain's credentials file (mode 600, outside ~/run)
+EXTERNAL_AUTH_CLIENT = "/home/ubuntu/.obench/os-basic-auth.json"
 INTRA_OPTS = ("-i /opt/obench/keys/intra -o StrictHostKeyChecking=accept-new "
               "-o UserKnownHostsFile=/opt/obench/keys/known_hosts -o ConnectTimeout=10")
 

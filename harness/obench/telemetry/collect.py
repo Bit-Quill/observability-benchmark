@@ -92,7 +92,7 @@ class EngTelemetry:
              ("value", pa.float64())]))
         self.polls = _Rows(self.dir / "os_poll.parquet", pa.schema(
             [("t", pa.float64()), ("status", pa.int32()), ("call_ms", pa.float64()), ("nodes", pa.int32())]))
-        if self.os_stats and env.get("os", {}).get("domain"):
+        if self.os_stats and (env.get("os", {}).get("domain") or env.get("os", {}).get("external")):
             self._thread = threading.Thread(target=self._poll, daemon=True)
             self._thread.start()
 
@@ -205,6 +205,10 @@ def pull_cloudwatch(env: dict, t0: float, t1: float, out_dir: str, period: int =
     import datetime as dt
 
     import boto3
+    if env["os"].get("external"):
+        # D-171: the domain's AWS/ES metrics are in its owner's account
+        return {"metrics": 0, "datapoints": 0, "names": 0,
+                "na": "n/a: external OpenSearch domain, its CloudWatch metrics are not in this account"}
     cw = boto3.client("cloudwatch", region_name=env["region"])
     dims = [{"Name": "DomainName", "Value": env["os"]["domain"]}, {"Name": "ClientId", "Value": env["account"]}]
     metrics = []

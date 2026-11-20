@@ -125,7 +125,11 @@ def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = Tru
     from .loaders.os_bulk import apply_cluster_settings
     cs = apply_cluster_settings(env)
     env["os_cluster_settings"] = cs
-    if not cs["ok"]:
+    if not cs["ok"] and env["os"].get("external") and cs.get("status") != 200:
+        # D-171: the external domain refused the setting (its owner's user may not set it): the effective value is
+        # recorded (read_back here, G-14 before every unit), and that is a result, not a prepare failure
+        cs["refused_on_external"] = True
+    elif not cs["ok"]:
         raise RuntimeError("OS-OPT cluster settings not applied: %s" % json.dumps(cs, default=str)[:800])
     for tier, prefix in tiers.items():
         d = Path(dest) / tier
