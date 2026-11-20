@@ -2,6 +2,7 @@
 import { Doc, num, toDate, van } from "../data";
 import { campaignTest, coverage, Sel, unitRan } from "./Panel";
 import { cellRecords, supText } from "./Failures";
+import { unitOnSide } from "../campaigns";
 
 export type Cell = { status: string; notStarted?: boolean; steps: Doc[]; units: Doc[]; fill?: number; tip: string; rederived?: boolean };
 // One matrix column pair (OS, CH): a job's conductor run. A tune job has one per trial slot.
@@ -79,7 +80,7 @@ export function cellFor(col: Col, cols: Col[], test: string, side: "os" | "ch", 
   const us: Doc = col.run?.unit_status || {};
   for (const s of steps) {
     for (const u of s.units || []) {
-      if (!(u.endsWith("-" + side) || u.endsWith("-both"))) continue;
+      if (!unitOnSide(u, side)) continue;               // a ClickStack unit (-cs) is on the CH side
       const r: Doc = us[u] || { status: "pending" };     // obench.campaign.status.unit_states, computed by the publisher
       // an offline re-derivation (H-30 overlay) of a D-77 verdict: shown instead of the engine's, which stays in `engine`
       const rd: Doc | null = r.rederived && r.status !== "superseded" ? r.rederived : null;

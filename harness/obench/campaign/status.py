@@ -108,7 +108,7 @@ def recovery_view(js: dict, rec: dict | None, now: float, weights: dict | None =
             eta, kind = (b, "actual") if b else (None, None)
             if not b:
                 test = "-".join(str(u["unit"]).split("-")[1:-1])
-                w = ((weights or {}).get((test, unit_system(u["unit"]))) or (None,))[0]
+                w = (typical_of(weights or {}, test, u["unit"]) or (None,))[0]
                 dur = float(u.get("estimate_s") or w or RERUN_DEFAULT_S)
                 eta, kind = max(now, (a or now) + dur), "estimate"
             end = max(end or 0.0, eta or 0.0)
@@ -415,6 +415,32 @@ def unit_system(unit: str) -> str:
     return unit.rsplit("-", 1)[-1]
 
 
+# A unit id ends in its system: os (OS-OPT), ch (ClickHouse, exporter schema), cs (ClickHouse, ClickStack schema) or
+# both (a joint unit). Mission Control has two sides, OpenSearch and ClickHouse: a ClickStack unit is on the ClickHouse
+# side. UNIT_SYSTEMS is the regular expression group of the suffixes.
+UNIT_SYSTEMS = "os|ch|cs|both"
+SIDE = {"os": "os", "ch": "ch", "cs": "ch", "both": "both"}
+SYSTEM_LABEL = {"os": "OpenSearch", "ch": "ClickHouse", "cs": "ClickHouse (ClickStack)", "both": "both"}
+
+
+def unit_side(unit: str) -> str:
+    """The Mission Control side of a unit id: os, ch (ClickHouse, either schema) or both."""
+    s = unit_system(unit)
+    return SIDE.get(s, s)
+
+
+def system_side(system: str) -> str:
+    return SIDE.get(system, system)
+
+
+def typical_of(weights, test: str, unit: str):
+    """(seconds, source) of a unit from (test, system) weights; a ClickStack unit without its own measurement takes
+    the ClickHouse exporter's of the same test (one ClickHouse cluster, the same data), then the test's plan value."""
+    s = unit_system(unit)
+    return (weights.get((test, s)) or (weights.get((test, "ch")) if s == "cs" else None)
+            or weights.get((test, "*")))
+
+
 def round_schedule(steps, start_t, main_end, eta_t, units, weights, now, projections=None):
     """Rows {key, test, unit, system, role, start, start_kind, end, end_kind, status, basis} in run order, and the
     end of the running step (None when no step runs).
@@ -430,7 +456,7 @@ def round_schedule(steps, start_t, main_end, eta_t, units, weights, now, project
         return x if isinstance(x, (int, float)) else _ts(x)
 
     def w(test, unit):
-        return weights.get((test, unit_system(unit))) or weights.get((test, "*")) or (600.0, "default 10 min")
+        return typical_of(weights, test, unit) or (600.0, "default 10 min")
 
     for role, w1 in (("main", main_end), ("post", eta_t)):
         part = [s for s in steps if (s.get("role") or "main") == role]
@@ -508,7 +534,8 @@ def round_schedule(steps, start_t, main_end, eta_t, units, weights, now, project
 
 
 def _row(s, u, role, a, ak, b, bk, status, basis):
-    return {"key": s.get("key"), "test": s.get("test"), "unit": u, "system": unit_system(u), "role": role,
+    return {"key": s.get("key"), "test": s.get("test"), "unit": u, "system": unit_system(u), "side": unit_side(u),
+            "system_label": SYSTEM_LABEL.get(unit_system(u), unit_system(u)), "role": role,
             "start": a, "start_kind": ak, "end": b, "end_kind": bk, "status": status, "basis": basis}
 
 

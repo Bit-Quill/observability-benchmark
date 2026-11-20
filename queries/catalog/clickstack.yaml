@@ -294,7 +294,7 @@ texts:
   cs: |
     SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__hdx_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes
     FROM otel_logs
-    WHERE hasToken(lower(Body), 'get') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+    WHERE hasPhrase(lower(Body), 'method=get') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
     ORDER BY Timestamp DESC LIMIT 100
   cs_changes:
   - from: '`__otel_materialized_k8s.namespace.name`'

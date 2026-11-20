@@ -53,6 +53,7 @@ CLS_TEXT = {evidence.SAME: "identical", evidence.WITHIN: "within tolerance", evi
             evidence.FREE: "allowed to differ (ties or any matching rows)", evidence.NONE: ""}
 
 CSS = """
+.xpl{font-size:11.5px;color:var(--muted);max-width:520px;margin-top:2px;white-space:normal}
 .ev-t td,.ev-t th{font-size:11.5px;padding:2px 6px}.ev-t td{font-family:ui-monospace,Menlo,Consolas,monospace;
 max-width:260px;overflow-wrap:anywhere}.ev-t td.e{font-family:inherit;color:var(--muted);white-space:nowrap}
 .ev-t tr.r0 td{border-top:2px solid var(--border)}.ev-t td.c-w{background:var(--warn-bg)}
@@ -300,6 +301,96 @@ def agreement(rounds: list) -> dict:
                 p["differ"].append("%s: %s answers differ between %s" % (sig, NAME[side], ", ".join(
                     x[0] for x in xs)))
     return out
+
+
+# ------------------------------------------------------------------------------------------------ explanations
+# Catalog field `explain` (queries/catalog/queries.yaml): per outcome other than match (mismatch, approx, error), one
+# or two plain sentences on why a query gets that verdict. A report shows a text only for an outcome that occurred in
+# a validation unit (TC-VAL-01, TC-VAL-02). Placeholders take the run's own numbers:
+#   {sets} {of}          literal sets with that outcome, literal sets checked
+#   {worst_os} {worst_ch} the largest relative error against the exact reference, as a percentage
+#   {groups}             the groups the rule compared in the first such set (details.groups)
+#   {os:COL} {ch:COL}    column COL of the first differing row of the first such set, on each engine
+# A part in [[ ]] is left out when a placeholder inside it has no value.
+EXPLAIN_ORDER = ("mismatch", "error", "approx")
+_PH = re.compile(r"\{(sets|of|worst_os|worst_ch|groups|(?:os|ch):[^{}]+)\}")
+
+
+def _pct(x):
+    if x is None:
+        return None
+    return "0%" if not x else ("%.2f%%" % (100.0 * x) if x >= 0.0001 else "%.4f%%" % (100.0 * x))
+
+
+def _first_diff(sets, side, col):
+    for x in sets:
+        rec = x.get("record") or {}
+        cols = list(rec.get("columns") or [])
+        for d in rec.get("differing") or []:
+            row = d.get(side)
+            if col in cols and isinstance(row, list) and len(row) > cols.index(col) and row[cols.index(col)] is not None:
+                return row[cols.index(col)]
+    return None
+
+
+def fill_explain(text: str, sets: list, n_of: int) -> str:
+    """One catalog explanation with the run's own numbers (see above)."""
+    # an infinite relative error (an exact value of 0) carries no size: the largest finite one is shown
+    w = {k: max([v for v in (((x.get("details") or {}).get("worst_rel_err") or {}).get(k) or 0.0 for x in sets)
+                 if v != float("inf")] + [0.0]) for k in SYS}
+    g = next(((x.get("details") or {}).get("groups") for x in sets if (x.get("details") or {}).get("groups")), None)
+    val = {"sets": str(len(sets)), "of": str(n_of), "worst_os": _pct(w["os"]), "worst_ch": _pct(w["ch"]),
+           "groups": "{:,}".format(g) if isinstance(g, int) else None}
+
+    def one(m):
+        k = m.group(1)
+        if ":" in k:
+            v = _first_diff(sets, *k.split(":", 1))
+            v = None if v is None else ("{:,}".format(v) if isinstance(v, int) else str(v))
+        else:
+            v = val.get(k)
+        if v is None:
+            raise KeyError(k)
+        return v
+
+    def opt(m):
+        try:
+            return _PH.sub(one, m.group(1))
+        except KeyError:
+            return ""
+    out = re.sub(r"\[\[(.*?)\]\]", opt, text, flags=re.S)
+    try:
+        return _PH.sub(one, out)
+    except KeyError:
+        return _PH.sub(lambda m: m.group(0).strip("{}"), out)
+
+
+def explanations(rounds: list, cat) -> dict:
+    """{qid: [(outcome, text)]}: the catalog explanation of every outcome other than match that occurred in a
+    validation unit, in the order mismatch, error, approx, with the run's own numbers."""
+    by = {}
+    for rr in rounds:
+        for x in rr["sets"]:
+            if str(x.get("test", "")).startswith("TC-VAL-0"):
+                by.setdefault(x["qid"], []).append(x)
+    out = {}
+    for q, xs in sorted(by.items()):
+        try:
+            ex = (cat.get(q).meta or {}).get("explain") or {}
+        except KeyError:
+            continue
+        rows = []
+        for o in EXPLAIN_ORDER:
+            hit = [x for x in xs if x.get("outcome") == o]
+            if hit and ex.get(o):
+                rows.append((o, fill_explain(str(ex[o]).strip(), hit, len(xs))))
+        if rows:
+            out[q] = rows
+    return out
+
+
+def explain_html(rows) -> str:
+    return "".join('<div class="xpl"><b>%s:</b> %s</div>' % (escape(o), escape(t)) for o, t in rows or [])
 
 
 # ------------------------------------------------------------------------------------------------ HTML
@@ -604,8 +695,9 @@ def _range(v):
     return str(v[0]) if v[0] == v[-1] else "%s to %s" % (v[0], v[-1])
 
 
-def table_html(pq: dict, agree: dict, link) -> str:
-    """Item 3: the answer validation table, one row per query; link(q) gives the query's link HTML."""
+def table_html(pq: dict, agree: dict, link, notes: dict | None = None) -> str:
+    """Item 3: the answer validation table, one row per query; link(q) gives the query's link HTML. notes:
+    explanations() of the same rounds, shown under the outcomes they explain."""
     from .html import table
     rows = []
     for q in sorted(pq, key=lambda x: (x[0], len(x), x)):
@@ -614,7 +706,8 @@ def table_html(pq: dict, agree: dict, link) -> str:
         scored = [t for t, ok in p["scored"] if ok]
         a = agree.get(q) or {}
         rows.append([link(q), escape(str(p["rule"])), ", ".join("%s %d" % (t[3:], n) for t, n in sorted(
-            p["sets"].items())), " ".join(_status(k) + " %d" % v for k, v in sorted(oc.items())),
+            p["sets"].items())), " ".join(_status(k) + " %d" % v for k, v in sorted(oc.items())) + explain_html(
+                (notes or {}).get(q)),
             ("%s / %s" % (_f(p["worst"]["os"]), _f(p["worst"]["ch"]))) if any(p["worst"].values()) else "-",
             p["empty"] or "-", p["g13_fail"] or "-",
             ("%d of %d repeated sets" % (min(a["same"]["os"], a["same"]["ch"]), a["repeated"]) + (

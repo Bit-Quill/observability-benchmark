@@ -2,7 +2,7 @@
 // npm test: node --experimental-strip-types --test (no dependencies)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { campaignLabel, controlsOff, orderCampaigns, roundLabel, stripCounts, stripKind } from "./campaigns.ts";
+import { campaignLabel, controlsOff, orderCampaigns, roundLabel, stripCounts, stripKind, systemLabel, unitOnSide, unitSide } from "./campaigns.ts";
 
 const rows = [
   { id: "d2-smoke-v1", campaign: "smoke-v1", deployment: "d2", status: "ended", started_at: "2026-10-30T00:00:00Z", ended_at: "2026-11-01T00:00:00Z" },
@@ -52,4 +52,13 @@ test("a job whose units are rerun counts as in progress (recovering) in the stri
 test("roundLabel: the round of a published round report link", () => {
   assert.equal(roundLabel("reports/c1/merged-p0-xs-v2--round-r1.html"), "r1");
   assert.equal(roundLabel("reports/c1/other.html"), "other.html");
+});
+
+test("a ClickStack unit is on the ClickHouse side; a joint unit on both", () => {
+  assert.equal(unitSide("r1-TC-SER-01-cs"), "ch");
+  assert.equal(unitSide("r1-TC-SER-01-os"), "os");
+  assert.ok(unitOnSide("r1-TC-SER-01-cs", "ch") && !unitOnSide("r1-TC-SER-01-cs", "os"));
+  assert.ok(unitOnSide("r1-TC-VAL-01-both", "ch") && unitOnSide("r1-TC-VAL-01-both", "os"));
+  assert.ok(unitOnSide("r1-TC-SER-01-ch", "ch") && !unitOnSide("r1-TC-SER-01-ch", "os"));
+  assert.equal(systemLabel("cs"), "ClickHouse (ClickStack)");
 });

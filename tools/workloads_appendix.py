@@ -160,6 +160,21 @@ def windowed(sp, doc, label, t0, t1):
     ok = [(lambda a, b: (a <= t0 and t1 <= b) if sp["by"] == "within" else (a < t1 and t0 < b))(ts(e["from"]),
                                                                                               ts(e["to"]))
           for e in doc[key]]
+    dn = sp.get("density")
+    rows = doc.get(dn["source"].split("#", 1)[1]) if dn else None
+    if isinstance(rows, dict):           # the density rule of Pools.windowed (rows per second over the union)
+        iv = {}
+        for e in doc[key]:
+            iv.setdefault(_value(e), []).append((ts(e["from"]), ts(e["to"])))
+        rate = {}
+        for v, xs in iv.items():
+            cov, end = 0, None
+            for a, b in sorted(xs):
+                cov += (b - a) if end is None or a > end else max(0, b - end)
+                end = b if end is None or b > end else end
+            rate[v] = float((rows.get(v) or {}).get(dn.get("field", "error_rows"), 0)) / cov if cov > 0 else 0.0
+        ok = [y and rate.get(_value(e), 0.0) * (min(ts(e["to"]), t1) - max(ts(e["from"]), t0)) >= float(dn["min_rows"])
+              for e, y in zip(doc[key], ok)]
     return [_value(e) for e, y in zip(doc[key], ok) if y]
 
 
