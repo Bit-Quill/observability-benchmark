@@ -1167,8 +1167,8 @@ queries:
       WHERE c.Timestamp >= '${t0}' AND c.Timestamp < '${t1}' AND c.ServiceName != p.ServiceName
       GROUP BY `p.service_name`, `c.service_name` ORDER BY `p.service_name`, `c.service_name`
     equivalence: {rule: exact_ordered, keys: [p.service_name, c.service_name], join_right_count: 'SELECT count() FROM otel_spans WHERE Timestamp >= ''${t0}'' AND Timestamp < ''${t1}'''}
-    notes: the right side holds every span of the window; its row count (measured on CH per literal set) must stay below plugins.ppl.join.subsearch_maxout, otherwise the PPL join silently drops rows (D-35)
-    source_notes: ['Not timed: at tier M its right side exceeds the join limit, so the answer is truncated.']
+    notes: the right side holds every span of the window; its row count is measured on CH per literal set and recorded. It must stay below plugins.ppl.join.subsearch_maxout only when the OS-OPT plan caps the join's right side (D-35, D-182); the OPTIMIZED engine's plan does not
+    source_notes: ['The right side holds every span of the window, which the OPTIMIZED engine reads in full (D-182).']
 
   - id: Q43
     title: Error logs inside checkout requests, by service, one hour
@@ -1203,5 +1203,5 @@ queries:
     explain:
       mismatch: "In {sets} of {of} literal sets a distinct trace count differs from the exact count (`uniqExact`) by more than the rule's 2%: OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling). The error log counts are exact. Largest difference here: {os_name} {worst_os}, CH {worst_ch}. Kept as written, with no workaround."
       approx: "The error log counts are exact; the distinct traces are approximate. OpenSearch `distinct_count` is approximate (the cardinality aggregation, HyperLogLog++) and ClickHouse `uniq` is approximate too (its own adaptive sampling); each is compared with the exact count (`uniqExact`), and the rule allows a relative difference of up to 2%. Largest difference here: {os_name} {worst_os}, CH {worst_ch}."
-    notes: 'the right side starts 5 minutes before the log window so traces whose request started earlier are found; right-side row count must stay below plugins.ppl.join.subsearch_maxout (D-35). D-98: the earlier form joined root spans with a route (2 health-check routes whose traces never carry error logs) and was empty in every window; error logs inside checkout traces exist during the scripted incidents (payment error burst, cart bad release), so the window rotates over the hours that contain them (window 1h-inc). One route keeps the right side under the join limit at tier M.'
-    source_notes: [Not timed until its right side is counted against the join limit.]
+    notes: 'the right side starts 5 minutes before the log window so traces whose request started earlier are found; the right-side row count is checked against plugins.ppl.join.subsearch_maxout when the OS-OPT plan caps the join (D-35, D-182). D-98: the earlier form joined root spans with a route (2 health-check routes whose traces never carry error logs) and was empty in every window; error logs inside checkout traces exist during the scripted incidents (payment error burst, cart bad release), so the window rotates over the hours that contain them (window 1h-inc). One route keeps the right side under the join limit at tier M.'
+    source_notes: [Its right side is counted per literal set and checked against the join limit when the OS-OPT plan applies one (D-182).]
