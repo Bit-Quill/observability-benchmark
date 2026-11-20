@@ -65,7 +65,9 @@ class AmbiguousBulkError(RuntimeError):
 def _bulk_file(job):
     """Load one Parquet file. job = (path, shape, index, endpoint, region[, opts]); opts (optional): `progress`
     (directory: one JSON line per bulk request with its end time, latency, docs, bytes and status), `deadline`
-    (epoch seconds: stop before the next bulk once passed; the file is then reported as partial) and `bulk_bytes`."""
+    (epoch seconds: stop before the next bulk once passed; the file is then reported as partial), `bulk_bytes` and
+    `layout` (the index layout of the documents, D-164; required for a Parquet file of any shape, a file without one
+    raises)."""
     path, shape, index, endpoint, region = job[:5]
     opts = job[5] if len(job) > 5 else {}
     limit = int(opts.get("bulk_bytes") or BULK_BYTES)
