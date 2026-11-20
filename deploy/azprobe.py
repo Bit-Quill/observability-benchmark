@@ -11,7 +11,8 @@ endpoint's credentials file (mode 600) over SSH, and measures n times each: TCP 
 nodes, load clients, the controller) are offered in that AZ ID, and recommends the AZ ID with the lowest
 `GET /_cluster/health` p50 among those that offer them all. The stack is then deleted and the script checks that
 no instance, volume, security group or key pair of it is left (`verify`); the exit code is 0 only when the
-measurement worked and nothing is left. Needs the AWS CLI v2, ssh, scp and ssh-keygen; Python standard library only.
+measurement worked and nothing is left. OBENCH_SSH_PROXY (an SSH ProxyCommand) is used when set. Needs the AWS CLI
+v2, ssh, scp and ssh-keygen; Python standard library only.
 """
 from __future__ import annotations
 
@@ -89,8 +90,11 @@ def my_ip() -> str:
 
 
 def ssh_opts(key, kh):
+    # OBENCH_SSH_PROXY: an SSH ProxyCommand when new public addresses are not reachable from the operator's network
+    # (as for deploy/up.sh); its own address must then be one of the --ssh-cidr ranges
+    px = ["-o", "ProxyCommand=%s" % os.environ["OBENCH_SSH_PROXY"]] if os.environ.get("OBENCH_SSH_PROXY") else []
     return ["-F", "/dev/null", "-i", str(key), "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
-            "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=%s" % kh]
+            "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=%s" % kh] + px
 
 
 def probe_host(ip, key, kh, url, auth_file, n) -> dict:

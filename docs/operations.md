@@ -318,7 +318,8 @@ topology has an `os` block with `external: true` (`headline-v2-extos`: ClickHous
 
    One CloudFormation stack (`infra/network/az-probe.yaml`, TTL tag, no IAM role, no user data) starts one small
    instance per AZ ID, reachable over SSH only from the `--ssh-cidr` ranges (every range the operator's network
-   leaves from, up to four; default: the address `checkip.amazonaws.com` sees); the probe program and F go over SSH,
+   leaves from, up to four; default: the address `checkip.amazonaws.com` sees; with `OBENCH_SSH_PROXY` set, the
+   proxy's address); the probe program and F go over SSH,
    and each host measures TCP connect, TLS handshake,
    `GET /` and `GET /_cluster/health`, n=300 each (p50, p90, p99). The result also says whether the topology's
    instance types (and the controller's) are offered in each AZ ID, and recommends the AZ ID with the lowest
