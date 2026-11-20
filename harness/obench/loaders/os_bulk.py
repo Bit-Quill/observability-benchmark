@@ -111,7 +111,16 @@ def item_failures(items) -> dict:
 
 class AmbiguousBulkError(RuntimeError):
     """A bulk whose outcome is unknown. The target index has no row id, so which of its documents were applied
-    cannot be read back; the load stops at once (the row check, G-03, would fail on the difference anyway)."""
+    cannot be read back; the load stops at once (the row check, G-03, would fail on the difference anyway).
+    `info` (D-174): what the client recorded about it: file, index, bulk number, HTTP status, documents, latency and
+    error text; `aborted` when the file stopped because another file of the client could not be resolved."""
+
+    def __init__(self, msg, info=None):
+        super().__init__(msg, info)          # both in args, so the exception keeps `info` across processes
+        self.info = dict(info or {})
+
+    def __str__(self):
+        return str(self.args[0]) if self.args else ""
 
 
 def _bulk_file(job):
@@ -188,7 +197,8 @@ def _bulk_file(job):
         else:
             pending = buf
         if abort_file and os.path.exists(abort_file):
-            raise AmbiguousBulkError("load aborted: another file of this client could not be resolved exactly")
+            raise AmbiguousBulkError("load aborted: another file of this client could not be resolved exactly",
+                                     {"file": st["file"], "index": index, "aborted": True, "bulk": st["bulks"]})
         st["bulk_bytes_max"] = max(st["bulk_bytes_max"], nbytes)
         tr_rounds = 0
         for attempt in range(10):
@@ -202,14 +212,18 @@ def _bulk_file(job):
                 st.setdefault("ambiguous", []).append({"code": code, "docs": len(pending) // 2,
                                                        "error": str(j.get("error") or j.get("_text") or "")[:300],
                                                        "latency_s": j.get("_latency_s"), "outcome": "unresolved"})
-                if prog:
+                info = {"file": st["file"], "index": index, "bulk": st["bulks"], "code": code,
+                        "docs": len(pending) // 2, "latency_s": j.get("_latency_s"), "t": j.get("_t"),
+                        "error": st["ambiguous"][-1]["error"]}
+                if prog:            # D-174: the file, the bulk number and the error text, as the client saw them
                     prog.write(json.dumps({"t": j.get("_t"), "lat": j.get("_latency_s"), "index": index,
                                            "docs": len(pending) // 2, "bytes": j.get("_bytes", 0), "code": code,
-                                           "items_429": 0, "items_err": 0}) + "\n")
+                                           "items_429": 0, "items_err": 0, "file": st["file"],
+                                           "bulk": st["bulks"], "error": info["error"]}) + "\n")
                 if abort_file:
                     open(abort_file, "w").write(st["file"])
                 raise AmbiguousBulkError("%s: bulk of %d documents answered %s; its outcome cannot be checked "
-                                         "without a row id" % (index, len(pending) // 2, code))
+                                         "without a row id" % (index, len(pending) // 2, code), info)
             if code >= 300:
                 st["item_errors"] += len(pending) // 2
                 st["error_samples"].append(str(j)[:500])

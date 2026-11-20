@@ -142,3 +142,64 @@ def for_unit(ad: str) -> dict | None:
     r = g07(ad, read_json(os.path.join(ad, "manifest.json"), {}) or {}, {})
     v = (r or {}).get("values") or {}
     return {"failed_total": int(v["failed_total"]), "failed": v["failed"][:CAP]} if v.get("failed") else None
+
+
+# ------------------------------------------------------------------ failed load requests (D-174)
+LOAD_HEAD = ["client", "started (UTC)", "elapsed ms", "HTTP", "target", "file", "request", "documents or rows",
+             "outcome", "error as the client recorded it"]
+_AMB_TEXT = re.compile(r"(\S+): bulk of (\d+) documents answered (\d+)")
+
+
+def load_failures(ad: str) -> dict | None:
+    """{failed_total, failed} of a load unit attempt: every load request its clients recorded as not accepted (an
+    OS-OPT bulk answered with no response, 5xx or another non-429 error; a ClickHouse insert or slice that failed),
+    from the per-client request records under <attempt>/load/ (bulks-*.jsonl, inserts*.jsonl) and nothing else, so
+    it reads the same for a target the benchmark does not manage. None when no request failed."""
+    import glob
+    out = []
+    for cdir in sorted(glob.glob(os.path.join(ad, "load", "client-*"))):
+        client = os.path.basename(cdir)[len("client-"):]
+        wtext = []                       # worker.json errors: the error text of records written before D-174
+        try:
+            with open(os.path.join(cdir, "worker.json"), encoding="utf-8") as f:
+                wtext = [str(x.get("error")) for x in json.load(f).get("per_file") or []
+                         if isinstance(x, dict) and x.get("error")]
+        except (OSError, ValueError):
+            pass
+        for p in sorted(glob.glob(os.path.join(cdir, "bulks-*.jsonl"))) + sorted(glob.glob(os.path.join(cdir, "inserts*.jsonl"))):
+            ins = os.path.basename(p).startswith("inserts")
+            with open(p, encoding="utf-8") as f:
+                lines = [json.loads(x) for x in f if x.strip()]
+            for r in lines:
+                code = r.get("status") if ins else r.get("code")
+                if ins and not (code != 200 or r.get("error")):
+                    continue
+                if not ins and code in (200, 429):
+                    continue
+                err = r.get("error")
+                if not ins and not err:
+                    m = [t for t in wtext if (_AMB_TEXT.search(t) or [None])[0] and
+                         _AMB_TEXT.search(t).group(1) == r.get("index") and
+                         int(_AMB_TEXT.search(t).group(2)) == int(r.get("docs") or -1)]
+                    err = m[0] if m else None
+                lat = r.get("lat")
+                t_end = r.get("t")
+                start = (float(t_end) - float(lat or 0)) if t_end else None
+                req = ("slice %s" % r["slice"]) if "slice" in r else ("bulk %s" % r["bulk"]) if "bulk" in r else \
+                    ("insert" if ins else "bulk")
+                amb = (r.get("ambiguous") or [{}])[0] if ins else {}
+                rec = {"client": client, "started_utc": _utc(int(start * 1e9)) if start else None,
+                       "elapsed_ms": round(float(lat) * 1000, 1) if lat is not None else None,
+                       "http_status": code if code else None,
+                       "target": r.get("target") if ins else r.get("index"), "file": r.get("file"),
+                       "request": req, "count": r.get("rows") if ins else r.get("docs"),
+                       "outcome": amb.get("outcome") or ("unresolved" if (code or 0) in (0, 502, 503, 504)
+                                                         else "not accepted"),
+                       "error": _clean(err), "_t": start or 0}
+                out.append({k: v for k, v in rec.items() if v is not None})
+    if not out:
+        return None
+    out.sort(key=lambda x: (x["_t"], x["client"]))
+    for x in out:
+        x.pop("_t", None)
+    return {"failed_total": len(out), "failed": out[:CAP]}

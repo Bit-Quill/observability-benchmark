@@ -51,3 +51,18 @@ def test_m_dry_run_02_is_m_dry_run_01_under_its_own_name_and_job_ids():
         assert dict(a, id=None) == dict(b, id=None)
     for j in two.jobs:
         assert len("%s-%s" % ("s" * 8, j.id)) == 23 <= 36
+
+
+def test_m_dry_run_03_is_m_dry_run_02_under_its_own_name_and_job_ids():
+    two = yaml.safe_load(open(ROOT / "campaigns" / "m-dry-run-02.yaml"))
+    three = load_spec(str(ROOT / "campaigns" / "m-dry-run-03.yaml"))
+    assert three.doc["name"] == "m-dry-run-03"
+    assert [j.id for j in three.jobs] == ["m-dry-run-03-a", "m-dry-run-03-b"]
+    assert [j.stack for j in three.jobs] == ["MB", "MA"] and three.doc["placements"] == {"usw2-az1": ["MB"],
+                                                                                         "usw2-az2": ["MA"]}
+    strip = lambda d: {k: v for k, v in d.items() if k not in ("name", "jobs")}
+    assert strip(three.doc) == strip(two)
+    for a, b in zip(three.doc["jobs"], two["jobs"]):
+        assert dict(a, id=None) == dict(b, id=None)
+    for j in three.jobs:
+        assert len("%s-%s" % ("s" * 8, j.id)) == 23 <= 36
