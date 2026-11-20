@@ -59,8 +59,11 @@ def test_up_options_listed_exist_in_the_parser():
     assert len(opts) >= 15
     for o in opts:
         assert '"%s"' % o in src, o
-    parser = set(re.findall(r'ap\.add_argument\("(--[a-z-]+)"', src)) - {"--account-profile", "--stacks"}
+    parser = set(re.findall(r'ap\.add_argument\("(--[a-z-]+)"', src)) - {"--account-profile", "--stacks"} - {
+        "--stack", "--hold", "--replace", "--wait-s"}            # campaign-add only (its own section)
     assert parser <= set(opts), parser - set(opts)
     # the options of the other commands are in their own sections
+    ca = t[t.index("## `deploy/campaign-add.sh`"):t.index("## `deploy/mc-hub.sh`")]
+    assert all(o in ca for o in ("--stack", "--hold", "--replace", "--wait-s", "--spec", "--ttl"))
     assert "--account-profile" in t[t.index("## `deploy/account-add.sh`"):t.index("## `deploy/start.sh`")]
     assert "--stacks" in t[t.index("## `deploy/start.sh`"):t.index("## `deploy/mc-hub.sh`")]
