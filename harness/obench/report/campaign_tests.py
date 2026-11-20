@@ -25,7 +25,7 @@ import time
 from html import escape
 
 from . import viz
-from .. import failedexec, loaderrors
+from .. import failedexec, loaderrors, mergefail
 from .html import fmt, status_span, table
 
 SYS = ("os", "ch")
@@ -300,7 +300,41 @@ def _round_cols(rounds):
     return ["round %d" % r for r in rounds]
 
 
-def sec_serial(us, rounds, data):
+def merge_failures_of(current) -> dict:
+    """D-179: {round: obench.mergefail.of_unit record} of the OS-OPT load units whose indexes had failed merges."""
+    out = {}
+    for u in current:
+        if u.get("test") == "TC-ING-01" and u.get("system") == "os" and u.get("dir"):
+            rec = mergefail.of_unit(u["dir"], mergefail.first_query_unit(u, current))
+            if rec:
+                rec["os_query_units"] = sum(1 for x in current if x.get("system") == "os" and x.get("round") ==
+                                            u.get("round") and mergefail.marks_test(x.get("test")))
+                out[int(u["round"])] = rec
+    return out
+
+
+def _mk(mf, s, r) -> str:
+    """D-179: the "[merges failed]" marker of an OS-OPT figure of round r, else nothing."""
+    return mergefail.mark_html([r], short=True) if mf and s == "os" and int(r) in mf else ""
+
+
+def _mk_merged(mf, s, rounds) -> str:
+    """D-179: the marker of an OS-OPT figure merged over rounds, naming the rounds with failed merges."""
+    return mergefail.mark_html([r for r in rounds if int(r) in mf]) if mf and s == "os" else ""
+
+
+def mf_lead(rounds) -> str:
+    """D-179: the note above OS-OPT figures that include rounds with failed segment merges; "" without rounds."""
+    rs = sorted({int(r) for r in rounds or []})
+    if not rs:
+        return ""
+    return ('<p class="note">%s The OS-OPT figures of round%s %s were measured on indexes whose segment merges failed '
+            '(<a href="#%s">%s</a>).</p>' % (mergefail.mark_html(rs).strip(), "s" if len(rs) > 1 else "",
+                                             ", ".join(str(r) for r in rs), mergefail.ANCHOR,
+                                             escape(mergefail.TITLE)))
+
+
+def sec_serial(us, rounds, data, mf=None):
     """TC-SER-01: per query and system, p50 / p90 / p99 per round; geomean of the round p50s and their spread."""
     per = {}
     for u in us:
@@ -317,9 +351,11 @@ def sec_serial(us, rounds, data):
         p50 = [d[r]["p50"] for r in rounds if r in d and r in ok]
         js.setdefault(q, {})[s] = {"rounds": {str(r): d[r] for r in d}, "geomean_p50": geo(p50),
                                    "spread_p50": spread(p50)}
-        rows.append([q, NAME.get(s, s)] + ["%s / %s / %s" % (_f(d[r]["p50"]), _f(d[r]["p90"]), _p99(d[r]))
+        rows.append([q, NAME.get(s, s)] + ["%s / %s / %s%s" % (_f(d[r]["p50"]), _f(d[r]["p90"]), _p99(d[r]),
+                                                                _mk(mf, s, r))
                                            if r in d else "-" for r in rounds]
-                    + [_f(geo(p50)), _f(spread(p50), 2), sum(int(d[r].get("errors") or 0) for r in d)])
+                    + [_f(geo(p50)) + _mk_merged(mf, s, [r for r in rounds if r in d and r in ok]),
+                       _f(spread(p50), 2), sum(int(d[r].get("errors") or 0) for r in d)])
     data["TC-SER-01"] = js
     return ('<p class="note">Hot latency per query: p50 / p90 / p99 in ms of each round (one stack each). A p99 of '
             'fewer than %d samples is close to the largest sample and is labelled with its n. The OS-OPT/CH ratio '
@@ -337,7 +373,7 @@ def _qkey(q):
     return (m.group(1), int(m.group(2))) if m else (q, 0)
 
 
-def sec_first(us, rounds, data):
+def sec_first(us, rounds, data, mf=None):
     per = {}
     for u in us:
         for q, v in ((u["result"] or {}).get("queries") or {}).items():
@@ -349,9 +385,9 @@ def sec_first(us, rounds, data):
         ms = [d[r].get("ms") for r in rounds if r in d and r in ok]
         js.setdefault(q, {})[s] = {"rounds": {str(r): d[r].get("ms") for r in d}, "geomean_ms": geo(ms),
                                    "spread": spread(ms)}
-        rows.append([q, NAME.get(s, s)] + [(_f(d[r].get("ms")) if d[r].get("status", "ok") == "ok" else
-                                            status_span(d[r].get("status"))) if r in d else "-" for r in rounds]
-                    + [_f(geo(ms)), _f(spread(ms), 2)])
+        rows.append([q, NAME.get(s, s)] + [((_f(d[r].get("ms")) + _mk(mf, s, r)) if d[r].get("status", "ok") == "ok"
+                                            else status_span(d[r].get("status"))) if r in d else "-" for r in rounds]
+                    + [_f(geo(ms)) + _mk_merged(mf, s, [r for r in rounds if r in d and r in ok]), _f(spread(ms), 2)])
     data["TC-SER-02"] = js
     return ('<p class="note">One execution per query with a literal set not used before on that load (ms).</p>'
             + viz.first_run(js, rounds, _qkey) + table(["query", "system"] + ["%s ms" % c for c in _round_cols(rounds)] + ["geomean ms", "spread"],
@@ -452,7 +488,28 @@ def le_html(les: dict, href_prefix: str = "") -> str:
     return "".join(out)
 
 
-def sec_ingest(us, rounds, data):
+def mf_html(mf: dict, href_prefix: str = "") -> str:
+    """D-179: the failed OS-OPT segment merges of each round, per index, with the plain-words explanation; empty when
+    no index had a failed merge."""
+    if not mf:
+        return ""
+    out = ['<h4 id="%s">%s</h4><p class="note">G-21 reads the merge and segment stats of every loaded OS-OPT index '
+           '(the primaries; one <code>merges.unreferenced_file_cleanups_performed</code> per failed merge) and never '
+           'stops a round (D-179). Read %s. Nothing waits for OS-OPT merges before a query unit (G-04 checks the '
+           'cluster health); the last column says whether the settle watch saw the merges finish before the round\'s first OS-OPT '
+           'query unit started, both times counted from the index\'s last acknowledged write. The OS-OPT latency, '
+           'throughput and storage figures of these rounds carry the marker <span class="warn">[merges failed]'
+           '</span>, which links here.</p>' % (mergefail.ANCHOR, escape(mergefail.TITLE), escape(", ".join(
+               sorted({"%s (%s, round %s)" % (v["reading"], v["evidence"], r) for r, v in mf.items()}))))]
+    rws = []
+    for r, rec in sorted(mf.items()):
+        out.append('<p class="note"><b>Round %s.</b> %s</p>' % (r, escape(mergefail.explanation(r, rec))))
+        rws += [[escape(c) for c in row] for row in mergefail.rows(r, rec)]
+    out.append(table(mergefail.HEAD, rws))
+    return "".join(out)
+
+
+def sec_ingest(us, rounds, data, mf=None):
     rows, js, tr, itf = [], {}, [], []
     les = load_errors_of(us)
     for s in SYS:
@@ -513,10 +570,11 @@ def sec_ingest(us, rounds, data):
                 '(errors above) and the first reason, without values (D-169).</p>'
                 + table(["system", "round", "target", "failed items by status and type", "re-sent", "still failed",
                          "first reason"], itf)) if itf and not les else "")
-            + le_html(les))
+            + le_html(les) + mf_html(merge_failures_of(us) if mf is None else mf))
 
 
 NOT_MEASURED = "not measured in this campaign"
+MF_SECS = {"TC-SER-01", "TC-SER-02", "TC-STO-01"}          # sections that mark their OS-OPT figures (D-179)
 
 
 def _timing(v: dict, key: str, note_key: str) -> str:
@@ -528,7 +586,7 @@ def _timing(v: dict, key: str, note_key: str) -> str:
     return _f(v.get(key))
 
 
-def sec_storage(us, rounds, data):
+def sec_storage(us, rounds, data, mf=None):
     per = {}
     for u in us:
         for t, v in ((u["result"] or {}).get("targets") or {}).items():
@@ -541,9 +599,10 @@ def sec_storage(us, rounds, data):
                                                     d[r].get("bytes_per_row"), "ratio_vs_parquet":
                                                     d[r].get("ratio_vs_parquet")} for r in d},
                                 "mean_bytes_per_row": mean(bpr), "spread": spread(bpr)}
-        rows.append([NAME.get(s, s), escape(t)] + ["%s GB, %s B/row, %s x Parquet" % (
-            _f(_gb(d[r].get("bytes")), 2), _f(d[r].get("bytes_per_row")), _f(d[r].get("ratio_vs_parquet"), 2))
-            if r in d else "-" for r in rounds] + [_f(mean(bpr)), _f(spread(bpr), 2)])
+        rows.append([NAME.get(s, s), escape(t)] + ["%s GB, %s B/row, %s x Parquet%s" % (
+            _f(_gb(d[r].get("bytes")), 2), _f(d[r].get("bytes_per_row")), _f(d[r].get("ratio_vs_parquet"), 2),
+            _mk(mf, s, r)) if r in d else "-" for r in rounds]
+            + [_f(mean(bpr)) + _mk_merged(mf, s, [r for r in rounds if r in d and r in ok]), _f(spread(bpr), 2)])
     data["TC-STO-01"] = js
     return viz.storage(js) + table(["system", "target"] + _round_cols(rounds) + ["mean bytes/row", "spread"], rows)
 
@@ -778,7 +837,7 @@ def _ust(u) -> str:
                                                             escape(str(u.get("engine_status"))))
 
 
-def sec_sweep(us, rounds, data):
+def sec_sweep(us, rounds, data, mf=None):
     """TC-CON-01..03 (and other sweeps without their own block): per round and system the knee at the target, the
     step above it with every sample's p99, the saturation verdict (re-derived when H-30 changed it), the status."""
     rows, js, floors = [], {}, []
@@ -816,7 +875,8 @@ def sec_sweep(us, rounds, data):
         elif rd and rd.get("label") is not None:
             lab += ' <span class="note">%s; engine: %s</span>' % (escape(str(rd.get("tag") or "re-derived (H-30)")),
                                                                  escape(str(sat.get("label"))))
-        row = [u["round"], NAME.get(u["system"], u["system"]), _ust(u), knee_txt, _f(r.get("slo_p99_ms"), 0),
+        row = [u["round"], NAME.get(u["system"], u["system"]), _ust(u), knee_txt + _mk(mf, u["system"], u["round"]),
+               _f(r.get("slo_p99_ms"), 0),
                escape(str(above or "-")), ", ".join(_f(x, 0) for x in samples) or "-", lab]
         if drain:
             ds = [x for x in r.get("steps") or [] if "drain_s" in x]
@@ -830,8 +890,9 @@ def sec_sweep(us, rounds, data):
             js.setdefault(s_, {})["merged"] = {"geomean_knee_rps": geo(v), "spread": spread(v)}
             if any(js[s_].get(str(r), {}).get("knee_lower_bound") for r in rounds):
                 js[s_]["merged"]["lower_bound"] = True
-            rows.append([u_ for u_ in ["merged", NAME[s_], "", "%s%s (geomean)" % (
-                "at least " if js[s_]["merged"].get("lower_bound") else "", _f(geo(v))), "", "", "",
+            rows.append([u_ for u_ in ["merged", NAME[s_], "", "%s%s (geomean)%s" % (
+                "at least " if js[s_]["merged"].get("lower_bound") else "", _f(geo(v)),
+                _mk_merged(mf, s_, [r for r in rounds if r in ok])), "", "", "",
                 "spread %s" % _f(spread(v), 2)]] + ([""] if drain else []))
     data.setdefault("sweeps", {})[us[0]["test"] if us else "?"] = js
     return (viz.sweep(us[0]["test"] if us else "?", js, rounds) + '<p class="note">Knee: the highest rate whose p99 met the target with errors under the limit; step above: '
@@ -928,6 +989,7 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
     ran = list(dict.fromkeys([t for t in (list(full) + list(mine)) if any(u["test"] == t for u in current)]
                              + [u["test"] for u in current]))
     data = {}
+    mf = merge_failures_of(current)          # D-179: rounds whose OS-OPT indexes had failed segment merges
     blocks, panels, titles, methods = [], [], {}, {}
     secs = {"TC-SER-01": sec_serial, "TC-SER-02": sec_first, "TC-ING-01": sec_ingest, "TC-STO-01": sec_storage,
             "SAT-PROBE": sec_probe, "TC-CAL-01": sec_cal, "COMPAT": sec_compat, "TC-CAP-01": sec_cap}
@@ -940,14 +1002,14 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                     '<a href="#attempts">Reruns, attempts and superseded runs</a>.</p>' % escape(", ".join(
                         sorted({u["run"] for u in us}))))
             if us and all(u.get("type") == "sweep" for u in us):
-                body += sec_sweep(us, rr, data)
+                body += sec_sweep(us, rr, data, mf=mf)
             else:
                 data.setdefault(tid, {})
                 body += chart_generic(tid, us, data)
         elif tid in secs:
-            body = secs[tid](us, rr, data)
+            body = secs[tid](us, rr, data, mf=mf) if tid in MF_SECS or tid == "TC-ING-01" else secs[tid](us, rr, data)
         elif us and all(u.get("type") == "sweep" for u in us):
-            body = sec_sweep(us, rr, data)
+            body = sec_sweep(us, rr, data, mf=mf)
         elif tid.startswith("TC-ENV-"):
             body = sec_env(tid, us, rr, data)
         elif tid in ("TC-VAL-01", "TC-VAL-02"):
@@ -958,6 +1020,10 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                 (u.get("params") or {}).get("of") or []) for u in us):
             body = QLAYOUT_NOTE.replace("The qlogs queries", "The qlogs queries of the M-Q mix" if all(
                 (u.get("params") or {}).get("mix") == "M-Q" for u in us) else "The qlogs queries of its M-Q part") + body
+        mfr = sorted({int(u["round"]) for u in us if u["system"] == "os" and int(u["round"]) in mf}) \
+            if mf and mergefail.marks_test(tid) else []
+        if mfr:                 # D-179: the OS-OPT figures of these rounds were read from indexes with failed merges
+            body = mf_lead(mfr) + body
         miss = [r for r in rounds if r not in rr]
         blocks.append((tid, '<h4 class="tst" id="test-%s">%s: %s</h4><!--xb:%s-->%s%s' % (
             escape(tid), _tlink(tid), escape(title), escape(tid), ('<p class="note">Not run in round %s (plan: %s).</p>' % (
@@ -1149,6 +1215,8 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                                   for u in current if u.get("rederived")],
                 "cost": cost, "superseded": [{k: x.get(k) for k in ("round", "unit", "run", "status", "by", "why")}
                                              for x in superseded]}
+    if mf:                      # D-179: only when an index had a failed merge, so other reports are unchanged
+        data_out["merge_failures"] = {str(r): v for r, v in sorted(mf.items())}
     plans = {r["id"]: str((r["lock"].get("plan") or {}).get("name") or "") for r in mains + sibs + posts + vals}
     roles = {r["id"]: ROLE.get(role_of(owner(r) or r["id"], r["id"]), role_of(owner(r) or r["id"], r["id"]))
              for r in mains + sibs + posts + vals}
