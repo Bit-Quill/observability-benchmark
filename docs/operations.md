@@ -372,11 +372,12 @@ What the engine and the harness do differently for an external domain:
 | deploy (`obench.env deploy --os-external`) | no domain, no domain security group, no service-linked role, no OpenSearch permission in the host role; env `os` has `external`, `endpoint`, `auth: basic`, `basic_auth_file` (`/home/ubuntu/.obench/os-basic-auth.json` on the clients), `declared`, `version_pin`, `label` |
 | wait, status, extend, start, teardown, verify, TTL schedules | the domain is never described, tagged or deleted; only the host stop schedule exists |
 | prepare | the engine copies the credentials file to both clients (mode 600, outside `~/run`, so no archive holds it); the pinned cluster settings are applied, and a refusal is recorded (`refused_on_external`) instead of failing |
-| requests | HTTP Basic; a changing request is refused before it is sent unless it is a PPL query, a bulk, `PUT _cluster/settings` or on the run's own indexes (`obench-*`, the G-15 `otel-*-g15-*`); index templates, snapshots, aliases, security, another index and wildcard targets are refused |
+| requests | HTTP Basic; a changing request is refused before it is sent unless it is a PPL or SQL query (D-175), a bulk, `PUT _cluster/settings` or on the run's own indexes (`obench-*`, the G-15 `otel-*-g15-*`); index templates, snapshots, aliases, security, another index and wildcard targets are refused |
 | G-01 | `GET /` version and build hash against `pins.os_version` (no service software, no update state) |
+| TC-CAL-01 | the curl cross-check uses HTTP Basic from the same file, written only into a temporary mode-600 curl config (D-175) |
 | G-04, G-08 | `_cluster/health` and the JVM uptime of `_nodes/stats`, as for every domain |
 | G-14 | recorded; a pinned setting the domain refused is listed as `not_applied_external`, not a failure |
-| G-15 | no index template is created or deleted: each G-15 index is created with the template's settings and mappings |
+| G-15 | no index template is created or deleted: each G-15 index is created with the template's settings and mappings; the index is deleted in a `finally` (D-175, every target), and `python -m obench.qualify.template_retest leftovers --env ~/run/env-run.json [--drop]` on a client lists or drops G-15 indexes an older run left |
 | engine guards | the EC2 hosts only |
 | CloudWatch domain metrics, cold restart (G-16) | n/a, with the reason |
 | reports | the system is named by `os_label`; the hardware is shown as declared by the domain owner, not verified; the EC2 hosts table lists only the stack's hosts; the spend estimates leave the domain out |

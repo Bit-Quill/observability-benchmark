@@ -65,10 +65,12 @@ def read_basic_auth(path: str) -> tuple:
 
 
 # D-171: what the harness may change on an external domain: its own indexes (obench-*, and the G-15 indexes
-# otel-*-g15-*), the T0 cluster settings, bulk requests and PPL queries. Every other changing request is refused
+# otel-*-g15-*), the T0 cluster settings, bulk requests and PPL and SQL queries (D-175). Every other changing
+# request is refused
 # before it is sent (index templates, snapshots, security, aliases, another team's index, a wildcard target).
 EXTERNAL_OWN_INDEX = re.compile(r"^(obench-[a-z0-9._-]+|otel-[a-z]+-g15-[0-9]+)$")
-EXTERNAL_PATHS = ("/_plugins/_ppl", "/_plugins/_ppl/_explain", "/_bulk")
+# D-175: the SQL endpoints too (TC-VAL's SQL variants, COMPAT's explain of every text): queries, like PPL
+EXTERNAL_PATHS = ("/_plugins/_ppl", "/_plugins/_ppl/_explain", "/_plugins/_sql", "/_plugins/_sql/_explain", "/_bulk")
 
 
 def external_allowed(method: str, path: str) -> bool:
