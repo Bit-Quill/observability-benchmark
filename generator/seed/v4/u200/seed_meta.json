@@ -1,0 +1,100 @@
+{
+ "inputs": {
+  "logs.jsonl": "6e2a14d9f37b44f3592ef135848e1a182544e7078b1e8ee1f665e28bc7cc97b8",
+  "traces-2026-11-19T20-59-51.454-size.jsonl": "0c6c9c58f6d6d020ab6b1fec78cea0c8f4439d9b80b76e9647beb19a7b3cda48",
+  "traces-2026-11-19T21-04-15.771-size.jsonl": "3c84dbd7a00b5c324848bcfa0adac3605d1e00fc7e8423f1670fa8abf7291f58",
+  "traces.jsonl": "302634624646544648a9624137babf73b3be2a12926bd9f5df84cb3968698ffd"
+ },
+ "mixed_keys": {
+  "event_attributes": {
+   "feature_flag.result.value": {
+    "boolValue": 27258,
+    "doubleValue": 959,
+    "intValue": 959,
+    "stringValue": 3476
+   }
+  },
+  "span_attributes": {
+   "http.request.body.size": {
+    "intValue": 4694,
+    "stringValue": 1187
+   },
+   "http.response.body.size": {
+    "intValue": 2548,
+    "stringValue": 1187
+   },
+   "http.status_code": {
+    "intValue": 80272,
+    "stringValue": 124154
+   },
+   "net.peer.port": {
+    "intValue": 4,
+    "stringValue": 3476
+   },
+   "server.port": {
+    "intValue": 189871,
+    "stringValue": 66
+   }
+  }
+ },
+ "remap_log_keys": [
+  "@OrderResult",
+  "amount",
+  "demo.order.amount",
+  "demo.order.id",
+  "demo.shipping.tracking.id",
+  "otelSpanID",
+  "otelTraceID",
+  "tracking_id",
+  "transactionId",
+  "transaction_id",
+  "user_id"
+ ],
+ "remap_span_keys": [
+  "db.statement",
+  "demo.order.amount",
+  "demo.order.id",
+  "demo.payment.amount",
+  "demo.product.filtered.list",
+  "demo.shipping.tracking.id",
+  "guid:x-request-id",
+  "messaging.kafka.message.offset",
+  "network.local.port"
+ ],
+ "scrub": {
+  "identity_findings": 0,
+  "ipv4_addresses": 0,
+  "replaced": {}
+ },
+ "seed_logs_linked": 162452,
+ "seed_logs_standalone": 12614,
+ "seed_spans": 504974,
+ "services": [
+  "accounting",
+  "ad",
+  "cart",
+  "checkout",
+  "currency",
+  "email",
+  "flagd",
+  "fraud-detection",
+  "frontend",
+  "frontend-proxy",
+  "frontend-web",
+  "image-provider",
+  "kafka",
+  "load-generator",
+  "otelcol-contrib",
+  "payment",
+  "product-catalog",
+  "quote",
+  "recommendation",
+  "shipping",
+  "telemetry-docs"
+ ],
+ "units": 77743,
+ "window_ns": [
+  1795121780435141148,
+  1795122308888697198
+ ]
+}

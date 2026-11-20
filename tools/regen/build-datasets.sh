@@ -8,14 +8,15 @@
 # The bucket must exist. --tiers is a subset of "XS S M" (default "XS S"); with M the builder defaults to an
 # r8g.48xlarge with 800 GB, otherwise an r8g.8xlarge with 150 GB (tier S has 100M rows per signal, D-123, and
 # `obgen check` runs one worker per 20 GiB), and M's pre-built OS-OPT bulk bodies are built too unless --no-prebuilt.
-# Tiers XS and S go to datasets/v4/<tier>/42/, tier M to datasets/v3/M/42/ (D-123). --ssh-from defaults to this host's public address
+# Tiers XS and S go to datasets/v5/<tier>/42/ from seed v4, tier M to datasets/v3/M/42/ from seed v3 (D-123, D-164;
+# regen.sh refuses to upload a manifest other than the pinned one). --ssh-from defaults to this host's public address
 # (OBENCH_PROBE_IP, else https://checkip.amazonaws.com) as /32; the builder is reached on its public address, or
 # through OBENCH_SSH_PROXY (an ssh ProxyCommand) when set. --subnet defaults to the default subnet of --az-id
 # (default usw2-az2, as for `up`; another region needs its own AZ ID).
 # The builder is removed and verified gone on every exit unless --keep is given. Logs: STATE/logs/. Ends with
-# DATASETS=ok when every built tier's manifest equals the repository's (samples/v4/<tier>.manifest.json for XS and
+# DATASETS=ok when every built tier's manifest equals the repository's (samples/v5/<tier>.manifest.json for XS and
 # S, samples/M.manifest.json for M), the hash the campaign specs pin. A tier with no committed reference yet (the first
-# build after D-123) has its manifest, pools and check copied to samples/v4/ for commit, and the run ends with
+# build of a version) has its manifest, pools and check copied to samples/v5/ for commit, and the run ends with
 # DATASETS=new: commit them and paste the printed pins into the campaign specs (STATE/logs/spec-pins.yaml).
 # Needs: aws CLI v2, python3 (3.9+), ssh, scp, curl, git. Python packages go into a venv in the state directory.
 set -euo pipefail
@@ -137,15 +138,15 @@ done
 # the built manifests against the repository's, which the campaign specs pin
 rc=0; new=""
 for t in $TIERS; do
-  ref=samples/v4/$t.manifest.json; [ "$t" = M ] && ref=samples/M.manifest.json   # D-123
+  ref=samples/v5/$t.manifest.json; [ "$t" = M ] && ref=samples/M.manifest.json   # D-123, D-164
   got=$($PY -c 'import json,sys; print(json.load(open(sys.argv[1]))["datasets"][sys.argv[2]]["manifest_sha256"])' \
     "$STATE/logs/regen-summary.json" "$t")
   if [ ! -f "$ref" ]; then          # first build of this tier: record its reference files for commit
-    mkdir -p samples/v4
+    mkdir -p samples/v5
     for f in manifest pools check; do
-      "${AWS[@]}" s3 cp --only-show-errors "s3://$BUCKET/datasets/v4/$t/42/$f.json" "samples/v4/$t.$f.json"
+      "${AWS[@]}" s3 cp --only-show-errors "s3://$BUCKET/datasets/v5/$t/42/$f.json" "samples/v5/$t.$f.json"
     done
-    log "$t manifest $got recorded as $ref (new: commit samples/v4/$t.*.json)"; new="$new $t"
+    log "$t manifest $got recorded as $ref (new: commit samples/v5/$t.*.json)"; new="$new $t"
     continue
   fi
   want=$($PY -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$ref")

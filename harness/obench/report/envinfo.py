@@ -454,9 +454,30 @@ def schema_html(repo_root, lock, run_path=None) -> str:
 # ------------------------------------------------------------------ D-120: the live OS-OPT domain and indices
 
 def os_live(run_path) -> dict:
-    """The os-indices.json the OS-OPT load unit captured ({} when the run predates D-120 or the capture failed)."""
+    """The os-indices.json the OS-OPT load unit captured ({} when the run predates D-120 or the capture failed), with
+    the run's index layout (`layout`, run_layout) its indices are compared against."""
     a = _unit(run_path, "TC-ING-01-os")
-    return (_rj(os.path.join(a, "os-indices.json"), {}) or {}) if a else {}
+    rec = (_rj(os.path.join(a, "os-indices.json"), {}) or {}) if a else {}
+    if rec:
+        rec["layout"] = run_layout(run_path)
+    return rec
+
+
+def run_layout(run_path) -> str | None:
+    """The OS-OPT index layout a run created its indices with (D-164): the one the load unit's pre-load check
+    recorded, else the run env's (osmapping.env_layout: `os_attr_layout`, or its datasets' manifests); None when the
+    run records neither."""
+    from .. import osmapping
+    a = _unit(run_path, "TC-ING-01-os")
+    pre = _rj(os.path.join(a, "preload-check.json"), {}) if a else {}
+    if (pre or {}).get("layout") in osmapping.LAYOUTS:
+        return pre["layout"]
+    env = _rj(os.path.join(run_path, "env.redacted.json"), {}) or _rj(os.path.join(run_path, "env.json"), {}) or {}
+    try:
+        lay = osmapping.env_layout(env)
+    except RuntimeError:
+        return None
+    return lay if lay in osmapping.LAYOUTS else None
 
 
 def _flat(d, pre=""):
@@ -469,8 +490,9 @@ def _flat(d, pre=""):
     return out
 
 
-def _template_name(index):
-    return re.sub(r"-r\d+$", "", index) + "-index.json"
+def _template_name(index, layout="typed"):
+    """The repo index file (under schemas/opensearch) an index of `layout` was created from (D-164)."""
+    return ("legacy/" if layout == "legacy" else "") + re.sub(r"-r\d+$", "", index) + "-index.json"
 
 
 def _fields(mapping) -> dict:
@@ -499,13 +521,16 @@ def _same(a, b) -> bool:
         json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True))
 
 
-def template_diff(index, live, repo_root) -> dict:
-    """Live index against the repo index file it was created from. settings_changed / mapping_diff: what the file sets
-    with another value live, or that is missing live (key -> (file, live)). settings_added / mapping_added: what the
-    service set on its own, for the record."""
-    d = _rj(os.path.join(repo_root, "schemas", "opensearch", _template_name(index)))
+def template_diff(index, live, repo_root, layout) -> dict:
+    """Live index against the repo index file it was created from: the file of the run's index layout (`typed` or
+    `legacy`, D-164; no file, `template` None, when the layout is unknown). settings_changed / mapping_diff: what the
+    file sets with another value live, or that is missing live (key -> (file, live)). settings_added / mapping_added:
+    what the service set on its own, for the record."""
+    if layout not in ("typed", "legacy"):
+        return {"template": None, "layout": layout}
+    d = _rj(os.path.join(repo_root, "schemas", "opensearch", _template_name(index, layout)))
     if not d:
-        return {"template": None}
+        return {"template": None, "layout": layout}
     ts, ls = _setting_keys(d.get("settings")), _setting_keys(live.get("settings"))
     changed = {k: (v, ls.get(k)) for k, v in ts.items() if not _same(v, ls.get(k))}
     added = sorted(k for k in ls if k not in ts)
@@ -525,8 +550,8 @@ def template_diff(index, live, repo_root) -> dict:
     for k in set(tl) | set(ll):
         if not _same(tl.get(k), ll.get(k)):
             mdiff[k] = (tl.get(k), ll.get(k))
-    return {"template": _template_name(index), "settings_changed": changed, "settings_added": added,
-            "mapping_diff": mdiff, "mapping_added": madd}
+    return {"template": _template_name(index, layout), "layout": layout, "settings_changed": changed,
+            "settings_added": added, "mapping_diff": mdiff, "mapping_added": madd}
 
 
 def _yn(v):
@@ -559,7 +584,7 @@ def _live_index_rows(rec, repo_root, rnd=None):
     for ix, d in sorted((rec.get("indices") or {}).items()):
         st = d.get("settings") or {}
         srt = st.get("sort") or {}
-        td = template_diff(ix, d, repo_root)
+        td = template_diff(ix, d, repo_root, rec.get("layout"))      # the run's layout (os_live)
         diffs[ix] = td
         same = td.get("template") and not td["settings_changed"] and not td["mapping_diff"]
         rows.append(([escape(str(rnd))] if rnd is not None else []) + [
@@ -572,7 +597,8 @@ def _live_index_rows(rec, repo_root, rnd=None):
                 "" if same else " " + escape("; ".join(
                     ["%s: file %s, live %s" % (k, a, b) for k, (a, b) in td.get("settings_changed", {}).items()]
                     + ["mapping %s: file %s, live %s" % (k, a, b) for k, (a, b) in
-                       list(td.get("mapping_diff", {}).items())[:5]]) or "no template file"))])
+                       list(td.get("mapping_diff", {}).items())[:5]]) or (
+                    "no template file" if td.get("layout") else "the run records no index layout")))])
     return rows, diffs
 
 

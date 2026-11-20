@@ -7,7 +7,7 @@ from obench.catalog import REPO_ROOT
 from obench.drivers import ingest
 from obench.qualify import osinfo
 from obench.redact import scrub
-from obench.report import envinfo
+from obench.report import envinfo, schemas
 
 DS = {"ARN": "arn:aws:es:us-west-2:123456789012:domain/obench-x1", "DomainName": "obench-x1",
       "EngineVersion": "OpenSearch_3.7", "ServiceSoftwareOptions": {"CurrentVersion": "OpenSearch_3_7_R20261023-P2"},
@@ -19,13 +19,14 @@ DS = {"ARN": "arn:aws:es:us-west-2:123456789012:domain/obench-x1", "DomainName":
       "SoftwareUpdateOptions": {"AutoSoftwareUpdateEnabled": False}, "VPCOptions": {"AvailabilityZones": ["us-west-2b"]}}
 
 
-def _tpl(name):
-    with open(os.path.join(REPO_ROOT, "schemas", "opensearch", name + "-index.json")) as f:
+def _tpl(name, layout="typed"):
+    sub = ("legacy",) if layout == "legacy" else ()
+    with open(os.path.join(REPO_ROOT, "schemas", "opensearch", *sub, name + "-index.json")) as f:
         return json.load(f)
 
 
-def _live(name, mutate=None, rnd=1):
-    t = _tpl(name)
+def _live(name, mutate=None, rnd=1, layout="typed"):
+    t = _tpl(name, layout)
     st = {"index": {"uuid": "u", "creation_date": "1", "provided_name": "p", "version": {"created": "1"},
                     "number_of_shards": "6", "number_of_replicas": "0", "replication": {"type": "SEGMENT"}}}
     for k, v in (t.get("settings") or {}).items():
@@ -45,10 +46,10 @@ def _live(name, mutate=None, rnd=1):
                                                                 "rep": "0", "store.size": "2048"}]
 
 
-def _rec(name="obench-logs", mutate=None, rnd=1):
-    ix, st, mp, cat = _live(name, mutate, rnd)
+def _rec(name="obench-logs", mutate=None, rnd=1, layout="typed"):
+    ix, st, mp, cat = _live(name, mutate, rnd, layout)
     ds = dict(DS, ARN=DS["ARN"].replace("x1", "x%d" % rnd))
-    return scrub(osinfo.build(ds, cat, st, mp, [ix]), ["123456789012"])
+    return dict(scrub(osinfo.build(ds, cat, st, mp, [ix]), ["123456789012"]), layout=layout)
 
 
 def test_build_keeps_config_drops_volatile_and_scrubs_account():
@@ -63,7 +64,7 @@ def test_build_keeps_config_drops_volatile_and_scrubs_account():
 
 def test_template_diff_matches_and_lists_service_additions():
     r = _rec()
-    d = envinfo.template_diff("obench-logs-r1", r["indices"]["obench-logs-r1"], REPO_ROOT)
+    d = envinfo.template_diff("obench-logs-r1", r["indices"]["obench-logs-r1"], REPO_ROOT, "typed")
     assert d["template"] == "obench-logs-index.json"
     assert d["settings_changed"] == {} and d["mapping_diff"] == {}
     assert "replication.type" in d["settings_added"]
@@ -74,7 +75,7 @@ def test_template_diff_flags_a_changed_sort_and_field_type():
         st["index"]["sort"]["order"] = ["desc", "desc"]
         mp["properties"]["traceId"]["type"] = "text"
     r = _rec(mutate=mut)
-    d = envinfo.template_diff("obench-logs-r1", r["indices"]["obench-logs-r1"], REPO_ROOT)
+    d = envinfo.template_diff("obench-logs-r1", r["indices"]["obench-logs-r1"], REPO_ROOT, "typed")
     assert "sort.order" in d["settings_changed"]
     assert d["mapping_diff"]["traceId.type"] == ("keyword", "text")
     html = envinfo.os_live_html(r, REPO_ROOT)
@@ -92,7 +93,7 @@ def test_nested_and_dotted_field_names_compare_equal():
                 node = node.setdefault(q, {}).setdefault("properties", {})
             node[parts[-1]] = v
     r = _rec("obench-logs", mut)
-    d = envinfo.template_diff("obench-logs-r1", r["indices"]["obench-logs-r1"], REPO_ROOT)
+    d = envinfo.template_diff("obench-logs-r1", r["indices"]["obench-logs-r1"], REPO_ROOT, "typed")
     assert d["mapping_diff"] == {}
 
 
@@ -134,3 +135,43 @@ def test_capture_failure_never_fails_the_load(tmp_path):
     rec = ingest.capture_os_indices({}, ["obench-logs-r1"], str(tmp_path), capture=bad)
     assert "403" in rec["error"]
     assert json.loads((tmp_path / "os-indices.json").read_text())["indices_requested"] == ["obench-logs-r1"]
+
+
+# ------------------------------------------------------------------------- D-164: the run's index layout
+def test_a_type_drift_fails_on_both_layouts():
+    for layout in ("typed", "legacy"):
+        for name in ("obench-logs", "obench-spans"):
+            drift = {}
+
+            def mut(st, mp):          # a genuine type drift: the first keyword field of the mapping is text live
+                k = next(k for k, v in mp["properties"].items() if v.get("type") == "keyword")
+                mp["properties"][k]["type"] = "text"
+                drift["k"] = k
+            r = _rec(name, mut, layout=layout)
+            ix = name + "-r1"
+            d = envinfo.template_diff(ix, r["indices"][ix], REPO_ROOT, layout)
+            assert d["mapping_diff"]["%s.type" % drift["k"]] == ("keyword", "text"), (layout, name)
+            assert schemas._os_ok(r, REPO_ROOT) is False, (layout, name)
+
+
+def test_an_unknown_layout_has_no_template():
+    r = dict(_rec(), layout=None)
+    assert envinfo.template_diff("obench-logs-r1", r["indices"]["obench-logs-r1"], REPO_ROOT, None)["template"] is None
+    assert schemas._os_ok(r, REPO_ROOT) is False
+    assert "the run records no index layout" in envinfo.os_live_html(r, REPO_ROOT)
+
+
+def test_os_live_reads_the_runs_layout(tmp_path):
+    run = tmp_path / "run"
+    a = run / "r1-TC-ING-01-os" / "a1"
+    a.mkdir(parents=True)
+    (a / "os-indices.json").write_text(json.dumps(_rec(layout="legacy")))
+    (run / "env.redacted.json").write_text(json.dumps({"os_attr_layout": "legacy"}))
+    rec = envinfo.os_live(str(run))
+    assert rec["layout"] == "legacy" and schemas._os_ok(rec, REPO_ROOT) is True
+    (a / "preload-check.json").write_text(json.dumps({"ok": True, "layout": "typed"}))
+    rec = envinfo.os_live(str(run))           # the load unit's own record wins
+    assert rec["layout"] == "typed" and schemas._os_ok(rec, REPO_ROOT) is False
+    (a / "preload-check.json").unlink()
+    (run / "env.redacted.json").write_text(json.dumps({}))
+    assert envinfo.os_live(str(run))["layout"] is None

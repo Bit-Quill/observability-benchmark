@@ -486,7 +486,7 @@ class Env:
         spec = yaml.safe_load(open(ROOT / self.a.spec))
         unbuilt = unbuilt_pins(spec["dataset"])
         if unbuilt:
-            raise SystemExit("%s: %s not built yet: run tools/regen/build-datasets.sh, commit samples/v4/ and paste the "
+            raise SystemExit("%s: %s not built yet: run tools/regen/build-datasets.sh, commit samples/v5/ and paste the "
                              "printed pins (D-123)" % (self.a.spec, ", ".join(unbuilt)))
         chk = dataset_check(self.a.spec, self.a.dataset_root, s3=self.sess.client("s3"))
         if not chk["ok"]:

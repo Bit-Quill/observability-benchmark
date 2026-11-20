@@ -5,12 +5,13 @@
          names, `@timestamp` in nanoseconds, a top-level `service_name` copy for the index sort, and the two attribute
          maps as JSON objects, `resource: {attributes: {...}}` and `attributes: {...}`, every captured key as it is
          (the maps are `disable_objects` objects, so a dotted key is one flat field, D-163). A key the file lists with
-         a type (21 numeric or boolean keys) is written as that type; every other key as its string value, which a
-         keyword dynamic template maps. No generator field is added to the maps (D-161). `observedTime` and `time`
+         a type (every int, double or bool key of the seed's type table, D-164) is written as that type; every other
+         key as its string value, which a keyword dynamic template maps. No generator field is added to the maps (D-161). `observedTime` and `time`
          are mapped but not written.
   spans  the target spans index (schemas/opensearch/obench-spans-index.json): the span fields (start `timestamp` and
          `duration_ns`; no end time, as on ClickHouse, D-159), the attribute maps with every captured key as it is
-         and the span events (nested, each with its attribute map). No field is copied to top level but
+         and the span events (nested, each with its attribute map); a key the file lists with a type is written as
+         that type, as on the logs (D-164). No field is copied to top level but
          `service_name` (the index sort): the service version is the resource attribute `service.version`, the HTTP
          route the captured span attribute `http.route`.
   otel-logs, otel-spans  the AWS OpenTelemetry template layouts (template re-test, G-15)
@@ -26,6 +27,7 @@ mappings have none.
 from __future__ import annotations
 
 import datetime as _dt
+import math
 from collections import Counter
 
 import pyarrow as pa
@@ -73,24 +75,40 @@ def _col(d, name, n, default=""):
 
 
 _TYPES = {}
+LONG_MIN, LONG_MAX = -(1 << 63), (1 << 63) - 1
 
 
-def log_field_types() -> dict:
-    """{dotted field: mapping type} of the fields the logs index lists (record fields and the typed attribute keys);
-    every other attribute key is a keyword through the body's templates."""
-    if not _TYPES:
-        _TYPES.update(osmapping.listed_types("logs"))
-    return _TYPES
+def span_field_types(layout: str) -> dict:
+    """{dotted field: mapping type} of the fields the spans index of `layout` lists (record fields and the typed
+    attribute keys of `resource_attributes`, `span_attributes` and `events.attributes`, D-164; none in `legacy`)."""
+    if ("spans", layout) not in _TYPES:
+        _TYPES[("spans", layout)] = osmapping.listed_types("spans", layout)
+    return _TYPES[("spans", layout)]
+
+
+def log_field_types(layout: str) -> dict:
+    """{dotted field: mapping type} of the fields the logs index of `layout` lists (record fields and the typed
+    attribute keys); every other attribute key is a keyword through the body's templates."""
+    if ("logs", layout) not in _TYPES:
+        _TYPES[("logs", layout)] = osmapping.listed_types("logs", layout)
+    return _TYPES[("logs", layout)]
 
 
 def _typed(v, typ):
-    """A map value (always a string in the data) as the mapping's type; raises ValueError when it does not convert."""
+    """A map value (always a string in the data) as the mapping's type; raises ValueError when it does not convert or
+    has no JSON value of that type: a long outside signed 64 bits, a double that is NaN or infinite (D-164)."""
     if typ in ("keyword", "text"):
         return v
     if typ in ("long", "integer"):
-        return int(v)
+        x = int(v)
+        if not LONG_MIN <= x <= LONG_MAX:
+            raise ValueError("out of the long range: %s" % v)
+        return x
     if typ == "double":
-        return float(v)
+        x = float(v)
+        if not math.isfinite(x):
+            raise ValueError("not finite: %s" % v)
+        return x
     if typ == "boolean":
         if v in ("true", "false"):
             return v == "true"
@@ -99,7 +117,7 @@ def _typed(v, typ):
 
 
 def _attrs(prefix: str, m: dict, types: dict, unmapped: Counter) -> dict:
-    """Logs: the map as written, a listed key as its type (a value that does not convert is counted, not written),
+    """One attribute map as written, a listed key as its type (a value that does not convert is counted, not written),
     any other key as its string value."""
     out = {}
     for k, v in m.items():
@@ -115,15 +133,20 @@ def _attrs(prefix: str, m: dict, types: dict, unmapped: Counter) -> dict:
     return out
 
 
-def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None):
-    """Documents of one batch. `unmapped` (optional) counts the attribute values the index cannot take as they are
-    (module docstring)."""
+def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None, layout: str | None = None):
+    """Documents of one batch for the index bodies of `layout` (obench.osmapping, D-164). `unmapped` (optional)
+    counts the attribute values the index cannot take as they are (module docstring). The target shapes (`logs`,
+    `spans`) need the run's layout: a missing or unknown one raises ValueError, since the two layouts write other
+    documents for the same rows."""
+    if shape in ("logs", "spans") and layout not in osmapping.LAYOUTS:
+        raise ValueError("documents of shape %s need the run's index layout (one of %s), got %r"
+                         % (shape, sorted(osmapping.LAYOUTS), layout))
     d = plain(batch)
     n = batch.num_rows
     names = set(batch.schema.names)
     unmapped = Counter() if unmapped is None else unmapped
     if shape == "logs":
-        types = log_field_types()
+        types = log_field_types(layout)
         ts = iso_ns(batch.column("timestamp"))
         placed = [(key, _col(d, col, n)) for col, key in LOG_PLACED]
         for i in range(n):
@@ -171,9 +194,12 @@ def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None):
     end = iso_ns(pc.cast(pc.add(pc.cast(tcol, pa.int64()), batch.column("duration_ns")), tcol.type)) \
         if shape == "otel-spans" else None
     has_events = "events" in names
+    stypes = span_field_types(layout) if dyn else {}
     for i in range(n):
         ra, sa = dict(d["resource_attributes"][i] or []), dict(d["span_attributes"][i] or [])
-        if dyn:
+        if dyn:          # D-164: a key the index lists with a type is written as that type
+            ra = _attrs("resource_attributes.", ra, stypes, unmapped)
+            sa = _attrs("span_attributes.", sa, stypes, unmapped)
             doc = {"timestamp": ts[i], "duration_ns": dur[i], "trace_id": d["trace_id"][i],
                    "span_id": d["span_id"][i], "parent_span_id": d["parent_span_id"][i],
                    "trace_state": d["trace_state"][i], "span_name": d["span_name"][i],
@@ -192,5 +218,6 @@ def docs(batch: pa.RecordBatch, shape: str, unmapped: Counter | None = None):
         evs = d["events"][i] if has_events else None
         if evs:
             doc["events"] = [{"time": ns_iso(e["time"]), "name": e["name"],
-                              "attributes": dict(e["attributes"] or [])} for e in evs]
+                              "attributes": _attrs("events.attributes.", dict(e["attributes"] or []), stypes, unmapped)
+                              if dyn else dict(e["attributes"] or [])} for e in evs]
         yield doc

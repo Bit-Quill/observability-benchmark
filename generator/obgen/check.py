@@ -8,6 +8,7 @@ Re-reads every file of a generated dataset and verifies, per file and across fil
   * invariants I-1..I-6 of docs/data-generation.md section 3.3;
   * no capture identity (scrub.py rules: account id, instance id, cloud host names, private addresses, 12-digit
     numbers in resource attributes) in bodies or attributes, read one record batch at a time;
+  * with a seed type table (D-164), every attribute value parses as its key's type (`attribute_type_errors`);
   * every planted pattern's measured row count equals the number of rows the generator planted it in (terms,
     phrases and fragments), so their selectivity is known exactly.
 Files are checked in parallel processes, capped by the available memory; a worker that dies fails the check.
@@ -30,7 +31,7 @@ import pyarrow.parquet as pq
 
 from .gen import MS, NS, P, Plan, Tier, _sha_file
 from .mix import hex128, khash, unit_float
-from . import windowed
+from . import attrtypes, windowed
 from .scrub import arrow_findings
 
 WIN15 = 15 * 60 * NS
@@ -184,6 +185,27 @@ def _identity(path, signal, batch_rows=IDENTITY_BATCH_ROWS) -> dict:
     return dict(out)
 
 
+def _types(path, signal, table, batch_rows=IDENTITY_BATCH_ROWS) -> dict:
+    """{map: {key: values that do not parse as the key's type}} of one file (D-164), one record batch at a time."""
+    cols = {"resource_attributes": "resource_attributes"}
+    cols.update({"log_attributes": "log_attributes"} if signal == "logs" else
+                {"span_attributes": "span_attributes", "events": "event_attributes"})
+    out = defaultdict(Counter)
+    for b in pq.ParquetFile(path).iter_batches(batch_size=batch_rows, columns=list(cols)):
+        for c, m in cols.items():
+            a = b.column(c)
+            if pa.types.is_list(a.type):
+                a = pc.struct_field(pc.list_flatten(a), "attributes")
+            if len(a) == 0:
+                continue
+            off = a.offsets.to_numpy()
+            k = a.keys.slice(int(off[0]), int(off[-1] - off[0]))
+            v = a.items.slice(int(off[0]), int(off[-1] - off[0]))
+            for key, n in attrtypes.bad_values(k, v, attrtypes.of(table, m)).items():
+                out[m][key] += n
+    return {m: dict(c) for m, c in out.items()}
+
+
 def mem_cap(workers, per_worker_gib=WORKER_MEM_GIB, meminfo="/proc/meminfo") -> int:
     """`workers` capped so that every worker fits in 90% of the available memory (at least 1)."""
     try:
@@ -244,6 +266,8 @@ def _job(job):
         st = _file_spans(full, _CTX["traces"])
     st.update({"path": f["path"], "sha_ok": sha == f["sha256"], "size_ok": size == f["bytes"],
                "identity": _identity(full, f["signal"])})
+    if _CTX.get("types") is not None:
+        st["type_bad"] = _types(full, f["signal"], _CTX["types"])
     return st
 
 
@@ -283,19 +307,62 @@ def trace_pool(plan: Plan, lo_ns, hi_ns, n, salt):
     return out
 
 
+def table_problems(man: dict, seed_types: dict | None) -> list:
+    """D-164: the manifest's `attribute_types` against the seed's seed_types.json. Both absent (a dataset of a seed
+    without a type table): no problem. One of them absent, or the two different: a problem."""
+    mt = man.get("attribute_types")
+    if mt is None and seed_types is None:
+        return []
+    if mt is None:
+        return ["the seed has a type table (seed_types.json) but the manifest has no attribute_types"]
+    if seed_types is None:
+        return ["the manifest has attribute_types but the seed has no type table (seed_types.json)"]
+    if mt != seed_types:
+        diff = sorted("%s.%s" % (m, k) for m in set(mt.get("types", {})) | set(seed_types.get("types", {}))
+                      for k in set((mt.get("types") or {}).get(m) or {}) | set((seed_types.get("types") or {}).get(m)
+                                                                                 or {})
+                      if ((mt.get("types") or {}).get(m) or {}).get(k) !=
+                      ((seed_types.get("types") or {}).get(m) or {}).get(k))
+        return ["the manifest's attribute_types differ from the seed's seed_types.json: %s" % (
+            ", ".join(diff[:20]) or "outside the type maps (mixed keys or version)")]
+    return []
+
+
+def _check_types(plan) -> dict | None:
+    """The type table the value check applies: the seed's, with every remapped port key checked as a port (int)
+    whatever its type, since the generator writes a port for it (D-164)."""
+    t = plan.seed_obj.types
+    if t is None:
+        return None
+    t = json.loads(json.dumps(t))
+    for m, keys in (("span_attributes", plan.seed_obj.remap_span_keys),
+                    ("log_attributes", plan.seed_obj.remap_log_keys)):
+        for k in keys.to_pylist():
+            if attrtypes.is_port(k):
+                t["types"].setdefault(m, {})[k] = "int"
+    return t
+
+
 def check(root, seed_dir, workers=1, file_timeout_s=3600):
     t0 = time.time()
     with open(os.path.join(root, "manifest.json")) as fh:
         man = json.load(fh)
     tier = Tier(**man["tier"])
     plan = Plan(seed_dir, tier, man["seed"])
+    tprob = table_problems(man, plan.seed_obj.types)
+    if tprob:               # before any scan: the values cannot be checked against a table that is not the data's
+        result = {"ok": False, "problems": tprob, "dataset_rows": man.get("rows"), "wall_s": round(time.time() - t0, 1)}
+        with open(os.path.join(root, "check.json"), "w") as fh:
+            json.dump(result, fh, indent=1, sort_keys=True)
+        return result
     patterns = plan.planted.patterns()
     end = plan.end_ns
     day = 86400 * NS
     tp = {f"{d}d": trace_pool(plan, end - (d + 1) * day, end - d * day, 72 if d == 0 else 64, d)
           for d in range(min(6, tier.days))}
     traces = sorted({x["value"] for v in tp.values() for x in v})
-    ctx = {"root": root, "patterns": patterns, "traces": traces, "start_ns": plan.start_ns}
+    ctx = {"root": root, "patterns": patterns, "traces": traces, "start_ns": plan.start_ns,
+           "types": _check_types(plan)}
     jobs = [(root, f) for f in man["files"]]
     workers = mem_cap(workers)
     if workers <= 1:
@@ -308,6 +375,7 @@ def check(root, seed_dir, workers=1, file_timeout_s=3600):
     agg = {"logs": defaultdict(Counter), "spans": defaultdict(Counter)}
     sums = {"logs": [0, 0, 0], "spans": [0, 0, 0]}
     inv = Counter()
+    type_bad = defaultdict(Counter)
     pat = np.zeros(len(patterns), np.int64)
     trace_logs, trace_spans = Counter(), Counter()
     pod_win = Counter()
@@ -320,6 +388,9 @@ def check(root, seed_dir, workers=1, file_timeout_s=3600):
                 problems.append(f"{f['path']}: sha256/size differ from the manifest")
             if r.get("identity"):
                 problems.append(f"{f['path']}: capture identity found {r['identity']}")
+            for m, kc in (r.get("type_bad") or {}).items():
+                for k, n in kc.items():
+                    type_bad[m][k] += n
             if r["rows"] != f["rows"] or r["row_id_min"] != f["row_id_first"] or r["row_id_max"] != f["row_id_last"] \
                     or not r["row_id_contiguous"] or f["row_id_first"] != nxt:
                 problems.append(f"{f['path']}: row ids not contiguous or not as in the manifest")
@@ -352,6 +423,9 @@ def check(root, seed_dir, workers=1, file_timeout_s=3600):
     for k, v in inv.items():
         if v:
             problems.append(f"invariant {k}: {v} rows")
+    if type_bad:
+        problems.append("attribute values that do not parse as their key's type: %s" % {
+            m: dict(c) for m, c in sorted(type_bad.items())})
     # planted counts: measured == planted for literal tokens (regex patterns are measured only)
     planted_rows = man["planted"]["rows_planted"]
     strings = man["planted"]["tokens"]
@@ -402,6 +476,8 @@ def check(root, seed_dir, workers=1, file_timeout_s=3600):
               "severity_text": dict(agg["logs"]["severity_text"]), "cardinality": card,
               "pattern_mismatch": pattern_mismatch, "trace_pool_mismatch": tp_bad[:20],
               "wall_s": round(time.time() - t0, 1), "workers": workers}
+    if plan.seed_obj.types is not None:
+        result["attribute_type_errors"] = {m: dict(c) for m, c in sorted(type_bad.items())}
     with open(os.path.join(root, "pools.json"), "w") as fh:
         json.dump(pools, fh, indent=1, sort_keys=True)
     with open(os.path.join(root, "check.json"), "w") as fh:

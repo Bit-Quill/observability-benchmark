@@ -15,6 +15,7 @@ import json
 import os
 import re
 
+from .. import osmapping
 from ..catalog import REPO_ROOT
 
 # OS-OPT field -> ClickHouse column (both schemas); a field not listed here is an attribute key read from a map
@@ -150,7 +151,10 @@ DIFFERENCES = (
     '(<code>resource.attributes.&lt;key&gt;</code>, <code>attributes.&lt;key&gt;</code>, '
     '<code>span_attributes.&lt;key&gt;</code>; a dotted key stays one field, so <code>upstream_cluster</code> and '
     '<code>upstream_cluster.name</code>, or <code>context</code> and <code>context.total</code>, are both held); '
-    'only keys of another type (21 numeric or boolean log keys) are listed in the index body. PPL reads a key as '
+    'the keys of another type are declared before ingest: the int, double and bool keys of the seed\'s type table '
+    '(D-164; logs %s, spans %s), listed with their types in the index body; every string key is discovered at load '
+    'and mapped by the keyword template. A dataset without attribute types (seed v3) loads into the legacy bodies '
+    '(logs %s, spans %s). PPL reads a key as '
     '<code>map.`key`</code>. Both ClickHouse schemas keep the attributes in '
     '<code>Map</code> columns and the queries read <code>Map[\'key\']</code>; pod and namespace are read from each '
     'schema\'s materialized columns. A value that does not convert to its listed type is not written to OS-OPT and '
@@ -167,4 +171,6 @@ DIFFERENCES = (
     'materialized columns, and a string equality on a map key as a lookup in the key=value items column, which has '
     'a text index.</li>'
     '<li><b>No row id.</b> No schema has a row id: the row check after each load (G-03) compares counts per group '
-    'and totals with the dataset instead.</li></ul>')
+    'and totals with the dataset instead.</li></ul>' % (osmapping.typed_summary("logs"), osmapping.typed_summary("spans"),
+                                       osmapping.typed_summary("logs", "legacy"),
+                                       osmapping.typed_summary("spans", "legacy")))

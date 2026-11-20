@@ -26,12 +26,66 @@
     "numeric_detection": false,
     "dynamic_templates": [
       {
+        "resource_attributes_long": {
+          "path_match": "resource.attributes.*",
+          "match_mapping_type": "long",
+          "mapping": {
+            "type": "long"
+          }
+        }
+      },
+      {
+        "resource_attributes_double": {
+          "path_match": "resource.attributes.*",
+          "match_mapping_type": "double",
+          "mapping": {
+            "type": "double"
+          }
+        }
+      },
+      {
+        "resource_attributes_boolean": {
+          "path_match": "resource.attributes.*",
+          "match_mapping_type": "boolean",
+          "mapping": {
+            "type": "boolean"
+          }
+        }
+      },
+      {
         "resource_attributes": {
           "path_match": "resource.attributes.*",
           "match_mapping_type": "string",
           "mapping": {
             "type": "keyword",
             "ignore_above": 8191
+          }
+        }
+      },
+      {
+        "log_attributes_long": {
+          "path_match": "attributes.*",
+          "match_mapping_type": "long",
+          "mapping": {
+            "type": "long"
+          }
+        }
+      },
+      {
+        "log_attributes_double": {
+          "path_match": "attributes.*",
+          "match_mapping_type": "double",
+          "mapping": {
+            "type": "double"
+          }
+        }
+      },
+      {
+        "log_attributes_boolean": {
+          "path_match": "attributes.*",
+          "match_mapping_type": "boolean",
+          "mapping": {
+            "type": "boolean"
           }
         }
       },
@@ -120,6 +174,9 @@
             "dynamic": true,
             "disable_objects": true,
             "properties": {
+              "host.cpu.cache.l2.size": {
+                "type": "long"
+              },
               "process.args_count": {
                 "type": "long"
               },
@@ -135,13 +192,16 @@
         "dynamic": true,
         "disable_objects": true,
         "properties": {
+          "NumCPU": {
+            "type": "long"
+          },
           "cents": {
             "type": "long"
           },
-          "code.line.number": {
+          "check_interval": {
             "type": "long"
           },
-          "code.lineno": {
+          "code.line.number": {
             "type": "long"
           },
           "context.total": {
@@ -149,6 +209,9 @@
           },
           "data points": {
             "type": "long"
+          },
+          "demo.order.amount": {
+            "type": "double"
           },
           "demo.order.items.count": {
             "type": "long"
@@ -160,6 +223,12 @@
             "type": "long"
           },
           "http.response.status_code": {
+            "type": "long"
+          },
+          "limit_mib": {
+            "type": "long"
+          },
+          "limit_percentage": {
             "type": "long"
           },
           "log records": {
@@ -189,7 +258,13 @@
           "spans": {
             "type": "long"
           },
-          "thread.id": {
+          "spike_limit_mib": {
+            "type": "long"
+          },
+          "spike_limit_percentage": {
+            "type": "long"
+          },
+          "total_memory_mib": {
             "type": "long"
           }
         }

@@ -6,12 +6,19 @@ traces*.jsonl, logs*.jsonl). Output (seed dir):
   seed_spans.parquet   one row per span of every complete trace, grouped by unit (= trace)
   seed_logs.parquet    one row per log record; unit >= 0 when linked to a kept trace, -1 when standalone
   seed_resources.json  representative resource attributes per service
-  seed_meta.json       capture window, counts, high-cardinality attribute keys, input SHA-256s
+  seed_meta.json       capture window, counts, high-cardinality attribute keys, input SHA-256s, the mixed keys
   seed_stats.json      descriptive statistics of the capture (E6 evidence)
+  seed_types.json      the OpenTelemetry type of every attribute key, per map (D-164)
+
+Attribute values are stored as strings (ints as decimal digits, doubles as Python's repr, booleans true/false,
+arrays and kvlists as JSON); the type each key had in the capture is kept in seed_types.json: `int`, `double`,
+`bool` or `string` (strings, arrays, kvlists, bytes). A key whose type varies across the captured records is a
+*mixed* key: it is typed `string`, and seed_meta lists it with its counts per OTLP value kind.
 """
 import glob
 import hashlib
 import json
+import math
 import os
 import re
 from collections import Counter, defaultdict
@@ -49,7 +56,62 @@ def _anyvalue(v):
     return ""
 
 
-def _attrs(lst):
+KIND_TYPE = {"intValue": "int", "doubleValue": "double", "boolValue": "bool", "stringValue": "string",
+             "arrayValue": "string", "kvlistValue": "string", "bytesValue": "string",
+             # D-164: a value with no JSON number of its type (a NaN or infinite double, an integer outside signed 64
+             # bits) counts as a string kind, so its key is typed string: no value is dropped
+             "doubleValue_nonfinite": "string", "intValue_out_of_range": "string"}
+LONG_MIN, LONG_MAX = -(1 << 63), (1 << 63) - 1
+TYPE_MAPS = ("resource_attributes", "log_attributes", "span_attributes", "event_attributes")
+
+
+def _kind(v) -> str:
+    """The OTLP value kind of an AnyValue (`intValue`, ...; `empty` for a missing value)."""
+    v = v or {}
+    if "doubleValue" in v:
+        try:
+            return "doubleValue" if math.isfinite(float(v["doubleValue"])) else "doubleValue_nonfinite"
+        except (TypeError, ValueError):
+            return "doubleValue_nonfinite"
+    if "intValue" in v:
+        try:
+            return "intValue" if LONG_MIN <= int(v["intValue"]) <= LONG_MAX else "intValue_out_of_range"
+        except (TypeError, ValueError):
+            return "intValue_out_of_range"
+    for k in KIND_TYPE:
+        if k in v:
+            return k
+    return "empty"
+
+
+class Types:
+    """Counts of the OTLP value kinds of every key, per map, and the type table they give."""
+
+    def __init__(self):
+        self.kinds = {m: defaultdict(Counter) for m in TYPE_MAPS}
+
+    def add(self, m, lst):
+        for kv in lst or []:
+            self.kinds[m][kv["key"]][_kind(kv.get("value"))] += 1
+
+    def table(self) -> dict:
+        types, mixed = {}, {}
+        for m in TYPE_MAPS:
+            types[m] = {}
+            for k, c in sorted(self.kinds[m].items()):
+                ts = {KIND_TYPE[x] for x in c if x in KIND_TYPE}
+                if len(ts) == 1:
+                    types[m][k] = ts.pop()
+                else:
+                    types[m][k] = "string"
+                    if len(ts) > 1:
+                        mixed.setdefault(m, {})[k] = dict(sorted(c.items()))
+        return {"version": 1, "types": types, "mixed": mixed}
+
+
+def _attrs(lst, types=None, m=None):
+    if types is not None:
+        types.add(m, lst)
     return [(kv["key"], _anyvalue(kv.get("value"))) for kv in (lst or [])]
 
 
@@ -79,6 +141,7 @@ def template(body: str) -> str:
 def build_seed(cap_dir, out_dir, trim_start_s=120, trim_end_s=30):
     os.makedirs(out_dir, exist_ok=True)
     scr = Scrubber()              # every capture string passes the scrubber before it is kept (D-72)
+    types = Types()
     spans, logs = [], []
     res_by_service = defaultdict(Counter)
     stats = {"bytes": {}, "records": {}}
@@ -90,7 +153,7 @@ def build_seed(cap_dir, out_dir, trim_start_s=120, trim_end_s=30):
             for line in f:
                 req = json.loads(line)
                 for rs in req.get("resourceSpans", []):
-                    ra = scr.attrs(_attrs(rs.get("resource", {}).get("attributes")))
+                    ra = scr.attrs(_attrs(rs.get("resource", {}).get("attributes"), types, "resource_attributes"))
                     rad = dict(ra)
                     svc = rad.get("service.name", "unknown")
                     res_by_service[svc][json.dumps(sorted(ra))] += 1
@@ -108,9 +171,9 @@ def build_seed(cap_dir, out_dir, trim_start_s=120, trim_end_s=30):
                                 "status_code": STATUS.get(int(st.get("code", 0)), "Unset"),
                                 "status_message": scr.value(st.get("message", "") or ""),
                                 "scope_name": sc.get("name", ""), "scope_version": sc.get("version", ""),
-                                "attrs": scr.attrs(_attrs(s.get("attributes"))),
+                                "attrs": scr.attrs(_attrs(s.get("attributes"), types, "span_attributes")),
                                 "events": [(int(e.get("timeUnixNano", 0)), e.get("name", ""),
-                                            scr.attrs(_attrs(e.get("attributes"))))
+                                            scr.attrs(_attrs(e.get("attributes"), types, "event_attributes")))
                                            for e in s.get("events", []) or []],
                             })
     for p in _files(cap_dir, "logs"):
@@ -118,7 +181,7 @@ def build_seed(cap_dir, out_dir, trim_start_s=120, trim_end_s=30):
             for line in f:
                 req = json.loads(line)
                 for rl in req.get("resourceLogs", []):
-                    ra = scr.attrs(_attrs(rl.get("resource", {}).get("attributes")))
+                    ra = scr.attrs(_attrs(rl.get("resource", {}).get("attributes"), types, "resource_attributes"))
                     rad = dict(ra)
                     svc = rad.get("service.name", "unknown")
                     res_by_service[svc][json.dumps(sorted(ra))] += 1
@@ -137,7 +200,7 @@ def build_seed(cap_dir, out_dir, trim_start_s=120, trim_end_s=30):
                                 "severity_number": int(r.get("severityNumber", 0) or 0),
                                 "service_name": svc, "body": scr.value(_anyvalue(r.get("body"))),
                                 "scope_name": sc.get("name", ""), "scope_version": sc.get("version", ""),
-                                "attrs": scr.attrs(_attrs(r.get("attributes"))),
+                                "attrs": scr.attrs(_attrs(r.get("attributes"), types, "log_attributes")),
                             })
     for p in _files(cap_dir, "metrics"):
         with open(p) as f:
@@ -277,6 +340,10 @@ def build_seed(cap_dir, out_dir, trim_start_s=120, trim_end_s=30):
             "inputs": {os.path.basename(p): _sha256(p) for s in ("traces", "logs") for p in _files(cap_dir, s)},
             "scrub": {"replaced": dict(sorted(scr.counts.items())), "ipv4_addresses": len(scr.ips),
                       "identity_findings": 0}}
+    tt = types.table()
+    meta["mixed_keys"] = tt["mixed"]
+    with open(os.path.join(out_dir, "seed_types.json"), "w") as f:
+        json.dump(tt, f, indent=1, sort_keys=True)
     with open(os.path.join(out_dir, "seed_meta.json"), "w") as f:
         json.dump(meta, f, indent=1, sort_keys=True)
     with open(os.path.join(out_dir, "seed_stats.json"), "w") as f:

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-123: tier volumes XS 10M, S 100M, M 1B rows per signal; XS and S under datasets/v4, M under datasets/v3; a spec
+"""D-123: tier volumes XS 10M, S 100M, M 1B rows per signal; XS and S under datasets/v4 (datasets/v5 since D-164), M
+under datasets/v3; a spec
 whose new tiers are not built yet carries `unbuilt` pins, which deploy/oneclick.py refuses before it creates anything."""
 import importlib.util
 import json
@@ -50,12 +51,18 @@ def test_tier_volumes():
 @pytest.mark.parametrize("name", NEW_SPECS)
 def test_new_campaigns_read_the_new_tiers(oc, name):
     ds = _ds(name)
+    ver = {}
     for t, p in ds["tiers"].items():
-        assert p == ("datasets/v3/M/42" if t == "M" else "datasets/v4/%s/42" % t)
-    # a tier built since D-123 has its manifest committed under samples/v4 and pinned; the others stay `unbuilt`
-    built = {t for t in ds["tiers"] if (ROOT / "samples" / "v4" / ("%s.manifest.json" % t)).exists()}
+        # D-123: XS and S under datasets/v4 (seed v3); D-164: under datasets/v5 (seed v4, typed attributes)
+        assert p == "datasets/v3/M/42" if t == "M" else p in ("datasets/v4/%s/42" % t, "datasets/v5/%s/42" % t)
+        ver[t] = p.split("/")[1]
+    # one index layout per run (D-164): a spec does not mix v5 tiers with older ones
+    assert len({v == "v5" for v in ver.values()}) == 1, ver
+    # a tier built since D-123 has its manifest committed under samples/<version> and pinned; the others stay
+    # `unbuilt`
+    built = {t for t in ds["tiers"] if (ROOT / "samples" / ver[t] / ("%s.manifest.json" % t)).exists()}
     for t in built:
-        assert ds["pins"][t] == _sha(ROOT / "samples" / "v4" / ("%s.manifest.json" % t))
+        assert ds["pins"][t] == _sha(ROOT / "samples" / ver[t] / ("%s.manifest.json" % t))
     assert sorted(oc.unbuilt_pins(ds)) == sorted("dataset.pins.%s" % t for t in ds["tiers"]
                                                  if t != "M" and t not in built)
     # COMPAT reads the 100k-row G-15 sample, not the 10M-row tier XS

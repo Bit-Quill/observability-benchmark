@@ -105,8 +105,8 @@ Details: [data-generation.md](data-generation.md).
 
 | Tier | Logs | Spans | Window | Use |
 |---|---|---|---|---|
-| XS | ~10M | ~10M | 7 days, same end | quick mode, smoke volume scaling (TC-SCL-01); manifest committed after its first build (`samples/v4/XS.manifest.json`) |
-| S | ~100M | ~100M | 7 days, same end | smoke, quick mode, P0 tier S, T1 tuning; manifest committed after its first build (`samples/v4/S.manifest.json`) |
+| XS | ~10M | ~10M | 7 days, same end | quick mode, smoke volume scaling (TC-SCL-01); pinned to `samples/v5/XS.manifest.json` (seed v4, D-164) |
+| S | ~100M | ~100M | 7 days, same end | smoke, quick mode, P0 tier S, T1 tuning; pinned to `samples/v5/S.manifest.json` (seed v4, D-164) |
 | **M** | **1.0B** | **1.0B** | **7 days, fixed end `2026-01-08T00:00:00Z`** | **headline** |
 | L (optional) | 10B | 5B | 7 days | scale step TC-SCL-01, only if time and budget allow |
 
