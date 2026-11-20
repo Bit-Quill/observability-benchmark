@@ -307,6 +307,17 @@ def unit_headline(test, res) -> str | None:
     return None
 
 
+def ingest_merges(u: dict, res: dict) -> dict:
+    """D-179: a TC-ING-01 unit's failed OS-OPT segment merges (result.json `merge_failures`) on its Mission Control
+    record: the per-index counts and, appended to its one line, "[merges failed (G-21, reported): ...]"."""
+    mf = res.get("merge_failures") if isinstance(res, dict) and isinstance(res.get("merge_failures"), dict) else {}
+    if mf:
+        from .. import mergefail
+        u.setdefault("ingest", {})["merge_failures"] = mf
+        u["headline"] = ((u.get("headline") or "") + " [%s]" % redact_text(mergefail.mc_line(mf))).strip()[:600]
+    return u
+
+
 def serial_summary(res: dict) -> dict:
     """Per-query p50/p95/p99 (ms) from a serial-test result.json, when present."""
     out = {}
@@ -2457,6 +2468,12 @@ class Publisher:
                     idn = res.get("identity") if isinstance(res, dict) else None
                     if isinstance(idn, dict) and not all(idn.values()):
                         u["detail"] = "row identity failed on %s" % ", ".join(sorted(k for k, v in idn.items() if not v))
+                        ur = res.get("row_check_unreadable") if isinstance(res.get("row_check_unreadable"), dict) else {}
+                        if ur:                # D-178: the row check the target did not answer, as the client got it
+                            u["detail"] += "; " + "; ".join("%s not readable: HTTP %s: %s" % (
+                                t, (v or {}).get("http_status") or "none",
+                                redact_text(" ".join(str((v or {}).get("error") or "").split()))[:200])
+                                for t, v in sorted(ur.items()))
                     q = serial_summary(res)
                     if q:
                         u["queries"] = q
@@ -2483,6 +2500,7 @@ class Publisher:
                                 "%s %s items, %s bulks re-sent" % (t, f.get("items_resent_total", sum(
                                     (f.get("items_resent") or {}).values())), f.get("bulks_resent", 0))
                                 for t, f in sorted(wr.items()))).strip()[:400]
+                        ingest_merges(u, res)       # D-179: the failed merges, reported, in the unit's one line
                     c["units"][key] = u
 
     # ---------------------------------------------------------------- documents
@@ -2857,6 +2875,9 @@ class Publisher:
                     le = d.get("load_errors") if isinstance(d.get("load_errors"), dict) else {}
                     if le.get("mc_line"):           # D-176: the load's error counts in the same line
                         rec["cause"] += "; " + redact_text(str(le["mc_line"]))[:400]
+                    if isinstance(res.get("merge_failures"), dict) and res["merge_failures"]:
+                        from .. import mergefail     # D-179: the failed merges, reported, in the same line
+                        rec["cause"] += "; " + redact_text(mergefail.mc_line(res["merge_failures"]))[:400]
                     rd = self.rederived(fr["cr"], unit)
                     if rd:
                         rec["rederived"] = rd
