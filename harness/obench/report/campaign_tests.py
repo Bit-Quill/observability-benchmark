@@ -98,6 +98,39 @@ def fx_html(units) -> str:
     return "".join(out)
 
 
+def fl_rows(fl: dict) -> list:
+    """D-174: the rows of a unit's failed load requests (failedexec.load_failures)."""
+    return [[escape(str(r.get("client") or "-")), escape(failedexec.when(r)),
+             fmt(r["elapsed_ms"]) if r.get("elapsed_ms") is not None else "-",
+             escape(str(r.get("http_status") or "none")), escape(str(r.get("target") or "-")),
+             escape(str(r.get("file") or "not recorded")), escape(str(r.get("request") or "-")),
+             fmt(r["count"]) if r.get("count") is not None else "-", escape(str(r.get("outcome") or "-")),
+             "<code>%s</code>" % escape(r["error"]) if r.get("error") else "-"] for r in fl["failed"]]
+
+
+def fl_html(units) -> str:
+    """D-174: per failed or invalid load unit, the load requests its clients recorded as not accepted."""
+    if not units:
+        return ""
+    out = ['<h3 id="failed-loads">Failed load requests</h3><p class="note">Each load request that a client '
+           'recorded as not accepted, from the unit\'s per-client request records (load/client-*/): the client, '
+           'the start (UTC, the client\'s wall clock), the elapsed time, the HTTP status, the target, the file and '
+           'the bulk or slice, the documents or rows it carried, the outcome and the error text. A bulk answered '
+           'with no response or a gateway error (502, 503, 504) may have been applied in part; the indexes have no '
+           'document id to read that back, so the load stops there and nothing is sent again (D-174). Nothing here '
+           'is read from the target\'s own logs or metrics.</p>']
+    for u in sorted(units, key=lambda x: (x["round"], x["test"], x["system"])):
+        fl = u["failed_loads"]
+        more = fl["failed_total"] - len(fl["failed"])
+        out.append('<h4 id="fl-%s">Round %s, %s, %s, run %s: %d failed load request%s (gates failed: %s)</h4>%s%s' % (
+            escape(fx_anchor(u)), u["round"], escape(u["test"]), NAME.get(u["system"], u["system"]), escape(u["run"]),
+            fl["failed_total"], "" if fl["failed_total"] == 1 else "s", escape(", ".join(u["gates_failed"]) or "-"),
+            table(failedexec.LOAD_HEAD, fl_rows(fl)),
+            '<p class="note">%d more not listed (the first %d are).</p>' % (more, len(fl["failed"])) if more > 0
+            else ""))
+    return "".join(out)
+
+
 def _read_run(path: str, built_dir: str | None = None) -> dict:
     """{id, path, units: {unit: {...}}, lock, prices, clients, superseded, report, report_mtime} of one run folder.
     `built_dir`: where the campaign report built the round reports of run folders without one (<dir>/<run id>/).
@@ -829,13 +862,17 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
             continue
         nr.append({"test": tid, "title": t.get("title") or tid, "reason": not_run_reason(tid, t, name, keep)})
     # gates per unit; an invalid or failed unit lists the executions the client recorded as failed (D-173)
-    fx_units = []
+    fx_units, fl_units = [], []
     for u in current:
         if u["status"] in FX_STATUSES and u.get("dir"):
             fx = failedexec.for_unit(u["dir"])
             if fx:
                 u["failed_executions"] = fx
                 fx_units.append(u)
+            fl = failedexec.load_failures(u["dir"])
+            if fl:
+                u["failed_loads"] = fl
+                fl_units.append(u)
     grows = []
     for u in sorted(current, key=lambda x: (ran.index(x["test"]) if x["test"] in ran else 99, x["system"],
                                             x["round"])):
@@ -845,7 +882,11 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                       ('<span class="fail">%s</span>' % escape(", ".join(u["gates_failed"])) + (
                           ' (<a href="#fx-%s">%d failed execution%s</a>)' % (
                               escape(fx_anchor(u)), fx["failed_total"], "" if fx["failed_total"] == 1 else "s")
-                          if fx else "")) if u["gates_failed"] else "-"])
+                          if fx else "") + (
+                          ' (<a href="#fl-%s">%d failed load request%s</a>)' % (
+                              escape(fx_anchor(u)), u["failed_loads"]["failed_total"],
+                              "" if u["failed_loads"]["failed_total"] == 1 else "s")
+                          if u.get("failed_loads") else "")) if u["gates_failed"] else "-"])
     counts = {}
     for u in current:
         counts[u["status"]] = counts.get(u["status"], 0) + 1
@@ -935,7 +976,7 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
            're-derived offline, with its rule and the verdict recorded at run time beside it.</p>'
          + viz.validity(current, ran, _tlink)
          + table(["round", "test", "system", "run", "attempt", "status", "gates failed"], grows)
-         + fx_html(fx_units)
+         + fx_html(fx_units) + fl_html(fl_units)
          + conn_html(conns)),
         ("cost", "Cost and price-performance", '<p class="note">On-demand list prices from each stack\'s environment '
          'file; hours from the first unit start to the last unit end of the round, its post-plans and validation '
@@ -959,6 +1000,8 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                                                                             "status", "current", "gates_failed")},
                                                             **({"failed_executions": u["failed_executions"]}
                                                                if u.get("failed_executions") else {}),
+                                                            **({"failed_loads": u["failed_loads"]}
+                                                               if u.get("failed_loads") else {}),
                                                             **({"engine_status": u["engine_status"],
                                                                 "rederived": ", ".join(u["rederived"].get("rules") or
                                                                                        ["H-30"])}

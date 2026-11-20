@@ -250,6 +250,12 @@ def _normalize_load_stats(st: dict, rows_loaded: int) -> None:
         st.setdefault("rows_per_s", st["rows"] / st["seconds"])
 
 
+def _aborted(x: dict) -> bool:
+    """A file the loader did not send because another of the client's requests could not be resolved (D-174: the
+    OS-OPT loader's AmbiguousBulkError abort as well as the ClickHouse loader's)."""
+    return bool(x.get("aborted")) or "load aborted" in str(x.get("error") or "")[:60]
+
+
 def load_failure_text(bad: list, limit: int = 4000) -> str:
     """The failure of a concurrent load (D-172): per failed client loader the failed files first, each with its
     target, file (and slice), node, status and reason, and the count of files it then did not send; the raw
@@ -261,15 +267,17 @@ def load_failure_text(bad: list, limit: int = 4000) -> str:
             heads.append("client %s: loader exited with an error" % w)
             continue
         pf = [x for x in (w.get("per_file") or []) if isinstance(x, dict) and x.get("error")]
-        real = [x for x in pf if not str(x.get("error")).startswith("load aborted")]
+        real = [x for x in pf if not _aborted(x)]
         h = "%s loader, %s files: %d failed, %d not sent after a failure" % (
             w.get("system"), w.get("files"), len(real), len(pf) - len(real))
         if w.get("error"):
             h += "; loader error: %s" % str(w["error"])[:500]
         for x in real[:5]:
+            part = " slice %s" % x["slice"] if "slice" in x else " bulk %s" % x["bulk"] if "bulk" in x else ""
+            where = str(x.get("host") or "").split(".")[0] or (w.get("client") or "the client")
+            why = x.get("error") if not x.get("reason") else "%s (%s)" % (x["error"], x["reason"])
             h += "; %s %s%s on %s: status %s: %s" % (
-                x.get("target"), x.get("file"), " slice %s" % x["slice"] if "slice" in x else "",
-                str(x.get("host") or "").split(".")[0], x.get("status"), " ".join(str(x.get("error")).split())[:400])
+                x.get("target"), x.get("file"), part, where, x.get("status"), " ".join(str(why).split())[:400])
         heads.append(h)
     msg = " | ".join(heads)
     return msg + " | records: " + json.dumps(bad, default=str)[:max(0, limit - len(msg))]
