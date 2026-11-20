@@ -256,7 +256,8 @@ GROUPS = (
     ("serial", "Serial latency",
      "Each query alone, one at a time, on an otherwise idle cluster: hot latency, first-run latency, run-to-run "
      "noise, cold caches, time-range and volume scaling, and the round-trip floor under every latency.",
-     ("TC-SER-01", "TC-SER-02", "TC-AA-01", "TC-SER-03", "TC-WIN-01", "TC-SCL-01", "TC-SCL-02", "TC-CAL-01")),
+     ("TC-SER-01", "TC-SER-02", "TC-AA-01", "TC-SER-03", "TC-WIN-01", "TC-SCL-01", "TC-SCL-02", "TC-CAL-01",
+      "TC-CAL-02")),
     ("throughput", "Throughput: sweeps, holds and peaks",
      "Open-loop rate sweeps over a query mix: the highest rate whose p99 meets the target (the knee), whether that "
      "rate holds for 20 minutes, the peak without a latency target, read capacity under ingest, and the probe that "
@@ -655,6 +656,16 @@ class Explainer:
                 out.append("<h4>Round-trip floor (TC-CAL-01)</h4>" + _t(
                     ["", "OS-OPT", "CH", "comparison"], [self._cmp_row("no-op p50, geomean", b % "os", b % "ch",
                                                                        "p50_ms")], num=(1, 2)))
+            if pt.get("TC-CAL-02"):
+                from .floor import DIFFS, KINDS
+                b = "tests|per_test|TC-CAL-02|%s|"
+                out.append("<h4>Query-path floor (TC-CAL-02, unscored; median over rounds)</h4>" + _t(
+                    ["", "OS-OPT", "CH", ""],
+                    [[escape(lab) + ", p50", self.v(b % "os" + "p50|" + k, "p50_ms", unit=True),
+                      self.v(b % "ch" + "p50|" + k, "p50_ms", unit=True), ""] for k, lab in KINDS]
+                    + [[escape(lab) + ", p50", self.v(b % "os" + "differences|" + k, "p50_ms", unit=True),
+                        self.v(b % "ch" + "differences|" + k, "p50_ms", unit=True), ""] for k, lab in DIFFS],
+                    num=(1, 2)))
         elif g == "throughput":
             out.append("<h4>Knee per sweep (geomean over rounds)</h4>" + self._knee_table(tests))
             if "SAT-PROBE" in pt:

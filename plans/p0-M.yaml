@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # P0 plan on tier M (test plan section 5.1): serial query latency and its prerequisites only, with the headline plan's
-# parameters. Qualification (TC-ENV-01..04, TC-CAL-01), the COMPAT gates, the tier M load with its row check
-# (TC-ING-01 runs as the load: its rates are recorded, not scored, since ingest is P2), answer equivalence
+# parameters. Qualification (TC-ENV-01..04, TC-CAL-01), the query-path floor (TC-CAL-02, unscored, D-181), the COMPAT
+# gates, the tier M load with its row check (TC-ING-01 runs as the load: its rates are recorded, not scored, since
+# ingest is P2), answer equivalence
 # (TC-VAL-01, TC-VAL-02), serial latency (TC-SER-01, TC-SER-02, TC-SER-04, TC-AA-01 in round 1) and the
 # capability table (TC-CAP-01, last round). Storage (P1), ingest and throughput (P2) and the scenarios (P3) do not run.
 # Before a tier M round loads with the pre-built OS-OPT bodies (loader setting sweep-pb), those bodies are rebuilt for
@@ -12,3 +13,9 @@ extends: headline-T0.yaml
 name: p0-M
 keep_tests: [TC-ENV-01, TC-ENV-02, TC-ENV-03, TC-ENV-04, TC-CAL-01, COMPAT, TC-ING-01, TC-VAL-01, TC-VAL-02,
              TC-SER-02, TC-SER-01, TC-SER-04, TC-AA-01, TC-CAP-01]
+tests:
+  # D-181: unscored, every round, on the round's own load, from the client that drives each system: the front-end
+  # no-op, the query-engine no-op and the light data pull Q0 (one fixed window repeated, and windows of their own)
+  - {id: TC-CAL-02, title: Query-path floor, type: floor, phase: validate, after: TC-CAL-01, queries: [Q0],
+     params: {query: Q0, frontend_noops: 1000, engine_noops: 1000, same_text: 100,
+              same_window: ['2026-01-07 14:00:00', '2026-01-08 00:00:00'], unique_windows: 1000, timeout_s: 10}}

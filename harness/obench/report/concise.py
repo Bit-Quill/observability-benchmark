@@ -229,6 +229,13 @@ def test_result(tid: str, doc: dict, qs: list) -> str:
         p = [(NAME[s], (pt.get(s) or {}).get("geomean_p50")) for s in ("os", "ch")]
         if all(v for _, v in p):
             return "driver floor p50: " + ", ".join("%s %.1f ms" % (s, v) for s, v in p)
+    if tid == "TC-CAL-02":
+        from .floor import DIFFS
+        p = [(NAME[s], (pt.get(s) or {}).get("differences") or {}) for s in ("os", "ch")]
+        if any(d for _, d in p):
+            return "unscored; p50 cost of entering the query engine / of reading 100 rows: " + ", ".join(
+                "%s %s / %s ms" % (s, *("%+.2f" % d[k] if isinstance(d.get(k), (int, float)) else "-"
+                                        for k, _ in DIFFS[:2])) for s, d in p)
     if tid == "TC-ING-01":
         ing = mg.get("ingest") or {}
         fl = ["%s round %s: %s" % (NAME.get(s, s), r, loaderrors.flag_text(v["with_retries"]))
