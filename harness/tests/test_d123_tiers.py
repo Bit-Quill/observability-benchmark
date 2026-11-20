@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """D-123: tier volumes XS 10M, S 100M, M 1B rows per signal; XS and S under datasets/v4 (datasets/v5 since D-164), M
-under datasets/v3; a spec
+under datasets/v3 (datasets/v5 since D-167 for the new specs); a spec
 whose new tiers are not built yet carries `unbuilt` pins, which deploy/oneclick.py refuses before it creates anything."""
 import importlib.util
 import json
@@ -45,8 +45,9 @@ def test_tier_volumes():
     # the G-15 sample keeps the v3 XS definition (name included), so its pinned manifest is unchanged
     old_xs = json.load(open(ROOT / "samples" / "xs" / "manifest.json"))["tier"]
     assert asdict(TIERS["XS-sortbug-repro"]) == old_xs and old_xs["name"] == "XS"
-    # M is unchanged, so its v3 data and the pins of the M campaigns stay valid
+    # M's volumes are unchanged: the v3 data stays valid for the finished campaigns, and v5 M (D-167) has the same tier
     assert asdict(TIERS["M"]) == json.load(open(ROOT / "samples" / "M.manifest.json"))["tier"]
+    assert asdict(TIERS["M"]) == json.load(open(ROOT / "samples" / "v5" / "M.manifest.json"))["tier"]
 
 
 @pytest.mark.parametrize("name", NEW_SPECS)
@@ -54,8 +55,9 @@ def test_new_campaigns_read_the_new_tiers(oc, name):
     ds = _ds(name)
     ver = {}
     for t, p in ds["tiers"].items():
-        # D-123: XS and S under datasets/v4 (seed v3); D-164: under datasets/v5 (seed v4, typed attributes)
-        assert p == "datasets/v3/M/42" if t == "M" else p in ("datasets/v4/%s/42" % t, "datasets/v5/%s/42" % t)
+        # D-123: XS and S under datasets/v4 (seed v3); D-164: under datasets/v5 (seed v4, typed attributes); D-167: M
+        # under datasets/v5 too
+        assert p in ("datasets/v4/%s/42" % t, "datasets/v5/%s/42" % t) if t != "M" else p == "datasets/v5/M/42"
         ver[t] = p.split("/")[1]
     # one index layout per run (D-164): a spec does not mix v5 tiers with older ones
     assert len({v == "v5" for v in ver.values()}) == 1, ver

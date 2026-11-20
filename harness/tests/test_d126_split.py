@@ -35,14 +35,18 @@ def test_one_tier_three_rounds_and_no_addendum(name):
     assert campreport.groups(eng) == [None]                 # one merged report
 
 
-def test_the_specs_share_no_stack_and_m_reuses_its_pins():
+def test_the_specs_share_no_stack_and_m_reads_v5():
     x, s, m = _spec("p0-xs-v2"), _spec("p0-s-v2"), _spec("p0-m-v2")
     stacks = [{j.stack for j in sp.jobs} for sp in (x, s, m)]
     assert sum(len(a) for a in stacks) == len(set().union(*stacks))
     assert x.doc["dataset"]["tiers"]["XS"] == "datasets/v5/XS/42"                  # D-164
+    # D-167: M v5 from seed v4 (samples/v5/M), with its own typed pre-built bodies; p0-sm-v1 keeps the v3 pins
+    import hashlib
     v1 = yaml.safe_load(open(ROOT / "campaigns" / "p0-sm-v1.yaml"))["dataset"]
     dm = m.doc["dataset"]
-    assert dm["tiers"]["M"] == v1["tiers"]["M"] and dm["pins"]["M"] == v1["pins"]["M"] == dm["manifest_sha256"]
-    assert dm["prebuilt"]["M"] == v1["prebuilt"]["M"]
+    ref = hashlib.sha256(open(ROOT / "samples" / "v5" / "M.manifest.json", "rb").read()).hexdigest()
+    assert dm["tiers"]["M"] == "datasets/v5/M/42" and dm["pins"]["M"] == dm["manifest_sha256"] == ref
+    assert dm["prebuilt"]["M"]["prefix"] == "datasets/v5/M/42/os-bulk"
+    assert v1["tiers"]["M"] == "datasets/v3/M/42" and dm["prebuilt"]["M"] != v1["prebuilt"]["M"]
     assert s.doc["dataset"]["tiers"]["S"] == "datasets/v5/S/42"                    # D-164
     assert not (ROOT / "campaigns" / "p0-sm-v2.yaml").exists()
