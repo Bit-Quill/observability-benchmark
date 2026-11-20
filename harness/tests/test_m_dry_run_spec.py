@@ -38,3 +38,16 @@ def test_m_dry_run_01_is_two_rounds_on_mb_and_ma_with_the_p0_m_v2_settings():
     for j in (a, b):
         rid = "%s-%s" % ("s" * 8, j.id)                      # a stack run id of 8 characters, as the kept stacks have
         assert len(rid) == 23 <= 36                          # the conductor run id is not cut (engine: [:36])
+
+
+def test_m_dry_run_02_is_m_dry_run_01_under_its_own_name_and_job_ids():
+    one = yaml.safe_load(open(ROOT / "campaigns" / "m-dry-run-01.yaml"))
+    two = load_spec(str(ROOT / "campaigns" / "m-dry-run-02.yaml"))
+    assert two.doc["name"] == "m-dry-run-02"
+    assert [j.id for j in two.jobs] == ["m-dry-run-02-a", "m-dry-run-02-b"]
+    strip = lambda d: {k: v for k, v in d.items() if k not in ("name", "jobs")}
+    assert strip(two.doc) == strip(one)
+    for a, b in zip(two.doc["jobs"], one["jobs"]):
+        assert dict(a, id=None) == dict(b, id=None)
+    for j in two.jobs:
+        assert len("%s-%s" % ("s" * 8, j.id)) == 23 <= 36

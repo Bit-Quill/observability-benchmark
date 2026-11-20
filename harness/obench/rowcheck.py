@@ -80,6 +80,9 @@ def _distinct(parts_dir: str, n_parts: int) -> int:
     return total
 
 
+BATCH_ROWS = 1_000_000
+
+
 def expected_signal(files: list, signal: str, tmp: str | None = None) -> dict:
     """The expected groups and totals of one signal from its Parquet files (read one file at a time)."""
     import numpy as np
@@ -102,49 +105,53 @@ def expected_signal(files: list, signal: str, tmp: str | None = None) -> dict:
                     cols += ["logtype"] if "logtype" in names else ["body"]
                 if not logs:
                     cols = [c for c in cols if c != "http_route"] + ["duration_ns", "span_attributes"]
-                t = pq.read_table(f, columns=cols)
-                ts = pc.cast(t["timestamp"], pa.int64()).combine_chunks()
-                tot["rows"] += t.num_rows
-                if t.num_rows:
-                    mm = pc.min_max(ts)
-                    lo, hi = mm["min"].as_py(), mm["max"].as_py()
-                    tmin = lo if tmin is None else min(tmin, lo)
-                    tmax = hi if tmax is None else max(tmax, hi)
-                day = pc.cast(pc.divide(ts, pa.scalar(DAY_NS, pa.int64())), pa.int64())
-                g = pa.table({"s": t["service_name"], "d": day, "g": t[gcol]}).group_by(["s", "d", "g"]).aggregate(
-                    [("s", "count")])
-                for s, d, gv, n in zip(g["s"].to_pylist(), g["d"].to_pylist(), g["g"].to_pylist(),
-                                       g["s_count"].to_pylist()):
-                    groups[_key(s, _day(int(d) * DAY_NS), "" if gv is None else gv)] += int(n)
-                for c in placed:
-                    if not logs and c == "http_route":
-                        v = pc.map_lookup(t["span_attributes"].combine_chunks(), "http.route", "first")
-                    elif c in names:
-                        v = t[c].combine_chunks()
-                    else:
-                        continue
-                    tot[c] += int(pc.sum(pc.and_kleene(pc.is_valid(v), pc.not_equal(v, ""))).as_py() or 0)
-                if logs:      # the generator's own count of access lines (its logtype column), else the body prefix
-                    v = t["logtype"].combine_chunks() if "logtype" in names else None
-                    m = pc.equal(v, "access") if v is not None else \
-                        pc.starts_with(t["body"].combine_chunks(), pattern=ACCESS_PREFIX)
-                    tot["access_lines"] += int(pc.sum(pc.fill_null(m, False)).as_py() or 0)
-                if not logs:
-                    d = t["duration_ns"].combine_chunks().to_numpy(zero_copy_only=False).astype(np.int64)
-                    tot["duration_mod_p"] += int((d % P).sum())
-                tid = t["trace_id"].combine_chunks()
-                tid = tid.filter(pc.and_kleene(pc.is_valid(tid), pc.not_equal(tid, "")))
-                h = _hex64(tid)
-                part = (h >> np.uint64(56)).astype(np.int64)
-                order = np.argsort(part, kind="stable")
-                h, part = h[order], part[order]
-                cuts = np.searchsorted(part, np.arange(n_parts + 1))
-                for p in range(n_parts):
-                    a, b = cuts[p], cuts[p + 1]
-                    if b > a:
-                        if p not in handles:
-                            handles[p] = open(os.path.join(td, "p%03d.u64" % p), "ab")
-                        handles[p].write(h[a:b].tobytes())
+                # D-172: in batches of at most 1M rows (the largest XS or S file, read in one batch as before): a
+                # tier M file's map or body column joined into one array passes Arrow's 32-bit offset limit. Every
+                # count adds up over the batches, and the trace ids reach the partition files in the same order.
+                for b in pq.ParquetFile(f).iter_batches(batch_size=BATCH_ROWS, columns=cols):
+                    t = pa.Table.from_batches([b])
+                    ts = pc.cast(t["timestamp"], pa.int64()).combine_chunks()
+                    tot["rows"] += t.num_rows
+                    if t.num_rows:
+                        mm = pc.min_max(ts)
+                        lo, hi = mm["min"].as_py(), mm["max"].as_py()
+                        tmin = lo if tmin is None else min(tmin, lo)
+                        tmax = hi if tmax is None else max(tmax, hi)
+                    day = pc.cast(pc.divide(ts, pa.scalar(DAY_NS, pa.int64())), pa.int64())
+                    g = pa.table({"s": t["service_name"], "d": day, "g": t[gcol]}).group_by(["s", "d", "g"]).aggregate(
+                        [("s", "count")])
+                    for s, d, gv, n in zip(g["s"].to_pylist(), g["d"].to_pylist(), g["g"].to_pylist(),
+                                           g["s_count"].to_pylist()):
+                        groups[_key(s, _day(int(d) * DAY_NS), "" if gv is None else gv)] += int(n)
+                    for c in placed:
+                        if not logs and c == "http_route":
+                            v = pc.map_lookup(t["span_attributes"].combine_chunks(), "http.route", "first")
+                        elif c in names:
+                            v = t[c].combine_chunks()
+                        else:
+                            continue
+                        tot[c] += int(pc.sum(pc.and_kleene(pc.is_valid(v), pc.not_equal(v, ""))).as_py() or 0)
+                    if logs:      # the generator's own count of access lines (its logtype column), else the body prefix
+                        v = t["logtype"].combine_chunks() if "logtype" in names else None
+                        m = pc.equal(v, "access") if v is not None else \
+                            pc.starts_with(t["body"].combine_chunks(), pattern=ACCESS_PREFIX)
+                        tot["access_lines"] += int(pc.sum(pc.fill_null(m, False)).as_py() or 0)
+                    if not logs:
+                        d = t["duration_ns"].combine_chunks().to_numpy(zero_copy_only=False).astype(np.int64)
+                        tot["duration_mod_p"] += int((d % P).sum())
+                    tid = t["trace_id"].combine_chunks()
+                    tid = tid.filter(pc.and_kleene(pc.is_valid(tid), pc.not_equal(tid, "")))
+                    h = _hex64(tid)
+                    part = (h >> np.uint64(56)).astype(np.int64)
+                    order = np.argsort(part, kind="stable")
+                    h, part = h[order], part[order]
+                    cuts = np.searchsorted(part, np.arange(n_parts + 1))
+                    for p in range(n_parts):
+                        a, b = cuts[p], cuts[p + 1]
+                        if b > a:
+                            if p not in handles:
+                                handles[p] = open(os.path.join(td, "p%03d.u64" % p), "ab")
+                            handles[p].write(h[a:b].tobytes())
         finally:
             for fh in handles.values():
                 fh.close()
