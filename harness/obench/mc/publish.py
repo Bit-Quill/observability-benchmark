@@ -1240,6 +1240,8 @@ class Publisher:
             return None
         txt = txt.replace('href="index.html', 'href="merged-%s.html' % x["dir"])
         txt = self.ROUND_HREF.sub(lambda m: 'href="merged-%s--%s' % (x["dir"], m.group(1)), txt)
+        txt = re.sub(r'href="(evidence[A-Za-z0-9._-]*\.json)"',           # D-176: the per-item load error lists
+                     lambda m: 'href="merged-%s-%s.json"' % (x["dir"], m.group(1)[:-5]), txt)
         hits = denied(txt)
         if hits and not all(h == "64-hex id" for h in hits):
             return None
@@ -2470,8 +2472,17 @@ class Publisher:
                         u["ingest"] = {k: res.get(k) for k in ("rows", "rows_per_s", "seconds", "identity",
                                                                "loader_setting", "status")}
                         u["ingest"]["targets"] = {t: {x: v.get(x) for x in ("rows", "rows_per_s", "seconds",
-                                                                           "errors", "rejected", "conc")}
+                                                                           "errors", "rejected", "conc",
+                                                                           "with_retries")}
                                                   for t, v in (res.get("targets") or {}).items()}
+                        wr = {t: v["with_retries"] for t, v in (res.get("targets") or {}).items()
+                              if isinstance(v, dict) and v.get("with_retries")}
+                        if wr:                       # D-176: the "with retries" flag beside the ingest figure
+                            u["ingest"]["with_retries"] = wr
+                            u["headline"] = ((u.get("headline") or "") + " [with retries: %s]" % "; ".join(
+                                "%s %s items, %s bulks re-sent" % (t, f.get("items_resent_total", sum(
+                                    (f.get("items_resent") or {}).values())), f.get("bulks_resent", 0))
+                                for t, f in sorted(wr.items()))).strip()[:400]
                     c["units"][key] = u
 
     # ---------------------------------------------------------------- documents
@@ -2734,6 +2745,7 @@ class Publisher:
             except Exception:  # noqa: BLE001
                 return None
         c["result"], c["gates"], c["manifest"] = get("result.json"), get("gates.json"), get("manifest.json")
+        c["load_errors"] = get("load-errors.json")          # D-176: the load errors of an ingest unit
         logs = []
         for n in sorted(objs):
             if n.endswith(".log"):
@@ -2842,6 +2854,9 @@ class Publisher:
                     if warns:
                         rec["warnings"] = warns
                     rec["cause"] = short_cause(v.get("status"), err, gates, sw, rec.get("d77"))
+                    le = d.get("load_errors") if isinstance(d.get("load_errors"), dict) else {}
+                    if le.get("mc_line"):           # D-176: the load's error counts in the same line
+                        rec["cause"] += "; " + redact_text(str(le["mc_line"]))[:400]
                     rd = self.rederived(fr["cr"], unit)
                     if rd:
                         rec["rederived"] = rd

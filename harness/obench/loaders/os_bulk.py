@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """OpenSearch loader: canonical Parquet -> `_bulk` NDJSON in bodies up to 10 MB, one process per file, files in
-manifest order. Request-level 429s are retried with exponential backoff; per-item 429s are re-sent until accepted
-(bounded). A failed item with a transient status (500, 502, 503) or a transient shard or node error type is re-sent
-alone, with backoff, for at most ITEM_RETRY_ROUNDS rounds (D-169: a failed item is not indexed, so re-sending it
-cannot duplicate a row); a 4xx item error (mapping, parse) is never re-sent. Every failed item is counted per bulk by
-status and error type, with the first reason (values removed). A bulk without a response or with a gateway error (502/503/504) may or may not have been applied: the
-indices have no row id to read that back, so the load stops (AmbiguousBulkError). Every retry and every item error
-is counted and reported, and so are the attribute values the index cannot take as they are (`unmapped`).
+manifest order. Request-level 429s are retried with exponential backoff. A failed item is handled by its error type
+(D-176, ITEM_RULES): 429 items and items whose type says nothing was stored (rejected execution, circuit breaker,
+out_of_memory_exception) are re-sent alone, with backoff (429 items until accepted, bounded; the others for at most
+ITEM_RETRY_ROUNDS rounds); an engine_exception or any other 5xx item may or may not have been stored, so the load
+stops (AmbiguousBulkError) and the item counts as unresolved; a 4xx item error (mapping, parse) is never re-sent.
+A whole bulk answered 502 is sent again up to BULK_RESEND_TRIES times within the client's cap (ResendBudget); a bulk
+without a response, or answered 503 or 504, or a 502 past the tries or the cap, stops the load (D-174). Every
+request, every attempt and every failed item is recorded by the client (bulks-*.jsonl, items-*.jsonl); the row check
+(G-03) decides whether a re-send stored anything twice. The attribute values the index cannot take as they are
+(`unmapped`) are counted too.
 
 Before a load the pre-load check (preload_check, obench.loaders.layoutcheck) must find no attribute key the index
 layout cannot hold. The row check (G-03, obench.rowcheck) runs in PPL, because the Optimized engine has no `_count`
@@ -58,29 +61,62 @@ def index_body(env: dict, target: str, layout_: str | None = None) -> dict:
 
 
 AMBIGUOUS = (0, 502, 503, 504)     # no response or a gateway error: the bulk may or may not have been applied
-# D-169: item errors that say nothing was written for the item and that a later attempt can succeed
-TRANSIENT_ITEM_STATUS = (500, 502, 503)
-TRANSIENT_ITEM_TYPES = ("unavailable_shards_exception", "node_not_connected_exception",
-                        "primary_shard_not_active_exception", "circuit_breaking_exception",
-                        "es_rejected_execution_exception", "opensearch_rejected_execution_exception",
-                        "node_closed_exception", "no_shard_available_action_exception", "connect_transport_exception",
-                        "receive_timeout_transport_exception", "shard_not_found_exception",
-                        "retry_on_primary_exception", "process_cluster_event_timeout_exception")
-ITEM_RETRY_ROUNDS = 5
+BULK_RESEND = (502,)               # D-176: a whole bulk answered 502 is sent again (at most BULK_RESEND_TRIES times)
+BULK_RESEND_TRIES = 3
+BULK_RESEND_WAIT_S = (2.0, 4.0, 8.0)
+# per client loader: a 502 re-send is allowed while the client's re-sent bulks stay under
+# min(BULK_RESEND_CAP, max(BULK_RESEND_FLOOR, bulks sent by the client // 100)); a load runs on two clients, so at most
+# 100 bulks per load and, past the first 1,000 bulks of a client, at most 1% of them (D-176)
+BULK_RESEND_CAP = 50
+BULK_RESEND_FLOOR = 10
+
+# D-176: what a failed bulk item says about the item, by its error type, and what the loader does with it.
+#   resend: nothing of the item was stored; it is sent again alone, with backoff, and the load goes on
+#   stop:   the item may or may not have been stored; the load stops and the item counts as unresolved
+#   error:  the item was refused and is never stored (a mapping or parse error); it counts as failed, not re-sent
+ITEM_RULES = {
+    "es_rejected_execution_exception": (
+        "resend", "the write thread pool queue was full: the item was rejected before it was executed"),
+    "opensearch_rejected_execution_exception": (
+        "resend", "the write thread pool queue was full: the item was rejected before it was executed"),
+    "circuit_breaking_exception": (
+        "resend", "a memory circuit breaker refused the request before the item was indexed"),
+    "too_many_requests": ("resend", "the node answered 429 for the item: it was not executed"),
+    "out_of_memory_exception": (
+        "resend", "the item's buffer could not be allocated before it was indexed; in s-dry-run-03 round 2 12,483 "
+                  "such log items were re-sent and the logs row check (G-03) was exact"),
+    "engine_exception": (
+        "stop", "the shard engine failed after the item reached it (\"flush failed during preIndex\"); in s-dry-run-03 "
+                "round 2 such span items, re-sent, were stored twice (792 rows more than the dataset)"),
+}
+ITEM_STATUS_RULES = {
+    429: ("resend", "the node answered 429 for the item: it was not executed"),
+    "4xx": ("error", "the item was refused (mapping, parse or conflict): it is never stored and is not re-sent"),
+    "5xx": ("stop", "a server error of a type not listed above: the item may or may not have been stored"),
+}
+ITEM_RETRY_ROUNDS = 5              # re-send rounds per bulk for items that are not 429 (429 items: until attempt 10)
+
+
+def item_rule(status: int, etype: str | None) -> tuple:
+    """(action, reason) of a failed item (ITEM_RULES by error type first, then ITEM_STATUS_RULES by status)."""
+    if (etype or "") in ITEM_RULES:
+        return ITEM_RULES[etype]
+    if status == 429:
+        return ITEM_STATUS_RULES[429]
+    if 400 <= status < 500:
+        return ITEM_STATUS_RULES["4xx"]
+    return ITEM_STATUS_RULES["5xx"]
 
 
 def item_class(status: int, etype: str | None) -> str:
-    """ok, 429 (re-sent as before), transient (re-sent for at most ITEM_RETRY_ROUNDS rounds) or error. A 4xx other
-    than 429 (a mapping or parse error) is always an error."""
+    """ok; 429 (re-sent until accepted, bounded); transient (any other `resend` item, ITEM_RETRY_ROUNDS rounds);
+    stop (an ambiguous item: the load stops, D-176); error (never stored, not re-sent)."""
     if status < 300:
         return "ok"
-    if status == 429:
-        return "429"
-    if 400 <= status < 500:
-        return "error"
-    if status in TRANSIENT_ITEM_STATUS or (etype or "") in TRANSIENT_ITEM_TYPES:
-        return "transient"
-    return "error"
+    act = item_rule(status, etype)[0]
+    if act == "resend":
+        return "429" if status == 429 else "transient"
+    return act
 
 
 def clean_reason(r) -> str:
@@ -107,6 +143,43 @@ def item_failures(items) -> dict:
         if first is None and e.get("reason"):
             first = clean_reason(e.get("reason"))
     return {"by": by, "reason": first}
+
+
+class ResendBudget:
+    """D-176: the whole-bulk 502 re-sends of one client loader, shared by its processes through files in the
+    client's progress directory (a lock file and one marker file per re-send). A re-send is allowed while the
+    client's re-sends stay under min(BULK_RESEND_CAP, max(BULK_RESEND_FLOOR, bulks sent // 100)), the bulks sent
+    being the lines of the client's request records. Without a progress directory the count is the process's own."""
+
+    def __init__(self, progress=None):
+        self.dir, self.n = progress, 0
+
+    def _sent(self) -> int:
+        n = 0
+        for p in Path(self.dir).glob("bulks-*.jsonl"):
+            try:
+                with open(p, "rb") as f:
+                    n += sum(1 for _ in f)
+            except OSError:
+                pass
+        return n
+
+    def allow(self) -> bool:
+        if not self.dir:
+            ok = self.n < min(BULK_RESEND_CAP, BULK_RESEND_FLOOR)
+            self.n += ok
+            return ok
+        import fcntl
+        d = Path(self.dir) / "resend-502"
+        d.mkdir(parents=True, exist_ok=True)
+        with open(Path(self.dir) / "resend-502.lock", "a") as lf:
+            fcntl.flock(lf, fcntl.LOCK_EX)
+            used = len(list(d.iterdir()))
+            cap = min(BULK_RESEND_CAP, max(BULK_RESEND_FLOOR, self._sent() // 100))
+            if used >= cap:
+                return False
+            (d / ("%d-%d" % (os.getpid(), used))).touch()
+            return True
 
 
 class AmbiguousBulkError(RuntimeError):
@@ -147,17 +220,29 @@ def _bulk_file(job):
     bulk_path += "?filter_path=errors%2Citems.%2A.status%2Citems.%2A.error.type%2Citems.%2A.error.reason"
     st = {"file": os.path.basename(path), "docs": 0, "bulks": 0, "retries_429": 0, "other_retries": 0,
           "item_retries_429": 0, "item_errors": 0, "error_samples": [], "bulk_bytes_max": 0,
-          "item_retries_transient": 0, "item_failures": {}, "item_failure_reason": None}
+          "item_retries_transient": 0, "item_failures": {}, "item_failure_reason": None,
+          "item_resent": {}, "items_unresolved": 0, "bulks_resent_502": 0, "retry_s": 0.0}
+    budget = ResendBudget(opts.get("progress"))
     t0 = time.monotonic()
     buf, nbytes = [], 0
 
-    def post(body, retry_transient=False, last=False):
-        """POST one body; 429 (nothing applied) is retried with backoff. An ambiguous outcome (no response, 502,
-        503, 504: the bulk may or may not have been applied) is returned to the caller, never re-sent blindly.
-        `retry_transient`: the transient failed items of this response will be re-sent (items_retry), else they
-        count as errors (items_err); `last`: no item of this response is re-sent, so its 429 items are errors too."""
-        delay = 1.0
-        for _ in range(40):
+    items_out = None
+    if opts.get("progress"):
+        items_out = open(os.path.join(opts["progress"], "items-%d.jsonl" % os.getpid()), "a", buffering=1)
+
+    def item_line(rec):
+        """D-176: one line per failed item and per item accepted after a re-send (the full per-item list)."""
+        if items_out:
+            items_out.write(json.dumps(rec) + "\n")
+
+    def post(body, retry_transient=False, last=False, meta=None):
+        """POST one body; a whole-bulk 429 (nothing applied) is retried with backoff. An ambiguous outcome (no
+        response, 502, 503, 504) is returned to the caller. `retry_transient`: the transient failed items of this
+        response will be re-sent (items_retry), else they count as errors (items_err); `last`: no item of this
+        response is re-sent, so its 429 items are errors too. `meta` goes into the request record (D-176: `resend`,
+        `attempt`, `wait_s`, the bulk's file and number)."""
+        delay, wait = 1.0, float((meta or {}).get("wait_s") or 0)
+        for k429 in range(40):
             t1 = time.time()
             code, j = o.json("POST", bulk_path, body, timeout_s=300, ndjson=True)
             if prog and code not in AMBIGUOUS:     # an ambiguous request is recorded by flush()
@@ -166,18 +251,30 @@ def _bulk_file(job):
                                   if isinstance(r.get("error"), dict) else None)
                        for r in (next(iter(it.values())) for it in its)]
                 n_tr = sum(1 for c in cls if c == "transient")
+                n_stop = sum(1 for c in cls if c == "stop")
+                stopping = n_stop > 0
                 rec = {"t": round(time.time(), 3), "lat": round(time.time() - t1, 4), "index": index,
                        "docs": body.count(b"\n") // 2, "bytes": len(body), "code": code,
-                       "items_429": 0 if last else sum(1 for c in cls if c == "429"),
-                       "items_err": sum(1 for c in cls if c == "error") + (0 if retry_transient else n_tr) +
-                       (sum(1 for c in cls if c == "429") if last else 0),
-                       "items_retry": n_tr if retry_transient else 0}
+                       "items_429": 0 if (last or stopping) else sum(1 for c in cls if c == "429"),
+                       "items_err": sum(1 for c in cls if c == "error") + (
+                           0 if (retry_transient and not stopping) else n_tr) +
+                       (sum(1 for c in cls if c == "429") if (last or stopping) else 0),
+                       "items_retry": n_tr if (retry_transient and not stopping) else 0}
+                if n_stop:
+                    rec["items_unresolved"] = n_stop
                 if its and any(c != "ok" for c in cls):
                     f = item_failures(its)
                     rec["failures"], rec["reason"] = f["by"], f["reason"]
+                m = dict(meta or {})
+                if k429:
+                    m.update(resend=m.get("resend") or "429", attempt=k429, wait_s=round(delay / 2, 3))
+                elif wait:
+                    m["wait_s"] = round(wait, 3)
+                rec.update({k: v for k, v in m.items() if v is not None})
                 prog.write(json.dumps(rec) + "\n")
             if code == 429:
                 st["retries_429"] += 1
+                st["retry_s"] += delay + (time.time() - t1)
                 time.sleep(delay)
                 delay = min(delay * 2, 30)
                 continue
@@ -185,6 +282,8 @@ def _bulk_file(job):
                 st["other_retries"] += 1
                 return code, dict(j or {}, _latency_s=round(time.time() - t1, 3), _t=round(time.time(), 3),
                                   _bytes=len(body))
+            if (meta or {}).get("resend"):
+                st["retry_s"] += wait + (time.time() - t1)
             return code, j
         return code, j
 
@@ -200,66 +299,139 @@ def _bulk_file(job):
             raise AmbiguousBulkError("load aborted: another file of this client could not be resolved exactly",
                                      {"file": st["file"], "index": index, "aborted": True, "bulk": st["bulks"]})
         st["bulk_bytes_max"] = max(st["bulk_bytes_max"], nbytes)
-        tr_rounds = 0
-        for attempt in range(10):
+        st["bulks"] += 1
+        bulk_no = st["bulks"]
+        tr_rounds, tries_502 = 0, 0
+        ids, last_err = None, {}            # item positions of `pending` in the bulk, the last error of each
+        meta = {"file": st["file"], "bulk": bulk_no}
+        attempt = 0
+        while attempt < 10:
             body = raw if pending is None else b"".join(pending)
-            code, j = post(body, retry_transient=tr_rounds < ITEM_RETRY_ROUNDS and attempt < 9, last=attempt == 9)
+            code, j = post(body, retry_transient=tr_rounds < ITEM_RETRY_ROUNDS and attempt < 9, last=attempt == 9,
+                           meta=meta)
             if pending is None and (code == 0 or code >= 300 or j.get("errors")):
                 pending = [x + b"\n" for x in raw.rstrip(b"\n").split(b"\n")]
-            st["bulks"] += 1
+            if ids is None:
+                ids = list(range(len(pending) // 2)) if pending is not None else []
+            if code in BULK_RESEND and tries_502 < BULK_RESEND_TRIES and budget.allow():
+                # D-176: a whole bulk answered 502 is sent again, at most BULK_RESEND_TRIES times per bulk and within
+                # the client's cap; G-03 then tells whether any of its documents had been stored already
+                wait = BULK_RESEND_WAIT_S[min(tries_502, len(BULK_RESEND_WAIT_S) - 1)]
+                tries_502 += 1
+                st["bulks_resent_502"] += 1
+                err = str(j.get("error") or j.get("_text") or "")[:300]
+                if prog:
+                    prog.write(json.dumps({"t": j.get("_t"), "lat": j.get("_latency_s"), "index": index,
+                                           "docs": len(pending) // 2, "bytes": j.get("_bytes", 0), "code": code,
+                                           "items_429": 0, "items_err": 0, "file": st["file"], "bulk": bulk_no,
+                                           "attempt": tries_502 - 1, "outcome": "re-sent", "error": err}) + "\n")
+                time.sleep(wait)
+                meta = {"file": st["file"], "bulk": bulk_no, "resend": "502", "attempt": tries_502, "wait_s": wait}
+                continue
             if code in AMBIGUOUS:
                 # the index has no row id: which documents of this bulk were applied cannot be read back
+                why = "unresolved" if code not in BULK_RESEND else (
+                    "unresolved after %d re-sends" % tries_502 if tries_502 >= BULK_RESEND_TRIES
+                    else "unresolved: the client's re-send cap was reached")
                 st.setdefault("ambiguous", []).append({"code": code, "docs": len(pending) // 2,
                                                        "error": str(j.get("error") or j.get("_text") or "")[:300],
-                                                       "latency_s": j.get("_latency_s"), "outcome": "unresolved"})
-                info = {"file": st["file"], "index": index, "bulk": st["bulks"], "code": code,
+                                                       "latency_s": j.get("_latency_s"), "outcome": why})
+                info = {"file": st["file"], "index": index, "bulk": bulk_no, "code": code,
                         "docs": len(pending) // 2, "latency_s": j.get("_latency_s"), "t": j.get("_t"),
-                        "error": st["ambiguous"][-1]["error"]}
+                        "error": st["ambiguous"][-1]["error"], "outcome": why}
                 if prog:            # D-174: the file, the bulk number and the error text, as the client saw them
                     prog.write(json.dumps({"t": j.get("_t"), "lat": j.get("_latency_s"), "index": index,
                                            "docs": len(pending) // 2, "bytes": j.get("_bytes", 0), "code": code,
                                            "items_429": 0, "items_err": 0, "file": st["file"],
-                                           "bulk": st["bulks"], "error": info["error"]}) + "\n")
+                                           "bulk": bulk_no, "error": info["error"],
+                                           **({"attempt": tries_502, "outcome": why} if tries_502 or
+                                              code in BULK_RESEND else {})}) + "\n")
                 if abort_file:
                     open(abort_file, "w").write(st["file"])
                 raise AmbiguousBulkError("%s: bulk of %d documents answered %s; its outcome cannot be checked "
-                                         "without a row id" % (index, len(pending) // 2, code), info)
+                                         "without a row id (%s)" % (index, len(pending) // 2, code, why), info)
             if code >= 300:
                 st["item_errors"] += len(pending) // 2
                 st["error_samples"].append(str(j)[:500])
                 break
+            now_t = round(time.time(), 3)
             if not j.get("errors"):
+                for pos in ids:
+                    if pos in last_err:
+                        item_line({"t": now_t, "index": index, "file": st["file"], "bulk": bulk_no, "item": pos,
+                                   "attempt": attempt, "action": "accepted after re-send", "first": last_err[pos]})
                 break
-            retry, n_tr = [], 0
+            retry, rids, n_tr = [], [], 0
             can_tr = tr_rounds < ITEM_RETRY_ROUNDS and attempt < 9
             f = item_failures(j["items"])
             for k_, v in f["by"].items():
                 st["item_failures"][k_] = st["item_failures"].get(k_, 0) + v
             if f["reason"] and not st["item_failure_reason"]:
                 st["item_failure_reason"] = f["reason"]
+            classes = []
             for k, it in enumerate(j["items"]):
                 r = next(iter(it.values()))
                 s = r.get("status", 200)
                 e = r.get("error") if isinstance(r.get("error"), dict) else {}
-                c = item_class(s, e.get("type"))
-                if c == "429":
+                classes.append((s, e, item_class(s, e.get("type"))))
+            stopping = any(c == "stop" for _, _, c in classes)
+            unresolved = []
+            for k, (s, e, c) in enumerate(classes):
+                pos = ids[k] if k < len(ids) else k
+                key = "%s %s" % (s, e.get("type") or "unknown")
+                if c == "ok":
+                    if pos in last_err:
+                        item_line({"t": now_t, "index": index, "file": st["file"], "bulk": bulk_no, "item": pos,
+                                   "attempt": attempt, "action": "accepted after re-send", "first": last_err[pos]})
+                    continue
+                act = None
+                if c == "stop":
+                    act = "unresolved"
+                    unresolved.append((pos, key))
+                elif not stopping and (c == "429" or (c == "transient" and can_tr)):
+                    act = "re-sent"
                     retry += pending[2 * k: 2 * k + 2]
-                elif c == "transient" and can_tr:
-                    retry += pending[2 * k: 2 * k + 2]
-                    n_tr += 1
-                elif c != "ok":
+                    rids.append(pos)
+                    last_err[pos] = key
+                    if c == "transient":
+                        n_tr += 1
+                    st["item_resent"][key] = st["item_resent"].get(key, 0) + 1
+                else:
+                    act = "not stored"
                     st["item_errors"] += 1
                     if len(st["error_samples"]) < 5:
                         st["error_samples"].append(json.dumps({"status": s, "type": e.get("type"),
                                                                "reason": clean_reason(e.get("reason"))})[:500])
+                item_line({"t": now_t, "index": index, "file": st["file"], "bulk": bulk_no, "item": pos,
+                           "attempt": attempt, "status": s, "type": e.get("type"),
+                           "reason": clean_reason(e.get("reason")), "action": act})
+            if unresolved:
+                # D-176: an item that may or may not have been stored (engine_exception, another 5xx): the load stops
+                st["items_unresolved"] += len(unresolved)
+                by = {}
+                for _, key in unresolved:
+                    by[key] = by.get(key, 0) + 1
+                info = {"file": st["file"], "index": index, "bulk": bulk_no, "code": code, "items": by,
+                        "docs": len(unresolved), "t": now_t, "outcome": "unresolved",
+                        "error": f["reason"] or ", ".join(sorted(by))}
+                st.setdefault("ambiguous", []).append({"code": code, "docs": len(unresolved), "items": by,
+                                                       "error": info["error"], "outcome": "unresolved"})
+                if abort_file:
+                    open(abort_file, "w").write(st["file"])
+                raise AmbiguousBulkError("%s: %d items of bulk %d answered %s; they may or may not have been stored "
+                                         "(D-176), so the load stops" % (index, len(unresolved), bulk_no,
+                                                                         ", ".join(sorted(by))), info)
             if not retry:
                 break
             st["item_retries_429"] += len(retry) // 2 - n_tr
             st["item_retries_transient"] += n_tr
             if n_tr:
                 tr_rounds += 1
-            pending = retry
-            time.sleep(min(2 ** attempt, 30))
+            pending, ids = retry, rids
+            wait = min(2 ** attempt, 30)
+            time.sleep(wait)
+            attempt += 1
+            meta = {"file": st["file"], "bulk": bulk_no, "resend": "items", "attempt": attempt, "wait_s": wait}
         else:
             st["item_errors"] += len(pending) // 2
         buf, nbytes = [], 0
@@ -279,6 +451,9 @@ def _bulk_file(job):
         st["prebuilt"] = pre["entry"]["path"]
         if prog:
             prog.close()
+        if items_out:
+            items_out.close()
+        st["retry_s"] = round(st["retry_s"], 3)
         return st
     lay = opts.get("layout")
     if not lay:
@@ -312,6 +487,9 @@ def _bulk_file(job):
     st["unmapped"] = dict(unmapped)
     if prog:
         prog.close()
+    if items_out:
+        items_out.close()
+    st["retry_s"] = round(st["retry_s"], 3)
     return st
 
 
@@ -452,7 +630,12 @@ class OsLoader:
         rc, rj = o.json("POST", f"/{idx}/_refresh", timeout_s=600)   # after the natural refresh was measured
         tot = {k: sum(r.get(k, 0) for r in res) for k in ("docs", "bulks", "retries_429", "other_retries",
                                                             "item_retries_429", "item_errors",
-                                                            "item_retries_transient")}
+                                                            "item_retries_transient", "items_unresolved",
+                                                            "bulks_resent_502", "retry_s")}
+        tot["item_resent"] = {}
+        for r in res:
+            for k, v in (r.get("item_resent") or {}).items():
+                tot["item_resent"][k] = tot["item_resent"].get(k, 0) + v
         tot["item_failures"] = {}
         for r in res:
             for k, v in (r.get("item_failures") or {}).items():

@@ -1,0 +1,347 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Load errors as the clients recorded them (D-176).
+
+A load unit's clients write one line per request (load/client-<name>/bulks-<pid>.jsonl for OS-OPT, inserts*.jsonl for
+ClickHouse) and, since D-176, one line per failed OS-OPT bulk item and per item accepted after a re-send
+(items-<pid>.jsonl). From those records only, nothing read from the target, this module gives per target:
+
+- `groups`: every item error and every request (whole-bulk or insert) error, grouped by kind, status and error
+  type: the count, the first and last UTC time, how many were re-sent, accepted after a re-send, left unresolved
+  (the load stopped) or not stored, and one example error text;
+- `requests`: every failed request and every attempt of it, one row each;
+- `flag`: when the load re-sent anything, the "with retries" flag: items re-sent per error type, bulks re-sent and
+  the client time spent in retries (the latency of each re-send plus the backoff before it, summed over the loader
+  processes);
+- `rowcheck`: the G-03 difference of the target when the unit's row check failed (load-check.json).
+
+Records written before D-176 have no item lines, no attempt numbers and no wait times: the item outcomes are then
+read from each response line's counts (items re-sent, still failed), "accepted after a re-send" is given only when
+no item of the target stayed failed, and the retry time is not recorded.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import glob
+import json
+import os
+import re
+
+CAP_ROWS = 200                     # request rows shown in a report; the evidence file has every one
+CAP_RECORDS = 200_000              # records in a report directory's per-item file
+GROUP_HEAD = ["system", "round", "target", "kind", "HTTP / item status", "error type", "count", "first (UTC)",
+              "last (UTC)", "re-sent", "accepted after re-send", "unresolved", "not stored",
+              "example as the client recorded it"]
+REQ_HEAD = ["system", "round", "target", "client", "started (UTC)", "elapsed ms", "HTTP", "file", "bulk", "attempt",
+            "documents or rows", "outcome", "error as the client recorded it"]
+
+
+def _utc(t) -> str | None:
+    if t is None:
+        return None
+    try:
+        x = dt.datetime.fromtimestamp(float(t), dt.timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+    return x.strftime("%Y-%m-%dT%H:%M:%S.") + "%03dZ" % (x.microsecond // 1000)
+
+
+def _clean(text) -> str | None:
+    if not text:
+        return None
+    from .redact import scrub_addresses_str, scrub_str
+    return scrub_addresses_str(scrub_str(str(text)))[:300]
+
+
+def _key_rule(key: str) -> str:
+    from .loaders.os_bulk import item_rule
+    st, _, typ = key.partition(" ")
+    try:
+        s = int(st)
+    except ValueError:
+        s = 500
+    return item_rule(s, None if typ in ("", "unknown") else typ)[0]
+
+
+def split_line(rec: dict) -> dict:
+    """Per "STATUS TYPE" key of one OS-OPT response line: {count, resent, not_stored, unresolved}, from the line's
+    failure counts and its items_429 / items_retry / items_err / items_unresolved totals (unresolved first to the
+    `stop` keys, not stored first to the `error` keys, the rest re-sent)."""
+    fails = {k: int(v) for k, v in (rec.get("failures") or {}).items()}
+    out = {k: {"count": v, "resent": 0, "not_stored": 0, "unresolved": 0} for k, v in fails.items()}
+    left = dict(fails)
+
+    def take(n, field, prefer):
+        n = int(n or 0)
+        for k in sorted(left, key=lambda k: (_key_rule(k) != prefer, k)):
+            if n <= 0:
+                break
+            x = min(n, left[k])
+            out[k][field] += x
+            left[k] -= x
+            n -= x
+    take(rec.get("items_unresolved"), "unresolved", "stop")
+    take(rec.get("items_err"), "not_stored", "error")
+    take(int(rec.get("items_retry") or 0) + int(rec.get("items_429") or 0), "resent", "resend")
+    for k, v in left.items():           # a count the line's totals do not cover: not stored
+        out[k]["not_stored"] += v
+    return out
+
+
+def flag_of_records(recs: list, items: list | None = None) -> dict | None:
+    """The "with retries" flag of one target's OS-OPT request records, or None when nothing was re-sent."""
+    by = {}
+    if items:
+        for x in items:
+            if x.get("action") == "re-sent":
+                k = "%s %s" % (x.get("status"), x.get("type") or "unknown")
+                by[k] = by.get(k, 0) + 1
+    else:
+        for r in recs:
+            for k, v in split_line(r).items():
+                if v["resent"]:
+                    by[k] = by.get(k, 0) + v["resent"]
+    bulks = sum(1 for r in recs if r.get("code") == 429 or (r.get("code") == 502 and r.get("outcome") == "re-sent"))
+    timed = [r for r in recs if r.get("resend") or r.get("wait_s")]
+    if not by and not bulks:
+        return None
+    return {"items_resent": dict(sorted(by.items())), "items_resent_total": sum(by.values()), "bulks_resent": bulks,
+            "retry_s": round(sum(float(r.get("lat") or 0) + float(r.get("wait_s") or 0) for r in timed), 3)
+            if timed else None}
+
+
+def flag_text(fl: dict | None) -> str:
+    if not fl:
+        return ""
+    parts = ["%s %s" % ("{:,}".format(v), k) for k, v in (fl.get("items_resent") or {}).items()]
+    t = "with retries: %s items re-sent (%s)" % ("{:,}".format(fl.get("items_resent_total") or 0),
+                                                 ", ".join(parts) or "none")
+    t += ", %s bulks re-sent" % "{:,}".format(fl.get("bulks_resent") or 0)
+    t += (", %.1f s in retries" % fl["retry_s"]) if fl.get("retry_s") is not None else ", retry time not recorded"
+    return t
+
+
+def _read(load_dir: str):
+    reqs, items = [], []
+    for cdir in sorted(glob.glob(os.path.join(load_dir, "client-*"))):
+        client = os.path.basename(cdir)[len("client-"):]
+        for pat, dst, kind in (("bulks-*.jsonl", reqs, "os"), ("inserts*.jsonl", reqs, "ch"),
+                               ("items-*.jsonl", items, "os")):
+            for p in sorted(glob.glob(os.path.join(cdir, pat))):
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    for ln in f:
+                        if ln.strip():
+                            try:
+                                r = json.loads(ln)
+                            except ValueError:
+                                continue
+                            r["_client"], r["_kind"] = client, kind
+                            dst.append(r)
+    return reqs, items
+
+
+def _target(r) -> str:
+    return str(r.get("index") or r.get("target") or "-")
+
+
+def _failed_req(r) -> bool:
+    if r["_kind"] == "ch":
+        return r.get("status") != 200 or bool(r.get("error"))
+    return r.get("code") not in (200,) or bool(r.get("items_unresolved"))
+
+
+def summarize(load_dir: str, row_check: dict | None = None) -> dict:
+    """{target: {groups, requests, requests_total, flag, rowcheck, per_item: bool}} of one load unit's records; {}
+    when no request or item failed."""
+    if not os.path.isdir(load_dir):
+        return {}
+    reqs, items = _read(load_dir)
+    out = {}
+    for tgt in sorted({_target(r) for r in reqs} | {_target(x) for x in items}):
+        mine = [r for r in reqs if _target(r) == tgt]
+        its = [x for x in items if _target(x) == tgt]
+        groups = {}
+
+        def g(kind, status, typ):
+            return groups.setdefault((kind, str(status), typ or "-"), {
+                "kind": kind, "status": str(status), "type": typ or "-", "count": 0, "first": None, "last": None,
+                "resent": 0, "accepted_after_resend": 0, "unresolved": 0, "not_stored": 0, "example": None})
+
+        def seen(e, t, text):
+            if t is not None:
+                e["first"] = t if e["first"] is None else min(e["first"], t)
+                e["last"] = t if e["last"] is None else max(e["last"], t)
+            if not e["example"] and text:
+                e["example"] = _clean(text)
+        os_recs = [r for r in mine if r["_kind"] == "os"]
+        if its:                                    # D-176 records: one line per failed item
+            for x in its:
+                if x.get("action") == "accepted after re-send":
+                    st, _, typ = str(x.get("first") or "unknown unknown").partition(" ")
+                    g("item", st, typ)["accepted_after_resend"] += 1
+                    continue
+                e = g("item", x.get("status"), x.get("type"))
+                e["count"] += 1
+                e[{"re-sent": "resent", "unresolved": "unresolved"}.get(x.get("action"), "not_stored")] += 1
+                seen(e, x.get("t"), x.get("reason"))
+        else:                                      # before D-176: the counts of each response line
+            for r in os_recs:
+                for k, v in split_line(r).items():
+                    st, _, typ = k.partition(" ")
+                    e = g("item", st, typ)
+                    for f in ("count", "resent", "not_stored", "unresolved"):
+                        e[f] += v[f]
+                    seen(e, r.get("t"), r.get("reason") if len(r.get("failures") or {}) == 1 else None)
+            stayed = sum(int(r.get("items_err") or 0) + int(r.get("items_unresolved") or 0) for r in os_recs)
+            for e in groups.values():
+                e["accepted_after_resend"] = e["resent"] if not stayed else None
+                e["note"] = "per-item outcome not recorded (records before D-176)" + (
+                    "; no item stayed failed" if not stayed else "")
+        rows = []
+        for r in mine:
+            if not _failed_req(r):
+                continue
+            ch = r["_kind"] == "ch"
+            code = r.get("status") if ch else r.get("code")
+            if code == 200 and r.get("items_unresolved"):
+                outcome = "items unresolved: the load stopped"
+            elif ch:
+                outcome = (r.get("ambiguous") or [{}])[0].get("outcome") or "not accepted"
+            elif code == 429:
+                outcome = "re-sent"
+            else:
+                outcome = r.get("outcome") or ("unresolved" if code in (0, 502, 503, 504) else "not accepted")
+            err = r.get("error") or (r.get("reason") if code == 200 else None)
+            lat, t_end = r.get("lat"), r.get("t")
+            start = float(t_end) - float(lat or 0) if t_end is not None else None
+            if code != 200:              # a 200 with unresolved items: its items are in the item groups
+                e = g("insert" if ch else "bulk", code or "no response", _err_class(err) if err else None)
+                e["count"] += 1
+                if outcome == "re-sent":
+                    e["resent"] += 1
+                elif outcome.startswith("unresolved"):
+                    e["unresolved"] += 1
+                else:
+                    e["not_stored"] += 1
+                seen(e, start, err)
+            rows.append({"client": r["_client"], "started_utc": _utc(start), "_t": start or 0,
+                         "elapsed_ms": round(float(lat) * 1000, 1) if lat is not None else None,
+                         "http_status": code, "file": r.get("file"),
+                         "bulk": r.get("slice") if ch else r.get("bulk"), "attempt": r.get("attempt"),
+                         "count": r.get("rows") if ch else r.get("docs"), "outcome": outcome, "error": _clean(err)})
+        # a re-sent 502 bulk accepted later: the 200 line of the same file and bulk with resend "502"
+        acc = {(r.get("file"), r.get("bulk")) for r in os_recs if r.get("resend") == "502" and r.get("code") == 200}
+        for (kind, st, typ), e in groups.items():
+            if kind == "bulk" and st == "502":
+                e["accepted_after_resend"] = sum(1 for r in rows if r["http_status"] == 502 and r["outcome"] ==
+                                                 "re-sent" and (r["file"], r["bulk"]) in acc)
+            if kind == "bulk" and st == "429":
+                e["accepted_after_resend"] = None
+                e["note"] = "a whole-bulk 429 is retried until accepted or the load stops"
+        rows.sort(key=lambda x: (x["_t"], x["client"]))
+        for x in rows:
+            x.pop("_t", None)
+        if not groups and not rows:
+            continue
+        gl = []
+        for e in sorted(groups.values(), key=lambda e: (e["kind"] != "item", e["first"] or 0, e["status"], e["type"])):
+            if not e["count"] and not e["accepted_after_resend"]:
+                continue
+            e = dict(e, first=_utc(e["first"]), last=_utc(e["last"]))
+            gl.append({k: v for k, v in e.items() if v is not None})
+        ent = {"groups": gl, "requests": rows[:CAP_ROWS], "requests_total": len(rows), "per_item": bool(its),
+               "flag": flag_of_records(os_recs, its) if os_recs else None}
+        rc = (row_check or {}).get(_short(tgt)) or (row_check or {}).get(tgt)
+        if rc:
+            ent["rowcheck"] = rc
+        out[tgt] = {k: v for k, v in ent.items() if v is not None}
+    return out
+
+
+def _short(index: str) -> str:
+    """obench-spans-r2 -> spans: the row check names targets by signal."""
+    m = re.match(r"^obench-(logs|spans)-", str(index))
+    return m.group(1) if m else str(index)
+
+
+def _err_class(err) -> str | None:
+    from .failedexec import error_class
+    return error_class(err)
+
+
+def row_check(ad: str) -> dict:
+    """The G-03 difference per target (load-check.json) when it differs: rows expected and got, the groups that
+    differ and the first of them."""
+    try:
+        with open(os.path.join(ad, "load-check.json"), encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for t, v in (d.get("targets") or {}).items():
+        if not isinstance(v, dict) or v.get("equal", True):
+            continue
+        diff = v.get("diff") or {}
+        rows = diff.get("totals.rows") or {}
+        gr = diff.get("groups") or {}
+        out[t] = {k: x for k, x in {
+            "rows_expected": rows.get("expected"), "rows_got": rows.get("got"),
+            "rows_more": (rows.get("got") - rows.get("expected")) if isinstance(rows.get("got"), int) and
+            isinstance(rows.get("expected"), int) else None,
+            "groups_differ": gr.get("differ"), "first_groups": (gr.get("first") or [])[:5],
+            "other_checks": sorted(k for k in diff if k not in ("groups", "totals.rows"))}.items() if x not in (None, [])}
+    return out
+
+
+def for_unit(ad: str) -> dict:
+    """summarize() of a unit attempt folder (<ad>/load), with its row check difference."""
+    return summarize(os.path.join(ad, "load"), row_check(ad))
+
+
+def evidence(ad: str, unit: str, run: str) -> dict:
+    """The full per-item list of a load unit for its report directory: every item line (D-176 records) or, for
+    older records, every response line that carried a failed item; and every failed request."""
+    reqs, items = _read(os.path.join(ad, "load"))
+    keep = ("t", "index", "target", "file", "bulk", "item", "attempt", "status", "type", "reason", "action", "first",
+            "code", "docs", "rows", "failures", "items_429", "items_retry", "items_err", "items_unresolved", "lat",
+            "wait_s", "resend", "outcome", "error", "slice")
+    sel = items if items else [r for r in reqs if r.get("failures") or _failed_req(r)]
+    if items:
+        sel = sel + [r for r in reqs if _failed_req(r)]
+    recs = []
+    for r in sel[:CAP_RECORDS]:
+        x = {k: r[k] for k in keep if k in r}
+        x["client"] = r["_client"]
+        if "t" in x:
+            x["utc"] = _utc(x["t"])
+        for k in ("reason", "error"):
+            if x.get(k):
+                x[k] = _clean(x[k])
+        recs.append(x)
+    return {"schema": "obench-load-errors/1", "unit": unit, "run": run, "per_item": bool(items),
+            "note": "every failed bulk item and every item accepted after a re-send, as the clients recorded them"
+            if items else "records before D-176: one line per response that carried a failed item, with its counts",
+            "records_total": len(sel), "truncated": len(sel) > CAP_RECORDS, "records": recs}
+
+
+def evidence_name(rnd, system, run) -> str:
+    return "evidence-loaderr-r%s-%s-%s.json" % (rnd, system, re.sub(r"[^A-Za-z0-9._-]", "-", str(run))[:30])
+
+
+def mc_line(summ: dict) -> str:
+    """One line of a unit's load errors for Mission Control: per target the item and request error counts."""
+    parts = []
+    for tgt, v in sorted(summ.items()):
+        gs = []
+        for e in v.get("groups") or []:
+            if not e.get("count"):
+                continue
+            what = ("%s %s" % (e["status"], e["type"])) if e["kind"] == "item" else "%s %s %s" % (
+                e["kind"], e["status"], e["type"] if e["type"] != "-" else "")
+            how = ", ".join("%s %s" % ("{:,}".format(e[k]), lab) for k, lab in (
+                ("resent", "re-sent"), ("unresolved", "unresolved"), ("not_stored", "not stored")) if e.get(k))
+            gs.append("%s x %s (%s)" % ("{:,}".format(e["count"]), what.strip(), how))
+        if v.get("rowcheck", {}).get("rows_more") is not None:
+            gs.append("row check %+d rows" % v["rowcheck"]["rows_more"])
+        if gs:
+            parts.append("%s: %s" % (_short(tgt), "; ".join(gs)))
+    return "load errors: " + " | ".join(parts) if parts else ""

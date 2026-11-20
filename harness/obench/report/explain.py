@@ -584,6 +584,13 @@ class Explainer:
         tp = (self.wa.get("test_plan") or {}).get(tid) or {}
         return (self.ctx.get("titles") or {}).get(tid) or wa_t.get("title") or tp.get("test") or ""
 
+    def _retries_note(self) -> str:
+        """D-176: " [with retries: OS-OPT round 2]" when a round's load re-sent anything, else nothing."""
+        pt = ((self.doc.get("tests") or {}).get("per_test") or {}).get("TC-ING-01") or {}
+        fl = ["%s round %s" % ({"os": "OS-OPT", "ch": "CH"}.get(s, s), r) for s in ("os", "ch")
+              for r, v in sorted(((pt.get(s) or {}).get("load_errors") or {}).items()) if v.get("with_retries")]
+        return " [with retries: %s]" % ", ".join(fl) if fl else ""
+
     def _cmp_row(self, label, pa, pb, key):
         return [label, self.v(pa, key, unit=True), self.v(pb, key, unit=True), self.better(pa, pb, key)]
 
@@ -664,7 +671,8 @@ class Explainer:
         rows = []
         if pt.get("TC-ING-01"):
             b = "tests|per_test|TC-ING-01|%s|mean_rows_per_s"
-            rows.append(self._cmp_row("ingest rate, mean over rounds (TC-ING-01)", b % "os", b % "ch", "rows_per_s"))
+            rows.append(self._cmp_row("ingest rate, mean over rounds (TC-ING-01)%s" % self._retries_note(),
+                                      b % "os", b % "ch", "rows_per_s"))
         sto = pt.get("TC-STO-01") or {}
         for tgt in sorted({k.split("/", 1)[1] for k in sto}):
             pa, pb = "os/" + tgt, "ch/" + tgt
@@ -986,7 +994,8 @@ class Explainer:
                          self.better("merged|overall|geomean", None, "p50_ms")])
         elif tid == "TC-ING-01" and pt.get(tid):
             b = "tests|per_test|TC-ING-01|%s|mean_rows_per_s"
-            rows.append(self._cmp_row("ingest rate, mean over rounds", b % "os", b % "ch", "rows_per_s"))
+            rows.append(self._cmp_row("ingest rate, mean over rounds%s" % self._retries_note(), b % "os", b % "ch",
+                                      "rows_per_s"))
         elif tid == "TC-STO-01" and pt.get(tid):
             rows = self._sto_rows()
         elif tid == "TC-CAL-01" and pt.get(tid):
