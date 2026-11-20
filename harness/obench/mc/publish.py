@@ -639,7 +639,7 @@ class Publisher:
             self.bind["accounts"] = accts
         self.entry = entry or {}
         self.prefix = prefix
-        self.home = Path(self.entry.get("home") or self.bind["home"])
+        self.home = self.campaign_home(self.entry, self.bind["home"])
         self.state_path = Path(self.entry.get("state_path") or self.home / "state" / "campaign-state.json")
         self.status_path = Path(self.entry.get("status_path") or self.home / "www" / "campaign-status.json")
         self.root_home = yaml.safe_load(open(bindings))["home"]
@@ -661,6 +661,18 @@ class Publisher:
         self._totals = {}         # run -> {"os": docs, "ch": rows} of the round's load, from the dataset manifest
         self._plans = {}          # plan file -> plan_view()
         self._fails = {}          # failure records: archived folders and unit attempt folders read, by (bucket, prefix)
+
+    @staticmethod
+    def campaign_home(entry, default) -> Path:
+        """The campaign's own home, where its engine writes state/ and www/ (its merged reports among them): the
+        registry entry's `home`; else the directory of its `state_path` (<home>/state/campaign-state.json); else the
+        bindings' home (the root campaign). An engine instance (D-73) has its own home under instances/<id>/home."""
+        if entry and entry.get("home"):
+            return Path(entry["home"])
+        if entry and entry.get("state_path"):
+            d = Path(entry["state_path"]).parent
+            return d.parent if d.name == "state" else d
+        return Path(default)
 
     @staticmethod
     def own_bindings(entry, root) -> Path | None:
@@ -981,14 +993,16 @@ class Publisher:
         return str(self.key or camp.get("campaign") or "")
 
     def merged_dirs(self, camp, st, tiers=()) -> list:
-        """Built merged report directories (www/reports/<dir>/index.html + campaign-report.json, in the controller's
-        www) that belong to this campaign: the directory is named after it (<campaign> or <campaign>-...), or a run
+        """Built merged report directories (www/reports/<dir>/index.html + campaign-report.json, in the www of the
+        campaign's own home: the controller's home for the root campaign, instances/<id>/home for an engine instance,
+        D-73) that belong to this campaign: the directory is named after it (<campaign> or <campaign>-...), or a run
         it merges is on one of this campaign's stacks. A directory named after a registered campaign (the longest
-        matching id) belongs to that campaign only, even when another campaign shares one of its stacks. Newest
+        matching id) belongs to that campaign only, even when another campaign shares one of its stacks. Two
+        campaigns with a directory of the same name each read their own (each home, each campaign's key). Newest
         first. `tiers`: the campaign's own report groups (report_groups), whose reports rank as its own (D-150)."""
         cid = str(camp.get("campaign") or "")
         ids = set(self.campaign_ids) | {cid}
-        root = Path(self.root_home) / "www" / "reports"
+        root = Path(self.home) / "www" / "reports"
         mine = set((st.get("stacks") or {}).keys())
         out = []
         for d in sorted(root.glob("*/index.html")) if root.is_dir() else []:
@@ -1057,6 +1071,8 @@ class Publisher:
         the merged per-tier reports the engine recorded for its jobs (publish_reports)."""
         errs, listing = [], []
         cid = str(camp.get("campaign") or "")
+        if not Path(self.home).is_dir():
+            errs.append("merged reports of %s: campaign home %s not found" % (cid, self.home))
         own, hist = self.report_groups(self.spec(cid))
         for x in self.merged_dirs(camp, st, own):
             ent = {"dir": x["dir"], "built": x["built"], "runs": x["runs"], "notes": x["notes"], "source": "built"}

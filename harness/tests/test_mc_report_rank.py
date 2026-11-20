@@ -30,7 +30,7 @@ def test_merged_dirs_prefer_the_overlay_report_over_a_newer_partial(tmp_path):
     now = time.time()
     _dir(root, "c1-h30", now - 300)
     _dir(root, "c1-partial", now)            # newest, but a partial report
-    p = SimpleNamespace(root_home=str(tmp_path), MERGED_DIR=Publisher.MERGED_DIR, report_rank=Publisher.report_rank,
+    p = SimpleNamespace(home=str(tmp_path), root_home=str(tmp_path), MERGED_DIR=Publisher.MERGED_DIR, report_rank=Publisher.report_rank,
                         campaign_ids=())
     got = [x["dir"] for x in Publisher.merged_dirs(p, {"campaign": "c1"}, {"stacks": {}})]
     assert got == ["c1-h30", "c1-partial"]
@@ -55,7 +55,7 @@ def test_a_report_named_after_another_campaign_is_not_claimed_through_a_shared_s
     _on_stack(root, "a-b-preview", "s1", now - 10)    # campaign a-b's, though it also starts with "a-"
     _on_stack(root, "a-b-d84", "s1", now)
     _on_stack(root, "a-partial", "s9", now - 100)     # campaign a's by its name, on no stack of a
-    p = SimpleNamespace(root_home=str(tmp_path), MERGED_DIR=Publisher.MERGED_DIR, report_rank=Publisher.report_rank,
+    p = SimpleNamespace(home=str(tmp_path), root_home=str(tmp_path), MERGED_DIR=Publisher.MERGED_DIR, report_rank=Publisher.report_rank,
                         campaign_ids=("a", "a-b", "q"))
     st = {"stacks": {"s1": {}}}
     got = [x["dir"] for x in Publisher.merged_dirs(p, {"campaign": "a"}, st)]
