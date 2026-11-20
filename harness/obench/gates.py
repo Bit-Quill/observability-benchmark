@@ -13,8 +13,9 @@ import numpy as np
 from . import answers
 from .rundir import read_json, read_requests
 
-# G-16 decides only whether the cold test (TC-SER-03) runs; G-20 leaves queries out of the scored set (D-98)
-NON_BLOCKING = {"G-15", "G-16", "G-20"}
+# G-16 decides only whether the cold test (TC-SER-03) runs; G-20 leaves queries out of the scored set (D-98); G-21
+# reports failed OS-OPT segment merges and never stops a round (D-179)
+NON_BLOCKING = {"G-15", "G-16", "G-20", "G-21"}
 OPEN_LOOP = {"sweep", "under_ingest", "dashboard", "alerts", "isolation", "soak", "saturation_probe", "sweep_ingest",
              "hold", "peak"}
 SERIAL = {"serial", "aa", "first_run", "cold", "window", "scaling"}
@@ -50,7 +51,8 @@ def _hook_gate(gate, ad, name):
     if not docs:
         return None
     sts = [d.get("status", "pass") for d, _ in docs]
-    st = "fail" if any(x == "fail" for x in sts) else ("n/a" if all(x == "skip" for x in sts) else "pass")
+    st = "fail" if any(x == "fail" for x in sts) else ("warn" if any(x == "warn" for x in sts) else (
+        "n/a" if all(x == "skip" for x in sts) else "pass"))
     return g(gate, st, "; ".join(str(d.get("detail", "")) for d, _ in docs if d.get("detail")), [e for _, e in docs])
 
 
@@ -113,6 +115,14 @@ def g03(ad, man, run):
     if not doc.get("targets"):                                   # D-149: a check of nothing is no evidence
         return g("G-03", "fail", "load-check.json checks no target", ev)
     bad = [t for t, c in (doc.get("targets") or {}).items() if c.get("equal") is not True]
+    unread = {t: c["unreadable"] for t, c in (doc.get("targets") or {}).items()
+              if c.get("equal") is not True and c.get("unreadable")}
+    if unread:                    # D-178: a check the target did not answer says so, with what the client got
+        differ = [t for t in bad if t not in unread]
+        txt = "; ".join("row check not readable on %s: HTTP %s: %s" % (
+            t, u.get("http_status") or "none", " ".join(str(u.get("error") or "").split())[:300])
+            for t, u in sorted(unread.items()))
+        return g("G-03", "fail", txt + ("; row check differs: " + ", ".join(differ) if differ else ""), ev)
     return g("G-03", "fail" if bad else "pass", ("row check differs: " + ", ".join(bad)) if bad else "", ev)
 
 
@@ -533,7 +543,8 @@ EVALUATORS = [
     ("G-16", compat_gate("G-16", "g16-cold.json")), ("G-17", g17),
     ("G-19", lambda ad, man, run: _hook_gate("G-19", ad, "compat/g19-text-index.json")),   # D-88, written by textidx
     ("G-20", g20),
-    # D-146: an OS-OPT load whose segment merges failed leaves the index unmerged (written by drivers/ingest.py)
+    # D-146, D-179: the segment merges of an OS-OPT load, reported (warn on failed merges), never blocking (written by
+    # drivers/ingest.py)
     ("G-21", lambda ad, man, run: _hook_gate("G-21", ad, "merge-check.json")
      if man.get("type") in ("ingest", "scaling") else None),
     # an OS-OPT index whose live mapping breaks its schema file's rules (a field of another type, a field no rule

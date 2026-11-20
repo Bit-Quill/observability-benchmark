@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import tempfile
 from collections import Counter
 
@@ -280,15 +281,108 @@ def _ms(ts) -> int | None:
     return norm(re.sub(r"(\.\d{3})\d+", r"\1", str(ts)))
 
 
+HEX = "0123456789abcdef"
+MAX_PREFIX = 3          # D-178: 16, 256, then 4096 partitions at most
+
+
+class RowCheckUnreadable(RuntimeError):
+    """A row check query that OS-OPT did not answer. `info`: the query, its HTTP status and the error text as the
+    client got them (D-178)."""
+
+    def __init__(self, msg, info=None):
+        super().__init__(msg, info)
+        self.info = dict(info or {})
+
+    def __str__(self):
+        return str(self.args[0]) if self.args else ""
+
+
+def refused(r) -> bool:
+    """A query refused for memory (a 429 or a circuit breaker): answered by a smaller one (D-178)."""
+    e = str(getattr(r, "error", "") or "").lower()
+    return getattr(r, "http_status", None) == 429 or "circuit" in e or "native memory allocation rejected" in e
+
+
+def trace_field(signal: str) -> str:
+    return "traceId" if signal == "logs" else "trace_id"
+
+
+def os_trace_partition(index: str, signal: str, prefix: str) -> str:
+    """D-178: the distinct trace ids of one partition, the trace ids whose first len(prefix) hex digits (any case, as
+    the Parquet side reads them) are `prefix`, and the rows they hold."""
+    f = trace_field(signal)
+    return ("source=%s | where %s != '' and lower(substring(%s, 1, %d)) = '%s' | stats count() as c by %s | "
+            "stats count() as n, sum(c) as rows" % (index, f, f, len(prefix), prefix, f))
+
+
+def os_trace_rows(index: str, signal: str) -> str:
+    f = trace_field(signal)
+    return "source=%s | where %s != '' | stats count() as rows" % (index, f)
+
+
+def trace_ids_os(run_query, index: str, signal: str, single: str) -> tuple:
+    """(distinct trace ids, record) of one index. The single query first, as at XS and S; when it is refused for
+    memory (D-178: one query over a tier M index of 1B rows), the trace ids are counted in disjoint partitions by
+    their leading hex digits, each refused partition split again by one more digit (up to MAX_PREFIX), and summed.
+    The partitions cover every non-empty trace id: their rows must add up to the rows with a trace id, else the
+    reading is refused. `run_query(text, tag)` -> result (ok, rows, http_status, error)."""
+    r = run_query(single, "trace_ids")
+    if r.ok:
+        return (int(r.rows[0][0]) if r.rows else 0), {"queries": 1, "partitioned": False}
+    if not refused(r):
+        raise RowCheckUnreadable("row check on %s (trace_ids): %s" % (index, r.error),
+                                 {"query": single, "http_status": r.http_status, "error": r.error})
+    rec = {"partitioned": True, "queries": 1, "single_refused": {"http_status": r.http_status,
+                                                                    "error": str(r.error)[:300]},
+           "partitions": {}, "split": []}
+    todo, n, rows = list(HEX), 0, 0
+    while todo:
+        p = todo.pop(0)
+        q = os_trace_partition(index, signal, p)
+        t0 = time.monotonic()
+        x = run_query(q, "trace_ids-%s" % p)
+        rec["queries"] += 1
+        if x.ok:
+            v = dict(zip(x.columns, x.rows[0])) if x.rows else {"n": 0, "rows": 0}
+            rec["partitions"][p] = {"n": int(v.get("n") or 0), "rows": int(v.get("rows") or 0),
+                                    "s": round(time.monotonic() - t0, 2)}
+            n += rec["partitions"][p]["n"]
+            rows += rec["partitions"][p]["rows"]
+            continue
+        if refused(x) and len(p) < MAX_PREFIX:
+            rec["split"].append(p)
+            todo = [p + h for h in HEX] + todo
+            continue
+        raise RowCheckUnreadable("row check on %s (trace_ids, partition %s): %s" % (index, p, x.error),
+                                 {"query": q, "http_status": x.http_status, "error": x.error})
+    cq = os_trace_rows(index, signal)
+    c = run_query(cq, "trace_rows")
+    rec["queries"] += 1
+    if not c.ok:
+        raise RowCheckUnreadable("row check on %s (trace_rows): %s" % (index, c.error),
+                                 {"query": cq, "http_status": c.http_status, "error": c.error})
+    total = int(c.rows[0][0]) if c.rows else 0
+    rec.update(rows_with_trace=total, rows_in_partitions=rows)
+    if rows != total:
+        raise RowCheckUnreadable("row check on %s (trace_ids): the partitions hold %d rows, the index %d rows with a "
+                                 "trace id (a trace id outside the hex digits)" % (index, rows, total),
+                                 {"query": cq, "http_status": c.http_status, "error": None})
+    return n, rec
+
+
 def read_os(env: dict, index: str, signal: str) -> dict:
     from .backends.ppl import PplBackend
     be = PplBackend(env)
     q = os_ppl(index, signal)
 
+    def query(text, tag):
+        return be.execute(text, timeout_s=1800, query_id="rowcheck-%s-%s" % (index, tag))
+
     def run(text, tag):
-        r = be.execute(text, timeout_s=1800, query_id="rowcheck-%s-%s" % (index, tag))
+        r = query(text, tag)
         if not r.ok:
-            raise RuntimeError("row check on %s (%s): %s" % (index, tag, r.error))
+            raise RowCheckUnreadable("row check on %s (%s): %s" % (index, tag, r.error),
+                                     {"query": text, "http_status": r.http_status, "error": r.error})
         return r
     r = run(q["groups"], "groups")
     ci = {c: r.columns.index(c) for c in list(q["group_cols"]) + ["n"]}
@@ -305,9 +399,11 @@ def read_os(env: dict, index: str, signal: str) -> dict:
         tot["duration_mod_p"] = int(v.get("duration_mod_p") or 0)
     else:
         tot["access_lines"] = int(v.get("access_lines") or 0)
-    d = run(q["trace_ids"], "trace_ids")
-    tot["trace_ids"] = int(d.rows[0][0]) if d.rows else 0
-    return {"groups": dict(sorted(groups.items())), "index": index, "totals": tot}
+    tot["trace_ids"], trec = trace_ids_os(query, index, signal, q["trace_ids"])
+    out = {"groups": dict(sorted(groups.items())), "index": index, "totals": tot}
+    if trec.get("partitioned"):
+        out["trace_ids_read"] = trec          # D-178: how the count was read (not compared)
+    return out
 
 
 # ------------------------------------------------------------------ comparison

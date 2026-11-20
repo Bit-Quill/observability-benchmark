@@ -28,7 +28,7 @@ from html import escape
 
 from . import categories as CATS
 from . import envinfo, panel
-from .. import loaderrors
+from .. import loaderrors, mergefail
 from .html import CSS as BASE_CSS
 
 FILE = "concise.html"
@@ -239,6 +239,38 @@ def test_result(tid: str, doc: dict, qs: list) -> str:
     return ""
 
 
+def _mf(doc) -> dict:
+    """D-179: {round: record} of the rounds whose OS-OPT indexes had failed segment merges (campaign-report.json)."""
+    return (doc.get("tests") or {}).get("merge_failures") or {}
+
+
+def mf_mark(doc, rounds=None) -> str:
+    """D-179: the "[merges failed: OS-OPT round 1]" link to this page's explanation, for the given rounds (default:
+    every round with failed merges); "" when none."""
+    mf = _mf(doc)
+    rs = [r for r in (mergefail.marked_rounds(mf) if rounds is None else mf) if rounds is None or
+          int(r) in {int(x) for x in rounds}]
+    return mergefail.mark_html(rs, wrap="<b>%s</b>")
+
+
+def merge_failures_html(doc: dict) -> str:
+    """D-179: the failed OS-OPT segment merges of each round, per index, and what they mean; "" when none."""
+    mf = _mf(doc)
+    if not mf:
+        return ""
+    from .html import table
+    rws = [[escape(c) for c in row] for r in sorted(mf, key=int) for row in mergefail.rows(r, mf[r])]
+    return ('<h3 id="%s">%s</h3><div class="warn">%s</div><p class="mut sm">G-21 reads the merge and segment stats of '
+            'every loaded OS-OPT index and never stops a round (D-179). Nothing waits for OS-OPT merges before a '
+            'query unit; the last column says whether they had finished before the round\'s first OS-OPT query unit. '
+            'The OS-OPT latency, throughput and storage '
+            'figures of these rounds carry the marker <b>[merges failed]</b>; the <a href="%s#%s">full report</a> '
+            'has the same table in its ingest section.</p>%s' % (
+                mergefail.ANCHOR, escape(mergefail.TITLE), "".join("<p>%s</p>" % escape(mergefail.explanation(r, mf[r]))
+                                                                    for r in sorted(mf, key=int)),
+                FULL, mergefail.ANCHOR, table(mergefail.HEAD, rws)))
+
+
 def test_rows(doc: dict, wa: dict, qs: list) -> list:
     tests = (doc.get("tests") or {}).get("tests_ran") or []
     units, rounds = _units(doc), _round_numbers(doc)
@@ -257,8 +289,12 @@ def test_rows(doc: dict, wa: dict, qs: list) -> list:
                     NAME.get(u.get("system"), u.get("system")), u.get("status"),
                     (" (%s)" % ", ".join(u["gates_failed"])) if u.get("gates_failed") else "") for u in ur)))
         p = purpose.get(tid) or {}
+        mfr = [r for r in rounds if str(r) in _mf(doc) and any(
+            u.get("test") == tid and u.get("round") == r and u.get("system") == "os" for u in units)] \
+            if _mf(doc) and mergefail.marks_test(tid) else []
         out.append({"id": tid, "title": (titles.get(tid) or {}).get("title") or tid, "what": p.get("what") or "",
-                    "pass": p.get("pass") or "", "result": test_result(tid, doc, qs), "marks": marks})
+                    "pass": p.get("pass") or "", "result": test_result(tid, doc, qs), "marks": marks,
+                    **({"mf": mf_mark(doc, mfr)} if mfr else {})})
     return out
 
 
@@ -266,7 +302,7 @@ def failed_html(units: list) -> str:
     """D-173: the executions the client recorded as failed, per invalid or failed unit; empty when there are none."""
     fu = [u for u in units if u.get("failed_executions")]
     if not fu:
-        return failed_loads_html(units)
+        return failed_loads_html(units) + row_checks_html(units)
     from .campaign_tests import FX_HEAD, NAME as TNAME, fx_anchor, fx_rows
     from .html import table
     out = ['<h3 id="failed-executions">Failed executions</h3><p class="mut sm">What the client recorded for each '
@@ -281,7 +317,28 @@ def failed_html(units: list) -> str:
                       escape(", ".join(u.get("gates_failed") or []) or "-"), fx["failed_total"],
                       "" if fx["failed_total"] == 1 else "s", " (first %d listed)" % len(fx["failed"]) if more > 0
                       else "", table(FX_HEAD, fx_rows(fx))))
-    return "".join(out) + failed_loads_html(units)
+    return "".join(out) + failed_loads_html(units) + row_checks_html(units)
+
+
+def row_checks_html(units: list) -> str:
+    """D-178: the row check (G-03) queries the target did not answer, per failed or invalid load unit; empty when there
+    are none."""
+    fu = [u for u in units if u.get("row_checks_unread")]
+    if not fu:
+        return ""
+    from .. import failedexec
+    from .campaign_tests import NAME as TNAME, fx_anchor, rc_rows
+    from .html import table
+    out = ['<h3 id="row-checks-unread">Row checks not answered</h3><p class="mut sm">Each row check (G-03) query the '
+           'target did not answer, as the client got it; the <a href="%s#row-checks-unread">full report</a> has the '
+           'same rows next to the gates.</p>' % FULL]
+    for u in sorted(fu, key=lambda x: (x.get("round") or 0, x.get("test") or "", x.get("system") or "")):
+        out.append('<p><b>Round %s, <a href="%s#rc-%s">%s</a>, %s</b>: %s, gates failed %s</p>%s' % (
+            u.get("round"), FULL, escape(fx_anchor(u)), escape(str(u.get("test"))),
+            TNAME.get(u.get("system"), u.get("system")), escape(str(u.get("status"))),
+            escape(", ".join(u.get("gates_failed") or []) or "-"), table(failedexec.ROWCHECK_HEAD,
+                                                                         rc_rows(u["row_checks_unread"]))))
+    return "".join(out)
 
 
 def failed_loads_html(units: list) -> str:
@@ -476,8 +533,8 @@ def kpis(doc: dict, qs: list, units: list) -> str:
     lead = "CH" if (g or 1) >= 1 else "OS-OPT"
     tiles = [
         ('<div class="k big"><div class="v">%s</div><div class="l">%s has the lower hot latency: OS-OPT latency / CH '
-         'latency, geometric mean over the %d queries every round scored</div></div>' % (
-             _x(g if (g or 1) >= 1 else (1 / g if g else None)), lead, o.get("n") or len(sc))),
+         'latency, geometric mean over the %d queries every round scored%s</div></div>' % (
+             _x(g if (g or 1) >= 1 else (1 / g if g else None)), lead, o.get("n") or len(sc), mf_mark(doc))),
         ('<div class="k"><div class="v">%d / %d</div><div class="l">queries lower on CH in every round%s</div></div>' % (
             ch_all, len(sc), ("; %d lower on OS-OPT" % os_all) if os_all else "")),
         ('<div class="k"><div class="v">%s</div><div class="l">per round (%d rounds, one fresh stack each)</div></div>' % (
@@ -499,6 +556,7 @@ def tests_html(rows: list, full_ids: set) -> str:
             "<code>%s</code>" % tid)
         res = escape(t["result"]) if t["result"] else ('<span class="mut">passes when %s</span>' % escape(t["pass"])
                                                        if t["pass"] else "")
+        res += t.get("mf") or ""           # D-179: the failed merges marker of the test's OS-OPT figures
         body.append('<tr><td>%s</td><td>%s<div class="mut sm">%s</div></td><td class="c">%s</td><td title="%s">%s</td></tr>' % (
             link, escape(t["title"]), escape(t["what"]), " ".join(mk[m] % escape(tip) for m, tip in t["marks"]),
             escape(("Passes when " + t["pass"]) if t["pass"] and t["result"] else ""), res))
@@ -566,7 +624,9 @@ def latency_html(doc: dict, qs: list) -> str:
                             qid, "" if q["status"] == "scored" else ' class="dim"', qid, qid, escape(q["title"]),
                             _badge(q), (('<div class="why">%s</div>' % escape(q["why"])) if q["why"] else "") + _notes(q),
                             _ms(q["os"]), _ms(q["ch"]), _x(q["ratio"]), ax.dots(q)))
-    return ('<p class="mut sm">Hot median latency of each query, the geometric mean over the rounds. <span class="dot os">'
+    return (('<p class="mut sm">%s The OS-OPT figures of these rounds were measured on indexes whose segment merges '
+             'failed.</p>' % mf_mark(doc).strip() if mf_mark(doc) else "")
+            + '<p class="mut sm">Hot median latency of each query, the geometric mean over the rounds. <span class="dot os">'
             '</span>OS-OPT <span class="dot ch"></span>CH, log scale; the grey line is the gap. Ratio: OS-OPT / CH, so '
             'above 1 means CH is faster. Greyed queries are not in the headline figure, with the reason under the '
             'title. Click a query for its texts and per-round numbers.</p>'
@@ -705,7 +765,7 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
     n = len(doc.get("runs") or [])
     secs = [("summary", "Test summary", kpis(doc, qs, units) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
              '</div><div>%s</div></div><h3>Tests run</h3>%s' % (systems_html(doc), dataset_html(doc), tests_html(trows, full_ids))
-             + failed_html(units) + load_errors_html(doc)),
+             + failed_html(units) + load_errors_html(doc) + merge_failures_html(doc)),
             ("latency", "Latency per query", latency_html(doc, qs)),
             ("tables", "Appendix 1. Table definitions",
              tables_html(root, [r.get("path") for r in doc.get("runs") or [] if isinstance(r, dict)])),

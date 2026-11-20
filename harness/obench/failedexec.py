@@ -207,3 +207,25 @@ def load_failures(ad: str) -> dict | None:
     for x in out:
         x.pop("_t", None)
     return {"failed_total": len(out), "failed": out[:CAP]}
+
+
+# ------------------------------------------------------------------ row checks not answered (D-178)
+ROWCHECK_HEAD = ["target", "HTTP", "error as the client got it", "query"]
+
+
+def row_check_failures(ad: str) -> dict | None:
+    """{failed: [{target, http_status, error, query}]} of a load unit attempt: each row check (G-03) query the target
+    did not answer, from its load-check.json (what the client sent and got). None when every check was read."""
+    try:
+        with open(os.path.join(ad, "load-check.json"), encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return None
+    out = []
+    for t, c in sorted((doc.get("targets") or {}).items()):
+        u = c.get("unreadable") if isinstance(c, dict) else None
+        if u:
+            out.append({k: v for k, v in {"target": t, "http_status": u.get("http_status"),
+                                          "error": _clean(u.get("error")), "query": u.get("query")}.items()
+                        if v is not None})
+    return {"failed": out} if out else None

@@ -37,11 +37,15 @@ def test_g21_passes_on_complete_stats_and_records_the_shards():
     (_Stats(shards={"total": 6, "successful": 5, "failed": 0}), "incomplete shard response"),
     (_Stats(shards=False), "_shards missing"),
     (_Stats(counter=False), "unreferenced_file_cleanups_performed missing"),
-    (_Stats(failed=3), "3 of 18 merges failed"),
 ])
 def test_g21_fails_without_complete_evidence(stats, why):
     r = merge_check({}, ["logs"], http=stats)
     assert r["status"] == "fail" and why in r["detail"], r["detail"]
+
+
+def test_g21_warns_on_failed_merges_with_complete_evidence():
+    r = merge_check({}, ["logs"], http=_Stats(failed=3))          # D-179: reported, not a failed reading
+    assert r["status"] == "warn" and "3 of 18 merges failed" in r["detail"], r["detail"]
 
 
 def test_g21_fails_when_no_index_is_checked():

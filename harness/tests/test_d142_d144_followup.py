@@ -450,12 +450,12 @@ class _Stats:
         return self.code, {"_shards": {"total": 6, "successful": 6, "failed": 0}, "indices": {idx: {"primaries": pri}}}
 
 
-def test_merge_gate_fails_on_any_failed_merge_and_on_unreadable_stats():
+def test_merge_gate_reports_any_failed_merge_and_fails_on_unreadable_stats():
     from obench.loaders.os_bulk import merge_check
     ok = merge_check({}, ["l", "s"], http=_Stats({}))
     assert ok["status"] == "pass" and ok["indices"]["l"]["failed_merge_cleanups"] == 0
-    bad = merge_check({}, ["l", "s"], http=_Stats({"l": 4228}))
-    assert bad["status"] == "fail" and "l: 4228 of 12 merges failed" in bad["detail"] and "s:" not in bad["detail"]
+    bad = merge_check({}, ["l", "s"], http=_Stats({"l": 4228}))          # D-179: a warning, never blocking
+    assert bad["status"] == "warn" and "l: 4228 of 12 merges failed" in bad["detail"] and "s:" not in bad["detail"]
     assert merge_check({}, ["l"], http=_Stats({}, code=403))["status"] == "fail"
     from obench.drivers.ingest import merge_record
 
@@ -464,16 +464,18 @@ def test_merge_gate_fails_on_any_failed_merge_and_on_unreadable_stats():
     assert merge_record({}, ["l"], check=boom)["status"] == "fail"
 
 
-def test_merge_gate_is_blocking_on_load_units_and_halts_the_round(tmp_path):
+def test_merge_gate_on_load_units_reports_and_never_halts_the_round(tmp_path):
+    """D-179 (was D-146's blocking rule): G-21 is evaluated on load units only, is not blocking, and does not halt."""
     from types import SimpleNamespace
     from obench import conductor, gates
     from obench.rundir import write_json
-    write_json(str(tmp_path / "merge-check.json"), {"gate": "G-21", "status": "fail", "detail": "x: 1 of 2"})
-    r = {x["gate"]: x for x in gates.evaluate(str(tmp_path), {"type": "ingest"})}["G-21"]
-    assert r["status"] == "fail" and r["blocking"] and r["title"] == "Segment merges (OS-OPT)"
+    write_json(str(tmp_path / "merge-check.json"), {"gate": "G-21", "status": "warn", "detail": "x: 1 of 2"})
+    gl = gates.evaluate(str(tmp_path), {"type": "ingest"})
+    r = {x["gate"]: x for x in gl}["G-21"]
+    assert r["status"] == "warn" and not r["blocking"] and r["title"] == "Segment merges (OS-OPT)"
+    assert "G-21" not in gates.blocking_failures(gl)
     assert "G-21" not in {x["gate"] for x in gates.evaluate(str(tmp_path), {"type": "serial"})}
     c = conductor.Conductor.__new__(conductor.Conductor)
     c.plan = SimpleNamespace(halt_failed_units=99)
     step = SimpleNamespace(test=SimpleNamespace(type="ingest", id="TC-ING-01"))
-    st, why = c._halt_reason(step, [{"status": "invalid", "gates_failed": ["G-21"]}], {"failed_units": 1})
-    assert st == "blocked_answers" and "G-21" in why
+    assert c._halt_reason(step, [{"status": "done", "gates_failed": []}], {"failed_units": 0}) is None
