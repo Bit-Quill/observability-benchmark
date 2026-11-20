@@ -1,0 +1,100 @@
+{
+ "attribute_type_errors": {},
+ "cardinality": {
+  "max_logs_one_pod_15m": 122724,
+  "pods_distinct_total": 10142,
+  "pods_over_1000_logs_in_a_15m_window": 152857,
+  "pods_per_15m": {
+   "max": 571,
+   "median": 558,
+   "min": 54
+  }
+ },
+ "cluster_region": {
+  "ap-southeast-2": 76611718,
+  "eu-west-1": 246275633,
+  "us-east-1": 272228025,
+  "us-east-2": 182798958,
+  "us-west-2": 223832923
+ },
+ "dataset_rows": {
+  "logs": 1001747257,
+  "logs_standalone_target": 72052826,
+  "spans": 999936151,
+  "trace_instances": 153954462,
+  "unsampled_trace_instances": 290123772
+ },
+ "format_share": {
+  "access": 0.3485,
+  "json-LOG_LEVEL": 0.0448,
+  "json-level": 0.1924,
+  "plain": 0.4144
+ },
+ "formats": {
+  "access": 349067487,
+  "json-LOG_LEVEL": 44894556,
+  "json-level": 192699722,
+  "plain": 415085492
+ },
+ "http_status": {
+  "": 652679770,
+  "0": 1379406,
+  "200": 295252029,
+  "201": 3493841,
+  "204": 2793130,
+  "301": 1048910,
+  "302": 4192451,
+  "304": 6981756,
+  "308": 7091727,
+  "400": 4187706,
+  "401": 2093806,
+  "403": 1395988,
+  "404": 8725996,
+  "408": 698424,
+  "429": 1045757,
+  "500": 5533209,
+  "502": 1049872,
+  "503": 1405738,
+  "504": 697741
+ },
+ "invariants": {
+  "I1_bad": 0,
+  "I2_bad": 0,
+  "I3_bad": 0,
+  "I4_bad": 0,
+  "I5_bad": 0,
+  "ms_bad": 0
+ },
+ "k8s_namespace_name": {
+  "shop-catalog": 195748852,
+  "shop-edge": 440385046,
+  "shop-fulfillment": 24284621,
+  "shop-loadgen": 176703335,
+  "shop-messaging": 7488523,
+  "shop-orders": 97552717,
+  "shop-payments": 49204899,
+  "shop-platform": 10379264
+ },
+ "logtype": {
+  "access": 349067487,
+  "app": 624402308,
+  "audit": 15612914,
+  "system": 12664548
+ },
+ "ok": true,
+ "pattern_mismatch": {},
+ "problems": [],
+ "severity_text": {
+  "": 309926657,
+  "DEBUG": 1814108,
+  "ERROR": 1216899,
+  "INFO": 466365103,
+  "Information": 71184821,
+  "error": 3627029,
+  "info": 147606868,
+  "warn": 5772
+ },
+ "trace_pool_mismatch": [],
+ "wall_s": 608.9,
+ "workers": 64
+}

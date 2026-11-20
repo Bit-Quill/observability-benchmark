@@ -4,26 +4,29 @@
 # command: builder.py up, the tracked tree to the host, boot.sh, regen.sh (SEED=repo), the logs back, builder.py down.
 #   tools/regen/build-datasets.sh --bucket BUCKET [--tiers "XS S"] [--name NAME] [--profile P] [--region R]
 #       [--az-id ID] [--subnet SUBNET] [--type TYPE] [--root-gb GB] [--workers N] [--ssh-from CIDR] [--ttl ISO]
-#       [--state DIR] [--keep] [--no-prebuilt]
+#       [--state DIR] [--keep] [--no-prebuilt] [--first-build TIERS] [--legacy-v3]
 # The bucket must exist. --tiers is a subset of "XS S M" (default "XS S"); with M the builder defaults to an
 # r8g.48xlarge with 800 GB, otherwise an r8g.8xlarge with 150 GB (tier S has 100M rows per signal, D-123, and
 # `obgen check` runs one worker per 20 GiB), and M's pre-built OS-OPT bulk bodies are built too unless --no-prebuilt.
-# Tiers XS and S go to datasets/v5/<tier>/42/ from seed v4, tier M to datasets/v3/M/42/ from seed v3 (D-123, D-164;
-# regen.sh refuses to upload a manifest other than the pinned one). --ssh-from defaults to this host's public address
+# Every tier goes to datasets/v5/<tier>/42/ from seed v4 (D-164, D-167; regen.sh refuses to upload a manifest other
+# than the pinned one). --legacy-v3 builds the v3 tiers M and S instead (seed v3, datasets/v3/<tier>/42/, compared with
+# samples/M.manifest.json and samples/S.manifest.json). --ssh-from defaults to this host's public address
 # (OBENCH_PROBE_IP, else https://checkip.amazonaws.com) as /32; the builder is reached on its public address, or
 # through OBENCH_SSH_PROXY (an ssh ProxyCommand) when set. --subnet defaults to the default subnet of --az-id
 # (default usw2-az2, as for `up`; another region needs its own AZ ID).
 # The builder is removed and verified gone on every exit unless --keep is given. Logs: STATE/logs/. Ends with
-# DATASETS=ok when every built tier's manifest equals the repository's (samples/v5/<tier>.manifest.json for XS and
-# S, samples/M.manifest.json for M), the hash the campaign specs pin. A tier with no committed reference yet (the first
-# build of a version) has its manifest, pools and check copied to samples/v5/ for commit, and the run ends with
-# DATASETS=new: commit them and paste the printed pins into the campaign specs (STATE/logs/spec-pins.yaml).
+# DATASETS=ok when every built tier's manifest equals the repository's (samples/v5/<tier>.manifest.json; with
+# --legacy-v3 samples/<tier>.manifest.json), the hash the campaign specs pin. A tier with no committed reference yet
+# (the first build of a version) is built only when --first-build names it (regen.sh FIRST_BUILD; it is generated
+# with the numpy and pyarrow pair of samples/v5/XS and S); its manifest, pools and check are then copied to
+# samples/v5/ for commit, and the run ends with DATASETS=new: commit them and paste the printed pins into the campaign
+# specs (STATE/logs/spec-pins.yaml).
 # Needs: aws CLI v2, python3 (3.9+), ssh, scp, curl, git. Python packages go into a venv in the state directory.
 set -euo pipefail
 for a in "$@"; do case $a in -h|--help) awk 'NR > 2 && /^#/ { sub(/^# ?/, ""); print; next } NR > 2 { exit }' "$0"; exit 0;; esac; done
 cd "$(dirname "$0")/../.."
 BUCKET=""; TIERS="XS S"; NAME=datasets; PROFILE=""; REGION=us-west-2; AZ_ID=usw2-az2; SUBNET=""; TYPE=""; ROOT_GB=""
-WORKERS=""; SSH_FROM=""; TTL=""; STATE=""; KEEP=0; PREBUILT=""
+WORKERS=""; SSH_FROM=""; TTL=""; STATE=""; KEEP=0; PREBUILT=""; FIRST=""; LEGACY=0
 while [ $# -gt 0 ]; do
   case $1 in
     --bucket) BUCKET=$2; shift 2;; --tiers) TIERS=$2; shift 2;; --name) NAME=$2; shift 2;;
@@ -32,11 +35,24 @@ while [ $# -gt 0 ]; do
     --type) TYPE=$2; shift 2;; --root-gb) ROOT_GB=$2; shift 2;; --workers) WORKERS=$2; shift 2;;
     --ssh-from) SSH_FROM=$2; shift 2;; --ttl) TTL=$2; shift 2;; --state) STATE=$2; shift 2;; --keep) KEEP=1; shift;;
     --no-prebuilt) PREBUILT="PREBUILT=0"; shift;;
+    --first-build) FIRST=$2; shift 2;; --legacy-v3) LEGACY=1; shift;;
     *) echo "unknown $1" >&2; exit 2;;
   esac
 done
 [ -n "$BUCKET" ] || { echo "--bucket is required" >&2; exit 2; }
 for t in $TIERS; do case $t in XS|S|M) ;; *) echo "--tiers: unknown tier $t (XS, S, M)" >&2; exit 2;; esac; done
+refpath() { if [ $LEGACY = 1 ]; then echo samples/$1.manifest.json; else echo samples/v5/$1.manifest.json; fi; }
+for t in $FIRST; do
+  case " $TIERS " in *" $t "*) ;; *) echo "--first-build: $t is not in --tiers" >&2; exit 2;; esac
+  [ ! -f "$(refpath "$t")" ] || { echo "--first-build: $t already has $(refpath "$t")" >&2; exit 2; }
+done
+for t in $TIERS; do
+  [ $LEGACY = 0 ] || case $t in M|S) ;; *) echo "--legacy-v3: tier $t has no v3 build (M, S)" >&2; exit 2;; esac
+  [ $LEGACY = 1 ] || [ -f "$(refpath "$t")" ] || case " $FIRST " in *" $t "*) ;; *)
+    echo "tier $t has no $(refpath "$t"): a first build needs --first-build $t" >&2; exit 2;; esac
+done
+[ $LEGACY = 0 ] || [ -z "$FIRST" ] || { echo "--legacy-v3 takes no --first-build" >&2; exit 2; }
+PFX=datasets/v5; [ $LEGACY = 1 ] && PFX=datasets/v3
 case " $TIERS " in
   *" M "*) TYPE=${TYPE:-r8g.48xlarge}; ROOT_GB=${ROOT_GB:-800};;
   *) TYPE=${TYPE:-r8g.8xlarge}; ROOT_GB=${ROOT_GB:-150};;
@@ -110,12 +126,12 @@ log "boot.sh"
 "${SSH[@]}" 'bash ~/obench/tools/regen/boot.sh' < /dev/null > "$STATE/logs/boot.log" 2>&1 || true
 grep -q '^BOOT_EXIT=0' "$STATE/logs/boot.log" || { tail -20 "$STATE/logs/boot.log" >&2; echo "boot.sh failed" >&2; exit 1; }
 
-log "regen.sh (SEED=repo TIERS=\"$TIERS\"); progress in ~/regen/regen.log on the builder"
+log "regen.sh (SEED=repo TIERS=\"$TIERS\" FIRST_BUILD=\"$FIRST\" LEGACY_V3=$LEGACY); progress in ~/regen/regen.log on the builder"
 # shellcheck disable=SC2016  # $(nproc) is expanded on the builder
 W=${WORKERS:-'$(nproc)'}
 # only nohup is backgrounded, with every stream redirected, so this ssh returns at once
 "${SSH[@]}" "rm -f ~/regen/regen.done; cd ~/obench || exit 1
-  SEED=repo TIERS='$TIERS' $PREBUILT nohup bash tools/regen/regen.sh '$BUCKET' - $W > /dev/null 2>&1 < /dev/null &" < /dev/null
+  SEED=repo TIERS='$TIERS' FIRST_BUILD='$FIRST' LEGACY_V3=$LEGACY $PREBUILT nohup bash tools/regen/regen.sh '$BUCKET' - $W > /dev/null 2>&1 < /dev/null &" < /dev/null
 done_line=""; lost=0; last=""
 while [ -z "$done_line" ]; do
   sleep 30
@@ -138,13 +154,13 @@ done
 # the built manifests against the repository's, which the campaign specs pin
 rc=0; new=""
 for t in $TIERS; do
-  ref=samples/v5/$t.manifest.json; [ "$t" = M ] && ref=samples/M.manifest.json   # D-123, D-164
+  ref=$(refpath "$t")                                     # D-164, D-167
   got=$($PY -c 'import json,sys; print(json.load(open(sys.argv[1]))["datasets"][sys.argv[2]]["manifest_sha256"])' \
     "$STATE/logs/regen-summary.json" "$t")
-  if [ ! -f "$ref" ]; then          # first build of this tier: record its reference files for commit
+  if [ ! -f "$ref" ]; then          # first build of this tier (--first-build): record its reference files for commit
     mkdir -p samples/v5
     for f in manifest pools check; do
-      "${AWS[@]}" s3 cp --only-show-errors "s3://$BUCKET/datasets/v5/$t/42/$f.json" "samples/v5/$t.$f.json"
+      "${AWS[@]}" s3 cp --only-show-errors "s3://$BUCKET/$PFX/$t/42/$f.json" "samples/v5/$t.$f.json"
     done
     log "$t manifest $got recorded as $ref (new: commit samples/v5/$t.*.json)"; new="$new $t"
     continue

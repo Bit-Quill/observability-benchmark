@@ -29,7 +29,7 @@ flowchart LR
 | Host | 1 x `r7g.4xlarge` arm64, Ubuntu 24.04 |
 | Changes to upstream | collector memory limit 4 GiB and load generator 6 GiB (upstream 400 MB / 1500 MB) so the capture is not throttled; the collector overlay adds `file` exporters (OTLP JSON) for traces, logs and metrics (metrics unused) |
 | Load | the demo's Locust load generator, headless, HTTP:browser user weight 9:1; captures at 50 and 200 users, 10 min each (`infra/pilot/demo-capture.sh`) |
-| Seed used | the 200-user capture (`u200`), scrubbed (section 3.5). Seed v4 (`generator/seed/v4/u200/`, a new capture of the same demo and load, D-164) feeds tiers XS and S; it adds `seed_types.json`, the OpenTelemetry type of every attribute key. Seed v3 (`generator/seed/v3/u200/`, also `s3://<bucket>/seed/v3/u200/`) feeds tier M and the earlier datasets. The SHA-256s of the seed files are in every manifest (`seed_sha256`) |
+| Seed used | the 200-user capture (`u200`), scrubbed (section 3.5). Seed v4 (`generator/seed/v4/u200/`, a new capture of the same demo and load, D-164) feeds tiers XS, S and M (D-167); it adds `seed_types.json`, the OpenTelemetry type of every attribute key. Seed v3 (`generator/seed/v3/u200/`, also `s3://<bucket>/seed/v3/u200/`) feeds the earlier (v3, v4) datasets. The SHA-256s of the seed files are in every manifest (`seed_sha256`) |
 
 What the captures contain:
 
@@ -279,7 +279,8 @@ every other key is low (section 3.1), and span events (low).
 | XS, S (v4) | 10,009,439 / 100,186,468 | 9,981,445 / 99,977,427 | 7 d | as above | 1M | 1.17 / 12.2 GB | built from seed v3 (D-123, D-128), used before D-164; `samples/v4/`, data in `s3://<bucket>/datasets/v4/<tier>/42/` |
 | XS (v3) | 99,911 | 97,223 | 7 d | 4 / 8 / 5k | 100k | 12.5 MB, 2 files | built (v0.3.0), used before D-123; `samples/xs/{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/XS/42/`; the G-15 sample keeps this definition (`--tier XS-sortbug-repro`) |
 | S (v3) | 10,009,439 | 9,981,445 | 7 d | 8 / 24 / 200k | 1M | 1.17 GB, 21 files | built (v0.3.0), used before D-123; `samples/S.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/S/42/` |
-| **M** | **1,001,805,104** | **1,000,042,527** | 7 d | 32 / 96 / 5M | 10M | 126.6 GB, 202 files | built (v0.3.0); `samples/M.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/M/42/` |
+| **M** | **1,001,747,257** | **999,936,151** | 7 d | 32 / 96 / 5M | 10M | 125.7 GB, 201 files | built from seed v4 (D-167); `samples/v5/M.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v5/M/42/`, typed OS-OPT pre-built bodies in `os-bulk/` |
+| M (v3) | 1,001,805,104 | 1,000,042,527 | 7 d | 32 / 96 / 5M | 10M | 126.6 GB, 202 files | built (v0.3.0) from seed v3, used before D-167 (the finished M campaigns keep it); `samples/M.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/M/42/` |
 | L | 10B | 5B | 7 d | proposed: 32 / 200 / 20M | 10M | ~0.8 TB | optional scale step |
 
 All tiers share the window end `2026-01-08T00:00:00Z`. Row counts differ slightly from the targets because traces are
@@ -317,8 +318,9 @@ s3://<bucket>/
   capture/v3/capture-<capture-id>.tar.zst   scrubbed capture (section 3.5)
   seed/v3/<capture-id>/  seed tables (the same files as generator/seed/v3/<capture-id>/)
   samples/v3/XS-sortbug-repro/   the G-15 sample (tier XS from the 50-user seed)
-  datasets/v3/<tier>/<seed>/{logs,spans}/part-000000.parquet ...
-  datasets/v3/<tier>/<seed>/{manifest.json, pools.json, check.json, gen-report.json, _VERIFIED, _READY}
+  datasets/<version>/<tier>/<seed>/{logs,spans}/part-000000.parquet ...   version v5 (seed v4); v3, v4 (seed v3)
+  datasets/<version>/<tier>/<seed>/{manifest.json, pools.json, check.json, gen-report.json, _VERIFIED, _READY}
+  datasets/v5/M/42/os-bulk/  tier M's pre-built OS-OPT bulk bodies (manifest.json, _VERIFIED)
 ```
 
 The generator version is in `manifest.json`. `_VERIFIED` is written after an upload check (every file present with
@@ -327,8 +329,9 @@ manifest hash. Consumers wait for `_READY` and compare the manifest hash before 
 not part of the dataset identity.
 
 The bucket is private, SSE-S3 or SSE-KMS, versioning on, tagged `Project=obench`. The generator and seed manifests make
-the dataset reproducible without the bucket: `obgen generate --seed-dir generator/seed/v3/u200 --tier M --seed 42`
-rebuilds identical files (section 10).
+the dataset reproducible without the bucket: `obgen generate --seed-dir generator/seed/v4/u200 --tier M --seed 42`
+rebuilds identical files with numpy 2.1.3 and pyarrow 18.1.0, and `--seed-dir generator/seed/v3/u200` with numpy
+2.5.4 and pyarrow 26.0.1 the v3 files (section 10).
 
 ## 9. Time and cost to generate
 
@@ -348,32 +351,41 @@ v3 tiers XS (100k) and S (10M); the D-123 tiers XS (10M) and S (100M) are about 
 rows, S takes about 3 minutes to generate and 5 to check on this host, and XS and S together about 20 to 30 minutes on
 the `r8g.8xlarge` that `tools/regen/build-datasets.sh` starts for them (estimates until the first build). Tier L (15B rows) is estimated at 2-4 h on the same host.
 
+Tier M v5 (D-167) on the `r8g.48xlarge` that `build-datasets.sh` starts for M (192 vCPU, 1.5 TiB, 192 generator
+workers): `obgen generate` 3 min 21 s, `obgen check` 10 min 9 s, upload and verify 10 min 34 s, the pre-built OS-OPT
+bodies (201 files, 145.5 GB) 12 min 2 s; about 40 minutes from start to the recorded reference, about 70 minutes of
+builder time with the re-qualification scans. On the same host the v3 builds regenerate byte for byte from seed v3:
+tier M in 2 min 37 s, the v3 tier S in 19 s.
+
 ## 10. Regenerating in a fresh account
 
-The scrubbed seed tables are committed, with `SHA256SUMS`: `generator/seed/v4/u200/` for tiers XS and S (D-164),
-`generator/seed/v3/u200/` for tier M, `generator/seed/v3/u50/` for the G-15 sample. No bucket of ours is needed:
+The scrubbed seed tables are committed, with `SHA256SUMS`: `generator/seed/v4/u200/` for tiers XS, S and M (D-164,
+D-167), `generator/seed/v3/u200/` for the v3 datasets, `generator/seed/v3/u50/` for the G-15 sample. No bucket of ours is needed:
 
 ```bash
 # from a checkout, on any host with Python 3.10+ (tier M needs about 140 GB of disk and a 64+ vCPU host); the
 # library versions are the ones the reference manifest records (`numpy`, `pyarrow`): 2.1.3 and 18.1.0 for the v5
-# tiers, 2.5.4 and 26.0.1 for tier M and the v3/v4 datasets
+# tiers (XS, S, M), 2.5.4 and 26.0.1 for the v3/v4 datasets
 python3 -m venv venv && venv/bin/pip install 'pyarrow==18.1.0' 'numpy==2.1.3'
 cd generator && (cd seed/v4/u200 && sha256sum -c SHA256SUMS)
 ../venv/bin/python -m obgen.cli generate --seed-dir seed/v4/u200 --out ../out/S --tier S --seed 42 --workers 16
 ../venv/bin/python -m obgen.cli check --seed-dir seed/v4/u200 --dir ../out/S --workers 12
 sha256sum ../out/S/manifest.json      # equals the hash of samples/v5/S.manifest.json
-# tier M: a venv with pyarrow 26.0.1 and numpy 2.5.4, --seed-dir seed/v3/u200 --tier M, compared with
-# samples/M.manifest.json
+# tier M v5: the same venv, --tier M, compared with samples/v5/M.manifest.json (64+ vCPU, about 140 GB of disk)
+# tier M v3: a venv with pyarrow 26.0.1 and numpy 2.5.4, --seed-dir seed/v3/u200 --tier M, compared with
+# samples/M.manifest.json; the v3 S also needs --override spans=10000000 --override logs=10000000
+# --override replicas=8 --override nodes=24 --override users=200000 (samples/S.manifest.json)
 ```
 
-Byte identity needs the `pyarrow` and `numpy` versions recorded in the manifest (`pyarrow` 26.0.1, `numpy` 2.5.4). With other versions the Parquet files differ in bytes and SHA-256 while the row counts and per-signal checksums in the manifest stay equal; the identity check (section 6) compares those, so a dataset built with other versions loads and checks the same, but its manifest hash does not equal the pin of a campaign spec. To build
+Byte identity needs the `pyarrow` and `numpy` versions recorded in the manifest (`pyarrow` 18.1.0 and `numpy` 2.1.3 for v5, 26.0.1 and 2.5.4 for the v3/v4 datasets). With other versions the Parquet files differ in bytes and SHA-256 while the row counts and per-signal checksums in the manifest stay equal; the identity check (section 6) compares those, so a dataset built with other versions loads and checks the same, but its manifest hash does not equal the pin of a campaign spec. To build
 tiers into a bucket of the new account on a temporary builder host, run
 `tools/regen/build-datasets.sh --bucket <data bucket> --profile P --tiers "<tiers>"`. It runs
 `tools/regen/builder.py up` (a key pair, a security group, a role limited to the named bucket and one instance, all
 tagged; SSH only from this host's address), copies the tracked tree to the host, runs `tools/regen/boot.sh` and then
 `SEED=repo bash tools/regen/regen.sh <data bucket> - <workers>`, and on every exit `tools/regen/builder.py down`, which
 fails unless every resource is verified gone; it ends with `DATASETS=ok` when each built manifest equals the one in
-`samples/`. With `SEED=repo`
+`samples/` (`--first-build <tier>` for a tier with no reference yet, `--legacy-v3` for the v3 M and S builds;
+[operations.md](operations.md) section 7). With `SEED=repo`
 the script starts from the committed seed tables instead of a stored capture, and the second argument (the bucket of
 the stored captures) is unused: pass `-`. `--tiers "XS S"` (the script's default) builds only those tiers (enough for smoke-v1 and quick
 campaigns; on a `c7g.2xlarge` builder both generate in under a minute) plus the G-15 sample; with M the builder is an
