@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# eu-xs-dry-run-02 again after D-177 (the answer explanations name the tested OpenSearch system and version; the
+# report JSON names an external target as the pages do), on the same kept stack: one P0 XS
+# round (an external OpenSearch domain and ClickStack) in eu-west-1, with its merged report: round 1 of
+# plans/p0-XS.yaml on stack EA1, at the dataset, pins and frozen loader setting of campaigns/xs-dry-run-01.yaml. The
+# OpenSearch side is an external domain (D-171): the stack deploys no domain; the controller's bindings name the
+# domain (`os.external`, its endpoint and the controller path of its mode-600 credentials file, from
+# `deploy/up.sh --os-external FILE`) and the clients reach it with HTTP Basic. Its hardware is what its owner declared
+# (3 data nodes or2.4xlarge.search, 3 cluster manager nodes m7g.large.search, gp3 1,000 GB / 9,000 IOPS / 1,000 MiB/s
+# per node, one AZ); the run changes only its own indexes on it. The ClickHouse nodes and load clients are headline-v2's,
+# in the AZ ID closest to the domain (deploy/az-probe.sh). The stack is kept after the round (teardown: false, D-118).
+schema: obench-campaign/1
+name: eu-xs-dry-run-03
+topology: headline-v2-extos        # infra/deploy/topologies.yaml: no OpenSearch domain, 3 CH, 2 clients
+region: eu-west-1
+estimate_h: 4.2
+pins:
+  az_id: euw1-az3                  # the AZ ID closest to the domain (deploy/az-probe.sh); also the stack's (`placements`)
+  os_version: "3.9.0"              # G-01 on the external domain: GET / version.number only (its build_hash is
+                                   # recorded as reported; the domain reports "unknown")
+  os_label: OS 3.9 (external)      # the OpenSearch system's name in the reports
+  ch_tag: v26.10.5.57-stable
+  types: {ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  euw1-az3: [EA1]
+dataset:
+  tier: XS
+  # D-164: tier XS (10M) under datasets/v5, generated from seed v4 with its attribute type table (typed OS-OPT
+  # layout; samples/v5/XS.*.json)
+  tiers: {XS: datasets/v5/XS/42}
+  pins:
+    XS: cd2414b8765a42272a87827304e8cdaf8cd5c4fc7937e9b1b99342bb1dc3d0fc
+  manifest_sha256: cd2414b8765a42272a87827304e8cdaf8cd5c4fc7937e9b1b99342bb1dc3d0fc
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+# The loader settings frozen by the headline campaign's TC-ING-01 sweep (same instance types and client count), as in
+# campaigns/xs-dry-run-01.yaml; the load is a prerequisite here, its rates are recorded and not scored (ingest is P2)
+frozen:
+  sweep:
+    evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+
+jobs:
+  - {id: eu-xs-dry-run-03-a, kind: round, stack: EA1, plan: plans/p0-XS.yaml, round: 1, loader_from: [sweep],
+     estimate_h: 4.2, teardown: false, params: {tiers: [XS]}}

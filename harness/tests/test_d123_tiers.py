@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 NEW_SPECS = ("smoke-v1", "quick-v1", "quick-fresh", "p0-quick", "p0-xs-v2", "p0-s-v2", "p0-m-v2",
              "xs-dry-run-01", "s-dry-run-01", "s-dry-run-02", "m-dry-run-01",
              "m-dry-run-02", "s-dry-run-03", "eu-xs-dry-run-01", "m-dry-run-03",
-             "eu-xs-dry-run-02", "s-dry-run-04")
+             "eu-xs-dry-run-02", "s-dry-run-04", "eu-xs-dry-run-03")
 
 
 @pytest.fixture(scope="module")

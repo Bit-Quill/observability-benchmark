@@ -227,6 +227,13 @@ def _load_run(run: str, cat, keep: int = 20) -> list:
             del vraw
     for rnd, rr in rounds.items():
         rr["timed"] = timed_rows(run, rnd)
+    # D-177: what the catalog explanations name: the OpenSearch system (an external target's label) and the version
+    # this run observed (G-01)
+    from . import envinfo, extos
+    os_name = extos.label(env) or NAME["os"]
+    os_version = (envinfo.versions(run) or {}).get("os_version_number")
+    for rr in rounds.values():
+        rr["os_name"], rr["os_version"] = os_name, os_version
     return [rounds[r] for r in sorted(rounds)]
 
 
@@ -311,9 +318,11 @@ def agreement(rounds: list) -> dict:
 #   {worst_os} {worst_ch} the largest relative error against the exact reference, as a percentage
 #   {groups}             the groups the rule compared in the first such set (details.groups)
 #   {os:COL} {ch:COL}    column COL of the first differing row of the first such set, on each engine
+#   {os_name}            the OpenSearch system's name in the report: OS-OPT, or the label of an external target (D-177)
+#   {os_version}         the OpenSearch version the runs of those sets observed (G-01 `GET /` version.number)
 # A part in [[ ]] is left out when a placeholder inside it has no value.
 EXPLAIN_ORDER = ("mismatch", "error", "approx")
-_PH = re.compile(r"\{(sets|of|worst_os|worst_ch|groups|(?:os|ch):[^{}]+)\}")
+_PH = re.compile(r"\{(sets|of|worst_os|worst_ch|groups|os_name|os_version|(?:os|ch):[^{}]+)\}")
 
 
 def _pct(x):
@@ -333,14 +342,16 @@ def _first_diff(sets, side, col):
     return None
 
 
-def fill_explain(text: str, sets: list, n_of: int) -> str:
-    """One catalog explanation with the run's own numbers (see above)."""
+def fill_explain(text: str, sets: list, n_of: int, os_name: str = NAME["os"], os_version: str | None = None) -> str:
+    """One catalog explanation with the run's own numbers and the OpenSearch system's name and observed version
+    (see above)."""
     # an infinite relative error (an exact value of 0) carries no size: the largest finite one is shown
     w = {k: max([v for v in (((x.get("details") or {}).get("worst_rel_err") or {}).get(k) or 0.0 for x in sets)
                  if v != float("inf")] + [0.0]) for k in SYS}
     g = next(((x.get("details") or {}).get("groups") for x in sets if (x.get("details") or {}).get("groups")), None)
     val = {"sets": str(len(sets)), "of": str(n_of), "worst_os": _pct(w["os"]), "worst_ch": _pct(w["ch"]),
-           "groups": "{:,}".format(g) if isinstance(g, int) else None}
+           "groups": "{:,}".format(g) if isinstance(g, int) else None, "os_name": os_name or NAME["os"],
+           "os_version": os_version or None}
 
     def one(m):
         k = m.group(1)
@@ -373,6 +384,14 @@ def explanations(rounds: list, cat) -> dict:
         for x in rr["sets"]:
             if str(x.get("test", "")).startswith("TC-VAL-0"):
                 by.setdefault(x["qid"], []).append(x)
+    # D-177: the OpenSearch system's name and observed version, from the rounds the sets belong to
+    names = sorted({rr.get("os_name") for rr in rounds if rr.get("os_name")})
+    vers = {}
+    for rr in rounds:
+        for x in rr["sets"]:
+            if rr.get("os_version"):
+                vers.setdefault(x["qid"], set()).add(rr["os_version"])
+    os_name = names[0] if len(names) == 1 else NAME["os"]
     out = {}
     for q, xs in sorted(by.items()):
         try:
@@ -380,10 +399,11 @@ def explanations(rounds: list, cat) -> dict:
         except KeyError:
             continue
         rows = []
+        ver = ", ".join(sorted(vers.get(q) or ())) or None
         for o in EXPLAIN_ORDER:
             hit = [x for x in xs if x.get("outcome") == o]
             if hit and ex.get(o):
-                rows.append((o, fill_explain(str(ex[o]).strip(), hit, len(xs))))
+                rows.append((o, fill_explain(str(ex[o]).strip(), hit, len(xs), os_name, ver)))
         if rows:
             out[q] = rows
     return out
