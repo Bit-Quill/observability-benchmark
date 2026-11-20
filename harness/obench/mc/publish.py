@@ -298,6 +298,9 @@ def unit_headline(test, res) -> str | None:
                 k, _f(pk.get("achieved_rps")), pk.get("step"), _f(pk.get("p99_ms"), 0),
                 _f(100 * (pk.get("error_rate") or 0), 2), v.get("stop_reason") or v.get("stop") or "-"))
         return "; ".join(out) or None
+    if test == "TC-CAL-02" and isinstance(res.get("kinds"), dict):     # D-181: the query-path floor, unscored
+        from ..report.floor import line
+        return line(res)
     rd = res.get("reading") if isinstance(res.get("reading"), dict) else None
     if rd and "max_rate_at_slo" in rd:
         sat = res.get("saturation") if isinstance(res.get("saturation"), dict) else {}

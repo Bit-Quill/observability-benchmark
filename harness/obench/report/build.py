@@ -119,6 +119,10 @@ METHOD = {
               "every catalog text parsed by its engine (OS _explain, CH EXPLAIN).",
     "calibrate": "No-op round trips (OS signed GET /, CH SELECT 1) and a cross-check of driver timing against an "
                  "independent HTTP client on the same connection settings.",
+    "floor": "Unscored. Sequential requests on the kept connection: the front-end no-op (OS GET /, CH SELECT 1), the "
+             "query-engine no-op (OS SQL SELECT 1, CH SELECT 1) and Q0 (100 timestamps of a 10-hour window), on one "
+             "fixed window and on windows of their own; per kind p50/p90/p99, the differences between kinds, and an "
+             "answer check of every pull.",
     "ingest": "The same canonical Parquet files loaded in time order into new index/table names for this round; "
               "rows/s over the scored targets; afterwards count and content checksums compared with the dataset "
               "manifest (G-03).",
@@ -607,6 +611,12 @@ class Report:
                                       for q, c in (res.get("cross") or {}).items())])
         if cal:
             self.add("cal", "Driver floor (TC-CAL-01)", table(["system", "no-op p50 ms", "no-op p99 ms", "cross-check"], cal))
+        fl = {(s, r): m.result("TC-CAL-02", s, r) for r in m.rounds("TC-CAL-02") for s in SYS}
+        fl = {k: v for k, v in fl.items() if v}
+        if fl:
+            from . import floor
+            self.add("cal2", "Query-path floor (TC-CAL-02, unscored)", floor.section(fl, NAME))
+            self.data["floor"] = floor.summary(fl)
 
     def gates_reruns(self):
         m = self.m

@@ -661,6 +661,14 @@ def sec_cal(us, rounds, data):
             + table(["system"] + _round_cols(rounds) + ["geomean p50 ms", "spread"], rows))
 
 
+def sec_floor(us, rounds, data):
+    """TC-CAL-02 (D-181, unscored): every kind per system and round, and the differences between kinds."""
+    from . import floor
+    res = {(u["system"], u["round"]): u["result"] for u in us if u.get("result") and u["system"] in SYS}
+    data["TC-CAL-02"] = floor.summary(res)
+    return floor.section(res, NAME)
+
+
 def _env_summary(tid, res):
     """Key readings of a qualification unit, without host names, instance ids or images."""
     ev = (res or {}).get("evidence") or {}
@@ -992,7 +1000,8 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
     mf = merge_failures_of(current)          # D-179: rounds whose OS-OPT indexes had failed segment merges
     blocks, panels, titles, methods = [], [], {}, {}
     secs = {"TC-SER-01": sec_serial, "TC-SER-02": sec_first, "TC-ING-01": sec_ingest, "TC-STO-01": sec_storage,
-            "SAT-PROBE": sec_probe, "TC-CAL-01": sec_cal, "COMPAT": sec_compat, "TC-CAP-01": sec_cap}
+            "SAT-PROBE": sec_probe, "TC-CAL-01": sec_cal, "TC-CAL-02": sec_floor, "COMPAT": sec_compat,
+            "TC-CAP-01": sec_cap}
     for tid in ran:
         us = [u for u in current if u["test"] == tid]
         title = (mine.get(tid) or full.get(tid) or {}).get("title") or other_titles(root).get(tid) or tid

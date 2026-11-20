@@ -49,6 +49,7 @@ class Backend(Protocol):
                 raw: bool = False) -> Result: ...
 
     def noop(self) -> Result: ...    # TC-CAL-01: OS signed GET /, CH SELECT 1 (pooled connection)
+    # optional engine_noop() -> Result: TC-CAL-02, OS POST /_plugins/_sql SELECT 1, CH SELECT 1 (pooled connection)
 
     def explain(self, text: str) -> Result: ...  # parse check: OS _plugins/_ppl/_explain, CH EXPLAIN [options]
 
