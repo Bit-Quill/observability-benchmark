@@ -250,6 +250,31 @@ def _normalize_load_stats(st: dict, rows_loaded: int) -> None:
         st.setdefault("rows_per_s", st["rows"] / st["seconds"])
 
 
+def load_failure_text(bad: list, limit: int = 4000) -> str:
+    """The failure of a concurrent load (D-172): per failed client loader the failed files first, each with its
+    target, file (and slice), node, status and reason, and the count of files it then did not send; the raw
+    records follow, cut to `limit` characters, so the cut never hides which file failed and why."""
+    import json
+    heads = []
+    for w in bad:
+        if not isinstance(w, dict):
+            heads.append("client %s: loader exited with an error" % w)
+            continue
+        pf = [x for x in (w.get("per_file") or []) if isinstance(x, dict) and x.get("error")]
+        real = [x for x in pf if not str(x.get("error")).startswith("load aborted")]
+        h = "%s loader, %s files: %d failed, %d not sent after a failure" % (
+            w.get("system"), w.get("files"), len(real), len(pf) - len(real))
+        if w.get("error"):
+            h += "; loader error: %s" % str(w["error"])[:500]
+        for x in real[:5]:
+            h += "; %s %s%s on %s: status %s: %s" % (
+                x.get("target"), x.get("file"), " slice %s" % x["slice"] if "slice" in x else "",
+                str(x.get("host") or "").split(".")[0], x.get("status"), " ".join(str(x.get("error")).split())[:400])
+        heads.append(h)
+    msg = " | ".join(heads)
+    return msg + " | records: " + json.dumps(bad, default=str)[:max(0, limit - len(msg))]
+
+
 def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: str, ls: dict) -> dict:
     """All targets at once from every client at the frozen loader setting (env `loader`: os_procs / ch_procs =
     requests in flight in total, bulk_mb); per target: rows, seconds from the load start to its last request,
@@ -276,7 +301,7 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     bad = [w for w in res["workers"] if w.get("error") or w.get("failed")] + \
         [c for c, rc in res["rc"].items() if rc != 0]
     if bad:
-        raise RuntimeError("concurrent load: a client loader failed: %s" % json.dumps(bad, default=str)[:800])
+        raise RuntimeError("concurrent load: a client loader failed: %s" % load_failure_text(bad))
     recs = multi._records(out_dir, system)
     from ..env import names
     nm = names(env)
