@@ -67,7 +67,7 @@ def test_auth_file_needs_user_and_password(tmp_path):
 def test_sigv4_default_unchanged():
     """No auth file: the request is SigV4-signed (service es) exactly as before."""
     from botocore.credentials import Credentials
-    h = OsHttp("https://search-y.us-west-2.es.amazonaws.com", "us-west-2",
+    h = OsHttp("https://search-y.example.test", "us-west-2",
                credentials=Credentials("AKIDEXAMPLE", "secret"))
     req = h.prepare("GET", "/_cat/indices?h=index,docs.count")
     a = req.headers["Authorization"]
@@ -455,3 +455,22 @@ def test_marker_password_is_written_nowhere(tmp_path, monkeypatch, capsys):
     assert MARKER not in out.out and MARKER not in out.err                      # the deploy's log lines
     from obench.campaign.engine import EXTERNAL_AUTH_CLIENT
     assert not EXTERNAL_AUTH_CLIENT.startswith("/home/ubuntu/run/")             # never in the archived run dir
+
+
+# ------------------------------------------------------------------ the AZ probe
+def test_az_probe_recommends_the_closest_az_that_offers_every_type():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("azprobe", Path(__file__).resolve().parents[2] / "deploy" /
+                                                  "azprobe.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    need = ["c7g.8xlarge", "r8g.4xlarge"]
+
+    def az(p50, p90=None, err=0, offered=True):
+        return {"offered": {t: offered for t in need},
+                "result": {"get_health": {"p50": p50, "p90": p90 or p50 + 1, "errors": err}}}
+    azs = {"euw1-az1": az(2.0), "euw1-az2": az(0.5, offered=False), "euw1-az3": az(1.0), "euw1-az4": az(0.1, err=3)}
+    r = m.recommend(azs, need)
+    assert r["az_id"] == "euw1-az3" and "2 AZ IDs" in r["why"]
+    assert m.recommend({"x": {"offered": {}, "error": "no SSH"}}, need)["az_id"] is None
+    assert m.topology_types("headline-v2-extos") == ["c7g.8xlarge", "c7g.large", "r8g.4xlarge"]

@@ -312,11 +312,14 @@ topology has an `os` block with `external: true` (`headline-v2-extos`: ClickHous
 
    ```
    python3 -c 'import json,os,sys; d=json.load(open(sys.argv[1])); fd=os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600); os.write(fd, json.dumps({"user": d["user"], "password": d["password"]}).encode())' <target file> F
-   deploy/az-probe.sh --profile <profile> --region <region> --url https://<endpoint> --auth-file F --out <private>/azp.json
+   deploy/az-probe.sh --profile <profile> --region <region> --url https://<endpoint> --auth-file F \
+       --ssh-cidr <your-ip>/32 [--ssh-cidr ...] --out <private>/azp.json
    ```
 
    One CloudFormation stack (`infra/network/az-probe.yaml`, TTL tag, no IAM role, no user data) starts one small
-   instance per AZ ID; the probe program and F go over SSH, and each host measures TCP connect, TLS handshake,
+   instance per AZ ID, reachable over SSH only from the `--ssh-cidr` ranges (every range the operator's network
+   leaves from, up to four; default: the address `checkip.amazonaws.com` sees); the probe program and F go over SSH,
+   and each host measures TCP connect, TLS handshake,
    `GET /` and `GET /_cluster/health`, n=300 each (p50, p90, p99). The result also says whether the topology's
    instance types (and the controller's) are offered in each AZ ID, and recommends the AZ ID with the lowest
    `GET /_cluster/health` p50 that offers them all. The stack is deleted and checked gone (`verify.empty`); the exit
