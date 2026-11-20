@@ -128,7 +128,7 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
     from concurrent.futures.process import BrokenProcessPool
     res = []
     ex = ProcessPoolExecutor(max_workers=max(1, min(conc, len(work) or 1)), mp_context=get_context("spawn"))
-    futs = [ex.submit(_bulk_file, w) for w in work]
+    futs = {ex.submit(_bulk_file, w): w for w in work}
     try:
         for f in as_completed(futs):
             try:
@@ -137,7 +137,17 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
                 res.append({"error": "loader process died: %s" % e, "worker_died": True})
                 break
             except Exception as e:  # noqa: BLE001
-                res.append({"error": "%s: %s" % (type(e).__name__, e)})
+                # D-174: which file, target and bulk failed and why, as the loader recorded it
+                w = futs[f]
+                info = dict(getattr(e, "info", None) or {})
+                rec = {"target": w[1], "file": os.path.basename(w[0]), "index": w[2]}
+                rec.update({k: info[k] for k in ("bulk", "docs", "latency_s", "t", "aborted") if k in info})
+                if "code" in info:
+                    rec["status"] = info["code"]
+                if info.get("error"):
+                    rec["reason"] = info["error"]
+                rec["error"] = "%s: %s" % (type(e).__name__, e)
+                res.append(rec)
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
     return res

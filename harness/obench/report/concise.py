@@ -260,7 +260,7 @@ def failed_html(units: list) -> str:
     """D-173: the executions the client recorded as failed, per invalid or failed unit; empty when there are none."""
     fu = [u for u in units if u.get("failed_executions")]
     if not fu:
-        return ""
+        return failed_loads_html(units)
     from .campaign_tests import FX_HEAD, NAME as TNAME, fx_anchor, fx_rows
     from .html import table
     out = ['<h3 id="failed-executions">Failed executions</h3><p class="mut sm">What the client recorded for each '
@@ -275,8 +275,32 @@ def failed_html(units: list) -> str:
                       escape(", ".join(u.get("gates_failed") or []) or "-"), fx["failed_total"],
                       "" if fx["failed_total"] == 1 else "s", " (first %d listed)" % len(fx["failed"]) if more > 0
                       else "", table(FX_HEAD, fx_rows(fx))))
-    return "".join(out)
+    return "".join(out) + failed_loads_html(units)
 
+
+def failed_loads_html(units: list) -> str:
+    """D-174: the load requests the clients recorded as not accepted, per failed or invalid load unit; empty when
+    there are none."""
+    fu = [u for u in units if u.get("failed_loads")]
+    if not fu:
+        return ""
+    from .campaign_tests import NAME as TNAME, fl_rows, fx_anchor
+    from .. import failedexec
+    from .html import table
+    out = ['<h3 id="failed-loads">Failed load requests</h3><p class="mut sm">What the clients recorded for each load '
+           'request that was not accepted (their request records); a bulk answered 502 may have been applied in part '
+           'and stops the load, with nothing sent again (D-174). The <a href="%s#failed-loads">full report</a> has '
+           'the same rows next to the gates.</p>' % FULL]
+    for u in sorted(fu, key=lambda x: (x.get("round") or 0, x.get("test") or "", x.get("system") or "")):
+        fl = u["failed_loads"]
+        more = fl["failed_total"] - len(fl["failed"])
+        out.append('<p><b>Round %s, <a href="%s#fl-%s">%s</a>, %s</b>: %s, gates failed %s; %d failed load request%s%s</p>%s'
+                   % (u.get("round"), FULL, escape(fx_anchor(u)), escape(str(u.get("test"))),
+                      TNAME.get(u.get("system"), u.get("system")), escape(str(u.get("status"))),
+                      escape(", ".join(u.get("gates_failed") or []) or "-"), fl["failed_total"],
+                      "" if fl["failed_total"] == 1 else "s", " (first %d listed)" % len(fl["failed"]) if more > 0
+                      else "", table(failedexec.LOAD_HEAD, fl_rows(fl))))
+    return "".join(out)
 
 # ------------------------------------------------------------------ systems and data
 
