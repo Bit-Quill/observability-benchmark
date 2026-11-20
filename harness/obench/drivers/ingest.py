@@ -274,6 +274,13 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
             rows = sum(r.get("rows", 0) for r in mine if r.get("status") == 200 and not r.get("error"))
             errs = sum(1 for r in mine if r.get("status") != 200 or r.get("error"))
             rej = 0
+        # D-165: the records can only hold this load's requests; more acknowledged rows than the manifest gives the
+        # target's files means records of another load were counted
+        man_rows = sum(int(f.get("rows") or 0) for f in ds["manifest"].get("files", []) if f.get("signal") == SIGNAL[t])
+        if man_rows and rows > man_rows:
+            raise RuntimeError("concurrent load: the request records of %s count %d rows, more than the %d rows of "
+                               "its files in the manifest (records of another load under %s)"
+                               % (t, rows, man_rows, out_dir))
         per[t] = {"system": system, "target": t, "rows": rows, "seconds": round(end - t0, 3), "errors": errs,
                   "rejected": rej, "requests": len(mine), "concurrent": True, "conc": conc,
                   "bulk_mb": lp["bulk_mb"], "clients": res["clients"], "worker_rc": res["rc"],

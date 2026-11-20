@@ -330,6 +330,7 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
     for k, (cname, js, c) in enumerate(zip(names_, jobs, concs)):
         cdir = os.path.join(out_dir, "client-%s" % (cname or "local"))
         os.makedirs(cdir, exist_ok=True)
+        clear_records(cdir)            # D-165: the summary counts every record file here; none of an earlier load
         jp = os.path.join(cdir, "jobs.json")
         Path(jp).write_text(json.dumps({"targets": targets or env.get("targets"), "jobs": js, "prebuilt": prebuilt,
                                         **(extra or {})}))
@@ -343,7 +344,7 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
         if host:
             subprocess.run([*_remote_cmd(env), f"{user}@{host}", "mkdir -p " + cdir], check=True, timeout=120,
                            capture_output=True)
-            _rsync(env, cdir + "/", f"{user}@{host}:{cdir}/")
+            _rsync(env, cdir + "/", f"{user}@{host}:{cdir}/", delete=True)    # the other client's copy too
             cmd = "cd %s && %s %s > %s/worker.log 2>&1" % (code, WORKER_PY, " ".join(args), cdir)
             p = subprocess.Popen([*_remote_cmd(env), f"{user}@{host}", cmd])
         else:
@@ -383,6 +384,21 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
 
 
 # ---------------------------------------------------------------------------------------------- summary
+RECORD_FILES = ("bulks-*.jsonl", "inserts*.jsonl", "cpu.jsonl", "worker.json", "worker.log")
+
+
+def clear_records(cdir: str) -> list:
+    """Remove the record and result files of an earlier load from one client directory (a rerun, a resumed unit or
+    a reused run id writes into the same path; the OS-OPT workers append to bulks-<pid>.jsonl). Returns the names."""
+    gone = []
+    for pat in RECORD_FILES:
+        for p in Path(cdir).glob(pat):
+            if p.is_file() or p.is_symlink():
+                p.unlink()
+                gone.append(p.name)
+    return gone
+
+
 def _records(out_dir: str, system: str) -> list:
     recs = []
     for p in Path(out_dir).glob("client-*/" + ("bulks-*.jsonl" if system == "os" else "inserts*.jsonl")):
