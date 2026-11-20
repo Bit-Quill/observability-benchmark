@@ -80,8 +80,19 @@ def recommend(azs: dict, need: list) -> dict:
         return {"az_id": None, "why": "no AZ ID offers every type and measured without errors"}
     ok.sort()
     p50, p90, z = ok[0]
-    return {"az_id": z, "why": "lowest GET /_cluster/health p50 %.2f ms (p90 %.2f ms) of %d AZ IDs that offer %s"
-            % (p50, p90, len(ok), ", ".join(need))}
+    out = {"az_id": z, "why": "lowest GET /_cluster/health p50 %.2f ms (p90 %.2f ms) of %d AZ IDs that offer %s"
+           % (p50, p90, len(ok), ", ".join(need))}
+    st = {}
+    for r in azs.values():
+        for k in ("get_root", "get_health"):
+            for code, n in (((r.get("result") or {}).get(k) or {}).get("http_status") or {}).items():
+                st[code] = st.get(code, 0) + n
+    if set(st) - {"200"}:
+        # the round trips are still measured, but not of an authenticated request: say so
+        out["warning"] = "the GET requests were answered %s, not all 200%s" % (
+            ", ".join("%s x%d" % kv for kv in sorted(st.items())),
+            ": the credentials were rejected" if "401" in st else "")
+    return out
 
 
 def my_ip() -> str:

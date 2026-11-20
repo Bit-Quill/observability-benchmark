@@ -473,4 +473,7 @@ def test_az_probe_recommends_the_closest_az_that_offers_every_type():
     r = m.recommend(azs, need)
     assert r["az_id"] == "euw1-az3" and "2 AZ IDs" in r["why"]
     assert m.recommend({"x": {"offered": {}, "error": "no SSH"}}, need)["az_id"] is None
+    assert "warning" not in r
+    azs["euw1-az3"]["result"]["get_health"]["http_status"] = {"401": 300}
+    assert "credentials were rejected" in m.recommend(azs, need)["warning"]
     assert m.topology_types("headline-v2-extos") == ["c7g.8xlarge", "c7g.large", "r8g.4xlarge"]
