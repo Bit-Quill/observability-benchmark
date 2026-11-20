@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""D-169: OS-OPT bulk items that fail with a transient status or a shard/node error type are re-sent alone, for at
-most 5 rounds; a 4xx item error is never re-sent; every failed item is counted per bulk by status and type with the
+"""D-169 under the D-176 rules: OS-OPT bulk items whose error type says nothing was stored (429,
+out_of_memory_exception) are re-sent alone, for at most 5 rounds; a 4xx item error is never re-sent; every failed item is counted per bulk by status and type with the
 first reason (no data values), and the counts reach the load result; the rows count each document once."""
 import json
 
@@ -67,24 +67,25 @@ def test_transient_shard_failures_are_resent_until_indexed(monkeypatch, tmp_path
 
     def fail(rnd, ids):
         if rnd == 0:
-            return {i: (503, "unavailable_shards_exception", "[ix][3] primary shard is not active Timeout: [1m]")
+            return {i: (500, "out_of_memory_exception", "[ix][3] Unable to allocate buffer of size 131072")
                     for i in ids if i in first}
         if rnd == 1:
-            return {i: (500, "node_not_connected_exception", "[node-x] Node not connected") for i in ids[:1]}
+            return {i: (429, "es_rejected_execution_exception", "[node-x] rejected execution") for i in ids[:1]}
         return {}
     srv, st, recs = _run(monkeypatch, tmp_path, fail)
     assert sorted(srv.indexed) == sorted("%032x" % i for i in range(10))     # each document indexed once
     assert srv.rounds == 3 and "error.reason" in srv.paths[0]
-    assert st["item_errors"] == 0 and st["item_retries_transient"] == 4
-    assert st["item_failures"] == {"503 unavailable_shards_exception": 3, "500 node_not_connected_exception": 1}
-    assert st["item_failure_reason"].startswith("[ix][3] primary shard is not active")
-    assert [(r["docs"], r["items_retry"], r["items_err"]) for r in recs] == [(10, 3, 0), (3, 1, 0), (1, 0, 0)]
-    assert recs[0]["failures"] == {"503 unavailable_shards_exception": 3} and "reason" in recs[0]
+    assert st["item_errors"] == 0 and st["item_retries_transient"] == 3 and st["item_retries_429"] == 1
+    assert st["item_failures"] == {"500 out_of_memory_exception": 3, "429 es_rejected_execution_exception": 1}
+    assert st["item_failure_reason"].startswith("[ix][3] Unable to allocate buffer")
+    assert [(r["docs"], r["items_retry"], r["items_429"], r["items_err"]) for r in recs] == [
+        (10, 3, 0, 0), (3, 0, 1, 0), (1, 0, 0, 0)]
+    assert recs[0]["failures"] == {"500 out_of_memory_exception": 3} and "reason" in recs[0]
     assert _rows(recs) == 10                                                  # no row counted twice
     s = ingest.item_failure_summary(recs)
-    assert s == {"item_failures": {"500 node_not_connected_exception": 1, "503 unavailable_shards_exception": 3},
-                 "item_retries": 4, "items_failed": 0,
-                 "item_failure_reason": "[ix][3] primary shard is not active Timeout: [1m]"}
+    assert s == {"item_failures": {"429 es_rejected_execution_exception": 1, "500 out_of_memory_exception": 3},
+                 "item_retries": 3, "items_failed": 0,
+                 "item_failure_reason": "[ix][3] Unable to allocate buffer of size 131072"}
 
 
 def test_mapping_and_parse_errors_are_never_resent(monkeypatch, tmp_path):
@@ -106,9 +107,9 @@ def test_items_still_failing_after_five_rounds_stay_errors(monkeypatch, tmp_path
 
     def fail(rnd, ids):
         return {i: (429, "circuit_breaking_exception", "[parent] Data too large") if rnd % 2 else
-                (503, "primary_shard_not_active_exception", "primary shard is not active") for i in ids if i == bad_id}
+                (500, "out_of_memory_exception", "Unable to allocate buffer") for i in ids if i == bad_id}
     srv, st, recs = _run(monkeypatch, tmp_path, fail)
-    # rounds 0, 2, 4, ...: 503 transient (5 re-sends allowed); odd rounds: 429, re-sent as before
+    # rounds 0, 2, 4, ...: out_of_memory_exception (5 re-sends allowed); odd rounds: 429, re-sent as before
     assert st["item_retries_transient"] == 5 and st["item_errors"] == 1
     assert sorted(srv.indexed) == sorted("%032x" % i for i in range(10) if i != 7)
     assert sum(r["items_err"] for r in recs) == 1 and _rows(recs) == 9       # G-03 still sees the missing row
@@ -118,10 +119,10 @@ def test_items_still_failing_after_five_rounds_stay_errors(monkeypatch, tmp_path
 def test_item_class():
     c = os_bulk.item_class
     assert c(201, None) == "ok" and c(429, "es_rejected_execution_exception") == "429"
-    assert c(503, "unavailable_shards_exception") == c(500, "anything") == c(502, None) == "transient"
-    assert c(504, "node_not_connected_exception") == "transient" and c(504, "other") == "error"
-    assert c(400, "circuit_breaking_exception") == c(400, "mapper_parsing_exception") == "error"
-    assert c(409, "version_conflict_engine_exception") == "error"
+    assert c(500, "out_of_memory_exception") == "transient"                          # D-176: re-sent
+    assert c(503, "unavailable_shards_exception") == c(500, "anything") == c(502, None) == "stop"
+    assert c(500, "engine_exception") == c(504, "node_not_connected_exception") == "stop"
+    assert c(400, "mapper_parsing_exception") == c(409, "version_conflict_engine_exception") == "error"
 
 
 def test_summaries_subtract_resent_items(tmp_path):

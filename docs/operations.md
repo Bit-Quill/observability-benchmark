@@ -631,6 +631,27 @@ each start on UTC; a file written before D-173 has none, and its rows give the t
 instead. G-07 keeps the first 20 in gates.json (`values.failed`, `values.failed_total`); Mission Control's unit
 reason names the first in one line. A report whose units recorded no failed execution is unchanged.
 
+**OS-OPT retries and load errors (D-176).** What the OS-OPT loader re-sends is one table in
+`harness/obench/loaders/os_bulk.py` (`ITEM_RULES`, `ITEM_STATUS_RULES`), with the reason for each entry: items
+answered 429, `es_rejected_execution_exception`, `circuit_breaking_exception`, `too_many_requests` or
+`out_of_memory_exception` are re-sent alone (nothing of them was stored); an `engine_exception` or any other 5xx item
+may or may not have been stored, so the load stops there and the item counts as unresolved; a 4xx item is never
+re-sent. A whole bulk answered 502 is sent again up to 3 times, after 2, 4 and 8 s, while the client's re-sends stay
+under min(50, max(10, its bulks sent / 100)): a load runs on two clients, so at most 100 bulks per load and, past the
+first 1,000 bulks of a client, at most 1% of them; past that, or on 503, 504 or no response, the load stops (D-174).
+G-03 is unchanged and decides: a re-sent item or bulk that had been stored already makes the round invalid. The
+clients record every request and attempt (`load/client-*/bulks-*.jsonl`: `file`, `bulk`, `attempt`, `resend`,
+`wait_s`, `outcome`) and every failed item and every item accepted after a re-send (`items-*.jsonl`). From those
+records only, a load that re-sent anything carries the flag "with retries" (items re-sent per error type, bulks
+re-sent, the client time in retries) next to its ingest figure in the full and concise reports, the comparisons and
+Mission Control, and both views list "Load errors" per round, system and target: every item and request error by
+kind, status and type, with the count, the first and last UTC time, re-sent, accepted after a re-send, unresolved
+and not stored, one example, every failed request and attempt as its own row, the G-03 difference, and a link to the
+full per-item list (`evidence-loaderr-r<N>-<system>-<run>.json` in the report directory, published beside the
+report). Mission Control's unit reason names the counts in one line (`load-errors.json` in the unit's attempt
+folder). Records written before D-176 are read from each response line's counts. A report with no load error is
+unchanged.
+
 ### 6.3 Engine status without the dashboard
 
 `ssh ... ubuntu@<controller> cat /opt/obench-campaign/www/campaign-status.json` (job phase, current unit, units done,

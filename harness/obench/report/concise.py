@@ -28,6 +28,7 @@ from html import escape
 
 from . import categories as CATS
 from . import envinfo, panel
+from .. import loaderrors
 from .html import CSS as BASE_CSS
 
 FILE = "concise.html"
@@ -205,9 +206,14 @@ def test_result(tid: str, doc: dict, qs: list) -> str:
             return "driver floor p50: " + ", ".join("%s %.1f ms" % (s, v) for s, v in p)
     if tid == "TC-ING-01":
         ing = mg.get("ingest") or {}
+        fl = ["%s round %s: %s" % (NAME.get(s, s), r, loaderrors.flag_text(v["with_retries"]))
+              for s in ("os", "ch") for r, v in sorted(((pt.get(s) or {}).get("load_errors") or {}).items())
+              if v.get("with_retries")]
         if (ing.get("os") or {}).get("mean") and (ing.get("ch") or {}).get("mean"):
-            return "load rate: OS-OPT %s rows/s (NDJSON _bulk), CH %s rows/s (Parquet)" % (
-                _n(ing["os"]["mean"]), _n(ing["ch"]["mean"]))
+            return "load rate: OS-OPT %s rows/s (NDJSON _bulk), CH %s rows/s (Parquet)%s" % (
+                _n(ing["os"]["mean"]), _n(ing["ch"]["mean"]), (" [%s]" % "; ".join(fl)) if fl else "")
+        if fl:                                   # D-176: the flag stays beside the test when no rate is merged
+            return "[%s]" % "; ".join(fl)
     if tid in ("TC-VAL-01", "TC-VAL-02"):
         cs = [((pt.get(str(r)) or {}).get("counts")) for r in _round_numbers(doc)]
         cs = [c for c in cs if c]
@@ -301,6 +307,41 @@ def failed_loads_html(units: list) -> str:
                       "" if fl["failed_total"] == 1 else "s", " (first %d listed)" % len(fl["failed"]) if more > 0
                       else "", table(failedexec.LOAD_HEAD, fl_rows(fl))))
     return "".join(out)
+
+def load_errors_html(doc: dict) -> str:
+    """D-176: every item and request error of each round's load, per system and target, as in the full report;
+    empty when no load recorded an error."""
+    pt = ((doc.get("tests") or {}).get("per_test") or {}).get("TC-ING-01") or {}
+    les = {(s, int(r)): v for s in ("os", "ch") for r, v in ((pt.get(s) or {}).get("load_errors") or {}).items()}
+    if not les:
+        return ""
+    from .campaign_tests import le_group_rows, le_req_rows
+    from .html import table
+    out = ['<h3 id="load-errors">Load errors</h3><p class="mut sm">Every item and request error of each round\'s load '
+           'as its clients recorded them, grouped by kind, status and type, with what happened to them; the per-item '
+           'list is linked per load, and the <a href="%s#load-errors">full report</a> has the same tables in its '
+           'ingest section.</p>' % FULL]
+    for (s, r), le in sorted(les.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        fl = le.get("with_retries")
+        out.append('<p><b>Round %s, %s</b> (%s)%s: <a href="%s">per-item list</a></p>' % (
+            r, NAME.get(s, s), escape(str(le.get("status"))),
+            (" &mdash; <b>%s</b>" % escape(loaderrors.flag_text(fl))) if fl else "", escape(le["evidence"])))
+        g, q = [], []
+        for tgt, v in sorted((le.get("targets") or {}).items()):
+            g += le_group_rows(s, r, tgt, v)
+            q += le_req_rows(s, r, tgt, v)
+            rc = v.get("rowcheck")
+            if rc:
+                out.append('<p><span class="bad">Row check (G-03) of %s differs</span>: %s rows expected, %s stored '
+                           '(%+d); %s groups differ.</p>' % (escape(tgt), _n(rc.get("rows_expected")),
+                                                            _n(rc.get("rows_got")), rc.get("rows_more") or 0,
+                                                            _n(rc.get("groups_differ"))))
+        if g:
+            out.append(table(loaderrors.GROUP_HEAD, g))
+        if q:
+            out.append(table(loaderrors.REQ_HEAD, q))
+    return "".join(out)
+
 
 # ------------------------------------------------------------------ systems and data
 
@@ -664,7 +705,7 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
     n = len(doc.get("runs") or [])
     secs = [("summary", "Test summary", kpis(doc, qs, units) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
              '</div><div>%s</div></div><h3>Tests run</h3>%s' % (systems_html(doc), dataset_html(doc), tests_html(trows, full_ids))
-             + failed_html(units)),
+             + failed_html(units) + load_errors_html(doc)),
             ("latency", "Latency per query", latency_html(doc, qs)),
             ("tables", "Appendix 1. Table definitions",
              tables_html(root, [r.get("path") for r in doc.get("runs") or [] if isinstance(r, dict)])),
