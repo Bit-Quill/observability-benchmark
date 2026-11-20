@@ -25,6 +25,7 @@ import time
 from html import escape
 
 from . import viz
+from .. import failedexec
 from .html import fmt, status_span, table
 
 SYS = ("os", "ch")
@@ -55,6 +56,46 @@ def read_run(path: str, built_dir: str | None = None) -> dict:
     from .model import run_context
     with run_context(path):
         return _read_run(path, built_dir)
+
+
+FX_STATUSES = ("invalid", "failed")
+FX_HEAD = ["query", "phase", "iteration", "client", "started (UTC)", "elapsed ms", "status", "HTTP", "error class",
+           "error as the client recorded it", "connection"]
+
+
+def fx_anchor(u) -> str:
+    return "r%s-%s-%s-%s" % (u["round"], u["test"], u["system"], u["run"])
+
+
+def fx_rows(fx: dict) -> list:
+    return [[escape(str(r.get("query") or "-")), escape(str(r.get("phase") or "-")) + (
+        " (step %s)" % escape(str(r["step"])) if r.get("step") else ""),
+        escape(str(r.get("iteration", "-"))), escape(str(r.get("client") or "-")), escape(failedexec.when(r)),
+        fmt(r["elapsed_ms"]) if r.get("elapsed_ms") is not None else "-", escape(str(r.get("status") or "-")),
+        escape(str(r.get("http_status") or "none")), escape(str(r.get("error_class") or "-")),
+        "<code>%s</code>" % escape(r["error"]) if r.get("error") else "-", escape(str(r.get("connection") or "-"))]
+        for r in fx["failed"]]
+
+
+def fx_html(units) -> str:
+    """D-173: per invalid or failed unit, the executions its client recorded as failed (requests.parquet)."""
+    if not units:
+        return ""
+    out = ['<h3 id="failed-executions">Failed executions</h3><p class="note">Each failed execution that a gate '
+           'counted (G-07), as the client recorded it in the unit\'s requests.parquet: the query, its phase and '
+           'iteration, the client, the start (UTC, from the clock pair the client wrote with its records), the '
+           'elapsed time, the status, the HTTP status, the error class and text, and whether the request reused an '
+           'open connection. Nothing here is read from the target\'s own logs or metrics.</p>']
+    for u in sorted(units, key=lambda x: (x["round"], x["test"], x["system"])):
+        fx = u["failed_executions"]
+        more = fx["failed_total"] - len(fx["failed"])
+        out.append('<h4 id="fx-%s">Round %s, %s, %s, run %s: %d failed execution%s (gates failed: %s)</h4>%s%s' % (
+            escape(fx_anchor(u)), u["round"], escape(u["test"]), NAME.get(u["system"], u["system"]), escape(u["run"]),
+            fx["failed_total"], "" if fx["failed_total"] == 1 else "s", escape(", ".join(u["gates_failed"]) or "-"),
+            table(FX_HEAD, fx_rows(fx)),
+            '<p class="note">%d more not listed (the first %d are).</p>' % (more, len(fx["failed"])) if more > 0
+            else ""))
+    return "".join(out)
 
 
 def _read_run(path: str, built_dir: str | None = None) -> dict:
@@ -787,14 +828,24 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
         if tid in ran:
             continue
         nr.append({"test": tid, "title": t.get("title") or tid, "reason": not_run_reason(tid, t, name, keep)})
-    # gates per unit
+    # gates per unit; an invalid or failed unit lists the executions the client recorded as failed (D-173)
+    fx_units = []
+    for u in current:
+        if u["status"] in FX_STATUSES and u.get("dir"):
+            fx = failedexec.for_unit(u["dir"])
+            if fx:
+                u["failed_executions"] = fx
+                fx_units.append(u)
     grows = []
     for u in sorted(current, key=lambda x: (ran.index(x["test"]) if x["test"] in ran else 99, x["system"],
                                             x["round"])):
+        fx = u.get("failed_executions")
         grows.append([u["round"], _tlink(u["test"]), NAME.get(u["system"], u["system"]), escape(u["run"]),
                       "a%s of %d" % (u["current"], len(u["attempts"])), _ust(u),
-                      '<span class="fail">%s</span>' % escape(", ".join(u["gates_failed"])) if u["gates_failed"]
-                      else "-"])
+                      ('<span class="fail">%s</span>' % escape(", ".join(u["gates_failed"])) + (
+                          ' (<a href="#fx-%s">%d failed execution%s</a>)' % (
+                              escape(fx_anchor(u)), fx["failed_total"], "" if fx["failed_total"] == 1 else "s")
+                          if fx else "")) if u["gates_failed"] else "-"])
     counts = {}
     for u in current:
         counts[u["status"]] = counts.get(u["status"], 0) + 1
@@ -884,6 +935,7 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
            're-derived offline, with its rule and the verdict recorded at run time beside it.</p>'
          + viz.validity(current, ran, _tlink)
          + table(["round", "test", "system", "run", "attempt", "status", "gates failed"], grows)
+         + fx_html(fx_units)
          + conn_html(conns)),
         ("cost", "Cost and price-performance", '<p class="note">On-demand list prices from each stack\'s environment '
          'file; hours from the first unit start to the last unit end of the round, its post-plans and validation '
@@ -905,6 +957,8 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
     data_out = {"tests_ran": ran, "per_test": data, "round_reports": reports, "not_run": nr, "connections": conns,
                 "gates": {"counts": counts, "units": [dict({k: u[k] for k in ("round", "test", "system", "run",
                                                                             "status", "current", "gates_failed")},
+                                                            **({"failed_executions": u["failed_executions"]}
+                                                               if u.get("failed_executions") else {}),
                                                             **({"engine_status": u["engine_status"],
                                                                 "rederived": ", ".join(u["rederived"].get("rules") or
                                                                                        ["H-30"])}

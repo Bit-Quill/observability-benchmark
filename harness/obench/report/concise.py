@@ -256,6 +256,28 @@ def test_rows(doc: dict, wa: dict, qs: list) -> list:
     return out
 
 
+def failed_html(units: list) -> str:
+    """D-173: the executions the client recorded as failed, per invalid or failed unit; empty when there are none."""
+    fu = [u for u in units if u.get("failed_executions")]
+    if not fu:
+        return ""
+    from .campaign_tests import FX_HEAD, NAME as TNAME, fx_anchor, fx_rows
+    from .html import table
+    out = ['<h3 id="failed-executions">Failed executions</h3><p class="mut sm">What the client recorded for each '
+           'failed execution of an invalid or failed unit (its requests.parquet); the <a href="%s#failed-executions">'
+           'full report</a> has the same rows next to the gates.</p>' % FULL]
+    for u in sorted(fu, key=lambda x: (x.get("round") or 0, x.get("test") or "", x.get("system") or "")):
+        fx = u["failed_executions"]
+        more = fx["failed_total"] - len(fx["failed"])
+        out.append('<p><b>Round %s, <a href="%s#fx-%s">%s</a>, %s</b>: %s, gates failed %s; %d failed execution%s%s</p>%s'
+                   % (u.get("round"), FULL, escape(fx_anchor(u)), escape(str(u.get("test"))),
+                      TNAME.get(u.get("system"), u.get("system")), escape(str(u.get("status"))),
+                      escape(", ".join(u.get("gates_failed") or []) or "-"), fx["failed_total"],
+                      "" if fx["failed_total"] == 1 else "s", " (first %d listed)" % len(fx["failed"]) if more > 0
+                      else "", table(FX_HEAD, fx_rows(fx))))
+    return "".join(out)
+
+
 # ------------------------------------------------------------------ systems and data
 
 def _spec(itype) -> str:
@@ -617,7 +639,8 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
     tiers = sorted(((doc.get("systems") or {}).get("datasets") or {}))
     n = len(doc.get("runs") or [])
     secs = [("summary", "Test summary", kpis(doc, qs, units) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
-             '</div><div>%s</div></div><h3>Tests run</h3>%s' % (systems_html(doc), dataset_html(doc), tests_html(trows, full_ids))),
+             '</div><div>%s</div></div><h3>Tests run</h3>%s' % (systems_html(doc), dataset_html(doc), tests_html(trows, full_ids))
+             + failed_html(units)),
             ("latency", "Latency per query", latency_html(doc, qs)),
             ("tables", "Appendix 1. Table definitions",
              tables_html(root, [r.get("path") for r in doc.get("runs") or [] if isinstance(r, dict)])),

@@ -64,13 +64,16 @@ runs. The controller's enabled engine units start with it: stop them first when 
 
 ```bash
 ./deploy/campaign-add.sh --profile <profile> --campaign-id <campaign-id> --spec campaigns/<spec>.yaml \
-    --stack <name>=<run-id> [--stack ...] [--hold] [--ttl <UTC time>] [--replace] [--wait-s 600] [--state <dir>]
+    --stack <name>=<run-id> [--stack ...] [--tree <commit>] [--hold] [--ttl <UTC time>] [--replace] [--wait-s 600] \
+    [--state <dir>]
 ```
 
 Adds a campaign to a running controller as its own engine instance on kept stacks: `[1/2]` the spec's SHA-256 here
 and in the controller's code tree must match, `[2/2]` `obench campaign add` on the controller (instance directory,
 bindings with only the given stacks as existing stacks, the `obench-campaign@<name>` unit started, its first poll
-checked). Success is `ADD=ok <name>` and `CAMPAIGN_ADD=ok`. Nothing is deployed and nothing is created in AWS; see
+checked). Success is `ADD=ok <name>` and `CAMPAIGN_ADD=ok`. `--tree <commit>` (D-173) runs the instance from its own
+code tree, `git archive` of that commit in `/opt/obench-campaign/src-<name>`, so a newer commit never changes the
+shared tree another campaign runs from. Nothing is deployed and nothing is created in AWS; see
 [operations.md](../../../docs/operations.md) "Run another campaign on a running controller".
 
 ## `deploy/mc-hub.sh` (the hub, D-109)

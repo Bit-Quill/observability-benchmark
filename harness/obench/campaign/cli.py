@@ -48,6 +48,9 @@ def main(argv=None) -> int:
     ad.add_argument("--ttl", default=None, help="bindings ttl of the instance (default: the controller's)")
     ad.add_argument("--poll-s", type=int, default=60, help="engine poll interval (instance.env POLL_S)")
     ad.add_argument("--wait-s", type=int, default=600, help="how long to wait for the first poll")
+    ad.add_argument("--tree-from", default=None, help="an unpacked code tree (deploy/campaign-add.sh --tree): it "
+                    "becomes <home>/src-<id>, the instance's own tree (D-173)")
+    ad.add_argument("--tree-commit", default=None, help="the commit --tree-from was archived from (40 hex)")
     p = sub.add_parser("plan")
     p.add_argument("--spec", required=True)
     a = ap.parse_args(argv)
@@ -55,7 +58,7 @@ def main(argv=None) -> int:
         from .instance import Refused, add
         try:
             return add(a.bindings, a.spec, a.stack, hold=a.hold, replace=a.replace, ttl=a.ttl, poll_s=a.poll_s,
-                       wait_s=a.wait_s)
+                       wait_s=a.wait_s, tree_from=a.tree_from, tree_commit=a.tree_commit)
         except Refused as e:
             sys.stderr.write("obench campaign add: refused: %s\n" % e)
             return 2
