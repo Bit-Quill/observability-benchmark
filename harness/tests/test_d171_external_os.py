@@ -484,3 +484,124 @@ def test_az_probe_recommends_the_closest_az_that_offers_every_type():
     azs["euw1-az3"]["result"]["get_health"]["http_status"] = {"401": 300}
     assert "credentials were rejected" in m.recommend(azs, need)["warning"]
     assert m.topology_types("headline-v2-extos") == ["c7g.8xlarge", "c7g.large", "r8g.4xlarge"]
+
+
+# ------------------------------------------------------------------ D-173 failed executions on an external target
+def test_failed_execution_rows_render_on_an_external_target_without_aws(tmp_path, monkeypatch):
+    """D-173 reads failed executions from the client's requests.parquet only, so a round on an external domain lists
+    them (G-07 rows) in the full and concise reports, relabelled, with no AWS call at all."""
+    import subprocess
+
+    import boto3
+    import test_failed_executions as TF
+    import test_report_viz as V
+    from test_report_concise import _build
+    orig_main = V.main_run
+
+    def main_run(tmp, rid, rnd, k):
+        out = orig_main(tmp, rid, rnd, k)
+        p = tmp / "runs" / rid / "env.redacted.json"
+        e = json.loads(p.read_text())
+        e["os"] = {"external": True, "label": "OS 3.9 (external)", "count": 3, "instance_type": "or2.4xlarge.search",
+                   "declared": {"data_nodes": "3 x or2.4xlarge.search"}}
+        p.write_text(json.dumps(e))
+        return out
+    monkeypatch.setattr(V, "main_run", main_run)
+    import test_report_concise
+    monkeypatch.setattr(test_report_concise, "main_run", main_run, raising=False)
+    TF._with_failure(monkeypatch)
+    monkeypatch.setattr(boto3, "client", lambda *a, **k: pytest.fail("AWS client %s" % (a,)))
+    monkeypatch.setattr(boto3, "Session", lambda *a, **k: pytest.fail("AWS session"))
+    real_run = subprocess.run
+
+    def no_aws(cmd, *a, **k):
+        if isinstance(cmd, (list, tuple)) and cmd and str(cmd[0]).endswith("aws"):
+            pytest.fail("aws CLI call %s" % (cmd[:3],))
+        return real_run(cmd, *a, **k)
+    monkeypatch.setattr(subprocess, "run", no_aws)
+    out = _build(tmp_path)
+    full, page = (out / "index.html").read_text(), (out / "concise.html").read_text()
+    for html in (full, page):
+        i = html.index('id="failed-executions"')
+        sec = html[i:html.index("</table>", i)]
+        cells = [re.sub(r"<[^>]+>", "", c) for c in re.findall(r"<td[^>]*>(.*?)</td>", sec)]
+        assert cells[:5] == ["Q38", "hot", "15", "cli-b", "2026-11-20T14:01:18.147Z"] and "RemoteDisconnected" in cells
+        assert "OS 3.9 (external)" in sec and "OS-OPT" not in sec
+    assert "not verified" in full
+
+
+# ------------------------------------------------------------------ the Phase B path: proxy and hub attach
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _oneclick():
+    import importlib.util
+    import sys
+    pytest.importorskip("boto3")
+    spec = importlib.util.spec_from_file_location("oneclick_d171", REPO / "deploy" / "oneclick.py")
+    m = importlib.util.module_from_spec(spec)
+    sys.modules["oneclick_d171"] = m
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_every_operator_ssh_of_the_up_path_honours_the_proxy(tmp_path, monkeypatch):
+    """The devdesk may not reach new public addresses: every SSH and SCP that `up` makes from the operator machine
+    (oneclick to the controller; mc-hub.sh, mc-up.sh, mc-allow.sh's verify.sh to the controller; the dashboard build
+    host) takes OBENCH_SSH_PROXY, and only when it is set. The stack itself is reached from the controller."""
+    oc = _oneclick()
+    e = object.__new__(oc.Env)
+    e.key, e.state = tmp_path / "k.pem", tmp_path
+    monkeypatch.delenv("OBENCH_SSH_PROXY", raising=False)
+    assert not any("ProxyCommand" in x for x in e.ssh_base("192.0.2.1"))
+    monkeypatch.setenv("OBENCH_SSH_PROXY", "ssh -W %h:%p ubuntu@192.0.2.9")
+    assert "ProxyCommand=ssh -W %h:%p ubuntu@192.0.2.9" in e.ssh_base("192.0.2.1")
+    for f in ("deploy/mc-hub.sh", "deploy/mc-up.sh", "mission-control/verify.sh"):
+        src = (REPO / f).read_text()
+        for line in [ln for ln in src.splitlines() if re.match(r"^\s*(SSH|SCP)=\((ssh|scp) ", ln)]:
+            assert '${OBENCH_SSH_PROXY:+-o "ProxyCommand=$OBENCH_SSH_PROXY"}' in line, (f, line)
+    assert "OBENCH_SSH_PROXY" in (REPO / "deploy" / "oneclick.py").read_text().split("def build_app", 1)[1][:2500]
+
+
+def test_an_eu_west_1_controller_attaches_to_the_us_west_2_hub_in_its_region(tmp_path, monkeypatch):
+    oc = _oneclick()
+    e = object.__new__(oc.Env)
+    e.a = argparse.Namespace(mc="hub", app=None, controls="false", allow_cidr=[], profile="p",
+                             spec="campaigns/eu-xs-dry-run-01.yaml")
+    e.cid, e.region, e._hub_reg = "p0eu1", "eu-west-1", "us-west-2"
+    e.key, e.state = tmp_path / "k.pem", tmp_path
+    e.hub_exists = lambda: True
+    e.hub_outputs = lambda: {"Url": "https://mc.example/mc/"}
+    ran = []
+    monkeypatch.setattr(oc, "run", lambda cmd, **k: ran.append(cmd))
+    url = e.mc_hub_attach("subnet-1", ["192.0.2.0/24"], "192.0.2.5", "i-0")
+    [cmd] = ran
+    assert cmd[cmd.index("--region") + 1] == "us-west-2" and "--app" not in cmd and "--controls" not in cmd
+    assert "--ttl" not in cmd and "--allow-cidr" not in cmd           # the hub keeps its own TTL, controls and app
+    assert url.startswith("https://mc.example/mc/#c=p0eu1-eu-xs-dry-run-01")
+
+
+def test_hub_attach_adds_only_the_controller_and_keeps_the_hub_parameters(tmp_path):
+    """mc-hub.sh attach for the new controller: mc-up gets the hub's own TTL and ControlsEnabled, its old entries
+    (the other controllers held during the proof, the operator entry re-added after it) plus the controller's /32, and
+    no app or controls change."""
+    import test_mc_hub_deploy as H
+    t, b, log = H.tree(tmp_path)
+    (log / "s3" / "hubb" / "admin").mkdir(parents=True)
+    old = ("%s/32 # controller d0\n198.51.100.20/32 # controller d2\n198.51.100.21/32 # controller d3\n"
+           "198.51.100.0/24 # operator\n" % H.OTHER)
+    (log / "s3" / "hubb" / "admin" / "allowlist.txt").write_text(old)
+    (log / "s3" / "hubb" / "app").mkdir(parents=True)
+    (log / "s3" / "hubb" / "app" / "index.html").write_text("<html>")
+    r = H.hub(tmp_path, t, b, log, "attach", "--deployment", "p0eu1", "--region", "us-west-2", *H.CTL_ARGS,
+              OBENCH_SSH_PROXY="ssh -W %h:%p ubuntu@192.0.2.9")
+    assert r.returncode == 0, r.stdout + r.stderr
+    call = (log / "mcup.log").read_text()
+    assert "--ttl 2030-01-01T00:00:00Z" in call and "--controls false" in call and "--region us-west-2" in call
+    for c in (H.OTHER, "198.51.100.20", "198.51.100.21"):
+        assert "--keep-cidr %s/32" % c in call
+    before = {ln.split()[0] for ln in old.splitlines()}
+    assert set((log / "mcup-cidrs.txt").read_text().split()) == before | {H.CTL + "/32"}
+    assert {ln.split()[0] for ln in H.kept(log).splitlines()} == before | {H.CTL + "/32"}
+    aws = (log / "aws.log").read_text()
+    assert "update-stack" not in aws and "create-stack" not in aws    # the stack changes only inside mc-up.sh
