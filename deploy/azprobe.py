@@ -237,11 +237,18 @@ def main(argv=None) -> int:
             log("probe failed: stack %s kept (--keep-on-failure); delete it with aws cloudformation delete-stack" % stack)
             rep["verify"] = {"kept": stack}
         else:
-            aws("cloudformation", "delete-stack", "--stack-name", stack, check=False)
-            subprocess.run(aws.base + ["cloudformation", "wait", "stack-delete-complete", "--stack-name", stack],
-                           capture_output=True)
-            rep["verify"] = verify_gone(aws, stack, probe_id, ids)
-            log("stack %s deleted; left: %s" % (stack, "nothing" if rep["verify"]["empty"] else rep["verify"]))
+            try:
+                aws("cloudformation", "delete-stack", "--stack-name", stack)
+                subprocess.run(aws.base + ["cloudformation", "wait", "stack-delete-complete", "--stack-name", stack],
+                               capture_output=True)
+                rep["verify"] = verify_gone(aws, stack, probe_id, ids)
+            except Exception as e:  # noqa: BLE001  expired credentials, throttling: say so, never "nothing left"
+                rep["verify"] = {"empty": False, "unverified": "%s: %s" % (type(e).__name__, str(e)[:300])}
+            if rep["verify"].get("empty"):
+                log("stack %s deleted; left: nothing" % stack)
+            else:
+                log("STACK %s NOT VERIFIED GONE (%s): delete it with aws cloudformation delete-stack --stack-name %s "
+                    "--region %s and check again" % (stack, rep["verify"], stack, a.region))
         shutil.rmtree(tmp, ignore_errors=True)
     rep["recommended"] = recommend(rep["azs"], need)
     txt = json.dumps(rep, indent=1)
