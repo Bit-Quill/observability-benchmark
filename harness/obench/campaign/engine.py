@@ -960,7 +960,7 @@ class Engine:
     # ------------------------------------------------------------------ stack jobs
     def deploy_cmd(self, acct_key, run, env_p) -> str:
         a = self.acct(acct_key)
-        ttl = self.bind.get("ttl") or iso(now() + 4 * 86400)
+        ttl = self.bind.get("ttl") or iso(now() + 60 * 86400)
         cidrs = " ".join("--ssh-cidr %s" % c for c in self.bind["ssh_cidrs"])
         prof = ("--profile %s" % a["profile"]) if a.get("profile") else ""
         # the spec's pinned ClickHouse release (pins.ch_tag, e.g. v26.10.4.207-stable) selects the release deployed

@@ -940,7 +940,7 @@ def main(argv=None) -> int:
     ap.add_argument("--dataset-root", help="s3://bucket/ (or s3://bucket/prefix/) holding the spec's dataset tiers at "
                     "their spec paths, e.g. datasets/S/42/; every tier is copied with the manifest check")
     ap.add_argument("--app", help="pre-built app archive; default: build it on a temporary build host")
-    ap.add_argument("--ttl", default=(dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    ap.add_argument("--ttl", default=(dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=60)).strftime("%Y-%m-%dT%H:%M:%SZ"))
     ap.add_argument("--owner", default=os.environ.get("USER", "obench"))
     ap.add_argument("--controller-type", default="c7g.large")
     ap.add_argument("--keep-free-vcpu", type=int, default=0, help="vCPU the preflight must leave free for other work")
