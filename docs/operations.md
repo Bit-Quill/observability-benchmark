@@ -79,7 +79,8 @@ deletes a per-deployment Mission Control stack, removes the controller and the b
 resource named for the campaign answers not-found in every account (`DOWN=ok verified empty`; the report is `verify-empty.json` in the state directory). All three scripts can be run
 again: they continue from what exists. Pass every `--account-profile` again to `down`.
 
-**TTL.** `--ttl` (default: now + 2 days) is the `TTL` tag of everything `up` creates, the dashboard stack's `Ttl`, and
+**TTL.** `--ttl` (default: now + 60 days, so that stacks kept loaded between rounds and campaigns are not stopped
+mid-work) is the `TTL` tag of everything `up` creates, the dashboard stack's `Ttl`, and
 the TTL of the stacks the engine deploys. On each stack an EventBridge schedule stops the EC2 hosts at the TTL and a
 second one deletes the OS-OPT domain 12 hours later (the domain cannot be stopped); `obench extend --env <env.json>
 --ttl <UTC time>` moves both ([design.md](design.md) section 6). Nothing deletes the controller at its TTL: run
