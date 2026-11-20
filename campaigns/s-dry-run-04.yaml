@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# campaigns/s-dry-run-03.yaml again under its own name: two P0 S rounds (OS-OPT and ClickStack) on two
+# already-deployed headline-v2 stacks, with one merged report. Round 1 of plans/p0-S.yaml runs on stack SA and round 2
+# on stack SB, at the topology, dataset, pins and frozen loader setting of campaigns/p0-s-v2.yaml. The rounds are laid
+# out as in P0: round 1 in usw2-az2, round 2 in usw2-az1, each stack in one AZ ID (D-115); client A drives OS-OPT in
+# round 1 and CH in round 2. The two jobs share nothing and run at the same time. Both stacks are kept after their
+# round (teardown: false, D-118). The campaign runs as its own engine instance on a running controller, added with
+# deploy/campaign-add.sh (D-170) as existing stacks, from its own code tree when another campaign runs from the
+# shared one (--tree, D-173). The OS-OPT loader follows the D-176 retry rules.
+schema: obench-campaign/1
+name: s-dry-run-04
+topology: headline-v2              # infra/deploy/topologies.yaml: 3 OS-OPT data nodes + 3 cluster manager nodes, 3 CH, 2 clients
+region: us-west-2
+estimate_h: 5.3
+pins:
+  az_id: usw2-az2                  # the controller's AZ ID; each stack's own comes from `placements`
+  os_service_software: OpenSearch_3_7_R20261023-P2
+  ch_tag: v26.10.5.57-stable
+  types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  usw2-az2: [SA]
+  usw2-az1: [SB]
+dataset:
+  tier: S
+  # D-123: tier S (100M rows per signal) under datasets/v5 (D-164: seed v4, typed attributes; 100,116,080 log records
+  # and 99,969,540 spans in 201 files; reference files samples/v5/S.*.json, whose manifest is this pin). COMPAT's
+  # G-15 reads the sample below, so no other tier is copied.
+  tiers: {S: datasets/v5/S/42}
+  pins:
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  manifest_sha256: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+# The loader settings frozen by the headline campaign's TC-ING-01 sweep (same instance types and client count), as in
+# campaigns/p0-s-v2.yaml; the load is a prerequisite here, its rates are recorded and not scored (ingest is P2)
+frozen:
+  sweep:
+    evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+
+jobs:
+  - {id: s-dry-run-04-a, kind: round, stack: SA, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep],
+     estimate_h: 5.3, teardown: false, params: {tiers: [S]}}
+  - {id: s-dry-run-04-b, kind: round, stack: SB, plan: plans/p0-S.yaml, round: 2, loader_from: [sweep],
+     estimate_h: 4.8, teardown: false, params: {tiers: [S]}}

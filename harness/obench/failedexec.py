@@ -174,8 +174,10 @@ def load_failures(ad: str) -> dict | None:
                 code = r.get("status") if ins else r.get("code")
                 if ins and not (code != 200 or r.get("error")):
                     continue
-                if not ins and code in (200, 429):
+                if not ins and code == 429:
                     continue
+                if not ins and code == 200 and not r.get("items_unresolved"):
+                    continue          # D-176: a 200 with items that may or may not be stored stopped the load
                 err = r.get("error")
                 if not ins and not err:
                     m = [t for t in wtext if (_AMB_TEXT.search(t) or [None])[0] and
@@ -193,8 +195,10 @@ def load_failures(ad: str) -> dict | None:
                        "http_status": code if code else None,
                        "target": r.get("target") if ins else r.get("index"), "file": r.get("file"),
                        "request": req, "count": r.get("rows") if ins else r.get("docs"),
-                       "outcome": amb.get("outcome") or ("unresolved" if (code or 0) in (0, 502, 503, 504)
-                                                         else "not accepted"),
+                       "outcome": amb.get("outcome") or r.get("outcome") or (
+                           "unresolved" if (code or 0) in (0, 502, 503, 504) else
+                           "%d items unresolved" % r["items_unresolved"] if r.get("items_unresolved") else
+                           "not accepted"),
                        "error": _clean(err), "_t": start or 0}
                 out.append({k: v for k, v in rec.items() if v is not None})
     if not out:
