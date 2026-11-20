@@ -4,6 +4,7 @@ import { Doc, EXPECTED, num, toDate, utc, van } from "../data";
 import { cellFor, Col, typicalDuration } from "./Matrix";
 import { Fence, Md } from "./Md";
 import { Attempts, cellRecords, JobFailures } from "./Failures";
+import { systemLabel } from "../campaigns";
 
 export type Sel = { kind: "unit" | "test" | "job"; job?: string; col?: string; test?: string; side?: "os" | "ch"; title: string };
 
@@ -89,7 +90,7 @@ function rate(pts: [number, number | null][], win = 900): number | null {
 function conditionText(c: Doc): string {
   const parts: string[] = [];
   if (c.tier) parts.push(`tier ${c.tier}`);
-  if (c.systems) parts.push(`on ${(c.systems as string[]).map((s) => (s === "os" ? "OpenSearch" : "ClickHouse")).join(" and ")}`);
+  if (c.systems) parts.push(`on ${(c.systems as string[]).map(systemLabel).join(" and ")}`);
   if (c.rounds) parts.push(Array.isArray(c.rounds) ? `in round${c.rounds.length > 1 ? "s" : ""} ${c.rounds.join(", ")}` : String(c.rounds));
   if (c.pending) parts.push("plan file pending");
   if (c.plan === "T1 trial") parts.push("in every tune trial slot, at that slot's candidate settings");
