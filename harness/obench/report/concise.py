@@ -3,7 +3,9 @@
 
 1. Test summary: the headline ratio, versions and hardware, the dataset, the tests run with a pass mark per round.
 2. Latency per query: each system's hot median (ms) and the OS-OPT/CH ratio, grouped by level, with a dot plot; a
-   query that is not scored says why.
+   query that is not scored says why. With two or more rounds (D-183), each system's round spread (slowest / fastest
+   round) and, in the plot, each round's median with the range the rounds span; a table above it lists every query
+   whose rounds differ by SPREAD_FLAG or more on either system, with the per-round medians and ratios.
 3. Appendix 1: the table definitions, each ClickHouse column beside its OS-OPT field, with the exact DDL and index
    files folded away.
 4. Appendix 2: the query set, every query with the texts sent to each system.
@@ -53,7 +55,18 @@ font-size:12px}tr.dim td{color:var(--muted)}tr.dim td.cos,tr.dim td.cch{opacity:
 .trk{position:relative;height:14px}.trk i{position:absolute}.trk .ln{top:6px;height:2px;background:var(--border)}
 .trk .d{top:2px;width:10px;height:10px;margin-left:-5px;border-radius:50%}.trk .d.os{background:var(--os)}
 .trk .d.ch{background:var(--ch)}tr.dim .trk .d{opacity:.45}.trk.ax span{position:absolute;transform:translateX(-50%);
-font-size:10.5px;color:var(--muted);font-weight:400}.bdg{font-size:10.5px;border-radius:8px;padding:0 6px;margin-left:4px;
+font-size:10.5px;color:var(--muted);font-weight:400}table.pq td.tl{min-width:240px}
+td.rsp,th.rsp{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;width:1%}td.rsp.hi{color:var(--bad);
+font-weight:700}.trk.rr{height:26px}.trk.rr .rg{height:8px;border-radius:4px;opacity:.35}.trk.rr .rg.ch{top:2px;
+background:var(--ch)}.trk.rr .rg.os{top:16px;background:var(--os)}.trk.rr .p{width:9px;height:9px;margin-left:-4.5px;
+border-radius:50%;border:1px solid var(--bg)}.trk.rr .p.ch{top:1.5px;background:var(--ch)}.trk.rr .p.os{top:15.5px;
+background:var(--os)}tr.dim .trk.rr i{opacity:.45}.lgd{display:inline-block;width:22px;height:8px;border-radius:4px;
+opacity:.35;margin:0 3px 0 6px;vertical-align:0}.lgd.os{background:var(--os)}.lgd.ch{background:var(--ch)}
+.rcb{margin:8px 0 14px;padding:8px 12px;border:1px solid var(--warn-bd);background:var(--warn-bg);border-radius:6px}
+.rcb table{border-collapse:collapse;margin-top:6px;font-variant-numeric:tabular-nums}.rcb td,.rcb th{padding:2px 8px;
+text-align:right}.rcb td:first-child,.rcb th:first-child{text-align:left;padding-left:0}.rcb th.g{text-align:center;
+border-bottom:1px solid var(--border)}.rcb .bl{border-left:1px solid var(--border)}.rcb .hi{color:var(--bad);font-weight:700}
+.bdg{font-size:10.5px;border-radius:8px;padding:0 6px;margin-left:4px;
 white-space:nowrap;border:1px solid var(--warn-bd);background:var(--warn-bg);color:var(--fg);cursor:help}
 .bdg.untimed{border-color:var(--border);background:var(--code)}.why{font-size:11.5px;color:var(--muted)}
 .xpl{font-size:11.5px;color:var(--muted);margin:2px 0}
@@ -88,6 +101,15 @@ def _n(x) -> str:
 def _geo(v):
     v = [x for x in v if x and x > 0]
     return math.exp(sum(math.log(x) for x in v) / len(v)) if v else None
+
+
+SPREAD_FLAG = 1.5          # D-183: rounds whose medians differ by this factor or more are listed above the latency table
+
+
+def _spread(vals) -> float | None:
+    """Slowest / fastest of a system's per-round hot medians; None with fewer than two rounds."""
+    v = [x for x in vals or [] if x and x > 0]
+    return max(v) / min(v) if len(v) > 1 else None
 
 
 def _rounds_txt(rs) -> str:
@@ -571,7 +593,7 @@ def tests_html(rows: list, full_ids: set) -> str:
 
 class _Axis:
     def __init__(self, qs):
-        v = [x for q in qs for x in (q["os"], q["ch"]) if x]
+        v = [x for q in qs for x in [q["os"], q["ch"]] + list(q["per_os"]) + list(q["per_ch"]) if x]
         self.lo = math.log10(max(min(v) * 0.7, 0.1)) if v else 0.0
         self.hi = math.log10(max(v) * 1.4) if v else 1.0
 
@@ -585,9 +607,23 @@ class _Axis:
             self.x(t), ("%gs" % (t / 1000)) if t >= 1000 else ("%g ms" % t if i == 0 else "%g" % t))
             for i, t in enumerate(ts))
 
+    def rounds(self, q) -> str:
+        """Each system's per-round medians as dots on its own lane, with a bar over the range they span (D-183)."""
+        out = []
+        for side, vals, name in (("ch", q["per_ch"], "CH"), ("os", q["per_os"], "OS-OPT")):
+            xs = [self.x(v) for v in vals if v]
+            out.append('<i class="rg %s" style="left:%.2f%%;width:%.2f%%"></i>' % (side, min(xs), max(max(xs) - min(xs), 0.4)))
+            out += ['<i class="p %s" style="left:%.2f%%" title="%s round %d: %s ms"></i>' % (side, self.x(v), name, i + 1, _ms(v))
+                    for i, v in enumerate(vals) if v]
+        label = "; ".join("%s rounds %s ms" % (name, ", ".join(_ms(v) for v in vals))
+                          for vals, name in ((q["per_os"], "OS-OPT"), (q["per_ch"], "CH")))
+        return '<div class="trk rr" role="img" aria-label="%s">%s</div>' % (escape(label), "".join(out))
+
     def dots(self, q) -> str:
         if not (q["os"] and q["ch"]):
             return '<span class="mut sm">not timed</span>'
+        if _spread(q["per_os"]) and _spread(q["per_ch"]):
+            return self.rounds(q)
         a, b = self.x(q["ch"]), self.x(q["os"])
         return ('<div class="trk" role="img" aria-label="OS-OPT %s ms, CH %s ms"><i class="ln" style="left:%.2f%%;'
                 'width:%.2f%%"></i><i class="d ch" style="left:%.2f%%"></i><i class="d os" style="left:%.2f%%"></i></div>'
@@ -607,31 +643,80 @@ def _badge(q) -> str:
                                                           "not timed" if q["status"] == "untimed" else "not scored")
 
 
+def _rsp(vals, cls="rsp") -> str:
+    s = _spread(vals)
+    c = " ".join(x for x in (cls, "hi" if s and s >= SPREAD_FLAG else "") if x)
+    return '<td%s>%s</td>' % (' class="%s"' % c if c else "", _x(s))
+
+
+def consistency_html(doc: dict, qs: list) -> str:
+    """D-183: the queries whose per-round medians differ by SPREAD_FLAG or more on either system, round by round."""
+    timed = [q for q in qs if _spread(q["per_os"]) and _spread(q["per_ch"])]
+    if not timed:
+        return ""
+    flagged = sorted((q for q in timed if max(_spread(q["per_os"]), _spread(q["per_ch"])) >= SPREAD_FLAG),
+                     key=lambda q: q["level"])     # the latency table's order: by level, catalog order within one
+    nr = max(len(q["per_os"]) for q in timed)
+    head = "".join('<th%s>R%d</th>' % (' class="bl"' if i == 0 else "", i + 1) for i in range(nr))
+    def cells(vals, f):
+        return "".join('<td%s>%s</td>' % (' class="bl"' if i == 0 else "", f(v)) for i, v in enumerate(vals))
+    rows = []
+    for q in flagged:
+        ratios = [(a / b) if a and b else None for a, b in zip(q["per_os"], q["per_ch"])]
+        rows.append('<tr><td><a href="#lat-%s"><code>%s</code></a></td>%s%s%s%s%s</tr>' % (
+            escape(q["id"]), escape(q["id"]), cells(q["per_os"], _ms), _rsp(q["per_os"], ""),
+            cells(q["per_ch"], _ms), _rsp(q["per_ch"], ""), cells(ratios, _x)))
+    per = ((doc.get("merged") or {}).get("overall") or {}).get("per_stack") or []
+    if per and flagged:          # with no flagged query the summary's per-round range already says it
+        rows.append('<tr><td><b>headline</b></td><td class="bl" colspan="%d"></td><td class="bl" colspan="%d"></td>%s</tr>'
+                    % (nr + 1, nr + 1, "".join('<td%s><b>%s</b></td>' % (' class="bl"' if i == 0 else "", _x(v))
+                                               for i, v in enumerate(per))))
+    lead = ('<b>%d of %d</b> timed queries have a hot median that differs by <b>%.1f&times; or more</b> between rounds on '
+            'one system. For these, the per-query ratio depends on which round is read: compare them over all rounds, '
+            'not round against round.' % (len(flagged), len(timed), SPREAD_FLAG)) if flagged else (
+            'Every timed query&rsquo;s rounds agree within %.1f&times; on both systems.' % SPREAD_FLAG)
+    table = ('<table><tr><th></th><th class="g bl" colspan="%d">OS-OPT hot median, ms</th><th class="g bl" colspan="%d">'
+             'CH hot median, ms</th><th class="g bl" colspan="%d">OS-OPT / CH ratio</th></tr><tr><th>query</th>%s'
+             '<th>spread</th>%s<th>spread</th>%s</tr>%s</table>' % (nr + 1, nr + 1, nr, head, head, head, "".join(rows))
+             ) if rows else ""
+    return ('<div class="rcb"><h3>Round-to-round consistency</h3><div>%s</div>%s<div class="mut sm">Spread = slowest / '
+            'fastest round. Headline = the OS-OPT/CH ratio of each round over the common query set.</div></div>' % (
+                lead, table))
+
+
 def latency_html(doc: dict, qs: list) -> str:
     cats = (doc.get("merged") or {}).get("categories") or {}
     ax = _Axis(qs)
+    multi = any(_spread(q["per_os"]) and _spread(q["per_ch"]) for q in qs)     # D-183: two or more rounds
     rows = []
     for lv in sorted({q["level"] for q in qs}):
         key = "lvl%d" % lv
         lab = CATS.label(key) if lv else "Other queries"
         g = (cats.get(key) or {}).get("geomean")
-        rows.append('<tr class="grp"><td colspan="6">%s%s</td></tr>' % (escape(lab), (
+        rows.append('<tr class="grp"><td colspan="%d">%s%s</td></tr>' % (8 if multi else 6, escape(lab), (
             ' <span class="mut">OS-OPT / CH %s</span>' % _x(g)) if g else ""))
         for q in [q for q in qs if q["level"] == lv]:
             qid = escape(q["id"])
-            rows.append('<tr id="lat-%s"%s><td><a href="#q-%s"><code>%s</code></a></td><td>%s%s%s</td>'
-                        '<td class="n cos">%s</td><td class="n cch">%s</td><td class="n">%s</td><td class="db">%s</td></tr>' % (
-                            qid, "" if q["status"] == "scored" else ' class="dim"', qid, qid, escape(q["title"]),
-                            _badge(q), (('<div class="why">%s</div>' % escape(q["why"])) if q["why"] else "") + _notes(q),
-                            _ms(q["os"]), _ms(q["ch"]), _x(q["ratio"]), ax.dots(q)))
+            spreads = (_rsp(q["per_os"]) + _rsp(q["per_ch"])) if multi else ""
+            rows.append('<tr id="lat-%s"%s><td><a href="#q-%s"><code>%s</code></a></td><td class="tl">%s%s%s</td>'
+                        '<td class="n cos">%s</td><td class="n cch">%s</td><td class="n">%s</td>%s<td class="db">%s</td></tr>'
+                        % (qid, "" if q["status"] == "scored" else ' class="dim"', qid, qid, escape(q["title"]),
+                           _badge(q), (('<div class="why">%s</div>' % escape(q["why"])) if q["why"] else "") + _notes(q),
+                           _ms(q["os"]), _ms(q["ch"]), _x(q["ratio"]), spreads, ax.dots(q)))
     return (('<p class="mut sm">%s The OS-OPT figures of these rounds were measured on indexes whose segment merges '
              'failed.</p>' % mf_mark(doc).strip() if mf_mark(doc) else "")
             + '<p class="mut sm">Hot median latency of each query, the geometric mean over the rounds. <span class="dot os">'
             '</span>OS-OPT <span class="dot ch"></span>CH, log scale; the grey line is the gap. Ratio: OS-OPT / CH, so '
             'above 1 means CH is faster. Greyed queries are not in the headline figure, with the reason under the '
-            'title. Click a query for its texts and per-round numbers.</p>'
+            'title. Click a query for its texts and per-round numbers.%s</p>%s'
             '<table class="pq"><tr><th>query</th><th>title</th><th class="n">OS-OPT ms</th><th class="n">CH ms</th>'
-            '<th class="n">ratio</th><th class="db">%s</th></tr>%s</table>' % (ax.html(), "".join(rows)))
+            '<th class="n">ratio</th>%s<th class="db">%s</th></tr>%s</table>' % (
+                (' With several rounds the plot shows each round&rsquo;s median as a dot and the range of the rounds as a '
+                 'bar<span class="lgd ch"></span>CH<span class="lgd os"></span>OS-OPT; a short bar means the rounds '
+                 'agree. Round spread = slowest / fastest round, in red at %.1f&times; or more.' % SPREAD_FLAG)
+                if multi else "", consistency_html(doc, qs) if multi else "",
+                '<th class="rsp">OS-OPT<br>round spread</th><th class="rsp">CH<br>round spread</th>' if multi else "",
+                ax.html(), "".join(rows)))
 
 
 # ------------------------------------------------------------------ appendices
