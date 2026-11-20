@@ -269,13 +269,15 @@ def _preflight(oc, tmp_path, where, mc="hub", hub_exists=False):
     return e, asked
 
 
-def test_up_refuses_early_a_hub_deployment_in_another_region_than_the_hub(oc, tmp_path):
-    """An up in a second region failed only when it created the hub, after the base stack and the controller."""
+def test_up_uses_the_hub_in_its_own_region(oc, tmp_path):
+    """There is one hub per account. D-171: a deployment in another region than the hub (before: refused) attaches to
+    it in the hub's region; it never creates a second one (an up that tried failed after the base stack and the
+    controller)."""
     for where in ("eu-west-1", "us-east-1"):
         e, asked = _preflight(oc, tmp_path / where, where)
-        with pytest.raises(SystemExit, match="is in %s, not us-west-2: there is one hub per account" % where):
-            e.hub_preflight()
-        assert asked == ["obench-mc-hub-" + ACCT]
+        e.hub_exists = lambda: False                      # (the hub's own region: a session there, not e.sess)
+        e.hub_preflight()
+        assert asked == ["obench-mc-hub-" + ACCT] and e.hub_reg == where and e.hub_sess() is not e.sess
     e, _ = _preflight(oc, tmp_path / "same", "us-west-2", hub_exists=True)
     e.hub_preflight()                                    # the hub's own region: on to the index check
     e, _ = _preflight(oc, tmp_path / "none", None)

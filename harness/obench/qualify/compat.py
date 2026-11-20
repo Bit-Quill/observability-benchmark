@@ -51,13 +51,36 @@ def g14(env: dict, out_dir: str, expected: dict | None = None) -> dict:
     return _w(out_dir, "g14", {"gate": "G-14", "pass": ok, "expected": exp, "got": got})
 
 
+def external_version(env: dict, root: dict, code: int) -> tuple:
+    """D-171, G-01 of an external domain (not in this account, so no describe-domain): `GET /` gives version.number
+    and the build hash, compared with the pin `os.version_pin` (the spec's pins.os_version, e.g. 3.9 or 3.9.0: the
+    reported number must equal it or start with it followed by a dot). Only the number is checked: the build hash is
+    recorded as the domain reports it (an external domain may report "unknown"). -> (current, problems)."""
+    v = (root.get("version") or {}) if isinstance(root, dict) else {}
+    cur = {"os_engine_version": "OpenSearch_%s" % v.get("number") if v.get("number") else None,
+           "os_service_software": None, "os_version_number": v.get("number"),
+           "os_build_hash": v.get("build_hash"), "os_distribution": v.get("distribution")}
+    pin = str(env["os"].get("version_pin") or "")
+    problems = []
+    if code != 200 or not v.get("number"):
+        problems.append("GET / http %s: no version.number" % code)
+    elif not pin:
+        problems.append("no os version pin (pins.os_version) for the external domain")
+    elif not (v["number"] == pin or v["number"].startswith(pin + ".")):
+        problems.append("OpenSearch version %s, not the pinned %s" % (v["number"], pin))
+    return cur, problems
+
+
 def g01(env: dict, out_dir: str, lock: dict | None = None, system: str | None = None) -> dict:
     import boto3
 
     from ..backends.chhttp import ChHttp
     from ..backends.ppl import os_http
-    ds = boto3.client("opensearch", region_name=env["region"]).describe_domain(
-        DomainName=env["os"]["domain"])["DomainStatus"]
+    if env["os"].get("external"):
+        ds = {}
+    else:
+        ds = boto3.client("opensearch", region_name=env["region"]).describe_domain(
+            DomainName=env["os"]["domain"])["DomainStatus"]
     sso = ds.get("ServiceSoftwareOptions", {})
     code, root = os_http(env).json("GET", "/")
     h = ChHttp(env)
@@ -71,6 +94,11 @@ def g01(env: dict, out_dir: str, lock: dict | None = None, system: str | None = 
            "ch_git_hashes": sorted({v["git_hash"] for v in ch.values()})}
     problems = []
     os_side = system in (None, "os", "both")    # a CH unit is not affected by OS-OPT domain processing
+    if env["os"].get("external"):
+        ext, p = external_version(env, root, code)
+        cur.update(ext)
+        if os_side:
+            problems += p
     if os_side and ds.get("Processing"):
         problems.append("domain processing")
     if os_side and sso.get("UpdateStatus") in ("PENDING_UPDATE", "IN_PROGRESS"):
@@ -81,8 +109,12 @@ def g01(env: dict, out_dir: str, lock: dict | None = None, system: str | None = 
         for k, v in lock.items():
             if k in cur and cur[k] != v:
                 problems.append(f"{k}: {cur[k]} != lock {v}")
-    return _w(out_dir, "g01", {"gate": "G-01", "pass": not problems, "problems": problems, "current": cur,
-                               "service_software": sso, "ch_nodes": ch})
+    rec = {"gate": "G-01", "pass": not problems, "problems": problems, "current": cur, "service_software": sso,
+           "ch_nodes": ch}
+    if env["os"].get("external"):
+        rec["note"] = ("external OpenSearch domain (D-171): versions from GET / against pins.os_version; no "
+                       "describe-domain (the domain is not in this account), so no service software or update state")
+    return _w(out_dir, "g01", rec)
 
 
 def g11(env: dict, out_dir: str) -> dict:

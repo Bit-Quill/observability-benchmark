@@ -1,0 +1,197 @@
+# SPDX-License-Identifier: Apache-2.0
+# D-171: the AZ latency probe (deploy/az-probe.sh). One small instance in each listed subnet (up to six, one per AZ ID
+# of the region), a security group that admits SSH only from the operator's
+# source ranges (up to four, /24 or narrower: an operator network may leave from a NAT pool), and a key pair from the operator's
+# public key. No IAM role, no user data: the probe program and the target's credentials file are copied over SSH and
+# never stored in the template, its parameters or the instances' metadata. deploy/az-probe.sh deletes the stack when
+# the measurement ends and checks that nothing of it is left; every resource carries a TTL tag.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: obench AZ latency probe (temporary; deleted by deploy/az-probe.sh)
+Parameters:
+  ProbeId: {Type: String, AllowedPattern: "^[a-z][a-z0-9-]{1,30}$"}
+  Ttl: {Type: String}
+  VpcId: {Type: AWS::EC2::VPC::Id}
+  SshCidr1: {Type: String, AllowedPattern: "^\\d+\\.\\d+\\.\\d+\\.\\d+/(2[4-9]|3[0-2])$"}
+  SshCidr2: {Type: String, Default: "", AllowedPattern: "^$|^\\d+\\.\\d+\\.\\d+\\.\\d+/(2[4-9]|3[0-2])$"}
+  SshCidr3: {Type: String, Default: "", AllowedPattern: "^$|^\\d+\\.\\d+\\.\\d+\\.\\d+/(2[4-9]|3[0-2])$"}
+  SshCidr4: {Type: String, Default: "", AllowedPattern: "^$|^\\d+\\.\\d+\\.\\d+\\.\\d+/(2[4-9]|3[0-2])$"}
+  PublicKey: {Type: String}
+  InstanceType: {Type: String, Default: t4g.small}
+  ImageId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id
+  Subnet1: {Type: String, Default: ""}
+  Subnet2: {Type: String, Default: ""}
+  Subnet3: {Type: String, Default: ""}
+  Subnet4: {Type: String, Default: ""}
+  Subnet5: {Type: String, Default: ""}
+  Subnet6: {Type: String, Default: ""}
+Conditions:
+  Ssh2: !Not [!Equals [!Ref SshCidr2, ""]]
+  Ssh3: !Not [!Equals [!Ref SshCidr3, ""]]
+  Ssh4: !Not [!Equals [!Ref SshCidr4, ""]]
+  Has1: !Not [!Equals [!Ref Subnet1, ""]]
+  Has2: !Not [!Equals [!Ref Subnet2, ""]]
+  Has3: !Not [!Equals [!Ref Subnet3, ""]]
+  Has4: !Not [!Equals [!Ref Subnet4, ""]]
+  Has5: !Not [!Equals [!Ref Subnet5, ""]]
+  Has6: !Not [!Equals [!Ref Subnet6, ""]]
+Resources:
+  Group:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub "obench-${ProbeId}"
+      GroupDescription: obench AZ probe, ssh from the operator only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref SshCidr1}
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: Run, Value: !Ref ProbeId}
+        - {Key: TTL, Value: !Ref Ttl}
+        - {Key: Name, Value: !Sub "obench-${ProbeId}"}
+  Ingress2:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: Ssh2
+    Properties: {GroupId: !GetAtt Group.GroupId, IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref SshCidr2}
+  Ingress3:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: Ssh3
+    Properties: {GroupId: !GetAtt Group.GroupId, IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref SshCidr3}
+  Ingress4:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: Ssh4
+    Properties: {GroupId: !GetAtt Group.GroupId, IpProtocol: tcp, FromPort: 22, ToPort: 22, CidrIp: !Ref SshCidr4}
+  Key:
+    Type: AWS::EC2::KeyPair
+    Properties:
+      KeyName: !Sub "obench-${ProbeId}"
+      PublicKeyMaterial: !Ref PublicKey
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: Run, Value: !Ref ProbeId}
+        - {Key: TTL, Value: !Ref Ttl}
+  Probe1:
+    Type: AWS::EC2::Instance
+    Condition: Has1
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref Key
+      SubnetId: !Ref Subnet1
+      SecurityGroupIds: [!GetAtt Group.GroupId]
+      InstanceInitiatedShutdownBehavior: terminate
+      MetadataOptions: {HttpTokens: required}
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: {VolumeSize: 8, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: Run, Value: !Ref ProbeId}
+        - {Key: TTL, Value: !Ref Ttl}
+        - {Key: Name, Value: !Sub "obench-${ProbeId}-1"}
+  Probe2:
+    Type: AWS::EC2::Instance
+    Condition: Has2
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref Key
+      SubnetId: !Ref Subnet2
+      SecurityGroupIds: [!GetAtt Group.GroupId]
+      InstanceInitiatedShutdownBehavior: terminate
+      MetadataOptions: {HttpTokens: required}
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: {VolumeSize: 8, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: Run, Value: !Ref ProbeId}
+        - {Key: TTL, Value: !Ref Ttl}
+        - {Key: Name, Value: !Sub "obench-${ProbeId}-2"}
+  Probe3:
+    Type: AWS::EC2::Instance
+    Condition: Has3
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref Key
+      SubnetId: !Ref Subnet3
+      SecurityGroupIds: [!GetAtt Group.GroupId]
+      InstanceInitiatedShutdownBehavior: terminate
+      MetadataOptions: {HttpTokens: required}
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: {VolumeSize: 8, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: Run, Value: !Ref ProbeId}
+        - {Key: TTL, Value: !Ref Ttl}
+        - {Key: Name, Value: !Sub "obench-${ProbeId}-3"}
+  Probe4:
+    Type: AWS::EC2::Instance
+    Condition: Has4
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref Key
+      SubnetId: !Ref Subnet4
+      SecurityGroupIds: [!GetAtt Group.GroupId]
+      InstanceInitiatedShutdownBehavior: terminate
+      MetadataOptions: {HttpTokens: required}
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: {VolumeSize: 8, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: Run, Value: !Ref ProbeId}
+        - {Key: TTL, Value: !Ref Ttl}
+        - {Key: Name, Value: !Sub "obench-${ProbeId}-4"}
+  Probe5:
+    Type: AWS::EC2::Instance
+    Condition: Has5
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref Key
+      SubnetId: !Ref Subnet5
+      SecurityGroupIds: [!GetAtt Group.GroupId]
+      InstanceInitiatedShutdownBehavior: terminate
+      MetadataOptions: {HttpTokens: required}
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: {VolumeSize: 8, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: Run, Value: !Ref ProbeId}
+        - {Key: TTL, Value: !Ref Ttl}
+        - {Key: Name, Value: !Sub "obench-${ProbeId}-5"}
+  Probe6:
+    Type: AWS::EC2::Instance
+    Condition: Has6
+    Properties:
+      ImageId: !Ref ImageId
+      InstanceType: !Ref InstanceType
+      KeyName: !Ref Key
+      SubnetId: !Ref Subnet6
+      SecurityGroupIds: [!GetAtt Group.GroupId]
+      InstanceInitiatedShutdownBehavior: terminate
+      MetadataOptions: {HttpTokens: required}
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs: {VolumeSize: 8, VolumeType: gp3, Encrypted: true, DeleteOnTermination: true}
+      Tags:
+        - {Key: Project, Value: obench}
+        - {Key: Run, Value: !Ref ProbeId}
+        - {Key: TTL, Value: !Ref Ttl}
+        - {Key: Name, Value: !Sub "obench-${ProbeId}-6"}
+Outputs:
+  Instances:
+    Value: !Join
+      - ","
+      - - !If [Has1, !Ref Probe1, ""]
+        - !If [Has2, !Ref Probe2, ""]
+        - !If [Has3, !Ref Probe3, ""]
+        - !If [Has4, !Ref Probe4, ""]
+        - !If [Has5, !Ref Probe5, ""]
+        - !If [Has6, !Ref Probe6, ""]

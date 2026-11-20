@@ -80,6 +80,31 @@ headline-v2:
     root_gb: 400
   loader: {os_procs: 24, ch_procs: 6}
   prices: {os_node: 1.602, os_master: 0.14, ch_node: 0.9425, client: 1.156}
+headline-v2-extos:
+  description: >-
+    headline-v2 without an OpenSearch domain of its own (D-171): ClickHouse and the load clients as headline-v2, and an
+    external OpenSearch domain that the run does not create, change or delete (deploy --os-external). The `os` block
+    is the shape its owner declared for it (the reports show it as declared, not verified); nothing is deployed from it
+  os:
+    external: true
+    instance_type: or2.4xlarge.search
+    count: 3
+    masters: {instance_type: m7g.large.search, count: 3}
+    ebs: {gb: 1000, iops: 9000, throughput: 1000}
+    replicas: 0
+  ch:
+    instance_type: r8g.4xlarge
+    count: 3
+    root_gb: 30
+    data: {gb: 1000, iops: 9000, throughput: 1000}
+  clients:
+    instance_type: c7g.8xlarge
+    count: 2
+    root_gb: 400
+  loader: {os_procs: 24, ch_procs: 6}
+  # eu-west-1 on-demand list prices; os_node and os_master are the list prices of the declared node types, for the
+  # report's cost columns only (the external domain is not billed to this account)
+  prices: {os_node: 1.793, os_master: 0.151, ch_node: 1.0547, client: 1.2403}
 exp:
   description: small stack for load experiments (bulk latency, translog, snapshot and backup checks) on tier S
   os:

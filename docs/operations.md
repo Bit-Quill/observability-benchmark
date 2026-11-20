@@ -324,6 +324,66 @@ Control come from the same tree; the publisher's own code is the controller-wide
 by `deploy/mc-up.sh` (section 6.4). A refused add removes the staging directory. Without `--tree` nothing changes:
 the instance runs from the shared tree, and a drop-in left by an earlier instance of the same name is removed.
 
+### External OpenSearch target
+
+A campaign can measure an OpenSearch domain that is not part of its stack and not in the account (D-171): the stack
+deploys only the ClickHouse nodes and the load clients, and both systems are driven from the same clients. Its
+topology has an `os` block with `external: true` (`headline-v2-extos`: ClickHouse and clients as `headline-v2`; the
+`os` block is only the shape the domain's owner declared). Nothing on the existing path changes: a topology without
+`external` deploys and checks its own domain as before.
+
+1. **The target file**, on the operator machine only, mode 600: `{"endpoint": "https://...", "region": ..., "auth":
+   "basic", "user": ..., "password": ..., "declared": {"version": ..., "data_nodes": "3 x <type>", "masters":
+   "3 x <type>", "storage": "gp3 <GiB> GiB / <IOPS> IOPS / <MiB/s> MiB/s per node", ...}}`. It never goes into the
+   repository, a spec, a log or a report.
+2. **Pick the AZ.** The domain's AZ is not known, so measure from every AZ ID of the region and place the stack in
+   the closest one:
+
+   ```
+   python3 -c 'import json,os,sys; d=json.load(open(sys.argv[1])); fd=os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600); os.write(fd, json.dumps({"user": d["user"], "password": d["password"]}).encode())' <target file> F
+   deploy/az-probe.sh --profile <profile> --region <region> --url https://<endpoint> --auth-file F \
+       --ssh-cidr <your-ip>/32 [--ssh-cidr ...] --out <private>/azp.json
+   ```
+
+   One CloudFormation stack (`infra/network/az-probe.yaml`, TTL tag, no IAM role, no user data) starts one small
+   instance per AZ ID, reachable over SSH only from the `--ssh-cidr` ranges (every range the operator's network
+   leaves from, up to four; default: the address `checkip.amazonaws.com` sees; with `OBENCH_SSH_PROXY` set, the
+   proxy's address); the probe program and F go over SSH,
+   and each host measures TCP connect, TLS handshake,
+   `GET /` and `GET /_cluster/health`, n=300 each (p50, p90, p99). The result also says whether the topology's
+   instance types (and the controller's) are offered in each AZ ID, and recommends the AZ ID with the lowest
+   `GET /_cluster/health` p50 that offers them all. The stack is deleted and checked gone (`verify.empty`); the exit
+   code is 0 only when both the measurement and the cleanup worked.
+3. **The spec** names the topology and region, and in `pins`: `az_id` and `placements` (the AZ ID from step 2),
+   `os_version` (G-01: `GET /` `version.number` must equal it or start with it and a dot) and `os_label` (the
+   OpenSearch system's name in the reports, for example `OS 3.9 (external)`); no `os_service_software` and no
+   `types.os`. Example: `campaigns/eu-xs-dry-run-01.yaml`.
+4. **Deploy** with `deploy/up.sh ... --region <region> --az-id <AZ ID> --os-external <target file>`. `up` refuses a
+   spec whose topology and option disagree. The bindings get `os` (`external: true`, the endpoint, `auth: basic`,
+   `basic_auth_file` on the controller, the declared hardware; never the password); the user and password go to the
+   controller only as `/opt/obench-campaign/keys/os-basic-auth.json`, mode 600. When the account's Mission Control
+   hub is in another region, `up` attaches to it there (`mc_hub_region` in the bindings; the controller role may read
+   the hub's password in that region for the truth check).
+
+What the engine and the harness do differently for an external domain:
+
+| step | external domain |
+|---|---|
+| deploy (`obench.env deploy --os-external`) | no domain, no domain security group, no service-linked role, no OpenSearch permission in the host role; env `os` has `external`, `endpoint`, `auth: basic`, `basic_auth_file` (`/home/ubuntu/.obench/os-basic-auth.json` on the clients), `declared`, `version_pin`, `label` |
+| wait, status, extend, start, teardown, verify, TTL schedules | the domain is never described, tagged or deleted; only the host stop schedule exists |
+| prepare | the engine copies the credentials file to both clients (mode 600, outside `~/run`, so no archive holds it); the pinned cluster settings are applied, and a refusal is recorded (`refused_on_external`) instead of failing |
+| requests | HTTP Basic; a changing request is refused before it is sent unless it is a PPL query, a bulk, `PUT _cluster/settings` or on the run's own indexes (`obench-*`, the G-15 `otel-*-g15-*`); index templates, snapshots, aliases, security, another index and wildcard targets are refused |
+| G-01 | `GET /` version and build hash against `pins.os_version` (no service software, no update state) |
+| G-04, G-08 | `_cluster/health` and the JVM uptime of `_nodes/stats`, as for every domain |
+| G-14 | recorded; a pinned setting the domain refused is listed as `not_applied_external`, not a failure |
+| G-15 | no index template is created or deleted: each G-15 index is created with the template's settings and mappings |
+| engine guards | the EC2 hosts only |
+| CloudWatch domain metrics, cold restart (G-16) | n/a, with the reason |
+| reports | the system is named by `os_label`; the hardware is shown as declared by the domain owner, not verified; the EC2 hosts table lists only the stack's hosts; the spend estimates leave the domain out |
+
+Before a run, list the indexes that already exist on the domain (`GET _cat/indices`) and keep the list with the
+run's notes: the harness never touches them.
+
 ## 5. Running tests by hand
 
 The engine starts every conductor itself; a test can also be run by hand on a stack that is up, for example to
