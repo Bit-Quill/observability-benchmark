@@ -44,6 +44,7 @@ def ctl(tmp_path, monkeypatch):
         (d / "env.json").write_text(json.dumps(fake_env(r)))
         (d / "known_hosts").write_text("198.51.100.1 ssh-ed25519 AAAA %s\n" % r)
     monkeypatch.setattr(instance, "UNIT_FILE", str(tmp_path / "etc" / "obench-campaign@.service"))
+    monkeypatch.setattr(instance, "DROPIN_DIR", str(tmp_path / "etc" / "obench-campaign@%s.service.d"))
     return home
 
 
@@ -56,9 +57,11 @@ class Sh:
 
     def __call__(self, argv):
         self.calls.append(argv)
-        if argv[:3] == ["sudo", "install", "-m"]:
+        if argv[:3] == ["sudo", "install", "-m"] or argv[:4] == ["sudo", "install", "-D", "-m"]:
             Path(argv[-1]).parent.mkdir(parents=True, exist_ok=True)
             Path(argv[-1]).write_bytes(Path(argv[-2]).read_bytes())
+        if argv[:3] == ["sudo", "rm", "-f"]:
+            Path(argv[3]).unlink(missing_ok=True)
         if argv[:2] == ["systemctl", "is-active"]:
             return subprocess.CompletedProcess(argv, 0, "active\n" if argv[2] in self.active else "inactive\n", "")
         if argv[:4] == ["sudo", "systemctl", "enable", "--now"] and self.poll:
@@ -281,4 +284,116 @@ def test_oneclick_campaign_add_refuses_before_it_runs_anything(oc, tmp_path, rem
     e = _env(oc, tmp_path, remote)
     with pytest.raises(SystemExit, match=msg):
         e.campaign_add(*args)
+    assert not [c for c in e.cmds if c[0] == "run"]
+
+
+# ------------------------------------------------------------------ D-173: the instance's own code tree (--tree)
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+SPEC3 = "campaigns/s-dry-run-03.yaml"
+
+
+def _stage(ctl, name="stage"):
+    """A code tree as deploy/campaign-add.sh --tree unpacks it beside the shared one."""
+    import shutil
+    st = ctl / name
+    for d in ("campaigns", "plans", "infra/campaign"):
+        shutil.copytree(ROOT / d, st / d)
+    (st / "harness" / "obench" / "campaign").mkdir(parents=True)
+    (st / "harness" / "obench" / "campaign" / "engine.py").write_text("# the tree's engine\n")
+    return st
+
+
+def test_tree_makes_the_instance_run_from_its_own_tree_and_leaves_the_shared_one(ctl):
+    st = _stage(ctl)
+    sh = Sh(ctl)
+    rc, out = _add(ctl, sh, spec=SPEC3, tree_from=str(st), tree_commit=COMMIT)
+    assert rc == 0 and out[-1] == "ADD=ok s-dry-run-03", out
+    own = ctl / "src-s-dry-run-03"
+    inst = ctl / "instances" / "s-dry-run-03"
+    assert not st.exists() and (own / ".obench-tree").read_text() == COMMIT + "\n"
+    b = yaml.safe_load((inst / "bindings.yaml").read_text())
+    assert b["src"] == str(own) and b["home"] == str(inst / "home")
+    assert (inst / "instance.env").read_text().startswith("SPEC=%s\n" % (own / SPEC3))
+    dropin = Path(instance.DROPIN_DIR % "s-dry-run-03") / "src.conf"
+    assert dropin.read_text() == "[Service]\nWorkingDirectory=%s/harness\n" % own
+    i = [k for k, c in enumerate(sh.calls) if c[:4] == ["sudo", "install", "-D", "-m"]][0]
+    assert sh.calls[i + 1] == ["sudo", "systemctl", "daemon-reload"]
+    assert sh.calls[i + 2] == ["sudo", "systemctl", "enable", "--now", "obench-campaign@s-dry-run-03.service"]
+    st_ = json.loads((inst / "home" / "state" / "campaign-state.json").read_text())
+    assert [v["phase"] for v in st_["jobs"].values()] == ["checking", "checking"]
+    assert yaml.safe_load((ctl / "bindings.yaml").read_text())["src"] == str(ROOT)    # the shared tree: unchanged
+
+
+def test_tree_refusals_write_nothing(ctl):
+    st = _stage(ctl)
+    with pytest.raises(instance.Refused, match="full 40-character commit"):
+        _add(ctl, Sh(ctl), spec=SPEC3, tree_from=str(st), tree_commit="abc")
+    with pytest.raises(instance.Refused, match="not a code tree"):
+        _add(ctl, Sh(ctl), spec=SPEC3, tree_from=str(ctl / "stacks"), tree_commit=COMMIT)
+    (ctl / "src-s-dry-run-03").mkdir()
+    sh = Sh(ctl)
+    with pytest.raises(instance.Refused, match="code tree .*src-s-dry-run-03 exists"):
+        _add(ctl, sh, spec=SPEC3, tree_from=str(st), tree_commit=COMMIT)
+    assert st.exists() and not (ctl / "instances").exists() and sh.calls == []
+    rc, _ = _add(ctl, Sh(ctl), spec=SPEC3, tree_from=str(st), tree_commit=COMMIT, replace=True)
+    assert rc == 0 and [p.name for p in ctl.iterdir() if p.name.startswith("src-s-dry-run-03.replaced-")]
+
+
+def test_without_tree_a_left_drop_in_is_removed_and_the_shared_tree_is_used(ctl):
+    dropin = Path(instance.DROPIN_DIR % "s-dry-run-02") / "src.conf"
+    dropin.parent.mkdir(parents=True)
+    dropin.write_text("[Service]\nWorkingDirectory=/elsewhere/harness\n")
+    sh = Sh(ctl)
+    assert _add(ctl, sh)[0] == 0
+    assert not dropin.exists() and ["sudo", "rm", "-f", str(dropin)] in sh.calls
+    b = yaml.safe_load((ctl / "instances" / "s-dry-run-02" / "bindings.yaml").read_text())
+    assert b["src"] == str(ROOT)
+
+
+def test_the_publisher_reads_the_instances_spec_from_its_own_tree(ctl):
+    from obench.mc.publish import Publisher
+    st = _stage(ctl)
+    assert _add(ctl, Sh(ctl), spec=SPEC3, tree_from=str(st), tree_commit=COMMIT)[0] == 0
+    entry = next(c for c in json.loads((ctl / "campaigns.json").read_text())["campaigns"] if c["id"] == "s-dry-run-03")
+    p = Publisher(str(ctl / "bindings.yaml"), None, str(ctl / "mcout"), entry=entry)
+    assert p.bind["src"] == str(ctl / "src-s-dry-run-03") and p.spec("s-dry-run-03")["name"] == "s-dry-run-03"
+
+
+def test_oneclick_tree_archives_the_commit_and_runs_the_add_from_that_tree(oc, tmp_path):
+    blob = (ROOT / SPEC3).read_bytes()
+    e = _env(oc, tmp_path, hashlib.sha256(blob).hexdigest())
+    git = []
+
+    def fake_git(*a, text=False):
+        git.append(a)
+        if a[0] == "rev-parse":
+            return subprocess.CompletedProcess(a, 0, COMMIT + "\n", "")
+        if a[0] == "show":
+            return subprocess.CompletedProcess(a, 0, blob, b"")
+        Path(a[a.index("-o") + 1]).write_bytes(b"tgz")
+        return subprocess.CompletedProcess(a, 0, b"", b"")
+    e.git = fake_git
+    e.scp = lambda ip, src, dst: e.cmds.append(("scp", ip, str(dst)))
+    assert e.campaign_add(SPEC3, STACKS, ttl="2027-01-20T00:00:00Z", tree="HEAD") == 0
+    assert [a[0] for a in git] == ["rev-parse", "show", "archive"] and git[2][-1] == COMMIT
+    stage = "/opt/obench-campaign/src-s-dry-run-03.new-%s" % COMMIT[:12]
+    assert ("scp", "203.0.113.5", "/opt/obench-campaign/src-s-dry-run-03-%s.tgz" % COMMIT[:12]) in e.cmds
+    unpack = [c for c in e.cmds if c[0] == "out"][0][2]
+    assert "mkdir %s && tar -xzf" % stage in unpack and unpack.endswith("sha256sum %s/%s" % (stage, SPEC3))
+    run = [c for c in e.cmds if c[0] == "run"][0][2]
+    assert run.startswith("cd %s/harness && /opt/obench-campaign/venv/bin/python -m obench.cli campaign add " % stage)
+    assert run.endswith("--ttl 2027-01-20T00:00:00Z --tree-from %s --tree-commit %s" % (stage, COMMIT))
+    assert "/opt/obench-campaign/src/" not in run
+
+
+def test_oneclick_tree_refuses_a_spec_that_differs_and_removes_the_staging_tree(oc, tmp_path):
+    e = _env(oc, tmp_path, "0" * 64)
+    blob = (ROOT / SPEC3).read_bytes()
+    e.git = lambda *a, text=False: subprocess.CompletedProcess(a, 0, COMMIT + "\n" if a[0] == "rev-parse" else (
+        blob if a[0] == "show" else b""), b"")
+    e.scp = lambda ip, src, dst: None
+    with pytest.raises(SystemExit, match="differs from commit HEAD"):
+        e.campaign_add(SPEC3, STACKS, tree="HEAD")
+    outs = [c[2] for c in e.cmds if c[0] == "out"]
+    assert len(outs) == 2 and "rmtree" in outs[1] and outs[1].endswith(".new-%s" % COMMIT[:12])
     assert not [c for c in e.cmds if c[0] == "run"]

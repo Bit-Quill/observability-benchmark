@@ -266,7 +266,7 @@ class Conductor:
                     except Exception as e:  # noqa: BLE001
                         result.setdefault("hook_errors", []).append("%s: %s" % (gate, e))
             if not host or not os.path.exists(os.path.join(ad, "requests.parquet")):
-                rq.write(os.path.join(ad, "requests.parquet"))
+                rq.write(os.path.join(ad, "requests.parquet"), clock=clk)
             if step.test.type in saturation.SAT_TYPES and isinstance(result, dict) and system in SYSTEMS:
                 try:
                     result = saturation.annotate(ad, system, result)        # D-75, after the unit's telemetry
@@ -335,7 +335,7 @@ class Conductor:
             failed = True
             result = {"status": "error", "error": "%s: %s" % (type(e).__name__, e),
                       "traceback": traceback.format_exc()[-4000:]}
-        rq.write(os.path.join(ad, "requests.parquet"))
+        rq.write(os.path.join(ad, "requests.parquet"), clock=env["_clock"])
         write_json(os.path.join(ad, "result.json"), result)
         return {"result": result, "requests": rq.n_rows, "failed": failed}
 

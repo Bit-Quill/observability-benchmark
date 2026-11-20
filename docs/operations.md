@@ -295,6 +295,35 @@ without a restart. The command prints whether `obench-mc-publisher` is active. T
 instance home (section 6.2). Stop the campaign with `sudo systemctl disable --now obench-campaign@<name>`; its
 stacks stay up.
 
+**Own code tree (`--tree <commit>`, D-173).** By default an instance runs from the shared tree
+`/opt/obench-campaign/src`, so installing a newer commit there changes the code of every campaign that runs from it,
+mid-run. With `--tree <commit>` the instance gets its own tree and the shared one is not touched:
+
+```bash
+./deploy/campaign-add.sh --profile P --campaign-id <id> --spec campaigns/<spec>.yaml \
+    --stack SA=<run id> --stack SB=<run id> --tree <commit> [--ttl <UTC time>]
+```
+
+The checkout runs `git archive <commit>` (any commit of the checkout; the working copy is not read) and unpacks it on
+the controller in a staging directory `/opt/obench-campaign/src-<name>.new-<commit>`; the spec's SHA-256 there must
+equal the commit's. `obench campaign add` then runs from that tree with `--tree-from <staging> --tree-commit
+<commit>`, makes every check above on the staging tree's spec, and only then moves it to
+`/opt/obench-campaign/src-<name>` (it refuses one that exists unless `--replace`, which moves it aside to
+`src-<name>.replaced-<UTC time>`). It writes the commit to `src-<name>/.obench-tree`, names the tree as `src` in the
+instance bindings, and installs the drop-in `/etc/systemd/system/obench-campaign@<name>.service.d/src.conf`:
+
+```
+[Service]
+WorkingDirectory=/opt/obench-campaign/src-<name>/harness
+```
+
+so the engine imports that tree's code; instance.env's SPEC is in that tree. Everything that reads the bindings'
+`src` then uses it: the code tree the engine installs on the clients (and its tree hash), and the merged report's
+build. The publisher reads the instance's bindings, so the campaign's spec, plans and explanations in Mission
+Control come from the same tree; the publisher's own code is the controller-wide copy in `/opt/obench-mc/`, updated
+by `deploy/mc-up.sh` (section 6.4). A refused add removes the staging directory. Without `--tree` nothing changes:
+the instance runs from the shared tree, and a drop-in left by an earlier instance of the same name is removed.
+
 ### External OpenSearch target
 
 A campaign can measure an OpenSearch domain that is not part of its stack and not in the account (D-171): the stack
@@ -588,6 +617,18 @@ local copy on the controller (`/opt/obench-campaign/mirror/<stack-run>/`).
 
   then copy the file into the unit's attempt folder of the archived run (`<run>/<round>-TC-ING-01-ch/a<N>/`) and
   rebuild the report. Host names, addresses and account ids are replaced before the file is written.
+
+**Failed executions (D-173).** For every unit that is invalid or failed and whose client recorded failed executions
+(the requests that G-07 counts), the full report lists them under "Validity gates per unit", in the table "Failed
+executions" (the gates cell of the unit links to it), and the concise view lists the same rows under "Test summary":
+the query, phase and iteration (and the step of an open-loop unit), the client, the start in UTC, the elapsed ms,
+the status, the HTTP status, the error class and the error text as the client recorded it, and whether the request
+reused an open connection. They come from the unit's requests.parquet alone, never from the target's logs or
+metrics, so they read the same for a target the benchmark does not manage. requests.parquet carries the clock pair
+of the host that wrote it (`obench.clock` in its schema metadata: monotonic and wall ns read together), which puts
+each start on UTC; a file written before D-173 has none, and its rows give the time after the unit's first request
+instead. G-07 keeps the first 20 in gates.json (`values.failed`, `values.failed_total`); Mission Control's unit
+reason names the first in one line. A report whose units recorded no failed execution is unchanged.
 
 ### 6.3 Engine status without the dashboard
 
