@@ -14,7 +14,7 @@
     obench deploy|wait|status|extend|start|teardown|verify|pull ...  environment commands (obench.env), also as
     obench env <command> ...
     obench ingest-sweep --env E --system os|ch --grid ..        TC-ING-01 loader sweep (obench.sweep)
-    obench campaign run|status|signal|plan ...                  campaign engine (obench.campaign)
+    obench campaign run|status|signal|plan|add ...              campaign engine (obench.campaign)
     obench experiment ...                                       pilot-style experiments (obench.experiments)
     obench targets [--profile P] [--region R] [--offline]       default targets, spec pins, newest releases (read-only)
 Runs live in --runs, $OBENCH_RUNS or ~/obench-runs. Every subcommand has --help.
