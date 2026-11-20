@@ -238,7 +238,7 @@ def test_job_syncs_builds_installs_and_deletes_the_run_folders(tmp_path, monkeyp
     assert not Path(task["work"], "runs").exists()                            # deleted; they stay in S3
     from types import SimpleNamespace
     from obench.mc.publish import Publisher
-    p = SimpleNamespace(root_home=str(tmp_path), MERGED_DIR=Publisher.MERGED_DIR, report_rank=Publisher.report_rank,
+    p = SimpleNamespace(home=str(tmp_path), root_home=str(tmp_path), MERGED_DIR=Publisher.MERGED_DIR, report_rank=Publisher.report_rank,
                         campaign_ids=())                       # the publisher serves it as it is
     assert [x["dir"] for x in Publisher.merged_dirs(p, {"campaign": "camp"}, {"stacks": {}})] == ["camp"]
 
