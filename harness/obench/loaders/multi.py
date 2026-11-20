@@ -6,7 +6,8 @@ All targets of a system load at the same time: the files of every target are int
 and dealt round robin to the clients, and each client runs `conc / clients` loaders over its share. OS-OPT: one
 loader process per file at a time, `_bulk` requests up to `bulk_mb` MB, so `conc` is the number of bulk requests in
 flight. ClickHouse: one `INSERT ... FORMAT Parquet` per file, so `conc` is the number of inserts in flight; inserts
-are spread over the nodes. The other client is driven over SSH with the run's intra key (as obench.remote); both
+are spread over the nodes. A file of more than SLICE_ROWS rows (tier M: 10M) is sent as consecutive slices of at most
+SLICE_ROWS rows, one insert each (D-172); the files of XS and S hold at most SLICE_ROWS rows and are sent whole. The other client is driven over SSH with the run's intra key (as obench.remote); both
 clients hold the dataset and the code at the same paths.
 
 Every client writes per-request records (`bulks-*.jsonl` / `inserts.jsonl`) and a 5 s CPU sample of its own host
@@ -30,6 +31,9 @@ from pathlib import Path
 SIGNAL = {"logs": "logs", "spans": "spans"}
 WORKER_PY = "/opt/obench/venv/bin/python"
 LIVE_COPY_S = 20.0
+# D-172: the largest file of tiers XS and S. A whole-file insert of a 10M-row tier M file (600-700 MB) needs more server
+# memory than a node has at the frozen 12 inserts in flight; a slice is the size of the inserts XS and S load cleanly.
+SLICE_ROWS = 1_000_000
 
 
 # ---------------------------------------------------------------------------------------------- planning
@@ -139,6 +143,37 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
     return res
 
 
+_COMPRESSION = {"UNCOMPRESSED": "none"}
+
+
+def iter_slices(path: str, max_rows: int | None = None):
+    """(first row, rows, Parquet bytes) of consecutive slices of a file, each of at most `max_rows` rows (default
+    SLICE_ROWS), in file order, with the file's schema and compression (D-172)."""
+    import io
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    max_rows = int(max_rows or SLICE_ROWS)
+    pf = pq.ParquetFile(path)
+    md = pf.metadata
+    comp = md.row_group(0).column(0).compression if md.num_row_groups and md.num_columns else "ZSTD"
+    comp = _COMPRESSION.get(comp, comp.lower())
+    buf, n, start = [], 0, 0
+
+    def emit():
+        sink = io.BytesIO()
+        pq.write_table(pa.Table.from_batches(buf), sink, compression=comp)
+        return sink.getvalue()
+    for b in pf.iter_batches(batch_size=max_rows):
+        if buf and n + b.num_rows > max_rows:
+            yield start, n, emit()
+            start, buf, n = start + n, [], 0
+        buf.append(b)
+        n += b.num_rows
+    if buf:
+        yield start, n, emit()
+
+
 def _ch_worker(env, jobs, conc, out, deadline, host_offset, system="ch"):
     from concurrent.futures import ThreadPoolExecutor
 
@@ -163,7 +198,10 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset, system="ch"):
             return {"file": os.path.basename(f), "target": t, "error": "load aborted: an insert of this client could "
                     "not be resolved exactly"}
         host = h.hosts[(k + host_offset) % len(h.hosts)]
-        sql = insert_sql(db, t, pq.ParquetFile(f).schema_arrow.names, system)
+        pf = pq.ParquetFile(f)
+        sql = insert_sql(db, t, pf.schema_arrow.names, system)
+        if pf.metadata.num_rows > SLICE_ROWS:
+            return sliced(t, f, manifest_rows, host, sql)
         amb = []
         t0 = time.time()
         with open(f, "rb") as fh:
@@ -193,6 +231,60 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset, system="ch"):
         with lock:
             prog.write(json.dumps(rec) + "\n")
         return rec
+
+    def sliced(t, f, manifest_rows, host, sql):
+        """D-172: a file of more than SLICE_ROWS rows, one insert per slice. Each slice is one request record (its
+        rows, bytes, status); a failed slice is an unresolved insert, as a failed file is, and stops the client, so
+        no later slice or file is sent. The file's result sums its slices."""
+        recs, err_rec = [], None
+        for i, (r0, n, body) in enumerate(iter_slices(f, SLICE_ROWS)):
+            if abort.is_set():
+                err_rec = {"error": "load aborted: an insert of this client could not be resolved exactly",
+                           "slice": i}
+                break
+            t0 = time.time()
+            st, c, hdr, _, _, err = h.post(sql, params=ins, host=host, data=body, timeout_s=3600)
+            t1 = time.time()
+            summ = {}
+            try:
+                summ = json.loads((hdr or {}).get("X-ClickHouse-Summary") or "{}")
+            except ValueError:
+                pass
+            rec = {"t0": round(t0, 3), "t": round(t1, 3), "lat": round(t1 - t0, 3), "target": t, "host": host,
+                   "file": os.path.basename(f), "slice": i, "row_from": r0, "bytes": len(body), "status": st,
+                   "rows": int(n), "written_rows": int(summ.get("written_rows") or 0)}
+            if err or st != 200:
+                abort.set()
+                rec["ambiguous"] = [{"status": st, "error": str(err or c[:300].decode("utf-8", "replace"))[:300],
+                                     "latency_s": round(t1 - t0, 3), "outcome": "unresolved", "slice": i}]
+                rec["error"] = str(err or c[:1500].decode("utf-8", "replace"))[:1500]
+            with lock:
+                prog.write(json.dumps(rec) + "\n")
+            recs.append(rec)
+            if rec.get("error"):
+                err_rec = rec
+                break
+        ok = [r for r in recs if not r.get("error")]
+        out_ = {"t0": recs[0]["t0"] if recs else round(time.time(), 3), "t": recs[-1]["t"] if recs else
+                round(time.time(), 3), "target": t, "host": host, "file": os.path.basename(f),
+                "bytes": os.path.getsize(f), "slices": len(recs), "slice_rows": SLICE_ROWS,
+                "rows": int(manifest_rows if manifest_rows is not None else sum(r["rows"] for r in ok)),
+                "rows_sent": sum(r["rows"] for r in ok), "written_rows": sum(r["written_rows"] for r in recs)}
+        out_["lat"] = round(out_["t"] - out_["t0"], 3)
+        if err_rec is not None:
+            out_["status"] = err_rec.get("status")
+            out_["error"] = err_rec["error"]
+            out_["slice"] = err_rec["slice"]         # the slice that failed, or the first one not sent
+            amb = [a for r in recs for a in r.get("ambiguous") or []]
+            if amb:
+                out_["ambiguous"] = amb
+        elif manifest_rows is not None and out_["rows_sent"] != int(manifest_rows):
+            out_["status"] = 200
+            out_["error"] = "the slices of %s hold %d rows, the manifest %d" % (out_["file"], out_["rows_sent"],
+                                                                                int(manifest_rows))
+        else:
+            out_["status"] = 200
+        return out_
     with open(os.path.join(out, "inserts.jsonl"), "a", buffering=1) as prog, \
             ThreadPoolExecutor(max_workers=max(1, conc)) as ex:
         res = list(ex.map(one, list(enumerate(jobs))))
