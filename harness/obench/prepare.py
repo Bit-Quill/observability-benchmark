@@ -6,9 +6,11 @@
 
 Sets the pinned OS-OPT cluster settings (schemas/opensearch/cluster-settings.json; G-14 checks them before every
 OS-OPT unit), fetches every listed dataset from the data bucket into DEST/<tier>/ (SHA-256 checked against its
-manifest), and writes a run env: the deployed env.json plus `datasets` (manifest, root, pools per tier), the SUT prices per hour
-per system (from the topology's node prices), the result-size and join limits, and the archive command that copies
-the run directory to s3://<data bucket>/runs/<env run>/conductor/<run id>/ after every step.
+manifest), takes each dataset's pools.json from its own prefix (downloaded on every prepare over any local copy; its
+`_meta` tier, seed and row counts must equal the manifest's, D-165), and writes a run env: the deployed env.json plus
+`datasets` (manifest, root, pools per tier), the SUT prices per hour per system (from the topology's node prices), the
+result-size and join limits, and the archive command that copies the run directory to
+s3://<data bucket>/runs/<env run>/conductor/<run id>/ after every step.
 """
 from __future__ import annotations
 
@@ -48,6 +50,72 @@ def windowed_overlay(pools: str | None, tier: str) -> str | None:
     return ov
 
 
+POOLS_FILES = ("pools.json", "meta/pools.json")     # where a dataset prefix may hold its pools, in order of preference
+
+
+def _absent(e: Exception) -> bool:
+    code = str(((getattr(e, "response", None) or {}).get("Error") or {}).get("Code", ""))
+    return code in ("404", "NoSuchKey", "NotFound")
+
+
+def fetch_pools(env: dict, prefix: str, d: Path) -> str | None:
+    """The dataset's own pools file, downloaded from its prefix on every prepare (the first of POOLS_FILES the prefix
+    holds) over any local copy; a pools file left in `d` by an earlier dataset is never used. Every other local
+    candidate is removed. None when the prefix has none (the run then uses pools derived after the load)."""
+    import boto3
+    s3 = boto3.client("s3", region_name=env["region"])
+    bucket = env.get("data_bucket") or env["bucket"]
+    got = None
+    for rel in POOLS_FILES:
+        local = d / rel
+        if got is None:
+            local.parent.mkdir(parents=True, exist_ok=True)
+            tmp = local.with_name(local.name + ".part")
+            try:
+                s3.download_file(bucket, prefix.rstrip("/") + "/" + rel, str(tmp))
+            except Exception as e:  # noqa: BLE001  only a missing object means "no pools here"
+                if tmp.exists():
+                    tmp.unlink()
+                if not _absent(e):
+                    raise
+            else:
+                os.replace(tmp, local)
+                got = str(local)
+                continue
+        if local.exists():
+            local.unlink()
+    return got
+
+
+def _manifest_ids(man: dict) -> dict:
+    """{field: value} of the pools `_meta` fields the manifest records: tier, seed, n_logs, n_spans."""
+    out = {}
+    t = man.get("tier")
+    t = t.get("name") if isinstance(t, dict) else t
+    if t is not None:
+        out["tier"] = str(t)
+    if man.get("seed") is not None:
+        out["seed"] = int(man["seed"])
+    rows = man.get("rows") or {}
+    for sig in ("logs", "spans"):
+        if rows.get(sig) is not None:
+            out["n_" + sig] = int(rows[sig])
+    return out
+
+
+def pools_mismatch(doc: dict, man: dict) -> list:
+    """Fields where a pools document's `_meta` differs from the dataset manifest (empty when it belongs to it)."""
+    meta = doc.get("_meta") or {}
+    bad = []
+    for k, want in _manifest_ids(man).items():
+        have = meta.get(k)
+        if have is None:
+            bad.append("_meta.%s missing (manifest %s)" % (k, want))
+        elif str(have) != str(want):
+            bad.append("_meta.%s %s != manifest %s" % (k, have, want))
+    return bad
+
+
 def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = True) -> dict:
     from .loaders.dataset import fetch_dataset
     env = json.loads(Path(env_path).read_text())
@@ -62,19 +130,12 @@ def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = Tru
     for tier, prefix in tiers.items():
         d = Path(dest) / tier
         r = fetch_dataset(env, prefix, str(d), workers=32)
-        pools = None
-        for cand in (d / "pools.json", d / "meta" / "pools.json"):
-            if cand.exists():
-                pools = str(cand)
-        if pools is None:
-            import boto3
-            s3 = boto3.client("s3", region_name=env["region"])
-            try:
-                s3.download_file(env.get("data_bucket") or env["bucket"], prefix.rstrip("/") + "/pools.json",
-                                 str(d / "pools.json"))
-                pools = str(d / "pools.json")
-            except Exception:  # noqa: BLE001  a dataset without planted pools uses pools derived after the load
-                pools = None
+        pools = fetch_pools(env, prefix, d)
+        if pools:
+            bad = pools_mismatch(json.loads(Path(pools).read_text()), r["manifest"])
+            if bad:
+                raise RuntimeError("pools file %s does not belong to the dataset %s (manifest %s): %s" % (
+                    pools, prefix, d / "manifest.json", "; ".join(bad)))
         env["datasets"][tier] = {"manifest": str(d / "manifest.json"), "root": str(d), "pools": pools,
                                  "s3": prefix, "files": r["files"]}
         ov = windowed_overlay(pools, tier)
