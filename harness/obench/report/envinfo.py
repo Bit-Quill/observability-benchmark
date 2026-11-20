@@ -7,6 +7,8 @@ Every number comes from the run folder or the repository, never from memory:
   version, its service software build and version number, every ClickHouse node's version and git hash;
 - hardware: `env.redacted.json` (instance types and counts, volumes, dedicated masters, replicas, region, AZ ID,
   AMI, topology, list prices) and TC-ENV-01's host audit (CPU model, vCPU, memory, kernel, OS per host);
+- EC2 hosts (merged report only): each ClickHouse node's and load client's instance id, instance ARN (account
+  masked), type, AZ and AZ ID from the run's env (`ch.hosts`, `clients`, `resources.instances`);
 - data: `dataset-summary.json` in the run folder. When it is missing, the summary is made from the tier's
   dataset manifest and check (the local copy the env names, else the run's data bucket) and saved there, so a
   report built later reads the same file;
@@ -65,15 +67,20 @@ def audits(run_path) -> dict:
     return ((r or {}).get("evidence") or {}).get("audits") or {}
 
 
-def _host_line(itype, hosts):
-    """vCPU, memory, CPU, kernel and OS of hosts of one instance type, from the audit when there is one."""
+MANAGED = "managed by the service"          # OS-OPT domain nodes only: no shell, no host audit
+SELF_MANAGED = "self-managed EC2"           # ClickHouse nodes and load clients: instances the stack launched
+
+
+def _host_line(itype, hosts, kind=MANAGED):
+    """(vCPU, memory and CPU; notes) of hosts of one instance type: the CPU from the audit when there is one, else
+    the published spec; the notes start with `kind` (MANAGED or SELF_MANAGED), then the audited OS and kernel."""
     if hosts:
         h = hosts[0]
         return ("%s vCPU, %.0f GiB, %s %s (%s threads/core, %s NUMA)" % (
             h.get("nproc"), (h.get("mem_total_kb") or 0) / 1048576.0, h.get("vendor") or "", h.get("cpu_model") or "",
-            h.get("threads_per_core"), h.get("numa_nodes")), "%s, kernel %s" % (h.get("os"), h.get("kernel")))
+            h.get("threads_per_core"), h.get("numa_nodes")), "%s, %s, kernel %s" % (kind, h.get("os"), h.get("kernel")))
     spec = INSTANCE_SPECS.get(itype)
-    return (("%d vCPU, %d GiB (AWS published)" % spec) if spec else "n/a", "managed by the service")
+    return (("%d vCPU, %d GiB (AWS published)" % spec) if spec else "n/a", kind)
 
 
 def hardware_rows(env, aud) -> list:
@@ -93,10 +100,10 @@ def hardware_rows(env, aud) -> list:
         if ms:
             cpu, _ = _host_line(ms.get("instance_type"), [])
             rows.append(["OS-OPT dedicated masters", "%s x %s" % (ms.get("count"), ms.get("instance_type")), cpu, "-",
-                         "cluster manager only, no data"])
+                         "%s; cluster manager only, no data" % MANAGED])
     if c:
         d = c.get("data") or {}
-        cpu, osline = _host_line(c.get("instance_type"), by_type.get(c.get("instance_type")))
+        cpu, osline = _host_line(c.get("instance_type"), by_type.get(c.get("instance_type")), SELF_MANAGED)
         rows.append(["ClickHouse nodes", "%s x %s" % (c.get("count"), c.get("instance_type")), cpu,
                      "EBS gp3 %s GB, %s IOPS, %s MiB/s data volume per node; root %s GB" % (
                          d.get("gb"), d.get("iops"), d.get("throughput"), c.get("root_gb")),
@@ -104,11 +111,72 @@ def hardware_rows(env, aud) -> list:
     cl = env.get("clients") or []
     if cl:
         it = cl[0].get("instance_type")
-        cpu, osline = _host_line(it, by_type.get(it))
+        cpu, osline = _host_line(it, by_type.get(it), SELF_MANAGED)
         cs = env.get("client_spec") or {}
         rows.append(["Load clients", "%d x %s" % (len(cl), it), cpu, "root %s GB" % cs.get("root_gb", "n/a"),
                      "%s; drive both systems" % osline])
     return rows
+
+
+# ------------------------------------------------------------------ the self-managed EC2 hosts of a run
+
+# The per-host table of the merged report sits between these two markers. obench.mc.publish (EC2_OPEN, EC2_CLOSE)
+# keeps the instance ids and the instance ARNs (account masked) inside the one marked block and nowhere else.
+EC2_OPEN, EC2_CLOSE = "<!--obench:ec2-hosts-->", "<!--/obench:ec2-hosts-->"
+NOT_RECORDED = "not recorded"
+_IID = re.compile(r"i-[0-9a-f]{8,17}")
+_REGION = re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d")
+EC2_HEAD = ["round run", "role", "instance id", "instance ARN", "instance type", "AZ", "AZ ID"]
+EC2_NOTE = ('<p class="note">The self-managed EC2 hosts of each round run (the OS-OPT domain nodes are managed by the '
+            'service and have no instance of their own), as the run recorded them in its env: the ClickHouse nodes '
+            '(<code>ch.hosts</code>) and the load clients (<code>clients</code>), each checked against the stack\'s '
+            'launched instances (<code>resources.instances</code>). The account id in the ARN is replaced by '
+            '<code>&lt;account&gt;</code>, as in the domain ARN. Addresses and host names are not shown.</p>')
+
+
+def instance_arn(region, iid):
+    """arn:<partition>:ec2:<region>:<account>:instance/<id>, the account always masked; None without a valid id."""
+    if not (isinstance(iid, str) and _IID.fullmatch(iid) and isinstance(region, str) and _REGION.fullmatch(region)):
+        return None
+    part = "aws-cn" if region.startswith("cn-") else "aws-us-gov" if region.startswith("us-gov-") else "aws"
+    return "arn:%s:ec2:%s:<account>:instance/%s" % (part, region, iid)
+
+
+def ec2_hosts(env) -> list:
+    """One record per self-managed EC2 host of a run's env, ClickHouse nodes first, then the load clients: {role,
+    instance_id, arn, instance_type, az, az_id}. instance_id and arn are None when the env records no valid id for the
+    host, or one its `resources.instances` does not list. No address and no host name."""
+    region, az, azid = env.get("region"), env.get("az"), env.get("az_id")
+    c, cs = env.get("ch") or {}, env.get("client_spec") or {}
+    launched = set((env.get("resources") or {}).get("instances") or [])
+    chs = [h for h in c.get("hosts") or [] if isinstance(h, dict)] or [{}] * int(c.get("count") or 0)
+    cls = [h for h in env.get("clients") or [] if isinstance(h, dict)] or [{}] * int(cs.get("count") or 0)
+    out = []
+    for label, hosts, itype in ((lambda k: "ClickHouse node %d" % (k + 1), chs, c.get("instance_type")),
+                                (lambda k: "client %s" % chr(65 + k), cls, cs.get("instance_type"))):
+        for k, h in enumerate(hosts):
+            iid = h.get("instance_id")
+            ok = isinstance(iid, str) and _IID.fullmatch(iid) and (not launched or iid in launched)
+            out.append({"role": label(k), "instance_id": iid if ok else None,
+                        "arn": instance_arn(region, iid) if ok else None,
+                        "instance_type": h.get("instance_type") or itype, "az": az, "az_id": azid})
+    return out
+
+
+def ec2_rows(rid, hosts) -> list:
+    if not hosts:
+        return [[escape(str(rid)), "ClickHouse nodes and load clients", NOT_RECORDED, NOT_RECORDED, "n/a", "n/a",
+                 "n/a"]]
+    return [[escape(str(rid)), escape(h["role"]),
+             "<code>%s</code>" % escape(h["instance_id"]) if h.get("instance_id") else NOT_RECORDED,
+             "<code>%s</code>" % escape(h["arn"]) if h.get("arn") else NOT_RECORDED,
+             escape(str(h.get("instance_type") or "n/a")), escape(str(h.get("az") or "n/a")),
+             escape(str(h.get("az_id") or "n/a"))] for h in hosts]
+
+
+def ec2_html(rows) -> str:
+    """The per-host table between the publisher's markers (merged report only)."""
+    return "<h4>Self-managed EC2 hosts per round</h4>" + EC2_NOTE + EC2_OPEN + table(EC2_HEAD, rows) + EC2_CLOSE
 
 
 # ------------------------------------------------------------------ dataset
@@ -724,12 +792,14 @@ def campaign_section(run_paths, repo_root) -> tuple:
     infos = [collect(p) for p in run_paths]
     if not infos:
         return "", {}
-    vr, hw, pl = [], [], []
+    vr, hw, ec2 = [], [], []
+    hosts = {i["id"]: ec2_hosts(i["env"]) for i in infos}
     for i in infos:
         for r in versions_rows(i):
             vr.append([escape(i["id"])] + r)
         for r in hardware_rows(i["env"], i["audits"]):
             hw.append([escape(i["id"]), escape(str(i["env"].get("az_id")))] + r)
+        ec2 += ec2_rows(i["id"], hosts[i["id"]])
     same_v = len({json.dumps({k: i["versions"].get(k) for k in ("os_service_software", "ch_versions", "ch_git_hashes")},
                              sort_keys=True) for i in infos}) == 1
     ds = {}
@@ -741,6 +811,7 @@ def campaign_section(run_paths, repo_root) -> tuple:
             + table(["round run", "system", "version"], vr)
             + "<h3>Hardware per round</h3>" + table(["round run", "AZ ID", "role", "instances", "CPU and memory",
                                                      "storage", "notes"], hw)
+            + ec2_html(ec2)
             + table(["", ""], placement_rows(infos[0]))
             + "<h3>Data</h3>" + dataset_html(ds, {i["id"]: (i["datasets"].get(t) or {}).get("loaded_pods") or {}
                                                   for i in infos for t in list(i["datasets"])[:1]})
@@ -749,5 +820,6 @@ def campaign_section(run_paths, repo_root) -> tuple:
     doc = {"versions": {i["id"]: i["versions"] for i in infos}, "same_versions": same_v, "datasets": ds,
            "hardware": {i["id"]: {k: i["env"].get(k) for k in ("os", "ch", "clients", "topology", "region", "az_id",
                                                                 "ami", "client_spec")} for i in infos},
-           "os_live": {i["id"]: os_live(i["path"]) for i in infos}}
+           "os_live": {i["id"]: os_live(i["path"]) for i in infos},
+           "ec2_hosts": hosts}
     return html, doc
