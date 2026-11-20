@@ -2,6 +2,13 @@
 """G-15 template re-test: create indices from the unmodified AWS OpenTelemetry logs/traces templates on the build
 under test, load the repro data set into them, flush, and record shard states, cluster health and the PPL row
 count against the manifest. Reported, not blocking. The indices are deleted afterwards.
+
+The load names the index layout of the dataset it loads (D-164, `dataset_layout`): `typed` for a manifest with
+`attribute_types`, `legacy` for one without (the committed v3 sample). The run's own layout does not bind it: G-15
+creates its own indices, from the AWS templates, and loads its own dataset. The templates have one body for both
+layouts and the AWS template documents (`otel-logs`, `otel-spans`) write every attribute value as its captured string
+in both, so the layout changes no byte that is sent; it is resolved from the manifest, given to every bulk file
+(a bulk file without one raises) and recorded as `layout`.
 """
 from __future__ import annotations
 
@@ -16,6 +23,15 @@ TEMPLATES = {"logs": ("otel-logs-optimized", "otel-logs-template.json", "otel-lo
              "spans": ("otel-traces-optimized", "otel-traces-template.json", "otel-spans")}
 
 
+def dataset_layout(manifest, dataset: str) -> str:
+    """The index layout of the dataset G-15 loads (osmapping.layout_of of its manifest, D-164); a dataset without a
+    readable manifest raises instead of taking a default."""
+    from .. import osmapping
+    if not isinstance(manifest, dict):
+        raise RuntimeError("G-15: %s has no readable manifest, so its index layout is unknown (D-164)" % dataset)
+    return osmapping.layout_of(manifest)
+
+
 def retest(env: dict, out_dir: str, dataset: str, data_dir: str | None = None) -> dict:
     from ..loaders.dataset import fetch_dataset, files_for
     from ..loaders.os_bulk import _bulk_file
@@ -23,7 +39,8 @@ def retest(env: dict, out_dir: str, dataset: str, data_dir: str | None = None) -
     sd = REPO / "schemas" / "opensearch"
     data_dir = data_dir or f"/opt/obench/data/{dataset.rstrip('/').split('/')[-1]}"
     man = fetch_dataset(env, dataset, data_dir)["manifest"]
-    out = {"gate": "G-15", "dataset": dataset, "indices": {}}
+    lay = dataset_layout(man, dataset)
+    out = {"gate": "G-15", "dataset": dataset, "layout": lay, "indices": {}}
     suffix = f"g15-{int(time.time())}"
     for sig, (tname, tfile, shape) in TEMPLATES.items():
         code, j = http.json("PUT", f"/_index_template/{tname}", json.loads((sd / tfile).read_text()))
@@ -34,7 +51,8 @@ def retest(env: dict, out_dir: str, dataset: str, data_dir: str | None = None) -
                                                              "index.number_of_replicas": 0}})
         rec["create"] = {"status": code, "error": j.get("error") if isinstance(j, dict) else None}
         if 200 <= code < 300:       # OsHttp.json returns 0 on a transport error
-            loads = [_bulk_file((f, shape, idx, http.endpoint, env["region"])) for f in files_for(data_dir, man, sig)]
+            loads = [_bulk_file((f, shape, idx, http.endpoint, env["region"], {"layout": lay}))
+                     for f in files_for(data_dir, man, sig)]
             rec["load"] = {k: sum(x[k] for x in loads) for k in ("docs", "item_errors", "retries_429")}
             rec["flush"] = http.json("POST", f"/{idx}/_flush", timeout_s=300)[0]
             time.sleep(15)
