@@ -117,9 +117,9 @@ class AmbiguousBulkError(RuntimeError):
 def _bulk_file(job):
     """Load one Parquet file. job = (path, shape, index, endpoint, region[, opts]); opts (optional): `progress`
     (directory: one JSON line per bulk request with its end time, latency, docs, bytes and status), `deadline`
-    (epoch seconds: stop before the next bulk once passed; the file is then reported as partial), `bulk_bytes` and
+    (epoch seconds: stop before the next bulk once passed; the file is then reported as partial), `bulk_bytes`,
     `layout` (the index layout of the documents, D-164; required for a Parquet file of any shape, a file without one
-    raises)."""
+    raises) and `basic_auth_file` (D-171: an external domain's credentials file, OsHttp.auth_opts; absent: SigV4)."""
     path, shape, index, endpoint, region = job[:5]
     opts = job[5] if len(job) > 5 else {}
     limit = int(opts.get("bulk_bytes") or BULK_BYTES)
@@ -128,7 +128,8 @@ def _bulk_file(job):
     if opts.get("progress"):
         os.makedirs(opts["progress"], exist_ok=True)
         prog = open(os.path.join(opts["progress"], "bulks-%d.jsonl" % os.getpid()), "a", buffering=1)
-    o = OsHttp(endpoint, region)
+    o = OsHttp(endpoint, region, **({"basic_auth_file": opts["basic_auth_file"]} if opts.get("basic_auth_file")
+                                    else {}))     # D-171: an external domain's auth; else the SigV4 call as before
     abort_file = os.path.join(opts["progress"], "ABORT") if opts.get("progress") else None
     action = json.dumps({"index": {"_index": index}}).encode() + b"\n"
     pre = opts.get("prebuilt")              # {"entry": manifest file entry, "bucket": .., "prefix": ..}
@@ -422,7 +423,7 @@ class OsLoader:
         idx = names(env)[key]
         o = os_http(env)
         procs = int(env.get("loader", {}).get("os_procs", 8))
-        jobs = [(f, shape, idx, o.endpoint, env["region"], {"layout": lay}) for f in files]
+        jobs = [(f, shape, idx, o.endpoint, env["region"], {"layout": lay, **getattr(o, "auth_opts", dict)()}) for f in files]
         t0 = time.monotonic()
         with get_context("spawn").Pool(min(procs, max(1, len(jobs)))) as pool:
             res = pool.map(_bulk_file, jobs, chunksize=1)

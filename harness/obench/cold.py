@@ -33,6 +33,11 @@ def _os_ready(http, n_data: int) -> tuple:
 
 
 def os_cycle(env: dict, timeout_node_s: int = 3600) -> dict:
+    if env["os"].get("external"):
+        # D-171: a node restart needs the domain's maintenance API, which only its owner has
+        return {"system": "os", "na": True, "data_nodes": int(env["os"].get("count") or 0), "restarted": {},
+                "steps": [], "total_s": 0.0, "g16_pass": False,
+                "reason": "n/a: external OpenSearch domain, not in this account (no REBOOT_NODE)"}
     import boto3
 
     from .backends.ppl import os_http

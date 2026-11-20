@@ -91,9 +91,9 @@ def build_bodies(data_dir: str, out: Path, sizes_mb: list, n_bodies: int = 8, ma
 
 def _worker(args):
     """One request in flight: closed loop until `t_end` (wall clock), records written to `rec_path` as JSONL."""
-    endpoint, region, index, bodies, t_start, t_end, rec_path, wid = args
+    endpoint, region, index, bodies, t_start, t_end, rec_path, wid = args[:8]
     from ..backends.ppl import OsHttp
-    http = OsHttp(endpoint, region)
+    http = OsHttp(endpoint, region, **(args[8] if len(args) > 8 else {}))   # D-171: auth_opts of the parent's client
     data = [(Path(b["file"]).read_bytes(), b["docs"], b["bytes"]) for b in bodies]
     http.json("GET", "/", timeout_s=10)  # warm the connection and the credentials before the start barrier
     while time.time() < t_start:
@@ -145,7 +145,8 @@ def run_step(env: dict, out: Path, sampler: NodeSampler, bodies: dict, size, con
     sampler.label = label
     bl = bodies[str(size)]
     jobs = [(http.endpoint, env["region"], index, [bl[(w + i) % len(bl)] for i in range(2)], t_start, t_end,
-             str(recs_dir / f"w{w:03d}.jsonl"), w) for w in range(conc)]
+             str(recs_dir / f"w{w:03d}.jsonl"), w) + ((http.auth_opts(),) if http.auth_opts() else ())
+            for w in range(conc)]
     ctx = mp.get_context("spawn")
     with ctx.Pool(conc) as pool:
         pool.map(_worker, jobs, chunksize=1)

@@ -68,7 +68,10 @@ def operator_only(account: str) -> list:
     ]
 
 
-def scoped_policy(account: str, region: str, assume: list) -> dict:
+def scoped_policy(account: str, region: str, assume: list, hub_region: str | None = None) -> dict:
+    """`hub_region` (D-171): the region of the account's Mission Control hub when it is not `region`; the hub's
+    truth check on this controller then reads the hub's password there (read only, the operator-only denies below
+    still hold). None or the same region: the policy is unchanged."""
     st = [
         {"Effect": "Allow", "Action": ["ec2:*"], "Resource": "*",
          "Condition": {"StringEquals": {"aws:RequestedRegion": region}}},
@@ -101,6 +104,9 @@ def scoped_policy(account: str, region: str, assume: list) -> dict:
     ]
     if assume:
         st.append({"Effect": "Allow", "Action": ["sts:AssumeRole"], "Resource": assume})
+    if hub_region and hub_region != region:
+        st.append({"Effect": "Allow", "Action": ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"],
+                   "Resource": f"arn:aws:secretsmanager:{hub_region}:{account}:secret:obench-mc-hub-basic-*"})
     return {"Version": "2012-10-17", "Statement": st + operator_only(account)}
 
 
@@ -129,7 +135,8 @@ def up(b, home_profile, other_profiles):
     except iam.exceptions.EntityAlreadyExistsException:
         pass
     iam.put_role_policy(RoleName=ctl_name, PolicyName=ctl_name,
-                        PolicyDocument=json.dumps(scoped_policy(home["account_id"], region, assume)))
+                        PolicyDocument=json.dumps(scoped_policy(home["account_id"], region, assume,
+                                                                b.get("mc_hub_region"))))
     try:
         iam.create_instance_profile(InstanceProfileName=ctl_name, Tags=tags(b, ctl_name))
         iam.add_role_to_instance_profile(InstanceProfileName=ctl_name, RoleName=ctl_name)
@@ -152,7 +159,7 @@ def refresh_controller_policy(b, home_profile) -> None:
               if k != b["controller"]["account"]]
     boto3.Session(profile_name=home_profile, region_name=region).client("iam").put_role_policy(
         RoleName=CTL % cid, PolicyName=CTL % cid,
-        PolicyDocument=json.dumps(scoped_policy(home["account_id"], region, assume)))
+        PolicyDocument=json.dumps(scoped_policy(home["account_id"], region, assume, b.get("mc_hub_region"))))
 
 
 def up_other(b, home_profile, k, other_profile) -> str:
