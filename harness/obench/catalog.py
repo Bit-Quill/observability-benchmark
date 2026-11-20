@@ -7,6 +7,10 @@ catalog edit only.
 Categories (D-104): every query has one complexity level (1-9) and one or more use cases. Reports score each level
 (levels partition the queries) and each use case (use cases overlap: a query counts in every use case it serves).
 Category keys are `lvl<n>` and the use-case keys of the catalog (`sre`, `apm`, ...).
+
+Unscored queries: a query with `scored: false` (and a one-line `unscored_reason`) runs in every test that selects it
+and is reported per query, but it never enters a score: the geomeans and their confidence intervals, the category
+scores and the headlines leave it out (Catalog.unscored).
 """
 from __future__ import annotations
 
@@ -53,6 +57,11 @@ class Query:
     @property
     def categories(self) -> list:
         return (["lvl%d" % self.level] if self.level else []) + list(self.use_cases)
+
+    @property
+    def scored(self) -> bool:
+        """False for a query the catalog marks `scored: false`: it runs and is reported, never scored."""
+        return self.meta.get("scored", True) is not False
 
 
 @dataclass
@@ -107,6 +116,18 @@ class Catalog:
         query set on both."""
         out = self._resolve(spec, query_sets)
         return [q for q in out if not self.unsupported(q)] if timed else out
+
+    def unscored(self, qid: str) -> str:
+        """The one-line reason a catalog query is not scored (`scored: false`), or "" for a scored query, a plan-local
+        query and an id the catalog does not know."""
+        q = self.queries.get(qid)
+        if q is None or q.scored:
+            return ""
+        return str(q.meta.get("unscored_reason") or "not scored (catalog `scored: false`)")
+
+    def scored_only(self, ids) -> list:
+        """ids without the catalog's unscored queries, order kept."""
+        return [q for q in ids if not self.unscored(q)]
 
     def unsupported(self, qid: str) -> dict:
         """{system: reason} for a query one engine cannot run as written (catalog field `unsupported`)."""

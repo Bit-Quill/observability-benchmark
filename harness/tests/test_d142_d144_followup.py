@@ -343,7 +343,7 @@ def test_every_catalog_query_has_a_clickstack_text():
     from obench import catalog
     c = catalog.load()
     qs = [q for q in c.queries.values() if not q.extra]
-    assert len(qs) == 44 and all(q.text("cs", "chsql") for q in qs if q.text("ch", "chsql"))
+    assert len(qs) == 45 and all(q.text("cs", "chsql") for q in qs if q.text("ch", "chsql"))
 
 
 # ------------------------------------------------------------------------------------------------ the two reports

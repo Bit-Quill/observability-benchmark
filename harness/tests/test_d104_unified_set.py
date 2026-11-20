@@ -20,7 +20,7 @@ def cat():
 
 def test_sources_and_covers_name_each_source_query_once(cat):
     seen = {}
-    for q in cat.ids():
+    for q in cat.scored_only(cat.ids()):          # D-180: the unscored Q0 has no source query
         m = cat.get(q).meta
         for s in [m["source"]] + list(m.get("covers") or []):
             assert s not in seen, (s, seen.get(s), q)

@@ -34,6 +34,7 @@ def test_smoke_runs_every_test_case(smoke_run):
     ids = set(re.findall(r"^\| (TC-[A-Z]+-\d+) \|", plan_text.split("\n## ")[0], re.M)) - {
         "TC-SCL-02", "TC-CON-05", "TC-HOLD-01", "TC-PEAK-01", "TC-VAL-02",   # D-71 and D-81 post-plans: own tests
         "TC-ING-02",                                                      # D-119: optional post-plan
+        "TC-CAL-02",                                                      # D-181: P0 plans only
         "TC-CS-01", "TC-CS-02", "TC-CS-03", "TC-CS-04"}    # D-124: the addendum (plans/clickstack-*.yaml, test_d124)
     assert ids <= tests
     bad = [(s["key"], s["status"], s.get("units_result")) for s in st["steps"] if s["status"] != "done"]
@@ -50,11 +51,11 @@ def test_smoke_unit_contents(smoke_run):
     rd = RunDir(runs, "smoke1")
     val = read_json(os.path.join(rd.attempt_dir("r1-TC-VAL-01-both"), "validation.json"))
     outs = {p["outcome"] for p in val["summary"].values()}
-    assert len(val["summary"]) == 44 and outs <= {"match", "approx"}, [
+    assert len(val["summary"]) == 45 and outs <= {"match", "approx"}, [
         (q, p["outcome"], p["reasons"]) for q, p in val["summary"].items() if p["outcome"] not in ("match", "approx")]
     assert all(p["scored"] for p in val["summary"].values())      # incl. Q6, whose head returns max_rows (G-13 exception)
     ser = read_json(os.path.join(rd.attempt_dir("r1-TC-SER-01-os"), "result.json"))
-    assert len(ser["queries"]) == 42 and all(len(v["hot"]) >= 3 for v in ser["queries"].values())
+    assert len(ser["queries"]) == 43 and all(len(v["hot"]) >= 3 for v in ser["queries"].values())
     sw = read_json(os.path.join(rd.attempt_dir("r1-TC-CON-01-cs"), "result.json"))
     sr = sw["search"]                   # D-79: the planned climb, then bisection between the last good and first bad step
     nb = sum(1 for x in sw["steps"] if x.get("search") == "bracket")     # D-95 bracket steps
@@ -89,7 +90,7 @@ def test_report_built(smoke_run):
     s = open(os.path.join(runs, "smoke1", "report", "summary.md")).read()
     assert "Geomean" in s and "SYNTHETIC" in s
     rj = json.load(open(os.path.join(runs, "smoke1", "report", "report.json")))
-    assert len(rj["per_query"]) == 42
+    assert len(rj["per_query"]) == 43        # 42 scored and Q0 (D-180), listed, in no score
     # D-104: every level and every use case is scored; a query counts in each use case it serves
     assert set(rj["categories"]) == set(catalog.load().category_keys())
     assert rj["categories"]["lvl9"]["n"] == 2 and rj["categories"]["apm"]["n"] >= rj["categories"]["lvl9"]["n"]

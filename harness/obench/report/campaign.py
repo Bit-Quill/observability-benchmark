@@ -167,8 +167,9 @@ def gate_view(m, recorded: dict | None = None) -> dict:
 
 
 def kept(run: dict) -> set:
-    """The queries a run scored: its compared queries (a ratio on both systems) that its answer gate kept."""
-    have = {q for q, e in (run.get("per_query") or {}).items() if (e or {}).get("ratio")}
+    """The queries a run scored: its compared queries (a ratio on both systems) that its answer gate kept, without
+    the catalog's unscored queries (D-180)."""
+    have = {q for q, e in (run.get("per_query") or {}).items() if (e or {}).get("ratio") and not CATS.unscored(q)}
     sc = run.get("scored_ids")
     return have if sc is None else have & set(sc)
 
@@ -194,7 +195,7 @@ def set_score(run: dict, ids) -> dict | None:
     """A run's geomean OS-OPT/CH ratio over the given queries, with a 95% CI from the per-query bootstrap
     replicates (same replicate index, as obench.stats.suite_score) when the run has them for every query."""
     pq = run.get("per_query") or {}
-    ids = [q for q in ids if (pq.get(q) or {}).get("ratio")]
+    ids = [q for q in ids if (pq.get(q) or {}).get("ratio") and not CATS.unscored(q)]
     if not ids:
         return None
     out = {"geomean": _geo([pq[q]["ratio"] for q in ids]), "lo": None, "hi": None, "n": len(ids)}
@@ -258,7 +259,8 @@ def merge(runs: list, also: list = ()) -> dict:
 def exclusion_rows(runs: list, common: list) -> list:
     """Per query outside the common set (D-114), per run: None when the run scored it, else why not. The queries the
     answer gate and G-20 left out are the run summary's lists (`excluded`), each with the gate's reason; a query
-    neither list names was not compared (no hot latency on both systems) or not checked by the gate."""
+    neither list names was not compared (no hot latency on both systems) or not checked by the gate. An unscored
+    catalog query (D-180) is not an exclusion and has no row."""
     from .campaign_tests import _qkey
     cs = set(common)
     qs = set()
@@ -268,6 +270,8 @@ def exclusion_rows(runs: list, common: list) -> list:
             set(ex.get("changed") or [])
     rows = []
     for q in sorted(qs - cs, key=_qkey):
+        if CATS.unscored(q):
+            continue           # D-180: not scored by design; listed as unscored with the per-query figures
         per = []
         for r in runs:
             ex = r.get("excluded") or {}
