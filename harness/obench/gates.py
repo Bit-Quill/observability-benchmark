@@ -319,18 +319,37 @@ def g06(ad, man, run):
     return g("G-06", "pass", bp.lstrip("; "), "requests.parquet", values=detail)
 
 
+def _failed_values(ad, reqs, failing) -> dict:
+    """D-173: the failed executions G-07 counts, as the client recorded them (obench.failedexec)."""
+    if not failing:
+        return {}
+    from . import failedexec
+    starts = [r["t_start_ns"] for r in reqs if r.get("t_start_ns") is not None]
+    recs = failedexec.records(failing, failedexec.read_anchor(os.path.join(ad, "requests.parquet")),
+                              min(starts) if starts else None)
+    return failedexec.summary(recs, len(failing))
+
+
 def g07(ad, man, run):
     typ = man.get("type")
-    reqs = _requests(ad, ["step", "purpose", "status"])
+    from .failedexec import COLUMNS
+    try:
+        import pyarrow.parquet as pq
+        have = set(pq.read_schema(os.path.join(ad, "requests.parquet")).names)
+    except (OSError, ValueError):
+        have = set()
+    reqs = _requests(ad, [c for c in dict.fromkeys(["step", "purpose", "status"] + COLUMNS) if c in have]) \
+        if have else []
     if not reqs:
         return None
     rej = sum(1 for r in reqs if r["status"] == "rejected")
     if typ in SERIAL:
         scored = [r for r in reqs if r["purpose"] in ("hot", "first_run", "cold")]
-        err = sum(1 for r in scored if r["status"] != "ok")
+        failing = [r for r in scored if r["status"] != "ok"]
+        err = len(failing)
         return g("G-07", "fail" if err else ("warn" if rej else "pass"),
                  "%d failed scored executions, %d rejected (429/breaker)" % (err, rej), "requests.parquet",
-                 values={"errors": err, "rejected": rej})
+                 values=dict({"errors": err, "rejected": rej}, **_failed_values(ad, reqs, failing)))
     if typ in OPEN_LOOP:
         res = read_json(os.path.join(ad, "result.json"), {}) or {}
         best = ((res.get("reading") or {}).get("best") or {}).get("step")
@@ -345,13 +364,14 @@ def g07(ad, man, run):
         failed = ("error",) if typ in ("hold", "peak") else ("error", "timeout")
         bad = {s: sum(1 for x in v if x in failed) / len(v) for s, v in by.items() if s in upto and v}
         bad = {s: e for s, e in bad.items() if e >= 0.001}
+        failing = [r for r in reqs if r["purpose"] != "warmup" and r["step"] in bad and r["status"] in failed]
         # rejections (CH TOO_MANY_SIMULTANEOUS_QUERIES, OS-OPT 429 or breaker) in the steps beyond the scored ones are
         # the engine pushing back above its knee, which those steps exist to find: counted and reported, no warning
         rej_scored = sum(1 for r in reqs if r["status"] == "rejected" and r["purpose"] != "warmup" and r["step"] in upto)
         detail = ("error rate >= 0.1%% at %s" % sorted(bad)) if bad else \
             "%d rejected (429/breaker) counted, %d in the scored steps" % (rej, rej_scored)
         return g("G-07", "fail" if bad else ("warn" if rej_scored else "pass"), detail, "requests.parquet",
-                 values={"rejected": rej, "rejected_scored": rej_scored})
+                 values=dict({"rejected": rej, "rejected_scored": rej_scored}, **_failed_values(ad, reqs, failing)))
     err = sum(1 for r in reqs if r["status"] not in ("ok",))
     return g("G-07", "warn" if err else "pass", "%d non-ok requests (listed, not timed)" % err, "requests.parquet")
 

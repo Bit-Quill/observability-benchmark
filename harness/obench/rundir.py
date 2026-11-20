@@ -257,16 +257,20 @@ class Requests:
         mem = self._mem
         yield from mem[max(0, start - base):]
 
-    def write(self, path: str) -> str:
+    def write(self, path: str, clock=None) -> str:
+        """requests.parquet, with this host's clock pair (`clock`, else the process clocks) in the schema metadata
+        so a reader can put each request's monotonic start on UTC (D-173, obench.failedexec)."""
+        from .failedexec import anchor_metadata
         os.makedirs(os.path.dirname(path), exist_ok=True)
+        schema = REQ_SCHEMA.with_metadata(anchor_metadata(clock))
         if not self._parts:
-            pq.write_table(pa.Table.from_pylist(self._mem, schema=REQ_SCHEMA), path, compression="zstd")
+            pq.write_table(pa.Table.from_pylist(self._mem, schema=schema), path, compression="zstd")
             return path
-        with pq.ParquetWriter(path, REQ_SCHEMA, compression="zstd") as w:
+        with pq.ParquetWriter(path, schema, compression="zstd") as w:
             for p, _n in self._parts:
-                w.write_table(pq.read_table(p, schema=REQ_SCHEMA))
+                w.write_table(pq.read_table(p, schema=REQ_SCHEMA).replace_schema_metadata(schema.metadata))
             if self._mem:
-                w.write_table(pa.Table.from_pylist(self._mem, schema=REQ_SCHEMA))
+                w.write_table(pa.Table.from_pylist(self._mem, schema=schema))
         for p, _n in self._parts:
             os.remove(p)
         try:
