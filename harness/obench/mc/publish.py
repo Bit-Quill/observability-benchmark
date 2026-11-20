@@ -162,8 +162,11 @@ def deny_scrub(x, key=""):
     return x
 
 
-def denied(body: str) -> list:
-    """Denylist matches left in a serialized document (content hashes under hash keys excepted)."""
+def denied(body: str, ec2: bool = False) -> list:
+    """Denylist matches left in a serialized document (content hashes under hash keys excepted). ec2: a full merged
+    report, whose EC2 host table keeps its instance ids and ARNs (ec2_mask)."""
+    if ec2:
+        body = ec2_mask(body)[0]
     keep = versions_in(body)
     hits = [d.pattern for d in DENY if _deny_hit(d, body, keep)]
     for m in CONTAINER_ID.finditer(body):
@@ -172,6 +175,40 @@ def denied(body: str) -> list:
             hits.append("64-hex id")
             break
     return hits
+
+
+# The full merged report's per-host table of the self-managed EC2 hosts sits between these markers
+# (obench.report.envinfo.EC2_OPEN, EC2_CLOSE). Only there, and only in a merged report's index.html (redact_report and
+# denied with ec2=True), an instance id cell and an instance ARN cell whose account is the placeholder <account> are
+# kept. A page with no block, or more than one, gets no exception; a block holding anything else the denylist matches
+# (an account id, an address, an ARN with an account id) gets none either, so every value in it is redacted.
+EC2_OPEN, EC2_CLOSE = "<!--obench:ec2-hosts-->", "<!--/obench:ec2-hosts-->"
+EC2_CELL = re.compile(r"<td><code>(?:i-[0-9a-f]{8,17}|arn:aws(?:-[a-z]+)*:ec2:[a-z]{2}(?:-[a-z]+)+-\d:"
+                      r"&lt;account&gt;:instance/i-[0-9a-f]{8,17})</code></td>")
+_EC2_SLOT = re.compile("\x00ec2:(\\d+)\x00")
+
+
+def ec2_mask(txt: str):
+    """(text, cells): the EC2 host table's id and ARN cells replaced by slots, when the text has exactly one marked
+    block and nothing else in it is denied; else (txt, [])."""
+    if "\x00" in txt or txt.count(EC2_OPEN) != 1 or txt.count(EC2_CLOSE) != 1:
+        return txt, []
+    i, j = txt.index(EC2_OPEN), txt.index(EC2_CLOSE) + len(EC2_CLOSE)
+    if j < i:
+        return txt, []
+    cells = []
+
+    def slot(m):
+        cells.append(m.group(0))
+        return "\x00ec2:%d\x00" % (len(cells) - 1)
+    blk = EC2_CELL.sub(slot, txt[i:j])
+    if not cells or denied(blk):
+        return txt, []
+    return txt[:i] + blk + txt[j:], cells
+
+
+def ec2_unmask(txt: str, cells) -> str:
+    return _EC2_SLOT.sub(lambda m: cells[int(m.group(1))], txt) if cells else txt
 
 
 def failure_text(x):
@@ -1015,7 +1052,8 @@ class Publisher:
                                          ("json", "campaign-report.json", "application/json", "")] + ev:
                 f = "merged-%s%s.%s" % (x["dir"], tag, ext)
                 try:
-                    txt = self.redact_report((x["path"] / src).read_text())
+                    full = src == "index.html"       # the full merged report: its EC2 host table is kept
+                    txt = self.redact_report((x["path"] / src).read_text(), ec2=full)
                     if ext == "html":   # the round reports beside it are published under the merged report's name
                         txt = self.ROUND_HREF.sub(lambda m: 'href="merged-%s--%s' % (x["dir"], m.group(1)), txt)
                         txt = self.raw_relink(txt, x["dir"])
@@ -1027,7 +1065,7 @@ class Publisher:
                 except OSError as e:
                     errs.append("merged report %s: %s" % (f, type(e).__name__))
                     continue
-                hits = denied(txt)
+                hits = denied(txt, ec2=full)
                 if hits and not all(x == "64-hex id" for x in hits):   # 64-hex values: decided by redact_report
                     errs.append("merged report %s refused by the denylist" % f)
                     continue
@@ -1203,16 +1241,18 @@ class Publisher:
     REPORT_FILES = re.compile(r"^[A-Za-z0-9._-]{1,80}\.(html|json|md)$")
     HASH_CTX = re.compile(r"(sha-?256|hash|manifest|tree|digest|commit)[^<]{0,60}$", re.I)
 
-    def redact_report(self, txt):
+    def redact_report(self, txt, ec2=False):
         """Denylisted values replaced in a report: account ids, ARNs, host names and addresses, instance ids; a
-        64-hex value is kept only when the text just before it names it a hash (sha256, tree, manifest...)."""
+        64-hex value is kept only when the text just before it names it a hash (sha256, tree, manifest...). ec2: a
+        full merged report (index.html), whose EC2 host table keeps its instance ids and masked ARNs (ec2_mask)."""
+        txt, cells = ec2_mask(txt) if ec2 else (txt, [])
         txt = deny_sub(txt)
         out, last = [], 0
         for m in CONTAINER_ID.finditer(txt):
             keep = self.HASH_CTX.search(re.sub(r"<[^>]*>", " ", txt[max(0, m.start() - 200):m.start()]))
             out.append(txt[last:m.start()] + (m.group(0) if keep else REDACTED))
             last = m.end()
-        return "".join(out) + txt[last:]
+        return ec2_unmask("".join(out) + txt[last:], cells)
 
     def account_of_bucket(self, bucket):
         for k, a in (self.bind.get("accounts") or {}).items():
