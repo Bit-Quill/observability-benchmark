@@ -591,6 +591,22 @@ class Explainer:
               for r, v in sorted(((pt.get(s) or {}).get("load_errors") or {}).items()) if v.get("with_retries")]
         return " [with retries: %s]" % ", ".join(fl) if fl else ""
 
+    def _merges_note(self) -> str:
+        """D-179: the "[merges failed: OS-OPT round 1]" marker of an OS-OPT figure merged over rounds whose indexes had
+        failed segment merges, linking to their explanation; else nothing."""
+        from .. import mergefail
+        return mergefail.mark_html(mergefail.marked_rounds((self.doc.get("tests") or {}).get("merge_failures")))
+
+    def _merges_caveat(self) -> str:
+        """D-179: the caveat of the rounds with failed segment merges, in plain words; else nothing."""
+        from .. import mergefail
+        mf = (self.doc.get("tests") or {}).get("merge_failures") or {}
+        if not mf:
+            return ""
+        return '<p><b>%s.</b> %s <a href="#%s">Per index</a>.</p>' % (
+            escape(mergefail.TITLE), " ".join(escape(mergefail.explanation(r, mf[r]))
+                                             for r in sorted(mf, key=int)), mergefail.ANCHOR)
+
     def _cmp_row(self, label, pa, pb, key):
         return [label, self.v(pa, key, unit=True), self.v(pb, key, unit=True), self.better(pa, pb, key)]
 
@@ -677,7 +693,7 @@ class Explainer:
         for tgt in sorted({k.split("/", 1)[1] for k in sto}):
             pa, pb = "os/" + tgt, "ch/" + tgt
             b = "tests|per_test|TC-STO-01|%s|mean_bytes_per_row"
-            rows.append(["stored size per row, %s (TC-STO-01)" % escape(tgt),
+            rows.append(["stored size per row, %s (TC-STO-01)%s" % (escape(tgt), self._merges_note()),
                          self.v(b % pa, "bytes_per_row", unit=True) if pa in sto else "-",
                          self.v(b % pb, "bytes_per_row", unit=True) if pb in sto else "-",
                          self.better(b % pa, b % pb, "bytes_per_row") if pa in sto and pb in sto else ""])
@@ -954,8 +970,8 @@ class Explainer:
                              self.v(b % "ch", uk, unit=True) if has["ch"] else "-",
                              self.better(b % "os", b % "ch", uk) if all(has.values()) and k != "spread" else ""])
         if tid == "TC-SER-01" and (self.doc.get("merged") or {}).get("overall"):
-            rows.append(["OS-OPT/CH hot latency ratio, all queries", self.v("merged|overall|geomean"), "",
-                         self.better("merged|overall|geomean", None, "p50_ms")])
+            rows.append(["OS-OPT/CH hot latency ratio, all queries%s" % self._merges_note(),
+                         self.v("merged|overall|geomean"), "", self.better("merged|overall|geomean", None, "p50_ms")])
         if not rows:
             return ""
         return "<h4>Merged over rounds</h4>" + _t(["", "OS-OPT", "CH", "comparison"], rows, num=(1, 2))
@@ -985,13 +1001,14 @@ class Explainer:
         sw = (pt.get("sweeps") or {}).get(tid) or {}
         if all("merged" in (sw.get(s) or {}) for s in ("os", "ch")):
             b = "tests|per_test|sweeps|%s|%%s|merged|geomean_knee_rps" % tid
-            rows.append(self._cmp_row("knee, geomean over rounds", b % "os", b % "ch", "knee_rps"))
+            rows.append(self._cmp_row("knee, geomean over rounds%s" % self._merges_note(), b % "os", b % "ch",
+                                      "knee_rps"))
         elif sw:
             return ""
         b = None
         if tid == "TC-SER-01" and (self.doc.get("merged") or {}).get("overall"):
-            rows.append(["OS-OPT/CH hot latency ratio, all queries", self.v("merged|overall|geomean"), "",
-                         self.better("merged|overall|geomean", None, "p50_ms")])
+            rows.append(["OS-OPT/CH hot latency ratio, all queries%s" % self._merges_note(),
+                         self.v("merged|overall|geomean"), "", self.better("merged|overall|geomean", None, "p50_ms")])
         elif tid == "TC-ING-01" and pt.get(tid):
             b = "tests|per_test|TC-ING-01|%s|mean_rows_per_s"
             rows.append(self._cmp_row("ingest rate, mean over rounds%s" % self._retries_note(), b % "os", b % "ch",
@@ -1003,8 +1020,8 @@ class Explainer:
             rows.append(self._cmp_row("no-op round trip p50, geomean", b % "os", b % "ch", "p50_ms"))
         elif tid == "SAT-PROBE" and pt.get(tid):
             b = "tests|per_test|SAT-PROBE|%s|geomean"
-            rows.append(self._cmp_row("highest rate meeting the probe target, geomean", b % "os", b % "ch",
-                                      "knee_rps"))
+            rows.append(self._cmp_row("highest rate meeting the probe target, geomean%s" % self._merges_note(),
+                                      b % "os", b % "ch", "knee_rps"))
         if not rows:
             return ""
         return _t(["", "OS-OPT", "CH", "comparison"], rows, num=(1, 2)).replace("<table>", '<table class="kn">', 1)
@@ -1015,7 +1032,7 @@ class Explainer:
         rows = []
         for tgt in sorted({k.split("/", 1)[1] for k in sto}):
             pa, pb = "os/" + tgt, "ch/" + tgt
-            rows.append(["stored size per row, %s" % escape(tgt),
+            rows.append(["stored size per row, %s%s" % (escape(tgt), self._merges_note()),
                          self.v(b % pa, "bytes_per_row", unit=True) if pa in sto else "-",
                          self.v(b % pb, "bytes_per_row", unit=True) if pb in sto else "-",
                          self.better(b % pa, b % pb, "bytes_per_row") if pa in sto and pb in sto else ""])
@@ -1306,10 +1323,10 @@ class Explainer:
         if _isnum(ov.get("geomean")):
             cards.append(('<div class="gc"><div class="gl">Hot latency, all queries</div><div class="gv">%s</div>'
                           '<div class="gd">OS-OPT/CH ratio of the per-query hot medians, geomean over %d rounds '
-                          '(per round %s); above 1: CH lower latency. %s</div></div>') % (
+                          '(per round %s); above 1: CH lower latency. %s%s</div></div>') % (
                 self.better("merged|overall|geomean", None, "p50_ms"), nr,
                 ", ".join(self.v("merged|overall|per_stack|%d" % i) for i in range(len(ov.get("per_stack") or []))),
-                self.trig("TC-SER-01")))
+                self.trig("TC-SER-01"), self._merges_note()))
         from . import readings_html as RH
         hc = RH.headline_card(self)
         if hc:
@@ -1335,15 +1352,16 @@ class Explainer:
                          'rate whose p99 meets the target)</div>%s<div class="gd">Per round; open-loop rate sweeps. '
                          '"At least X (tool limit)": the in-flight cap, not the system, set the reading (D-93). '
                          '<a href="#knees">Knees at 1, 2, 5 and 10 s</a>; %s. M-Q reads the same logs index and tables '
-                         'as every logs query (%s).</div></div>' % (RH.knee_glance(self), self.trig("grp:throughput",
+                         'as every logs query (%s).%s</div></div>' % (RH.knee_glance(self), self.trig("grp:throughput",
                                                                                          "Throughput group"),
-                                                         self.trig("layout:Q", "the layouts")))
+                                                         self.trig("layout:Q", "the layouts"),
+                                                         self._merges_note()))
         elif sw:
             cards.append('<div class="gc wide"><div class="gl">Throughput: knee per mix (highest rate whose p99 meets '
                          'the target)</div>%s<div class="gd">Geomean over rounds; open-loop rate sweeps. %s. M-Q reads the '
-                         'same logs index and tables as every logs query (%s).</div></div>'
+                         'same logs index and tables as every logs query (%s).%s</div></div>'
                          % (self._knee_table(), self.trig("grp:throughput", "Throughput group"),
-                            self.trig("layout:Q", "the layouts")))
+                            self.trig("layout:Q", "the layouts"), self._merges_note()))
         cost = tests.get("cost") or {}
         if cost:
             cards.append('<div class="gc wide"><div class="gl">Cost per round and price-performance</div>%s</div>'
@@ -1365,6 +1383,8 @@ class Explainer:
                 '<details id="deviation"><summary>Deviation from the plan: full text</summary><p>%s</p></details>'
                 % self.text(escape(first[1]))) if len(first) > 1 else ""))
         cav += RH.caveats(self)
+        if self._merges_caveat():            # D-179: failed OS-OPT segment merges, reported
+            cav.append(self._merges_caveat())
         if (self.doc.get("ch_layout") or {}).get("previous"):
             n = len((self.doc.get("ch_layout") or {}).get("labels") or {})
             cav.append("<p><b>CH logs layout.</b> CH ran the logs layout before %s; %d full-text queries are labelled "

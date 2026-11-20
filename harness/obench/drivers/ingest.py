@@ -203,7 +203,13 @@ def start_settle_watch(env: dict, system: str, ad: str, result: dict):
             r = {t: {"settled": False, "time_to_settled_s": None, "note": "not measured: %s" % e} for t in t_ack}
         write_json(os.path.join(ad, "settle.json"), {"system": system, "poll_s": SETTLE_POLL_S, "max_s": max_s,
                                                      "targets": r})
+        try:
+            mf = final_merges(env, system, ad, list(t_ack)) if system == "os" else None
+        except Exception:  # noqa: BLE001  evidence for the reports; the settle reading is written regardless
+            mf = None
         res = read_json(os.path.join(ad, "result.json"), {}) or {}
+        if mf:
+            res["merge_failures"] = mf
         res["settle_watch"] = "ended"
         for t, v in r.items():
             if t in (res.get("targets") or {}):
@@ -217,6 +223,17 @@ def start_settle_watch(env: dict, system: str, ad: str, result: dict):
     th = threading.Thread(target=go, daemon=True, name="settle-%s" % system)
     th.start()
     return th
+
+
+def final_merges(env: dict, system: str, ad: str, targets: list, check=None) -> dict | None:
+    """D-179: the settle watch's last reading of the OS-OPT merge stats (merge-final.json), once no merge runs or its
+    limit passed: the failed merges and the segment counts the query units read. -> the failed merges per index
+    (obench.mergefail.indices_of), or None. Evidence for the reports only; a reading that fails is recorded."""
+    from .. import mergefail
+    rec = merge_record(env, [_os_index(env, t) for t in targets], check=check)
+    rec["reading"] = "after the settle watch"
+    write_json(os.path.join(ad, mergefail.FINAL), rec)
+    return mergefail.indices_of(rec) or None
 
 
 def item_failure_summary(recs: list) -> dict:
@@ -398,8 +415,8 @@ PRELOAD_CHECK = "preload-check.json"
 
 
 def merge_record(env: dict, indices: list, check=None) -> dict:
-    """G-21 (D-146) record of an OS-OPT load: the merge stats of every loaded index (loaders.os_bulk.merge_check);
-    a reading that fails is a failed gate, recorded with its reason."""
+    """G-21 (D-146, D-179) record of an OS-OPT load: the merge stats of every loaded index
+    (loaders.os_bulk.merge_check); a reading that fails is recorded with its reason. G-21 reports and never blocks."""
     from ..loaders.os_bulk import merge_check
     try:
         return (check or merge_check)(env, indices)
@@ -532,7 +549,8 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
                                                           "targets": checks})
     if ctx.system == "os" and env.get("kind") != "fake":
         capture_os_indices(env, [_os_index(env, t) for t in targets], ctx.ad)
-        write_json(os.path.join(ctx.ad, MERGE_CHECK), merge_record(env, [_os_index(env, t) for t in targets]))
+        mrec = merge_record(env, [_os_index(env, t) for t in targets])
+        write_json(os.path.join(ctx.ad, MERGE_CHECK), mrec)
         write_json(os.path.join(ctx.ad, MAPPING_CHECK), mapping_record(env, {t: _os_index(env, t) for t in targets}))
     if ctx.system in ("ch", "cs") and env.get("kind") != "fake":
         capture_ch_tables(env, ctx.ad, tier)
@@ -544,6 +562,11 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
     unread = {t: c["unreadable"] for t, c in checks.items() if c.get("unreadable")}
     if unread:
         out["row_check_unreadable"] = unread
+    if ctx.system == "os" and env.get("kind") != "fake":
+        from .. import mergefail
+        mf = mergefail.indices_of(mrec)
+        if mf:                  # D-179: the failed merges per index, reported (Mission Control reads result.json)
+            out["merge_failures"] = mf
     if groups:
         out["groups"] = groups
     return out

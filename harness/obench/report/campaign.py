@@ -26,7 +26,7 @@ import math
 import os
 from html import escape
 
-from .. import stats
+from .. import mergefail, stats
 from . import categories as CATS
 from . import chlayout, charts, concise, panel, viz
 from .campaign_tests import QLAYOUT_NOTE, _qkey
@@ -833,7 +833,8 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     from . import schemas as _schemas
     sch_html, sys_doc["schemas"] = _schemas.campaign_section(run_paths, _ROOT)    # D-125
     secs.append(("schemas", "Schemas", sch_html))
-    secs.append(("across", "Latency across rounds", '<p class="note">OS-OPT/CH hot latency ratio per category: the '
+    mfl = campaign_tests.mf_lead(mergefail.marked_rounds(ct["data"].get("merge_failures")))     # D-179, "" without failed merges
+    secs.append(("across", "Latency across rounds", mfl + '<p class="note">OS-OPT/CH hot latency ratio per category: the '
                  'geometric mean of the per-round (one stack each) category ratios; above 1: CH lower latency. Spread = '
                  'largest / smallest per-round ratio (1.00 = identical rounds). Every figure here is over the '
                  'same %d queries, the ones every round kept (D-114, listed in the next section with the exclusions); '
@@ -855,7 +856,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     qrows = [['<span id="qrow-%s">%s</span>' % (q, q) + ((' <span class="note">(CH: %s)</span>' % escape(
         chlayout.label(q))) if prev and chlayout.label(q) else "") + readings_html.empty_mark({"readings": rd}, q), _ratio_cell(v["geomean"]), _f(v["spread"]), v["n"],
               ", ".join(_f(x) for x in v["per_stack"])] for q, v in mg["queries"].items()]
-    secs.append(("queries", "Latency per query", '<p class="note">Levels: %s. OS-OPT/CH ratio of the hot medians per '
+    secs.append(("queries", "Latency per query", mfl + '<p class="note">Levels: %s. OS-OPT/CH ratio of the hot medians per '
                  'query, by level; above 1: CH lower latency (the coloured edge of a ratio cell marks the system with the lower '
                  'latency). Each query id opens its texts on both systems, its latency per round and its answer '
                  'check. Click a column heading to sort.</p>' % ", ".join(
@@ -869,7 +870,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
         secs.append(("ingest-same", "Same-format bulk ingest (TC-ING-02, not scored)", ingest_same_html(ing2)))
     if tput:
         secs.append(("throughput", "Throughput: TC-CON-04 knee, hold and peak (D-80 reruns)",
-                     ('<p class="note">Rerun on each round\'s loaded data with the knee target below; the round\'s '
+                     mfl + ('<p class="note">Rerun on each round\'s loaded data with the knee target below; the round\'s '
                       'earlier attempts are kept, labelled superseded.</p>') + QLAYOUT_NOTE.replace(
                          "The qlogs queries", "The qlogs queries of the M-Q mix") + "<!--wshift-->" + table(
                          ["run", "round", "system", "unit status", "knee target p99 ms", "knee req/s", "knee step",

@@ -494,22 +494,24 @@ def _bulk_file(job):
 
 
 def merge_check(env: dict, indices: list, http=None) -> dict:
-    """G-21 (D-146, D-149): the primaries' merge and segment stats of each loaded index. On a composite (Parquet)
-    index a merge that fails is counted only in `merges.unreferenced_file_cleanups_performed` (one cleanup per
-    failed merge); the segments then never merge, and every query and storage figure is read from an unmerged index.
-    The gate passes only on complete evidence: per index HTTP 200, a shard header with `failed` 0 and `successful`
-    equal to `total` (a partial response leaves shards out of the sums), and the counter present in the primaries;
-    it fails when the count is above 0, when any of that is missing, or when no index is given. `_shards` is
-    recorded per index."""
+    """G-21 (D-146, D-149, D-179): the primaries' merge and segment stats of each loaded index, and the segment count
+    of each primary shard. On a composite (Parquet) index a merge that fails is counted only in
+    `merges.unreferenced_file_cleanups_performed` (one cleanup per failed merge); its segments stay as they were.
+    The reading is complete only with per index HTTP 200, a shard header with `failed` 0 and `successful` equal to
+    `total` (a partial response leaves shards out of the sums), and the counter present in the primaries; `_shards`
+    is recorded per index. Status: pass on a complete reading without a failed merge; warn on a complete reading with
+    failed merges (D-179: reported, never blocking); fail when the reading is incomplete or no index is given. G-21
+    is not a blocking gate (gates.NON_BLOCKING), so none of these stops a round."""
     o = http or os_http(env)
-    out, problems = {}, []
+    out, problems, failed = {}, [], []
     if not indices:
         problems.append("no index to check")
     for idx in indices:
-        code, j = o.json("GET", "/%s/_stats/merge,segments" % idx, timeout_s=120)
+        code, j = o.json("GET", "/%s/_stats/merge,segments?level=shards" % idx, timeout_s=120)
         j = j if isinstance(j, dict) else {}
         sh = j.get("_shards") if isinstance(j.get("_shards"), dict) else None
-        pri = ((j.get("indices") or {}).get(idx) or {}).get("primaries")
+        ij = (j.get("indices") or {}).get(idx) or {}
+        pri = ij.get("primaries")
         if code != 200 or not pri:
             problems.append("%s: merge stats not readable (HTTP %s)" % (idx, code))
             out[idx] = {"http": code, "shards": sh}
@@ -518,6 +520,9 @@ def merge_check(env: dict, indices: list, http=None) -> dict:
         rec = {"merges_total": m.get("total"), "merge_time_ms": m.get("total_time_in_millis"),
                "failed_merge_cleanups": m.get("unreferenced_file_cleanups_performed"),
                "segments": s.get("count"), "shards": sh}
+        per = primary_shard_segments(ij.get("shards"))
+        if per is not None:
+            rec["segments_per_shard"] = per
         out[idx] = rec
         if sh is None or not isinstance(sh.get("total"), int) or sh.get("failed") != 0 or \
                 sh.get("successful") != sh.get("total") or not sh.get("total"):
@@ -527,10 +532,24 @@ def merge_check(env: dict, indices: list, http=None) -> dict:
             problems.append("%s: merges.unreferenced_file_cleanups_performed missing from the primaries: failed merges "
                             "cannot be counted" % idx)
         elif rec["failed_merge_cleanups"] > 0:
-            problems.append("%s: %s of %s merges failed (unreferenced_file_cleanups_performed), %s segments" % (
+            failed.append("%s: %s of %s merges failed (unreferenced_file_cleanups_performed), %s segments" % (
                 idx, rec["failed_merge_cleanups"], rec["merges_total"], rec["segments"]))
-    return {"gate": "G-21", "status": "fail" if problems else "pass", "detail": "; ".join(problems),
-            "indices": out}
+    return {"gate": "G-21", "status": "fail" if problems else ("warn" if failed else "pass"),
+            "detail": "; ".join(problems + failed), "indices": out}
+
+
+def primary_shard_segments(shards) -> list | None:
+    """The segment count of each primary shard, in shard order, from a `level=shards` stats response; None when the
+    response has no shard section or a primary copy without a segment count."""
+    if not isinstance(shards, dict) or not shards:
+        return None
+    out = []
+    for k in sorted(shards, key=lambda x: int(x) if str(x).isdigit() else 0):
+        pri = [c for c in shards[k] or [] if isinstance(c, dict) and (c.get("routing") or {}).get("primary")]
+        if len(pri) != 1 or not isinstance((pri[0].get("segments") or {}).get("count"), int):
+            return None
+        out.append(pri[0]["segments"]["count"])
+    return out
 
 
 def mapping_check(env: dict, indices: dict, http=None) -> dict:
