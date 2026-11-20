@@ -54,7 +54,8 @@ def g14(env: dict, out_dir: str, expected: dict | None = None) -> dict:
 def external_version(env: dict, root: dict, code: int) -> tuple:
     """D-171, G-01 of an external domain (not in this account, so no describe-domain): `GET /` gives version.number
     and the build hash, compared with the pin `os.version_pin` (the spec's pins.os_version, e.g. 3.9 or 3.9.0: the
-    reported number must equal it or start with it followed by a dot). -> (current, problems)."""
+    reported number must equal it or start with it followed by a dot). Only the number is checked: the build hash is
+    recorded as the domain reports it (an external domain may report "unknown"). -> (current, problems)."""
     v = (root.get("version") or {}) if isinstance(root, dict) else {}
     cur = {"os_engine_version": "OpenSearch_%s" % v.get("number") if v.get("number") else None,
            "os_service_software": None, "os_version_number": v.get("number"),

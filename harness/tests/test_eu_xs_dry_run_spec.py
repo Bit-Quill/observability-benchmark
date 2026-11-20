@@ -21,7 +21,7 @@ def test_eu_xs_dry_run_01_is_one_xs_round_on_the_external_target():
         assert s.doc[k] == ref[k], k
     assert s.doc["dataset"]["tiers"] == {"XS": "datasets/v5/XS/42"}
     p = s.doc["pins"]
-    assert p["os_version"] == "3.9" and p["os_label"] == "OS 3.9 (external)" and p["ch_tag"] == ref["pins"]["ch_tag"]
+    assert p["os_version"] == "3.9.0" and p["os_label"] == "OS 3.9 (external)" and p["ch_tag"] == ref["pins"]["ch_tag"]
     assert p["types"] == {"ch": "r8g.4xlarge", "client": "c7g.8xlarge"} and "os_service_software" not in p
     [(az, stacks)] = s.doc["placements"].items()
     assert az.startswith("euw1-az") and stacks == ["EA1"] and p["az_id"] == az

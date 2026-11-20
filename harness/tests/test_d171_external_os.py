@@ -373,6 +373,13 @@ def test_g01_external_reads_get_root(tmp_path, monkeypatch):
     assert [p for p in r["problems"] if "OpenSearch" in p] == []
     e["os"]["version_pin"] = "3.7"
     assert any("not the pinned 3.7" in p for p in compat.g01(e, str(tmp_path))["problems"])
+    # the version number alone is checked: a build hash the domain reports as "unknown" is recorded, not a problem
+    e["os"]["version_pin"] = "3.9.0"
+    monkeypatch.setattr("obench.backends.ppl.os_http", lambda env: types.SimpleNamespace(
+        json=lambda m, p, *a, **k: (200, {"version": {"number": "3.9.0", "build_hash": "unknown"}})))
+    r = compat.g01(e, str(tmp_path))
+    assert [p for p in r["problems"] if "OpenSearch" in p or "GET /" in p] == []      # (no CH hosts in this fake)
+    assert r["current"]["os_build_hash"] == "unknown" and r["current"]["os_version_number"] == "3.9.0"
 
 
 def test_cold_and_cloudwatch_are_na(tmp_path):
