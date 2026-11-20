@@ -219,6 +219,20 @@ def start_settle_watch(env: dict, system: str, ad: str, result: dict):
     return th
 
 
+def item_failure_summary(recs: list) -> dict:
+    """D-169: the OS-OPT bulk item failures of one target's request records (bulks-*.jsonl): failed items by status
+    and error type (every failed item, re-sent or not), the items re-sent after a transient failure, the items that
+    still failed (errors), and the first reason recorded."""
+    by = {}
+    for r in recs:
+        for k, v in (r.get("failures") or {}).items():
+            by[k] = by.get(k, 0) + int(v)
+    return {"item_failures": dict(sorted(by.items())),
+            "item_retries": sum(int(r.get("items_retry") or 0) for r in recs),
+            "items_failed": sum(int(r.get("items_err") or 0) for r in recs),
+            "item_failure_reason": next((r["reason"] for r in recs if r.get("reason")), None)}
+
+
 def _normalize_load_stats(st: dict, rows_loaded: int) -> None:
     """Fill the contract keys (rows, seconds, errors, rejected) from the engine loaders' own statistics."""
     tot = st.get("totals") or {}
@@ -227,6 +241,11 @@ def _normalize_load_stats(st: dict, rows_loaded: int) -> None:
     if not isinstance(st.get("errors"), (int, float)):
         st["errors"] = int(tot.get("item_errors") or 0) + (len(st["errors"]) if isinstance(st.get("errors"), list) else 0)
     st.setdefault("rejected", int(tot.get("retries_429") or 0) + int(tot.get("item_retries_429") or 0))
+    if "item_failures" in tot:                  # D-169: OS-OPT bulk item failures
+        st.setdefault("item_failures", tot["item_failures"])
+        st.setdefault("item_retries", int(tot.get("item_retries_transient") or 0))
+        st.setdefault("items_failed", int(tot.get("item_errors") or 0))
+        st.setdefault("item_failure_reason", tot.get("item_failure_reason"))
     if st["seconds"]:
         st.setdefault("rows_per_s", st["rows"] / st["seconds"])
 
@@ -267,13 +286,16 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
         mine = [r for r in recs if (r.get("index") == nm[key[t]] if system == "os" else r.get("target") == t)]
         end = max([r["t"] for r in mine] or [t0])
         if system == "os":
-            rows = sum(r["docs"] - r.get("items_429", 0) - r.get("items_err", 0) for r in mine if r.get("code") == 200)
+            rows = sum(r["docs"] - r.get("items_429", 0) - r.get("items_err", 0) - r.get("items_retry", 0)
+                       for r in mine if r.get("code") == 200)
             errs = sum(r.get("items_err", 0) + (0 if r.get("code") in (200, 429) else 1) for r in mine)
             rej = sum((1 if r.get("code") == 429 else 0) + r.get("items_429", 0) for r in mine)
+            fails = item_failure_summary(mine)
         else:
             rows = sum(r.get("rows", 0) for r in mine if r.get("status") == 200 and not r.get("error"))
             errs = sum(1 for r in mine if r.get("status") != 200 or r.get("error"))
             rej = 0
+            fails = None
         # D-165: the records can only hold this load's requests; more acknowledged rows than the manifest gives the
         # target's files means records of another load were counted
         man_rows = sum(int(f.get("rows") or 0) for f in ds["manifest"].get("files", []) if f.get("signal") == SIGNAL[t])
@@ -286,6 +308,8 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
                   "bulk_mb": lp["bulk_mb"], "clients": res["clients"], "worker_rc": res["rc"],
                   "prebuilt": lp["path"] == "prebuilt",
                   "load_path": {k: v for k, v in lp.items() if k != "prebuilt"}, "_end": end}
+        if fails is not None:
+            per[t].update(fails)
     # every ambiguous request (no response, 5xx): it stopped the load, since no row id tells what it applied
     for w in res["workers"]:
         for pf in w.get("per_file") or []:

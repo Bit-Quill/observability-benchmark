@@ -263,7 +263,7 @@ def sec_first(us, rounds, data):
 
 
 def sec_ingest(us, rounds, data):
-    rows, js, tr = [], {}, []
+    rows, js, tr, itf = [], {}, [], []
     for s in SYS:
         d = {u["round"]: u["result"] for u in us if u["system"] == s}
         if not d:
@@ -281,6 +281,14 @@ def sec_ingest(us, rounds, data):
         tim = {}
         for r in sorted(d):
             for t, v in sorted((d[r].get("targets") or {}).items()):
+                if v.get("item_failures") or v.get("item_retries"):           # D-169: OS-OPT bulk item failures
+                    itf.append([NAME[s], r, escape(t), escape(", ".join("%s: %d" % kv for kv in
+                                                                        sorted(v.get("item_failures").items()))),
+                                _f(v.get("item_retries"), 0), _f(v.get("items_failed"), 0),
+                                escape(v.get("item_failure_reason") or "")])
+                    js[s].setdefault("item_failures", {}).setdefault(str(r), {})[t] = {
+                        k: v.get(k) for k in ("item_failures", "item_retries", "items_failed",
+                                              "item_failure_reason")}
                 tq, ts = _timing(v, "time_to_queryable_s", "note"), _timing(v, "time_to_settled_s", "settled_note")
                 if "time_to_queryable_s" in v or "time_to_settled_s" in v:
                     tim.setdefault(str(r), {})[t] = {"time_to_queryable_s": v.get("time_to_queryable_s"),
@@ -297,7 +305,12 @@ def sec_ingest(us, rounds, data):
               'segment (OS-OPT) or part (CH) count is stable over two polls, read while the next unit waits for '
               'background merges.</p>'
             + table(["system", "round", "target", "rows", "rows/s", "MB/s", "time to queryable s", "time to settled s",
-                     "errors", "429"], tr))
+                     "errors", "429"], tr)
+            + (("<h4>Bulk item failures</h4>" + '<p class="note">Failed bulk items by status and error type (every '
+                'failure, re-sent or not), the items re-sent after a transient failure, the items that still failed '
+                '(errors above) and the first reason, without values (D-169).</p>'
+                + table(["system", "round", "target", "failed items by status and type", "re-sent", "still failed",
+                         "first reason"], itf)) if itf else ""))
 
 
 NOT_MEASURED = "not measured in this campaign"
