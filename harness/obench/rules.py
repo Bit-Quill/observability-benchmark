@@ -563,6 +563,9 @@ def _any_n(eq, cols, ro, rc, ref, pred):
             vals = [_canon(r[i]) for r in rows]
             if len(set(vals)) != len(vals):
                 return verdict("mismatch", "any_n", "%s returned duplicate %s values" % (name, dk))
+    why = window_check(eq, cols, (("os", ro), ("ch", rc)))
+    if why:
+        return verdict("mismatch", "any_n", why)
     for name, rows in (("os", ro), ("ch", rc)):
         why, note = _fetched_check(name, cols, rows, (pred.get("fetched") or {}).get(name))
         if why:
@@ -570,6 +573,28 @@ def _any_n(eq, cols, ro, rc, ref, pred):
         if note:
             details["note"] = note
     return verdict("match", "any_n", "", rows=want, matches=int(total), **details)
+
+
+def window_check(eq, cols, answers) -> str | None:
+    """D-180: with `window_column`, `window_start` and `window_end` in the rule (the start and end resolved from the
+    execution's literals), every returned value of that column must lie in [start, end), compared as epoch ms. ->
+    the first failure as text, or None. A rule without them checks nothing here."""
+    c = eq.get("window_column")
+    if not c:
+        return None
+    lo, hi = norm(eq.get("window_start")), norm(eq.get("window_end"))
+    if not isinstance(lo, (int, float)) or not isinstance(hi, (int, float)):
+        return "window bounds %r .. %r are not timestamps" % (eq.get("window_start"), eq.get("window_end"))
+    if c not in cols:
+        return "window column %r missing" % c
+    i = cols.index(c)
+    for name, rows in answers:
+        for r in rows:
+            v = norm(r[i])
+            if not isinstance(v, (int, float)) or not lo <= v < hi:
+                return "%s returned %s = %r outside the window %s .. %s" % (name, c, r[i], eq.get("window_start"),
+                                                                           eq.get("window_end"))
+    return None
 
 
 def _sorted_prefix(eq, cols, ro, rc, ref, pred):
