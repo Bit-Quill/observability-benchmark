@@ -23,7 +23,10 @@ campaign-add: another campaign on a running controller as its own engine instanc
       same in this checkout and in the controller's code tree (SHA-256); then `obench campaign add` runs on the
       controller (obench.campaign.instance: instance directory, bindings with only the given stacks, each
       `existing: true` with env_from, instance.env, the obench-campaign@<name> unit started, its first poll checked:
-      every job checking an existing stack, no deploy). Nothing is created in AWS.
+      every job checking an existing stack, no deploy). Nothing is created in AWS. With --tree <commit> (D-173) the
+      instance runs from its own code tree: `git archive` of that commit, unpacked on the controller and moved to
+      /opt/obench-campaign/src-<name>, its spec SHA-256 checked against the commit's, the unit pointed at it by a
+      drop-in; the shared /opt/obench-campaign/src is not touched.
 dataset-check: read-only, creates nothing: the spec's pins are built (no `unbuilt`), and every dataset it copies (each
       tier, pre-built set and sample) is complete at --dataset-root: its manifest's SHA-256 equals the pin, a ready
       marker is there, and every manifest file exists with its manifest size (obench.campaign.dscopy.verify). `up` runs
@@ -975,8 +978,39 @@ class Env:
         return subprocess.run(["ssh"] + self.ssh_base(ip) + ["ubuntu@" + ip, cmd], capture_output=True, text=True,
                               stdin=subprocess.DEVNULL, timeout=timeout)
 
-    def campaign_add(self, spec, stacks, hold=False, replace=False, ttl=None, wait_s=600) -> int:
-        """Add the campaign of `spec` to the running controller as its own engine instance (D-170)."""
+    @staticmethod
+    def git(*args, text=False) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(ROOT)] + list(args), capture_output=True, text=text)
+
+    def tree_upload(self, ip, commit, spec) -> tuple:
+        """--tree (D-173): `git archive` of `commit` unpacked into a staging directory on the controller; returns
+        (staging directory, full commit, the spec's SHA-256 in that commit)."""
+        r = self.git("rev-parse", "--verify", "%s^{commit}" % commit, text=True)
+        if r.returncode or not re.match(r"^[0-9a-f]{40}$", r.stdout.strip()):
+            raise SystemExit("--tree %s: not a commit of this checkout" % commit)
+        full = r.stdout.strip()
+        blob = self.git("show", "%s:%s" % (full, spec))
+        if blob.returncode:
+            raise SystemExit("--tree %s: the commit has no %s" % (full[:12], spec))
+        name = str((yaml.safe_load(blob.stdout) or {}).get("name") or "")
+        if not re.match(r"^[a-z0-9][a-z0-9-]{0,39}$", name):
+            raise SystemExit("%s at %s: name %r is not a campaign id" % (spec, full[:12], name))
+        tgz = self.state / ("tree-%s.tgz" % full[:12])
+        if self.git("archive", "--format=tar.gz", "-o", str(tgz), full).returncode:
+            raise SystemExit("git archive %s failed" % full[:12])
+        stage = "%s/src-%s.new-%s" % (HOME, name, full[:12])
+        rtgz = "%s/src-%s-%s.tgz" % (HOME, name, full[:12])
+        self.scp(ip, tgz, rtgz)
+        r = self.ssh_out(ip, "python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' %s && "
+                             "mkdir %s && tar -xzf %s -C %s && rm -f %s && sha256sum %s/%s" % (
+                                 stage, stage, rtgz, stage, rtgz, stage, shlex.quote(spec)), timeout=600)
+        if r.returncode:
+            raise SystemExit("unpacking %s on the controller failed: %s" % (full[:12], (r.stderr or "")[-300:]))
+        return stage, full, (r.stdout.split() or [""])[0], hashlib.sha256(blob.stdout).hexdigest()
+
+    def campaign_add(self, spec, stacks, hold=False, replace=False, ttl=None, wait_s=600, tree=None) -> int:
+        """Add the campaign of `spec` to the running controller as its own engine instance (D-170); with `tree`, run
+        it from its own code tree, `git archive` of that commit (D-173)."""
         if not SPEC_REL.match(spec or ""):
             raise SystemExit("--spec %r: give campaigns/<name>.yaml" % spec)
         if not stacks:
@@ -987,25 +1021,40 @@ class Env:
                 raise SystemExit("--stack %r: give LOGICAL=RUN, e.g. SA=<run id>" % it)
         if ttl and not TTL_RX.match(ttl):
             raise SystemExit("--ttl %r: give a UTC time like 2027-01-20T00:00:00Z" % ttl)
-        local = ROOT / spec
-        if not local.is_file():
-            raise SystemExit("%s: not in this checkout" % spec)
-        want = hashlib.sha256(local.read_bytes()).hexdigest()
         ip = self.controller_address()
-        log("[1/2] controller %s: compare %s with its code tree" % (ip, spec))
-        r = self.ssh_out(ip, "sha256sum %s/src/%s" % (HOME, shlex.quote(spec)))
-        have = (r.stdout.split() or [""])[0] if r.returncode == 0 else ""
+        stage = None
+        if tree:
+            log("[1/2] controller %s: git archive %s, unpacked beside the shared tree" % (ip, tree))
+            stage, full, have, want = self.tree_upload(ip, tree, spec)
+            src = stage
+        else:
+            local = ROOT / spec
+            if not local.is_file():
+                raise SystemExit("%s: not in this checkout" % spec)
+            want = hashlib.sha256(local.read_bytes()).hexdigest()
+            log("[1/2] controller %s: compare %s with its code tree" % (ip, spec))
+            r = self.ssh_out(ip, "sha256sum %s/src/%s" % (HOME, shlex.quote(spec)))
+            have = (r.stdout.split() or [""])[0] if r.returncode == 0 else ""
+            src = HOME + "/src"
         if have != want:
+            if stage:
+                self.ssh_out(ip, "python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' "
+                                 + stage)
             raise SystemExit("%s differs on the controller (%s, here %s): install the code tree that holds this spec "
-                             "in %s/src first" % (spec, have[:12] or "missing", want[:12], HOME))
-        cmd = "cd %s/src/harness && %s/venv/bin/python -m obench.cli campaign add --bindings %s/bindings.yaml " \
-              "--spec %s %s --wait-s %d" % (HOME, HOME, HOME, shlex.quote(spec),
+                             "in %s/src first" % (spec, have[:12] or "missing", want[:12], HOME) if not stage else
+                             "%s in the unpacked tree (%s) differs from commit %s (%s)" % (
+                                 spec, have[:12] or "missing", tree, want[:12]))
+        cmd = "cd %s/harness && %s/venv/bin/python -m obench.cli campaign add --bindings %s/bindings.yaml " \
+              "--spec %s %s --wait-s %d" % (src, HOME, HOME, shlex.quote(spec),
                                            " ".join("--stack " + shlex.quote(x) for x in stacks), int(wait_s))
         cmd += (" --hold" if hold else "") + (" --replace" if replace else "") + \
-            ((" --ttl " + shlex.quote(ttl)) if ttl else "")
+            ((" --ttl " + shlex.quote(ttl)) if ttl else "") + \
+            ((" --tree-from %s --tree-commit %s" % (stage, full)) if stage else "")
         log("[2/2] obench campaign add on the controller")
         r = self.ssh(ip, cmd, check=False, timeout=int(wait_s) + 300)
         rc = r.returncode if r is not None else 0
+        if stage and rc:                 # a refused add leaves the staging tree: remove it (the instance's is moved)
+            self.ssh_out(ip, "python3 -c 'import shutil,sys; shutil.rmtree(sys.argv[1], ignore_errors=True)' " + stage)
         log("CAMPAIGN_ADD=%s (rc %s)" % ("ok" if rc == 0 else "fail", rc))
         return rc
 
@@ -1171,6 +1220,8 @@ def main(argv=None) -> int:
     ap.add_argument("--os-external", help="up (D-171): the operator's private file of the external OpenSearch "
                     "domain (mode 600: endpoint, auth basic, user, password, declared); required by a spec whose "
                     "topology has an external domain")
+    ap.add_argument("--tree", default=None, help="campaign-add: run the instance from its own code tree, `git "
+                    "archive` of this commit in /opt/obench-campaign/src-<name> (default: the shared tree)")
     a = ap.parse_args(argv)
     if a.cmd == "campaign-add":
         if not a.spec:
@@ -1209,7 +1260,8 @@ def main(argv=None) -> int:
         e.up()
         return 0
     if a.cmd == "campaign-add":
-        return e.campaign_add(a.spec, a.stack, hold=a.hold, replace=a.replace, ttl=a.ttl, wait_s=a.wait_s)
+        return e.campaign_add(a.spec, a.stack, hold=a.hold, replace=a.replace, ttl=a.ttl, wait_s=a.wait_s,
+                              tree=a.tree)
     if a.cmd == "start":
         e.start([x.strip() for x in a.stacks.split(",") if x.strip()])
         return 0
