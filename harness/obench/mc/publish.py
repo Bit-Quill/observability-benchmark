@@ -2457,6 +2457,12 @@ class Publisher:
                     idn = res.get("identity") if isinstance(res, dict) else None
                     if isinstance(idn, dict) and not all(idn.values()):
                         u["detail"] = "row identity failed on %s" % ", ".join(sorted(k for k, v in idn.items() if not v))
+                        ur = res.get("row_check_unreadable") if isinstance(res.get("row_check_unreadable"), dict) else {}
+                        if ur:                # D-178: the row check the target did not answer, as the client got it
+                            u["detail"] += "; " + "; ".join("%s not readable: HTTP %s: %s" % (
+                                t, (v or {}).get("http_status") or "none",
+                                redact_text(" ".join(str((v or {}).get("error") or "").split()))[:200])
+                                for t, v in sorted(ur.items()))
                     q = serial_summary(res)
                     if q:
                         u["queries"] = q

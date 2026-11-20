@@ -116,6 +116,31 @@ def pools_mismatch(doc: dict, man: dict) -> list:
     return bad
 
 
+def _endpoint_host(env: dict) -> str:
+    from urllib.parse import urlparse
+    ep = str((env.get("os") or {}).get("endpoint") or "")
+    return urlparse(ep if "//" in ep else "https://" + ep).hostname or "the OpenSearch endpoint"
+
+
+def cluster_settings_outcome(env: dict, cs: dict) -> dict:
+    """The cluster settings record of prepare, or a RuntimeError. D-171: an external domain that answers the PUT with
+    an HTTP status other than 200 refused the setting (its owner's user may not set it): the effective value is
+    recorded (read_back, and G-14 before every unit) as a result. D-178: only an HTTP answer is a refusal; no answer
+    (status 0: DNS, connection or TLS failure) means the domain is unreachable, and prepare fails naming the
+    endpoint's host."""
+    if cs["ok"]:
+        return cs
+    st = cs.get("status")
+    answered = isinstance(st, int) and 100 <= st < 600
+    if env["os"].get("external") and not answered:
+        raise RuntimeError("OS-OPT cluster settings: no HTTP answer from %s (status %s): the domain is unreachable"
+                           % (_endpoint_host(env), st))
+    if env["os"].get("external") and st != 200:
+        cs["refused_on_external"] = True
+        return cs
+    raise RuntimeError("OS-OPT cluster settings not applied: %s" % json.dumps(cs, default=str)[:800])
+
+
 def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = True) -> dict:
     from .loaders.dataset import fetch_dataset
     env = json.loads(Path(env_path).read_text())
@@ -123,14 +148,7 @@ def prepare(env_path: str, out: str, dest: str, tiers: dict, archive: bool = Tru
     env["deploy_run_id"] = env["run_id"]      # the conductor replaces run_id with its own run id per lane
     env.setdefault("datasets", {})
     from .loaders.os_bulk import apply_cluster_settings
-    cs = apply_cluster_settings(env)
-    env["os_cluster_settings"] = cs
-    if not cs["ok"] and env["os"].get("external") and cs.get("status") != 200:
-        # D-171: the external domain refused the setting (its owner's user may not set it): the effective value is
-        # recorded (read_back here, G-14 before every unit), and that is a result, not a prepare failure
-        cs["refused_on_external"] = True
-    elif not cs["ok"]:
-        raise RuntimeError("OS-OPT cluster settings not applied: %s" % json.dumps(cs, default=str)[:800])
+    env["os_cluster_settings"] = cluster_settings_outcome(env, apply_cluster_settings(env))
     for tier, prefix in tiers.items():
         d = Path(dest) / tier
         r = fetch_dataset(env, prefix, str(d), workers=32)

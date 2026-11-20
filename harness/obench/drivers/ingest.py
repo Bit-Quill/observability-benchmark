@@ -522,6 +522,10 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
         except Exception as e:  # noqa: BLE001  a reading that fails is a failed check, recorded with its reason
             got, checks[t] = {}, {"equal": False, "error": "%s: %s" % (type(e).__name__, str(e)[:500]),
                                   "expected": exp[SIGNAL[t]]}
+            if getattr(e, "info", None):         # D-178: the query, HTTP status and error text as the client got them
+                checks[t]["unreadable"] = {"query": str(e.info.get("query") or "")[:600],
+                                           "http_status": e.info.get("http_status"),
+                                           "error": str(e.info.get("error") or "")[:1500]}
         _normalize_load_stats(per[t], int((got.get("totals") or {}).get("rows") or 0))
     write_json(os.path.join(ctx.ad, "load-check.json"), {"tier": tier, "manifest": ds.get("manifest_path"),
                                                           "check": "row check (obench.rowcheck)",
@@ -537,6 +541,9 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
         g["rows_per_s"] = g["rows"] / g["wall_s"] if g["wall_s"] else 0.0
     out = {"tier": tier, "targets": per, "identity": {t: c["equal"] for t, c in checks.items()},
            "loader": loader, "dropped_before_load": dropped, "concurrent_wall_s": wall}
+    unread = {t: c["unreadable"] for t, c in checks.items() if c.get("unreadable")}
+    if unread:
+        out["row_check_unreadable"] = unread
     if groups:
         out["groups"] = groups
     return out
