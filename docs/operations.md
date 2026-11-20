@@ -67,6 +67,7 @@ it `<stack-run>-<job>-a<attempt>`, and a post-plan of that run `<run>-tp`, `<run
 ./deploy/account-add.sh --profile P --campaign-id <id> --account-profile b=<profile of the extra account>
 ./deploy/down.sh --profile P --campaign-id <id> [--account-profile b=<profile>]
 ./deploy/start.sh --profile P --campaign-id <id> [--stacks <run id>,<run id>]
+./deploy/campaign-add.sh --profile P --campaign-id <id> --spec campaigns/<spec>.yaml --stack <name>=<run id> ...
 ```
 
 `deploy/up.sh --help` lists every option with its default. `up` runs 7 steps and logs each as `[n/7]`: preflight
@@ -240,6 +241,59 @@ links it as the Full report. `campaigns/p0-xs-s-v3.yaml` has four (`xs-r1`, `xs-
 | `record.archive` | where those runs are archived, relative to the campaign account's data bucket (`runs/<stack run>/...`) |
 | `record.why` | why it is historical (shown with it) |
 | `params.report_group` | the group its runs reported under before (its reports are listed apart) |
+
+### Run another campaign on a running controller
+
+A controller can run more campaigns next to its own, each as its own engine instance (D-73) on stacks that are
+already deployed and kept loaded (D-118). `deploy/campaign-add.sh` adds one (D-170):
+
+```bash
+./deploy/campaign-add.sh --profile P --campaign-id <id> --spec campaigns/<spec>.yaml \
+    --stack SA=<run id> --stack SB=<run id> [--hold] [--ttl <UTC time>] [--replace] [--wait-s 600]
+```
+
+`--campaign-id` is the controller's deployment id (the state directory `~/.obench/<id>` holds its key, address and
+known_hosts). The spec must be the same file in the checkout and in the controller's code tree
+(`/opt/obench-campaign/src`; the command compares their SHA-256 and refuses otherwise): install the code tree that
+holds the spec first. Each `--stack` maps a stack name of the spec to a stack run id of the controller's bindings;
+every stack the spec's jobs use must be given. On the controller the command runs `obench campaign add` from that
+code tree (logic in `harness/obench/campaign/instance.py`). Before it writes anything it refuses:
+
+- a spec outside `campaigns/` of the code tree, a name that is not a campaign id or Mission Control key, or the
+  controller's own campaign;
+- an instance `instances/<spec name>/` that exists, or a campaign of that name in the registry (`campaigns.json`),
+  unless `--replace`, which stops `obench-campaign@<name>` and moves the old directory aside to
+  `instances/<name>.replaced-<UTC time>/` (nothing is deleted);
+- a run id that is not a stack of the controller's bindings, or whose `stacks/<run id>/env.json` is missing, names
+  another run id or says the stack is torn down;
+- a stack leased to another campaign, or used by a job that has not ended in another registered campaign whose engine
+  unit is active.
+
+It then creates `/opt/obench-campaign/instances/<name>/`:
+
+- `bindings.yaml`: the controller's bindings with `home: instances/<name>/home`, `engine_unit:
+  obench-campaign@<name>.service`, `status_s3` under `<controller status_s3><name>/`, `ttl` (`--ttl`, else the
+  controller's) and only the given stacks, each `existing: true` with its `account` and `env_from:
+  /opt/obench-campaign/stacks/<run id>/env.json`; with `--hold`, `run_signals` puts every job behind the signal
+  `<job>-go`;
+- `instance.env` (SPEC, BINDINGS, POLL_S).
+
+It installs `infra/campaign/obench-campaign@.service` from the code tree when `/etc/systemd/system` holds another
+copy, enables and starts `obench-campaign@<name>`, and waits for the engine's first poll (its registry entry). On
+the first poll the engine copies each stack's env.json and known_hosts from `env_from` into the instance home (a file
+naming another run id is not copied) and moves every job to `checking` its existing stack; an existing stack is never
+deployed, torn down for a retry or deployed again, and one with no env.json halts with the reason (D-170). The
+command prints each job's phase and ends with `ADD=ok <name>`; any job that is not `checking` its existing stack
+ends it with `ADD=fail` (rc 3), and a job in a deploy phase also stops the unit. Release a held job with `obench
+campaign signal --bindings /opt/obench-campaign/instances/<name>/bindings.yaml <job>-go`. The engine log is
+`instances/<name>/engine.log`.
+
+Mission Control needs no step: the publisher reads the registry on every cycle and publishes each registered
+campaign under its own key `<deployment>-<name>` from the campaign's own home and bindings (`obench.mc.publish`,
+`MultiPublisher` and `Publisher.own_bindings`), so the new campaign's tab appears after the engine's first poll
+without a restart. The command prints whether `obench-mc-publisher` is active. The merged report is built in the
+instance home (section 6.2). Stop the campaign with `sudo systemctl disable --now obench-campaign@<name>`; its
+stacks stay up.
 
 ## 5. Running tests by hand
 

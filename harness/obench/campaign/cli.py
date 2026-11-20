@@ -34,9 +34,31 @@ def main(argv=None) -> int:
     rp.add_argument("--bindings", required=True)
     rp.add_argument("--force", action="store_true", help="also while some job has not ended (a partial report)")
     rp.add_argument("--tag", default=None, help="signal tag (default: the current UTC time)")
+    ad = sub.add_parser("add", help="add a campaign to this running controller as its own engine instance (D-170)",
+                        description="Create instances/<spec name>/ (bindings with only the given stacks, each "
+                        "existing: true with env_from; instance.env), install and start obench-campaign@<spec name> "
+                        "and check its first poll: every job checking an existing stack, no deploy. "
+                        "Run on the controller (deploy/campaign-add.sh runs it from an operator checkout).")
+    ad.add_argument("--bindings", default="/opt/obench-campaign/bindings.yaml", help="the controller's bindings")
+    ad.add_argument("--spec", required=True, help="campaigns/<spec>.yaml in the controller's code tree")
+    ad.add_argument("--stack", action="append", default=[], metavar="LOGICAL=RUN",
+                    help="a stack of the spec and the controller's stack run id it uses (repeatable)")
+    ad.add_argument("--hold", action="store_true", help="every job waits for the run signal <job>-go")
+    ad.add_argument("--replace", action="store_true", help="stop the instance and move instances/<id>/ aside first")
+    ad.add_argument("--ttl", default=None, help="bindings ttl of the instance (default: the controller's)")
+    ad.add_argument("--poll-s", type=int, default=60, help="engine poll interval (instance.env POLL_S)")
+    ad.add_argument("--wait-s", type=int, default=600, help="how long to wait for the first poll")
     p = sub.add_parser("plan")
     p.add_argument("--spec", required=True)
     a = ap.parse_args(argv)
+    if a.cmd == "add":
+        from .instance import Refused, add
+        try:
+            return add(a.bindings, a.spec, a.stack, hold=a.hold, replace=a.replace, ttl=a.ttl, poll_s=a.poll_s,
+                       wait_s=a.wait_s)
+        except Refused as e:
+            sys.stderr.write("obench campaign add: refused: %s\n" % e)
+            return 2
     if a.cmd == "run":
         from .engine import run_engine
         run_engine(a.spec, a.bindings, once=a.once, poll_s=a.poll_s)
