@@ -21,6 +21,7 @@ import datetime as dt
 import json
 import os
 import random
+import re
 import shlex
 import shutil
 import string
@@ -142,7 +143,9 @@ def main(argv=None) -> int:
     ap.add_argument("--auth-file", help="mode-600 JSON {user, password} for HTTP Basic (copied to the hosts only)")
     ap.add_argument("--profile")
     ap.add_argument("--n", type=int, default=300)
-    ap.add_argument("--ssh-cidr", help="the operator's /32 (default: this host's address as seen by AWS)")
+    ap.add_argument("--ssh-cidr", action="append", default=[],
+                    help="an operator SSH source range, /24 or narrower, repeatable up to 4 (default: this host's "
+                         "address as seen by AWS; a network that leaves from a NAT pool needs every range)")
     ap.add_argument("--topology", default="headline-v2-extos")
     ap.add_argument("--ttl", default=None, help="TTL tag (default now + 1 day); the stack is deleted at the end")
     ap.add_argument("--out", help="result JSON (default: stdout only)")
@@ -155,7 +158,9 @@ def main(argv=None) -> int:
     if a.auth_file and os.stat(a.auth_file).st_mode & 0o077:
         raise SystemExit("--auth-file must be mode 600")
     ttl = a.ttl or (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    cidr = a.ssh_cidr or my_ip() + "/32"
+    cidrs = list(a.ssh_cidr) or [my_ip() + "/32"]
+    if len(cidrs) > 4 or not all(re.match(r"^\d+\.\d+\.\d+\.\d+/(2[4-9]|3[0-2])$", c) for c in cidrs):
+        raise SystemExit("--ssh-cidr: at most 4 IPv4 ranges, /24 or narrower")
     aws = Aws(a.region, a.profile)
     need = topology_types(a.topology)
     zones = sorted((z["ZoneId"], z["ZoneName"]) for z in aws("ec2", "describe-availability-zones", "--filters",
@@ -195,7 +200,8 @@ def main(argv=None) -> int:
     try:
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", stack, "-f", str(tmp / "key")],
                        check=True)
-        params = ["ProbeId=%s" % probe_id, "Ttl=%s" % ttl, "VpcId=%s" % vpc, "SshCidr=%s" % cidr,
+        params = ["ProbeId=%s" % probe_id, "Ttl=%s" % ttl, "VpcId=%s" % vpc] + [
+            "SshCidr%d=%s" % (i + 1, c) for i, c in enumerate(cidrs)] + [
                   "PublicKey=%s" % (tmp / "key.pub").read_text().strip(), "InstanceType=%s" % ptype,
                   "ImageId=%s" % (AMI % arch)]
         slots = [z for z, _ in zones if subnets.get(z)]
