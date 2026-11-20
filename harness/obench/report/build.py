@@ -574,8 +574,9 @@ class Report:
         ev = getattr(self, "ev", None)
         if ev:
             from . import evidence
+            from .. import catalog
             self.add("answer-evidence", "Answer validation per query (D-121)", evidence.table_html(
-                evidence.per_query(ev), evidence.agreement(ev), escape))
+                evidence.per_query(ev), evidence.agreement(ev), escape, evidence.explanations(ev, catalog.default())))
         elif getattr(self, "ev_error", None):
             self.add("answer-evidence", "Answer validation per query (D-121)", '<p class="note">Not built: %s</p>'
                      % escape(self.ev_error))
