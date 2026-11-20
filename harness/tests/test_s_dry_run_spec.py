@@ -32,3 +32,20 @@ def test_s_dry_run_01_is_two_rounds_on_sa_and_sb_with_the_p0_s_v2_settings():
     for j in (a, b):
         rid = "%s-%s" % ("s" * 8, j.id)                      # a stack run id of 8 characters, as the kept stacks have
         assert len(rid) == 23 <= 36                          # the conductor run id is not cut (engine: [:36])
+
+
+def test_s_dry_run_02_is_s_dry_run_01_under_its_own_name_and_job_ids():
+    """campaigns/s-dry-run-02.yaml (D-170): the same document as s-dry-run-01 apart from the name and the job ids."""
+    one = yaml.safe_load(open(ROOT / "campaigns" / "s-dry-run-01.yaml"))
+    two = yaml.safe_load(open(ROOT / "campaigns" / "s-dry-run-02.yaml"))
+    assert two["name"] == "s-dry-run-02"
+    assert [j["id"] for j in two["jobs"]] == ["s-dry-run-02-a", "s-dry-run-02-b"]
+    strip = lambda d: dict(d, name=None, jobs=[dict(j, id=None) for j in d["jobs"]])   # noqa: E731
+    assert strip(two) == strip(one)
+    s = load_spec(str(ROOT / "campaigns" / "s-dry-run-02.yaml"))
+    assert [(j.stack, j.round, j.teardown, j.needs) for j in s.jobs] == [("SA", 1, False, []), ("SB", 2, False, [])]
+    eng = type("E", (), {"spec": s})()
+    assert campreport.groups(eng) == [None]
+    for j in s.jobs:
+        for run in ("s" * 8, "s" * 12):                         # the kept stacks' length, and the longest run id
+            assert len("%s-%s" % (run, j.id)) <= 36              # the conductor run id is not cut (engine: [:36])

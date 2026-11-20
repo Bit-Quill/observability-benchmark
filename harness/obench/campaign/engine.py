@@ -6,6 +6,9 @@ Stack job phases (sweep, round, tuned_round, repro, experiment):
     pending -> queued (no capacity) -> deploying -> waiting_ready -> checking -> preparing -> ready
     -> running -> archiving -> tearing_down -> done
     halted (needs an operator: second failure, guard violation, G-01 mismatch), failed_deploy
+    A stack bound `existing: true` goes pending -> checking (D-170): its env.json comes from the campaign home or,
+    when the home has none, from the binding's `env_from` (copied with its known_hosts when it names the same run
+    id). Without either it halts with the reason; it is never deployed, torn down for a retry or deployed again.
     Operator `restart-<job>@<tag>` (round, tuned_round, repro; halted or running, D-68): aborting (STOP, then the
     conductor and its loaders are stopped, the attempt's run folder is archived under `aborted-<n>/` with the reason,
     its load targets are dropped on both engines) -> preparing (current code tree) -> ready -> running as a new
@@ -186,22 +189,71 @@ class Engine:
     def stack_env_path(self, run: str) -> Path:
         return self.home / "stacks" / run / "env.json"
 
+    def env_from_problem(self, run: str) -> str | None:
+        """Copy the binding's `env_from` env.json (an existing or leased stack's env, from the home that deployed it)
+        and the known_hosts beside it into this campaign's home, once, when the home has none. For an existing stack
+        (D-170) a file that does not parse or names another run id is not copied. Returns why nothing was copied, or
+        None (copied, or the home already has one)."""
+        p = self.stack_env_path(run)
+        if p.exists():
+            return None
+        sbs = [sb for sb in self.bind["stacks"].values() if sb.get("run_id") == run and sb.get("env_from")]
+        if not sbs:
+            return "no env.json in %s and no env_from in the bindings" % p.parent
+        src = Path(sbs[0]["env_from"])
+        if not src.exists():
+            return "no env.json in %s and env_from %s does not exist" % (p.parent, src)
+        if sbs[0].get("existing"):
+            try:
+                named = json.loads(src.read_text()).get("run_id")
+            except (OSError, ValueError, AttributeError) as e:
+                return "env_from %s cannot be read (%s)" % (src, type(e).__name__)
+            if named != run:
+                return "env_from %s names run %r, not %r" % (src, named, run)
+        import shutil
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".json.tmp")
+        shutil.copy(src, tmp)
+        kh = src.parent / "known_hosts"
+        if kh.exists():
+            shutil.copy(kh, p.parent / "known_hosts")
+        tmp.replace(p)
+        self.log("stack %s: env.json and known_hosts copied from %s" % (run, src.parent))
+        return None
+
     def stack_env(self, run: str) -> dict | None:
         p = self.stack_env_path(run)
         if not p.exists():
-            for sb in self.bind["stacks"].values():          # a leased stack: its owner's env, copied once
-                if sb.get("run_id") == run and sb.get("env_from") and Path(sb["env_from"]).exists():
-                    import shutil
-                    p.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy(sb["env_from"], p)
-                    kh = Path(sb["env_from"]).parent / "known_hosts"
-                    if kh.exists():
-                        shutil.copy(kh, p.parent / "known_hosts")
+            self.env_from_problem(run)          # a leased or existing stack: its owner's env, copied once
         if not p.exists():
             return None
         e = json.loads(p.read_text())
         e["ssh"]["key_file"] = str(Path(self.bind["key_dir"]) / ("obench-%s.pem" % e["run_id"]))
         return e
+
+    def is_existing(self, job) -> bool:
+        """The job's stack is bound `existing: true` (D-170): it was deployed elsewhere and is never deployed, torn
+        down for a retry or deployed again by this engine."""
+        return bool((self.bind.get("stacks") or {}).get(job.stack, {}).get("existing"))
+
+    def existing_problem(self, run: str) -> str | None:
+        """Why an existing stack cannot be used (D-170): no env.json in the home and none to copy from env_from, or
+        an env.json that names another run id. None when its env is there."""
+        why = self.env_from_problem(run)
+        if why:
+            return why
+        try:
+            named = json.loads(self.stack_env_path(run).read_text()).get("run_id")
+        except (OSError, ValueError, AttributeError) as e:
+            return "env.json in %s cannot be read (%s)" % (self.stack_env_path(run).parent, type(e).__name__)
+        if named != run:
+            return "env.json in %s names run %r, not %r" % (self.stack_env_path(run).parent, named, run)
+        return None
+
+    def halt_existing(self, job, js, run, why):
+        self.set_phase(job.id, "halted", "existing stack %s: %s (an existing stack is never deployed)" % (run, why))
+        self.event(job.id, "halted", "%s: existing stack %s not usable: %s; nothing was deployed" % (job.id, run, why),
+                   "alert")
 
     def capacity(self, acct_key: str) -> dict:
         """Free on-demand standard vCPU in the region: quota minus running/pending instances minus reservations of
@@ -1001,7 +1053,12 @@ class Engine:
         if ph == "pending":
             if not all(self.done(d) for d in job.needs):
                 return
-            if sb.get("existing") and env_p.exists():
+            if sb.get("existing"):
+                # D-170: an existing stack takes its env from the home or from env_from, and is never deployed
+                why = self.existing_problem(run)
+                if why:
+                    js["account"] = sb.get("account")
+                    return self.halt_existing(job, js, run, why)
                 js["account"] = sb["account"]
                 js["started"] = iso()
                 self.set_phase(job.id, "checking", "existing stack %s" % run)
@@ -1122,6 +1179,8 @@ class Engine:
                  service_software=(env["os"].get("service_software") or {}).get("CurrentVersion"))
 
     def start_deploy(self, job, js, ak, run, env_p):
+        if self.is_existing(job):           # D-170: the last check before a deploy command is built
+            return self.halt_existing(job, js, run, "the engine reached its deploy step")
         js["account"] = ak
         js.pop("queued_since", None)
         js["started"] = js.get("started") or iso()
@@ -1138,6 +1197,9 @@ class Engine:
             self.set_phase(job.id, "halted", "infrastructure failure: " + why[-300:])
             self.event(job.id, "halted", "%s: addendum halted: %s" % (run, why[-300:]), "alert")
             return
+        if redeploy and self.is_existing(job):    # D-170: never torn down for a retry, never deployed again
+            js["failures"] = js.get("failures", []) + [{"t": iso(), "why": why[-800:], "capacity": False}]
+            return self.halt_existing(job, js, run, "infrastructure failure, no redeploy: " + why[-300:])
         env_p = self.stack_env_path(run)
         capacity = any(x in why for x in ("VcpuLimitExceeded", "InsufficientInstanceCapacity",
                                           "InstanceLimitExceeded"))
