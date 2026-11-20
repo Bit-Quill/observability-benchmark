@@ -60,6 +60,19 @@ start` on the controller for each `--stacks` run id only (the stack's hosts star
 env.json and its S3 copy, the stack's known_hosts refreshed). Success is `START=ok`. Rerunning continues from what
 runs. The controller's enabled engine units start with it: stop them first when their jobs must not run.
 
+## `deploy/campaign-add.sh` (D-170)
+
+```bash
+./deploy/campaign-add.sh --profile <profile> --campaign-id <campaign-id> --spec campaigns/<spec>.yaml \
+    --stack <name>=<run-id> [--stack ...] [--hold] [--ttl <UTC time>] [--replace] [--wait-s 600] [--state <dir>]
+```
+
+Adds a campaign to a running controller as its own engine instance on kept stacks: `[1/2]` the spec's SHA-256 here
+and in the controller's code tree must match, `[2/2]` `obench campaign add` on the controller (instance directory,
+bindings with only the given stacks as existing stacks, the `obench-campaign@<name>` unit started, its first poll
+checked). Success is `ADD=ok <name>` and `CAMPAIGN_ADD=ok`. Nothing is deployed and nothing is created in AWS; see
+[operations.md](../../../docs/operations.md) "Run another campaign on a running controller".
+
 ## `deploy/mc-hub.sh` (the hub, D-109)
 
 ```bash

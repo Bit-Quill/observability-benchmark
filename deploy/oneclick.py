@@ -19,6 +19,11 @@ start: a stopped deployment back up (D-168): the controller (found by its Name t
       is started and waited for until it runs with status checks ok and answers on SSH; then `obench env start` runs
       on the controller for each listed stack only (its hosts started, the new addresses in env.json, the stack's
       known_hosts refreshed). Nothing else is started: the engine's own services come up as they were enabled.
+campaign-add: another campaign on a running controller as its own engine instance (D-170): the spec file must be the
+      same in this checkout and in the controller's code tree (SHA-256); then `obench campaign add` runs on the
+      controller (obench.campaign.instance: instance directory, bindings with only the given stacks, each
+      `existing: true` with env_from, instance.env, the obench-campaign@<name> unit started, its first poll checked:
+      every job checking an existing stack, no deploy). Nothing is created in AWS.
 dataset-check: read-only, creates nothing: the spec's pins are built (no `unbuilt`), and every dataset it copies (each
       tier, pre-built set and sample) is complete at --dataset-root: its manifest's SHA-256 equals the pin, a ready
       marker is there, and every manifest file exists with its manifest size (obench.campaign.dscopy.verify). `up` runs
@@ -29,6 +34,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import ipaddress
 import json
 import os
@@ -62,6 +68,9 @@ def run(cmd, **kw):
 
 
 RUN_ID = re.compile(r"^[a-z][a-z0-9]{0,11}$")   # a stack's run id (obench.env RUN_RX)
+LOGICAL = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,15}$")   # a spec's stack name (SA, MB1)
+SPEC_REL = re.compile(r"^campaigns/[a-z0-9][a-z0-9-]{0,60}\.yaml$")
+TTL_RX = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 VCPU_QUOTA = "L-1216C47A"          # EC2 Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances, in vCPU
 VCPU_OF = {"large": 2, "xlarge": 4, "2xlarge": 8, "4xlarge": 16, "8xlarge": 32}
 # besides the stacks: the controller (c7g.large, 2 vCPU) and the temporary dashboard build host (c7g.xlarge, 4 vCPU),
@@ -876,6 +885,45 @@ class Env:
         log("START=ok")
         return {"controller": iid, "started": started, "ip": ip, "stacks": list(stacks)}
 
+    # ------------------------------------------------------------ campaign-add
+    def ssh_out(self, ip, cmd, timeout=120) -> subprocess.CompletedProcess:
+        return subprocess.run(["ssh"] + self.ssh_base(ip) + ["ubuntu@" + ip, cmd], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=timeout)
+
+    def campaign_add(self, spec, stacks, hold=False, replace=False, ttl=None, wait_s=600) -> int:
+        """Add the campaign of `spec` to the running controller as its own engine instance (D-170)."""
+        if not SPEC_REL.match(spec or ""):
+            raise SystemExit("--spec %r: give campaigns/<name>.yaml" % spec)
+        if not stacks:
+            raise SystemExit("give at least one --stack LOGICAL=RUN")
+        for it in stacks:
+            lg, sep, r = it.partition("=")
+            if not sep or not LOGICAL.match(lg) or not RUN_ID.match(r):
+                raise SystemExit("--stack %r: give LOGICAL=RUN, e.g. SA=<run id>" % it)
+        if ttl and not TTL_RX.match(ttl):
+            raise SystemExit("--ttl %r: give a UTC time like 2027-01-20T00:00:00Z" % ttl)
+        local = ROOT / spec
+        if not local.is_file():
+            raise SystemExit("%s: not in this checkout" % spec)
+        want = hashlib.sha256(local.read_bytes()).hexdigest()
+        ip = self.controller_address()
+        log("[1/2] controller %s: compare %s with its code tree" % (ip, spec))
+        r = self.ssh_out(ip, "sha256sum %s/src/%s" % (HOME, shlex.quote(spec)))
+        have = (r.stdout.split() or [""])[0] if r.returncode == 0 else ""
+        if have != want:
+            raise SystemExit("%s differs on the controller (%s, here %s): install the code tree that holds this spec "
+                             "in %s/src first" % (spec, have[:12] or "missing", want[:12], HOME))
+        cmd = "cd %s/src/harness && %s/venv/bin/python -m obench.cli campaign add --bindings %s/bindings.yaml " \
+              "--spec %s %s --wait-s %d" % (HOME, HOME, HOME, shlex.quote(spec),
+                                           " ".join("--stack " + shlex.quote(x) for x in stacks), int(wait_s))
+        cmd += (" --hold" if hold else "") + (" --replace" if replace else "") + \
+            ((" --ttl " + shlex.quote(ttl)) if ttl else "")
+        log("[2/2] obench campaign add on the controller")
+        r = self.ssh(ip, cmd, check=False, timeout=int(wait_s) + 300)
+        rc = r.returncode if r is not None else 0
+        log("CAMPAIGN_ADD=%s (rc %s)" % ("ok" if rc == 0 else "fail", rc))
+        return rc
+
     # ------------------------------------------------------------ account-add
     def account_add(self, key, prof) -> int:
         """Add an extra account to a running campaign environment: a private data bucket there, a role the
@@ -999,9 +1047,11 @@ class Env:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="oneclick")
-    ap.add_argument("cmd", choices=("up", "down", "start", "verify-empty", "account-add", "dataset-check"))
+    ap.add_argument("cmd", choices=("up", "down", "start", "verify-empty", "account-add", "dataset-check",
+                                    "campaign-add"))
     ap.add_argument("--campaign-id")
-    ap.add_argument("--spec", default="campaigns/smoke-v1.yaml", help="campaign spec, relative to the repository")
+    ap.add_argument("--spec", default=None, help="campaign spec, relative to the repository (default "
+                    "campaigns/smoke-v1.yaml; campaign-add: required)")
     ap.add_argument("--profile")
     ap.add_argument("--region", default="us-west-2")
     ap.add_argument("--az-id", default="usw2-az2")
@@ -1014,7 +1064,8 @@ def main(argv=None) -> int:
     ap.add_argument("--dataset-root", help="s3://bucket/ (or s3://bucket/prefix/) holding the spec's dataset tiers at "
                     "their spec paths, e.g. datasets/S/42/; every tier is copied with the manifest check")
     ap.add_argument("--app", help="pre-built app archive; default: build it on a temporary build host")
-    ap.add_argument("--ttl", default=(dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=60)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    ap.add_argument("--ttl", default=None, help="UTC time (default now + 60 days; campaign-add: the instance's "
+                    "bindings ttl, default the controller's)")
     ap.add_argument("--owner", default=os.environ.get("USER", "obench"))
     ap.add_argument("--controller-type", default="c7g.large")
     ap.add_argument("--keep-free-vcpu", type=int, default=0, help="vCPU the preflight must leave free for other work")
@@ -1026,7 +1077,19 @@ def main(argv=None) -> int:
                     "(default: none, the controller only)")
     ap.add_argument("--account-profile", action="append", default=[],
                     help="KEY=PROFILE of an extra account (account-add: the one to add; down: every added one)")
+    ap.add_argument("--stack", action="append", default=[], metavar="LOGICAL=RUN",
+                    help="campaign-add: a stack of the spec and the kept stack (run id) it uses (repeatable)")
+    ap.add_argument("--hold", action="store_true", help="campaign-add: every job waits for the run signal <job>-go")
+    ap.add_argument("--replace", action="store_true", help="campaign-add: stop the instance of the same name and "
+                    "move its directory aside first")
+    ap.add_argument("--wait-s", type=int, default=600, help="campaign-add: how long to wait for the first poll")
     a = ap.parse_args(argv)
+    if a.cmd == "campaign-add":
+        if not a.spec:
+            raise SystemExit("--spec campaigns/<name>.yaml is required")
+    else:
+        a.spec = a.spec or "campaigns/smoke-v1.yaml"
+        a.ttl = a.ttl or (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=60)).strftime("%Y-%m-%dT%H:%M:%SZ")
     if a.cmd == "dataset-check":
         if not a.dataset_root:
             raise SystemExit("--dataset-root is required")
@@ -1057,6 +1120,8 @@ def main(argv=None) -> int:
             raise SystemExit("--dataset-root is required")
         e.up()
         return 0
+    if a.cmd == "campaign-add":
+        return e.campaign_add(a.spec, a.stack, hold=a.hold, replace=a.replace, ttl=a.ttl, wait_s=a.wait_s)
     if a.cmd == "start":
         e.start([x.strip() for x in a.stacks.split(",") if x.strip()])
         return 0
