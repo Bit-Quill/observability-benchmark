@@ -113,6 +113,14 @@ def g03(ad, man, run):
     if not doc.get("targets"):                                   # D-149: a check of nothing is no evidence
         return g("G-03", "fail", "load-check.json checks no target", ev)
     bad = [t for t, c in (doc.get("targets") or {}).items() if c.get("equal") is not True]
+    unread = {t: c["unreadable"] for t, c in (doc.get("targets") or {}).items()
+              if c.get("equal") is not True and c.get("unreadable")}
+    if unread:                    # D-178: a check the target did not answer says so, with what the client got
+        differ = [t for t in bad if t not in unread]
+        txt = "; ".join("row check not readable on %s: HTTP %s: %s" % (
+            t, u.get("http_status") or "none", " ".join(str(u.get("error") or "").split())[:300])
+            for t, u in sorted(unread.items()))
+        return g("G-03", "fail", txt + ("; row check differs: " + ", ".join(differ) if differ else ""), ev)
     return g("G-03", "fail" if bad else "pass", ("row check differs: " + ", ".join(bad)) if bad else "", ev)
 
 

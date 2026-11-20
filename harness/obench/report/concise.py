@@ -266,7 +266,7 @@ def failed_html(units: list) -> str:
     """D-173: the executions the client recorded as failed, per invalid or failed unit; empty when there are none."""
     fu = [u for u in units if u.get("failed_executions")]
     if not fu:
-        return failed_loads_html(units)
+        return failed_loads_html(units) + row_checks_html(units)
     from .campaign_tests import FX_HEAD, NAME as TNAME, fx_anchor, fx_rows
     from .html import table
     out = ['<h3 id="failed-executions">Failed executions</h3><p class="mut sm">What the client recorded for each '
@@ -281,7 +281,28 @@ def failed_html(units: list) -> str:
                       escape(", ".join(u.get("gates_failed") or []) or "-"), fx["failed_total"],
                       "" if fx["failed_total"] == 1 else "s", " (first %d listed)" % len(fx["failed"]) if more > 0
                       else "", table(FX_HEAD, fx_rows(fx))))
-    return "".join(out) + failed_loads_html(units)
+    return "".join(out) + failed_loads_html(units) + row_checks_html(units)
+
+
+def row_checks_html(units: list) -> str:
+    """D-178: the row check (G-03) queries the target did not answer, per failed or invalid load unit; empty when there
+    are none."""
+    fu = [u for u in units if u.get("row_checks_unread")]
+    if not fu:
+        return ""
+    from .. import failedexec
+    from .campaign_tests import NAME as TNAME, fx_anchor, rc_rows
+    from .html import table
+    out = ['<h3 id="row-checks-unread">Row checks not answered</h3><p class="mut sm">Each row check (G-03) query the '
+           'target did not answer, as the client got it; the <a href="%s#row-checks-unread">full report</a> has the '
+           'same rows next to the gates.</p>' % FULL]
+    for u in sorted(fu, key=lambda x: (x.get("round") or 0, x.get("test") or "", x.get("system") or "")):
+        out.append('<p><b>Round %s, <a href="%s#rc-%s">%s</a>, %s</b>: %s, gates failed %s</p>%s' % (
+            u.get("round"), FULL, escape(fx_anchor(u)), escape(str(u.get("test"))),
+            TNAME.get(u.get("system"), u.get("system")), escape(str(u.get("status"))),
+            escape(", ".join(u.get("gates_failed") or []) or "-"), table(failedexec.ROWCHECK_HEAD,
+                                                                         rc_rows(u["row_checks_unread"]))))
+    return "".join(out)
 
 
 def failed_loads_html(units: list) -> str:

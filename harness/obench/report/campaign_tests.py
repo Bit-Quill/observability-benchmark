@@ -131,6 +131,28 @@ def fl_html(units) -> str:
     return "".join(out)
 
 
+def rc_rows(rc: dict) -> list:
+    """D-178: the rows of a unit's row check queries the target did not answer (failedexec.row_check_failures)."""
+    return [[escape(str(r.get("target") or "-")), escape(str(r.get("http_status") or "none")),
+             "<code>%s</code>" % escape(r["error"]) if r.get("error") else "-",
+             "<code>%s</code>" % escape(r["query"]) if r.get("query") else "-"] for r in rc["failed"]]
+
+
+def rc_html(units) -> str:
+    """D-178: per failed or invalid load unit, each row check (G-03) query the target did not answer."""
+    if not units:
+        return ""
+    out = ['<h3 id="row-checks-unread">Row checks not answered</h3><p class="note">Each row check (G-03) query '
+           'that the target did not answer, as the client sent it and got the answer: the target, the HTTP status, '
+           'the error text and the query. Without the answer the row check has no reading, so G-03 fails. Nothing '
+           'here is read from the target\'s own logs or metrics.</p>']
+    for u in sorted(units, key=lambda x: (x["round"], x["test"], x["system"])):
+        out.append('<h4 id="rc-%s">Round %s, %s, %s, run %s (gates failed: %s)</h4>%s' % (
+            escape(fx_anchor(u)), u["round"], escape(u["test"]), NAME.get(u["system"], u["system"]), escape(u["run"]),
+            escape(", ".join(u["gates_failed"]) or "-"), table(failedexec.ROWCHECK_HEAD, rc_rows(u["row_checks_unread"]))))
+    return "".join(out)
+
+
 def _read_run(path: str, built_dir: str | None = None) -> dict:
     """{id, path, units: {unit: {...}}, lock, prices, clients, superseded, report, report_mtime} of one run folder.
     `built_dir`: where the campaign report built the round reports of run folders without one (<dir>/<run id>/).
@@ -969,7 +991,7 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
             continue
         nr.append({"test": tid, "title": t.get("title") or tid, "reason": not_run_reason(tid, t, name, keep)})
     # gates per unit; an invalid or failed unit lists the executions the client recorded as failed (D-173)
-    fx_units, fl_units = [], []
+    fx_units, fl_units, rc_units = [], [], []
     for u in current:
         if u["status"] in FX_STATUSES and u.get("dir"):
             fx = failedexec.for_unit(u["dir"])
@@ -980,6 +1002,10 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
             if fl:
                 u["failed_loads"] = fl
                 fl_units.append(u)
+            rc = failedexec.row_check_failures(u["dir"])
+            if rc:
+                u["row_checks_unread"] = rc
+                rc_units.append(u)
     grows = []
     for u in sorted(current, key=lambda x: (ran.index(x["test"]) if x["test"] in ran else 99, x["system"],
                                             x["round"])):
@@ -1083,7 +1109,7 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
            're-derived offline, with its rule and the verdict recorded at run time beside it.</p>'
          + viz.validity(current, ran, _tlink)
          + table(["round", "test", "system", "run", "attempt", "status", "gates failed"], grows)
-         + fx_html(fx_units) + fl_html(fl_units)
+         + fx_html(fx_units) + fl_html(fl_units) + rc_html(rc_units)
          + conn_html(conns)),
         ("cost", "Cost and price-performance", '<p class="note">On-demand list prices from each stack\'s environment '
          'file; hours from the first unit start to the last unit end of the round, its post-plans and validation '
@@ -1109,6 +1135,8 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                                                                if u.get("failed_executions") else {}),
                                                             **({"failed_loads": u["failed_loads"]}
                                                                if u.get("failed_loads") else {}),
+                                                            **({"row_checks_unread": u["row_checks_unread"]}
+                                                               if u.get("row_checks_unread") else {}),
                                                             **({"engine_status": u["engine_status"],
                                                                 "rederived": ", ".join(u["rederived"].get("rules") or
                                                                                        ["H-30"])}
