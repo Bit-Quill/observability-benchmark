@@ -63,6 +63,20 @@ def relabel(text: str, lab: str | None) -> str:
             .replace(LONG, "external OpenSearch domain").replace("OS-OPT", lab))
 
 
+def relabel_obj(obj, lab: str | None):
+    """D-177: every string of a JSON document (keys too) relabelled as `relabel` does; unchanged when `lab` is
+    None."""
+    if not lab:
+        return obj
+    if isinstance(obj, str):
+        return relabel(obj, lab)
+    if isinstance(obj, list):
+        return [relabel_obj(x, lab) for x in obj]
+    if isinstance(obj, dict):
+        return {relabel_obj(k, lab): relabel_obj(v, lab) for k, v in obj.items()}
+    return obj
+
+
 def relabel_file(path: str, lab: str | None) -> None:
     if not lab or not os.path.exists(path):
         return
