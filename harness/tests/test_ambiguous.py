@@ -20,7 +20,8 @@ def _pairs(lo, hi):
 
 
 class FakeOs:
-    """`plan` gives the outcome of successive bulk POSTs: ok, apply_502 (applied, 502 returned), drop_502."""
+    """`plan` gives the outcome of successive bulk POSTs: ok, apply_502 / apply_503 (applied, 502 / 503 returned),
+    drop_502 / drop_503 (not applied)."""
     def __init__(self, plan=()):
         self.docs, self.plan, self.bulks = 0, list(plan), 0
 
@@ -29,9 +30,11 @@ class FakeOs:
             self.bulks += 1
             n = body.rstrip(b"\n").count(b"\n") // 2 + 1
             mode = self.plan.pop(0) if self.plan else "ok"
-            if mode in ("ok", "apply_502"):
+            if mode in ("ok", "apply_502", "apply_503"):
                 self.docs += n
-            return (200, {"errors": False}) if mode == "ok" else (502, {"_text": "Bad Gateway"})
+            if mode == "ok":
+                return 200, {"errors": False}
+            return (503, {"_text": "Service Unavailable"}) if mode.endswith("503") else (502, {"_text": "Bad Gateway"})
         raise AssertionError(path)
 
 
@@ -50,13 +53,14 @@ def _run_file(monkeypatch, tmp_path, plan):
 
 def test_an_ambiguous_bulk_stops_the_load_and_is_never_resent(monkeypatch, tmp_path):
     # D-138: the target indices have no row id, so a bulk whose outcome is unknown cannot be checked; the load stops
-    srv, job = _run_file(monkeypatch, tmp_path, ["ok", "apply_502"])
+    # (D-176: a 503 stops it at once; a 502 is sent again, test_d176_retry_rules)
+    srv, job = _run_file(monkeypatch, tmp_path, ["ok", "apply_503"])
     with pytest.raises(os_bulk.AmbiguousBulkError, match="cannot be checked without a row id"):
         os_bulk._bulk_file(job)
     assert srv.bulks == 2 and srv.docs == 20                 # each body sent once, the ambiguous one not again
     assert (tmp_path / "ABORT").read_text() == "f.parquet"   # the client's other files stop too
     recs = [json.loads(x) for f in tmp_path.glob("bulks-*.jsonl") for x in f.read_text().splitlines()]
-    assert [r["code"] for r in recs] == [200, 502]
+    assert [r["code"] for r in recs] == [200, 503]
 
 
 def test_an_aborted_client_sends_no_further_bulk(monkeypatch, tmp_path):

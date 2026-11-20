@@ -246,6 +246,11 @@ def _normalize_load_stats(st: dict, rows_loaded: int) -> None:
         st.setdefault("item_retries", int(tot.get("item_retries_transient") or 0))
         st.setdefault("items_failed", int(tot.get("item_errors") or 0))
         st.setdefault("item_failure_reason", tot.get("item_failure_reason"))
+        if tot.get("item_resent") or tot.get("bulks_resent_502") or tot.get("retries_429"):     # D-176
+            st.setdefault("with_retries", {"items_resent": tot.get("item_resent") or {},
+                                           "bulks_resent": int(tot.get("bulks_resent_502") or 0) +
+                                           int(tot.get("retries_429") or 0),
+                                           "retry_s": round(float(tot.get("retry_s") or 0), 3)})
     if st["seconds"]:
         st.setdefault("rows_per_s", st["rows"] / st["seconds"])
 
@@ -320,8 +325,10 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
         end = max([r["t"] for r in mine] or [t0])
         if system == "os":
             rows = sum(r["docs"] - r.get("items_429", 0) - r.get("items_err", 0) - r.get("items_retry", 0)
-                       for r in mine if r.get("code") == 200)
-            errs = sum(r.get("items_err", 0) + (0 if r.get("code") in (200, 429) else 1) for r in mine)
+                       - r.get("items_unresolved", 0) for r in mine if r.get("code") == 200)
+            # D-176: a whole bulk answered 502 and sent again is a retry, not an error; its re-send is counted
+            errs = sum(r.get("items_err", 0) + r.get("items_unresolved", 0) +
+                       (0 if r.get("code") in (200, 429) or r.get("outcome") == "re-sent" else 1) for r in mine)
             rej = sum((1 if r.get("code") == 429 else 0) + r.get("items_429", 0) for r in mine)
             fails = item_failure_summary(mine)
         else:
@@ -343,6 +350,10 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
                   "load_path": {k: v for k, v in lp.items() if k != "prebuilt"}, "_end": end}
         if fails is not None:
             per[t].update(fails)
+            from ..loaderrors import flag_of_records
+            fl = flag_of_records(mine)          # D-176: the load re-sent something: the "with retries" flag
+            if fl:
+                per[t]["with_retries"] = fl
     # every ambiguous request (no response, 5xx): it stopped the load, since no row id tells what it applied
     for w in res["workers"]:
         for pf in w.get("per_file") or []:
@@ -531,12 +542,33 @@ def load_targets(ctx, tier: str, targets: list, env: dict | None = None, scored:
     return out
 
 
+LOAD_ERRORS = "load-errors.json"
+
+
+def write_load_errors(ad: str) -> dict:
+    """D-176: <attempt>/load-errors.json, the unit's load errors from its clients' records (obench.loaderrors) and
+    the one line Mission Control shows; written after every load, also one that stopped. Never fails the unit."""
+    try:
+        from .. import loaderrors
+        s = loaderrors.for_unit(ad)
+        doc = {"targets": {k: dict(v, requests=(v.get("requests") or [])[:20]) for k, v in s.items()},
+               "mc_line": loaderrors.mc_line(s), "with_retries": {k: v["flag"] for k, v in s.items() if v.get("flag")}}
+        write_json(os.path.join(ad, LOAD_ERRORS), doc)
+        return doc
+    except Exception as e:  # noqa: BLE001  the record is for people; the gates read the load itself
+        write_json(os.path.join(ad, LOAD_ERRORS), {"error": "%s: %s" % (type(e).__name__, str(e)[:300])})
+        return {}
+
+
 def run_ingest(ctx) -> dict:
     p = ctx.params
     targets = (p.get("targets") or DEFAULT_TARGETS).get(ctx.system, DEFAULT_TARGETS[ctx.system])
     ctx.env["load_params"] = dict(p.get("load_params") or {})
     want = list(p.get("scored_targets") or DEFAULT_SCORED)
-    r = load_targets(ctx, p.get("tier") or ctx.plan.tier, targets, scored=want)
+    try:
+        r = load_targets(ctx, p.get("tier") or ctx.plan.tier, targets, scored=want)
+    finally:
+        write_load_errors(ctx.ad)
     r.pop("loader")
     scored = [t for t in want if t in r["targets"]]
     rows = sum(r["targets"][t]["rows"] for t in scored)

@@ -25,7 +25,7 @@ import time
 from html import escape
 
 from . import viz
-from .. import failedexec
+from .. import failedexec, loaderrors
 from .html import fmt, status_span, table
 
 SYS = ("os", "ch")
@@ -336,8 +336,103 @@ def sec_first(us, rounds, data):
                     rows))
 
 
+def load_errors_of(us) -> dict:
+    """D-176: {(system, round): {target: loaderrors summary}} of the load units, from their clients' records."""
+    out = {}
+    for u in us:
+        if u.get("dir") and os.path.isdir(os.path.join(u["dir"], "load")):
+            le = loaderrors.for_unit(u["dir"])
+            if le:
+                out[(u["system"], u["round"])] = {"targets": le, "run": u.get("run"),
+                                                   "evidence": loaderrors.evidence_name(u["round"], u["system"],
+                                                                                        u.get("run")),
+                                                   "status": u.get("status"), "dir": u["dir"], "unit": u.get("unit")}
+    return out
+
+
+def _le_flag(le) -> dict | None:
+    """The "with retries" flag of a unit's load (D-176): the targets' flags summed."""
+    fls = [v.get("flag") for v in (le or {}).get("targets", {}).values() if v.get("flag")]
+    if not fls:
+        return None
+    by = {}
+    for f in fls:
+        for k, v in (f.get("items_resent") or {}).items():
+            by[k] = by.get(k, 0) + v
+    rs = [f.get("retry_s") for f in fls]
+    return {"items_resent": dict(sorted(by.items())), "items_resent_total": sum(by.values()),
+            "bulks_resent": sum(int(f.get("bulks_resent") or 0) for f in fls),
+            "retry_s": round(sum(rs), 3) if all(x is not None for x in rs) else None}
+
+
+def le_group_rows(s, r, tgt, v) -> list:
+    out = []
+    for e in v.get("groups") or []:
+        acc = e.get("accepted_after_resend")
+        out.append([NAME.get(s, s), r, escape(tgt), escape(e["kind"]), escape(e["status"]), escape(e["type"]),
+                    fmt(e["count"]), escape(e.get("first") or "-"), escape(e.get("last") or "-"), fmt(e["resent"]),
+                    (fmt(acc) if acc is not None else "not recorded") + (
+                        ' <span class="note">%s</span>' % escape(e["note"]) if e.get("note") else ""),
+                    fmt(e["unresolved"]), fmt(e["not_stored"]),
+                    "<code>%s</code>" % escape(e["example"]) if e.get("example") else "-"])
+    return out
+
+
+def le_req_rows(s, r, tgt, v) -> list:
+    return [[NAME.get(s, s), r, escape(tgt), escape(str(x.get("client") or "-")), escape(x.get("started_utc") or "-"),
+             fmt(x["elapsed_ms"]) if x.get("elapsed_ms") is not None else "-", escape(str(x.get("http_status"))),
+             escape(str(x.get("file") or "-")), escape(str(x.get("bulk") if x.get("bulk") is not None else "-")),
+             escape(str(x.get("attempt") if x.get("attempt") is not None else "-")),
+             fmt(x["count"]) if x.get("count") is not None else "-", escape(x.get("outcome") or "-"),
+             "<code>%s</code>" % escape(x["error"]) if x.get("error") else "-"] for x in v.get("requests") or []]
+
+
+def le_html(les: dict, href_prefix: str = "") -> str:
+    """D-176: every item and request error of the load units, per round, system and target."""
+    if not les:
+        return ""
+    out = ['<h4 id="load-errors">Load errors</h4><p class="note">Every item error and every request error of each '
+           'load, as its clients recorded them (load/client-*/), grouped by kind, status and error type: the count, '
+           'the first and last time (UTC), how many were re-sent, accepted after a re-send, left unresolved (the load '
+           'stopped) or not stored, and one example. Re-sent per D-176: items answered 429 or out_of_memory_exception '
+           '(nothing stored), whole bulks answered 429, and bulks answered 502 (at most 3 times, within a cap); an '
+           'engine_exception or any other 5xx item stops the load. The row check (G-03) decides whether a re-send '
+           'stored anything twice. Each failed request and each attempt is one row below; the full per-item list is '
+           'the file linked per load. Nothing here is read from the target.</p>']
+    for (s, r), le in sorted(les.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        fl = _le_flag(le)
+        out.append('<h5 id="le-r%s-%s">Round %s, %s (%s)%s: <a href="%s%s">per-item list</a></h5>' % (
+            r, escape(s), r, NAME.get(s, s), escape(str(le.get("status"))),
+            (" &mdash; <b>%s</b>" % escape(loaderrors.flag_text(fl))) if fl else "", href_prefix,
+            escape(le["evidence"])))
+        g, q = [], []
+        for tgt, v in sorted(le["targets"].items()):
+            g += le_group_rows(s, r, tgt, v)
+            q += le_req_rows(s, r, tgt, v)
+            rc = v.get("rowcheck")
+            if rc:
+                out.append('<p class="note"><span class="fail">Row check (G-03) of %s differs</span>: %s rows '
+                           'expected, %s stored (%+d); %s groups differ%s.</p>' % (
+                               escape(tgt), fmt(rc.get("rows_expected")), fmt(rc.get("rows_got")),
+                               rc.get("rows_more") or 0, fmt(rc.get("groups_differ")),
+                               ("; first: " + escape(", ".join("%s %s -> %s" % (x.get("group"), x.get("expected"),
+                                                                                x.get("got"))
+                                                               for x in rc.get("first_groups") or [])))
+                               if rc.get("first_groups") else ""))
+            more = int(v.get("requests_total") or 0) - len(v.get("requests") or [])
+            if more > 0:
+                out.append('<p class="note">%s: %d more failed requests not listed here (in the per-item list).</p>'
+                           % (escape(tgt), more))
+        if g:
+            out.append(table(loaderrors.GROUP_HEAD, g))
+        if q:
+            out.append(table(loaderrors.REQ_HEAD, q))
+    return "".join(out)
+
+
 def sec_ingest(us, rounds, data):
     rows, js, tr, itf = [], {}, [], []
+    les = load_errors_of(us)
     for s in SYS:
         d = {u["round"]: u["result"] for u in us if u["system"] == s}
         if not d:
@@ -348,10 +443,18 @@ def sec_ingest(us, rounds, data):
                                                                  "all_targets_rows_per_s")},
                                      **({"groups": d[r]["groups"]} if d[r].get("groups") else {})} for r in d},
                  "mean_rows_per_s": mean(rates), "spread": spread(rates)}
-        rows.append([NAME[s]] + ["%s rows/s (%s rows in %s s; identity %s)" % (
+        rows.append([NAME[s]] + ["%s rows/s (%s rows in %s s; identity %s)%s" % (
             _f(d[r].get("rows_per_s"), 0), _f(d[r].get("rows"), 0), _f(d[r].get("seconds"), 0),
             "pass" if d[r].get("identity") and all(bool(x) for x in (d[r].get("identity") or {}).values())
-            else "fail") if r in d else "-" for r in rounds] + [_f(mean(rates), 0), _f(spread(rates), 2)])
+            else "fail", (' <span class="warn">[%s]</span>' % escape(loaderrors.flag_text(_le_flag(les[(s, r)]))))
+            if _le_flag(les.get((s, r))) else "") if r in d else "-" for r in rounds]
+            + [_f(mean(rates), 0), _f(spread(rates), 2)])
+        for r in sorted(d):
+            le = les.get((s, r))
+            if le:
+                js[s].setdefault("load_errors", {})[str(r)] = {
+                    "targets": le["targets"], "evidence": le["evidence"], "status": le["status"],
+                    **({"with_retries": _le_flag(le)} if _le_flag(le) else {})}
         tim = {}
         for r in sorted(d):
             for t, v in sorted((d[r].get("targets") or {}).items()):
@@ -368,7 +471,10 @@ def sec_ingest(us, rounds, data):
                     tim.setdefault(str(r), {})[t] = {"time_to_queryable_s": v.get("time_to_queryable_s"),
                                                      "time_to_settled_s": v.get("time_to_settled_s"),
                                                      "note": v.get("settled_note") or v.get("note")}
-                tr.append([NAME[s], r, escape(t), _f(v.get("rows"), 0), _f(v.get("rows_per_s"), 0),
+                tfl = next((x.get("flag") for k, x in ((les.get((s, r)) or {}).get("targets") or {}).items()
+                            if loaderrors._short(k) == t and x.get("flag")), None)
+                tr.append([NAME[s], r, escape(t), _f(v.get("rows"), 0), _f(v.get("rows_per_s"), 0) + (
+                    ' <span class="warn">[with retries]</span>' if tfl else ""),
                            _f(v.get("mb_per_s")), escape(tq), escape(ts), _f(v.get("errors"), 0),
                            _f(v.get("rejected"), 0)])
         js[s]["timings"] = tim or NOT_MEASURED
@@ -384,7 +490,8 @@ def sec_ingest(us, rounds, data):
                 'failure, re-sent or not), the items re-sent after a transient failure, the items that still failed '
                 '(errors above) and the first reason, without values (D-169).</p>'
                 + table(["system", "round", "target", "failed items by status and type", "re-sent", "still failed",
-                         "first reason"], itf)) if itf else ""))
+                         "first reason"], itf)) if itf and not les else "")
+            + le_html(les))
 
 
 NOT_MEASURED = "not measured in this campaign"
@@ -1017,6 +1124,12 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
     plans = {r["id"]: str((r["lock"].get("plan") or {}).get("name") or "") for r in mains + sibs + posts + vals}
     roles = {r["id"]: ROLE.get(role_of(owner(r) or r["id"], r["id"]), role_of(owner(r) or r["id"], r["id"]))
              for r in mains + sibs + posts + vals}
+    if out_dir:                 # D-176: the full per-item list of each load with errors, beside the report
+        for (s, r), le in load_errors_of([u for u in current if u["test"] == "TC-ING-01"]).items():
+            os.makedirs(out_dir, exist_ok=True)
+            with open(os.path.join(out_dir, le["evidence"]), "w", encoding="utf-8") as f:
+                json.dump(loaderrors.evidence(le["dir"], le.get("unit") or "", le.get("run") or ""), f, indent=0,
+                          sort_keys=True)
     return {"head": secs_out, "tail": tail, "panels": "".join(panels), "data": rounded(data_out), "superseded": superseded,
             "superseded_html": superseded_tput(superseded),
             "groups": groups_of(blocks),

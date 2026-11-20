@@ -16,19 +16,19 @@ from test_ambiguous import _run_file
 
 
 def test_an_ambiguous_bulk_is_recorded_with_its_file_bulk_and_error(monkeypatch, tmp_path):
-    srv, job = _run_file(monkeypatch, tmp_path, ["ok", "drop_502"])
+    srv, job = _run_file(monkeypatch, tmp_path, ["ok", "drop_503"])     # D-176: a 502 is re-sent, a 503 is not
     with pytest.raises(os_bulk.AmbiguousBulkError) as ei:
         os_bulk._bulk_file(job)
     assert srv.bulks == 2                                       # nothing is sent again
     info = ei.value.info
-    assert (info["file"], info["index"], info["bulk"], info["code"], info["docs"]) == ("f.parquet", "ix", 2, 502, 10)
-    assert info["error"] == "Bad Gateway"
+    assert (info["file"], info["index"], info["bulk"], info["code"], info["docs"]) == ("f.parquet", "ix", 2, 503, 10)
+    assert info["error"] == "Service Unavailable"
     e2 = pickle.loads(pickle.dumps(ei.value))                   # crosses the loader's process pool
     assert e2.info == info and str(e2) == str(ei.value) and "cannot be checked without a row id" in str(e2)
     recs = [json.loads(x) for f in tmp_path.glob("bulks-*.jsonl") for x in f.read_text().splitlines()]
     amb = recs[-1]
-    assert (amb["code"], amb["file"], amb["bulk"], amb["error"]) == (502, "f.parquet", 2, "Bad Gateway")
-    assert "file" not in recs[0] and "error" not in recs[0]     # an accepted bulk's record is unchanged
+    assert (amb["code"], amb["file"], amb["bulk"], amb["error"]) == (503, "f.parquet", 2, "Service Unavailable")
+    assert "error" not in recs[0] and (recs[0]["file"], recs[0]["bulk"]) == ("f.parquet", 1)   # D-176: file, bulk
 
 
 def test_an_aborted_file_carries_its_file(monkeypatch, tmp_path):

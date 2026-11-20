@@ -65,3 +65,19 @@ def test_s_dry_run_03_is_s_dry_run_02_under_its_own_name_and_job_ids():
     for j in s.jobs:
         for run in ("s" * 8, "s" * 12):
             assert len("%s-%s" % (run, j.id)) <= 36
+
+
+def test_s_dry_run_04_is_s_dry_run_03_under_its_own_name_and_job_ids():
+    """campaigns/s-dry-run-04.yaml (D-176): the same document as s-dry-run-03 apart from the name and the job ids."""
+    three = yaml.safe_load(open(ROOT / "campaigns" / "s-dry-run-03.yaml"))
+    four = yaml.safe_load(open(ROOT / "campaigns" / "s-dry-run-04.yaml"))
+    assert four["name"] == "s-dry-run-04"
+    assert [j["id"] for j in four["jobs"]] == ["s-dry-run-04-a", "s-dry-run-04-b"]
+    strip = lambda d: dict(d, name=None, jobs=[dict(j, id=None) for j in d["jobs"]])   # noqa: E731
+    assert strip(four) == strip(three)
+    s = load_spec(str(ROOT / "campaigns" / "s-dry-run-04.yaml"))
+    assert [(j.stack, j.round, j.teardown, j.needs) for j in s.jobs] == [("SA", 1, False, []), ("SB", 2, False, [])]
+    assert campreport.groups(type("E", (), {"spec": s})()) == [None]
+    for j in s.jobs:
+        for run in ("s" * 8, "s" * 12):
+            assert len("%s-%s" % (run, j.id)) <= 36
