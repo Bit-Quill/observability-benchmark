@@ -113,7 +113,7 @@ source queries it covers in brackets. "Text changed": the unified set changed th
 | Topic | Pilot result (E4) | Catalog form |
 |---|---|---|
 | `like` | PPL `like()` is case-insensitive on OS-OPT | ClickHouse matches the lowercased pattern against `lower(Body)` (`ILIKE` until D-88) (Q30, Q32); the exclusion in Q37 uses `positionCaseInsensitive`, which no index answers |
-| Full-text term | `match()` (standard analyzer, lowercasing) equals ClickHouse `hasTokenCaseInsensitive` for terms delimited by characters both split on | `hasToken(lower(Body), lower(term))`, the same rows, answered by the text index (D-88) (Q26, Q27, Q29) |
+| Full-text term | `match()` (standard analyzer, lowercasing) equals ClickHouse `hasTokenCaseInsensitive` for terms delimited by characters both split on | `hasToken(lower(Body), lower(term))`, the same rows, answered by the text index (D-88) (Q26, Q29); a common word such as GET also occurs inside identifiers (`get_details_callable`, `waiter.get`), which ClickHouse splits at `_` and `.` and the standard analyzer keeps whole, so Q27 matches the phrase `method=GET` instead (Q27) |
 | Several terms, any order | not in the pilot; `match(body, 'a b', operator='AND')` is documented to count a document that holds every analysed term, in any order and at any distance | one `hasToken(lower(Body), lower(term))` per term, joined with AND; the terms are a pool phrase in reverse order (D-127) (Q44) |
 | Phrase | `match_phrase()` equals ClickHouse `positionCaseInsensitive() > 0` for single-space phrases | `hasPhrase(lower(Body), phrase)`, the same rows, the text index narrowing them (D-88) (Q28) |
 | Ties at a cut-off | sorting by count then by the text value still gave different top-N sets on text keys (L5) | ASCII keyword keys sort by count, then by name (Q7, Q8, Q38); the sources that grouped by text (S7, L5, QB6, QB13) are not in the unified set; row fetches without a tie-break use `sorted_prefix` (section 3) |
@@ -180,7 +180,7 @@ The unified set changes some source texts and notes how each query is run. The n
 | Q25 | QA11 | Changed: head 20 in v1.2; head 10 as revised. |
 | Q25 | QA11 | Not timed: OS-OPT rejects match_phrase inside eval (HTTP 400). |
 | Q26 | S3 | Covers QA2 except phrase counting at high selectivity (QA2 matches about a third of records). |
-| Q27 | T1-15 | Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window. |
+| Q27 | T1-15 | Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window; the single token GET became the phrase method=GET, so both engines select the same rows (the ClickHouse tokenizer splits identifiers that the OpenSearch analyzer keeps whole). |
 | Q28 | S4 | Changed: row_id removed. |
 | Q32 | T1-16 | Changed: mapped to the benchmark schema; '%redis%' , absent from the benchmark data, became the plan's LIKE fragments ( ${frag} ); a 7-day window, the whole dataset, stands in for the missing time filter. |
 | Q33 | QB7 | Changed: head 100 in v1.2; head 10 as revised. |
