@@ -29,6 +29,11 @@ dataset-check: read-only, creates nothing: the spec's pins are built (no `unbuil
       marker is there, and every manifest file exists with its manifest size (obench.campaign.dscopy.verify). `up` runs
       the same check before it creates anything.
 Both are idempotent: a rerun continues from what exists.
+D-171: `up --os-external FILE` runs a spec whose topology has an external OpenSearch domain (`os.external`): FILE (the
+operator's private target file, mode 600: endpoint, auth basic, user, password, declared hardware) is read here; the
+bindings get `os` (external, endpoint, auth, the controller path of the credentials file, declared hardware, never the
+password) and the user and password go to the controller only as a mode-600 file. The account's hub may be in
+another region than the deployment: it is used in its own region.
 """
 from __future__ import annotations
 
@@ -269,6 +274,80 @@ class Env:
     def cli(self):
         return ["--region", self.region] + (["--profile", self.a.profile] if self.a.profile else [])
 
+    # ------------------------------------------------------------ the hub's region (D-171)
+    @property
+    def hub_reg(self) -> str:
+        """The region of the account's hub: `up` reads it from the hub bucket's location (this deployment's region
+        for a new hub); later commands take the bindings' `mc_hub_region`, written only when it differs."""
+        if not hasattr(self, "_hub_reg"):
+            bp = getattr(self, "bpath", None)
+            b = yaml.safe_load(open(bp)) if bp is not None and bp.exists() else None
+            self._hub_reg = (b or {}).get("mc_hub_region") or getattr(self, "region", None)
+        return self._hub_reg
+
+    def hub_sess(self):
+        return self.sess if self.hub_reg == getattr(self, "region", None) else boto3.Session(profile_name=self.a.profile,
+                                                                            region_name=self.hub_reg)
+
+    def hub_exists(self) -> bool:
+        if self.hub_reg == getattr(self, "region", None):
+            return self.stack_exists(HUB)
+        cf = self.hub_sess().client("cloudformation")
+        try:
+            cf.describe_stacks(StackName=HUB)
+            return True
+        except cf.exceptions.ClientError as e:
+            if "does not exist" in str(e):
+                return False
+            raise
+
+    def hub_outputs(self) -> dict:
+        if self.hub_reg == getattr(self, "region", None):
+            return self.stack_outputs(HUB)
+        s = self.hub_sess().client("cloudformation").describe_stacks(StackName=HUB)["Stacks"][0]
+        return {o["OutputKey"]: o["OutputValue"] for o in s.get("Outputs", [])}
+
+    # ------------------------------------------------------------ external OpenSearch target (D-171)
+    def os_external(self, spec) -> dict | None:
+        """The bindings' `os` for --os-external, after the checks: the spec's topology says external exactly when
+        the option is given, the file is mode 600 and has endpoint, auth basic, user and password. None without it."""
+        topo = yaml.safe_load(open(ROOT / "infra" / "deploy" / "topologies.yaml"))[spec.get("topology", "headline")]
+        wants = bool((topo.get("os") or {}).get("external"))
+        f = getattr(self.a, "os_external", None)
+        if wants != bool(f):
+            raise SystemExit("%s: topology %s %s an external OpenSearch domain: %s --os-external" % (
+                self.a.spec, spec.get("topology"), "uses" if wants else "does not use", "pass" if wants else "drop"))
+        if not f:
+            return None
+        p = Path(f).expanduser()
+        if os.stat(p).st_mode & 0o077:
+            raise SystemExit("--os-external %s must be mode 600" % p)
+        d = json.loads(p.read_text())
+        miss = [k for k in ("endpoint", "user", "password") if not d.get(k)]
+        if miss or d.get("auth") != "basic" or not str(d["endpoint"]).startswith("https://"):
+            raise SystemExit("--os-external %s: needs an https endpoint, auth basic, user and password (missing %s)"
+                             % (p, miss))
+        if d.get("region") and d["region"] != self.region:
+            log("note: the external domain's region is %s, the deployment's %s" % (d["region"], self.region))
+        self._os_auth = {"user": d["user"], "password": d["password"]}
+        return {"external": True, "endpoint": str(d["endpoint"]).rstrip("/"), "auth": "basic",
+                "basic_auth_file": HOME + "/keys/os-basic-auth.json", "declared": d.get("declared") or {}}
+
+    def push_os_auth(self, ip) -> None:
+        """The external domain's user and password as a mode-600 file in the state directory's keys/ and on the
+        controller (HOME/keys/os-basic-auth.json); its content is never printed or logged."""
+        auth = getattr(self, "_os_auth", None)
+        if not auth:
+            return
+        f = self.state / "keys" / "os-basic-auth.json"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(str(f), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as fh:
+            json.dump(auth, fh)
+        os.chmod(f, 0o600)
+        self.scp(ip, f, HOME + "/keys/os-basic-auth.json")
+        self.ssh(ip, "ch" + "mod 600 %s/keys/os-basic-auth.json" % HOME)
+
     # ------------------------------------------------------------ preflight
     def preflight(self, topology):
         for tool in ("aws", "ssh", "scp", "tar", "curl"):
@@ -351,7 +430,7 @@ class Env:
         app is built here, the temporary build host's (infra/mission-control/builder.sh), which is allocated while
         the controller's is held. Benchmark stacks allocate none."""
         out = [("controller", "obench-%s-ctl" % self.cid)]
-        builds = not self.a.app and (self.a.mc != "hub" or not self.stack_exists(HUB))
+        builds = not self.a.app and (self.a.mc != "hub" or not self.hub_exists())
         if builds:
             out.append(("dashboard build host", "obench-%s-mcbuild" % self.cid))
         return out
@@ -427,6 +506,8 @@ class Env:
                            **({"az_id": self.placement[s]} if s in self.placement else {})}
                        for s in self.stack_names()},
             **self.mc_bindings(),
+            **({"os": self.ext_os} if getattr(self, "ext_os", None) else {}),
+            **({"mc_hub_region": self.hub_reg} if self.a.mc == "hub" and self.hub_reg != self.region else {}),
         }
 
     def mc_bindings(self) -> dict:
@@ -453,7 +534,8 @@ class Env:
             raise
 
     def hub_region(self) -> str | None:
-        """The region of the account's hub bucket, or None when the account has no hub."""
+        """The region of the account's hub bucket, or None when the account has no hub. (S3 answers the bucket's
+        location from any region.)"""
         try:
             loc = self.sess.client("s3").get_bucket_location(Bucket="%s-%s" % (HUB, self.account))
         except Exception as e:  # noqa: BLE001  only not-found means no hub; any other error is raised
@@ -464,20 +546,19 @@ class Env:
         return loc.get("LocationConstraint") or "us-east-1"    # us-east-1 has no location constraint
 
     def hub_preflight(self):
-        """Refuse a hub in another region than this one: the hub's bucket and role names carry the account, not the
-        region, so a second hub cannot be created. Refuse a deployment id whose ended runs the hub keeps (its index
+        """There is one hub per account (its bucket and role names carry the account, not the region): a hub in
+        another region than this deployment is used in its own region (D-171; its stack, secret and allowlist are
+        changed there), never created again here. Refuse a deployment id whose ended runs the hub keeps (its index
         file is final): their documents would be replaced. mc-hub.sh forget removes them."""
         if self.a.mc != "hub":
             return
-        where = self.hub_region()
-        if where and where != self.region:
-            raise SystemExit("the account's Mission Control hub (%s, bucket %s-%s) is in %s, not %s: there is one hub "
-                             "per account (its bucket and role names carry the account, not the region). Run up with "
-                             "--region %s, or pass --mc own for a stack of this deployment alone"
-                             % (HUB, HUB, self.account, where, self.region, where))
-        if not self.stack_exists(HUB):
+        self._hub_reg = self.hub_region() or self.region
+        if self.hub_reg != self.region:
+            log("Mission Control: the account's hub %s is in %s; this deployment is in %s and attaches to it there"
+                % (HUB, self.hub_reg, self.region))
+        if not self.hub_exists():
             return
-        s3 = self.sess.client("s3")
+        s3 = self.hub_sess().client("s3")
         try:
             d = json.loads(s3.get_object(Bucket="%s-%s" % (HUB, self.account),
                                          Key="data/index/%s.json" % self.cid)["Body"].read())
@@ -514,6 +595,9 @@ class Env:
             if n.version != 4 or n.prefixlen < 24:
                 raise SystemExit("refusing SSH CIDR %s (IPv4 /24 or narrower)" % c)
             cidrs.append(str(n))
+        self.ext_os = self.os_external(spec)
+        if self.a.mc == "hub":
+            self._hub_reg = self.hub_region() or self.region
         subnet = self.preflight(spec.get("topology", "headline"))
         self.hub_preflight()
         log("[1/7] base stack (data bucket, controller address)")
@@ -540,6 +624,7 @@ class Env:
         self.ssh(ip, "sudo mkdir -p %s && sudo chown ubuntu:ubuntu %s && mkdir -p %s/src %s/keys" % (HOME, HOME, HOME, HOME))
         self.scp(ip, tgz, HOME + "/src.tgz")
         self.scp(ip, self.bpath, HOME + "/bindings.yaml")
+        self.push_os_auth(ip)
         self.ssh(ip, "cd %s && rm -rf src && mkdir src && tar -xzf src.tgz -C src && chmod 600 bindings.yaml && "
                      "SPEC=%s bash src/infra/campaign/controller-bootstrap.sh > bootstrap.log 2>&1; tail -1 bootstrap.log"
                  % (HOME, shlex.quote(self.a.spec)))
@@ -578,7 +663,7 @@ class Env:
             log("[6/7] start the campaign engine (%s)" % self.a.spec)
             self.ssh(ip, "sudo systemctl enable --now obench-campaign.service && sleep 20 && systemctl is-active "
                          "obench-campaign.service")
-        mco = self.stack_outputs(HUB if self.a.mc == "hub" else "obench-mc-%s" % self.cid)
+        mco = self.hub_outputs() if self.a.mc == "hub" else self.stack_outputs("obench-mc-%s" % self.cid)
         log("[7/7] UP=ok")
         print("Dashboard: %s (user %s)" % (url, mco["User"]))
         print("Password: run %s%s" % (mco["PasswordCommand"], (" --profile " + self.a.profile) if self.a.profile else ""))
@@ -587,12 +672,12 @@ class Env:
     def mc_hub_attach(self, subnet, cidrs, ip, instance) -> str:
         """deploy/mc-hub.sh attach: the hub is created when missing (with the app, built here unless --app), else
         its own app is reused. Returns the dashboard URL with this deployment's campaign selected."""
-        exists = self.stack_exists(HUB)
+        exists = self.hub_exists()
         app = self.a.app or (None if exists else self.build_app(subnet, cidrs, ip, instance))
         cmd = ["bash", str(ROOT / "deploy" / "mc-hub.sh"), "attach", "--deployment", self.cid,
                "--ssh-key", str(self.key), "--ssh-host", "ubuntu@" + ip, "--known-hosts", str(self.state / "known_hosts"),
                "--bindings-remote", HOME + "/bindings.yaml", "--python-remote", HOME + "/venv/bin/python",
-               "--region", self.region]
+               "--region", self.hub_reg]
         if app:
             cmd += ["--app", app]
         if not exists:
@@ -603,20 +688,20 @@ class Env:
             log("note: no --allow-cidr: this deployment adds only its controller to the hub's allowlist, so unless the "
                 "hub already lists your address the dashboard is reachable only from the attached controllers; add "
                 "yours with deploy/mc-hub.sh allow --add <your /32> --ssh-key %s --ssh-host ubuntu@%s --known-hosts %s"
-                " --region %s%s" % (self.key, ip, self.state / "known_hosts", self.region,
+                " --region %s%s" % (self.key, ip, self.state / "known_hosts", self.hub_reg,
                                     (" --profile " + self.a.profile) if self.a.profile else ""))
         if self.a.profile:
             cmd += ["--profile", self.a.profile]
         run(cmd)
         if exists and self.a.controls == "true":
-            p = {x["ParameterKey"]: x.get("ParameterValue") for x in self.sess.client("cloudformation").describe_stacks(
+            p = {x["ParameterKey"]: x.get("ParameterValue") for x in self.hub_sess().client("cloudformation").describe_stacks(
                 StackName=HUB)["Stacks"][0].get("Parameters", [])}
             if p.get("ControlsEnabled") != "true":
                 log("WARNING: the hub's run controls are off (ControlsEnabled=false): this engine reads the hub's "
                     "commands, but the dashboard refuses them until the hub is updated with deploy/mc-hub.sh attach "
                     "--controls true")
         name = yaml.safe_load(open(ROOT / self.a.spec))["name"]
-        return self.stack_outputs(HUB)["Url"] + "#c=" + campaign_key(self.cid, name)
+        return self.hub_outputs()["Url"] + "#c=" + campaign_key(self.cid, name)
 
     def mc_own(self, subnet, cidrs, ip, instance) -> str:
         """A Mission Control stack for this deployment alone (--mc own)."""
@@ -691,7 +776,7 @@ class Env:
     def hub_object(self, key):
         """The body of an object in the hub bucket, or None when it does not exist."""
         try:
-            return self.sess.client("s3").get_object(Bucket="%s-%s" % (HUB, self.account), Key=key)["Body"].read()
+            return self.hub_sess().client("s3").get_object(Bucket="%s-%s" % (HUB, self.account), Key=key)["Body"].read()
         except Exception as e:  # noqa: BLE001  only not-found means absent; any other error is raised
             if ((getattr(e, "response", None) or {}).get("Error") or {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
                 return None
@@ -705,7 +790,7 @@ class Env:
         of `up`, before the hub is created or the controller attached, so it proves neither; it only decides whether
         a skipped detach is logged."""
         why = None
-        if not self.stack_exists(HUB):
+        if not self.hub_exists():
             why = "the hub %s does not exist" % HUB
         else:
             try:
@@ -739,7 +824,7 @@ class Env:
         cmd = ["bash", str(ROOT / "deploy" / "mc-hub.sh"), "detach", "--deployment", self.cid,
                "--ssh-key", str(self.key), "--ssh-host", "ubuntu@" + ip, "--known-hosts", str(self.state / "known_hosts"),
                "--bindings-remote", HOME + "/bindings.yaml", "--python-remote", HOME + "/venv/bin/python",
-               "--region", self.region] + (["--profile", self.a.profile] if self.a.profile else [])
+               "--region", self.hub_reg] + (["--profile", self.a.profile] if self.a.profile else [])
         try:
             run(cmd)
         except subprocess.CalledProcessError:
@@ -1083,6 +1168,9 @@ def main(argv=None) -> int:
     ap.add_argument("--replace", action="store_true", help="campaign-add: stop the instance of the same name and "
                     "move its directory aside first")
     ap.add_argument("--wait-s", type=int, default=600, help="campaign-add: how long to wait for the first poll")
+    ap.add_argument("--os-external", help="up (D-171): the operator's private file of the external OpenSearch "
+                    "domain (mode 600: endpoint, auth basic, user, password, declared); required by a spec whose "
+                    "topology has an external domain")
     a = ap.parse_args(argv)
     if a.cmd == "campaign-add":
         if not a.spec:

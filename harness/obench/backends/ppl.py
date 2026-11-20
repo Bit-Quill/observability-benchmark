@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""OpenSearch PPL backend: SigV4-signed HTTPS requests to an Amazon OpenSearch Service domain endpoint.
+"""OpenSearch PPL backend: SigV4-signed HTTPS requests to an Amazon OpenSearch Service domain endpoint, or (D-171) HTTP
+Basic authentication to an external OpenSearch domain that is not part of the deployed stack (`os.external`).
 
 Latency is the client round trip: the monotonic clock starts after the request is signed (signing is the same for
 every request and is not part of the server's work) and stops after the full response body has been read. Responses
@@ -7,7 +8,11 @@ are requested uncompressed (`Accept-Encoding: identity`) so decompression cost d
 """
 from __future__ import annotations
 
+import base64
 import json
+import os
+import re
+import stat
 import time
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
@@ -44,22 +49,74 @@ def _encode_query(path: str) -> str:
     return urlunsplit(("", "", p.path, q, ""))
 
 
-class OsHttp:
-    """Pooled HTTPS session to one domain endpoint with per-request SigV4 signing (service `es`). The pool keeps the
-    default 10 connections until `size_pool` grows it to a driver process's in-flight cap (obench.backends.pool)."""
+def read_basic_auth(path: str) -> tuple:
+    """D-171: (user, password) from a JSON file {"user": .., "password": ..} that only its owner can read or write.
+    A file with any group or other permission bit set is refused: it may hold the password of a domain that is not
+    ours. Neither value is ever logged or written elsewhere."""
+    st = os.stat(path)
+    if stat.S_IMODE(st.st_mode) & 0o077:
+        raise PermissionError("basic auth file %s has mode %o: it must be 600 (owner read/write only)"
+                              % (path, stat.S_IMODE(st.st_mode)))
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+    if not isinstance(d, dict) or not d.get("user") or not d.get("password"):
+        raise ValueError("basic auth file %s: expected a JSON object with user and password" % path)
+    return str(d["user"]), str(d["password"])
 
-    def __init__(self, endpoint: str, region: str, *, session=None, credentials=None, signer=None):
+
+# D-171: what the harness may change on an external domain: its own indexes (obench-*, and the G-15 indexes
+# otel-*-g15-*), the T0 cluster settings, bulk requests and PPL queries. Every other changing request is refused
+# before it is sent (index templates, snapshots, security, aliases, another team's index, a wildcard target).
+EXTERNAL_OWN_INDEX = re.compile(r"^(obench-[a-z0-9._-]+|otel-[a-z]+-g15-[0-9]+)$")
+EXTERNAL_PATHS = ("/_plugins/_ppl", "/_plugins/_ppl/_explain", "/_bulk")
+
+
+def external_allowed(method: str, path: str) -> bool:
+    if method.upper() in ("GET", "HEAD"):
+        return True
+    p = urlsplit(path).path.rstrip("/") or "/"
+    if p in EXTERNAL_PATHS:
+        return method.upper() == "POST"
+    if p == "/_cluster/settings":
+        return method.upper() == "PUT"
+    first, _, rest = p.lstrip("/").partition("/")
+    names = unquote(first).split(",")
+    if not names or not all(EXTERNAL_OWN_INDEX.match(n) for n in names):
+        return False
+    return rest in ("", "_bulk", "_refresh", "_flush", "_count", "_search", "_settings", "_forcemerge")
+
+
+class OsHttp:
+    """Pooled HTTPS session to one domain endpoint with per-request SigV4 signing (service `es`), or with HTTP Basic
+    authentication when `basic_auth_file` is given (D-171, an external domain: the credentials are read from that
+    mode-600 file, and only the harness's own indexes may be changed, external_allowed). The pool keeps the default 10
+    connections until `size_pool` grows it to a driver process's in-flight cap (obench.backends.pool)."""
+
+    def __init__(self, endpoint: str, region: str, *, session=None, credentials=None, signer=None,
+                 basic_auth_file: str | None = None):
         endpoint = endpoint.rstrip("/")
         self.endpoint = endpoint if endpoint.startswith("http") else "https://" + endpoint
         self.region = region
         self.s = session or pool.session()
         self._creds = credentials
         self._signer = signer  # test hook: callable(method, url, body, headers) -> headers
+        self.basic_auth_file = basic_auth_file
+        self._basic = None
+        if basic_auth_file:
+            u, pw = read_basic_auth(basic_auth_file)
+            self._basic = "Basic " + base64.b64encode(("%s:%s" % (u, pw)).encode()).decode()
+
+    def auth_opts(self) -> dict:
+        """What a worker process needs to build the same client: {} for SigV4, else the auth file path (never the
+        password)."""
+        return {"basic_auth_file": self.basic_auth_file} if self.basic_auth_file else {}
 
     def size_pool(self, inflight: int):
         return pool.ensure(self.s, inflight, 1)
 
     def _sign(self, method, url, body, headers):
+        if self._basic is not None:
+            return dict(headers, Authorization=self._basic)
         if self._signer is not None:
             return self._signer(method, url, body, headers)
         from botocore.auth import SigV4Auth
@@ -71,6 +128,9 @@ class OsHttp:
         return dict(req.headers.items())
 
     def _encode(self, method: str, path: str, body=None, *, headers=None, ndjson=False) -> tuple:
+        if self._basic is not None and not external_allowed(method, path):
+            raise PermissionError("external OpenSearch domain: refusing %s %s (only the harness's own indexes may "
+                                  "change, D-171)" % (method, urlsplit(path).path))
         url = self.endpoint + _encode_query(path)
         if body is None or isinstance(body, bytes):
             data = body
@@ -133,7 +193,16 @@ class OsHttp:
 
 
 def os_http(env: dict) -> OsHttp:
+    """The client of the run's domain. D-171: the authentication follows only `os.external` and `os.auth`: an external
+    domain with `auth: basic` uses HTTP Basic from `os.basic_auth_file`, and its endpoint comes from env alone; any
+    other env signs with SigV4 as before."""
     o = env["os"]
+    if o.get("external"):
+        if o.get("auth") != "basic" or not o.get("basic_auth_file"):
+            raise ValueError("os.external needs auth: basic and basic_auth_file")
+        if not o.get("endpoint"):
+            raise ValueError("os.external needs os.endpoint (an external domain is never described)")
+        return OsHttp(o["endpoint"], env["region"], basic_auth_file=o["basic_auth_file"])
     ep = o.get("endpoint")
     if not ep:
         import boto3
@@ -279,7 +348,7 @@ class PplBackend:
     def fresh_noop(self) -> Result:
         """TC-CAL-01: the no-op round trip on a new session, so the request opens its own connection (TCP + TLS)."""
         h = OsHttp(self.http.endpoint, self.http.region, session=pool.session(), credentials=self.http._creds,
-                   signer=self.http._signer)
+                   signer=self.http._signer, basic_auth_file=getattr(self.http, "basic_auth_file", None))
         try:
             st, c, t0, t1, err = h.send("GET", "/", timeout_s=10.0)
             return pool.tag(plain_result(st, c, err, t0, t1))

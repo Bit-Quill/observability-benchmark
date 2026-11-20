@@ -152,11 +152,16 @@ def g14(env: dict, out_dir: str) -> dict:
     if G14_SETTINGS[0] not in got:
         problems.append(f"{G14_SETTINGS[0]} not readable (http {code})")
     pinned = pinned_os_settings()
+    # D-171: on an external domain that refused the PUT at prepare time, the pinned setting's effective value is the
+    # result: recorded, not a problem (a change during the round still is one, below)
+    refused = bool(env["os"].get("external") and (env.get("os_cluster_settings") or {}).get("refused_on_external"))
+    not_applied = []
     for k, v in pinned.items():
         if k not in got:
             problems.append(f"{k} not readable (pinned {v})")
         elif str(got[k]["value"]) != str(v) or got[k]["from"] != "persistent":
-            problems.append(f"{k} = {got[k]['value']} ({got[k]['from']}), pinned {v} (persistent)")
+            (not_applied if refused else problems).append(
+                f"{k} = {got[k]['value']} ({got[k]['from']}), pinned {v} (persistent)")
     if base_p.exists():
         base = json.loads(base_p.read_text())
         for k, v in got.items():
@@ -167,7 +172,7 @@ def g14(env: dict, out_dir: str) -> dict:
         base_p.write_text(json.dumps(got, indent=1, sort_keys=True))
     return {"gate": "G-14", "pass": not problems, "status": "fail" if problems else "pass", "recorded": got,
             "detail": "; ".join(problems) or "recorded: " + ", ".join(f"{k}={v['value']}" for k, v in got.items()),
-            "pinned": pinned,
+            "pinned": pinned, **({"not_applied_external": not_applied} if not_applied else {}),
             "note": "record gate: the service defaults are used and recorded (customers cannot change them); the "
                     "pinned settings must hold their pinned value"}
 

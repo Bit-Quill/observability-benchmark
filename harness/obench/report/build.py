@@ -1112,6 +1112,7 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
         with open(p + ".tmp", "w", encoding="utf-8") as f:
             f.write(txt.replace(COMPARISONS_MARK, "", 1))
         os.replace(p + ".tmp", p)
+        _relabel_external(run_path, [out])
         return p
     reps = {s: read_json(os.path.join(out, "report.json"), {}) or {} for s, (out, _) in built.items()}
     from ..systems import NAME as SYS_NAME
@@ -1140,7 +1141,30 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
                                                          for t in systems)
             with open(sp, "w", encoding="utf-8") as f:
                 f.write(scrub_str(md, known))
+    _relabel_external(run_path, [out for out, _ in built.values()])
     return built["ch"][1][0]
+
+
+def _relabel_external(run_path: str, outs: list) -> None:
+    """D-171: a run on an external OpenSearch domain names it by its label in its report pages (report.extos); any
+    other run is left as written."""
+    from . import extos
+    env = extos.env_of(run_path)
+    lab = extos.label(env)
+    if not lab:
+        return
+    for out in outs:
+        for f in ("index.html", "summary.md"):
+            extos.relabel_file(os.path.join(out, f), lab)
+        p = os.path.join(out, "index.html")
+        if os.path.exists(p):
+            with open(p, encoding="utf-8") as fh:
+                txt = fh.read()
+            if "</header>" in txt and extos.DECLARED not in txt.split("</header>", 1)[0]:
+                txt = txt.replace("</header>", "</header>" + extos.note_html(env), 1)
+                with open(p + ".tmp", "w", encoding="utf-8") as fh:
+                    fh.write(txt)
+                os.replace(p + ".tmp", p)
 
 
 def _build_one(run_path: str, out: str, known_accounts, recorded_gates: bool, ch_sys: str) -> tuple:

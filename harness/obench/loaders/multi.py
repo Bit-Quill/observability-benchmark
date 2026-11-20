@@ -108,7 +108,7 @@ def _os_worker(env, jobs, conc, out, deadline, bulk_mb, prebuilt=None):
     nm = names(env)
     from .os_bulk import layout
     opts = {"progress": out, "deadline": deadline, "bulk_bytes": int(float(bulk_mb) * 1024 * 1024),
-            "layout": layout(env)}                  # D-164: the run's index layout
+            "layout": layout(env), **getattr(o, "auth_opts", dict)()}  # D-164: the run's index layout; D-171: an external domain's auth
     entries = load_prebuilt_manifest(env, prebuilt) if prebuilt else None
     work = []
     for j in jobs:

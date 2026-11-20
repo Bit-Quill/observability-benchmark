@@ -68,6 +68,7 @@ def audits(run_path) -> dict:
 
 
 MANAGED = "managed by the service"          # OS-OPT domain nodes only: no shell, no host audit
+EXTERNAL_DECLARED = "declared by the domain owner, not verified"     # D-171 (report.extos.DECLARED)
 SELF_MANAGED = "self-managed EC2"           # ClickHouse nodes and load clients: instances the stack launched
 
 
@@ -95,12 +96,15 @@ def hardware_rows(env, aud) -> list:
         rows.append(["OS-OPT data nodes", "%s x %s" % (o.get("count"), o.get("instance_type")), cpu,
                      "EBS gp3 %s GB, %s IOPS, %s MiB/s per node" % (e.get("gb"), e.get("iops"), e.get("throughput")),
                      "%s; replicas %s; engine mode %s; use case %s" % (osline, o.get("replicas"), o.get("engine_mode"),
-                                                                       o.get("use_case"))])
+                                                                       o.get("use_case"))
+                     if not o.get("external") else
+                     "external domain (D-171): %s; index replicas %s" % (EXTERNAL_DECLARED, o.get("replicas"))])
         ms = o.get("masters") or {}
         if ms:
             cpu, _ = _host_line(ms.get("instance_type"), [])
             rows.append(["OS-OPT dedicated masters", "%s x %s" % (ms.get("count"), ms.get("instance_type")), cpu, "-",
-                         "%s; cluster manager only, no data" % MANAGED])
+                         "%s; cluster manager only, no data" % (MANAGED if not o.get("external")
+                                                                else EXTERNAL_DECLARED)])
     if c:
         d = c.get("data") or {}
         cpu, osline = _host_line(c.get("instance_type"), by_type.get(c.get("instance_type")), SELF_MANAGED)
@@ -627,6 +631,9 @@ def _yn(v):
 
 
 def domain_rows(dom: dict) -> list:
+    if dom.get("external"):        # D-171: not described (not in this account); what its owner declared
+        return [["external OpenSearch domain", escape(str(dom.get("note") or EXTERNAL_DECLARED))]] + [
+            [escape(str(k).replace("_", " ")), escape(str(v))] for k, v in (dom.get("declared") or {}).items()]
     dn, m, e = dom.get("data_nodes") or {}, dom.get("masters") or {}, dom.get("ebs") or {}
     return [["domain ARN", "<code>%s</code>" % escape(str(dom.get("arn")))],
             ["engine / service software", "%s / <b>%s</b>" % (escape(str(dom.get("engine_version"))),
@@ -754,7 +761,14 @@ def collect(run_path) -> dict:
 def versions_rows(info) -> list:
     v, env = info["versions"], info["env"]
     o, c = env.get("os") or {}, env.get("ch") or {}
-    return [["OS-OPT", "Amazon OpenSearch Service, %s (version number %s), service software <b>%s</b>, %s engine"
+    if o.get("external"):
+        osrow = ["OS-OPT", "external OpenSearch domain (D-171), version number <b>%s</b>, build %s (GET /); pinned %s; "
+                 "service software and update state not readable (the domain is not in this account)" % (
+                     escape(str(v.get("os_version_number"))), escape(str(v.get("os_build_hash") or "n/a")[:12]),
+                     escape(str(o.get("version_pin")))) ]
+    else:
+        osrow = None
+    return [osrow or ["OS-OPT", "Amazon OpenSearch Service, %s (version number %s), service software <b>%s</b>, %s engine"
              % (escape(str(v.get("os_engine_version") or o.get("engine_version"))), escape(str(v.get("os_version_number"))),
                 escape(str(v.get("os_service_software") or (o.get("service_software") or {}).get("CurrentVersion"))),
                 escape(str(o.get("engine_mode") or "")))],

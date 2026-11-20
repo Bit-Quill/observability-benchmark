@@ -73,8 +73,11 @@ def capture(env: dict, indices: list, out_path: str | None = None, note: str | N
     from ..backends.ppl import os_http
     from ..env import env_accounts
     from ..redact import scrub
-    ds = boto3.client("opensearch", region_name=env["region"]).describe_domain(
-        DomainName=env["os"]["domain"])["DomainStatus"]
+    if env["os"].get("external"):
+        ds = {}                          # D-171: not in this account; the record says what was declared instead
+    else:
+        ds = boto3.client("opensearch", region_name=env["region"]).describe_domain(
+            DomainName=env["os"]["domain"])["DomainStatus"]
     h = os_http(env)
     names = ",".join(indices)
     _, cat = h.json("GET", "/_cat/indices/%s?format=json&bytes=b" % names)
@@ -82,6 +85,11 @@ def capture(env: dict, indices: list, out_path: str | None = None, note: str | N
     _, mp = h.json("GET", "/%s/_mapping" % names)
     rec = scrub(build(ds, cat if isinstance(cat, list) else [], st if isinstance(st, dict) else {},
                       mp if isinstance(mp, dict) else {}, indices), env_accounts(env))
+    if env["os"].get("external"):
+        rec["domain"] = {"external": True, "declared": dict(env["os"].get("declared") or {}),
+                         "data_nodes": {"instance_type": env["os"].get("instance_type"),
+                                        "count": env["os"].get("count")},
+                         "note": "declared by the domain owner, not verified (external domain, D-171)"}
     if note:
         rec["note"] = note
     if out_path:
