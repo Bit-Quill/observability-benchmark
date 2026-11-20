@@ -754,19 +754,19 @@ queries:
     source: T1-15
     intent: Newest rows that contain a common token, every field.
     window: 10h
-    selectivity: about a third of logs (frontend-proxy access lines carry GET)
+    selectivity: about a third of logs (the method=GET field of the frontend-proxy access lines)
     params: [window]
     translation: provisional
     risk: every field of the logs layout is returned, including every attribute field the templates created
     ppl: |
-      source=${os_logs} | where match(body, 'GET') and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | sort - `@timestamp` | head 100
+      source=${os_logs} | where match_phrase(body, 'method=GET') and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | sort - `@timestamp` | head 100
     clickhouse_sql: |
       SELECT ${l_all}
       FROM otel_logs
-      WHERE hasToken(lower(Body), 'get') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+      WHERE hasPhrase(lower(Body), 'method=get') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
       ORDER BY Timestamp DESC LIMIT 100
-    equivalence: {rule: sorted_prefix, key: '@timestamp', n: 100, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.pod.name, body], note: 'match on one analysed token and hasToken on lower(Body) (text index, D-88) select the same rows on the generated bodies; rows compared on the scalar fields in `columns`'}
-    source_notes: ['Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window.']
+    equivalence: {rule: sorted_prefix, key: '@timestamp', n: 100, columns: ['@timestamp', traceId, spanId, severity.text, severity.number, resource.attributes.service.name, resource.attributes.k8s.pod.name, body], note: 'match_phrase on the two analysed tokens method, get and hasPhrase on lower(Body) (text index as a hint, each row checked, D-88) select the same rows: on the generated bodies the pair occurs only as the method=GET field of access lines, which both tokenizers split at = into the same two adjacent tokens (measured on tier XS: equal row counts in every hour of the 7 days). The single-token pair it replaces, match(body, ''GET'') and hasToken(lower(Body), ''get''), did not: splitByNonAlpha also splits at _ and ., so ClickHouse matched identifiers such as get_details_callable and waiter.get in Python tracebacks, which the OpenSearch standard analyzer keeps as one token. Rows compared on the scalar fields in `columns`'}
+    source_notes: ['Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window; the single token GET became the phrase method=GET, so both engines select the same rows (the ClickHouse tokenizer splits identifiers that the OpenSearch analyzer keeps whole).']
 
   - id: Q28
     title: Newest 100 logs matching a phrase, last 24 hours

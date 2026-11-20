@@ -2161,12 +2161,12 @@ WHERE Timestamp >= '2026-01-07 23:00:00' AND Timestamp < '2026-01-08 00:00:00' A
 | What it measures | Newest rows that contain a common token, every field. |
 | Level | level 6: Text search (match, match_phrase, LIKE, regex) |
 | Use cases | Search / investigation |
-| Source | T1-15; Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window. |
+| Source | T1-15; Changed: mapped to the benchmark schema; the fixed 9h50m window became a rotated 10-hour window; the single token GET became the phrase method=GET, so both engines select the same rows (the ClickHouse tokenizer splits identifiers that the OpenSearch analyzer keeps whole). |
 | File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
 | Window | 10h (offsets 0h, 10h, 20h, 30h, 40h, 50h, 60h, 70h, 80h, 90h, 100h, 110h) |
-| Selectivity | about a third of logs (frontend-proxy access lines carry GET) |
+| Selectivity | about a third of logs (the method=GET field of the frontend-proxy access lines) |
 | Parameters | `window` |
-| Answer rule | `` {"rule": "sorted_prefix", "key": "@timestamp", "n": 100, "columns": ["@timestamp", "traceId", "spanId", "severity.text", "severity.number", "resource.attributes.service.name", "resource.attributes.k8s.pod.name", "body"], "note": "match on one analysed token and hasToken on lower(Body) (text index, D-88) select the same rows on the generated bodies; rows compared on the scalar fields in `columns`"} `` |
+| Answer rule | `` {"rule": "sorted_prefix", "key": "@timestamp", "n": 100, "columns": ["@timestamp", "traceId", "spanId", "severity.text", "severity.number", "resource.attributes.service.name", "resource.attributes.k8s.pod.name", "body"], "note": "match_phrase on the two analysed tokens method, get and hasPhrase on lower(Body) (text index as a hint, each row checked, D-88) select the same rows: on the generated bodies the pair occurs only as the method=GET field of access lines, which both tokenizers split at = into the same two adjacent tokens (measured on tier XS: equal row counts in every hour of the 7 days). The single-token pair it replaces, match(body, 'GET') and hasToken(lower(Body), 'get'), did not: splitByNonAlpha also splits at _ and ., so ClickHouse matched identifiers such as get_details_callable and waiter.get in Python tracebacks, which the OpenSearch standard analyzer keeps as one token. Rows compared on the scalar fields in `columns`"} `` |
 | Translation | provisional |
 | T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
 | T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
@@ -2184,7 +2184,7 @@ Limits that apply:
 PPL:
 
 ```
-source=${os_logs} | where match(body, 'GET') and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | sort - `@timestamp` | head 100
+source=${os_logs} | where match_phrase(body, 'method=GET') and `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | sort - `@timestamp` | head 100
 ```
 
 ClickHouse SQL:
@@ -2192,7 +2192,7 @@ ClickHouse SQL:
 ```sql
 SELECT ${l_all}
 FROM otel_logs
-WHERE hasToken(lower(Body), 'get') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
+WHERE hasPhrase(lower(Body), 'method=get') AND Timestamp >= '${t0}' AND Timestamp < '${t1}'
 ORDER BY Timestamp DESC LIMIT 100
 ```
 
@@ -2203,7 +2203,7 @@ Macros of the file used here: `${l_all}` = `` Timestamp AS `@timestamp`, TraceId
 PPL sent to OS-OPT:
 
 ```
-source=obench-logs-r1 | where match(body, 'GET') and `@timestamp` >= '2026-01-07 14:00:00' and `@timestamp` < '2026-01-08 00:00:00' | sort - `@timestamp` | head 100
+source=obench-logs-r1 | where match_phrase(body, 'method=GET') and `@timestamp` >= '2026-01-07 14:00:00' and `@timestamp` < '2026-01-08 00:00:00' | sort - `@timestamp` | head 100
 ```
 
 ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
@@ -2211,7 +2211,7 @@ ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the 
 ```sql
 SELECT Timestamp AS `@timestamp`, TraceId AS traceId, SpanId AS spanId, TraceFlags AS flags, SeverityText AS `severity.text`, SeverityNumber AS `severity.number`, ServiceName AS `resource.attributes.service.name`, `__hdx_materialized_k8s.namespace.name` AS `resource.attributes.k8s.namespace.name`, `__hdx_materialized_k8s.pod.name` AS `resource.attributes.k8s.pod.name`, ResourceAttributes['cloud.region'] AS `resource.attributes.cloud.region`, Body AS body, ScopeName AS `instrumentationScope.name`, ScopeVersion AS `instrumentationScope.version`, ResourceAttributes, LogAttributes
 FROM otel_logs
-WHERE hasToken(lower(Body), 'get') AND Timestamp >= '2026-01-07 14:00:00' AND Timestamp < '2026-01-08 00:00:00'
+WHERE hasPhrase(lower(Body), 'method=get') AND Timestamp >= '2026-01-07 14:00:00' AND Timestamp < '2026-01-08 00:00:00'
 ORDER BY Timestamp DESC LIMIT 100
 ```
 
