@@ -151,6 +151,8 @@ class Engine:
         js = self.state["jobs"][jid]
         if js["phase"] != phase:
             js["history"].append({"t": iso(), "from": js["phase"], "to": phase, "note": note})
+            if str(js.get("note") or "").startswith("waiting for "):
+                js["note"] = ""             # D-172: what the job waited for in its old phase is not its state any more
             js["phase"] = phase
             js["phase_since"] = iso()
             self.log("job %s -> %s %s" % (jid, phase, note))
