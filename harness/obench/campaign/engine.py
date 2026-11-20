@@ -2085,7 +2085,7 @@ if [ -n "$B" ]; then
   rsync -a --delete --exclude __pycache__ -e "ssh $O" ~/obench/ ubuntu@$B:obench/ || fail push-code
   rsync -a -e "ssh $O" ~/run/ ubuntu@$B:run/ || fail push-env
   ssh $O ubuntu@$B "sudo mkdir -p /opt/obench/data && sudo chown ubuntu:ubuntu /opt/obench/data" || fail mkdir-b
-  rsync -a -e "ssh $O" /opt/obench/data/ ubuntu@$B:/opt/obench/data/ || fail push-data
+  rsync -a --delete -e "ssh $O" /opt/obench/data/ ubuntu@$B:/opt/obench/data/ || fail push-data
   HB=$(ssh $O ubuntu@$B "python3 /home/ubuntu/obench/tools/treehash.py /home/ubuntu/obench" | cut -d' ' -f1)
   [ "$HB" = "{hash}" ] || fail "tree hash cli-b $HB != {hash}"
   for TP in {pins}; do
