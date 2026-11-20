@@ -53,10 +53,10 @@ def _ssh_opts(env: dict) -> list:
             "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=8"]
 
 
-def _rsync(env: dict, src: str, dst: str, timeout: int = 900) -> None:
+def _rsync(env: dict, src: str, dst: str, timeout: int = 900, delete: bool = False) -> None:
     e = "ssh " + " ".join(_ssh_opts(env))
-    p = subprocess.run(["rsync", "-a", "--exclude", "*.tmp", "-e", e, src, dst], capture_output=True, text=True,
-                       timeout=timeout)
+    p = subprocess.run(["rsync", "-a", *(["--delete"] if delete else []), "--exclude", "*.tmp", "-e", e, src, dst],
+                       capture_output=True, text=True, timeout=timeout)
     if p.returncode != 0:
         raise RuntimeError("rsync %s -> %s: rc=%d %s" % (src, dst, p.returncode, p.stderr[-800:]))
 

@@ -16,6 +16,12 @@ fake` (section 8).
 | Client B, ClickHouse hosts, OS-OPT domain | the other client (same paths), the 3 ClickHouse nodes, the managed domain | from client A (the intra-run key `/opt/obench/keys/intra`); the domain only by signed HTTPS from the clients |
 | Data bucket (one per account) | `datasets/v3/<tier>/<seed>/` copied by `up`, run archives `runs/<stack-run>/conductor/<conductor-run>/`, the central campaign mirror `runs/<campaign-id>/<stack-run>/` (home account) | `aws s3 ls --profile P s3://<data bucket>/runs/` |
 
+The engine's preparation of a stack runs `obench.prepare` on client A: it fetches each dataset into
+`/opt/obench/data/<tier>/` (every file SHA-256 checked against its manifest, every file the manifest does not list
+removed), downloads the dataset's `pools.json` from the dataset's own prefix over any local copy and fails when its
+`_meta` tier, seed or row counts differ from the manifest's, and then copies `/opt/obench/data/` to client B with
+`rsync --delete` (D-165).
+
 A stack is one deployed test environment (`obench deploy`, [architecture.md](architecture.md) section 3); its id is
 the stack run id. A conductor run (`obench run`) is one execution of a plan on a stack; the campaign engine names
 it `<stack-run>-<job>-a<attempt>`, and a post-plan of that run `<run>-tp`, `<run>-tp2`, ... .
