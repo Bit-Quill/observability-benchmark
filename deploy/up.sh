@@ -5,7 +5,7 @@
 #       --dataset-root s3://BUCKET/ [--allow-cidr Y/32 ...] [--controls true|false] [--no-start] [--app APP.tgz] \
 #       [--state DIR] [--ttl ISO] [--keep-free-vcpu N] [--subnet ID] [--az-id usw2-az2] [--region us-west-2] \
 #       [--controller-type c7g.large] [--owner NAME] [--mc hub|own]
-# --spec defaults to campaigns/smoke-v1.yaml; --ttl to now + 2 days (the TTL tag of what up creates); --controls
+# --spec defaults to campaigns/smoke-v1.yaml; --ttl to now + 60 days (the TTL tag of what up creates); --controls
 # defaults to false (read-only dashboard; true writes the engine's commands_s3); --app skips the temporary build host.
 # --mc hub (default) feeds the account's Mission Control hub obench-mc-hub (deploy/mc-hub.sh attach; created when
 # missing): one dashboard for every run, past and current; --mc own deploys a dashboard stack for this deployment only.
