@@ -341,17 +341,22 @@ appears in the `uri` of the generated access lines (`?session_id=...`) on both s
 | `traceId` | `keyword` | `TraceId` | `String` |  |
 | `resource.droppedAttributesCount` | `integer` | (none) |  | not loaded: no dropped-attribute counts |
 | `resource.schemaUrl` | `keyword` | `ResourceSchemaUrl` | `LowCardinality(String)` |  |
+| `resource.attributes.host.cpu.cache.l2.size` | `long` | `ResourceAttributes['host.cpu.cache.l2.size']` | `Map(LowCardinality(String), String)` |  |
 | `resource.attributes.process.args_count` | `long` | `ResourceAttributes['process.args_count']` | `Map(LowCardinality(String), String)` |  |
 | `resource.attributes.process.pid` | `long` | `ResourceAttributes['process.pid']` | `Map(LowCardinality(String), String)` |  |
+| `attributes.NumCPU` | `long` | `LogAttributes['NumCPU']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.cents` | `long` | `LogAttributes['cents']` | `Map(LowCardinality(String), String)` |  |
+| `attributes.check_interval` | `long` | `LogAttributes['check_interval']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.code.line.number` | `long` | `LogAttributes['code.line.number']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.code.lineno` | `long` | `LogAttributes['code.lineno']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.context.total` | `double` | `LogAttributes['context.total']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.data points` | `long` | `LogAttributes['data points']` | `Map(LowCardinality(String), String)` |  |
+| `attributes.demo.order.amount` | `double` | `LogAttributes['demo.order.amount']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.demo.order.items.count` | `long` | `LogAttributes['demo.order.items.count']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.demo.shipping.amount` | `double` | `LogAttributes['demo.shipping.amount']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.dollars` | `long` | `LogAttributes['dollars']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.http.response.status_code` | `long` | `LogAttributes['http.response.status_code']` | `Map(LowCardinality(String), String)` |  |
+| `attributes.limit_mib` | `long` | `LogAttributes['limit_mib']` | `Map(LowCardinality(String), String)` |  |
+| `attributes.limit_percentage` | `long` | `LogAttributes['limit_percentage']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.log records` | `long` | `LogAttributes['log records']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.metrics` | `long` | `LogAttributes['metrics']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.otelTraceSampled` | `boolean` | `LogAttributes['otelTraceSampled']` | `Map(LowCardinality(String), String)` |  |
@@ -361,8 +366,16 @@ appears in the `uri` of the generated access lines (`?session_id=...`) on both s
 | `attributes.resource metrics` | `long` | `LogAttributes['resource metrics']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.resource spans` | `long` | `LogAttributes['resource spans']` | `Map(LowCardinality(String), String)` |  |
 | `attributes.spans` | `long` | `LogAttributes['spans']` | `Map(LowCardinality(String), String)` |  |
-| `attributes.thread.id` | `long` | `LogAttributes['thread.id']` | `Map(LowCardinality(String), String)` |  |
+| `attributes.spike_limit_mib` | `long` | `LogAttributes['spike_limit_mib']` | `Map(LowCardinality(String), String)` |  |
+| `attributes.spike_limit_percentage` | `long` | `LogAttributes['spike_limit_percentage']` | `Map(LowCardinality(String), String)` |  |
+| `attributes.total_memory_mib` | `long` | `LogAttributes['total_memory_mib']` | `Map(LowCardinality(String), String)` |  |
+| `resource.attributes.*` | `long (dynamic template resource_attributes_long)` | `ResourceAttributes['*']` | `Map(LowCardinality(String), String)` | one long field per key the data sends |
+| `resource.attributes.*` | `double (dynamic template resource_attributes_double)` | `ResourceAttributes['*']` | `Map(LowCardinality(String), String)` | one double field per key the data sends |
+| `resource.attributes.*` | `boolean (dynamic template resource_attributes_boolean)` | `ResourceAttributes['*']` | `Map(LowCardinality(String), String)` | one boolean field per key the data sends |
 | `resource.attributes.*` | `keyword (dynamic template resource_attributes)` | `ResourceAttributes['*']` | `Map(LowCardinality(String), String)` | one keyword field per key the data sends |
+| `attributes.*` | `long (dynamic template log_attributes_long)` | `LogAttributes['*']` | `Map(LowCardinality(String), String)` | one long field per key the data sends |
+| `attributes.*` | `double (dynamic template log_attributes_double)` | `LogAttributes['*']` | `Map(LowCardinality(String), String)` | one double field per key the data sends |
+| `attributes.*` | `boolean (dynamic template log_attributes_boolean)` | `LogAttributes['*']` | `Map(LowCardinality(String), String)` | one boolean field per key the data sends |
 | `attributes.*` | `keyword (dynamic template log_attributes)` | `LogAttributes['*']` | `Map(LowCardinality(String), String)` | one keyword field per key the data sends |
 | (none) |  | `ScopeAttributes` | `Map(LowCardinality(String), String)` | the data has none |
 | (none) |  | `EventName` | `String` | the data has none |
@@ -399,10 +412,62 @@ appears in the `uri` of the generated access lines (`?session_id=...`) on both s
 | `status_message` | `keyword` | `StatusMessage` | `String` |  |
 | `scope_name` | `keyword` | `ScopeName` | `String` |  |
 | `scope_version` | `keyword` | `ScopeVersion` | `String` |  |
+| `resource_attributes.host.cpu.cache.l2.size` | `long` | `ResourceAttributes['host.cpu.cache.l2.size']` | `Map(LowCardinality(String), String)` |  |
+| `resource_attributes.process.args_count` | `long` | `ResourceAttributes['process.args_count']` | `Map(LowCardinality(String), String)` |  |
+| `resource_attributes.process.pid` | `long` | `ResourceAttributes['process.pid']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.code.line.number` | `long` | `SpanAttributes['code.line.number']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.db.npgsql.connection_id` | `long` | `SpanAttributes['db.npgsql.connection_id']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.db.redis.database_index` | `long` | `SpanAttributes['db.redis.database_index']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.ad.context_keys.count` | `long` | `SpanAttributes['demo.ad.context_keys.count']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.ad.count` | `long` | `SpanAttributes['demo.ad.count']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.cart.items.count` | `long` | `SpanAttributes['demo.cart.items.count']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.feature_flag.recommendation_cache` | `boolean` | `SpanAttributes['demo.feature_flag.recommendation_cache']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.order.amount` | `double` | `SpanAttributes['demo.order.amount']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.order.items.count` | `long` | `SpanAttributes['demo.order.items.count']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.payment.card_valid` | `boolean` | `SpanAttributes['demo.payment.card_valid']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.payment.charged` | `boolean` | `SpanAttributes['demo.payment.charged']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.product.count` | `long` | `SpanAttributes['demo.product.count']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.product.filtered.count` | `long` | `SpanAttributes['demo.product.filtered.count']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.product.quantity` | `long` | `SpanAttributes['demo.product.quantity']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.product.recommended.count` | `long` | `SpanAttributes['demo.product.recommended.count']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.shipping.amount` | `double` | `SpanAttributes['demo.shipping.amount']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.shipping.quote.cost.total` | `double` | `SpanAttributes['demo.shipping.quote.cost.total']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.demo.shipping.quote.items_count` | `long` | `SpanAttributes['demo.shipping.quote.items_count']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.feature_flag.count` | `long` | `SpanAttributes['feature_flag.count']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.http.request_content_length` | `long` | `SpanAttributes['http.request_content_length']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.http.response.status_code` | `long` | `SpanAttributes['http.response.status_code']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.http.response_content_length` | `long` | `SpanAttributes['http.response_content_length']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.http.response_content_length_uncompressed` | `long` | `SpanAttributes['http.response_content_length_uncompressed']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.kafka.record.queue_time_ms` | `long` | `SpanAttributes['kafka.record.queue_time_ms']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.messaging.batch.message_count` | `long` | `SpanAttributes['messaging.batch.message_count']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.messaging.kafka.destination.partition` | `long` | `SpanAttributes['messaging.kafka.destination.partition']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.messaging.kafka.message.offset` | `long` | `SpanAttributes['messaging.kafka.message.offset']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.messaging.kafka.producer.duration_ms` | `long` | `SpanAttributes['messaging.kafka.producer.duration_ms']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.messaging.kafka.producer.success` | `boolean` | `SpanAttributes['messaging.kafka.producer.success']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.messaging.message.body.size` | `long` | `SpanAttributes['messaging.message.body.size']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.net.host.port` | `long` | `SpanAttributes['net.host.port']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.net.sock.peer.port` | `long` | `SpanAttributes['net.sock.peer.port']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.network.local.port` | `long` | `SpanAttributes['network.local.port']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.network.peer.port` | `long` | `SpanAttributes['network.peer.port']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.next.rsc` | `boolean` | `SpanAttributes['next.rsc']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.rpc.grpc.status_code` | `long` | `SpanAttributes['rpc.grpc.status_code']` | `Map(LowCardinality(String), String)` |  |
+| `span_attributes.thread.id` | `long` | `SpanAttributes['thread.id']` | `Map(LowCardinality(String), String)` |  |
 | `events.time` | `date_nanos` | `Events.Timestamp` | `Array(DateTime64(9))` |  |
 | `events.name` | `keyword` | `Events.Name` | `Array(LowCardinality(String))` |  |
+| `events.attributes.demo.shipping.quote.cost.total` | `double` | `Events.Attributes['demo.shipping.quote.cost.total']` | `Array(Map(LowCardinality(String), String))` |  |
+| `events.attributes.message.id` | `long` | `Events.Attributes['message.id']` | `Array(Map(LowCardinality(String), String))` |  |
+| `events.attributes.message.uncompressed_size` | `long` | `Events.Attributes['message.uncompressed_size']` | `Array(Map(LowCardinality(String), String))` |  |
+| `resource_attributes.*` | `long (dynamic template resource_attributes_long)` | `ResourceAttributes['*']` | `Map(LowCardinality(String), String)` | one long field per key the data sends |
+| `resource_attributes.*` | `double (dynamic template resource_attributes_double)` | `ResourceAttributes['*']` | `Map(LowCardinality(String), String)` | one double field per key the data sends |
+| `resource_attributes.*` | `boolean (dynamic template resource_attributes_boolean)` | `ResourceAttributes['*']` | `Map(LowCardinality(String), String)` | one boolean field per key the data sends |
 | `resource_attributes.*` | `keyword (dynamic template resource_attributes)` | `ResourceAttributes['*']` | `Map(LowCardinality(String), String)` | one keyword field per key the data sends |
+| `span_attributes.*` | `long (dynamic template span_attributes_long)` | `SpanAttributes['*']` | `Map(LowCardinality(String), String)` | one long field per key the data sends |
+| `span_attributes.*` | `double (dynamic template span_attributes_double)` | `SpanAttributes['*']` | `Map(LowCardinality(String), String)` | one double field per key the data sends |
+| `span_attributes.*` | `boolean (dynamic template span_attributes_boolean)` | `SpanAttributes['*']` | `Map(LowCardinality(String), String)` | one boolean field per key the data sends |
 | `span_attributes.*` | `keyword (dynamic template span_attributes)` | `SpanAttributes['*']` | `Map(LowCardinality(String), String)` | one keyword field per key the data sends |
+| `events.attributes.*` | `long (dynamic template event_attributes_long)` | `Events.Attributes['*']` | `Array(Map(LowCardinality(String), String))` | one long field per key the data sends |
+| `events.attributes.*` | `double (dynamic template event_attributes_double)` | `Events.Attributes['*']` | `Array(Map(LowCardinality(String), String))` | one double field per key the data sends |
+| `events.attributes.*` | `boolean (dynamic template event_attributes_boolean)` | `Events.Attributes['*']` | `Array(Map(LowCardinality(String), String))` | one boolean field per key the data sends |
 | `events.attributes.*` | `keyword (dynamic template event_attributes)` | `Events.Attributes['*']` | `Array(Map(LowCardinality(String), String))` | one keyword field per key the data sends |
 | `end_timestamp` | `(not stored)` | (none) |  | left out (D-159): both systems store the start and the duration; the end time is timestamp + duration_ns and no query reads it |
 | (none) |  | `Links.TraceId` | `Array(String)` | the data has none |
