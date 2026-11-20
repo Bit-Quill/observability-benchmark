@@ -1,4 +1,4 @@
-# `deploy/up.sh`, `account-add.sh`, `down.sh` and the Mission Control scripts: every option
+# `deploy/up.sh`, `account-add.sh`, `down.sh`, `start.sh` and the Mission Control scripts: every option
 
 Source of truth: the argument parser in `deploy/oneclick.py` (`main`) and the header comment of each script
 (`--help` prints it). All three of `up`, `account-add` and `down` are idempotent.
@@ -47,6 +47,18 @@ proven from it; on failure `down` stops and keeps the controller), or the `--mc 
 never deleted, `[3/5]` the controller,
 `[4/5]` the base stack and the data bucket (emptied first), `[5/5]` verify empty. Success is `DOWN=ok verified empty`,
 with the report in `<state>/verify-empty.json` (`verify-empty-<key>.json` per added account).
+
+## `deploy/start.sh` (D-168)
+
+```bash
+./deploy/start.sh --profile <profile> --campaign-id <campaign-id> [--state <dir>] [--stacks <run-id>,<run-id>]
+```
+
+Starts a stopped deployment: `[1/3]` the controller (found by its Name tag `obench-<campaign-id>-ctl`; started only
+when stopped), waited for until it runs with both status checks ok on its Elastic IP, `[2/3]` SSH, `[3/3]` `obench env
+start` on the controller for each `--stacks` run id only (the stack's hosts started, the new public addresses in
+env.json and its S3 copy, the stack's known_hosts refreshed). Success is `START=ok`. Rerunning continues from what
+runs. The controller's enabled engine units start with it: stop them first when their jobs must not run.
 
 ## `deploy/mc-hub.sh` (the hub, D-109)
 

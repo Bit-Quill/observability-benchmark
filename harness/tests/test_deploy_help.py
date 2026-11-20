@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPTS = ["up.sh", "down.sh", "account-add.sh", "mc-up.sh", "mc-allow.sh", "mc.sh", "mc-hub.sh"]
+SCRIPTS = ["up.sh", "down.sh", "start.sh", "account-add.sh", "mc-up.sh", "mc-allow.sh", "mc.sh", "mc-hub.sh"]
 
 
 @pytest.mark.parametrize("name", SCRIPTS)
