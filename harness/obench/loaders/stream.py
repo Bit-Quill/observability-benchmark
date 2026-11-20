@@ -15,7 +15,9 @@ the rows the senders wrote). A freshness marker is one row written in its own re
 marker range; the poller finds it by `traceId` / `TraceId` (plan query FRS-MARKER), which every schema indexes. The
 scored literal pools never hold a stream tag.
 
-OS-OPT writes `_bulk` NDJSON of the target documents (loaders.osdocs); a ClickHouse schema (`ch` or `cs`) writes
+OS-OPT writes `_bulk` NDJSON of the target documents of the run's index layout (loaders.osdocs, D-164; a run that
+names no layout fails at start); a batch with an attribute value the layout cannot take is not sent, its values are
+counted in `unmapped` and the stream fails, as a bulk load does (D-142). A ClickHouse schema (`ch` or `cs`) writes
 the canonical rows as `INSERT ... SELECT <placement> FROM input(...) FORMAT JSONEachRow` (loaders.ch_insert) with
 `async_insert=0`, and with the bulk loader's settings (`distributed_foreground_insert=1`) when env
 `stream_load_settings` is set: the writes of TC-CON-05 and its hold use the TC-ING-01 request forms (workloads
@@ -42,6 +44,7 @@ import json
 import os
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
 BATCH_BASE = 0
@@ -92,6 +95,10 @@ class _StopFlag:
 
 class StreamStalled(RuntimeError):
     """A stream sender stalled again after its restart: the level cannot keep its ingest rate."""
+
+
+class UnmappedValues(ValueError):
+    """A batch holds attribute values the run's index layout cannot take as they are (D-142, D-164): not sent."""
 
 
 def bulk_deadline(env: dict) -> float:
@@ -225,6 +232,14 @@ class Stream:
         self._parent_pid = None         # a sender process: the pid of the process that started it
         self._fail = None
 
+    def layout(self) -> str:
+        """The run's index layout for the OS-OPT documents (D-164, osmapping.run_layout): raises when the env names
+        none, so a stream never writes documents of a layout the index does not have."""
+        if getattr(self, "_layout", None) is None:
+            from ..osmapping import run_layout
+            self._layout = run_layout(self.env)
+        return self._layout
+
     # ---- row source
     def _rows(self):
         """Canonical record batches of the source files, cycled."""
@@ -266,8 +281,18 @@ class Stream:
                 tl.http = os_http(self.env)
             idx = nm["os_logs"]
             act = json.dumps({"index": {"_index": idx}})
-            body = "".join(act + "\n" + json.dumps(d, separators=(",", ":")) + "\n" for d in docs(docs_, "logs")
-                           ).encode()
+            unm = Counter()
+            lines = [json.dumps(d, separators=(",", ":")) for d in docs(docs_, "logs", unm, self.layout())]
+            if unm:
+                # D-142: a document without a value loads other data than the source rows; the batch is not sent
+                # and the stream fails (stop() reports the counts), as a bulk load does (loaders.os_bulk)
+                with self._lock:
+                    tot = self.stats.setdefault("unmapped", {})
+                    for k, v in unm.items():
+                        tot[k] = tot.get(k, 0) + v
+                    self.stats["error"] = "unmapped attribute values: %s" % json.dumps(dict(sorted(tot.items())))[:600]
+                raise UnmappedValues("unmapped attribute values: %s" % json.dumps(dict(sorted(unm.items())))[:300])
+            body = "".join(act + "\n" + ln + "\n" for ln in lines).encode()
             t0 = time.monotonic()
             code, j = tl.http.json("POST", "/_bulk", body, ndjson=True, timeout_s=60)
             ok = code == 200 and not j.get("errors")
@@ -442,6 +467,8 @@ class Stream:
     def start(self, target: str, rows_per_s: float, out_dir: str) -> None:
         if target != "logs":
             raise ValueError("streams write the logs target only")
+        if self.system == "os":
+            self.layout()               # D-164: a run without an index layout fails here, before any sender starts
         self.target, self.rows_per_s, self.out_dir = target, rows_per_s, out_dir
         self.t0 = time.time()
         self._procs = []
@@ -461,6 +488,8 @@ class Stream:
             self._prog_arr = ctx.Array("d", PROG_W * n, lock=False)
             self._slim = {k: v for k, v in self.env.items() if not k.startswith("_")}
             self._slim["stream_trace_tag"] = self.tag     # every sender writes under the same tag
+            if self.system == "os":
+                self._slim["os_attr_layout"] = self.layout()   # every sender writes documents of the run's layout
             self._base_id = self._next_id
             self._rate_each = rows_per_s / n
             self._stalls, self._down = [], []
@@ -706,6 +735,9 @@ class Stream:
                 for k in ("batches", "rows", "errors", "rejected", "late_batches", "deadline_errors",
                           "late_answers"):
                     self.stats[k] = self.stats.get(k, 0) + int(child.get(k) or 0)
+                for k, v in (child.get("unmapped") or {}).items():
+                    tot = self.stats.setdefault("unmapped", {})
+                    tot[k] = tot.get(k, 0) + int(v)
                 for k in ("batch_ms", "log", "took_ms", "slot_wait_ms", "build_ms"):
                     self.stats[k] += [tuple(x) for x in child.get(k) or []] if k == "log" else child.get(k) or []
                 self.stats["cpu_s"] = round(self.stats.get("cpu_s", 0.0) + float(child.get("cpu_s") or 0), 2)

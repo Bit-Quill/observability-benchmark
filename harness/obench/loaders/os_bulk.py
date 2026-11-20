@@ -32,10 +32,22 @@ SCHEMA_DIR = REPO / "schemas" / "opensearch"
 CLUSTER_SETTINGS = SCHEMA_DIR / "cluster-settings.json"
 
 
-def index_body(env: dict, target: str) -> dict:
-    """The index body as written in the schema file (shards, replicas and every setting included); T1 tuning
-    settings (env `tuning`, empty in T0) are added on top."""
-    body = json.loads((SCHEMA_DIR / TARGETS[target][2]).read_text())
+def layout(env: dict, manifest: dict | None = None) -> str:
+    """The index layout a load uses (D-164, obench.osmapping): the dataset manifest's when given, which must agree
+    with the run's (env); else the run's, and a run that names none raises (osmapping.run_layout)."""
+    if manifest is None:
+        return osmapping.run_layout(env)
+    run = osmapping.env_layout(env)
+    ds = osmapping.layout_of(manifest)
+    if run and run != ds:
+        raise RuntimeError("the dataset needs the %s index layout, the run's indexes have the %s layout" % (ds, run))
+    return ds
+
+
+def index_body(env: dict, target: str, layout_: str | None = None) -> dict:
+    """The index body as written in the schema file of the layout (shards, replicas and every setting included);
+    T1 tuning settings (env `tuning`, empty in T0) are added on top."""
+    body = osmapping.body(TARGETS[target][1], layout_ or layout(env))
     body.setdefault("settings", {})
     from ..tuning import os_create_settings
     body["settings"].update(os_create_settings(env, target))     # T1 only: env `tuning` (empty in T0)
@@ -171,6 +183,9 @@ def _bulk_file(job):
         if prog:
             prog.close()
         return st
+    lay = opts.get("layout")
+    if not lay:
+        raise RuntimeError("%s: the load names no index layout (opts layout, D-164)" % path)
     pf = pq.ParquetFile(path)
     from collections import Counter
     unmapped = Counter()
@@ -178,8 +193,9 @@ def _bulk_file(job):
         if deadline and time.time() >= deadline:
             st["partial"] = True
             break
-        for doc in docs(batch, shape, unmapped):
-            line = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
+        for doc in docs(batch, shape, unmapped, lay):
+            # allow_nan=False: no NaN or Infinity in a body (D-164; the documents never hold one)
+            line = json.dumps(doc, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode() + b"\n"
             if buf and nbytes + len(line) + len(action) > limit:
                 flush()
                 if deadline and time.time() >= deadline:
@@ -262,7 +278,7 @@ def mapping_check(env: dict, indices: dict, http=None) -> dict:
             problems.append("%s: mapping not readable (HTTP %s)" % (idx, code))
             out[idx] = {"http": code}
             continue
-        r = osmapping.check(osmapping.body(target), live, int(lim) if lim else None)
+        r = osmapping.check(osmapping.body(target, layout(env)), live, int(lim) if lim else None)
         r["limit_source"] = "index settings" if lim else "default (not readable: HTTP %s)" % sc
         out[idx] = dict(r, target=target)
         problems += ["%s: %s" % (idx, x) for x in r["problems"][:20]]
@@ -270,15 +286,22 @@ def mapping_check(env: dict, indices: dict, http=None) -> dict:
             "detail": "; ".join(problems)[:2000], "indices": out}
 
 
-def preload_check(ds: dict, targets: list) -> dict:
-    """The pre-load check (obench.loaders.layoutcheck) for the targets about to load. Raises RuntimeError on an
-    attribute key the index layout cannot hold."""
+def preload_check(ds: dict, targets: list, env: dict | None = None) -> dict:
+    """The pre-load check for the targets about to load: the dataset's attribute types against the bodies of its
+    layout (D-164, obench.osmapping.types_check), then obench.loaders.layoutcheck. Raises RuntimeError on a type
+    mismatch or an attribute key the index layout cannot hold."""
     from . import layoutcheck
-    res = layoutcheck.check(ds, sorted(set(targets)))
+    lay = layout(env or {}, ds.get("manifest"))
+    sigs = sorted(set(targets))
+    tbad = [x for s in sigs for x in osmapping.types_check(ds.get("manifest"), s, lay)]
+    if tbad:
+        raise RuntimeError("pre-load check: the dataset's attribute_types differ from the %s index bodies: %s"
+                           % (lay, "; ".join(tbad)[:800]))
+    res = layoutcheck.check(ds, sigs, {s: osmapping.body(s, lay) for s in sigs})
     bad = layoutcheck.failures(res)
     if bad:
         raise RuntimeError("pre-load check: attribute keys the index layout cannot hold: %s" % "; ".join(bad)[:800])
-    return {"ok": True, "signals": res}
+    return {"ok": True, "layout": lay, "signals": res}
 
 
 def apply_cluster_settings(env: dict) -> dict:
@@ -296,7 +319,7 @@ def apply_cluster_settings(env: dict) -> dict:
 class OsLoader:
     system = "os"
 
-    def ensure_index(self, env: dict, target: str, *, recreate=False) -> dict:
+    def ensure_index(self, env: dict, target: str, *, recreate=False, layout_: str | None = None) -> dict:
         o = os_http(env)
         idx = names(env)[TARGETS[target][0]]
         code, _ = o.json("HEAD", f"/{idx}")
@@ -305,18 +328,19 @@ class OsLoader:
             code = 404
         if code == 200:
             return {"index": idx, "created": False}
-        code, j = o.json("PUT", f"/{idx}", index_body(env, target))
+        code, j = o.json("PUT", f"/{idx}", index_body(env, target, layout_))
         if code >= 300:
             raise RuntimeError(f"create index {idx}: HTTP {code} {json.dumps(j)[:1500]}")
         return {"index": idx, "created": True}
 
     def load(self, env: dict, dataset_manifest: dict, target: str, files: list, out_dir: str) -> dict:
         key, shape, _ = TARGETS[target]
-        self.ensure_index(env, target)
+        lay = layout(env, dataset_manifest)        # D-164: the dataset's layout
+        self.ensure_index(env, target, layout_=lay)
         idx = names(env)[key]
         o = os_http(env)
         procs = int(env.get("loader", {}).get("os_procs", 8))
-        jobs = [(f, shape, idx, o.endpoint, env["region"]) for f in files]
+        jobs = [(f, shape, idx, o.endpoint, env["region"], {"layout": lay}) for f in files]
         t0 = time.monotonic()
         with get_context("spawn").Pool(min(procs, max(1, len(jobs)))) as pool:
             res = pool.map(_bulk_file, jobs, chunksize=1)

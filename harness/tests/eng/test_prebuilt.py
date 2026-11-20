@@ -24,7 +24,7 @@ def _parquet(tmp_path, n=50):
 def test_build_matches_parquet_docs_and_splits_bodies(tmp_path):
     p, t = _parquet(tmp_path, 50)
     out = tmp_path / "pb" / "logs" / "part-000000.bulk.zst"
-    e = prebuilt.build_one(("logs", str(p), str(out), 2000))       # tiny bodies: several frames
+    e = prebuilt.build_one(("logs", str(p), str(out), 2000, "typed"))       # tiny bodies: several frames
     assert e["docs"] == 50 and len(e["bodies"]) > 3
     assert sum(b[3] for b in e["bodies"]) == 50
     data = out.read_bytes()
@@ -33,7 +33,7 @@ def test_build_matches_parquet_docs_and_splits_bodies(tmp_path):
     lines = raw.rstrip(b"\n").split(b"\n")
     assert lines[0::2] == [b'{"index":{}}'] * 50
     want = [json.loads(json.dumps(d, separators=(",", ":"), ensure_ascii=False))
-            for b in t.to_batches() for d in docs(b, "logs")]
+            for b in t.to_batches() for d in docs(b, "logs", layout="typed")]
     assert [json.loads(x) for x in lines[1::2]] == want
     assert all(r <= 2000 or n == 1 for _, _, r, n in e["bodies"])
     import hashlib
@@ -47,7 +47,7 @@ class FakeBody(io.BytesIO):
 def test_loader_posts_prebuilt_bodies_to_the_index(tmp_path, monkeypatch):
     p, t = _parquet(tmp_path, 20)
     out = tmp_path / "pb" / "logs" / "part-000000.bulk.zst"
-    e = prebuilt.build_one(("logs", str(p), str(out), 3000))
+    e = prebuilt.build_one(("logs", str(p), str(out), 3000, "typed"))
     e["path"] = "logs/part-000000.bulk.zst"
 
     class S3:

@@ -31,6 +31,8 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from .. import osmapping
+
 ACTION = b'{"index":{}}\n'
 SIGNAL = {"logs": "logs", "spans": "spans"}
 LEVEL = 3
@@ -43,7 +45,10 @@ def code_hash() -> str:
         h.update((here / f).read_bytes())
     # the documents also follow the logs index's listed types (obench.osmapping)
     h.update((here.parent / "osmapping.py").read_bytes())
-    h.update((here.parents[2] / "schemas" / "opensearch" / "obench-logs-index.json").read_bytes())
+    sd = here.parents[2] / "schemas" / "opensearch"
+    for d in (sd, sd / "legacy"):           # D-164: both layouts' bodies
+        for f in ("obench-logs-index.json", "obench-spans-index.json"):
+            h.update((d / f).read_bytes())
     return h.hexdigest()
 
 
@@ -56,10 +61,11 @@ def _sha_file(p) -> str:
 
 
 def build_one(job) -> dict:
-    """job = (target, parquet path, out path, bulk_bytes) -> file entry (bodies index, hashes)."""
+    """job = (target, parquet path, out path, bulk_bytes, layout) -> file entry (bodies index, hashes); `layout` is the
+    dataset's index layout (D-164), which the job must name."""
     from collections import Counter
     from .osdocs import docs
-    target, src, out, limit = job
+    target, src, out, limit, layout = job
     unmapped = Counter()
     shape = SIGNAL[target]
     t0 = time.time()
@@ -84,8 +90,8 @@ def build_one(job) -> dict:
             nraw += len(raw)
             buf, nbytes, nb = [], 0, 0
         for batch in pq.ParquetFile(src).iter_batches(batch_size=20000):
-            for doc in docs(batch, shape, unmapped):
-                line = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
+            for doc in docs(batch, shape, unmapped, layout):
+                line = json.dumps(doc, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode() + b"\n"
                 if buf and nbytes + len(line) + len(ACTION) > limit:
                     flush()
                 buf += [ACTION, line]
@@ -110,6 +116,7 @@ def build(env_path, tier, targets, part, out_dir, procs=30, bulk_mb=10.0, s3=Non
     from ..context import dataset
     env = load_env(env_path)
     ds = dataset(env, tier)
+    layout = osmapping.layout_of(ds["manifest"])          # D-164: the bodies of the dataset's layout
     k, n = (int(x) for x in part.split("/"))
     root = ds["root"].rstrip("/")
     src_by_path = {f["path"]: f for f in ds["manifest"]["files"]}
@@ -122,7 +129,7 @@ def build(env_path, tier, targets, part, out_dir, procs=30, bulk_mb=10.0, s3=Non
             if i % n == k:
                 stem = Path(f["path"]).stem
                 jobs.append((t, root + "/" + f["path"], str(Path(out_dir) / t / (stem + ".bulk.zst")),
-                             int(bulk_mb * 1024 * 1024)))
+                             int(bulk_mb * 1024 * 1024), layout))
             i += 1
     s3c = boto3.client("s3", region_name=env["region"]) if s3 else None
     bucket, _, pfx = (s3[5:].partition("/") if s3 else ("", "", ""))

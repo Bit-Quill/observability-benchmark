@@ -121,8 +121,8 @@ results. When the job shows `done` (its stacks are torn down and verified), run 
 `campaigns/p0-s-v2.yaml` (tier S, 100M) and `campaigns/p0-m-v2.yaml` (tier M, 1B) each run the P0 tests three rounds on `headline-v2` stacks in two AZ IDs,
 then the ClickStack addendum (D-124) on each round's kept stack. They share nothing: launch either alone, each under
 its own campaign id, and each builds its own merged report. All three pin built data: tiers XS (10M) and S (100M)
-were built with `tools/regen/build-datasets.sh --tiers XS` and `--tiers S` and their reference files are in
-`samples/v4/` (D-128, D-129); the M spec reuses the existing tier M data. Before `up`, the read-only dataset preflight confirms the spec's data is complete in the bucket
+are datasets/v5, generated from seed v4 with its attribute type table (D-164), and their reference files are in
+`samples/v5/`; the M spec reuses the existing tier M data (seed v3, the legacy OS-OPT bodies). Before `up`, the read-only dataset preflight confirms the spec's data is complete in the bucket
 (`up` runs the same check before it creates anything):
 
 ```
@@ -539,15 +539,15 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
 
 ## 7. Regenerating and verifying the data
 
-The scrubbed seed tables are committed (`generator/seed/v3/u200/` for tiers XS, S and M, `generator/seed/v3/u50/`
-for the G-15 sample). [data-generation.md](data-generation.md) section 10 gives the commands; in short, from a clone:
+The scrubbed seed tables are committed (`generator/seed/v4/u200/` for tiers XS and S, D-164;
+`generator/seed/v3/u200/` for tier M; `generator/seed/v3/u50/` for the G-15 sample). [data-generation.md](data-generation.md) section 10 gives the commands; in short, from a clone:
 
 ```bash
-python3 -m venv venv && venv/bin/pip install 'pyarrow==26.0.1' 'numpy==2.5.4'
-cd generator && (cd seed/v3/u200 && sha256sum -c SHA256SUMS)
-../venv/bin/python -m obgen.cli generate --seed-dir seed/v3/u200 --out ../out/XS --tier XS --seed 42 --workers 16
-../venv/bin/python -m obgen.cli check --seed-dir seed/v3/u200 --dir ../out/XS --workers 4
-cmp ../out/XS/manifest.json ../samples/v4/XS.manifest.json && echo identical   # committed after the first build (D-123)
+python3 -m venv venv && venv/bin/pip install 'pyarrow==18.1.0' 'numpy==2.1.3'   # the versions samples/v5 records
+cd generator && (cd seed/v4/u200 && sha256sum -c SHA256SUMS)
+../venv/bin/python -m obgen.cli generate --seed-dir seed/v4/u200 --out ../out/XS --tier XS --seed 42 --workers 16
+../venv/bin/python -m obgen.cli check --seed-dir seed/v4/u200 --dir ../out/XS --workers 4
+cmp ../out/XS/manifest.json ../samples/v5/XS.manifest.json && echo identical   # the pin of the XS specs (D-164)
 ```
 
 - Byte identity of the Parquet files needs the `pyarrow` and `numpy` versions recorded in the manifest
@@ -566,10 +566,15 @@ cmp ../out/XS/manifest.json ../samples/v4/XS.manifest.json && echo identical   #
   the builder on every exit (data-generation.md section 10). `--dataset-root` of `up` then points at that bucket.
   - **Only the tiers a smoke or quick campaign needs (XS and S, the default):** an `r8g.8xlarge` builder with 150 GB,
     about 20 to 30 minutes (XS 10M and S 100M rows per signal, D-123), and nothing needs a seed or pilot bucket. They go
-    to `datasets/v4/<tier>/42/`. It also writes the G-15 sample (100k rows) to `samples/v3/XS-sortbug-repro/`, which
-    the smoke, quick and P0 specs copy. On the first build of a tier the script ends with `DATASETS=new`: commit the
-    reference files it wrote to `samples/v4/` and paste the printed pins over the specs' `unbuilt` values (`up`
-    refuses a spec with an `unbuilt` pin).
+    from seed v4 to `datasets/v5/<tier>/42/` (tier M from seed v3 to `datasets/v3/M/42/`, D-164). It also writes the
+    G-15 sample (100k rows) to `samples/v3/XS-sortbug-repro/`, which the smoke, quick and P0 specs copy. `regen.sh`
+    uploads a tier only when its manifest equals the repository's reference (`samples/v5/<tier>.manifest.json`,
+    `samples/M.manifest.json`) and the prefix holds no other manifest, so a pinned prefix never gets other bytes.
+    Each such tier is generated in a venv with the numpy and pyarrow versions its reference records (one venv per
+    version pair; the Parquet bytes match only with the same versions), and a reference without them is refused. On
+    the first build of a version the script ends with `DATASETS=new`: commit the reference files it wrote to
+    `samples/v5/` and paste the printed pins over the specs' `unbuilt` values (`up` refuses a spec with an `unbuilt`
+    pin).
   - **Tier M** (`--tiers "XS S M"`) uses an `r8g.48xlarge` with 800 GB (64+ vCPU and about 140 GB of disk are needed)
     and also builds M's pre-built bulk bodies (`--no-prebuilt` skips them).
 - **Tier M pre-built bodies must be rebuilt for the target schemas before a tier M round loads with them** (the

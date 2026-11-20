@@ -15,13 +15,13 @@ pins:
   types: {os: or2.xlarge.search, ch: r8g.xlarge, client: c7g.2xlarge}
 dataset:
   tier: S
-  # D-123: XS 10M and S 100M rows per signal, under datasets/v4, built by tools/regen/build-datasets.sh and pinned to
-  # their committed manifests (samples/v4/, D-128, D-129)
-  tiers: {XS: datasets/v4/XS/42, S: datasets/v4/S/42}
+  # D-123: XS 10M and S 100M rows per signal, under datasets/v5 (D-164: seed v4, typed attributes), built by tools/regen/build-datasets.sh and pinned to
+  # their committed manifests (samples/v5/, D-128, D-129)
+  tiers: {XS: datasets/v5/XS/42, S: datasets/v5/S/42}
   pins:
-    XS: 7650a8a233b3d3c656b2d2eee42f6b7814a10750b337c3e70aea5aa4dc93eed5
-    S: 5024a15fbbf1fcb2e4d1e2361043babe6dc8450550411a7300f6cd58f2de2f73
-  manifest_sha256: 5024a15fbbf1fcb2e4d1e2361043babe6dc8450550411a7300f6cd58f2de2f73
+    XS: cd2414b8765a42272a87827304e8cdaf8cd5c4fc7937e9b1b99342bb1dc3d0fc
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  manifest_sha256: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
   samples:                         # COMPAT reads the 100k-row G-15 sample (plans/quick.yaml)
     XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
 jobs:

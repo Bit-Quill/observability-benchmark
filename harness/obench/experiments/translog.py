@@ -43,7 +43,12 @@ def run(env: dict, out: Path, *, data_dir: str | None = None, floor: bool = True
     from ..backends.ppl import os_http
     from ..loaders.os_bulk import index_body
     http = os_http(env)
-    base = index_body(env, "logs")
+    # D-164: the body of the dataset's layout when a dataset is given (the floor reruns load it), else the run's
+    if data_dir:
+        from .bulkfloor import dataset_layout
+        base = index_body(env, "logs", layout_=dataset_layout(data_dir))
+    else:
+        base = index_body(env, "logs")
     res = {"experiment": "x2", "domain": env["os"]["domain"],
            "service_software": (env["os"].get("service_software") or {}).get("CurrentVersion"), "probes": []}
     names = ["exp-x2-plain", "exp-x2-async", "exp-x2-request"]

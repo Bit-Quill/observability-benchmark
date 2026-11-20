@@ -61,9 +61,16 @@ def test_build_bodies_sizes(tmp_path, monkeypatch):
     (tmp_path / "logs").mkdir()
     pq.write_table(pa.table({"x": list(range(5000))}), tmp_path / "logs" / "p0.parquet")
     (tmp_path / "manifest.json").write_text(json.dumps({"files": [{"path": "logs/p0.parquet", "signal": "logs"}]}))
-    monkeypatch.setattr(osdocs, "docs", lambda batch, shape: ({"x": v, "pad": "y" * 100}
-                                                              for v in batch.column(0).to_pylist()))
+    seen = set()
+
+    def fake_docs(batch, shape, unmapped=None, layout=None):
+        seen.add(layout)
+        return ({"x": v, "pad": "y" * 100} for v in batch.column(0).to_pylist())
+    monkeypatch.setattr(osdocs, "docs", fake_docs)
     r = bulkfloor.build_bodies(str(tmp_path), tmp_path / "out", [0.01, 0.1], n_bodies=2)
+    assert seen == {"legacy"}                       # D-164: a manifest without attribute_types needs the legacy layout
+    assert json.loads((tmp_path / "out" / "bodies" / "index.json").read_text())["layout"] == "legacy"
+    assert "layout" not in r
     for s, lim in (("0.01", 0.01), ("0.1", 0.1)):
         for b in r[s]:
             assert 0 < b["bytes"] <= lim * bulkfloor.MB

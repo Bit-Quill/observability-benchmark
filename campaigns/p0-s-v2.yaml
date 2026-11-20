@@ -25,13 +25,13 @@ placements:
   usw2-az1: [SB2]
 dataset:
   tier: S
-  # D-123: tier S (100M rows per signal) under datasets/v4, built by tools/regen/build-datasets.sh --tiers S (D-128:
-  # 100,186,468 log records and 99,977,427 spans in 201 files; reference files samples/v4/S.*.json, whose manifest is
+  # D-123: tier S (100M rows per signal) under datasets/v5 (D-164: seed v4, typed attributes), built by tools/regen/build-datasets.sh --tiers S (D-128:
+  # 100,116,080 log records and 99,969,540 spans in 201 files; reference files samples/v5/S.*.json, whose manifest is
   # this pin). No P0 test reads another tier (COMPAT's G-15 reads the sample below), so no other tier is copied.
-  tiers: {S: datasets/v4/S/42}
+  tiers: {S: datasets/v5/S/42}
   pins:
-    S: 5024a15fbbf1fcb2e4d1e2361043babe6dc8450550411a7300f6cd58f2de2f73
-  manifest_sha256: 5024a15fbbf1fcb2e4d1e2361043babe6dc8450550411a7300f6cd58f2de2f73
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  manifest_sha256: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
   samples:
     XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
 

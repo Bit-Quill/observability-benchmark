@@ -26,12 +26,13 @@ placements:
   usw2-az1: [XB2]
 dataset:
   tier: XS
-  # D-123: tier XS (10M) under datasets/v4, built by tools/regen/build-datasets.sh --tiers XS (samples/v4/XS.*.json).
-  # No P0 test reads another tier (COMPAT's G-15 reads the sample below), so no other tier is copied to the clients.
-  tiers: {XS: datasets/v4/XS/42}
+  # D-164: tier XS (10M) under datasets/v5, generated from seed v4 with its attribute type table (typed OS-OPT
+  # layout; samples/v5/XS.*.json). No P0 test reads another tier (COMPAT's G-15 reads the sample below), so no other
+  # tier is copied to the clients.
+  tiers: {XS: datasets/v5/XS/42}
   pins:
-    XS: 7650a8a233b3d3c656b2d2eee42f6b7814a10750b337c3e70aea5aa4dc93eed5
-  manifest_sha256: 7650a8a233b3d3c656b2d2eee42f6b7814a10750b337c3e70aea5aa4dc93eed5
+    XS: cd2414b8765a42272a87827304e8cdaf8cd5c4fc7937e9b1b99342bb1dc3d0fc
+  manifest_sha256: cd2414b8765a42272a87827304e8cdaf8cd5c4fc7937e9b1b99342bb1dc3d0fc
   samples:
     XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
 

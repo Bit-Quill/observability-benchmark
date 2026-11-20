@@ -29,7 +29,7 @@ flowchart LR
 | Host | 1 x `r7g.4xlarge` arm64, Ubuntu 24.04 |
 | Changes to upstream | collector memory limit 4 GiB and load generator 6 GiB (upstream 400 MB / 1500 MB) so the capture is not throttled; the collector overlay adds `file` exporters (OTLP JSON) for traces, logs and metrics (metrics unused) |
 | Load | the demo's Locust load generator, headless, HTTP:browser user weight 9:1; captures at 50 and 200 users, 10 min each (`infra/pilot/demo-capture.sh`) |
-| Seed used | the 200-user capture (`u200`), scrubbed (section 3.5); its seed tables are committed in `generator/seed/v3/u200/` (also `s3://<bucket>/seed/v3/u200/`), and their SHA-256s are in every manifest (`seed_sha256`) |
+| Seed used | the 200-user capture (`u200`), scrubbed (section 3.5). Seed v4 (`generator/seed/v4/u200/`, a new capture of the same demo and load, D-164) feeds tiers XS and S; it adds `seed_types.json`, the OpenTelemetry type of every attribute key. Seed v3 (`generator/seed/v3/u200/`, also `s3://<bucket>/seed/v3/u200/`) feeds tier M and the earlier datasets. The SHA-256s of the seed files are in every manifest (`seed_sha256`) |
 
 What the captures contain:
 
@@ -158,7 +158,13 @@ container statistics, collector logs) are not copied.
 | `k8s.node.name` | `capture-node` |
 | `k8s.node.uid` | `00000000-0000-0000-0000-000000000000` |
 
-An integer value of one of these keys becomes the string placeholder. Every other string value keeps its shape:
+An integer value of one of these keys becomes the string placeholder. The values of `cloud.account.id` (12 digits),
+`host.id` (an EC2 instance id), `host.image.id` (an AMI id), `container.id` (64 hex digits) and `k8s.node.uid` (a UUID)
+are also collected from the parsed attributes of every file of every signal (a key-value pair in either JSON member
+order) before any string is scrubbed, and are replaced by their key's placeholder wherever they appear, so an id that a
+string names ahead of the attribute that carries it is replaced too. Only a value of the key's shape is collected; an
+empty or malformed value is replaced as the value of its key and never becomes a replacement pattern. Every other
+string value keeps its shape:
 
 | Value | Rule |
 |---|---|
@@ -172,12 +178,13 @@ generated `host.name`, `k8s.pod.name`, `service.instance.id` and `service.versio
 
 **Identity checks.** One rule set (`scrub.scan`; RE2 form `scrub.RE2` for vectorised checks) finds an ARN, a cloud
 host name, a `compute.internal` / `ec2.internal` name, an instance id other than the zero id, a private IPv4 address
-(the synthetic `true_client_ip=` field of access lines excepted), a `cloud.account.id` other than the placeholder and
-any 12-digit number in a resource attribute value. It runs at every stage:
+(the synthetic `true_client_ip=` field of access lines excepted), a `cloud.account.id` other than the placeholder, a
+12-digit number in the value of an account key (`aws.account.id`, `account_id`, `accountId`, ...) and any 12-digit
+number in a resource attribute value. It runs at every stage:
 
 | Stage | What is checked | On a finding |
 |---|---|---|
-| `obgen scrub-capture` | every string of the scrubbed capture | fails; nothing is written as done |
+| `obgen scrub-capture` | every string of the scrubbed copy, read back after it is written, with the key of every attribute; plus every collected identity value | fails; nothing is written as done |
 | `obgen seed` | every string the seed tables keep (resources, span, log and event attributes, bodies, status messages); the result is recorded in `seed_meta.json` (`scrub.identity_findings`) | fails |
 | `obgen check` | every generated file: the attribute maps (unique values per 65,536-row batch), every body and status message, and `cloud.account.id` | the file is listed in `problems`; exit status 1 |
 | load (G-17 I-7) | the loaded ClickHouse tables, with the RE2 rules in `match` | the invariant fails |
@@ -189,7 +196,7 @@ loader, not a stored layout. Two target schemas hold the loaded data (D-131 to D
 
 | System | Logs | Spans |
 |---|---|---|
-| OS-OPT | `schemas/opensearch/obench-logs-index.json`: `dynamic: strict` record fields; the attribute maps as `disable_objects` objects whose keyword dynamic templates map every captured key to one flat field (`resource.attributes.<key>`, `attributes.<key>`), the 21 numeric or boolean keys listed (D-151, D-163); sorted by the top-level `service_name`, a copy of `resource.attributes.service.name` (D-145) | `schemas/opensearch/obench-spans-index.json`: `dynamic: strict` span fields, the attribute maps as `disable_objects` objects with keyword dynamic templates, every key as captured (D-163), `events` as `nested` |
+| OS-OPT | `schemas/opensearch/obench-logs-index.json`: `dynamic: strict` record fields; the attribute maps as `disable_objects` objects whose keyword dynamic templates map every captured key to one flat field (`resource.attributes.<key>`, `attributes.<key>`), the int, double and bool keys of the seed's type table listed with their types (3 resource + 25 log keys; D-151, D-163, D-164); every string key discovered at load; sorted by the top-level `service_name`, a copy of `resource.attributes.service.name` (D-145) | `schemas/opensearch/obench-spans-index.json`: `dynamic: strict` span fields, the attribute maps as `disable_objects` objects with keyword dynamic templates, every key as captured (D-163), the typed keys listed (3 resource + 37 span + 3 event keys, D-164), `events` as `nested`. A dataset without a type table (seed v3) loads into `schemas/opensearch/legacy/` |
 | ClickHouse (ClickStack, `cs`) | `schemas/clickhouse/clickstack/` `otel_logs` | `otel_traces` |
 
 The reports' schema section lists every field of each schema beside the column or map key that holds the same value
@@ -267,8 +274,9 @@ every other key is low (section 3.1), and span events (low).
 
 | Tier | Logs | Spans | Window | Pods per service / hosts / users | Rows per file | Parquet size | Status |
 |---|---|---|---|---|---|---|---|
-| XS | 10M target | 10M target | 7 d | 8 / 24 / 200k | 1M | about 1.2 GB, about 21 files | defined (D-123), not built yet; data in `s3://<bucket>/datasets/v4/XS/42/`, `samples/v4/XS.*.json` after the first build |
-| S | 100M target | 100M target | 7 d | 16 / 48 / 1M | 1M | about 12 GB, about 200 files | defined (D-123), not built yet; data in `s3://<bucket>/datasets/v4/S/42/`, `samples/v4/S.*.json` after the first build |
+| **XS** | **10,006,642** | **9,975,987** | 7 d | 8 / 24 / 200k | 1M | 1.16 GB, 21 files | built from seed v4 (D-164); `samples/v5/XS.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v5/XS/42/` |
+| **S** | **100,116,080** | **99,969,540** | 7 d | 16 / 48 / 1M | 1M | 12.05 GB, 201 files | built from seed v4 (D-164); `samples/v5/S.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v5/S/42/` |
+| XS, S (v4) | 10,009,439 / 100,186,468 | 9,981,445 / 99,977,427 | 7 d | as above | 1M | 1.17 / 12.2 GB | built from seed v3 (D-123, D-128), used before D-164; `samples/v4/`, data in `s3://<bucket>/datasets/v4/<tier>/42/` |
 | XS (v3) | 99,911 | 97,223 | 7 d | 4 / 8 / 5k | 100k | 12.5 MB, 2 files | built (v0.3.0), used before D-123; `samples/xs/{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/XS/42/`; the G-15 sample keeps this definition (`--tier XS-sortbug-repro`) |
 | S (v3) | 10,009,439 | 9,981,445 | 7 d | 8 / 24 / 200k | 1M | 1.17 GB, 21 files | built (v0.3.0), used before D-123; `samples/S.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/S/42/` |
 | **M** | **1,001,805,104** | **1,000,042,527** | 7 d | 32 / 96 / 5M | 10M | 126.6 GB, 202 files | built (v0.3.0); `samples/M.{manifest,pools,check}.json`, data in `s3://<bucket>/datasets/v3/M/42/` |
@@ -342,16 +350,20 @@ the `r8g.8xlarge` that `tools/regen/build-datasets.sh` starts for them (estimate
 
 ## 10. Regenerating in a fresh account
 
-The scrubbed seed tables are committed (`generator/seed/v3/u200/` for tiers XS, S and M, `generator/seed/v3/u50/`
-for the G-15 sample, with `SHA256SUMS`), so no bucket of ours is needed:
+The scrubbed seed tables are committed, with `SHA256SUMS`: `generator/seed/v4/u200/` for tiers XS and S (D-164),
+`generator/seed/v3/u200/` for tier M, `generator/seed/v3/u50/` for the G-15 sample. No bucket of ours is needed:
 
 ```bash
-# from a checkout, on any host with Python 3.10+ (tier M needs about 140 GB of disk and a 64+ vCPU host)
-python3 -m venv venv && venv/bin/pip install 'pyarrow==26.0.1' 'numpy==2.5.4'
-cd generator && (cd seed/v3/u200 && sha256sum -c SHA256SUMS)
-../venv/bin/python -m obgen.cli generate --seed-dir seed/v3/u200 --out ../out/S --tier S --seed 42 --workers 16
-../venv/bin/python -m obgen.cli check --seed-dir seed/v3/u200 --dir ../out/S --workers 16
-sha256sum ../out/S/manifest.json      # equals the hash of samples/S.manifest.json
+# from a checkout, on any host with Python 3.10+ (tier M needs about 140 GB of disk and a 64+ vCPU host); the
+# library versions are the ones the reference manifest records (`numpy`, `pyarrow`): 2.1.3 and 18.1.0 for the v5
+# tiers, 2.5.4 and 26.0.1 for tier M and the v3/v4 datasets
+python3 -m venv venv && venv/bin/pip install 'pyarrow==18.1.0' 'numpy==2.1.3'
+cd generator && (cd seed/v4/u200 && sha256sum -c SHA256SUMS)
+../venv/bin/python -m obgen.cli generate --seed-dir seed/v4/u200 --out ../out/S --tier S --seed 42 --workers 16
+../venv/bin/python -m obgen.cli check --seed-dir seed/v4/u200 --dir ../out/S --workers 12
+sha256sum ../out/S/manifest.json      # equals the hash of samples/v5/S.manifest.json
+# tier M: a venv with pyarrow 26.0.1 and numpy 2.5.4, --seed-dir seed/v3/u200 --tier M, compared with
+# samples/M.manifest.json
 ```
 
 Byte identity needs the `pyarrow` and `numpy` versions recorded in the manifest (`pyarrow` 26.0.1, `numpy` 2.5.4). With other versions the Parquet files differ in bytes and SHA-256 while the row counts and per-signal checksums in the manifest stay equal; the identity check (section 6) compares those, so a dataset built with other versions loads and checks the same, but its manifest hash does not equal the pin of a campaign spec. To build

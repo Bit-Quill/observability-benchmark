@@ -45,13 +45,13 @@ def mapped_logs_batch():
 
 def test_logs_docs_on_the_target_mapping():
     b = logs_batch()
-    d = list(docs(b, "logs"))
+    d = list(docs(b, "logs", layout="typed"))
     assert d[0]["@timestamp"] == "2026-01-07T23:59:59.123456789Z" and d[0]["traceId"] == "t1"
     assert d[0]["severity.text"] == "ERROR" and d[0]["severity.number"] == 17 and d[1]["flags"] == 0
     assert "row_id" not in d[0] and "observedTime" not in d[0]
     from collections import Counter
     unm = Counter()
-    list(docs(b, "logs", unm))
+    list(docs(b, "logs", unm, layout="typed"))
     assert not unm                       # unlisted keys are written as strings, a keyword template maps them
     assert d[0]["resource"]["attributes"]["a"] == "1" and d[1]["attributes"]["k"] == "v"
     o = list(docs(b, "otel-logs"))
@@ -73,7 +73,7 @@ def test_spans_docs_with_events():
             "span_attributes": pa.array([[]], MAPT),
             "events": pa.array([[{"time": 1767830399000000001, "name": "e", "attributes": [("x", "y")]}]],
                                pa.list_(ev))}
-    d = list(docs(pa.RecordBatch.from_pydict(cols), "spans"))[0]
+    d = list(docs(pa.RecordBatch.from_pydict(cols), "spans", layout="typed"))[0]
     assert "http_route" not in d and "http_status_code" not in d and d["duration_ns"] == 1500
     assert "end_timestamp" not in d                                    # D-159: start and duration only
     assert d["events"] == [{"time": "2026-01-07T23:59:59.000000001Z", "name": "e", "attributes": {"x": "y"}}]
@@ -82,6 +82,7 @@ def test_spans_docs_with_events():
 
 
 def test_index_body_and_row_check_texts(env):
+    env = dict(env, os_attr_layout="typed")
     b = index_body(env, "logs")
     assert b["settings"]["index.number_of_shards"] == 6 and b["settings"]["index.number_of_replicas"] == 0
     assert index_body(env, "spans")["settings"]["index.number_of_shards"] == 6
