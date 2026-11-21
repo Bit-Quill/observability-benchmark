@@ -162,3 +162,51 @@ def test_merge_keeps_each_rounds_sd_of_the_log_bootstrap_ratios():
     assert sd == [float("%.6g" % np.log(b1).std()), float("%.6g" % np.log(b2).std())]
     assert sd[0] == pytest.approx(0.05, rel=0.05) and sd[1] == pytest.approx(0.02, rel=0.05)
     assert campaign.log_sd(None) is None and campaign.log_sd([2.0]) is None
+
+
+def test_mission_control_keeps_the_ch_version_and_the_domain_arn_on_the_concise_page_and_in_the_compare(
+        tmp_path, monkeypatch):
+    """What the hub serves of an external-domain campaign, through the publisher's own steps (publish_concise for the
+    concise page; redact_report and the denylist for campaign-report.json, as publish_merged_reports does): the
+    concise page keeps "ClickHouse 26.10.5.57" and the full domain ARN, account included; the published JSON keeps
+    them in the identity block, so the Compare view (and compare.py) shows both."""
+    from pathlib import Path
+    import test_report_concise
+    import test_report_viz
+    from obench.mc import publish as P
+    acct, ep = "123456789012", "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com"
+    arn = "arn:aws:es:eu-west-1:%s:domain/bench-dom" % acct
+    orig = test_report_viz.main_run
+
+    def main_run(tmp, rid, rnd, k):
+        out = orig(tmp, rid, rnd, k)
+        run = out[0]
+        env = json.loads((run / "env.redacted.json").read_text())
+        env.update(region="eu-west-1", az_id="euw1-az3", os={"external": True, "endpoint": ep, "label": "OS ext",
+                                                              "instance_type": "or2.4xlarge.search", "count": 3},
+                   ch={"version": "26.10.5.57"})
+        (run / "env.redacted.json").write_text(json.dumps(env))
+        (run / "compat").mkdir(exist_ok=True)
+        (run / "compat" / "g01-baseline.json").write_text(json.dumps(
+            {"os_version_number": "3.9.0", "ch_versions": ["26.10.5.57"], "ch_git_hashes": ["25ea79f784e1" + "0" * 28]}))
+        d = run / ("r%d-COMPAT-os" % rnd) / "a1"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "health-before.json").write_text(json.dumps({"cluster_name": acct + ":bench-dom"}))
+        return out
+    monkeypatch.setattr(test_report_viz, "main_run", main_run)
+    monkeypatch.setattr(test_report_concise, "main_run", main_run)
+    out = test_report_concise._build(tmp_path)
+    pub = P.Publisher.__new__(P.Publisher)
+    pub.out, pub._hash, pub.bucket, pub.key = tmp_path / "pub", {}, None, None
+    href = pub.publish_concise({"campaign": "c1"}, {"dir": "c1", "path": Path(out)})
+    assert href == "reports/c1/merged-c1--concise.html"
+    page = (tmp_path / "pub" / "reports" / "merged-c1--concise.html").read_text()
+    assert "ClickHouse 26.10.5.57" in page and arn in page and ep in page
+    js = pub.redact_report((out / "campaign-report.json").read_text())
+    assert not [h for h in P.denied(js) if h != "64-hex id"]            # published, not refused
+    doc = json.loads(js)
+    m = C.compare([doc], ["c1"])
+    ident = m["tiers"][0]["runs"][0]["identity"]
+    assert {i["arn"] for i in ident} == {arn} and all(i["ch_versions"] == ["26.10.5.57"] for i in ident)
+    html = C.render(m)
+    assert arn in html and "26.10.5.57" in html
