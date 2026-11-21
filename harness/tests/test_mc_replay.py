@@ -345,7 +345,7 @@ def test_full_reports_copied_redacted_indexed_newest_first(tmp_path):
     assert "<a href=" in idx and not t["merged"]
     g = t["groups"][0]
     body = (tmp_path / "out" / g["path"]).read_text()
-    assert "123456789012" not in body and "arn:" not in body and "a" * 64 in body
+    assert "obench-data-123456789012" in body and "arn:aws:s3:::b" in body and "a" * 64 in body     # D-191
     assert not list((tmp_path / "out").rglob("evil.js"))
 
 
@@ -493,7 +493,7 @@ def test_merged_report_of_a_run_is_the_tier_index(tmp_path):
     r0 = camp["report_runs"][0]
     assert r0["n"] == n and r0["tiers"][tier]["merged"] is True
     body = (tmp_path / "out" / r0["tiers"][tier]["index"]).read_text()
-    assert "merged" in body and "123456789012" not in body
+    assert "merged" in body and "obench-data-123456789012" in body                           # D-191
     assert (tmp_path / "out" / r0["tiers"][tier]["index"].replace("index.html", "report.json")).exists()
 
 

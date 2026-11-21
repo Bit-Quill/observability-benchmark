@@ -7,8 +7,8 @@
 - per loaded index: the `_cat/indices` row (docs, primaries, replicas, store bytes), the explicit index settings
   (`_settings`, no defaults) and the mapping (`_mapping`), exactly as the domain returns them.
 
-The record is written as `os-indices.json` in the load unit's attempt folder. Account ids are replaced by
-`<account>` (obench.redact) before it is written, so the ARN keeps the region and domain name only.
+The record is written as `os-indices.json` in the load unit's attempt folder, the ARN with its account (D-191;
+records written before it have `<account>`).
 `python -m obench.qualify.osinfo --env env.json --out os-indices.json` takes the same capture on a kept stack."""
 from __future__ import annotations
 

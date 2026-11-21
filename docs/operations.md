@@ -757,7 +757,8 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   without an allowlist entry.
 - **Publisher code.** The publisher does not run from the engine's code tree. `deploy/mc-up.sh` (step 3) copies
   `harness/obench/mc/{publish,explain,truthcheck,tunnel_server}.py` and `harness/obench/campaign/status.py` from the
-  checkout it runs in to `/opt/obench-mc/` on the controller (`infra/mission-control/publisher-install.sh`), and the
+  checkout it runs in to `/opt/obench-mc/` on the controller (`infra/mission-control/publisher-install.sh`), with the
+  obench modules publish.py imports as the package `obench_mc_lib` (`tools/mc_publisher_lib.py`, D-192), and the
   `obench-mc-publisher`, `obench-mc-tunnel` and `obench-mc-truth` units run that copy. Installing new code in
   `/opt/obench-campaign/src` changes the engine only. To update the publisher, run `deploy/mc-up.sh` again from a
   checkout of the new code with the arguments `up` used and `--app <state>/build/app-dist.tgz` (the app `up` built;

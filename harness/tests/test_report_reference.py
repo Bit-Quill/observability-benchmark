@@ -11,7 +11,9 @@ hash with those entries cut). D-188 rebuilt all six: index.html and concise.html
 heading "Systems, hardware and data" (index.html also the explainer entries D-188, which the note links, and D-117, D-166
 and D-113, which it links in turn), campaign-report.json
 gains `systems.os_identity`; nothing else differs. D-189 rebuilt the two campaign-report.json references: they gain
-`catalog`, each run's `plan` and each query's `per_stack_log_sd`; index.html and concise.html are unchanged.
+`catalog`, each run's `plan` and each query's `per_stack_log_sd`; index.html and concise.html are unchanged. D-191
+rebuilt the two index.html references: the note of the EC2 host table says the ARN has the account the env records
+(it said the account is replaced by `<account>`); nothing else differs.
 OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
 import gzip
 import os

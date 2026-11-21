@@ -16,7 +16,13 @@ from __future__ import annotations
 import os
 import re
 
-from .rundir import read_json
+
+def read_json(path: str, default=None):
+    """obench.rundir.read_json, imported where a run folder is read: rundir loads pyarrow, which the Mission Control
+    publisher (it formats mc_line only, under a memory cap) does not need (D-192)."""
+    from .rundir import read_json as rj
+    return rj(path, default)
+
 
 FINAL = "merge-final.json"
 CHECK = "merge-check.json"

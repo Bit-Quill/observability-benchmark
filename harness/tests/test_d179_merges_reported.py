@@ -226,8 +226,8 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # TC-SER-06 entry (docs/test-purpose.md): those explainer entries are
 # cut too, and the hashes are of the pre-D-184 references with all eight cut (with the three cut they were
 # 05f82294c18e... and c9259b04ce5e..., the pre-D-179 references above).
-PRE_D179 = {"clean": "de8d59db855282e61523d2e77da70354b90575c8a3d8515cad638acd67e22a73",
-            "invalid-without-records": "6199d79611398dff1c610e187a10f954263f19595cf5c6eb3fc887c428b8ce9f"}
+PRE_D179 = {"clean": "c320a9b137ece906f3366792e46183e2a53f5e0db531712c4eada6846b000d5f",          # D-191: EC2 note
+            "invalid-without-records": "15b7e48886c2fef2b59f47132f3359ce8c4c51ced6030756e8637b8222ed8df9"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry

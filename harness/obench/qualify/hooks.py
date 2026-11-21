@@ -51,8 +51,6 @@ def os_health(env: dict) -> dict:
         for k in ("relocating_shards", "initializing_shards", "unassigned_shards"):
             if int(h.get(k, 0)):
                 problems.append(f"{k} {h.get(k)}")
-    if isinstance(h, dict) and isinstance(h.get("cluster_name"), str):
-        h["cluster_name"] = h["cluster_name"].split(":", 1)[-1]   # "<account>:<domain>" -> the domain name only
     return {"problems": problems, "health": h}
 
 

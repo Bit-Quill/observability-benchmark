@@ -1237,15 +1237,13 @@ class Report:
                     panel.PANEL, panel.script()))
 
 
-def _known_accounts(m: RunModel, extra=()) -> list:
-    from ..env import env_accounts
+def _known_accounts(m: RunModel, extra=()) -> dict:
+    """D-191: the fill map (obench.redact.fills) for values the run's captures masked as `<account>`, from the
+    run's unmasked env.json (env_path) when it is readable here; else empty (the values stay as recorded)."""
+    from ..redact import fills
     from ..rundir import read_json as rj
-    known = set(extra or ())
-    known.update(env_accounts(m.env))
     ep = m.run.get("env_path")
-    if ep and os.path.exists(ep):
-        known.update(env_accounts(rj(ep, {}) or {}))
-    return sorted(known)
+    return fills(rj(ep, {}) or {}) if ep and os.path.exists(ep) else {}
 
 
 COMPARISONS_MARK = "<!--obench-comparisons-->"
@@ -1338,8 +1336,8 @@ def _relabel_external(run_path: str, outs: list) -> None:
 
 def _build_one(run_path: str, out: str, known_accounts, recorded_gates: bool, ch_sys: str) -> tuple:
     """One comparison's report into `out` (inside model.ch_schema(ch_sys)). Every output goes through
-    obench.redact.scrub: no account id (ARN, cluster name, bucket suffix, or an id the env names) is left in any of
-    them. Returns (index.html path, known account ids)."""
+    obench.redact.scrub: account ids are kept, and a value the run's captures masked as `<account>` is filled from
+    the run's env.json where it records it (D-191). Returns (index.html path, the fill map)."""
     from ..redact import scrub, scrub_str
     m = RunModel(run_path, recorded_gates=recorded_gates)
     known = _known_accounts(m, known_accounts)

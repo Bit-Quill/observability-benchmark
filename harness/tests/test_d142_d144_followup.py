@@ -402,14 +402,14 @@ def test_docs_name_no_retired_layout_as_current():
 
 
 # ------------------------------------------------------------------------------------- publish denylist (D-142 key)
-def test_the_cloud_account_key_as_a_schema_name_is_published_and_a_value_is_not():
+def test_the_cloud_account_key_is_published_as_a_schema_name_and_with_a_value():
     from obench.mc import publish as P
     mapping = {"resource.attributes.cloud.account.id": {"type": "keyword"}}
     assert P.denied(json.dumps(mapping)) == []
     assert P.denied(json.dumps({"explain": json.dumps(mapping, indent=1)})) == []        # escaped inside a string
     assert P.denied("<td><code>resource.attributes.cloud.account.id</code></td>") == []
-    assert P.denied(json.dumps({"resource.attributes.cloud.account.id": "x"}))
-    assert P.denied(json.dumps({"explain": json.dumps({"resource.attributes.cloud.account.id": "x"})}))
+    assert P.denied(json.dumps({"resource.attributes.cloud.account.id": "x"})) == []           # D-191
+    assert P.denied(json.dumps({"explain": json.dumps({"resource.attributes.cloud.account.id": "x"})})) == []
 
 
 def test_the_appendix_tool_imports_no_pyarrow():
