@@ -308,7 +308,7 @@ def _cat_doc(docs):
         c = d.get("catalog") or {}
         if c.get("categories"):
             return c, "the reports"
-    return {"categories": {}, "titles": {}, "labels": {}}, None
+    return {"categories": {}, "titles": {}, "labels": {}, "order": []}, None
 
 
 def tier_compare(docs: list, names: list) -> dict:
@@ -356,7 +356,7 @@ def tier_compare(docs: list, names: list) -> dict:
     pairs = [dict(pair(i, j, common), x=i, y=j) for i in range(len(docs)) for j in range(i)]
     labels = cat.get("labels") or {}
     cats = []
-    for k in labels:
+    for k in [k for k in cat.get("order") or [] if k in labels] or list(labels):   # the catalog's report order
         ids = [x for x in common if k in ((cat.get("categories") or {}).get(x) or [])]
         if not ids:
             continue

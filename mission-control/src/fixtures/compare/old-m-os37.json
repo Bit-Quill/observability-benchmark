@@ -1,0 +1,314 @@
+{
+ "exclusions": [
+  {
+   "per_run": [
+    "answer gate: TC-VAL-01 error in 3 of 3 literal sets: execution failed: os error, ch ok"
+   ],
+   "qid": "Q25"
+  }
+ ],
+ "merged": {
+  "common": {
+   "ids": [
+    "Q1",
+    "Q2",
+    "Q3",
+    "Q4",
+    "Q5",
+    "Q6"
+   ],
+   "n": 6,
+   "unscored": []
+  },
+  "ingest": {
+   "ch": {
+    "mean": 1452811.5
+   },
+   "os": {
+    "mean": 891945.45
+   }
+  },
+  "overall": {
+   "geomean": 20.297265629448397,
+   "n": 6,
+   "n_own": [
+    6
+   ],
+   "per_stack": [
+    20.297265629448397
+   ],
+   "per_stack_ci": [
+    [
+     19.688347660564943,
+     20.90618359833185
+    ]
+   ],
+   "per_stack_own": [
+    20.297265629448397
+   ],
+   "spread": null
+  },
+  "queries": {
+   "Q1": {
+    "ch_ms": 6.0,
+    "common": true,
+    "geomean": 16.666666666666668,
+    "n": 1,
+    "os_ms": 100.00000000000004,
+    "per_stack": [
+     16.666666666666668
+    ],
+    "per_stack_ch_ms": [
+     6.0
+    ],
+    "per_stack_os_ms": [
+     100.0
+    ],
+    "readings": [
+     "lower latency: ch"
+    ]
+   },
+   "Q2": {
+    "ch_ms": 8.755,
+    "common": true,
+    "geomean": 18.846373500856654,
+    "n": 1,
+    "os_ms": 164.99999999999994,
+    "per_stack": [
+     18.84637350085665
+    ],
+    "per_stack_ch_ms": [
+     8.755
+    ],
+    "per_stack_os_ms": [
+     165.0
+    ],
+    "readings": [
+     "lower latency: ch"
+    ]
+   },
+   "Q25": {
+    "ch_ms": null,
+    "common": false,
+    "geomean": null,
+    "n": 0,
+    "os_ms": 489.99999999999983,
+    "per_stack": [
+     null
+    ],
+    "per_stack_ch_ms": [
+     null
+    ],
+    "per_stack_os_ms": [
+     490.0
+    ],
+    "readings": [
+     "lower latency: ch"
+    ]
+   },
+   "Q3": {
+    "ch_ms": 11.000000000000002,
+    "common": true,
+    "geomean": 20.90909090909091,
+    "n": 1,
+    "os_ms": 230.00000000000006,
+    "per_stack": [
+     20.90909090909091
+    ],
+    "per_stack_ch_ms": [
+     11.0
+    ],
+    "per_stack_os_ms": [
+     230.0
+    ],
+    "readings": [
+     "lower latency: ch"
+    ]
+   },
+   "Q4": {
+    "ch_ms": 13.905000000000001,
+    "common": true,
+    "geomean": 21.21539014742898,
+    "n": 1,
+    "os_ms": 295.0000000000001,
+    "per_stack": [
+     21.215390147428984
+    ],
+    "per_stack_ch_ms": [
+     13.905
+    ],
+    "per_stack_os_ms": [
+     295.0
+    ],
+    "readings": [
+     "lower latency: ch"
+    ]
+   },
+   "Q5": {
+    "ch_ms": 15.999999999999998,
+    "common": true,
+    "geomean": 22.499999999999996,
+    "n": 1,
+    "os_ms": 360.00000000000006,
+    "per_stack": [
+     22.5
+    ],
+    "per_stack_ch_ms": [
+     16.0
+    ],
+    "per_stack_os_ms": [
+     360.0
+    ],
+    "readings": [
+     "lower latency: ch"
+    ]
+   },
+   "Q6": {
+    "ch_ms": 19.055,
+    "common": true,
+    "geomean": 22.303857255313567,
+    "n": 1,
+    "os_ms": 425.00000000000017,
+    "per_stack": [
+     22.303857255313567
+    ],
+    "per_stack_ch_ms": [
+     19.055
+    ],
+    "per_stack_os_ms": [
+     425.0
+    ],
+    "readings": [
+     "lower latency: ch"
+    ]
+   }
+  }
+ },
+ "runs": [
+  {
+   "record": {
+    "code_hash": "cccccccc",
+    "job": "old-m-os37-a",
+    "kind": "round",
+    "name": "old-m-os37",
+    "round_index": 1,
+    "scored": true
+   },
+   "rounds": [
+    1
+   ],
+   "run_id": "stk1-old-m-os37-a"
+  }
+ ],
+ "systems": {
+  "datasets": {
+   "M": {
+    "manifest_sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+   }
+  },
+  "hardware": {
+   "stk1-old-m-os37-a": {
+    "az_id": "usw2-az1",
+    "os": {
+     "count": 3,
+     "instance_type": "or2.4xlarge.search",
+     "masters": {
+      "count": 3,
+      "instance_type": "m7g.large.search"
+     }
+    },
+    "region": "us-west-2",
+    "topology": "headline-v2"
+   }
+  },
+  "versions": {
+   "stk1-old-m-os37-a": {
+    "ch_versions": [
+     "26.10.5.57"
+    ],
+    "os_engine_version": "OpenSearch_3.7",
+    "os_version_number": "3.7.0"
+   }
+  }
+ },
+ "tests": {
+  "per_test": {
+   "TC-CAL-01": {
+    "ch": {
+     "geomean_p50": 1.64
+    },
+    "os": {
+     "geomean_p50": 11.25
+    }
+   },
+   "TC-SER-02": {
+    "Q1": {
+     "ch": {
+      "geomean_ms": 6.6000000000000005
+     },
+     "os": {
+      "geomean_ms": 140.00000000000006
+     }
+    },
+    "Q2": {
+     "ch": {
+      "geomean_ms": 9.630500000000001
+     },
+     "os": {
+      "geomean_ms": 230.99999999999991
+     }
+    },
+    "Q25": {
+     "ch": {
+      "geomean_ms": null
+     },
+     "os": {
+      "geomean_ms": 685.9999999999998
+     }
+    },
+    "Q3": {
+     "ch": {
+      "geomean_ms": 12.100000000000003
+     },
+     "os": {
+      "geomean_ms": 322.00000000000006
+     }
+    },
+    "Q4": {
+     "ch": {
+      "geomean_ms": 15.295500000000002
+     },
+     "os": {
+      "geomean_ms": 413.0000000000001
+     }
+    },
+    "Q5": {
+     "ch": {
+      "geomean_ms": 17.599999999999998
+     },
+     "os": {
+      "geomean_ms": 504.00000000000006
+     }
+    },
+    "Q6": {
+     "ch": {
+      "geomean_ms": 20.9605
+     },
+     "os": {
+      "geomean_ms": 595.0000000000002
+     }
+    }
+   }
+  },
+  "tests_ran": [
+   "TC-ENV-01",
+   "TC-CAL-01",
+   "TC-ING-01",
+   "TC-VAL-01",
+   "TC-VAL-02",
+   "TC-SER-02",
+   "TC-SER-01",
+   "TC-SER-04"
+  ]
+ }
+}
