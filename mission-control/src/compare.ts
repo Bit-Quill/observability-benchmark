@@ -265,12 +265,12 @@ function catDoc(docs: Doc[]): [Doc, string | null] {
 }
 
 function tierCompare(docs: Doc[], names: string[]): Doc {
-  let common: Set<string> | null = null;
+  let common: string[] | null = null;
   for (const d of docs) {
-    const s = new Set(ownSet(d));
-    common = common === null ? s : new Set([...common].filter((x) => s.has(x)));
+    const s = new Set<string>(ownSet(d));
+    common = common === null ? [...s] : (common as string[]).filter((x: string) => s.has(x));
   }
-  const cm = [...(common || [])].sort(qkeyCmp);
+  const cm = [...new Set<string>(common || [])].sort(qkeyCmp);
   const runs = docs.map((d, i) => campaignEntry(d, names[i], cm));
   const [cat, catSrc] = catDoc(docs);
   const warnings: string[] = [];
