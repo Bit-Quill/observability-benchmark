@@ -1345,7 +1345,9 @@ def _build_one(run_path: str, out: str, known_accounts, recorded_gates: bool, ch
     os.makedirs(out, exist_ok=True)
     # render everything first, then replace the files: a failure leaves the previous report (or none), never a
     # truncated index.html that the archive would publish as the run's report
-    html = scrub_str(r.render(), known)
+    from . import osident
+    page, kept = osident.protect(r.render())          # D-188: the domain ARN of the identity block keeps its account
+    html = osident.restore(scrub_str(page, known), kept)
     summary = scrub_str("\n".join(r.summary_lines) + "\n", known)
     p = os.path.join(out, "index.html")
     if r.ev:

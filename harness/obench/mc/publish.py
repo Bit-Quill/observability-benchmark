@@ -85,11 +85,22 @@ VERSION_KV = re.compile(r'"[\w.-]*version[\w.-]*"\s*:\s*(\[[^\]]*\]|"[^"]*")', r
 VERSION_KEY = re.compile(r"version", re.I)
 
 
+# D-188: also a version where a version word, `v` or `tag` stands right before it in the text as a reader sees it
+# (tags and quotes between them skipped): "ClickHouse 26.10.5.57", "SQL plugin at tag 3.7.0.0". An address in an
+# error text ("ipv4:192.0.2.17:3550", "connect to 10.0.1.5") has none of these and is still replaced.
+VERSION_BEFORE = re.compile(r"(?:\b(?:clickhouse|opensearch|version|versions|ver|tag|release|build|plugin)\b"
+                            r"[\s:=\"'(]{0,3}|(?<![\w.])v)$", re.I)
+_MARKUP = re.compile(r"<[^>]{0,200}>|&(?:quot|#x27|#39|nbsp);")
+
+
 def versions_in(txt: str) -> set:
-    """The dotted-quad values the text marks as versions (VERSION_TAG, VERSION_KV)."""
+    """The dotted-quad values the text marks as versions (VERSION_TAG, VERSION_KV, VERSION_BEFORE)."""
     keep = set(VERSION_TAG.findall(txt))
     for v in VERSION_KV.findall(txt):
         keep.update(m.group(0) for m in IPV4.finditer(v.replace('"', " ")))
+    for m in IPV4.finditer(txt):
+        if m.group(0) not in keep and VERSION_BEFORE.search(_MARKUP.sub(" ", txt[max(0, m.start() - 240):m.start()])[-24:]):
+            keep.add(m.group(0))
     return keep
 
 
@@ -164,7 +175,9 @@ def deny_scrub(x, key=""):
 
 def denied(body: str, ec2: bool = False) -> list:
     """Denylist matches left in a serialized document (content hashes under hash keys excepted). ec2: a full merged
-    report, whose EC2 host table keeps its instance ids and ARNs (ec2_mask)."""
+    report, whose EC2 host table keeps its instance ids and ARNs (ec2_mask). The OpenSearch domain ARN of a report's
+    identity block is kept in every document (osid_mask, D-188)."""
+    body = osid_mask(body)[0]
     if ec2:
         body = ec2_mask(body)[0]
     keep = versions_in(body)
@@ -191,7 +204,7 @@ _EC2_SLOT = re.compile("\x00ec2:(\\d+)\x00")
 def ec2_mask(txt: str):
     """(text, cells): the EC2 host table's id and ARN cells replaced by slots, when the text has exactly one marked
     block and nothing else in it is denied; else (txt, [])."""
-    if "\x00" in txt or txt.count(EC2_OPEN) != 1 or txt.count(EC2_CLOSE) != 1:
+    if "\x00ec2:" in txt or txt.count(EC2_OPEN) != 1 or txt.count(EC2_CLOSE) != 1:
         return txt, []
     i, j = txt.index(EC2_OPEN), txt.index(EC2_CLOSE) + len(EC2_CLOSE)
     if j < i:
@@ -209,6 +222,59 @@ def ec2_mask(txt: str):
 
 def ec2_unmask(txt: str, cells) -> str:
     return _EC2_SLOT.sub(lambda m: cells[int(m.group(1))], txt) if cells else txt
+
+
+# D-188: every report prints the OpenSearch domain's own ARN in full, account included, in its identity block
+# (obench.report.osident.OPEN, CLOSE), and campaign-report.json carries it as systems.os_identity.<run>.arn. Only an
+# ARN of exactly the domain shape (OSID_ARN) is kept, only in a cell `<td><code>ARN</code></td>` of the one marked
+# block of a page or as that JSON value; a block holding anything else the denylist matches gets no exception. Every
+# other ARN and account id is replaced as before.
+OSID_OPEN, OSID_CLOSE = "<!--obench:os-identity-->", "<!--/obench:os-identity-->"
+OSID_ARN = re.compile(r"arn:aws(?:-cn|-us-gov)?:es:[a-z]{2}(?:-[a-z]+)+-\d:\d{12}:domain/[a-z][a-z0-9-]{2,27}")
+OSID_CELL = re.compile(r"<td><code>(%s)</code></td>" % OSID_ARN.pattern)
+_OSID_SLOT = re.compile("\x00osid:(\\d+)\x00")
+
+
+def _osid_json_arns(txt: str) -> list:
+    if not txt.lstrip().startswith("{") or "os_identity" not in txt:
+        return []
+    try:
+        doc = json.loads(txt)
+    except ValueError:
+        return []
+    ids = ((doc.get("systems") or {}).get("os_identity") or {}) if isinstance(doc, dict) else {}
+    return sorted({str(i["arn"]) for i in ids.values() if isinstance(ids, dict) and isinstance(i, dict)
+                   and OSID_ARN.fullmatch(str(i.get("arn") or ""))}) if isinstance(ids, dict) else []
+
+
+def osid_mask(txt: str):
+    """(text, cells): the identity block's domain ARN cells (HTML) or systems.os_identity ARN values (JSON) replaced
+    by slots; else (txt, [])."""
+    if "\x00osid:" in txt:
+        return txt, []
+    cells = []
+
+    def slot(s):
+        cells.append(s)
+        return "\x00osid:%d\x00" % (len(cells) - 1)
+    arns = _osid_json_arns(txt)
+    if arns:
+        for a in arns:
+            txt = txt.replace('"%s"' % a, '"%s"' % slot(a))
+        return txt, cells
+    if txt.count(OSID_OPEN) != 1 or txt.count(OSID_CLOSE) != 1:
+        return txt, []
+    i, j = txt.index(OSID_OPEN), txt.index(OSID_CLOSE) + len(OSID_CLOSE)
+    if j < i:
+        return txt, []
+    blk = OSID_CELL.sub(lambda m: slot(m.group(0)), txt[i:j])
+    if not cells or denied(blk):
+        return txt, []
+    return txt[:i] + blk + txt[j:], cells
+
+
+def osid_unmask(txt: str, cells) -> str:
+    return _OSID_SLOT.sub(lambda m: cells[int(m.group(1))], txt) if cells else txt
 
 
 def failure_text(x):
@@ -1322,6 +1388,7 @@ class Publisher:
         """Denylisted values replaced in a report: account ids, ARNs, host names and addresses, instance ids; a
         64-hex value is kept only when the text just before it names it a hash (sha256, tree, manifest...). ec2: a
         full merged report (index.html), whose EC2 host table keeps its instance ids and masked ARNs (ec2_mask)."""
+        txt, ocells = osid_mask(txt)                    # D-188: the domain ARN of the identity block
         txt, cells = ec2_mask(txt) if ec2 else (txt, [])
         txt = deny_sub(txt)
         out, last = [], 0
@@ -1329,7 +1396,7 @@ class Publisher:
             keep = self.HASH_CTX.search(re.sub(r"<[^>]*>", " ", txt[max(0, m.start() - 200):m.start()]))
             out.append(txt[last:m.start()] + (m.group(0) if keep else REDACTED))
             last = m.end()
-        return ec2_unmask("".join(out) + txt[last:], cells)
+        return osid_unmask(ec2_unmask("".join(out) + txt[last:], cells), ocells)
 
     def account_of_bucket(self, bucket):
         for k, a in (self.bind.get("accounts") or {}).items():

@@ -534,7 +534,9 @@ def systems_html(doc: dict) -> str:
                                          "Every round ran the same versions and the same hardware." if all(
                                              len(x) <= 1 for x in lines.values()) else
                                          "Every round ran the same versions; the hardware differs, see below."))
-    return head + '<table class="kv">%s</table>' % "".join("<tr><th>%s</th><td>%s</td></tr>" % r for r in rows)
+    from . import osident
+    return (head + '<table class="kv">%s</table>' % "".join("<tr><th>%s</th><td>%s</td></tr>" % r for r in rows)
+            + osident.html(sysd.get("os_identity") or {}, "<h3>Identity</h3>"))          # D-188
 
 
 def _day(ns) -> str:

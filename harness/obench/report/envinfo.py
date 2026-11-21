@@ -22,6 +22,7 @@ import os
 import re
 from html import escape
 
+from . import osident
 from .html import fmt, status_span, table
 
 SUMMARY = "dataset-summary.json"
@@ -754,8 +755,10 @@ def os_live_campaign_html(infos, repo_root) -> str:
 def collect(run_path) -> dict:
     env = _rj(os.path.join(run_path, "env.redacted.json"), {}) or _rj(os.path.join(run_path, "env.json"), {}) or {}
     lock = _rj(os.path.join(run_path, "versions.lock.json"), {}) or {}
+    v = versions(run_path)
     return {"path": run_path, "id": os.path.basename(run_path.rstrip("/")), "env": env, "lock": lock,
-            "versions": versions(run_path), "audits": audits(run_path), "datasets": datasets(run_path, env, lock)}
+            "versions": v, "audits": audits(run_path), "datasets": datasets(run_path, env, lock),
+            "identity": osident.identity(run_path, env, v)}                       # D-188
 
 
 def versions_rows(info) -> list:
@@ -791,7 +794,8 @@ def placement_rows(info) -> list:
 def run_section(run_path, repo_root) -> str:
     """The run report's section: versions, hardware, placement, data and schema of this run."""
     info = collect(run_path)
-    return (table(["system", "version"], versions_rows(info))
+    return (osident.html({info["id"]: info["identity"]})
+            + table(["system", "version"], versions_rows(info))
             + "<h3>Hardware</h3>" + table(["role", "instances", "CPU and memory", "storage", "notes"],
                                           hardware_rows(info["env"], info["audits"]))
             + table(["", ""], placement_rows(info))
@@ -820,7 +824,8 @@ def campaign_section(run_paths, repo_root) -> tuple:
     for i in infos:
         for t, d in i["datasets"].items():
             ds.setdefault(t, d)
-    html = ('<p class="note">%s</p>' % ("Every round ran the same OS-OPT service software and the same ClickHouse "
+    html = (osident.html({i["id"]: i["identity"] for i in infos}, "<h3>Identity per round</h3>")     # D-188
+            + '<p class="note">%s</p>' % ("Every round ran the same OS-OPT service software and the same ClickHouse "
                                        "build." if same_v else "<b>The rounds ran different versions</b>: see below.")
             + table(["round run", "system", "version"], vr)
             + "<h3>Hardware per round</h3>" + table(["round run", "AZ ID", "role", "instances", "CPU and memory",
@@ -835,5 +840,5 @@ def campaign_section(run_paths, repo_root) -> tuple:
            "hardware": {i["id"]: {k: i["env"].get(k) for k in ("os", "ch", "clients", "topology", "region", "az_id",
                                                                 "ami", "client_spec")} for i in infos},
            "os_live": {i["id"]: os_live(i["path"]) for i in infos},
-           "ec2_hosts": hosts}
+           "ec2_hosts": hosts, "os_identity": {i["id"]: i["identity"] for i in infos}}
     return html, doc
