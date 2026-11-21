@@ -330,6 +330,27 @@ def test_rows(doc: dict, wa: dict, qs: list) -> list:
     return out
 
 
+def serial_failures_html(doc: dict) -> str:
+    """D-184 / D-185: the queries left out of the headline for failed executions in a serial latency unit, with what
+    the client recorded and the over-limit probe's reading, and the sensitivity reading; empty when there are none."""
+    rows = doc.get("serial_failures") or []
+    if not rows:
+        return ""
+    from .campaign import serfail_table
+    from .html import table
+    sv = (doc.get("merged") or {}).get("sensitivity") or {}
+    return ('<h3 id="serial-failures">Queries left out for failed executions</h3><p class="mut sm">An execution that '
+            'failed on the engine\'s side (no answer within the time limit, a refusal, an engine error) is a result: '
+            'the query is not in the headline and is listed here (D-184). The over-limit probe (TC-SER-06, unscored, '
+            'D-185) times each query that timed out again with a 300 s limit.</p>' + serfail_table(rows, table)
+            + ('<p class="sm"><b>Sensitivity reading</b> (not the headline): %s over %d queries against the headline '
+               '%s, every query left out for failed executions added back (%s), each failed TC-SER-01 execution '
+               'counted at the time limit or at the probe\'s median; values used: %s.</p>' % (
+                   _x(sv.get("geomean")), sv.get("n") or 0, _x(sv.get("headline")), ", ".join(sv.get("added") or []) or
+                   "none", escape("; ".join("%s %s" % (q, " | ".join(v)) for q, v in sorted((sv.get("values") or {}).items())))
+                   or "-") if sv else ""))
+
+
 def failed_html(units: list) -> str:
     """D-173: the executions the client recorded as failed, per invalid or failed unit; empty when there are none."""
     fu = [u for u in units if u.get("failed_executions")]
@@ -861,7 +882,7 @@ def render(doc: dict, name: str, root: str, wa: dict, cat=None, full_ids=frozens
     n = len(doc.get("runs") or [])
     secs = [("summary", "Test summary", kpis(doc, qs, units) + '<div class="two"><div><h3>Systems and hardware</h3>%s'
              '</div><div>%s</div></div><h3>Tests run</h3>%s' % (systems_html(doc), dataset_html(doc), tests_html(trows, full_ids))
-             + failed_html(units) + load_errors_html(doc) + merge_failures_html(doc)),
+             + serial_failures_html(doc) + failed_html(units) + load_errors_html(doc) + merge_failures_html(doc)),
             ("latency", "Latency per query", latency_html(doc, qs)),
             ("tables", "Appendix 1. Table definitions",
              tables_html(root, [r.get("path") for r in doc.get("runs") or [] if isinstance(r, dict)])),

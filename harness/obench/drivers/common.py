@@ -12,6 +12,7 @@ Both record the same per-request rows (scheduled, start and end time), so every 
 from __future__ import annotations
 
 import heapq
+import json
 import math
 import os
 import random
@@ -88,6 +89,23 @@ class UnitCtx:
                     return read_json(rd.p(unit, "a%d" % a["attempt"], "result.json"))
         return None
 
+    def attempt_dir_of(self, test_id: str, system: str, round_no: int | None = None) -> str | None:
+        """The directory of the latest finished attempt (done or invalid) of another unit of this round, in this run
+        or, for a post-plan run, in the round's own run (`results_from`, D-71); None when there is none."""
+        unit = "r%d-%s-%s" % (round_no or self.round, test_id, system)
+        rds = [self.run]
+        rf = self.env.get("results_from")
+        if rf and os.path.isdir(rf):
+            from ..rundir import RunDir
+            rds.append(RunDir(os.path.dirname(rf.rstrip("/")), os.path.basename(rf.rstrip("/"))))
+        for rd in rds:
+            if not os.path.exists(rd.p(unit, "manifest.json")):
+                continue
+            for a in reversed(rd.attempts(unit)):
+                if a.get("status") in ("done", "invalid"):
+                    return rd.p(unit, "a%d" % a["attempt"])
+        return None
+
     def prior_results(self, test_id: str, system: str, round_no: int | None = None) -> list:
         """D-80: every earlier finished attempt of this unit, as [(label, result)]: this run's own earlier attempts,
         the round's run (`results_from`) and the round's other post-plan runs (same `results_from`, or named
@@ -130,11 +148,30 @@ def execute_one(ctx: UnitCtx, be, q, lit, purpose, i, timeout_s, capture=False, 
     lang = be.lang
     text = render.render(q, be.system, lang, lit)
     lk = render.literal_key(lit)
-    res = be.execute(text, timeout_s=timeout_s, query_id=ctx.qid_for(q.id, purpose, lk, i if n is None else n),
-                     capture=capture)
+    sqid = ctx.qid_for(q.id, purpose, lk, i if n is None else n)
+    res = be.execute(text, timeout_s=timeout_s, query_id=sqid, capture=capture)
+    cancel_on_timeout(ctx, be, res, sqid)
     ctx.rq.add(res, qid=q.id, query_id="%s:%s:%s" % (q.id, purpose, i), purpose=purpose, i=i, literal_key=lk,
                step=step, stream=stream)
     return res
+
+
+def cancel_on_timeout(ctx: UnitCtx, be, res, sqid: str) -> None:
+    """D-186: a request the client gave up on with no answer (status timeout, no HTTP status) can keep running on
+    the server and overlap the next execution. The backend's `cancel(query_id)` stops it (OS-OPT: the tasks that
+    carry the request's X-Opaque-Id, cancelled through `_tasks`; ClickHouse: KILL QUERY by query_id) and waits until
+    it is gone, before the next execution is sent; its record goes to the request row (`cancel`). The clock of the
+    timed-out request has stopped already, so no latency changes. env `cancel_on_timeout: false` turns it off."""
+    if res.status != "timeout" or res.http_status or not hasattr(be, "cancel"):
+        return
+    if (ctx.env or {}).get("cancel_on_timeout") is False:
+        return
+    try:
+        rec = be.cancel(sqid)
+    except Exception as e:  # noqa: BLE001  a failed cancel is recorded, never a unit error
+        rec = {"outcome": "cancel failed: %s: %s" % (type(e).__name__, str(e)[:200])}
+    if rec:
+        res.cancel = json.dumps(rec, sort_keys=True, default=str)
 
 
 def ordered(ctx: UnitCtx, qids: list, shuffle: bool, salt: str = "") -> list:

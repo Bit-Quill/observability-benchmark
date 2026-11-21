@@ -63,6 +63,8 @@ def test_m_dry_run_03_is_m_dry_run_02_under_its_own_name_and_job_ids():
     strip = lambda d: {k: v for k, v in d.items() if k not in ("name", "jobs")}
     assert strip(three.doc) == strip(two)
     for a, b in zip(three.doc["jobs"], two["jobs"]):
+        # D-185: m-dry-run-03 runs the over-limit probe as a post-plan (its rounds started before TC-SER-06)
+        assert a.pop("post_plan") == "plans/p0-M-overlimit.yaml"
         assert dict(a, id=None) == dict(b, id=None)
     for j in three.jobs:
         assert len("%s-%s" % ("s" * 8, j.id)) == 23 <= 36

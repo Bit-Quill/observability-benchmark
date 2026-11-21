@@ -73,11 +73,17 @@ EXTERNAL_OWN_INDEX = re.compile(r"^(obench-[a-z0-9._-]+|otel-[a-z]+-g15-[0-9]+)$
 EXTERNAL_PATHS = ("/_plugins/_ppl", "/_plugins/_ppl/_explain", "/_plugins/_sql", "/_plugins/_sql/_explain", "/_bulk")
 
 
+# D-186: cancelling a task of the harness's own request (found by its X-Opaque-Id in `_tasks`), POST only
+EXTERNAL_CANCEL = re.compile(r"^/_tasks/[A-Za-z0-9_-]+:[0-9]+/_cancel$")
+
+
 def external_allowed(method: str, path: str) -> bool:
     if method.upper() in ("GET", "HEAD"):
         return True
     p = urlsplit(path).path.rstrip("/") or "/"
     if p in EXTERNAL_PATHS:
+        return method.upper() == "POST"
+    if EXTERNAL_CANCEL.match(p):
         return method.upper() == "POST"
     if p == "/_cluster/settings":
         return method.upper() == "PUT"
@@ -309,6 +315,59 @@ class PplBackend:
     def size_pool(self, inflight: int):
         """Keep one pooled connection per in-flight request of this driver process (one endpoint host)."""
         return self.http.size_pool(inflight)
+
+    CANCEL_WAIT_S = 120.0
+
+    def _tasks_of(self, query_id: str):
+        """([(task id, task)] whose X-Opaque-Id is `query_id`, HTTP status); the list is None when _tasks did not
+        answer 200."""
+        st, j = self.http.json("GET", "/_tasks?detailed=true", timeout_s=20)
+        if st != 200 or not isinstance(j, dict):
+            return None, st
+        return [(tid, t) for n in (j.get("nodes") or {}).values() for tid, t in (n.get("tasks") or {}).items()
+                if ((t.get("headers") or {}).get("X-Opaque-Id")) == query_id], st
+
+    def cancel(self, query_id: str, wait_s: float | None = None, sleep=time.sleep) -> dict:
+        """D-186: stop a request the client gave up on. The tasks that carry its X-Opaque-Id (the harness sends its
+        query id there, D-97) are cancelled with `POST _tasks/<task>/_cancel` (each task whose parent is not one of
+        them; OpenSearch cancels the children with it), then `_tasks` is read every second until none is left or
+        `wait_s` (120 s) passed, so the next execution does not overlap it. -> {how, tasks, cancelled, refused,
+        gone_after_s, still_running, outcome}; never raises for an answer the domain gives."""
+        wait = self.CANCEL_WAIT_S if wait_s is None else float(wait_s)
+        t0 = time.monotonic()
+        rec = {"how": "_tasks X-Opaque-Id"}
+        tasks, st = self._tasks_of(query_id)
+        if tasks is None:
+            rec.update(outcome="tasks not readable", http_status=st)
+            return rec
+        if not tasks:
+            rec.update(outcome="no task carries the request id (it had ended)", tasks=0)
+            return rec
+        ids = {tid for tid, _ in tasks}
+        cancelled, refused = 0, []
+        for tid, t in tasks:
+            if t.get("parent_task_id") in ids:
+                continue
+            c_st, j = self.http.json("POST", "/_tasks/%s/_cancel" % tid, timeout_s=20)
+            fails = (j or {}).get("node_failures") or (j or {}).get("task_failures") if isinstance(j, dict) else None
+            if c_st == 200 and not fails:
+                cancelled += 1
+            else:
+                refused.append({"task": tid, "http_status": c_st, "cancellable": t.get("cancellable"),
+                                "error": str(fails or (j or {}).get("error") or "")[:200]})
+        gone = None
+        while True:
+            left, _ = self._tasks_of(query_id)
+            if left == []:
+                gone = round(time.monotonic() - t0, 1)
+                break
+            if time.monotonic() - t0 >= wait:
+                break
+            sleep(1.0)
+        rec.update(tasks=len(tasks), cancelled=cancelled, refused=refused[:3], gone_after_s=gone,
+                   still_running=gone is None,
+                   outcome=("gone after %.1f s" % gone) if gone is not None else "still running after %.0f s" % wait)
+        return rec
 
     DRAIN_POOLS = ("search", "sql-worker", "analytics")
 

@@ -454,6 +454,12 @@ def bad_gates(gates, manifest=None, result=None) -> list:
             # D-173: what the client recorded for each failed execution (its requests.parquet), first ones only
             rec["failed_total"] = vals.get("failed_total") or len(vals["failed"])
             rec["failed_executions"] = json.loads(redact_text(json.dumps(vals["failed"][:5], default=str)))
+        if rec["id"] == "G-07" and isinstance(vals.get("by_query"), dict) and vals["by_query"]:
+            # D-184: the queries left out of scoring for engine-side failures: failed/total, kinds, HTTP, reason
+            rec["excluded_queries"] = json.loads(redact_text(json.dumps([
+                {"query": q, "failed": e.get("failed"), "total": e.get("total"), "kinds": e.get("kinds"),
+                 "http": e.get("http"), "reason": (e.get("reasons") or [None])[0]}
+                for q, e in sorted(vals["by_query"].items())][:10], default=str)))
         if rec["measured"] is None and vals:
             rec["values"] = json.loads(json.dumps(vals, default=str)[:1000]) if len(json.dumps(vals, default=str)) <= 1000 \
                 else {"truncated": True}
@@ -555,6 +561,14 @@ def short_cause(status, error, gates, sweep, d77=None) -> str:
         return "%s: %s" % (status, sweep["verdict"][:160])
     if gates:
         g = gates[0]
+        xq = next((x.get("excluded_queries") for x in gates if x.get("excluded_queries")), None)
+        if xq:          # D-184: a serial latency unit whose engine-side failures are a result
+            return "%s: %d quer%s left out of scoring for failed executions (D-184): %s" % (
+                status, len(xq), "y" if len(xq) == 1 else "ies", "; ".join(
+                    "%s %s/%s %s, %s, %s" % (x.get("query"), x.get("failed"), x.get("total"), ",".join(
+                        "%s %s" % (k, n) for k, n in sorted((x.get("kinds") or {}).items())),
+                        ("HTTP " + ",".join(str(h) for h in x["http"])) if x.get("http") else "no HTTP status",
+                        str(x.get("reason") or "")[:120]) for x in xq))[:600]
         return "%s: no failed gate (warning only: gate %s %s)" % (status, g.get("id"), g.get("name") or "")
     return "%s: the conductor recorded no error text and no failed gate" % status
 
