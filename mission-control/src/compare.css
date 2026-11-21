@@ -1,0 +1,29 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* D-189: the Compare view (compare.ts tierHtml), in the dashboard and in the page its Download button saves. Every rule
+   is scoped to .cmpv so it touches nothing else of the dashboard. */
+.cmpv { --bg: #fff; --panel: #fff; --fg: #0f141a; --muted: #5f6b7a; --grid: #e9ebed; --border: #d1d5db; --warn-bg: #fffce6;
+  --warn-bd: #c9a400; --code: #f4f4f4; --bad: #b0001e; --link: #3b4fae;
+  color: var(--fg); background: var(--bg); font: 13px/1.45 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  max-width: 1400px; padding: 4px 16px 48px; }
+@media (prefers-color-scheme: dark) {
+  body > main.cmpv { --bg: #0f1b2a; --panel: #192534; --fg: #e9ebed; --muted: #9ba7b6; --grid: #2b3a4d; --border: #414d5c;
+    --warn-bg: #2a2600; --code: #232f3e; --bad: #ff7a7a; --link: #a9b8ff; }
+}
+.cmpv h1 { font-size: 20px; margin: 10px 0 2px; }
+.cmpv h2 { font-size: 17px; margin: 18px 0 4px; border-top: 1px solid var(--border); padding-top: 8px; }
+.cmpv h3 { font-size: 13.5px; margin: 14px 0 4px; }
+.cmpv .sub, .cmpv .mut { color: var(--muted); }
+.cmpv .sm { font-size: 12px; }
+.cmpv code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; background: var(--code);
+  padding: 0 3px; border-radius: 3px; }
+.cmpv table { border-collapse: collapse; margin: 4px 0 8px; }
+.cmpv table.cmp td, .cmpv table.cmp th { padding: 2px 7px; vertical-align: top; border-bottom: 1px solid var(--grid); text-align: left; }
+.cmpv table.cmp th { font-weight: 600; font-size: 12px; }
+.cmpv td.n, .cmpv th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cmpv tr.dim td { color: var(--muted); }
+.cmpv .warn { background: var(--warn-bg); border-left: 3px solid var(--warn-bd); padding: 4px 10px; margin: 6px 0; }
+.cmpv table.kv th { width: 150px; font-weight: 500; text-align: left; }
+.cmpv table.kv td, .cmpv table.kv th { padding: 2px 6px; vertical-align: top; border-bottom: 1px solid var(--grid); }
+.cmpbar { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin: 4px 0 6px; font-size: 12px; }
+.cmpbar label { white-space: nowrap; cursor: pointer; }
+.cmpbar .grow { flex: 1; }

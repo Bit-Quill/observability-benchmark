@@ -10,7 +10,9 @@ everything outside the explainer entries, concise.html and campaign-report.json 
 hash with those entries cut). D-188 rebuilt all six: index.html and concise.html gain the identity block after the
 heading "Systems, hardware and data" (index.html also the explainer entries D-188, which the note links, and D-117, D-166
 and D-113, which it links in turn), campaign-report.json
-gains `systems.os_identity`; nothing else differs. OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
+gains `systems.os_identity`; nothing else differs. D-189 rebuilt the two campaign-report.json references: they gain
+`catalog`, each run's `plan` and each query's `per_stack_log_sd`; index.html and concise.html are unchanged.
+OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
 import gzip
 import os
 import re

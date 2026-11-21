@@ -13,6 +13,7 @@ import { columns, Matrix } from "./views/Matrix";
 import { defaultRep, ReportView, RepSel } from "./views/Report";
 import { AuditView, CommandStates, ControlButtons, LeaseButton, useControls } from "./views/Controls";
 import { QuickNotes } from "./views/QuickNotes";
+import { CompareView } from "./views/Compare";
 import { campaignLabel, controlsOff, orderCampaigns, roundLabel, stripCounts } from "./campaigns";
 
 applyDensity(Density.Compact);
@@ -330,7 +331,8 @@ export default function App() {
   }, []);
   const pick = (s: Sel) => { setSel(s); setOpen(true); };
   const [runSel, setRunSel] = useState(0);
-  const [view, setView] = useState<"matrix" | "report" | "audit">(/[#&]view=report/.test(window.location.hash) ? "report" : "matrix");
+  const [view, setView] = useState<"matrix" | "report" | "audit" | "compare">(/[#&]view=report/.test(window.location.hash) ? "report"
+    : /[#&]view=compare/.test(window.location.hash) ? "compare" : "matrix");
   const audit = useDoc(nm("audit"));
   const ctl = useControls(cid);
   const [rep, setRep] = useState<RepSel | null>(null);
@@ -382,15 +384,17 @@ export default function App() {
               return !!p.conductor?.ended && (camp.data?.report_runs || []).some((r: Doc) => r.run === run && r.tiers?.[p.tier]); }}
             reportStatus={camp.data?.report_status} />
           <div className="sec">
-            {view === "report" ? "Run report (sandboxed: its scripts cannot reach the dashboard)" : "Tests x jobs (click a cell for the unit, a test name for its explanation)"}
+            {view === "report" ? "Run report (sandboxed: its scripts cannot reach the dashboard)" : view === "compare" ? "Compare campaigns (their published merged reports, per dataset tier)" : "Tests x jobs (click a cell for the unit, a test name for its explanation)"}
             <span className="vtoggle">
               <button className={view === "matrix" ? "on" : ""} onClick={() => setView("matrix")}>Matrix</button>
               <button className={view === "report" ? "on" : ""} onClick={() => { if (!rep) setRep(defaultRep(camp.data)); setView("report"); }}>Report</button>
               <button className={view === "audit" ? "on" : ""} onClick={() => setView("audit")}>Commands</button>
+              <button className={view === "compare" ? "on" : ""} onClick={() => setView("compare")} title="compare the merged reports of several campaigns (D-189)">Compare</button>
             </span>
           </div>
           {view === "report" ? <ReportView c={camp.data} cid={cid} sel={rep || defaultRep(camp.data)} setSel={setRep} />
             : view === "audit" ? <AuditView audit={audit.data} />
+            : view === "compare" ? <CompareView index={index.data} />
             : <Matrix cols={cols} explain={explain.data} results={results.data} sel={sel} onPick={pick} />}
           {view === "matrix" && <History camp={camp.data} cols={histCols} explain={explain.data} results={results.data} sel={sel} onPick={pick} />}
           <details>
