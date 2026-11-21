@@ -1240,7 +1240,9 @@ class Explainer:
         out = ""
         if rows:
             out += ("<h4>Latency per round and system</h4>" + _t(
-                ["round", "system", "p50", "p90", "p99", "n", "errors", "first run (%s)" % self.trig("TC-SER-02")],
+                ["round", "system", "p50", "p90", "p99", "n", "errors", "first run%s (%s)" % (
+                    ", after the hot pass" if (self.doc.get("tests") or {}).get("first_run_after_hot_pass") else "",
+                    self.trig("TC-SER-02"))],
                 rows, num=(2, 3, 4, 5, 6, 7)))
             out += '<p class="note">Hot latency from %s.</p>' % self.trig("TC-SER-01")
             gm = []

@@ -13,7 +13,7 @@ import statistics
 from html import escape
 
 from .. import gates as gates_mod
-from .. import rules, stats
+from .. import rules, serialfail, stats
 from . import categories as CATS
 from . import chlayout, textcheck
 from ..rundir import read_json, write_json
@@ -191,6 +191,17 @@ def kinds_text(kinds: dict) -> str:
     return "; ".join("%s: %d" % (KINDS.get(k, "not attributable to the engine"), n) for k, n in sorted(kinds.items()))
 
 
+def after_hot_note(ah) -> str:
+    """The note under a first-run figure that a `campaign rerun` measured after the hot pass ({(round, system)})."""
+    if not ah:
+        return ""
+    return ('<p class="note"><b>%s</b>: %s. TC-SER-02 was rerun (<code>campaign rerun</code>) after TC-SER-01 on the '
+            'same load, so each query still ran once on a literal set not used before, but on a load that had served '
+            'the hot pass; these are not first runs after a fresh load.</p>' % (
+                escape(serialfail.AFTER_HOT[0].upper() + serialfail.AFTER_HOT[1:]),
+                escape(", ".join("%s round %d" % (NAME[s], r) for r, s in sorted(ah)))))
+
+
 def sensitivity_label(ov, headline, used: dict) -> str:
     """The sensitivity reading in words: the figure, the headline beside it, and which value each added query used."""
     if not ov:
@@ -339,7 +350,7 @@ class Report:
         D-185) measured for that query, round and system (a probe median over its own limit counts at that limit, a
         lower bound). A query that failed only in TC-SER-02 or TC-SER-04 enters with its TC-SER-01 samples as timed."""
         from .. import serialfail
-        probe = serialfail.probe_results(self.m)
+        probe = serialfail.probe_results_with_post(self.m)   # the post-plan's probe too
         pad, used = {}, {}
         for q, ents in sfail.items():
             for e in ents:
@@ -383,7 +394,7 @@ class Report:
         and the engine's reason as the client recorded it; the over-limit probe's reading beside it (D-185); the
         sensitivity reading."""
         from .. import serialfail
-        probe = serialfail.probe_results(self.m)
+        probe = serialfail.probe_results_with_post(self.m)   # the post-plan's probe too
         rows = []
         for q, ents in sfail.items():
             for e in ents:
@@ -447,6 +458,14 @@ class Report:
         return sc, note
 
     # ------------------------------------------------------------------ first-run, cold
+    def after_hot_pass(self) -> set:
+        """{(round, "os" | "ch")} whose TC-SER-02 figure was measured after the hot pass on the same load (a
+        `campaign rerun`, obench.serialfail.after_hot_pass), the ClickHouse side under this comparison's schema."""
+        from .model import ch_system
+        cs = ch_system()
+        return {(r, "os" if s == "os" else "ch") for r, s in serialfail.after_hot_pass(self.m.path)
+                if s == "os" or s == cs}
+
     def first_cold(self):
         m = self.m
         fr = {}        # qid -> sys -> {round: ms}
@@ -455,12 +474,16 @@ class Report:
                 for q, v in ((m.result("TC-SER-02", s, r) or {}).get("queries") or {}).items():
                     fr.setdefault(q, {}).setdefault(s, {})[r] = v.get("ms")
         self.data["first"] = fr
+        ah = self.after_hot_pass()
+        if ah:
+            self.data["first_after_hot_pass"] = sorted("r%d-%s" % k for k in ah)
         if fr:
             rows = [[q, fmt(_med(list(fr[q].get("os", {}).values()))), fmt(_med(list(fr[q].get("ch", {}).values()))),
                      len(fr[q].get("os", {}))] for q in self.cat.ids() if q in fr]
-            self.add("first", "First-run latency (TC-SER-02)", '<p class="note">One execution per query and round with a '
+            self.add("first", "First-run latency (TC-SER-02)%s" % (", " + serialfail.AFTER_HOT if ah else ""),
+                     '<p class="note">One execution per query and round with a '
                      'reserved literal set after each fresh load; median over rounds; not part of the category scores.</p>'
-                     + table(["id", "OS-OPT ms", "CH ms", "rounds"], rows))
+                     + after_hot_note(ah) + table(["id", "OS-OPT ms", "CH ms", "rounds"], rows))
         cold, reasons = {}, []
         for r in m.rounds("TC-SER-03"):
             for s in SYS:
@@ -1081,7 +1104,8 @@ class Report:
                     strip(((hot.get(q) or {}).get("os") or {}).get(round1) or [], "os"),
                     strip(((hot.get(q) or {}).get("ch") or {}).get(round1) or [], "ch"),
                     ", ".join(fmt(x) for x in warm.get("os", [])), ", ".join(fmt(x) for x in warm.get("ch", [])),
-                    table(["system", "round", "n", "hot median", "p90", "p99", "first-run"], rows), texts))
+                    table(["system", "round", "n", "hot median", "p90", "p99", "first-run" + (
+                        ", " + serialfail.AFTER_HOT if self.data.get("first_after_hot_pass") else "")], rows), texts))
 
     def shown_ids(self) -> list:
         """The catalog queries this report lists: every scored one, and an unscored one (D-180) only when the run
