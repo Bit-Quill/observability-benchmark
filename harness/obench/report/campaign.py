@@ -1118,22 +1118,24 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                          len(runs), escape(SYS_LONG[ch_system()].split(", ", 1)[1]), comparison_banner(out_dir),
                          panel.toc(toc_groups(secs, ct)), body, panel.PANEL, panel.script()))
     from . import extos
-    ext_label = extos.label_of_runs(run_paths)          # D-171: None unless a round ran on an external domain
+    ext_label = extos.label_of_runs(run_paths)          # D-171: None unless a round ran on an external domain or
+    ext = extos.external_of_runs(run_paths)             # its spec pins a label (then only the name changes)
     if ext_label:
-        html = extos.relabel(html, ext_label).replace(
-            "</header>", "</header>" + extos.note_html(extos.env_of(run_paths[0])), 1)
+        html = extos.relabel(html, ext_label, ext)
+        if ext:
+            html = html.replace("</header>", "</header>" + extos.note_html(extos.env_of(run_paths[0])), 1)
     os.makedirs(out_dir, exist_ok=True)
     p = os.path.join(out_dir, "index.html")
     with open(p, "w") as f:
         f.write(html)
     if ext_label:          # D-177: the JSON names the external target as the pages do; else written as before
-        txt = json.dumps(extos.relabel_obj(json.loads(txt), ext_label), indent=1, default=str)
+        txt = json.dumps(extos.relabel_obj(json.loads(txt), ext_label, ext), indent=1, default=str)
     with open(os.path.join(out_dir, "campaign-report.json"), "w") as f:
         f.write(txt)
     # D-122: the concise view beside it (test summary, latency per query, table definitions, query set)
     cp = concise.write(json.loads(txt), out_dir, name, REPO_ROOT, wa=ex.wa, full_html=html)
     if ext_label:
-        extos.relabel_file(cp, ext_label)
+        extos.relabel_file(cp, ext_label, ext)
     return p
 
 

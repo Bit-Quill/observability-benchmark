@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: Apache-2.0
+# Flavour "OS 3.9 (external, no dedicated managers)": one P0 S round and then one P0 M round on an external
+# OpenSearch 3.9 domain (D-171) and ClickStack in eu-west-1, both on one already-deployed stack, with one merged report
+# per tier (D-117). Round 1 of plans/p0-S.yaml (at the dataset and frozen loader setting of
+# campaigns/eu-s-dry-run-02.yaml), then round 1 of plans/p0-M.yaml (at the dataset, frozen loader settings and
+# pre-built OS-OPT bodies of campaigns/eu-m-dry-run-01.yaml), on stack EA1 in euw1-az2, the stack and domain of those
+# two campaigns. The OpenSearch side is an external domain: the stack deploys no domain; the controller's bindings
+# name it (`os.external`, its endpoint and the controller path of its mode-600 credentials file, from
+# `deploy/up.sh --os-external FILE`) and the clients reach it with HTTP Basic. Its hardware is what its owner
+# declared: 3 nodes or2.4xlarge.search (16 vCPU, about 124 GB RAM, 31 GB heap each), each node holding the data and
+# cluster manager roles (no dedicated cluster managers), gp3 1,000 GiB / 9,000 IOPS / 1,000 MiB/s per node, one AZ.
+# This is NOT the domain of campaigns/flv1-os39-mgr.yaml, which has 3 dedicated cluster-manager nodes: results of the
+# two are compared only with that difference named, and `os_label` below tells them apart in every report (the
+# identity block, D-188, names each domain by its endpoint and ARN). The run changes only its own indexes on it.
+# The M round needs the S round (`needs`), so it starts on the same stack as soon as the S round has ended done,
+# with no operator signal; a halted S round leaves the M round pending. Both rounds are round 1, so they load into the
+# same target names and each TC-ING-01 drops what the round before it loaded (the S load drops the M data kept on the
+# domain, the M load drops the S data). Both plans carry TC-CAL-02, Q0 and TC-SER-06 (D-180, D-181, D-185), so no
+# post-plan runs. The M load streams the pre-built bodies (sweep-pb, os-c144-b10-pb) from the job's data bucket; they
+# carry no index name and are posted to the round's own index (`/<index>/_bulk`, an allowed request on an external
+# domain). The OpenSearch loader follows the D-176 retry rules on the Parquet and the pre-built path. The stack is
+# kept after the M round (teardown: false, D-118).
+# The AZ ID was chosen by latency probe (deploy/az-probe.sh, 300 requests per AZ ID from a host in each), not by the
+# domain's owner, who has not confirmed the domain's AZ ID. GET /_cluster/health p50 / p90 in ms:
+#   this domain:                euw1-az1 3.62 / 3.98, euw1-az2 3.18 / 3.52, euw1-az3 3.37 / 3.70  -> euw1-az2
+schema: obench-campaign/1
+name: flv1-os39-nomgr
+topology: headline-v2-extos        # infra/deploy/topologies.yaml: no OpenSearch domain, 3 CH, 2 clients
+region: eu-west-1
+# the S round as eu-s-dry-run-02's (about 1.2 h) and the M round as eu-m-dry-run-01's (about 7 h)
+estimate_h: 8.7
+pins:
+  az_id: euw1-az2                  # the AZ ID closest to the domain by the probe above; also the stack's (`placements`)
+  az_choice: "the probe's pick: lowest GET /_cluster/health p50 and p90 latency to the domain"
+  os_version: "3.9.0"              # G-01 on the external domain: GET / version.number only (its build_hash is
+                                   # recorded as reported; the domain reports "unknown")
+  os_label: OS 3.9 (external, no dedicated managers)   # the OpenSearch system's name in the reports
+  ch_tag: v26.10.5.57-stable
+  types: {ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  euw1-az2: [EA1]
+dataset:
+  tier: M
+  # D-123, D-167: tiers S and M v5, from seed v4 with typed attribute values (D-164). Tier S: 100,116,080 log records
+  # and 99,969,540 spans in 201 files (reference files samples/v5/S.*.json, whose manifest is its pin). Tier M loads
+  # into the typed OS-OPT bodies below. Each round installs only its own tier on the clients (`params.tiers`).
+  # COMPAT's G-15 reads the sample below, so no other tier is copied.
+  tiers: {S: datasets/v5/S/42, M: datasets/v5/M/42}
+  pins:
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+    M: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
+  manifest_sha256: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
+  prebuilt:
+    # the typed bodies tools/regen/regen.sh built from the M pin above, as in campaigns/p0-m-v2.yaml
+    M: {prefix: datasets/v5/M/42/os-bulk, manifest_sha256: 921c1cbe20fe7e998f586a2305308b8ed1168183c56ae2ffd9aeb7f9ceeedf61}
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+# The loader settings frozen by the headline campaign's TC-ING-01 sweeps (same instance types and client count), as in
+# campaigns/eu-m-dry-run-01.yaml; the load is a prerequisite here, its rates are recorded and not scored (ingest is P2).
+# The S round loads its Parquet files with `sweep`; the M round streams the pre-built bodies with `sweep-pb`.
+frozen:
+  sweep:
+    evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+  sweep-pb:
+    evidence: headline-v1 sweep-pb, frozen 2026-11-07T20:57:56Z
+    os: {conc: 144, bulk_mb: 10, prebuilt: true, step: os-c144-b10-pb}
+
+jobs:
+  - {id: flv1-os39-nomgr-s, kind: round, stack: EA1, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep],
+     estimate_h: 1.2, teardown: false, params: {tiers: [S]}}
+  - {id: flv1-os39-nomgr-m, kind: round, stack: EA1, plan: plans/p0-M.yaml, round: 1, loader_from: [sweep, sweep-pb],
+     estimate_h: 7.5, needs: [flv1-os39-nomgr-s], teardown: false, params: {tiers: [M]}}
