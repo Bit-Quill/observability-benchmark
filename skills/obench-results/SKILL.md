@@ -95,6 +95,10 @@ It gives the ratio per stack, the geometric mean across stacks and the between-s
 every round kept (D-114); the reproduction round (P4) is shown apart against the rounds' CIs; superseded attempts
 stay labelled and only current attempts are scored. Quick mode merges one report per tier by itself.
 
+To compare campaigns (OpenSearch versions or flavours, D-189): `python -m obench.cli report --compare
+www/reports/<campaign A>/ www/reports/<campaign B>/ ... --out compare/` (compare.html and compare.json, per dataset
+tier, the first campaign as the reference), or **Compare** in Mission Control (tick the campaigns, then Download).
+
 ## 5. Tear down and verify
 
 Jobs with `teardown: false` keep their stacks after the round, loaded (D-118): the engine warns about them every

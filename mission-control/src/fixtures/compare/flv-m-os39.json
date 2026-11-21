@@ -1,0 +1,443 @@
+{
+ "catalog": {
+  "categories": {
+   "Q1": [
+    "lvl1",
+    "sre"
+   ],
+   "Q2": [
+    "lvl1",
+    "search"
+   ],
+   "Q25": [
+    "lvl3",
+    "search"
+   ],
+   "Q3": [
+    "lvl2",
+    "sre"
+   ],
+   "Q4": [
+    "lvl2",
+    "apm"
+   ],
+   "Q5": [
+    "lvl3",
+    "apm",
+    "search"
+   ],
+   "Q6": [
+    "lvl3",
+    "dash"
+   ]
+  },
+  "labels": {
+   "apm": "APM",
+   "dash": "Dashboards",
+   "lvl1": "Level 1: Filter and count",
+   "lvl2": "Level 2: Group-by count",
+   "lvl3": "Level 3: Top-N",
+   "search": "Search",
+   "sre": "SRE / on-call"
+  },
+  "order": [
+   "lvl1",
+   "lvl2",
+   "lvl3",
+   "sre",
+   "apm",
+   "search",
+   "dash"
+  ],
+  "titles": {
+   "Q1": "Errors per minute",
+   "Q2": "Find a trace id",
+   "Q25": "Phrase in eval",
+   "Q3": "Top services by errors",
+   "Q4": "Slowest endpoints",
+   "Q5": "Latency percentiles",
+   "Q6": "Dashboard tile"
+  }
+ },
+ "exclusions": [
+  {
+   "per_run": [
+    "answer gate: TC-VAL-01 error in 3 of 3 literal sets: execution failed: os error, ch ok"
+   ],
+   "qid": "Q25"
+  },
+  {
+   "per_run": [
+    "answer gate: TC-VAL-01 mismatch in 1 of 3 literal sets: row 0 differs"
+   ],
+   "qid": "Q5"
+  }
+ ],
+ "merged": {
+  "common": {
+   "ids": [
+    "Q1",
+    "Q2",
+    "Q3",
+    "Q4",
+    "Q6"
+   ],
+   "n": 5,
+   "unscored": []
+  },
+  "ingest": {
+   "ch": {
+    "mean": 1467486.3636363638
+   },
+   "os": {
+    "mean": 428133.816
+   }
+  },
+  "overall": {
+   "geomean": 9.640388521330202,
+   "n": 5,
+   "n_own": [
+    5
+   ],
+   "per_stack": [
+    9.640388521330202
+   ],
+   "per_stack_ci": [
+    [
+     9.351176865690295,
+     9.929600176970109
+    ]
+   ],
+   "per_stack_own": [
+    9.640388521330202
+   ],
+   "spread": null
+  },
+  "queries": {
+   "Q1": {
+    "ch_ms": 5.94,
+    "common": true,
+    "geomean": 8.08080808080808,
+    "n": 1,
+    "os_ms": 48.00000000000001,
+    "per_stack": [
+     8.08080808080808
+    ],
+    "per_stack_ch_ms": [
+     5.94
+    ],
+    "per_stack_log_sd": [
+     0.02
+    ],
+    "per_stack_os_ms": [
+     48.0
+    ],
+    "readings": [
+     "lower latency: ch"
+    ]
+   },
+   "Q2": {
+    "ch_ms": 8.667399999999999,
+    "common": true,
+    "geomean": 9.137688349447354,
+    "n": 1,
+    "os_ms": 79.19999999999999,
+    "per_stack": [
+     9.137688349447354
+    ],
+    "per_stack_ch_ms": [
+     8.6674
+    ],
+    "per_stack_log_sd": [
+     0.024
+    ],
+    "per_stack_os_ms": [
+     79.2
+    ],
+    "readings": [
+     "lower latency: ch"
+    ]
+   },
+   "Q25": {
+    "ch_ms": null,
+    "common": false,
+    "geomean": null,
+    "n": 0,
+    "os_ms": 235.19999999999996,
+    "per_stack": [
+     null
+    ],
+    "per_stack_ch_ms": [
+     null
+    ],
+    "per_stack_log_sd": [
+     0.044
+    ],
+    "per_stack_os_ms": [
+     235.2
+    ],
+    "readings": [
+     "lower latency: ch"
+    ]
+   },
+   "Q3": {
+    "ch_ms": 10.89,
+    "common": true,
+    "geomean": 10.137741046831955,
+    "n": 1,
+    "os_ms": 110.40000000000005,
+    "per_stack": [
+     10.137741046831955
+    ],
+    "per_stack_ch_ms": [
+     10.89
+    ],
+    "per_stack_log_sd": [
+     0.028
+    ],
+    "per_stack_os_ms": [
+     110.4
+    ],
+    "readings": [
+     "lower latency: ch"
+    ]
+   },
+   "Q4": {
+    "ch_ms": 13.766,
+    "common": true,
+    "geomean": 10.2862124073805,
+    "n": 1,
+    "os_ms": 141.59999999999997,
+    "per_stack": [
+     10.286212407380502
+    ],
+    "per_stack_ch_ms": [
+     13.766
+    ],
+    "per_stack_log_sd": [
+     0.032
+    ],
+    "per_stack_os_ms": [
+     141.6
+    ],
+    "readings": [
+     "lower latency: ch"
+    ]
+   },
+   "Q5": {
+    "ch_ms": 15.839999999999996,
+    "common": false,
+    "geomean": 10.90909090909091,
+    "n": 1,
+    "os_ms": 172.80000000000007,
+    "per_stack": [
+     10.90909090909091
+    ],
+    "per_stack_ch_ms": [
+     15.84
+    ],
+    "per_stack_log_sd": [
+     0.036
+    ],
+    "per_stack_os_ms": [
+     172.8
+    ],
+    "readings": [
+     "lower latency: ch"
+    ]
+   },
+   "Q6": {
+    "ch_ms": 18.864499999999996,
+    "common": true,
+    "geomean": 10.813962734236267,
+    "n": 1,
+    "os_ms": 203.99999999999994,
+    "per_stack": [
+     10.813962734236265
+    ],
+    "per_stack_ch_ms": [
+     18.8645
+    ],
+    "per_stack_log_sd": [
+     0.04
+    ],
+    "per_stack_os_ms": [
+     204.0
+    ],
+    "readings": [
+     "lower latency: ch"
+    ]
+   }
+  }
+ },
+ "runs": [
+  {
+   "plan": {
+    "hash": "2b2b2b2b2b2b2b2b",
+    "name": "p0-M"
+   },
+   "record": {
+    "code_hash": "bbbbbbbb",
+    "job": "flv-m-os39-a",
+    "kind": "round",
+    "name": "flv-m-os39",
+    "round_index": 1,
+    "scored": true
+   },
+   "rounds": [
+    1
+   ],
+   "run_id": "stk1-flv-m-os39-a"
+  }
+ ],
+ "systems": {
+  "datasets": {
+   "M": {
+    "manifest_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+   }
+  },
+  "hardware": {
+   "stk1-flv-m-os39-a": {
+    "az_id": "euw1-az2",
+    "os": {
+     "count": 3,
+     "instance_type": "or2.4xlarge.search",
+     "masters": {}
+    },
+    "region": "eu-west-1",
+    "topology": "headline-v2-extos"
+   }
+  },
+  "os_identity": {
+   "stk1-flv-m-os39-a": {
+    "arn": "arn:aws:es:eu-west-1:<account>:domain/bench-dom",
+    "arn_source": "given by the operator",
+    "az_choice": "the AZ ID of the domain's subnet",
+    "az_id": "euw1-az2",
+    "ch_versions": [
+     "26.10.5.57"
+    ],
+    "data_nodes": "3 x or2.4xlarge.search",
+    "domain_name": "bench-dom",
+    "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+    "external": true,
+    "masters": "none: the data nodes are cluster-manager eligible",
+    "os_engine_version": "OpenSearch_3.9.0",
+    "os_version": "3.9.0",
+    "region": "eu-west-1",
+    "system": "OS 3.9 (external)",
+    "topology_source": "declared by the domain owner, not verified"
+   }
+  },
+  "versions": {
+   "stk1-flv-m-os39-a": {
+    "ch_versions": [
+     "26.10.5.57"
+    ],
+    "os_engine_version": "OpenSearch_3.9",
+    "os_version_number": "3.9.0"
+   }
+  }
+ },
+ "tests": {
+  "per_test": {
+   "TC-CAL-01": {
+    "ch": {
+     "geomean_p50": 1.6236
+    },
+    "os": {
+     "geomean_p50": 5.3999999999999995
+    }
+   },
+   "TC-CAL-02": {
+    "ch": {
+     "rounds": {
+      "1": {
+       "differences": {
+        "engine_minus_frontend_p50_ms": -0.027,
+        "pull_same_minus_engine_p50_ms": 15.631,
+        "pull_unique_minus_engine_p50_ms": 17.165
+       }
+      }
+     }
+    },
+    "os": {
+     "differences": {
+      "engine_minus_frontend_p50_ms": 3.443,
+      "pull_same_minus_engine_p50_ms": 12.264,
+      "pull_unique_minus_engine_p50_ms": 14.652
+     }
+    }
+   },
+   "TC-SER-02": {
+    "Q1": {
+     "ch": {
+      "geomean_ms": 6.534000000000001
+     },
+     "os": {
+      "geomean_ms": 67.2
+     }
+    },
+    "Q2": {
+     "ch": {
+      "geomean_ms": 9.534139999999999
+     },
+     "os": {
+      "geomean_ms": 110.87999999999998
+     }
+    },
+    "Q25": {
+     "ch": {
+      "geomean_ms": null
+     },
+     "os": {
+      "geomean_ms": 329.2799999999999
+     }
+    },
+    "Q3": {
+     "ch": {
+      "geomean_ms": 11.979000000000001
+     },
+     "os": {
+      "geomean_ms": 154.56000000000006
+     }
+    },
+    "Q4": {
+     "ch": {
+      "geomean_ms": 15.142600000000002
+     },
+     "os": {
+      "geomean_ms": 198.23999999999995
+     }
+    },
+    "Q5": {
+     "ch": {
+      "geomean_ms": 17.423999999999996
+     },
+     "os": {
+      "geomean_ms": 241.92000000000007
+     }
+    },
+    "Q6": {
+     "ch": {
+      "geomean_ms": 20.750949999999996
+     },
+     "os": {
+      "geomean_ms": 285.5999999999999
+     }
+    }
+   }
+  },
+  "tests_ran": [
+   "TC-ENV-01",
+   "TC-CAL-01",
+   "TC-ING-01",
+   "TC-VAL-01",
+   "TC-VAL-02",
+   "TC-SER-02",
+   "TC-SER-01",
+   "TC-SER-04",
+   "TC-CAL-02"
+  ]
+ }
+}

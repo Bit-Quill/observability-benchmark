@@ -357,7 +357,10 @@ topology has an `os` block with `external: true` (`headline-v2-extos`: ClickHous
 3. **The spec** names the topology and region, and in `pins`: `az_id` and `placements` (the AZ ID from step 2),
    `os_version` (G-01: `GET /` `version.number` must equal it or start with it and a dot) and `os_label` (the
    OpenSearch system's name in the reports, for example `OS 3.9 (external)`), and optionally `az_choice` (how the AZ
-   ID was chosen, printed in the reports' identity block, D-188); no `os_service_software` and no `types.os`.
+   ID was chosen, printed in the reports' identity block, D-188); no `os_service_software` and no `types.os`. The
+   engine writes `os_label` into every round's env, so a spec added to a kept stack with `deploy/campaign-add.sh` names
+   the domain by its own label, not by the one of the spec that deployed the stack; on a domain of the stack's own a
+   pinned `os_label` replaces only the name OS-OPT in the reports (D-190).
    Examples: `campaigns/eu-xs-dry-run-01.yaml`, `campaigns/eu-s-dry-run-03.yaml`.
 4. **Deploy** with `deploy/up.sh ... --region <region> --az-id <AZ ID> --os-external <target file>`. `up` refuses a
    spec whose topology and option disagree. The bindings get `os` (`external: true`, the endpoint, `auth: basic`,
@@ -605,6 +608,23 @@ local copy on the controller (`/opt/obench-campaign/mirror/<stack-run>/`).
   the queries every round kept (D-114, each round's own-set figure beside it), with a rehearsal shown apart (D-52)
   and the reproduction round (P4) shown apart against the rounds' CIs. Superseded attempts stay in the run folders and are labelled; only current attempts
   are scored.
+- Comparison of campaigns (D-189), for instance OpenSearch versions or flavours on their own stacks: from their
+  merged reports' `campaign-report.json` (the files or the report directories), on the controller or a build host:
+
+  ```bash
+  python -m obench.cli report --compare www/reports/<campaign A>/ www/reports/<campaign B>/ ... --out compare/
+  ```
+
+  It writes `compare.html` (self-contained, the concise view's style) and `compare.json`, per dataset tier with the
+  first campaign as the reference: each campaign's flavour, code tree and plan, its OS/CH headline over the queries
+  every compared campaign of the tier scored (with a 95% CI) and over its own set, OpenSearch X / OpenSearch Y and
+  the same normalised by each campaign's own ClickHouse, overall, per level and use case and per query (with
+  ClickHouse's spread across the campaigns as the stack noise), first run, load rates, the driver floors, the queries
+  each campaign left out and why, each round's identity block, and a warning when the campaigns ran different code
+  trees, plans, tests or dataset manifests. A report built before D-189 has no per-query bootstrap spread, catalog
+  categories or plan: it is compared without its CI and categories, with a warning; rebuild its merged report for
+  the full comparison. Mission Control has the same comparison under **Compare** (tick the campaigns; the selection is
+  kept in the URL; **Download** saves the page).
 - Quick mode: the engine merges one report per tier itself.
 - Schemas (D-125): each report has a section "Schemas" built from the repository's `schemas/` files and two
   captures the load units take after G-03: `ch-tables.json` in the CH load unit's attempt folder (every node's

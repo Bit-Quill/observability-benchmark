@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0
+// D-189: the Compare view. Checkboxes over the campaigns the hub lists; for each chosen campaign its campaign document
+// (api/<id>/campaign) names its published merged report, whose campaign-report.json (reports/<id>/merged-<dir>.json)
+// is read, and compare.ts computes and renders the comparison the CLI (`obench report --compare`) writes. Read-only:
+// it fetches only what the dashboard already serves, same origin. The selection is kept in the URL hash; Download
+// saves the same comparison as one self-contained HTML page.
+import { useEffect, useMemo, useState } from "react";
+import { campaignLabel, orderCampaigns } from "../campaigns";
+import { Doc, van } from "../data";
+import { bodyHtml, compare, compareFromHash, hashWithCompare, pageHtml, titleOf, uniqueNames } from "../compare";
+import "../compare.css";
+import css from "../compare.css?raw";
+
+type Got = { id: string; doc: Doc | null; error: string | null; dir?: string };
+
+async function getJson(url: string): Promise<Doc> {
+  const r = await fetch(url, { cache: "no-store", credentials: "same-origin" });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+async function reportOf(id: string): Promise<Got> {
+  try {
+    const camp = await getJson(`api/${id}/campaign`);
+    const m: Doc | null = camp.merged_report || null;
+    if (!m?.json) return { id, doc: null, error: "no merged report published" };
+    if (!/^reports\/[a-z0-9][a-z0-9-]{0,39}\/[A-Za-z0-9._-]{1,80}\.json$/.test(m.json)) return { id, doc: null, error: "unexpected report path" };
+    return { id, doc: await getJson(m.json), error: null, dir: m.dir };
+  } catch (e: any) {
+    return { id, doc: null, error: String(e?.message || e) };
+  }
+}
+
+export function CompareView({ index }: { index: Doc | null }) {
+  const rows: Doc[] = index?.campaigns || [];
+  const { current, past } = orderCampaigns(rows);
+  const [sel, setSel] = useState<string[]>(compareFromHash(window.location.hash));
+  const [got, setGot] = useState<Record<string, Got>>({});
+  useEffect(() => {
+    const f = () => setSel(compareFromHash(window.location.hash));
+    window.addEventListener("hashchange", f);
+    return () => window.removeEventListener("hashchange", f);
+  }, []);
+  useEffect(() => {
+    let live = true;
+    for (const id of sel) if (!got[id]) reportOf(id).then((g) => live && setGot((o) => ({ ...o, [id]: g })));
+    return () => { live = false; };
+  }, [sel]);
+  const toggle = (id: string) => {
+    const next = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id];
+    window.location.hash = hashWithCompare(window.location.hash, next);
+  };
+  const ready = sel.map((id) => got[id]).filter((g): g is Got => !!g?.doc);
+  const model = useMemo(() => (ready.length ? compare(ready.map((g) => g.doc!), uniqueNames(ready.map((g) => {
+    const row = rows.find((r) => r.id === g.id);
+    return String((g.doc!.runs || [])[0]?.record?.name || row?.campaign || g.id);
+  }))) : null), [ready.map((g) => g.id).join(","), rows.length]);
+  const html = useMemo(() => (model ? bodyHtml(model, titleOf(model)) : ""), [model]);
+  const download = () => {
+    if (!model) return;
+    const url = URL.createObjectURL(new Blob([pageHtml(model, css)], { type: "text/html;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `compare-${model.campaigns.join("-").replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 120)}.html`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
+  const box = (r: Doc) => (
+    <label key={r.id} title={r.id}>
+      <input type="checkbox" checked={sel.includes(r.id)} onChange={() => toggle(r.id)} /> {campaignLabel(r, van)}
+    </label>
+  );
+  return (
+    <div className="cmpview">
+      <div className="cmpbar">
+        <span className="k">compare campaigns (the order chosen; the first is the reference)</span>
+        {current.map(box)}
+        {past.map(box)}
+      </div>
+      <div className="cmpbar">
+        {sel.map((id) => <span key={id} className={got[id]?.error ? "bad" : "k"}>{id}: {got[id] ? (got[id].error || `merged report ${got[id].dir || ""}`) : "loading"}</span>)}
+        <span className="grow" />
+        <button disabled={!model} onClick={download} title="the comparison as one self-contained HTML page">Download</button>
+      </div>
+      {!sel.length && <div className="k">Tick two or more campaigns; their published merged reports are compared per dataset tier.</div>}
+      {/* the HTML compare.ts renders: every value escaped, no script and no inline style (the dashboard's CSP) */}
+      {model && <main className="cmpv" dangerouslySetInnerHTML={{ __html: html }} />}
+    </div>
+  );
+}

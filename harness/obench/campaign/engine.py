@@ -1638,10 +1638,13 @@ class Engine:
         return out
 
     def write_run_env(self, env, extra: dict) -> None:
-        """Merge `extra` into ~/run/env-run.json on client A and copy it to client B."""
+        """Merge `extra` into ~/run/env-run.json on client A and copy it to client B. `os_label` is not a key of its
+        own: it becomes the run env's `os.label`, the OpenSearch system's name in the reports (report.extos)."""
         cli_b = env["clients"][1]["private_dns"] if len(env["clients"]) > 1 else ""
-        pyc = ("import json,sys; p='/home/ubuntu/run/env-run.json'; e=json.load(open(p)); "
-               "e.update(json.loads(sys.argv[1])); json.dump(e, open(p,'w'), indent=1, sort_keys=True)")
+        pyc = ("import json,sys; p='/home/ubuntu/run/env-run.json'; e=json.load(open(p)); x=json.loads(sys.argv[1]); "
+               "lab=x.pop('os_label', None); e.update(x); "
+               "lab and e.setdefault('os', {}).update(label=lab); "
+               "json.dump(e, open(p,'w'), indent=1, sort_keys=True)")
         cmd = "python3 -c %s %s" % (shlex.quote(pyc), shlex.quote(json.dumps(extra)))
         if cli_b:
             cmd += " && rsync -a -e %s ~/run/ ubuntu@%s:run/" % (shlex.quote("ssh " + INTRA_OPTS), cli_b)
@@ -1691,6 +1694,11 @@ class Engine:
                                                     "scored": job.scored, "round_index": job.round,
                                                     "spec_hash": self.spec.hash, "code_hash": js.get("code_hash"),
                                                     "loader_from": job.loader_from}}
+            # the spec's name of the OpenSearch system (pins.os_label) on every round, also on an existing stack, whose
+            # env.json kept the label of the spec that deployed it (or none: a domain of the stack's own)
+            lab = (self.spec.doc.get("pins") or {}).get("os_label")
+            if lab:
+                extra["os_label"] = str(lab)
             rec_extra = None
             if job.kind == "tuned_round":
                 src = job.params.get("tuning_from") or next((d for d in job.needs if self.spec.job(d).kind == "tune"),
