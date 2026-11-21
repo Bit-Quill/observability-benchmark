@@ -59,5 +59,7 @@ frozen:
     os: {conc: 144, bulk_mb: 10, prebuilt: true, step: os-c144-b10-pb}
 
 jobs:
+  # D-185: the round started before TC-SER-06 was in plans/p0-M.yaml, and a resumed round runs only the steps it
+  # recorded, so it runs the over-limit probe as a post-plan on its loaded data after its plan
   - {id: eu-m-dry-run-01-a, kind: round, stack: EA1, plan: plans/p0-M.yaml, round: 1, loader_from: [sweep, sweep-pb],
-     estimate_h: 6.5, teardown: false, params: {tiers: [M]}}
+     estimate_h: 6.5, teardown: false, params: {tiers: [M]}, post_plan: plans/p0-M-overlimit.yaml}
