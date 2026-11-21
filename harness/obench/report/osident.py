@@ -9,16 +9,15 @@ The domain ARN, in this order:
 
 1. `os.domain_arn` of the run's env: the operator gave it (bindings `os.domain_arn`, from the `--os-external` file);
 2. for a domain of the stack: the ARN `describe-domain` returned, recorded by G-01 (`os_identity.arn`) or the live
-   capture (`os-indices.json`); the benchmark's own account in it is masked in those records and stays masked;
+   capture (`os-indices.json`), with its account (a run recorded before D-191 has `<account>` there, filled from
+   the run's env.json where the report build can read it, obench.redact.fills);
 3. for an external domain: derived from the `cluster_name` the domain answered (`<account>:<domain name>`, recorded
    by G-01 as `os_identity.cluster_name`, else read from the run's cluster health records) and the run's region,
    `arn:aws:es:<region>:<account>:domain/<name>`, labelled "derived from the domain's cluster name";
 4. else "not known". An ARN is never made up.
 
-The OpenSearch domain's ARN is the one ARN the reports print with its account (D-188 amends D-117 and D-166 for this
-value only). The run report's account scrub (obench.redact) and the Mission Control publisher keep it only where it
-stands in the identity block, between OPEN and CLOSE, and only in the exact shape ES_ARN; every other ARN and
-account id is masked as before.
+D-191: every ARN and account id is printed as recorded (D-188's exception for this ARN is now the rule); `protect` and
+`restore` are kept for callers and change nothing an account scrub would.
 """
 from __future__ import annotations
 
@@ -35,7 +34,7 @@ _CLUSTER = re.compile(r"(\d{12}):([a-z][a-z0-9-]{2,27})")
 _ENDPOINT = re.compile(r"https://(?:search|vpc)-([a-z][a-z0-9-]{2,27})-[a-z0-9]{26}\.")
 NOT_KNOWN = "not known"
 SRC_GIVEN = "given by the operator"
-SRC_DESCRIBE = "describe-domain (the benchmark's own account, masked)"
+SRC_DESCRIBE = "describe-domain (the benchmark's own account)"
 SRC_DERIVED = "derived from the domain's cluster name"
 NOTE = ('<p class="note">The systems this round measured, as the run recorded them: the OpenSearch endpoint and '
         'domain ARN in full (D-188), the versions both systems answered (G-01), the topology and the AZ ID of the '

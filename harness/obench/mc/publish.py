@@ -49,13 +49,20 @@ import yaml
 # `obench` package the Python environment happens to resolve (the controller venv's editable install points at the
 # engine's code tree, which can be older than the deployed publisher). In the repo and the tests: the package.
 _HERE = Path(__file__).resolve().parent
+# The obench modules publish.py itself imports (report.floor, mergefail and what they import) are installed beside it
+# as the package obench_mc_lib (tools/mc_publisher_lib.py, D-192): a relative import has no parent package in a
+# script, and the engine's `obench` can be older than the publisher.
 if (_HERE / "campaign_status.py").exists():  # pragma: no cover
     sys.path.insert(0, str(_HERE))
     import explain as explain_mod  # type: ignore
     import campaign_status as cstatus  # type: ignore
+    from obench_mc_lib import mergefail  # type: ignore
+    from obench_mc_lib.report import floor  # type: ignore
 else:
     from obench.mc import explain as explain_mod
     from obench.campaign import status as cstatus
+    from obench import mergefail
+    from obench.report import floor
 
 KEEP_S = 6 * 3600            # series window kept per host and metric
 RESULTS_EVERY_S = 300        # archived result folders change once per unit at most
@@ -64,15 +71,15 @@ NEW_RUN_GRACE_S = 2 * RESULTS_EVERY_S   # a round's first archived units reach S
 HISTORY_PHASES = ("halted", "rejected", "failed_deploy")
 CONCISE_FILE = "concise.html"   # obench.report.concise.FILE: the concise view beside a merged report (D-122)
 SENSITIVE = re.compile(r"(^|_)(ip|ips|public_ip|private_ip|private_dns|host|hosts|ssh|key|intra_key|secret|"
-                       r"secret_arn|password|endpoint|role_arn|ca_file|ca_s3|instance_id)$", re.I)
+                       r"secret_arn|password|endpoint|ca_file|ca_s3|instance_id)$", re.I)
 
 
-# Values that must never leave the controller in a dashboard document: account ids and ARNs, capture-host names and
-# addresses, instance and container ids. A matching string value is replaced before writing; a document that still
-# matches after that is refused (not written at all).
-DENY = [re.compile(x) for x in (r"cloud\.account\.id", r"arn:", r"ip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}(?!\d)",
-                                 r"compute\.internal", r"(?<!\d)(?<!\d\.)\d{12}(?!\d)", r"\bi-[0-9a-f]{8,17}\b",
-                                 r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")]
+# Values that must never leave the controller in a dashboard document: capture-host names and addresses, instance
+# and container ids. A matching string value is replaced before writing; a document that still matches after that is
+# refused (not written at all). D-191: account ids and ARNs are not on the list (an account id is an identifier, not a
+# credential); credentials and secrets are removed by redact_text (SECRETS, SECRET_KV) and by key name (SENSITIVE).
+DENY = [re.compile(x) for x in (r"ip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}(?!\d)", r"compute\.internal",
+                                 r"\bi-[0-9a-f]{8,17}\b", r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")]
 CONTAINER_ID = re.compile(r"\b[0-9a-f]{64}\b")
 HASH_KEY = re.compile(r"(hash|sha256|sha|digest)$", re.I)   # 64-hex values under these keys are content hashes
 REDACTED = "[redacted]"
@@ -104,43 +111,8 @@ def versions_in(txt: str) -> set:
     return keep
 
 
-ACCOUNT_ID = DENY[4]
-HEX = set("0123456789abcdefABCDEF")
-
-
-def _in_hash(txt: str, m) -> bool:
-    """12 digits inside a hex string of 16 or more characters (a content hash, a trace or span id) are part of that
-    string, not an account id."""
-    i, j = m.start(), m.end()
-    while i > 0 and txt[i - 1] in HEX:
-        i -= 1
-    while j < len(txt) and txt[j] in HEX:
-        j += 1
-    return j - i >= 16 and j - i > m.end() - m.start()
-
-
-CLOUD_ACCOUNT_KEY = DENY[0]
-_QUOTE = re.compile(r"^\\*(?:&quot;|&#x27;|[\"'`])")    # a closing quote, also JSON-escaped inside a string
-
-
-def _field_name(txt: str, m) -> bool:
-    """The key as a schema name where the text shows the schema, not a value (D-142): the OS-OPT logs mapping's field
-    `resource.attributes.cloud.account.id` or the ClickHouse map access `ResourceAttributes['cloud.account.id']`,
-    followed by a tag (a table cell or code element), `: {` (a mapping) or `]` (the map access). A key followed by a
-    value is still denied, and the 12-digit rule still denies any account id itself."""
-    before = txt[max(0, m.start() - 30):m.start()]
-    if not (before.endswith("resource.attributes.") or re.search(r"ResourceAttributes\[(?:&#x27;|')$", before)):
-        return False
-    after = _QUOTE.sub("", txt[m.end():m.end() + 24])
-    return after.startswith(("<", "]")) or re.match(r"\s*:\s*\{", after) is not None
-
-
 def _kept(d, txt: str, m, keep: set) -> bool:
-    if d is IPV4:
-        return m.group(0) in keep
-    if d is CLOUD_ACCOUNT_KEY:
-        return _field_name(txt, m)
-    return d is ACCOUNT_ID and _in_hash(txt, m)
+    return d is IPV4 and m.group(0) in keep
 
 
 def _deny_hit(d, txt: str, keep: set) -> bool:
@@ -148,8 +120,8 @@ def _deny_hit(d, txt: str, keep: set) -> bool:
 
 
 def deny_sub(txt: str) -> str:
-    """Every denylisted value in the text replaced in place; versions shaped like addresses (versions_in) and digit
-    runs inside hashes (_in_hash) are kept."""
+    """Every denylisted value in the text replaced in place; versions shaped like addresses (versions_in) are
+    kept."""
     keep = versions_in(txt)
     for d in DENY:
         txt = d.sub(lambda m, d=d, t=txt: m.group(0) if _kept(d, t, m, keep) else REDACTED, txt)
@@ -166,18 +138,14 @@ def deny_scrub(x, key=""):
         if any(_deny_hit(d, x, keep) for d in DENY) or (CONTAINER_ID.search(x) and not HASH_KEY.search(key)):
             return REDACTED
         return x
-    if isinstance(x, int) and not isinstance(x, bool) and len(str(abs(x))) == 12:
-        return REDACTED
-    if isinstance(x, float):   # 4 decimals are enough for the dashboard and keep long digit runs out of the body
-        return REDACTED if len(str(int(abs(x)))) == 12 else round(x, 4)
+    if isinstance(x, float):   # 4 decimals are enough for the dashboard
+        return round(x, 4)
     return x
 
 
 def denied(body: str, ec2: bool = False) -> list:
     """Denylist matches left in a serialized document (content hashes under hash keys excepted). ec2: a full merged
-    report, whose EC2 host table keeps its instance ids and ARNs (ec2_mask). The OpenSearch domain ARN of a report's
-    identity block is kept in every document (osid_mask, D-188)."""
-    body = osid_mask(body)[0]
+    report, whose EC2 host table keeps its instance ids (ec2_mask)."""
     if ec2:
         body = ec2_mask(body)[0]
     keep = versions_in(body)
@@ -192,12 +160,12 @@ def denied(body: str, ec2: bool = False) -> list:
 
 # The full merged report's per-host table of the self-managed EC2 hosts sits between these markers
 # (obench.report.envinfo.EC2_OPEN, EC2_CLOSE). Only there, and only in a merged report's index.html (redact_report and
-# denied with ec2=True), an instance id cell and an instance ARN cell whose account is the placeholder <account> are
-# kept. A page with no block, or more than one, gets no exception; a block holding anything else the denylist matches
-# (an account id, an address, an ARN with an account id) gets none either, so every value in it is redacted.
+# denied with ec2=True), an instance id cell and an instance ARN cell (its account as recorded, D-191) are kept. A
+# page with no block, or more than one, gets no exception; a block holding anything else the denylist matches (an
+# address, a host name) gets none either, so every value in it is redacted.
 EC2_OPEN, EC2_CLOSE = "<!--obench:ec2-hosts-->", "<!--/obench:ec2-hosts-->"
 EC2_CELL = re.compile(r"<td><code>(?:i-[0-9a-f]{8,17}|arn:aws(?:-[a-z]+)*:ec2:[a-z]{2}(?:-[a-z]+)+-\d:"
-                      r"&lt;account&gt;:instance/i-[0-9a-f]{8,17})</code></td>")
+                      r"(?:\d{12}|&lt;account&gt;):instance/i-[0-9a-f]{8,17})</code></td>")
 _EC2_SLOT = re.compile("\x00ec2:(\\d+)\x00")
 
 
@@ -224,57 +192,22 @@ def ec2_unmask(txt: str, cells) -> str:
     return _EC2_SLOT.sub(lambda m: cells[int(m.group(1))], txt) if cells else txt
 
 
-# D-188: every report prints the OpenSearch domain's own ARN in full, account included, in its identity block
-# (obench.report.osident.OPEN, CLOSE), and campaign-report.json carries it as systems.os_identity.<run>.arn. Only an
-# ARN of exactly the domain shape (OSID_ARN) is kept, only in a cell `<td><code>ARN</code></td>` of the one marked
-# block of a page or as that JSON value; a block holding anything else the denylist matches gets no exception. Every
-# other ARN and account id is replaced as before.
-OSID_OPEN, OSID_CLOSE = "<!--obench:os-identity-->", "<!--/obench:os-identity-->"
-OSID_ARN = re.compile(r"arn:aws(?:-cn|-us-gov)?:es:[a-z]{2}(?:-[a-z]+)+-\d:\d{12}:domain/[a-z][a-z0-9-]{2,27}")
-OSID_CELL = re.compile(r"<td><code>(%s)</code></td>" % OSID_ARN.pattern)
-_OSID_SLOT = re.compile("\x00osid:(\\d+)\x00")
-
-
-def _osid_json_arns(txt: str) -> list:
-    if not txt.lstrip().startswith("{") or "os_identity" not in txt:
-        return []
+def json_kept(src: str, out: str) -> bool:
+    """D-191: a JSON report stays JSON. False when `src` parses as JSON and its redacted `out` does not (the
+    publisher then refuses the file); True otherwise. The remaining rules replace text inside strings only (an
+    address, a host name, an instance or container id has no quote or number-only shape), so this does not happen;
+    the check makes sure that a JSON file is never published as something else."""
+    if not src.lstrip().startswith(("{", "[")):
+        return True
     try:
-        doc = json.loads(txt)
+        json.loads(src)
     except ValueError:
-        return []
-    ids = ((doc.get("systems") or {}).get("os_identity") or {}) if isinstance(doc, dict) else {}
-    return sorted({str(i["arn"]) for i in ids.values() if isinstance(ids, dict) and isinstance(i, dict)
-                   and OSID_ARN.fullmatch(str(i.get("arn") or ""))}) if isinstance(ids, dict) else []
-
-
-def osid_mask(txt: str):
-    """(text, cells): the identity block's domain ARN cells (HTML) or systems.os_identity ARN values (JSON) replaced
-    by slots; else (txt, [])."""
-    if "\x00osid:" in txt:
-        return txt, []
-    cells = []
-
-    def slot(s):
-        cells.append(s)
-        return "\x00osid:%d\x00" % (len(cells) - 1)
-    arns = _osid_json_arns(txt)
-    if arns:
-        for a in arns:
-            txt = txt.replace('"%s"' % a, '"%s"' % slot(a))
-        return txt, cells
-    if txt.count(OSID_OPEN) != 1 or txt.count(OSID_CLOSE) != 1:
-        return txt, []
-    i, j = txt.index(OSID_OPEN), txt.index(OSID_CLOSE) + len(OSID_CLOSE)
-    if j < i:
-        return txt, []
-    blk = OSID_CELL.sub(lambda m: slot(m.group(0)), txt[i:j])
-    if not cells or denied(blk):
-        return txt, []
-    return txt[:i] + blk + txt[j:], cells
-
-
-def osid_unmask(txt: str, cells) -> str:
-    return _OSID_SLOT.sub(lambda m: cells[int(m.group(1))], txt) if cells else txt
+        return True
+    try:
+        json.loads(out)
+        return True
+    except ValueError:
+        return False
 
 
 def failure_text(x):
@@ -365,8 +298,7 @@ def unit_headline(test, res) -> str | None:
                 _f(100 * (pk.get("error_rate") or 0), 2), v.get("stop_reason") or v.get("stop") or "-"))
         return "; ".join(out) or None
     if test == "TC-CAL-02" and isinstance(res.get("kinds"), dict):     # D-181: the query-path floor, unscored
-        from ..report.floor import line
-        return line(res)
+        return floor.line(res)
     rd = res.get("reading") if isinstance(res.get("reading"), dict) else None
     if rd and "max_rate_at_slo" in rd:
         sat = res.get("saturation") if isinstance(res.get("saturation"), dict) else {}
@@ -381,7 +313,6 @@ def ingest_merges(u: dict, res: dict) -> dict:
     record: the per-index counts and, appended to its one line, "[merges failed (G-21, reported): ...]"."""
     mf = res.get("merge_failures") if isinstance(res, dict) and isinstance(res.get("merge_failures"), dict) else {}
     if mf:
-        from .. import mergefail
         u.setdefault("ingest", {})["merge_failures"] = mf
         u["headline"] = ((u.get("headline") or "") + " [%s]" % redact_text(mergefail.mc_line(mf))).strip()[:600]
     return u
@@ -468,13 +399,10 @@ def redact_text(s) -> str:
     return CONTAINER_ID.sub(REDACTED, deny_sub(s))
 
 
-ARN_TOKEN = re.compile(r"\barn:[^\s\"',;)\]}]+")
-
-
 def redact_event_text(s) -> str:
-    """An event line with each sensitive value replaced in place: whole ARNs, then every denylisted or secret value
-    (redact_text). `engine started (spec 111122223333, ...)` keeps its words; only the 12-digit value is replaced."""
-    return redact_text(ARN_TOKEN.sub(REDACTED, str(s)))
+    """An event line with each denylisted or secret value replaced in place (redact_text); its words, account ids and
+    ARNs are kept (D-191)."""
+    return redact_text(str(s))
 
 
 def error_class(err) -> str | None:
@@ -1210,6 +1138,9 @@ class Publisher:
                 if hits and not all(x == "64-hex id" for x in hits):   # 64-hex values: decided by redact_report
                     errs.append("merged report %s refused by the denylist" % f)
                     continue
+                if not json_kept((x["path"] / src).read_text(), txt):    # D-191: a JSON file stays JSON
+                    errs.append("merged report %s refused: not valid JSON after redaction" % f)
+                    continue
                 h = hashlib.sha256(txt.encode()).hexdigest()
                 (self.out / "reports").mkdir(parents=True, exist_ok=True)
                 if self._hash.get("report:" + f) != h:
@@ -1385,10 +1316,9 @@ class Publisher:
     HASH_CTX = re.compile(r"(sha-?256|hash|manifest|tree|digest|commit)[^<]{0,60}$", re.I)
 
     def redact_report(self, txt, ec2=False):
-        """Denylisted values replaced in a report: account ids, ARNs, host names and addresses, instance ids; a
-        64-hex value is kept only when the text just before it names it a hash (sha256, tree, manifest...). ec2: a
-        full merged report (index.html), whose EC2 host table keeps its instance ids and masked ARNs (ec2_mask)."""
-        txt, ocells = osid_mask(txt)                    # D-188: the domain ARN of the identity block
+        """Denylisted values replaced in a report: host names and addresses, instance ids; a 64-hex value is kept
+        only when the text just before it names it a hash (sha256, tree, manifest...). Account ids and ARNs are kept
+        (D-191). ec2: a full merged report (index.html), whose EC2 host table keeps its instance ids (ec2_mask)."""
         txt, cells = ec2_mask(txt) if ec2 else (txt, [])
         txt = deny_sub(txt)
         out, last = [], 0
@@ -1396,7 +1326,7 @@ class Publisher:
             keep = self.HASH_CTX.search(re.sub(r"<[^>]*>", " ", txt[max(0, m.start() - 200):m.start()]))
             out.append(txt[last:m.start()] + (m.group(0) if keep else REDACTED))
             last = m.end()
-        return osid_unmask(ec2_unmask("".join(out) + txt[last:], cells), ocells)
+        return ec2_unmask("".join(out) + txt[last:], cells)
 
     def account_of_bucket(self, bucket):
         for k, a in (self.bind.get("accounts") or {}).items():
@@ -1546,10 +1476,13 @@ class Publisher:
                                 name = o["Key"][len(pre):]
                                 if not self.REPORT_FILES.match(name) or o["Size"] > 5_000_000:
                                     continue
-                                txt = self.redact_report(s3.get_object(Bucket=b, Key=o["Key"])["Body"].read()
-                                                         .decode("utf-8", "replace"))
+                                raw = s3.get_object(Bucket=b, Key=o["Key"])["Body"].read().decode("utf-8", "replace")
+                                txt = self.redact_report(raw)
                                 if denied(txt) and not all(h == "64-hex id" for h in denied(txt)):
                                     errs.append("report %s%s refused by the denylist" % (base, name))
+                                    continue
+                                if not json_kept(raw, txt):              # D-191: a JSON file stays JSON
+                                    errs.append("report %s%s refused: not valid JSON after redaction" % (base, name))
                                     continue
                                 ct = {"html": "text/html; charset=utf-8", "json": "application/json",
                                       "md": "text/markdown; charset=utf-8"}[name.rsplit(".", 1)[1]]
@@ -1580,7 +1513,11 @@ class Publisher:
                                 raws.add("reports/%s/%s/%s" % (r["run"], tier, f.name))
                             if f.name != "index.html" and self.REPORT_FILES.match(f.name) and f.stat().st_size < 5e6:
                                 k2 = "reports/%s/%s/%s" % (r["run"], tier, f.name)
-                                b2 = self.redact_report(f.read_text()).encode()
+                                raw = f.read_text()
+                                b2 = self.redact_report(raw).encode()
+                                if not json_kept(raw, b2.decode()):     # D-191: a JSON file stays JSON
+                                    errs.append("report %s refused: not valid JSON after redaction" % k2)
+                                    continue
                                 if self._hash.get("idx:" + k2) != hashlib.sha256(b2).hexdigest():
                                     self.put_report_file(k2, b2, "application/json" if f.suffix == ".json"
                                                          else "text/markdown; charset=utf-8")
@@ -2960,7 +2897,7 @@ class Publisher:
                     if le.get("mc_line"):           # D-176: the load's error counts in the same line
                         rec["cause"] += "; " + redact_text(str(le["mc_line"]))[:400]
                     if isinstance(res.get("merge_failures"), dict) and res["merge_failures"]:
-                        from .. import mergefail     # D-179: the failed merges, reported, in the same line
+                        # D-179: the failed merges, reported, in the same line
                         rec["cause"] += "; " + redact_text(mergefail.mc_line(res["merge_failures"]))[:400]
                     rd = self.rederived(fr["cr"], unit)
                     if rd:

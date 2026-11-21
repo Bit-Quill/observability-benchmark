@@ -126,7 +126,7 @@ def hardware_rows(env, aud) -> list:
 # ------------------------------------------------------------------ the self-managed EC2 hosts of a run
 
 # The per-host table of the merged report sits between these two markers. obench.mc.publish (EC2_OPEN, EC2_CLOSE)
-# keeps the instance ids and the instance ARNs (account masked) inside the one marked block and nowhere else.
+# keeps the instance ids and the instance ARNs inside the one marked block and nowhere else (the account is kept, D-191).
 EC2_OPEN, EC2_CLOSE = "<!--obench:ec2-hosts-->", "<!--/obench:ec2-hosts-->"
 NOT_RECORDED = "not recorded"
 _IID = re.compile(r"i-[0-9a-f]{8,17}")
@@ -135,16 +135,19 @@ EC2_HEAD = ["round run", "role", "instance id", "instance ARN", "instance type",
 EC2_NOTE = ('<p class="note">The self-managed EC2 hosts of each round run (the OS-OPT domain nodes are managed by the '
             'service and have no instance of their own), as the run recorded them in its env: the ClickHouse nodes '
             '(<code>ch.hosts</code>) and the load clients (<code>clients</code>), each checked against the stack\'s '
-            'launched instances (<code>resources.instances</code>). The account id in the ARN is replaced by '
-            '<code>&lt;account&gt;</code>, as in the domain ARN. Addresses and host names are not shown.</p>')
+            'launched instances (<code>resources.instances</code>). The account in the ARN is the one the env '
+            'records (<code>&lt;account&gt;</code> where it records none). Addresses and host names are not shown.</p>')
 
 
-def instance_arn(region, iid):
-    """arn:<partition>:ec2:<region>:<account>:instance/<id>, the account always masked; None without a valid id."""
+def instance_arn(region, iid, account=None):
+    """arn:<partition>:ec2:<region>:<account>:instance/<id>, with the env's account (D-191; `<account>` when the env
+    records no valid one); None without a valid id."""
+    acct = str(account) if re.fullmatch(r"\d{12}", str(account or "")) and str(account) != "000000000000" else \
+        "<account>"
     if not (isinstance(iid, str) and _IID.fullmatch(iid) and isinstance(region, str) and _REGION.fullmatch(region)):
         return None
     part = "aws-cn" if region.startswith("cn-") else "aws-us-gov" if region.startswith("us-gov-") else "aws"
-    return "arn:%s:ec2:%s:<account>:instance/%s" % (part, region, iid)
+    return "arn:%s:ec2:%s:%s:instance/%s" % (part, region, acct, iid)
 
 
 def ec2_hosts(env) -> list:
@@ -163,7 +166,7 @@ def ec2_hosts(env) -> list:
             iid = h.get("instance_id")
             ok = isinstance(iid, str) and _IID.fullmatch(iid) and (not launched or iid in launched)
             out.append({"role": label(k), "instance_id": iid if ok else None,
-                        "arn": instance_arn(region, iid) if ok else None,
+                        "arn": instance_arn(region, iid, env.get("account")) if ok else None,
                         "instance_type": h.get("instance_type") or itype, "az": az, "az_id": azid})
     return out
 
@@ -679,8 +682,8 @@ def _live_index_rows(rec, repo_root, rnd=None):
 
 
 LIVE_NOTE = ('<p class="note">Read from the domain right after the OS-OPT load of the round (<code>describe-domain'
-             '</code>, <code>_cat/indices</code>, <code>_settings</code>, <code>_mapping</code>). The account id in the '
-             'ARN is replaced by <code>&lt;account&gt;</code>. "template" compares each live index with the repo file it '
+             '</code>, <code>_cat/indices</code>, <code>_settings</code>, <code>_mapping</code>). The ARN is shown as '
+             'recorded (runs recorded before D-191 show <code>&lt;account&gt;</code>). "template" compares each live index with the repo file it '
              'was created from: every setting and mapping field the file sets must be live with the same value. '
              'Settings the service adds on its own (data format, remote store, replication type) are listed under '
              'each index, not counted as a difference.</p>')

@@ -87,46 +87,31 @@ def test_identity_prefers_the_given_arn_and_says_not_known_without_one(tmp_path)
     assert osident.identity(str(run3), env3)["arn"] is None
 
 
-def test_the_account_scrub_keeps_only_the_identity_blocks_domain_arn():
+def test_the_account_scrub_keeps_every_arn():
+    """D-191 (replacing D-188's exception): every ARN keeps its account, inside the identity block and outside it."""
     page = ("<p>arn:aws:iam::%s:role/host</p>" % ACCT + osident.html({"r": {"system": "OS", "arn": ARN,
                                                                           "endpoint": EP}})
             + "<p>%s outside</p>" % ARN)
     kept_page, kept = osident.protect(page)
     out = osident.restore(redact.scrub_str(kept_page, (ACCT,)), kept)
-    blk = out[out.index(osident.OPEN):out.index(osident.CLOSE)]
-    assert ARN in blk and EP in blk
-    assert "role/host" in out and "arn:aws:iam::%s:" % ACCT not in out
-    assert "%s outside" % ARN not in out
+    assert out == page
 
 
-def test_mission_control_keeps_the_domain_arn_only_in_the_identity_block():
+def test_mission_control_keeps_every_arn_and_still_replaces_addresses():
     blk = osident.html({"r": {"system": "OS", "arn": ARN, "endpoint": EP, "ch_versions": ["26.10.5.57"]}})
     page = "<p>role arn:aws:iam::%s:role/host</p>%s<p>%s again</p>" % (ACCT, blk, ARN)
     out = _pub().redact_report(page)
-    assert "<td><code>%s</code></td>" % ARN in out and EP in out and "26.10.5.57" in out
-    assert "role/host" in out and ("arn:aws:iam::%s" % ACCT) not in out
-    assert out.count(ARN) == 1                          # the copy outside the block is redacted
-    assert P.denied(out) == []
-    # a block that holds anything else the denylist matches gets no exception
+    assert out == page and P.denied(out) == []
     bad = _pub().redact_report(blk.replace("not known", "peer 192.0.2.44"))
-    assert ARN not in bad
-    # two blocks: no exception either
-    assert ARN not in _pub().redact_report(blk + blk)
+    assert ARN in bad and "192.0.2.44" not in bad
 
 
-def test_mission_control_keeps_the_domain_arn_in_campaign_report_json():
+def test_mission_control_keeps_every_arn_in_campaign_report_json():
     doc = {"systems": {"os_identity": {"r": {"arn": ARN, "endpoint": EP}},
                        "hardware": {"r": {"os": {"role_arn": "arn:aws:iam::%s:role/host" % ACCT}}},
                        "versions": {"r": {"ch_versions": ["26.10.5.57"]}}}}
     out = _pub().redact_report(json.dumps(doc))
-    back = json.loads(out)
-    assert back["systems"]["os_identity"]["r"]["arn"] == ARN
-    assert back["systems"]["versions"]["r"]["ch_versions"] == ["26.10.5.57"]
-    assert ACCT not in json.dumps(back["systems"]["hardware"])
-    assert P.denied(out) == []
-    # a value that is not a domain ARN gets no exception
-    doc["systems"]["os_identity"]["r"]["arn"] = "arn:aws:iam::%s:role/host" % ACCT
-    assert ACCT not in _pub().redact_report(json.dumps(doc))
+    assert json.loads(out) == doc and P.denied(out) == []
 
 
 def test_merged_reports_print_identity_and_ch_version(tmp_path, monkeypatch):

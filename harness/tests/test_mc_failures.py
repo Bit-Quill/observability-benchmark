@@ -93,8 +93,9 @@ def test_every_text_is_scrubbed_and_the_document_passes_the_denylist(tmp_path):
     doc = pub.failures_doc(st, results, stacks)
     body = json.dumps(doc)
     for bad in ("ip-10-1-2-3", "ip-10-1-2-4", "ip-10-9-9-9", "compute.internal", "AKIAABCDEFGHIJKLMNOP", "hunter2",
-                "arn:aws", "123456789012", "10.1.2.3"):
+                "10.1.2.3"):
         assert bad not in body, bad
+    assert "arn:aws:iam::123456789012:role/x" in body           # D-191: an account id is kept
     assert not P.denied(body)
     pub.put("failures", doc)               # the publisher's own write path accepts it
     assert (pub.out / "failures.json").exists()

@@ -192,7 +192,7 @@ def test_round_reports_are_published_under_the_merged_report_and_relinked(tmp_pa
     m = camp["merged_report"]
     assert m["rounds"] == ["reports/c1/merged-c1-v2--round-rx-a1.html"]
     idx = (tmp_path / "out" / "reports" / "merged-c1-v2.html").read_text()
-    assert 'href="merged-c1-v2--round-rx-a1.html#t-TC-SER-01"' in idx and "123456789012" not in idx
+    assert 'href="merged-c1-v2--round-rx-a1.html#t-TC-SER-01"' in idx and "account 123456789012" in idx   # D-191
     rr = (tmp_path / "out" / "reports" / "merged-c1-v2--round-rx-a1.html").read_text()
     assert "ip-10-0-0-1" not in rr
     from obench.mc import tunnel_server as TS
@@ -225,7 +225,7 @@ def test_evidence_files_are_published_under_the_merged_report_and_relinked(tmp_p
     idx = json.loads((rep / "merged-c1-v2-evidence.json").read_text())
     assert idx["files"][0]["file"] == "merged-c1-v2-evidence-rx-a1-r1.json"
     part = (rep / "merged-c1-v2-evidence-rx-a1-r1.json").read_text()
-    assert "123456789012" not in part
+    assert "account 123456789012" in part                     # D-191: kept
     assert TS.REP.match("/reports/c1/merged-c1-v2-evidence-rx-a1-r1.json")
 
 
