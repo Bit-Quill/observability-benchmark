@@ -1313,18 +1313,20 @@ def build(run_path: str, out_dir: str | None = None, known_accounts=(), recorded
 
 
 def _relabel_external(run_path: str, outs: list) -> None:
-    """D-171: a run on an external OpenSearch domain names it by its label in its report pages (report.extos); any
-    other run is left as written."""
+    """D-171: a run on an external OpenSearch domain names it by its label in its report pages (report.extos), with
+    the banner on its declared hardware; a run on a domain of its own stack whose spec pins a label is named by it
+    (nothing else changes); any other run is left as written."""
     from . import extos
     env = extos.env_of(run_path)
     lab = extos.label(env)
     if not lab:
         return
+    ext = extos.is_external(env)
     for out in outs:
         for f in ("index.html", "summary.md"):
-            extos.relabel_file(os.path.join(out, f), lab)
+            extos.relabel_file(os.path.join(out, f), lab, ext)
         p = os.path.join(out, "index.html")
-        if os.path.exists(p):
+        if ext and os.path.exists(p):
             with open(p, encoding="utf-8") as fh:
                 txt = fh.read()
             if "</header>" in txt and extos.DECLARED not in txt.split("</header>", 1)[0]:
