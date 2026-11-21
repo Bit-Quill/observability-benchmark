@@ -19,7 +19,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 DIR = os.path.normpath(os.path.join(HERE, "..", "..", "mission-control", "src", "fixtures", "compare"))
 NAMES = ["flv-s-os37", "flv-s-os39-nomgr", "flv-s-os39-mgr", "old-m-os37", "flv-m-os39"]
-HOST = "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.%s.es.amazonaws.com"
+HOST = "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz."   # + region + ".es.amazonaws.com"
 CATALOG = {
     "categories": {"Q1": ["lvl1", "sre"], "Q2": ["lvl1", "search"], "Q3": ["lvl2", "sre"], "Q4": ["lvl2", "apm"],
                    "Q5": ["lvl3", "apm", "search"], "Q6": ["lvl3", "dash"], "Q25": ["lvl3", "search"]},
@@ -46,7 +46,7 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
         rid = "stk%d-%s-%s" % (r, name, "ab"[r - 1])
         runs.append({"run_id": rid, "rounds": [r], "record": {"code_hash": code * 8, "name": name, "job": name + "-a",
                                                                "kind": "round", "round_index": r, "scored": True},
-                     **({"plan": {"name": "p0-%s" % tier, "hash": plan_hash * 16}} if new else {})})
+                     **({"plan": {"name": "p0-%s" % tier, "hash": plan_hash * 8}} if new else {})})
         i = dict(ident)
         i["az_id"] = ident["az_id"][r - 1]
         if new:
@@ -91,7 +91,7 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
     if new:
         doc["systems"]["os_identity"] = {rid: {
             "system": "OS 3.9 (external)" if ident["external"] else "OS-OPT", "external": ident["external"],
-            "endpoint": HOST % ident["region"], "region": ident["region"], "domain_name": "bench-dom",
+            "endpoint": HOST + ident["region"] + ".es.amazonaws.com", "region": ident["region"], "domain_name": "bench-dom",
             "arn": "arn:aws:es:%s:<account>:domain/bench-dom" % ident["region"],
             "arn_source": "given by the operator", "os_version": ident["os_version"],
             "os_engine_version": "OpenSearch_" + ident["os_version"], "data_nodes": "3 x or2.4xlarge.search",
@@ -118,16 +118,16 @@ def docs() -> list:
           "total": 5, "kinds": {"timeout": 5}, "http": [], "reasons": ["no answer within 60 s (client read timeout)"],
           "probe": "83,031 ms"}
     return [
-        campaign(NAMES[0], "S", 2, 4.0, 1.0, os37, ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"], "a", "1", "e",
+        campaign(NAMES[0], "S", 2, 4.0, 1.0, os37, ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"], "a", "1a", "e",
                  excl=[("Q25", [ERR, ERR])]),
-        campaign(NAMES[1], "S", 1, 2.0, 0.96, nomgr, ["Q1", "Q2", "Q3", "Q4", "Q5"], "b", "1", "e", cal02=True,
+        campaign(NAMES[1], "S", 1, 2.0, 0.96, nomgr, ["Q1", "Q2", "Q3", "Q4", "Q5"], "b", "1a", "e", cal02=True,
                  excl=[("Q25", [ERR]), ("Q6", ["answer gate: TC-VAL-02 G-20: empty answers in 2 of 3 literal sets"])]),
-        campaign(NAMES[2], "S", 1, 1.8, 1.02, mgr, ["Q1", "Q2", "Q3", "Q5", "Q6"], "b", "1", "e", cal02=True,
+        campaign(NAMES[2], "S", 1, 1.8, 1.02, mgr, ["Q1", "Q2", "Q3", "Q5", "Q6"], "b", "1a", "e", cal02=True,
                  excl=[("Q25", [ERR]), ("Q4", ["failed executions in a serial latency unit (D-184): OS-OPT 5 of 5"])],
                  serial=[sf]),
-        campaign(NAMES[3], "M", 1, 5.0, 1.0, os37, ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"], "c", "2", "f", new=False,
+        campaign(NAMES[3], "M", 1, 5.0, 1.0, os37, ["Q1", "Q2", "Q3", "Q4", "Q5", "Q6"], "c", "2b", "f", new=False,
                  excl=[("Q25", [ERR])]),
-        campaign(NAMES[4], "M", 1, 2.4, 0.99, nomgr, ["Q1", "Q2", "Q3", "Q4", "Q6"], "b", "2", "d", cal02=True,
+        campaign(NAMES[4], "M", 1, 2.4, 0.99, nomgr, ["Q1", "Q2", "Q3", "Q4", "Q6"], "b", "2b", "d", cal02=True,
                  excl=[("Q25", [ERR]), ("Q5", ["answer gate: TC-VAL-01 mismatch in 1 of 3 literal sets: row 0 differs"])]),
     ]
 
