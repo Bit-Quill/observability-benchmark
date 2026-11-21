@@ -357,7 +357,10 @@ topology has an `os` block with `external: true` (`headline-v2-extos`: ClickHous
 3. **The spec** names the topology and region, and in `pins`: `az_id` and `placements` (the AZ ID from step 2),
    `os_version` (G-01: `GET /` `version.number` must equal it or start with it and a dot) and `os_label` (the
    OpenSearch system's name in the reports, for example `OS 3.9 (external)`), and optionally `az_choice` (how the AZ
-   ID was chosen, printed in the reports' identity block, D-188); no `os_service_software` and no `types.os`.
+   ID was chosen, printed in the reports' identity block, D-188); no `os_service_software` and no `types.os`. The
+   engine writes `os_label` into every round's env, so a spec added to a kept stack with `deploy/campaign-add.sh` names
+   the domain by its own label, not by the one of the spec that deployed the stack; on a domain of the stack's own a
+   pinned `os_label` replaces only the name OS-OPT in the reports (D-190).
    Examples: `campaigns/eu-xs-dry-run-01.yaml`, `campaigns/eu-s-dry-run-03.yaml`.
 4. **Deploy** with `deploy/up.sh ... --region <region> --az-id <AZ ID> --os-external <target file>`. `up` refuses a
    spec whose topology and option disagree. The bindings get `os` (`external: true`, the endpoint, `auth: basic`,
