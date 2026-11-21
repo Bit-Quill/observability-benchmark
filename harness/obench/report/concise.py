@@ -168,10 +168,13 @@ def query_rows(doc: dict, wa: dict, cat=None) -> list:
     out = []
     for qid in list(wq) + [q for q in mq if q not in wq]:
         w, v = wq.get(qid) or {}, mq.get(qid) or {}
+        uns = CATS.unscored(qid)
+        if uns and qid not in mq:
+            continue            # D-180: an unscored query is listed only by a campaign that timed it
         facts = dict(w.get("facts") or [])
-        st = "scored" if qid in common else ("excluded" if v.get("geomean") else "untimed")
-        why = ""
-        if st != "scored":
+        st = "unscored" if uns else "scored" if qid in common else ("excluded" if v.get("geomean") else "untimed")
+        why = uns
+        if st not in ("scored", "unscored"):
             why = reason(excl[qid]) if qid in excl else ""
             uns = cat.unsupported(qid) if cat is not None and qid in getattr(cat, "queries", {}) else {}
             if not why and uns:
@@ -182,7 +185,7 @@ def query_rows(doc: dict, wa: dict, cat=None) -> list:
                     "window": (facts.get("Window") or "").split(" (")[0], "status": st, "why": why,
                     "ratio": v.get("geomean"), "spread": v.get("spread"), "per": v.get("per_stack") or [],
                     "os": v.get("os_ms"), "ch": v.get("ch_ms"), "per_os": v.get("per_stack_os_ms") or [],
-                    "per_ch": v.get("per_stack_ch_ms") or [], "readings": v.get("readings") or [],
+                    "per_ch": v.get("per_stack_ch_ms") or [], "readings": [] if uns else v.get("readings") or [],
                     "rd": w.get("rendered") or {}, "notes": notes.get(qid) or []})
     return out
 
@@ -226,6 +229,13 @@ def test_result(tid: str, doc: dict, qs: list) -> str:
         p = [(NAME[s], (pt.get(s) or {}).get("geomean_p50")) for s in ("os", "ch")]
         if all(v for _, v in p):
             return "driver floor p50: " + ", ".join("%s %.1f ms" % (s, v) for s, v in p)
+    if tid == "TC-CAL-02":
+        from .floor import DIFFS
+        p = [(NAME[s], (pt.get(s) or {}).get("differences") or {}) for s in ("os", "ch")]
+        if any(d for _, d in p):
+            return "unscored; p50 cost of entering the query engine / of reading 100 rows: " + ", ".join(
+                "%s %s / %s ms" % (s, *("%+.2f" % d[k] if isinstance(d.get(k), (int, float)) else "-"
+                                        for k, _ in DIFFS[:2])) for s, d in p)
     if tid == "TC-ING-01":
         ing = mg.get("ingest") or {}
         fl = ["%s round %s: %s" % (NAME.get(s, s), r, loaderrors.flag_text(v["with_retries"]))
@@ -563,8 +573,9 @@ def kpis(doc: dict, qs: list, units: list) -> str:
             ("%.2f&ndash;%.2f" % (min(per), max(per))) if per else "-", len(per))),
         ('<div class="k"><div class="v %s">%d / %d</div><div class="l">test units passed every gate</div></div>' % (
             "ok" if units and ok == len(units) else "bad", ok, len(units))),
-        ('<div class="k"><div class="v">%d of %d</div><div class="l">queries scored; %d excluded, %d not timed</div></div>' % (
-            len(sc), len(qs), sum(1 for q in qs if q["status"] == "excluded"), sum(1 for q in qs if q["status"] == "untimed")))]
+        ('<div class="k"><div class="v">%d of %d</div><div class="l">queries scored; %d excluded, %d not timed%s</div></div>' % (
+            len(sc), len(qs), sum(1 for q in qs if q["status"] == "excluded"), sum(1 for q in qs if q["status"] == "untimed"),
+            "".join("; %d unscored (in no score)" % n for n in [sum(1 for q in qs if q["status"] == "unscored")] if n)))]
     return '<div class="kp">%s</div>' % "".join(tiles)
 
 
@@ -639,8 +650,8 @@ def _notes(q, tag="div") -> str:
 def _badge(q) -> str:
     if q["status"] == "scored":
         return ""
-    return '<span class="bdg %s" title="%s">%s</span>' % (q["status"], escape(q["why"]),
-                                                          "not timed" if q["status"] == "untimed" else "not scored")
+    return '<span class="bdg %s" title="%s">%s</span>' % (q["status"], escape(q["why"]), {
+        "untimed": "not timed", "unscored": "unscored"}.get(q["status"], "not scored"))
 
 
 def _rsp(vals, cls="rsp") -> str:
@@ -879,9 +890,10 @@ def write(doc: dict, out_dir: str, name: str, root: str, wa: dict | None = None,
             cat = catalog.load()
         except Exception:  # noqa: BLE001  the view still builds without the unsupported notes
             cat = None
+        from .explain import appendix_for, appendix_json, report_timed
         if wa is None:
-            from .explain import appendix_json
             wa = appendix_json(root)
+        wa = appendix_for(wa, report_timed(doc))
         ids = set(re.findall(r'<section class="xe" id="(ex-[^"]+)"', full_html or ""))
         html = render(doc, name, root, wa or {}, cat, ids)
     except Exception as e:  # noqa: BLE001  the full report is written already; it must stay usable

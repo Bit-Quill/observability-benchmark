@@ -31,7 +31,9 @@ def load(name, cat):
 
 def test_catalog_has_44_queries_with_both_texts(cat):
     ids = cat.ids()
-    assert ids == ["Q%d" % n for n in range(1, 33)] + ["Q44"] + ["Q%d" % n for n in range(33, 44)]   # D-127: Q44 is level 6
+    # D-127: Q44 is level 6; D-180: Q0, unscored, opens level 1
+    assert ids == ["Q0"] + ["Q%d" % n for n in range(1, 33)] + ["Q44"] + ["Q%d" % n for n in range(33, 44)]
+    assert [q for q in ids if cat.unscored(q)] == ["Q0"]
     # D-104: one level per query (levels 1-9 all used, in catalog order) and one or more known use cases each
     assert [cat.get(q).level for q in ids] == sorted(cat.get(q).level for q in ids)
     assert {cat.get(q).level for q in ids} == set(range(1, 10)) == set(cat.levels)
@@ -47,7 +49,7 @@ def test_catalog_has_44_queries_with_both_texts(cat):
 
 def test_resolve_selectors(cat):
     assert cat.resolve("data:qlogs") == []            # D-140: the former qlogs queries read the logs index
-    assert len(cat.resolve("data:logs")) == 30 and len(cat.resolve("data:spans")) == 13
+    assert len(cat.resolve("data:logs")) == 31 and len(cat.resolve("data:spans")) == 13     # D-180: Q0 reads logs
     assert cat.resolve("cat:lvl9") == ["Q42", "Q43"] and "Q7" in cat.resolve("cat:dash")
     # source ids of archived runs take the categories of the query that runs their text; covered ids have none
     assert cat.categories_of("S1") == cat.categories_of("Q7") and cat.categories_of("QB8") == cat.categories_of("Q34")
@@ -121,7 +123,8 @@ def test_exact_reference():
 def test_headline_plan_covers_section7(cat):
     p = load("headline-T0.yaml", cat)
     ids = section7_ids()
-    assert len(ids) == 33          # D-94: TC-SER-04; D-119: TC-ING-02; D-140: TC-SER-05 and TC-CS-01..04 retired
+    assert len(ids) == 34          # D-94: TC-SER-04; D-119: TC-ING-02; D-140: TC-SER-05 and TC-CS-01..04 retired
+    ids = [t for t in ids if t != "TC-CAL-02"]          # D-181: defined in the P0 plans only (plans/p0-M.yaml)
     post = {t.id for t in load("throughput.yaml", cat).tests}     # D-71: run after the round's plan
     assert {"TC-CON-05", "TC-HOLD-01", "TC-PEAK-01"} <= post
     post |= {t.id for t in load("m-core-q-val12.yaml", cat).tests}  # D-81: TC-VAL-02 runs before the teardown
@@ -132,7 +135,7 @@ def test_headline_plan_covers_section7(cat):
     assert p.rounds == 3 and p.tier == "M" and p.tuning == "T0"
     assert p.test("TC-SCL-02").optional
     assert p.test("TC-SOAK-01").rounds == [3] and p.test("TC-AA-01").rounds == [1]
-    assert len(p.test("TC-SER-01").queries) == 42     # Q25 and Q36 are marked unsupported: not timed
+    assert len(p.test("TC-SER-01").queries) == 43     # Q25 and Q36 are marked unsupported: not timed; Q0 unscored
     assert len(p.test("TC-AA-01").queries) == 20 and len(p.test("TC-SER-03").queries) == 12
     assert p.test("TC-SER-01").params["max_iter"] == 20
 
@@ -140,7 +143,8 @@ def test_headline_plan_covers_section7(cat):
 def test_smoke_and_t1_plans(cat):
     s = load("smoke-S.yaml", cat)
     ids = set(section7_ids()) - {"TC-CON-05", "TC-HOLD-01", "TC-PEAK-01", "TC-VAL-02",   # the D-71 and D-81 post-plans
-                                 "TC-ING-02"}                                             # D-119 post-plan
+                                 "TC-ING-02",                                             # D-119 post-plan
+                                 "TC-CAL-02"}                                             # D-181: P0 plans only
     ids -= {"TC-CS-01", "TC-CS-02", "TC-CS-03", "TC-CS-04"}       # D-124: the addendum plan, on a kept stack
     assert ids - {t.id for t in s.tests} == {"TC-SCL-02"}
     assert s.rounds == 1 and s.tier == "S"

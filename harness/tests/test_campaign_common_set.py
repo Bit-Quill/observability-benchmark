@@ -143,7 +143,7 @@ def test_exclusion_table_agrees_with_the_run_summary(tmp_path):
     shutil.rmtree(run / "report", ignore_errors=True)
     v1, v2 = run / "r1-TC-VAL-01-both" / "a1" / "validation.json", run / "r1-TC-VAL-02-both" / "a1" / "validation.json"
     doc = _rj(v1)
-    qs = [q for q in catalog.load().ids() if doc["summary"].get(q, {}).get("scored")]
+    qs = [q for q in catalog.load().scored_only(catalog.load().ids()) if doc["summary"].get(q, {}).get("scored")]
     mismatch, failed, empty, big = qs[0], qs[1], qs[2], qs[3]
     doc["summary"][mismatch].update(outcome="mismatch", scored=False, reasons=["p95_ms outside 10%"])
     doc["summary"][failed].update(outcome="error", scored=False)

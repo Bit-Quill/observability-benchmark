@@ -4,7 +4,7 @@
 
 Appendices B and C of [workloads.md](workloads.md) (Appendix A, the data, is at the end of that document). Generated from the catalog, the plans, the schemas and the sample files; every block is collapsed.
 
-## Appendix B. Exact queries (44, the unified query set, by level)
+## Appendix B. Exact queries (45, the unified query set, by level)
 
 ### B.0 Request and response envelope (shown once per engine)
 
@@ -76,6 +76,65 @@ Each block: the facts of the catalog entry, which tests and mixes run it (resolv
 Each query has one level (its complexity) and one or more use cases (who would run it); reports score both, and use cases overlap.
 
 #### Level 1: Filter, then count or fetch rows
+
+<details>
+<summary><b>Q0</b> 100 timestamps in a window</summary>
+
+| Item | Value |
+|---|---|
+| What it measures | A light data pull that isolates the request path, 100 timestamps from a time window with no sort, so its latency is close to the floor of a query that reads data. Not scored. |
+| Level | level 1: Filter, then count or fetch rows |
+| Use cases | Search / investigation |
+| Source |  |
+| File | `queries/catalog/queries.yaml`; reads logs (obench-logs / otel_logs) |
+| Window | 10h (offsets 0h, 10h, 20h, 30h, 40h, 50h, 60h, 70h, 80h, 90h, 100h, 110h) |
+| Selectivity | high |
+| Parameters | `window` |
+| Answer rule | `{"rule": "any_n", "n": 100, "columns": ["@timestamp"], "window_column": "@timestamp", "window_start": "${t0}", "window_end": "${t1}", "note": "any 100 rows of the window; every returned @timestamp must lie inside it"}` |
+| Translation | provisional |
+| T0 tests | TC-SCL-01, TC-VAL-01, TC-VAL-02, TC-SER-02, TC-SER-01, TC-SER-04, TC-SCL-02, TC-CAP-01 |
+| T1 tests | TC-VAL-01, TC-SER-02, TC-SER-01 |
+| Mixes | none |
+| Dashboards / alerts | none |
+| Query sets | none |
+
+Limits that apply:
+
+- OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows
+
+**Templates** (as stored in the catalog):
+
+PPL:
+
+```
+source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | head 100 | fields `@timestamp`
+```
+
+ClickHouse SQL:
+
+```sql
+SELECT Timestamp AS `@timestamp` FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' LIMIT 100
+```
+
+**Rendered**, round 1, literal set 0 on the unshifted window (the pool elements of the TC-VAL-01 set 0 of round 1; serial and validation executions move the window by their own seconds, open-loop requests by their sequence number in the step, D-94): t0=`2026-01-07 14:00:00`, t1=`2026-01-08 00:00:00`, window=`10h`
+
+PPL sent to OS-OPT:
+
+```
+source = obench-logs-r1 | where `@timestamp` >= '2026-01-07 14:00:00' and `@timestamp` < '2026-01-08 00:00:00' | head 100 | fields `@timestamp`
+```
+
+ClickHouse SQL sent (ClickStack schema, database `obench_r1_cs`; built from the catalog's source text by `tools/clickstack_overlay.py`, `queries/catalog/clickstack.yaml`):
+
+```sql
+SELECT Timestamp AS `@timestamp` FROM otel_logs WHERE Timestamp >= '2026-01-07 14:00:00' AND Timestamp < '2026-01-08 00:00:00' LIMIT 100
+```
+
+Row checks of the rule, ClickHouse only: `SELECT count() AS n FROM (<text without its final LIMIT>)`, then `SELECT * FROM (<text without LIMIT and LIMIT BY>) WHERE toUnixTimestamp64Milli(`@timestamp`) IN (<times returned>)` when `@timestamp` and `body` are returned.
+
+*Response preview (illustrative, tier S, seed 42, answers only).* No answer was captured for this query.
+
+</details>
 
 <details>
 <summary><b>Q1</b> Checkout spans in the last 10 minutes</summary>
@@ -3634,7 +3693,7 @@ Before the units of each round, per system:
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"load_tier": "S", "targets_suffix": "scl", "warmup": 3, "min_iter": 5, "max_iter": 5, "max_s": 120, "timeout_s": 60, "drop_after": true}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Loads tier S into its own names (suffix `scl`) with the TC-ING-01 requests, checks identity, runs the TC-SER-01 procedure with 3 warm-up and 5..5 hot iterations (120 s) over the query list, then drops the targets.
 
@@ -3747,7 +3806,7 @@ plus the change of the CloudWatch `RemoteStorageUsedSpace` domain metric over th
 | In T1 | yes |
 | In a T1 trial | yes |
 | Parameters (plan defaults merged) | `{"literal_sets": 3, "timeout_s": 120, "invariants": true}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Joint unit, every system. For every query and literal sets 0..2 of the round (`val` purpose): the rendered PPL to OS-OPT once, the ClickStack text, then, by rule, the exact reference, the row-count and row-fetch checks and the join right-side count on the ClickStack tables (Appendix B, each query). Queries with an OpenSearch SQL variant also send it and compare it with the ClickHouse answer. Timeout 120 s. Every answer is saved (`answers-os.jsonl`, `answers-ch-cs.jsonl`, `answers-ref-cs.jsonl`, ...), and each OS-OPT and ClickHouse response body as received (`raw-os.jsonl.gz`, `raw-ch-cs.jsonl.gz`; the SQL variant's in `raw-os-sql.jsonl.gz`; D-130).
 
@@ -3777,7 +3836,7 @@ Gates: G-02 (outcome `match` or `approx`), G-13 (result size, join right side), 
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"literal_sets": 12, "timeout_s": 120, "invariants": false, "include_sql_variants": false, "g20_max_empty": 0.25}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Joint unit, every system. For every query and literal sets 0..11 of the round (`val` purpose): the rendered PPL to OS-OPT once, the ClickStack text, then, by rule, the exact reference, the row-count and row-fetch checks and the join right-side count on the ClickStack tables (Appendix B, each query). Queries with an OpenSearch SQL variant also send it and compare it with the ClickHouse answer. Timeout 120 s. Every answer is saved (`answers-os.jsonl`, `answers-ch-cs.jsonl`, `answers-ref-cs.jsonl`, ...), and each OS-OPT and ClickHouse response body as received (`raw-os.jsonl.gz`, `raw-ch-cs.jsonl.gz`; the SQL variant's in `raw-os-sql.jsonl.gz`; D-130).
 
@@ -3807,7 +3866,7 @@ Gates: G-02 (outcome `match` or `approx`), G-13 (result size, join right side), 
 | In T1 | yes |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 60}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 One execution per query (all 63 except the unsupported ones), in an order shuffled with a seed derived from the test id and round, with the reserved `first_run` literal set (never used on that load before). No cache-clear command. Timeout 60 s.
 
@@ -3824,7 +3883,7 @@ One execution per query (all 63 except the unsupported ones), in an order shuffl
 | In T1 | yes |
 | In a T1 trial | yes |
 | Parameters (plan defaults merged) | `{"timeout_s": 60, "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "shuffle": true}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10), and every execution moves its window end by its own seconds, so no text repeats on the load (D-94). Timeout 60 s; a timeout counts as an error.
 
@@ -3841,7 +3900,7 @@ Per query, one at a time, in an order shuffled with a seed derived from the test
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"timeout_s": 60, "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "shuffle": true, "ch_settings": {"use_query_condition_cache": 0}}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Per query, one at a time, in an order shuffled with a seed derived from the test id and round: 10 warm-up executions (recorded, not scored), then hot iterations until 20 iterations or 120 s, at least 5; iteration i uses literal set i of the rotation (warm-up 0..9, hot from 10), and every execution moves its window end by its own seconds, so no text repeats on the load (D-94). Timeout 60 s; a timeout counts as an error.
 
@@ -4189,7 +4248,7 @@ GROUP BY TraceId ORDER BY n DESC, trace_id LIMIT 10
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"load_tier": "L", "targets_suffix": "scl2", "warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "timeout_s": 60, "then_sweep": "TC-CON-03", "drop_after": true}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 | Optional | yes |
 
 Loads tier L into its own names (suffix `scl2`) with the TC-ING-01 requests, checks identity, runs the TC-SER-01 procedure with 10 warm-up and 5..20 hot iterations (120 s) over the query list, then drops the targets.
@@ -4227,7 +4286,7 @@ SELECT count(), uniqExactIf(TraceId, TraceId != ''), toUnixTimestamp64Milli(min(
 | In T1 | no |
 | In a T1 trial | no |
 | Parameters (plan defaults merged) | `{"probes": ["CAP-SQL-MINUS", "CAP-SQL-FILTER"], "include_sql_variants": true}` |
-| Queries | `"all"`: Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
+| Queries | `"all"`: Q0, Q1, Q2, Q3, Q4, Q5, Q6, Q7, Q8, Q9, Q10, Q11, Q12, Q13, Q14, Q15, Q16, Q17, Q18, Q19, Q20, Q21, Q22, Q23, Q24, Q25, Q26, Q27, Q28, Q29, Q30, Q31, Q32, Q44, Q33, Q34, Q35, Q36, Q37, Q38, Q39, Q40, Q41, Q42, Q43 |
 
 Explains every catalog text on its engine (B.0 explain endpoints, `EXPLAIN` on ClickHouse); executes the capability probes CAP-SQL-MINUS, CAP-SQL-FILTER once each; lists catalog entries marked `unsupported` with their reason, queries that failed to execute in TC-VAL-01 with the error, and queries not scored by TC-VAL-01 or G-13.
 

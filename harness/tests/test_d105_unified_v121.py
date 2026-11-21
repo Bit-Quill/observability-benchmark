@@ -11,9 +11,10 @@ def cat():
     return catalog.load()
 
 
-def test_ids_run_q1_to_q43_with_levels_in_order(cat):
+def test_ids_run_q1_to_q43_with_levels_in_order(cat):      # and Q0 first (D-180)
     ids = cat.ids()
-    assert ids == ["Q%d" % n for n in range(1, 33)] + ["Q44"] + ["Q%d" % n for n in range(33, 44)]   # D-127: Q44 is level 6
+    # D-127: Q44 is level 6; D-180: the unscored Q0 opens level 1
+    assert ids == ["Q0"] + ["Q%d" % n for n in range(1, 33)] + ["Q44"] + ["Q%d" % n for n in range(33, 44)]
     levels = [cat.get(q).level for q in ids]
     assert levels == sorted(levels)
 

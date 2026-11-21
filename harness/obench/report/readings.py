@@ -68,7 +68,7 @@ def _round_of(run: str) -> int | None:
 
 
 def _scores(ratios: dict, ids) -> dict:
-    ids = [q for q in ids if ratios.get(q)]
+    ids = [q for q in ids if ratios.get(q) and not CATS.unscored(q)]     # D-180: unscored queries in no score
     return {"overall": _geo([ratios[q] for q in ids]), "n": len(ids),
             "categories": CATS.scores(lambda s: {"geomean": _geo([ratios[q] for q in s]), "n": len(s)}, ids)}
 

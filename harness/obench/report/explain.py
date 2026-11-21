@@ -132,6 +132,34 @@ def appendix_json(root) -> dict:
             return json.load(f)
 
 
+def appendix_for(wa: dict, timed) -> dict:
+    """D-180: the appendix records as a report shows them: an unscored catalog query that the report's runs did not
+    time or validate (`timed`: query ids) is left out, its record and its id in every test's query list, so the report
+    of a run from before the query was added renders as before."""
+    from . import categories as CATS
+    drop = [q for q in (wa.get("queries") or {}) if CATS.unscored(q) and q not in set(timed or ())]
+    if not drop:
+        return wa
+    rx = re.compile(r"(?<![\w-])(?:%s), " % "|".join(re.escape(q) for q in drop))
+
+    def strip(o):
+        if isinstance(o, str):
+            return rx.sub("", o)
+        if isinstance(o, list):
+            return [strip(x) for x in o if x not in drop]
+        if isinstance(o, dict):
+            return {k: strip(v) for k, v in o.items()}
+        return o
+    out = {k: (strip(v) if k == "tests" else v) for k, v in wa.items()}
+    out["queries"] = {q: v for q, v in (wa.get("queries") or {}).items() if q not in drop}
+    return out
+
+
+def report_timed(doc: dict, ctx: dict | None = None) -> set:
+    """The query ids a report's runs timed: the merged per-query entries, and in a round report its query panels."""
+    return set(((doc or {}).get("merged") or {}).get("queries") or {}) | set((ctx or {}).get("qpanels") or ())
+
+
 def _yaml(p):
     import yaml
     try:
@@ -228,7 +256,8 @@ GROUPS = (
     ("serial", "Serial latency",
      "Each query alone, one at a time, on an otherwise idle cluster: hot latency, first-run latency, run-to-run "
      "noise, cold caches, time-range and volume scaling, and the round-trip floor under every latency.",
-     ("TC-SER-01", "TC-SER-02", "TC-AA-01", "TC-SER-03", "TC-WIN-01", "TC-SCL-01", "TC-SCL-02", "TC-CAL-01")),
+     ("TC-SER-01", "TC-SER-02", "TC-AA-01", "TC-SER-03", "TC-WIN-01", "TC-SCL-01", "TC-SCL-02", "TC-CAL-01",
+      "TC-CAL-02")),
     ("throughput", "Throughput: sweeps, holds and peaks",
      "Open-loop rate sweeps over a query mix: the highest rate whose p99 meets the target (the knee), whether that "
      "rate holds for 20 minutes, the peak without a latency target, read capacity under ingest, and the probe that "
@@ -283,7 +312,7 @@ class Explainer:
         a round report (texts only; the round's numbers are in that report's own tables and panels)."""
         from .. import catalog
         self.root, self.doc, self.ctx, self.round = root, doc, ctx or {}, round_report
-        self.wa = wa if wa is not None else appendix_json(root)
+        self.wa = appendix_for(wa if wa is not None else appendix_json(root), report_timed(doc, ctx))
         self.dec = decisions(root)
         self.gates = gate_rows(root)
         self.mixes = (_yaml(os.path.join(root, "queries", "catalog", "mixes.yaml")).get("mixes") or {})
@@ -627,6 +656,16 @@ class Explainer:
                 out.append("<h4>Round-trip floor (TC-CAL-01)</h4>" + _t(
                     ["", "OS-OPT", "CH", "comparison"], [self._cmp_row("no-op p50, geomean", b % "os", b % "ch",
                                                                        "p50_ms")], num=(1, 2)))
+            if pt.get("TC-CAL-02"):
+                from .floor import DIFFS, KINDS
+                b = "tests|per_test|TC-CAL-02|%s|"
+                out.append("<h4>Query-path floor (TC-CAL-02, unscored; median over rounds)</h4>" + _t(
+                    ["", "OS-OPT", "CH", ""],
+                    [[escape(lab) + ", p50", self.v(b % "os" + "p50|" + k, "p50_ms", unit=True),
+                      self.v(b % "ch" + "p50|" + k, "p50_ms", unit=True), ""] for k, lab in KINDS]
+                    + [[escape(lab) + ", p50", self.v(b % "os" + "differences|" + k, "p50_ms", unit=True),
+                        self.v(b % "ch" + "differences|" + k, "p50_ms", unit=True), ""] for k, lab in DIFFS],
+                    num=(1, 2)))
         elif g == "throughput":
             out.append("<h4>Knee per sweep (geomean over rounds)</h4>" + self._knee_table(tests))
             if "SAT-PROBE" in pt:

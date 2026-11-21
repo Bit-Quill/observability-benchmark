@@ -71,12 +71,15 @@ def render_context(env: dict, plan, cat, round_no: int, suffix: str | None = Non
 
 
 def query_ranks(cat) -> dict:
-    """D-94: rank of every query for the unique-text layout: catalog ids sorted, then plan-local extra queries sorted
-    (so a plan's extra queries never move a catalog query's executions)."""
+    """D-94: rank of every query for the unique-text layout: the scored catalog ids sorted, then plan-local extra
+    queries sorted (so a plan's extra queries never move a catalog query's executions), then the unscored catalog ids
+    sorted (catalog `scored: false`, after every other rank, so adding one moves no other query's executions)."""
     ids = list(cat.queries)
-    own = sorted(q for q in ids if not str(getattr(cat.queries[q], "source_file", "")).startswith("plan:"))
-    extra = sorted(q for q in ids if q not in set(own))
-    return {q: n for n, q in enumerate(own + extra)}
+    own = [q for q in ids if not str(getattr(cat.queries[q], "source_file", "")).startswith("plan:")]
+    late = sorted(q for q in own if getattr(cat.queries[q], "scored", True) is False)
+    own = sorted(q for q in own if q not in set(late))
+    extra = sorted(q for q in ids if q not in set(own) and q not in set(late))
+    return {q: n for n, q in enumerate(own + extra + late)}
 
 
 def files_for(ds: dict, signal: str) -> list:

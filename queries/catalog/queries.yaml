@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-# Query catalog: the unified query set (44 queries: Q1 to Q43, ordered from simplest (level 1) to most complex
-# (level 9), and Q44, a level 6 query added after the numbering, D-127). Each query carries two categories, and
-# reports score both:
+# Query catalog: the unified query set (44 scored queries: Q1 to Q43, ordered from simplest (level 1) to most complex
+# (level 9), and Q44, a level 6 query added after the numbering, D-127), and Q0, an unscored request-path reference
+# (D-180). Each query carries two categories, and reports score both:
 #   level      the complexity class of the query (exactly one per query), names under `levels`;
 #   use_cases  who would run it (one or more per query, so use-case groups overlap), names under `use_cases`.
 # Other fields:
@@ -30,6 +30,9 @@
 #   max_rows   a query whose head returns this many rows by design (G-13 allows it; otherwise answers stay under
 #              1,000 rows).
 #   unsupported  a query one engine cannot run as written: kept as written, listed in TC-CAP-01, not timed.
+#   scored     false: the query runs in every test that selects it and is reported per query, marked unscored with
+#              its `unscored_reason`, but never enters a geomean, its confidence interval, a category score or a
+#              headline (D-180).
 #   explain    per validation outcome other than match (mismatch, approx, error): one or two plain sentences on why
 #              the query gets it; the reports show a text next to the verdict only when that outcome occurred in
 #              TC-VAL-01 or TC-VAL-02, with the run's own numbers in {...} (obench.report.evidence.explanations).
@@ -84,6 +87,24 @@ macros:
   t_ch: "Timestamp >= '${t0}' AND Timestamp <= '${t1}'"
 queries:
   # ---------------- level 1: Filter, then count or fetch rows ----------------
+  - id: Q0
+    title: 100 timestamps in a window
+    level: 1
+    use_cases: [search]
+    data: logs
+    intent: A light data pull that isolates the request path, 100 timestamps from a time window with no sort, so its latency is close to the floor of a query that reads data. Not scored.
+    window: 10h
+    selectivity: high
+    params: [window]
+    translation: provisional
+    scored: false
+    unscored_reason: a request-path reference (100 timestamps, no sort), reported beside the scored queries, never in a score
+    ppl: |
+      source = ${os_logs} | where `@timestamp` >= '${t0}' and `@timestamp` < '${t1}' | head 100 | fields `@timestamp`
+    clickhouse_sql: |
+      SELECT Timestamp AS `@timestamp` FROM otel_logs WHERE Timestamp >= '${t0}' AND Timestamp < '${t1}' LIMIT 100
+    equivalence: {rule: any_n, n: 100, columns: ['@timestamp'], window_column: '@timestamp', window_start: '${t0}', window_end: '${t1}', note: 'any 100 rows of the window; every returned @timestamp must lie inside it'}
+
   - id: Q1
     title: Checkout spans in the last 10 minutes
     level: 1

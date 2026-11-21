@@ -347,6 +347,11 @@ class PplBackend:
         st, c, t0, t1, err = self.http.send("GET", "/", timeout_s=10.0)
         return pool.tag(plain_result(st, c, err, t0, t1))
 
+    def engine_noop(self) -> Result:
+        """TC-CAL-02 (D-181): the query-engine no-op, `SELECT 1` through the SQL plugin on the pooled connection."""
+        st, c, t0, t1, err = self.http.send("POST", "/_plugins/_sql", {"query": "SELECT 1"}, timeout_s=10.0)
+        return pool.tag(os_result(st, c, err, t0, t1))
+
     def fresh_noop(self) -> Result:
         """TC-CAL-01: the no-op round trip on a new session, so the request opens its own connection (TCP + TLS)."""
         h = OsHttp(self.http.endpoint, self.http.region, session=pool.session(), credentials=self.http._creds,
