@@ -356,11 +356,14 @@ topology has an `os` block with `external: true` (`headline-v2-extos`: ClickHous
    code is 0 only when both the measurement and the cleanup worked.
 3. **The spec** names the topology and region, and in `pins`: `az_id` and `placements` (the AZ ID from step 2),
    `os_version` (G-01: `GET /` `version.number` must equal it or start with it and a dot) and `os_label` (the
-   OpenSearch system's name in the reports, for example `OS 3.9 (external)`); no `os_service_software` and no
-   `types.os`. Example: `campaigns/eu-xs-dry-run-01.yaml`.
+   OpenSearch system's name in the reports, for example `OS 3.9 (external)`), and optionally `az_choice` (how the AZ
+   ID was chosen, printed in the reports' identity block, D-188); no `os_service_software` and no `types.os`.
+   Examples: `campaigns/eu-xs-dry-run-01.yaml`, `campaigns/eu-s-dry-run-03.yaml`.
 4. **Deploy** with `deploy/up.sh ... --region <region> --az-id <AZ ID> --os-external <target file>`. `up` refuses a
    spec whose topology and option disagree. The bindings get `os` (`external: true`, the endpoint, `auth: basic`,
-   `basic_auth_file` on the controller, the declared hardware; never the password); the user and password go to the
+   `basic_auth_file` on the controller, the declared hardware, and `domain_arn` when the target file gives one; never
+   the password). Without `domain_arn` the reports derive the domain's ARN from the `cluster_name` G-01 records
+   (D-188); the user and password go to the
    controller only as `/opt/obench-campaign/keys/os-basic-auth.json`, mode 600. When the account's Mission Control
    hub is in another region, `up` attaches to it there (`mc_hub_region` in the bindings; the controller role may read
    the hub's password in that region for the truth check).
