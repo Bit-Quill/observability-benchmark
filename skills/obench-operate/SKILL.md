@@ -132,7 +132,8 @@ clients under 10% CPU; otherwise the engine refuses with the reason, event `reru
 $CTL "$PYC campaign rerun --bindings $H/bindings.yaml <job> r1-TC-SER-01-os,r1-TC-SER-01-ch --reason '<why>'"
 ```
 
-Units are `r<round>-<test>-<os|ch|both>`. The engine runs `obench rerun` for each (attempt `a<k+1>`, earlier attempts
+Units are `r<round>-<test>-<os|ch|both>`. The engine runs `obench rerun` for each, units of the same engine one after
+another in the order given and different engines at the same time (D-187) (attempt `a<k+1>`, earlier attempts
 kept and labelled superseded), shows the job `rerunning`, and resumes the conductor when every unit ends `done`; a
 unit that does not pass sends the job back to `halted` (event `rerun_failed`).
 

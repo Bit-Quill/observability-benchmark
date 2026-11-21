@@ -34,7 +34,7 @@ def test_smoke_runs_every_test_case(smoke_run):
     ids = set(re.findall(r"^\| (TC-[A-Z]+-\d+) \|", plan_text.split("\n## ")[0], re.M)) - {
         "TC-SCL-02", "TC-CON-05", "TC-HOLD-01", "TC-PEAK-01", "TC-VAL-02",   # D-71 and D-81 post-plans: own tests
         "TC-ING-02",                                                      # D-119: optional post-plan
-        "TC-CAL-02",                                                      # D-181: P0 plans only
+        "TC-CAL-02", "TC-SER-06",                                         # D-181, D-185: P0 plans only
         "TC-CS-01", "TC-CS-02", "TC-CS-03", "TC-CS-04"}    # D-124: the addendum (plans/clickstack-*.yaml, test_d124)
     assert ids <= tests
     bad = [(s["key"], s["status"], s.get("units_result")) for s in st["steps"] if s["status"] != "done"]

@@ -113,7 +113,10 @@ def _run_summary(path: str, build_dir: str | None = None) -> dict:
             "overall": rep.get("overall"), "per_query": rep.get("per_query") or {}, "sweeps": rep.get("sweeps"),
             "invalid_units": rep.get("invalid_units"), "ingest": ing, "record": rec or camp,
             "stack": env.get("deploy_run_id") or env.get("run_id"), "ch_layout_previous": chlayout.previous(m.lock),
-            "service_software": ((env.get("os") or {}).get("service_software") or {}).get("CurrentVersion")}
+            "service_software": ((env.get("os") or {}).get("service_software") or {}).get("CurrentVersion"),
+            # D-184: only for a run with a query left out for failed executions, so other summaries are unchanged
+            **({"serial_failures": rep["serial_failures"], "sensitivity": rep.get("sensitivity")}
+               if rep.get("serial_failures") else {})}
 
 
 def gate_view(m, recorded: dict | None = None) -> dict:
@@ -135,8 +138,11 @@ def gate_view(m, recorded: dict | None = None) -> dict:
     # D-147: the queries whose text changed since the round ran, judged against the current catalog (a report.json
     # built earlier has no such list, and its other lists may name them)
     chg = list((d.get("excluded") or {}).get("changed") or [])
-    ex = {"answers": [q for q in ex.get("answers") or [] if q not in chg],
-          "empty": [q for q in ex.get("empty") or [] if q not in chg], **({"changed": chg} if chg else {})}
+    # D-184: the queries left out for failed executions in a serial latency unit, judged here as the round report does
+    fl = [q for q in (d.get("excluded") or {}).get("failed") or [] if q not in chg]
+    ex = {"answers": [q for q in ex.get("answers") or [] if q not in chg and q not in fl],
+          "empty": [q for q in ex.get("empty") or [] if q not in chg and q not in fl], **({"changed": chg} if chg else {}),
+          **({"failed": fl} if fl else {})}
     rounds = m.rounds("TC-SER-01") or [1]
     why = {}
     for q in ex["answers"]:
@@ -163,6 +169,12 @@ def gate_view(m, recorded: dict | None = None) -> dict:
         why[q] = "TC-VAL-02 " + (g[-1] if g else "G-20: answers empty on both systems")
     for q in ex.get("changed") or []:
         why[q] = (d.get("changed_reasons") or {}).get(q) or "query text changed since the round ran"
+    for q in fl:
+        from .html import NAME as _NM
+        from ..serialfail import describe
+        why[q] = "failed executions in a serial latency unit (D-184): " + "; ".join(
+            "%s %s" % (_NM["os" if e["system"] == "os" else "ch"], describe(e))
+            for e in (d.get("serial_failures") or {}).get(q) or [])
     return {"scored_ids": sorted(sc) if sc is not None else None, "excluded": ex, "reasons": why, "boots": boots}
 
 
@@ -256,6 +268,100 @@ def merge(runs: list, also: list = ()) -> dict:
     return out
 
 
+def sensitivity(runs: list, mg: dict) -> dict | None:
+    """D-184 across rounds: the merged headline (D-114, the queries every round kept) with every query some round left
+    out for failed executions added back: per round its sensitivity ratio for such a query (the failed executions
+    counted at the limit or the probe median, obench.report.build), else its own ratio; a query a round compared on
+    neither way is left out and named. The geomean over the rounds of each round's geomean over that set. None when
+    no round left a query out for failed executions."""
+    from .campaign_tests import _qkey
+    fl = sorted({q for r in runs for q in (r.get("excluded") or {}).get("failed") or []}, key=_qkey)
+    if not fl:
+        return None
+    def ratio(r, q):
+        sv = ((r.get("sensitivity") or {}).get("per_query") or {}).get(q)
+        return sv if sv else ((r.get("per_query") or {}).get(q) or {}).get("ratio")
+    live = [r for r in runs if kept(r) or (r.get("excluded") or {}).get("failed")]
+    # added back only where every round kept the query or left it out for failed executions: a query another gate
+    # excluded in some round (the answer gate, G-20) stays out, as in the headline
+    ok = lambda r, q: q in kept(r) or q in ((r.get("excluded") or {}).get("failed") or [])
+    other = [q for q in fl if not all(ok(r, q) for r in live)]
+    add = [q for q in fl if q not in other and not CATS.unscored(q) and all(ratio(r, q) for r in live)]
+    ids = list((mg.get("common") or {}).get("ids") or []) + add
+    per = [_geo([ratio(r, q) for q in ids]) for r in live]
+    vals = {}
+    for r in runs:
+        for q, v in ((r.get("sensitivity") or {}).get("values") or {}).items():
+            vals.setdefault(q, []).extend("%s: %s" % (r.get("run_id"), x) for x in v)
+    vals = {q: v for q, v in vals.items() if q in add}
+    return {"geomean": _geo(per), "per_stack": per, "n": len(ids), "added": add,
+            "not_compared": [q for q in fl if q not in add and q not in other], "other_gate": other,
+            "headline": (mg.get("overall") or {}).get("geomean"),
+            "values": vals}
+
+
+def sensitivity_html(sv: dict | None, anchor: bool = True) -> str:
+    if not sv:
+        return ""
+    vals = "; ".join("%s %s" % (q, " | ".join(v)) for q, v in sorted(sv["values"].items())) or "-"
+    left = (" Not compared on both systems either way, so not added: %s." % ", ".join(sv["not_compared"])) \
+        if sv["not_compared"] else ""
+    if sv.get("other_gate"):
+        left += " Left out by another gate in some round as well, so not added: %s." % ", ".join(sv["other_gate"])
+    return ('<p class="note"%s><b>Sensitivity reading (D-184, not the headline)</b>: %s over %d queries (per round '
+            '%s), against the headline %s: the queries the headline uses plus every query a round left out for failed '
+            'executions (%s), each failed TC-SER-01 execution counted at the time limit, or at the over-limit '
+            'probe\'s median where it measured the query (TC-SER-06, D-185). Values used: %s.%s</p>' % (
+                ' id="sensitivity"' if anchor else "", _f(sv["geomean"]), sv["n"],
+                ", ".join(_f(x) for x in sv["per_stack"]), _f(sv["headline"]), ", ".join(sv["added"]) or "none",
+                escape(vals), escape(left)))
+
+
+def serfail_rows(runs: list, probe_paths: list) -> list:
+    """D-184 / D-185: per run, query, system and unit, the failed executions of a serial latency unit and the
+    over-limit probe's reading of that round and system (from the run's own TC-SER-06 unit, or a post-plan's)."""
+    from .campaign_tests import _qkey
+    from .model import RunModel, run_context
+    from ..serialfail import probe_results
+    probes = {}
+    for p in probe_paths:
+        try:
+            with run_context(p):
+                pr = probe_results(RunModel(p, load_catalog=False, recorded_gates=True))
+        except Exception:  # noqa: BLE001  a run folder that cannot be read has no probe
+            continue
+        base = os.path.basename(p.rstrip("/")).split("-tp")[0]
+        for k, v in pr.items():
+            probes.setdefault(base, {})[k] = v
+    out = []
+    for r in runs:
+        rid = r.get("run_id") or ""
+        pr = probes.get(rid) or probes.get(rid.split("-tp")[0]) or {}
+        for q in sorted(r.get("serial_failures") or {}, key=_qkey):
+            for e in r["serial_failures"][q]:
+                p_ = pr.get((e["round"], e["system"]))
+                pv = "probe not run" if p_ is None else "none timed out" if p_ == "none" else \
+                    ((p_.get(q) or {}).get("label") or "not probed")
+                out.append({"run": rid, "round": e["round"], "query": q, "system": e["system"], "test": e["test"],
+                            "failed": e["failed"], "total": e["total"], "kinds": e["kinds"], "http": e["http"],
+                            "reasons": e["reasons"], "probe": pv})
+    return out
+
+
+SERFAIL_HEAD = ["run", "round", "query", "system", "unit", "failed / total", "kind", "HTTP",
+                "engine's reason as the client recorded it", "over-limit probe (TC-SER-06)"]
+
+
+def serfail_table(rows: list, table_fn) -> str:
+    from .build import kinds_text
+    from .html import NAME as _NM
+    return table_fn(SERFAIL_HEAD, [[escape(x["run"]), x["round"], x["query"], _NM["os" if x["system"] == "os" else "ch"],
+                                    escape(x["test"]), "%d / %d" % (x["failed"], x["total"]),
+                                    escape(kinds_text(x["kinds"])), escape(", ".join(str(h) for h in x["http"]) or "none"),
+                                    "<code>%s</code>" % escape(" | ".join(x["reasons"])), escape(x["probe"])]
+                                   for x in rows])
+
+
 def exclusion_rows(runs: list, common: list) -> list:
     """Per query outside the common set (D-114), per run: None when the run scored it, else why not. The queries the
     answer gate and G-20 left out are the run summary's lists (`excluded`), each with the gate's reason; a query
@@ -267,7 +373,7 @@ def exclusion_rows(runs: list, common: list) -> list:
     for r in runs:
         ex = r.get("excluded") or {}
         qs |= set(r.get("per_query") or {}) | set(ex.get("answers") or []) | set(ex.get("empty") or []) | \
-            set(ex.get("changed") or [])
+            set(ex.get("changed") or []) | set(ex.get("failed") or [])
     rows = []
     for q in sorted(qs - cs, key=_qkey):
         if CATS.unscored(q):
@@ -284,6 +390,8 @@ def exclusion_rows(runs: list, common: list) -> list:
                 per.append(why or "TC-VAL-02 G-20: answers empty on both systems")
             elif q in (ex.get("changed") or []):
                 per.append(why or "query text changed since the round ran")
+            elif q in (ex.get("failed") or []):
+                per.append(why or "failed executions in a serial latency unit (D-184)")
             elif not ((r.get("per_query") or {}).get(q) or {}).get("ratio"):
                 per.append("no hot latency on both systems")
             else:
@@ -774,6 +882,9 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     reh = run_summary(rehearsal, rounds_dir) if rehearsal else None
     rpr = run_summary(repro_path, rounds_dir) if repro_path else None
     mg = merge(runs, also=[rpr] if rpr else [])
+    sv = sensitivity(runs, mg)
+    if sv:                      # D-184: only when a round left a query out for failed executions
+        mg["sensitivity"] = sv
     from . import campaign_tests
     from .. import rederive_d77
     from .build import METHOD
@@ -838,7 +949,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     sch_html, sys_doc["schemas"] = _schemas.campaign_section(run_paths, _ROOT)    # D-125
     secs.append(("schemas", "Schemas", sch_html))
     mfl = campaign_tests.mf_lead(mergefail.marked_rounds(ct["data"].get("merge_failures")))     # D-179, "" without failed merges
-    secs.append(("across", "Latency across rounds", mfl + '<p class="note">OS-OPT/CH hot latency ratio per category: the '
+    secs.append(("across", "Latency across rounds", mfl + sensitivity_html(mg.get("sensitivity")) + '<p class="note">OS-OPT/CH hot latency ratio per category: the '
                  'geometric mean of the per-round (one stack each) category ratios; above 1: CH lower latency. Spread = '
                  'largest / smallest per-round ratio (1.00 = identical rounds). Every figure here is over the '
                  'same %d queries, the ones every round kept (D-114, listed in the next section with the exclusions); '
@@ -851,8 +962,16 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                      [s, _f(v["mean"], 0), _f(v["spread"]), ", ".join(_f(x, 0) for x in v["per_stack"])]
                      for s, v in mg["ingest"].items() if isinstance(v, dict)])))
     exr = exclusion_rows(runs + ([rpr] if rpr else []), mg["common"]["ids"])
+    sfr = serfail_rows(runs, list(run_paths) + list(post_paths or [])) if any(
+        r.get("serial_failures") for r in runs) else []
     secs.append(("exclusions", "Query set across rounds: common queries and exclusions", exclusions_html(
-        runs + ([rpr] if rpr else []), mg, exr, bool(rpr))))
+        runs + ([rpr] if rpr else []), mg, exr, bool(rpr)) + (
+        '<h3 id="serial-failures">Queries left out for failed executions (D-184) and the over-limit probe (D-185)</h3>'
+        '<p class="note">An execution that failed on the engine\'s side in a serial latency unit (no answer within '
+        'the time limit, a refusal, an engine error) is a result: the query is left out of every score of that round '
+        '(so of the common set) and listed here with what the client recorded; the over-limit probe (TC-SER-06, '
+        'unscored) times each query that timed out again with a 300 s limit.</p>' + serfail_table(sfr, table)
+        + sensitivity_html(mg.get("sensitivity"), anchor=False) if sfr else "")))
     rp = repro_doc(runs, rpr, mg, post_paths or [], repro_post_path) if rpr else None
     prev = any(r.get("ch_layout_previous") for r in runs)
     er = extra_round(runs)
@@ -935,6 +1054,8 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
            "systems": sys_doc,
            # per query, the catalog's explanation of each validation outcome other than match that occurred
            "validation_notes": {q: [{"outcome": o, "text": t} for o, t in rows] for q, rows in ev_notes.items()}}
+    if sfr:                     # D-184 / D-185: only when a round left a query out for failed executions
+        doc["serial_failures"] = sfr
     doc["ch_system"] = ch_system()
     txt = json.dumps(doc, indent=1, default=str)
     # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below

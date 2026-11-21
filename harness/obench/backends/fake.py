@@ -10,7 +10,10 @@ Faults can be injected through env["fake"] (see FAULT KEYS below). Every number 
 
 query_id convention (set by the core, parsed here): "<unit>:<qid>:<purpose>:<literal_key>:<n>".
 
-FAULT KEYS in env["fake"]: fail: {"<qid>@<system>": "error"|"timeout"|"rejected"}, mismatch: ["<qid>@<system>"],
+FAULT KEYS in env["fake"]: fail: {"<qid>@<system>": "error"|"timeout"|"rejected"}, serial_fail (D-184: only the
+serial executions, purposes warmup, hot and first_run; with "+probe" the TC-SER-06 executions too): {"<qid>@<system>":
+"timeout"|"rejected"|"error5xx"|"error"[/N][+probe]}, /N failing every N-th execution by its iteration,
+mismatch: ["<qid>@<system>"],
 explain_fail: ["<qid>@<system>"], qualify_fail: ["TC-ENV-01", "G-16", ...], latency_scale: {"os": 1.0, "ch": 1.0},
 text_index_unused: true (the G-19 index analysis shows no use of idx_lower_body).
 """
@@ -334,7 +337,19 @@ class FakeBackend:
         lat = self._latency_ms(qid, purpose, int(idx) if idx.isdigit() else 0)
         fail = (self.cfg.get("fail") or {}).get("%s@%s" % (qid, self.system))
         status, err, http = "ok", None, 200
-        if fail in ("error", "rejected"):
+        sf = (self.cfg.get("serial_fail") or {}).get("%s@%s" % (qid, self.system))
+        if sf and fail is None:
+            probe = sf.endswith("+probe")
+            spec, _, every = sf.replace("+probe", "").partition("/")
+            on = purpose in ("warmup", "hot", "first_run") or (probe and purpose.startswith("overlimit"))
+            k = int(idx) if idx.isdigit() else 0
+            if on and (not every or k % int(every) == 0):
+                fail = spec
+        if fail == "error5xx":
+            status, err, http = "error", 'HTTP 500: {"error": {"reason": "injected engine error", "type": ' \
+                '"RuntimeException"}, "status": 500}', 500
+            lat = min(lat, 5.0)
+        elif fail in ("error", "rejected"):
             status, err, http = fail, "injected %s" % fail, 400 if fail == "error" else 429
             lat = min(lat, 5.0)
         if lat > timeout_s * 1000 or fail == "timeout":

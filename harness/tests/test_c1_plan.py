@@ -123,8 +123,8 @@ def test_exact_reference():
 def test_headline_plan_covers_section7(cat):
     p = load("headline-T0.yaml", cat)
     ids = section7_ids()
-    assert len(ids) == 34          # D-94: TC-SER-04; D-119: TC-ING-02; D-140: TC-SER-05 and TC-CS-01..04 retired
-    ids = [t for t in ids if t != "TC-CAL-02"]          # D-181: defined in the P0 plans only (plans/p0-M.yaml)
+    assert len(ids) == 35          # D-94: TC-SER-04; D-119: TC-ING-02; D-140: TC-SER-05 and TC-CS-01..04 retired; D-185
+    ids = [t for t in ids if t not in ("TC-CAL-02", "TC-SER-06")]   # D-181, D-185: in the P0 plans only (plans/p0-M.yaml)
     post = {t.id for t in load("throughput.yaml", cat).tests}     # D-71: run after the round's plan
     assert {"TC-CON-05", "TC-HOLD-01", "TC-PEAK-01"} <= post
     post |= {t.id for t in load("m-core-q-val12.yaml", cat).tests}  # D-81: TC-VAL-02 runs before the teardown
@@ -144,7 +144,7 @@ def test_smoke_and_t1_plans(cat):
     s = load("smoke-S.yaml", cat)
     ids = set(section7_ids()) - {"TC-CON-05", "TC-HOLD-01", "TC-PEAK-01", "TC-VAL-02",   # the D-71 and D-81 post-plans
                                  "TC-ING-02",                                             # D-119 post-plan
-                                 "TC-CAL-02"}                                             # D-181: P0 plans only
+                                 "TC-CAL-02", "TC-SER-06"}                                # D-181, D-185: P0 plans only
     ids -= {"TC-CS-01", "TC-CS-02", "TC-CS-03", "TC-CS-04"}       # D-124: the addendum plan, on a kept stack
     assert ids - {t.id for t in s.tests} == {"TC-SCL-02"}
     assert s.rounds == 1 and s.tier == "S"
