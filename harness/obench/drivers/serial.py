@@ -50,6 +50,48 @@ def run_first(ctx) -> dict:
     return {"status": "ok", "queries": out}
 
 
+def run_overlimit(ctx) -> dict:
+    """TC-SER-06 (D-185), unscored: every query that timed out on either system in this round's serial latency units
+    (`from`, default TC-SER-01 and TC-SER-02; their scored executions) runs `warmup` (1) + `iters` (3) executions on
+    this system, serially, with the limit `timeout_s` (300 s) and literals of the unit's own D-94 block. A query whose
+    execution passes the limit is recorded as over it. Errors and refusals are not probed: a longer limit does not
+    change them. No timed-out query: the unit records none and ends."""
+    from .. import serialfail
+    p = ctx.params
+    tmo, warm, n = float(p.get("timeout_s", 300)), int(p.get("warmup", 1)), int(p.get("iters", 3))
+    srcs = list(p.get("from") or ["TC-SER-01", "TC-SER-02"])
+    found, read = {}, []
+    for tid in srcs:
+        for s in ctx.step.systems:
+            ad = ctx.attempt_dir_of(tid, s)
+            if not ad:
+                continue
+            read.append("r%d-%s-%s/%s" % (ctx.round, tid, s, os.path.basename(ad)))
+            for q in sorted(serialfail.timed_out(ad)):
+                found.setdefault(q, []).append("%s %s" % (tid, s))
+    qids = [q for q in ctx.step.queries if q in found] + sorted(q for q in found if q not in ctx.step.queries)
+    out = {"status": "ok", "scored": False, "timeout_s": tmo, "warmup": warm, "iters": n, "read": read,
+           "queries": {}}
+    if not qids:
+        out["none"] = True
+        return out
+    be, rc = ctx.backend(), ctx.rctx()
+    for qid in qids:
+        q = ctx.cat.get(qid)
+        if q.text(be.system, be.lang) is None:
+            out["queries"][qid] = {"skipped": "no %s text" % be.lang, "timed_out_in": found[qid]}
+            continue
+        vals, ws = [], []
+        for i in range(warm + n):
+            lit = render.literals(q, ctx.round, i, "hot", rc, block=ublock(ctx))
+            r = execute_one(ctx, be, q, lit, "overlimit_warmup" if i < warm else "overlimit", i, tmo)
+            v = r.latency_ms if r.ok else (None if r.status == "timeout" else "error")
+            (ws if i < warm else vals).append(v)
+        rd = serialfail.probe_reading(vals, tmo)
+        out["queries"][qid] = dict(rd, timed_out_in=found[qid], ms=vals, warmup_ms=ws)
+    return out
+
+
 def _gate_passed(ctx, gate: str) -> tuple:
     rnd = int(next((t.params.get("cold_gate_round", 1) for t in ctx.plan.tests if t.type == "compat"), 1))
     for r in sorted({rnd, ctx.round}):

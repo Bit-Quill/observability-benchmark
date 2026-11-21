@@ -211,6 +211,27 @@ class ChBackend:
         """Keep one pooled connection per in-flight request of this driver process, per node."""
         return self.http.size_pool(inflight)
 
+    def cancel(self, query_id: str) -> dict:
+        """D-186: stop a query the client gave up on with no answer. `max_execution_time` (the client timeout) stops it
+        on the server too, but only at the server's next check, so `KILL QUERY ... SYNC` by its query_id is sent to
+        every node (requests rotate over the nodes) and returns when it has stopped. -> {how, killed, nodes, errors,
+        outcome}."""
+        if not query_id or any(c in query_id for c in "'\\"):
+            return {"how": "KILL QUERY SYNC by query_id", "outcome": "query id not quotable, not sent"}
+        killed, errs = 0, []
+        for h in self.http.hosts:
+            st, c, hd, t0, t1, err = self.http.post(
+                "KILL QUERY WHERE query_id = '%s' SYNC FORMAT JSONCompact" % query_id,
+                params=self._params(None, 60), host=h, timeout_s=70.0)
+            r = ch_result(st, c, hd, t0, t1, err, True)
+            if r.ok:
+                killed += len(r.rows or [])
+            else:
+                errs.append(str(r.error or "")[:160])
+        return {"how": "KILL QUERY SYNC by query_id", "killed": killed, "nodes": len(self.http.hosts),
+                "errors": errs[:2], "outcome": ("killed %d" % killed) if killed else (
+                    "not running (it had stopped)" if not errs else "kill failed on %d node(s)" % len(errs))}
+
     def running(self, prefix: str) -> tuple:
         """D-97 drain signal: (queries of the harness whose id starts with `prefix` still running on any node,
         signal name). Initial queries only; their shard sub-queries end with them."""

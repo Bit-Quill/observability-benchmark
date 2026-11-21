@@ -19,6 +19,7 @@ EXECUTORS = {
     "serial": "obench.drivers.serial:run_serial",
     "aa": "obench.drivers.serial:run_aa",
     "first_run": "obench.drivers.serial:run_first",
+    "overlimit": "obench.drivers.serial:run_overlimit",          # D-185, TC-SER-06, unscored
     "cold": "obench.drivers.serial:run_cold",
     "window": "obench.drivers.serial:run_window",
     "limits": "obench.drivers.serial:run_limits",

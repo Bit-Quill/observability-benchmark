@@ -357,9 +357,21 @@ def g07(ad, man, run):
         scored = [r for r in reqs if r["purpose"] in ("hot", "first_run", "cold")]
         failing = [r for r in scored if r["status"] != "ok"]
         err = len(failing)
+        vals = dict({"errors": err, "rejected": rej}, **_failed_values(ad, reqs, failing))
+        from . import serialfail
+        if err and typ in serialfail.SERFAIL_TYPES:
+            # D-184: an engine-side failure (timeout, refusal, HTTP 5xx) of a serial latency unit is a result: the
+            # query is listed and left out of scoring; only a failure the engine is not known to cause fails the unit
+            sf = serialfail.g07_values(ad, scored, float(((man.get("params") or {}).get("timeout_s")) or 60))
+        if err and typ in serialfail.SERFAIL_TYPES and sf["engine_side"]:
+            vals.update(sf)
+            return g("G-07", "fail" if sf["not_engine"] else "warn",
+                     "%d failed scored executions (%d engine-side: listed and the query left out of scoring, D-184; "
+                     "%d not attributable to the engine), %d rejected (429/breaker)" % (
+                         err, sf["engine_side"], sf["not_engine"], rej), "requests.parquet", values=vals)
         return g("G-07", "fail" if err else ("warn" if rej else "pass"),
                  "%d failed scored executions, %d rejected (429/breaker)" % (err, rej), "requests.parquet",
-                 values=dict({"errors": err, "rejected": rej}, **_failed_values(ad, reqs, failing)))
+                 values=vals)
     if typ in OPEN_LOOP:
         res = read_json(os.path.join(ad, "result.json"), {}) or {}
         best = ((res.get("reading") or {}).get("best") or {}).get("step")
