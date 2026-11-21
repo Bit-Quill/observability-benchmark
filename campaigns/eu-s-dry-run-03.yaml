@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+# One P0 S round on a second external OpenSearch 3.9 domain (D-171) and ClickStack in eu-west-1, with its merged
+# report: round 1 of plans/p0-S.yaml (with TC-CAL-02, Q0 and TC-SER-06, D-180, D-181, D-185) on stack EA1 in
+# euw1-az3, at the dataset, frozen loader setting and pins of campaigns/eu-s-dry-run-02.yaml. The OpenSearch side is
+# an external domain: the stack deploys no domain; the controller's bindings name it (`os.external`, its endpoint and
+# the controller path of its mode-600 credentials file, from `deploy/up.sh --os-external FILE`) and the clients reach
+# it with HTTP Basic. Its hardware is what its owner declared: 3 data nodes or2.4xlarge.search (16 vCPU, about 124 GB
+# RAM, 31 GB heap each) and 3 dedicated cluster-manager nodes m7g.large.search, one AZ. This is NOT the domain of
+# eu-s-dry-run-02 and eu-m-dry-run-01, whose 3 or2.4xlarge.search nodes each hold the data and cluster-manager roles
+# and which has no dedicated cluster managers: results of the two are compared only with that difference named, and
+# `os_label` below tells them apart in every report (the identity block, D-188, names each domain by its endpoint and
+# ARN). The run changes only its own indexes on it (TC-ING-01 drops its round's targets before it loads). The
+# OpenSearch loader follows the D-176 retry rules. The stack is kept after the round (teardown: false, D-118).
+# The AZ ID was chosen by latency probe (deploy/az-probe.sh, 300 requests per AZ ID from a host in each), not by the
+# domain's owner, whose zone name does not identify an AZ ID in another account. p50 / p90 in ms:
+#                TCP connect   TLS handshake   GET /         GET /_cluster/health
+#   euw1-az1     1.58 / 2.13   3.51 / 4.04     2.65 / 3.12   3.36 / 3.75
+#   euw1-az2     1.57 / 2.37   3.45 / 4.01     2.70 / 3.23   3.32 / 3.85
+#   euw1-az3     1.43 / 2.29   3.27 / 3.80     2.43 / 2.78   3.32 / 3.74   -> euw1-az3
+# GET /_cluster/health p50 ties euw1-az2 and euw1-az3; euw1-az3 is lowest on every other figure.
+schema: obench-campaign/1
+name: eu-s-dry-run-03
+topology: headline-v2-extos        # infra/deploy/topologies.yaml: no OpenSearch domain, 3 CH, 2 clients
+region: eu-west-1
+estimate_h: 5.5
+pins:
+  az_id: euw1-az3                  # the AZ ID closest to the domain by the probe above; also the stack's (`placements`)
+  az_choice: "the probe's pick: lowest TCP, TLS, GET / and health p90 latency to the domain; health p50 tied with euw1-az2"
+  os_version: "3.9.0"              # G-01 on the external domain: GET / version.number only
+  os_label: OS 3.9 (external, dedicated managers)   # the OpenSearch system's name in the reports
+  ch_tag: v26.10.5.57-stable
+  types: {ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  euw1-az3: [EA1]
+dataset:
+  tier: S
+  # D-123: tier S (100M rows per signal) under datasets/v5 (D-164: seed v4, typed attributes; 100,116,080 log records
+  # and 99,969,540 spans in 201 files; reference files samples/v5/S.*.json, whose manifest is this pin). COMPAT's
+  # G-15 reads the sample below, so no other tier is copied.
+  tiers: {S: datasets/v5/S/42}
+  pins:
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  manifest_sha256: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+# The loader settings frozen by the headline campaign's TC-ING-01 sweep (same instance types and client count), as in
+# campaigns/eu-s-dry-run-02.yaml; the load is a prerequisite here, its rates are recorded and not scored (ingest is P2)
+frozen:
+  sweep:
+    evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+
+jobs:
+  - {id: eu-s-dry-run-03-a, kind: round, stack: EA1, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep],
+     estimate_h: 5.5, teardown: false, params: {tiers: [S]}}
