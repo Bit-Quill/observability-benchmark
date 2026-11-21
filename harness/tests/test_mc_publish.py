@@ -150,22 +150,24 @@ def test_denylist_redacts_and_refuses():
     d = P.deny_scrub({"text": "s3://obench-data-123456789012/x", "a": "arn:aws:iam::1:role/x", "h": "ip-10-0-0-1",
                       "n": 123456789012, "ok": 1001805104, "i": "i-0" + "123456789abcdef0", "cloud.account.id": "x",
                       "code_hash": "a" * 64, "os.description": "container " + "b" * 64, "addr": "10.0.0.5"})
-    assert d["text"] == d["a"] == d["h"] == d["n"] == d["i"] == d["os.description"] == d["addr"] == P.REDACTED
-    assert d["ok"] == 1001805104 and d["code_hash"] == "a" * 64 and "cloud.account.id" not in d
+    assert d["h"] == d["i"] == d["os.description"] == d["addr"] == P.REDACTED
+    # D-191: account ids, ARNs and the cloud.account.id attribute are kept
+    assert d["text"] == "s3://obench-data-123456789012/x" and d["a"] == "arn:aws:iam::1:role/x" and d["n"] == 123456789012
+    assert d["ok"] == 1001805104 and d["code_hash"] == "a" * 64 and d["cloud.account.id"] == "x"
     assert P.deny_scrub({"ch_tag": "v26.10.2.103-stable"})["ch_tag"] == "v26.10.2.103-stable"
     assert P.deny_scrub({"f": 0.123456789012345})["f"] == 0.1235
-    assert P.denied('{"x":"arn:aws:s3:::b"}') and not P.denied('{"code_hash":"%s"}' % ("a" * 64))
+    assert not P.denied('{"x":"arn:aws:s3:::b"}') and not P.denied('{"code_hash":"%s"}' % ("a" * 64))
+    assert P.denied('{"x":"10.0.0.5"}')
 
 
 def test_report_redaction_keeps_decimal_digits():
-    """Report files are redacted as text: 12 digits after a decimal point are the fraction of a number, not an
-    account id, so the JSON stays valid; a 12-digit id anywhere else is still replaced."""
+    """Report files are redacted as text and stay valid JSON; since D-191 a 12-digit account id is kept too."""
     import json
     pub = object.__new__(P.Publisher)
     txt = '{"r": 47.378722540024, "e": 1.123456789012e-05, "b": "obench-data-123456789012"}'
     d = json.loads(pub.redact_report(txt))
-    assert d["r"] == 47.378722540024 and d["e"] == 1.123456789012e-05 and d["b"] == "obench-data-" + P.REDACTED
-    assert not P.denied('{"r": 47.378722540024}') and P.denied('{"n": 123456789012}')
+    assert d["r"] == 47.378722540024 and d["e"] == 1.123456789012e-05 and d["b"] == "obench-data-123456789012"
+    assert not P.denied('{"r": 47.378722540024}') and not P.denied('{"n": 123456789012}')
 
 
 def test_clickhouse_version_is_not_an_address():
@@ -186,8 +188,8 @@ def test_clickhouse_version_is_not_an_address():
 
 
 def test_report_redaction_keeps_hashes():
-    """12 digits inside a hash or trace id are not an account id, and a 64-hex value labelled a hash in the cell
-    before it (HTML tags between) is kept; a bare account id and an unlabelled 64-hex value are still replaced."""
+    """A 64-hex value labelled a hash in the cell before it (HTML tags between) is kept and an unlabelled one is
+    replaced; an account id (D-191) and a trace id are kept."""
     pub = object.__new__(P.Publisher)
     trace = "2e3540e9d06a2e" + "123456789012" + "e87292aa"
     sha = "c" * 64
@@ -195,7 +197,7 @@ def test_report_redaction_keeps_hashes():
     assert pub.redact_report(html) == html and P.denied(html) == ["64-hex id"]   # 64-hex: decided by redact_report
     bad = "<td>bucket obench-data-123456789012</td><td>%s</td>" % ("d" * 64)
     out = pub.redact_report(bad)
-    assert "123456789012" not in out and "d" * 64 not in out and P.denied("acct 123456789012")
+    assert "obench-data-123456789012" in out and "d" * 64 not in out and not P.denied("acct 123456789012")
     assert P.deny_scrub({"trace_id": trace})["trace_id"] == trace
 
 
@@ -247,10 +249,10 @@ def test_event_text_keeps_its_words_and_loses_only_the_values(tmp_path):
         {"id": 1, "kind": "engine_start", "text": "engine started (spec 111122223333, commit tree 0a1b2c3d4e5f)"},
         {"id": 2, "kind": "x", "text": "deploy failed: arn:aws:iam::123456789012:role/x on ip-10-0-0-1 (10.0.0.5)"}]}
     ev = p.events_doc(st)["events"]
-    assert ev[0]["text"] == "engine started (spec [redacted], commit tree 0a1b2c3d4e5f)"
-    assert ev[1]["text"] == "deploy failed: [redacted] on [redacted] ([redacted])"
+    assert ev[0]["text"] == st["events"][0]["text"]                     # D-191: the 12-digit value is kept
+    assert ev[1]["text"] == "deploy failed: arn:aws:iam::123456789012:role/x on [redacted] ([redacted])"
     body = json.dumps(P.deny_scrub(ev))
-    assert not P.denied(body) and "engine started" in body and "123456789012" not in body
+    assert not P.denied(body) and "engine started" in body and "10.0.0.5" not in body
 
 
 def test_instance_bindings_next_to_the_home_are_used(tmp_path):
@@ -293,7 +295,7 @@ def test_merged_report_dirs_are_published_and_linked(tmp_path):
     m = {x["dir"]: x for x in camp["merged_reports"]}["m-core-d80-v2"]
     assert m["html"] == "reports/c1/merged-m-core-d80-v2.html" and m["json"] == "reports/c1/merged-m-core-d80-v2.json"
     body = (tmp_path / "out" / "reports" / "merged-m-core-d80-v2.html").read_text()
-    assert "123456789012" not in body and "a" * 64 in body and P.denied(body) == ["64-hex id"]
+    assert "a" * 64 in body and P.denied(body) == ["64-hex id"]
     assert camp["merged_report"]["dir"] == "c1-partial"
     from obench.mc import truthcheck as T
     shown = {"campaign": "c1", "merged_report": m}
@@ -329,6 +331,11 @@ def test_installed_publisher_uses_its_own_sibling_modules(tmp_path):
     shutil.copy(root / "mc" / "explain.py", d / "explain.py")
     shutil.copy(root / "mc" / "truthcheck.py", d / "truthcheck.py")
     (d / "campaign_status.py").write_text((root / "campaign" / "status.py").read_text() + "\nSIBLING = True\n")
+    subprocess.run([sys.executable, str(root.parents[1] / "tools" / "mc_publisher_lib.py"), str(tmp_path / "lib.tgz")],
+                   check=True, capture_output=True)          # D-192: the obench modules publish.py imports
+    import tarfile
+    with tarfile.open(tmp_path / "lib.tgz") as t:
+        t.extractall(d)
     r = subprocess.run([sys.executable, "-c", "import publish, truthcheck; print(publish.cstatus.__file__, "
                         "getattr(publish.cstatus, 'SIBLING', False), truthcheck.read_json.__module__)"],
                        cwd=str(tmp_path), env={"PYTHONPATH": str(d)}, capture_output=True, text=True)

@@ -178,7 +178,7 @@ def test_mission_control_publishes_the_concise_view_beside_the_merged_report(tmp
     page = (tmp_path / "out" / "reports" / "merged-p0-s--concise.html").read_text()
     assert 'href="merged-p0-s--concise.html"' in full and 'href="merged-p0-s--round-hv1c-r1.html"' in full
     assert 'href="merged-p0-s.html">Full report' in page and 'href="merged-p0-s.html#ex-Q1"' in page
-    assert "123456789012" not in page
+    assert "account 123456789012" in page                     # D-191: kept
 
 
 def _two_round_doc(os_q1, ch_q1):

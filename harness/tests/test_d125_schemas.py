@@ -166,7 +166,7 @@ def test_capture_is_read_only_and_records_no_hosts_addresses_or_accounts(tmp_pat
     rec = chinfo.capture(env, str(out), note="backfill", http=f)
     assert all(re.match(r"(SELECT|SHOW CREATE TABLE)\b", s) for s in f.sql)          # read-only
     txt = out.read_text()
-    assert "compute.internal" not in txt and "ip-10-" not in txt and "123456789012" not in txt
+    assert "compute.internal" not in txt and "ip-10-" not in txt and "123456789012" in txt      # D-191: kept
     assert not re.search(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])", txt.replace("26.10.5.57", ""))
     assert "s3cret" not in txt and "<hidden>" in txt
     assert rec["nodes"][0]["version"] == "26.10.5.57" and rec["nodes_count"] == 2 and rec["note"] == "backfill"

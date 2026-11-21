@@ -90,7 +90,7 @@ def test_error_class_status_and_redaction():
                                "error": "http 502: from vpc-x.us-west-2.es.amazonaws.com at 198.51.100.7 acct "
                                         "arn:aws:iam::111122223333:role/x"}], None, 5)[0]
     assert rec["connection"] == "new" and rec["http_status"] == 502
-    assert "amazonaws.com" not in rec["error"] and "198.51.100.7" not in rec["error"] and "111122223333" not in rec["error"]
+    assert "amazonaws.com" not in rec["error"] and "198.51.100.7" not in rec["error"] and ":role/x" in rec["error"]
     assert rec["line"].endswith("new connection; HTTP 502")
 
 

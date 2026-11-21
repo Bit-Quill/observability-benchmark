@@ -100,6 +100,9 @@ SSH=(ssh -F /dev/null -i "$KEY" ${OBENCH_SSH_PROXY:+-o "ProxyCommand=$OBENCH_SSH
 "${SCP[@]}" harness/obench/mc/tunnel_server.py "$HOST":/tmp/obench-mc-tunnel_server.py
 "${SCP[@]}" "$APP" "$HOST":/tmp/obench-mc-app.tgz
 "${SCP[@]}" harness/obench/campaign/status.py "$HOST":/tmp/obench-mc-campaign_status.py
+# the obench modules publish.py imports, as the package obench_mc_lib (D-192)
+python3 tools/mc_publisher_lib.py "$T/obench-mc-lib.tgz" > /dev/null
+"${SCP[@]}" "$T/obench-mc-lib.tgz" "$HOST":/tmp/obench-mc-lib.tgz
 # explanations from the repository (the workloads-appendix generator; it refuses environment identifiers)
 python3 tools/workloads_appendix.py --json "$T/explain-static.json" > /dev/null
 "${SCP[@]}" "$T/explain-static.json" "$HOST":/tmp/obench-mc-explain-static.json

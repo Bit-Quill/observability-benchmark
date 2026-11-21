@@ -3,6 +3,7 @@
 report and the JSON it embeds (obench.redact)."""
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -19,23 +20,23 @@ ACCT = "123456789012"
 
 
 def test_scrub_shapes():
-    assert scrub_str("%s:obench-hv1c" % ACCT) == "obench-hv1c"
-    assert scrub_str("arn:aws:iam::%s:role/obench-hv1c-host" % ACCT) == "arn:aws:iam::<account>:role/obench-hv1c-host"
-    assert scrub_str("s3://obench-data-%s/runs/x/" % ACCT) == "s3://obench-data-<account>/runs/x/"
-    assert scrub_str("rows 100000000000 bytes 342600000000") == "rows 100000000000 bytes 342600000000"
-    assert scrub_str("id %s here" % ACCT, [ACCT]) == "id <account> here"
-    d = scrub({"account": ACCT, "health": {"cluster_name": "%s:dom" % ACCT}, "n": 342600000000,
-               "k-%s" % ACCT: 1})
-    assert d == {"account": "<account>", "health": {"cluster_name": "dom"}, "n": 342600000000, "k-<account>": 1}
-    assert not find(json.dumps(d), [ACCT])
-    assert find("arn:aws:es:us-west-2:%s:domain/x" % ACCT)
+    """D-191: account ids are kept in every shape; a fill map from an unmasked source fills what a capture masked."""
+    for t in ("%s:obench-hv1c" % ACCT, "arn:aws:iam::%s:role/obench-hv1c-host" % ACCT, "s3://obench-data-%s/runs/x/" % ACCT,
+              "rows %d bytes %d" % (10 ** 11, 3426 * 10 ** 8)):
+        assert scrub_str(t) == t and scrub_str(t, [ACCT]) == t
+    d = {"account": ACCT, "health": {"cluster_name": "%s:dom" % ACCT}, "n": 3426 * 10 ** 8, "k-%s" % ACCT: 1}
+    assert scrub(d, [ACCT]) == d
+    assert find(json.dumps(d), [ACCT])                    # the check helper still finds them
+    from obench.redact import fills
+    f = fills({"bucket": "obench-data-%s" % ACCT})
+    assert scrub_str("s3://obench-data-<account>/runs/x/", f) == "s3://obench-data-%s/runs/x/" % ACCT
 
 
-def test_env_redacted_has_no_account_id():
+def test_env_redacted_keeps_account_ids_and_drops_secrets():
     env = {"account": ACCT, "bucket": "obench-%s" % ACCT, "role_arn": "arn:aws:iam::%s:role/r" % ACCT,
            "os": {"password": "p", "domain": "d"}}
-    out = json.dumps(env_redact(env))
-    assert ACCT not in out and "<redacted>" in out
+    out = env_redact(env)
+    assert out == dict(env, os={"password": "<redacted>", "domain": "d"})          # D-191
 
 
 @pytest.fixture(scope="module")
@@ -81,7 +82,7 @@ def test_merged_full_report(two_groups, tmp_path):
     for root, _, files in os.walk(str(tmp_path)):
         for f in files:
             txt = open(os.path.join(root, f), errors="replace").read()
-            assert ACCT not in txt and not find(txt), os.path.join(root, f)
+            assert not re.search(r"[a-z]{2}-[a-z]+-\d:(?:<account>|&lt;account&gt;):", txt), os.path.join(root, f)    # D-191
 
 
 def test_quickreport_builds_copies_and_keeps_the_last_runs(two_groups, tmp_path):

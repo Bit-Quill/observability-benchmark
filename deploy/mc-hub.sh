@@ -131,10 +131,13 @@ publish_once() {   # $1: --final or empty. One publish from a temporary director
   for f in publish explain truthcheck; do "${SCP[@]}" "harness/obench/mc/$f.py" "$HOST:$R/$f.py" > /dev/null; done
   "${SCP[@]}" harness/obench/campaign/status.py "$HOST:$R/campaign_status.py" > /dev/null
   "${SCP[@]}" "$T/explain-static.json" "$HOST:$R/explain-static.json" > /dev/null
+  python3 tools/mc_publisher_lib.py "$T/obench-mc-lib.tgz" > /dev/null    # obench_mc_lib (D-192)
+  "${SCP[@]}" "$T/obench-mc-lib.tgz" "$HOST:$R/obench-mc-lib.tgz" > /dev/null
   "${SSH[@]}" bash -s -- "$R" "$PYR" "$BR" "$BUCKET" "$DEP" "$1" <<'R'
 set -u
 R=$1; PY=$2; B=$3; BUCKET=$4; DEP=$5; FINAL=${6:-}
-cd "$R" && nice -n 19 ionice -c3 "$PY" "$R/publish.py" --bindings "$B" --bucket "$BUCKET" --deployment "$DEP" \
+cd "$R" && tar -xzf "$R/obench-mc-lib.tgz" -C "$R" && \
+  nice -n 19 ionice -c3 "$PY" "$R/publish.py" --bindings "$B" --bucket "$BUCKET" --deployment "$DEP" \
   --out "$R/out" --explain-static "$R/explain-static.json" --once $FINAL > "$R/publish.log" 2>&1
 rc=$?
 tail -c 2000 "$R/publish.log"

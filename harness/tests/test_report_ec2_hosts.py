@@ -93,8 +93,11 @@ def test_hosts_without_recorded_ids_show_not_recorded(tmp_path):
     assert t.count(envinfo.NOT_RECORDED) >= 2 and not IID.search(t)
 
 
-def test_arn_masks_the_account():
+def test_arn_has_the_envs_account():
+    """D-191: the instance ARN carries the account the env records; `<account>` only when it records none."""
     assert envinfo.instance_arn("us-west-2", IDS[0]) == "arn:aws:ec2:us-west-2:<account>:instance/%s" % IDS[0]
+    assert envinfo.instance_arn("us-west-2", IDS[0], ACCOUNT) == "arn:aws:ec2:us-west-2:%s:instance/%s" % (
+        ACCOUNT, IDS[0])
     assert envinfo.instance_arn("cn-north-1", IDS[0]).startswith("arn:aws-cn:ec2:cn-north-1:<account>:")
     assert envinfo.instance_arn("us-gov-west-1", IDS[0]).startswith("arn:aws-us-gov:ec2:us-gov-west-1:<account>:")
     for region, iid in (("us-west-2", None), ("us-west-2", "vol-0000000000000000a"), (None, IDS[0]),
@@ -103,7 +106,7 @@ def test_arn_masks_the_account():
     env = _hosts_env()
     env["account"] = ACCOUNT
     html = envinfo.ec2_html(envinfo.ec2_rows("r1", envinfo.ec2_hosts(env)))
-    assert ACCOUNT not in html and html.count("&lt;account&gt;") == 5 + 1      # five ARNs and the note
+    assert html.count(ACCOUNT) == 5 and html.count("&lt;account&gt;") == 1      # five ARNs; the note
 
 
 def test_notes_name_who_manages_each_role(tmp_path):
@@ -144,7 +147,7 @@ def test_publisher_keeps_the_table_of_the_full_report_only(tmp_path):
     assert out == txt and set(IID.findall(out)) == set(IDS)
     # the same page as any other report (a round report, the concise view, a JSON document): every id is replaced
     plain = pub.redact_report(txt)
-    assert not IID.search(plain) and "arn:" not in plain and P.denied(plain) == []
+    assert not IID.search(plain) and P.denied(plain) == []
     # two marked blocks: no exception at all
     two = txt + _page()
     assert not IID.search(pub.redact_report(two, ec2=True)) and P.denied(two, ec2=True)
@@ -163,16 +166,16 @@ def test_publisher_still_refuses_ids_outside_the_table_and_account_ids_anywhere(
         assert P.denied(txt, ec2=True)
         out = pub.redact_report(txt, ec2=True)
         assert not IID.search(out) and "10.0.0.1" not in out
-    # a real account id outside the table, inside it, and in an instance ARN
+    # D-191: an account id outside the table, inside it, and in an instance ARN is kept, and keeps the exception
     for txt in (_page(extra_out="account %s" % ACCOUNT), _page(extra_in="<tr><td>%s</td></tr>" % ACCOUNT),
                 _page(extra_in="<tr><td><code>arn:aws:ec2:us-west-2:%s:instance/%s</code></td></tr>" % (
                     ACCOUNT, IDS[0]))):
-        assert r"(?<!\d)(?<!\d\.)\d{12}(?!\d)" in P.denied(txt, ec2=True)
+        assert P.denied(txt, ec2=True) == []
         out = pub.redact_report(txt, ec2=True)
-        assert ACCOUNT not in out and P.denied(out, ec2=True) == []
-    # the account inside the table cancels the exception for the whole table
-    out = pub.redact_report(_page(extra_in="<tr><td>%s</td></tr>" % ACCOUNT), ec2=True)
-    assert not IID.search(out)
+        assert out == txt
+    # an address inside the table cancels the exception for the whole table
+    out = pub.redact_report(_page(extra_in="<tr><td>10.0.0.9</td></tr>"), ec2=True)
+    assert not IID.search(out) and "10.0.0.9" not in out
 
 
 def _build(tmp_path):
@@ -222,7 +225,7 @@ def test_full_report_has_the_table_concise_view_and_published_documents_do_not(t
 def test_published_full_report_is_redacted_as_before_when_the_table_is_not_clean(tmp_path):
     out = _build(tmp_path)
     p = out / "index.html"
-    p.write_text(p.read_text().replace(envinfo.EC2_CLOSE, "<p>%s</p>%s" % (ACCOUNT, envinfo.EC2_CLOSE)))
+    p.write_text(p.read_text().replace(envinfo.EC2_CLOSE, "<p>10.0.0.9</p>%s" % envinfo.EC2_CLOSE))
     b, h = home(tmp_path)
     st = json.loads((h / "state" / "campaign-state.json").read_text())
     shutil.copytree(out, h / "www" / "reports" / "c1")
@@ -230,4 +233,4 @@ def test_published_full_report_is_redacted_as_before_when_the_table_is_not_clean
     camp = {"campaign": "c1", "jobs": []}
     assert pub.publish_merged_reports(camp, st) == []
     body = (tmp_path / "out" / "reports" / "merged-c1.html").read_text()
-    assert ACCOUNT not in body and not IID.search(body)
+    assert "10.0.0.9" not in body and not IID.search(body)

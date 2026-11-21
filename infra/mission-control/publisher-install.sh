@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Install (or update) the Mission Control publisher on a campaign controller. Runs ON the controller (piped over SSH
 # by deploy/mc-up.sh) as the controller user, with sudo for the systemd unit. It does not touch the engine, its
-# service, its code tree or its venv packages: the publisher is two files under /opt/obench-mc, run by the venv's
-# python with the lowest CPU and IO priority and hard CPU and memory caps.
+# service, its code tree or its venv packages: the publisher is files under /opt/obench-mc (and the package
+# obench_mc_lib, D-192), run by the venv's python with the lowest CPU and IO priority and hard CPU and memory caps.
 #   publisher-install.sh BUCKET BINDINGS PYTHON [URL SECRET_ID REGION [INSTANCE [DEPLOYMENT]]]
 # INSTANCE installs an extra publisher that feeds another Mission Control stack's bucket from this controller
 # (/opt/obench-mc-INSTANCE, units obench-mc-publisher-INSTANCE and obench-mc-truth-INSTANCE). An extra instance gets
@@ -27,6 +27,10 @@ sudo systemctl stop obench-mc-publisher$SFX.service 2>/dev/null || true
 find $D/out -maxdepth 1 -name '*.json' -delete   # the restarted publisher rebuilds every document
 # nothing an earlier publisher wrote survives a redeploy: the new one (with the current denylist) rebuilds it all
 if [ -z "$DEP" ]; then aws s3 rm "s3://$BUCKET/data/" --recursive --only-show-errors; fi
+# the obench modules publish.py imports (tools/mc_publisher_lib.py, D-192), in place before publish.py is replaced
+rm -rf $D/obench_mc_lib.new && mkdir $D/obench_mc_lib.new && tar -xzf /tmp/obench-mc-lib.tgz -C $D/obench_mc_lib.new
+rm -rf $D/obench_mc_lib && mv $D/obench_mc_lib.new/obench_mc_lib $D/obench_mc_lib
+rm -rf $D/obench_mc_lib.new && rm -f /tmp/obench-mc-lib.tgz
 install -m 0644 /tmp/obench-mc-publish.py $D/publish.py
 install -m 0644 /tmp/obench-mc-explain.py $D/explain.py
 install -m 0644 /tmp/obench-mc-campaign_status.py $D/campaign_status.py
