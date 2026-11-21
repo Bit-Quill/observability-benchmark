@@ -401,7 +401,8 @@ def compare(docs: list, names: list | None = None) -> dict:
 METHOD = ("Common set: the queries every compared campaign of the tier scored. OS/CH: the geometric mean over the "
           "set of each query's OpenSearch hot median over ClickHouse's (a campaign with several rounds: the geometric "
           "mean over its rounds). 95% CI: normal approximation from each round's spread of the log bootstrap ratios "
-          "(per_stack_log_sd). OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over "
+          "(per_stack_log_sd); it covers the sampling within each round only, not the stack-to-stack spread, which the "
+          "per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over "
           "Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: "
           "X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same "
           "on both, measures.")
