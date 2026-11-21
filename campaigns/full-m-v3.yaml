@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: Apache-2.0
+# campaigns/full-m-v2.yaml on the OS-OPT service software that new domains get since 2026-11-21
+# (OpenSearch_3_7_R20261119): full-m-v2's three rounds were rejected by G-01 on that build before any test ran, on
+# stacks the engine kept. The three T0 rounds run on those stacks (A, F1, F2), added to the running controller with
+# deploy/campaign-add.sh (D-170) from the branch's own code tree (--tree, D-173); an existing stack is never deployed,
+# so the reproduction round (a fresh stack) is not part of this spec. Stacks stay up after their round: tear them down
+# with deploy/down.sh. Results on this build are not pooled with runs on OpenSearch_3_7_R20261023-P2.
+schema: obench-campaign/1
+name: full-m-v3
+topology: headline-v2              # infra/deploy/topologies.yaml: 3 OS-OPT data nodes + 3 masters, 3 CH, 2 clients
+region: us-west-2
+estimate_h: 26
+pins:
+  az_id: usw2-az2                  # the controller's AZ ID; each stack's own comes from `placements`
+  os_service_software: OpenSearch_3_7_R20261119   # what new domains got on 2026-11-21 (G-01)
+  ch_tag: v26.10.5.57-stable
+  types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  usw2-az2: [A, F2]
+  usw2-az1: [F1]
+dataset:
+  tier: M
+  # TC-SCL-01 loads tier S as well (plans/headline-T0.yaml)
+  tiers: {M: datasets/v5/M/42, S: datasets/v5/S/42}
+  pins:
+    M: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  manifest_sha256: ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a
+  prebuilt:
+    M: {prefix: datasets/v5/M/42/os-bulk, manifest_sha256: 33c99d3eaf81c0080dc8abe570b8c97b82bc0af14e9e60c9fd9e47ffbfb4c44e}
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro,
+                       manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+# D-83: the loader settings frozen by the headline campaign's TC-ING-01 loader sweeps on the same topology (the
+# Parquet path, then the pre-built OS-OPT bodies); every job loads with them
+frozen:
+  sweep:
+    evidence: headline-v1 sweep (runs/hv1sw/sweep/), frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+  sweep-pb:
+    evidence: headline-v1 sweep-pb (runs/hv1sw/sweep/), frozen 2026-11-07T20:57:56Z
+    os: {conc: 144, bulk_mb: 10, prebuilt: true, step: os-c144-b10-pb}
+
+# D-71: each round and the reproduction round run the throughput plan after their own plan, on the same stack and load
+post_plan: {plan: plans/throughput.yaml, kinds: [round, repro], estimate_h: 10}
+
+# estimate_h: the main plan from the measured tier M unit durations (load, serial, knee-searched sweeps), the
+# post-plan's own estimate added by the spec. ClickStack (D-144) runs every test after the exporter schema on the
+# ClickHouse lane: the open-loop and stream tests (TC-CON-01..04, TC-MIX-01, TC-FRS-01, TC-DSH-01, TC-ALR-01,
+# TC-ISO-01; in the post-plan TC-CON-05, its hold and the peaks) take as long on each ClickHouse schema as on OS-OPT,
+# so the ClickHouse lane sets their wall time at about twice its former length: +5.5 h per round (its load 0.6 h,
+# validation 0.2 h, sweeps 3.2 h, under-ingest and freshness 0.7 h, dashboards, alerts and isolation 1.5 h minus what
+# OS-OPT's lane already covered), +4.5 h per post-plan
+jobs:
+  - {id: t0-r1, kind: round, stack: A, plan: plans/headline-T0.yaml, round: 1, loader_from: [sweep],
+     estimate_h: 15.5}
+  - {id: t0-r2, kind: round, stack: F1, plan: plans/headline-T0.yaml, round: 2, loader_from: [sweep],
+     estimate_h: 15}
+  - {id: t0-r3, kind: round, stack: F2, plan: plans/headline-T0.yaml, round: 3, loader_from: [sweep],
+     estimate_h: 17}

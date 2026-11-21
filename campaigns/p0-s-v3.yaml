@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# campaigns/p0-s-v2.yaml on the OS-OPT service software that new domains get since 2026-11-21
+# (OpenSearch_3_7_R20261119): p0-s-v2's rounds 1 and 2 were rejected by G-01 on that build before any test ran, on
+# stacks the engine kept. Rounds 1 and 2 run on those stacks (SA1 in usw2-az2, SB2 in usw2-az1), added to the running
+# controller with deploy/campaign-add.sh (D-170) from the branch's own code tree (--tree, D-173); round 3 needs a fresh
+# stack and is not part of this spec. Stacks stay up after their round (teardown: false, D-118). Results on this build
+# are not pooled with runs on OpenSearch_3_7_R20261023-P2.
+schema: obench-campaign/1
+name: p0-s-v3
+topology: headline-v2              # infra/deploy/topologies.yaml: 3 OS-OPT data nodes + 3 masters, 3 CH, 2 clients
+region: us-west-2
+estimate_h: 13
+pins:
+  az_id: usw2-az2                  # the controller's AZ ID; each stack's own comes from `placements`
+  os_service_software: OpenSearch_3_7_R20261119   # what new domains got on 2026-11-21 (G-01)
+  ch_tag: v26.10.5.57-stable
+  types: {os: or2.4xlarge.search, ch: r8g.4xlarge, client: c7g.8xlarge}
+placements:
+  usw2-az2: [SA1]
+  usw2-az1: [SB2]
+dataset:
+  tier: S
+  # D-123: tier S (100M rows per signal) under datasets/v5 (D-164: seed v4, typed attributes), built by tools/regen/build-datasets.sh --tiers S (D-128:
+  # 100,116,080 log records and 99,969,540 spans in 201 files; reference files samples/v5/S.*.json, whose manifest is
+  # this pin). No P0 test reads another tier (COMPAT's G-15 reads the sample below), so no other tier is copied.
+  tiers: {S: datasets/v5/S/42}
+  pins:
+    S: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  manifest_sha256: e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd
+  samples:
+    XS-sortbug-repro: {prefix: samples/v3/XS-sortbug-repro, manifest_sha256: a71a12b5141eacef3d97ad7a551663e01064f1f6721edc87cdf68e0e12533302}
+
+# The loader settings frozen by the headline campaign's TC-ING-01 sweep (same instance types and client count); the
+# load is a prerequisite here, its rates are recorded and not scored (ingest is P2)
+frozen:
+  sweep:
+    evidence: headline-v1 sweep, frozen 2026-11-07T19:23:10Z
+    os: {conc: 96, bulk_mb: 10, step: os-c96-b10}
+    ch: {conc: 12, bulk_mb: 10, step: ch-c12-b10}
+
+# Every stack is kept after its round (teardown: false, D-118): it stays loaded for later tests on the same data;
+# tear the stacks down with deploy/down.sh when done.
+# estimate_h: p0-sm-v1's S rounds plus about 1 h for the 10x larger load and query volume, plus the ClickStack schema
+# (D-144): its load (one system at a time, about 0.1 h on S), its share of TC-VAL-01/02 and TC-SER-04 (about 0.2 h);
+# its serial units run behind the exporter's on the ClickHouse lane, which stays shorter than OS-OPT's (estimates
+# until the first round is measured)
+jobs:
+  - {id: s-r1, kind: round, stack: SA1, plan: plans/p0-S.yaml, round: 1, loader_from: [sweep], estimate_h: 5.3,
+     teardown: false, params: {tiers: [S]}}
+  - {id: s-r2, kind: round, stack: SB2, plan: plans/p0-S.yaml, round: 2, loader_from: [sweep], estimate_h: 4.8,
+     teardown: false, params: {tiers: [S]}}
