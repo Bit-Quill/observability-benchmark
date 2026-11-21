@@ -230,6 +230,11 @@ PRE_D179 = {"clean": "de8d59db855282e61523d2e77da70354b90575c8a3d8515cad638acd67
             "invalid-without-records": "6199d79611398dff1c610e187a10f954263f19595cf5c6eb3fc887c428b8ce9f"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
+# D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry
+# links D-117 and D-166, and D-166's links D-113: the block and those four explainer entries are cut before the hash
+IDCUT = re.compile(r'<h3>Identity per round</h3><p class="note">The systems this round measured.*?'
+                   r'<!--/obench:os-identity-->'
+                   r'|<section class="xe" id="ex-(?:D-113|D-117|D-166|D-188)"[^>]*>.*?</section>', re.S)
 
 
 @pytest.mark.parametrize("case", ["clean", "invalid-without-records"])
@@ -246,7 +251,7 @@ def test_a_campaign_without_failed_merges_differs_from_before_only_in_the_g21_de
         assert "merge-failures" not in rest and "merges failed" not in rest and "merge_failures" not in rest, f
         with gzip.open(REF / case / (f + ".gz"), "rt", encoding="utf-8") as fh:
             assert text == fh.read(), f                     # the references, rebuilt with the D-179 descriptions
-    assert hashlib.sha256(CUT.sub("", got["index.html"]).encode()).hexdigest() == PRE_D179[case]
+    assert hashlib.sha256(IDCUT.sub("", CUT.sub("", got["index.html"])).encode()).hexdigest() == PRE_D179[case]
     assert len(CUT.findall(got["index.html"])) == 8
     assert json.loads(got["campaign-report.json"])["tests"].get("merge_failures") is None
     assert P.ingest_merges({"headline": "x"}, {"merge_failures": None}) == {"headline": "x"}

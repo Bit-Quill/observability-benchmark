@@ -369,8 +369,9 @@ EXTERNAL_KEYS = ("endpoint", "auth", "basic_auth_file")
 
 
 def _declared_nodes(v) -> dict:
-    """"3 x or2.4xlarge.search" -> {"count": 3, "instance_type": "or2.4xlarge.search"}; anything else -> {}."""
-    m = re.match(r"^\s*(\d+)\s*[xX×]\s*(\S+)\s*$", str(v or ""))
+    """"3 x or2.4xlarge.search" -> {"count": 3, "instance_type": "or2.4xlarge.search"}; anything else -> {}. Words after
+    the instance type are allowed (D-188: "3 x m7g.large.search dedicated cluster managers")."""
+    m = re.match(r"^\s*(\d+)\s*[xX×]\s*(\S+)(?:\s+\D.*)?\s*$", str(v or ""))
     return {"count": int(m.group(1)), "instance_type": m.group(2)} if m else {}
 
 
@@ -401,7 +402,9 @@ def external_os(path) -> dict:
             "instance_type": data.get("instance_type"), "count": data.get("count", 3),
             "masters": masters or None, "ebs": _declared_ebs(dec.get("storage")), "replicas": 0,
             "service_software": None, "version_pin": str(d["version_pin"]) if d.get("version_pin") else None,
-            "label": d.get("label")}
+            "label": d.get("label"),
+            # D-188: the domain ARN when the operator gave one, and how the stack's AZ ID was chosen (both optional)
+            **{k: str(d[k]) for k in ("domain_arn", "az_choice") if d.get(k)}}
 
 
 def deploy(a) -> dict:

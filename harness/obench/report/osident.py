@@ -1,0 +1,219 @@
+# SPDX-License-Identifier: Apache-2.0
+"""D-188: the identity of the systems a round measured, printed in full in every report.
+
+For the OpenSearch side: the endpoint URL, the domain ARN with where it came from, the version `GET /` answered, the
+declared or deployed topology (data nodes, dedicated cluster-manager nodes) and the AZ ID with how it was chosen; for
+ClickHouse: the version and git hash every node answered (G-01).
+
+The domain ARN, in this order:
+
+1. `os.domain_arn` of the run's env: the operator gave it (bindings `os.domain_arn`, from the `--os-external` file);
+2. for a domain of the stack: the ARN `describe-domain` returned, recorded by G-01 (`os_identity.arn`) or the live
+   capture (`os-indices.json`); the benchmark's own account in it is masked in those records and stays masked;
+3. for an external domain: derived from the `cluster_name` the domain answered (`<account>:<domain name>`, recorded
+   by G-01 as `os_identity.cluster_name`, else read from the run's cluster health records) and the run's region,
+   `arn:aws:es:<region>:<account>:domain/<name>`, labelled "derived from the domain's cluster name";
+4. else "not known". An ARN is never made up.
+
+The OpenSearch domain's ARN is the one ARN the reports print with its account (D-188 amends D-117 and D-166 for this
+value only). The run report's account scrub (obench.redact) and the Mission Control publisher keep it only where it
+stands in the identity block, between OPEN and CLOSE, and only in the exact shape ES_ARN; every other ARN and
+account id is masked as before.
+"""
+from __future__ import annotations
+
+import glob
+import json
+import os
+import re
+from html import escape
+
+OPEN, CLOSE = "<!--obench:os-identity-->", "<!--/obench:os-identity-->"
+ES_ARN = re.compile(r"arn:aws(?:-cn|-us-gov)?:es:[a-z]{2}(?:-[a-z]+)+-\d:(?:\d{12}|<account>):domain/"
+                    r"[a-z][a-z0-9-]{2,27}")
+_CLUSTER = re.compile(r"(\d{12}):([a-z][a-z0-9-]{2,27})")
+_ENDPOINT = re.compile(r"https://(?:search|vpc)-([a-z][a-z0-9-]{2,27})-[a-z0-9]{26}\.")
+NOT_KNOWN = "not known"
+SRC_GIVEN = "given by the operator"
+SRC_DESCRIBE = "describe-domain (the benchmark's own account, masked)"
+SRC_DERIVED = "derived from the domain's cluster name"
+NOTE = ('<p class="note">The systems this round measured, as the run recorded them: the OpenSearch endpoint and '
+        'domain ARN in full (D-188), the versions both systems answered (G-01), the topology and the AZ ID of the '
+        'stack. No credentials are recorded or shown.</p>')
+
+
+def _rj(p):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def partition(region: str) -> str:
+    r = str(region or "")
+    return "aws-cn" if r.startswith("cn-") else "aws-us-gov" if r.startswith("us-gov-") else "aws"
+
+
+def derive_arn(region, cluster_name) -> str | None:
+    """arn:<partition>:es:<region>:<account>:domain/<name> from a cluster name `<account>:<name>`, else None."""
+    m = _CLUSTER.fullmatch(str(cluster_name or ""))
+    if not (m and re.fullmatch(r"[a-z]{2}(?:-[a-z]+)+-\d", str(region or ""))):
+        return None
+    return "arn:%s:es:%s:%s:domain/%s" % (partition(region), region, m.group(1), m.group(2))
+
+
+def domain_of_endpoint(endpoint) -> str | None:
+    m = _ENDPOINT.match(str(endpoint or ""))
+    return m.group(1) if m else None
+
+
+def _g01(run_path) -> dict:
+    """The newest G-01 record of the run's OpenSearch COMPAT unit, else the baseline's."""
+    for pat in ("*-COMPAT-os/a*/compat/g01.json", "compat/g01.json"):
+        for p in sorted(glob.glob(os.path.join(run_path, pat)), reverse=True):
+            r = _rj(p)
+            if isinstance(r, dict):
+                return r
+    return {}
+
+
+def _walk_cluster_names(obj, out):
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k == "cluster_name" and isinstance(v, str):
+                out.append(v)
+            else:
+                _walk_cluster_names(v, out)
+    elif isinstance(obj, list):
+        for v in obj:
+            _walk_cluster_names(v, out)
+
+
+def cluster_names(run_path) -> list:
+    """Every `<account>:<name>` cluster name the run recorded from the domain: G-01's `os_identity`, then the cluster
+    health answers of its OpenSearch units (small JSON records only), in that order, without repeats."""
+    out = []
+    ident = (_g01(run_path).get("os_identity") or {})
+    if ident.get("cluster_name"):
+        out.append(str(ident["cluster_name"]))
+    for pat in ("*-os/a*/health-*.json", "*-os/a*/compat/template-retest.json", "*-both/a*/health-*.json"):
+        for p in sorted(glob.glob(os.path.join(run_path, pat))):
+            if os.path.getsize(p) < 2_000_000:
+                _walk_cluster_names(_rj(p), out)
+    seen, res = set(), []
+    for c in out:
+        if _CLUSTER.fullmatch(c) and c not in seen:
+            seen.add(c)
+            res.append(c)
+    return res
+
+
+def identity(run_path, env: dict, vers: dict | None = None) -> dict:
+    """The identity record of one round run (see the module text)."""
+    o, c = (env or {}).get("os") or {}, (env or {}).get("ch") or {}
+    vers = vers or {}
+    region = (env or {}).get("region")
+    ext = bool(o.get("external"))
+    endpoint = o.get("endpoint")
+    g = _g01(run_path)
+    gi = g.get("os_identity") or {}
+    name = domain_of_endpoint(endpoint) or o.get("domain")
+    arn, src = None, None
+    if o.get("domain_arn") and ES_ARN.fullmatch(str(o["domain_arn"])):
+        arn, src = str(o["domain_arn"]), SRC_GIVEN
+    elif not ext:
+        cand = gi.get("arn")                    # G-01's describe-domain, else the live capture's
+        if not cand:
+            for p in sorted(glob.glob(os.path.join(run_path, "*-TC-ING-01-os/a*/os-indices.json")), reverse=True):
+                cand = ((_rj(p) or {}).get("domain") or {}).get("arn")
+                if cand:
+                    break
+        if cand and ES_ARN.fullmatch(str(cand)):
+            arn, src = str(cand), SRC_DESCRIBE
+    else:
+        for cn in cluster_names(run_path):
+            if name and cn.split(":", 1)[1] != name:
+                continue
+            arn = derive_arn(region, cn)
+            if arn:
+                src = SRC_DERIVED
+                name = name or cn.split(":", 1)[1]
+                break
+    ms = o.get("masters") or {}
+    data = "%s x %s" % (o.get("count"), o.get("instance_type")) if o.get("instance_type") else "n/a"
+    masters = ("%s x %s dedicated cluster-manager nodes" % (ms.get("count"), ms.get("instance_type")) if ms else
+               "none: the data nodes are cluster-manager eligible" if o.get("instance_type") else "n/a")
+    return {"system": o.get("label") or "OS-OPT", "external": ext, "endpoint": endpoint, "region": region,
+            "domain_name": name, "arn": arn, "arn_source": src,
+            "os_version": vers.get("os_version_number"), "os_build": vers.get("os_build_hash"),
+            "os_engine_version": vers.get("os_engine_version"),
+            "data_nodes": data, "masters": masters,
+            "topology_source": "declared by the domain owner, not verified" if ext else "deployed by the stack",
+            "az_id": (env or {}).get("az_id"), "az_choice": o.get("az_choice") or (env or {}).get("az_choice"),
+            "ch_versions": vers.get("ch_versions") or ([str(c["version"])] if c.get("version") else []),
+            "ch_git_hashes": vers.get("ch_git_hashes") or []}
+
+
+def rows(ident: dict) -> list:
+    i = ident or {}
+    arn = ("<code>%s</code>" % escape(i["arn"]) if i.get("arn") else NOT_KNOWN)
+    return [["OpenSearch system", escape(str(i.get("system")))],
+            ["OpenSearch endpoint", "<code>%s</code>" % escape(i["endpoint"]) if i.get("endpoint") else NOT_KNOWN],
+            ["OpenSearch domain ARN", arn],
+            ["domain ARN source", escape(str(i.get("arn_source") or NOT_KNOWN))],
+            ["OpenSearch version", "%s (GET / version.number)%s" % (
+                escape(str(i.get("os_version") or "n/a")),
+                ", build %s" % escape(str(i["os_build"])[:12]) if i.get("os_build") else "")],
+            ["OpenSearch topology", "%s data nodes; %s (%s)" % (escape(str(i.get("data_nodes"))),
+                                                               escape(str(i.get("masters"))),
+                                                               escape(str(i.get("topology_source"))))],
+            ["region / AZ ID of the stack", "%s / %s; %s" % (
+                escape(str(i.get("region") or "n/a")), escape(str(i.get("az_id") or "n/a")),
+                escape(str(i.get("az_choice") or "how it was chosen is not recorded in this run")))],
+            ["ClickHouse version", "%s%s" % (escape(", ".join(i.get("ch_versions") or ["n/a"])), (
+                " (git %s)" % escape(", ".join(h[:12] for h in i["ch_git_hashes"]))) if i.get("ch_git_hashes") else "")]]
+
+
+def _kv(rs) -> str:
+    return '<table class="kv">%s</table>' % "".join("<tr><th>%s</th><td>%s</td></tr>" % (a, b) for a, b in rs)
+
+
+def html(idents: dict, title: str = "<h3>Identity</h3>") -> str:
+    """The identity block of one or more round runs ({run id: identity}), between OPEN and CLOSE."""
+    if not idents:
+        return ""
+    many = len(idents) > 1
+    body = "".join(("<h4>%s</h4>" % escape(str(rid)) if many else "") + _kv(rows(i)) for rid, i in idents.items())
+    return title + NOTE + OPEN + body + CLOSE
+
+
+# ------------------------------------------------------------------ the account scrub keeps the domain ARN
+
+_SLOT = re.compile("\x00osid:(\\d+)\x00")
+
+
+def protect(txt: str):
+    """(text, kept): every domain ARN inside the one identity block replaced by a slot, so that an account scrub
+    (obench.redact.scrub_str) leaves it alone; (txt, []) when the text has no block or more than one."""
+    if "\x00" in txt or txt.count(OPEN) != 1 or txt.count(CLOSE) != 1:
+        return txt, []
+    i, j = txt.index(OPEN), txt.index(CLOSE)
+    if j < i:
+        return txt, []
+    kept = []
+
+    def slot(m):
+        kept.append(m.group(0))
+        return "\x00osid:%d\x00" % (len(kept) - 1)
+    return txt[:i] + ES_ARN.sub(slot, txt[i:j]) + txt[j:], kept
+
+
+def restore(txt: str, kept) -> str:
+    return _SLOT.sub(lambda m: kept[int(m.group(1))], txt) if kept else txt
+
+
+def doc_arns(doc) -> list:
+    """The domain ARNs under systems.os_identity of a campaign document."""
+    ids = (((doc or {}).get("systems") or {}).get("os_identity") or {}) if isinstance(doc, dict) else {}
+    return [i["arn"] for i in ids.values() if isinstance(i, dict) and i.get("arn") and ES_ARN.fullmatch(i["arn"])]

@@ -7,7 +7,10 @@ D-184 rebuilt the index.html references: they differ from the earlier ones only 
 description now states the D-184 rule), the entries of the decisions it links (D-184, and from it D-173 and D-185)
 and the new test TC-SER-06 (docs/test-purpose.md);
 everything outside the explainer entries, concise.html and campaign-report.json are unchanged (test_d179 checks the
-hash with those entries cut). OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
+hash with those entries cut). D-188 rebuilt all six: index.html and concise.html gain the identity block after the
+heading "Systems, hardware and data" (index.html also the explainer entries D-188, which the note links, and D-117, D-166
+and D-113, which it links in turn), campaign-report.json
+gains `systems.os_identity`; nothing else differs. OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
 import gzip
 import os
 import re

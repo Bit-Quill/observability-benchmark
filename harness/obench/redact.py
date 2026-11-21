@@ -66,13 +66,26 @@ _INSTANCE = re.compile(r"\bi-[0-9a-f]{8,17}\b")
 _SECRET_NAME = re.compile(r"password|secret|token|credential|private_key", re.I)
 
 
+# D-188: a four-part version (ClickHouse 26.10.5.57, an OpenSearch plugin tag 3.7.0.0) has the shape of an IPv4
+# address. It is a version where the text marks it as one: a version word, `v` or `tag` right before it, or a release
+# suffix (`-stable`, `-lts`, ...) right after it. Such a value is kept; every other dotted quad is an address.
+_VERSION_BEFORE = re.compile(r"(?:\b(?:clickhouse|opensearch|version|versions|ver|tag|release|build|plugin)\b"
+                             r"[\s:=\"'(]{0,3}|(?<![\w.])v)$", re.I)
+_VERSION_AFTER = re.compile(r"^-(?:stable|lts|prestable|testing)\b")
+
+
+def is_version(s: str, m) -> bool:
+    """True when the dotted quad `m` of `s` is marked as a version by the text around it (D-188)."""
+    return bool(_VERSION_BEFORE.search(s[max(0, m.start() - 24):m.start()]) or _VERSION_AFTER.match(s[m.end():]))
+
+
 def scrub_addresses_str(s: str, hosts=()) -> str:
     for h in sorted((str(x) for x in hosts if x), key=len, reverse=True):
         s = s.replace(h, HOST_PLACEHOLDER)
     s = _EC2_HOST.sub(HOST_PLACEHOLDER, s)
     s = _INTERNAL.sub(HOST_PLACEHOLDER, s)
     s = _INSTANCE.sub(HOST_PLACEHOLDER, s)
-    return _IPV4.sub(ADDRESS_PLACEHOLDER, s)
+    return _IPV4.sub(lambda m: m.group(0) if is_version(s, m) else ADDRESS_PLACEHOLDER, s)
 
 
 def scrub_addresses(obj, hosts=(), keep_keys=()):
