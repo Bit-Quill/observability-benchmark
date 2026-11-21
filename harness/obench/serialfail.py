@@ -229,6 +229,69 @@ def probe_results(m) -> dict:
     return out
 
 
+def probe_results_with_post(m) -> dict:
+    """probe_results of a RunModel, plus the TC-SER-06 units of its post-plan run `<run>-tp` beside it (the P0 plans
+    run the probe as the post-plan, D-185) for each round and system the run itself did not probe."""
+    out = dict(probe_results(m))
+    path = getattr(m, "path", None)
+    post = (path.rstrip("/") + "-tp") if path else None
+    if post and os.path.isdir(post):
+        try:
+            from .report.model import RunModel
+            pm = RunModel(post, load_catalog=False, recorded_gates=True)
+        except Exception:  # noqa: BLE001  a post-plan folder that cannot be read adds no probe
+            return out
+        for k, v in probe_results(pm).items():
+            out.setdefault(k, v)
+    return out
+
+
+def _t(x):
+    return str(x or "")
+
+
+def after_hot_pass(run_path: str) -> set:
+    """{(round, system)} of the TC-SER-02 units of a run folder whose current attempt started after a TC-SER-01
+    attempt of the same round and system on the same load (no TC-ING-01 attempt of that system started between
+    them, nor a LOAD unit): a `campaign rerun` of the first-run test after the hot pass (D-184 recovery). Its executions are still
+    one per query on a literal set not used before, but the load has served the hot pass, so the figure is labelled
+    "after the hot pass" wherever a first-run figure is shown. system: the unit folder's suffix (os, ch, cs)."""
+    def atts(name):
+        try:
+            with open(os.path.join(run_path, name, "manifest.json"), encoding="utf-8") as f:
+                top = json.load(f)
+        except (OSError, ValueError):
+            return None, []
+        a = top.get("attempts") or [] if isinstance(top, dict) else []
+        return (top.get("current") if isinstance(top, dict) else None), [x for x in a if isinstance(x, dict)]
+    out = set()
+    try:
+        names = os.listdir(run_path)
+    except OSError:
+        return out
+    for n in names:
+        m = re.match(r"^r(\d+)-TC-SER-02-(os|ch|cs)$", n)
+        if not m:
+            continue
+        cur, a2 = atts(n)
+        att = next((x for x in a2 if x.get("attempt") == cur), a2[-1] if a2 else None)
+        start = _t((att or {}).get("started"))
+        if not start:
+            continue
+        hot = [_t(x.get("started")) for x in atts("r%s-TC-SER-01-%s" % m.groups())[1] if x.get("started")]
+        hot = [h for h in hot if h < start]
+        if not hot:
+            continue
+        loads = [_t(x.get("started")) for lu in ("TC-ING-01", "LOAD")
+                 for x in atts("r%s-%s-%s" % (m.group(1), lu, m.group(2)))[1] if x.get("started")]
+        if not any(max(hot) < ld < start for ld in loads):
+            out.add((int(m.group(1)), m.group(2)))
+    return out
+
+
+AFTER_HOT = "after the hot pass"
+
+
 def probe_value_ms(probe: dict, rnd: int, system: str, qid: str) -> tuple:
     """(value ms, label) the sensitivity reading uses for a failed execution of `qid` from the probe of that round
     and system: its median, or the probe's limit for a median over it (a lower bound); (None, None) without one."""

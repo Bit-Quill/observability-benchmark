@@ -164,6 +164,8 @@ def _read_run(path: str, built_dir: str | None = None) -> dict:
     units = {}
     names = sorted(os.listdir(path)) if os.path.isdir(path) else []
     keep = set(drop_other_schema(names, ch_system(), shared_units(_rj(os.path.join(path, "state.json"), {}))))
+    from ..serialfail import after_hot_pass
+    hot_after = after_hot_pass(path) if os.path.isdir(path) else set()
     for u0 in names:
         top = _rj(os.path.join(path, u0, "manifest.json"))
         if not isinstance(top, dict) or not re.match(r"^r\d+-", u0) or u0 not in keep:
@@ -175,7 +177,9 @@ def _read_run(path: str, built_dir: str | None = None) -> dict:
         ad = os.path.join(path, u0, "a%s" % cur)
         am = _rj(os.path.join(ad, "manifest.json"), {}) or {}
         parts = u.split("-")
-        units[u] = {"unit": u, "round": int(parts[0][1:]), "test": att.get("test") or am.get("test") or
+        units[u] = {"unit": u, "name": u0, "round": int(parts[0][1:]),
+                    "after_hot_pass": (int(parts[0][1:]), u0.rsplit("-", 1)[1]) in hot_after,
+                    "test": att.get("test") or am.get("test") or
                     "-".join(parts[1:-1]), "system": parts[-1], "type": am.get("type"),
                     "params": am.get("params") or {}, "status": att.get("status"), "attempts": atts,
                     "current": cur, "gates_failed": att.get("gates_failed") or [],
@@ -389,8 +393,17 @@ def sec_first(us, rounds, data, mf=None):
                                             else status_span(d[r].get("status"))) if r in d else "-" for r in rounds]
                     + [_f(geo(ms)) + _mk_merged(mf, s, [r for r in rounds if r in d and r in ok]), _f(spread(ms), 2)])
     data["TC-SER-02"] = js
+    from .build import after_hot_note
+    from ..serialfail import AFTER_HOT
+    ah = {(u["round"], u["system"]) for u in us if u.get("after_hot_pass")}
+    def col(c, r):
+        ss = [s for s in SYS if (r, s) in ah]
+        return "%s ms%s" % (c, "" if not ss else ", " + AFTER_HOT if len(ss) == len(SYS) else
+                            ", %s %s" % (" and ".join(NAME[s] for s in ss), AFTER_HOT))
+    cols = [col(c, r) for c, r in zip(_round_cols(rounds), rounds)]
     return ('<p class="note">One execution per query with a literal set not used before on that load (ms).</p>'
-            + viz.first_run(js, rounds, _qkey) + table(["query", "system"] + ["%s ms" % c for c in _round_cols(rounds)] + ["geomean ms", "spread"],
+            + after_hot_note(ah)
+            + viz.first_run(js, rounds, _qkey) + table(["query", "system"] + cols + ["geomean ms", "spread"],
                     rows))
 
 
@@ -1103,14 +1116,15 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
     for u in sorted(current, key=lambda x: (x["round"], x["unit"])):
         if len(u["attempts"]) > 1:
             for a in u["attempts"]:
-                arows.append([u["round"], escape(u["unit"]), escape(u["run"]), "a%s" % a.get("attempt"),
+                arows.append([u["round"], escape(u.get("name") or u["unit"]), escape(u["run"]), "a%s" % a.get("attempt"),
                               status_span(a.get("status")), a.get("started"), a.get("ended"),
                               escape(", ".join(a.get("gates_failed") or [])) or "-",
                               "current" if a.get("attempt") == u["current"] else
                               escape(str((a.get("superseded") or {}).get("reason") or (a.get("superseded") or {})
                                          .get("label") or "earlier attempt"))])
     for x in sorted(superseded, key=lambda x: (x["round"], x["unit"], x["run"])):
-        arows.append([x["round"], escape(x["unit"]), escape(x["run"]), "a%s" % x["current"], status_span(x["status"]),
+        arows.append([x["round"], escape(x.get("name") or x["unit"]), escape(x["run"]), "a%s" % x["current"],
+                      status_span(x["status"]),
                       (x["attempts"][0] if x["attempts"] else {}).get("started"),
                       (x["attempts"][-1] if x["attempts"] else {}).get("ended"),
                       escape(", ".join(x["gates_failed"])) or "-",
@@ -1203,7 +1217,10 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
          + table(["test", "title", "reason"], [[escape(x["test"]), escape(x["title"]), escape(x["reason"])]
                                                for x in nr])),
     ]
+    fah = sorted("r%d-%s" % (u["round"], u["system"]) for u in current
+                 if u.get("test") == "TC-SER-02" and u.get("after_hot_pass"))
     data_out = {"tests_ran": ran, "per_test": data, "round_reports": reports, "not_run": nr, "connections": conns,
+                **({"first_run_after_hot_pass": fah} if fah else {}),
                 "gates": {"counts": counts, "units": [dict({k: u[k] for k in ("round", "test", "system", "run",
                                                                             "status", "current", "gates_failed")},
                                                             **({"failed_executions": u["failed_executions"]}

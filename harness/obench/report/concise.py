@@ -224,7 +224,10 @@ def test_result(tid: str, doc: dict, qs: list) -> str:
              if q in common and isinstance(e, dict) and (e.get("os") or {}).get("geomean_ms")
              and (e.get("ch") or {}).get("geomean_ms")]
         if r:
-            return "first run, OS-OPT / CH %s over %d queries" % (_x(_geo(r)), len(r))
+            ah = (doc.get("tests") or {}).get("first_run_after_hot_pass")
+            return "first run%s, OS-OPT / CH %s over %d queries" % (
+                (" after the hot pass (%s)" % ", ".join("%s round %s" % (NAME.get(k.split("-", 1)[1], k), k.split("-")[0][1:])
+                                                        for k in ah)) if ah else "", _x(_geo(r)), len(r))
     if tid == "TC-CAL-01":
         p = [(NAME[s], (pt.get(s) or {}).get("geomean_p50")) for s in ("os", "ch")]
         if all(v for _, v in p):
