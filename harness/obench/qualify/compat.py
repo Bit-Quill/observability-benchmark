@@ -110,7 +110,11 @@ def g01(env: dict, out_dir: str, lock: dict | None = None, system: str | None = 
             if k in cur and cur[k] != v:
                 problems.append(f"{k}: {cur[k]} != lock {v}")
     rec = {"gate": "G-01", "pass": not problems, "problems": problems, "current": cur, "service_software": sso,
-           "ch_nodes": ch}
+           "ch_nodes": ch,
+           # D-188: what identifies the domain, for the reports' identity block (an external domain's ARN is
+           # derived from its cluster name `<account>:<domain name>`)
+           "os_identity": {"cluster_name": (root or {}).get("cluster_name") if isinstance(root, dict) else None,
+                           "arn": ds.get("ARN")}}
     if env["os"].get("external"):
         rec["note"] = ("external OpenSearch domain (D-171): versions from GET / against pins.os_version; no "
                        "describe-domain (the domain is not in this account), so no service software or update state")

@@ -334,7 +334,8 @@ class Env:
             log("note: the external domain's region is %s, the deployment's %s" % (d["region"], self.region))
         self._os_auth = {"user": d["user"], "password": d["password"]}
         return {"external": True, "endpoint": str(d["endpoint"]).rstrip("/"), "auth": "basic",
-                "basic_auth_file": HOME + "/keys/os-basic-auth.json", "declared": d.get("declared") or {}}
+                "basic_auth_file": HOME + "/keys/os-basic-auth.json", "declared": d.get("declared") or {},
+                **({"domain_arn": str(d["domain_arn"])} if d.get("domain_arn") else {})}   # D-188: optional
 
     def push_os_auth(self, ip) -> None:
         """The external domain's user and password as a mode-600 file in the state directory's keys/ and on the
