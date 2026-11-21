@@ -140,6 +140,7 @@ def tree(tmp_path, real_mc_up=False):
     _exe(t / "mission-control" / "verify.sh", FAKE_VERIFY)
     _exe(t / "tools" / "workloads_appendix.py",
          "import sys\nopen(sys.argv[sys.argv.index('--json') + 1], 'w').write('{}')\n")
+    _exe(t / "tools" / "mc_publisher_lib.py", "import sys\nopen(sys.argv[1], 'w').write('')\n")
     for f in ("harness/obench/mc/publish.py", "harness/obench/mc/explain.py", "harness/obench/mc/truthcheck.py",
               "harness/obench/campaign/status.py"):
         (t / f).parent.mkdir(parents=True, exist_ok=True)

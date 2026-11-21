@@ -15,7 +15,7 @@ pool), and reads the Arrow schema of every canonical Parquet file of the dataset
 only).
 
 The record is written as `ch-tables.json` in the CH load unit's attempt folder. Nodes are numbered (node 1, 2, 3 in
-the env's host order); host names, addresses and account ids are replaced (obench.redact) before it is written.
+the env's host order); host names and addresses are replaced (obench.redact) before it is written; account ids are kept (D-191).
 `python -m obench.qualify.chinfo --env env.json --out ch-tables.json` takes the same capture on a kept stack.
 """
 from __future__ import annotations

@@ -52,10 +52,9 @@ def _rec(name="obench-logs", mutate=None, rnd=1, layout="typed"):
     return dict(scrub(osinfo.build(ds, cat, st, mp, [ix]), ["123456789012"]), layout=layout)
 
 
-def test_build_keeps_config_drops_volatile_and_scrubs_account():
+def test_build_keeps_config_drops_volatile_and_keeps_the_account():
     r = _rec()
-    assert r["domain"]["arn"] == "arn:aws:es:us-west-2:<account>:domain/obench-x1"
-    assert "123456789012" not in json.dumps(r)
+    assert r["domain"]["arn"] == "arn:aws:es:us-west-2:123456789012:domain/obench-x1"          # D-191
     ix = r["indices"]["obench-logs-r1"]
     assert ix["docs"] == 10 and ix["primaries"] == 6 and ix["store_bytes"] == 2048 and not ix["missing"]
     assert not set(osinfo.VOLATILE) & set(ix["settings"])
@@ -102,7 +101,7 @@ def test_run_section_shows_domain_and_indices(tmp_path):
     a.mkdir(parents=True)
     (a / "os-indices.json").write_text(json.dumps(_rec()))
     html = envinfo.os_live_html(envinfo.os_live(str(tmp_path / "run")), REPO_ROOT)
-    assert "arn:aws:es:us-west-2:&lt;account&gt;:domain/obench-x1" in html
+    assert "arn:aws:es:us-west-2:123456789012:domain/obench-x1" in html
     assert "OpenSearch_3_7_R20261023-P2" in html and "9000 IOPS" in html and "obench-logs-r1" in html
     assert "dynamic" in html and "&quot;traceId&quot;" in html          # the full mapping is embedded
     rec = dict(_rec(), note="after the round, from the kept stack")

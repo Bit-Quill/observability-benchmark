@@ -10,8 +10,7 @@ s3, bytes, sha256}]}. Steps:
 1. merging: per tier, each group's conductor run directory is copied from its stack's client A (one `tar` over ssh)
    and merged into one run directory (obench.report.merge), recording the stack of each unit;
 2. rendering: obench.report.build renders the full report (charts, drill-ins, every test's results, the QUICK MODE
-   stamp) into `www/runs/<run>/quick-<tier>/`, then copies it to `www/quick-<tier>/`. A file with an account id
-   left in it (obench.redact.find) fails the build;
+   stamp) into `www/runs/<run>/quick-<tier>/`, then copies it to `www/quick-<tier>/` (account ids are kept, D-191);
 3. uploading: both copies to the status prefix in S3, next to quick-<tier>.json. Only the newest `keep` runs are kept
    under www/runs/ and the status prefix's runs/.
 
@@ -28,7 +27,6 @@ import sys
 import time
 import traceback
 
-from ..redact import find
 
 
 def _iso(t=None):
@@ -112,13 +110,7 @@ def run(task: dict, prog: Progress) -> None:
         rd = os.path.join(www, "runs", label, "quick-%s" % tier)
         if os.path.exists(rd):
             shutil.rmtree(rd)
-        build(md, rd, known_accounts=known)
-        for f in sorted(os.listdir(rd)):
-            p = os.path.join(rd, f)
-            with open(p, errors="replace") as fh:
-                left = find(fh.read(), known)
-            if left:
-                raise RuntimeError("account id left in %s (%d occurrences)" % (os.path.relpath(p, www), len(left)))
+        build(md, rd, known_accounts=known)          # D-191: account ids are kept, no report is refused for one
         cur = os.path.join(www, "quick-%s" % tier)
         tmp = cur + ".new"
         if os.path.exists(tmp):
