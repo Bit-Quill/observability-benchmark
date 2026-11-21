@@ -220,9 +220,10 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 
 # sha256 of the pre-D-179 references' index.html (tests/fixtures/report-ref/<case>/index.html.gz as built before
 # D-179) with the explainer entries of G-21, D-146 and D-179 cut out (CUT); concise.html and campaign-report.json of
-# those references did not change.
-PRE_D179 = {"clean": "eaa6f255edf8c639ce112201517db309d133dedefe504352f5d89cb29d2e9324",
-            "invalid-without-records": "2b453ca2c2ee17b8d54d3aae0254eda0e5bdec507bd09d3e2d69b7db23ab53ad"}
+# those references did not change. D-182 changed the G-13 and Q42/Q43 texts the explainer quotes, so these are the
+# pre-D-179 references rebuilt with those texts (everything else as before D-179).
+PRE_D179 = {"clean": "05f82294c18ec09164f03df82febca4366b149e451cb153ab6c5f1a8a91c2155",
+            "invalid-without-records": "c9259b04ce5e05e5ad8661d7ff5df0b4c8a774c6ea2305cc42d3d4880d998341"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179)"[^>]*>.*?</section>', re.S)
 
 
