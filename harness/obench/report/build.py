@@ -182,6 +182,28 @@ def _boot():
 
 
 
+SERFAIL_HEAD = ["query", "system", "unit", "failed / total", "kind", "HTTP", "engine's reason as the client recorded it",
+                "over-limit probe (TC-SER-06)"]
+
+
+def kinds_text(kinds: dict) -> str:
+    from ..serialfail import KINDS
+    return "; ".join("%s: %d" % (KINDS.get(k, "not attributable to the engine"), n) for k, n in sorted(kinds.items()))
+
+
+def sensitivity_label(ov, headline, used: dict) -> str:
+    """The sensitivity reading in words: the figure, the headline beside it, and which value each added query used."""
+    if not ov:
+        return "no figure: no query left out for failed executions was compared on both systems"
+    parts = []
+    for q, u in used.items():
+        parts.append("%s (%s)" % (q, "; ".join(u) if u else "no failed TC-SER-01 execution: its samples as timed"))
+    return ("%.2f [%.2f, %.2f] over %d queries, against the headline %s: every query left out for failed executions "
+            "added back, each failed TC-SER-01 execution counted at the value named: %s" % (
+                ov["geomean"], ov["lo"], ov["hi"], ov["n"],
+                ("%.2f over %d" % (headline["geomean"], headline["n"])) if headline else "n/a", ", ".join(parts)))
+
+
 QUICK_STAMP = ('<p class="note" style="font-weight:bold;border:2px solid #b00;padding:6px">QUICK MODE: functional '
                'check, not for comparison</p>')
 
@@ -224,6 +246,21 @@ class Report:
             if changed:
                 excluded["changed"] = in_order(changed)
             self.data["changed_reasons"] = changed
+        # D-184: a query with an engine-side failed execution in a serial latency unit (TC-SER-01, TC-SER-02, TC-SER-04)
+        # that ended done is left out of every score of the run, like a query the answer gate excluded
+        from .. import serialfail
+        sfail = serialfail.excluded(serialfail.run_failures(m))
+        if sfail:
+            order = [q for q in self.cat.ids() if q in sfail] + sorted(q for q in sfail if q not in self.cat.queries)
+            excluded["failed"] = order
+            # the sensitivity reading adds back only what D-184 left out: not a query another gate excluded too
+            self._sf_eligible = set(sfail) if scored is None else set(sfail) & set(scored)
+            if scored is not None:
+                scored = scored - set(sfail)
+            self.data["serial_failures"] = {q: sfail[q] for q in order}
+            gate_state = (gate_state + " " if gate_state else "") + (
+                "Not scored because an execution failed on the engine's side in a serial latency unit (D-184; listed "
+                "below, with a sensitivity reading): %s." % ", ".join(order))
         aa = 0.0
         for s in SYS:
             res = m.scored_result("TC-AA-01", s, 1) or {}
@@ -240,7 +277,8 @@ class Report:
                for q in ids}
         # D-180: an unscored catalog query is timed and listed, never part of a score
         unscored = {q: self.cat.unscored(q) for q in ids if self.cat.unscored(q)}
-        sc_ids = [q for q in ids if q in cmp_ and (scored is None or q in scored) and q not in unscored]
+        sc_ids = [q for q in ids if q in cmp_ and (scored is None or q in scored) and q not in unscored
+                  and q not in sfail]
         cats = {k: v for k, v in ((k, stats.suite_score(cmp_, self.cat.in_category(sc_ids, k)))
                                   for k in self.cat.category_keys()) if v}
         overall = stats.suite_score(cmp_, sc_ids)
@@ -248,6 +286,8 @@ class Report:
                          warm=warm, ids=ids, excluded=excluded)
         if unscored:
             self.data["unscored"] = unscored
+        if sfail:
+            self.data["sensitivity"] = self._sensitivity(hot, cmp_, sc_ids, sfail, rounds, aa, overall)
         rows = []
         prev = chlayout.previous(m.lock)
         for q in ids:
@@ -262,7 +302,7 @@ class Report:
                          "no tie-rule reading (unscored)" if e and q in unscored else
                          escape(self._reading(e)) if e else "n/a",
                          ('<span title="%s">unscored</span>' % escape(unscored[q])) if q in unscored else
-                         "scored" if scored is None or q in scored else status_span("excluded")])
+                         "scored" if (scored is None or q in scored) and q not in sfail else status_span("excluded")])
         def cat_rows(ks):
             return [[escape(self.cat.category_label(k)), "%.2f [%.2f, %.2f]" % (cats[k]["geomean"], cats[k]["lo"],
                                                                               cats[k]["hi"]), cats[k]["n"]]
@@ -277,7 +317,8 @@ class Report:
                 '%.1f%%).</p>' % (gate_state, (" Unscored (timed and listed, in no score, D-180): %s." % "; ".join(
                     "%s, %s" % (q, unscored[q]) for q in unscored)) if unscored else "", len(rounds), 100 * aa))
         self.add("queries", "Serial latency per query (TC-SER-01, hot)",
-                 note + "<h3>Category scores (geomean of OS-OPT/CH ratios, 95% CI)</h3>"
+                 note + (self._serfail_html(sfail) if sfail else "")
+                 + "<h3>Category scores (geomean of OS-OPT/CH ratios, 95% CI)</h3>"
                  + '<p class="note">%s</p>' % CATS.NOTE
                  + "<h4>By level</h4>" + table(["level", "ratio [CI]", "queries"], lv_rows)
                  + "<h4>By use case</h4>" + table(["use case", "ratio [CI]", "queries"], uc_rows) + bar_chart(ids, med)
@@ -291,6 +332,76 @@ class Report:
                     dr.append([NAME[s], q, "%.2f%%" % (100 * d)])
             self.add("aa", "A/A noise floor (TC-AA-01)", '<p class="note">p90 drift %.2f%% enters the tie rule.</p>'
                      % (100 * aa) + table(["system", "query", "drift"], dr))
+
+    def _sensitivity(self, hot, cmp_, sc_ids, sfail, rounds, aa, overall) -> dict:
+        """D-184 sensitivity reading: the headline with every query left out for failed executions added back, each
+        failed TC-SER-01 execution counted at the unit's time limit, or at the median the over-limit probe (TC-SER-06,
+        D-185) measured for that query, round and system (a probe median over its own limit counts at that limit, a
+        lower bound). A query that failed only in TC-SER-02 or TC-SER-04 enters with its TC-SER-01 samples as timed."""
+        from .. import serialfail
+        probe = serialfail.probe_results(self.m)
+        pad, used = {}, {}
+        for q, ents in sfail.items():
+            for e in ents:
+                if e["test"] != "TC-SER-01":
+                    continue
+                s = "os" if e["system"] == "os" else "ch"
+                v, lab = serialfail.probe_value_ms(probe, e["round"], e["system"], q)
+                if v is None:
+                    v, lab = float(e["limit_s"]) * 1000.0, "the %g s limit" % float(e["limit_s"])
+                pad.setdefault(q, {}).setdefault(s, {})[e["round"]] = (int(e["failed"]), v)
+                used.setdefault(q, []).append("%s round %s: %d of %d at %s" % (NAME[s], e["round"], e["failed"],
+                                                                              e["total"], lab))
+        cmp_s, order = {}, [q for q in self.cat.ids() if q in sfail] + sorted(q for q in sfail if q not in self.cat.queries)
+        elig = getattr(self, "_sf_eligible", set(sfail))
+        for i, q in enumerate(order):
+            if self.cat.unscored(q) or q not in elig:
+                continue
+            d = {}
+            for s in SYS:
+                for r in rounds:
+                    base = list(((hot.get(q) or {}).get(s) or {}).get(r) or [])
+                    n, v = ((pad.get(q) or {}).get(s) or {}).get(r) or (0, None)
+                    if base or n:
+                        d.setdefault(s, {})[r] = base + [v] * n
+            if all(d.get(s) for s in SYS):
+                # seeds after every query of the headline, so the reading moves none of its intervals
+                cmp_s[q] = stats.compare_query(list(d["os"].values()), list(d["ch"].values()), B=_boot(),
+                                               seed=len(cmp_) + i, aa_p90=aa)
+        ids = list(sc_ids) + [q for q in order if q in cmp_s]
+        ov = stats.suite_score({**cmp_, **cmp_s}, ids)
+        return {"overall": ov, "headline": overall, "added": [q for q in order if q in cmp_s],
+                "not_compared": [q for q in order if q not in cmp_s and q in elig and not self.cat.unscored(q)],
+                "other_gate": [q for q in order if q not in elig],
+                "per_query": {q: cmp_s[q]["ratio"] for q in cmp_s},
+                "values": {q: used.get(q) or ["no failed TC-SER-01 execution: its TC-SER-01 samples as timed"]
+                           for q in order if q in cmp_s},
+                "label": sensitivity_label(ov, overall, {q: used.get(q) for q in order if q in cmp_s})}
+
+    def _serfail_html(self, sfail) -> str:
+        """D-184: the queries left out of scoring for failed executions, per unit: failed/total, kind, HTTP status
+        and the engine's reason as the client recorded it; the over-limit probe's reading beside it (D-185); the
+        sensitivity reading."""
+        from .. import serialfail
+        probe = serialfail.probe_results(self.m)
+        rows = []
+        for q, ents in sfail.items():
+            for e in ents:
+                pr = probe.get((e["round"], e["system"]))
+                pv = ("none timed out" if pr == "none" else
+                      (pr.get(q) or {}).get("label") or "not probed" if isinstance(pr, dict) else "probe not run")
+                rows.append([q, NAME["os" if e["system"] == "os" else "ch"], escape("%s round %s" % (e["test"], e["round"])),
+                             "%d / %d" % (e["failed"], e["total"]), escape(kinds_text(e["kinds"])),
+                             escape(", ".join(str(h) for h in e["http"]) or "none"),
+                             "<code>%s</code>" % escape(" | ".join(e["reasons"])), escape(pv)])
+        sens = self.data.get("sensitivity") or {}
+        return ('<h3 id="serial-failures">Queries left out of scoring for failed executions (D-184)</h3>'
+                '<p class="note">An execution that failed on the engine\'s side (no answer within the time limit, a '
+                'refusal, an engine error) is a result: the query is listed here and left out of every score of this '
+                'run. The over-limit probe (TC-SER-06, D-185, unscored) times each query that timed out again with a '
+                '300 s limit.</p>' + table(SERFAIL_HEAD, rows)
+                + ('<p class="note"><b>Sensitivity reading</b> (not the headline): %s</p>' % escape(sens["label"])
+                   if sens.get("label") else ""))
 
     def _reading(self, e):
         if not e:
@@ -1040,6 +1151,11 @@ class Report:
             if ex.get("changed"):
                 self.summary_lines.append("- Not scored, query text changed since the round ran (D-147): %s"
                                           % ", ".join(ex["changed"]))
+        if (d.get("excluded") or {}).get("failed"):
+            self.summary_lines.append("- Not scored, an execution failed on the engine's side in a serial latency unit "
+                                      "(D-184): %s" % ", ".join(d["excluded"]["failed"]))
+            if (d.get("sensitivity") or {}).get("label"):
+                self.summary_lines.append("- Sensitivity reading (D-184, not the headline): %s" % d["sensitivity"]["label"])
         self.summary_lines.append("- Units: %d, rerun attempt rows: %d" % (len(m.units), d.get("reruns", 0)))
         if m.state.get("halted"):
             self.summary_lines.append("- Halted: %s" % m.state["halted"].get("reason"))
@@ -1245,6 +1361,9 @@ def _build_one(run_path: str, out: str, known_accounts, recorded_gates: bool, ch
                                                   "overall": r.data.get("overall"), "sweeps": r.data.get("sweeps"),
                                                   "invalid_units": r.data.get("invalid_units"),
                                                   "excluded": r.data.get("excluded"),
+                                                  **({"serial_failures": r.data["serial_failures"],
+                                                      "sensitivity": r.data.get("sensitivity")}
+                                                     if r.data.get("serial_failures") else {}),
                                                   "synthetic": m.synthetic, "ch_system": ch_sys,
                                                   "ch_layout": {"previous": chlayout.previous(m.lock), "labels": {
                                                       q: chlayout.label(q) for q in cmp_ if chlayout.label(q)}}

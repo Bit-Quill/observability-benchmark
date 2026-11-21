@@ -4,7 +4,8 @@
 # gates, the tier M load with its row check (TC-ING-01 runs as the load: its rates are recorded, not scored, since
 # ingest is P2), answer equivalence
 # (TC-VAL-01, TC-VAL-02), serial latency (TC-SER-01, TC-SER-02, TC-SER-04, TC-AA-01 in round 1) and the
-# capability table (TC-CAP-01, last round). Storage (P1), ingest and throughput (P2) and the scenarios (P3) do not run.
+# capability table (TC-CAP-01, last round), and after TC-SER-01 the over-limit probe (TC-SER-06, unscored, D-185).
+# Storage (P1), ingest and throughput (P2) and the scenarios (P3) do not run.
 # Before a tier M round loads with the pre-built OS-OPT bodies (loader setting sweep-pb), those bodies are rebuilt for
 # the target schemas (docs/operations.md section 7: `python -m obench.loaders.prebuilt build` per part, then `merge`,
 # and the new pin in the campaign's dataset.prebuilt.M); the loader refuses the old ones.
@@ -19,3 +20,9 @@ tests:
   - {id: TC-CAL-02, title: Query-path floor, type: floor, phase: validate, after: TC-CAL-01, queries: [Q0],
      params: {query: Q0, frontend_noops: 1000, engine_noops: 1000, same_text: 100,
               same_window: ['2026-01-07 14:00:00', '2026-01-08 00:00:00'], unique_windows: 1000, timeout_s: 10}}
+  # D-185: unscored, every round: each query that timed out (the 60 s limit) on either system in the round's TC-SER-01
+  # or TC-SER-02 runs 1 warm-up + 3 timed executions serially on both systems with a 300 s limit, on literals of its
+  # own (the 32 slots per query of the retired TC-SER-05 block, D-140, so no other test's texts move); none timed out:
+  # the unit records none and ends. Never in a score; the scored limit stays 60 s
+  - {id: TC-SER-06, title: Over-limit queries, type: overlimit, after: TC-SER-01, queries: all,
+     params: {from: [TC-SER-01, TC-SER-02], timeout_s: 300, warmup: 1, iters: 3, unique_block: TC-SER-05}}

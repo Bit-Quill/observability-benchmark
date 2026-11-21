@@ -222,9 +222,14 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # D-179) with the explainer entries of G-21, D-146 and D-179 cut out (CUT); concise.html and campaign-report.json of
 # those references did not change. D-182 changed the G-13 and Q42/Q43 texts the explainer quotes, so these are the
 # pre-D-179 references rebuilt with those texts (everything else as before D-179).
-PRE_D179 = {"clean": "05f82294c18ec09164f03df82febca4366b149e451cb153ab6c5f1a8a91c2155",
-            "invalid-without-records": "c9259b04ce5e05e5ad8661d7ff5df0b4c8a774c6ea2305cc42d3d4880d998341"}
-CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179)"[^>]*>.*?</section>', re.S)
+# D-184 changed the G-07 description, which links D-184 (and through it D-173 and D-185), and D-185 added the
+# TC-SER-06 entry (docs/test-purpose.md): those explainer entries are
+# cut too, and the hashes are of the pre-D-184 references with all eight cut (with the three cut they were
+# 05f82294c18e... and c9259b04ce5e..., the pre-D-179 references above).
+PRE_D179 = {"clean": "de8d59db855282e61523d2e77da70354b90575c8a3d8515cad638acd67e22a73",
+            "invalid-without-records": "6199d79611398dff1c610e187a10f954263f19595cf5c6eb3fc887c428b8ce9f"}
+CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
+                 r'.*?</section>', re.S)
 
 
 @pytest.mark.parametrize("case", ["clean", "invalid-without-records"])
@@ -242,7 +247,7 @@ def test_a_campaign_without_failed_merges_differs_from_before_only_in_the_g21_de
         with gzip.open(REF / case / (f + ".gz"), "rt", encoding="utf-8") as fh:
             assert text == fh.read(), f                     # the references, rebuilt with the D-179 descriptions
     assert hashlib.sha256(CUT.sub("", got["index.html"]).encode()).hexdigest() == PRE_D179[case]
-    assert len(CUT.findall(got["index.html"])) == 3
+    assert len(CUT.findall(got["index.html"])) == 8
     assert json.loads(got["campaign-report.json"])["tests"].get("merge_failures") is None
     assert P.ingest_merges({"headline": "x"}, {"merge_failures": None}) == {"headline": "x"}
 

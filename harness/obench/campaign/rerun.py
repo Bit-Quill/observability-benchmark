@@ -5,8 +5,10 @@ Operator signal `rerun-<job>@<tag>` (written by `obench campaign rerun <job> <un
 JSON object {units, reason}): for a job that is `halted`, or `running` with no conductor process alive (between
 steps), whose clients are idle (CPU under IDLE_CPU_PCT on both, no obench run or rerun process), the engine
 
-1. writes a rerun script to client A that runs `obench rerun <run> <unit> --reason ...` for every unit at the same
-   time (each unit on its own client, as in its step) and records each unit's exit code in a done file. When the
+1. writes a rerun script to client A that runs `obench rerun <run> <unit> --reason ...` for every unit and records
+   each unit's exit code in a done file. Units of different engines run at the same time (each on its own client, as
+   in its step); units of the same engine (two OS-OPT units, or ClickHouse units of both schemas) run one after
+   another in the order given, as the conductor's lanes run them (D-187), so no two of them load one engine at once. When the
    engine's code tree differs from the one on the clients (a fix installed in the engine's `src`), the script first
    installs the engine's tree on both clients through the engine's code-only install (CODE_SCRIPT: untar, tree hash
    on client A, copy to client B, tree hash there; data and run env stay), so the reruns and the resumed conductor
@@ -113,6 +115,25 @@ fi
 """
 LINE = ("($PY -m obench.cli rerun {run} {unit} --env ~/run/env-run.json --runs ~/runs --reason {reason} "
         ">> ~/runs/rerun-{n}-{unit}.log 2>&1; echo \"{unit} rc=$?\" >> $D) &")
+STEP = ("$PY -m obench.cli rerun {run} {unit} --env ~/run/env-run.json --runs ~/runs --reason {reason} "
+        ">> ~/runs/rerun-{n}-{unit}.log 2>&1; echo \"{unit} rc=$?\" >> $D")
+
+
+def lines(run: str, units: list, reason: str, n: int) -> str:
+    """The script lines of one rerun (D-187): one background lane per engine of the units' systems (os; ch for both
+    ClickHouse schemas), the lane's units one after another in the order given. A lane of one unit is the single
+    background line it always was."""
+    from ..systems import engine
+    lanes = {}
+    for u in units:
+        lanes.setdefault(engine(u.rsplit("-", 1)[1]), []).append(u)
+    out = []
+    for us in lanes.values():
+        if len(us) == 1:
+            out.append(LINE.format(run=run, unit=us[0], reason=reason, n=n))
+        else:
+            out.append("(%s) &" % "; ".join(STEP.format(run=run, unit=u, reason=reason, n=n) for u in us))
+    return "\n".join(out)
 
 
 def _probe(eng, env, run, units, n, idle=False):
@@ -181,8 +202,7 @@ def request(eng, job, js, sig) -> bool:
                     return refuse("copy of the code tree failed: %s" % r.stderr[-200:])
             code = CODE.format(n=n, tag=h[:16])
             install = {"hash": h, "files": nfiles, "was": js.get("code_hash")}
-    script = SCRIPT.format(n=n, job=job.id, code=code, lines="\n".join(
-        LINE.format(run=cr, unit=u, reason=shlex.quote(reason), n=n) for u in units))
+    script = SCRIPT.format(n=n, job=job.id, code=code, lines=lines(cr, units, shlex.quote(reason), n))
     sp = eng.home / "stacks" / js["run"] / ("rerun-%s-%d.sh" % (job.id, n))
     sp.write_text(script)
     r = eng.scp_to(env, str(sp), "camp/rerun-%d.sh" % n)

@@ -29,6 +29,8 @@ class Result:
     connect_ms: float | None = None  # time in connect() (TCP connect + TLS handshake) when new_conn
     # D-130: the response body exactly as received; only when execute(raw=True) (the answer units)
     raw: bytes | None = field(default=None, repr=False, compare=False)
+    # D-186: the record of the cancel sent after a client timeout (JSON text), else None
+    cancel: str | None = field(default=None, compare=False)
 
     @property
     def ok(self) -> bool:

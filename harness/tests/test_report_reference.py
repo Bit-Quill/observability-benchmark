@@ -3,7 +3,11 @@
 tables were added. The references in tests/fixtures/report-ref/ were built by the code before that change, from the
 synthetic campaign of test_report_concise: `clean` with every unit done, `invalid-without-records` with its one
 invalid unit (no client request records). Build times and temporary paths are normalized; nothing else is.
-OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
+D-184 rebuilt the index.html references: they differ from the earlier ones only in the explainer entry of G-07 (its
+description now states the D-184 rule), the entries of the decisions it links (D-184, and from it D-173 and D-185)
+and the new test TC-SER-06 (docs/test-purpose.md);
+everything outside the explainer entries, concise.html and campaign-report.json are unchanged (test_d179 checks the
+hash with those entries cut). OBENCH_WRITE_REPORT_REF=1 writes the references instead of comparing."""
 import gzip
 import os
 import re
