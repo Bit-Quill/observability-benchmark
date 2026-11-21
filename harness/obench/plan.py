@@ -83,7 +83,8 @@ CONTROL = ("extends", "drop_tests", "keep_tests", "test_overrides")
 
 def read_doc(path: str, _depth: int = 0) -> dict:
     """Read a plan file and resolve `extends` (a base plan relative to this file), `drop_tests`, `keep_tests`,
-    `test_overrides` ({id: {rounds, queries, systems, optional, enabled, params}}) and `tests` (added or replaced by id)."""
+    `test_overrides` ({id: {rounds, queries, systems, optional, enabled, params}}) and `tests` (added or replaced by id;
+    a test with `after: <id>` is placed right after that test, otherwise at the end)."""
     if _depth > 4:
         raise PlanError("extends nests too deep at %s" % path)
     with open(path, encoding="utf-8") as f:
@@ -123,7 +124,13 @@ def read_doc(path: str, _depth: int = 0) -> dict:
             else:
                 t[k] = v
     for t in doc.get("tests") or []:
-        tests = [x for x in tests if x["id"] != t["id"]] + [t]
+        t = dict(t)
+        after = t.pop("after", None)          # D-181: a test placed right after a test of the base plan
+        tests = [x for x in tests if x["id"] != t["id"]]
+        at = next((i + 1 for i, x in enumerate(tests) if x["id"] == after), None) if after else None
+        if after and at is None:
+            raise PlanError("tests: %s is placed after %s, which is not in the plan" % (t["id"], after))
+        tests = tests[:at] + [t] + tests[at:] if at is not None else tests + [t]
     out["tests"] = tests
     out["schema"] = "obench-plan/1"
     return out

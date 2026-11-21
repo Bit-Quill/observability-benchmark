@@ -140,16 +140,35 @@ def _fetch_cols(q):
     return out
 
 
-def _universe(q, lk, n_hint=100):
+WINDOW_TS = re.compile(r"'(\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d)Z?'")
+
+
+def _window_ms(q, text):
+    """(start ms, span ms) of a rule with `window_column` (D-180), from the first two timestamps of the rendered
+    text, so the fake's rows lie in the execution's window; None otherwise."""
+    if not (q.equivalence or {}).get("window_column") or not text:
+        return None
+    import calendar
+    import time as _t
+    ts = [calendar.timegm(_t.strptime(x.replace("T", " "), "%Y-%m-%d %H:%M:%S")) * 1000
+          for x in WINDOW_TS.findall(text)[:2]]
+    return (ts[0], max(1, min(900000, ts[1] - ts[0]))) if len(ts) == 2 and ts[1] > ts[0] else None
+
+
+def _universe(q, lk, n_hint=100, text=None):
     """Shared row universe for row-fetch rules: rows (row_id, ts, body, sortkey) that satisfy the query's predicate."""
     r = _rng(q.id, lk, "universe")
     m = r.randint(n_hint, n_hint * 2)
     base = 1767225600000
+    win = _window_ms(q, text)
+    span = 900000
+    if win:
+        base, span = win
     extra = [c for c in _fetch_cols(q) if c not in BASE_COLS]
     rows = []
     for k in range(m):
         rid = r.randint(0, 10**9)
-        ts = base + r.randint(0, 900000)
+        ts = base + r.randint(0, span - 1) if win else base + r.randint(0, 900000)
         row = {"row_id": rid, "@timestamp": ts, "body": "body %08d %s" % (rid, q.id),
                "resource.attributes.k8s.pod.name": "pod-%03d" % (k % max(3, m // 3))}
         for c in extra:   # timestamps and numbers as ints (sorted descending), other fields as text
@@ -177,7 +196,7 @@ def answer(q, system, purpose, lk, os_size_limit=10000, text=None):
     exact_ref = purpose == "ref"
     if rule in ("any_n", "sorted_prefix"):
         n = _n_of(q, os_size_limit)
-        uni = _universe(q, lk, min(n, 200))
+        uni = _universe(q, lk, min(n, 200), text)
         sk = eq.get("key") if rule == "sorted_prefix" else None
         if sk:
             uni = sorted(uni, key=lambda x: (-x[sk] if isinstance(x[sk], int) else x[sk], x["row_id"]))
@@ -347,13 +366,13 @@ class FakeBackend:
         if purpose == "count":
             rule = (q.equivalence or {}).get("rule")
             if rule in ("any_n", "sorted_prefix"):
-                uni = _universe(q, lk, min(_n_of(q, size_limit), 200))
+                uni = _universe(q, lk, min(_n_of(q, size_limit), 200), text)
                 if q.equivalence.get("distinct"):
                     uni = list({x[q.equivalence["distinct"]]: x for x in uni}.values())
                 return ["n"], [[len(uni)]]
             return ["n"], [[0]]
         if purpose == "pred":
-            uni = _universe(q, lk, min(_n_of(q, size_limit), 200))
+            uni = _universe(q, lk, min(_n_of(q, size_limit), 200), text)
             cols = _fetch_cols(q)
             ids = set(int(x) for x in re.findall(r"\b\d{1,15}\b", text.rsplit(" IN ", 1)[-1]))
             return cols, [[x[c] for c in cols] for x in uni if x["row_id"] in ids or x["@timestamp"] in ids]
@@ -369,6 +388,15 @@ class FakeBackend:
         self.clock.sleep(ms / 1000)
         return Result(status="ok", t_start_ns=t0, t_end_ns=t0 + int(ms * 1e6), columns=[], rows=[], n_rows=0,
                       n_bytes=0, http_status=200)
+
+    def engine_noop(self):
+        """TC-CAL-02: the query-engine no-op, the no-op plus a synthetic parse on OS-OPT (the same on ClickHouse)."""
+        r = self.noop()
+        if self.system == "os":
+            extra = _rng("engine", self.system, self._n).uniform(0.4, 0.9)
+            self.clock.sleep(extra / 1000)
+            r.t_end_ns += int(extra * 1e6)
+        return r
 
     def fresh_noop(self):
         """TC-CAL-01 on a new connection: the no-op plus a synthetic handshake (TCP + TLS)."""

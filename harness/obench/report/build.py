@@ -119,6 +119,10 @@ METHOD = {
               "every catalog text parsed by its engine (OS _explain, CH EXPLAIN).",
     "calibrate": "No-op round trips (OS signed GET /, CH SELECT 1) and a cross-check of driver timing against an "
                  "independent HTTP client on the same connection settings.",
+    "floor": "Unscored. Sequential requests on the kept connection: the front-end no-op (OS GET /, CH SELECT 1), the "
+             "query-engine no-op (OS SQL SELECT 1, CH SELECT 1) and Q0 (100 timestamps of a 10-hour window), on one "
+             "fixed window and on windows of their own; per kind p50/p90/p99, the differences between kinds, and an "
+             "answer check of every pull.",
     "ingest": "The same canonical Parquet files loaded in time order into new index/table names for this round; "
               "rows/s over the scored targets; afterwards count and content checksums compared with the dataset "
               "manifest (G-03).",
@@ -225,19 +229,25 @@ class Report:
             res = m.scored_result("TC-AA-01", s, 1) or {}
             aa = max(aa, float(res.get("drift_p90") or 0.0))
         cmp_ = {}
-        for i, (q, d) in enumerate(hot.items()):
+        # D-180: unscored queries take the bootstrap seeds after every scored one, so their presence moves no CI
+        order = [q for q in hot if not self.cat.unscored(q)] + [q for q in hot if self.cat.unscored(q)]
+        for i, (q, d) in enumerate((q, hot[q]) for q in order):
             if all(d.get(s) for s in SYS):
                 cmp_[q] = stats.compare_query(list(d["os"].values()), list(d["ch"].values()), B=_boot(), seed=i,
                                               aa_p90=aa)
         ids = [q for q in self.cat.ids() if q in hot] + [q for q in hot if q not in self.cat.queries]
         med = {q: {s: _med([x for samples in hot[q].get(s, {}).values() for x in samples]) for s in SYS}
                for q in ids}
-        sc_ids = [q for q in ids if q in cmp_ and (scored is None or q in scored)]
+        # D-180: an unscored catalog query is timed and listed, never part of a score
+        unscored = {q: self.cat.unscored(q) for q in ids if self.cat.unscored(q)}
+        sc_ids = [q for q in ids if q in cmp_ and (scored is None or q in scored) and q not in unscored]
         cats = {k: v for k, v in ((k, stats.suite_score(cmp_, self.cat.in_category(sc_ids, k)))
                                   for k in self.cat.category_keys()) if v}
         overall = stats.suite_score(cmp_, sc_ids)
         self.data.update(cmp=cmp_, hot=hot, med=med, categories=cats, overall=overall, scored=scored, aa=aa,
                          warm=warm, ids=ids, excluded=excluded)
+        if unscored:
+            self.data["unscored"] = unscored
         rows = []
         prev = chlayout.previous(m.lock)
         for q in ids:
@@ -249,7 +259,9 @@ class Report:
                 if self.cat.categories_of(q) else "") + (
                 ' <span class="note">(CH: %s)</span>' % escape(lab) if lab else ""), fmt(med[q]["os"]),
                          fmt(med[q]["ch"]), "%.2f [%.2f, %.2f]" % (e["ratio"], e["lo"], e["hi"]) if e else "n/a",
+                         "no tie-rule reading (unscored)" if e and q in unscored else
                          escape(self._reading(e)) if e else "n/a",
+                         ('<span title="%s">unscored</span>' % escape(unscored[q])) if q in unscored else
                          "scored" if scored is None or q in scored else status_span("excluded")])
         def cat_rows(ks):
             return [[escape(self.cat.category_label(k)), "%.2f [%.2f, %.2f]" % (cats[k]["geomean"], cats[k]["lo"],
@@ -259,10 +271,11 @@ class Report:
         uc_rows = cat_rows([k for k in self.cat.category_keys() if not k.startswith("lvl")])
         if overall:
             lv_rows.append(["all", "%.2f [%.2f, %.2f]" % (overall["geomean"], overall["lo"], overall["hi"]), overall["n"]])
-        note = ('<p class="note">%s Click a query id for its texts, rule, answer gate and per-round numbers. '
+        note = ('<p class="note">%s%s Click a query id for its texts, rule, answer gate and per-round numbers. '
                 '<span class="sw os"></span>OS-OPT <span class="sw ch"></span>CH, pooled hot median over %d round(s), '
                 'log scale. Ratio below 1: OS-OPT lower latency. Tie threshold max(5%%, 2 x round spread, A/A p90 '
-                '%.1f%%).</p>' % (gate_state, len(rounds), 100 * aa))
+                '%.1f%%).</p>' % (gate_state, (" Unscored (timed and listed, in no score, D-180): %s." % "; ".join(
+                    "%s, %s" % (q, unscored[q]) for q in unscored)) if unscored else "", len(rounds), 100 * aa))
         self.add("queries", "Serial latency per query (TC-SER-01, hot)",
                  note + "<h3>Category scores (geomean of OS-OPT/CH ratios, 95% CI)</h3>"
                  + '<p class="note">%s</p>' % CATS.NOTE
@@ -598,6 +611,12 @@ class Report:
                                       for q, c in (res.get("cross") or {}).items())])
         if cal:
             self.add("cal", "Driver floor (TC-CAL-01)", table(["system", "no-op p50 ms", "no-op p99 ms", "cross-check"], cal))
+        fl = {(s, r): m.result("TC-CAL-02", s, r) for r in m.rounds("TC-CAL-02") for s in SYS}
+        fl = {k: v for k, v in fl.items() if v}
+        if fl:
+            from . import floor
+            self.add("cal2", "Query-path floor (TC-CAL-02, unscored)", floor.section(fl, NAME))
+            self.data["floor"] = floor.summary(fl)
 
     def gates_reruns(self):
         m = self.m
@@ -897,7 +916,7 @@ class Report:
             for q, p in ((self.m.validation(r) or {}).get("summary") or {}).items():
                 val.setdefault(q, []).append("round %d: %s" % (r, p["outcome"]))
         round1 = (self.m.rounds("TC-SER-01") or [None])[0]
-        for q in self.cat.ids():
+        for q in self.shown_ids():
             qq = self.cat.get(q)
             e = cmp_.get(q)
             eq = qq.equivalence or {}
@@ -953,11 +972,19 @@ class Report:
                     ", ".join(fmt(x) for x in warm.get("os", [])), ", ".join(fmt(x) for x in warm.get("ch", [])),
                     table(["system", "round", "n", "hot median", "p90", "p99", "first-run"], rows), texts))
 
+    def shown_ids(self) -> list:
+        """The catalog queries this report lists: every scored one, and an unscored one (D-180) only when the run
+        timed or validated it, so the report of a run from before it was added renders as before."""
+        seen = set(self.data.get("hot") or {}) | set(self.data.get("first") or {})
+        for r in self.m.rounds("TC-VAL-01"):
+            seen |= set(((self.m.validation(r) or {}).get("summary") or {}))
+        return [q for q in self.cat.ids() if not self.cat.unscored(q) or q in seen]
+
     def appendix(self):
         rows = [['<a href="#q-%s">%s</a>' % (q, q), "level %d" % self.cat.get(q).level,
                  escape(", ".join(self.cat.category_label(u) for u in self.cat.get(q).use_cases)),
                  escape(self.cat.get(q).title), self.cat.get(q).window,
-                 escape(self.cat.get(q).equivalence.get("rule", ""))] for q in self.cat.ids()]
+                 escape(self.cat.get(q).equivalence.get("rule", ""))] for q in self.shown_ids()]
         self.add("appendix", "Appendix A: query list", table(["id", "level", "use cases", "title", "window", "rule"],
                                                              rows))
 

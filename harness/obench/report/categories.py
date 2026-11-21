@@ -63,9 +63,22 @@ def ordered(ks) -> list:
     return sorted(ks, key=lambda k: (order.index(k) if k in order else len(order), str(k)))
 
 
+def unscored(qid: str) -> str:
+    """D-180: why a catalog query is not scored (catalog `scored: false`), or "" (a scored or unknown query)."""
+    c = _cat()
+    return c.unscored(qid) if c else ""
+
+
+def scored_only(ids) -> list:
+    """ids without the catalog's unscored queries (D-180), order kept."""
+    return [q for q in ids if not unscored(q)]
+
+
 def scores(fn, ids) -> dict:
-    """{category key: fn(ids in that category)} for every category with at least one id and a non-empty result."""
+    """{category key: fn(ids in that category)} for every category with at least one id and a non-empty result.
+    An unscored query (D-180) is in no category score."""
     out = {}
+    ids = scored_only(ids)
     for k in keys():
         m = members(ids, k)
         v = fn(m) if m else None

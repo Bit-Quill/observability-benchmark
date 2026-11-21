@@ -1,6 +1,7 @@
 # Workloads: query set, categories, equivalence rules, mixes
 
-Query texts: [queries/catalog/queries.yaml](../queries/catalog/queries.yaml) (the unified query set, 44 queries),
+Query texts: [queries/catalog/queries.yaml](../queries/catalog/queries.yaml) (the unified query set, 44 scored queries, and
+Q0, an unscored request-path reference, D-180),
 parameters [`params.yaml`](../queries/catalog/params.yaml), mixes [`mixes.yaml`](../queries/catalog/mixes.yaml). Field
 names are those of the target schemas of [data-generation.md](data-generation.md) section 4 (D-131 to D-137): the
 OS-OPT texts use the index bodies' field names; the ClickHouse texts that run are the ClickStack texts
@@ -18,7 +19,10 @@ The query set merges four sources: the persona suites S (SRE, logs), A (develope
 ranges), the OTel logs query set v1.2 (QA dashboards and alerting, QB search and investigation) and the engine test
 queries T1. Where several source queries ask for the same work, one query runs and lists the others under `covers`;
 five source queries that no query covers are left out (section 5). Queries are numbered Q1 to Q43 from simplest to most
-complex; Q44, a level 6 query, was added after the numbering (D-127). Each query carries two categories:
+complex; Q44, a level 6 query, was added after the numbering (D-127). Q0 (D-180) is not one of them: a light data
+pull of 100 timestamps that serves as a request-path reference (TC-CAL-02), unscored (catalog `scored: false`). It
+runs in every test that selects `all` and is reported per query, marked unscored, but it is in no geomean, confidence
+interval, level or use-case score, tie rule or headline. Each query carries two categories:
 
 - **Level** (one per query): its complexity class. Levels partition the queries, so per-level scores add up to the
   query set.
@@ -51,7 +55,7 @@ The OpenSearch observability playground example
 `| where severityNumber >= 17 | stats count() as errors by resource.attributes.service.name | sort - errors`
 is query Q7 (source S1); in the catalog it reads `| where severity_number >= 17 | stats count() as errors by service_name | sort - errors, service_name`.
 
-## 2. Query catalog (44 queries)
+## 2. Query catalog (44 scored queries and the unscored Q0)
 
 Selectivity classes: **point** (< 1k rows match), **low** (< 0.1% of the window), **medium** (0.1-5%), **high** (> 5% or full window).
 Windows end at the fixed dataset end `2026-01-08T00:00:00Z` minus a rotated offset (`params.yaml`). Data: `logs`
@@ -63,6 +67,7 @@ source queries it covers in brackets. "Text changed": the unified set changed th
 
 | ID | Level | Use cases | Source | Title | Window | Data | Rule | Mixes | Notes |
 |---|---|---|---|---|---|---|---|---|---|
+| Q0 | 1 | Search / investigation | - | 100 timestamps in a window (unscored, D-180) | 10h | logs | any_n (window check) |  | request-path reference |
 | Q1 | 1 | Developer / APM | T1-06 | Checkout spans in the last 10 minutes | 10m | spans | exact |  | text changed |
 | Q2 | 1 | SRE / on-call, Search / investigation | S5 (+ S10, T1-12, QB1) | Tail: newest 100 WARN+ logs of one service, last 15 minutes | 15m | logs | sorted_prefix | SRE, MIX, Q | text changed |
 | Q3 | 1 | Search / investigation | QB2 (+ QB4) | Any 10 logs in the window | 15m | qlogs | any_n | Q |  |
@@ -221,7 +226,7 @@ Applied in TC-VAL-01 with 3 literal sets per query before any timing, and again 
 | topn_by_approx_metric | item sets equal except items whose exact metric is within the metric's tolerance of the cut-off value |
 | topn_ties | for a text without a tie-break: rows ranked strictly above the cut-off value are equal on both engines; rows at the cut-off value come from the same tied group, and the row count is the same; the OS-OPT rows run in the ClickHouse direction. With `compare`, only the named columns are compared, and with `sample_time` (plus `sample_t0`, `sample_t1`) every row's sample timestamp must lie inside the query window: a query that returns one sample row per group (Q40) may return any row of that group (D-81) |
 | sorted_prefix | for sorted row fetches without a tie-break (Q2, Q4, Q5, Q6, Q27, Q28, Q32): with `columns`, only the named fields are compared (Q6, Q27 return every field, attribute maps included); the sequence of sort-key values is equal; rows with equal keys may come in any order; the last tied group at the cut-off may hold different rows of that group; every returned row satisfies the predicate; the row count is min(n, number of matching rows), and the verdict is `error` when the count query fails, as for any_n |
-| any_n | for unsorted `head` (Q3, Q33, Q39): the row count is min(n, number of matching rows); every row exists in the load and satisfies the query's predicate (checked by the scalar fields the query returns, `columns`, D-138: no schema stores a row id); extracted fields equal their exact value for that row; with `distinct`, the key values are distinct |
+| any_n | for unsorted `head` (Q0, Q3, Q33, Q39): the row count is min(n, number of matching rows); every row exists in the load and satisfies the query's predicate (checked by the scalar fields the query returns, `columns`, D-138: no schema stores a row id); extracted fields equal their exact value for that row; with `distinct`, the key values are distinct; with `window_column`, `window_start` and `window_end` (Q0, D-180), every returned value of that column lies in [start, end) of the execution's window |
 | float_abs | absolute difference <= the stated tolerance (Q13: 0.0001, for Apdex rounded to 4 decimals; Q41: 0.0001, for rates rounded to 4 decimals); two NULLs are equal; one NULL differs |
 | float | relative difference <= 1e-9 (summation order); the pilot's `avg` values were equal within it |
 | percentile | each engine's value is compared with the exact reference of the same group: relative difference <= 10%, or the value lies between the exact quantiles at the edges of its rank band (levels p -/+ w, w = min(0.01, (1 - p) / 2), D-25), for groups with n >= 1,000; groups with n < 1,000 are not compared (their `n` still is, exactly); a NULL exact value passes only with NULL on both engines |

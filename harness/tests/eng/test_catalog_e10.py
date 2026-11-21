@@ -18,7 +18,7 @@ NAMES = {"os_logs": "obench-logs-r1", "os_spans": "obench-spans-r1", "os_qlogs":
 
 def test_every_query_renders_on_every_engine():
     params, qs = load_catalog()
-    assert len(qs) == 44 and len({q["id"] for q in qs}) == 44
+    assert len(qs) == 45 and len({q["id"] for q in qs}) == 45      # 44 scored and Q0 (D-180)
     assert {q["level"] for q in qs} == set(range(1, 10)) and all(q["use_cases"] for q in qs)
     for q in qs:
         vals = {**literals(params, POOLS, q), **NAMES}

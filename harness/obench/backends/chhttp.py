@@ -238,6 +238,11 @@ class ChBackend:
         st, c, h, t0, t1, err = self.http.post("SELECT 1", params=self._params(None, 10), timeout_s=10.0)
         return pool.tag(ch_result(st, c, h, t0, t1, err))
 
+    def engine_noop(self) -> Result:
+        """TC-CAL-02 (D-181): the query-engine no-op. On ClickHouse it is the front-end no-op, `SELECT 1`: the HTTP
+        interface hands every request to the query engine."""
+        return self.noop()
+
     def fresh_noop(self) -> Result:
         """TC-CAL-01: SELECT 1 on a new session, so the request opens its own connection (TCP + TLS). A copy of the
         HTTP client carries the new session: other users of this backend keep the shared pool."""
