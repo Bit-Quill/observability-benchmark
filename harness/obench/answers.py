@@ -77,6 +77,17 @@ def _side(res):
 
 
 JOIN_MAXOUT_DEFAULT = 50000
+JOIN_LIMIT_IN_PLAN = "JOIN_SUBSEARCH_MAXOUT"      # the plan node type of the PPL join's right-side cap
+
+
+def join_limit_in_plan(os_be, os_text: str) -> bool | None:
+    """Whether OS-OPT's plan for this text caps the join's right side (D-182). True when the `_explain` plan holds a
+    JOIN_SUBSEARCH_MAXOUT limit, False when it holds none, None when the plan could not be read. On the analytics
+    engine route of an OPTIMIZED domain the plan holds none, and the join reads its whole right side."""
+    r = os_be.explain(os_text)
+    if not r.ok or not r.rows:
+        return None
+    return JOIN_LIMIT_IN_PLAN in str(r.rows[0][0])
 
 
 def g13(q, eq, os_res, ch_res, size_limit: int, right: dict | None = None) -> dict:
@@ -95,7 +106,9 @@ def g13(q, eq, os_res, ch_res, size_limit: int, right: dict | None = None) -> di
             out["max_rows"] = cap_rows
     if right is not None:
         out["join_right"] = right
-        if right.get("rows") is None or right["rows"] >= right["maxout"]:
+        # D-182: only a plan that caps the right side can drop rows; an unread plan is treated as capped
+        capped = right.get("in_plan") is not False
+        if capped and (right.get("rows") is None or right["rows"] >= right["maxout"]):
             ok = False
             out["reason"] = ("join right side %s rows >= subsearch_maxout %d (the PPL join would drop rows)"
                              % (right.get("rows"), right["maxout"])) if right.get("rows") is not None else \
@@ -182,13 +195,14 @@ def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_
     entry["check"] = evidence.record(eq, answers["os"], answers["ch"], ref=ref, pred=pred, outcome=v["outcome"])
     right = None
     if eq_src.get("join_right_count") and join_maxout:
-        # G-13 / D-35: the PPL join reads at most subsearch_maxout right-side rows; count them exactly on CH
+        # G-13 / D-35: a PPL join whose plan caps the right side reads at most subsearch_maxout rows of it; count
+        # them exactly on CH. D-182: the count is recorded either way, and fails the gate only when the plan caps.
         jr = run(ch_be, render.expand(eq_src["join_right_count"], lit, q.macros).strip(), "joinright")
         try:
             n = int(rules.norm(jr.rows[0][0])) if jr.ok and jr.rows else None
         except (TypeError, ValueError):
             n = None
-        right = {"maxout": int(join_maxout), "rows": n,
+        right = {"maxout": int(join_maxout), "rows": n, "in_plan": join_limit_in_plan(os_be, os_text),
                  "error": None if n is not None else (jr.error or "no count in the answer")}
     entry["g13"] = g13(q, eq_src, ro, rc, size_limit, right)   # unrendered: the cap query names ${os_size_limit}
     return entry, answers

@@ -554,9 +554,10 @@ def limits_of(q):
         out.append("OS-OPT 10,000-row result cap: an answer at the cap is treated as truncated and the query is "
                    "excluded from scoring (G-13); ClickHouse answers must stay below 1,000 rows")
     if eq.get("join_right_count"):
-        out.append("PPL join right side read up to `plugins.ppl.join.subsearch_maxout` (service default 50,000) "
-                   "without an error: the right-side rows are counted on ClickHouse per literal set with "
-                   "%s, and a count at or above the limit fails G-13" % code(" ".join(eq["join_right_count"].split())))
+        out.append("PPL join right side: the rows are counted on ClickHouse per literal set with %s; a count at "
+                   "or above `plugins.ppl.join.subsearch_maxout` (service default 50,000) fails G-13 only when the "
+                   "OS-OPT `_explain` plan caps the right side (`JOIN_SUBSEARCH_MAXOUT`), which the OPTIMIZED "
+                   "engine's plan does not (D-182)" % code(" ".join(eq["join_right_count"].split())))
     ppl = q.get("ppl") or ""
     if re.search(r"\bstats\b", ppl) and re.search(r"\|\s*(head|top)\b|\btop\b", ppl):
         out.append("distributed top-N on OS-OPT runs at the service default `analytics.shard_bucket_oversampling_factor` "

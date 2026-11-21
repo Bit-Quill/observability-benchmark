@@ -9,8 +9,8 @@ clickhouse_sql: |
 equivalence:
   rule: exact
   ordered: true
-notes: plugins.ppl.join.subsearch_maxout (default 50000) caps the right side; result is wrong if the 1 h window holds more
-  spans
+notes: plugins.ppl.join.subsearch_maxout (default 50000) caps the right side on the Calcite route; the OPTIMIZED engine's
+  analytics route does not apply it and reads the whole window (D-182)
 status:
   opensearch_ppl: works; equal to ClickHouse on tier S
   clickhouse: works
