@@ -27,6 +27,10 @@ import re
 import statistics
 
 SERFAIL_TYPES = ("serial", "first_run")          # the serial latency units D-184 applies to
+# D-193: G-07 of a volume scaling unit (TC-SCL-01/02) reads its failures the same way, so an engine-side failure
+# (such as an OS-OPT out-of-memory answer on Q42) warns instead of invalidating the unit and halting the round. Its
+# failures do not change the round's scored set: a scaling unit is a reading of its own, not a score.
+GATE_TYPES = SERFAIL_TYPES + ("scaling",)
 SCORED_PURPOSES = ("hot", "first_run")
 KINDS = {"timeout": "no answer within the time limit", "rejected": "refused (HTTP 429 or a circuit breaker)",
          "engine_error": "engine error (HTTP 5xx)"}
@@ -83,9 +87,22 @@ def _rows(ad: str) -> list:
     return pq.read_table(p, columns=cols).to_pylist()
 
 
-def by_query(rows: list, limit_s: float | None = None, purposes=SCORED_PURPOSES) -> dict:
-    """{qid: {failed, total, kinds {kind: n}, http [statuses], reasons [<= 2 distinct], engine (all engine-side)}}
-    over the scored executions of one serial unit (or the given purposes); only queries with a failed one."""
+def tolerated(row: dict, strict: bool = False) -> bool:
+    """A failed execution that does not fail the unit (D-184): any engine-side kind; with query retries on (D-194,
+    `strict`) only a timeout or an answer queryretry retries (still refused after the last retry)."""
+    k = kind(row)
+    if k is None:
+        return False
+    if not strict:
+        return True
+    from . import queryretry
+    return k == "timeout" or queryretry.of_row(row) is not None
+
+
+def by_query(rows: list, limit_s: float | None = None, purposes=SCORED_PURPOSES, strict: bool = False) -> dict:
+    """{qid: {failed, total, kinds {kind: n}, http [statuses], reasons [<= 2 distinct], engine (all tolerated)}}
+    over the scored executions of one serial unit (or the given purposes); only queries with a failed one.
+    `strict`: D-194."""
     total, out = {}, {}
     for r in rows:
         if r.get("purpose") not in purposes:
@@ -98,7 +115,7 @@ def by_query(rows: list, limit_s: float | None = None, purposes=SCORED_PURPOSES)
         e = out.setdefault(q, {"failed": 0, "kinds": {}, "http": [], "reasons": [], "engine": True, "other": 0})
         e["failed"] += 1
         e["kinds"][k or "other"] = e["kinds"].get(k or "other", 0) + 1
-        if k is None:
+        if not tolerated(r, strict):
             e["engine"] = False
             e["other"] += 1
         h = r.get("http_status")
@@ -113,18 +130,23 @@ def by_query(rows: list, limit_s: float | None = None, purposes=SCORED_PURPOSES)
     return out
 
 
-def unit_failures(ad: str, limit_s: float | None = None) -> dict:
+def unit_failures(ad: str, limit_s: float | None = None, strict: bool = False) -> dict:
     """The failed scored executions of one serial unit attempt, by query (by_query), from its requests.parquet."""
-    return by_query(_rows(ad), limit_s)
+    return by_query(_rows(ad), limit_s, strict=strict)
 
 
-def g07_values(ad: str, reqs: list, limit_s: float | None) -> dict:
+def g07_values(ad: str, reqs: list, limit_s: float | None, strict: bool = False) -> dict:
     """The values G-07 adds for a serial latency unit with failed scored executions (D-184): `by_query` and the
-    counts of engine-side and other failed executions."""
-    bq = by_query(reqs, limit_s)
+    counts of tolerated and other failed executions (`strict`: D-194, see tolerated)."""
+    bq = by_query(reqs, limit_s, strict=strict)
     eng = sum(e["failed"] - e["other"] for e in bq.values())
     oth = sum(e["other"] for e in bq.values())
     return {"by_query": bq, "engine_side": eng, "not_engine": oth}
+
+
+def strict_of(man: dict) -> bool:
+    """D-194: the unit ran with query retries on (its manifest records the limit; a manifest before D-194 has none)."""
+    return int((man or {}).get("query_retries") or 0) > 0
 
 
 def _limit_of(man: dict) -> float:
@@ -143,7 +165,7 @@ def unit_record(u: dict, gates: list) -> dict | None:
         return None
     bq = (g7.get("values") or {}).get("by_query")
     if bq is None:
-        bq = unit_failures(u["dir"], _limit_of(man))
+        bq = unit_failures(u["dir"], _limit_of(man), strict_of(man))
     bq = {q: e for q, e in (bq or {}).items() if e.get("failed")}
     if not bq:
         return None

@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
 from .. import answers, backends, render, stats
+from .. import queryretry
 from ..context import render_context
 from ..rundir import Requests, read_json
 
@@ -149,8 +150,21 @@ def execute_one(ctx: UnitCtx, be, q, lit, purpose, i, timeout_s, capture=False, 
     text = render.render(q, be.system, lang, lit)
     lk = render.literal_key(lit)
     sqid = ctx.qid_for(q.id, purpose, lk, i if n is None else n)
-    res = be.execute(text, timeout_s=timeout_s, query_id=sqid, capture=capture)
-    cancel_on_timeout(ctx, be, res, sqid)
+    # D-194: an answer refusing the query for the engine's memory state is sent again, up to the unit's limit; each
+    # refused attempt is its own row (purpose <purpose>_retry, read by no score), the execution is the last attempt
+    limit, k = queryretry.limit(getattr(ctx, "params", None), getattr(ctx, "env", None)), 0
+    while True:
+        res = be.execute(text, timeout_s=timeout_s, query_id=sqid if k == 0 else "%s-r%d" % (sqid, k),
+                         capture=capture)
+        cancel_on_timeout(ctx, be, res, sqid)
+        if k >= limit or not queryretry.retryable(res.status, res.http_status, res.error):
+            break
+        ctx.rq.add(res, qid=q.id, query_id="%s:%s:%s:try%d" % (q.id, purpose, i, k + 1), purpose=purpose + "_retry",
+                   i=i, literal_key=lk, step=step, stream=stream)
+        k += 1
+        time.sleep(queryretry.backoff_s(k))
+    if k:
+        res.retries = k
     ctx.rq.add(res, qid=q.id, query_id="%s:%s:%s" % (q.id, purpose, i), purpose=purpose, i=i, literal_key=lk,
                step=step, stream=stream)
     return res

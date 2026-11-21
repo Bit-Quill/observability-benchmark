@@ -36,6 +36,7 @@ REQ_SCHEMA = pa.schema([
     ("shift_s", pa.int32()),                                     # D-94: seconds an open-loop window moved
     ("proc", pa.int32()),                                        # D-108: driver process that sent it (olproc)
     ("cancel", pa.string()),                                     # D-186: the cancel after a client timeout (JSON)
+    ("retries", pa.int32()),                                     # D-194: earlier attempts sent again (queryretry)
 ])
 
 
@@ -229,7 +230,8 @@ class Requests:
             "n_bytes": int(res.n_bytes), "error": (res.error or None) and str(res.error)[:500],
             "server_query_id": res.server_query_id, "client": self.client,
             "new_conn": getattr(res, "new_conn", None), "connect_ms": getattr(res, "connect_ms", None),
-            "shift_s": shift_s, "proc": self.proc, "cancel": getattr(res, "cancel", None)})
+            "shift_s": shift_s, "proc": self.proc, "cancel": getattr(res, "cancel", None),
+            "retries": getattr(res, "retries", None)})
         if self.spill_dir and len(self._mem) >= self.spill_rows:
             self._spill()
 

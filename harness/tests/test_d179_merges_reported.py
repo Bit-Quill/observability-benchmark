@@ -236,10 +236,11 @@ PRE_D179 = {"clean": "1e76e4802725677d5d3e9dde7fece01af92d2a6606899344e430bd2238
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry
-# links D-117 and D-166, and D-166's links D-113: the block and those four explainer entries are cut before the hash
+# links D-117 and D-166, and D-166's links D-113: the block and those four explainer entries are cut before the hash.
+# D-193 and D-194 amended the G-07 description (cut above), which links their entries: they are cut too
 IDCUT = re.compile(r'<h3>Identity per round</h3><p class="note">The systems this round measured.*?'
                    r'<!--/obench:os-identity-->'
-                   r'|<section class="xe" id="ex-(?:D-113|D-117|D-166|D-188)"[^>]*>.*?</section>', re.S)
+                   r'|<section class="xe" id="ex-(?:D-113|D-117|D-166|D-188|D-193|D-194)"[^>]*>.*?</section>', re.S)
 
 
 @pytest.mark.parametrize("case", ["clean", "invalid-without-records"])

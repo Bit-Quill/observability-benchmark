@@ -31,6 +31,8 @@ class Result:
     raw: bytes | None = field(default=None, repr=False, compare=False)
     # D-186: the record of the cancel sent after a client timeout (JSON text), else None
     cancel: str | None = field(default=None, compare=False)
+    # D-194: the earlier attempts of this execution that OS-OPT refused for its memory state and were sent again
+    retries: int | None = field(default=None, compare=False)
 
     @property
     def ok(self) -> bool:

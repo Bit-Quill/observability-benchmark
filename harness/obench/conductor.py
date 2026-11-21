@@ -21,6 +21,7 @@ import time
 import traceback
 
 from . import backends, clock as clockmod, gates as gates_mod, remote, saturation, textidx
+from . import queryretry
 from .systems import SYSTEMS, engine, is_ch
 from .context import dataset, targets_for
 from .report import chlayout, schemas
@@ -201,6 +202,7 @@ class Conductor:
         man = {"unit": unit, "test": step.test.id, "type": step.test.type, "phase": step.test.phase,
                "round": step.round, "system": system, "client": client, "step": step.key, "prereq": step.prereq,
                "queries": step.queries, "params": step.test.params, "targets": env["targets"],
+               "query_retries": queryretry.limit(step.test.params, self.env),
                "t_start_ns": clk.now_ns(), "wall_start_ns": int(clk.wall_s() * 1e9), "started": now_iso()}
         write_json(os.path.join(ad, "manifest.json"), man)
         self.run.event("unit_start", unit=unit, attempt_dir=ad)

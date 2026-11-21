@@ -14,6 +14,7 @@ Only integers taken from the answers are interpolated into these texts.
 from __future__ import annotations
 
 import re
+import time
 
 from . import evidence, render, rules
 
@@ -139,10 +140,19 @@ def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_
     eq = resolved_eq(eq_src, lit)
 
     def run(be, text, p, body=False):
-        seq[0] += 1
+        from . import queryretry
         kw = {"raw": True} if body else {}      # a backend without raw support is only ever called without it
-        return be.execute(text, timeout_s=timeout_s, query_id=query_id(unit, q.id, p, lk, seq[0]), capture=True,
-                          **kw)
+        # D-194: an answer refused for the engine's memory state is asked again, at most queryretry.DEFAULT times
+        for k in range(queryretry.DEFAULT + 1):
+            seq[0] += 1
+            r = be.execute(text, timeout_s=timeout_s, query_id=query_id(unit, q.id, p, lk, seq[0]), capture=True,
+                           **kw)
+            if k == queryretry.DEFAULT or not queryretry.retryable(r.status, r.http_status, r.error):
+                break
+            time.sleep(queryretry.backoff_s(k + 1))
+        if k:
+            r.retries = k
+        return r
 
     os_text, ch_text = render.render(q, "os", "ppl", lit), render.render(q, ch_system, "chsql", lit)
     ro = os_result if os_result is not None else run(os_be, os_text, purpose, raw)
@@ -150,6 +160,8 @@ def check(q, os_be, ch_be, lit: dict, unit: str, i: int, timeout_s: float, size_
     entry = {"qid": q.id, "data": q.data, "literal_set": i, "literal_key": lk, "rule": eq.get("rule"),
              "rules": rules.rules_used(eq), "literals": {k: v for k, v in lit.items() if not k.startswith("os_")},
              "os": _side(ro), "ch": _side(rc), "texts": {"os": os_text, "ch": ch_text}, "ch_system": ch_system}
+    if getattr(ro, "retries", None):
+        entry["os_retries"] = ro.retries           # D-194: earlier attempts refused for memory and asked again
     answers = {"os": _ans(ro), "ch": _ans(rc), "_os_result": ro}
     if raw:
         answers["raw"] = {"os": getattr(ro, "raw", None), "ch": getattr(rc, "raw", None)}

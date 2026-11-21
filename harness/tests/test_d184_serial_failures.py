@@ -106,6 +106,16 @@ def test_the_other_serial_types_keep_the_rule(tmp_path):
     assert g["status"] == "fail" and "by_query" not in g["values"]
 
 
+def test_a_scaling_unit_warns_on_an_engine_side_failure(tmp_path):
+    """D-193: a Q42 out-of-memory answer in TC-SCL-01 warns instead of invalidating the unit and halting the round."""
+    oom = 'HTTP 500: {"error": {"reason": "There was internal problem at backend", "type": "RuntimeException"}}'
+    ad = _unit(tmp_path / "a1", [("Q1", "hot", "ok", 200, None), ("Q42", "hot", "error", 500, oom)], typ="scaling")
+    g = gates.g07(str(ad), {"type": "scaling"}, {})
+    assert g["status"] == "warn" and g["values"]["by_query"]["Q42"]["engine"] is True
+    ad = _unit(tmp_path / "a2", [("Q42", "hot", "error", None, CONN)], typ="scaling")
+    assert gates.g07(str(ad), {"type": "scaling"}, {})["status"] == "fail"
+
+
 def test_without_failures_g07_is_as_before(tmp_path):
     ad = _unit(tmp_path / "a1", [("Q1", "hot", "ok", 200, None), ("Q1", "warmup", "rejected", 429, OS_429)])
     g = gates.g07(str(ad), {"type": "serial"}, {})
@@ -123,11 +133,13 @@ def test_mission_control_names_the_left_out_query_in_the_unit_reason(tmp_path):
 
 
 # ------------------------------------------------------------------ end to end on the fake backend
-def _run(tmp_path, name, serial_fail=None, queries="Q7,Q11,Q14,Q17", **faults):
+def _run(tmp_path, name, serial_fail=None, queries="Q7,Q11,Q14,Q17", query_retries=None, **faults):
     os.environ["OBENCH_BOOT"] = "300"
     cat = catalog.load()
     plan, _ = cli.load_plan(QUICK, cat)
     env = fake.fake_env()
+    if query_retries is not None:
+        env["query_retries"] = query_retries
     if serial_fail or faults:
         env["fake"] = dict(faults, **({"serial_fail": serial_fail} if serial_fail else {}))
     runs = str(tmp_path / "runs")
@@ -169,7 +181,8 @@ def test_a_probe_still_over_the_limit_counts_at_the_limit_as_a_lower_bound(tmp_p
 
 @pytest.mark.parametrize("spec", ["rejected/3", "error5xx/3"])
 def test_refusals_and_engine_errors_are_left_out_and_not_probed(tmp_path, spec):
-    rd = _run(tmp_path, "t3", {"Q11@os": spec}, queries="Q7,Q11,Q14")
+    # retries off (D-194): the fake's refusals and 5xx carry no memory reason, which would otherwise fail the unit
+    rd = _run(tmp_path, "t3", {"Q11@os": spec}, queries="Q7,Q11,Q14", query_retries=0)
     rj = json.load(open(rd.p("report", "report.json")))
     assert rj["excluded"]["failed"] == ["Q11"]
     assert read_json(os.path.join(rd.attempt_dir("r1-TC-SER-06-os"), "result.json"))["none"] is True
