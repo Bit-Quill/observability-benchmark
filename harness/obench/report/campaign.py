@@ -242,10 +242,10 @@ def catalog_doc(qids) -> dict:
     try:
         cat = catalog.default()
     except Exception:  # noqa: BLE001  an archived tree without the catalog: no categories, as in the report
-        return {"categories": {}, "titles": {}, "labels": {}}
+        return {"categories": {}, "titles": {}, "labels": {}, "order": []}
     return {"categories": {q: cat.categories_of(q) for q in qids},
             "titles": {q: cat.queries[q].title for q in qids if q in cat.queries},
-            "labels": {k: cat.category_label(k) for k in cat.category_keys()}}
+            "labels": {k: cat.category_label(k) for k in cat.category_keys()}, "order": cat.category_keys()}
 
 
 def common_scores(run: dict, ids) -> dict:
