@@ -114,6 +114,8 @@ def _run_summary(path: str, build_dir: str | None = None) -> dict:
             "invalid_units": rep.get("invalid_units"), "ingest": ing, "record": rec or camp,
             "stack": env.get("deploy_run_id") or env.get("run_id"), "ch_layout_previous": chlayout.previous(m.lock),
             "service_software": ((env.get("os") or {}).get("service_software") or {}).get("CurrentVersion"),
+            # D-189: the plan the round ran (name and file hash, from its versions.lock.json), for the comparison
+            "plan": {k: (m.lock.get("plan") or {}).get(k) for k in ("name", "hash")} if m.lock.get("plan") else None,
             # D-184: only for a run with a query left out for failed executions, so other summaries are unchanged
             **({"serial_failures": rep["serial_failures"], "sensitivity": gate.get("sensitivity") or rep.get("sensitivity")}
                if rep.get("serial_failures") else {})}
@@ -222,6 +224,30 @@ def set_score(run: dict, ids) -> dict | None:
     return out
 
 
+def log_sd(boots) -> float | None:
+    """D-189: the standard deviation of the log of a query's bootstrap ratio replicates (obench.stats.compare_query),
+    rounded to 6 significant digits; None without replicates."""
+    if boots is None:
+        return None
+    import numpy as np
+    b = np.asarray(boots, dtype=float)
+    b = b[np.isfinite(b) & (b > 0)]
+    return float("%.6g" % float(np.log(b).std())) if b.size > 1 else None
+
+
+def catalog_doc(qids) -> dict:
+    """D-189: the catalog's categories (D-104) and title of each compared query, and every category's label, so a
+    comparison of campaigns (obench.report.compare, the Mission Control Compare view) needs no catalog of its own."""
+    from .. import catalog
+    try:
+        cat = catalog.default()
+    except Exception:  # noqa: BLE001  an archived tree without the catalog: no categories, as in the report
+        return {"categories": {}, "titles": {}, "labels": {}}
+    return {"categories": {q: cat.categories_of(q) for q in qids},
+            "titles": {q: cat.queries[q].title for q in qids if q in cat.queries},
+            "labels": {k: cat.category_label(k) for k in cat.category_keys()}}
+
+
 def common_scores(run: dict, ids) -> dict:
     """A run's overall and category (D-104) scores over the given query set."""
     return {"overall": set_score(run, ids), "categories": CATS.scores(lambda q: set_score(run, q), list(ids))}
@@ -261,7 +287,10 @@ def merge(runs: list, also: list = ()) -> dict:
                              "n": sum(1 for x in v if x), "common": q in common,
                              "os_ms": _geo(ms["os"]), "ch_ms": _geo(ms["ch"]), "per_stack_os_ms": ms["os"],
                              "per_stack_ch_ms": ms["ch"],
-                             "readings": [(r["per_query"].get(q) or {}).get("reading") for r in runs]}
+                             "readings": [(r["per_query"].get(q) or {}).get("reading") for r in runs],
+                             # D-189: each round's standard deviation of the log of the query's bootstrap ratios,
+                             # so a comparison of campaigns can give a CI over any query set
+                             "per_stack_log_sd": [log_sd((r.get("_boots") or {}).get(q)) for r in runs]}
     for s in ("os", "ch"):
         v = [(r["ingest"].get(s) or {}).get("rows_per_s") for r in runs]
         out["ingest"][s] = {"mean": (sum(x for x in v if x) / len([x for x in v if x])) if any(v) else None,
@@ -1060,6 +1089,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     if sfr:                     # D-184 / D-185: only when a round left a query out for failed executions
         doc["serial_failures"] = sfr
     doc["ch_system"] = ch_system()
+    doc["catalog"] = catalog_doc(sorted(mg["queries"], key=_qkey))      # D-189
     txt = json.dumps(doc, indent=1, default=str)
     # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below
     from . import explain
