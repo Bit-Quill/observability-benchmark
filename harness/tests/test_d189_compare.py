@@ -144,7 +144,7 @@ def test_a_campaign_report_carries_the_fields_the_comparison_needs(tmp_path):
     # the synthetic rounds keep no bootstrap replicates: one entry per round, None
     assert q and all(isinstance(v["per_stack_log_sd"], list) and len(v["per_stack_log_sd"]) == 2 for v in q.values())
     assert [r["plan"]["name"] for r in doc["runs"]] == ["synthetic", "synthetic"]
-    assert set(doc["catalog"]) == {"categories", "titles", "labels"} and doc["catalog"]["labels"]["lvl1"]
+    assert set(doc["catalog"]) == {"categories", "titles", "labels", "order"} and doc["catalog"]["labels"]["lvl1"]
     m = C.compare([doc, doc], ["a", "b"])
     r = m["tiers"][0]["runs"][0]
     assert r["own"]["geomean"] == pytest.approx(doc["merged"]["overall"]["geomean"], rel=1e-12)
