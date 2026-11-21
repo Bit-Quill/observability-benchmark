@@ -179,3 +179,42 @@ def test_mission_control_publishes_the_concise_view_beside_the_merged_report(tmp
     assert 'href="merged-p0-s--concise.html"' in full and 'href="merged-p0-s--round-hv1c-r1.html"' in full
     assert 'href="merged-p0-s.html">Full report' in page and 'href="merged-p0-s.html#ex-Q1"' in page
     assert "123456789012" not in page
+
+
+def _two_round_doc(os_q1, ch_q1):
+    """_doc() with Q1's per-round medians replaced."""
+    d = _doc()
+    q = d["merged"]["queries"]["Q1"]
+    q["per_stack_os_ms"], q["per_stack_ch_ms"] = os_q1, ch_q1
+    q["os_ms"], q["ch_ms"] = math.sqrt(os_q1[0] * os_q1[1]), math.sqrt(ch_q1[0] * ch_q1[1])
+    return d
+
+
+def test_round_spread_lists_queries_whose_rounds_disagree():
+    """D-183: with two or more rounds, each system's round spread per query, each round's median in the plot, and a
+    table of the queries whose rounds differ by SPREAD_FLAG or more on either system."""
+    page = C.render(_two_round_doc([20.0, 50.0], [10.0, 10.5]), "s-test", REPO_ROOT, _wa())
+    row = re.search(r'<tr id="lat-Q1".*?</tr>', page, re.S).group(0)
+    assert '<td class="rsp hi">2.50\u00d7</td>' in row and '<td class="rsp">1.05\u00d7</td>' in row
+    assert 'title="OS-OPT round 1: 20.0 ms"' in row and 'title="OS-OPT round 2: 50.0 ms"' in row
+    assert 'title="CH round 2: 10.5 ms"' in row and row.count('<i class="rg ') == 2
+    box = re.search(r'<div class="rcb">.*?</div></div>', page, re.S).group(0)
+    assert "<b>1 of 2</b> timed queries" in box and 'href="#lat-Q1"' in box and 'href="#lat-Q2"' not in box
+    assert ">2.00\u00d7</td><td>4.76\u00d7</td>" in box          # the per-round ratios 20/10 and 50/10.5
+    assert ">1.95\u00d7</b>" in box and ">2.05\u00d7</b>" in box   # the headline of each round
+    assert '<th class="rsp">OS-OPT<br>round spread</th>' in page and page.count('<td colspan="8">') >= 1
+
+
+def test_round_spread_says_when_every_round_agrees():
+    page = C.render(_two_round_doc([20.0, 21.0], [10.0, 10.2]), "s-test", REPO_ROOT, _wa())
+    box = re.search(r'<div class="rcb">.*?</div></div>', page, re.S).group(0)
+    assert "rounds agree within 1.5\u00d7 on both systems" in box.replace("&times;", "\u00d7") and "<table>" not in box
+
+
+def test_one_round_keeps_the_table_as_before():
+    d = _doc()
+    for q in d["merged"]["queries"].values():
+        q["per_stack_os_ms"], q["per_stack_ch_ms"] = q["per_stack_os_ms"][:1], q["per_stack_ch_ms"][:1]
+    page = C.render(d, "s-test", REPO_ROOT, _wa())
+    assert 'class="rcb"' not in page and "round spread" not in page and 'class="trk rr"' not in page
+    assert '<td colspan="6">' in page
