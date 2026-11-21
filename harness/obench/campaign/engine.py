@@ -1051,7 +1051,11 @@ class Engine:
                                      "basic_auth_file": EXTERNAL_AUTH_CLIENT,
                                      "declared": ext.get("declared") or {},
                                      "version_pin": (self.spec.doc.get("pins") or {}).get("os_version"),
-                                     "label": (self.spec.doc.get("pins") or {}).get("os_label")}, indent=1))
+                                     "label": (self.spec.doc.get("pins") or {}).get("os_label"),
+                                     # D-188: optional, for the reports' identity block
+                                     **({"domain_arn": ext["domain_arn"]} if ext.get("domain_arn") else {}),
+                                     **({"az_choice": self.spec.doc["pins"]["az_choice"]}
+                                        if (self.spec.doc.get("pins") or {}).get("az_choice") else {})}, indent=1))
             chv += "--os-external %s " % p
         return ("%s -m obench.env deploy --topology %s --run-id %s --env %s %s --bucket %s --data-bucket %s "
                 "--subnet %s %s --ttl %s --key-dir %s %s&& %s -m obench.env wait --env %s %s" % (

@@ -115,7 +115,7 @@ def _run_summary(path: str, build_dir: str | None = None) -> dict:
             "stack": env.get("deploy_run_id") or env.get("run_id"), "ch_layout_previous": chlayout.previous(m.lock),
             "service_software": ((env.get("os") or {}).get("service_software") or {}).get("CurrentVersion"),
             # D-184: only for a run with a query left out for failed executions, so other summaries are unchanged
-            **({"serial_failures": rep["serial_failures"], "sensitivity": rep.get("sensitivity")}
+            **({"serial_failures": rep["serial_failures"], "sensitivity": gate.get("sensitivity") or rep.get("sensitivity")}
                if rep.get("serial_failures") else {})}
 
 
@@ -175,7 +175,10 @@ def gate_view(m, recorded: dict | None = None) -> dict:
         why[q] = "failed executions in a serial latency unit (D-184): " + "; ".join(
             "%s %s" % (_NM["os" if e["system"] == "os" else "ch"], describe(e))
             for e in (d.get("serial_failures") or {}).get(q) or [])
-    return {"scored_ids": sorted(sc) if sc is not None else None, "excluded": ex, "reasons": why, "boots": boots}
+    return {"scored_ids": sorted(sc) if sc is not None else None, "excluded": ex, "reasons": why, "boots": boots,
+            # D-184/D-185: the sensitivity reading judged here, with the probe of the run's post-plan (`<run>-tp`),
+            # which ran after the run's own report.json was written
+            "sensitivity": d.get("sensitivity")}
 
 
 def kept(run: dict) -> set:
