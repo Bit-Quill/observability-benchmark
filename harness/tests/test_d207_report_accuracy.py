@@ -84,7 +84,8 @@ def test_serial_limits_one_system_medians_unsettled_targets_and_three_decimals(m
     assert "Q7" not in s["common"]["ids"]
     assert s["runs"][1]["ingest"][0]["os"]["targets"]["spans"] == {"queryable_s": pytest.approx(17.4),
                                                                    "settled_s": None,
-                                                                   "note": "not settled after 847 s"}
+                                                                   "note": "not settled after 847 s",
+                                                                   "watch_max_s": 600.0}        # D-221
     assert C._pair_text({"os": 1.03, "os_lo": 0.996, "os_hi": 1.078}) == (
         "the same within measurement spread as", " (95% CI 0.996-1.078)")
 
@@ -128,6 +129,8 @@ def test_the_earlier_attempts_cause_from_its_own_records(tmp_path, monkeypatch):
     assert campreport.archives_of(STATE) == {"1": ARCH}
 
     def fake(args, profile=None, timeout=0):
+        if args[1] == "ls":          # D-216: no load records in this archive
+            raise RuntimeError("no such prefix")
         src, dst = args[2], args[3]
         rel = src[len(ARCH):]
         if rel not in FILES:
@@ -152,7 +155,7 @@ def test_the_earlier_attempts_cause_from_its_own_records(tmp_path, monkeypatch):
     assert t.startswith("attempt 2 of 2; attempt 1 (2026-01-01T21:19:33Z to 2026-01-01T23:49:30Z): r1-TC-ING-01-os "
                         "failed at 2026-01-01T23:25:23Z")
     assert t.endswith("ended by restart by restart-c-m@t1 at 2026-01-02T02:13:30Z; attempt 2 started "
-                      "2026-01-02T02:32:35Z")
+                      "2026-01-02T02:32:35Z (the engine's record)")      # D-217
     m = C.attempts({"runs": [{"run_id": "x", "rounds": [1], "attempts": att}]})
     assert m[0]["earlier"][0]["cause"] == c["text"] and m[0]["start"] == "2026-01-02T02:32:35Z"
 

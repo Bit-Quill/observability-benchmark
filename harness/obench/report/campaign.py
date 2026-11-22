@@ -262,6 +262,8 @@ def catalog_doc(qids) -> dict:
         return {"categories": {}, "titles": {}, "labels": {}, "order": []}
     return {"categories": {q: cat.categories_of(q) for q in qids},
             "titles": {q: cat.queries[q].title for q in qids if q in cat.queries},
+            # D-218: why a query is not scored by design (catalog `scored: false`, D-180)
+            **({"unscored": u} if (u := {q: cat.unscored(q) for q in qids if cat.unscored(q)}) else {}),
             "labels": {k: cat.category_label(k) for k in cat.category_keys()}, "order": cat.category_keys()}
 
 
@@ -578,6 +580,24 @@ def add_attempts(runs: list, attempts_path: str | None) -> None:
         a = (doc or {}).get(r["run_id"]) if isinstance(doc, dict) else None
         if isinstance(a, list) and a:
             r["attempts"] = a
+            fe = first_event(r.get("path"))         # D-217: the scored attempt's start from its own run
+            if fe:
+                for x in a:
+                    if isinstance(x, dict) and x.get("current"):
+                        x["first_event"] = fe
+
+
+def first_event(path) -> str | None:
+    """D-217: the time of a run folder's first event (events.jsonl), or None."""
+    p = os.path.join(str(path or ""), "events.jsonl")
+    try:
+        with open(p, encoding="utf-8") as f:
+            for ln in f:
+                if ln.strip().startswith("{"):
+                    return json.loads(ln).get("ts")
+    except (OSError, ValueError):
+        return None
+    return None
 
 
 def attempt_text(r) -> str | None:
@@ -593,8 +613,10 @@ def attempt_text(r) -> str | None:
         a.get("attempt"), a.get("start") or "?", a.get("end") or "?",
         ((a.get("cause") or {}).get("text") if isinstance(a.get("cause"), dict) else None) or a.get("outcome") or "n/a",
         a.get("ended_by") or "n/a") for a in att if a is not cur]
+    st = ("%s (its run's first event)" % cur["first_event"]) if cur.get("first_event") else \
+        ("%s (the engine's record)" % cur["start"]) if cur.get("start") else "?"
     return "attempt %s of %s; %s; attempt %s started %s" % (cur.get("attempt"), len(att), "; ".join(prev),
-                                                           cur.get("attempt"), cur.get("start") or "?")
+                                                           cur.get("attempt"), st)
 
 
 def _t(s):

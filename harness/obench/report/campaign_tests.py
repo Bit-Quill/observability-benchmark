@@ -356,7 +356,9 @@ BOOT_RESAMPLES, BOOT_SEED = 2000, 199      # D-199: the per-query bootstrap of t
 def p50_log_sd(hot) -> float | None:
     """D-199: the standard deviation of log(median) over a deterministic bootstrap (seed BOOT_SEED, BOOT_RESAMPLES
     resamples with replacement, each as many executions as the unit timed) of one query's timed executions: the
-    within-round sampling spread of its hot median on one system, rounded to 1e-6. None with fewer than 2."""
+    within-round sampling spread of its hot median on one system, rounded here to 1e-6 and stored in
+    campaign-report.json to 4 decimals, as every number of tests.per_test (rounded(), D-223). None with fewer than
+    2."""
     import numpy as np
     v = np.asarray([float(x) for x in (hot or []) if _num(x) is not None and x > 0], dtype=float)
     if v.size < 2:
@@ -593,7 +595,9 @@ def sec_ingest(us, rounds, data, mf=None):
                     "targets": le["targets"], "evidence": le["evidence"], "status": le["status"],
                     **({"with_retries": _le_flag(le)} if _le_flag(le) else {})}
         tim = {}
+        udir = {u["round"]: u.get("dir") for u in us if u["system"] == s}
         for r in sorted(d):
+            sj = (_rj(os.path.join(udir[r], "settle.json"), {}) or {}) if udir.get(r) else {}
             for t, v in sorted((d[r].get("targets") or {}).items()):
                 if v.get("item_failures") or v.get("item_retries"):           # D-169: OS-OPT bulk item failures
                     itf.append([NAME[s], r, escape(t), escape(", ".join("%s: %d" % kv for kv in
@@ -604,10 +608,17 @@ def sec_ingest(us, rounds, data, mf=None):
                         k: v.get(k) for k in ("item_failures", "item_retries", "items_failed",
                                               "item_failure_reason")}
                 tq, ts = _timing(v, "time_to_queryable_s", "note"), _timing(v, "time_to_settled_s", "settled_note")
+                if ts.startswith("not settled after") and _num(sj.get("max_s")):   # D-221: where N comes from
+                    ts += " (counted from its last acknowledged write; the settle watch stopped at its %s s limit)" % (
+                        _f(sj["max_s"], 0))
                 if "time_to_queryable_s" in v or "time_to_settled_s" in v:
                     tim.setdefault(str(r), {})[t] = {"time_to_queryable_s": v.get("time_to_queryable_s"),
                                                      "time_to_settled_s": v.get("time_to_settled_s"),
                                                      "note": v.get("settled_note") or v.get("note")}
+                    # D-221: a target the settle watch left unsettled: the watch's limit (settle.json), since its
+                    # "not settled after N s" counts from the target's last acknowledged write, not the watch start
+                    if str(tim[str(r)][t]["note"] or "").startswith("not settled") and _num(sj.get("max_s")):
+                        tim[str(r)][t].update(watch_max_s=sj["max_s"], watch_poll_s=sj.get("poll_s"))
                 tfl = next((x.get("flag") for k, x in ((les.get((s, r)) or {}).get("targets") or {}).items()
                             if loaderrors._short(k) == t and x.get("flag")), None)
                 tr.append([NAME[s], r, escape(t), _f(v.get("rows"), 0), _f(v.get("rows_per_s"), 0) + (
@@ -1262,7 +1273,9 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
          + fx_html(fx_units) + fl_html(fl_units) + rc_html(rc_units)
          + conn_html(conns)),
         ("cost", "Cost and price-performance", '<p class="note">List-price estimates (D-200): on-demand list prices '
-         'from each stack\'s environment file, not a bill; hours from the first unit start to the last unit end of '
+         'from each stack\'s environment file (the repository\'s constants in infra/deploy/topologies.yaml, copied '
+         'there at deploy), not a bill; instance hours only: storage (gp3), data transfer, S3 and the stack\'s time '
+         'outside the units (deploy, preparation, idle) are not in it (D-222); hours from the first unit start to the last unit end of '
          'the round, its post-plans and validation run included; $/h = OS-OPT domain + ClickHouse nodes + clients. '
          'A round on an external OpenSearch domain (not in the stack) costs ClickHouse nodes + clients; the '
          'domain at list price is shown beside it, labelled not ours (its owner pays for it). Ingest $ per 1B rows = system $/h / 3,600 '
