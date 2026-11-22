@@ -262,7 +262,7 @@ def floors(doc) -> dict:
 
 IDENT_KEYS = ("system", "external", "endpoint", "region", "domain_name", "arn", "arn_source", "os_version",
               "os_engine_version", "data_nodes", "masters", "topology_source", "az_id", "az_choice", "ch_versions",
-              "nodes_read")         # D-205: an external domain's nodes as it reported them (None before)
+              "nodes_read", "health")   # D-205: an external domain's nodes; D-219: the run's cluster health
 SRC_VERSION = "read from the domain (GET /)"
 SRC_DECLARED = "declared by the domain owner, not verified"
 
@@ -281,8 +281,22 @@ def provenance(e: dict, h: dict) -> dict:
     dec = _dict(o.get("declared"))
     ext = bool(e.get("external"))
     st = (dec.get("storage") if ext else _ebs(o.get("ebs"))) or None
+    hc = _dict(e.get("health"))
+    n, dn = hc.get("nodes") or [], hc.get("data_nodes") or []
+    conf = len(n) == 1 and len(dn) == 1          # D-219: one node count over every health read of the run
+    topo = e.get("topology_source") or (SRC_DECLARED if ext else "deployed by the stack")
+    if conf:
+        hs = "the run's cluster health: %d nodes, %d of them data, in all %d reads" % (n[0], dn[0], hc.get("reads") or 0)
+        topo = ("node count and roles confirmed by %s; instance types and storage %s" % (hs, SRC_DECLARED) if ext
+                else "deployed by the stack; node count and roles confirmed by %s" % hs)
     return {"version_source": SRC_VERSION if e.get("os_version") else None,
-            "topology_source": e.get("topology_source") or (SRC_DECLARED if ext else "deployed by the stack"),
+            "topology_source": topo,
+            "data_source": (("count confirmed by the run's cluster health (%d data nodes); instance type %s" % (
+                dn[0], SRC_DECLARED)) if conf and ext else topo),
+            "managers_source": ((("%d dedicated confirmed by the run's cluster health (%d nodes, %d data); instance "
+                                  "type %s" % (n[0] - dn[0], n[0], dn[0], SRC_DECLARED)) if n[0] > dn[0] else
+                                 ("none confirmed by the run's cluster health (%d nodes, all data)" % n[0]))
+                                if conf and ext else topo),
             "storage": st or ("not declared by the domain owner" if ext else None),
             "storage_source": (SRC_DECLARED if ext and st else "deployed by the stack" if st else None),
             "az_text": ("our stack: %s (domain AZ not known)" % e.get("az_id") if ext else e.get("az_id")),
@@ -381,7 +395,11 @@ def sensitivity(doc) -> list:
         o = s.get("overall") or {}
         if _num(o.get("geomean")) is not None:
             out.append({"round": (r.get("rounds") or [None])[0], "geomean": o.get("geomean"), "n": o.get("n"),
-                        "added": list(s.get("added") or [])})
+                        "added": list(s.get("added") or []),
+                        # D-220: the value each failed execution was counted at, and the queries not added back
+                        "values": {q: list(v) for q, v in sorted(_dict(s.get("values")).items(), key=lambda kv: qkey(kv[0]))
+                                   if isinstance(v, list)},
+                        "other_gate": list(s.get("other_gate") or [])})
     return out
 
 
@@ -424,7 +442,7 @@ def attempts(doc) -> list:
         if a:
             cur = next((x for x in a if x.get("current")), a[-1])
             out.append({"run": r.get("run_id"), "round": (r.get("rounds") or [None])[0], "attempt": cur.get("attempt"),
-                        "of": len(a), "start": cur.get("start"),
+                        "of": len(a), "start": cur.get("start"), "first_event": cur.get("first_event"),
                         "earlier": [dict({k: x.get(k) for k in ("attempt", "start", "end", "outcome", "ended_by",
                                                                  "auto")},
                                          cause=_dict(x.get("cause")).get("text"))      # D-212: from its own records
@@ -446,7 +464,8 @@ def ingest(doc) -> list:
                 "rows": _num(v.get("rows")), "seconds": _num(v.get("seconds")), "rows_per_s": _num(v.get("rows_per_s")),
                 "targets": {t: {"queryable_s": _num((x or {}).get("time_to_queryable_s")),
                                 "settled_s": _num((x or {}).get("time_to_settled_s")),
-                                "note": (x or {}).get("note") or None}          # D-214: "not settled after N s"
+                                "note": (x or {}).get("note") or None,          # D-214: "not settled after N s"
+                                "watch_max_s": _num((x or {}).get("watch_max_s"))}    # D-221
                             for t, x in sorted(tk.items()) if isinstance(x, dict)}}
     return [out[k] for k in _rkeys(out)]
 
@@ -515,6 +534,16 @@ def stack_hw(doc) -> dict:
         if h:
             return {"ch": nx(_dict(h.get("ch"))), "clients": nx(_dict(h.get("client_spec")))}
     return {"ch": None, "clients": None}
+
+
+def short_reasons(reason_text: str | None) -> list:
+    """D-224: a few words for each reason a left-out text gives, in the order of the text."""
+    if not reason_text:
+        return []
+    keys = (("different answers", "answers differ"), ("G-13", "result limit"), ("error for this query", "error as "
+            "written"), ("empty answers", "empty answers"), ("Failed executions", "failed executions"))
+    hit = sorted((reason_text.find(k), v) for k, v in keys if k in reason_text)
+    return [v for _, v in hit] or [reason_text[:40]]
 
 
 def short_reason(reason_text: str | None) -> str | None:
@@ -654,7 +683,9 @@ def query_view(docs: list, x: str, runs: list) -> list:
         ex = next((z["reason"] for z in r["excluded"] if z["qid"] == x), None)
         fs = [f for f in r["failures"] if f["qid"] == x]
         e["left_out"] = ex
-        e["why"] = "; ".join(fail_short(f) for f in fs) if fs else short_reason(ex)
+        # D-224: every reason in the cell: the answer check's, then each failed-execution record
+        e["why"] = "; ".join([x for x in short_reasons(ex) if not (fs and x == "failed executions")]
+                             + [fail_short(f) for f in fs]) or None
         out.append(e)
     return out
 
@@ -776,6 +807,7 @@ def tier_compare(docs: list, names: list) -> dict:
         per = [{f: (_qrows(d).get(x) or {}).get(g) for f, g in (("os_ms", "os_ms"), ("ch_ms", "ch_ms"),
                                                                   ("ratio", "geomean"))} for d in docs]
         queries.append({"id": x, "title": (cat.get("titles") or {}).get(x) or "", "common": x in cset,
+                        "unscored": (cat.get("unscored") or {}).get(x),               # D-218
                         "level": next((k for k in ((cat.get("categories") or {}).get(x) or []) if k.startswith("lvl")),
                                       None),
                         "per_run": per, "ch_spread": spread([p["ch_ms"] for p in per]),
@@ -793,7 +825,13 @@ def tier_compare(docs: list, names: list) -> dict:
                   n_min=min([q["detail"][i]["os_n"] for q in cq if q["detail"][i]["os_n"]] or [0]) or None,
                   n_max=max([q["detail"][i]["os_n"] for q in cq if q["detail"][i]["os_n"]] or [0]) or None)
              for i, tl in enumerate(tails)]
+    uns = {q["id"]: q["unscored"] for q in queries if q.get("unscored")}
+    for i, r in enumerate(runs):            # D-218: own set + left out + not scored by design = the queries timed
+        r["unscored"] = [q["id"] for q in queries if q.get("unscored") and (
+            q["per_run"][i]["os_ms"] or q["per_run"][i]["ch_ms"])]
+        r["accounted"] = r["own"]["n"] + len(r["excluded"]) + len(r["unscored"])
     out = {"tier": tier_of(docs[0]), "common": {"ids": common, "n": len(common)}, "runs": runs, "pairs": pairs,
+           "unscored": uns,
            "categories": cats, "queries": queries, "warnings": warnings,
            "ch_spread_geomean": geo(chs), "ch_spread_max": max(chs) if chs else None,
            "ch_name": ch_name, "ch_short": "CS" if ch_name == "ClickStack" else "CH", "view_pairs": vp, "tails": tails}
@@ -830,11 +868,16 @@ METHOD = ("Common set: the queries every compared campaign of the tier scored. O
           "on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, "
           "from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH "
           "ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A "
-          "difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). ClickStack "
+          "difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). Not scored by "
+          "design (D-180, D-218): the catalog's request-path reference Q0 and any other `scored: false` query, beside "
+          "the scored queries and in no score. ClickStack "
           "across campaigns (D-211): the geometric mean of the stacks' ClickStack medians, each campaign's own stack; "
           "a query OpenSearch never answered keeps its ClickStack medians and stays out of every score. Tails (D-201): the p99 from 100 timed "
-          "executions, the p90 from 10, else the largest of the n. Cost (D-200): list-price estimates; an external "
-          "OpenSearch domain is not ours and is shown apart.")
+          "executions, the p90 from 10, else the largest of the n. Cost (D-200, D-222): list-price estimates of "
+          "instance hours, from the first unit start to the last unit end of the round, at the on-demand list prices "
+          "of the run's env.json (the repository's constants in infra/deploy/topologies.yaml); storage (gp3), data "
+          "transfer, S3 and the stack's time outside the units are not in it; an external OpenSearch domain is not "
+          "ours and is shown apart.")
 
 
 def _x(v, nd=2):

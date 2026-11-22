@@ -115,8 +115,25 @@ test("D-207..D-214: sources of the setup, the answer check, n, the CS label, one
   assert.ok(h.includes("Answer check (TC-VAL-01)") && h.includes("Mismatched: 3.7 r1: Q4; 3.7 r2: Q4; 3.9 no mgr: Q4") && h.includes("add up to the queries checked"));
   assert.ok(h.includes("up to 20 timed executions within the 120 s budget per query and system"));
   assert.ok(h.includes("geo mean of the stacks"));
-  assert.ok(h.includes("not settled after 847 s"));
+  assert.ok(h.includes("not settled 847 s after its last write (watch ended at its 600 s limit)"));   // D-221
   assert.ok(h.includes("Attempt 1, not in the round cost") && h.includes("the scored attempt only"));
   assert.ok(h.includes('data-q="Q7"'), "a query OpenSearch never answered is listed with its ClickStack medians");
   check(queryPanel(m, 0, "Q7"), "panel Q7");
+});
+
+test("D-216..D-224: attempt cause, not scored by design, every reason, cluster health, sensitivity, cost scope", () => {
+  const rd = ["S", "M"].flatMap((t) => ["flv1-os37", "flv1-os39-nomgr", "flv1-os39-mgr"].map((c) => `${c}-${t}`));
+  const real = rd.map((n) => fx(`real/${n}`));
+  const m = compare(real, rd);
+  const h = renderCompare(m);
+  check(h, "real D-216");
+  const M = m.tiers[1];
+  assert.ok(h.includes("Not scored by design") && h.includes("not scored by design (D-180)"));
+  for (const r of M.runs) assert.equal(r.accounted, r.own.n + r.excluded.length + r.unscored.length);
+  const q9 = M.queries.find((q: any) => q.id === "Q9");
+  assert.ok(q9.detail[0].why.includes("answers differ") && q9.detail[0].why.includes("SER-02 429 1/1"), q9.detail[0].why);
+  assert.ok(h.includes("node count and roles confirmed by the run\u2019s cluster health") || h.includes("node count and roles confirmed by the run&#x27;s cluster health"));
+  assert.ok(h.includes("over-limit probe") && h.includes("instance hours only"));
+  assert.ok(h.includes("its run\u2019s first event"));
+  assert.ok(!h.includes("OpenSearch answered HTTP 500") && !h.includes("71 not sent"));
 });

@@ -212,9 +212,21 @@ function provenance(e: Doc, h: Doc): Doc {
   const dec = isObj(o.declared) ? o.declared : {};
   const ext = !!e.external;
   const st = (ext ? dec.storage : ebsText(o.ebs)) || null;
+  // D-219: the node counts the run's own cluster health reads confirmed (as compare.py provenance)
+  const hc = isObj(e.health) ? e.health : {};
+  const n: number[] = hc.nodes || [], dn: number[] = hc.data_nodes || [];
+  const conf = n.length === 1 && dn.length === 1;
+  let topo = e.topology_source || (ext ? SRC_DECLARED : "deployed by the stack");
+  if (conf) {
+    const hs = `the run's cluster health: ${n[0]} nodes, ${dn[0]} of them data, in all ${hc.reads || 0} reads`;
+    topo = ext ? `node count and roles confirmed by ${hs}; instance types and storage ${SRC_DECLARED}` : `deployed by the stack; node count and roles confirmed by ${hs}`;
+  }
   return {
     version_source: e.os_version ? SRC_VERSION : null,
-    topology_source: e.topology_source || (ext ? SRC_DECLARED : "deployed by the stack"),
+    topology_source: topo,
+    data_source: conf && ext ? `count confirmed by the run's cluster health (${dn[0]} data nodes); instance type ${SRC_DECLARED}` : topo,
+    managers_source: conf && ext ? (n[0] > dn[0] ? `${n[0] - dn[0]} dedicated confirmed by the run's cluster health (${n[0]} nodes, ${dn[0]} data); instance type ${SRC_DECLARED}`
+      : `none confirmed by the run's cluster health (${n[0]} nodes, all data)`) : topo,
     storage: st || (ext ? "not declared by the domain owner" : null),
     storage_source: ext && st ? SRC_DECLARED : st ? "deployed by the stack" : null,
     az_text: ext ? `our stack: ${pyStr(e.az_id)} (domain AZ not known)` : e.az_id ?? null,
@@ -226,7 +238,7 @@ function provenance(e: Doc, h: Doc): Doc {
 
 const IDENT_KEYS = ["system", "external", "endpoint", "region", "domain_name", "arn", "arn_source", "os_version",
   "os_engine_version", "data_nodes", "masters", "topology_source", "az_id", "az_choice", "ch_versions",
-  "nodes_read"];   // D-205
+  "nodes_read", "health"];   // D-205, D-219
 
 function identities(doc: Doc): Doc[] {
   const sysd = doc.systems || {};
@@ -318,7 +330,10 @@ function sensitivity(doc: Doc): Doc[] {
   for (const r of doc.runs || []) {
     const s = r.sensitivity || {};
     const o = s.overall || {};
-    if (num(o.geomean) !== null) out.push({ round: (r.rounds || [null])[0] ?? null, geomean: o.geomean, n: o.n ?? null, added: [...(s.added || [])] });
+    if (num(o.geomean) !== null) out.push({ round: (r.rounds || [null])[0] ?? null, geomean: o.geomean, n: o.n ?? null, added: [...(s.added || [])],
+      // D-220: the value each failed execution was counted at, and the queries not added back
+      values: Object.fromEntries(Object.entries(isObj(s.values) ? s.values : {}).filter(([, v]) => Array.isArray(v)).map(([q, v]) => [q, [...(v as any[])]])),
+      other_gate: [...(s.other_gate || [])] });
   }
   return out;
 }
@@ -351,7 +366,7 @@ function attempts(doc: Doc): Doc[] {
     if (!a.length) continue;
     const cur = a.find((x: Doc) => x.current) || a[a.length - 1];
     out.push({
-      run: r.run_id ?? null, round: (r.rounds || [null])[0] ?? null, attempt: cur.attempt ?? null, of: a.length, start: cur.start ?? null,
+      run: r.run_id ?? null, round: (r.rounds || [null])[0] ?? null, attempt: cur.attempt ?? null, of: a.length, start: cur.start ?? null, first_event: cur.first_event ?? null,
       earlier: a.filter((x: Doc) => x !== cur).map((x: Doc) => ({ ...Object.fromEntries(["attempt", "start", "end", "outcome", "ended_by", "auto"].map((k) => [k, x[k] ?? null])), cause: (isObj(x.cause) ? x.cause.text : null) ?? null })),
     });
   }
@@ -370,7 +385,7 @@ function ingest(doc: Doc): Doc[] {
       const tg = isObj(tim[k]) ? tim[k] : {};
       out[k][s] = {
         rows: num(v.rows), seconds: num(v.seconds), rows_per_s: num(v.rows_per_s),
-        targets: Object.fromEntries(sortStr(Object.keys(tg)).filter((t) => isObj(tg[t])).map((t) => [t, { queryable_s: num(tg[t].time_to_queryable_s), settled_s: num(tg[t].time_to_settled_s), note: tg[t].note || null }])),
+        targets: Object.fromEntries(sortStr(Object.keys(tg)).filter((t) => isObj(tg[t])).map((t) => [t, { queryable_s: num(tg[t].time_to_queryable_s), settled_s: num(tg[t].time_to_settled_s), note: tg[t].note || null, watch_max_s: num(tg[t].watch_max_s) }])),
       };
     }
   }
@@ -430,6 +445,15 @@ function stackHw(doc: Doc): Doc {
     if (nonEmpty(h)) return { ch: nx(isObj(h.ch) ? h.ch : {}), clients: nx(isObj(h.client_spec) ? h.client_spec : {}) };
   }
   return { ch: null, clients: null };
+}
+
+// D-224: a few words for each reason a left-out text gives, in the order of the text (as compare.py short_reasons)
+export function shortReasons(t: string | null): string[] {
+  if (!t) return [];
+  const keys: [string, string][] = [["different answers", "answers differ"], ["G-13", "result limit"], ["error for this query", "error as written"],
+    ["empty answers", "empty answers"], ["Failed executions", "failed executions"]];
+  const hit = keys.filter(([k]) => t.includes(k)).map(([k, v]) => [t.indexOf(k), v] as [number, string]).sort((a, b) => a[0] - b[0] || (a[1] < b[1] ? -1 : 1));
+  return hit.length ? hit.map(([, v]) => v) : [t.slice(0, 40)];
 }
 
 export function shortReason(t: string | null): string | null {
@@ -545,7 +569,7 @@ function queryView(docs: Doc[], x: string, runs: Doc[]): Doc[] {
     const ex = (r.excluded.find((z: Doc) => z.qid === x) || {}).reason ?? null;
     const fs = r.failures.filter((f: Doc) => f.qid === x);
     e.left_out = ex;
-    e.why = fs.length ? fs.map(failShort).join("; ") : shortReason(ex);
+    e.why = [...shortReasons(ex).filter((x) => !(fs.length && x === "failed executions")), ...fs.map(failShort)].join("; ") || null;
     return e;
   });
 }
@@ -617,7 +641,7 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
   const queries = allq.map((x) => {
     const per = docs.map((d) => { const v = qrows(d)[x] || {}; return { os_ms: v.os_ms ?? null, ch_ms: v.ch_ms ?? null, ratio: v.geomean ?? null }; });
     return {
-      id: x, title: (cat.titles || {})[x] || "", common: cset.has(x),
+      id: x, title: (cat.titles || {})[x] || "", common: cset.has(x), unscored: (cat.unscored || {})[x] ?? null,   // D-218
       level: ((cat.categories || {})[x] || []).find((k: string) => k.startsWith("lvl")) ?? null,
       per_run: per, ch_spread: spread(per.map((p) => p.ch_ms)), os_spread: spread(per.map((p) => p.os_ms)),
       vs_ref: per.slice(1).map((p) => ({ os: ratio(p.os_ms, per[0].os_ms), ch: ratio(p.ch_ms, per[0].ch_ms), normalised: ratio(p.ratio, per[0].ratio) })),
@@ -634,8 +658,13 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
       max: geo(cq.map((q) => q.detail[i].os_max)), n_min: (ns.length ? Math.min(...ns) : 0) || null, n_max: (ns.length ? Math.max(...ns) : 0) || null,
     };
   });
+  const uns: Doc = Object.fromEntries(queries.filter((q) => q.unscored).map((q) => [q.id, q.unscored]));
+  runs.forEach((r, i) => {          // D-218: own set + left out + not scored by design = the queries timed
+    r.unscored = queries.filter((q) => q.unscored && (q.per_run[i].os_ms || q.per_run[i].ch_ms)).map((q) => q.id);
+    r.accounted = r.own.n + r.excluded.length + r.unscored.length;
+  });
   const out: Doc = {
-    tier: tierOf(docs[0]), common: { ids: cm, n: cm.length }, runs, pairs, categories: cats, queries, warnings,
+    tier: tierOf(docs[0]), common: { ids: cm, n: cm.length }, runs, pairs, categories: cats, queries, warnings, unscored: uns,
     ch_spread_geomean: geo(chs), ch_spread_max: chs.length ? Math.max(...chs) : null,
     ch_name: chName, ch_short: chName === "ClickStack" ? "CS" : "CH", view_pairs: vp, tails,
   };
@@ -696,11 +725,16 @@ export const METHOD = "Common set: the queries every compared campaign of the ti
   + "on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, "
   + "from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH "
   + "ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A "
-  + "difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). ClickStack "
+  + "difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). Not scored by "
+  + "design (D-180, D-218): the catalog's request-path reference Q0 and any other `scored: false` query, beside "
+  + "the scored queries and in no score. ClickStack "
   + "across campaigns (D-211): the geometric mean of the stacks' ClickStack medians, each campaign's own stack; "
   + "a query OpenSearch never answered keeps its ClickStack medians and stays out of every score. Tails (D-201): the p99 from 100 timed "
-  + "executions, the p90 from 10, else the largest of the n. Cost (D-200): list-price estimates; an external "
-  + "OpenSearch domain is not ours and is shown apart.";
+  + "executions, the p90 from 10, else the largest of the n. Cost (D-200, D-222): list-price estimates of "
+  + "instance hours, from the first unit start to the last unit end of the round, at the on-demand list prices "
+  + "of the run's env.json (the repository's constants in infra/deploy/topologies.yaml); storage (gp3), data "
+  + "transfer, S3 and the stack's time outside the units are not in it; an external OpenSearch domain is not "
+  + "ours and is shown apart.";
 
 export function compare(docs: Doc[], names?: string[]): Doc {
   const nm = names || docs.map((d) => campaignName(d));

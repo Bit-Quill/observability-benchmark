@@ -266,8 +266,119 @@ def attempt_records(uri: str, dest: str, profile=None) -> dict:
         cur = man.get("current") or ((man.get("attempts") or [{}])[-1] or {}).get("attempt") or 1
         for f in ATTEMPT_UNIT_FILES:
             out["%s/a%s/%s" % (u, cur, f)] = get("%s/a%s/%s" % (u, cur, f))
+        # D-216: each load client's own record of the load (worker.json), and for a client whose load stopped the
+        # rows its acknowledged bulks carried (bulks-*.jsonl, summed here and not kept)
+        base = "%s/a%s/load/" % (u, cur)
+        try:
+            names = [ln.split()[-1].rstrip("/") for ln in _aws(["s3", "ls", uri.rstrip("/") + "/" + base], profile,
+                                                                timeout=120).splitlines() if ln.strip()]
+        except Exception:       # noqa: BLE001  a unit without load records (not a load unit)
+            names = []
+        clients = {}
+        for c in [n for n in names if re.fullmatch(r"client-[A-Za-z0-9-]{1,40}", n)]:
+            w = get(base + c + "/worker.json")
+            if not isinstance(w, dict):
+                continue
+            ent = {"worker": w}
+            stopped = any(isinstance(x, dict) and (x.get("aborted") or x.get("error")) for x in w.get("per_file") or [])
+            if stopped:
+                try:
+                    fl = [ln.split()[-1] for ln in _aws(["s3", "ls", uri.rstrip("/") + "/" + base + c + "/"], profile,
+                                                        timeout=120).splitlines()]
+                except Exception:   # noqa: BLE001
+                    fl = []
+                rows, files = 0, set()
+                for b in [f for f in fl if re.fullmatch(r"bulks-\d+\.jsonl", f)]:
+                    for x in get(base + c + "/" + b) or []:
+                        if x.get("code") == 200 and not x.get("items_err"):
+                            rows += int(x.get("docs") or 0)
+                            files.add(x.get("file"))
+                    try:
+                        os.remove(os.path.join(dest, (base + c + "/" + b).replace("/", "__")))
+                    except OSError:
+                        pass
+                ent["acked"] = {"rows": rows, "files": len(files)}
+            clients[c[len("client-"):]] = ent
+        out[u + "/load"] = clients
     out["units"] = units
     return out
+
+
+def _iso_s(t) -> str | None:
+    """An epoch second as ISO UTC ("2026-11-21T22:29:26Z"), or None."""
+    import datetime as dt
+    try:
+        return dt.datetime.fromtimestamp(float(t), dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        return None
+
+
+def load_summary(clients: dict, le: dict) -> dict | None:
+    """D-216: what a stopped load did, from its clients' worker.json and its load-errors.json: per client its
+    target, files, the files whose bulks answered HTTP 200 with items inside at status 5xx (with the item counts
+    per error type and the window they came in), the files it then stopped (partly loaded: some bulks
+    acknowledged; never sent: none), the rows acknowledged and when its loader ended."""
+    if not clients:
+        return None
+    out = []
+    for c, ent in sorted(clients.items()):
+        w = ent.get("worker") or {}
+        pf = [x for x in w.get("per_file") or [] if isinstance(x, dict)]
+        tg = sorted({str(x.get("target") or re.sub(r"^obench-([a-z]+)-.*$", r"\1", str(x.get("index") or "")))
+                     for x in pf if x.get("target") or x.get("index")})
+        failed = [x for x in pf if x.get("error") and not x.get("aborted")]
+        aborted = [x for x in pf if x.get("aborted")]
+        kinds = {}
+        for x in failed:
+            m = re.search(r"answered (\d{3}) ([a-z_]+)", str(x.get("error") or ""))
+            if m:
+                k = (m.group(1), m.group(2))
+                kinds.setdefault(k, {"status": int(m.group(1)), "type": m.group(2), "files": 0, "items": 0})
+                kinds[k]["files"] += 1
+                kinds[k]["items"] += int(x.get("docs") or 0)
+        out.append({"client": c, "targets": tg, "files": int(w.get("files") or len(pf)), "failed_files": len(failed),
+                    "http": sorted({int(x["status"]) for x in failed if isinstance(x.get("status"), int)}),
+                    "item_errors": sorted(kinds.values(), key=lambda v: -v["items"]),
+                    "partly_loaded": sum(1 for x in aborted if int(x.get("bulk") or 0) > 0),
+                    "never_sent": sum(1 for x in aborted if not int(x.get("bulk") or 0)),
+                    "acked": ent.get("acked"), "ended": _iso_s(w.get("t1")),
+                    "docs": sum(int(x.get("docs") or 0) for x in pf if not x.get("error") and not x.get("aborted"))})
+    reqs = [r for t in ((le or {}).get("targets") or {}).values() for r in (t or {}).get("requests") or []]
+    grp = [g for t in ((le or {}).get("targets") or {}).values() for g in (t or {}).get("groups") or []
+           if g.get("kind") == "item"]
+    starts = sorted(str(r.get("started_utc")) for r in reqs if r.get("started_utc"))
+    lasts = sorted(str(g.get("last")) for g in grp if g.get("last"))
+    return {"clients": out, "first_request": starts[0][:19] + "Z" if starts else None,
+            "last_item_error": lasts[-1][:19] + "Z" if lasts else None,
+            "items": {g.get("type"): int(g.get("count") or 0) for g in grp}}
+
+
+def load_text(u: str, at: str | None, ls: dict) -> str:
+    """D-216: one sentence of a stopped load, in plain words: HTTP 200 bulks with items at status 5xx inside."""
+    parts = []
+    for c in ls["clients"]:
+        tg = "/".join(c["targets"]) or "?"
+        if c["failed_files"]:
+            it = c["item_errors"]
+            if ls.get("items") and len(ls["clients"]) and sum(1 for z in ls["clients"] if z["failed_files"]) == 1:
+                st = sorted({k["status"] for k in it}) or [500]   # the item counts of load-errors.json, by type
+                it = [{"status": st[0], "type": t, "items": v} for t, v in sorted(ls["items"].items(), key=lambda kv: kv[1])]
+            n = sum(k["items"] for k in it)
+            parts.append("between %s and %s, bulk requests of client %s (%s) answered HTTP %s with %s items inside them "
+                         "at status %s (%s) in %d of its %d %s files; the client then stopped its other %d files: %d "
+                         "partly loaded and %d never sent%s" % (
+                             ls.get("first_request") or "?", ls.get("last_item_error") or "?", c["client"], tg,
+                             "/".join(str(h) for h in c["http"]) or "?", "{:,}".format(n),
+                             "/".join(sorted({str(k["status"]) for k in it})),
+                             ", ".join("{:,} {}".format(k["items"], k["type"]) for k in it), c["failed_files"],
+                             c["files"], tg, c["partly_loaded"] + c["never_sent"], c["partly_loaded"],
+                             c["never_sent"],
+                             ", with {:,} {} rows acknowledged across {} files".format(
+                                 c["acked"]["rows"], tg, c["acked"]["files"]) if c.get("acked") else ""))
+        else:
+            parts.append("client %s's loader (%s, %d files) finished at %s" % (c["client"], tg, c["files"],
+                                                                               c["ended"] or "?"))
+    return "%s: the load stopped: %s; the unit ended failed at %s" % (u, "; ".join(parts), at or "?")
 
 
 def _bulks(err: str) -> list:
@@ -301,15 +412,20 @@ def attempt_cause(rec: dict) -> dict:
              "error": err.split("; ")[0] if err else None, "bulks": [{"status": s, "type": t, "bulks": b}
                                                                     for s, t, b in _bulks(err)],
              "load_errors": le.get("mc_line"), "gates_failed": gates}
+        ls = load_summary(rec.get(u + "/load") or {}, le)
+        if ls:
+            x["load"] = ls
         units.append(x)
         txt = "%s %s at %s" % (u, x["status"] or "ended", x["at"] or "?")
-        if x["error"]:
+        if ls:                  # D-216: the clients' own records, in place of the loader's error text
+            txt = load_text(u, x["at"], ls)
+        elif x["error"]:
             txt += ": " + x["error"]
-        if x["bulks"]:
+        if x["bulks"] and not ls:
             txt += "; OpenSearch answered %s" % ", ".join("HTTP %s %s (the error names bulk%s %s)" % (
                 b["status"], b["type"], "s" if len(b["bulks"]) > 1 else "", ", ".join(str(n) for n in b["bulks"][:8])
                 + (", ..." if len(b["bulks"]) > 8 else "")) for b in x["bulks"])
-        if x["load_errors"]:
+        if x["load_errors"] and not ls:
             txt += "; " + str(x["load_errors"])
         if gates:
             txt += "; then %s failed (%s)" % (", ".join(g["gate"] for g in gates), "; ".join(
