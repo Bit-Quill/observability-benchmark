@@ -78,8 +78,8 @@ def test_pairs_each_against_the_reference_and_the_one_before():
 def test_the_takeaway_is_built_from_the_numbers(model, real):
     s = model["tiers"][0]
     pp = {(p["x"], p["y"]): p["os"] for p in s["pairs"]}
-    assert s["takeaway"].startswith("On tier S, OS 3.9, no dedicated managers is %.1f\u00d7 faster than OS 3.7; "
-                                    % (1 / pp[(1, 0)]))
+    assert s["takeaway"].startswith("On tier S, OS 3.9, no dedicated managers is %.1f\u00d7 faster than OS 3.7 (no "
+                                    "interval: a report built before D-199); " % (1 / pp[(1, 0)]))   # D-199
     assert "timed executions failed on OS 3.9, dedicated managers (HTTP 503, timeouts)" in s["takeaway"]
     m = real["tiers"][1]["takeaway"]
     assert m.startswith("On tier M, OS 3.9, no dedicated managers is 2.4\u00d7 faster than OS 3.7; ")

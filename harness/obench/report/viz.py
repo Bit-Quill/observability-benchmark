@@ -473,7 +473,7 @@ def cost(cost_js: dict) -> str:
     out = []
     if a:
         out.append(C.wrap(a, "Cost per round, list-price estimate: hours x $/h of both systems and the clients (an "
-                             "external OpenSearch domain left out: not ours, D-200).")))
+                             "external OpenSearch domain left out: not ours, D-200)."))
     if b:
         out.append(C.wrap(b, "Price-performance: TC-CON-04 knee (req/s) x 3,600 / system $/h.", _sys_legend()))
     return '<div class="charts">%s</div>' % "".join(out) if out else ""
