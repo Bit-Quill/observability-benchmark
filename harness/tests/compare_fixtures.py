@@ -235,17 +235,16 @@ def trim(doc: dict) -> dict:
 
 
 def scrub(doc: dict, k: int) -> dict:
-    """The repository's rules for test data: the documented placeholder account id, no real endpoint, domain, stack or
-    host name (AGENTS.md). Every number stays as measured."""
+    """The repository's rules for test data: the documented placeholder account id, no real endpoint, domain or stack
+    name (AGENTS.md); trim() keeps no host, address or instance id. Every number stays as measured."""
     txt = json.dumps(doc, sort_keys=True)
     for i in ((doc.get("systems") or {}).get("os_identity") or {}).values():
         for host in re.findall(r"https://([^\"/]+)", i.get("endpoint") or ""):
-            txt = txt.replace(host, HOST[len("https://"):] + "%s.es.amazonaws.com" % i.get("region"))
+            txt = txt.replace(host, HOST[len("https://"):] + str(i.get("region")) + ".es.amazonaws.com")
         if i.get("domain_name"):
             txt = re.sub(r"\b%s\b" % re.escape(i["domain_name"]), "bench-dom-%d" % k, txt)
     txt = re.sub(r"(?<![0-9.])[0-9]{12}(?![0-9])", "123456789012", txt)
     txt = re.sub(r"\bp0[a-z]{2}[0-9][a-z0-9]*", "stk%d" % k, txt)
-    txt = re.sub(r"\bi-[0-9a-f]{8,17}\b", "i-0123456789abcdef0", txt)
     return json.loads(txt)
 
 
