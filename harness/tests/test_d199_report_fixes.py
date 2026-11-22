@@ -16,6 +16,7 @@ from obench.qualify import compat
 from obench.report import campaign, campaign_tests, compare as C, osident
 
 ACCT = "123456789012"
+IID = "i-%s" % "0123456789abcdef0"          # a placeholder instance id
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FX = os.path.join(ROOT, "mission-control", "src", "fixtures", "compare")
 
@@ -152,11 +153,11 @@ def test_account_placeholders_are_filled_from_the_stack_env(tmp_path):
     run = tmp_path / "runs" / "stk1" / "conductor" / "stk1-c-m"
     run.mkdir(parents=True)
     env = {"account": ACCT, "region": "eu-west-1", "os": {"external": True},
-           "clients": [{"instance_id": "i-0123456789abcdef0"}],
+           "clients": [{"instance_id": IID}],
            "role_arn": "arn:aws:iam::%s:role/obench-stk1-host" % ACCT}
     (tmp_path / "runs" / "stk1" / "env.json").write_text(json.dumps(env))
     known = campaign.account_fills([str(run)])
-    txt = json.dumps({"a": "arn:aws:ec2:eu-west-1:<account>:instance/i-0123456789abcdef0",
+    txt = json.dumps({"a": "arn:aws:ec2:eu-west-1:<account>:instance/" + IID,
                       "b": "arn:aws:iam::<account>:role/obench-stk1-host"})
     out = campaign.fill_accounts(txt, known)
     assert "<account>" not in out and out.count(ACCT) == 2
