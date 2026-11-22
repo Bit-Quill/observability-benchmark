@@ -598,6 +598,8 @@ def sec_ingest(us, rounds, data, mf=None):
         udir = {u["round"]: u.get("dir") for u in us if u["system"] == s}
         for r in sorted(d):
             sj = (_rj(os.path.join(udir[r], "settle.json"), {}) or {}) if udir.get(r) else {}
+            um = (_rj(os.path.join(udir[r], "manifest.json"), {}) or {}) if udir.get(r) else {}
+            w_end = um.get("wall_end_ns") / 1e9 if _num(um.get("wall_end_ns")) else None
             for t, v in sorted((d[r].get("targets") or {}).items()):
                 if v.get("item_failures") or v.get("item_retries"):           # D-169: OS-OPT bulk item failures
                     itf.append([NAME[s], r, escape(t), escape(", ".join("%s: %d" % kv for kv in
@@ -608,6 +610,18 @@ def sec_ingest(us, rounds, data, mf=None):
                         k: v.get(k) for k in ("item_failures", "item_retries", "items_failed",
                                               "item_failure_reason")}
                 tq, ts = _timing(v, "time_to_queryable_s", "note"), _timing(v, "time_to_settled_s", "settled_note")
+                # D-226: what each time is: the settle watch starts at the load unit's end, so a target settled at its
+                # first two polls has as its time the gap from its last write to the watch's start; the queryable
+                # poll that found the full count at once gives only an upper bound
+                began = round(w_end - v["last_ack_wall"], 3) if w_end and _num(v.get("last_ack_wall")) else None
+                pol = _num(sj.get("poll_s")) or 5.0
+                st_v = _num(v.get("time_to_settled_s"))
+                measured = None if began is None or st_v is None else bool(st_v > began + pol / 2)
+                if measured is False:
+                    ts = "settled before the watch began (watch began %s s after the last write)" % _f(began, 0)
+                if v.get("queryable_polls") == 1 and _num(v.get("time_to_queryable_s")) is not None:
+                    tq = "queryable by the first poll, %s s after the last write (upper bound)" % _f(
+                        v["time_to_queryable_s"])
                 if ts.startswith("not settled after") and _num(sj.get("max_s")):   # D-221: where N comes from
                     ts += " (counted from its last acknowledged write; the settle watch stopped at its %s s limit)" % (
                         _f(sj["max_s"], 0))
@@ -619,6 +633,10 @@ def sec_ingest(us, rounds, data, mf=None):
                     # "not settled after N s" counts from the target's last acknowledged write, not the watch start
                     if str(tim[str(r)][t]["note"] or "").startswith("not settled") and _num(sj.get("max_s")):
                         tim[str(r)][t].update(watch_max_s=sj["max_s"], watch_poll_s=sj.get("poll_s"))
+                    if began is not None:                # D-226
+                        tim[str(r)][t].update(watch_began_s=began, settled_measured=measured)
+                    if v.get("queryable_polls") is not None:
+                        tim[str(r)][t]["queryable_polls"] = v.get("queryable_polls")
                 tfl = next((x.get("flag") for k, x in ((les.get((s, r)) or {}).get("targets") or {}).items()
                             if loaderrors._short(k) == t and x.get("flag")), None)
                 tr.append([NAME[s], r, escape(t), _f(v.get("rows"), 0), _f(v.get("rows_per_s"), 0) + (
@@ -629,9 +647,11 @@ def sec_ingest(us, rounds, data, mf=None):
     data["TC-ING-01"] = js
     return (viz.ingest(js) + table(["system"] + _round_cols(rounds) + ["mean rows/s", "spread"], rows) + "<h4>Per target</h4>"
             + '<p class="note">Time to queryable: from the last acknowledged write until the row count equals the '
-              'manifest (OS-OPT before the forced refresh). Time to settled: until no merge runs on the target and its '
-              'segment (OS-OPT) or part (CH) count is stable over two polls, read while the next unit waits for '
-              'background merges.</p>'
+              'manifest (OS-OPT before the forced refresh), polled every second once the unit\'s whole load has ended, '
+              'so a target that already had its full count at the first poll shows an upper bound (D-226). Time to '
+              'settled: until no merge runs on the target and its segment (OS-OPT) or part (CH) count is stable over '
+              'two polls 5 s apart; the watch starts when the load unit ends, so a target already settled then shows '
+              '"settled before the watch began" with how long after its last write the watch began.</p>'
             + table(["system", "round", "target", "rows", "rows/s", "MB/s", "time to queryable s", "time to settled s",
                      "errors", "429"], tr)
             + (("<h4>Bulk item failures</h4>" + '<p class="note">Failed bulk items by status and error type (every '

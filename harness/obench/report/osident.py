@@ -162,29 +162,35 @@ def identity(run_path, env: dict, vers: dict | None = None) -> dict:
 
 
 def health_text(h: dict) -> str:
-    """D-219: "6 nodes, 3 of them data (3 not data: dedicated cluster managers), in all 50 health reads (G-04)"."""
+    """D-219, D-227: "6 nodes, 3 data, 3 not data, in all 20 health reads of 10 units (G-04), all agree"; the reads
+    give node and data-node counts only, not what a non-data node is."""
     n, d = h.get("nodes") or [], h.get("data_nodes") or []
     if len(n) == 1 and len(d) == 1:
-        rest = n[0] - d[0]
-        return "%d nodes, %d of them data%s, in all %d health reads (G-04)" % (
-            n[0], d[0], (" (%d not data: dedicated cluster managers)" % rest) if rest > 0 else ", none other",
-            h.get("reads") or 0)
+        return "%s, in all %d health reads of %d units (G-04), all agree" % (
+            ("%d nodes, all data" % n[0]) if n[0] == d[0] else "%d nodes, %d data, %d not data" % (n[0], d[0], n[0] - d[0]),
+            h.get("reads") or 0, h.get("units") or 0)
     return "nodes %s, data nodes %s over %d health reads (G-04): they changed during the run" % (
         "/".join(str(x) for x in n), "/".join(str(x) for x in d), h.get("reads") or 0)
 
 
 def health_nodes(run_path) -> dict | None:
-    """D-219: what the run's own OpenSearch cluster health reads (G-04 health-before/after.json of every OS unit)
-    say about the nodes: {reads, nodes, data_nodes} (the distinct values seen), or None without a read."""
-    seen = []
-    for p in sorted(glob.glob(os.path.join(str(run_path or ""), "r*-*-os", "a*", "health-*.json"))):
+    """D-219, D-227: what the run's own OpenSearch cluster health reads say about the nodes (G-04
+    health-before/after.json of every OpenSearch unit, health-before/after-os.json of the units of both systems, the
+    answer checks among them): {reads, units, nodes, data_nodes} (the distinct values seen), or None without one."""
+    seen, units = [], set()
+    rp = str(run_path or "")
+    paths = sorted(glob.glob(os.path.join(rp, "r*-*-os", "a*", "health-*.json")) +
+                   glob.glob(os.path.join(rp, "r*-*-both", "a*", "health-*-os.json")))
+    for p in paths:
         d = _rj(p)
         h = d.get("health") if isinstance(d, dict) else None
         if isinstance(h, dict) and isinstance(h.get("number_of_nodes"), int) and isinstance(h.get("number_of_data_nodes"), int):
             seen.append((h["number_of_nodes"], h["number_of_data_nodes"]))
+            units.add(os.path.relpath(p, rp).split(os.sep)[0])
     if not seen:
         return None
-    return {"reads": len(seen), "nodes": sorted({a for a, _ in seen}), "data_nodes": sorted({b for _, b in seen})}
+    return {"reads": len(seen), "units": len(units), "nodes": sorted({a for a, _ in seen}),
+            "data_nodes": sorted({b for _, b in seen})}
 
 
 def nodes_read(rec) -> dict | None:
