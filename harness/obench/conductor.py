@@ -307,14 +307,16 @@ class Conductor:
         # the target) is the test's result, recorded and reported like a D-77 failure, not an infrastructure fault
         knee_fail = bool(status == "invalid" and rs == "fail" and not blocking and isinstance(result, dict)
                          and knee_search_failed(result))
+        stop = load_stop_of(ad) if step.test.type == "ingest" and status in ("failed", "invalid") else None
         self.run.finish_attempt(unit, status, gates_failed=blocking, error=err, result_status=rs,
                                 **({"saturation_failed": True} if sat_fail else {}),
-                                **({"knee_failed": True} if knee_fail else {}))
+                                **({"knee_failed": True} if knee_fail else {}),
+                                **({"load_stop": stop} if stop else {}))
         with self.lock:
             self.running.pop(unit, None)
         self.run.event("unit_end", unit=unit, status=status, gates_failed=blocking)
         return {"unit": unit, "status": status, "gates_failed": blocking, "result_status": rs, "error": err,
-                "saturation_failed": bool(sat_fail), "knee_failed": knee_fail}
+                "saturation_failed": bool(sat_fail), "knee_failed": knee_fail, **({"load_stop": stop} if stop else {})}
 
     def execute_here(self, step, system: str, unit: str, ad: str) -> dict:
         """Executor part of a unit, run on this host for a conductor on another host (obench.remote)."""
@@ -345,6 +347,15 @@ class Conductor:
         if step.joint:
             return [self.run_unit(step, "both", step.units()[0])]
         pairs = [(s, u) for s, u in zip(step.systems, step.units()) if only is None or u in only]
+        stopped = []            # D-195: the first unit of an ingest step whose load stopped unresolved
+
+        def one(s, u):
+            if stopped:
+                return self.not_run(step, u, stopped[0])
+            r = self.run_unit(step, s, u)
+            if r.get("load_stop") and not stopped:
+                stopped.append(r)
+            return r
         if self.plan.doc.get("parallel_systems") and len(pairs) > 1 and not step.test.params.get("exclusive"):
             out = [None] * len(pairs)
             lanes = {}
@@ -353,14 +364,22 @@ class Conductor:
 
             def go(lane):
                 for k, s, u in lane:
-                    out[k] = self.run_unit(step, s, u)
+                    out[k] = one(s, u)
             ths = [threading.Thread(target=go, args=(lane,)) for lane in lanes.values()]
             for t in ths:
                 t.start()
             for t in ths:
                 t.join()
             return out
-        return [self.run_unit(step, s, u) for s, u in pairs]
+        return [one(s, u) for s, u in pairs]
+
+    def not_run(self, step, unit: str, by: dict) -> dict:
+        """D-195: a unit of an ingest step that is not run because an earlier unit's load stopped on an outcome no
+        client could resolve (the run halts after the step): no attempt, not counted as failed."""
+        why = "not run: the load of %s stopped (%s)" % (by["unit"], by["load_stop"]["text"])
+        self.run.event("unit_not_run", unit=unit, step=step.key, reason=why[:600])
+        return {"unit": unit, "status": "not_run", "gates_failed": [], "result_status": None, "error": None,
+                "saturation_failed": False, "knee_failed": False, "reason": why[:600]}
 
     # ---------------------------------------------------------------- archive
     def archive(self, st, key):
@@ -472,7 +491,8 @@ class Conductor:
             self.run.save_state(st)
             halt = self._halt_reason(step, res, st)
             if halt:
-                st.update(state=halt[0], halted={"reason": halt[1], "step": rec["key"], "at": now_iso()})
+                st.update(state=halt[0], halted={"reason": halt[1], "step": rec["key"], "at": now_iso(),
+                                                 **(halt[2] if len(halt) > 2 else {})})
                 self.run.save_state(st)
                 self.run.event("halt", state=halt[0], reason=halt[1])
                 return st
@@ -504,6 +524,11 @@ class Conductor:
             return "qual_failed", "%s did not pass" % step.test.id
         if step.test.type == "compat" and any(r.get("result_status") == "blocked" for r in res):
             return "compat_blocked", "a blocking compat gate failed (G-01 or G-11)"
+        stop = next((r for r in res if r.get("load_stop")), None) if step.test.type == "ingest" else None
+        if stop:                # D-195: the load stopped unresolved; the step's other units were not run
+            return "blocked_answers", stop["load_stop"]["text"], {
+                "load_stop": dict(stop["load_stop"], unit=stop["unit"]),
+                "not_run": [r["unit"] for r in res if r.get("status") == "not_run"]}
         if step.test.type == "ingest" and ("G-03" in failed_gates or any(r.get("result_status") == "fail" for r in res)):
             return "blocked_answers", "row identity (G-03) failed after the load"
         if step.test.type == "ingest" and "G-22" in failed_gates:
@@ -513,6 +538,13 @@ class Conductor:
         if st["failed_units"] >= self.plan.halt_failed_units:
             return "halted", "%d failed units" % st["failed_units"]
         return None
+
+
+def load_stop_of(ad: str) -> dict | None:
+    """D-195: the load stop an ingest unit's attempt recorded (load-errors.json, written by drivers.ingest), or
+    None."""
+    ls = (read_json(os.path.join(ad, "load-errors.json"), {}) or {}).get("load_stop")
+    return ls if isinstance(ls, dict) and ls.get("text") else None
 
 
 def knee_search_failed(result: dict) -> bool:

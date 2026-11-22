@@ -34,6 +34,9 @@ LIVE_COPY_S = 20.0
 # D-172: the largest file of tiers XS and S. A whole-file insert of a 10M-row tier M file (600-700 MB) needs more server
 # memory than a node has at the frozen 12 inserts in flight; a slice is the size of the inserts XS and S load cleanly.
 SLICE_ROWS = 1_000_000
+# D-195: the stop file a client's loaders poll before each request; the coordinator writes it for the other clients
+ABORT = "ABORT"
+STOP_POLL_S = 2.0
 
 
 # ---------------------------------------------------------------------------------------------- planning
@@ -86,6 +89,25 @@ def cpu_sampler(path: str, stop: threading.Event, every_s: float = 5.0) -> threa
 
 
 # ---------------------------------------------------------------------------------------------- worker
+class _FileAbort:
+    """A ClickHouse client's stop flag: set by its own failed insert (which writes the client's ABORT file) or by the
+    coordinator's ABORT file when another client of the load stopped (D-195)."""
+
+    def __init__(self, path: str):
+        self.path, self.ev = path, threading.Event()
+
+    def set(self):
+        self.ev.set()
+        try:
+            if not os.path.exists(self.path):
+                Path(self.path).write_text("ch insert")
+        except OSError:
+            pass
+
+    def is_set(self) -> bool:
+        return self.ev.is_set() or os.path.exists(self.path)
+
+
 def load_prebuilt_manifest(env, pb: dict) -> dict:
     """{(target, source parquet path relative to the dataset root): manifest entry} of a pre-built bulk set."""
     import boto3
@@ -195,7 +217,7 @@ def _ch_worker(env, jobs, conc, out, deadline, host_offset, system="ch"):
     h.size_pool(max(1, conc))               # one pooled connection per insert thread and node
     db = database(env, system)
     lock = threading.Lock()
-    abort = threading.Event()
+    abort = _FileAbort(os.path.join(out, ABORT))     # D-195: also set by the coordinator when another client stopped
     ins = insert_settings(env)
 
     def one(k_job):
@@ -470,6 +492,7 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
     if any(h for _, h, _, _ in procs):
         th.start()
     rcs, outs = {}, []
+    stopped = watch_stops(env, procs, user)
     for cname, host, p, cdir in procs:
         rcs[cname or "local"] = p.wait()
     stop_copy.set()
@@ -482,11 +505,51 @@ def run(env: dict, system: str, per_target_files: dict, conc: int, out_dir: str,
         outs.append(json.loads(wj.read_text()) if wj.exists()
                     else {"error": "worker on %s wrote no result (rc=%s)" % (cname, rcs[cname or "local"])})
     return {"system": system, "conc": conc, "clients": [n or "local" for n in names_], "rc": rcs, "workers": outs,
-            "out_dir": out_dir}
+            "out_dir": out_dir, **({"stopped_by": stopped} if stopped else {})}
+
+
+
+def watch_stops(env: dict, procs: list, user: str, poll_s: float = STOP_POLL_S) -> dict | None:
+    """D-195: wait for every client's loader; when one of them stops on an outcome it could not resolve (its loaders
+    wrote <client dir>/ABORT; a remote client's file arrives here with the live copy), write ABORT into every other
+    client's directory, here or over SSH, so their loaders stop before their next request, as a client's own loaders
+    do (os_bulk, _ch_worker). Requests already in flight finish and are recorded. -> {client, file, at, told} of the
+    first stop, or None when no client stopped."""
+    first = None
+    while any(p.poll() is None for _, _, p, _ in procs):
+        if first is None:
+            for cname, host, p, cdir in procs:
+                ab = os.path.join(cdir, ABORT)
+                if os.path.exists(ab):
+                    try:
+                        what = Path(ab).read_text()[:200]
+                    except OSError:
+                        what = ""
+                    first = {"client": cname or "local", "file": what.split(": ", 1)[-1], "at": round(time.time(), 3),
+                             "told": []}
+                    break
+            if first is not None:
+                note = "client %s: %s" % (first["client"], first["file"])
+                for cname, host, p, cdir in procs:
+                    if (cname or "local") == first["client"] or p.poll() is not None:
+                        continue
+                    try:
+                        if host:
+                            import shlex
+                            subprocess.run([*_remote_cmd(env), "%s@%s" % (user, host), "printf %%s %s > %s" % (
+                                shlex.quote(note), shlex.quote(os.path.join(cdir, ABORT)))], timeout=60,
+                                capture_output=True)
+                        else:
+                            Path(cdir, ABORT).write_text(note)
+                        first["told"].append(cname or "local")
+                    except Exception:  # noqa: BLE001  that client then runs to its end, as before D-195
+                        pass
+        time.sleep(poll_s)
+    return first
 
 
 # ---------------------------------------------------------------------------------------------- summary
-RECORD_FILES = ("bulks-*.jsonl", "inserts*.jsonl", "cpu.jsonl", "worker.json", "worker.log")
+RECORD_FILES = ("bulks-*.jsonl", "inserts*.jsonl", "cpu.jsonl", "worker.json", "worker.log", ABORT)
 
 
 def clear_records(cdir: str) -> list:

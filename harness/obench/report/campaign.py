@@ -533,7 +533,9 @@ def _stack_rows(runs, common=None):
     for i, r in enumerate(runs):
         ov = r["overall"] or {}
         cv = ((common or [])[i] if common and i < len(common) else {}).get("overall") if common else None
-        rows.append([escape(str(r["stack"])), escape(r["run_id"]), ",".join(str(x) for x in r["rounds"]),
+        note = (r["record"] or {}).get("attempt_note")       # D-196: an attempt after an automatic restart
+        rows.append([escape(str(r["stack"])), escape(r["run_id"] + (" (%s)" % note if note else "")),
+                     ",".join(str(x) for x in r["rounds"]),
                      _ci(cv) + (" (%s)" % cv["n"] if cv and cv.get("n") else ""),
                      "%s [%s, %s] (%s)" % (_f(ov.get("geomean")), _f(ov.get("lo")), _f(ov.get("hi")), ov.get("n", "-")),
                      _n0((r["ingest"].get("os") or {}).get("rows_per_s")),

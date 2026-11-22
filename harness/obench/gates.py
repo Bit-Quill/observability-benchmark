@@ -111,6 +111,9 @@ def g03(ad, man, run):
         return None
     doc, ev = _ev(ad, "load-check.json")
     if doc is None:
+        stop = (read_json(os.path.join(ad, "load-errors.json"), {}) or {}).get("load_stop")
+        if isinstance(stop, dict) and stop.get("text"):      # D-195: the load stopped before its row check
+            return g("G-03", "fail", str(stop["text"])[:600], "load-errors.json")
         return g("G-03", "fail", "load-check.json missing")
     if not doc.get("targets"):                                   # D-149: a check of nothing is no evidence
         return g("G-03", "fail", "load-check.json checks no target", ev)

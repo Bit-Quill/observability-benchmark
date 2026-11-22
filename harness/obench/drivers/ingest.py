@@ -305,6 +305,14 @@ def load_failure_text(bad: list, limit: int = 4000) -> str:
     return msg + " | records: " + json.dumps(bad, default=str)[:max(0, limit - len(msg))]
 
 
+class LoadStopped(RuntimeError):
+    """D-195: a concurrent load stopped on an outcome no client could resolve (obench.loaderrors.load_stop)."""
+
+    def __init__(self, stop: dict, msg: str):
+        super().__init__(msg)
+        self.stop = stop
+
+
 def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: str, ls: dict) -> dict:
     """All targets at once from every client at the frozen loader setting (env `loader`: os_procs / ch_procs =
     requests in flight in total, bulk_mb); per target: rows, seconds from the load start to its last request,
@@ -331,6 +339,11 @@ def _load_concurrent(env: dict, system: str, ds: dict, targets: list, out_dir: s
     bad = [w for w in res["workers"] if w.get("error") or w.get("failed")] + \
         [c for c, rc in res["rc"].items() if rc != 0]
     if bad:
+        from ..loaderrors import load_stop
+        ls_ = load_stop(os.path.dirname(out_dir.rstrip("/")), system, load_dir=out_dir)
+        if ls_:                 # D-195: an outcome no client could resolve stopped the load; its line comes first
+            raise LoadStopped(ls_, "%s | concurrent load: a client loader failed: %s" % (
+                ls_["text"], load_failure_text(bad)))
         raise RuntimeError("concurrent load: a client loader failed: %s" % load_failure_text(bad))
     recs = multi._records(out_dir, system)
     from ..env import names
@@ -583,6 +596,10 @@ def write_load_errors(ad: str) -> dict:
         s = loaderrors.for_unit(ad)
         doc = {"targets": {k: dict(v, requests=(v.get("requests") or [])[:20]) for k, v in s.items()},
                "mc_line": loaderrors.mc_line(s), "with_retries": {k: v["flag"] for k, v in s.items() if v.get("flag")}}
+        unres = any(e.get("unresolved") for v in s.values() for e in v.get("groups") or [])
+        stop = loaderrors.load_stop(ad) if unres else None
+        if stop:                    # D-195: the load stopped on an outcome no client could resolve
+            doc["load_stop"] = stop
         write_json(os.path.join(ad, LOAD_ERRORS), doc)
         return doc
     except Exception as e:  # noqa: BLE001  the record is for people; the gates read the load itself
