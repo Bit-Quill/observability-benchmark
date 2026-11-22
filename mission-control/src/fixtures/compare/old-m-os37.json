@@ -216,6 +216,7 @@
       "iops": 9000,
       "throughput": 1000
      },
+     "engine_mode": "OPTIMIZED",
      "instance_type": "or2.4xlarge.search",
      "masters": {
       "count": 3,

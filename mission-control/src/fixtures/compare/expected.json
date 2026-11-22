@@ -480,7 +480,26 @@
     ],
     "n": 4
    },
-   "index_settings_diff": [],
+   "index_settings_diff": [
+    {
+     "index": "logs",
+     "key": "parquet.sparse_leaf",
+     "values": [
+      null,
+      "auto",
+      "auto"
+     ]
+    },
+    {
+     "index": "spans",
+     "key": "parquet.sparse_leaf",
+     "values": [
+      null,
+      "auto",
+      "auto"
+     ]
+    }
+   ],
    "pairs": [
     {
      "ch": 0.9529320346993339,
@@ -2311,11 +2330,11 @@
      "failures": [],
      "first_run": {
       "common": {
-       "geomean": 20.497763276817995,
+       "geomean": 20.497763276817988,
        "n": 4
       },
       "own": {
-       "geomean": 21.377394002281143,
+       "geomean": 21.377394002281136,
        "n": 6
       }
      },
@@ -2526,26 +2545,26 @@
      "name": "flv-s-os37",
      "own": {
       "ch_ms": 11.610475396192532,
-      "geomean": 16.796523858935174,
-      "hi": 17.105985901339675,
-      "lo": 16.492660251852758,
+      "geomean": 16.79652385893518,
+      "hi": 17.105985901339682,
+      "lo": 16.492660251852765,
       "n": 6,
       "os_ms": 195.0156270057277,
       "per_round": [
-       16.237812503558725,
+       16.23781250355871,
        17.374459378807824
       ],
       "per_round_ci": [
        [
-        15.750678128451963,
-        16.724946878665488
+        15.75067812845195,
+        16.724946878665474
        ],
        [
         16.85322559744359,
         17.89569316017206
        ]
       ],
-      "published": 16.79652385893518
+      "published": 16.796523858935174
      },
      "plans": [
       "p0-S 1a1a1a1a1a1a"
@@ -2571,11 +2590,20 @@
       },
       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
       "endpoint_kind": "the service's production endpoint (*.us-west-2.es.amazonaws.com)",
-      "engine_mode": null,
-      "engine_mode_source": "not recorded",
+      "engine_mode": "OPTIMIZED",
+      "engine_mode_source": "the stack's deploy config (env.json os.engine_mode)",
       "hw_source": "the stack's deploy config (env.json)",
-      "index_settings": {},
-      "index_settings_source": null
+      "index_settings": {
+       "logs": {
+        "codec": "best_compression",
+        "number_of_shards": "6"
+       },
+       "spans": {
+        "codec": "best_compression",
+        "number_of_shards": "6"
+       }
+      },
+      "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-01-01T01:00:00Z)"
      },
      "shape": "circle",
      "short": "3.7",
@@ -2706,7 +2734,7 @@
        "n": 4
       },
       "own": {
-       "geomean": 10.562656479970995,
+       "geomean": 10.562656479971,
        "n": 5
       }
      },
@@ -2755,7 +2783,7 @@
        "data_source": "declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom",
-       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
        "external": true,
        "health": null,
        "managers_source": "declared by the domain owner, not verified",
@@ -2878,13 +2906,24 @@
        "source": "the run's dataset-summary.json and versions.lock.json",
        "tier": "S"
       },
-      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
-      "endpoint_kind": "the service's production endpoint (*.eu-west-1.es.amazonaws.com)",
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
+      "endpoint_kind": "a staging environment of the service (*.eu-west-1.es-staging.amazonaws.com), not its public production endpoint",
       "engine_mode": null,
-      "engine_mode_source": "not recorded",
+      "engine_mode_source": "not recorded: the domain is in another account, whose describe-domain we cannot read",
       "hw_source": "the stack's deploy config (env.json)",
-      "index_settings": {},
-      "index_settings_source": null
+      "index_settings": {
+       "logs": {
+        "codec": "best_compression",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto"
+       },
+       "spans": {
+        "codec": "best_compression",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto"
+       }
+      },
+      "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-01-01T01:00:00Z)"
      },
      "shape": "tri",
      "short": "3.9 no mgr",
@@ -3053,11 +3092,11 @@
      ],
      "first_run": {
       "common": {
-       "geomean": 8.807167023960048,
+       "geomean": 8.807167023960044,
        "n": 4
       },
       "own": {
-       "geomean": 9.037171361582207,
+       "geomean": 9.037171361582203,
        "n": 5
       }
      },
@@ -3106,7 +3145,7 @@
        "data_source": "declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom",
-       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
        "external": true,
        "health": null,
        "managers_source": "declared by the domain owner, not verified",
@@ -3190,7 +3229,7 @@
      "missing": [],
      "name": "flv-s-os39-mgr",
      "own": {
-      "ch_ms": 11.423152537024745,
+      "ch_ms": 11.42315253702474,
       "geomean": 7.100634641243165,
       "hi": 7.293122282071763,
       "lo": 6.913227333698275,
@@ -3250,13 +3289,24 @@
        "source": "the run's dataset-summary.json and versions.lock.json",
        "tier": "S"
       },
-      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
-      "endpoint_kind": "the service's production endpoint (*.eu-west-1.es.amazonaws.com)",
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
+      "endpoint_kind": "a staging environment of the service (*.eu-west-1.es-staging.amazonaws.com), not its public production endpoint",
       "engine_mode": null,
-      "engine_mode_source": "not recorded",
+      "engine_mode_source": "not recorded: the domain is in another account, whose describe-domain we cannot read",
       "hw_source": "the stack's deploy config (env.json)",
-      "index_settings": {},
-      "index_settings_source": null
+      "index_settings": {
+       "logs": {
+        "codec": "best_compression",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto"
+       },
+       "spans": {
+        "codec": "best_compression",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto"
+       }
+      },
+      "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-01-01T01:00:00Z)"
      },
      "shape": "sq",
      "short": "3.9 mgr",
@@ -3660,12 +3710,61 @@
     ],
     "n": 5
    },
-   "index_settings_diff": [],
+   "index_settings_diff": [
+    {
+     "index": "logs",
+     "key": "codec",
+     "values": [
+      null,
+      "best_compression"
+     ]
+    },
+    {
+     "index": "logs",
+     "key": "number_of_shards",
+     "values": [
+      null,
+      "6"
+     ]
+    },
+    {
+     "index": "logs",
+     "key": "parquet.sparse_leaf",
+     "values": [
+      null,
+      "auto"
+     ]
+    },
+    {
+     "index": "spans",
+     "key": "codec",
+     "values": [
+      null,
+      "best_compression"
+     ]
+    },
+    {
+     "index": "spans",
+     "key": "number_of_shards",
+     "values": [
+      null,
+      "6"
+     ]
+    },
+    {
+     "index": "spans",
+     "key": "parquet.sparse_leaf",
+     "values": [
+      null,
+      "auto"
+     ]
+    }
+   ],
    "pairs": [
     {
      "ch": 0.9900001017526633,
      "n": 5,
-     "normalised": 0.48484843501553593,
+     "normalised": 0.4848484350155357,
      "normalised_hi": null,
      "normalised_lo": null,
      "os": 0.4799999999999997,
@@ -4202,7 +4301,7 @@
      "failures": [],
      "first_run": {
       "common": {
-       "geomean": 25.306022469456362,
+       "geomean": 25.30602246945635,
        "n": 5
       },
       "own": {
@@ -4315,8 +4414,8 @@
       },
       "endpoint": null,
       "endpoint_kind": null,
-      "engine_mode": null,
-      "engine_mode_source": "not recorded",
+      "engine_mode": "OPTIMIZED",
+      "engine_mode_source": "the stack's deploy config (env.json os.engine_mode)",
       "hw_source": "the stack's deploy config (env.json)",
       "index_settings": {},
       "index_settings_source": null
@@ -4375,9 +4474,9 @@
      "colour": 1,
      "common": {
       "ch_ms": 10.780309901440518,
-      "geomean": 9.640388521330205,
-      "hi": 9.893875726579598,
-      "lo": 9.3933958147991,
+      "geomean": 9.640388521330202,
+      "hi": 9.893875726579594,
+      "lo": 9.393395814799096,
       "n": 5,
       "os_ms": 103.92637583022949
      },
@@ -4462,7 +4561,7 @@
        "data_source": "declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom",
-       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
        "external": true,
        "health": null,
        "managers_source": "declared by the domain owner, not verified",
@@ -4547,21 +4646,21 @@
      "name": "flv-m-os39",
      "own": {
       "ch_ms": 10.780309901440518,
-      "geomean": 9.640388521330205,
-      "hi": 9.893875726579598,
-      "lo": 9.3933958147991,
+      "geomean": 9.640388521330202,
+      "hi": 9.893875726579594,
+      "lo": 9.393395814799096,
       "n": 5,
       "os_ms": 103.92637583022949,
       "per_round": [
-       9.640388521330205
+       9.640388521330202
       ],
       "per_round_ci": [
        [
-        9.351176865690299,
-        9.929600176970112
+        9.351176865690295,
+        9.929600176970109
        ]
       ],
-      "published": 9.640388521330205
+      "published": 9.640388521330202
      },
      "plans": [
       "p0-M 2b2b2b2b2b2b"
@@ -4585,13 +4684,24 @@
        "source": "the run's dataset-summary.json and versions.lock.json",
        "tier": "M"
       },
-      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
-      "endpoint_kind": "the service's production endpoint (*.eu-west-1.es.amazonaws.com)",
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
+      "endpoint_kind": "a staging environment of the service (*.eu-west-1.es-staging.amazonaws.com), not its public production endpoint",
       "engine_mode": null,
-      "engine_mode_source": "not recorded",
+      "engine_mode_source": "not recorded: the domain is in another account, whose describe-domain we cannot read",
       "hw_source": "the stack's deploy config (env.json)",
-      "index_settings": {},
-      "index_settings_source": null
+      "index_settings": {
+       "logs": {
+        "codec": "best_compression",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto"
+       },
+       "spans": {
+        "codec": "best_compression",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto"
+       }
+      },
+      "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-01-01T01:00:00Z)"
      },
      "shape": "tri",
      "short": "3.9",

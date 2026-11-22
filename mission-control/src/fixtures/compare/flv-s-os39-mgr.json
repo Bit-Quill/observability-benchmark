@@ -410,7 +410,7 @@
     ],
     "data_nodes": "3 x or2.4xlarge.search",
     "domain_name": "bench-dom",
-    "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+    "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
     "external": true,
     "masters": "3 x m7g.large.search dedicated cluster managers",
     "os_engine_version": "OpenSearch_3.9.0",
@@ -418,6 +418,31 @@
     "region": "eu-west-1",
     "system": "OS 3.9 (external)",
     "topology_source": "declared by the domain owner, not verified"
+   }
+  },
+  "os_live": {
+   "stk1-flv-s-os39-mgr-a": {
+    "captured_at": "2026-01-01T01:00:00Z",
+    "indices": {
+     "obench-logs-r1": {
+      "settings": {
+       "codec": "best_compression",
+       "number_of_shards": "6",
+       "parquet": {
+        "sparse_leaf": "auto"
+       }
+      }
+     },
+     "obench-spans-r1": {
+      "settings": {
+       "codec": "best_compression",
+       "number_of_shards": "6",
+       "parquet": {
+        "sparse_leaf": "auto"
+       }
+      }
+     }
+    }
    }
   },
   "versions": {
