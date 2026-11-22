@@ -481,7 +481,7 @@ function setupOf(doc: Doc): Doc {
     engine_mode_source: o.engine_mode ? "the stack's deploy config (env.json os.engine_mode)" : (ext ? "not recorded: the domain is in another account, whose describe-domain we cannot read" : "not recorded"),
     index_settings: ix,
     index_settings_source: Object.keys(ix).length ? `the live index settings the run read at TC-ING-01 (os-indices.json, ${pyStr(live.captured_at)})` : null,
-    dataset: { tier: t, rows: t ? num((ds[t] || {}).rows) : null, manifest: t ? (ds[t] || {}).manifest_sha256 ?? null : null, source: "the run's dataset-summary.json and versions.lock.json" },
+    dataset: { tier: t, rows: t && isObj((ds[t] || {}).rows) ? { logs: num(ds[t].rows.logs), spans: num(ds[t].rows.spans) } : null, manifest: t ? (ds[t] || {}).manifest_sha256 ?? null : null, source: "the run's dataset-summary.json and versions.lock.json" },
     code_tree: rec.code_hash ? String(rec.code_hash).slice(0, 12) : null,
     code_tree_source: "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
     hw_source: "the stack's deploy config (env.json)",

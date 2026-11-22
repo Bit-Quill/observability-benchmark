@@ -537,7 +537,12 @@ function tailsSpark(P, r) {
   s.push("</svg>");
   return s.join("");
 }
-const whyOf = (P, r) => P.runs.map((run, i) => (r.f[i].why ? `${run.short}: ${r.f[i].why}` : "")).filter(Boolean).join("; ");
+// a reason every campaign shares is named once ("every campaign: ...")
+const whyOf = (P, r) => {
+  const w = P.runs.map((run, i) => r.f[i].why || "");
+  if (P.runs.length > 1 && w.every((x) => x && x === w[0])) return `every campaign: ${w[0]}`;
+  return P.runs.map((run, i) => (w[i] ? `${run.short}: ${w[i]}` : "")).filter(Boolean).join("; ");
+};
 
 // D-210: the number of timed executions beside a median taken from fewer than the plan's maximum
 function nNote(P, n) {
@@ -674,7 +679,7 @@ function contextBlock(t, P) {
       ...(diffKeys(t, ri) ? [["Index settings that differ between the campaigns", diffKeys(t, ri), su.index_settings_source]] : []),
       ["ClickHouse version", (d.ch_versions || []).join(", ") || "n/a", "read from every node (G-01)"],
       ...(j0(d, r) ? [["ClickHouse nodes / clients", `${(r.stack_hw || {}).ch || "n/a"} / ${(r.stack_hw || {}).clients || "n/a"}`, su.hw_source],
-        ["Dataset", `tier ${su.dataset && su.dataset.tier}, ${fint(su.dataset && su.dataset.rows)} rows per system, manifest ${String((su.dataset && su.dataset.manifest) || "n/a").slice(0, 12)}`, su.dataset && su.dataset.source],
+        ["Dataset", `tier ${su.dataset && su.dataset.tier}, ${su.dataset && su.dataset.rows ? `${fint(su.dataset.rows.logs)} log rows + ${fint(su.dataset.rows.spans)} span rows` : "rows n/a"}, manifest ${String((su.dataset && su.dataset.manifest) || "n/a").slice(0, 12)}`, su.dataset && su.dataset.source],
         ["Code tree", su.code_tree || "n/a", su.code_tree_source]] : []),
     ].filter(([, v]) => v !== null && v !== undefined);
     // the source in its own column; on a phone under the value (the column is hidden there)

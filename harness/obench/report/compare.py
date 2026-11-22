@@ -596,7 +596,8 @@ def setup(doc) -> dict:
             "index_settings": ix,
             "index_settings_source": ("the live index settings the run read at TC-ING-01 (os-indices.json, %s)" %
                                       _dict(_dict(sysd.get("os_live")).get(rid)).get("captured_at")) if ix else None,
-            "dataset": {"tier": t, "rows": _num(_dict(ds.get(t)).get("rows")) if t else None,
+            "dataset": {"tier": t, "rows": ({k: _num(_dict(_dict(ds.get(t)).get("rows")).get(k)) for k in ("logs", "spans")}
+                                            if t and isinstance(_dict(ds.get(t)).get("rows"), dict) else None),
                         "manifest": _dict(ds.get(t)).get("manifest_sha256") if t else None,
                         "source": "the run's dataset-summary.json and versions.lock.json"},
             "code_tree": (str(rec.get("code_hash"))[:12] if rec.get("code_hash") else None),
