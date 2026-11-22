@@ -49,13 +49,23 @@ test("the fixtures cover what the comparison must handle", () => {
   assert.equal(m.tiers[0].runs[2].flavour.dedicated_managers, true);
 });
 
-test("the page has no script and no inline style (the dashboard's CSP), and escapes the values", () => {
+const REAL = ["S", "M"].flatMap((t) => ["flv1-os37", "flv1-os39-nomgr", "flv1-os39-mgr"].map((c) => `${c}-${t}`));
+
+test("compare.ts gives compare.py's comparison of the real-data fixtures too (D-197)", () => {
+  const rd = REAL.map((n) => fx(`real/${n}`));
+  same(JSON.parse(JSON.stringify(compare(rd, REAL))), fx("expected-real"), "real");
+});
+
+test("the downloaded page: the model as JSON with no '<', the renderer inline, nothing from outside", () => {
   const evil = JSON.parse(JSON.stringify(docs[0]));
-  evil.runs[0].record.name = "<img src=x onerror=alert(1)>";
-  const page = pageHtml(compare([evil, docs[1]]), ".cmpv{}");
-  assert.ok(!/<script/i.test(page));
-  assert.ok(!/ style=/i.test(page));
-  assert.ok(!page.includes("<img"));
+  evil.runs[0].record.name = "<img src=x onerror=alert(1)></script>";
+  const m = compare([evil, docs[1]]);
+  const page = pageHtml(m, ".cmpd{}", "export function renderCompare(){}", "");
+  const js = /<script type="application\/json" id="cmpd-model">([\s\S]*?)<\/script>/.exec(page)!;
+  assert.ok(!js[1].includes("<"));
+  assert.deepEqual(JSON.parse(js[1]), JSON.parse(JSON.stringify(m)));
+  assert.equal((page.match(/<\/script>/g) || []).length, 2);
+  assert.ok(!page.includes("<img") && !/(src|href)="https?:/.test(page));
 });
 
 test("reasons as the concise view words them", () => {

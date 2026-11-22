@@ -130,10 +130,11 @@ def test_cli_writes_a_self_contained_page_and_the_json(tmp_path):
     paths = [os.path.join(CF.DIR, n + ".json") for n in CF.NAMES[:2]]
     assert cli.main(["report", "--compare", *paths, "--out", str(tmp_path)]) == 0
     html = (tmp_path / "compare.html").read_text()
-    assert "<script" not in html and "<link" not in html and not re.search(r'(src|href)="https?:', html)
-    assert "Tier S: 2 campaigns" in html and "flv-s-os39-nomgr / flv-s-os37" in html
+    assert "<link" not in html and not re.search(r'(src|href)="https?:', html)     # D-197: the view's own script inline
     j = json.loads((tmp_path / "compare.json").read_text())
     assert j["campaigns"] == CF.NAMES[:2]
+    m = re.search(r'<script type="application/json" id="cmpd-model">(.*?)</script>', html, re.S)
+    assert json.loads(m.group(1)) == j
 
 
 def test_a_campaign_report_carries_the_fields_the_comparison_needs(tmp_path):

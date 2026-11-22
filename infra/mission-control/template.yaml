@@ -160,11 +160,16 @@ Resources:
         Variables:
           SECRET_ARN: !Ref Secret
           BASIC_USER: !Ref BasicAuthUser
+          ALLOWED_CIDRS: !Ref AllowedCidrs
       Code:
         ZipFile: |
           # HTTP Basic verifier for API Gateway (REQUEST authorizer). Fails closed: any missing header, malformed
-          # value, wrong user or password, or error reading the secret raises "Unauthorized" (HTTP 401).
-          import base64, hmac, json, os, time
+          # value, wrong user or password, or error reading the secret raises "Unauthorized" (HTTP 401). First it
+          # checks the source address against ALLOWED_CIDRS, the list the resource policy holds (D-198): an address
+          # outside it gets a Deny (HTTP 403) whatever its credentials, so a stage still serving an older or no
+          # policy admits nobody new. Only the address API Gateway saw is read (never X-Forwarded-For); an empty or
+          # malformed list, a wider entry than /24 or no address denies.
+          import base64, hmac, ipaddress, json, os, time
           import boto3
           _sm = boto3.client("secretsmanager")
           _cache = {"v": None, "t": 0.0}
@@ -192,9 +197,27 @@ Resources:
               ok_pw = hmac.compare_digest(pw.encode(), _secret().encode())
               return bool(want_user) and ok_user and ok_pw
 
+          def _listed(src):
+              try:
+                  ip = ipaddress.ip_address(src)
+                  nets = [ipaddress.ip_network(c.strip()) for c in os.environ["ALLOWED_CIDRS"].split(",")]
+              except (KeyError, TypeError, ValueError):
+                  return False
+              return ip.version == 4 and all(n.version == 4 and n.prefixlen >= 24 for n in nets) and \
+                  any(ip in n for n in nets)
+
+          def _policy(effect, event, who):
+              arn = event["methodArn"].split("/")
+              res = "/".join(arn[:2]) + "/*/*"
+              return {"principalId": who, "policyDocument": {"Version": "2012-10-17",
+                      "Statement": [{"Action": "execute-api:Invoke", "Effect": effect, "Resource": res}]}}
+
           def handler(event, context):
               headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
               src = ((event.get("requestContext") or {}).get("identity") or {}).get("sourceIp")
+              if not _listed(src):
+                  print(json.dumps({"auth": "address-denied", "src": src, "path": event.get("path")}))
+                  return _policy("Deny", event, "address-denied")
               try:
                   ok = _check(headers.get("authorization"))
               except Exception as e:
@@ -203,10 +226,7 @@ Resources:
               print(json.dumps({"auth": "ok" if ok else "denied", "src": src, "path": event.get("path")}))
               if not ok:
                   raise Exception("Unauthorized")
-              arn = event["methodArn"].split("/")
-              res = "/".join(arn[:2]) + "/*/*"
-              return {"principalId": os.environ["BASIC_USER"], "policyDocument": {"Version": "2012-10-17",
-                      "Statement": [{"Action": "execute-api:Invoke", "Effect": "Allow", "Resource": res}]}}
+              return _policy("Allow", event, os.environ["BASIC_USER"])
 
   WebFunction:
     Type: AWS::Lambda::Function
@@ -324,7 +344,9 @@ Resources:
       Name: basic
       RestApiId: !Ref Api
       Type: REQUEST
-      IdentitySource: method.request.header.Authorization
+      # the source address is part of the cache key, so a result cached for one address never answers another (the
+      # function checks the address, D-198)
+      IdentitySource: method.request.header.Authorization,context.identity.sourceIp
       AuthorizerResultTtlInSeconds: 60
       AuthorizerUri: !Sub "arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${AuthFunction.Arn}/invocations"
 
