@@ -675,6 +675,31 @@ report). Mission Control's unit reason names the counts in one line (`load-error
 folder). Records written before D-176 are read from each response line's counts. A report with no load error is
 unchanged.
 
+**A load stopped on an unresolved outcome (D-195, D-196).** When a client's load stops on an outcome no client can
+resolve (D-176 items answered 5xx, a bulk without a usable answer under D-174, a ClickHouse insert that failed), its
+loaders write `ABORT` in their client folder (`load/client-<name>/`). The coordinator on client A looks for that file
+every 2 s (client B's arrives with the live copy, every 20 s) and writes `ABORT` into every other client's folder (over
+SSH for client B), so their loaders stop before their next request; requests in flight finish and are recorded. The
+unit fails with the reason first, the conductor runs no further unit of that load step and halts at once
+(`blocked_answers`): the other units are recorded `not_run` in the step's `units_result` with a `unit_not_run` event,
+have no attempt, do not count as failed, and Mission Control shows them as not started. The halt reason, G-03's detail,
+the unit's error and Mission Control's unit line name what happened from the load's own records
+(`load-errors.json` `load_stop`), e.g. "OS-OPT load stopped at 22:29:26Z: 36,330 items 500
+translog_upload_failed_exception / i_o_exception, unresolved (D-176); the row check did not run". A G-03 mismatch after
+a load that completed keeps its text ("row identity (G-03) failed after the load", "row check differs: logs").
+
+When the stop came from the OS-OPT domain, the campaign engine restarts the round itself, once per job: the same
+restart as `restart-<job>@<tag>` (the attempt is archived under `aborted-<n>/`, its targets dropped, attempt n+1 starts
+on the current code tree), with an `auto_restart` alert naming the reason and the attempts before. The job's record
+and the merged report's stack table name the new attempt ("attempt 2 after an automatic restart: <reason>"). A second
+such stop halts the job with the reason and the recovery (`restart-<job>@<tag>`). It never restarts on a ClickHouse
+insert, a G-03 mismatch after a completed load, G-22, G-01, a qualify or a compat failure, nor while the job is held
+(it halts and says so).
+
+| Key | Where | Effect |
+|---|---|---|
+| `auto_restart_load_stops: N` | job `params`, else the campaign spec, else the bindings | automatic restarts per job after an OS-OPT load stop; default 1, 0 turns them off (the halt is then the gate decision as before) |
+
 ### 6.3 Engine status without the dashboard
 
 `ssh ... ubuntu@<controller> cat /opt/obench-campaign/www/campaign-status.json` (job phase, current unit, units done,

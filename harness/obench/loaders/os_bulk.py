@@ -296,6 +296,14 @@ def _bulk_file(job):
         else:
             pending = buf
         if abort_file and os.path.exists(abort_file):
+            try:
+                why = open(abort_file).read(200)
+            except OSError:
+                why = ""
+            if why.startswith("client "):       # D-195: written by the coordinator when another client stopped
+                raise AmbiguousBulkError("load aborted: another client of this load could not be resolved exactly "
+                                         "(%s)" % why, {"file": st["file"], "index": index, "aborted": True,
+                                                        "bulk": st["bulks"], "stopped_by": why})
             raise AmbiguousBulkError("load aborted: another file of this client could not be resolved exactly",
                                      {"file": st["file"], "index": index, "aborted": True, "bulk": st["bulks"]})
         st["bulk_bytes_max"] = max(st["bulk_bytes_max"], nbytes)
