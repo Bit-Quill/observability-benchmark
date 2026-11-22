@@ -123,6 +123,12 @@ def _ex(key: str) -> str:
 
 # ------------------------------------------------------------------ queries
 
+def _split(reason: str) -> list:
+    """D-208: an answer-gate reason and a D-184 reason of one query (joined by "; also "), apart."""
+    i = (reason or "").find("; also failed executions in a serial latency unit")
+    return [reason[:i], reason[i + len("; also "):]] if i >= 0 else [reason]
+
+
 def _plain(reason: str):
     """One exclusion reason of a round in plain words; G-20 as (empty sets, sets) so rounds can be merged."""
     r = re.sub(r"^answer gate: ", "", reason or "")
@@ -141,7 +147,7 @@ def _plain(reason: str):
 
 def reason(per_run: list) -> str:
     """Why a query is not scored, from its exclusion row (one reason per round, empty where the round kept it)."""
-    hit = [(i + 1, _plain(x)) for i, x in enumerate(per_run or []) if x]
+    hit = [(i + 1, _plain(y)) for i, x in enumerate(per_run or []) if x for y in _split(x)]
     if not hit:
         return "Not kept by every round's answer gate."
     g20 = [p for _, p in hit if isinstance(p, tuple)]
@@ -152,8 +158,8 @@ def reason(per_run: list) -> str:
             str(ks[0]) if len(ks) == 1 else "%d-%d" % (ks[0], ks[-1]), g20[0][1]))
     parts += list(dict.fromkeys(p for _, p in hit if isinstance(p, str)))
     txt = " ".join(parts)
-    if len(hit) < len(per_run):
-        txt += " (%s)" % _rounds_txt([r for r, _ in hit])
+    if len({r for r, _ in hit}) < len(per_run):
+        txt += " (%s)" % _rounds_txt(sorted({r for r, _ in hit}))
     return txt
 
 

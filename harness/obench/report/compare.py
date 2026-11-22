@@ -139,11 +139,26 @@ def flavour_label(f: dict) -> str:
 NAME = {"os": "OS-OPT", "ch": "CH"}
 
 
+ALSO = "; also "          # D-208: obench.report.campaign joins an answer-gate and a D-184 reason with it
+
+
+def _plains(reason: str) -> list:
+    """Every reason one exclusion text gives (D-208: an answer-gate reason and a D-184 one), plain."""
+    r = re.sub(r"^answer gate: ", "", reason or "")
+    i = r.find(ALSO + "failed executions in a serial latency unit")
+    return [_plain(r[:i]), _plain(r[i + len(ALSO):])] if i >= 0 else [_plain(r)]
+
+
 def _plain(reason: str):
     r = re.sub(r"^answer gate: ", "", reason or "")
     m = re.search(r"G-20: empty answers in (\d+) of (\d+)", r)
     if m:
         return int(m.group(1)), int(m.group(2))
+    m = re.search(r"mismatch in \d+ of (\d+) literal sets \((\d+) error, (\d+) mismatch\)", r)
+    if m:                       # D-208: some sets errored, some answered differently
+        e = re.search(r"execution failed: (os|ch) error", r)
+        return "The two systems return different answers in %s of %s literal sets, and %s returns an error in %s " \
+               "(TC-VAL-01)." % (m.group(3), m.group(1), NAME[e.group(1)] if e else "a system", m.group(2))
     if "mismatch" in r:
         return "The two systems return different answers (TC-VAL-01)."
     if "G-13" in r:
@@ -158,7 +173,7 @@ def _plain(reason: str):
 
 def reason(per_run: list) -> str:
     """Why a campaign left a query out (its exclusion row: one reason per round), as the concise view words it."""
-    hit = [(i + 1, _plain(x)) for i, x in enumerate(per_run or []) if x]
+    hit = [(i + 1, p) for i, x in enumerate(per_run or []) if x for p in _plains(x)]
     if not hit:
         return "Not kept by every round's answer gate."
     g20 = [p for _, p in hit if isinstance(p, tuple)]
@@ -172,8 +187,8 @@ def reason(per_run: list) -> str:
         if isinstance(p, str) and p not in seen:
             seen.append(p)
     txt = " ".join(parts + seen)
-    if len(hit) < len(per_run):
-        rs = [r for r, _ in hit]
+    if len({r for r, _ in hit}) < len(per_run):
+        rs = sorted({r for r, _ in hit})
         txt += " (%s %s)" % ("round" if len(rs) == 1 else "rounds", ", ".join(str(r) for r in rs))
     return txt
 
@@ -190,6 +205,12 @@ def serial_failure_text(s: dict) -> str:
 
 def _queries(doc):
     return (doc.get("merged") or {}).get("queries") or {}
+
+
+def _qrows(doc):
+    """The per-query medians of a campaign: the merge's queries, and (D-211) those timed on one system only."""
+    mg = doc.get("merged") or {}
+    return dict(mg.get("one_system") or {}, **(mg.get("queries") or {}))
 
 
 def own_set(doc) -> list:
@@ -242,6 +263,33 @@ def floors(doc) -> dict:
 IDENT_KEYS = ("system", "external", "endpoint", "region", "domain_name", "arn", "arn_source", "os_version",
               "os_engine_version", "data_nodes", "masters", "topology_source", "az_id", "az_choice", "ch_versions",
               "nodes_read")         # D-205: an external domain's nodes as it reported them (None before)
+SRC_VERSION = "read from the domain (GET /)"
+SRC_DECLARED = "declared by the domain owner, not verified"
+
+
+def _ebs(e) -> str | None:
+    e = _dict(e)
+    return ("%s GiB / %s IOPS / %s MiB/s per node" % (e.get("gb"), e.get("iops"), e.get("throughput"))
+            if e.get("gb") else None)
+
+
+def provenance(e: dict, h: dict) -> dict:
+    """D-207: where each value of a run's setup comes from: the version read from the domain, the topology and
+    storage deployed by the stack or declared by an external domain's owner, and the AZ: for an external domain the
+    AZ ID of our stack's subnet (the domain's own AZ is not known), with how it was chosen."""
+    o = _dict(_dict(h).get("os"))
+    dec = _dict(o.get("declared"))
+    ext = bool(e.get("external"))
+    st = (dec.get("storage") if ext else _ebs(o.get("ebs"))) or None
+    return {"version_source": SRC_VERSION if e.get("os_version") else None,
+            "topology_source": e.get("topology_source") or (SRC_DECLARED if ext else "deployed by the stack"),
+            "storage": st or ("not declared by the domain owner" if ext else None),
+            "storage_source": (SRC_DECLARED if ext and st else "deployed by the stack" if st else None),
+            "az_text": ("our stack: %s (domain AZ not known)" % e.get("az_id") if ext else e.get("az_id")),
+            "az_source": ("the AZ ID of our stack's subnet%s; the domain owner declared %s" % (
+                ", " + e["az_choice"] if e.get("az_choice") else "", dec.get("az") or "no AZ") if ext else
+                "deployed by the stack (its subnet and the domain)"),
+            "declared_az": dec.get("az")}
 
 
 def identities(doc) -> list:
@@ -265,6 +313,7 @@ def identities(doc) -> list:
                       "endpoint": "not recorded (report built before D-188)"})
         e["run"] = rid
         e["round"] = (r.get("rounds") or [None])[0]
+        e.update(provenance(e, hw.get(rid) or {}))
         out.append(e)
     return out
 
@@ -294,7 +343,7 @@ def campaign_entry(doc: dict, name: str, common: list) -> dict:
         "serial_failures": [{"qid": s.get("query"), "text": serial_failure_text(s)} for s in doc.get("serial_failures") or []],
         "identity": identities(doc),
         "sensitivity": sensitivity(doc), "cost": cost(doc, flavour(doc)["external"]), "ingest": ingest(doc),
-        "cal": cal(doc), "val01": val01(doc), "attempts": attempts(doc),
+        "cal": cal(doc), "val01": val01(doc), "attempts": attempts(doc), "serial": serial(doc),
         "failures": failures(doc), "stack_hw": stack_hw(doc),
         "missing": [k for k, ok in (("per-query bootstrap spread (per_stack_log_sd)",
                                      all(isinstance((v or {}).get("per_stack_log_sd"), list) for v in q.values())),
@@ -356,7 +405,12 @@ def cost(doc, external=False) -> list:
              "own_usd_per_h": own_h, "own_usd": _num(v.get("own_usd")) if "own_usd" in v else (
                  h * own_h if h is not None and own_h is not None else None),
              "os_external": ext, "external_os_usd_per_h": osp if ext else None,
-             "external_os_usd": (h * osp if h is not None and osp is not None else None) if ext else None}
+             "external_os_usd": (h * osp if h is not None and osp is not None else None) if ext else None,
+             # D-213: the round's cost is its scored attempt's; the earlier attempts' stack hours apart
+             "scored_attempt_only": bool(v.get("scored_attempt_only")),
+             "earlier_attempts": [{k: x.get(k) for k in ("attempt", "start", "end", "next_start", "running_h",
+                                                          "halted_h", "usd_per_h", "running_usd", "halted_usd")}
+                                  for x in v.get("earlier_attempts") or [] if isinstance(x, dict)]}
         out.append(e)
     return out
 
@@ -370,9 +424,11 @@ def attempts(doc) -> list:
         if a:
             cur = next((x for x in a if x.get("current")), a[-1])
             out.append({"run": r.get("run_id"), "round": (r.get("rounds") or [None])[0], "attempt": cur.get("attempt"),
-                        "of": len(a), "earlier": [{k: x.get(k) for k in ("attempt", "start", "end", "outcome",
-                                                                         "ended_by", "auto")}
-                                                  for x in a if x is not cur]})
+                        "of": len(a), "start": cur.get("start"),
+                        "earlier": [dict({k: x.get(k) for k in ("attempt", "start", "end", "outcome", "ended_by",
+                                                                 "auto")},
+                                         cause=_dict(x.get("cause")).get("text"))      # D-212: from its own records
+                                    for x in a if x is not cur]})
     return out
 
 
@@ -389,7 +445,8 @@ def ingest(doc) -> list:
             out.setdefault(k, {"round": int(k) if str(k).isdigit() else k, "os": None, "ch": None})[s] = {
                 "rows": _num(v.get("rows")), "seconds": _num(v.get("seconds")), "rows_per_s": _num(v.get("rows_per_s")),
                 "targets": {t: {"queryable_s": _num((x or {}).get("time_to_queryable_s")),
-                                "settled_s": _num((x or {}).get("time_to_settled_s"))}
+                                "settled_s": _num((x or {}).get("time_to_settled_s")),
+                                "note": (x or {}).get("note") or None}          # D-214: "not settled after N s"
                             for t, x in sorted(tk.items()) if isinstance(x, dict)}}
     return [out[k] for k in _rkeys(out)]
 
@@ -415,9 +472,29 @@ def cal(doc) -> list:
 
 def val01(doc) -> list:
     pt = _pt(doc, "TC-VAL-01")
-    return [{"round": int(k) if str(k).isdigit() else k,
-             **{x: _num(((pt[k] or {}).get("counts") or {}).get(x)) for x in ("match", "approx", "error")},
-             "scored": _num((pt[k] or {}).get("scored"))} for k in _rkeys(pt) if isinstance(pt[k], dict)]
+    """TC-VAL-01 per round: the outcome counts (D-209: mismatch too, and the queries the unit checked, which they add
+    up to; a report built before has no `checked`: their sum), the scored count and the mismatched queries."""
+    out = []
+    for k in _rkeys(pt):
+        v = pt[k]
+        if not isinstance(v, dict):
+            continue
+        c = _dict(v.get("counts"))
+        e = {"round": int(k) if str(k).isdigit() else k,
+             **{x: _num(c.get(x)) for x in ("match", "approx", "error", "mismatch")},
+             "scored": _num(v.get("scored"))}
+        e["checked"] = _num(v.get("checked")) if _num(v.get("checked")) is not None else (
+            sum(x for x in (_num(c.get(y)) for y in c) if x is not None) if c else None)
+        e["mismatch_ids"] = list(_dict(v.get("by_outcome")).get("mismatch") or [])
+        e["error_ids"] = list(_dict(v.get("by_outcome")).get("error") or [])
+        out.append(e)
+    return out
+
+
+def serial(doc) -> dict:
+    """D-210: the serial pass's limits (TC-SER-01's parameters), or {} for a report built before."""
+    sp = _dict((doc.get("tests") or {}).get("serial_params"))
+    return {k: _num(sp.get(k)) for k in ("warmup", "min_iter", "max_iter", "max_s", "timeout_s") if k in sp}
 
 
 def failures(doc) -> list:
@@ -526,7 +603,7 @@ def _pair_text(p: dict):
     if lo is None or hi is None:
         return rel, " (no interval: a report built before D-199)"
     if lo <= 1 <= hi:
-        return "the same within measurement spread as", " (95%% CI %.2f-%.2f)" % (lo, hi)
+        return "the same within measurement spread as", " (95%% CI %.3f-%.3f)" % (lo, hi)     # D-215
     return rel, ""
 
 
@@ -690,13 +767,13 @@ def tier_compare(docs: list, names: list) -> dict:
                      "per_run": [{f: score(d, ids)[f] for f in ("geomean", "os_ms", "ch_ms")} for d in docs],
                      "vs_ref": [pair(i, 0, ids) for i in range(1, len(docs))],
                      "view": [pair(x, y, ids) for x, y in vp]})
-    allq = sorted({x for d in docs for x, v in _queries(d).items() if (v or {}).get("os_ms") or (v or {}).get("ch_ms")},
+    allq = sorted({x for d in docs for x, v in _qrows(d).items() if (v or {}).get("os_ms") or (v or {}).get("ch_ms")},
                   key=qkey)
     cset = set(common)
     queries = []
     for x in allq:
-        per = [{f: (_queries(d).get(x) or {}).get(g) for f, g in (("os_ms", "os_ms"), ("ch_ms", "ch_ms"),
-                                                                    ("ratio", "geomean"))} for d in docs]
+        per = [{f: (_qrows(d).get(x) or {}).get(g) for f, g in (("os_ms", "os_ms"), ("ch_ms", "ch_ms"),
+                                                                  ("ratio", "geomean"))} for d in docs]
         queries.append({"id": x, "title": (cat.get("titles") or {}).get(x) or "", "common": x in cset,
                         "level": next((k for k in ((cat.get("categories") or {}).get(x) or []) if k.startswith("lvl")),
                                       None),
@@ -752,7 +829,9 @@ METHOD = ("Common set: the queries every compared campaign of the tier scored. O
           "on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, "
           "from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH "
           "ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A "
-          "difference is stated only when its interval excludes 1. Tails (D-201): the p99 from 100 timed "
+          "difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). ClickStack "
+          "across campaigns (D-211): the geometric mean of the stacks' ClickStack medians, each campaign's own stack; "
+          "a query OpenSearch never answered keeps its ClickStack medians and stays out of every score. Tails (D-201): the p99 from 100 timed "
           "executions, the p90 from 10, else the largest of the n. Cost (D-200): list-price estimates; an external "
           "OpenSearch domain is not ours and is shown apart.")
 
