@@ -156,7 +156,7 @@ def _plain(reason: str):
         return int(m.group(1)), int(m.group(2))
     m = re.search(r"mismatch in \d+ of (\d+) literal sets \((\d+) error, (\d+) mismatch\)", r)
     if m:                       # D-208: some sets errored, some answered differently
-        e = re.search(r"execution failed: (os|ch) error", r)
+        e = re.search(r"execution failed: (os|ch) (?:error|rejected)", r)
         return "The two systems return different answers in %s of %s literal sets, and %s returns an error in %s " \
                "(TC-VAL-01)." % (m.group(3), m.group(1), NAME[e.group(1)] if e else "a system", m.group(2))
     if "mismatch" in r:

@@ -175,7 +175,7 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
                  "the load", "ended_by": "restart by restart-%s@t1 at 2026-01-02T02:13:30Z" % name, "auto": False,
                  "cause": {"text": "r1-TC-ING-01-os failed at 2026-01-01T23:25:23Z: concurrent load: a client loader "
                                    "failed: os loader, 101 files: 30 failed, 71 not sent after a failure; OpenSearch "
-                                   "answered HTTP 500 translog_upload_failed_exception (bulks 902, 905); then G-03 "
+                                   "answered HTTP 500 translog_upload_failed_exception (the error names bulks 902, 905); then G-03 "
                                    "failed (load-check.json missing); the conductor halted at 2026-01-01T23:49:30Z: "
                                    "row identity (G-03) failed after the load"}},
                 {"attempt": 2, "conductor_run": runs[0]["run_id"], "start": "2026-01-02T02:32:35Z",
