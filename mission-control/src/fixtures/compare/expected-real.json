@@ -11991,7 +11991,7 @@
        "tier": "S"
       },
       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
-      "endpoint_kind": "the service's production endpoint (*.us-west-2.es.amazonaws.com)",
+      "endpoint_kind": "the service's production endpoint",
       "engine_mode": "OPTIMIZED",
       "engine_mode_source": "the stack's deploy config (env.json os.engine_mode)",
       "hw_source": "the stack's deploy config (env.json)",
@@ -12275,7 +12275,7 @@
        "data_source": "3 data nodes of 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom-2",
-       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
        "external": true,
        "health": {
         "data_nodes": [
@@ -12410,8 +12410,8 @@
        "source": "the run's dataset-summary.json and versions.lock.json",
        "tier": "S"
       },
-      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
-      "endpoint_kind": "a staging environment of the service (*.eu-west-1.es-staging.amazonaws.com), not its public production endpoint",
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
+      "endpoint_kind": "a test environment of the service, not its public production endpoint",
       "engine_mode": null,
       "engine_mode_source": "not recorded: the domain is in another account, whose describe-domain we cannot read",
       "hw_source": "the stack's deploy config (env.json)",
@@ -12697,7 +12697,7 @@
        "data_source": "3 data nodes of 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1b; AZ ID unknown)",
        "domain_name": "bench-dom-3",
-       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
        "external": true,
        "health": {
         "data_nodes": [
@@ -12832,8 +12832,8 @@
        "source": "the run's dataset-summary.json and versions.lock.json",
        "tier": "S"
       },
-      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
-      "endpoint_kind": "a staging environment of the service (*.eu-west-1.es-staging.amazonaws.com), not its public production endpoint",
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
+      "endpoint_kind": "a test environment of the service, not its public production endpoint",
       "engine_mode": null,
       "engine_mode_source": "not recorded: the domain is in another account, whose describe-domain we cannot read",
       "hw_source": "the stack's deploy config (env.json)",
@@ -24938,7 +24938,7 @@
        "tier": "M"
       },
       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
-      "endpoint_kind": "the service's production endpoint (*.us-west-2.es.amazonaws.com)",
+      "endpoint_kind": "the service's production endpoint",
       "engine_mode": "OPTIMIZED",
       "engine_mode_source": "the stack's deploy config (env.json os.engine_mode)",
       "hw_source": "the stack's deploy config (env.json)",
@@ -25277,7 +25277,7 @@
        "data_source": "3 data nodes of 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom-2",
-       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
        "external": true,
        "health": {
         "data_nodes": [
@@ -25440,8 +25440,8 @@
        "source": "the run's dataset-summary.json and versions.lock.json",
        "tier": "M"
       },
-      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
-      "endpoint_kind": "a staging environment of the service (*.eu-west-1.es-staging.amazonaws.com), not its public production endpoint",
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
+      "endpoint_kind": "a test environment of the service, not its public production endpoint",
       "engine_mode": null,
       "engine_mode_source": "not recorded: the domain is in another account, whose describe-domain we cannot read",
       "hw_source": "the stack's deploy config (env.json)",
@@ -25800,7 +25800,7 @@
        "data_source": "3 data nodes of 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1b; AZ ID unknown)",
        "domain_name": "bench-dom-3",
-       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
        "external": true,
        "health": {
         "data_nodes": [
@@ -25983,8 +25983,8 @@
        "source": "the run's dataset-summary.json and versions.lock.json",
        "tier": "M"
       },
-      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
-      "endpoint_kind": "a staging environment of the service (*.eu-west-1.es-staging.amazonaws.com), not its public production endpoint",
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
+      "endpoint_kind": "a test environment of the service, not its public production endpoint",
       "engine_mode": null,
       "engine_mode_source": "not recorded: the domain is in another account, whose describe-domain we cannot read",
       "hw_source": "the stack's deploy config (env.json)",

@@ -324,7 +324,7 @@
     ],
     "data_nodes": "3 x or2.4xlarge.search",
     "domain_name": "bench-dom",
-    "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
+    "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-test.amazonaws.com",
     "external": true,
     "masters": "none: the data nodes are cluster-manager eligible",
     "os_engine_version": "OpenSearch_3.9.0",

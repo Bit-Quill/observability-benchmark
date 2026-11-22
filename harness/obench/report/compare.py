@@ -561,12 +561,18 @@ def _flat(d, p="") -> dict:
 
 
 def endpoint_kind(url) -> str | None:
-    """D-230: which environment of the service an endpoint is on, from its host name."""
-    h = str(url or "").split("//", 1)[-1].split("/", 1)[0]
-    if ".es-staging." in h:
-        return "a staging environment of the service (*.%s), not its public production endpoint" % h.split(".", 1)[1]
-    if h.endswith(".es.amazonaws.com"):
-        return "the service's production endpoint (*.%s)" % h.split(".", 1)[1]
+    """D-230: which environment of the service an endpoint is on, from the service label of its host name
+    (<domain>.<region>.<service label>.amazonaws.com): `es` is the service's production endpoint, `es-<name>` an
+    environment of that name."""
+    h = str(url or "").split("//", 1)[-1].split("/", 1)[0].lower()
+    lb = h.split(".")
+    if len(lb) < 5 or lb[-2:] != ["amazonaws", "com"]:
+        return None
+    svc = lb[-3]
+    if svc == "es":
+        return "the service's production endpoint"
+    if svc.startswith("es-") and len(svc) > 3:
+        return "a %s environment of the service, not its public production endpoint" % svc[3:]
     return None
 
 

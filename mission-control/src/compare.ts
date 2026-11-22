@@ -454,9 +454,12 @@ function flat(d: any, p = ""): Doc {
   return out;
 }
 export function endpointKind(url: any): string | null {
-  const h = String(url ?? "").split("//").slice(-1)[0].split("/")[0];
-  if (h.includes(".es-staging.")) return `a staging environment of the service (*.${h.split(".").slice(1).join(".")}), not its public production endpoint`;
-  if (h.endsWith(".es.amazonaws.com")) return `the service's production endpoint (*.${h.split(".").slice(1).join(".")})`;
+  const h = String(url ?? "").split("//").slice(-1)[0].split("/")[0].toLowerCase();
+  const lb = h.split(".");
+  if (lb.length < 5 || lb[lb.length - 2] !== "amazonaws" || lb[lb.length - 1] !== "com") return null;
+  const svc = lb[lb.length - 3];
+  if (svc === "es") return "the service's production endpoint";
+  if (svc.startsWith("es-") && svc.length > 3) return `a ${svc.slice(3)} environment of the service, not its public production endpoint`;
   return null;
 }
 function setupOf(doc: Doc): Doc {
