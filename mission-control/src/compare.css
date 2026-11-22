@@ -71,7 +71,10 @@ body.cmpd-page { margin: 0; background: #fff; }
 .cmpd .g2 td { vertical-align: top; }
 .cmpd .g2 td:nth-child(3) { white-space: nowrap; }
 .cmpd .span2 { grid-column: span 2; }
-.cmpd .span3 { grid-column: 1 / -1; }   /* D-199: the pair table under the result cards */
+.cmpd .span3 { grid-column: 1 / -1; }
+.cmpd .setup tr.grp td { border-top: 1px solid var(--border); }   /* D-207: one group of rows per campaign */
+.cmpd .brk { overflow-wrap: anywhere; }
+.cmpd .g2 .setup td:nth-child(3) { white-space: normal; }   /* D-207: setup values wrap */   /* D-199: the pair table under the result cards */
 .cmpd .hs { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .cmpd .mob { display: none; }
 .cmpd .pt.dim { opacity: .15; }
@@ -131,12 +134,16 @@ body.cmpd-page { margin: 0; background: #fff; }
   .cmpd .ptab, .cmpd .ptab tbody { display: block; } .cmpd .ptab tr.hdr { display: none; }
   .cmpd .ptab tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px 6px; padding: 6px 0; border-bottom: 1px solid var(--grid); }
   .cmpd .ptab td { border: 0; padding: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
-  .cmpd .ptab td.tl { grid-column: span 2; }   /* "max of 5 30370": the tail cell takes two columns on a phone */ .cmpd .ptab td.fl { grid-column: 1 / -1; } .cmpd .ptab td[colspan] { grid-column: 1 / -1; }
+  .cmpd .ptab td.tl { grid-column: span 2; }   /* "max of 5 30370": the tail cell takes two columns on a phone */
+  .cmpd .ptab td.fl { grid-column: 1 / -1; } .cmpd .ptab td[colspan] { grid-column: 1 / -1; }
+  /* D-207: on a phone the setup table's source sits under the value (its own column is hidden) */
+  .cmpd .setup td.nw { white-space: normal; } .cmpd .setup td.it { width: 30%; }
 }
 @media print {
   .cmpd .cmpd-panel { display: none; } .cmpd th { position: static; }
   .cmpd .tbl .vall { display: none !important; } .cmpd .tbl .vcmp { display: block !important; } .cmpd .seg, .cmpd .hov { display: none; }
   .cmpd .mob { display: none !important; } .cmpd .dsk { display: block !important; }
+  .cmpd td.dsk, .cmpd th.dsk { display: table-cell !important; }
 }
 .cmpbar { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin: 4px 0 6px; font-size: 12px; }
 .cmpbar label { white-space: nowrap; cursor: pointer; }

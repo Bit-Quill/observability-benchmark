@@ -798,6 +798,13 @@ def sec_val(tid, us, rounds, data):
         c = r.get("counts") or {}
         js[str(u["round"])] = {"counts": c, "scored": len(r.get("scored") or []), "attempt": u["current"],
                                "run": u["run"]}
+        # D-209: how many queries the unit checked, and which query had which outcome (its validation.json)
+        if _num(r.get("queries")) is not None:
+            js[str(u["round"])]["checked"] = int(r["queries"])
+        vs = ((_rj(os.path.join(u["dir"], "validation.json"), {}) or {}).get("summary") or {}) if u.get("dir") else {}
+        if vs:
+            js[str(u["round"])]["by_outcome"] = {o: sorted((q for q, p in vs.items() if (p or {}).get("outcome") == o),
+                                                         key=_qkey) for o in ("mismatch", "error", "approx")}
         rows.append([u["round"], escape(u["run"]), "a%s" % u["current"], status_span(u["status"]),
                      escape(", ".join("%s %s" % (k, v) for k, v in sorted(c.items()))), len(r.get("scored") or []),
                      len(r.get("excluded") or [])])
@@ -1274,10 +1281,14 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
          + table(["test", "title", "reason"], [[escape(x["test"]), escape(x["title"]), escape(x["reason"])]
                                                for x in nr])),
     ]
+    sp = next(({k: u["params"][k] for k in ("warmup", "min_iter", "max_iter", "max_s", "timeout_s")
+                if k in u["params"]} for u in current if u.get("test") == "TC-SER-01" and u.get("params")), None)
     fah = sorted("r%d-%s" % (u["round"], u["system"]) for u in current
                  if u.get("test") == "TC-SER-02" and u.get("after_hot_pass"))
     data_out = {"tests_ran": ran, "per_test": data, "round_reports": reports, "not_run": nr, "connections": conns,
                 **({"first_run_after_hot_pass": fah} if fah else {}),
+                # D-210: the serial pass's limits (TC-SER-01's parameters), so a reader knows n can be below max_iter
+                **({"serial_params": sp} if sp else {}),
                 "gates": {"counts": counts, "units": [dict({k: u[k] for k in ("round", "test", "system", "run",
                                                                             "status", "current", "gates_failed")},
                                                             **({"failed_executions": u["failed_executions"]}

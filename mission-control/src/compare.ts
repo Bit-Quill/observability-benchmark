@@ -97,10 +97,23 @@ export function flavourLabel(f: Doc): string {
 
 type G20 = { k: number; n: number };
 
+const ALSO = "; also ";   // D-208, as compare.py ALSO
+
+function plains(reason: string): (string | G20)[] {
+  const r = (reason || "").replace(/^answer gate: /, "");
+  const i = r.indexOf(ALSO + "failed executions in a serial latency unit");
+  return i >= 0 ? [plain(r.slice(0, i)), plain(r.slice(i + ALSO.length))] : [plain(r)];
+}
+
 function plain(reason: string): string | G20 {
   const r = (reason || "").replace(/^answer gate: /, "");
   let m = /G-20: empty answers in (\d+) of (\d+)/.exec(r);
   if (m) return { k: Number(m[1]), n: Number(m[2]) };
+  m = /mismatch in \d+ of (\d+) literal sets \((\d+) error, (\d+) mismatch\)/.exec(r);
+  if (m) {
+    const e = /execution failed: (os|ch) (?:error|rejected)/.exec(r);
+    return `The two systems return different answers in ${m[3]} of ${m[1]} literal sets, and ${e ? NAME[e[1]] : "a system"} returns an error in ${m[2]} (TC-VAL-01).`;
+  }
   if (r.includes("mismatch")) return "The two systems return different answers (TC-VAL-01).";
   if (r.includes("G-13")) return "The OS-OPT answer hits a PPL result-size or join limit (G-13).";
   m = /execution failed: (os|ch) error/.exec(r);
@@ -112,7 +125,7 @@ function plain(reason: string): string | G20 {
 export function reason(perRun: any[] | null | undefined): string {
   const pr = perRun || [];
   const hit: [number, string | G20][] = [];
-  pr.forEach((x, i) => { if (x) hit.push([i + 1, plain(x)]); });
+  pr.forEach((x, i) => { if (x) for (const p of plains(x)) hit.push([i + 1, p]); });
   if (!hit.length) return "Not kept by every round's answer gate.";
   const g20 = hit.map(([, p]) => p).filter((p): p is G20 => typeof p !== "string");
   const parts: string[] = [];
@@ -123,8 +136,8 @@ export function reason(perRun: any[] | null | undefined): string {
   const seen: string[] = [];
   for (const [, p] of hit) if (typeof p === "string" && !seen.includes(p)) seen.push(p);
   let txt = [...parts, ...seen].join(" ");
-  if (hit.length < pr.length) {
-    const rs = hit.map(([r]) => r);
+  if (new Set(hit.map(([r]) => r)).size < pr.length) {
+    const rs = [...new Set(hit.map(([r]) => r))].sort((a, b) => a - b);
     txt += ` (${rs.length === 1 ? "round" : "rounds"} ${rs.join(", ")})`;
   }
   return txt;
@@ -140,6 +153,8 @@ export function serialFailureText(s: Doc): string {
 // ------------------------------------------------------------------ one campaign
 
 const queriesOf = (doc: Doc): Doc => (doc.merged || {}).queries || {};
+// D-211: the merge's queries and those timed on one system only (as compare.py _qrows)
+const qrows = (doc: Doc): Doc => ({ ...((doc.merged || {}).one_system || {}), ...queriesOf(doc) });
 export const ownSet = (doc: Doc): string[] => [...(((doc.merged || {}).common || {}).ids || [])];
 export const roundsOf = (doc: Doc): number => (((doc.merged || {}).overall || {}).per_stack || []).length || 1;
 
@@ -186,6 +201,29 @@ function floors(doc: Doc): Doc {
   return out;
 }
 
+// D-207: where each value of a run's setup comes from (as compare.py provenance)
+const SRC_VERSION = "read from the domain (GET /)";
+const SRC_DECLARED = "declared by the domain owner, not verified";
+function ebsText(e: any): string | null {
+  return isObj(e) && e.gb ? `${pyStr(e.gb)} GiB / ${pyStr(e.iops)} IOPS / ${pyStr(e.throughput)} MiB/s per node` : null;
+}
+function provenance(e: Doc, h: Doc): Doc {
+  const o = isObj(h.os) ? h.os : {};
+  const dec = isObj(o.declared) ? o.declared : {};
+  const ext = !!e.external;
+  const st = (ext ? dec.storage : ebsText(o.ebs)) || null;
+  return {
+    version_source: e.os_version ? SRC_VERSION : null,
+    topology_source: e.topology_source || (ext ? SRC_DECLARED : "deployed by the stack"),
+    storage: st || (ext ? "not declared by the domain owner" : null),
+    storage_source: ext && st ? SRC_DECLARED : st ? "deployed by the stack" : null,
+    az_text: ext ? `our stack: ${pyStr(e.az_id)} (domain AZ not known)` : e.az_id ?? null,
+    az_source: ext ? `the AZ ID of our stack's subnet${e.az_choice ? ", " + e.az_choice : ""}; the domain owner declared ${dec.az || "no AZ"}`
+      : "deployed by the stack (its subnet and the domain)",
+    declared_az: dec.az ?? null,
+  };
+}
+
 const IDENT_KEYS = ["system", "external", "endpoint", "region", "domain_name", "arn", "arn_source", "os_version",
   "os_engine_version", "data_nodes", "masters", "topology_source", "az_id", "az_choice", "ch_versions",
   "nodes_read"];   // D-205
@@ -214,6 +252,7 @@ function identities(doc: Doc): Doc[] {
     }
     e.run = rid ?? null;
     e.round = (r.rounds || [null])[0] ?? null;
+    Object.assign(e, provenance(e, hw[rid] || {}));
     out.push(e);
   }
   return out;
@@ -252,7 +291,7 @@ function campaignEntry(doc: Doc, name: string, common: string[]): Doc {
     serial_failures: (doc.serial_failures || []).map((s: Doc) => ({ qid: s.query ?? null, text: serialFailureText(s) })),
     identity: identities(doc),
     sensitivity: sensitivity(doc), cost: cost(doc, flavour(doc).external), ingest: ingest(doc), cal: cal(doc), val01: val01(doc),
-    attempts: attempts(doc),
+    attempts: attempts(doc), serial: serial(doc),
     failures: failures(doc), stack_hw: stackHw(doc),
     missing,
   };
@@ -298,6 +337,8 @@ function cost(doc: Doc, external = false): Doc[] {
       own_usd: "own_usd" in v ? num(v.own_usd) : (h !== null && ownH !== null ? h * ownH : null),
       os_external: ext, external_os_usd_per_h: ext ? osp : null,
       external_os_usd: ext ? (h !== null && osp !== null ? h * osp : null) : null,
+      scored_attempt_only: !!v.scored_attempt_only,   // D-213
+      earlier_attempts: (v.earlier_attempts || []).filter(isObj).map((x: Doc) => Object.fromEntries(["attempt", "start", "end", "next_start", "running_h", "halted_h", "usd_per_h", "running_usd", "halted_usd"].map((q) => [q, x[q] ?? null]))),
     };
   });
 }
@@ -310,8 +351,8 @@ function attempts(doc: Doc): Doc[] {
     if (!a.length) continue;
     const cur = a.find((x: Doc) => x.current) || a[a.length - 1];
     out.push({
-      run: r.run_id ?? null, round: (r.rounds || [null])[0] ?? null, attempt: cur.attempt ?? null, of: a.length,
-      earlier: a.filter((x: Doc) => x !== cur).map((x: Doc) => Object.fromEntries(["attempt", "start", "end", "outcome", "ended_by", "auto"].map((k) => [k, x[k] ?? null]))),
+      run: r.run_id ?? null, round: (r.rounds || [null])[0] ?? null, attempt: cur.attempt ?? null, of: a.length, start: cur.start ?? null,
+      earlier: a.filter((x: Doc) => x !== cur).map((x: Doc) => ({ ...Object.fromEntries(["attempt", "start", "end", "outcome", "ended_by", "auto"].map((k) => [k, x[k] ?? null])), cause: (isObj(x.cause) ? x.cause.text : null) ?? null })),
     });
   }
   return out;
@@ -329,7 +370,7 @@ function ingest(doc: Doc): Doc[] {
       const tg = isObj(tim[k]) ? tim[k] : {};
       out[k][s] = {
         rows: num(v.rows), seconds: num(v.seconds), rows_per_s: num(v.rows_per_s),
-        targets: Object.fromEntries(sortStr(Object.keys(tg)).filter((t) => isObj(tg[t])).map((t) => [t, { queryable_s: num(tg[t].time_to_queryable_s), settled_s: num(tg[t].time_to_settled_s) }])),
+        targets: Object.fromEntries(sortStr(Object.keys(tg)).filter((t) => isObj(tg[t])).map((t) => [t, { queryable_s: num(tg[t].time_to_queryable_s), settled_s: num(tg[t].time_to_settled_s), note: tg[t].note || null }])),
       };
     }
   }
@@ -353,11 +394,25 @@ function cal(doc: Doc): Doc[] {
   });
 }
 
+// D-209: as compare.py val01: mismatch too, the queries checked and the mismatched queries
 function val01(doc: Doc): Doc[] {
   const p = pt(doc, "TC-VAL-01");
-  return rkeys(p).filter((k) => isObj(p[k])).map((k) => ({
-    round: rk(k), ...Object.fromEntries(["match", "approx", "error"].map((x) => [x, num((p[k].counts || {})[x])])), scored: num(p[k].scored),
-  }));
+  return rkeys(p).filter((k) => isObj(p[k])).map((k) => {
+    const c = isObj(p[k].counts) ? p[k].counts : {};
+    const bo = isObj(p[k].by_outcome) ? p[k].by_outcome : {};
+    const vals = Object.keys(c).map((y) => num(c[y])).filter((x) => x !== null) as number[];
+    return {
+      round: rk(k), ...Object.fromEntries(["match", "approx", "error", "mismatch"].map((x) => [x, Object.keys(c).length ? (num(c[x]) || 0) : null])), scored: num(p[k].scored),
+      checked: num(p[k].checked) !== null ? num(p[k].checked) : (Object.keys(c).length ? vals.reduce((a, x) => a + x, 0) : null),
+      mismatch_ids: [...(bo.mismatch || [])], error_ids: [...(bo.error || [])],
+    };
+  });
+}
+
+// D-210: the serial pass's limits
+function serial(doc: Doc): Doc {
+  const sp = isObj((doc.tests || {}).serial_params) ? doc.tests.serial_params : {};
+  return Object.fromEntries(["warmup", "min_iter", "max_iter", "max_s", "timeout_s"].filter((k) => k in sp).map((k) => [k, num(sp[k])]));
 }
 
 function failures(doc: Doc): Doc[] {
@@ -443,7 +498,7 @@ function pairText(p: Doc): [string, string] | null {
   if (!r) return null;
   const lo = p.os_lo, hi = p.os_hi;
   if (lo === null || lo === undefined || hi === null || hi === undefined) return [r, " (no interval: a report built before D-199)"];
-  if (lo <= 1 && 1 <= hi) return ["the same within measurement spread as", ` (95% CI ${lo.toFixed(2)}-${hi.toFixed(2)})`];
+  if (lo <= 1 && 1 <= hi) return ["the same within measurement spread as", ` (95% CI ${lo.toFixed(3)}-${hi.toFixed(3)})`];   // D-215
   return [r, ""];
 }
 
@@ -557,10 +612,10 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
       view: vp.map(([x, y]) => pair(x, y, ids)),
     });
   }
-  const allq = [...new Set(docs.flatMap((d) => Object.entries(queriesOf(d)).filter(([, v]: [string, any]) => (v || {}).os_ms || (v || {}).ch_ms).map(([x]) => x)))].sort(qkeyCmp);
+  const allq = [...new Set(docs.flatMap((d) => Object.entries(qrows(d)).filter(([, v]: [string, any]) => (v || {}).os_ms || (v || {}).ch_ms).map(([x]) => x)))].sort(qkeyCmp);
   const cset = new Set(cm);
   const queries = allq.map((x) => {
-    const per = docs.map((d) => { const v = queriesOf(d)[x] || {}; return { os_ms: v.os_ms ?? null, ch_ms: v.ch_ms ?? null, ratio: v.geomean ?? null }; });
+    const per = docs.map((d) => { const v = qrows(d)[x] || {}; return { os_ms: v.os_ms ?? null, ch_ms: v.ch_ms ?? null, ratio: v.geomean ?? null }; });
     return {
       id: x, title: (cat.titles || {})[x] || "", common: cset.has(x),
       level: ((cat.categories || {})[x] || []).find((k: string) => k.startsWith("lvl")) ?? null,
@@ -641,7 +696,9 @@ export const METHOD = "Common set: the queries every compared campaign of the ti
   + "on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, "
   + "from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH "
   + "ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A "
-  + "difference is stated only when its interval excludes 1. Tails (D-201): the p99 from 100 timed "
+  + "difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). ClickStack "
+  + "across campaigns (D-211): the geometric mean of the stacks' ClickStack medians, each campaign's own stack; "
+  + "a query OpenSearch never answered keeps its ClickStack medians and stays out of every score. Tails (D-201): the p99 from 100 timed "
   + "executions, the p90 from 10, else the largest of the n. Cost (D-200): list-price estimates; an external "
   + "OpenSearch domain is not ours and is shown apart.";
 

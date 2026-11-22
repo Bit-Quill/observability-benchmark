@@ -147,21 +147,32 @@ def gate_view(m, recorded: dict | None = None) -> dict:
           **({"failed": fl} if fl else {})}
     rounds = m.rounds("TC-SER-01") or [1]
     why = {}
-    for q in ex["answers"]:
+
+    def val_why(q, strict):
+        """TC-VAL-01's reason per round; strict: only the rounds where the gate left the query out (D-208)."""
         w = []
         for r in rounds:
             p = ((m.validation(r) or {}).get("summary") or {}).get(q)
             if p is None:
-                w.append("TC-VAL-01: not checked")
+                if not strict:
+                    w.append("TC-VAL-01: not checked")
             elif not p.get("scored"):
                 bad = sum(1 for o in p.get("outcomes") or [] if o not in ("match", "approx"))
                 if not bad and p.get("g13") == "fail":     # the answers agree; the result size gate left it out
                     w.append("TC-VAL-01 G-13 failed: result size or join limit (D-33, D-35)")
                     continue
-                w.append("TC-VAL-01 %s in %d of %d literal sets%s%s" % (
-                    p.get("outcome"), bad, p.get("sets") or 0, ": " if p.get("reasons") else "",
+                kinds = {}
+                for o in p.get("outcomes") or []:
+                    if o not in ("match", "approx"):
+                        kinds[o] = kinds.get(o, 0) + 1
+                mix = (" (%s)" % ", ".join("%d %s" % (v, k) for k, v in sorted(kinds.items()))) if len(kinds) > 1 \
+                    else ""                                 # D-208: a mismatch with errors says both
+                w.append("TC-VAL-01 %s in %d of %d literal sets%s%s%s" % (
+                    p.get("outcome"), bad, p.get("sets") or 0, mix, ": " if p.get("reasons") else "",
                     "; ".join((p.get("reasons") or [])[:2])))
-        why[q] = "; ".join(w) or "answer gate"
+        return w
+    for q in ex["answers"]:
+        why[q] = "; ".join(val_why(q, False)) or "answer gate"
     for q in ex["empty"]:
         g = []
         for r in rounds:
@@ -177,10 +188,16 @@ def gate_view(m, recorded: dict | None = None) -> dict:
         why[q] = "failed executions in a serial latency unit (D-184): " + "; ".join(
             "%s %s" % (_NM["os" if e["system"] == "os" else "ch"], describe(e))
             for e in (d.get("serial_failures") or {}).get(q) or [])
+        vw = val_why(q, True)           # D-208: the answer check left it out too: both reasons, the check's first
+        if vw:
+            why[q] = "answer gate: " + "; ".join(vw) + ALSO + why[q]
     return {"scored_ids": sorted(sc) if sc is not None else None, "excluded": ex, "reasons": why, "boots": boots,
             # D-184/D-185: the sensitivity reading judged here, with the probe of the run's post-plan (`<run>-tp`),
             # which ran after the run's own report.json was written
             "sensitivity": d.get("sensitivity")}
+
+
+ALSO = "; also "         # D-208: joins an answer-gate reason and a D-184 reason of one query
 
 
 def kept(run: dict) -> set:
@@ -251,6 +268,25 @@ def catalog_doc(qids) -> dict:
 def common_scores(run: dict, ids) -> dict:
     """A run's overall and category (D-104) scores over the given query set."""
     return {"overall": set_score(run, ids), "categories": CATS.scores(lambda q: set_score(run, q), list(ids))}
+
+
+def one_system(per_test: dict, runs: list, queries: dict) -> dict:
+    """D-211: the queries the merge has no entry for because one system had no successful timed execution in any
+    round (an OpenSearch timeout on every execution), with each system's hot median per round from TC-SER-01 (None
+    where it had none): {query: {os_ms, ch_ms, per_stack_os_ms, per_stack_ch_ms}} (geometric means over the rounds).
+    The query stays out of every score; the reports and the comparison show the medians that were measured."""
+    s1 = per_test.get("TC-SER-01") or {}
+    rr = [(r.get("rounds") or [None])[0] for r in runs]
+    out = {}
+    for q, v in s1.items():
+        if q in queries or not isinstance(v, dict):
+            continue
+        ms = {s: [((((v.get(s) or {}).get("rounds") or {}).get(str(k)) or {}).get("p50")) for k in rr]
+              for s in ("os", "ch")}
+        if any(x for x in ms["os"] + ms["ch"]):
+            out[q] = {"os_ms": _geo(ms["os"]), "ch_ms": _geo(ms["ch"]), "per_stack_os_ms": ms["os"],
+                      "per_stack_ch_ms": ms["ch"]}
+    return out
 
 
 def merge(runs: list, also: list = ()) -> dict:
@@ -545,17 +581,68 @@ def add_attempts(runs: list, attempts_path: str | None) -> None:
 
 
 def attempt_text(r) -> str | None:
-    """'attempt 2 of 2; attempt 1 halted: <outcome> (<start>-<end>), ended by <reason>', or None for a run of one
-    attempt or one with no attempt history (D-202)."""
+    """'attempt 2 of 2; attempt 1 (<start> to <end>): <cause>; ended by <restart>; attempt 2 started <start>', or
+    None for a run of one attempt or one with no attempt history (D-202). The cause is the attempt's own records
+    (D-212: the failed units, their errors and gates, then the halt) when the build had them, else the engine's
+    halt reason."""
     att = [a for a in (r or {}).get("attempts") or [] if isinstance(a, dict)]
     if len(att) < 2:
         return None
     cur = next((a for a in att if a.get("current")), att[-1])
-    prev = ["attempt %s: %s (%s to %s), ended by %s" % (a.get("attempt"), a.get("outcome") or "n/a",
-                                                        a.get("start") or "?", a.get("end") or "?",
-                                                        a.get("ended_by") or "n/a")
-            for a in att if a is not cur]
-    return "attempt %s of %s; %s" % (cur.get("attempt"), len(att), "; ".join(prev))
+    prev = ["attempt %s (%s to %s): %s; ended by %s" % (
+        a.get("attempt"), a.get("start") or "?", a.get("end") or "?",
+        ((a.get("cause") or {}).get("text") if isinstance(a.get("cause"), dict) else None) or a.get("outcome") or "n/a",
+        a.get("ended_by") or "n/a") for a in att if a is not cur]
+    return "attempt %s of %s; %s; attempt %s started %s" % (cur.get("attempt"), len(att), "; ".join(prev),
+                                                           cur.get("attempt"), cur.get("start") or "?")
+
+
+def _t(s):
+    import datetime as dt
+    try:
+        return dt.datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def earlier_attempt_cost(runs: list, cost: dict) -> None:
+    """D-213: a round's cost covers its scored attempt only; for a round job with earlier attempts each cost
+    entry gets `scored_attempt_only` and `earlier_attempts`: per earlier attempt the stack hours while it ran (its
+    start to its end) and while it stood halted (its end to the next attempt's start), with their list-price
+    estimates at the round's own $/h (the stack's; an external domain is not ours, D-200)."""
+    for r in runs:
+        att = [a for a in r.get("attempts") or [] if isinstance(a, dict)]
+        c = cost.get(str((r.get("rounds") or [None])[0]))
+        if len(att) < 2 or not isinstance(c, dict):
+            continue
+        rate = c.get("own_usd_per_h") if c.get("own_usd_per_h") is not None else c.get("usd_per_h")
+        out = []
+        for a, nxt in zip(att, att[1:]):
+            s, e, n = _t(a.get("start")), _t(a.get("end")), _t(nxt.get("start"))
+            run_h = (e - s) / 3600 if s is not None and e is not None else None
+            halt_h = (n - e) / 3600 if n is not None and e is not None else None
+            out.append({"attempt": a.get("attempt"), "start": a.get("start"), "end": a.get("end"),
+                        "next_start": nxt.get("start"), "running_h": round(run_h, 4) if run_h is not None else None,
+                        "halted_h": round(halt_h, 4) if halt_h is not None else None, "usd_per_h": rate,
+                        "running_usd": round(run_h * rate, 4) if run_h is not None and rate is not None else None,
+                        "halted_usd": round(halt_h * rate, 4) if halt_h is not None and rate is not None else None})
+        c["scored_attempt_only"] = True
+        c["earlier_attempts"] = out
+
+
+def earlier_cost_html(cost: dict) -> str:
+    """D-213: the note under the cost table for rounds with earlier attempts."""
+    rows = []
+    for k, c in sorted(cost.items()):
+        for a in (c or {}).get("earlier_attempts") or []:
+            rows.append("round %s: its cost covers the scored attempt only; attempt %s ran %s h (%s to %s), $%s, and "
+                        "stood halted %s h until the next attempt started (%s), $%s, at $%s/h (list-price estimates, "
+                        "not in the round cost)" % (escape(str(k)), escape(str(a["attempt"])), _f(a["running_h"]),
+                                                    escape(str(a["start"])), escape(str(a["end"])),
+                                                    _f(a["running_usd"], 0), _f(a["halted_h"]),
+                                                    escape(str(a["next_start"])), _f(a["halted_usd"], 0),
+                                                    _f(a["usd_per_h"])))
+    return ('<p class="note">Earlier attempts (D-213): %s.</p>' % "; ".join(rows)) if rows else ""
 
 
 def _stack_rows(runs, common=None):
@@ -971,6 +1058,13 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     ct = campaign_tests.build(run_paths, list(post_paths or []) + list(secondary_paths or []), val_paths or [],
                               out_dir, method=METHOD, overlay=ov, rerender=rerender_rounds, built_dir=rounds_dir)
     tput = throughput_rows(post_paths or [], rederive_d77.overlay_index(ov))
+    earlier_attempt_cost(runs, ct["data"].get("cost") or {})          # D-213
+    eh = earlier_cost_html(ct["data"].get("cost") or {})
+    if eh:
+        ct["tail"] = [(a_, t_, h_ + eh if a_ == "cost" else h_) for a_, t_, h_ in ct["tail"]]
+    one_sys = one_system(ct["data"].get("per_test") or {}, runs, mg["queries"])      # D-211
+    if one_sys:
+        mg["one_system"] = one_sys
     # D-121: the answer evidence of every validation unit (texts, both answers, why each gate passed)
     from . import evidence
     from .. import catalog as catalog_mod
@@ -1126,7 +1220,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     if sfr:                     # D-184 / D-185: only when a round left a query out for failed executions
         doc["serial_failures"] = sfr
     doc["ch_system"] = ch_system()
-    doc["catalog"] = catalog_doc(sorted(mg["queries"], key=_qkey))      # D-189
+    doc["catalog"] = catalog_doc(sorted(set(mg["queries"]) | set(mg.get("one_system") or {}), key=_qkey))  # D-189, D-211
     txt = json.dumps(doc, indent=1, default=str)
     # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below
     from . import explain

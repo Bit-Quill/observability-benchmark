@@ -211,6 +211,11 @@
     "az_id": "usw2-az1",
     "os": {
      "count": 3,
+     "ebs": {
+      "gb": 1000,
+      "iops": 9000,
+      "throughput": 1000
+     },
      "instance_type": "or2.4xlarge.search",
      "masters": {
       "count": 3,
