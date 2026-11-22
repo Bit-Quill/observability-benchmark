@@ -304,8 +304,12 @@ def campaign_entry(doc: dict, name: str, common: list) -> dict:
 
 # ------------------------------------------------------------------ D-197: what the comparison view shows besides
 
+def _dict(x) -> dict:
+    return x if isinstance(x, dict) else {}
+
+
 def _pt(doc, tid):
-    return (((doc.get("tests") or {}).get("per_test") or {}).get(tid)) or {}
+    return _dict(((doc.get("tests") or {}).get("per_test") or {}).get(tid))
 
 
 def _rkeys(d) -> list:
@@ -341,15 +345,16 @@ def ingest(doc) -> list:
     pt = _pt(doc, "TC-ING-01")
     out = {}
     for s in ("os", "ch"):
-        d = pt.get(s) or {}
-        tim = d.get("timings") or {}
+        d = _dict(pt.get(s))
+        tim = _dict(d.get("timings"))
         for k in _rkeys(d.get("rounds")):
-            v = (d.get("rounds") or {})[k] or {}
+            v = _dict((d.get("rounds") or {})[k])
+            tk = _dict(tim.get(k))
             out.setdefault(k, {"round": int(k) if str(k).isdigit() else k, "os": None, "ch": None})[s] = {
                 "rows": _num(v.get("rows")), "seconds": _num(v.get("seconds")), "rows_per_s": _num(v.get("rows_per_s")),
                 "targets": {t: {"queryable_s": _num((x or {}).get("time_to_queryable_s")),
                                 "settled_s": _num((x or {}).get("time_to_settled_s"))}
-                            for t, x in sorted((tim.get(k) or {}).items()) if isinstance(x, dict)}}
+                            for t, x in sorted(tk.items()) if isinstance(x, dict)}}
     return [out[k] for k in _rkeys(out)]
 
 
@@ -359,15 +364,15 @@ CAL_KEYS = ("frontend", "engine", "pull_unique", "pull_same")
 def cal(doc) -> list:
     """TC-CAL-01 (the lightest request) and TC-CAL-02 (front end, query engine, 100 rows by id) p50 ms per round."""
     c1, c2 = _pt(doc, "TC-CAL-01"), _pt(doc, "TC-CAL-02")
-    keys = sorted({k for s in ("os", "ch") for d in (c1, c2) for k in ((d.get(s) or {}).get("rounds") or {})},
+    keys = sorted({k for s in ("os", "ch") for d in (c1, c2) for k in _dict(_dict(d.get(s)).get("rounds"))},
                   key=lambda k: (0, int(k)) if str(k).isdigit() else (1, str(k)))
     out = []
     for k in keys:
         e = {"round": int(k) if str(k).isdigit() else k}
         for s in ("os", "ch"):
-            a = (((c1.get(s) or {}).get("rounds") or {}).get(k)) or {}
-            b = (((c2.get(s) or {}).get("rounds") or {}).get(k)) or {}
-            e[s] = dict({"ping": _num(a.get("p50"))}, **{x: _num((b.get(x) or {}).get("p50")) for x in CAL_KEYS})
+            a = _dict(_dict(_dict(c1.get(s)).get("rounds")).get(k))
+            b = _dict(_dict(_dict(c2.get(s)).get("rounds")).get(k))
+            e[s] = dict({"ping": _num(a.get("p50"))}, **{x: _num(_dict(b.get(x)).get("p50")) for x in CAL_KEYS})
         out.append(e)
     return out
 
@@ -458,7 +463,7 @@ def _rel(p):
         return None
     f = 1 / p if p < 1 else p
     if f >= 1.25:
-        return "%.1f\u00d7 %s than" % (f, "faster" if p < 1 else "slower")
+        return "%.1f\u00d7 %s than" % (round(f * 10) / 10, "faster" if p < 1 else "slower")
     pct = round((f - 1) * 100)
     return "about as fast as" if pct < 1 else "%d%% %s than" % (pct, "faster" if p < 1 else "slower")
 
@@ -493,18 +498,18 @@ def query_view(docs: list, x: str, runs: list) -> list:
     and why the campaign left the query out, for one query."""
     out = []
     for d, r in zip(docs, runs):
-        s1, s2 = _pt(d, "TC-SER-01").get(x) or {}, _pt(d, "TC-SER-02").get(x) or {}
+        s1, s2 = _dict(_pt(d, "TC-SER-01").get(x)), _dict(_pt(d, "TC-SER-02").get(x))
         e = {}
         for s in ("os", "ch"):
-            rs = (s1.get(s) or {}).get("rounds") or {}
-            vals = [rs[k] or {} for k in _rkeys(rs)]
+            rs = _dict(_dict(s1.get(s)).get("rounds"))
+            vals = [_dict(rs[k]) for k in _rkeys(rs)]
             e[s + "_p90"] = geo([v.get("p90") for v in vals])
             e[s + "_p99"] = geo([v.get("p99") for v in vals])
             e[s + "_n"] = sum(int(v.get("n") or 0) for v in vals) if vals else None
             e[s + "_errors"] = sum(int(v.get("errors") or 0) for v in vals) if vals else None
             e[s + "_exec"] = [v.get("ms") for v in vals] if vals and all(isinstance(v.get("ms"), list) for v in vals) \
                 else None
-            e[s + "_first"] = _num((s2.get(s) or {}).get("geomean_ms"))
+            e[s + "_first"] = _num(_dict(s2.get(s)).get("geomean_ms"))
         ex = next((z["reason"] for z in r["excluded"] if z["qid"] == x), None)
         fs = [f for f in r["failures"] if f["qid"] == x]
         e["left_out"] = ex

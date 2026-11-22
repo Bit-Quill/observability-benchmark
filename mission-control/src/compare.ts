@@ -258,7 +258,7 @@ function campaignEntry(doc: Doc, name: string, common: string[]): Doc {
 
 // ------------------------------------------------------------------ D-197: what the comparison view shows besides (as compare.py)
 
-const pt = (doc: Doc, tid: string): Doc => (((doc.tests || {}).per_test || {})[tid]) || {};
+const pt = (doc: Doc, tid: string): Doc => { const v = ((doc.tests || {}).per_test || {})[tid]; return v && typeof v === "object" && !Array.isArray(v) ? v : {}; };
 const isDigits = (k: string) => /^[0-9]+$/.test(k);
 const rkeyCmp = (a: string, b: string) => (isDigits(a) && isDigits(b) ? Number(a) - Number(b) : isDigits(a) ? -1 : isDigits(b) ? 1 : a < b ? -1 : a > b ? 1 : 0);
 const rkeys = (d: any): string[] => Object.keys(d || {}).sort(rkeyCmp);
@@ -266,6 +266,7 @@ const num = (x: any): number | null => (isNum(x) ? x : null);
 const rk = (k: string): number | string => (isDigits(k) ? Number(k) : k);
 const isObj = (x: any) => !!x && typeof x === "object" && !Array.isArray(x);
 // Python's round(): half to even
+const fx = (v: any, nd = 2) => (v === null || v === undefined ? "-" : `${Number(v).toFixed(nd)}\u00d7`);
 export function pyRound(x: number): number {
   const r = Math.round(x);
   return Math.abs(x % 1) === 0.5 ? 2 * Math.round(x / 2) : r;
@@ -290,12 +291,12 @@ function ingest(doc: Doc): Doc[] {
   const p = pt(doc, "TC-ING-01");
   const out: Record<string, Doc> = {};
   for (const s of ["os", "ch"]) {
-    const d = p[s] || {};
-    const tim = d.timings || {};
+    const d = isObj(p[s]) ? p[s] : {};
+    const tim = isObj(d.timings) ? d.timings : {};
     for (const k of rkeys(d.rounds)) {
-      const v = (d.rounds || {})[k] || {};
+      const v = isObj(d.rounds[k]) ? d.rounds[k] : {};
       if (!out[k]) out[k] = { round: rk(k), os: null, ch: null };
-      const tg = tim[k] || {};
+      const tg = isObj(tim[k]) ? tim[k] : {};
       out[k][s] = {
         rows: num(v.rows), seconds: num(v.seconds), rows_per_s: num(v.rows_per_s),
         targets: Object.fromEntries(sortStr(Object.keys(tg)).filter((t) => isObj(tg[t])).map((t) => [t, { queryable_s: num(tg[t].time_to_queryable_s), settled_s: num(tg[t].time_to_settled_s) }])),
@@ -309,13 +310,14 @@ const CAL_KEYS = ["frontend", "engine", "pull_unique", "pull_same"];
 
 function cal(doc: Doc): Doc[] {
   const c1 = pt(doc, "TC-CAL-01"), c2 = pt(doc, "TC-CAL-02");
-  const keys = [...new Set(["os", "ch"].flatMap((s) => [c1, c2].flatMap((d) => Object.keys((d[s] || {}).rounds || {}))))].sort(rkeyCmp);
+  const ob = (x: any): Doc => (isObj(x) ? x : {});
+  const keys = [...new Set(["os", "ch"].flatMap((s) => [c1, c2].flatMap((d) => Object.keys(ob(ob(d[s]).rounds)))))].sort(rkeyCmp);
   return keys.map((k) => {
     const e: Doc = { round: rk(k) };
     for (const s of ["os", "ch"]) {
-      const a = (((c1[s] || {}).rounds || {})[k]) || {};
-      const b = (((c2[s] || {}).rounds || {})[k]) || {};
-      e[s] = { ping: num(a.p50), ...Object.fromEntries(CAL_KEYS.map((x) => [x, num((b[x] || {}).p50)])) };
+      const a = ob(ob(ob(c1[s]).rounds)[k]);
+      const b = ob(ob(ob(c2[s]).rounds)[k]);
+      e[s] = { ping: num(a.p50), ...Object.fromEntries(CAL_KEYS.map((x) => [x, num(ob(b[x]).p50)])) };
     }
     return e;
   });
@@ -390,7 +392,7 @@ export function viewPairs(n: number): number[][] {
 function rel(p: any): string | null {
   if (!p) return null;
   const f = p < 1 ? 1 / p : p;
-  if (f >= 1.25) return `${f.toFixed(1)}\u00d7 ${p < 1 ? "faster" : "slower"} than`;
+  if (f >= 1.25) return `${(pyRound(f * 10) / 10).toFixed(1)}\u00d7 ${p < 1 ? "faster" : "slower"} than`;
   const pct = pyRound((f - 1) * 100);
   return pct < 1 ? "about as fast as" : `${pct}% ${p < 1 ? "faster" : "slower"} than`;
 }
@@ -421,17 +423,18 @@ export function takeaway(t: Doc): string {
 function queryView(docs: Doc[], x: string, runs: Doc[]): Doc[] {
   return docs.map((d, i) => {
     const r = runs[i];
-    const s1 = pt(d, "TC-SER-01")[x] || {}, s2 = pt(d, "TC-SER-02")[x] || {};
+    const ob = (v: any): Doc => (isObj(v) ? v : {});
+    const s1 = ob(pt(d, "TC-SER-01")[x]), s2 = ob(pt(d, "TC-SER-02")[x]);
     const e: Doc = {};
     for (const s of ["os", "ch"]) {
-      const rs = (s1[s] || {}).rounds || {};
-      const vals = rkeys(rs).map((k) => rs[k] || {});
+      const rs = ob(ob(s1[s]).rounds);
+      const vals = rkeys(rs).map((k) => ob(rs[k]));
       e[s + "_p90"] = geo(vals.map((v) => v.p90));
       e[s + "_p99"] = geo(vals.map((v) => v.p99));
       e[s + "_n"] = vals.length ? vals.reduce((a, v) => a + Math.trunc(Number(v.n || 0)), 0) : null;
       e[s + "_errors"] = vals.length ? vals.reduce((a, v) => a + Math.trunc(Number(v.errors || 0)), 0) : null;
       e[s + "_exec"] = vals.length && vals.every((v) => Array.isArray(v.ms)) ? vals.map((v) => v.ms) : null;
-      e[s + "_first"] = num((s2[s] || {}).geomean_ms);
+      e[s + "_first"] = num(ob(s2[s]).geomean_ms);
     }
     const ex = (r.excluded.find((z: Doc) => z.qid === x) || {}).reason ?? null;
     const fs = r.failures.filter((f: Doc) => f.qid === x);
