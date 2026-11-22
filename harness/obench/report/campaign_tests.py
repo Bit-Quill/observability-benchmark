@@ -338,6 +338,16 @@ def mf_lead(rounds) -> str:
                                              escape(mergefail.TITLE)))
 
 
+def exec_ms(hot) -> list | None:
+    """D-197: a TC-SER-01 unit's timed executions of one query (its result.json `hot` list: the successful timed
+    executions in the order they ran, the samples p50 / p90 / p99 are taken from; each is the latency the client
+    recorded in requests.parquet), in ms rounded to 0.01. None when the unit recorded none."""
+    if not isinstance(hot, list):
+        return None
+    out = [round(float(x), 2) for x in hot if _num(x) is not None]
+    return out or None
+
+
 def sec_serial(us, rounds, data, mf=None):
     """TC-SER-01: per query and system, p50 / p90 / p99 per round; geomean of the round p50s and their spread."""
     per = {}
@@ -348,6 +358,9 @@ def sec_serial(us, rounds, data, mf=None):
                 per.setdefault((q, u["system"]), {})[u["round"]] = {k: s.get(k) for k in ("p50", "p90", "p99", "n",
                                                                                             "max")}
                 per[(q, u["system"])][u["round"]]["errors"] = (v or {}).get("errors", 0)
+                ms = exec_ms((v or {}).get("hot"))
+                if ms is not None:      # D-197: the timed executions themselves, in order, for the comparison view
+                    per[(q, u["system"])][u["round"]]["ms"] = ms
     rows, js = [], {}
     for (q, s) in sorted(per, key=lambda k: (_qkey(k[0]), k[1])):
         d = per[(q, s)]

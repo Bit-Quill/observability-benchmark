@@ -46,7 +46,7 @@ from html import escape
 
 Z95 = 1.959963984540054
 FILE_HTML, FILE_JSON = "compare.html", "compare.json"
-VERSION = 1
+VERSION = 2
 
 
 # ------------------------------------------------------------------ helpers (mirrored in mission-control/src/compare.ts)
@@ -291,6 +291,8 @@ def campaign_entry(doc: dict, name: str, common: list) -> dict:
         "excluded": [{"qid": e["qid"], "reason": reason(e.get("per_run"))} for e in doc.get("exclusions") or []],
         "serial_failures": [{"qid": s.get("query"), "text": serial_failure_text(s)} for s in doc.get("serial_failures") or []],
         "identity": identities(doc),
+        "sensitivity": sensitivity(doc), "cost": cost(doc), "ingest": ingest(doc), "cal": cal(doc), "val01": val01(doc),
+        "failures": failures(doc),
         "missing": [k for k, ok in (("per-query bootstrap spread (per_stack_log_sd)",
                                      all(isinstance((v or {}).get("per_stack_log_sd"), list) for v in q.values())),
                                     ("catalog categories", bool((doc.get("catalog") or {}).get("categories"))),
@@ -298,6 +300,217 @@ def campaign_entry(doc: dict, name: str, common: list) -> dict:
                                                            bool((doc.get("systems") or {}).get("os_identity"))))
                     if not ok],
     }
+
+
+# ------------------------------------------------------------------ D-197: what the comparison view shows besides
+
+def _pt(doc, tid):
+    return (((doc.get("tests") or {}).get("per_test") or {}).get(tid)) or {}
+
+
+def _rkeys(d) -> list:
+    """The round keys of a per-round dict ("1", "2", ...), in round order."""
+    return sorted((d or {}), key=lambda k: (0, int(k)) if str(k).isdigit() else (1, str(k)))
+
+
+def _num(x):
+    return x if isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) else None
+
+
+def sensitivity(doc) -> list:
+    """Per round, the headline with the queries left out for failed executions added back (D-184's sensitivity)."""
+    out = []
+    for r in doc.get("runs") or []:
+        s = r.get("sensitivity") or {}
+        o = s.get("overall") or {}
+        if _num(o.get("geomean")) is not None:
+            out.append({"round": (r.get("rounds") or [None])[0], "geomean": o.get("geomean"), "n": o.get("n"),
+                        "added": list(s.get("added") or [])})
+    return out
+
+
+def cost(doc) -> list:
+    c = (doc.get("tests") or {}).get("cost") or {}
+    return [{"round": int(k) if str(k).isdigit() else k, "hours": _num((c[k] or {}).get("hours")),
+             "usd": _num((c[k] or {}).get("usd")), "usd_per_h": _num((c[k] or {}).get("usd_per_h"))}
+            for k in _rkeys(c) if isinstance(c[k], dict)]
+
+
+def ingest(doc) -> list:
+    """TC-ING-01 per round and system: rows, seconds, rows/s, and per target the time to queryable and to settled."""
+    pt = _pt(doc, "TC-ING-01")
+    out = {}
+    for s in ("os", "ch"):
+        d = pt.get(s) or {}
+        tim = d.get("timings") or {}
+        for k in _rkeys(d.get("rounds")):
+            v = (d.get("rounds") or {})[k] or {}
+            out.setdefault(k, {"round": int(k) if str(k).isdigit() else k, "os": None, "ch": None})[s] = {
+                "rows": _num(v.get("rows")), "seconds": _num(v.get("seconds")), "rows_per_s": _num(v.get("rows_per_s")),
+                "targets": {t: {"queryable_s": _num((x or {}).get("time_to_queryable_s")),
+                                "settled_s": _num((x or {}).get("time_to_settled_s"))}
+                            for t, x in sorted((tim.get(k) or {}).items()) if isinstance(x, dict)}}
+    return [out[k] for k in _rkeys(out)]
+
+
+CAL_KEYS = ("frontend", "engine", "pull_unique", "pull_same")
+
+
+def cal(doc) -> list:
+    """TC-CAL-01 (the lightest request) and TC-CAL-02 (front end, query engine, 100 rows by id) p50 ms per round."""
+    c1, c2 = _pt(doc, "TC-CAL-01"), _pt(doc, "TC-CAL-02")
+    keys = sorted({k for s in ("os", "ch") for d in (c1, c2) for k in ((d.get(s) or {}).get("rounds") or {})},
+                  key=lambda k: (0, int(k)) if str(k).isdigit() else (1, str(k)))
+    out = []
+    for k in keys:
+        e = {"round": int(k) if str(k).isdigit() else k}
+        for s in ("os", "ch"):
+            a = (((c1.get(s) or {}).get("rounds") or {}).get(k)) or {}
+            b = (((c2.get(s) or {}).get("rounds") or {}).get(k)) or {}
+            e[s] = dict({"ping": _num(a.get("p50"))}, **{x: _num((b.get(x) or {}).get("p50")) for x in CAL_KEYS})
+        out.append(e)
+    return out
+
+
+def val01(doc) -> list:
+    pt = _pt(doc, "TC-VAL-01")
+    return [{"round": int(k) if str(k).isdigit() else k,
+             **{x: _num(((pt[k] or {}).get("counts") or {}).get(x)) for x in ("match", "approx", "error")},
+             "scored": _num((pt[k] or {}).get("scored"))} for k in _rkeys(pt) if isinstance(pt[k], dict)]
+
+
+def failures(doc) -> list:
+    """D-184's failed executions in timed units: query, system, test, round, failed of total, HTTP codes, first
+    reason."""
+    return [{"qid": s.get("query"), "system": s.get("system"), "test": s.get("test"), "round": s.get("round"),
+             "failed": s.get("failed"), "total": s.get("total"), "http": [h for h in s.get("http") or []],
+             "reason": (s.get("reasons") or [None])[0]} for s in doc.get("serial_failures") or []]
+
+
+def short_reason(reason_text: str | None) -> str | None:
+    """A few words for a table cell, from a left-out reason (reason())."""
+    if not reason_text:
+        return None
+    for k, v in (("different answers", "answers differ"), ("G-13", "result limit"), ("error for this query", "error as "
+                 "written"), ("empty answers", "empty answers"), ("Failed executions", "failed executions")):
+        if k in reason_text:
+            return v
+    return reason_text[:40]
+
+
+def fail_short(f: dict) -> str:
+    """'SER-01 503 2/20' (or 'timeout'), the way a cell names one failed-execution record."""
+    return "%s %s %s/%s" % (str(f.get("test") or "").replace("TC-", ""), ",".join(str(h) for h in f.get("http") or [])
+                            or "timeout", f.get("failed"), f.get("total"))
+
+
+SHAPES = ("circle", "tri", "sq", "dia", "trid", "plus")      # with the colours --f0..--f5 of the view (Okabe-Ito)
+
+
+def run_labels(runs: list) -> list:
+    """(long, short) labels per campaign from its flavour: the OpenSearch version, then only what tells campaigns of
+    the same version apart (dedicated cluster managers, our domain or external, region, AZ IDs, the campaign name)."""
+    fl = [r["flavour"] for r in runs]
+    att = [lambda f: ("dedicated managers" if f["dedicated_managers"] else "no dedicated managers",
+                      "mgr" if f["dedicated_managers"] else "no mgr"),
+           lambda f: ("external domain" if f["external"] else "our domain", "ext" if f["external"] else "own"),
+           lambda f: (f["region"], f["region"]),
+           lambda f: ("/".join(f["az_ids"]) or "n/a", "/".join(f["az_ids"]) or "n/a")]
+    ver = [re.sub(r"^(\d+\.\d+)\.0$", r"\1", f["os_version"]) for f in fl]     # 3.9.0 -> 3.9
+    lng = ["OS %s" % v for v in ver]
+    sht = list(ver)
+    for a in att + [None]:
+        groups = {}
+        for i, s in enumerate(sht):
+            groups.setdefault(s, []).append(i)
+        clash = [g for g in groups.values() if len(g) > 1]
+        if not clash:
+            break
+        for g in clash:
+            vals = [a(fl[i]) if a else (runs[i]["name"], runs[i]["name"]) for i in g]
+            if a and len({v[1] for v in vals}) == 1:
+                continue
+            for i, v in zip(g, vals):
+                lng[i] += ", " + v[0]
+                sht[i] += " " + v[1]
+    seen = {}
+    for i, s in enumerate(sht):                     # still the same (the same campaign twice): number them
+        seen[s] = seen.get(s, 0) + 1
+        if seen[s] > 1:
+            sht[i] += " (%d)" % seen[s]
+            lng[i] += " (%d)" % seen[s]
+    return list(zip(lng, sht))
+
+
+def view_pairs(n: int) -> list:
+    """The pairs the view shows: each campaign against the reference, and each against the one before it."""
+    out = []
+    for i in range(1, n):
+        out.append([i, 0])
+        if i >= 2:
+            out.append([i, i - 1])
+    return out
+
+
+def _rel(p):
+    """'1.5x faster' / '3% slower' / 'as fast as' for X/Y = p (X's time over Y's)."""
+    if not p:
+        return None
+    f = 1 / p if p < 1 else p
+    if f >= 1.25:
+        return "%.1f\u00d7 %s than" % (f, "faster" if p < 1 else "slower")
+    pct = round((f - 1) * 100)
+    return "about as fast as" if pct < 1 else "%d%% %s than" % (pct, "faster" if p < 1 else "slower")
+
+
+def takeaway(t: dict) -> str:
+    """The title of a tier: what the numbers say, from the numbers."""
+    runs = t["runs"]
+    if len(runs) == 1:
+        r = runs[0]
+        return "%s on tier %s: OpenSearch takes %s %s's time over %d queries" % (
+            r["label"], t["tier"], _x(r["common"]["geomean"]), t["ch_name"], r["common"]["n"])
+    pp = {(p["x"], p["y"]): p for p in t["pairs"]}
+    parts = []
+    for x, y in t["view_pairs"]:
+        rel = _rel((pp.get((x, y)) or {}).get("os"))
+        if rel:
+            parts.append("%s is %s %s" % (runs[x]["label"], rel, runs[y]["label"]))
+    s = "On tier %s, %s" % (t["tier"], "; ".join(parts) or "the campaigns have no common query")
+    fl = [r for r in runs if r["failures"]]
+    if fl:
+        kinds = sorted({str(h) for r in fl for f in r["failures"] for h in f.get("http") or []}) + (
+            ["timeouts"] if any(not f.get("http") for r in fl for f in r["failures"]) else [])
+        who = "every campaign" if len(fl) == len(runs) else fl[0]["label"] if len(fl) == 1 else \
+            ", ".join(r["label"] for r in fl[:-1]) + " and " + fl[-1]["label"]
+        s += "; timed executions failed on %s (%s)" % (who, ", ".join(
+            ("HTTP " + k) if k.isdigit() else k for k in kinds))
+    return s
+
+
+def query_view(docs: list, x: str, runs: list) -> list:
+    """Per campaign, the TC-SER-01 tails (geometric means over its rounds), TC-SER-02 first runs, the timed executions
+    and why the campaign left the query out, for one query."""
+    out = []
+    for d, r in zip(docs, runs):
+        s1, s2 = _pt(d, "TC-SER-01").get(x) or {}, _pt(d, "TC-SER-02").get(x) or {}
+        e = {}
+        for s in ("os", "ch"):
+            rs = (s1.get(s) or {}).get("rounds") or {}
+            vals = [rs[k] or {} for k in _rkeys(rs)]
+            e[s + "_p90"] = geo([v.get("p90") for v in vals])
+            e[s + "_p99"] = geo([v.get("p99") for v in vals])
+            e[s + "_n"] = sum(int(v.get("n") or 0) for v in vals) if vals else None
+            e[s + "_errors"] = sum(int(v.get("errors") or 0) for v in vals) if vals else None
+            e[s + "_exec"] = [v.get("ms") for v in vals] if vals and all(isinstance(v.get("ms"), list) for v in vals) \
+                else None
+            e[s + "_first"] = _num((s2.get(s) or {}).get("geomean_ms"))
+        ex = next((z["reason"] for z in r["excluded"] if z["qid"] == x), None)
+        fs = [f for f in r["failures"] if f["qid"] == x]
+        e["left_out"] = ex
+        e["why"] = "; ".join(fail_short(f) for f in fs) if fs else short_reason(ex)
+        out.append(e)
+    return out
 
 
 # ------------------------------------------------------------------ the comparison
@@ -318,6 +531,8 @@ def tier_compare(docs: list, names: list) -> dict:
         common = s if common is None else common & s
     common = sorted(common or (), key=qkey)
     runs = [campaign_entry(d, n, common) for d, n in zip(docs, names)]
+    for i, (r, (lg, sh)) in enumerate(zip(runs, run_labels(runs))):       # D-197
+        r.update(label=lg, short=sh, colour=i % len(SHAPES), shape=SHAPES[i % len(SHAPES)])
     cat, cat_src = _cat_doc(docs)
     warnings = []
     man = {m for r in runs for m in r["manifest"] if m}
@@ -347,6 +562,11 @@ def tier_compare(docs: list, names: list) -> dict:
                             "report for the full comparison." % (r["name"], ", ".join(r["missing"])))
     if not cat_src:
         warnings.append("No report carries the query categories: the level and use-case tables are left out.")
+    if len(runs) > len(SHAPES):
+        warnings.append("More than %d campaigns in this tier: colours and markers repeat." % len(SHAPES))
+    chs_ = sorted({str(d.get("ch_system") or "ch") for d in docs})
+    ch_name = "ClickStack" if chs_ == ["cs"] else "ClickHouse" if chs_ == ["ch"] else "ClickHouse or ClickStack"
+    vp = view_pairs(len(docs))
 
     def pair(i, j, ids):
         a, b = score(docs[i], ids), score(docs[j], ids)
@@ -362,7 +582,8 @@ def tier_compare(docs: list, names: list) -> dict:
             continue
         cats.append({"key": k, "label": labels[k], "n": len(ids),
                      "per_run": [{f: score(d, ids)[f] for f in ("geomean", "os_ms", "ch_ms")} for d in docs],
-                     "vs_ref": [pair(i, 0, ids) for i in range(1, len(docs))]})
+                     "vs_ref": [pair(i, 0, ids) for i in range(1, len(docs))],
+                     "view": [pair(x, y, ids) for x, y in vp]})
     allq = sorted({x for d in docs for x, v in _queries(d).items() if (v or {}).get("os_ms") or (v or {}).get("ch_ms")},
                   key=qkey)
     cset = set(common)
@@ -377,11 +598,19 @@ def tier_compare(docs: list, names: list) -> dict:
                         "os_spread": spread([p["os_ms"] for p in per]),
                         "vs_ref": [{"os": ratio(per[i]["os_ms"], per[0]["os_ms"]),
                                     "ch": ratio(per[i]["ch_ms"], per[0]["ch_ms"]),
-                                    "normalised": ratio(per[i]["ratio"], per[0]["ratio"])} for i in range(1, len(docs))]})
+                                    "normalised": ratio(per[i]["ratio"], per[0]["ratio"])} for i in range(1, len(docs))],
+                        "view": [ratio(per[a]["os_ms"], per[b]["os_ms"]) for a, b in vp],
+                        "detail": query_view(docs, x, runs)})
     chs = [q["ch_spread"] for q in queries if q["common"] and q["ch_spread"]]
-    return {"tier": tier_of(docs[0]), "common": {"ids": common, "n": len(common)}, "runs": runs, "pairs": pairs,
-            "categories": cats, "queries": queries, "warnings": warnings,
-            "ch_spread_geomean": geo(chs), "ch_spread_max": max(chs) if chs else None}
+    cq = [q for q in queries if q["common"]]
+    tails = [{k: geo([(q["per_run"][i]["os_ms"] if k == "p50" else q["detail"][i]["os_" + k]) for q in cq])
+              for k in ("p50", "p90", "p99")} for i in range(len(docs))]
+    out = {"tier": tier_of(docs[0]), "common": {"ids": common, "n": len(common)}, "runs": runs, "pairs": pairs,
+           "categories": cats, "queries": queries, "warnings": warnings,
+           "ch_spread_geomean": geo(chs), "ch_spread_max": max(chs) if chs else None,
+           "ch_name": ch_name, "ch_short": "CS" if ch_name == "ClickStack" else "CH", "view_pairs": vp, "tails": tails}
+    out["takeaway"] = takeaway(out)
+    return out
 
 
 def compare(docs: list, names: list | None = None) -> dict:
@@ -408,165 +637,48 @@ METHOD = ("Common set: the queries every compared campaign of the tier scored. O
           "on both, measures.")
 
 
-# ------------------------------------------------------------------ HTML
-
-CSS = r"""
-main.cv{max-width:1240px;margin:0 auto;padding:4px 32px 72px}.cv h2{font-size:19px}.cv h3{font-size:14px;margin:16px 0 4px}
-.mut{color:var(--muted)}.sm{font-size:12px}.bad{color:var(--bad)}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;
-white-space:nowrap}table.cmp td,table.cmp th{padding:2px 7px;vertical-align:top}table.cmp th{font-weight:600}
-tr.grp td{background:var(--code);font-weight:600;font-size:12px}tr.dim td{color:var(--muted)}.warn{background:var(--warn-bg);
-border-left:3px solid var(--warn-bd);padding:4px 10px;margin:6px 0}.kp{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
-.kp .k{flex:1 1 220px;border:1px solid var(--border);border-radius:6px;padding:6px 10px;background:var(--panel)}
-.kp .v{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}.kp .l{font-size:12px;color:var(--muted)}
-table.kv th{width:150px;font-weight:500;text-align:left}table.kv td,table.kv th{padding:2px 6px;vertical-align:top}
-"""
-
-
 def _x(v, nd=2):
     return "-" if v is None else "%.*f\u00d7" % (nd, v)
 
 
-def _ms(x):
-    if x is None:
-        return "-"
-    return "{:,.0f}".format(x) if x >= 100 else ("%.1f" % x if x >= 1 else "%.2f" % x)
+# ------------------------------------------------------------------ HTML (D-197)
+
+VIEW_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "mission-control", "src")
+VIEW_JS, VIEW_CSS = "compare-view.js", "compare.css"
+BOOT = ('const root = document.getElementById("cmpd"); const model = JSON.parse(document.getElementById("cmpd-model")'
+        '.textContent); if (!root.querySelector(".cmpd-in")) root.innerHTML = renderCompare(model); '
+        'attachCompare(root, model);')          # as compare.ts BOOT
 
 
-def _n(x):
-    return "-" if x is None else "{:,.0f}".format(x)
+def view_files() -> tuple:
+    """(js, css) of the comparison view, the files Mission Control's Compare view is built from
+    (mission-control/src/compare-view.js and compare.css): one renderer for the CLI page and the dashboard."""
+    with open(os.path.join(VIEW_DIR, VIEW_JS), encoding="utf-8") as f:
+        js = f.read()
+    with open(os.path.join(VIEW_DIR, VIEW_CSS), encoding="utf-8") as f:
+        css = f.read()
+    return js, css
 
 
-def _ci(s):
-    if not s or s.get("geomean") is None:
-        return "-"
-    return "%s [%s, %s]" % (_x(s["geomean"]), "%.2f" % s["lo"] if s.get("lo") else "n/a",
-                            "%.2f" % s["hi"] if s.get("hi") else "n/a")
+def script_json(v) -> str:
+    """JSON for a <script type="application/json"> element: no "<" at all (as compare.ts scriptJson)."""
+    return json.dumps(v, separators=(",", ":"), ensure_ascii=False).replace("<", "\\u003c")
 
 
-def _tbl(head, rows, cls="cmp"):
-    return '<table class="%s"><tr>%s</tr>%s</table>' % (cls, "".join(head), "".join(rows))
-
-
-def _th(t, n=False):
-    return '<th%s>%s</th>' % (' class="n"' if n else "", t)
-
-
-def _td(t, n=False):
-    return '<td%s>%s</td>' % (' class="n"' if n else "", t)
-
-
-def tier_html(t: dict) -> str:
-    runs = t["runs"]
-    nm = [escape(r["name"]) for r in runs]
-    out = ['<h2 id="tier-%s">Tier %s: %d campaign%s</h2>' % (escape(t["tier"]), escape(t["tier"]), len(runs),
-                                                            "" if len(runs) == 1 else "s")]
-    out += ['<div class="warn">%s</div>' % escape(w) for w in t["warnings"]]
-    out.append('<p class="sm">Common set: <b>%d queries</b> every campaign of this tier scored: %s. Reference: '
-               '<b>%s</b> (the first).</p>' % (t["common"]["n"], escape(", ".join(t["common"]["ids"])), nm[0]))
-    rows = []
-    for r, n in zip(runs, nm):
-        rows.append("<tr>%s</tr>" % "".join([
-            _td("<b>%s</b>" % n), _td(escape(r["flavour"]["label"])), _td("%d" % r["rounds"], True),
-            _td(escape(", ".join(r["code_trees"]) or "n/a") + "<br><span class=\"mut sm\">%s</span>" % escape(
-                ", ".join(r["plans"]) or "plan not recorded")),
-            _td("%s<br><span class=\"mut sm\">%d queries</span>" % (_ci(r["common"]), r["common"]["n"]), True),
-            _td("%s<br><span class=\"mut sm\">%d queries; per round %s</span>" % (
-                _ci(r["own"]), r["own"]["n"], " / ".join("%.2f" % x for x in r["own"]["per_round"] if x)), True),
-            _td(_ms(r["common"]["os_ms"]), True), _td(_ms(r["common"]["ch_ms"]), True)]))
-    out.append("<h3>Campaigns</h3>" + _tbl([_th("campaign"), _th("flavour"), _th("rounds", True), _th("code tree, plan"),
-                                            _th("OS/CH, common set, 95% CI", True), _th("OS/CH, own set", True),
-                                            _th("OS ms (geo, common)", True), _th("CH ms (geo, common)", True)], rows))
-    if t["pairs"]:
-        rows = ["<tr>%s</tr>" % "".join([_td("%s / %s" % (nm[p["x"]], nm[p["y"]])), _td(_x(p["os"], 3), True),
-                                         _td(_x(p["normalised"], 3), True), _td(_x(p["ch"], 3), True)])
-                for p in t["pairs"]]
-        out.append("<h3>Flavour ratios over the common set (%d queries)</h3><p class=\"mut sm\">OpenSearch X / "
-                   "OpenSearch Y: X's OpenSearch hot medians over Y's (geometric mean); below 1 means X is faster. "
-                   "Normalised by ClickHouse: X's OS/CH ratio over Y's, which takes out what differs between the two "
-                   "stacks as ClickHouse measures it. ClickHouse X / Y: the stacks' own difference (the control)."
-                   "</p>" % t["common"]["n"] + _tbl([_th("X / Y"), _th("OpenSearch X / OpenSearch Y", True),
-                                                      _th("normalised by ClickHouse", True),
-                                                      _th("ClickHouse X / Y", True)], rows))
-    if t["categories"] and len(runs) > 1:
-        head = [_th("category"), _th("n", True)] + [_th("%s OS/CH" % n, True) for n in nm] + sum(
-            ([_th("OS %s / %s" % (n, nm[0]), True), _th("normalised", True)] for n in nm[1:]), [])
-        rows = ["<tr>%s</tr>" % "".join([_td(escape(c["label"])), _td("%d" % c["n"], True)] +
-                                        [_td(_x(p["geomean"]), True) for p in c["per_run"]] +
-                                        sum(([_td(_x(v["os"], 3), True), _td(_x(v["normalised"], 3), True)]
-                                             for v in c["vs_ref"]), [])) for c in t["categories"]]
-        out.append("<h3>Per level and use case (common set)</h3><p class=\"mut sm\">Levels partition the queries; use "
-                   "cases overlap.</p>" + _tbl(head, rows))
-    head = [_th("query"), _th("title")] + [_th("%s OS ms" % n, True) for n in nm] + [_th("%s CH ms" % n, True)
-                                                                                    for n in nm] + \
-        [_th("CH spread", True)] + [_th("%s OS/CH" % n, True) for n in nm] + sum(
-            ([_th("OS %s / %s" % (n, nm[0]), True), _th("normalised", True)] for n in nm[1:]), [])
-    rows = []
-    for q in t["queries"]:
-        rows.append('<tr%s>%s</tr>' % ("" if q["common"] else ' class="dim"', "".join(
-            [_td("<code>%s</code>" % escape(q["id"])), _td(escape(q["title"]) + ("" if q["common"] else
-                                                                               ' <span class="sm">(not in the common set)</span>'))]
-            + [_td(_ms(p["os_ms"]), True) for p in q["per_run"]] + [_td(_ms(p["ch_ms"]), True) for p in q["per_run"]]
-            + [_td(_x(q["ch_spread"]), True)] + [_td(_x(p["ratio"]), True) for p in q["per_run"]]
-            + sum(([_td(_x(v["os"], 3), True), _td(_x(v["normalised"], 3), True)] for v in q["vs_ref"]), []))))
-    out.append("<h3>Per query</h3><p class=\"mut sm\">Hot median latency (ms) of each campaign (the geometric mean "
-               "over its rounds). ClickHouse is each stack's control: its spread across the campaigns (slowest / "
-               "fastest) is the stack and region noise; over the common set its geometric mean is %s, its largest %s."
-               " Greyed: not in the common set.</p>" % (_x(t["ch_spread_geomean"]), _x(t["ch_spread_max"]))
-               + _tbl(head, rows))
-    rows = []
-    for r, n in zip(runs, nm):
-        f, fl = r["first_run"], r["floors"]
-        c2 = "; ".join("%s %s" % (NAME[s], " / ".join("%+.2f" % v if isinstance(v, (int, float)) else "-" for v in (
-            (fl["cal02"][s] or {}).get("engine_minus_frontend_p50_ms"),
-            (fl["cal02"][s] or {}).get("pull_unique_minus_engine_p50_ms")))) for s in ("os", "ch") if fl["cal02"][s])
-        rows.append("<tr>%s</tr>" % "".join([
-            _td("<b>%s</b>" % n), _td("%s (%d) / %s (%d)" % (_x(f["common"]["geomean"]), f["common"]["n"],
-                                                            _x(f["own"]["geomean"]), f["own"]["n"]), True),
-            _td("%s / %s" % (_n(r["load"]["os"]), _n(r["load"]["ch"])), True),
-            _td(" / ".join("%.2f" % v if v else "-" for v in (fl["cal01"]["os"], fl["cal01"]["ch"])), True),
-            _td(escape(c2) or "-")]))
-    out.append("<h3>First run, load and floors</h3>" + _tbl(
-        [_th("campaign"), _th("first-run OS/CH: common (n) / own (n)", True), _th("load rows/s: OS-OPT / CH", True),
-         _th("TC-CAL-01 p50 ms: OS-OPT / CH", True), _th("TC-CAL-02 p50 ms: engine entry / 100 rows")], rows))
-    rows = []
-    for r, n in zip(runs, nm):
-        for e in r["excluded"]:
-            rows.append("<tr>%s</tr>" % "".join([_td(n), _td("<code>%s</code>" % escape(e["qid"])), _td(escape(e["reason"]))]))
-        for e in r["serial_failures"]:
-            rows.append("<tr>%s</tr>" % "".join([_td(n), _td("<code>%s</code>" % escape(e["qid"])), _td(escape(e["text"]))]))
-    out.append("<h3>Queries left out</h3>" + (_tbl([_th("campaign"), _th("query"), _th("reason")], rows) if rows else
-                                              '<p class="mut sm">None.</p>'))
-    out.append("<h3>Identity of the measured systems</h3>")
-    for r, n in zip(runs, nm):
-        for i in r["identity"]:
-            kv = [("OpenSearch", "%s%s" % (escape(str(i.get("system") or "OpenSearch")), " (external)" if i.get("external")
-                                           else "")),
-                  ("endpoint", "<code>%s</code>" % escape(str(i.get("endpoint") or "n/a"))),
-                  ("domain ARN", "<code>%s</code> <span class=\"mut\">(%s)</span>" % (
-                      escape(str(i.get("arn") or "n/a")), escape(str(i.get("arn_source") or "n/a")))),
-                  ("version", escape("%s (%s)" % (i.get("os_version") or "n/a", i.get("os_engine_version") or "n/a"))),
-                  ("topology", escape("%s; cluster managers: %s; %s" % (i.get("data_nodes") or "n/a",
-                                                                        i.get("masters") or "n/a",
-                                                                        i.get("topology_source") or "n/a"))),
-                  ("region, AZ ID", escape("%s, %s%s" % (i.get("region") or "n/a", i.get("az_id") or "n/a",
-                                                         (" (%s)" % i["az_choice"]) if i.get("az_choice") else ""))),
-                  ("ClickHouse", escape(", ".join(i.get("ch_versions") or []) or "n/a"))]
-            out.append('<p class="sm"><b>%s</b>, round %s <span class="mut">(%s)</span></p><table class="kv">%s</table>' % (
-                n, escape(str(i.get("round"))), escape(str(i.get("run"))),
-                "".join("<tr><th>%s</th><td>%s</td></tr>" % kv1 for kv1 in kv)))
-    return "".join(out)
+def title_of(model: dict) -> str:
+    return "Comparison: " + ", ".join(model["campaigns"])
 
 
 def render(model: dict, title: str = "") -> str:
-    from .html import CSS as BASE_CSS
-    title = title or "Comparison: " + ", ".join(model["campaigns"])
-    body = "".join(tier_html(t) for t in model["tiers"])
+    """compare.html: one self-contained page (no external file, font or script), the model as JSON and the view's
+    renderer and stylesheet inline, the same page Mission Control's Download button saves (compare.ts pageHtml)."""
+    js, css = view_files()
+    title = title or title_of(model)
     return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" '
-            'content="width=device-width,initial-scale=1"><title>%s</title><style>%s</style></head><body><main class="cv">'
-            '<h1 style="font-size:22px;margin:14px 0 2px">%s</h1><p class="sub">OS-OPT (Amazon OpenSearch Service) vs '
-            'CH (open-source ClickHouse) on each campaign\'s own stack, campaigns compared per dataset tier '
-            '(D-189).</p><p class="mut sm">%s</p>%s</main></body></html>' % (
-                escape(title), BASE_CSS + CSS, escape(title), escape(model["method"]), body))
+            'content="width=device-width,initial-scale=1"><title>%s</title><style>%s</style></head>'
+            '<body class="cmpd-page"><main class="cmpd" id="cmpd"></main><script type="application/json" id="cmpd-model">'
+            '%s</script><script type="module">%s\n%s</script></body></html>' % (escape(title), css, script_json(model), js,
+                                                                              BOOT))
 
 
 def write(paths: list, out_dir: str, title: str = "") -> tuple:

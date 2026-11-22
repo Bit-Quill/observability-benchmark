@@ -250,8 +250,195 @@ function campaignEntry(doc: Doc, name: string, common: string[]): Doc {
     excluded: (doc.exclusions || []).map((e: Doc) => ({ qid: e.qid, reason: reason(e.per_run) })),
     serial_failures: (doc.serial_failures || []).map((s: Doc) => ({ qid: s.query ?? null, text: serialFailureText(s) })),
     identity: identities(doc),
+    sensitivity: sensitivity(doc), cost: cost(doc), ingest: ingest(doc), cal: cal(doc), val01: val01(doc),
+    failures: failures(doc),
     missing,
   };
+}
+
+// ------------------------------------------------------------------ D-197: what the comparison view shows besides (as compare.py)
+
+const pt = (doc: Doc, tid: string): Doc => (((doc.tests || {}).per_test || {})[tid]) || {};
+const isDigits = (k: string) => /^[0-9]+$/.test(k);
+const rkeyCmp = (a: string, b: string) => (isDigits(a) && isDigits(b) ? Number(a) - Number(b) : isDigits(a) ? -1 : isDigits(b) ? 1 : a < b ? -1 : a > b ? 1 : 0);
+const rkeys = (d: any): string[] => Object.keys(d || {}).sort(rkeyCmp);
+const num = (x: any): number | null => (isNum(x) ? x : null);
+const rk = (k: string): number | string => (isDigits(k) ? Number(k) : k);
+const isObj = (x: any) => !!x && typeof x === "object" && !Array.isArray(x);
+// Python's round(): half to even
+export function pyRound(x: number): number {
+  const r = Math.round(x);
+  return Math.abs(x % 1) === 0.5 ? 2 * Math.round(x / 2) : r;
+}
+
+function sensitivity(doc: Doc): Doc[] {
+  const out: Doc[] = [];
+  for (const r of doc.runs || []) {
+    const s = r.sensitivity || {};
+    const o = s.overall || {};
+    if (num(o.geomean) !== null) out.push({ round: (r.rounds || [null])[0] ?? null, geomean: o.geomean, n: o.n ?? null, added: [...(s.added || [])] });
+  }
+  return out;
+}
+
+function cost(doc: Doc): Doc[] {
+  const c = (doc.tests || {}).cost || {};
+  return rkeys(c).filter((k) => isObj(c[k])).map((k) => ({ round: rk(k), hours: num(c[k].hours), usd: num(c[k].usd), usd_per_h: num(c[k].usd_per_h) }));
+}
+
+function ingest(doc: Doc): Doc[] {
+  const p = pt(doc, "TC-ING-01");
+  const out: Record<string, Doc> = {};
+  for (const s of ["os", "ch"]) {
+    const d = p[s] || {};
+    const tim = d.timings || {};
+    for (const k of rkeys(d.rounds)) {
+      const v = (d.rounds || {})[k] || {};
+      if (!out[k]) out[k] = { round: rk(k), os: null, ch: null };
+      const tg = tim[k] || {};
+      out[k][s] = {
+        rows: num(v.rows), seconds: num(v.seconds), rows_per_s: num(v.rows_per_s),
+        targets: Object.fromEntries(sortStr(Object.keys(tg)).filter((t) => isObj(tg[t])).map((t) => [t, { queryable_s: num(tg[t].time_to_queryable_s), settled_s: num(tg[t].time_to_settled_s) }])),
+      };
+    }
+  }
+  return rkeys(out).map((k) => out[k]);
+}
+
+const CAL_KEYS = ["frontend", "engine", "pull_unique", "pull_same"];
+
+function cal(doc: Doc): Doc[] {
+  const c1 = pt(doc, "TC-CAL-01"), c2 = pt(doc, "TC-CAL-02");
+  const keys = [...new Set(["os", "ch"].flatMap((s) => [c1, c2].flatMap((d) => Object.keys((d[s] || {}).rounds || {}))))].sort(rkeyCmp);
+  return keys.map((k) => {
+    const e: Doc = { round: rk(k) };
+    for (const s of ["os", "ch"]) {
+      const a = (((c1[s] || {}).rounds || {})[k]) || {};
+      const b = (((c2[s] || {}).rounds || {})[k]) || {};
+      e[s] = { ping: num(a.p50), ...Object.fromEntries(CAL_KEYS.map((x) => [x, num((b[x] || {}).p50)])) };
+    }
+    return e;
+  });
+}
+
+function val01(doc: Doc): Doc[] {
+  const p = pt(doc, "TC-VAL-01");
+  return rkeys(p).filter((k) => isObj(p[k])).map((k) => ({
+    round: rk(k), ...Object.fromEntries(["match", "approx", "error"].map((x) => [x, num((p[k].counts || {})[x])])), scored: num(p[k].scored),
+  }));
+}
+
+function failures(doc: Doc): Doc[] {
+  return (doc.serial_failures || []).map((s: Doc) => ({
+    qid: s.query ?? null, system: s.system ?? null, test: s.test ?? null, round: s.round ?? null, failed: s.failed ?? null,
+    total: s.total ?? null, http: [...(s.http || [])], reason: (s.reasons || [null])[0] ?? null,
+  }));
+}
+
+export function shortReason(t: string | null): string | null {
+  if (!t) return null;
+  for (const [k, v] of [["different answers", "answers differ"], ["G-13", "result limit"], ["error for this query", "error as written"],
+    ["empty answers", "empty answers"], ["Failed executions", "failed executions"]]) if (t.includes(k)) return v;
+  return t.slice(0, 40);
+}
+
+export function failShort(f: Doc): string {
+  return `${String(f.test || "").replace(/TC-/g, "")} ${(f.http || []).map((h: any) => pyStr(h)).join(",") || "timeout"} ${pyStr(f.failed)}/${pyStr(f.total)}`;
+}
+
+export const SHAPES = ["circle", "tri", "sq", "dia", "trid", "plus"];
+
+export function runLabels(runs: Doc[]): [string, string][] {
+  const fl = runs.map((r) => r.flavour);
+  const att: ((f: Doc) => [string, string])[] = [
+    (f) => [f.dedicated_managers ? "dedicated managers" : "no dedicated managers", f.dedicated_managers ? "mgr" : "no mgr"],
+    (f) => [f.external ? "external domain" : "our domain", f.external ? "ext" : "own"],
+    (f) => [f.region, f.region],
+    (f) => [f.az_ids.join("/") || "n/a", f.az_ids.join("/") || "n/a"],
+  ];
+  const ver = fl.map((f) => String(f.os_version).replace(/^(\d+\.\d+)\.0$/, "$1"));
+  const lng = ver.map((v) => `OS ${v}`);
+  const sht = [...ver];
+  for (const a of [...att, null]) {
+    const groups = new Map<string, number[]>();
+    sht.forEach((s, i) => { if (!groups.has(s)) groups.set(s, []); groups.get(s)!.push(i); });
+    const clash = [...groups.values()].filter((g) => g.length > 1);
+    if (!clash.length) break;
+    for (const g of clash) {
+      const vals = g.map((i) => (a ? a(fl[i]) : [runs[i].name, runs[i].name] as [string, string]));
+      if (a && new Set(vals.map((v) => v[1])).size === 1) continue;
+      g.forEach((i, j) => { lng[i] += ", " + vals[j][0]; sht[i] += " " + vals[j][1]; });
+    }
+  }
+  const seen: Record<string, number> = {};
+  sht.forEach((s, i) => {
+    seen[s] = (seen[s] || 0) + 1;
+    if (seen[s] > 1) { sht[i] += ` (${seen[s]})`; lng[i] += ` (${seen[s]})`; }
+  });
+  return lng.map((l, i) => [l, sht[i]]);
+}
+
+export function viewPairs(n: number): number[][] {
+  const out: number[][] = [];
+  for (let i = 1; i < n; i++) {
+    out.push([i, 0]);
+    if (i >= 2) out.push([i, i - 1]);
+  }
+  return out;
+}
+
+function rel(p: any): string | null {
+  if (!p) return null;
+  const f = p < 1 ? 1 / p : p;
+  if (f >= 1.25) return `${f.toFixed(1)}\u00d7 ${p < 1 ? "faster" : "slower"} than`;
+  const pct = pyRound((f - 1) * 100);
+  return pct < 1 ? "about as fast as" : `${pct}% ${p < 1 ? "faster" : "slower"} than`;
+}
+
+export function takeaway(t: Doc): string {
+  const runs: Doc[] = t.runs;
+  if (runs.length === 1) {
+    const r = runs[0];
+    return `${r.label} on tier ${t.tier}: OpenSearch takes ${fx(r.common.geomean)} ${t.ch_name}'s time over ${r.common.n} queries`;
+  }
+  const parts: string[] = [];
+  for (const [x, y] of t.view_pairs) {
+    const p = t.pairs.find((q: Doc) => q.x === x && q.y === y);
+    const r = rel((p || {}).os);
+    if (r) parts.push(`${runs[x].label} is ${r} ${runs[y].label}`);
+  }
+  let s = `On tier ${t.tier}, ${parts.join("; ") || "the campaigns have no common query"}`;
+  const fl = runs.filter((r) => r.failures.length);
+  if (fl.length) {
+    const kinds = sortStr([...new Set(fl.flatMap((r) => r.failures.flatMap((f: Doc) => (f.http || []).map((h: any) => pyStr(h)))))] as string[])
+      .concat(fl.some((r) => r.failures.some((f: Doc) => !(f.http || []).length)) ? ["timeouts"] : []);
+    const who = fl.length === runs.length ? "every campaign" : fl.length === 1 ? fl[0].label : fl.slice(0, -1).map((r) => r.label).join(", ") + " and " + fl[fl.length - 1].label;
+    s += `; timed executions failed on ${who} (${kinds.map((k) => (/^[0-9]+$/.test(k) ? "HTTP " + k : k)).join(", ")})`;
+  }
+  return s;
+}
+
+function queryView(docs: Doc[], x: string, runs: Doc[]): Doc[] {
+  return docs.map((d, i) => {
+    const r = runs[i];
+    const s1 = pt(d, "TC-SER-01")[x] || {}, s2 = pt(d, "TC-SER-02")[x] || {};
+    const e: Doc = {};
+    for (const s of ["os", "ch"]) {
+      const rs = (s1[s] || {}).rounds || {};
+      const vals = rkeys(rs).map((k) => rs[k] || {});
+      e[s + "_p90"] = geo(vals.map((v) => v.p90));
+      e[s + "_p99"] = geo(vals.map((v) => v.p99));
+      e[s + "_n"] = vals.length ? vals.reduce((a, v) => a + Math.trunc(Number(v.n || 0)), 0) : null;
+      e[s + "_errors"] = vals.length ? vals.reduce((a, v) => a + Math.trunc(Number(v.errors || 0)), 0) : null;
+      e[s + "_exec"] = vals.length && vals.every((v) => Array.isArray(v.ms)) ? vals.map((v) => v.ms) : null;
+      e[s + "_first"] = num((s2[s] || {}).geomean_ms);
+    }
+    const ex = (r.excluded.find((z: Doc) => z.qid === x) || {}).reason ?? null;
+    const fs = r.failures.filter((f: Doc) => f.qid === x);
+    e.left_out = ex;
+    e.why = fs.length ? fs.map(failShort).join("; ") : shortReason(ex);
+    return e;
+  });
 }
 
 // ------------------------------------------------------------------ the comparison
@@ -272,6 +459,7 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
   }
   const cm = [...new Set<string>(common || [])].sort(qkeyCmp);
   const runs = docs.map((d, i) => campaignEntry(d, names[i], cm));
+  runLabels(runs).forEach(([lg, sh], i) => Object.assign(runs[i], { label: lg, short: sh, colour: i % SHAPES.length, shape: SHAPES[i % SHAPES.length] }));
   const [cat, catSrc] = catDoc(docs);
   const warnings: string[] = [];
   const man = new Set<string>(runs.flatMap((r) => r.manifest.filter((m: any) => m)));
@@ -291,6 +479,10 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
     if (r.missing.length) warnings.push(`${r.name}: its campaign-report.json lacks ${r.missing.join(", ")} (built before D-189 or D-188); rebuild its merged report for the full comparison.`);
   }
   if (!catSrc) warnings.push("No report carries the query categories: the level and use-case tables are left out.");
+  if (runs.length > SHAPES.length) warnings.push(`More than ${SHAPES.length} campaigns in this tier: colours and markers repeat.`);
+  const chs_ = sortStr([...new Set(docs.map((d) => String(d.ch_system || "ch")))]);
+  const chName = chs_.join() === "cs" ? "ClickStack" : chs_.join() === "ch" ? "ClickHouse" : "ClickHouse or ClickStack";
+  const vp = viewPairs(docs.length);
   const pair = (i: number, j: number, ids: string[]) => {
     const a = score(docs[i], ids), b = score(docs[j], ids);
     return { os: ratio(a.os_ms, b.os_ms), ch: ratio(a.ch_ms, b.ch_ms), normalised: ratio(a.geomean, b.geomean), n: ids.length };
@@ -307,6 +499,7 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
       key: k, label: labels[k], n: ids.length,
       per_run: docs.map((d) => { const s = score(d, ids); return { geomean: s.geomean, os_ms: s.os_ms, ch_ms: s.ch_ms }; }),
       vs_ref: docs.slice(1).map((_, i) => pair(i + 1, 0, ids)),
+      view: vp.map(([x, y]) => pair(x, y, ids)),
     });
   }
   const allq = [...new Set(docs.flatMap((d) => Object.entries(queriesOf(d)).filter(([, v]: [string, any]) => (v || {}).os_ms || (v || {}).ch_ms).map(([x]) => x)))].sort(qkeyCmp);
@@ -318,13 +511,20 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
       level: ((cat.categories || {})[x] || []).find((k: string) => k.startsWith("lvl")) ?? null,
       per_run: per, ch_spread: spread(per.map((p) => p.ch_ms)), os_spread: spread(per.map((p) => p.os_ms)),
       vs_ref: per.slice(1).map((p) => ({ os: ratio(p.os_ms, per[0].os_ms), ch: ratio(p.ch_ms, per[0].ch_ms), normalised: ratio(p.ratio, per[0].ratio) })),
+      view: vp.map(([a, b]) => ratio(per[a].os_ms, per[b].os_ms)),
+      detail: queryView(docs, x, runs),
     };
   });
   const chs = queries.filter((q) => q.common && q.ch_spread).map((q) => q.ch_spread as number);
-  return {
+  const cq = queries.filter((q) => q.common);
+  const tails = docs.map((_, i) => Object.fromEntries(["p50", "p90", "p99"].map((k) => [k, geo(cq.map((q) => (k === "p50" ? q.per_run[i].os_ms : q.detail[i]["os_" + k])))])));
+  const out: Doc = {
     tier: tierOf(docs[0]), common: { ids: cm, n: cm.length }, runs, pairs, categories: cats, queries, warnings,
     ch_spread_geomean: geo(chs), ch_spread_max: chs.length ? Math.max(...chs) : null,
+    ch_name: chName, ch_short: chName === "ClickStack" ? "CS" : "CH", view_pairs: vp, tails,
   };
+  out.takeaway = takeaway(out);
+  return out;
 }
 
 export const METHOD = "Common set: the queries every compared campaign of the tier scored. OS/CH: the geometric mean over the "
@@ -345,7 +545,7 @@ export function compare(docs: Doc[], names?: string[]): Doc {
     tiers.get(t)![0].push(d);
     tiers.get(t)![1].push(nm[i]);
   });
-  return { version: 1, campaigns: nm, tiers: [...tiers.values()].map(([d, n]) => tierCompare(d, n)), method: METHOD };
+  return { version: 2, campaigns: nm, tiers: [...tiers.values()].map(([d, n]) => tierCompare(d, n)), method: METHOD };
 }
 
 // Unique names, as compare.py's write(): a second campaign of the same name gets " (k)".
@@ -355,96 +555,30 @@ export function uniqueNames(ns: string[]): string[] {
   return out;
 }
 
-// ------------------------------------------------------------------ HTML (no inline styles or scripts: the dashboard's CSP)
-
-const esc = (s: any) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
-const commas = (s: string) => s.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-export const fx = (v: any, nd = 2) => (v === null || v === undefined ? "-" : `${Number(v).toFixed(nd)}\u00d7`);
-export const fms = (x: any) => (x === null || x === undefined ? "-" : x >= 100 ? commas(Number(x).toFixed(0)) : x >= 1 ? Number(x).toFixed(1) : Number(x).toFixed(2));
-const fn = (x: any) => (x === null || x === undefined ? "-" : commas(Number(x).toFixed(0)));
-const fci = (s: Doc) => (!s || s.geomean === null || s.geomean === undefined ? "-" : `${fx(s.geomean)} [${s.lo ? s.lo.toFixed(2) : "n/a"}, ${s.hi ? s.hi.toFixed(2) : "n/a"}]`);
-const th = (t: string, n = false) => `<th${n ? ' class="n"' : ""}>${t}</th>`;
-const td = (t: string, n = false) => `<td${n ? ' class="n"' : ""}>${t}</td>`;
-const tbl = (head: string[], rows: string[], cls = "cmp") => `<table class="${cls}"><tr>${head.join("")}</tr>${rows.join("")}</table>`;
-const signed = (v: any) => (isNum(v) ? (v >= 0 ? "+" : "") + v.toFixed(2) : "-");
-
-export function tierHtml(t: Doc): string {
-  const runs: Doc[] = t.runs;
-  const nm = runs.map((r) => esc(r.name));
-  const out: string[] = [`<h2 id="tier-${esc(t.tier)}">Tier ${esc(t.tier)}: ${runs.length} campaign${runs.length === 1 ? "" : "s"}</h2>`];
-  for (const w of t.warnings) out.push(`<div class="warn">${esc(w)}</div>`);
-  out.push(`<p class="sm">Common set: <b>${t.common.n} queries</b> every campaign of this tier scored: ${esc(t.common.ids.join(", "))}. Reference: <b>${nm[0]}</b> (the first).</p>`);
-  out.push("<h3>Campaigns</h3>" + tbl([th("campaign"), th("flavour"), th("rounds", true), th("code tree, plan"), th("OS/CH, common set, 95% CI", true),
-    th("OS/CH, own set", true), th("OS ms (geo, common)", true), th("CH ms (geo, common)", true)], runs.map((r, i) => "<tr>" + [
-    td(`<b>${nm[i]}</b>`), td(esc(r.flavour.label)), td(String(r.rounds), true),
-    td(esc(r.code_trees.join(", ") || "n/a") + `<br><span class="mut sm">${esc(r.plans.join(", ") || "plan not recorded")}</span>`),
-    td(`${fci(r.common)}<br><span class="mut sm">${r.common.n} queries</span>`, true),
-    td(`${fci(r.own)}<br><span class="mut sm">${r.own.n} queries; per round ${r.own.per_round.filter((x: any) => x).map((x: number) => x.toFixed(2)).join(" / ")}</span>`, true),
-    td(fms(r.common.os_ms), true), td(fms(r.common.ch_ms), true)].join("") + "</tr>")));
-  if (t.pairs.length) {
-    out.push(`<h3>Flavour ratios over the common set (${t.common.n} queries)</h3><p class="mut sm">OpenSearch X / OpenSearch Y: X's OpenSearch hot medians over Y's (geometric mean); below 1 means X is faster. Normalised by ClickHouse: X's OS/CH ratio over Y's, which takes out what differs between the two stacks as ClickHouse measures it. ClickHouse X / Y: the stacks' own difference (the control).</p>`
-      + tbl([th("X / Y"), th("OpenSearch X / OpenSearch Y", true), th("normalised by ClickHouse", true), th("ClickHouse X / Y", true)],
-        t.pairs.map((p: Doc) => "<tr>" + [td(`${nm[p.x]} / ${nm[p.y]}`), td(fx(p.os, 3), true), td(fx(p.normalised, 3), true), td(fx(p.ch, 3), true)].join("") + "</tr>")));
-  }
-  const vsHead = nm.slice(1).flatMap((n) => [th(`OS ${n} / ${nm[0]}`, true), th("normalised", true)]);
-  if (t.categories.length && runs.length > 1) {
-    out.push(`<h3>Per level and use case (common set)</h3><p class="mut sm">Levels partition the queries; use cases overlap.</p>`
-      + tbl([th("category"), th("n", true), ...nm.map((n) => th(`${n} OS/CH`, true)), ...vsHead], t.categories.map((c: Doc) => "<tr>" + [
-        td(esc(c.label)), td(String(c.n), true), ...c.per_run.map((p: Doc) => td(fx(p.geomean), true)),
-        ...c.vs_ref.flatMap((v: Doc) => [td(fx(v.os, 3), true), td(fx(v.normalised, 3), true)])].join("") + "</tr>")));
-  }
-  out.push(`<h3>Per query</h3><p class="mut sm">Hot median latency (ms) of each campaign (the geometric mean over its rounds). ClickHouse is each stack's control: its spread across the campaigns (slowest / fastest) is the stack and region noise; over the common set its geometric mean is ${fx(t.ch_spread_geomean)}, its largest ${fx(t.ch_spread_max)}. Greyed: not in the common set.</p>`
-    + tbl([th("query"), th("title"), ...nm.map((n) => th(`${n} OS ms`, true)), ...nm.map((n) => th(`${n} CH ms`, true)), th("CH spread", true),
-      ...nm.map((n) => th(`${n} OS/CH`, true)), ...vsHead], t.queries.map((q: Doc) => `<tr${q.common ? "" : ' class="dim"'}>` + [
-      td(`<code>${esc(q.id)}</code>`), td(esc(q.title) + (q.common ? "" : ' <span class="sm">(not in the common set)</span>')),
-      ...q.per_run.map((p: Doc) => td(fms(p.os_ms), true)), ...q.per_run.map((p: Doc) => td(fms(p.ch_ms), true)), td(fx(q.ch_spread), true),
-      ...q.per_run.map((p: Doc) => td(fx(p.ratio), true)), ...q.vs_ref.flatMap((v: Doc) => [td(fx(v.os, 3), true), td(fx(v.normalised, 3), true)])].join("") + "</tr>")));
-  out.push("<h3>First run, load and floors</h3>" + tbl([th("campaign"), th("first-run OS/CH: common (n) / own (n)", true), th("load rows/s: OS-OPT / CH", true),
-    th("TC-CAL-01 p50 ms: OS-OPT / CH", true), th("TC-CAL-02 p50 ms: engine entry / 100 rows")], runs.map((r, i) => {
-    const f = r.first_run, fl = r.floors;
-    const c2 = ["os", "ch"].filter((s) => fl.cal02[s]).map((s) => `${NAME[s]} ${signed(fl.cal02[s].engine_minus_frontend_p50_ms)} / ${signed(fl.cal02[s].pull_unique_minus_engine_p50_ms)}`).join("; ");
-    return "<tr>" + [td(`<b>${nm[i]}</b>`), td(`${fx(f.common.geomean)} (${f.common.n}) / ${fx(f.own.geomean)} (${f.own.n})`, true),
-      td(`${fn(r.load.os)} / ${fn(r.load.ch)}`, true), td([fl.cal01.os, fl.cal01.ch].map((v: any) => (v ? v.toFixed(2) : "-")).join(" / "), true),
-      td(esc(c2) || "-")].join("") + "</tr>";
-  })));
-  const ex: string[] = [];
-  runs.forEach((r, i) => {
-    for (const e of r.excluded) ex.push("<tr>" + [td(nm[i]), td(`<code>${esc(e.qid)}</code>`), td(esc(e.reason))].join("") + "</tr>");
-    for (const e of r.serial_failures) ex.push("<tr>" + [td(nm[i]), td(`<code>${esc(e.qid)}</code>`), td(esc(e.text))].join("") + "</tr>");
-  });
-  out.push("<h3>Queries left out</h3>" + (ex.length ? tbl([th("campaign"), th("query"), th("reason")], ex) : '<p class="mut sm">None.</p>'));
-  out.push("<h3>Identity of the measured systems</h3>");
-  runs.forEach((r, ri) => {
-    for (const i of r.identity) {
-      const kv: [string, string][] = [
-        ["OpenSearch", esc(String(i.system || "OpenSearch")) + (i.external ? " (external)" : "")],
-        ["endpoint", `<code>${esc(i.endpoint || "n/a")}</code>`],
-        ["domain ARN", `<code>${esc(i.arn || "n/a")}</code> <span class="mut">(${esc(i.arn_source || "n/a")})</span>`],
-        ["version", esc(`${i.os_version || "n/a"} (${i.os_engine_version || "n/a"})`)],
-        ["topology", esc(`${i.data_nodes || "n/a"}; cluster managers: ${i.masters || "n/a"}; ${i.topology_source || "n/a"}`)],
-        ["region, AZ ID", esc(`${i.region || "n/a"}, ${i.az_id || "n/a"}${i.az_choice ? ` (${i.az_choice})` : ""}`)],
-        ["ClickHouse", esc((i.ch_versions || []).join(", ") || "n/a")],
-      ];
-      out.push(`<p class="sm"><b>${nm[ri]}</b>, round ${esc(pyStr(i.round))} <span class="mut">(${esc(pyStr(i.run))})</span></p><table class="kv">${kv.map(([a, b]) => `<tr><th>${a}</th><td>${b}</td></tr>`).join("")}</table>`);
-    }
-  });
-  return out.join("");
-}
-
-export function bodyHtml(model: Doc, title: string): string {
-  return `<h1>${esc(title)}</h1><p class="sub">OS-OPT (Amazon OpenSearch Service) vs CH (open-source ClickHouse) on each campaign's own stack, campaigns compared per dataset tier (D-189).</p><p class="mut sm">${esc(model.method)}</p>`
-    + model.tiers.map(tierHtml).join("");
-}
+// ------------------------------------------------------------------ the page (D-197)
 
 export function titleOf(model: Doc): string {
   return "Comparison: " + model.campaigns.join(", ");
 }
 
-// The self-contained page the Download button saves: the same body, the stylesheet inline, no script.
-export function pageHtml(model: Doc, css: string): string {
+// JSON inside <script type="application/json">: no "<" at all, so nothing in it can close or open a tag
+export const scriptJson = (v: any) => JSON.stringify(v).replace(/</g, "\\u003c");
+
+// The self-contained page the Download button saves, the same page `obench report --compare` writes (compare.py
+// page()): the stylesheet, the rendered view, the model as JSON and the renderer (compare-view.js) inline, so the
+// linked hover, the table switch and the detail panel work in the saved file too. It is a file the reader opens
+// locally; the dashboard itself never renders it (its CSP has no inline script).
+export function pageHtml(model: Doc, css: string, viewJs: string, body = ""): string {
   const title = titleOf(model);
-  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><style>${css}</style></head><body><main class="cmpv">${bodyHtml(model, title)}</main></body></html>`;
+  return `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title><style>${css}</style></head>`
+    + `<body class="cmpd-page"><main class="cmpd" id="cmpd">${body}</main><script type="application/json" id="cmpd-model">${scriptJson(model)}</script>`
+    + `<script type="module">${viewJs}\n${BOOT}</script></body></html>`;
 }
+
+export const BOOT = 'const root = document.getElementById("cmpd"); const model = JSON.parse(document.getElementById("cmpd-model").textContent); '
+  + 'if (!root.querySelector(".cmpd-in")) root.innerHTML = renderCompare(model); attachCompare(root, model);';
+
+const escHtml = (s: any) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#x27;");
 
 // The selection in the URL hash: `cmp=<id>,<id>` beside the dashboard's own `c=` and `view=` (D-189).
 export function compareFromHash(hash: string): string[] {
