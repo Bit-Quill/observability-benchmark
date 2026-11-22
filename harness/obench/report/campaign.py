@@ -1220,7 +1220,7 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
     if sfr:                     # D-184 / D-185: only when a round left a query out for failed executions
         doc["serial_failures"] = sfr
     doc["ch_system"] = ch_system()
-    doc["catalog"] = catalog_doc(sorted(mg["queries"], key=_qkey))      # D-189
+    doc["catalog"] = catalog_doc(sorted(set(mg["queries"]) | set(mg.get("one_system") or {}), key=_qkey))  # D-189, D-211
     txt = json.dumps(doc, indent=1, default=str)
     # every test, query, gate, decision and mix id opens its explanation; numbers from the JSON written below
     from . import explain

@@ -473,7 +473,8 @@ def cal(doc) -> list:
 def val01(doc) -> list:
     pt = _pt(doc, "TC-VAL-01")
     """TC-VAL-01 per round: the outcome counts (D-209: mismatch too, and the queries the unit checked, which they add
-    up to; a report built before has no `checked`: their sum), the scored count and the mismatched queries."""
+    up to; an outcome the counts do not name occurred 0 times; a report built before has no `checked`: their sum),
+    the scored count and the mismatched queries."""
     out = []
     for k in _rkeys(pt):
         v = pt[k]
@@ -481,7 +482,7 @@ def val01(doc) -> list:
             continue
         c = _dict(v.get("counts"))
         e = {"round": int(k) if str(k).isdigit() else k,
-             **{x: _num(c.get(x)) for x in ("match", "approx", "error", "mismatch")},
+             **{x: (_num(c.get(x)) or 0) if c else None for x in ("match", "approx", "error", "mismatch")},
              "scored": _num(v.get("scored"))}
         e["checked"] = _num(v.get("checked")) if _num(v.get("checked")) is not None else (
             sum(x for x in (_num(c.get(y)) for y in c) if x is not None) if c else None)

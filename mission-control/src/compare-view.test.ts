@@ -112,7 +112,7 @@ test("D-207..D-214: sources of the setup, the answer check, n, the CS label, one
   assert.ok(h.includes("Setup and where each value comes from") && !h.includes("What was measured"));
   assert.ok(h.includes("declared by the domain owner, not verified") && h.includes("read from the domain (GET /)"));
   assert.ok(h.includes("our stack: euw1-az2 (domain AZ not known)"));
-  assert.ok(h.includes("Answer check (TC-VAL-01)") && h.includes("(Q4)") && h.includes("add up to the queries checked"));
+  assert.ok(h.includes("Answer check (TC-VAL-01)") && h.includes("Mismatched: 3.7: Q4") && h.includes("add up to the queries checked"));
   assert.ok(h.includes("up to 20 timed executions within the 120 s budget per query and system"));
   assert.ok(h.includes("geo mean of the stacks"));
   assert.ok(h.includes("not settled after 847 s"));

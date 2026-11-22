@@ -2790,7 +2790,7 @@
         {
          "attempt": 1,
          "auto": false,
-         "cause": "r1-TC-ING-01-os failed at 2026-01-01T23:25:23Z: concurrent load: a client loader failed: os loader, 101 files: 30 failed, 71 not sent after a failure; OpenSearch answered HTTP 500 translog_upload_failed_exception (bulks 902, 905); then G-03 failed (load-check.json missing); the conductor halted at 2026-01-01T23:49:30Z: row identity (G-03) failed after the load",
+         "cause": "r1-TC-ING-01-os failed at 2026-01-01T23:25:23Z: concurrent load: a client loader failed: os loader, 101 files: 30 failed, 71 not sent after a failure; OpenSearch answered HTTP 500 translog_upload_failed_exception (the error names bulks 902, 905); then G-03 failed (load-check.json missing); the conductor halted at 2026-01-01T23:49:30Z: row identity (G-03) failed after the load",
          "end": "2026-01-01T23:49:30Z",
          "ended_by": "restart by restart-flv-s-os39-mgr@t1 at 2026-01-02T02:13:30Z",
          "outcome": "halted: blocked_answers; row identity (G-03) failed after the load",
