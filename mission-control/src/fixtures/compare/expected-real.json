@@ -7,7 +7,7 @@
   "flv1-os39-nomgr-M",
   "flv1-os39-mgr-M"
  ],
- "method": "Common set: the queries every compared campaign of the tier scored. OS/CH: the geometric mean over the set of each query's OpenSearch hot median over ClickHouse's (a campaign with several rounds: the geometric mean over its rounds). 95% CI: normal approximation from each round's spread of the log bootstrap ratios (per_stack_log_sd); it covers the sampling within each round only, not the stack-to-stack spread, which the per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). Not scored by design (D-180, D-218): the catalog's request-path reference Q0 and any other `scored: false` query, beside the scored queries and in no score. ClickStack across campaigns (D-211): the geometric mean of the stacks' ClickStack medians, each campaign's own stack; a query OpenSearch never answered keeps its ClickStack medians and stays out of every score. Tails (D-201): the p99 from 100 timed executions, the p90 from 10, else the largest of the n. Cost (D-200, D-222): list-price estimates of instance hours, from the first unit start to the last unit end of the round, at the on-demand list prices of the run's env.json (the repository's constants in infra/deploy/topologies.yaml); storage (gp3), data transfer, S3 and the stack's time outside the units are not in it; an external OpenSearch domain is not ours and is shown apart.",
+ "method": "Common set: the queries every compared campaign of the tier scored. OS/CH: the geometric mean over the set of each query's OpenSearch hot median over ClickHouse's (a campaign with several rounds: the geometric mean over its rounds). 95% CI: normal approximation from each round's spread of the log bootstrap ratios (per_stack_log_sd); it covers the sampling within each round only, not the stack-to-stack spread, which the per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). Not scored by design (D-180, D-218): the catalog's request-path reference Q0 and any other `scored: false` query, beside the scored queries and in no score. ClickStack across campaigns (D-211): the geometric mean of the stacks' ClickStack medians, each campaign's own stack; a query OpenSearch never answered keeps its ClickStack medians and stays out of every score. Tails (D-201): the p99 from 100 timed executions, the p90 from 10, else the largest of the n. Cost (D-200, D-222): list-price estimates of instance hours, from the first unit start to the last unit end of the round, at the on-demand list prices of the run's env.json (the repository's constants in infra/deploy/topologies.yaml); storage (gp3), data transfer, S3 and the stack's time outside the units are not in it; an external OpenSearch domain is not ours and is shown apart. Load times (D-226): time to queryable is polled every second once the unit's whole load has ended, so a target already complete at the first poll has an upper bound; time to settled is read by a watch that starts when the load unit ends and polls every 5 s, so a target already settled then shows only when the watch began.",
  "tiers": [
   {
    "categories": [
@@ -1124,6 +1124,62 @@
     ],
     "n": 39
    },
+   "index_settings_diff": [
+    {
+     "index": "logs",
+     "key": "composite.flat_object_array_values",
+     "values": [
+      null,
+      "true",
+      "true"
+     ]
+    },
+    {
+     "index": "logs",
+     "key": "composite.sorted_set_doc_values.enabled",
+     "values": [
+      null,
+      "true",
+      "true"
+     ]
+    },
+    {
+     "index": "logs",
+     "key": "parquet.sparse_leaf",
+     "values": [
+      null,
+      "auto",
+      "auto"
+     ]
+    },
+    {
+     "index": "spans",
+     "key": "composite.flat_object_array_values",
+     "values": [
+      null,
+      "true",
+      "true"
+     ]
+    },
+    {
+     "index": "spans",
+     "key": "composite.sorted_set_doc_values.enabled",
+     "values": [
+      null,
+      "true",
+      "true"
+     ]
+    },
+    {
+     "index": "spans",
+     "key": "parquet.sparse_leaf",
+     "values": [
+      null,
+      "auto",
+      "auto"
+     ]
+    }
+   ],
    "pairs": [
     {
      "ch": 1.0073922045606198,
@@ -1229,6 +1285,7 @@
        "os_n": 20,
        "os_p90": 22.514299999999995,
        "os_p99": 23.276600000000002,
+       "timed": true,
        "why": null
       },
       {
@@ -1293,6 +1350,7 @@
        "os_n": 20,
        "os_p90": 17.227599999999995,
        "os_p99": 17.872,
+       "timed": true,
        "why": null
       },
       {
@@ -1357,6 +1415,7 @@
        "os_n": 20,
        "os_p90": 16.540799999999997,
        "os_p99": 20.4629,
+       "timed": true,
        "why": null
       }
      ],
@@ -1466,6 +1525,7 @@
        "os_n": 20,
        "os_p90": 72.63350000000001,
        "os_p99": 74.41419999999997,
+       "timed": true,
        "why": null
       },
       {
@@ -1530,6 +1590,7 @@
        "os_n": 20,
        "os_p90": 26.8914,
        "os_p99": 27.2019,
+       "timed": true,
        "why": null
       },
       {
@@ -1594,6 +1655,7 @@
        "os_n": 20,
        "os_p90": 26.118099999999995,
        "os_p99": 28.993900000000004,
+       "timed": true,
        "why": null
       }
      ],
@@ -1703,6 +1765,7 @@
        "os_n": 20,
        "os_p90": 90.3697,
        "os_p99": 101.69799999999998,
+       "timed": true,
        "why": null
       },
       {
@@ -1767,6 +1830,7 @@
        "os_n": 20,
        "os_p90": 45.2083,
        "os_p99": 45.38270000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -1831,6 +1895,7 @@
        "os_n": 20,
        "os_p90": 45.049,
        "os_p99": 46.7843,
+       "timed": true,
        "why": null
       }
      ],
@@ -1940,6 +2005,7 @@
        "os_n": 20,
        "os_p90": 164.47540000000004,
        "os_p99": 198.75859999999997,
+       "timed": true,
        "why": null
       },
       {
@@ -2004,6 +2070,7 @@
        "os_n": 20,
        "os_p90": 78.28149999999998,
        "os_p99": 86.80369999999998,
+       "timed": true,
        "why": null
       },
       {
@@ -2068,6 +2135,7 @@
        "os_n": 20,
        "os_p90": 77.0446,
        "os_p99": 106.1569,
+       "timed": true,
        "why": null
       }
      ],
@@ -2177,6 +2245,7 @@
        "os_n": 20,
        "os_p90": 81.73199999999999,
        "os_p99": 94.63660000000002,
+       "timed": true,
        "why": null
       },
       {
@@ -2241,6 +2310,7 @@
        "os_n": 20,
        "os_p90": 44.55510000000001,
        "os_p99": 44.903299999999994,
+       "timed": true,
        "why": null
       },
       {
@@ -2305,6 +2375,7 @@
        "os_n": 20,
        "os_p90": 42.396100000000004,
        "os_p99": 47.05180000000001,
+       "timed": true,
        "why": null
       }
      ],
@@ -2414,6 +2485,7 @@
        "os_n": 20,
        "os_p90": 200.98910000000006,
        "os_p99": 209.6008,
+       "timed": true,
        "why": null
       },
       {
@@ -2478,6 +2550,7 @@
        "os_n": 20,
        "os_p90": 99.23839999999997,
        "os_p99": 102.54080000000005,
+       "timed": true,
        "why": null
       },
       {
@@ -2542,6 +2615,7 @@
        "os_n": 20,
        "os_p90": 108.67520000000005,
        "os_p99": 123.37800000000003,
+       "timed": true,
        "why": null
       }
      ],
@@ -2651,6 +2725,7 @@
        "os_n": 20,
        "os_p90": 207.90369999999993,
        "os_p99": 211.38609999999997,
+       "timed": true,
        "why": null
       },
       {
@@ -2715,6 +2790,7 @@
        "os_n": 20,
        "os_p90": 172.32690000000002,
        "os_p99": 175.04909999999998,
+       "timed": true,
        "why": null
       },
       {
@@ -2779,6 +2855,7 @@
        "os_n": 20,
        "os_p90": 161.70720000000006,
        "os_p99": 163.75200000000004,
+       "timed": true,
        "why": null
       }
      ],
@@ -2888,6 +2965,7 @@
        "os_n": 20,
        "os_p90": 56.906999999999975,
        "os_p99": 61.07839999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -2952,6 +3030,7 @@
        "os_n": 20,
        "os_p90": 33.3469,
        "os_p99": 37.45199999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -3016,6 +3095,7 @@
        "os_n": 20,
        "os_p90": 32.79569999999999,
        "os_p99": 33.5145,
+       "timed": true,
        "why": null
       }
      ],
@@ -3125,6 +3205,7 @@
        "os_n": 20,
        "os_p90": 320.6375,
        "os_p99": 321.8071999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -3189,6 +3270,7 @@
        "os_n": 20,
        "os_p90": 56.438900000000004,
        "os_p99": 56.59559999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -3253,6 +3335,7 @@
        "os_n": 20,
        "os_p90": 58.275100000000016,
        "os_p99": 61.28769999999998,
+       "timed": true,
        "why": null
       }
      ],
@@ -3362,6 +3445,7 @@
        "os_n": 20,
        "os_p90": 919.0580000000003,
        "os_p99": 930.1027,
+       "timed": true,
        "why": "answers differ"
       },
       {
@@ -3426,6 +3510,7 @@
        "os_n": 20,
        "os_p90": 735.1605999999999,
        "os_p99": 743.8621000000003,
+       "timed": true,
        "why": null
       },
       {
@@ -3490,6 +3575,7 @@
        "os_n": 20,
        "os_p90": 740.1161000000002,
        "os_p99": 742.3233000000001,
+       "timed": true,
        "why": null
       }
      ],
@@ -3599,6 +3685,7 @@
        "os_n": 20,
        "os_p90": 91.45090000000002,
        "os_p99": 94.28430000000003,
+       "timed": true,
        "why": null
       },
       {
@@ -3663,6 +3750,7 @@
        "os_n": 20,
        "os_p90": 77.9278,
        "os_p99": 80.52019999999997,
+       "timed": true,
        "why": null
       },
       {
@@ -3727,6 +3815,7 @@
        "os_n": 20,
        "os_p90": 76.04379999999999,
        "os_p99": 79.156,
+       "timed": true,
        "why": null
       }
      ],
@@ -3836,6 +3925,7 @@
        "os_n": 20,
        "os_p90": 78.2805,
        "os_p99": 91.67479999999998,
+       "timed": true,
        "why": null
       },
       {
@@ -3900,6 +3990,7 @@
        "os_n": 20,
        "os_p90": 49.1672,
        "os_p99": 51.7477,
+       "timed": true,
        "why": null
       },
       {
@@ -3964,6 +4055,7 @@
        "os_n": 20,
        "os_p90": 54.651900000000005,
        "os_p99": 55.7413,
+       "timed": true,
        "why": null
       }
      ],
@@ -4073,6 +4165,7 @@
        "os_n": 20,
        "os_p90": 671.6893999999998,
        "os_p99": 679.4705999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -4137,6 +4230,7 @@
        "os_n": 20,
        "os_p90": 121.19410000000005,
        "os_p99": 127.23149999999998,
+       "timed": true,
        "why": null
       },
       {
@@ -4201,6 +4295,7 @@
        "os_n": 20,
        "os_p90": 137.3251,
        "os_p99": 150.41479999999999,
+       "timed": true,
        "why": null
       }
      ],
@@ -4310,6 +4405,7 @@
        "os_n": 20,
        "os_p90": 112.76240000000001,
        "os_p99": 113.18119999999998,
+       "timed": true,
        "why": null
       },
       {
@@ -4374,6 +4470,7 @@
        "os_n": 20,
        "os_p90": 59.47,
        "os_p99": 62.99229999999997,
+       "timed": true,
        "why": null
       },
       {
@@ -4438,6 +4535,7 @@
        "os_n": 20,
        "os_p90": 59.37979999999999,
        "os_p99": 62.60699999999997,
+       "timed": true,
        "why": null
       }
      ],
@@ -4547,6 +4645,7 @@
        "os_n": 20,
        "os_p90": 252.2741999999999,
        "os_p99": 299.51049999999987,
+       "timed": true,
        "why": null
       },
       {
@@ -4611,6 +4710,7 @@
        "os_n": 20,
        "os_p90": 320.13899999999995,
        "os_p99": 342.65309999999994,
+       "timed": true,
        "why": null
       },
       {
@@ -4675,6 +4775,7 @@
        "os_n": 20,
        "os_p90": 294.3908000000001,
        "os_p99": 314.1712000000001,
+       "timed": true,
        "why": null
       }
      ],
@@ -4784,6 +4885,7 @@
        "os_n": 20,
        "os_p90": 680.3435000000001,
        "os_p99": 682.3674000000002,
+       "timed": true,
        "why": null
       },
       {
@@ -4848,6 +4950,7 @@
        "os_n": 20,
        "os_p90": 153.74830000000003,
        "os_p99": 156.92199999999994,
+       "timed": true,
        "why": null
       },
       {
@@ -4912,6 +5015,7 @@
        "os_n": 20,
        "os_p90": 173.80879999999993,
        "os_p99": 189.77710000000002,
+       "timed": true,
        "why": null
       }
      ],
@@ -5021,6 +5125,7 @@
        "os_n": 20,
        "os_p90": 859.5394999999999,
        "os_p99": 873.7474,
+       "timed": true,
        "why": null
       },
       {
@@ -5085,6 +5190,7 @@
        "os_n": 20,
        "os_p90": 88.63979999999995,
        "os_p99": 90.24540000000003,
+       "timed": true,
        "why": null
       },
       {
@@ -5149,6 +5255,7 @@
        "os_n": 20,
        "os_p90": 87.96690000000001,
        "os_p99": 89.07490000000001,
+       "timed": true,
        "why": null
       }
      ],
@@ -5258,6 +5365,7 @@
        "os_n": 20,
        "os_p90": 65.62599999999999,
        "os_p99": 71.99319999999997,
+       "timed": true,
        "why": null
       },
       {
@@ -5322,6 +5430,7 @@
        "os_n": 20,
        "os_p90": 64.4027,
        "os_p99": 64.85950000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -5386,6 +5495,7 @@
        "os_n": 20,
        "os_p90": 68.7954,
        "os_p99": 69.2967,
+       "timed": true,
        "why": null
       }
      ],
@@ -5495,6 +5605,7 @@
        "os_n": 20,
        "os_p90": 50.911,
        "os_p99": 51.553999999999995,
+       "timed": true,
        "why": null
       },
       {
@@ -5559,6 +5670,7 @@
        "os_n": 20,
        "os_p90": 32.3079,
        "os_p99": 34.5837,
+       "timed": true,
        "why": null
       },
       {
@@ -5623,6 +5735,7 @@
        "os_n": 20,
        "os_p90": 36.715,
        "os_p99": 37.84159999999999,
+       "timed": true,
        "why": null
       }
      ],
@@ -5732,6 +5845,7 @@
        "os_n": 20,
        "os_p90": 91.42530000000002,
        "os_p99": 92.69890000000001,
+       "timed": true,
        "why": "answers differ"
       },
       {
@@ -5796,6 +5910,7 @@
        "os_n": 20,
        "os_p90": 54.486999999999995,
        "os_p99": 54.85099999999998,
+       "timed": true,
        "why": null
       },
       {
@@ -5860,6 +5975,7 @@
        "os_n": 20,
        "os_p90": 53.79999999999999,
        "os_p99": 54.4863,
+       "timed": true,
        "why": null
       }
      ],
@@ -5969,6 +6085,7 @@
        "os_n": 20,
        "os_p90": 187.66789999999995,
        "os_p99": 188.58110000000008,
+       "timed": true,
        "why": "answers differ"
       },
       {
@@ -6033,6 +6150,7 @@
        "os_n": 20,
        "os_p90": 114.88430000000004,
        "os_p99": 117.11869999999998,
+       "timed": true,
        "why": null
       },
       {
@@ -6097,6 +6215,7 @@
        "os_n": 20,
        "os_p90": 123.97659999999999,
        "os_p99": 130.26619999999994,
+       "timed": true,
        "why": null
       }
      ],
@@ -6206,6 +6325,7 @@
        "os_n": 20,
        "os_p90": 127.07680000000005,
        "os_p99": 141.49620000000004,
+       "timed": true,
        "why": null
       },
       {
@@ -6270,6 +6390,7 @@
        "os_n": 20,
        "os_p90": 72.47839999999998,
        "os_p99": 76.04509999999998,
+       "timed": true,
        "why": null
       },
       {
@@ -6334,6 +6455,7 @@
        "os_n": 20,
        "os_p90": 74.35349999999997,
        "os_p99": 77.29370000000002,
+       "timed": true,
        "why": null
       }
      ],
@@ -6443,6 +6565,7 @@
        "os_n": 20,
        "os_p90": 111.04640000000005,
        "os_p99": 112.18069999999996,
+       "timed": true,
        "why": null
       },
       {
@@ -6507,6 +6630,7 @@
        "os_n": 20,
        "os_p90": 43.21829999999999,
        "os_p99": 47.081,
+       "timed": true,
        "why": null
       },
       {
@@ -6571,6 +6695,7 @@
        "os_n": 20,
        "os_p90": 42.5373,
        "os_p99": 45.138400000000004,
+       "timed": true,
        "why": null
       }
      ],
@@ -6680,6 +6805,7 @@
        "os_n": 20,
        "os_p90": 3082.4576000000015,
        "os_p99": 3085.500999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -6744,6 +6870,7 @@
        "os_n": 20,
        "os_p90": 682.6549000000001,
        "os_p99": 765.5047000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -6808,6 +6935,7 @@
        "os_n": 20,
        "os_p90": 724.8974999999997,
        "os_p99": 921.6466999999997,
+       "timed": true,
        "why": null
       }
      ],
@@ -6917,6 +7045,7 @@
        "os_n": 20,
        "os_p90": 199.12740000000008,
        "os_p99": 204.22910000000002,
+       "timed": true,
        "why": null
       },
       {
@@ -6981,6 +7110,7 @@
        "os_n": 20,
        "os_p90": 142.27030000000002,
        "os_p99": 142.51469999999998,
+       "timed": true,
        "why": null
       },
       {
@@ -7045,6 +7175,7 @@
        "os_n": 20,
        "os_p90": 173.52370000000005,
        "os_p99": 179.82060000000007,
+       "timed": true,
        "why": null
       }
      ],
@@ -7085,6 +7216,108 @@
        "ch": 0.9715032928993623,
        "normalised": 0.852107878639846,
        "os": 0.8278256100041007
+      }
+     ]
+    },
+    {
+     "ch_spread": null,
+     "common": false,
+     "detail": [
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function.",
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "timed": false,
+       "why": "OpenSearch HTTP 400 in 3 of 3 (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function"
+      },
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function.",
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "timed": false,
+       "why": "OpenSearch HTTP 400 in 3 of 3 (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function"
+      },
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function.",
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "timed": false,
+       "why": "OpenSearch HTTP 400 in 3 of 3 (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function"
+      }
+     ],
+     "id": "Q25",
+     "level": "lvl6",
+     "os_spread": null,
+     "per_run": [
+      {
+       "ch_ms": null,
+       "os_ms": null,
+       "ratio": null
+      },
+      {
+       "ch_ms": null,
+       "os_ms": null,
+       "ratio": null
+      },
+      {
+       "ch_ms": null,
+       "os_ms": null,
+       "ratio": null
+      }
+     ],
+     "title": "Error rate per namespace (phrase inside eval)",
+     "unscored": null,
+     "view": [
+      null,
+      null,
+      null
+     ],
+     "vs_ref": [
+      {
+       "ch": null,
+       "normalised": null,
+       "os": null
+      },
+      {
+       "ch": null,
+       "normalised": null,
+       "os": null
       }
      ]
     },
@@ -7154,6 +7387,7 @@
        "os_n": 20,
        "os_p90": 47.10679999999999,
        "os_p99": 48.53629999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -7218,6 +7452,7 @@
        "os_n": 20,
        "os_p90": 30.606599999999997,
        "os_p99": 31.2146,
+       "timed": true,
        "why": null
       },
       {
@@ -7282,6 +7517,7 @@
        "os_n": 20,
        "os_p90": 31.555900000000005,
        "os_p99": 31.934400000000004,
+       "timed": true,
        "why": null
       }
      ],
@@ -7391,6 +7627,7 @@
        "os_n": 20,
        "os_p90": 223.65210000000002,
        "os_p99": 240.8354,
+       "timed": true,
        "why": null
       },
       {
@@ -7455,6 +7692,7 @@
        "os_n": 20,
        "os_p90": 98.72309999999999,
        "os_p99": 100.73129999999996,
+       "timed": true,
        "why": null
       },
       {
@@ -7519,6 +7757,7 @@
        "os_n": 20,
        "os_p90": 94.0297,
        "os_p99": 97.38739999999997,
+       "timed": true,
        "why": null
       }
      ],
@@ -7628,6 +7867,7 @@
        "os_n": 20,
        "os_p90": 289.4370000000001,
        "os_p99": 357.9079000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -7692,6 +7932,7 @@
        "os_n": 20,
        "os_p90": 61.527299999999975,
        "os_p99": 62.92180000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -7756,6 +7997,7 @@
        "os_n": 20,
        "os_p90": 61.36540000000002,
        "os_p99": 61.70149999999998,
+       "timed": true,
        "why": null
       }
      ],
@@ -7865,6 +8107,7 @@
        "os_n": 20,
        "os_p90": 52.08830000000001,
        "os_p99": 54.2029,
+       "timed": true,
        "why": null
       },
       {
@@ -7929,6 +8172,7 @@
        "os_n": 20,
        "os_p90": 31.012099999999997,
        "os_p99": 33.157300000000006,
+       "timed": true,
        "why": null
       },
       {
@@ -7993,6 +8237,7 @@
        "os_n": 20,
        "os_p90": 31.179199999999998,
        "os_p99": 32.53059999999999,
+       "timed": true,
        "why": null
       }
      ],
@@ -8102,6 +8347,7 @@
        "os_n": 20,
        "os_p90": 442.1267,
        "os_p99": 451.1495,
+       "timed": true,
        "why": null
       },
       {
@@ -8166,6 +8412,7 @@
        "os_n": 20,
        "os_p90": 264.3335999999999,
        "os_p99": 267.6039,
+       "timed": true,
        "why": null
       },
       {
@@ -8230,6 +8477,7 @@
        "os_n": 20,
        "os_p90": 274.3002000000001,
        "os_p99": 275.8759999999999,
+       "timed": true,
        "why": null
       }
      ],
@@ -8339,6 +8587,7 @@
        "os_n": 20,
        "os_p90": 269.11910000000006,
        "os_p99": 270.0399,
+       "timed": true,
        "why": null
       },
       {
@@ -8403,6 +8652,7 @@
        "os_n": 20,
        "os_p90": 227.17579999999995,
        "os_p99": 228.9228,
+       "timed": true,
        "why": null
       },
       {
@@ -8467,6 +8717,7 @@
        "os_n": 20,
        "os_p90": 230.17350000000005,
        "os_p99": 231.1378999999999,
+       "timed": true,
        "why": null
       }
      ],
@@ -8576,6 +8827,7 @@
        "os_n": 20,
        "os_p90": 656.2379000000002,
        "os_p99": 673.4482999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -8640,6 +8892,7 @@
        "os_n": 20,
        "os_p90": 341.63759999999996,
        "os_p99": 359.1061999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -8704,6 +8957,7 @@
        "os_n": 20,
        "os_p90": 672.8016999999999,
        "os_p99": 696.1437999999998,
+       "timed": true,
        "why": null
       }
      ],
@@ -8813,6 +9067,7 @@
        "os_n": 20,
        "os_p90": 154.00080000000003,
        "os_p99": 157.27380000000002,
+       "timed": true,
        "why": null
       },
       {
@@ -8877,6 +9132,7 @@
        "os_n": 20,
        "os_p90": 107.44849999999997,
        "os_p99": 111.82860000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -8941,6 +9197,7 @@
        "os_n": 20,
        "os_p90": 87.8343,
        "os_p99": 89.187,
+       "timed": true,
        "why": null
       }
      ],
@@ -9050,6 +9307,7 @@
        "os_n": 20,
        "os_p90": 83.04649999999998,
        "os_p99": 83.2589,
+       "timed": true,
        "why": null
       },
       {
@@ -9114,6 +9372,7 @@
        "os_n": 20,
        "os_p90": 76.91420000000002,
        "os_p99": 77.8729,
+       "timed": true,
        "why": null
       },
       {
@@ -9178,6 +9437,7 @@
        "os_n": 20,
        "os_p90": 65.44409999999998,
        "os_p99": 68.55249999999998,
+       "timed": true,
        "why": null
       }
      ],
@@ -9287,6 +9547,7 @@
        "os_n": 20,
        "os_p90": 170.04370000000003,
        "os_p99": 175.4913,
+       "timed": true,
        "why": null
       },
       {
@@ -9351,6 +9612,7 @@
        "os_n": 20,
        "os_p90": 158.4257,
        "os_p99": 159.7802,
+       "timed": true,
        "why": null
       },
       {
@@ -9415,6 +9677,7 @@
        "os_n": 20,
        "os_p90": 167.20829999999998,
        "os_p99": 177.06560000000002,
+       "timed": true,
        "why": null
       }
      ],
@@ -9455,6 +9718,108 @@
        "ch": 1.347122459183385,
        "normalised": 0.7287588319722708,
        "os": 0.9817273898780966
+      }
+     ]
+    },
+    {
+     "ch_spread": null,
+     "common": false,
+     "detail": [
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Field [LOG_LEVEL] not found.",
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "timed": false,
+       "why": "OpenSearch HTTP 400 in 3 of 3 (TC-VAL-01): Field [LOG_LEVEL] not found"
+      },
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Field [LOG_LEVEL] not found.",
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "timed": false,
+       "why": "OpenSearch HTTP 400 in 3 of 3 (TC-VAL-01): Field [LOG_LEVEL] not found"
+      },
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Field [LOG_LEVEL] not found.",
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "timed": false,
+       "why": "OpenSearch HTTP 400 in 3 of 3 (TC-VAL-01): Field [LOG_LEVEL] not found"
+      }
+     ],
+     "id": "Q36",
+     "level": "lvl7",
+     "os_spread": null,
+     "per_run": [
+      {
+       "ch_ms": null,
+       "os_ms": null,
+       "ratio": null
+      },
+      {
+       "ch_ms": null,
+       "os_ms": null,
+       "ratio": null
+      },
+      {
+       "ch_ms": null,
+       "os_ms": null,
+       "ratio": null
+      }
+     ],
+     "title": "Count by LOG_LEVEL parsed from JSON bodies (spath)",
+     "unscored": null,
+     "view": [
+      null,
+      null,
+      null
+     ],
+     "vs_ref": [
+      {
+       "ch": null,
+       "normalised": null,
+       "os": null
+      },
+      {
+       "ch": null,
+       "normalised": null,
+       "os": null
       }
      ]
     },
@@ -9524,6 +9889,7 @@
        "os_n": 20,
        "os_p90": 382.32669999999996,
        "os_p99": 395.73699999999997,
+       "timed": true,
        "why": null
       },
       {
@@ -9588,6 +9954,7 @@
        "os_n": 20,
        "os_p90": 85.03659999999998,
        "os_p99": 89.70860000000002,
+       "timed": true,
        "why": null
       },
       {
@@ -9652,6 +10019,7 @@
        "os_n": 20,
        "os_p90": 175.0749999999999,
        "os_p99": 179.57180000000002,
+       "timed": true,
        "why": null
       }
      ],
@@ -9751,6 +10119,7 @@
        "os_n": 10,
        "os_p90": 13352.222700000011,
        "os_p99": 13417.448900000003,
+       "timed": true,
        "why": null
       },
       {
@@ -9806,6 +10175,7 @@
        "os_n": 11,
        "os_p90": 12088.486499999992,
        "os_p99": 12096.584800000008,
+       "timed": true,
        "why": null
       },
       {
@@ -9861,6 +10231,7 @@
        "os_n": 11,
        "os_p90": 11912.223300000007,
        "os_p99": 11961.756999999996,
+       "timed": true,
        "why": null
       }
      ],
@@ -9970,6 +10341,7 @@
        "os_n": 20,
        "os_p90": 189.29600000000002,
        "os_p99": 196.711,
+       "timed": true,
        "why": null
       },
       {
@@ -10034,6 +10406,7 @@
        "os_n": 20,
        "os_p90": 56.271099999999976,
        "os_p99": 59.3311,
+       "timed": true,
        "why": null
       },
       {
@@ -10098,6 +10471,7 @@
        "os_n": 20,
        "os_p90": 54.408,
        "os_p99": 55.2286,
+       "timed": true,
        "why": null
       }
      ],
@@ -10207,6 +10581,7 @@
        "os_n": 20,
        "os_p90": 596.1304,
        "os_p99": 644.9573,
+       "timed": true,
        "why": null
       },
       {
@@ -10271,6 +10646,7 @@
        "os_n": 20,
        "os_p90": 173.5478,
        "os_p99": 179.66149999999996,
+       "timed": true,
        "why": null
       },
       {
@@ -10335,6 +10711,7 @@
        "os_n": 20,
        "os_p90": 172.39240000000004,
        "os_p99": 177.09529999999995,
+       "timed": true,
        "why": null
       }
      ],
@@ -10444,6 +10821,7 @@
        "os_n": 20,
        "os_p90": 101.60509999999998,
        "os_p99": 104.33330000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -10508,6 +10886,7 @@
        "os_n": 20,
        "os_p90": 53.525,
        "os_p99": 53.7173,
+       "timed": true,
        "why": null
       },
       {
@@ -10572,6 +10951,7 @@
        "os_n": 20,
        "os_p90": 59.28820000000002,
        "os_p99": 73.53299999999997,
+       "timed": true,
        "why": null
       }
      ],
@@ -10681,6 +11061,7 @@
        "os_n": 20,
        "os_p90": 409.1865999999999,
        "os_p99": 421.3479,
+       "timed": true,
        "why": null
       },
       {
@@ -10745,6 +11126,7 @@
        "os_n": 20,
        "os_p90": 322.3012000000001,
        "os_p99": 333.6913000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -10809,6 +11191,7 @@
        "os_n": 20,
        "os_p90": 343.4667999999999,
        "os_p99": 353.9422999999998,
+       "timed": true,
        "why": null
       }
      ],
@@ -10918,6 +11301,7 @@
        "os_n": 20,
        "os_p90": 294.21910000000014,
        "os_p99": 294.6969000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -10982,6 +11366,7 @@
        "os_n": 20,
        "os_p90": 78.93589999999998,
        "os_p99": 88.18959999999997,
+       "timed": true,
        "why": null
       },
       {
@@ -11046,6 +11431,7 @@
        "os_n": 20,
        "os_p90": 90.95929999999998,
        "os_p99": 92.83689999999999,
+       "timed": true,
        "why": null
       }
      ],
@@ -11155,6 +11541,7 @@
        "os_n": 20,
        "os_p90": 47.412699999999994,
        "os_p99": 49.7007,
+       "timed": true,
        "why": null
       },
       {
@@ -11219,6 +11606,7 @@
        "os_n": 20,
        "os_p90": 31.387799999999995,
        "os_p99": 32.5942,
+       "timed": true,
        "why": null
       },
       {
@@ -11283,6 +11671,7 @@
        "os_n": 20,
        "os_p90": 31.648000000000007,
        "os_p99": 33.9946,
+       "timed": true,
        "why": null
       }
      ],
@@ -11360,6 +11749,7 @@
        "round": 1
       }
      ],
+     "checked": 45,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -11402,11 +11792,11 @@
       },
       {
        "qid": "Q25",
-       "reason": "OS-OPT returns an error for this query as written (TC-VAL-01)."
+       "reason": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function."
       },
       {
        "qid": "Q36",
-       "reason": "OS-OPT returns an error for this query as written (TC-VAL-01)."
+       "reason": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Field [LOG_LEVEL] not found."
       }
      ],
      "failures": [],
@@ -11462,7 +11852,7 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
-       "data_source": "deployed by the stack; node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads",
+       "data_source": "deployed by the stack; node counts confirmed: 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree)",
        "declared_az": null,
        "domain_name": "bench-dom-1",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
@@ -11474,9 +11864,10 @@
         "nodes": [
          6
         ],
-        "reads": 16
+        "reads": 20,
+        "units": 10
        },
-       "managers_source": "deployed by the stack; node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads",
+       "managers_source": "deployed by the stack; node counts confirmed: 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree)",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.7",
@@ -11487,7 +11878,7 @@
        "storage": "1000 GiB / 9000 IOPS / 1000 MiB/s per node",
        "storage_source": "deployed by the stack",
        "system": "OS 3.7",
-       "topology_source": "deployed by the stack; node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads",
+       "topology_source": "deployed by the stack; node counts confirmed: 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree)",
        "version_source": "read from the domain (GET /)"
       }
      ],
@@ -11500,14 +11891,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 0.424,
+          "settled_measured": false,
           "settled_s": 171.699,
+          "watch_began_s": 171.697,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 1.933,
+          "settled_measured": false,
           "settled_s": 173.208,
+          "watch_began_s": 173.206,
           "watch_max_s": null
          }
         }
@@ -11519,14 +11916,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 105.379,
+          "settled_measured": false,
           "settled_s": 313.144,
+          "watch_began_s": 313.143,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": 7,
           "queryable_s": 8.904,
+          "settled_measured": false,
           "settled_s": 210.307,
+          "watch_began_s": 210.306,
           "watch_max_s": null
          }
         }
@@ -11575,6 +11978,76 @@
       "warmup": 10
      },
      "serial_failures": [],
+     "setup": {
+      "code_tree": "4a9d2f17ba8b",
+      "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
+      "dataset": {
+       "manifest": "e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd",
+       "rows": null,
+       "source": "the run's dataset-summary.json and versions.lock.json",
+       "tier": "S"
+      },
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
+      "endpoint_kind": "the service's production endpoint (*.us-west-2.es.amazonaws.com)",
+      "engine_mode": "OPTIMIZED",
+      "engine_mode_source": "the stack's deploy config (env.json os.engine_mode)",
+      "hw_source": "the stack's deploy config (env.json)",
+      "index_settings": {
+       "logs": {
+        "codec": "best_compression",
+        "composite.primary_data_format": "parquet",
+        "composite.secondary_data_formats": [
+         "lucene"
+        ],
+        "number_of_replicas": "0",
+        "number_of_shards": "6",
+        "pluggable.dataformat": "composite",
+        "pluggable.dataformat.enabled": "true",
+        "queries.cache.enabled": "false",
+        "remote_store.enabled": "true",
+        "remote_store.segment.repository": "cs-remote-store-segment",
+        "remote_store.translog.repository": "cs-remote-store-translog",
+        "replication.type": "SEGMENT",
+        "requests.cache.enable": "false",
+        "sort.field": [
+         "service_name",
+         "@timestamp"
+        ],
+        "sort.order": [
+         "asc",
+         "asc"
+        ]
+       },
+       "spans": {
+        "codec": "best_compression",
+        "composite.primary_data_format": "parquet",
+        "composite.secondary_data_formats": [
+         "lucene"
+        ],
+        "number_of_replicas": "0",
+        "number_of_shards": "6",
+        "pluggable.dataformat": "composite",
+        "pluggable.dataformat.enabled": "true",
+        "queries.cache.enabled": "false",
+        "remote_store.enabled": "true",
+        "remote_store.segment.repository": "cs-remote-store-segment",
+        "remote_store.translog.repository": "cs-remote-store-translog",
+        "replication.type": "SEGMENT",
+        "requests.cache.enable": "false",
+        "sort.field": [
+         "service_name",
+         "span_name",
+         "timestamp"
+        ],
+        "sort.order": [
+         "asc",
+         "asc",
+         "asc"
+        ]
+       }
+      },
+      "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-11-21T20:39:53Z)"
+     },
      "shape": "circle",
      "short": "3.7",
      "stack_hw": {
@@ -11599,8 +12072,58 @@
       "TC-SER-06"
      ],
      "tier": "S",
+     "timed": [
+      "Q0",
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q4",
+      "Q5",
+      "Q6",
+      "Q7",
+      "Q8",
+      "Q9",
+      "Q10",
+      "Q11",
+      "Q12",
+      "Q13",
+      "Q14",
+      "Q15",
+      "Q16",
+      "Q17",
+      "Q18",
+      "Q19",
+      "Q20",
+      "Q21",
+      "Q22",
+      "Q23",
+      "Q24",
+      "Q26",
+      "Q27",
+      "Q28",
+      "Q29",
+      "Q30",
+      "Q31",
+      "Q32",
+      "Q33",
+      "Q34",
+      "Q35",
+      "Q37",
+      "Q38",
+      "Q39",
+      "Q40",
+      "Q41",
+      "Q42",
+      "Q43",
+      "Q44"
+     ],
+     "timed_n": 43,
      "unscored": [
       "Q0"
+     ],
+     "untimed": [
+      "Q25",
+      "Q36"
      ],
      "val01": [
       {
@@ -11655,6 +12178,7 @@
        "round": 1
       }
      ],
+     "checked": 45,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -11685,11 +12209,11 @@
      "excluded": [
       {
        "qid": "Q25",
-       "reason": "OS-OPT returns an error for this query as written (TC-VAL-01)."
+       "reason": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function."
       },
       {
        "qid": "Q36",
-       "reason": "OS-OPT returns an error for this query as written (TC-VAL-01)."
+       "reason": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Field [LOG_LEVEL] not found."
       }
      ],
      "failures": [],
@@ -11745,10 +12269,10 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
-       "data_source": "count confirmed by the run's cluster health (3 data nodes); instance type declared by the domain owner, not verified",
+       "data_source": "3 data nodes of 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom-2",
-       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
        "external": true,
        "health": {
         "data_nodes": [
@@ -11757,9 +12281,10 @@
         "nodes": [
          3
         ],
-        "reads": 16
+        "reads": 20,
+        "units": 10
        },
-       "managers_source": "none confirmed by the run's cluster health (3 nodes, all data)",
+       "managers_source": "no dedicated cluster managers: 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree)",
        "masters": "none: the data nodes are cluster-manager eligible",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
@@ -11770,7 +12295,7 @@
        "storage": "gp3 1000 GiB / 9000 IOPS / 1000 MiB/s per node",
        "storage_source": "declared by the domain owner, not verified",
        "system": "OS 3.9 (external, no dedicated managers)",
-       "topology_source": "node count and roles confirmed by the run's cluster health: 3 nodes, 3 of them data, in all 16 reads; instance types and storage declared by the domain owner, not verified",
+       "topology_source": "node counts confirmed: 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance types, storage and the role of any non-data node declared by the domain owner, not verified",
        "version_source": "read from the domain (GET /)"
       }
      ],
@@ -11783,14 +12308,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 0.421,
+          "settled_measured": false,
           "settled_s": 23.431,
+          "watch_began_s": 23.429,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 1.903,
+          "settled_measured": false,
           "settled_s": 24.913,
+          "watch_began_s": 24.911,
           "watch_max_s": null
          }
         }
@@ -11802,14 +12333,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 104.397,
+          "settled_measured": false,
           "settled_s": 143.93,
+          "watch_began_s": 143.928,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": 7,
           "queryable_s": 8.686,
+          "settled_measured": false,
           "settled_s": 42.041,
+          "watch_began_s": 42.039,
           "watch_max_s": null
          }
         }
@@ -11858,6 +12395,82 @@
       "warmup": 10
      },
      "serial_failures": [],
+     "setup": {
+      "code_tree": "4a9d2f17ba8b",
+      "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
+      "dataset": {
+       "manifest": "e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd",
+       "rows": null,
+       "source": "the run's dataset-summary.json and versions.lock.json",
+       "tier": "S"
+      },
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
+      "endpoint_kind": "a staging environment of the service (*.eu-west-1.es-staging.amazonaws.com), not its public production endpoint",
+      "engine_mode": null,
+      "engine_mode_source": "not recorded: the domain is in another account, whose describe-domain we cannot read",
+      "hw_source": "the stack's deploy config (env.json)",
+      "index_settings": {
+       "logs": {
+        "codec": "best_compression",
+        "composite.flat_object_array_values": "true",
+        "composite.primary_data_format": "parquet",
+        "composite.secondary_data_formats": [
+         "lucene"
+        ],
+        "composite.sorted_set_doc_values.enabled": "true",
+        "number_of_replicas": "0",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto",
+        "pluggable.dataformat": "composite",
+        "pluggable.dataformat.enabled": "true",
+        "queries.cache.enabled": "false",
+        "remote_store.enabled": "true",
+        "remote_store.segment.repository": "cs-remote-store-segment",
+        "remote_store.translog.repository": "cs-remote-store-translog",
+        "replication.type": "SEGMENT",
+        "requests.cache.enable": "false",
+        "sort.field": [
+         "service_name",
+         "@timestamp"
+        ],
+        "sort.order": [
+         "asc",
+         "asc"
+        ]
+       },
+       "spans": {
+        "codec": "best_compression",
+        "composite.flat_object_array_values": "true",
+        "composite.primary_data_format": "parquet",
+        "composite.secondary_data_formats": [
+         "lucene"
+        ],
+        "composite.sorted_set_doc_values.enabled": "true",
+        "number_of_replicas": "0",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto",
+        "pluggable.dataformat": "composite",
+        "pluggable.dataformat.enabled": "true",
+        "queries.cache.enabled": "false",
+        "remote_store.enabled": "true",
+        "remote_store.segment.repository": "cs-remote-store-segment",
+        "remote_store.translog.repository": "cs-remote-store-translog",
+        "replication.type": "SEGMENT",
+        "requests.cache.enable": "false",
+        "sort.field": [
+         "service_name",
+         "span_name",
+         "timestamp"
+        ],
+        "sort.order": [
+         "asc",
+         "asc",
+         "asc"
+        ]
+       }
+      },
+      "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-11-21T20:30:07Z)"
+     },
      "shape": "tri",
      "short": "3.9 no mgr",
      "stack_hw": {
@@ -11882,8 +12495,58 @@
       "TC-SER-06"
      ],
      "tier": "S",
+     "timed": [
+      "Q0",
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q4",
+      "Q5",
+      "Q6",
+      "Q7",
+      "Q8",
+      "Q9",
+      "Q10",
+      "Q11",
+      "Q12",
+      "Q13",
+      "Q14",
+      "Q15",
+      "Q16",
+      "Q17",
+      "Q18",
+      "Q19",
+      "Q20",
+      "Q21",
+      "Q22",
+      "Q23",
+      "Q24",
+      "Q26",
+      "Q27",
+      "Q28",
+      "Q29",
+      "Q30",
+      "Q31",
+      "Q32",
+      "Q33",
+      "Q34",
+      "Q35",
+      "Q37",
+      "Q38",
+      "Q39",
+      "Q40",
+      "Q41",
+      "Q42",
+      "Q43",
+      "Q44"
+     ],
+     "timed_n": 43,
      "unscored": [
       "Q0"
+     ],
+     "untimed": [
+      "Q25",
+      "Q36"
      ],
      "val01": [
       {
@@ -11934,6 +12597,7 @@
        "round": 1
       }
      ],
+     "checked": 45,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -11964,11 +12628,11 @@
      "excluded": [
       {
        "qid": "Q25",
-       "reason": "OS-OPT returns an error for this query as written (TC-VAL-01)."
+       "reason": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function."
       },
       {
        "qid": "Q36",
-       "reason": "OS-OPT returns an error for this query as written (TC-VAL-01)."
+       "reason": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Field [LOG_LEVEL] not found."
       }
      ],
      "failures": [],
@@ -12024,10 +12688,10 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
-       "data_source": "count confirmed by the run's cluster health (3 data nodes); instance type declared by the domain owner, not verified",
+       "data_source": "3 data nodes of 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1b; AZ ID unknown)",
        "domain_name": "bench-dom-3",
-       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
        "external": true,
        "health": {
         "data_nodes": [
@@ -12036,9 +12700,10 @@
         "nodes": [
          6
         ],
-        "reads": 16
+        "reads": 20,
+        "units": 10
        },
-       "managers_source": "3 dedicated confirmed by the run's cluster health (6 nodes, 3 data); instance type declared by the domain owner, not verified",
+       "managers_source": "6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree); that the 3 non-data nodes are dedicated cluster managers, and their instance type, are the domain owner's declaration, not verified",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
@@ -12049,7 +12714,7 @@
        "storage": "not declared by the domain owner",
        "storage_source": null,
        "system": "OS 3.9 (external, dedicated managers)",
-       "topology_source": "node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads; instance types and storage declared by the domain owner, not verified",
+       "topology_source": "node counts confirmed: 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance types, storage and the role of any non-data node declared by the domain owner, not verified",
        "version_source": "read from the domain (GET /)"
       }
      ],
@@ -12062,14 +12727,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 0.449,
+          "settled_measured": false,
           "settled_s": 18.82,
+          "watch_began_s": 18.819,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 2.05,
+          "settled_measured": false,
           "settled_s": 20.421,
+          "watch_began_s": 20.42,
           "watch_max_s": null
          }
         }
@@ -12081,14 +12752,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 85.109,
+          "settled_measured": false,
           "settled_s": 121.539,
+          "watch_began_s": 121.538,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": 7,
           "queryable_s": 8.671,
+          "settled_measured": false,
           "settled_s": 38.912,
+          "watch_began_s": 38.911,
           "watch_max_s": null
          }
         }
@@ -12137,6 +12814,82 @@
       "warmup": 10
      },
      "serial_failures": [],
+     "setup": {
+      "code_tree": "4a9d2f17ba8b",
+      "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
+      "dataset": {
+       "manifest": "e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd",
+       "rows": null,
+       "source": "the run's dataset-summary.json and versions.lock.json",
+       "tier": "S"
+      },
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
+      "endpoint_kind": "a staging environment of the service (*.eu-west-1.es-staging.amazonaws.com), not its public production endpoint",
+      "engine_mode": null,
+      "engine_mode_source": "not recorded: the domain is in another account, whose describe-domain we cannot read",
+      "hw_source": "the stack's deploy config (env.json)",
+      "index_settings": {
+       "logs": {
+        "codec": "best_compression",
+        "composite.flat_object_array_values": "true",
+        "composite.primary_data_format": "parquet",
+        "composite.secondary_data_formats": [
+         "lucene"
+        ],
+        "composite.sorted_set_doc_values.enabled": "true",
+        "number_of_replicas": "0",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto",
+        "pluggable.dataformat": "composite",
+        "pluggable.dataformat.enabled": "true",
+        "queries.cache.enabled": "false",
+        "remote_store.enabled": "true",
+        "remote_store.segment.repository": "cs-remote-store-segment",
+        "remote_store.translog.repository": "cs-remote-store-translog",
+        "replication.type": "SEGMENT",
+        "requests.cache.enable": "false",
+        "sort.field": [
+         "service_name",
+         "@timestamp"
+        ],
+        "sort.order": [
+         "asc",
+         "asc"
+        ]
+       },
+       "spans": {
+        "codec": "best_compression",
+        "composite.flat_object_array_values": "true",
+        "composite.primary_data_format": "parquet",
+        "composite.secondary_data_formats": [
+         "lucene"
+        ],
+        "composite.sorted_set_doc_values.enabled": "true",
+        "number_of_replicas": "0",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto",
+        "pluggable.dataformat": "composite",
+        "pluggable.dataformat.enabled": "true",
+        "queries.cache.enabled": "false",
+        "remote_store.enabled": "true",
+        "remote_store.segment.repository": "cs-remote-store-segment",
+        "remote_store.translog.repository": "cs-remote-store-translog",
+        "replication.type": "SEGMENT",
+        "requests.cache.enable": "false",
+        "sort.field": [
+         "service_name",
+         "span_name",
+         "timestamp"
+        ],
+        "sort.order": [
+         "asc",
+         "asc",
+         "asc"
+        ]
+       }
+      },
+      "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-11-21T20:29:48Z)"
+     },
      "shape": "sq",
      "short": "3.9 mgr",
      "stack_hw": {
@@ -12161,8 +12914,58 @@
       "TC-SER-06"
      ],
      "tier": "S",
+     "timed": [
+      "Q0",
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q4",
+      "Q5",
+      "Q6",
+      "Q7",
+      "Q8",
+      "Q9",
+      "Q10",
+      "Q11",
+      "Q12",
+      "Q13",
+      "Q14",
+      "Q15",
+      "Q16",
+      "Q17",
+      "Q18",
+      "Q19",
+      "Q20",
+      "Q21",
+      "Q22",
+      "Q23",
+      "Q24",
+      "Q26",
+      "Q27",
+      "Q28",
+      "Q29",
+      "Q30",
+      "Q31",
+      "Q32",
+      "Q33",
+      "Q34",
+      "Q35",
+      "Q37",
+      "Q38",
+      "Q39",
+      "Q40",
+      "Q41",
+      "Q42",
+      "Q43",
+      "Q44"
+     ],
+     "timed_n": 43,
      "unscored": [
       "Q0"
+     ],
+     "untimed": [
+      "Q25",
+      "Q36"
      ],
      "val01": [
       {
@@ -13342,6 +14145,62 @@
     ],
     "n": 36
    },
+   "index_settings_diff": [
+    {
+     "index": "logs",
+     "key": "composite.flat_object_array_values",
+     "values": [
+      null,
+      "true",
+      "true"
+     ]
+    },
+    {
+     "index": "logs",
+     "key": "composite.sorted_set_doc_values.enabled",
+     "values": [
+      null,
+      "true",
+      "true"
+     ]
+    },
+    {
+     "index": "logs",
+     "key": "parquet.sparse_leaf",
+     "values": [
+      null,
+      "auto",
+      "auto"
+     ]
+    },
+    {
+     "index": "spans",
+     "key": "composite.flat_object_array_values",
+     "values": [
+      null,
+      "true",
+      "true"
+     ]
+    },
+    {
+     "index": "spans",
+     "key": "composite.sorted_set_doc_values.enabled",
+     "values": [
+      null,
+      "true",
+      "true"
+     ]
+    },
+    {
+     "index": "spans",
+     "key": "parquet.sparse_leaf",
+     "values": [
+      null,
+      "auto",
+      "auto"
+     ]
+    }
+   ],
    "pairs": [
     {
      "ch": 1.0172358936620698,
@@ -13447,6 +14306,7 @@
        "os_n": 20,
        "os_p90": 28.339800000000004,
        "os_p99": 29.139199999999995,
+       "timed": true,
        "why": null
       },
       {
@@ -13511,6 +14371,7 @@
        "os_n": 20,
        "os_p90": 19.6697,
        "os_p99": 19.761999999999997,
+       "timed": true,
        "why": null
       },
       {
@@ -13575,6 +14436,7 @@
        "os_n": 20,
        "os_p90": 19.5034,
        "os_p99": 20.7365,
+       "timed": true,
        "why": null
       }
      ],
@@ -13684,6 +14546,7 @@
        "os_n": 20,
        "os_p90": 118.2113,
        "os_p99": 120.97249999999994,
+       "timed": true,
        "why": null
       },
       {
@@ -13748,6 +14611,7 @@
        "os_n": 20,
        "os_p90": 44.91779999999999,
        "os_p99": 45.87550000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -13812,6 +14676,7 @@
        "os_n": 20,
        "os_p90": 42.5161,
        "os_p99": 44.26449999999999,
+       "timed": true,
        "why": null
       }
      ],
@@ -13921,6 +14786,7 @@
        "os_n": 20,
        "os_p90": 171.23750000000007,
        "os_p99": 175.4063999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -13985,6 +14851,7 @@
        "os_n": 20,
        "os_p90": 86.86979999999996,
        "os_p99": 93.2633,
+       "timed": true,
        "why": null
       },
       {
@@ -14049,6 +14916,7 @@
        "os_n": 20,
        "os_p90": 91.29799999999999,
        "os_p99": 95.41910000000003,
+       "timed": true,
        "why": null
       }
      ],
@@ -14158,6 +15026,7 @@
        "os_n": 20,
        "os_p90": 94.5224,
        "os_p99": 312.40929999999986,
+       "timed": true,
        "why": null
       },
       {
@@ -14222,6 +15091,7 @@
        "os_n": 20,
        "os_p90": 101.38570000000001,
        "os_p99": 118.62439999999997,
+       "timed": true,
        "why": null
       },
       {
@@ -14286,6 +15156,7 @@
        "os_n": 20,
        "os_p90": 122.8164,
        "os_p99": 183.74969999999996,
+       "timed": true,
        "why": null
       }
      ],
@@ -14395,6 +15266,7 @@
        "os_n": 20,
        "os_p90": 128.49439999999998,
        "os_p99": 135.0185,
+       "timed": true,
        "why": null
       },
       {
@@ -14459,6 +15331,7 @@
        "os_n": 20,
        "os_p90": 74.21999999999997,
        "os_p99": 83.15880000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -14523,6 +15396,7 @@
        "os_n": 20,
        "os_p90": 67.56450000000001,
        "os_p99": 85.23250000000003,
+       "timed": true,
        "why": null
       }
      ],
@@ -14632,6 +15506,7 @@
        "os_n": 20,
        "os_p90": 422.17909999999995,
        "os_p99": 437.68820000000017,
+       "timed": true,
        "why": null
       },
       {
@@ -14696,6 +15571,7 @@
        "os_n": 20,
        "os_p90": 231.0738,
        "os_p99": 246.12709999999993,
+       "timed": true,
        "why": null
       },
       {
@@ -14760,6 +15636,7 @@
        "os_n": 20,
        "os_p90": 228.10959999999992,
        "os_p99": 244.34910000000002,
+       "timed": true,
        "why": null
       }
      ],
@@ -14869,6 +15746,7 @@
        "os_n": 20,
        "os_p90": 546.7197000000001,
        "os_p99": 566.9415000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -14933,6 +15811,7 @@
        "os_n": 20,
        "os_p90": 279.24140000000006,
        "os_p99": 286.4319,
+       "timed": true,
        "why": null
       },
       {
@@ -14997,6 +15876,7 @@
        "os_n": 20,
        "os_p90": 311.52759999999995,
        "os_p99": 328.0956,
+       "timed": true,
        "why": null
       }
      ],
@@ -15106,6 +15986,7 @@
        "os_n": 20,
        "os_p90": 86.9284,
        "os_p99": 90.3076,
+       "timed": true,
        "why": null
       },
       {
@@ -15170,6 +16051,7 @@
        "os_n": 20,
        "os_p90": 42.519000000000005,
        "os_p99": 44.00759999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -15234,6 +16116,7 @@
        "os_n": 20,
        "os_p90": 48.6624,
        "os_p99": 50.81700000000001,
+       "timed": true,
        "why": null
       }
      ],
@@ -15343,6 +16226,7 @@
        "os_n": 20,
        "os_p90": 1346.7898000000005,
        "os_p99": 1361.1705,
+       "timed": true,
        "why": null
       },
       {
@@ -15407,6 +16291,7 @@
        "os_n": 20,
        "os_p90": 239.43049999999997,
        "os_p99": 239.90060000000003,
+       "timed": true,
        "why": null
       },
       {
@@ -15471,6 +16356,7 @@
        "os_n": 20,
        "os_p90": 274.8781000000001,
        "os_p99": 279.5916000000001,
+       "timed": true,
        "why": null
       }
      ],
@@ -15549,7 +16435,7 @@
        "ch_n": 20,
        "ch_p90": 4726.934,
        "ch_p99": 4746.2226,
-       "left_out": "The two systems return different answers in 1 of 3 literal sets, and OS-OPT returns an error in 2 (TC-VAL-01). Failed executions in a serial latency unit (D-184).",
+       "left_out": "The two systems return different answers in 1 of 3 literal sets, and OpenSearch answered HTTP 429 in 2 (TC-VAL-01). Failed executions in a serial latency unit (D-184).",
        "os_errors": 0,
        "os_exec": [
         [
@@ -15565,7 +16451,8 @@
        "os_n": 5,
        "os_p90": 37488.35330000003,
        "os_p99": 38552.57920000001,
-       "why": "answers differ; SER-02 429 1/1"
+       "timed": true,
+       "why": "answers differ in 1 of 3 sets; OpenSearch HTTP 429 in 2 of 3 (TC-VAL-01); SER-02 429 1/1"
       },
       {
        "ch_errors": 0,
@@ -15622,6 +16509,7 @@
        "os_n": 13,
        "os_p90": 9418.354399999998,
        "os_p99": 9444.999199999993,
+       "timed": true,
        "why": null
       },
       {
@@ -15678,6 +16566,7 @@
        "os_n": 12,
        "os_p90": 10493.506300000003,
        "os_p99": 10782.552500000005,
+       "timed": true,
        "why": "SER-02 503 1/1"
       }
      ],
@@ -15787,6 +16676,7 @@
        "os_n": 20,
        "os_p90": 192.10059999999993,
        "os_p99": 212.52320000000003,
+       "timed": true,
        "why": null
       },
       {
@@ -15851,6 +16741,7 @@
        "os_n": 20,
        "os_p90": 119.24099999999994,
        "os_p99": 140.80470000000005,
+       "timed": true,
        "why": null
       },
       {
@@ -15915,6 +16806,7 @@
        "os_n": 20,
        "os_p90": 127.95770000000005,
        "os_p99": 134.54319999999998,
+       "timed": true,
        "why": null
       }
      ],
@@ -16024,6 +16916,7 @@
        "os_n": 20,
        "os_p90": 209.1463,
        "os_p99": 216.00370000000007,
+       "timed": true,
        "why": null
       },
       {
@@ -16088,6 +16981,7 @@
        "os_n": 20,
        "os_p90": 126.1922,
        "os_p99": 137.73359999999997,
+       "timed": true,
        "why": null
       },
       {
@@ -16152,6 +17046,7 @@
        "os_n": 20,
        "os_p90": 121.88780000000001,
        "os_p99": 127.82820000000001,
+       "timed": true,
        "why": null
       }
      ],
@@ -16261,6 +17156,7 @@
        "os_n": 20,
        "os_p90": 4430.181699999999,
        "os_p99": 4480.6454,
+       "timed": true,
        "why": null
       },
       {
@@ -16325,6 +17221,7 @@
        "os_n": 20,
        "os_p90": 853.8408000000001,
        "os_p99": 977.3592000000002,
+       "timed": true,
        "why": null
       },
       {
@@ -16389,6 +17286,7 @@
        "os_n": 20,
        "os_p90": 1058.7615999999996,
        "os_p99": 1167.4600999999998,
+       "timed": true,
        "why": null
       }
      ],
@@ -16498,6 +17396,7 @@
        "os_n": 20,
        "os_p90": 315.9201000000001,
        "os_p99": 320.2316000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -16562,6 +17461,7 @@
        "os_n": 20,
        "os_p90": 186.20589999999996,
        "os_p99": 206.73530000000005,
+       "timed": true,
        "why": null
       },
       {
@@ -16626,6 +17526,7 @@
        "os_n": 20,
        "os_p90": 174.13550000000006,
        "os_p99": 175.04550000000003,
+       "timed": true,
        "why": null
       }
      ],
@@ -16735,6 +17636,7 @@
        "os_n": 20,
        "os_p90": 448.08020000000005,
        "os_p99": 643.9024999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -16799,6 +17701,7 @@
        "os_n": 20,
        "os_p90": 255.80689999999993,
        "os_p99": 330.29470000000003,
+       "timed": true,
        "why": null
       },
       {
@@ -16863,6 +17766,7 @@
        "os_n": 20,
        "os_p90": 409.54049999999995,
        "os_p99": 841.8666999999999,
+       "timed": true,
        "why": null
       }
      ],
@@ -16972,6 +17876,7 @@
        "os_n": 20,
        "os_p90": 4414.372099999999,
        "os_p99": 4475.243999999997,
+       "timed": true,
        "why": null
       },
       {
@@ -17036,6 +17941,7 @@
        "os_n": 20,
        "os_p90": 1126.3692,
        "os_p99": 1195.4673000000003,
+       "timed": true,
        "why": null
       },
       {
@@ -17100,6 +18006,7 @@
        "os_n": 20,
        "os_p90": 1398.5371999999998,
        "os_p99": 1483.3534999999995,
+       "timed": true,
        "why": null
       }
      ],
@@ -17204,6 +18111,7 @@
        "os_n": 15,
        "os_p90": 8119.5435000000025,
        "os_p99": 8138.7855999999965,
+       "timed": true,
        "why": null
       },
       {
@@ -17268,6 +18176,7 @@
        "os_n": 20,
        "os_p90": 554.5809999999998,
        "os_p99": 611.5202999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -17332,6 +18241,7 @@
        "os_n": 20,
        "os_p90": 548.0346,
        "os_p99": 602.3214000000002,
+       "timed": true,
        "why": null
       }
      ],
@@ -17441,6 +18351,7 @@
        "os_n": 20,
        "os_p90": 280.8844999999999,
        "os_p99": 285.2969,
+       "timed": true,
        "why": null
       },
       {
@@ -17505,6 +18416,7 @@
        "os_n": 20,
        "os_p90": 352.53979999999996,
        "os_p99": 359.32459999999986,
+       "timed": true,
        "why": null
       },
       {
@@ -17569,6 +18481,7 @@
        "os_n": 20,
        "os_p90": 432.18489999999997,
        "os_p99": 452.1815,
+       "timed": true,
        "why": null
       }
      ],
@@ -17678,6 +18591,7 @@
        "os_n": 20,
        "os_p90": 88.37860000000003,
        "os_p99": 92.1886,
+       "timed": true,
        "why": null
       },
       {
@@ -17742,6 +18656,7 @@
        "os_n": 20,
        "os_p90": 56.42420000000001,
        "os_p99": 58.93500000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -17806,6 +18721,7 @@
        "os_n": 20,
        "os_p90": 61.5353,
        "os_p99": 63.203499999999984,
+       "timed": true,
        "why": null
       }
      ],
@@ -17915,6 +18831,7 @@
        "os_n": 20,
        "os_p90": 299.8005000000001,
        "os_p99": 302.29669999999993,
+       "timed": true,
        "why": "answers differ"
       },
       {
@@ -17979,6 +18896,7 @@
        "os_n": 20,
        "os_p90": 103.18940000000002,
        "os_p99": 106.56219999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -18043,6 +18961,7 @@
        "os_n": 20,
        "os_p90": 94.21870000000003,
        "os_p99": 97.82689999999998,
+       "timed": true,
        "why": null
       }
      ],
@@ -18152,6 +19071,7 @@
        "os_n": 20,
        "os_p90": 782.1808000000002,
        "os_p99": 787.6931999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -18216,6 +19136,7 @@
        "os_n": 20,
        "os_p90": 460.01239999999996,
        "os_p99": 479.45420000000007,
+       "timed": true,
        "why": null
       },
       {
@@ -18279,6 +19200,7 @@
        "os_n": 19,
        "os_p90": 414.0019000000001,
        "os_p99": 416.16209999999995,
+       "timed": true,
        "why": "SER-01 503 1/20"
       }
      ],
@@ -18388,6 +19310,7 @@
        "os_n": 20,
        "os_p90": 604.5399000000002,
        "os_p99": 612.2167,
+       "timed": true,
        "why": null
       },
       {
@@ -18452,6 +19375,7 @@
        "os_n": 20,
        "os_p90": 213.4992,
        "os_p99": 217.7719999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -18516,6 +19440,7 @@
        "os_n": 20,
        "os_p90": 197.75120000000004,
        "os_p99": 211.48219999999995,
+       "timed": true,
        "why": null
       }
      ],
@@ -18625,6 +19550,7 @@
        "os_n": 20,
        "os_p90": 337.02409999999986,
        "os_p99": 338.1999,
+       "timed": true,
        "why": null
       },
       {
@@ -18689,6 +19615,7 @@
        "os_n": 20,
        "os_p90": 98.11850000000003,
        "os_p99": 117.77009999999994,
+       "timed": true,
        "why": null
       },
       {
@@ -18753,6 +19680,7 @@
        "os_n": 20,
        "os_p90": 121.52679999999995,
        "os_p99": 124.13839999999999,
+       "timed": true,
        "why": null
       }
      ],
@@ -18847,6 +19775,7 @@
        "os_n": 5,
        "os_p90": 30365.63290000002,
        "os_p99": 30369.162700000008,
+       "timed": true,
        "why": null
       },
       {
@@ -18905,6 +19834,7 @@
        "os_n": 14,
        "os_p90": 7868.533200000004,
        "os_p99": 7987.8780999999935,
+       "timed": true,
        "why": "SER-01 503 2/16"
       },
       {
@@ -18960,6 +19890,7 @@
        "os_n": 11,
        "os_p90": 9260.689399999994,
        "os_p99": 9266.514700000005,
+       "timed": true,
        "why": "SER-01 503 4/15"
       }
      ],
@@ -19069,6 +20000,7 @@
        "os_n": 20,
        "os_p90": 1237.7553,
        "os_p99": 1288.9178,
+       "timed": true,
        "why": null
       },
       {
@@ -19133,6 +20065,7 @@
        "os_n": 20,
        "os_p90": 518.4594,
        "os_p99": 518.9236000000002,
+       "timed": true,
        "why": null
       },
       {
@@ -19197,6 +20130,7 @@
        "os_n": 20,
        "os_p90": 542.0875999999998,
        "os_p99": 549.6756999999998,
+       "timed": true,
        "why": null
       }
      ],
@@ -19237,6 +20171,108 @@
        "ch": 1.0062459292507269,
        "normalised": 0.5225420828140322,
        "os": 0.5258058436938161
+      }
+     ]
+    },
+    {
+     "ch_spread": null,
+     "common": false,
+     "detail": [
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function.",
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "timed": false,
+       "why": "OpenSearch HTTP 400 in 3 of 3 (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function"
+      },
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function.",
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "timed": false,
+       "why": "OpenSearch HTTP 400 in 3 of 3 (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function"
+      },
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function.",
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "timed": false,
+       "why": "OpenSearch HTTP 400 in 3 of 3 (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function"
+      }
+     ],
+     "id": "Q25",
+     "level": "lvl6",
+     "os_spread": null,
+     "per_run": [
+      {
+       "ch_ms": null,
+       "os_ms": null,
+       "ratio": null
+      },
+      {
+       "ch_ms": null,
+       "os_ms": null,
+       "ratio": null
+      },
+      {
+       "ch_ms": null,
+       "os_ms": null,
+       "ratio": null
+      }
+     ],
+     "title": "Error rate per namespace (phrase inside eval)",
+     "unscored": null,
+     "view": [
+      null,
+      null,
+      null
+     ],
+     "vs_ref": [
+      {
+       "ch": null,
+       "normalised": null,
+       "os": null
+      },
+      {
+       "ch": null,
+       "normalised": null,
+       "os": null
       }
      ]
     },
@@ -19306,6 +20342,7 @@
        "os_n": 20,
        "os_p90": 121.42790000000001,
        "os_p99": 123.92959999999997,
+       "timed": true,
        "why": null
       },
       {
@@ -19370,6 +20407,7 @@
        "os_n": 20,
        "os_p90": 70.7067,
        "os_p99": 71.99340000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -19434,6 +20472,7 @@
        "os_n": 20,
        "os_p90": 76.43260000000002,
        "os_p99": 77.90829999999997,
+       "timed": true,
        "why": null
       }
      ],
@@ -19543,6 +20582,7 @@
        "os_n": 20,
        "os_p90": 728.5340000000001,
        "os_p99": 867.8791999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -19607,6 +20647,7 @@
        "os_n": 20,
        "os_p90": 172.61140000000006,
        "os_p99": 187.7765,
+       "timed": true,
        "why": null
       },
       {
@@ -19671,6 +20712,7 @@
        "os_n": 20,
        "os_p90": 180.20310000000003,
        "os_p99": 198.54870000000005,
+       "timed": true,
        "why": null
       }
      ],
@@ -19780,6 +20822,7 @@
        "os_n": 20,
        "os_p90": 1618.8920999999993,
        "os_p99": 1667.7645000000005,
+       "timed": true,
        "why": null
       },
       {
@@ -19844,6 +20887,7 @@
        "os_n": 20,
        "os_p90": 98.75169999999997,
        "os_p99": 110.31910000000003,
+       "timed": true,
        "why": null
       },
       {
@@ -19908,6 +20952,7 @@
        "os_n": 20,
        "os_p90": 93.74919999999997,
        "os_p99": 99.00690000000004,
+       "timed": true,
        "why": null
       }
      ],
@@ -20017,6 +21062,7 @@
        "os_n": 20,
        "os_p90": 103.35270000000004,
        "os_p99": 109.57860000000002,
+       "timed": true,
        "why": null
       },
       {
@@ -20081,6 +21127,7 @@
        "os_n": 20,
        "os_p90": 50.32780000000001,
        "os_p99": 60.924300000000024,
+       "timed": true,
        "why": null
       },
       {
@@ -20145,6 +21192,7 @@
        "os_n": 20,
        "os_p90": 53.420399999999994,
        "os_p99": 61.02139999999998,
+       "timed": true,
        "why": null
       }
      ],
@@ -20254,6 +21302,7 @@
        "os_n": 20,
        "os_p90": 2177.2414999999996,
        "os_p99": 2219.0102,
+       "timed": true,
        "why": null
       },
       {
@@ -20318,6 +21367,7 @@
        "os_n": 20,
        "os_p90": 1167.8740000000003,
        "os_p99": 1266.5258,
+       "timed": true,
        "why": null
       },
       {
@@ -20382,6 +21432,7 @@
        "os_n": 20,
        "os_p90": 1746.6734999999999,
        "os_p99": 1762.2578000000005,
+       "timed": true,
        "why": null
       }
      ],
@@ -20491,6 +21542,7 @@
        "os_n": 20,
        "os_p90": 1599.4125999999997,
        "os_p99": 1605.1462999999997,
+       "timed": true,
        "why": null
       },
       {
@@ -20555,6 +21607,7 @@
        "os_n": 20,
        "os_p90": 1113.5576,
        "os_p99": 1150.0055,
+       "timed": true,
        "why": null
       },
       {
@@ -20619,6 +21672,7 @@
        "os_n": 20,
        "os_p90": 1642.5753000000007,
        "os_p99": 1711.7356000000002,
+       "timed": true,
        "why": null
       }
      ],
@@ -20728,6 +21782,7 @@
        "os_n": 20,
        "os_p90": 3725.0644,
        "os_p99": 3746.882,
+       "timed": true,
        "why": null
       },
       {
@@ -20792,6 +21847,7 @@
        "os_n": 20,
        "os_p90": 2401.9491,
        "os_p99": 2600.2447999999995,
+       "timed": true,
        "why": null
       },
       {
@@ -20856,6 +21912,7 @@
        "os_n": 20,
        "os_p90": 2025.4003000000002,
        "os_p99": 2068.1753999999996,
+       "timed": true,
        "why": null
       }
      ],
@@ -20965,6 +22022,7 @@
        "os_n": 20,
        "os_p90": 321.2791,
        "os_p99": 412.9593000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -21029,6 +22087,7 @@
        "os_n": 20,
        "os_p90": 140.305,
        "os_p99": 186.45429999999996,
+       "timed": true,
        "why": null
       },
       {
@@ -21093,6 +22152,7 @@
        "os_n": 20,
        "os_p90": 117.71200000000002,
        "os_p99": 132.43869999999995,
+       "timed": true,
        "why": null
       }
      ],
@@ -21202,6 +22262,7 @@
        "os_n": 20,
        "os_p90": 191.37419999999995,
        "os_p99": 192.34940000000006,
+       "timed": true,
        "why": null
       },
       {
@@ -21266,6 +22327,7 @@
        "os_n": 20,
        "os_p90": 169.33879999999994,
        "os_p99": 171.14440000000002,
+       "timed": true,
        "why": null
       },
       {
@@ -21330,6 +22392,7 @@
        "os_n": 20,
        "os_p90": 170.1409,
        "os_p99": 174.60239999999993,
+       "timed": true,
        "why": null
       }
      ],
@@ -21439,6 +22502,7 @@
        "os_n": 20,
        "os_p90": 546.9334000000001,
        "os_p99": 600.5847,
+       "timed": true,
        "why": null
       },
       {
@@ -21503,6 +22567,7 @@
        "os_n": 20,
        "os_p90": 437.056,
        "os_p99": 483.9487999999999,
+       "timed": true,
        "why": null
       },
       {
@@ -21567,6 +22632,7 @@
        "os_n": 20,
        "os_p90": 455.4969999999998,
        "os_p99": 484.62629999999996,
+       "timed": true,
        "why": null
       }
      ],
@@ -21607,6 +22673,108 @@
        "ch": 1.2766929379500793,
        "normalised": 0.6195915379734143,
        "os": 0.791028140944286
+      }
+     ]
+    },
+    {
+     "ch_spread": null,
+     "common": false,
+     "detail": [
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Field [LOG_LEVEL] not found.",
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "timed": false,
+       "why": "OpenSearch HTTP 400 in 3 of 3 (TC-VAL-01): Field [LOG_LEVEL] not found"
+      },
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Field [LOG_LEVEL] not found.",
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "timed": false,
+       "why": "OpenSearch HTTP 400 in 3 of 3 (TC-VAL-01): Field [LOG_LEVEL] not found"
+      },
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Field [LOG_LEVEL] not found.",
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "timed": false,
+       "why": "OpenSearch HTTP 400 in 3 of 3 (TC-VAL-01): Field [LOG_LEVEL] not found"
+      }
+     ],
+     "id": "Q36",
+     "level": "lvl7",
+     "os_spread": null,
+     "per_run": [
+      {
+       "ch_ms": null,
+       "os_ms": null,
+       "ratio": null
+      },
+      {
+       "ch_ms": null,
+       "os_ms": null,
+       "ratio": null
+      },
+      {
+       "ch_ms": null,
+       "os_ms": null,
+       "ratio": null
+      }
+     ],
+     "title": "Count by LOG_LEVEL parsed from JSON bodies (spath)",
+     "unscored": null,
+     "view": [
+      null,
+      null,
+      null
+     ],
+     "vs_ref": [
+      {
+       "ch": null,
+       "normalised": null,
+       "os": null
+      },
+      {
+       "ch": null,
+       "normalised": null,
+       "os": null
       }
      ]
     },
@@ -21676,6 +22844,7 @@
        "os_n": 20,
        "os_p90": 2261.3754,
        "os_p99": 2270.262000000001,
+       "timed": true,
        "why": null
       },
       {
@@ -21740,6 +22909,7 @@
        "os_n": 20,
        "os_p90": 374.4103,
        "os_p99": 424.4439,
+       "timed": true,
        "why": null
       },
       {
@@ -21804,6 +22974,7 @@
        "os_n": 20,
        "os_p90": 421.59799999999996,
        "os_p99": 426.048,
+       "timed": true,
        "why": null
       }
      ],
@@ -21875,6 +23046,7 @@
        "os_n": 0,
        "os_p90": null,
        "os_p99": null,
+       "timed": true,
        "why": "SER-01 timeout 5/5; SER-02 timeout 1/1"
       },
       {
@@ -21909,6 +23081,7 @@
        "os_n": 5,
        "os_p90": 58416.70790000003,
        "os_p99": 58466.05900000004,
+       "timed": true,
        "why": null
       },
       {
@@ -21935,6 +23108,7 @@
        "os_n": 0,
        "os_p90": null,
        "os_p99": null,
+       "timed": true,
        "why": "SER-01 timeout 5/5; SER-02 timeout 1/1"
       }
      ],
@@ -22044,6 +23218,7 @@
        "os_n": 20,
        "os_p90": 728.7921999999998,
        "os_p99": 740.8463,
+       "timed": true,
        "why": null
       },
       {
@@ -22108,6 +23283,7 @@
        "os_n": 20,
        "os_p90": 84.46569999999998,
        "os_p99": 84.7917,
+       "timed": true,
        "why": null
       },
       {
@@ -22172,6 +23348,7 @@
        "os_n": 20,
        "os_p90": 82.2841,
        "os_p99": 84.78610000000002,
+       "timed": true,
        "why": null
       }
      ],
@@ -22281,6 +23458,7 @@
        "os_n": 20,
        "os_p90": 2738.3964999999985,
        "os_p99": 2999.7078999999985,
+       "timed": true,
        "why": null
       },
       {
@@ -22345,6 +23523,7 @@
        "os_n": 20,
        "os_p90": 1051.7629999999997,
        "os_p99": 1068.3281000000002,
+       "timed": true,
        "why": null
       },
       {
@@ -22409,6 +23588,7 @@
        "os_n": 20,
        "os_p90": 1133.6994,
        "os_p99": 1165.9413,
+       "timed": true,
        "why": null
       }
      ],
@@ -22518,6 +23698,7 @@
        "os_n": 20,
        "os_p90": 330.57299999999987,
        "os_p99": 342.05770000000007,
+       "timed": true,
        "why": null
       },
       {
@@ -22582,6 +23763,7 @@
        "os_n": 20,
        "os_p90": 179.26080000000002,
        "os_p99": 184.09609999999998,
+       "timed": true,
        "why": null
       },
       {
@@ -22646,6 +23828,7 @@
        "os_n": 20,
        "os_p90": 175.90840000000009,
        "os_p99": 184.11949999999996,
+       "timed": true,
        "why": null
       }
      ],
@@ -22755,6 +23938,7 @@
        "os_n": 20,
        "os_p90": 2844.0442000000003,
        "os_p99": 3030.5217000000016,
+       "timed": true,
        "why": null
       },
       {
@@ -22817,6 +24001,7 @@
        "os_n": 18,
        "os_p90": 1510.0124000000005,
        "os_p99": 1569.3782000000003,
+       "timed": true,
        "why": "SER-01 503 2/20"
       },
       {
@@ -22881,6 +24066,7 @@
        "os_n": 20,
        "os_p90": 1237.5132999999998,
        "os_p99": 1285.0801000000001,
+       "timed": true,
        "why": null
       }
      ],
@@ -22990,6 +24176,7 @@
        "os_n": 20,
        "os_p90": 743.0289000000002,
        "os_p99": 767.0397000000003,
+       "timed": true,
        "why": null
       },
       {
@@ -23054,6 +24241,7 @@
        "os_n": 20,
        "os_p90": 194.25340000000003,
        "os_p99": 197.11500000000007,
+       "timed": true,
        "why": null
       },
       {
@@ -23118,6 +24306,7 @@
        "os_n": 20,
        "os_p90": 189.8017,
        "os_p99": 194.9567999999999,
+       "timed": true,
        "why": null
       }
      ],
@@ -23227,6 +24416,7 @@
        "os_n": 20,
        "os_p90": 119.27879999999999,
        "os_p99": 125.76989999999998,
+       "timed": true,
        "why": null
       },
       {
@@ -23291,6 +24481,7 @@
        "os_n": 20,
        "os_p90": 72.01760000000002,
        "os_p99": 73.93940000000002,
+       "timed": true,
        "why": null
       },
       {
@@ -23355,6 +24546,7 @@
        "os_n": 20,
        "os_p90": 75.58470000000001,
        "os_p99": 76.22170000000001,
+       "timed": true,
        "why": null
       }
      ],
@@ -23432,6 +24624,7 @@
        "round": 1
       }
      ],
+     "checked": 45,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -23462,7 +24655,7 @@
      "excluded": [
       {
        "qid": "Q9",
-       "reason": "The two systems return different answers in 1 of 3 literal sets, and OS-OPT returns an error in 2 (TC-VAL-01). Failed executions in a serial latency unit (D-184)."
+       "reason": "The two systems return different answers in 1 of 3 literal sets, and OpenSearch answered HTTP 429 in 2 (TC-VAL-01). Failed executions in a serial latency unit (D-184)."
       },
       {
        "qid": "Q19",
@@ -23470,11 +24663,11 @@
       },
       {
        "qid": "Q25",
-       "reason": "OS-OPT returns an error for this query as written (TC-VAL-01)."
+       "reason": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function."
       },
       {
        "qid": "Q36",
-       "reason": "OS-OPT returns an error for this query as written (TC-VAL-01)."
+       "reason": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Field [LOG_LEVEL] not found."
       },
       {
        "qid": "Q38",
@@ -23567,7 +24760,7 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
-       "data_source": "deployed by the stack; node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads",
+       "data_source": "deployed by the stack; node counts confirmed: 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree)",
        "declared_az": null,
        "domain_name": "bench-dom-1",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
@@ -23579,9 +24772,10 @@
         "nodes": [
          6
         ],
-        "reads": 16
+        "reads": 20,
+        "units": 10
        },
-       "managers_source": "deployed by the stack; node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads",
+       "managers_source": "deployed by the stack; node counts confirmed: 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree)",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.7",
@@ -23592,7 +24786,7 @@
        "storage": "1000 GiB / 9000 IOPS / 1000 MiB/s per node",
        "storage_source": "deployed by the stack",
        "system": "OS 3.7",
-       "topology_source": "deployed by the stack; node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads",
+       "topology_source": "deployed by the stack; node counts confirmed: 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree)",
        "version_source": "read from the domain (GET /)"
       }
      ],
@@ -23605,14 +24799,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 56.211,
+          "settled_measured": false,
           "settled_s": 131.566,
+          "watch_began_s": 131.564,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 1.934,
+          "settled_measured": false,
           "settled_s": 77.289,
+          "watch_began_s": 77.287,
           "watch_max_s": null
          }
         }
@@ -23624,14 +24824,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 436.921,
+          "settled_measured": false,
           "settled_s": 869.841,
+          "watch_began_s": 869.839,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": 5,
           "queryable_s": 7.758,
+          "settled_measured": false,
           "settled_s": 436.389,
+          "watch_began_s": 436.387,
           "watch_max_s": null
          }
         }
@@ -23710,6 +24916,76 @@
        "text": "OS-OPT TC-SER-02 round 1: 1 of 1 executions failed (1 timeout); no answer within 60 s (client read timeout); over-limit probe 80,950 ms"
       }
      ],
+     "setup": {
+      "code_tree": "4a9d2f17ba8b",
+      "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
+      "dataset": {
+       "manifest": "ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a",
+       "rows": null,
+       "source": "the run's dataset-summary.json and versions.lock.json",
+       "tier": "M"
+      },
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
+      "endpoint_kind": "the service's production endpoint (*.us-west-2.es.amazonaws.com)",
+      "engine_mode": "OPTIMIZED",
+      "engine_mode_source": "the stack's deploy config (env.json os.engine_mode)",
+      "hw_source": "the stack's deploy config (env.json)",
+      "index_settings": {
+       "logs": {
+        "codec": "best_compression",
+        "composite.primary_data_format": "parquet",
+        "composite.secondary_data_formats": [
+         "lucene"
+        ],
+        "number_of_replicas": "0",
+        "number_of_shards": "6",
+        "pluggable.dataformat": "composite",
+        "pluggable.dataformat.enabled": "true",
+        "queries.cache.enabled": "false",
+        "remote_store.enabled": "true",
+        "remote_store.segment.repository": "cs-remote-store-segment",
+        "remote_store.translog.repository": "cs-remote-store-translog",
+        "replication.type": "SEGMENT",
+        "requests.cache.enable": "false",
+        "sort.field": [
+         "service_name",
+         "@timestamp"
+        ],
+        "sort.order": [
+         "asc",
+         "asc"
+        ]
+       },
+       "spans": {
+        "codec": "best_compression",
+        "composite.primary_data_format": "parquet",
+        "composite.secondary_data_formats": [
+         "lucene"
+        ],
+        "number_of_replicas": "0",
+        "number_of_shards": "6",
+        "pluggable.dataformat": "composite",
+        "pluggable.dataformat.enabled": "true",
+        "queries.cache.enabled": "false",
+        "remote_store.enabled": "true",
+        "remote_store.segment.repository": "cs-remote-store-segment",
+        "remote_store.translog.repository": "cs-remote-store-translog",
+        "replication.type": "SEGMENT",
+        "requests.cache.enable": "false",
+        "sort.field": [
+         "service_name",
+         "span_name",
+         "timestamp"
+        ],
+        "sort.order": [
+         "asc",
+         "asc",
+         "asc"
+        ]
+       }
+      },
+      "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-11-22T01:13:41Z)"
+     },
      "shape": "circle",
      "short": "3.7",
      "stack_hw": {
@@ -23734,8 +25010,58 @@
       "TC-SER-06"
      ],
      "tier": "M",
+     "timed": [
+      "Q0",
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q4",
+      "Q5",
+      "Q6",
+      "Q7",
+      "Q8",
+      "Q9",
+      "Q10",
+      "Q11",
+      "Q12",
+      "Q13",
+      "Q14",
+      "Q15",
+      "Q16",
+      "Q17",
+      "Q18",
+      "Q19",
+      "Q20",
+      "Q21",
+      "Q22",
+      "Q23",
+      "Q24",
+      "Q26",
+      "Q27",
+      "Q28",
+      "Q29",
+      "Q30",
+      "Q31",
+      "Q32",
+      "Q33",
+      "Q34",
+      "Q35",
+      "Q37",
+      "Q38",
+      "Q39",
+      "Q40",
+      "Q41",
+      "Q42",
+      "Q43",
+      "Q44"
+     ],
+     "timed_n": 43,
      "unscored": [
       "Q0"
+     ],
+     "untimed": [
+      "Q25",
+      "Q36"
      ],
      "val01": [
       {
@@ -23799,6 +25125,7 @@
        "round": 1
       }
      ],
+     "checked": 45,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -23818,6 +25145,7 @@
          "attempt": 1,
          "end": "2026-11-21T23:49:30Z",
          "halted_h": 2.7181,
+         "halted_up": "the stack's 5 hosts wrote host telemetry every 10 s throughout (hostmon, largest gap 10 s)",
          "halted_usd": 15.3426,
          "next_start": "2026-11-22T02:32:35Z",
          "running_h": 2.4992,
@@ -23845,11 +25173,11 @@
       },
       {
        "qid": "Q25",
-       "reason": "OS-OPT returns an error for this query as written (TC-VAL-01)."
+       "reason": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function."
       },
       {
        "qid": "Q36",
-       "reason": "OS-OPT returns an error for this query as written (TC-VAL-01)."
+       "reason": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Field [LOG_LEVEL] not found."
       },
       {
        "qid": "Q42",
@@ -23934,10 +25262,10 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
-       "data_source": "count confirmed by the run's cluster health (3 data nodes); instance type declared by the domain owner, not verified",
+       "data_source": "3 data nodes of 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom-2",
-       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
        "external": true,
        "health": {
         "data_nodes": [
@@ -23946,9 +25274,10 @@
         "nodes": [
          3
         ],
-        "reads": 16
+        "reads": 20,
+        "units": 10
        },
-       "managers_source": "none confirmed by the run's cluster health (3 nodes, all data)",
+       "managers_source": "no dedicated cluster managers: 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree)",
        "masters": "none: the data nodes are cluster-manager eligible",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
@@ -23959,7 +25288,7 @@
        "storage": "gp3 1000 GiB / 9000 IOPS / 1000 MiB/s per node",
        "storage_source": "declared by the domain owner, not verified",
        "system": "OS 3.9 (external, no dedicated managers)",
-       "topology_source": "node count and roles confirmed by the run's cluster health: 3 nodes, 3 of them data, in all 16 reads; instance types and storage declared by the domain owner, not verified",
+       "topology_source": "node counts confirmed: 3 nodes, all data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance types, storage and the role of any non-data node declared by the domain owner, not verified",
        "version_source": "read from the domain (GET /)"
       }
      ],
@@ -23972,14 +25301,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 48.601,
+          "settled_measured": false,
           "settled_s": 120.506,
+          "watch_began_s": 120.504,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 1.932,
+          "settled_measured": true,
           "settled_s": 83.969,
+          "watch_began_s": 73.835,
           "watch_max_s": null
          }
         }
@@ -23991,14 +25326,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 290.652,
+          "settled_measured": false,
           "settled_s": 533.094,
+          "watch_began_s": 533.092,
           "watch_max_s": null
          },
          "spans": {
           "note": "not settled after 847 s",
+          "queryable_polls": 6,
           "queryable_s": 8.52,
+          "settled_measured": null,
           "settled_s": null,
+          "watch_began_s": 245.781,
           "watch_max_s": 600.0
          }
         }
@@ -24075,6 +25416,82 @@
        "text": "OS-OPT TC-SER-01 round 1: 2 of 20 executions failed (2 engine_error); lost the connection to node [ad9674ad81e1db12424d31e322ce0a56][scmzsmAgQReFcsTdL-QKuQ] mid-query; its shards [obench-spans-r1][1], [obench-spans-r1][4], [obench-spans-r1][1], [obench-spans-r1][4] are unavailable to this query (OpenSearchStatusException); over-limit probe none timed out"
       }
      ],
+     "setup": {
+      "code_tree": "4a9d2f17ba8b",
+      "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
+      "dataset": {
+       "manifest": "ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a",
+       "rows": null,
+       "source": "the run's dataset-summary.json and versions.lock.json",
+       "tier": "M"
+      },
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
+      "endpoint_kind": "a staging environment of the service (*.eu-west-1.es-staging.amazonaws.com), not its public production endpoint",
+      "engine_mode": null,
+      "engine_mode_source": "not recorded: the domain is in another account, whose describe-domain we cannot read",
+      "hw_source": "the stack's deploy config (env.json)",
+      "index_settings": {
+       "logs": {
+        "codec": "best_compression",
+        "composite.flat_object_array_values": "true",
+        "composite.primary_data_format": "parquet",
+        "composite.secondary_data_formats": [
+         "lucene"
+        ],
+        "composite.sorted_set_doc_values.enabled": "true",
+        "number_of_replicas": "0",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto",
+        "pluggable.dataformat": "composite",
+        "pluggable.dataformat.enabled": "true",
+        "queries.cache.enabled": "false",
+        "remote_store.enabled": "true",
+        "remote_store.segment.repository": "cs-remote-store-segment",
+        "remote_store.translog.repository": "cs-remote-store-translog",
+        "replication.type": "SEGMENT",
+        "requests.cache.enable": "false",
+        "sort.field": [
+         "service_name",
+         "@timestamp"
+        ],
+        "sort.order": [
+         "asc",
+         "asc"
+        ]
+       },
+       "spans": {
+        "codec": "best_compression",
+        "composite.flat_object_array_values": "true",
+        "composite.primary_data_format": "parquet",
+        "composite.secondary_data_formats": [
+         "lucene"
+        ],
+        "composite.sorted_set_doc_values.enabled": "true",
+        "number_of_replicas": "0",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto",
+        "pluggable.dataformat": "composite",
+        "pluggable.dataformat.enabled": "true",
+        "queries.cache.enabled": "false",
+        "remote_store.enabled": "true",
+        "remote_store.segment.repository": "cs-remote-store-segment",
+        "remote_store.translog.repository": "cs-remote-store-translog",
+        "replication.type": "SEGMENT",
+        "requests.cache.enable": "false",
+        "sort.field": [
+         "service_name",
+         "span_name",
+         "timestamp"
+        ],
+        "sort.order": [
+         "asc",
+         "asc",
+         "asc"
+        ]
+       }
+      },
+      "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-11-22T05:03:29Z)"
+     },
      "shape": "tri",
      "short": "3.9 no mgr",
      "stack_hw": {
@@ -24099,8 +25516,58 @@
       "TC-SER-06"
      ],
      "tier": "M",
+     "timed": [
+      "Q0",
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q4",
+      "Q5",
+      "Q6",
+      "Q7",
+      "Q8",
+      "Q9",
+      "Q10",
+      "Q11",
+      "Q12",
+      "Q13",
+      "Q14",
+      "Q15",
+      "Q16",
+      "Q17",
+      "Q18",
+      "Q19",
+      "Q20",
+      "Q21",
+      "Q22",
+      "Q23",
+      "Q24",
+      "Q26",
+      "Q27",
+      "Q28",
+      "Q29",
+      "Q30",
+      "Q31",
+      "Q32",
+      "Q33",
+      "Q34",
+      "Q35",
+      "Q37",
+      "Q38",
+      "Q39",
+      "Q40",
+      "Q41",
+      "Q42",
+      "Q43",
+      "Q44"
+     ],
+     "timed_n": 43,
      "unscored": [
       "Q0"
+     ],
+     "untimed": [
+      "Q25",
+      "Q36"
      ],
      "val01": [
       {
@@ -24151,6 +25618,7 @@
        "round": 1
       }
      ],
+     "checked": 45,
      "code_trees": [
       "4a9d2f17ba8b"
      ],
@@ -24193,11 +25661,11 @@
       },
       {
        "qid": "Q25",
-       "reason": "OS-OPT returns an error for this query as written (TC-VAL-01)."
+       "reason": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Function [MATCH_PHRASE] is not currently supported as a scalar function."
       },
       {
        "qid": "Q36",
-       "reason": "OS-OPT returns an error for this query as written (TC-VAL-01)."
+       "reason": "OpenSearch answered HTTP 400 in 3 of 3 literal sets (TC-VAL-01): Field [LOG_LEVEL] not found."
       },
       {
        "qid": "Q38",
@@ -24314,10 +25782,10 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
-       "data_source": "count confirmed by the run's cluster health (3 data nodes); instance type declared by the domain owner, not verified",
+       "data_source": "3 data nodes of 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1b; AZ ID unknown)",
        "domain_name": "bench-dom-3",
-       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
        "external": true,
        "health": {
         "data_nodes": [
@@ -24326,9 +25794,10 @@
         "nodes": [
          6
         ],
-        "reads": 16
+        "reads": 20,
+        "units": 10
        },
-       "managers_source": "3 dedicated confirmed by the run's cluster health (6 nodes, 3 data); instance type declared by the domain owner, not verified",
+       "managers_source": "6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree); that the 3 non-data nodes are dedicated cluster managers, and their instance type, are the domain owner's declaration, not verified",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
@@ -24339,7 +25808,7 @@
        "storage": "not declared by the domain owner",
        "storage_source": null,
        "system": "OS 3.9 (external, dedicated managers)",
-       "topology_source": "node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads; instance types and storage declared by the domain owner, not verified",
+       "topology_source": "node counts confirmed: 6 nodes, 3 data, 3 not data, confirmed by the run's cluster health (20 reads of 10 units, all agree); instance types, storage and the role of any non-data node declared by the domain owner, not verified",
        "version_source": "read from the domain (GET /)"
       }
      ],
@@ -24352,14 +25821,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 30.601,
+          "settled_measured": false,
           "settled_s": 1561.707,
+          "watch_began_s": 1561.706,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 1.837,
+          "settled_measured": false,
           "settled_s": 1532.943,
+          "watch_began_s": 1532.942,
           "watch_max_s": null
          }
         }
@@ -24371,14 +25846,20 @@
         "targets": {
          "logs": {
           "note": null,
+          "queryable_polls": 1,
           "queryable_s": 225.64,
+          "settled_measured": false,
           "settled_s": 1938.717,
+          "watch_began_s": 1938.716,
           "watch_max_s": null
          },
          "spans": {
           "note": null,
+          "queryable_polls": 8,
           "queryable_s": 10.601,
+          "settled_measured": false,
           "settled_s": 1716.432,
+          "watch_began_s": 1716.431,
           "watch_max_s": null
          }
         }
@@ -24475,6 +25956,82 @@
        "text": "OS-OPT TC-SER-02 round 1: 1 of 1 executions failed (1 timeout); no answer within 60 s (client read timeout); over-limit probe 82,602 ms"
       }
      ],
+     "setup": {
+      "code_tree": "4a9d2f17ba8b",
+      "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
+      "dataset": {
+       "manifest": "ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a",
+       "rows": null,
+       "source": "the run's dataset-summary.json and versions.lock.json",
+       "tier": "M"
+      },
+      "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
+      "endpoint_kind": "a staging environment of the service (*.eu-west-1.es-staging.amazonaws.com), not its public production endpoint",
+      "engine_mode": null,
+      "engine_mode_source": "not recorded: the domain is in another account, whose describe-domain we cannot read",
+      "hw_source": "the stack's deploy config (env.json)",
+      "index_settings": {
+       "logs": {
+        "codec": "best_compression",
+        "composite.flat_object_array_values": "true",
+        "composite.primary_data_format": "parquet",
+        "composite.secondary_data_formats": [
+         "lucene"
+        ],
+        "composite.sorted_set_doc_values.enabled": "true",
+        "number_of_replicas": "0",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto",
+        "pluggable.dataformat": "composite",
+        "pluggable.dataformat.enabled": "true",
+        "queries.cache.enabled": "false",
+        "remote_store.enabled": "true",
+        "remote_store.segment.repository": "cs-remote-store-segment",
+        "remote_store.translog.repository": "cs-remote-store-translog",
+        "replication.type": "SEGMENT",
+        "requests.cache.enable": "false",
+        "sort.field": [
+         "service_name",
+         "@timestamp"
+        ],
+        "sort.order": [
+         "asc",
+         "asc"
+        ]
+       },
+       "spans": {
+        "codec": "best_compression",
+        "composite.flat_object_array_values": "true",
+        "composite.primary_data_format": "parquet",
+        "composite.secondary_data_formats": [
+         "lucene"
+        ],
+        "composite.sorted_set_doc_values.enabled": "true",
+        "number_of_replicas": "0",
+        "number_of_shards": "6",
+        "parquet.sparse_leaf": "auto",
+        "pluggable.dataformat": "composite",
+        "pluggable.dataformat.enabled": "true",
+        "queries.cache.enabled": "false",
+        "remote_store.enabled": "true",
+        "remote_store.segment.repository": "cs-remote-store-segment",
+        "remote_store.translog.repository": "cs-remote-store-translog",
+        "replication.type": "SEGMENT",
+        "requests.cache.enable": "false",
+        "sort.field": [
+         "service_name",
+         "span_name",
+         "timestamp"
+        ],
+        "sort.order": [
+         "asc",
+         "asc",
+         "asc"
+        ]
+       }
+      },
+      "index_settings_source": "the live index settings the run read at TC-ING-01 (os-indices.json, 2026-11-22T01:08:57Z)"
+     },
      "shape": "sq",
      "short": "3.9 mgr",
      "stack_hw": {
@@ -24499,8 +26056,58 @@
       "TC-SER-06"
      ],
      "tier": "M",
+     "timed": [
+      "Q0",
+      "Q1",
+      "Q2",
+      "Q3",
+      "Q4",
+      "Q5",
+      "Q6",
+      "Q7",
+      "Q8",
+      "Q9",
+      "Q10",
+      "Q11",
+      "Q12",
+      "Q13",
+      "Q14",
+      "Q15",
+      "Q16",
+      "Q17",
+      "Q18",
+      "Q19",
+      "Q20",
+      "Q21",
+      "Q22",
+      "Q23",
+      "Q24",
+      "Q26",
+      "Q27",
+      "Q28",
+      "Q29",
+      "Q30",
+      "Q31",
+      "Q32",
+      "Q33",
+      "Q34",
+      "Q35",
+      "Q37",
+      "Q38",
+      "Q39",
+      "Q40",
+      "Q41",
+      "Q42",
+      "Q43",
+      "Q44"
+     ],
+     "timed_n": 43,
      "unscored": [
       "Q0"
+     ],
+     "untimed": [
+      "Q25",
+      "Q36"
      ],
      "val01": [
       {

@@ -95,22 +95,22 @@
    }
   },
   "overall": {
-   "geomean": 9.640388521330205,
+   "geomean": 9.640388521330202,
    "n": 5,
    "n_own": [
     5
    ],
    "per_stack": [
-    9.640388521330205
+    9.640388521330202
    ],
    "per_stack_ci": [
     [
-     9.351176865690299,
-     9.929600176970112
+     9.351176865690295,
+     9.929600176970109
     ]
    ],
    "per_stack_own": [
-    9.640388521330205
+    9.640388521330202
    ],
    "spread": null
   },
@@ -324,7 +324,7 @@
     ],
     "data_nodes": "3 x or2.4xlarge.search",
     "domain_name": "bench-dom",
-    "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+    "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es-staging.amazonaws.com",
     "external": true,
     "masters": "none: the data nodes are cluster-manager eligible",
     "os_engine_version": "OpenSearch_3.9.0",
@@ -332,6 +332,31 @@
     "region": "eu-west-1",
     "system": "OS 3.9 (external)",
     "topology_source": "declared by the domain owner, not verified"
+   }
+  },
+  "os_live": {
+   "stk1-flv-m-os39-a": {
+    "captured_at": "2026-01-01T01:00:00Z",
+    "indices": {
+     "obench-logs-r1": {
+      "settings": {
+       "codec": "best_compression",
+       "number_of_shards": "6",
+       "parquet": {
+        "sparse_leaf": "auto"
+       }
+      }
+     },
+     "obench-spans-r1": {
+      "settings": {
+       "codec": "best_compression",
+       "number_of_shards": "6",
+       "parquet": {
+        "sparse_leaf": "auto"
+       }
+      }
+     }
+    }
    }
   },
   "versions": {
