@@ -228,12 +228,6 @@ def _f(x, nd=1):
     return fmt(x, nd) if _num(x) is not None else "-"
 
 
-def _p99(s):
-    n = s.get("n")
-    v = _f(s.get("p99"))
-    return v if not n or n >= SMALL_N or v == "-" else "%s (n=%d, ~max)" % (v, n)
-
-
 P90_N = 10          # D-201: a p90 of fewer executions is the largest one or close to it
 
 
