@@ -178,8 +178,9 @@ def health_nodes(run_path) -> dict | None:
     say about the nodes: {reads, nodes, data_nodes} (the distinct values seen), or None without a read."""
     seen = []
     for p in sorted(glob.glob(os.path.join(str(run_path or ""), "r*-*-os", "a*", "health-*.json"))):
-        h = ((_rj(p) or {}).get("health") or {})
-        if isinstance(h.get("number_of_nodes"), int) and isinstance(h.get("number_of_data_nodes"), int):
+        d = _rj(p)
+        h = d.get("health") if isinstance(d, dict) else None
+        if isinstance(h, dict) and isinstance(h.get("number_of_nodes"), int) and isinstance(h.get("number_of_data_nodes"), int):
             seen.append((h["number_of_nodes"], h["number_of_data_nodes"]))
     if not seen:
         return None
