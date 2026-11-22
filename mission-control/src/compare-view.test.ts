@@ -60,10 +60,10 @@ test("D-199..D-202: pair intervals in the title and the pair table, own cost, at
   check(h, "synthetic");
   assert.ok(h.includes("Campaign vs campaign, with 95% intervals"));
   assert.ok(h.includes(s.spread_note.replace(/'/g, "&#x27;")));
-  assert.ok(/\[0\.\d\d\u20130\.\d\d\]/.test(h), "a pair interval is shown");
+  assert.ok(/\[0\.\d\d\d\u20130\.\d\d\d\]/.test(h), "a pair interval is shown, three decimals (D-215)");
   assert.ok(h.includes("list-price estimate"));
   assert.ok(h.includes("External OpenSearch, not ours"));
-  assert.ok(h.includes("2 of 2") && h.includes("attempt 1: halted"));
+  assert.ok(h.includes("2 of 2") && h.includes("r1-TC-ING-01-os failed at 2026-01-01T23:25:23Z"));   // D-212
   assert.ok(h.includes(" p90 n20"), "a tail of 20 executions is the p90");
   assert.ok(!/>p99 [0-9]/.test(h), "no p99 from 20 executions");
   assert.deepEqual(tailOf({ os_n: 150, os_p99: 9, os_p90: 8, os_max: 10 }, "os"), { k: "p99", v: 9, n: 150 });
@@ -103,4 +103,20 @@ test("the renderer can be inlined in a page: no closing script tag and no HTML c
   const src = readFileSync(new URL("./compare-view.js", import.meta.url), "utf-8");
   assert.ok(!/<\/script/i.test(src) && !src.includes("<!--"));
   assert.ok(!/^\s*import\s/m.test(src));
+});
+
+test("D-207..D-214: sources of the setup, the answer check, n, the CS label, one-system medians, an unsettled target", () => {
+  const m = compare(docs, NAMES);
+  const h = renderCompare(m);
+  check(h, "synthetic");
+  assert.ok(h.includes("Setup and where each value comes from") && !h.includes("What was measured"));
+  assert.ok(h.includes("declared by the domain owner, not verified") && h.includes("read from the domain (GET /)"));
+  assert.ok(h.includes("our stack: euw1-az2 (domain AZ not known)"));
+  assert.ok(h.includes("Answer check (TC-VAL-01)") && h.includes("(Q4)") && h.includes("add up to the queries checked"));
+  assert.ok(h.includes("up to 20 timed executions within the 120 s budget per query and system"));
+  assert.ok(h.includes("geo mean of the stacks"));
+  assert.ok(h.includes("not settled after 847 s"));
+  assert.ok(h.includes("Attempt 1, not in the round cost") && h.includes("the scored attempt only"));
+  assert.ok(h.includes('data-q="Q7"'), "a query OpenSearch never answered is listed with its ClickStack medians");
+  check(queryPanel(m, 0, "Q7"), "panel Q7");
 });

@@ -112,6 +112,8 @@ function axisTicks(lo, hi, x0, x1, ticks, y0, y1, label, ref) {
   return s.join("");
 }
 const xLab = (t) => `${+t.toFixed(2)}${TIMES}`;
+// "11-21 23:49:30" from an ISO UTC time
+const hm = (s) => String(s || "?").slice(5, 19).replace("T", " ");
 // D-201: the tail a query's timed executions support: the p99 from 100, the p90 from 10, else the largest of the n
 export function tailOf(f, s) {
   const n = f[s + "_n"];
@@ -122,7 +124,7 @@ export function tailOf(f, s) {
 }
 const tailTxt = (t) => (pos(t.v) ? `${t.k} ${fmtMs(t.v)}${isNum(t.n) && t.k.startsWith("p") ? ` (n=${t.n})` : ""}` : DASH);
 // D-199: a ratio with its 95% interval, "0.41 [0.39-0.43]"
-const withCi = (v, lo, hi, p = 2) => (isNum(v) ? `${v.toFixed(p)}${TIMES}${isNum(lo) && isNum(hi) ? ` [${lo.toFixed(p)}${DASH}${hi.toFixed(p)}]` : ""}` : DASH);
+const withCi = (v, lo, hi, p = 3) => (isNum(v) ? `${v.toFixed(p)}${TIMES}${isNum(lo) && isNum(hi) ? ` [${lo.toFixed(p)}${DASH}${hi.toFixed(p)}]` : ""}` : DASH);
 // a phone variant: the same chart drawn at phone width with its text scaled up
 const bigger = (svg, k = 1.2) => svg.replace(/font-size="([0-9.]+)"/g, (_, v) => `font-size="${(Number(v) * k).toFixed(1)}"`);
 const both = (desktop, phone) => `<div class="dsk">${desktop}</div><div class="mob">${phone}</div>`;
@@ -154,7 +156,10 @@ function prep(t) {
       normalised_lo: p.normalised_lo, normalised_hi: p.normalised_hi, n: p.n, head: `${runs[x].short} vs ${runs[y].short}`,
       slash: `${runs[x].short} / ${runs[y].short}` };
   });
-  return { runs, rows, levels, uses, labels, pairs, cs: t.ch_short || "CH", csName: t.ch_name || "ClickHouse" };
+  const mi = runs.map((r) => (r.serial || {}).max_iter).filter(isNum);
+  return { runs, rows, levels, uses, labels, pairs, cs: t.ch_short || "CH", csName: t.ch_name || "ClickHouse",
+    maxIter: mi.length ? Math.max(...mi) : null, maxS: Math.max(0, ...runs.map((r) => (r.serial || {}).max_s).filter(isNum)) || null,
+    minIter: Math.min(...runs.map((r) => (r.serial || {}).min_iter).filter(isNum), 1e9) };
 }
 
 // ------------------------------------------------------------------ 1 Result
@@ -181,8 +186,8 @@ function cards(t, P) {
     const mgr = r.flavour.dedicated_managers ? "dedicated managers" : "no dedicated managers";
     const ex = r.excluded || [];
     return `<div class="card fcard fc${r.colour}"><div class="b ttl">${key(r)} ${esc(r.label)}</div>`
-      + `<div class="mut sm">${esc(idn.os_version || r.flavour.os_version)} \u00b7 ${esc(r.flavour.region)} ${esc(r.flavour.az_ids.join("/"))}`
-      + ` \u00b7 ${esc(idn.data_nodes || "data nodes n/a")}, ${mgr}${r.flavour.external ? ", external domain" : ""}</div>`
+      + `<div class="mut sm">${esc(idn.os_version || r.flavour.os_version)}${idn.version_source ? ` (${esc(idn.version_source)})` : ""} \u00b7 ${esc(r.flavour.region)}, ${esc(r.flavour.external ? (idn.az_text || "our stack: " + r.flavour.az_ids.join("/") + " (domain AZ not known)") : r.flavour.az_ids.join("/"))}`
+      + ` \u00b7 ${esc(idn.data_nodes || "data nodes n/a")}, ${mgr}${r.flavour.external ? `, external domain (topology ${esc(idn.topology_source || "declared by the domain owner, not verified")})` : ""}</div>`
       + `<div class="hrow"><span class="big">${fx(c.geomean)}</span><span class="sm mut">OpenSearch time / ${esc(P.csName)} time<br>${ci}${c.n} common queries</span></div>${bar}`
       + `<table class="sm kvt"><tr><td>Own scored set</td><td class="r b">${fx(r.own.geomean)}</td><td class="mut">${r.own.n} queries</td></tr>`
       + `<tr><td>First run (common set)</td><td class="r b">${fx(r.first_run.common.geomean)}</td><td class="mut">TC-SER-02</td></tr>`
@@ -190,9 +195,10 @@ function cards(t, P) {
       + `<tr><td>With failed queries added back</td><td class="r b">${sens.length ? sens.map((x) => fx(x.geomean)).join(" / ") : DASH}</td>`
       + `<td class="mut">${sens.length ? `${sens.map((x) => x.n).join(" / ")} queries (sensitivity)` : "not in this report"}</td></tr>`
       + `<tr><td>Queries left out</td><td class="r b">${ex.length}</td><td class="mut">${esc(ex.map((x) => x.qid).join(", ")) || "none"}</td></tr>`
-      + `<tr><td>Round cost</td><td class="r b">${cost.length ? "$" + usd.toFixed(0) : DASH}</td><td class="mut">${cost.length ? `list-price estimate, ${hrs.toFixed(1)} h \u00b7 ${cost.map((x) => "$" + f2(isNum(x.own_usd_per_h) ? x.own_usd_per_h : x.usd_per_h) + "/h").join(", ")}${ext.length ? ` (${esc(P.csName)} nodes and clients)` : ""}` : "not in this report"}</td></tr>`
-      + (ext.length ? `<tr><td>External OpenSearch, not ours</td><td class="r">$${extUsd.toFixed(0)}</td><td class="mut">the domain owner\u2019s, at list price (${ext.map((x) => "$" + f2(x.external_os_usd_per_h) + "/h").join(", ")})</td></tr>` : "")
-      + att.map((a) => `<tr class="att"><td>Attempt</td><td class="r b">${esc(a.attempt)} of ${esc(a.of)}</td><td class="mut">${a.earlier.map((e) => `attempt ${esc(e.attempt)}: ${esc(e.outcome || "n/a")} (${esc(String(e.start || "?").slice(5, 16).replace("T", " "))}${DASH}${esc(String(e.end || "?").slice(5, 16).replace("T", " "))} UTC), ${esc(e.ended_by || "")}`).join("; ")}</td></tr>`).join("")
+      + `<tr><td>Round cost</td><td class="r b">${cost.length ? "$" + usd.toFixed(0) : DASH}</td><td class="mut">${cost.length ? `list-price estimate${cost.some((x) => x.scored_attempt_only) ? ", the scored attempt only" : ""}, ${hrs.toFixed(1)} h \u00b7 ${cost.map((x) => "$" + f2(isNum(x.own_usd_per_h) ? x.own_usd_per_h : x.usd_per_h) + "/h").join(", ")}${ext.length ? ` (${esc(P.csName)} nodes and clients)` : ""}` : "not in this report"}</td></tr>`
+      + (ext.length ? `<tr><td>External OpenSearch, not ours</td><td class="r">$${extUsd.toFixed(0)}</td><td class="mut">the domain owner\u2019s, at list price (${ext.map((x) => "$" + f2(x.external_os_usd_per_h) + "/h").join(", ")}) for the topology the owner declared</td></tr>` : "")
+      + cost.flatMap((x) => x.earlier_attempts || []).map((e) => `<tr><td>Attempt ${esc(e.attempt)}, not in the round cost</td><td class="r">$${f2((e.running_usd || 0) + (e.halted_usd || 0), 0)}</td><td class="mut">list-price estimate: ${f2(e.running_h, 1)} h running ($${f2(e.running_usd, 0)}) and ${f2(e.halted_h, 1)} h halted until the next attempt ($${f2(e.halted_usd, 0)}) at $${f2(e.usd_per_h)}/h</td></tr>`).join("")
+      + att.map((a) => `<tr class="att"><td>Attempt</td><td class="r b">${esc(a.attempt)} of ${esc(a.of)}</td><td class="mut">${a.earlier.map((e) => `attempt ${esc(e.attempt)} (${esc(hm(e.start))}${DASH}${esc(hm(e.end))} UTC): ${esc(e.cause || e.outcome || "n/a")}; ${esc(e.ended_by || "")}`).join("; ")}${a.start ? `; attempt ${esc(a.attempt)} started ${esc(hm(a.start))} UTC` : ""}</td></tr>`).join("")
       + (ing.os ? "" : "") + "</table></div>";
   }).join("");
 }
@@ -218,8 +224,8 @@ function forestRanges(P, rows) {
 function ciLine(c, lo, hi, x0, x1, y, run, dashed) {
   if (!c || !pos(c[0]) || !pos(c[1])) return "";
   const a = logx(c[0], lo, hi, x0, x1), b = logx(c[1], lo, hi, x0, x1);
-  return `<line x1="${n1(a)}" x2="${n1(b)}" y1="${n1(y)}" y2="${n1(y)}" stroke="var(--f${run.colour})" stroke-width="${dashed ? 1 : 1.6}"${dashed ? ' stroke-dasharray="2 2"' : ""}/>`
-    + `<line x1="${n1(a)}" x2="${n1(a)}" y1="${n1(y - 2.5)}" y2="${n1(y + 2.5)}" stroke="var(--f${run.colour})"/><line x1="${n1(b)}" x2="${n1(b)}" y1="${n1(y - 2.5)}" y2="${n1(y + 2.5)}" stroke="var(--f${run.colour})"/>`;
+  return `<g><title>${dashed ? "normalised" : "direct"} 95% CI ${c[0].toFixed(3)}${DASH}${c[1].toFixed(3)}</title><line x1="${n1(a)}" x2="${n1(b)}" y1="${n1(y)}" y2="${n1(y)}" stroke="var(--f${run.colour})" stroke-width="${dashed ? 1 : 1.6}"${dashed ? ' stroke-dasharray="2 2"' : ""}/>`
+    + `<line x1="${n1(a)}" x2="${n1(a)}" y1="${n1(y - 2.5)}" y2="${n1(y + 2.5)}" stroke="var(--f${run.colour})"/><line x1="${n1(b)}" x2="${n1(b)}" y1="${n1(y - 2.5)}" y2="${n1(y + 2.5)}" stroke="var(--f${run.colour})"/></g>`;
 }
 // D-199: the pairs with their intervals, direct and normalised
 function pairTable(t, P) {
@@ -523,6 +529,10 @@ function tailsSpark(P, r) {
 }
 const whyOf = (P, r) => P.runs.map((run, i) => (r.f[i].why ? `${run.short}: ${r.f[i].why}` : "")).filter(Boolean).join("; ");
 
+// D-210: the number of timed executions beside a median taken from fewer than the plan's maximum
+function nNote(P, n) {
+  return isNum(n) && n > 0 && isNum(P.maxIter) && n < P.maxIter ? `<span class="xs mut" title="${n} of up to ${P.maxIter} timed executions"> n${n}</span>` : "";
+}
 function ladderRows(P, LR) {
   const out = [];
   let cur;
@@ -537,8 +547,8 @@ function ladderRows(P, LR) {
       + (why ? ` <span class="badge" title="${esc(why)}">left out</span>` : "") + (r.common ? "" : ' <span class="badge mutb" title="not scored by every campaign">not common</span>')
       + `</td><td class="c-lad">${ladderSvg(P, r, LR)}</td>`
       + P.pairs.map((p) => ratioCell(r.view[p.k], p.slash)).join("")
-      + P.runs.map((run, i) => `<td class="r" data-label="${esc(run.short)} ms">${fmtMs(r.f[i].os)}</td>`).join("")
-      + `<td class="r mut" data-label="${esc(P.cs)} ms">${fmtMs(gm(r.f.map((f) => f.ch)))}</td><td data-label="Tail/p50" title="${esc(P.runs.map((run, i) => `${run.short}: ${tailTxt(tailOf(r.f[i], "os"))}`).join("; "))}">${tailsSpark(P, r)}</td></tr>`);
+      + P.runs.map((run, i) => `<td class="r" data-label="${esc(run.short)} ms">${fmtMs(r.f[i].os)}${nNote(P, r.f[i].os_n)}</td>`).join("")
+      + `<td class="r mut" data-label="${esc(P.cs)} ms, geo mean of the stacks">${fmtMs(gm(r.f.map((f) => f.ch)))}</td><td data-label="Tail/p50" title="${esc(P.runs.map((run, i) => `${run.short}: ${tailTxt(tailOf(r.f[i], "os"))}`).join("; "))}">${tailsSpark(P, r)}</td></tr>`);
   }
   return out.join("");
 }
@@ -567,7 +577,7 @@ function matrixParts(t, P) {
   let ci = 0;
   for (const [, cols] of groups) {
     cols.forEach(([k, i], j) => {
-      const lab = k === "pair" ? esc(P.pairs[i].slash) : i !== null ? `${key(P.runs[i])} ${esc(P.runs[i].short)}` : esc(P.cs);
+      const lab = k === "pair" ? esc(P.pairs[i].slash) : i !== null ? `${key(P.runs[i])} ${esc(P.runs[i].short)}` : `${esc(P.cs)}, geo mean of the stacks`;
       h2.push(`<th class="r nw srt${j === 0 ? " gs" : ""}" data-c="${ci}" title="Sort" tabindex="0">${lab}</th>`);
       ci++;
     });
@@ -581,7 +591,7 @@ function matrixParts(t, P) {
         const div = k === "ratio" || k === "pair";
         const cls = div ? heatCls(k === "ratio" && pos(v) ? v / 4 : v, "d") : heatCls(v, "t");
         const tl = k === "tail" ? tailOf(r.f[i], "os") : null;
-        tds.push(`<td class="r${cls}${j === 0 ? " gs" : ""}" data-v="${pos(v) ? v : ""}"${tl ? ` title="${esc(tailTxt(tl))}"` : ""}>${div ? (pos(v) ? v.toFixed(2) : DASH) : fmtMs(v)}${tl && pos(tl.v) ? `<span class="xs mut"> ${esc(tl.k.startsWith("max") ? "max" : tl.k)} n${esc(tl.n)}</span>` : ""}</td>`);
+        tds.push(`<td class="r${cls}${j === 0 ? " gs" : ""}" data-v="${pos(v) ? v : ""}"${tl ? ` title="${esc(tailTxt(tl))}"` : ""}>${div ? (pos(v) ? v.toFixed(2) : DASH) : fmtMs(v)}${k === "os" && i !== null ? nNote(P, r.f[i].os_n) : ""}${tl && pos(tl.v) ? `<span class="xs mut"> ${esc(tl.k.startsWith("max") ? "max" : tl.k)} n${esc(tl.n)}</span>` : ""}</td>`);
       });
     }
     const why = whyOf(P, r);
@@ -591,7 +601,7 @@ function matrixParts(t, P) {
     + P.runs.map((r) => `<td class="r b">${fmtMs(r.common.os_ms)}</td>`).join("") + `<td class="r">${fmtMs(gm(P.runs.map((r) => r.common.ch_ms)))}</td>`
     + `<td colspan="${P.runs.length}"></td><td colspan="${P.runs.length + 1}"></td>`
     + P.runs.map((r) => `<td class="r b">${f2(r.common.geomean)}</td>`).join("")
-    + P.pairs.map((p) => `<td class="r b" title="${esc(withCi(p.os, p.os_lo, p.os_hi, 3))}">${f2(p.os, 3)}${isNum(p.os_lo) ? `<span class="xs mut"> [${f2(p.os_lo)}${DASH}${f2(p.os_hi)}]</span>` : ""}</td>`).join("") + "<td></td></tr>";
+    + P.pairs.map((p) => `<td class="r b" title="${esc(withCi(p.os, p.os_lo, p.os_hi, 3))}">${f2(p.os, 3)}${isNum(p.os_lo) ? `<span class="xs mut"> [${f2(p.os_lo, 3)}${DASH}${f2(p.os_hi, 3)}]</span>` : ""}</td>`).join("") + "<td></td></tr>";
   const legend = '<div class="sm mlegend"><span>Time cells: darker grey = slower (log scale, 10 ms\u20135 s).</span>'
     + '<span>Ratio cells: <span class="swb">blue</span> = the first-named campaign is faster, <span class="swo">orange</span> = slower, '
     + `white = equal; full colour at 3${TIMES} (OS/${esc(P.cs)} cells are centred on 4${TIMES}).</span><span>Click a column to sort, a row for every number.</span></div>`;
@@ -606,30 +616,48 @@ function contextBlock(t, P) {
     const g = (r.ingest || [])[0] || {};
     const o = g.os || {}, c = g.ch || {};
     const tq = (s, k) => ["logs", "spans"].map((x) => ((s.targets || {})[x] || {})[k]);
-    const q = tq(o, "queryable_s"), st = tq(o, "settled_s");
+    const q = tq(o, "queryable_s"), st = tq(o, "settled_s"), nt = tq(o, "note");
+    const sv = (i) => (isNum(st[i]) ? (st[i] / 60).toFixed(0) + " min" : nt[i] ? String(nt[i]) : DASH);
     return `<tr><td class="nw">${key(r)} ${esc(r.short)}</td><td><svg width="166" height="10" aria-hidden="true"><rect width="${n1((r.load.os || 0) / mx * 160)}" height="8" y="1" fill="var(--f${r.colour})"/></svg></td>`
       + `<td class="r b">${fint(r.load.os)}</td><td class="r">${fint(r.load.ch)}</td><td class="r">${fmin(o.seconds)}</td><td class="r">${fmin(c.seconds)}</td>`
-      + `<td class="r">${fsec(q[0])} / ${fsec(q[1])}</td><td class="r">${isNum(st[0]) || isNum(st[1]) ? `${isNum(st[0]) ? (st[0] / 60).toFixed(0) : DASH} / ${isNum(st[1]) ? (st[1] / 60).toFixed(0) : DASH} min` : DASH}</td></tr>`;
+      + `<td class="r">${fsec(q[0])} / ${fsec(q[1])}</td><td class="r">${esc(sv(0))} / ${esc(sv(1))}</td></tr>`;
   }).join("");
   const fl = P.runs.flatMap((r) => (r.failures || []).map((f) => `<tr><td class="nw">${key(r)} ${esc(r.short)}</td><td class="b">${esc(f.qid)}</td><td>${esc(f.test)}</td><td class="r">${esc(f.failed)} / ${esc(f.total)}</td><td>${esc((f.http || []).join(",") || "timeout")}</td><td class="sm mut">${esc(String(f.reason || "").slice(0, 110))}</td></tr>`)).join("");
-  const nq = Math.max(0, ...P.runs.flatMap((r) => (r.val01 || []).map((v) => v.scored || 0)));
+  const vrows = P.runs.flatMap((r) => (r.val01 || []).map((v) => `<tr><td class="nw">${key(r)} ${esc(r.short)}${(r.val01 || []).length > 1 ? ` r${esc(v.round)}` : ""}</td><td class="r b">${isNum(v.checked) ? v.checked : DASH}</td>`
+    + ["match", "approx", "error"].map((x) => `<td class="r">${isNum(v[x]) ? v[x] : DASH}</td>`).join("")
+    + `<td class="r">${isNum(v.mismatch) ? v.mismatch : DASH}${(v.mismatch_ids || []).length ? ` <span class="sm mut">(${esc(v.mismatch_ids.join(", "))})</span>` : ""}</td><td class="r">${isNum(v.scored) ? v.scored : DASH}</td></tr>`)).join("");
   const cal = P.runs.map((r) => {
-    const c = (r.cal || [])[0] || {}, o = c.os || {}, h = c.ch || {}, v = (r.val01 || [])[0] || {};
+    const c = (r.cal || [])[0] || {}, o = c.os || {}, h = c.ch || {};
     return `<tr><td class="nw">${key(r)} ${esc(r.short)}</td><td class="r">${f2(o.ping)}</td><td class="r">${f2(h.ping)}</td><td class="r">${f2(o.frontend)}</td><td class="r">${f2(o.engine)}</td>`
-      + `<td class="r">${f2(h.frontend)}</td><td class="r">${f2(h.engine)}</td><td class="r">${f2(o.pull_unique, 1)}</td><td class="r">${f2(h.pull_unique, 1)}</td>`
-      + `<td class="r">${isNum(v.match) ? v.match : DASH}</td><td class="r">${isNum(v.approx) ? v.approx : DASH}</td><td class="r">${isNum(v.error) ? v.error : DASH}</td></tr>`;
+      + `<td class="r">${f2(h.frontend)}</td><td class="r">${f2(h.engine)}</td><td class="r">${f2(o.pull_unique, 1)}</td><td class="r">${f2(h.pull_unique, 1)}</td></tr>`;
   }).join("");
-  const idt = P.runs.flatMap((r) => (r.identity || []).map((d) => `<tr><td class="nw">${key(r)} ${esc(r.short)}${(r.identity || []).length > 1 ? ` r${esc(d.round)}` : ""}</td><td>${esc(d.os_version || "")}</td><td>${esc(d.data_nodes || "")}${d.nodes_read ? `<div class="xs mut">read from the domain at ${esc(d.nodes_read.read_at)}: ${esc(d.nodes_read.text)}</div>` : ""}</td><td>${esc(d.masters || "none")}</td><td>${esc(d.region || "")} ${esc(d.az_id || "")}</td><td class="sm">${esc(d.arn || "")}</td></tr>`)).join("");
+  const idt = P.runs.flatMap((r) => (r.identity || []).flatMap((d) => {
+    const who = `${key(r)} ${esc(r.short)}${(r.identity || []).length > 1 ? ` r${esc(d.round)}` : ""}`;
+    const items = [
+      ["OpenSearch version", d.os_version, d.version_source || "not recorded"],
+      ["Data nodes", d.data_nodes, d.topology_source],
+      ["Cluster managers", d.masters || "none", d.topology_source],
+      ["Storage", d.storage, d.storage_source],
+      ...(d.nodes_read ? [["Nodes the domain reported", d.nodes_read.text, `read from the domain at ${d.nodes_read.read_at} (GET _cat/nodes)`]] : []),
+      ["Region / AZ ID", `${d.region || "n/a"}; ${d.az_text || d.az_id || "n/a"}`, d.az_source],
+      ["Domain ARN", d.arn || "not known", d.arn_source || "not recorded"],
+      ["ClickHouse version", (d.ch_versions || []).join(", ") || "n/a", "read from every node (G-01)"],
+    ].filter(([, v]) => v !== null && v !== undefined);
+    return items.map(([k, v, s], j) => `<tr${j === 0 ? ' class="grp"' : ""}><td class="nw">${j === 0 ? who : ""}</td><td class="nw">${esc(k)}</td><td class="${k === "Domain ARN" ? "sm brk" : ""}">${esc(v)}</td><td class="sm mut">${esc(s || "")}</td></tr>`);
+  })).join("");
   const chv = [...new Set(P.runs.flatMap((r) => (r.identity || []).flatMap((d) => d.ch_versions || [])))];
   const hs = (x) => `<div class="hs">${x}</div>`;
   const hwCh = [...new Set(P.runs.map((r) => (r.stack_hw || {}).ch).filter(Boolean))];
   const hwCl = [...new Set(P.runs.map((r) => (r.stack_hw || {}).clients).filter(Boolean))];
   return '<div class="g2">'
     + `<div class="card"><h3>Load (TC-ING-01): ${fint(rows0.rows)} rows per system</h3>${hs(`<table class="sm"><tr><th></th><th>OS rows/s</th><th class="r">OS</th><th class="r">${esc(P.cs)}</th><th class="r">OS time</th><th class="r">${esc(P.cs)} time</th><th class="r">queryable logs / spans</th><th class="r">settled</th></tr>${lb}</table>`)}</div>`
-    + `<div class="card"><h3>Request path (TC-CAL-01/02, p50 ms) and answer check (TC-VAL-01)</h3>${hs(`<table class="sm"><tr><th></th><th class="r">ping OS</th><th class="r">ping ${esc(P.cs)}</th><th class="r">OS front</th><th class="r">OS engine</th><th class="r">${esc(P.cs)} front</th><th class="r">${esc(P.cs)} engine</th><th class="r">OS pull</th><th class="r">${esc(P.cs)} pull</th><th class="r">match</th><th class="r">approx</th><th class="r">error</th></tr>${cal}</table>`)}`
-    + `<p class="xs mut">ping: the lightest request (TC-CAL-01). front / engine: a trivial query answered at the front end and by the query engine; their gap is the engine\u2019s fixed entry cost. pull: fetching 100 rows by id (TC-CAL-02). Answers: of ${nq || "the"} queries, how many matched ${esc(P.csName)} exactly, within tolerance, or errored.</p></div>`
+    + `<div class="card"><h3>Request path (TC-CAL-01/02, p50 ms)</h3>${hs(`<table class="sm"><tr><th></th><th class="r">ping OS</th><th class="r">ping ${esc(P.cs)}</th><th class="r">OS front</th><th class="r">OS engine</th><th class="r">${esc(P.cs)} front</th><th class="r">${esc(P.cs)} engine</th><th class="r">OS pull</th><th class="r">${esc(P.cs)} pull</th></tr>${cal}</table>`)}`
+    + `<p class="xs mut">ping: the lightest request (TC-CAL-01). front / engine: a trivial query answered at the front end and by the query engine; their gap is the engine\u2019s fixed entry cost. pull: fetching 100 rows by id (TC-CAL-02).</p></div>`
+    + `<div class="card vcard"><h3>Answer check (TC-VAL-01)</h3>${hs(`<table class="sm"><tr><th></th><th class="r">checked</th><th class="r">match</th><th class="r">approx</th><th class="r">error</th><th class="r">mismatch</th><th class="r">scored</th></tr>${vrows}</table>`)}`
+    + `<p class="xs mut">Each checked query is run on both systems with each of its literal sets and the answers compared; one outcome per query, and the four outcomes add up to the queries checked. match: every set answered exactly the same. approx: every set the same or within the query\u2019s tolerance, at least one only within it. error: at least one set returned an error on a system, and no set answered differently. mismatch: at least one set answered differently (with or without errors). scored: the queries the answer gate kept (match or approx, within the result limits).</p></div>`
     + `<div class="card"><h3>Failed executions in timed units (left out of the score)</h3>${fl ? hs(`<table class="sm"><tr><th></th><th>Query</th><th>Test</th><th class="r">Failed</th><th>HTTP</th><th>First error</th></tr>${fl}</table>`) : '<p class="sm mut">No failed executions.</p>'}</div>`
-    + `<div class="card"><h3>What was measured</h3>${hs(`<table class="sm"><tr><th></th><th>Version</th><th>Data nodes</th><th>Managers</th><th>Region / AZ</th><th>Domain ARN</th></tr>${idt}</table>`)}`
+    + `<div class="card span2 setup"><h3>Setup and where each value comes from</h3>${hs(`<table class="sm"><tr><th></th><th>Item</th><th>Value</th><th>Where it comes from</th></tr>${idt}</table>`)}`
+    + `<p class="xs mut">An external domain belongs to its owner: its topology and storage are as the owner declared them, not verified by the benchmark; its version is what the domain answered; the AZ shown is our stack\u2019s, not the domain\u2019s.</p>`
     + `<p class="xs mut">${esc(P.csName)}: ClickHouse ${esc(chv.join(", ") || "n/a")}${hwCh.length ? `, ${esc(hwCh.join(" / "))} per stack` : ""} on each campaign\u2019s own stack.${hwCl.length ? ` Clients: ${esc(hwCl.join(" / "))}.` : ""} ${esc(P.csName)} medians differ by at most ${isNum(t.ch_spread_max) ? ((t.ch_spread_max - 1) * 100).toFixed(0) : DASH}% between the stacks (geometric mean ${isNum(t.ch_spread_geomean) ? ((t.ch_spread_geomean - 1) * 100).toFixed(1) : DASH}%).</p></div>`
     + "</div>";
 }
@@ -643,12 +671,13 @@ function methodBlock(t, P) {
   if (uniq((r) => r.flavour.dedicated_managers)) diffs.push("dedicated cluster managers");
   if (uniq((r) => r.flavour.external)) diffs.push("our domain or external");
   if (uniq((r) => r.flavour.region)) diffs.push("region");
-  if (uniq((r) => r.flavour.az_ids.join("/"))) diffs.push("AZ");
+  if (uniq((r) => r.flavour.az_ids.join("/"))) diffs.push("the AZ of our stacks");
   const lim = [`${rounds.length === 1 ? (rounds[0] === 1 ? "One round per campaign" : `${rounds[0]} rounds per campaign`) : "Rounds per campaign: " + P.runs.map((r) => `${r.short} ${r.rounds}`).join(", ")}.`];
   if (diffs.length > 1) lim.push(`The campaigns differ in ${diffs.slice(0, -1).join(", ")} and ${diffs[diffs.length - 1]}, so a gap between two of them cannot be put down to one of these alone.`);
   else if (diffs.length === 1) lim.push(`The campaigns differ in ${diffs[0]}.`);
   return `<details class="meth"><summary>How the numbers are made, and what they cannot tell</summary><div class="note sm">`
-    + `<p><b>Hot median:</b> the median of ${nexec ? `the ${nexec} timed executions` : "the timed executions"} of each query after warm-up (TC-SER-01), different literals per execution. `
+    + `<p><b>Hot median:</b> the median of ${P.maxIter ? `up to ${P.maxIter} timed executions${P.maxS ? ` within the ${P.maxS} s budget per query and system` : ""}${P.minIter < 1e9 ? ` (at least ${P.minIter})` : ""}` : nexec ? `up to ${nexec} timed executions` : "the timed executions"} of each query after warm-up (TC-SER-01), different literals per execution; a median from fewer executions shows its n beside it. `
+    + `<b>${esc(P.cs)} ms:</b> the geometric mean of the stacks\u2019 ${esc(P.csName)} medians (each campaign runs its own); a query OpenSearch never answered keeps its ${esc(P.csName)} medians and stays out of every score. `
     + `<b>OS/${esc(P.cs)}:</b> the geometric mean, over the queries every campaign scored (${t.common.n}), of OpenSearch\u2019s hot median divided by ${esc(P.csName)}\u2019s on the same stack. `
     + `<b>95% CI:</b> from the spread of bootstrap ratios within the round; it does not cover stack-to-stack variation. Campaign vs campaign has an interval of the same kind (D-199), and the title states a difference only when it excludes 1. <b>Campaign vs campaign:</b> the geometric mean of one campaign\u2019s OpenSearch medians over the other\u2019s; normalised = the same after dividing each by its own ${esc(P.csName)}.</p>`
     + `<p><b>Limits:</b> ${esc(lim.join(" "))}</p><p class="mut">${esc(t.method || "")}</p></div></details>`;
@@ -696,7 +725,7 @@ function tierView(t, ti) {
   const heads = P.pairs.map((p) => `<th class="r">${esc(p.slash)}</th>`).join("") + P.runs.map((r) => `<th class="r">${esc(r.short)} ms</th>`).join("");
   const compact = `<div class="vcmp"><p class="sub sm">Ladder: each campaign\u2019s hot p50 divided by its own ${esc(P.csName)} p50 (black line = ${esc(P.csName)}, log ${+LR[0].toFixed(2)}\u2013${LR[1]}${TIMES}); the short tick of the same colour is its tail (p99 at n\u2265100, p90 at n\u226510, else the largest execution); hollow = left out of that campaign\u2019s score. Ratio columns: blue bar left = faster, orange bar right = slower, bold over 10%. Tail: tail/p50 per campaign (hover for the values and n).</p>`
     + `<div class="mob lax"><div class="xs mut">Ladder scale: OpenSearch time / ${esc(P.csName)} time</div>${ladderAxis(LR)}</div>`
-    + `<table class="ctab"><thead><tr><th>Query</th><th>What it asks</th><th>Ladder (OS/${esc(P.cs)}, log)</th>${heads}<th class="r">${esc(P.cs)} ms</th><th>Tail</th></tr></thead><tbody>${ladderRows(P, LR)}</tbody></table></div>`;
+    + `<table class="ctab"><thead><tr><th>Query</th><th>What it asks</th><th>Ladder (OS/${esc(P.cs)}, log)</th>${heads}<th class="r" title="the geometric mean of the stacks\u2019 ${esc(P.csName)} medians">${esc(P.cs)} ms, geo mean of the stacks</th><th>Tail</th></tr></thead><tbody>${ladderRows(P, LR)}</tbody></table></div>`;
   const allnum = `<div class="vall">${m.legend}<div class="hs mwrap"><table class="sm mtx"><thead>${m.hdr1}<tr>${m.h2}</tr></thead><tbody>${m.sm}${m.trs}</tbody></table></div></div>`;
   const warn = (t.warnings || []).map((w) => `<div class="warn">${esc(w)}</div>`).join("");
   return `<section class="cmpd-tier" data-tier="${ti}"><div class="tag">Tier ${esc(t.tier)} \u00b7 ${P.runs.length} campaign${one ? "" : "s"} \u00b7 reference ${esc(P.runs[0].label)} (${esc(P.runs[0].name)})</div>`
