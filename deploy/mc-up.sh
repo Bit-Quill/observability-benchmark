@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Deploy (or update) Mission Control for one campaign, in the fixed gate order:
 #   1. create/update the stack (the bucket starts empty), redeploy the API stage so the resource policy applies;
-#   2. verify the denials (mission-control/verify.sh deny); on any failure stop here, nothing is uploaded;
+#   2. wait with anonymous requests until the new allowlist is served, then verify the denials once
+#      (mission-control/verify.sh outside, then deny, D-198); on any failure stop here, nothing is uploaded;
 #   3. upload the built app and install/start the publisher on the controller;
 #   4. verify the correct credentials give 200 (mission-control/verify.sh allow).
 # The same checks run on every deploy. The deny check probes from this host and the allowed checks run from the
@@ -76,16 +77,44 @@ URL=$(out Url); API=$(out ApiId); BUCKET=$(out Bucket); SID=$(out SecretId); PWC
 "${AWS[@]}" apigateway create-deployment --rest-api-id "$API" --stage-name mc \
   --description "mc-up $(date -u +%Y-%m-%dT%H:%M:%SZ): apply the current resource policy" > /dev/null
 [ -n "$STATE" ] && mkdir -p "$STATE" && printf 'URL=%s\nSTACK=%s\nBUCKET=%s\nSECRET_ID=%s\n' "$URL" "$STACK" "$BUCKET" "$SID" > "$STATE/mc.env"
-sleep 30   # resource policy and authorizer propagation
 
 echo "[2/4] gate checks before any upload"
 V=(mission-control/verify.sh --url "$URL" --secret-id "$SID" --ssh-key "$KEY" --ssh-host "$HOST" --known-hosts "$KH" --region "$REGION" --user "$USER_")
-ok=0
-for i in 1 2 3; do
-  if "${V[0]}" deny "${V[@]:1}" ${PROFILE:+--profile "$PROFILE"}; then ok=1; break; fi
-  echo "gate checks failed (attempt $i); retrying in 30 s in case of propagation"; sleep 30
-done
-[ $ok = 1 ] || { echo "MC-UP=fail: the gate did not deny as required; nothing was uploaded" >&2; exit 1; }
+# The deny proof runs once (D-198). The new resource policy is served some time after the stage deployment (30 s was
+# not always enough), and until then the old one is: on an attach the old list still holds this host's address, so
+# a request with credentials from here could get 200. So first this host sends anonymous requests only (an address
+# of the old list gets the authorizer's 401 and no content) until MC_GATE_SETTLE_PASSES of them in a row (default 3,
+# one every MC_GATE_POLL_S = 10 s, at most MC_GATE_POLL_N = 18) get the resource policy's 403; then the proof sends
+# its requests, credentials included. A proof that fails after that is a refusal for the operator to look at.
+GATE_S=${MC_GATE_POLL_S:-10}; GATE_N=${MC_GATE_POLL_N:-18}; GATE_K=${MC_GATE_SETTLE_PASSES:-3}
+settle() {   # $@: verify.sh arguments after the phase. 0: served; 3: an anonymous request got content; 1: not served
+  local i n=0 rc log; log=$(mktemp)
+  for i in $(seq 1 "$GATE_N"); do
+    sleep "$GATE_S"
+    rc=0; mission-control/verify.sh outside "$@" > "$log" 2>&1 || rc=$?
+    if [ "$rc" = 0 ]; then
+      n=$((n + 1))
+      if [ "$n" -ge "$GATE_K" ]; then
+        echo "the new allowlist is served: $n anonymous probes in a row got its 403"; rm -f "$log"; return 0
+      fi
+    elif [ "$rc" = 3 ]; then
+      cat "$log"; rm -f "$log"; return 3
+    else
+      n=0
+      echo "the new allowlist is not served yet: anonymous probe $i of $GATE_N got HTTP $(sed -n 's/.*(want 403, got \([0-9]*\).*/\1/p' "$log")"
+    fi
+  done
+  cat "$log"; rm -f "$log"; return 1
+}
+rc=0; settle "${V[@]:1}" || rc=$?
+case $rc in
+  0) ;;
+  3) echo "MC-UP=refused: an anonymous request from this host got content, the gate is open; nothing was uploaded" >&2; exit 1;;
+  *) echo "MC-UP=refused: this host was still not denied after $GATE_N anonymous probes; nothing was uploaded" >&2; exit 1;;
+esac
+"${V[0]}" deny "${V[@]:1}" ${PROFILE:+--profile "$PROFILE"} || {
+  echo "MC-UP=refused: the gate's first denial proof failed after the new allowlist was served; nothing was uploaded." \
+    "It is not retried: look at the checks above before running the command again" >&2; exit 1; }
 
 echo "[3/4] upload the app and start the publisher"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
@@ -109,7 +138,7 @@ python3 tools/workloads_appendix.py --json "$T/explain-static.json" > /dev/null
 # ssh joins its arguments into one command line, so an empty argument would vanish and shift the ones after it:
 # empty optional values travel as "-"
 "${SSH[@]}" bash -s -- "$BUCKET" "$BR" "$PYR" "$URL" "$SID" "$REGION" "${INSTANCE:--}" "${DEP:--}" < infra/mission-control/publisher-install.sh
-sleep 75   # first publisher cycle
+sleep "${MC_UP_PUBLISH_WAIT_S:-75}"   # first publisher cycle
 
 echo "[4/4] correct credentials from the allowlisted host"
 "${V[0]}" allow "${V[@]:1}" || { echo "MC-UP=fail: correct credentials did not get 200" >&2; exit 1; }
