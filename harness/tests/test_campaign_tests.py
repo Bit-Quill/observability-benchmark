@@ -78,7 +78,7 @@ def test_every_test_per_round_merged_with_panels_reports_and_not_run(tmp_path):
     assert d["per_test"]["TC-ING-01"]["os"]["mean_rows_per_s"] == 250.0
     assert d["per_test"]["TC-STO-01"]["os/t"]["rounds"]["1"]["gb"] == 120.0        # GB, never a 12-digit number
     html = "".join(h for _, _, h in ct["head"] + ct["tail"]) + ct["panels"]
-    assert "15.0 (n=20, ~max)" in html                                                 # p99 of 20 samples labelled
+    assert " / p90 " in html and "(n=20)" in html                                    # D-201: 20 samples, a p90
     assert 'id="t-TC-SER-01"' in html and "Runs each query alone" in html and "hot runs" in html
     assert '<a href="#t-TC-ING-01">TC-ING-01</a>' in html
     assert "compute.internal" not in html and "ip-10-0-0-1" not in json.dumps(d)

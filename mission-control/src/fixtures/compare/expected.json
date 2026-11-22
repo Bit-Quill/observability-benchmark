@@ -6,7 +6,7 @@
   "old-m-os37",
   "flv-m-os39"
  ],
- "method": "Common set: the queries every compared campaign of the tier scored. OS/CH: the geometric mean over the set of each query's OpenSearch hot median over ClickHouse's (a campaign with several rounds: the geometric mean over its rounds). 95% CI: normal approximation from each round's spread of the log bootstrap ratios (per_stack_log_sd); it covers the sampling within each round only, not the stack-to-stack spread, which the per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same on both, measures.",
+ "method": "Common set: the queries every compared campaign of the tier scored. OS/CH: the geometric mean over the set of each query's OpenSearch hot median over ClickHouse's (a campaign with several rounds: the geometric mean over its rounds). 95% CI: normal approximation from each round's spread of the log bootstrap ratios (per_stack_log_sd); it covers the sampling within each round only, not the stack-to-stack spread, which the per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A difference is stated only when its interval excludes 1. Tails (D-201): the p99 from 100 timed executions, the p90 from 10, else the largest of the n. Cost (D-200): list-price estimates; an external OpenSearch domain is not ours and is shown apart.",
  "tiers": [
   {
    "categories": [
@@ -36,19 +36,31 @@
        "ch": 0.9599999999999999,
        "n": 2,
        "normalised": 0.5035085880446164,
-       "os": 0.4833682445228317
+       "normalised_hi": 0.5232133437747537,
+       "normalised_lo": 0.48454593379756267,
+       "os": 0.4833682445228317,
+       "os_hi": null,
+       "os_lo": null
       },
       {
        "ch": 1.0200000000000002,
        "n": 2,
        "normalised": 0.42650139222602795,
-       "os": 0.4350314200705487
+       "normalised_hi": 0.44319247943273254,
+       "normalised_lo": 0.4104389086285236,
+       "os": 0.4350314200705487,
+       "os_hi": 0.4433939624893341,
+       "os_lo": 0.4268265976967395
       },
       {
        "ch": 1.0625000000000002,
        "n": 2,
        "normalised": 0.8470588235294116,
-       "os": 0.9000000000000002
+       "normalised_hi": 0.8845394915846367,
+       "normalised_lo": 0.8111663270496006,
+       "os": 0.9000000000000002,
+       "os_hi": null,
+       "os_lo": null
       }
      ],
      "vs_ref": [
@@ -56,13 +68,21 @@
        "ch": 0.9599999999999999,
        "n": 2,
        "normalised": 0.5035085880446164,
-       "os": 0.4833682445228317
+       "normalised_hi": 0.5232133437747537,
+       "normalised_lo": 0.48454593379756267,
+       "os": 0.4833682445228317,
+       "os_hi": null,
+       "os_lo": null
       },
       {
        "ch": 1.0200000000000002,
        "n": 2,
        "normalised": 0.42650139222602795,
-       "os": 0.4350314200705487
+       "normalised_hi": 0.44319247943273254,
+       "normalised_lo": 0.4104389086285236,
+       "os": 0.4350314200705487,
+       "os_hi": 0.4433939624893341,
+       "os_lo": 0.4268265976967395
       }
      ]
     },
@@ -92,19 +112,31 @@
        "ch": 0.9459161070377216,
        "n": 1,
        "normalised": 0.5110054062157497,
-       "os": 0.4833682445228318
+       "normalised_hi": 0.5472171912387628,
+       "normalised_lo": 0.47718991538003097,
+       "os": 0.4833682445228318,
+       "os_hi": null,
+       "os_lo": null
       },
       {
        "ch": 1.0050358637275794,
        "n": 1,
        "normalised": 0.43285163820628225,
-       "os": 0.43503142007054835
+       "normalised_hi": 0.4635251502257757,
+       "normalised_lo": 0.4042079283219087,
+       "os": 0.43503142007054835,
+       "os_hi": 0.45225036790681067,
+       "os_lo": 0.4184680652102745
       },
       {
        "ch": 1.0625000000000002,
        "n": 1,
        "normalised": 0.847058823529412,
-       "os": 0.8999999999999995
+       "normalised_hi": 0.9154179671458084,
+       "normalised_lo": 0.7838044218819077,
+       "os": 0.8999999999999995,
+       "os_hi": null,
+       "os_lo": null
       }
      ],
      "vs_ref": [
@@ -112,13 +144,21 @@
        "ch": 0.9459161070377216,
        "n": 1,
        "normalised": 0.5110054062157497,
-       "os": 0.4833682445228318
+       "normalised_hi": 0.5472171912387628,
+       "normalised_lo": 0.47718991538003097,
+       "os": 0.4833682445228318,
+       "os_hi": null,
+       "os_lo": null
       },
       {
        "ch": 1.0050358637275794,
        "n": 1,
        "normalised": 0.43285163820628225,
-       "os": 0.43503142007054835
+       "normalised_hi": 0.4635251502257757,
+       "normalised_lo": 0.4042079283219087,
+       "os": 0.43503142007054835,
+       "os_hi": 0.45225036790681067,
+       "os_lo": 0.4184680652102745
       }
      ]
     },
@@ -148,19 +188,31 @@
        "ch": 0.945916107037721,
        "n": 1,
        "normalised": 0.51100540621575,
-       "os": 0.48336824452283167
+       "normalised_hi": 0.5578208770515041,
+       "normalised_lo": 0.46811895345683446,
+       "os": 0.48336824452283167,
+       "os_hi": null,
+       "os_lo": null
       },
       {
        "ch": 1.0050358637275787,
        "n": 1,
        "normalised": 0.4328516382062825,
-       "os": 0.4350314200705483
+       "normalised_hi": 0.47250709585539186,
+       "normalised_lo": 0.39652428998696576,
+       "os": 0.4350314200705483,
+       "os_hi": 0.4566127769860915,
+       "os_lo": 0.4144700849103977
       },
       {
        "ch": 1.0625000000000002,
        "n": 1,
        "normalised": 0.8470588235294121,
-       "os": 0.8999999999999996
+       "normalised_hi": 0.9359435986982969,
+       "normalised_lo": 0.7666152656174336,
+       "os": 0.8999999999999996,
+       "os_hi": null,
+       "os_lo": null
       }
      ],
      "vs_ref": [
@@ -168,13 +220,21 @@
        "ch": 0.945916107037721,
        "n": 1,
        "normalised": 0.51100540621575,
-       "os": 0.48336824452283167
+       "normalised_hi": 0.5578208770515041,
+       "normalised_lo": 0.46811895345683446,
+       "os": 0.48336824452283167,
+       "os_hi": null,
+       "os_lo": null
       },
       {
        "ch": 1.0050358637275787,
        "n": 1,
        "normalised": 0.4328516382062825,
-       "os": 0.4350314200705483
+       "normalised_hi": 0.47250709585539186,
+       "normalised_lo": 0.39652428998696576,
+       "os": 0.4350314200705483,
+       "os_hi": 0.4566127769860915,
+       "os_lo": 0.4144700849103977
       }
      ]
     },
@@ -204,19 +264,31 @@
        "ch": 0.9459161070377216,
        "n": 2,
        "normalised": 0.5110054062157497,
-       "os": 0.4833682445228317
+       "normalised_hi": 0.533020166681792,
+       "normalised_lo": 0.48989989779807624,
+       "os": 0.4833682445228317,
+       "os_hi": null,
+       "os_lo": null
       },
       {
        "ch": 1.0050358637275787,
        "n": 2,
        "normalised": 0.43285163820628225,
-       "os": 0.43503142007054857
+       "normalised_hi": 0.45149943530692976,
+       "normalised_lo": 0.4149740310760176,
+       "os": 0.43503142007054857,
+       "os_hi": 0.4451220796010063,
+       "os_lo": 0.42516950994261626
       },
       {
        "ch": 1.0624999999999996,
        "n": 2,
        "normalised": 0.847058823529412,
-       "os": 0.9
+       "normalised_hi": 0.8884320109001569,
+       "normalised_lo": 0.8076123346704424,
+       "os": 0.9,
+       "os_hi": null,
+       "os_lo": null
       }
      ],
      "vs_ref": [
@@ -224,13 +296,21 @@
        "ch": 0.9459161070377216,
        "n": 2,
        "normalised": 0.5110054062157497,
-       "os": 0.4833682445228317
+       "normalised_hi": 0.533020166681792,
+       "normalised_lo": 0.48989989779807624,
+       "os": 0.4833682445228317,
+       "os_hi": null,
+       "os_lo": null
       },
       {
        "ch": 1.0050358637275787,
        "n": 2,
        "normalised": 0.43285163820628225,
-       "os": 0.43503142007054857
+       "normalised_hi": 0.45149943530692976,
+       "normalised_lo": 0.4149740310760176,
+       "os": 0.43503142007054857,
+       "os_hi": 0.4451220796010063,
+       "os_lo": 0.42516950994261626
       }
      ]
     },
@@ -260,19 +340,31 @@
        "ch": 0.945916107037721,
        "n": 1,
        "normalised": 0.51100540621575,
-       "os": 0.48336824452283167
+       "normalised_hi": 0.5578208770515041,
+       "normalised_lo": 0.46811895345683446,
+       "os": 0.48336824452283167,
+       "os_hi": null,
+       "os_lo": null
       },
       {
        "ch": 1.0050358637275787,
        "n": 1,
        "normalised": 0.4328516382062825,
-       "os": 0.4350314200705483
+       "normalised_hi": 0.47250709585539186,
+       "normalised_lo": 0.39652428998696576,
+       "os": 0.4350314200705483,
+       "os_hi": 0.4566127769860915,
+       "os_lo": 0.4144700849103977
       },
       {
        "ch": 1.0625000000000002,
        "n": 1,
        "normalised": 0.8470588235294121,
-       "os": 0.8999999999999996
+       "normalised_hi": 0.9359435986982969,
+       "normalised_lo": 0.7666152656174336,
+       "os": 0.8999999999999996,
+       "os_hi": null,
+       "os_lo": null
       }
      ],
      "vs_ref": [
@@ -280,13 +372,21 @@
        "ch": 0.945916107037721,
        "n": 1,
        "normalised": 0.51100540621575,
-       "os": 0.48336824452283167
+       "normalised_hi": 0.5578208770515041,
+       "normalised_lo": 0.46811895345683446,
+       "os": 0.48336824452283167,
+       "os_hi": null,
+       "os_lo": null
       },
       {
        "ch": 1.0050358637275787,
        "n": 1,
        "normalised": 0.4328516382062825,
-       "os": 0.4350314200705483
+       "normalised_hi": 0.47250709585539186,
+       "normalised_lo": 0.39652428998696576,
+       "os": 0.4350314200705483,
+       "os_hi": 0.4566127769860915,
+       "os_lo": 0.4144700849103977
       }
      ]
     },
@@ -316,19 +416,31 @@
        "ch": 0.9599999999999999,
        "n": 2,
        "normalised": 0.5035085880446165,
-       "os": 0.48336824452283217
+       "normalised_hi": 0.5308062921256764,
+       "normalised_lo": 0.4776147193346728,
+       "os": 0.48336824452283217,
+       "os_hi": null,
+       "os_lo": null
       },
       {
        "ch": 1.02,
        "n": 2,
        "normalised": 0.4265013922260281,
-       "os": 0.43503142007054874
+       "normalised_hi": 0.4496241533299848,
+       "normalised_lo": 0.40456776225995816,
+       "os": 0.43503142007054874,
+       "os_hi": 0.4475077041389651,
+       "os_lo": 0.42290296836952207
       },
       {
        "ch": 1.0625000000000002,
        "n": 2,
        "normalised": 0.8470588235294116,
-       "os": 0.8999999999999996
+       "normalised_hi": 0.8994050679443338,
+       "normalised_lo": 0.7977591811428831,
+       "os": 0.8999999999999996,
+       "os_hi": null,
+       "os_lo": null
       }
      ],
      "vs_ref": [
@@ -336,13 +448,21 @@
        "ch": 0.9599999999999999,
        "n": 2,
        "normalised": 0.5035085880446165,
-       "os": 0.48336824452283217
+       "normalised_hi": 0.5308062921256764,
+       "normalised_lo": 0.4776147193346728,
+       "os": 0.48336824452283217,
+       "os_hi": null,
+       "os_lo": null
       },
       {
        "ch": 1.02,
        "n": 2,
        "normalised": 0.4265013922260281,
-       "os": 0.43503142007054874
+       "normalised_hi": 0.4496241533299848,
+       "normalised_lo": 0.40456776225995816,
+       "os": 0.43503142007054874,
+       "os_hi": 0.4475077041389651,
+       "os_lo": 0.42290296836952207
       }
      ]
     }
@@ -365,7 +485,11 @@
      "ch": 0.9529320346993339,
      "n": 4,
      "normalised": 0.5072431473828483,
+     "normalised_hi": 0.5246747450306509,
+     "normalised_lo": 0.49039069062077123,
      "os": 0.4833682445228317,
+     "os_hi": null,
+     "os_lo": null,
      "x": 1,
      "y": 0
     },
@@ -373,7 +497,11 @@
      "ch": 1.0124902868680423,
      "n": 4,
      "normalised": 0.4296647836654714,
+     "normalised_hi": 0.44443037226125715,
+     "normalised_lo": 0.4153897614670061,
      "os": 0.4350314200705487,
+     "os_hi": 0.44302252540035103,
+     "os_lo": 0.4271844558638964,
      "x": 2,
      "y": 0
     },
@@ -381,7 +509,11 @@
      "ch": 1.0625000000000002,
      "n": 4,
      "normalised": 0.8470588235294115,
+     "normalised_hi": 0.880136743157457,
+     "normalised_lo": 0.8152240615986509,
      "os": 0.9000000000000002,
+     "os_hi": null,
+     "os_lo": null,
      "x": 2,
      "y": 1
     }
@@ -440,6 +572,7 @@
         ]
        ],
        "ch_first": 6.698268432960865,
+       "ch_max": 9.742935902488535,
        "ch_n": 40,
        "ch_p90": 7.307201926866399,
        "ch_p99": 9.134002408582997,
@@ -492,6 +625,7 @@
         ]
        ],
        "os_first": 115.85370084723226,
+       "os_max": 132.40422953969406,
        "os_n": 40,
        "os_p90": 99.30317215477055,
        "os_p99": 124.12896519346319,
@@ -501,6 +635,7 @@
        "ch_errors": 0,
        "ch_exec": null,
        "ch_first": 6.336000000000001,
+       "ch_max": 9.216,
        "ch_n": 20,
        "ch_p90": 6.911999999999999,
        "ch_p99": 8.64,
@@ -508,6 +643,7 @@
        "os_errors": 0,
        "os_exec": null,
        "os_first": 56.0,
+       "os_max": 63.99999999999998,
        "os_n": 20,
        "os_p90": 48.00000000000001,
        "os_p99": 59.999999999999986,
@@ -540,6 +676,7 @@
         ]
        ],
        "ch_first": 6.732000000000001,
+       "ch_max": 9.792000000000002,
        "ch_n": 20,
        "ch_p90": 7.344,
        "ch_p99": 9.179999999999998,
@@ -570,6 +707,7 @@
         ]
        ],
        "os_first": 50.4,
+       "os_max": 57.6,
        "os_n": 20,
        "os_p90": 43.20000000000001,
        "os_p99": 54.00000000000001,
@@ -668,6 +806,7 @@
         ]
        ],
        "ch_first": 9.489213613361224,
+       "ch_max": 13.802492528525418,
        "ch_n": 40,
        "ch_p90": 10.351869396394065,
        "ch_p99": 12.939836745492581,
@@ -720,6 +859,7 @@
         ]
        ],
        "os_first": 191.15860639793328,
+       "os_max": 218.46697874049522,
        "os_n": 40,
        "os_p90": 163.85023405537143,
        "os_p99": 204.81279256921428,
@@ -729,6 +869,7 @@
        "ch_errors": 0,
        "ch_exec": null,
        "ch_first": 9.245280000000001,
+       "ch_max": 13.4477,
        "ch_n": 20,
        "ch_p90": 10.085800000000003,
        "ch_p99": 12.607200000000002,
@@ -736,6 +877,7 @@
        "os_errors": 0,
        "os_exec": null,
        "os_first": 92.39999999999995,
+       "os_max": 105.59999999999998,
        "os_n": 20,
        "os_p90": 79.19999999999999,
        "os_p99": 98.99999999999999,
@@ -768,6 +910,7 @@
         ]
        ],
        "ch_first": 9.823110000000002,
+       "ch_max": 14.288200000000002,
        "ch_n": 20,
        "ch_p90": 10.716099999999999,
        "ch_p99": 13.395099999999998,
@@ -798,6 +941,7 @@
         ]
        ],
        "os_first": 83.16,
+       "os_max": 95.04000000000002,
        "os_n": 20,
        "os_p90": 71.28000000000003,
        "os_p99": 89.10000000000002,
@@ -896,6 +1040,7 @@
         ]
        ],
        "ch_first": 12.280158793761586,
+       "ch_max": 17.862049154562307,
        "ch_n": 40,
        "ch_p90": 13.396536865921732,
        "ch_p99": 16.745671082402165,
@@ -948,6 +1093,7 @@
         ]
        ],
        "os_first": 266.4635119486344,
+       "os_max": 304.52972794129624,
        "os_n": 40,
        "os_p90": 228.39729595597223,
        "os_p99": 285.4966199449653,
@@ -957,6 +1103,7 @@
        "ch_errors": 0,
        "ch_exec": null,
        "ch_first": 11.616000000000001,
+       "ch_max": 16.896,
        "ch_n": 20,
        "ch_p90": 12.671999999999997,
        "ch_p99": 15.839999999999996,
@@ -964,6 +1111,7 @@
        "os_errors": 1,
        "os_exec": null,
        "os_first": 128.8,
+       "os_max": 147.20000000000005,
        "os_n": 20,
        "os_p90": 110.40000000000005,
        "os_p99": 138.00000000000006,
@@ -996,6 +1144,7 @@
         ]
        ],
        "ch_first": 12.342000000000004,
+       "ch_max": 17.952000000000005,
        "ch_n": 20,
        "ch_p90": 13.464,
        "ch_p99": 16.83,
@@ -1026,6 +1175,7 @@
         ]
        ],
        "os_first": 115.91999999999994,
+       "os_max": 132.47999999999996,
        "os_n": 20,
        "os_p90": 99.36,
        "os_p99": 124.19999999999999,
@@ -1124,6 +1274,7 @@
         ]
        ],
        "ch_first": 15.071103974161943,
+       "ch_max": 21.921605780599194,
        "ch_n": 40,
        "ch_p90": 16.441204335449395,
        "ch_p99": 20.551505419311745,
@@ -1176,6 +1327,7 @@
         ]
        ],
        "os_first": 341.7684174993355,
+       "os_max": 390.59247714209744,
        "os_n": 40,
        "os_p90": 292.9443578565731,
        "os_p99": 366.1804473207164,
@@ -1185,6 +1337,7 @@
        "ch_errors": 0,
        "ch_exec": null,
        "ch_first": 14.68368,
+       "ch_max": 21.3581,
        "ch_n": 20,
        "ch_p90": 16.0186,
        "ch_p99": 20.023200000000003,
@@ -1192,6 +1345,7 @@
        "os_errors": 0,
        "os_exec": null,
        "os_first": 165.20000000000005,
+       "os_max": 188.8000000000001,
        "os_n": 20,
        "os_p90": 141.59999999999997,
        "os_p99": 176.99999999999994,
@@ -1224,6 +1378,7 @@
         ]
        ],
        "ch_first": 15.601410000000003,
+       "ch_max": 22.693000000000005,
        "ch_n": 20,
        "ch_p90": 17.0197,
        "ch_p99": 21.274699999999996,
@@ -1254,6 +1409,7 @@
         ]
        ],
        "os_first": 148.67999999999998,
+       "os_max": 169.92,
        "os_n": 20,
        "os_p90": 127.44000000000001,
        "os_p99": 159.3,
@@ -1352,6 +1508,7 @@
         ]
        ],
        "ch_first": 17.86204915456231,
+       "ch_max": 25.98116240663609,
        "ch_n": 40,
        "ch_p90": 19.485871804977062,
        "ch_p99": 24.357339756221325,
@@ -1404,6 +1561,7 @@
         ]
        ],
        "os_first": 417.07332305003644,
+       "os_max": 476.65522634289886,
        "os_n": 40,
        "os_p90": 357.4914197571742,
        "os_p99": 446.86427469646776,
@@ -1413,6 +1571,7 @@
        "ch_errors": 0,
        "ch_exec": null,
        "ch_first": 16.895999999999997,
+       "ch_max": 24.575999999999997,
        "ch_n": 20,
        "ch_p90": 18.432000000000002,
        "ch_p99": 23.04,
@@ -1420,6 +1579,7 @@
        "os_errors": 0,
        "os_exec": null,
        "os_first": 201.6,
+       "os_max": 230.40000000000006,
        "os_n": 20,
        "os_p90": 172.80000000000007,
        "os_p99": 216.00000000000006,
@@ -1452,6 +1612,7 @@
         ]
        ],
        "ch_first": 17.952,
+       "ch_max": 26.112000000000002,
        "ch_n": 20,
        "ch_p90": 19.583999999999996,
        "ch_p99": 24.480000000000004,
@@ -1482,6 +1643,7 @@
         ]
        ],
        "os_first": 181.4399999999999,
+       "os_max": 207.35999999999996,
        "os_n": 20,
        "os_p90": 155.51999999999998,
        "os_p99": 194.39999999999998,
@@ -1580,6 +1742,7 @@
         ]
        ],
        "ch_first": 20.65299433496267,
+       "ch_max": 30.040719032672975,
        "ch_n": 40,
        "ch_p90": 22.530539274504736,
        "ch_p99": 28.16317409313092,
@@ -1632,6 +1795,7 @@
         ]
        ],
        "os_first": 492.3782286007376,
+       "os_max": 562.7179755436997,
        "os_n": 40,
        "os_p90": 422.0384816577748,
        "os_p99": 527.5481020722185,
@@ -1641,6 +1805,7 @@
        "ch_errors": 0,
        "ch_exec": null,
        "ch_first": 20.122079999999997,
+       "ch_max": 29.268499999999996,
        "ch_n": 20,
        "ch_p90": 21.9514,
        "ch_p99": 27.4392,
@@ -1648,6 +1813,7 @@
        "os_errors": 0,
        "os_exec": null,
        "os_first": 238.00000000000006,
+       "os_max": 272.0000000000001,
        "os_n": 20,
        "os_p90": 203.99999999999994,
        "os_p99": 254.99999999999991,
@@ -1680,6 +1846,7 @@
         ]
        ],
        "ch_first": 21.379710000000003,
+       "ch_max": 31.097799999999992,
        "ch_n": 20,
        "ch_p90": 23.323299999999996,
        "ch_p99": 29.154200000000007,
@@ -1710,6 +1877,7 @@
         ]
        ],
        "os_first": 214.19999999999996,
+       "os_max": 244.79999999999998,
        "os_n": 20,
        "os_p90": 183.60000000000002,
        "os_p99": 229.5,
@@ -1763,6 +1931,7 @@
        "ch_errors": null,
        "ch_exec": null,
        "ch_first": null,
+       "ch_max": null,
        "ch_n": null,
        "ch_p90": null,
        "ch_p99": null,
@@ -1815,6 +1984,7 @@
         ]
        ],
        "os_first": 567.6831341514381,
+       "os_max": 648.780724744501,
        "os_n": 40,
        "os_p90": 486.5855435583758,
        "os_p99": 608.2319294479697,
@@ -1824,6 +1994,7 @@
        "ch_errors": null,
        "ch_exec": null,
        "ch_first": null,
+       "ch_max": null,
        "ch_n": null,
        "ch_p90": null,
        "ch_p99": null,
@@ -1831,6 +2002,7 @@
        "os_errors": 0,
        "os_exec": null,
        "os_first": 274.39999999999986,
+       "os_max": 313.5999999999999,
        "os_n": 20,
        "os_p90": 235.19999999999996,
        "os_p99": 293.99999999999994,
@@ -1840,6 +2012,7 @@
        "ch_errors": null,
        "ch_exec": null,
        "ch_first": null,
+       "ch_max": null,
        "ch_n": null,
        "ch_p90": null,
        "ch_p99": null,
@@ -1870,6 +2043,7 @@
         ]
        ],
        "os_first": 246.95999999999998,
+       "os_max": 282.24,
        "os_n": 20,
        "os_p90": 211.68000000000006,
        "os_p99": 264.6000000000001,
@@ -1918,6 +2092,7 @@
    ],
    "runs": [
     {
+     "attempts": [],
      "cal": [
       {
        "ch": {
@@ -1968,13 +2143,23 @@
      },
      "cost": [
       {
+       "external_os_usd": null,
+       "external_os_usd_per_h": null,
        "hours": 1.25,
+       "os_external": false,
+       "own_usd": 14.350000000000001,
+       "own_usd_per_h": 11.48,
        "round": 1,
        "usd": 14.35,
        "usd_per_h": 11.48
       },
       {
+       "external_os_usd": null,
+       "external_os_usd_per_h": null,
        "hours": 2.5,
+       "os_external": false,
+       "own_usd": 28.700000000000003,
+       "own_usd_per_h": 11.48,
        "round": 2,
        "usd": 28.7,
        "usd_per_h": 11.48
@@ -2034,6 +2219,7 @@
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
        "external": false,
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
+       "nodes_read": null,
        "os_engine_version": "OpenSearch_3.7.0",
        "os_version": "3.7.0",
        "region": "us-west-2",
@@ -2055,6 +2241,7 @@
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
        "external": false,
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
+       "nodes_read": null,
        "os_engine_version": "OpenSearch_3.7.0",
        "os_version": "3.7.0",
        "region": "us-west-2",
@@ -2206,6 +2393,7 @@
      ]
     },
     {
+     "attempts": [],
      "cal": [
       {
        "ch": {
@@ -2239,7 +2427,12 @@
      },
      "cost": [
       {
+       "external_os_usd": 6.725,
+       "external_os_usd_per_h": 5.38,
        "hours": 1.25,
+       "os_external": true,
+       "own_usd": 7.625000000000001,
+       "own_usd_per_h": 6.1000000000000005,
        "round": 1,
        "usd": 14.35,
        "usd_per_h": 11.48
@@ -2310,6 +2503,7 @@
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
        "masters": "none: the data nodes are cluster-manager eligible",
+       "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
        "os_version": "3.9.0",
        "region": "eu-west-1",
@@ -2417,6 +2611,24 @@
      ]
     },
     {
+     "attempts": [
+      {
+       "attempt": 2,
+       "earlier": [
+        {
+         "attempt": 1,
+         "auto": false,
+         "end": "2026-01-01T23:49:30Z",
+         "ended_by": "restart by restart-flv-s-os39-mgr@t1 at 2026-01-02T02:13:30Z",
+         "outcome": "halted: blocked_answers; row identity (G-03) failed after the load",
+         "start": "2026-01-01T21:19:33Z"
+        }
+       ],
+       "of": 2,
+       "round": 1,
+       "run": "stk1-flv-s-os39-mgr-a"
+      }
+     ],
      "cal": [
       {
        "ch": {
@@ -2450,7 +2662,12 @@
      },
      "cost": [
       {
+       "external_os_usd": 6.725,
+       "external_os_usd_per_h": 5.38,
        "hours": 1.25,
+       "os_external": true,
+       "own_usd": 7.625,
+       "own_usd_per_h": 6.1,
        "round": 1,
        "usd": 14.35,
        "usd_per_h": 11.48
@@ -2544,6 +2761,7 @@
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
        "masters": "3 x m7g.large.search dedicated cluster managers",
+       "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
        "os_version": "3.9.0",
        "region": "eu-west-1",
@@ -2670,24 +2888,34 @@
      ]
     }
    ],
+   "spread_note": "Run-to-run spread is not measured for flv-s-os39-nomgr, flv-s-os39-mgr (one round): every interval covers the sampling within a round only.",
    "tails": [
     {
+     "max": 254.55429477470827,
+     "n_max": 40,
+     "n_min": 40,
      "p50": 159.09643423419266,
      "p90": 190.91572108103122,
      "p99": 238.64465135128904
     },
     {
+     "max": 123.04346260099818,
+     "n_max": 20,
+     "n_min": 20,
      "p50": 76.90216412562386,
      "p90": 92.28259695074865,
      "p99": 115.3532461884358
     },
     {
+     "max": 110.7391163408984,
+     "n_max": 20,
+     "n_min": 20,
      "p50": 69.21194771306149,
      "p90": 83.05433725567381,
      "p99": 103.81792156959227
     }
    ],
-   "takeaway": "On tier S, OS 3.9, no dedicated managers is 2.1\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 11% faster than OS 3.9, no dedicated managers; timed executions failed on OS 3.9, dedicated managers (HTTP 503, timeouts)",
+   "takeaway": "On tier S, OS 3.9, no dedicated managers is 2.1\u00d7 faster than OS 3.7 (no interval: a report built before D-199); OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 11% faster than OS 3.9, no dedicated managers (no interval: a report built before D-199); timed executions failed on OS 3.9, dedicated managers (HTTP 503, timeouts)",
    "tier": "S",
    "view_pairs": [
     [
@@ -2731,7 +2959,11 @@
        "ch": 0.9899971444847454,
        "n": 2,
        "normalised": 0.4848498833295335,
-       "os": 0.47999999999999965
+       "normalised_hi": null,
+       "normalised_lo": null,
+       "os": 0.47999999999999965,
+       "os_hi": null,
+       "os_lo": null
       }
      ],
      "vs_ref": [
@@ -2739,7 +2971,11 @@
        "ch": 0.9899971444847454,
        "n": 2,
        "normalised": 0.4848498833295335,
-       "os": 0.47999999999999965
+       "normalised_hi": null,
+       "normalised_lo": null,
+       "os": 0.47999999999999965,
+       "os_hi": null,
+       "os_lo": null
       }
      ]
     },
@@ -2764,7 +3000,11 @@
        "ch": 0.9900017979127865,
        "n": 2,
        "normalised": 0.4848476043295884,
-       "os": 0.48000000000000015
+       "normalised_hi": null,
+       "normalised_lo": null,
+       "os": 0.48000000000000015,
+       "os_hi": null,
+       "os_lo": null
       }
      ],
      "vs_ref": [
@@ -2772,7 +3012,11 @@
        "ch": 0.9900017979127865,
        "n": 2,
        "normalised": 0.4848476043295884,
-       "os": 0.48000000000000015
+       "normalised_hi": null,
+       "normalised_lo": null,
+       "os": 0.48000000000000015,
+       "os_hi": null,
+       "os_lo": null
       }
      ]
     },
@@ -2797,7 +3041,11 @@
        "ch": 0.9900026239832063,
        "n": 1,
        "normalised": 0.4848471997667578,
-       "os": 0.47999999999999965
+       "normalised_hi": null,
+       "normalised_lo": null,
+       "os": 0.47999999999999965,
+       "os_hi": null,
+       "os_lo": null
       }
      ],
      "vs_ref": [
@@ -2805,7 +3053,11 @@
        "ch": 0.9900026239832063,
        "n": 1,
        "normalised": 0.4848471997667578,
-       "os": 0.47999999999999965
+       "normalised_hi": null,
+       "normalised_lo": null,
+       "os": 0.47999999999999965,
+       "os_hi": null,
+       "os_lo": null
       }
      ]
     },
@@ -2830,7 +3082,11 @@
        "ch": 0.9900000000000003,
        "n": 2,
        "normalised": 0.48484848484848486,
-       "os": 0.48000000000000015
+       "normalised_hi": null,
+       "normalised_lo": null,
+       "os": 0.48000000000000015,
+       "os_hi": null,
+       "os_lo": null
       }
      ],
      "vs_ref": [
@@ -2838,7 +3094,11 @@
        "ch": 0.9900000000000003,
        "n": 2,
        "normalised": 0.48484848484848486,
-       "os": 0.48000000000000015
+       "normalised_hi": null,
+       "normalised_lo": null,
+       "os": 0.48000000000000015,
+       "os_hi": null,
+       "os_lo": null
       }
      ]
     },
@@ -2863,7 +3123,11 @@
        "ch": 0.9900035958288385,
        "n": 1,
        "normalised": 0.48484672381229105,
-       "os": 0.4799999999999997
+       "normalised_hi": null,
+       "normalised_lo": null,
+       "os": 0.4799999999999997,
+       "os_hi": null,
+       "os_lo": null
       }
      ],
      "vs_ref": [
@@ -2871,7 +3135,11 @@
        "ch": 0.9900035958288385,
        "n": 1,
        "normalised": 0.48484672381229105,
-       "os": 0.4799999999999997
+       "normalised_hi": null,
+       "normalised_lo": null,
+       "os": 0.4799999999999997,
+       "os_hi": null,
+       "os_lo": null
       }
      ]
     },
@@ -2896,7 +3164,11 @@
        "ch": 0.9899942889777268,
        "n": 1,
        "normalised": 0.4848512818146156,
-       "os": 0.4800000000000001
+       "normalised_hi": null,
+       "normalised_lo": null,
+       "os": 0.4800000000000001,
+       "os_hi": null,
+       "os_lo": null
       }
      ],
      "vs_ref": [
@@ -2904,7 +3176,11 @@
        "ch": 0.9899942889777268,
        "n": 1,
        "normalised": 0.4848512818146156,
-       "os": 0.4800000000000001
+       "normalised_hi": null,
+       "normalised_lo": null,
+       "os": 0.4800000000000001,
+       "os_hi": null,
+       "os_lo": null
       }
      ]
     },
@@ -2929,7 +3205,11 @@
        "ch": 0.9900026239832063,
        "n": 1,
        "normalised": 0.4848471997667578,
-       "os": 0.47999999999999965
+       "normalised_hi": null,
+       "normalised_lo": null,
+       "os": 0.47999999999999965,
+       "os_hi": null,
+       "os_lo": null
       }
      ],
      "vs_ref": [
@@ -2937,7 +3217,11 @@
        "ch": 0.9900026239832063,
        "n": 1,
        "normalised": 0.4848471997667578,
-       "os": 0.47999999999999965
+       "normalised_hi": null,
+       "normalised_lo": null,
+       "os": 0.47999999999999965,
+       "os_hi": null,
+       "os_lo": null
       }
      ]
     }
@@ -2961,7 +3245,11 @@
      "ch": 0.9900001017526633,
      "n": 5,
      "normalised": 0.4848484350155357,
+     "normalised_hi": null,
+     "normalised_lo": null,
      "os": 0.4799999999999997,
+     "os_hi": null,
+     "os_lo": null,
      "x": 1,
      "y": 0
     }
@@ -2975,6 +3263,7 @@
        "ch_errors": null,
        "ch_exec": null,
        "ch_first": 6.6000000000000005,
+       "ch_max": null,
        "ch_n": null,
        "ch_p90": null,
        "ch_p99": null,
@@ -2982,6 +3271,7 @@
        "os_errors": null,
        "os_exec": null,
        "os_first": 140.00000000000006,
+       "os_max": null,
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
@@ -2991,6 +3281,7 @@
        "ch_errors": 0,
        "ch_exec": null,
        "ch_first": 6.534000000000001,
+       "ch_max": 9.504,
        "ch_n": 20,
        "ch_p90": 7.128000000000001,
        "ch_p99": 8.91,
@@ -2998,6 +3289,7 @@
        "os_errors": 0,
        "os_exec": null,
        "os_first": 67.2,
+       "os_max": 76.8,
        "os_n": 20,
        "os_p90": 57.6,
        "os_p99": 72.0,
@@ -3039,6 +3331,7 @@
        "ch_errors": null,
        "ch_exec": null,
        "ch_first": 9.630500000000001,
+       "ch_max": null,
        "ch_n": null,
        "ch_p90": null,
        "ch_p99": null,
@@ -3046,6 +3339,7 @@
        "os_errors": null,
        "os_exec": null,
        "os_first": 230.99999999999991,
+       "os_max": null,
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
@@ -3055,6 +3349,7 @@
        "ch_errors": 0,
        "ch_exec": null,
        "ch_first": 9.534139999999999,
+       "ch_max": 13.867800000000004,
        "ch_n": 20,
        "ch_p90": 10.400899999999998,
        "ch_p99": 13.001100000000001,
@@ -3062,6 +3357,7 @@
        "os_errors": 0,
        "os_exec": null,
        "os_first": 110.87999999999998,
+       "os_max": 126.72,
        "os_n": 20,
        "os_p90": 95.04000000000002,
        "os_p99": 118.80000000000001,
@@ -3103,6 +3399,7 @@
        "ch_errors": null,
        "ch_exec": null,
        "ch_first": 12.100000000000003,
+       "ch_max": null,
        "ch_n": null,
        "ch_p90": null,
        "ch_p99": null,
@@ -3110,6 +3407,7 @@
        "os_errors": null,
        "os_exec": null,
        "os_first": 322.00000000000006,
+       "os_max": null,
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
@@ -3119,6 +3417,7 @@
        "ch_errors": 0,
        "ch_exec": null,
        "ch_first": 11.979000000000001,
+       "ch_max": 17.424000000000003,
        "ch_n": 20,
        "ch_p90": 13.067999999999998,
        "ch_p99": 16.335000000000004,
@@ -3126,6 +3425,7 @@
        "os_errors": 1,
        "os_exec": null,
        "os_first": 154.56000000000006,
+       "os_max": 176.63999999999993,
        "os_n": 20,
        "os_p90": 132.47999999999996,
        "os_p99": 165.59999999999997,
@@ -3167,6 +3467,7 @@
        "ch_errors": null,
        "ch_exec": null,
        "ch_first": 15.295500000000002,
+       "ch_max": null,
        "ch_n": null,
        "ch_p90": null,
        "ch_p99": null,
@@ -3174,6 +3475,7 @@
        "os_errors": null,
        "os_exec": null,
        "os_first": 413.0000000000001,
+       "os_max": null,
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
@@ -3183,6 +3485,7 @@
        "ch_errors": 0,
        "ch_exec": null,
        "ch_first": 15.142600000000002,
+       "ch_max": 22.0256,
        "ch_n": 20,
        "ch_p90": 16.519200000000005,
        "ch_p99": 20.649000000000004,
@@ -3190,6 +3493,7 @@
        "os_errors": 0,
        "os_exec": null,
        "os_first": 198.23999999999995,
+       "os_max": 226.55999999999997,
        "os_n": 20,
        "os_p90": 169.92,
        "os_p99": 212.39999999999998,
@@ -3231,6 +3535,7 @@
        "ch_errors": null,
        "ch_exec": null,
        "ch_first": 17.599999999999998,
+       "ch_max": null,
        "ch_n": null,
        "ch_p90": null,
        "ch_p99": null,
@@ -3238,6 +3543,7 @@
        "os_errors": null,
        "os_exec": null,
        "os_first": 504.00000000000006,
+       "os_max": null,
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
@@ -3247,6 +3553,7 @@
        "ch_errors": 0,
        "ch_exec": null,
        "ch_first": 17.423999999999996,
+       "ch_max": 25.343999999999998,
        "ch_n": 20,
        "ch_p90": 19.008000000000003,
        "ch_p99": 23.76,
@@ -3254,6 +3561,7 @@
        "os_errors": 0,
        "os_exec": null,
        "os_first": 241.92000000000007,
+       "os_max": 276.48000000000013,
        "os_n": 20,
        "os_p90": 207.35999999999996,
        "os_p99": 259.19999999999993,
@@ -3295,6 +3603,7 @@
        "ch_errors": null,
        "ch_exec": null,
        "ch_first": 20.9605,
+       "ch_max": null,
        "ch_n": null,
        "ch_p90": null,
        "ch_p99": null,
@@ -3302,6 +3611,7 @@
        "os_errors": null,
        "os_exec": null,
        "os_first": 595.0000000000002,
+       "os_max": null,
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
@@ -3311,6 +3621,7 @@
        "ch_errors": 0,
        "ch_exec": null,
        "ch_first": 20.750949999999996,
+       "ch_max": 30.1832,
        "ch_n": 20,
        "ch_p90": 22.637400000000003,
        "ch_p99": 28.2967,
@@ -3318,6 +3629,7 @@
        "os_errors": 0,
        "os_exec": null,
        "os_first": 285.5999999999999,
+       "os_max": 326.3999999999999,
        "os_n": 20,
        "os_p90": 244.79999999999998,
        "os_p99": 306.0,
@@ -3359,6 +3671,7 @@
        "ch_errors": null,
        "ch_exec": null,
        "ch_first": null,
+       "ch_max": null,
        "ch_n": null,
        "ch_p90": null,
        "ch_p99": null,
@@ -3366,6 +3679,7 @@
        "os_errors": null,
        "os_exec": null,
        "os_first": 685.9999999999998,
+       "os_max": null,
        "os_n": null,
        "os_p90": null,
        "os_p99": null,
@@ -3375,6 +3689,7 @@
        "ch_errors": null,
        "ch_exec": null,
        "ch_first": null,
+       "ch_max": null,
        "ch_n": null,
        "ch_p90": null,
        "ch_p99": null,
@@ -3382,6 +3697,7 @@
        "os_errors": 0,
        "os_exec": null,
        "os_first": 329.2799999999999,
+       "os_max": 376.32,
        "os_n": 20,
        "os_p90": 282.24,
        "os_p99": 352.8,
@@ -3418,6 +3734,7 @@
    ],
    "runs": [
     {
+     "attempts": [],
      "cal": [],
      "code_trees": [
       "cccccccc"
@@ -3485,6 +3802,7 @@
        "endpoint": "not recorded (report built before D-188)",
        "external": null,
        "masters": "3 x m7g.large.search",
+       "nodes_read": null,
        "os_engine_version": "OpenSearch_3.7",
        "os_version": "3.7.0",
        "region": "us-west-2",
@@ -3552,6 +3870,7 @@
      "val01": []
     },
     {
+     "attempts": [],
      "cal": [
       {
        "ch": {
@@ -3585,7 +3904,12 @@
      },
      "cost": [
       {
+       "external_os_usd": 6.725,
+       "external_os_usd_per_h": 5.38,
        "hours": 1.25,
+       "os_external": true,
+       "own_usd": 7.625000000000001,
+       "own_usd_per_h": 6.1000000000000005,
        "round": 1,
        "usd": 14.35,
        "usd_per_h": 11.48
@@ -3656,6 +3980,7 @@
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
        "masters": "none: the data nodes are cluster-manager eligible",
+       "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
        "os_version": "3.9.0",
        "region": "eu-west-1",
@@ -3763,19 +4088,26 @@
      ]
     }
    ],
+   "spread_note": "Run-to-run spread is not measured (one round each): every interval covers the sampling within a round only.",
    "tails": [
     {
+     "max": null,
+     "n_max": null,
+     "n_min": null,
      "p50": 216.5132829796449,
      "p90": null,
      "p99": null
     },
     {
+     "max": 166.28220132836705,
+     "n_max": 20,
+     "n_min": 20,
      "p50": 103.92637583022949,
      "p90": 124.71165099627542,
      "p99": 155.88956374534413
     }
    ],
-   "takeaway": "On tier M, OS 3.9 is 2.1\u00d7 faster than OS 3.7",
+   "takeaway": "On tier M, OS 3.9 is 2.1\u00d7 faster than OS 3.7 (no interval: a report built before D-199)",
    "tier": "M",
    "view_pairs": [
     [

@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { campaignLabel, orderCampaigns } from "../campaigns";
 import { Doc, van } from "../data";
-import { compare, compareFromHash, hashWithCompare, pageHtml, uniqueNames } from "../compare";
+import { compare, compareFromHash, hashWithCompare, pageHtml, tierOf, uniqueNames } from "../compare";
 import { attachCompare, renderCompare } from "../compare-view.js";
 import viewJs from "../compare-view.js?raw";
 import "../compare.css";
@@ -27,6 +27,7 @@ async function reportOf(id: string): Promise<Got> {
     const camp = await getJson(`api/${id}/campaign`);
     const m: Doc | null = camp.merged_report || null;
     if (!m?.json) return { id, doc: null, error: "no merged report published" };
+    if (m.superseded_by) return { id, doc: null, error: `merged report ${m.dir} is superseded by ${m.superseded_by}` };   // D-202
     if (!/^reports\/[a-z0-9][a-z0-9-]{0,39}\/[A-Za-z0-9._-]{1,80}\.json$/.test(m.json)) return { id, doc: null, error: "unexpected report path" };
     return { id, doc: await getJson(m.json), error: null, dir: m.dir };
   } catch (e: any) {
@@ -57,7 +58,7 @@ export function CompareView({ index }: { index: Doc | null }) {
   const model = useMemo(() => (ready.length ? compare(ready.map((g) => g.doc!), uniqueNames(ready.map((g) => {
     const row = rows.find((r) => r.id === g.id);
     return String((g.doc!.runs || [])[0]?.record?.name || row?.campaign || g.id);
-  }))) : null), [ready.map((g) => g.id).join(","), rows.length]);
+  }), ready.map((g) => tierOf(g.doc!)))) : null), [ready.map((g) => g.id).join(","), rows.length]);
   const html = useMemo(() => (model ? renderCompare(model) : ""), [model]);
   const root = useRef<HTMLElement | null>(null);
   // the view's behaviour (linked hover, table switch, sorting, detail panel): listeners from the bundled module, no

@@ -82,6 +82,36 @@ DENY = [re.compile(x) for x in (r"ip-\d{1,3}-\d{1,3}-\d{1,3}-\d{1,3}(?!\d)", r"c
                                  r"\bi-[0-9a-f]{8,17}\b", r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")]
 CONTAINER_ID = re.compile(r"\b[0-9a-f]{64}\b")
 HASH_KEY = re.compile(r"(hash|sha256|sha|digest)$", re.I)   # 64-hex values under these keys are content hashes
+# D-204: a 64-hex value is a content hash when any key on its path names a hash (a DDL hash: the table name under
+# `ddl_sha256`) or it is under `schema_files` (a schema file's hash under its file name); container ids are not
+HASH_PATH_KEY = re.compile(r"(hash|sha256|sha|digest)(_|$)", re.I)
+HASH_TREES = ("schema_files",)
+
+
+def hash_path(path) -> bool:
+    """D-204: a 64-hex value at this key path is a content hash."""
+    return any(isinstance(k, str) and (HASH_PATH_KEY.search(k) or k in HASH_TREES) for k in path)
+
+
+def json_hashes(txt: str) -> set:
+    """D-204: the 64-hex values of a JSON text that sit at a hash path (hash_path); empty when it is not JSON."""
+    try:
+        doc = json.loads(txt)
+    except (ValueError, TypeError):
+        return set()
+    out = set()
+
+    def walk(x, path):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                walk(v, path + (str(k),))
+        elif isinstance(x, list):
+            for v in x:
+                walk(v, path)
+        elif isinstance(x, str) and hash_path(path):
+            out.update(CONTAINER_ID.findall(x))
+    walk(doc, ())
+    return out
 REDACTED = "[redacted]"
 IPV4 = DENY[-1]
 # A ClickHouse build number (26.10.5.57) has the shape of an IPv4 address. It is a version, not an address, where the
@@ -128,14 +158,16 @@ def deny_sub(txt: str) -> str:
     return txt
 
 
-def deny_scrub(x, key=""):
+def deny_scrub(x, key="", path=()):
     if isinstance(x, dict):
-        return {k: deny_scrub(v, str(k)) for k, v in x.items() if not any(d.search(str(k)) for d in DENY)}
+        return {k: deny_scrub(v, str(k), path + (str(k),)) for k, v in x.items()
+                if not any(d.search(str(k)) for d in DENY)}
     if isinstance(x, list):
-        return [deny_scrub(v, key) for v in x]
+        return [deny_scrub(v, key, path) for v in x]
     if isinstance(x, str):
         keep = versions_in(x) | ({x.strip()} if VERSION_KEY.search(key) else set())
-        if any(_deny_hit(d, x, keep) for d in DENY) or (CONTAINER_ID.search(x) and not HASH_KEY.search(key)):
+        if any(_deny_hit(d, x, keep) for d in DENY) or (CONTAINER_ID.search(x) and not (HASH_KEY.search(key)
+                                                                                     or hash_path(path))):
             return REDACTED
         return x
     if isinstance(x, float):   # 4 decimals are enough for the dashboard
@@ -144,15 +176,17 @@ def deny_scrub(x, key=""):
 
 
 def denied(body: str, ec2: bool = False) -> list:
-    """Denylist matches left in a serialized document (content hashes under hash keys excepted). ec2: a full merged
-    report, whose EC2 host table keeps its instance ids (ec2_mask)."""
+    """Denylist matches left in a serialized document (content hashes under hash keys, and in a JSON document at a
+    hash path (D-204), excepted). ec2: a full merged report, whose EC2 host table keeps its instance ids
+    (ec2_mask)."""
     if ec2:
         body = ec2_mask(body)[0]
     keep = versions_in(body)
     hits = [d.pattern for d in DENY if _deny_hit(d, body, keep)]
+    hashes = json_hashes(body) if CONTAINER_ID.search(body) else set()
     for m in CONTAINER_ID.finditer(body):
         pre = body[max(0, m.start() - 40):m.start()]
-        if not re.search(r'(hash|sha256|sha|digest)":"?$', pre, re.I):
+        if m.group(0) not in hashes and not re.search(r'(hash|sha256|sha|digest)":"?$', pre, re.I):
             hits.append("64-hex id")
             break
     return hits
@@ -1109,8 +1143,12 @@ class Publisher:
         if not Path(self.home).is_dir():
             errs.append("merged reports of %s: campaign home %s not found" % (cid, self.home))
         own, hist = self.report_groups(self.spec(cid))
-        for x in self.merged_dirs(camp, st, own):
+        dirs = self.merged_dirs(camp, st, own)
+        sup = self.superseded_partials([x["dir"] for x in dirs])
+        for x in dirs:
             ent = {"dir": x["dir"], "built": x["built"], "runs": x["runs"], "notes": x["notes"], "source": "built"}
+            if x["dir"] in sup:        # D-202: a partial report once the full report of its group exists
+                ent["superseded_by"] = sup[x["dir"]]
             hg = self.historical_group(cid, x["dir"], hist)
             if hg:
                 ent["historical"] = hg
@@ -1170,8 +1208,31 @@ class Publisher:
         current = [x for x in listing if not x.get("historical")]
         camp["merged_reports"] = current or None
         camp["historical_reports"] = [x for x in listing if x.get("historical")] or None
-        camp["merged_report"] = current[0] if current else None
+        # D-202: a superseded partial report is listed (labelled) but never the primary report, which the Compare
+        # view reads
+        live = [x for x in current if not x.get("superseded_by")]
+        camp["merged_report"] = live[0] if live else None
         return errs
+
+    PARTIAL = "-partial"
+
+    @classmethod
+    def superseded_partials(cls, dirs) -> dict:
+        """D-202: {partial dir: full dir} for each `<campaign>[-<tier>]-partial[-d84|-h30][-clickstack]` whose full
+        report `<campaign>[-<tier>][-clickstack]` is built too (the job set ended after a restart); nothing is
+        deleted, the partial is published labelled superseded."""
+        have, out = set(dirs), {}
+        for d in dirs:
+            cs = d.endswith(cls.CLICKSTACK)
+            core = d[:-len(cls.CLICKSTACK)] if cs else d
+            i = core.rfind(cls.PARTIAL)
+            if i < 0 or core[i + len(cls.PARTIAL):] not in ("", "-d84", "-h30"):
+                continue
+            fulls = [core[:i] + s + (cls.CLICKSTACK if cs else "") for s in ("-d84", "-h30", "")]
+            f = next((x for x in fulls if x in have), None)
+            if f:
+                out[d] = f
+        return out
 
     ROUND_FILE = re.compile(r"^round-[A-Za-z0-9._-]{1,50}\.html$")
     EVIDENCE_FILE = re.compile(r"^evidence(-[A-Za-z0-9._-]{1,50})?\.json$")
@@ -1319,11 +1380,13 @@ class Publisher:
         """Denylisted values replaced in a report: host names and addresses, instance ids; a 64-hex value is kept
         only when the text just before it names it a hash (sha256, tree, manifest...). Account ids and ARNs are kept
         (D-191). ec2: a full merged report (index.html), whose EC2 host table keeps its instance ids (ec2_mask)."""
+        hashes = json_hashes(txt) if CONTAINER_ID.search(txt) else set()    # D-204: a JSON report's hash paths
         txt, cells = ec2_mask(txt) if ec2 else (txt, [])
         txt = deny_sub(txt)
         out, last = [], 0
         for m in CONTAINER_ID.finditer(txt):
-            keep = self.HASH_CTX.search(re.sub(r"<[^>]*>", " ", txt[max(0, m.start() - 200):m.start()]))
+            keep = m.group(0) in hashes or self.HASH_CTX.search(re.sub(r"<[^>]*>", " ", txt[max(0, m.start() - 200):
+                                                                                           m.start()]))
             out.append(txt[last:m.start()] + (m.group(0) if keep else REDACTED))
             last = m.end()
         return ec2_unmask("".join(out) + txt[last:], cells)

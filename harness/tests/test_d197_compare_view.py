@@ -78,8 +78,8 @@ def test_pairs_each_against_the_reference_and_the_one_before():
 def test_the_takeaway_is_built_from_the_numbers(model, real):
     s = model["tiers"][0]
     pp = {(p["x"], p["y"]): p["os"] for p in s["pairs"]}
-    assert s["takeaway"].startswith("On tier S, OS 3.9, no dedicated managers is %.1f\u00d7 faster than OS 3.7; "
-                                    % (1 / pp[(1, 0)]))
+    assert s["takeaway"].startswith("On tier S, OS 3.9, no dedicated managers is %.1f\u00d7 faster than OS 3.7 (no "
+                                    "interval: a report built before D-199); " % (1 / pp[(1, 0)]))   # D-199
     assert "timed executions failed on OS 3.9, dedicated managers (HTTP 503, timeouts)" in s["takeaway"]
     m = real["tiers"][1]["takeaway"]
     assert m.startswith("On tier M, OS 3.9, no dedicated managers is 2.4\u00d7 faster than OS 3.7; ")
@@ -104,7 +104,9 @@ def test_the_per_campaign_context(real):
     assert q9["detail"][2]["why"] == "SER-02 503 1/1"
     q3 = next(q for q in real["tiers"][1]["queries"] if q["id"] == "Q3")
     assert q3["detail"][2]["os_p99"] > q3["detail"][2]["os_p90"] > q3["per_run"][2]["os_ms"]
-    assert q3["detail"][2]["os_n"] == 20 and q3["detail"][2]["os_exec"] is None     # built before D-197
+    assert q3["detail"][2]["os_n"] == 20 and len(q3["detail"][2]["os_exec"][0]) == 20   # D-197's executions
+    assert r["attempts"][0]["of"] == 1 and real["tiers"][1]["runs"][1]["attempts"][0]["of"] == 2    # D-202
+    assert r["cost"][0]["own_usd"] == pytest.approx(38.9045) and r["cost"][0]["external_os_usd"] > 0   # D-200
 
 
 def test_tails_and_the_control(real):

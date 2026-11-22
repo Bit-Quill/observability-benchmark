@@ -527,6 +527,37 @@ def _ci(v) -> str:
         else _f(v.get("geomean"))
 
 
+def add_attempts(runs: list, attempts_path: str | None) -> None:
+    """D-202: each run summary gets `attempts`, its job's attempt history from the engine's campaign state
+    ({conductor run: [{attempt, of, conductor_run, start, end, outcome, ended_by, auto, current}]}, written by
+    campreport) when the file names its run; a run it does not name is left as before."""
+    if not attempts_path:
+        return
+    try:
+        with open(attempts_path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return
+    for r in runs:
+        a = (doc or {}).get(r["run_id"]) if isinstance(doc, dict) else None
+        if isinstance(a, list) and a:
+            r["attempts"] = a
+
+
+def attempt_text(r) -> str | None:
+    """'attempt 2 of 2; attempt 1 halted: <outcome> (<start>-<end>), ended by <reason>', or None for a run of one
+    attempt or one with no attempt history (D-202)."""
+    att = [a for a in (r or {}).get("attempts") or [] if isinstance(a, dict)]
+    if len(att) < 2:
+        return None
+    cur = next((a for a in att if a.get("current")), att[-1])
+    prev = ["attempt %s: %s (%s to %s), ended by %s" % (a.get("attempt"), a.get("outcome") or "n/a",
+                                                        a.get("start") or "?", a.get("end") or "?",
+                                                        a.get("ended_by") or "n/a")
+            for a in att if a is not cur]
+    return "attempt %s of %s; %s" % (cur.get("attempt"), len(att), "; ".join(prev))
+
+
 def _stack_rows(runs, common=None):
     """One row per run; `common`: each run's scores over the common query set (D-114), shown before its own set."""
     rows = []
@@ -534,6 +565,7 @@ def _stack_rows(runs, common=None):
         ov = r["overall"] or {}
         cv = ((common or [])[i] if common and i < len(common) else {}).get("overall") if common else None
         note = (r["record"] or {}).get("attempt_note")       # D-196: an attempt after an automatic restart
+        note = attempt_text(r) or note                       # D-202: the attempt history, when the engine gave it
         rows.append([escape(str(r["stack"])), escape(r["run_id"] + (" (%s)" % note if note else "")),
                      ",".join(str(x) for x in r["rounds"]),
                      _ci(cv) + (" (%s)" % cv["n"] if cv and cv.get("n") else ""),
@@ -885,7 +917,8 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
                    post_paths: list | None = None, val_paths: list | None = None,
                    secondary_paths: list | None = None, deviation: str | None = None,
                    rerender_rounds: bool = False, repeat_cache: dict | None = None,
-                   repro_path: str | None = None, repro_post_path: str | None = None) -> str:
+                   repro_path: str | None = None, repro_post_path: str | None = None,
+                   attempts_path: str | None = None) -> str:
     """The merged report of each comparison: rounds of OS-OPT and ClickHouse (ClickStack) have one, in out_dir;
     rounds recorded with both ClickHouse schemas keep two, OS-OPT / exporter in out_dir and OS-OPT / ClickStack in
     <out_dir>-clickstack beside it, built the same way from the same rounds and never combined into one figure.
@@ -899,7 +932,7 @@ def build_campaign(run_paths: list, out_dir: str, rehearsal: str | None = None, 
         with ch_schema(s, both):
             p = _build_campaign_one(run_paths, report_dir(out_dir), rehearsal, name, post_paths, val_paths,
                                     secondary_paths, deviation, rerender_rounds, repeat_cache, repro_path,
-                                    repro_post_path)
+                                    repro_post_path, attempts_path)
             out = out or p
     return out
 
@@ -908,10 +941,12 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
                         post_paths: list | None = None, val_paths: list | None = None,
                         secondary_paths: list | None = None, deviation: str | None = None,
                         rerender_rounds: bool = False, repeat_cache: dict | None = None,
-                        repro_path: str | None = None, repro_post_path: str | None = None) -> str:
+                        repro_path: str | None = None, repro_post_path: str | None = None,
+                        attempts_path: str | None = None) -> str:
     """One comparison's merged report (inside model.ch_schema)."""
     rounds_dir = os.path.join(out_dir, "rounds")      # reports built for run folders that have none (read-only)
     runs = [run_summary(p, rounds_dir) for p in run_paths]
+    add_attempts(runs, attempts_path)                  # D-202: each round job's attempts, from the engine's state
     ans = answer_rows(list(run_paths) + list(val_paths or [])) if (post_paths or val_paths) else []
     reh = run_summary(rehearsal, rounds_dir) if rehearsal else None
     rpr = run_summary(repro_path, rounds_dir) if repro_path else None
@@ -1132,13 +1167,67 @@ def _build_campaign_one(run_paths: list, out_dir: str, rehearsal: str | None = N
         f.write(html)
     if ext_label:          # D-177: the JSON names the external target as the pages do; else written as before
         txt = json.dumps(extos.relabel_obj(json.loads(txt), ext_label, ext), indent=1, default=str)
+    known = account_fills(run_paths)            # D-203: values recorded as <account>, filled from the stack's env
+    txt = fill_accounts(txt, known)
     with open(os.path.join(out_dir, "campaign-report.json"), "w") as f:
         f.write(txt)
     # D-122: the concise view beside it (test summary, latency per query, table definitions, query set)
     cp = concise.write(json.loads(txt), out_dir, name, REPO_ROOT, wa=ex.wa, full_html=html)
     if ext_label:
         extos.relabel_file(cp, ext_label, ext)
+    fill_files(out_dir, known)
     return p
+
+
+def account_fills(run_paths) -> dict:
+    """D-203: the fill map (obench.redact.fills) for values the rounds' captures recorded as `<account>` (before
+    D-191), from the unmasked env.json the build can read: the stack's own (runs/<stack run>/env.json, beside
+    conductor/, which campreport copies from the data bucket) and the run folder's own. Empty when there is none."""
+    from ..redact import fills
+    envs = []
+    for p in run_paths:
+        p = os.path.normpath(p)
+        for e in (os.path.join(os.path.dirname(os.path.dirname(p)), "env.json"), os.path.join(p, "env.json")):
+            if os.path.isfile(e):
+                try:
+                    with open(e, encoding="utf-8") as f:
+                        envs.append(json.load(f))
+                except (OSError, ValueError):
+                    pass
+    return fills(*envs) if envs else {}
+
+
+def fill_accounts(txt: str, known: dict, html: bool = False) -> str:
+    """`txt` with each masked value the fill map names replaced by its recorded value (in an HTML page, the
+    escaped forms)."""
+    from ..redact import PLACEHOLDER, scrub_str
+    if not known:
+        return txt
+    if not html:
+        return scrub_str(txt, known)
+    ph = escape(PLACEHOLDER)
+    if ph not in txt:
+        return txt
+    for a in sorted(known, key=len, reverse=True):
+        txt = txt.replace(escape(a), escape(known[a]))
+    return txt
+
+
+def fill_files(out_dir: str, known: dict) -> None:
+    """The pages written beside campaign-report.json (index.html, the concise view, the round reports) filled as
+    fill_accounts does; the JSON files there (evidence) as JSON text."""
+    if not known:
+        return
+    for n in sorted(os.listdir(out_dir)):
+        f = os.path.join(out_dir, n)
+        if not os.path.isfile(f) or not (n.endswith(".html") or (n.endswith(".json") and n != "campaign-report.json")):
+            continue
+        with open(f, encoding="utf-8", errors="replace") as fh:
+            t = fh.read()
+        new = fill_accounts(t, known, html=n.endswith(".html"))
+        if new != t:
+            with open(f, "w", encoding="utf-8") as fh:
+                fh.write(new)
 
 
 def comparison_banner(out_dir: str) -> str:

@@ -112,6 +112,17 @@ function axisTicks(lo, hi, x0, x1, ticks, y0, y1, label, ref) {
   return s.join("");
 }
 const xLab = (t) => `${+t.toFixed(2)}${TIMES}`;
+// D-201: the tail a query's timed executions support: the p99 from 100, the p90 from 10, else the largest of the n
+export function tailOf(f, s) {
+  const n = f[s + "_n"];
+  if (isNum(n) && n >= 100 && pos(f[s + "_p99"])) return { k: "p99", v: f[s + "_p99"], n };
+  if (isNum(n) && n >= 10 && pos(f[s + "_p90"])) return { k: "p90", v: f[s + "_p90"], n };
+  if (pos(f[s + "_max"])) return { k: isNum(n) ? `max of ${n}` : "max", v: f[s + "_max"], n };
+  return { k: "", v: null, n };
+}
+const tailTxt = (t) => (pos(t.v) ? `${t.k} ${fmtMs(t.v)}${isNum(t.n) && t.k.startsWith("p") ? ` (n=${t.n})` : ""}` : DASH);
+// D-199: a ratio with its 95% interval, "0.41 [0.39-0.43]"
+const withCi = (v, lo, hi, p = 2) => (isNum(v) ? `${v.toFixed(p)}${TIMES}${isNum(lo) && isNum(hi) ? ` [${lo.toFixed(p)}${DASH}${hi.toFixed(p)}]` : ""}` : DASH);
 // a phone variant: the same chart drawn at phone width with its text scaled up
 const bigger = (svg, k = 1.2) => svg.replace(/font-size="([0-9.]+)"/g, (_, v) => `font-size="${(Number(v) * k).toFixed(1)}"`);
 const both = (desktop, phone) => `<div class="dsk">${desktop}</div><div class="mob">${phone}</div>`;
@@ -139,7 +150,8 @@ function prep(t) {
   });
   const pairs = (t.view_pairs || []).map(([x, y], k) => {
     const p = (t.pairs || []).find((z) => z.x === x && z.y === y) || {};
-    return { x, y, k, os: p.os, normalised: p.normalised, ch: p.ch, head: `${runs[x].short} vs ${runs[y].short}`,
+    return { x, y, k, os: p.os, normalised: p.normalised, ch: p.ch, os_lo: p.os_lo, os_hi: p.os_hi,
+      normalised_lo: p.normalised_lo, normalised_hi: p.normalised_hi, n: p.n, head: `${runs[x].short} vs ${runs[y].short}`,
       slash: `${runs[x].short} / ${runs[y].short}` };
   });
   return { runs, rows, levels, uses, labels, pairs, cs: t.ch_short || "CH", csName: t.ch_name || "ClickHouse" };
@@ -160,7 +172,11 @@ function cards(t, P) {
     const ing = (r.ingest || [])[0] || {};
     const sens = r.sensitivity || [];
     const cost = r.cost || [];
-    const usd = cost.reduce((a, x) => a + (x.usd || 0), 0), hrs = cost.reduce((a, x) => a + (x.hours || 0), 0);
+    const own = (x) => (isNum(x.own_usd) ? x.own_usd : x.usd || 0);
+    const usd = cost.reduce((a, x) => a + own(x), 0), hrs = cost.reduce((a, x) => a + (x.hours || 0), 0);
+    const ext = cost.filter((x) => x.os_external && isNum(x.external_os_usd));
+    const extUsd = ext.reduce((a, x) => a + x.external_os_usd, 0);
+    const att = (r.attempts || []).filter((a) => a.of > 1);
     const ci = pos(c.lo) ? `95% CI ${c.lo.toFixed(2)}${DASH}${c.hi.toFixed(2)}, ` : "no CI (report built before D-189), ";
     const mgr = r.flavour.dedicated_managers ? "dedicated managers" : "no dedicated managers";
     const ex = r.excluded || [];
@@ -174,24 +190,67 @@ function cards(t, P) {
       + `<tr><td>With failed queries added back</td><td class="r b">${sens.length ? sens.map((x) => fx(x.geomean)).join(" / ") : DASH}</td>`
       + `<td class="mut">${sens.length ? `${sens.map((x) => x.n).join(" / ")} queries (sensitivity)` : "not in this report"}</td></tr>`
       + `<tr><td>Queries left out</td><td class="r b">${ex.length}</td><td class="mut">${esc(ex.map((x) => x.qid).join(", ")) || "none"}</td></tr>`
-      + `<tr><td>Round cost</td><td class="r b">${cost.length ? "$" + usd.toFixed(0) : DASH}</td><td class="mut">${cost.length ? `${hrs.toFixed(1)} h \u00b7 ${cost.map((x) => "$" + f2(x.usd_per_h) + "/h").join(", ")}` : "not in this report"}</td></tr>`
+      + `<tr><td>Round cost</td><td class="r b">${cost.length ? "$" + usd.toFixed(0) : DASH}</td><td class="mut">${cost.length ? `list-price estimate, ${hrs.toFixed(1)} h \u00b7 ${cost.map((x) => "$" + f2(isNum(x.own_usd_per_h) ? x.own_usd_per_h : x.usd_per_h) + "/h").join(", ")}${ext.length ? ` (${esc(P.csName)} nodes and clients)` : ""}` : "not in this report"}</td></tr>`
+      + (ext.length ? `<tr><td>External OpenSearch, not ours</td><td class="r">$${extUsd.toFixed(0)}</td><td class="mut">the domain owner\u2019s, at list price (${ext.map((x) => "$" + f2(x.external_os_usd_per_h) + "/h").join(", ")})</td></tr>` : "")
+      + att.map((a) => `<tr class="att"><td>Attempt</td><td class="r b">${esc(a.attempt)} of ${esc(a.of)}</td><td class="mut">${a.earlier.map((e) => `attempt ${esc(e.attempt)}: ${esc(e.outcome || "n/a")} (${esc(String(e.start || "?").slice(5, 16).replace("T", " "))}${DASH}${esc(String(e.end || "?").slice(5, 16).replace("T", " "))} UTC), ${esc(e.ended_by || "")}`).join("; ")}</td></tr>`).join("")
       + (ing.os ? "" : "") + "</table></div>";
   }).join("");
 }
 
 // ------------------------------------------------------------------ 2 Patterns
 function forestRows(P, t) {
-  const rows = [{ lab: `All ${t.common.n} common queries`, d: P.pairs.map((p) => p.os), n: P.pairs.map((p) => p.normalised), bold: true }];
+  const ci = (xs, f) => xs.map((p) => [(p || {})[f + "_lo"], (p || {})[f + "_hi"]]);
+  const rows = [{ lab: `All ${t.common.n} common queries`, d: P.pairs.map((p) => p.os), n: P.pairs.map((p) => p.normalised), bold: true,
+    dci: ci(P.pairs, "os"), nci: ci(P.pairs, "normalised") }];
   for (const c of [...P.levels, ...P.uses]) {
-    rows.push({ lab: `${c.label} (${c.n})`, d: (c.view || []).map((v) => v.os), n: (c.view || []).map((v) => v.normalised), bold: false });
+    rows.push({ lab: `${c.label} (${c.n})`, d: (c.view || []).map((v) => v.os), n: (c.view || []).map((v) => v.normalised), bold: false,
+      dci: ci(c.view || [], "os"), nci: ci(c.view || [], "normalised") });
   }
   return rows;
 }
 function forestRanges(P, rows) {
   return P.pairs.map((_, k) => {
-    const [lo, hi] = ratioRange(rows.flatMap((r) => [r.d[k], r.n[k]]));
+    const [lo, hi] = ratioRange(rows.flatMap((r) => [r.d[k], r.n[k], ...((r.dci || [])[k] || []), ...((r.nci || [])[k] || [])]));
     return [lo, hi, ratioTicks(lo, hi)];
   });
+}
+// D-199: a pair's 95% interval as a whisker in the campaign's colour (direct solid, normalised dashed below it)
+function ciLine(c, lo, hi, x0, x1, y, run, dashed) {
+  if (!c || !pos(c[0]) || !pos(c[1])) return "";
+  const a = logx(c[0], lo, hi, x0, x1), b = logx(c[1], lo, hi, x0, x1);
+  return `<line x1="${n1(a)}" x2="${n1(b)}" y1="${n1(y)}" y2="${n1(y)}" stroke="var(--f${run.colour})" stroke-width="${dashed ? 1 : 1.6}"${dashed ? ' stroke-dasharray="2 2"' : ""}/>`
+    + `<line x1="${n1(a)}" x2="${n1(a)}" y1="${n1(y - 2.5)}" y2="${n1(y + 2.5)}" stroke="var(--f${run.colour})"/><line x1="${n1(b)}" x2="${n1(b)}" y1="${n1(y - 2.5)}" y2="${n1(y + 2.5)}" stroke="var(--f${run.colour})"/>`;
+}
+// D-199: the pairs with their intervals, direct and normalised
+function pairTable(t, P) {
+  if (!P.pairs.length) return "";
+  const rows = P.pairs.map((p) => {
+    const same = isNum(p.os_lo) && isNum(p.os_hi) ? (p.os_lo <= 1 && 1 <= p.os_hi ? "same within measurement spread" : p.os < 1 ? "faster" : "slower") : "no interval (report built before D-199)";
+    return `<tr><td class="nw b">${key(P.runs[p.x])} ${esc(p.slash)}</td><td class="r b">${withCi(p.os, p.os_lo, p.os_hi)}</td><td class="r">${withCi(p.normalised, p.normalised_lo, p.normalised_hi)}</td><td class="r">${isNum(p.n) ? p.n : DASH}</td><td>${esc(same)}</td></tr>`;
+  }).join("");
+  return `<div class="card span3 ptable"><h3>Campaign vs campaign, with 95% intervals</h3><div class="hs"><table class="sm"><tr><th></th><th class="r">OpenSearch, direct</th><th class="r">normalised by ${esc(P.csName)}</th><th class="r">queries</th><th>direct</th></tr>${rows}</table></div>`
+    + `<p class="xs mut">Ratio of the geometric means of the OpenSearch hot medians over the common set (below 1: the first-named campaign is faster), with its 95% interval from each query\u2019s bootstrap spread of its median (direct) or of its OS/${esc(P.cs)} ratio (normalised). Within-round sampling only, as the headline CI; not run-to-run spread.${t.spread_note ? " " + esc(t.spread_note) : ""}</p></div>`;
+}
+// a forest value label clear of its row's marks, inside [x0, x1] and never across the 1x line: right of everything
+// the row draws (markers, both whiskers, the grey line from 1x), else left of it; when neither fits, right (else left)
+// of the markers and whiskers only, over the grey line with a halo in the card colour so the line passes behind it
+const textW = (s, fs) => s.length * fs * 0.6;
+function valueLabel(x, y, txt, fs, marks, x0, x1, xref) {
+  const w = textW(txt, fs);
+  const ok = (a) => a >= x0 && a + w <= x1 && !(a - 2 < xref && xref < a + w + 2);
+  const all = [...marks, xref], lo = Math.min(...all), hi = Math.max(...all);
+  const mlo = Math.min(...marks), mhi = Math.max(...marks);
+  const cand = [hi + 5, lo - 5 - w, mhi + 5, mlo - 5 - w].filter(ok);
+  const a = cand.length ? cand[0] : Math.max(x0, Math.min(x1 - w, mhi + 5));
+  return `<text x="${n1(a)}" y="${n1(y)}" font-size="${fs}" fill="var(--muted)" stroke="var(--panel)" stroke-width="3" paint-order="stroke" text-anchor="start" dominant-baseline="middle">${txt}</text>`;
+}
+// the x positions a forest row draws in one column: the markers (with their half width) and both whisker ends
+function rowMarks(v, nv, dci, nci, lo, hi, x0, x1, s) {
+  const X = (q) => logx(q, lo, hi, x0, x1);
+  const m = [X(v) - s * 1.2, X(v) + s * 1.2];
+  if (pos(nv)) m.push(X(nv) - s, X(nv) + s);
+  for (const c of [dci, nci]) if (c && pos(c[0]) && pos(c[1])) m.push(X(c[0]), X(c[1]));
+  return m;
 }
 function forestSvg(P, t, width = 820) {
   const rows = forestRows(P, t);
@@ -221,9 +280,10 @@ function forestSvg(P, t, width = 820) {
       if (!pos(v)) return;
       const xr = logx(1, lo, hi, x0, x1), xv = logx(v, lo, hi, x0, x1);
       s.push(`<line x1="${n1(xr)}" x2="${n1(xv)}" y1="${n1(y)}" y2="${n1(y)}" stroke="var(--muted)" stroke-width="2" opacity=".35"/>`);
+      s.push(ciLine(r.nci[ci], lo, hi, x0, x1, y + 3, run, true) + ciLine(r.dci[ci], lo, hi, x0, x1, y, run, false));
       s.push(glyph(run, xv, y, r.bold ? 4.4 : 3.6));
       if (pos(nv)) s.push(glyph(run, logx(nv, lo, hi, x0, x1), y, 2.4, true));
-      s.push(`<text x="${n1(xv + (v >= 1 ? 6 : -6))}" y="${n1(y)}" font-size="9.5" fill="var(--muted)" text-anchor="${v >= 1 ? "start" : "end"}" dominant-baseline="middle">${v.toFixed(2)}</text>`);
+      s.push(valueLabel(xv, y, v.toFixed(2), 9.5, rowMarks(v, nv, r.dci[ci], r.nci[ci], lo, hi, x0, x1, r.bold ? 4.4 : 3.6), x0, x1, xr));
     });
   });
   s.push("</svg>");
@@ -260,9 +320,10 @@ function forestMobileSvg(P, t, w = 340) {
         if (!pos(v)) return;
         const yy = y + 28, xr = logx(1, lo, hi, x0, x1), xv = logx(v, lo, hi, x0, x1);
         s.push(`<line x1="${n1(xr)}" x2="${n1(xv)}" y1="${n1(yy)}" y2="${n1(yy)}" stroke="var(--muted)" stroke-width="2" opacity=".35"/>`);
+        s.push(ciLine(r.nci[k], lo, hi, x0, x1, yy + 4, run, true) + ciLine(r.dci[k], lo, hi, x0, x1, yy, run, false));
         if (pos(nv)) s.push(glyph(run, logx(nv, lo, hi, x0, x1), yy, 2.6, true));
         s.push(glyph(run, xv, yy, 4.2));
-        s.push(`<text x="${n1(xv + 7)}" y="${n1(yy)}" font-size="10.5" fill="var(--muted)" text-anchor="start" dominant-baseline="middle">${v.toFixed(2)}</text>`);
+        s.push(valueLabel(xv, yy, v.toFixed(2), 10.5, rowMarks(v, nv, r.dci[k], r.nci[k], lo, hi, x0, x1, 4.2), x0, x1, xr));
       });
     });
     s.push("</svg>");
@@ -273,7 +334,7 @@ function forestMobileSvg(P, t, w = 340) {
 
 function tailsSvg(P, t, w = 420, h = 250) {
   const tl = t.tails || [];
-  const [lo, hi] = msRange(tl.flatMap((x) => [x.p50, x.p99]));
+  const [lo, hi] = msRange(tl.flatMap((x) => [x.p50, x.max]));
   const x0 = 34, x1 = w - 14;
   const tk = [];
   for (const e of pow10Ticks(lo, hi)) for (const m of [1, 2, 4]) if (e * m >= lo && e * m <= hi) tk.push(e * m);
@@ -284,11 +345,14 @@ function tailsSvg(P, t, w = 420, h = 250) {
     const x = tl[i] || {};
     const y = 38 + i * step;
     s.push(`<text x="0" y="${n1(y)}" font-size="10" font-weight="600" fill="var(--fg)" dominant-baseline="middle">${esc(r.short)}</text>`);
-    if (pos(x.p50) && pos(x.p99)) {
-      s.push(`<line x1="${n1(logx(x.p50, lo, hi, x0, x1))}" x2="${n1(logx(x.p99, lo, hi, x0, x1))}" y1="${n1(y)}" y2="${n1(y)}" stroke="var(--f${r.colour})" stroke-width="3" opacity=".5"/>`);
+    // D-201: p50, p90 (from 10 executions per query) and the largest execution, with the executions per query
+    const p90ok = isNum(x.n_min) && x.n_min >= 10;
+    if (pos(x.p50) && pos(x.max)) {
+      s.push(`<line x1="${n1(logx(x.p50, lo, hi, x0, x1))}" x2="${n1(logx(x.max, lo, hi, x0, x1))}" y1="${n1(y)}" y2="${n1(y)}" stroke="var(--f${r.colour})" stroke-width="3" opacity=".5"/>`);
     }
-    for (const k of ["p50", "p90", "p99"]) if (pos(x[k])) s.push(glyph(r, logx(x[k], lo, hi, x0, x1), y, k === "p50" ? 4 : 3, k !== "p50"));
-    s.push(`<text x="${x0}" y="${n1(y + 16)}" font-size="9.5" fill="var(--muted)">p50 ${fmtMs(x.p50)} \u00b7 p90 ${fmtMs(x.p90)} \u00b7 p99 ${fmtMs(x.p99)} ms</text>`);
+    for (const k of ["p50", ...(p90ok ? ["p90"] : []), "max"]) if (pos(x[k])) s.push(glyph(r, logx(x[k], lo, hi, x0, x1), y, k === "p50" ? 4 : 3, k !== "p50"));
+    const nn = isNum(x.n_min) ? (x.n_min === x.n_max ? `n ${x.n_min}` : `n ${x.n_min}${DASH}${x.n_max}`) : "n n/a";
+    s.push(`<text x="${x0}" y="${n1(y + 16)}" font-size="9.5" fill="var(--muted)">p50 ${fmtMs(x.p50)} \u00b7 ${p90ok ? `p90 ${fmtMs(x.p90)} \u00b7 ` : ""}max ${fmtMs(x.max)} ms \u00b7 ${nn} per query</text>`);
   });
   s.push("</svg>");
   return s.join("");
@@ -389,7 +453,7 @@ function slopeSvg(P, w = 420, h = 300) {
 
 // ------------------------------------------------------------------ 3 Every query
 function ladderRange(P) {
-  const v = P.rows.flatMap((r) => r.f.flatMap((f) => [f.ratio, pos(f.os_p99) && pos(f.ch) ? f.os_p99 / f.ch : null]));
+  const v = P.rows.flatMap((r) => r.f.flatMap((f) => { const tl = tailOf(f, "os"); return [f.ratio, pos(tl.v) && pos(f.ch) ? tl.v / f.ch : null]; }));
   const vv = v.filter(pos);
   const lo = Math.min(0.5, Math.pow(2, Math.floor(Math.log2(Math.min(...vv, 1)))));
   const hi = Math.max(64, Math.pow(2, Math.ceil(Math.log2(Math.max(...vv, 1)))));
@@ -411,8 +475,9 @@ function ladderSvg(P, r, LR, w = 300, h = 20) {
   P.runs.forEach((run, i) => {
     const f = r.f[i];
     if (pos(f.ratio)) {
-      if (pos(f.os_p99) && pos(f.ch)) {
-        const x99 = logx(f.os_p99 / f.ch, lo, hi, 4, w - 4);
+      const tl = tailOf(f, "os");
+      if (pos(tl.v) && pos(f.ch)) {
+        const x99 = logx(tl.v / f.ch, lo, hi, 4, w - 4);
         s.push(`<line x1="${n1(x99)}" x2="${n1(x99)}" y1="${h / 2 - 4}" y2="${h / 2 + 4}" stroke="var(--f${run.colour})" stroke-width="1.2"/>`);
       }
       s.push(glyph(run, logx(f.ratio, lo, hi, 4, w - 4), h / 2, 3.8, !!f.why));
@@ -446,8 +511,9 @@ function tailsSpark(P, r) {
   const s = [`<svg class="spark" width="${4 + 13 * P.runs.length}" height="16" aria-hidden="true">`];
   P.runs.forEach((run, i) => {
     const f = r.f[i];
-    if (pos(f.os) && pos(f.os_p99)) {
-      const t = Math.min(f.os_p99 / f.os, 3);
+    const tl = tailOf(f, "os");
+    if (pos(f.os) && pos(tl.v)) {
+      const t = Math.min(tl.v / f.os, 3);
       const hh = (t - 1) / 2 * 14 + 1;
       s.push(`<rect x="${2 + i * 13}" y="${n1(15 - hh)}" width="10" height="${n1(hh)}" fill="var(--f${run.colour})"/>`);
     }
@@ -472,7 +538,7 @@ function ladderRows(P, LR) {
       + `</td><td class="c-lad">${ladderSvg(P, r, LR)}</td>`
       + P.pairs.map((p) => ratioCell(r.view[p.k], p.slash)).join("")
       + P.runs.map((run, i) => `<td class="r" data-label="${esc(run.short)} ms">${fmtMs(r.f[i].os)}</td>`).join("")
-      + `<td class="r mut" data-label="${esc(P.cs)} ms">${fmtMs(gm(r.f.map((f) => f.ch)))}</td><td data-label="Tail p99/p50">${tailsSpark(P, r)}</td></tr>`);
+      + `<td class="r mut" data-label="${esc(P.cs)} ms">${fmtMs(gm(r.f.map((f) => f.ch)))}</td><td data-label="Tail/p50" title="${esc(P.runs.map((run, i) => `${run.short}: ${tailTxt(tailOf(r.f[i], "os"))}`).join("; "))}">${tailsSpark(P, r)}</td></tr>`);
   }
   return out.join("");
 }
@@ -491,7 +557,7 @@ function matrixParts(t, P) {
   const R = P.runs.map((_, i) => i);
   const groups = [
     ["Hot p50, ms (TC-SER-01)", [...R.map((i) => ["os", i]), ["ch", null]]],
-    ["p99, ms", R.map((i) => ["os_p99", i])],
+    ["Tail, ms (p99 at n\u2265100, p90 at n\u226510, else max; n)", R.map((i) => ["tail", i])],
     ["First run, ms (TC-SER-02)", [...R.map((i) => ["os_first", i]), ["ch_first", null]]],
     [`OpenSearch / ${P.csName}`, R.map((i) => ["ratio", i])],
   ];
@@ -506,7 +572,7 @@ function matrixParts(t, P) {
       ci++;
     });
   }
-  const val = (r, k, i) => (k === "pair" ? r.view[i] : i !== null ? r.f[i][k] : gm(r.f.map((f) => f[k === "ch" ? "ch" : "ch_first"])));
+  const val = (r, k, i) => (k === "pair" ? r.view[i] : k === "tail" ? tailOf(r.f[i], "os").v : i !== null ? r.f[i][k] : gm(r.f.map((f) => f[k === "ch" ? "ch" : "ch_first"])));
   const trs = P.rows.map((r) => {
     const tds = [];
     for (const [, cols] of groups) {
@@ -514,7 +580,8 @@ function matrixParts(t, P) {
         const v = val(r, k, i);
         const div = k === "ratio" || k === "pair";
         const cls = div ? heatCls(k === "ratio" && pos(v) ? v / 4 : v, "d") : heatCls(v, "t");
-        tds.push(`<td class="r${cls}${j === 0 ? " gs" : ""}" data-v="${pos(v) ? v : ""}">${div ? (pos(v) ? v.toFixed(2) : DASH) : fmtMs(v)}</td>`);
+        const tl = k === "tail" ? tailOf(r.f[i], "os") : null;
+        tds.push(`<td class="r${cls}${j === 0 ? " gs" : ""}" data-v="${pos(v) ? v : ""}"${tl ? ` title="${esc(tailTxt(tl))}"` : ""}>${div ? (pos(v) ? v.toFixed(2) : DASH) : fmtMs(v)}${tl && pos(tl.v) ? `<span class="xs mut"> ${esc(tl.k.startsWith("max") ? "max" : tl.k)} n${esc(tl.n)}</span>` : ""}</td>`);
       });
     }
     const why = whyOf(P, r);
@@ -524,7 +591,7 @@ function matrixParts(t, P) {
     + P.runs.map((r) => `<td class="r b">${fmtMs(r.common.os_ms)}</td>`).join("") + `<td class="r">${fmtMs(gm(P.runs.map((r) => r.common.ch_ms)))}</td>`
     + `<td colspan="${P.runs.length}"></td><td colspan="${P.runs.length + 1}"></td>`
     + P.runs.map((r) => `<td class="r b">${f2(r.common.geomean)}</td>`).join("")
-    + P.pairs.map((p) => `<td class="r b">${f2(p.os, 3)}</td>`).join("") + "<td></td></tr>";
+    + P.pairs.map((p) => `<td class="r b" title="${esc(withCi(p.os, p.os_lo, p.os_hi, 3))}">${f2(p.os, 3)}${isNum(p.os_lo) ? `<span class="xs mut"> [${f2(p.os_lo)}${DASH}${f2(p.os_hi)}]</span>` : ""}</td>`).join("") + "<td></td></tr>";
   const legend = '<div class="sm mlegend"><span>Time cells: darker grey = slower (log scale, 10 ms\u20135 s).</span>'
     + '<span>Ratio cells: <span class="swb">blue</span> = the first-named campaign is faster, <span class="swo">orange</span> = slower, '
     + `white = equal; full colour at 3${TIMES} (OS/${esc(P.cs)} cells are centred on 4${TIMES}).</span><span>Click a column to sort, a row for every number.</span></div>`;
@@ -552,7 +619,7 @@ function contextBlock(t, P) {
       + `<td class="r">${f2(h.frontend)}</td><td class="r">${f2(h.engine)}</td><td class="r">${f2(o.pull_unique, 1)}</td><td class="r">${f2(h.pull_unique, 1)}</td>`
       + `<td class="r">${isNum(v.match) ? v.match : DASH}</td><td class="r">${isNum(v.approx) ? v.approx : DASH}</td><td class="r">${isNum(v.error) ? v.error : DASH}</td></tr>`;
   }).join("");
-  const idt = P.runs.flatMap((r) => (r.identity || []).map((d) => `<tr><td class="nw">${key(r)} ${esc(r.short)}${(r.identity || []).length > 1 ? ` r${esc(d.round)}` : ""}</td><td>${esc(d.os_version || "")}</td><td>${esc(d.data_nodes || "")}</td><td>${esc(d.masters || "none")}</td><td>${esc(d.region || "")} ${esc(d.az_id || "")}</td><td class="sm">${esc(d.arn || "")}</td></tr>`)).join("");
+  const idt = P.runs.flatMap((r) => (r.identity || []).map((d) => `<tr><td class="nw">${key(r)} ${esc(r.short)}${(r.identity || []).length > 1 ? ` r${esc(d.round)}` : ""}</td><td>${esc(d.os_version || "")}</td><td>${esc(d.data_nodes || "")}${d.nodes_read ? `<div class="xs mut">read from the domain at ${esc(d.nodes_read.read_at)}: ${esc(d.nodes_read.text)}</div>` : ""}</td><td>${esc(d.masters || "none")}</td><td>${esc(d.region || "")} ${esc(d.az_id || "")}</td><td class="sm">${esc(d.arn || "")}</td></tr>`)).join("");
   const chv = [...new Set(P.runs.flatMap((r) => (r.identity || []).flatMap((d) => d.ch_versions || [])))];
   const hs = (x) => `<div class="hs">${x}</div>`;
   const hwCh = [...new Set(P.runs.map((r) => (r.stack_hw || {}).ch).filter(Boolean))];
@@ -583,7 +650,7 @@ function methodBlock(t, P) {
   return `<details class="meth"><summary>How the numbers are made, and what they cannot tell</summary><div class="note sm">`
     + `<p><b>Hot median:</b> the median of ${nexec ? `the ${nexec} timed executions` : "the timed executions"} of each query after warm-up (TC-SER-01), different literals per execution. `
     + `<b>OS/${esc(P.cs)}:</b> the geometric mean, over the queries every campaign scored (${t.common.n}), of OpenSearch\u2019s hot median divided by ${esc(P.csName)}\u2019s on the same stack. `
-    + `<b>95% CI:</b> from the spread of bootstrap ratios within the round; it does not cover stack-to-stack variation. <b>Campaign vs campaign:</b> the geometric mean of one campaign\u2019s OpenSearch medians over the other\u2019s; normalised = the same after dividing each by its own ${esc(P.csName)}.</p>`
+    + `<b>95% CI:</b> from the spread of bootstrap ratios within the round; it does not cover stack-to-stack variation. Campaign vs campaign has an interval of the same kind (D-199), and the title states a difference only when it excludes 1. <b>Campaign vs campaign:</b> the geometric mean of one campaign\u2019s OpenSearch medians over the other\u2019s; normalised = the same after dividing each by its own ${esc(P.csName)}.</p>`
     + `<p><b>Limits:</b> ${esc(lim.join(" "))}</p><p class="mut">${esc(t.method || "")}</p></div></details>`;
 }
 
@@ -616,7 +683,7 @@ function tierView(t, ti) {
   const charts = (P.pairs.length ? chartCard("Where the campaigns differ, by level and use case",
     `Ratio of OpenSearch hot medians, geometric mean over the queries in each row. Left of the black line: the first-named campaign is faster. Filled = direct; hollow = after dividing each side by its own ${esc(P.csName)} (removes the stack and region difference). Log scale.`,
     both(forestSvg(P, t), forestMobileSvg(P, t)), "span2") : "")
-    + chartCard("Latency tails", `Geometric mean over the ${t.common.n} common queries of OpenSearch p50, p90 and p99. Filled = p50.`,
+    + chartCard("Latency tails", `Geometric mean over the ${t.common.n} common queries of OpenSearch p50, p90 and the largest timed execution (max); n = timed executions per query, too few for a p99 (D-201). Filled = p50.`,
       both(tailsSvg(P, t, 420, 250), bigger(tailsSvg(P, t, 330, 210))))
     + (one ? "" : chartCard(`Per query, every campaign against ${P.runs[0].short}`,
       `Below the black line, the campaign is faster than ${esc(P.runs[0].label)}; dashed lines mark 2${TIMES} and 4${TIMES}. ${P.runs.slice(1).map((r, i) => `${key(r)} ${esc(r.short)} ${i === 0 ? "filled" : "hollow"}`).join(", ")}. Log axes.`,
@@ -627,14 +694,14 @@ function tierView(t, ti) {
       both(slopeSvg(P), bigger(slopeSvg(P, 330, 320), 1.15))) : "");
   const m = matrixParts(t, P);
   const heads = P.pairs.map((p) => `<th class="r">${esc(p.slash)}</th>`).join("") + P.runs.map((r) => `<th class="r">${esc(r.short)} ms</th>`).join("");
-  const compact = `<div class="vcmp"><p class="sub sm">Ladder: each campaign\u2019s hot p50 divided by its own ${esc(P.csName)} p50 (black line = ${esc(P.csName)}, log ${+LR[0].toFixed(2)}\u2013${LR[1]}${TIMES}); the short tick of the same colour is its p99; hollow = left out of that campaign\u2019s score. Ratio columns: blue bar left = faster, orange bar right = slower, bold over 10%. Tail: p99/p50 per campaign.</p>`
+  const compact = `<div class="vcmp"><p class="sub sm">Ladder: each campaign\u2019s hot p50 divided by its own ${esc(P.csName)} p50 (black line = ${esc(P.csName)}, log ${+LR[0].toFixed(2)}\u2013${LR[1]}${TIMES}); the short tick of the same colour is its tail (p99 at n\u2265100, p90 at n\u226510, else the largest execution); hollow = left out of that campaign\u2019s score. Ratio columns: blue bar left = faster, orange bar right = slower, bold over 10%. Tail: tail/p50 per campaign (hover for the values and n).</p>`
     + `<div class="mob lax"><div class="xs mut">Ladder scale: OpenSearch time / ${esc(P.csName)} time</div>${ladderAxis(LR)}</div>`
     + `<table class="ctab"><thead><tr><th>Query</th><th>What it asks</th><th>Ladder (OS/${esc(P.cs)}, log)</th>${heads}<th class="r">${esc(P.cs)} ms</th><th>Tail</th></tr></thead><tbody>${ladderRows(P, LR)}</tbody></table></div>`;
   const allnum = `<div class="vall">${m.legend}<div class="hs mwrap"><table class="sm mtx"><thead>${m.hdr1}<tr>${m.h2}</tr></thead><tbody>${m.sm}${m.trs}</tbody></table></div></div>`;
   const warn = (t.warnings || []).map((w) => `<div class="warn">${esc(w)}</div>`).join("");
   return `<section class="cmpd-tier" data-tier="${ti}"><div class="tag">Tier ${esc(t.tier)} \u00b7 ${P.runs.length} campaign${one ? "" : "s"} \u00b7 reference ${esc(P.runs[0].label)} (${esc(P.runs[0].name)})</div>`
-    + `<h1>${esc(t.takeaway || "")}</h1><p class="sub">${esc(subline(t, P))}</p>${warn}`
-    + `<h2><span class="step">1</span>Result</h2><div class="g3">${cards(t, P)}</div>`
+    + `<h1>${esc(t.takeaway || "")}</h1>${t.spread_note ? `<p class="sub b spn">${esc(t.spread_note)}</p>` : ""}<p class="sub">${esc(subline(t, P))}</p>${warn}`
+    + `<h2><span class="step">1</span>Result</h2><div class="g3">${cards(t, P)}${pairTable(t, P)}</div>`
     + `<h2><span class="step">2</span>Patterns</h2><div class="hov sm b" data-idle="Hover any point or row to light the same query everywhere; click for every number.">Hover any point or row to light the same query everywhere; click for every number.</div>`
     + `<div class="g3">${charts}</div>`
     + `<h2><span class="step">3</span>Every query<span class="seg" role="group" aria-label="Table view"><button type="button" data-view="compact" aria-pressed="true">Compact</button><button type="button" data-view="all" aria-pressed="false">All numbers</button></span></h2>`
@@ -649,14 +716,14 @@ export function renderCompare(model) {
 
 // ------------------------------------------------------------------ the detail panel
 function stripSvg(P, r, w = 380) {
-  const all = r.f.flatMap((f) => [f.os, f.ch, f.os_p90, f.os_p99, f.ch_p90, f.ch_p99, ...((f.os_exec || []).flat()), ...((f.ch_exec || []).flat())]);
+  const all = r.f.flatMap((f) => [f.os, f.ch, tailOf(f, "os").v, tailOf(f, "ch").v, ...((f.os_exec || []).flat()), ...((f.ch_exec || []).flat())]);
   const [lo, hi] = msRange(all);
   const x0 = 70, x1 = w - 8, rh = 18;
   const lines = [];
   P.runs.forEach((run, i) => {
     const f = r.f[i];
-    lines.push({ run, sys: "os", lab: `${run.short} OS`, p: [f.os, f.os_p90, f.os_p99], ex: f.os_exec });
-    lines.push({ run, sys: "ch", lab: `${run.short} ${P.cs}`, p: [f.ch, f.ch_p90, f.ch_p99], ex: f.ch_exec });
+    lines.push({ run, sys: "os", lab: `${run.short} OS`, p: [f.os, tailOf(f, "os").v], ex: f.os_exec });
+    lines.push({ run, sys: "ch", lab: `${run.short} ${P.cs}`, p: [f.ch, tailOf(f, "ch").v], ex: f.ch_exec });
   });
   const H = 18 + rh * lines.length;
   const tk = [];
@@ -685,19 +752,20 @@ export function queryPanel(model, ti, qid) {
   if (!r) return "";
   let h = '<button type="button" class="x" data-close="1" aria-label="Close">\u00d7</button>'
     + `<div class="tag">${esc(P.labels[r.level] || r.level || "")}</div><h2>${esc(r.id)} \u00b7 ${esc(r.title)}</h2>`
-    + `<div class="hs"><table class="ptab"><tr class="hdr"><th></th><th class="r">OS p50</th><th class="r">p90</th><th class="r">p99</th><th class="r">n</th><th class="r">err</th><th class="r">${esc(P.cs)} p50</th><th class="r">${esc(P.cs)} p99</th><th class="r">OS/${esc(P.cs)}</th><th class="r">1st run OS</th><th class="r">1st ${esc(P.cs)}</th></tr>`;
+    + `<div class="hs"><table class="ptab"><tr class="hdr"><th></th><th class="r">OS p50</th><th class="r">OS tail</th><th class="r">n</th><th class="r">err</th><th class="r">${esc(P.cs)} p50</th><th class="r">${esc(P.cs)} tail</th><th class="r">${esc(P.cs)} n</th><th class="r">OS/${esc(P.cs)}</th><th class="r">1st run OS</th><th class="r">1st ${esc(P.cs)}</th></tr>`;
   P.runs.forEach((run, i) => {
     const x = r.f[i];
-    h += `<tr><td class="nw b fl">${key(run)} ${esc(run.short)}</td><td class="r b" data-label="OS p50">${fmtMs(x.os)}</td><td class="r" data-label="OS p90">${fmtMs(x.os_p90)}</td>`
-      + `<td class="r" data-label="OS p99">${fmtMs(x.os_p99)}</td><td class="r" data-label="n">${isNum(x.os_n) ? x.os_n : DASH}</td><td class="r" data-label="errors">${isNum(x.os_errors) ? x.os_errors : DASH}</td>`
-      + `<td class="r" data-label="${esc(P.cs)} p50">${fmtMs(x.ch)}</td><td class="r" data-label="${esc(P.cs)} p99">${fmtMs(x.ch_p99)}</td><td class="r" data-label="OS/${esc(P.cs)}">${fx(x.ratio)}</td>`
+    const to = tailOf(x, "os"), tc = tailOf(x, "ch");
+    h += `<tr><td class="nw b fl">${key(run)} ${esc(run.short)}</td><td class="r b" data-label="OS p50">${fmtMs(x.os)}</td><td class="r nw tl" data-label="OS tail">${esc(pos(to.v) ? `${to.k} ${fmtMs(to.v)}` : DASH)}</td>`
+      + `<td class="r" data-label="n">${isNum(x.os_n) ? x.os_n : DASH}</td><td class="r" data-label="errors">${isNum(x.os_errors) ? x.os_errors : DASH}</td>`
+      + `<td class="r" data-label="${esc(P.cs)} p50">${fmtMs(x.ch)}</td><td class="r nw tl" data-label="${esc(P.cs)} tail">${esc(pos(tc.v) ? `${tc.k} ${fmtMs(tc.v)}` : DASH)}</td><td class="r" data-label="${esc(P.cs)} n">${isNum(x.ch_n) ? x.ch_n : DASH}</td><td class="r" data-label="OS/${esc(P.cs)}">${fx(x.ratio)}</td>`
       + `<td class="r" data-label="1st run OS">${fmtMs(x.os_first)}</td><td class="r" data-label="1st run ${esc(P.cs)}">${fmtMs(x.ch_first)}</td></tr>`;
     if (x.left_out || x.why) h += `<tr><td></td><td colspan="10" class="sm bad">${esc(x.left_out || x.why)}${x.left_out && x.why && !x.left_out.includes("serial") ? "" : ""}</td></tr>`;
   });
   const missing = P.runs.filter((_, i) => !r.f[i].os_exec && !r.f[i].ch_exec);
-  h += `</table></div><p class="sm mut">All times in ms. OS p50/p90/p99: TC-SER-01, the timed executions after warm-up. 1st run: TC-SER-02, the first execution on the loaded data. ${esc(P.cs)} = ${esc(P.csName)} on the same stack (the control).</p>`
-    + `<h3>Every timed execution</h3><p class="xs mut">One point per timed execution (TC-SER-01), long tick p50, short ticks p90 and p99, log axis in ms.${missing.length ? ` ${esc(missing.map((x) => x.short).join(", "))}: the report holds the percentiles only (built before D-197, which added the executions to campaign-report.json).` : ""}</p>${stripSvg(P, r)}`;
-  if (P.pairs.length) h += `<h3>Between campaigns (OS hot p50)</h3><p>${P.pairs.map((p) => `${esc(p.slash)}: <b>${pos(r.view[p.k]) ? r.view[p.k].toFixed(3) + TIMES : DASH}</b>`).join(" \u00b7 ")}</p>`;
+  h += `</table></div><p class="sm mut">All times in ms. OS p50 and tail: TC-SER-01, the timed executions after warm-up; the tail is the p99 from 100 executions, the p90 from 10, else the largest of the n (D-201). 1st run: TC-SER-02, the first execution on the loaded data. ${esc(P.cs)} = ${esc(P.csName)} on the same stack (the control).</p>`
+    + `<h3>Every timed execution</h3><p class="xs mut">One point per timed execution (TC-SER-01), long tick p50, short tick the tail, log axis in ms.${missing.length ? ` ${esc(missing.map((x) => x.short).join(", "))}: the report holds the percentiles only (built before D-197, which added the executions to campaign-report.json).` : ""}</p>${stripSvg(P, r)}`;
+  if (P.pairs.length) h += `<h3>Between campaigns (OS hot p50)</h3><p class="xs mut">Per query, without an interval; the intervals of the common set are in Result.</p><p>${P.pairs.map((p) => `${esc(p.slash)}: <b>${pos(r.view[p.k]) ? r.view[p.k].toFixed(3) + TIMES : DASH}</b>`).join(" \u00b7 ")}</p>`;
   return h;
 }
 

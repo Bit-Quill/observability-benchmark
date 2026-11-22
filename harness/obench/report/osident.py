@@ -143,7 +143,7 @@ def identity(run_path, env: dict, vers: dict | None = None) -> dict:
     data = "%s x %s" % (o.get("count"), o.get("instance_type")) if o.get("instance_type") else "n/a"
     masters = ("%s x %s dedicated cluster-manager nodes" % (ms.get("count"), ms.get("instance_type")) if ms else
                "none: the data nodes are cluster-manager eligible" if o.get("instance_type") else "n/a")
-    return {"system": o.get("label") or "OS-OPT", "external": ext, "endpoint": endpoint, "region": region,
+    out = {"system": o.get("label") or "OS-OPT", "external": ext, "endpoint": endpoint, "region": region,
             "domain_name": name, "arn": arn, "arn_source": src,
             "os_version": vers.get("os_version_number"), "os_build": vers.get("os_build_hash"),
             "os_engine_version": vers.get("os_engine_version"),
@@ -152,6 +152,36 @@ def identity(run_path, env: dict, vers: dict | None = None) -> dict:
             "az_id": (env or {}).get("az_id"), "az_choice": o.get("az_choice") or (env or {}).get("az_choice"),
             "ch_versions": vers.get("ch_versions") or ([str(c["version"])] if c.get("version") else []),
             "ch_git_hashes": vers.get("ch_git_hashes") or []}
+    nr = nodes_read(gi.get("nodes"))
+    if nr:                    # D-205: only a run that read the domain's nodes (an external domain, from D-205 on)
+        out["nodes_read"] = nr
+    return out
+
+
+def nodes_read(rec) -> dict | None:
+    """D-205: what G-01 read of an external domain's nodes, summarised: {read_at, count, roles (role -> nodes),
+    heap_max (distinct values), version (distinct), text}, or None when the run read none."""
+    if not isinstance(rec, dict) or not rec.get("read_at"):
+        return None
+    ns = [n for n in rec.get("nodes") or [] if isinstance(n, dict)]
+    if not ns:
+        return {"read_at": rec["read_at"], "count": None, "roles": {}, "heap_max": [], "version": [],
+                "text": "the domain did not answer _cat/nodes (HTTP %s%s)" % (
+                    rec.get("status"), ", %s" % rec["error"] if rec.get("error") else "")}
+    roles = {}
+    for n in ns:
+        for r in n.get("roles") or []:
+            roles[r] = roles.get(r, 0) + 1
+    heap = sorted({str(n.get("heap_max")) for n in ns if n.get("heap_max")})
+    ver = sorted({str(n.get("version")) for n in ns if n.get("version")})
+    kinds = {}
+    for n in ns:
+        k = "+".join(sorted(n.get("roles") or [])) or "no role"
+        kinds[k] = kinds.get(k, 0) + 1
+    text = "%d nodes: %s; heap max %s; version %s" % (len(ns), ", ".join("%d %s" % (v, k) for k, v in sorted(
+        kinds.items())), "/".join(heap) or "n/a", "/".join(ver) or "n/a")
+    return {"read_at": rec["read_at"], "count": len(ns), "roles": dict(sorted(roles.items())), "heap_max": heap,
+            "version": ver, "text": text}
 
 
 def rows(ident: dict) -> list:
@@ -167,6 +197,9 @@ def rows(ident: dict) -> list:
             ["OpenSearch topology", "%s data nodes; %s (%s)" % (escape(str(i.get("data_nodes"))),
                                                                escape(str(i.get("masters"))),
                                                                escape(str(i.get("topology_source"))))],
+            *([["OpenSearch nodes, read from the domain at %s" % escape(str(i["nodes_read"].get("read_at"))),
+                escape(str(i["nodes_read"].get("text"))) + " (GET _cat/nodes; the instance type is as the owner "
+                "declared it)"]] if i.get("nodes_read") else []),
             ["region / AZ ID of the stack", "%s / %s; %s" % (
                 escape(str(i.get("region") or "n/a")), escape(str(i.get("az_id") or "n/a")),
                 escape(str(i.get("az_choice") or "how it was chosen is not recorded in this run")))],
