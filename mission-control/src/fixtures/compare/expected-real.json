@@ -7,7 +7,7 @@
   "flv1-os39-nomgr-M",
   "flv1-os39-mgr-M"
  ],
- "method": "Common set: the queries every compared campaign of the tier scored. OS/CH: the geometric mean over the set of each query's OpenSearch hot median over ClickHouse's (a campaign with several rounds: the geometric mean over its rounds). 95% CI: normal approximation from each round's spread of the log bootstrap ratios (per_stack_log_sd); it covers the sampling within each round only, not the stack-to-stack spread, which the per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). ClickStack across campaigns (D-211): the geometric mean of the stacks' ClickStack medians, each campaign's own stack; a query OpenSearch never answered keeps its ClickStack medians and stays out of every score. Tails (D-201): the p99 from 100 timed executions, the p90 from 10, else the largest of the n. Cost (D-200): list-price estimates; an external OpenSearch domain is not ours and is shown apart.",
+ "method": "Common set: the queries every compared campaign of the tier scored. OS/CH: the geometric mean over the set of each query's OpenSearch hot median over ClickHouse's (a campaign with several rounds: the geometric mean over its rounds). 95% CI: normal approximation from each round's spread of the log bootstrap ratios (per_stack_log_sd); it covers the sampling within each round only, not the stack-to-stack spread, which the per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). Not scored by design (D-180, D-218): the catalog's request-path reference Q0 and any other `scored: false` query, beside the scored queries and in no score. ClickStack across campaigns (D-211): the geometric mean of the stacks' ClickStack medians, each campaign's own stack; a query OpenSearch never answered keeps its ClickStack medians and stays out of every score. Tails (D-201): the p99 from 100 timed executions, the p90 from 10, else the largest of the n. Cost (D-200, D-222): list-price estimates of instance hours, from the first unit start to the last unit end of the round, at the on-demand list prices of the run's env.json (the repository's constants in infra/deploy/topologies.yaml); storage (gp3), data transfer, S3 and the stack's time outside the units are not in it; an external OpenSearch domain is not ours and is shown apart.",
  "tiers": [
   {
    "categories": [
@@ -1381,6 +1381,7 @@
       }
      ],
      "title": "100 timestamps in a window",
+     "unscored": "a request-path reference (100 timestamps, no sort), reported beside the scored queries, never in a score",
      "view": [
       0.7426194024381083,
       0.734331232048815,
@@ -1617,6 +1618,7 @@
       }
      ],
      "title": "Checkout spans in the last 10 minutes",
+     "unscored": null,
      "view": [
       0.374304149356912,
       0.3651289333326243,
@@ -1853,6 +1855,7 @@
       }
      ],
      "title": "Tail: newest 100 WARN+ logs of one service, last 15 minutes",
+     "unscored": null,
      "view": [
       0.4979023517906004,
       0.5042601720162809,
@@ -2089,6 +2092,7 @@
       }
      ],
      "title": "Any 10 logs in the window",
+     "unscored": null,
      "view": [
       1.2729002845305175,
       1.2359032427385745,
@@ -2325,6 +2329,7 @@
       }
      ],
      "title": "All logs of one trace",
+     "unscored": null,
      "view": [
       0.54517433111129,
       0.5308305886824062,
@@ -2561,6 +2566,7 @@
       }
      ],
      "title": "Slowest 100 requests of an endpoint, last 24 hours",
+     "unscored": null,
      "view": [
       0.37605986267609365,
       0.4185191310742039,
@@ -2797,6 +2803,7 @@
       }
      ],
      "title": "Newest 1,000 logs, all fields",
+     "unscored": null,
      "view": [
       0.819743408674898,
       0.7498139403875166,
@@ -3033,6 +3040,7 @@
       }
      ],
      "title": "Errors by service, last hour",
+     "unscored": null,
      "view": [
       0.588932376633832,
       0.5879223294102659,
@@ -3269,6 +3277,7 @@
       }
      ],
      "title": "Top 20 pods by error log count over 7 days",
+     "unscored": null,
      "view": [
       0.17435991109666515,
       0.1747549228993437,
@@ -3505,6 +3514,7 @@
       }
      ],
      "title": "Biggest traces",
+     "unscored": null,
      "view": [
       0.7954601315243766,
       0.8107125391231734,
@@ -3741,6 +3751,7 @@
       }
      ],
      "title": "Log rate per pod of one service, 5-minute buckets, last hour",
+     "unscored": null,
      "view": [
       0.7864196451407619,
       0.7757420797263831,
@@ -3977,6 +3988,7 @@
       }
      ],
      "title": "Error timeline of one service, 1-minute buckets over 6 hours",
+     "unscored": null,
      "view": [
       0.5910004929406864,
       0.6925779945088114,
@@ -4213,6 +4225,7 @@
       }
      ],
      "title": "Log volume by service, 6-hour buckets over 7 days",
+     "unscored": null,
      "view": [
       0.17297924888305288,
       0.19979978661027664,
@@ -4449,6 +4462,7 @@
       }
      ],
      "title": "Apdex per service, last hour",
+     "unscored": null,
      "view": [
       0.4256896071769603,
       0.4920137138622787,
@@ -4685,6 +4699,7 @@
       }
      ],
      "title": "Error rate by service.version for one service, last 24 hours",
+     "unscored": null,
      "view": [
       0.7349808376763404,
       0.658666451970284,
@@ -4921,6 +4936,7 @@
       }
      ],
      "title": "Severity class per service per day over 7 days",
+     "unscored": null,
      "view": [
       0.21588276657920452,
       0.24581947266677248,
@@ -5157,6 +5173,7 @@
       }
      ],
      "title": "Daily request count and mean duration by service over 7 days",
+     "unscored": null,
      "view": [
       0.0988006182765629,
       0.09943222276681944,
@@ -5393,6 +5410,7 @@
       }
      ],
      "title": "Total and error log count over 7 days",
+     "unscored": null,
      "view": [
       1.0485693265004836,
       1.1100378200473184,
@@ -5629,6 +5647,7 @@
       }
      ],
      "title": "Distinct pods in the window",
+     "unscored": null,
      "view": [
       0.6389385059449456,
       0.7135486718694689,
@@ -5865,6 +5884,7 @@
       }
      ],
      "title": "p50/p95/p99 duration by service and span name, last hour",
+     "unscored": null,
      "view": [
       0.5624431859719558,
       0.5449491922517294,
@@ -6101,6 +6121,7 @@
       }
      ],
      "title": "Distinct traces per service, last hour",
+     "unscored": null,
      "view": [
       0.6055004299715108,
       0.6498094036260814,
@@ -6337,6 +6358,7 @@
       }
      ],
      "title": "RED per service (server spans), 15-minute buckets over 6 hours",
+     "unscored": null,
      "view": [
       0.6214204454468015,
       0.6246428837270563,
@@ -6573,6 +6595,7 @@
       }
      ],
      "title": "Distinct pods with errors per service, last 24 hours",
+     "unscored": null,
      "view": [
       0.457730696833305,
       0.45547347342212924,
@@ -6809,6 +6832,7 @@
       }
      ],
      "title": "Daily distinct traces over 7 days",
+     "unscored": null,
      "view": [
       0.21498714437378721,
       0.2241893587916465,
@@ -7045,6 +7069,7 @@
       }
      ],
      "title": "Hourly p99 of one endpoint over 7 days",
+     "unscored": null,
      "view": [
       0.6335396890049481,
       0.8278256100041007,
@@ -7281,6 +7306,7 @@
       }
      ],
      "title": "Count of a full-text term, last hour",
+     "unscored": null,
      "view": [
       0.6126630819922108,
       0.6339961328100906,
@@ -7517,6 +7543,7 @@
       }
      ],
      "title": "Newest 100 logs with a common token",
+     "unscored": null,
      "view": [
       0.4692266983649092,
       0.4296703027252318,
@@ -7753,6 +7780,7 @@
       }
      ],
      "title": "Newest 100 logs matching a phrase, last 24 hours",
+     "unscored": null,
      "view": [
       0.20744987964422437,
       0.20422616695300302,
@@ -7989,6 +8017,7 @@
       }
      ],
      "title": "Full-text term in one service, 5-minute buckets over 24 hours",
+     "unscored": null,
      "view": [
       0.5924508228350712,
       0.5699966572439024,
@@ -8225,6 +8254,7 @@
       }
      ],
      "title": "Wildcard (LIKE) match on body, count by service, last 24 hours",
+     "unscored": null,
      "view": [
       0.6711037027213027,
       0.7329883203539114,
@@ -8461,6 +8491,7 @@
       }
      ],
      "title": "Regular expression on body, count, last 24 hours",
+     "unscored": null,
      "view": [
       0.7470815249921179,
       0.8930396812052745,
@@ -8697,6 +8728,7 @@
       }
      ],
      "title": "Newest 100 logs with an ILIKE substring",
+     "unscored": null,
      "view": [
       0.42700807756791737,
       1.1464656839901752,
@@ -8933,6 +8965,7 @@
       }
      ],
      "title": "ERROR logs with the first word extracted",
+     "unscored": null,
      "view": [
       0.756194991410811,
       0.6834194126781363,
@@ -9169,6 +9202,7 @@
       }
      ],
      "title": "ERROR logs grouped by first word",
+     "unscored": null,
      "view": [
       0.937205241726391,
       0.7872742670642703,
@@ -9405,6 +9439,7 @@
       }
      ],
      "title": "Access-log status per minute in us-east regions (rex parsing)",
+     "unscored": null,
      "view": [
       0.9771860038663541,
       0.9817273898780966,
@@ -9641,6 +9676,7 @@
       }
      ],
      "title": "Log patterns for a service",
+     "unscored": null,
      "view": [
       0.218597835005344,
       0.45744913783688174,
@@ -9849,6 +9885,7 @@
       }
      ],
      "title": "Envoy latency (parse)",
+     "unscored": null,
      "view": [
       0.90485194256328,
       0.883221628189876,
@@ -10085,6 +10122,7 @@
       }
      ],
      "title": "One ERROR log per pod, any 10 pods",
+     "unscored": null,
      "view": [
       0.2878830480606002,
       0.27918313874600625,
@@ -10321,6 +10359,7 @@
       }
      ],
      "title": "Busiest pods above 1,000 logs, one sample row each",
+     "unscored": null,
      "view": [
       0.28774098587554586,
       0.267297558903908,
@@ -10557,6 +10596,7 @@
       }
      ],
      "title": "Slow operations (eventstats)",
+     "unscored": null,
      "view": [
       0.534406131141763,
       0.536711826566454,
@@ -10793,6 +10833,7 @@
       }
      ],
      "title": "Service dependency call counts (child to parent join), last hour",
+     "unscored": null,
      "view": [
       0.6846717070248677,
       0.6861815397645188,
@@ -11029,6 +11070,7 @@
       }
      ],
      "title": "Error logs inside checkout requests, by service, one hour",
+     "unscored": null,
      "view": [
       0.2671082539285609,
       0.30622753387855695,
@@ -11265,6 +11307,7 @@
       }
      ],
      "title": "Count of logs containing every one of several terms, in any order, last hour",
+     "unscored": null,
      "view": [
       0.635973114355962,
       0.6291827546871804,
@@ -11286,10 +11329,12 @@
    ],
    "runs": [
     {
+     "accounted": 45,
      "attempts": [
       {
        "attempt": 1,
        "earlier": [],
+       "first_event": "2026-11-21T20:03:19Z",
        "of": 1,
        "round": 1,
        "run": "stk1-flv1-os37-s",
@@ -11417,10 +11462,21 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "data_source": "deployed by the stack; node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads",
        "declared_az": null,
        "domain_name": "bench-dom-1",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
        "external": false,
+       "health": {
+        "data_nodes": [
+         3
+        ],
+        "nodes": [
+         6
+        ],
+        "reads": 16
+       },
+       "managers_source": "deployed by the stack; node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.7",
@@ -11431,7 +11487,7 @@
        "storage": "1000 GiB / 9000 IOPS / 1000 MiB/s per node",
        "storage_source": "deployed by the stack",
        "system": "OS 3.7",
-       "topology_source": "deployed by the stack",
+       "topology_source": "deployed by the stack; node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads",
        "version_source": "read from the domain (GET /)"
       }
      ],
@@ -11445,12 +11501,14 @@
          "logs": {
           "note": null,
           "queryable_s": 0.424,
-          "settled_s": 171.699
+          "settled_s": 171.699,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 1.933,
-          "settled_s": 173.208
+          "settled_s": 173.208,
+          "watch_max_s": null
          }
         }
        },
@@ -11462,12 +11520,14 @@
          "logs": {
           "note": null,
           "queryable_s": 105.379,
-          "settled_s": 313.144
+          "settled_s": 313.144,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 8.904,
-          "settled_s": 210.307
+          "settled_s": 210.307,
+          "watch_max_s": null
          }
         }
        },
@@ -11539,6 +11599,9 @@
       "TC-SER-06"
      ],
      "tier": "S",
+     "unscored": [
+      "Q0"
+     ],
      "val01": [
       {
        "approx": 7,
@@ -11561,10 +11624,12 @@
      ]
     },
     {
+     "accounted": 45,
      "attempts": [
       {
        "attempt": 1,
        "earlier": [],
+       "first_event": "2026-11-21T20:02:33Z",
        "of": 1,
        "round": 1,
        "run": "stk2-flv1-os39-nomgr-s",
@@ -11680,10 +11745,21 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "data_source": "count confirmed by the run's cluster health (3 data nodes); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom-2",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
+       "health": {
+        "data_nodes": [
+         3
+        ],
+        "nodes": [
+         3
+        ],
+        "reads": 16
+       },
+       "managers_source": "none confirmed by the run's cluster health (3 nodes, all data)",
        "masters": "none: the data nodes are cluster-manager eligible",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
@@ -11694,7 +11770,7 @@
        "storage": "gp3 1000 GiB / 9000 IOPS / 1000 MiB/s per node",
        "storage_source": "declared by the domain owner, not verified",
        "system": "OS 3.9 (external, no dedicated managers)",
-       "topology_source": "declared by the domain owner, not verified",
+       "topology_source": "node count and roles confirmed by the run's cluster health: 3 nodes, 3 of them data, in all 16 reads; instance types and storage declared by the domain owner, not verified",
        "version_source": "read from the domain (GET /)"
       }
      ],
@@ -11708,12 +11784,14 @@
          "logs": {
           "note": null,
           "queryable_s": 0.421,
-          "settled_s": 23.431
+          "settled_s": 23.431,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 1.903,
-          "settled_s": 24.913
+          "settled_s": 24.913,
+          "watch_max_s": null
          }
         }
        },
@@ -11725,12 +11803,14 @@
          "logs": {
           "note": null,
           "queryable_s": 104.397,
-          "settled_s": 143.93
+          "settled_s": 143.93,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 8.686,
-          "settled_s": 42.041
+          "settled_s": 42.041,
+          "watch_max_s": null
          }
         }
        },
@@ -11802,6 +11882,9 @@
       "TC-SER-06"
      ],
      "tier": "S",
+     "unscored": [
+      "Q0"
+     ],
      "val01": [
       {
        "approx": 9,
@@ -11820,10 +11903,12 @@
      ]
     },
     {
+     "accounted": 45,
      "attempts": [
       {
        "attempt": 1,
        "earlier": [],
+       "first_event": "2026-11-21T20:01:33Z",
        "of": 1,
        "round": 1,
        "run": "stk3-flv1-os39-mgr-s",
@@ -11939,10 +12024,21 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "data_source": "count confirmed by the run's cluster health (3 data nodes); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1b; AZ ID unknown)",
        "domain_name": "bench-dom-3",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
+       "health": {
+        "data_nodes": [
+         3
+        ],
+        "nodes": [
+         6
+        ],
+        "reads": 16
+       },
+       "managers_source": "3 dedicated confirmed by the run's cluster health (6 nodes, 3 data); instance type declared by the domain owner, not verified",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
@@ -11953,7 +12049,7 @@
        "storage": "not declared by the domain owner",
        "storage_source": null,
        "system": "OS 3.9 (external, dedicated managers)",
-       "topology_source": "declared by the domain owner, not verified",
+       "topology_source": "node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads; instance types and storage declared by the domain owner, not verified",
        "version_source": "read from the domain (GET /)"
       }
      ],
@@ -11967,12 +12063,14 @@
          "logs": {
           "note": null,
           "queryable_s": 0.449,
-          "settled_s": 18.82
+          "settled_s": 18.82,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 2.05,
-          "settled_s": 20.421
+          "settled_s": 20.421,
+          "watch_max_s": null
          }
         }
        },
@@ -11984,12 +12082,14 @@
          "logs": {
           "note": null,
           "queryable_s": 85.109,
-          "settled_s": 121.539
+          "settled_s": 121.539,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 8.671,
-          "settled_s": 38.912
+          "settled_s": 38.912,
+          "watch_max_s": null
          }
         }
        },
@@ -12061,6 +12161,9 @@
       "TC-SER-06"
      ],
      "tier": "S",
+     "unscored": [
+      "Q0"
+     ],
      "val01": [
       {
        "approx": 9,
@@ -12108,6 +12211,9 @@
    ],
    "takeaway": "On tier S, OS 3.9, no dedicated managers is 2.1\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 2.0\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 7% slower than OS 3.9, no dedicated managers",
    "tier": "S",
+   "unscored": {
+    "Q0": "a request-path reference (100 timestamps, no sort), reported beside the scored queries, never in a score"
+   },
    "view_pairs": [
     [
      1,
@@ -13493,6 +13599,7 @@
       }
      ],
      "title": "100 timestamps in a window",
+     "unscored": "a request-path reference (100 timestamps, no sort), reported beside the scored queries, never in a score",
      "view": [
       0.7222000777425613,
       0.7125771958423621,
@@ -13729,6 +13836,7 @@
       }
      ],
      "title": "Checkout spans in the last 10 minutes",
+     "unscored": null,
      "view": [
       0.3998012239566906,
       0.39036544135768436,
@@ -13965,6 +14073,7 @@
       }
      ],
      "title": "Tail: newest 100 WARN+ logs of one service, last 15 minutes",
+     "unscored": null,
      "view": [
       0.4716500516598832,
       0.48294454511061236,
@@ -14201,6 +14310,7 @@
       }
      ],
      "title": "Any 10 logs in the window",
+     "unscored": null,
      "view": [
       1.2437709572183764,
       1.2836971430922173,
@@ -14437,6 +14547,7 @@
       }
      ],
      "title": "All logs of one trace",
+     "unscored": null,
      "view": [
       0.5016793087448768,
       0.5042836943596873,
@@ -14673,6 +14784,7 @@
       }
      ],
      "title": "Slowest 100 requests of an endpoint, last 24 hours",
+     "unscored": null,
      "view": [
       0.39848236600754705,
       0.4218109014988925,
@@ -14909,6 +15021,7 @@
       }
      ],
      "title": "Newest 1,000 logs, all fields",
+     "unscored": null,
      "view": [
       0.5046348482708692,
       0.5656919347475263,
@@ -15145,6 +15258,7 @@
       }
      ],
      "title": "Errors by service, last hour",
+     "unscored": null,
      "view": [
       0.4830011538079004,
       0.5543438068407939,
@@ -15381,6 +15495,7 @@
       }
      ],
      "title": "Top 20 pods by error log count over 7 days",
+     "unscored": null,
      "view": [
       0.1762893515143695,
       0.20064157756778522,
@@ -15450,7 +15565,7 @@
        "os_n": 5,
        "os_p90": 37488.35330000003,
        "os_p99": 38552.57920000001,
-       "why": "SER-02 429 1/1"
+       "why": "answers differ; SER-02 429 1/1"
       },
       {
        "ch_errors": 0,
@@ -15587,6 +15702,7 @@
       }
      ],
      "title": "Biggest traces",
+     "unscored": null,
      "view": [
       0.2884531900210654,
       0.3235975128549124,
@@ -15823,6 +15939,7 @@
       }
      ],
      "title": "Log rate per pod of one service, 5-minute buckets, last hour",
+     "unscored": null,
      "view": [
       0.6403871924161373,
       0.6038712932682665,
@@ -16059,6 +16176,7 @@
       }
      ],
      "title": "Error timeline of one service, 1-minute buckets over 6 hours",
+     "unscored": null,
      "view": [
       0.5889280283150327,
       0.6267624946975142,
@@ -16295,6 +16413,7 @@
       }
      ],
      "title": "Log volume by service, 6-hour buckets over 7 days",
+     "unscored": null,
      "view": [
       0.1881906706827407,
       0.23259217469255702,
@@ -16531,6 +16650,7 @@
       }
      ],
      "title": "Apdex per service, last hour",
+     "unscored": null,
      "view": [
       0.5734283221764317,
       0.5263089123437554,
@@ -16767,6 +16887,7 @@
       }
      ],
      "title": "Error rate by service.version for one service, last 24 hours",
+     "unscored": null,
      "view": [
       0.5213935330469962,
       0.631618225671597,
@@ -17003,6 +17124,7 @@
       }
      ],
      "title": "Severity class per service per day over 7 days",
+     "unscored": null,
      "view": [
       0.25013759462164126,
       0.3100048972158205,
@@ -17234,6 +17356,7 @@
       }
      ],
      "title": "Daily request count and mean duration by service over 7 days",
+     "unscored": null,
      "view": [
       0.06658923532107788,
       0.06586239989757636,
@@ -17470,6 +17593,7 @@
       }
      ],
      "title": "Total and error log count over 7 days",
+     "unscored": null,
      "view": [
       1.298364226162534,
       1.5815265246964403,
@@ -17706,6 +17830,7 @@
       }
      ],
      "title": "Distinct pods in the window",
+     "unscored": null,
      "view": [
       0.6520962045175928,
       0.7336473259612012,
@@ -17942,6 +18067,7 @@
       }
      ],
      "title": "p50/p95/p99 duration by service and span name, last hour",
+     "unscored": null,
      "view": [
       0.3463556945220788,
       0.31683973618117267,
@@ -18177,6 +18303,7 @@
       }
      ],
      "title": "Distinct traces per service, last hour",
+     "unscored": null,
      "view": [
       0.5785795061659487,
       0.5088238156176613,
@@ -18413,6 +18540,7 @@
       }
      ],
      "title": "RED per service (server spans), 15-minute buckets over 6 hours",
+     "unscored": null,
      "view": [
       0.41389072478718997,
       0.38578605003088134,
@@ -18649,6 +18777,7 @@
       }
      ],
      "title": "Distinct pods with errors per service, last 24 hours",
+     "unscored": null,
      "view": [
       0.2553119567095133,
       0.271204895231396,
@@ -18855,6 +18984,7 @@
       }
      ],
      "title": "Daily distinct traces over 7 days",
+     "unscored": null,
      "view": [
       0.25421253061793797,
       0.2971775154863338,
@@ -19091,6 +19221,7 @@
       }
      ],
      "title": "Hourly p99 of one endpoint over 7 days",
+     "unscored": null,
      "view": [
       0.47956981247361175,
       0.5258058436938161,
@@ -19327,6 +19458,7 @@
       }
      ],
      "title": "Count of a full-text term, last hour",
+     "unscored": null,
      "view": [
       0.5626383950363247,
       0.5793074550228474,
@@ -19563,6 +19695,7 @@
       }
      ],
      "title": "Newest 100 logs with a common token",
+     "unscored": null,
      "view": [
       0.32455249198978126,
       0.3289642705836793,
@@ -19799,6 +19932,7 @@
       }
      ],
      "title": "Newest 100 logs matching a phrase, last 24 hours",
+     "unscored": null,
      "view": [
       0.11846470152613985,
       0.11939115935948254,
@@ -20035,6 +20169,7 @@
       }
      ],
      "title": "Full-text term in one service, 5-minute buckets over 24 hours",
+     "unscored": null,
      "view": [
       0.46799124110905826,
       0.4882703260178117,
@@ -20271,6 +20406,7 @@
       }
      ],
      "title": "Wildcard (LIKE) match on body, count by service, last 24 hours",
+     "unscored": null,
      "view": [
       0.5190590784768768,
       0.5723970705994804,
@@ -20507,6 +20643,7 @@
       }
      ],
      "title": "Regular expression on body, count, last 24 hours",
+     "unscored": null,
      "view": [
       0.9502166865060494,
       0.9617778429042668,
@@ -20743,6 +20880,7 @@
       }
      ],
      "title": "Newest 100 logs with an ILIKE substring",
+     "unscored": null,
      "view": [
       0.6535521116742189,
       0.4080749018307686,
@@ -20979,6 +21117,7 @@
       }
      ],
      "title": "ERROR logs with the first word extracted",
+     "unscored": null,
      "view": [
       0.37669440620428324,
       0.37648856465749214,
@@ -21215,6 +21354,7 @@
       }
      ],
      "title": "ERROR logs grouped by first word",
+     "unscored": null,
      "view": [
       0.8765702476847925,
       0.8384768720055837,
@@ -21451,6 +21591,7 @@
       }
      ],
      "title": "Access-log status per minute in us-east regions (rex parsing)",
+     "unscored": null,
      "view": [
       0.841128801505223,
       0.791028140944286,
@@ -21687,6 +21828,7 @@
       }
      ],
      "title": "Log patterns for a service",
+     "unscored": null,
      "view": [
       0.16311084229308603,
       0.18465343320072272,
@@ -21817,6 +21959,7 @@
       }
      ],
      "title": "Envoy latency (parse)",
+     "unscored": null,
      "view": [
       null,
       null,
@@ -22053,6 +22196,7 @@
       }
      ],
      "title": "One ERROR log per pod, any 10 pods",
+     "unscored": null,
      "view": [
       0.12005351181713025,
       0.11942348463553842,
@@ -22289,6 +22433,7 @@
       }
      ],
      "title": "Busiest pods above 1,000 logs, one sample row each",
+     "unscored": null,
      "view": [
       0.38323972182088883,
       0.3969505784033004,
@@ -22525,6 +22670,7 @@
       }
      ],
      "title": "Slow operations (eventstats)",
+     "unscored": null,
      "view": [
       0.5449305503553836,
       0.5464728768088345,
@@ -22759,6 +22905,7 @@
       }
      ],
      "title": "Service dependency call counts (child to parent join), last hour",
+     "unscored": null,
      "view": [
       0.5366274351530722,
       0.43718486968137793,
@@ -22995,6 +23142,7 @@
       }
      ],
      "title": "Error logs inside checkout requests, by service, one hour",
+     "unscored": null,
      "view": [
       0.2700405623462107,
       0.2572773222468114,
@@ -23231,6 +23379,7 @@
       }
      ],
      "title": "Count of logs containing every one of several terms, in any order, last hour",
+     "unscored": null,
      "view": [
       0.5626764899060852,
       0.5956923572076551,
@@ -23252,10 +23401,12 @@
    ],
    "runs": [
     {
+     "accounted": 45,
      "attempts": [
       {
        "attempt": 1,
        "earlier": [],
+       "first_event": "2026-11-21T21:42:19Z",
        "of": 1,
        "round": 1,
        "run": "stk1-flv1-os37-m",
@@ -23416,10 +23567,21 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "data_source": "deployed by the stack; node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads",
        "declared_az": null,
        "domain_name": "bench-dom-1",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
        "external": false,
+       "health": {
+        "data_nodes": [
+         3
+        ],
+        "nodes": [
+         6
+        ],
+        "reads": 16
+       },
+       "managers_source": "deployed by the stack; node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.7",
@@ -23430,7 +23592,7 @@
        "storage": "1000 GiB / 9000 IOPS / 1000 MiB/s per node",
        "storage_source": "deployed by the stack",
        "system": "OS 3.7",
-       "topology_source": "deployed by the stack",
+       "topology_source": "deployed by the stack; node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads",
        "version_source": "read from the domain (GET /)"
       }
      ],
@@ -23444,12 +23606,14 @@
          "logs": {
           "note": null,
           "queryable_s": 56.211,
-          "settled_s": 131.566
+          "settled_s": 131.566,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 1.934,
-          "settled_s": 77.289
+          "settled_s": 77.289,
+          "watch_max_s": null
          }
         }
        },
@@ -23461,12 +23625,14 @@
          "logs": {
           "note": null,
           "queryable_s": 436.921,
-          "settled_s": 869.841
+          "settled_s": 869.841,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 7.758,
-          "settled_s": 436.389
+          "settled_s": 436.389,
+          "watch_max_s": null
          }
         }
        },
@@ -23512,7 +23678,15 @@
        ],
        "geomean": 5.856744257624249,
        "n": 40,
-       "round": 1
+       "other_gate": [
+        "Q9"
+       ],
+       "round": 1,
+       "values": {
+        "Q38": [
+         "OS 3.7 round 1: 5 of 5 at probe median 80,950 ms"
+        ]
+       }
       }
      ],
      "serial": {
@@ -23560,6 +23734,9 @@
       "TC-SER-06"
      ],
      "tier": "M",
+     "unscored": [
+      "Q0"
+     ],
      "val01": [
       {
        "approx": 8,
@@ -23581,6 +23758,7 @@
      ]
     },
     {
+     "accounted": 45,
      "attempts": [
       {
        "attempt": 2,
@@ -23588,13 +23766,14 @@
         {
          "attempt": 1,
          "auto": false,
-         "cause": "r1-TC-ING-01-os failed at 2026-11-21T23:25:23Z: concurrent load: a client loader failed: os loader, 101 files: 30 failed, 71 not sent after a failure; OpenSearch answered HTTP 500 translog_upload_failed_exception (the error names bulks 902, 910, 907, 900), HTTP 500 i_o_exception (the error names bulk 901); load errors: logs: 12,019 x 500 translog_upload_failed_exception (12,019 unresolved); 24,311 x 500 i_o_exception (24,311 unresolved); then G-03 failed (load-check.json missing); the conductor halted at 2026-11-21T23:49:30Z: row identity (G-03) failed after the load",
+         "cause": "r1-TC-ING-01-os: the load stopped: between 2026-11-21T22:28:50Z and 2026-11-21T22:29:26Z, bulk requests of client cli-a (logs) answered HTTP 200 with 36,330 items inside them at status 500 (12,019 translog_upload_failed_exception, 24,311 i_o_exception) in 30 of its 101 logs files; the client then stopped its other 71 files: 42 partly loaded and 29 never sent, with 472,662,340 logs rows acknowledged across 72 files; client cli-b's loader (spans, 100 files) finished at 2026-11-21T23:23:15Z; the unit ended failed at 2026-11-21T23:25:23Z; then G-03 failed (load-check.json missing); the conductor halted at 2026-11-21T23:49:30Z: row identity (G-03) failed after the load",
          "end": "2026-11-21T23:49:30Z",
          "ended_by": "restart by restart-flv1-os39-nomgr-m@r1122a at 2026-11-22T02:13:30Z",
          "outcome": "halted: blocked_answers; row identity (G-03) failed after the load",
          "start": "2026-11-21T21:19:33Z"
         }
        ],
+       "first_event": "2026-11-22T02:32:36Z",
        "of": 2,
        "round": 1,
        "run": "stk2-flv1-os39-nomgr-m-a2",
@@ -23755,10 +23934,21 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "data_source": "count confirmed by the run's cluster health (3 data nodes); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom-2",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
+       "health": {
+        "data_nodes": [
+         3
+        ],
+        "nodes": [
+         3
+        ],
+        "reads": 16
+       },
+       "managers_source": "none confirmed by the run's cluster health (3 nodes, all data)",
        "masters": "none: the data nodes are cluster-manager eligible",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
@@ -23769,7 +23959,7 @@
        "storage": "gp3 1000 GiB / 9000 IOPS / 1000 MiB/s per node",
        "storage_source": "declared by the domain owner, not verified",
        "system": "OS 3.9 (external, no dedicated managers)",
-       "topology_source": "declared by the domain owner, not verified",
+       "topology_source": "node count and roles confirmed by the run's cluster health: 3 nodes, 3 of them data, in all 16 reads; instance types and storage declared by the domain owner, not verified",
        "version_source": "read from the domain (GET /)"
       }
      ],
@@ -23783,12 +23973,14 @@
          "logs": {
           "note": null,
           "queryable_s": 48.601,
-          "settled_s": 120.506
+          "settled_s": 120.506,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 1.932,
-          "settled_s": 83.969
+          "settled_s": 83.969,
+          "watch_max_s": null
          }
         }
        },
@@ -23800,12 +23992,14 @@
          "logs": {
           "note": null,
           "queryable_s": 290.652,
-          "settled_s": 533.094
+          "settled_s": 533.094,
+          "watch_max_s": null
          },
          "spans": {
           "note": "not settled after 847 s",
           "queryable_s": 8.52,
-          "settled_s": null
+          "settled_s": null,
+          "watch_max_s": 600.0
          }
         }
        },
@@ -23852,7 +24046,16 @@
        ],
        "geomean": 2.39291519985389,
        "n": 42,
-       "round": 1
+       "other_gate": [],
+       "round": 1,
+       "values": {
+        "Q23": [
+         "OS 3.9 (external, no dedicated managers) round 1: 2 of 16 at the 60 s limit"
+        ],
+        "Q42": [
+         "OS 3.9 (external, no dedicated managers) round 1: 2 of 20 at the 60 s limit"
+        ]
+       }
       }
      ],
      "serial": {
@@ -23896,6 +24099,9 @@
       "TC-SER-06"
      ],
      "tier": "M",
+     "unscored": [
+      "Q0"
+     ],
      "val01": [
       {
        "approx": 9,
@@ -23914,10 +24120,12 @@
      ]
     },
     {
+     "accounted": 45,
      "attempts": [
       {
        "attempt": 1,
        "earlier": [],
+       "first_event": "2026-11-21T21:34:34Z",
        "of": 1,
        "round": 1,
        "run": "stk3-flv1-os39-mgr-m",
@@ -24106,10 +24314,21 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "data_source": "count confirmed by the run's cluster health (3 data nodes); instance type declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1b; AZ ID unknown)",
        "domain_name": "bench-dom-3",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
+       "health": {
+        "data_nodes": [
+         3
+        ],
+        "nodes": [
+         6
+        ],
+        "reads": 16
+       },
+       "managers_source": "3 dedicated confirmed by the run's cluster health (6 nodes, 3 data); instance type declared by the domain owner, not verified",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
@@ -24120,7 +24339,7 @@
        "storage": "not declared by the domain owner",
        "storage_source": null,
        "system": "OS 3.9 (external, dedicated managers)",
-       "topology_source": "declared by the domain owner, not verified",
+       "topology_source": "node count and roles confirmed by the run's cluster health: 6 nodes, 3 of them data, in all 16 reads; instance types and storage declared by the domain owner, not verified",
        "version_source": "read from the domain (GET /)"
       }
      ],
@@ -24134,12 +24353,14 @@
          "logs": {
           "note": null,
           "queryable_s": 30.601,
-          "settled_s": 1561.707
+          "settled_s": 1561.707,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 1.837,
-          "settled_s": 1532.943
+          "settled_s": 1532.943,
+          "watch_max_s": null
          }
         }
        },
@@ -24151,12 +24372,14 @@
          "logs": {
           "note": null,
           "queryable_s": 225.64,
-          "settled_s": 1938.717
+          "settled_s": 1938.717,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 10.601,
-          "settled_s": 1716.432
+          "settled_s": 1716.432,
+          "watch_max_s": null
          }
         }
        },
@@ -24205,7 +24428,22 @@
        ],
        "geomean": 2.4848276229115105,
        "n": 42,
-       "round": 1
+       "other_gate": [],
+       "round": 1,
+       "values": {
+        "Q20": [
+         "OS 3.9 (external, dedicated managers) round 1: 1 of 20 at the 60 s limit"
+        ],
+        "Q23": [
+         "OS 3.9 (external, dedicated managers) round 1: 4 of 15 at the 60 s limit"
+        ],
+        "Q38": [
+         "OS 3.9 (external, dedicated managers) round 1: 5 of 5 at probe median 82,602 ms"
+        ],
+        "Q9": [
+         "no failed TC-SER-01 execution: its TC-SER-01 samples as timed"
+        ]
+       }
       }
      ],
      "serial": {
@@ -24261,6 +24499,9 @@
       "TC-SER-06"
      ],
      "tier": "M",
+     "unscored": [
+      "Q0"
+     ],
      "val01": [
       {
        "approx": 9,
@@ -24308,6 +24549,9 @@
    ],
    "takeaway": "On tier M, OS 3.9, no dedicated managers is 2.4\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 3% slower than OS 3.9, no dedicated managers; timed executions failed on every campaign (HTTP 429, HTTP 503, timeouts)",
    "tier": "M",
+   "unscored": {
+    "Q0": "a request-path reference (100 timestamps, no sort), reported beside the scored queries, never in a score"
+   },
    "view_pairs": [
     [
      1,
