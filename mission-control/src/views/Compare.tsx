@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-// D-189: the Compare view. Checkboxes over the campaigns the hub lists; for each chosen campaign its campaign document
-// (api/<id>/campaign) names its published merged report, whose campaign-report.json (reports/<id>/merged-<dir>.json)
-// is read, and compare.ts computes and renders the comparison the CLI (`obench report --compare`) writes. Read-only:
-// it fetches only what the dashboard already serves, same origin. The selection is kept in the URL hash; Download
-// saves the same comparison as one self-contained HTML page.
-import { useEffect, useMemo, useState } from "react";
+// D-189, D-197: the Compare view. Checkboxes over the campaigns the hub lists; for each chosen campaign its campaign
+// document (api/<id>/campaign) names its published merged report, whose campaign-report.json
+// (reports/<id>/merged-<dir>.json) is read; compare.ts computes the comparison the CLI (`obench report --compare`)
+// writes and compare-view.js, the CLI page's own renderer, draws it. Read-only: it fetches only what the dashboard
+// already serves, same origin. The selection is kept in the URL hash; Download saves the same page as one
+// self-contained HTML file.
+import { useEffect, useMemo, useRef, useState } from "react";
 import { campaignLabel, orderCampaigns } from "../campaigns";
 import { Doc, van } from "../data";
-import { bodyHtml, compare, compareFromHash, hashWithCompare, pageHtml, titleOf, uniqueNames } from "../compare";
+import { compare, compareFromHash, hashWithCompare, pageHtml, uniqueNames } from "../compare";
+import { attachCompare, renderCompare } from "../compare-view.js";
+import viewJs from "../compare-view.js?raw";
 import "../compare.css";
 import css from "../compare.css?raw";
 
@@ -55,10 +58,14 @@ export function CompareView({ index }: { index: Doc | null }) {
     const row = rows.find((r) => r.id === g.id);
     return String((g.doc!.runs || [])[0]?.record?.name || row?.campaign || g.id);
   }))) : null), [ready.map((g) => g.id).join(","), rows.length]);
-  const html = useMemo(() => (model ? bodyHtml(model, titleOf(model)) : ""), [model]);
+  const html = useMemo(() => (model ? renderCompare(model) : ""), [model]);
+  const root = useRef<HTMLElement | null>(null);
+  // the view's behaviour (linked hover, table switch, sorting, detail panel): listeners from the bundled module, no
+  // inline script or handler attribute
+  useEffect(() => (model && root.current ? attachCompare(root.current, model) : undefined), [html]);
   const download = () => {
     if (!model) return;
-    const url = URL.createObjectURL(new Blob([pageHtml(model, css)], { type: "text/html;charset=utf-8" }));
+    const url = URL.createObjectURL(new Blob([pageHtml(model, css, viewJs, html)], { type: "text/html;charset=utf-8" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = `compare-${model.campaigns.join("-").replace(/[^A-Za-z0-9._-]+/g, "_").slice(0, 120)}.html`;
@@ -85,8 +92,8 @@ export function CompareView({ index }: { index: Doc | null }) {
         <button disabled={!model} onClick={download} title="the comparison as one self-contained HTML page">Download</button>
       </div>
       {!sel.length && <div className="k">Tick two or more campaigns; their published merged reports are compared per dataset tier.</div>}
-      {/* the HTML compare.ts renders: every value escaped, no script and no inline style (the dashboard's CSP) */}
-      {model && <main className="cmpv" dangerouslySetInnerHTML={{ __html: html }} />}
+      {/* the HTML compare-view.js renders: every value escaped, no script and no inline style (the dashboard's CSP) */}
+      {model && <main className="cmpd" ref={root} dangerouslySetInnerHTML={{ __html: html }} />}
     </div>
   );
 }
