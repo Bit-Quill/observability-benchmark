@@ -578,8 +578,9 @@ def setup(doc) -> dict:
     rid = next((r.get("run_id") for r in doc.get("runs") or []), None)
     h = _dict(_dict(sysd.get("hardware")).get(rid))
     o = _dict(h.get("os"))
-    ext = bool(o.get("external"))
-    ep = o.get("endpoint") or _dict(_dict(sysd.get("os_identity")).get(rid)).get("endpoint")
+    idn = _dict(_dict(sysd.get("os_identity")).get(rid))
+    ext = bool(o.get("external") or idn.get("external"))
+    ep = o.get("endpoint") or idn.get("endpoint")
     ix = {}
     for name, v in sorted(_dict(_dict(_dict(sysd.get("os_live")).get(rid)).get("indices")).items()):
         m = re.match(r"^obench-([a-z]+)-", str(name))

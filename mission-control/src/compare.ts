@@ -464,8 +464,9 @@ function setupOf(doc: Doc): Doc {
   const rid = (doc.runs || [])[0]?.run_id;
   const h = isObj((sysd.hardware || {})[rid]) ? sysd.hardware[rid] : {};
   const o = isObj(h.os) ? h.os : {};
-  const ext = !!o.external;
-  const ep = o.endpoint || ((sysd.os_identity || {})[rid] || {}).endpoint || null;
+  const idn = isObj((sysd.os_identity || {})[rid]) ? sysd.os_identity[rid] : {};
+  const ext = !!(o.external || idn.external);
+  const ep = o.endpoint || idn.endpoint || null;
   const live = isObj((sysd.os_live || {})[rid]) ? sysd.os_live[rid] : {};
   const ix: Doc = {};
   for (const name of sortStr(Object.keys(isObj(live.indices) ? live.indices : {}))) {
