@@ -240,7 +240,8 @@ def floors(doc) -> dict:
 
 
 IDENT_KEYS = ("system", "external", "endpoint", "region", "domain_name", "arn", "arn_source", "os_version",
-              "os_engine_version", "data_nodes", "masters", "topology_source", "az_id", "az_choice", "ch_versions")
+              "os_engine_version", "data_nodes", "masters", "topology_source", "az_id", "az_choice", "ch_versions",
+              "nodes_read")         # D-205: an external domain's nodes as it reported them (None before)
 
 
 def identities(doc) -> list:
@@ -292,7 +293,8 @@ def campaign_entry(doc: dict, name: str, common: list) -> dict:
         "excluded": [{"qid": e["qid"], "reason": reason(e.get("per_run"))} for e in doc.get("exclusions") or []],
         "serial_failures": [{"qid": s.get("query"), "text": serial_failure_text(s)} for s in doc.get("serial_failures") or []],
         "identity": identities(doc),
-        "sensitivity": sensitivity(doc), "cost": cost(doc), "ingest": ingest(doc), "cal": cal(doc), "val01": val01(doc),
+        "sensitivity": sensitivity(doc), "cost": cost(doc, flavour(doc)["external"]), "ingest": ingest(doc),
+        "cal": cal(doc), "val01": val01(doc), "attempts": attempts(doc),
         "failures": failures(doc), "stack_hw": stack_hw(doc),
         "missing": [k for k, ok in (("per-query bootstrap spread (per_stack_log_sd)",
                                      all(isinstance((v or {}).get("per_stack_log_sd"), list) for v in q.values())),
@@ -334,11 +336,44 @@ def sensitivity(doc) -> list:
     return out
 
 
-def cost(doc) -> list:
+def cost(doc, external=False) -> list:
+    """Per round the list-price estimate (D-200): hours, $/h and $ of the stack as recorded, and our own cost: with
+    an external OpenSearch domain (not in the stack, its owner pays for it) the round's $/h less the OpenSearch
+    part, the domain's list price apart (`external_os_*`). A report built before D-200 has no `own_usd`: the same
+    numbers from its $/h and its OpenSearch part (`sut_usd_per_h.os`)."""
     c = (doc.get("tests") or {}).get("cost") or {}
-    return [{"round": int(k) if str(k).isdigit() else k, "hours": _num((c[k] or {}).get("hours")),
-             "usd": _num((c[k] or {}).get("usd")), "usd_per_h": _num((c[k] or {}).get("usd_per_h"))}
-            for k in _rkeys(c) if isinstance(c[k], dict)]
+    out = []
+    for k in _rkeys(c):
+        v = c[k]
+        if not isinstance(v, dict):
+            continue
+        h, rate = _num(v.get("hours")), _num(v.get("usd_per_h"))
+        osp = _num(_dict(v.get("sut_usd_per_h")).get("os"))
+        ext = bool(v.get("os_external")) if "os_external" in v else bool(external)
+        own_h = _num(v.get("own_usd_per_h")) if "own_usd_per_h" in v else (
+            (rate - (osp or 0)) if ext and rate is not None else rate)
+        e = {"round": int(k) if str(k).isdigit() else k, "hours": h, "usd": _num(v.get("usd")), "usd_per_h": rate,
+             "own_usd_per_h": own_h, "own_usd": _num(v.get("own_usd")) if "own_usd" in v else (
+                 h * own_h if h is not None and own_h is not None else None),
+             "os_external": ext, "external_os_usd_per_h": osp if ext else None,
+             "external_os_usd": (h * osp if h is not None and osp is not None else None) if ext else None}
+        out.append(e)
+    return out
+
+
+def attempts(doc) -> list:
+    """D-202: per round run, its job's attempt history as the merged build recorded it (campaign-report.json
+    runs[].attempts, from the engine's campaign state); a report built before has none."""
+    out = []
+    for r in doc.get("runs") or []:
+        a = [x for x in r.get("attempts") or [] if isinstance(x, dict)]
+        if a:
+            cur = next((x for x in a if x.get("current")), a[-1])
+            out.append({"run": r.get("run_id"), "round": (r.get("rounds") or [None])[0], "attempt": cur.get("attempt"),
+                        "of": len(a), "earlier": [{k: x.get(k) for k in ("attempt", "start", "end", "outcome",
+                                                                         "ended_by", "auto")}
+                                                  for x in a if x is not cur]})
+    return out
 
 
 def ingest(doc) -> list:
@@ -480,6 +515,21 @@ def _rel(p):
     return "about as fast as" if pct < 1 else "%d%% %s than" % (pct, "faster" if p < 1 else "slower")
 
 
+def _pair_text(p: dict):
+    """D-199: ('X% slower than', tail) only when the pair's 95% interval excludes 1; else ('the same within
+    measurement spread as', ' (95% CI a-b)'); with no interval (a report built before D-199) the ratio as before and
+    a tail that says so. None without a ratio."""
+    rel = _rel((p or {}).get("os"))
+    if not rel:
+        return None
+    lo, hi = p.get("os_lo"), p.get("os_hi")
+    if lo is None or hi is None:
+        return rel, " (no interval: a report built before D-199)"
+    if lo <= 1 <= hi:
+        return "the same within measurement spread as", " (95%% CI %.2f-%.2f)" % (lo, hi)
+    return rel, ""
+
+
 def takeaway(t: dict) -> str:
     """The title of a tier: what the numbers say, from the numbers."""
     runs = t["runs"]
@@ -490,9 +540,9 @@ def takeaway(t: dict) -> str:
     pp = {(p["x"], p["y"]): p for p in t["pairs"]}
     parts = []
     for x, y in t["view_pairs"]:
-        rel = _rel((pp.get((x, y)) or {}).get("os"))
+        rel = _pair_text(pp.get((x, y)) or {})
         if rel:
-            parts.append("%s is %s %s" % (runs[x]["label"], rel, runs[y]["label"]))
+            parts.append("%s is %s %s%s" % (runs[x]["label"], rel[0], runs[y]["label"], rel[1]))
     s = "On tier %s, %s" % (t["tier"], "; ".join(parts) or "the campaigns have no common query")
     fl = [r for r in runs if r["failures"]]
     if fl:
@@ -517,6 +567,7 @@ def query_view(docs: list, x: str, runs: list) -> list:
             vals = [_dict(rs[k]) for k in _rkeys(rs)]
             e[s + "_p90"] = geo([v.get("p90") for v in vals])
             e[s + "_p99"] = geo([v.get("p99") for v in vals])
+            e[s + "_max"] = geo([v.get("max") for v in vals])       # D-201: the tail a few executions support
             e[s + "_n"] = sum(int(v.get("n") or 0) for v in vals) if vals else None
             e[s + "_errors"] = sum(int(v.get("errors") or 0) for v in vals) if vals else None
             e[s + "_exec"] = [v.get("ms") for v in vals] if vals and all(isinstance(v.get("ms"), list) for v in vals) \
@@ -531,6 +582,42 @@ def query_view(docs: list, x: str, runs: list) -> list:
 
 
 # ------------------------------------------------------------------ the comparison
+
+def _q_var(doc, x, kind) -> float | None:
+    """D-199: the sampling variance of log(one query's figure) of a campaign: kind "os", its OpenSearch hot median
+    (TC-SER-01 `p50_log_sd` of each round), kind "ratio", its OS/CH ratio (`per_stack_log_sd`); over R rounds the
+    figure is the geometric mean of the round values, so the variance is the sum of the round variances over R^2.
+    None when a round lacks it."""
+    R = rounds_of(doc)
+    if kind == "ratio":
+        sd = (_queries(doc).get(x) or {}).get("per_stack_log_sd")
+        sds = sd if isinstance(sd, list) and len(sd) == R else None
+    else:
+        rs = _dict(_dict(_dict(_pt(doc, "TC-SER-01").get(x)).get("os")).get("rounds"))
+        sds = [_dict(rs[k]).get("p50_log_sd") for k in _rkeys(rs)]
+        sds = sds if len(sds) == R else None
+    if not sds or not all(_num(v) is not None for v in sds):
+        return None
+    return sum(v * v for v in sds) / (R * R)
+
+
+def pair_ci(dx, dy, ids, p) -> dict:
+    """D-199: 95% intervals of a pair's direct OpenSearch ratio (os_lo, os_hi) and its ClickHouse-normalised ratio
+    (normalised_lo, normalised_hi), by the normal approximation over the queries both scored: var(log ratio) =
+    (1/n^2) x the sum over the queries of (var_x + var_y) (_q_var). Within-round sampling only, as the headline's CI
+    (D-189); None where a report lacks the spreads."""
+    qx, qy = _queries(dx), _queries(dy)
+    ids = [x for x in ids if (qx.get(x) or {}).get("geomean") and (qy.get(x) or {}).get("geomean")]
+    out = {}
+    for f, kind in (("os", "os"), ("normalised", "ratio")):
+        vs = [(_q_var(dx, x, kind), _q_var(dy, x, kind)) for x in ids]
+        lo = hi = None
+        if ids and p.get(f) and all(a is not None and b is not None for a, b in vs):
+            se = math.sqrt(sum(a + b for a, b in vs)) / len(ids)
+            lo, hi = p[f] * math.exp(-Z95 * se), p[f] * math.exp(Z95 * se)
+        out[f + "_lo"], out[f + "_hi"] = lo, hi
+    return out
+
 
 def _cat_doc(docs):
     """The categories, titles and labels of the queries: from the first report that carries them (D-189)."""
@@ -587,8 +674,10 @@ def tier_compare(docs: list, names: list) -> dict:
 
     def pair(i, j, ids):
         a, b = score(docs[i], ids), score(docs[j], ids)
-        return {"os": ratio(a["os_ms"], b["os_ms"]), "ch": ratio(a["ch_ms"], b["ch_ms"]),
-                "normalised": ratio(a["geomean"], b["geomean"]), "n": len(ids)}
+        p = {"os": ratio(a["os_ms"], b["os_ms"]), "ch": ratio(a["ch_ms"], b["ch_ms"]),
+             "normalised": ratio(a["geomean"], b["geomean"]), "n": len(ids)}
+        p.update(pair_ci(docs[i], docs[j], ids, p))
+        return p
 
     pairs = [dict(pair(i, j, common), x=i, y=j) for i in range(len(docs)) for j in range(i)]
     labels = cat.get("labels") or {}
@@ -622,11 +711,20 @@ def tier_compare(docs: list, names: list) -> dict:
     cq = [q for q in queries if q["common"]]
     tails = [{k: geo([(q["per_run"][i]["os_ms"] if k == "p50" else q["detail"][i]["os_" + k]) for q in cq])
               for k in ("p50", "p90", "p99")} for i in range(len(docs))]
+    tails = [dict(tl, max=geo([q["detail"][i]["os_max"] for q in cq]),
+                  n_min=min([q["detail"][i]["os_n"] for q in cq if q["detail"][i]["os_n"]] or [0]) or None,
+                  n_max=max([q["detail"][i]["os_n"] for q in cq if q["detail"][i]["os_n"]] or [0]) or None)
+             for i, tl in enumerate(tails)]
     out = {"tier": tier_of(docs[0]), "common": {"ids": common, "n": len(common)}, "runs": runs, "pairs": pairs,
            "categories": cats, "queries": queries, "warnings": warnings,
            "ch_spread_geomean": geo(chs), "ch_spread_max": max(chs) if chs else None,
            "ch_name": ch_name, "ch_short": "CS" if ch_name == "ClickStack" else "CH", "view_pairs": vp, "tails": tails}
     out["takeaway"] = takeaway(out)
+    one = [r["name"] for r in runs if r["rounds"] == 1]
+    out["spread_note"] = ((("Run-to-run spread is not measured (one round each): " if len(one) == len(runs) else
+                            "Run-to-run spread is not measured for %s (one round): " % ", ".join(one))
+                           + "every interval covers the sampling within a round only.") if one and len(runs) > 1
+                          else None)
     return out
 
 
@@ -651,7 +749,12 @@ METHOD = ("Common set: the queries every compared campaign of the tier scored. O
           "per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over "
           "Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: "
           "X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same "
-          "on both, measures.")
+          "on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, "
+          "from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH "
+          "ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A "
+          "difference is stated only when its interval excludes 1. Tails (D-201): the p99 from 100 timed "
+          "executions, the p90 from 10, else the largest of the n. Cost (D-200): list-price estimates; an external "
+          "OpenSearch domain is not ours and is shown apart.")
 
 
 def _x(v, nd=2):
@@ -683,7 +786,7 @@ def script_json(v) -> str:
 
 
 def title_of(model: dict) -> str:
-    return "Comparison: " + ", ".join(model["campaigns"])
+    return "Comparison: " + ", ".join(dict.fromkeys(model["campaigns"]))
 
 
 def render(model: dict, title: str = "") -> str:
@@ -698,12 +801,21 @@ def render(model: dict, title: str = "") -> str:
                                                                               BOOT))
 
 
+def unique_names(names: list, tiers: list) -> list:
+    """D-206: a campaign is named by its name within its tier (the comparison groups by tier); only a true duplicate,
+    the same campaign and tier given twice, gets a suffix: " (2)", " (3)" by its place among that tier's runs."""
+    out, seen = [], {}
+    for n, t in zip(names, tiers):
+        k = (n, t)
+        seen[k] = seen.get(k, 0) + 1
+        out.append(n if seen[k] == 1 else "%s (%d)" % (n, seen[k]))
+    return out
+
+
 def write(paths: list, out_dir: str, title: str = "") -> tuple:
     docs = [load(p) for p in paths]
-    names = []
-    for d, p in zip(docs, paths):
-        n = campaign_name(d, os.path.basename(os.path.normpath(p)))
-        names.append(n if n not in names else "%s (%d)" % (n, len(names) + 1))
+    names = unique_names([campaign_name(d, os.path.basename(os.path.normpath(p))) for d, p in zip(docs, paths)],
+                         [tier_of(d) for d in docs])
     model = compare(docs, names)
     os.makedirs(out_dir, exist_ok=True)
     jp, hp = os.path.join(out_dir, FILE_JSON), os.path.join(out_dir, FILE_HTML)
