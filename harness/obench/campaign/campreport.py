@@ -306,9 +306,11 @@ def attempt_cause(rec: dict) -> dict:
         if x["error"]:
             txt += ": " + x["error"]
         if x["bulks"]:
-            txt += "; OpenSearch answered %s" % ", ".join("HTTP %s %s (bulk%s %s)" % (
+            txt += "; OpenSearch answered %s" % ", ".join("HTTP %s %s (the error names bulk%s %s)" % (
                 b["status"], b["type"], "s" if len(b["bulks"]) > 1 else "", ", ".join(str(n) for n in b["bulks"][:8])
                 + (", ..." if len(b["bulks"]) > 8 else "")) for b in x["bulks"])
+        if x["load_errors"]:
+            txt += "; " + str(x["load_errors"])
         if gates:
             txt += "; then %s failed (%s)" % (", ".join(g["gate"] for g in gates), "; ".join(
                 str(g["detail"] or "no detail") for g in gates))

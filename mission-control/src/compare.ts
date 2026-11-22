@@ -111,7 +111,7 @@ function plain(reason: string): string | G20 {
   if (m) return { k: Number(m[1]), n: Number(m[2]) };
   m = /mismatch in \d+ of (\d+) literal sets \((\d+) error, (\d+) mismatch\)/.exec(r);
   if (m) {
-    const e = /execution failed: (os|ch) error/.exec(r);
+    const e = /execution failed: (os|ch) (?:error|rejected)/.exec(r);
     return `The two systems return different answers in ${m[3]} of ${m[1]} literal sets, and ${e ? NAME[e[1]] : "a system"} returns an error in ${m[2]} (TC-VAL-01).`;
   }
   if (r.includes("mismatch")) return "The two systems return different answers (TC-VAL-01).";

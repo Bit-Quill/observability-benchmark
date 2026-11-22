@@ -143,7 +143,8 @@ def test_the_earlier_attempts_cause_from_its_own_records(tmp_path, monkeypatch):
     assert c["text"] == (
         "r1-TC-ING-01-os failed at 2026-01-01T23:25:23Z: concurrent load: a client loader failed: os loader, 101 "
         "files: 30 failed, 71 not sent after a failure; OpenSearch answered HTTP 500 translog_upload_failed_exception "
-        "(bulks 902, 905), HTTP 500 i_o_exception (bulk 901); then G-03 failed (load-check.json missing); the "
+        "(the error names bulks 902, 905), HTTP 500 i_o_exception (the error names bulk 901); load errors: logs: 2,316 "
+        "x 500 translog_upload_failed_exception; then G-03 failed (load-check.json missing); the "
         "conductor halted at 2026-01-01T23:49:30Z: row identity (G-03) failed after the load")
     att = campreport.attempts_of(STATE)
     att[0]["cause"] = c
