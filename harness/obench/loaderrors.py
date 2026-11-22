@@ -351,7 +351,7 @@ def load_stop(ad: str, system: str | None = None, load_dir: str | None = None) -
         except (OSError, ValueError):
             pass
         system = man.get("system") or ("os" if any(r["_kind"] == "os" for r in reqs) else "ch")
-    by, times, n_items, n_req = {}, [], 0, 0
+    by, first, times, n_items, n_req = {}, {}, [], 0, 0
     unres = [x for x in items if x.get("action") == "unresolved"]
     if unres:
         for x in unres:
@@ -359,6 +359,7 @@ def load_stop(ad: str, system: str | None = None, load_dir: str | None = None) -
             by[k] = by.get(k, 0) + 1
             if x.get("t") is not None:
                 times.append(float(x["t"]))
+                first[k] = min(first.get(k, float(x["t"])), float(x["t"]))
         n_items = len(unres)
     else:                    # records before D-176, or a 200 line whose items were not written one by one
         for r in reqs:
@@ -366,8 +367,11 @@ def load_stop(ad: str, system: str | None = None, load_dir: str | None = None) -
                 for k, v in split_line(r).items():
                     if v["unresolved"]:
                         st, _, typ = k.partition(" ")
-                        by[(st, typ or "unknown")] = by.get((st, typ or "unknown"), 0) + v["unresolved"]
+                        k = (st, typ or "unknown")
+                        by[k] = by.get(k, 0) + v["unresolved"]
                         n_items += v["unresolved"]
+                        if r.get("t") is not None:
+                            first[k] = min(first.get(k, float(r["t"])), float(r["t"]))
                 if r.get("t") is not None:
                     times.append(float(r["t"]))
     reqby = {}
@@ -391,8 +395,9 @@ def load_stop(ad: str, system: str | None = None, load_dir: str | None = None) -
     from .systems import NAME
     parts = []
     stat = {}
-    for (st, typ), n in sorted(by.items()):
-        stat.setdefault(st, []).append((typ, n))
+    order = sorted(by, key=lambda k: (first.get(k, float("inf")), k))     # the error types in the order they came
+    for st, typ in order:
+        stat.setdefault(st, []).append((typ, by[(st, typ)]))
     for st, ts in sorted(stat.items()):
         parts.append("%s items %s %s" % ("{:,}".format(sum(n for _, n in ts)), st, " / ".join(t for t, _ in ts)))
     for (kind, code, cls), n in sorted(reqby.items()):
@@ -405,7 +410,7 @@ def load_stop(ad: str, system: str | None = None, load_dir: str | None = None) -
         NAME.get(system, system), " at %s" % _hms(at) if at is not None else "", ", ".join(parts), rule,
         "" if ran else "; the row check did not run")
     return {"system": system, "at": _utc(at), "at_t": at, "items": n_items, "requests": n_req,
-            "groups": [{"status": st, "type": typ, "count": n} for (st, typ), n in sorted(by.items())] +
+            "groups": [{"status": st, "type": typ, "count": by[(st, typ)]} for st, typ in order] +
                       [{"kind": kind, "status": code, "type": cls, "count": n} for (kind, code, cls), n in
                        sorted(reqby.items())],
             "rule": rule, "os_side": system == "os", "row_check_ran": ran, "text": text}
