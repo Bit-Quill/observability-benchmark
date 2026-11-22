@@ -402,7 +402,7 @@ function val01(doc: Doc): Doc[] {
     const bo = isObj(p[k].by_outcome) ? p[k].by_outcome : {};
     const vals = Object.keys(c).map((y) => num(c[y])).filter((x) => x !== null) as number[];
     return {
-      round: rk(k), ...Object.fromEntries(["match", "approx", "error", "mismatch"].map((x) => [x, num(c[x])])), scored: num(p[k].scored),
+      round: rk(k), ...Object.fromEntries(["match", "approx", "error", "mismatch"].map((x) => [x, Object.keys(c).length ? (num(c[x]) || 0) : null])), scored: num(p[k].scored),
       checked: num(p[k].checked) !== null ? num(p[k].checked) : (Object.keys(c).length ? vals.reduce((a, x) => a + x, 0) : null),
       mismatch_ids: [...(bo.mismatch || [])], error_ids: [...(bo.error || [])],
     };

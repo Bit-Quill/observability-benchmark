@@ -625,7 +625,8 @@ function contextBlock(t, P) {
   const fl = P.runs.flatMap((r) => (r.failures || []).map((f) => `<tr><td class="nw">${key(r)} ${esc(r.short)}</td><td class="b">${esc(f.qid)}</td><td>${esc(f.test)}</td><td class="r">${esc(f.failed)} / ${esc(f.total)}</td><td>${esc((f.http || []).join(",") || "timeout")}</td><td class="sm mut">${esc(String(f.reason || "").slice(0, 110))}</td></tr>`)).join("");
   const vrows = P.runs.flatMap((r) => (r.val01 || []).map((v) => `<tr><td class="nw">${key(r)} ${esc(r.short)}${(r.val01 || []).length > 1 ? ` r${esc(v.round)}` : ""}</td><td class="r b">${isNum(v.checked) ? v.checked : DASH}</td>`
     + ["match", "approx", "error"].map((x) => `<td class="r">${isNum(v[x]) ? v[x] : DASH}</td>`).join("")
-    + `<td class="r">${isNum(v.mismatch) ? v.mismatch : DASH}${(v.mismatch_ids || []).length ? ` <span class="sm mut">(${esc(v.mismatch_ids.join(", "))})</span>` : ""}</td><td class="r">${isNum(v.scored) ? v.scored : DASH}</td></tr>`)).join("");
+    + `<td class="r">${isNum(v.mismatch) ? v.mismatch : DASH}</td><td class="r">${isNum(v.scored) ? v.scored : DASH}</td></tr>`)).join("");
+  const vmis = P.runs.flatMap((r) => (r.val01 || []).filter((v) => (v.mismatch_ids || []).length).map((v) => `${esc(r.short)}${(r.val01 || []).length > 1 ? ` r${esc(v.round)}` : ""}: ${esc(v.mismatch_ids.join(", "))}`));
   const cal = P.runs.map((r) => {
     const c = (r.cal || [])[0] || {}, o = c.os || {}, h = c.ch || {};
     return `<tr><td class="nw">${key(r)} ${esc(r.short)}</td><td class="r">${f2(o.ping)}</td><td class="r">${f2(h.ping)}</td><td class="r">${f2(o.frontend)}</td><td class="r">${f2(o.engine)}</td>`
@@ -653,7 +654,7 @@ function contextBlock(t, P) {
     + `<div class="card"><h3>Load (TC-ING-01): ${fint(rows0.rows)} rows per system</h3>${hs(`<table class="sm"><tr><th></th><th>OS rows/s</th><th class="r">OS</th><th class="r">${esc(P.cs)}</th><th class="r">OS time</th><th class="r">${esc(P.cs)} time</th><th class="r">queryable logs / spans</th><th class="r">settled</th></tr>${lb}</table>`)}</div>`
     + `<div class="card"><h3>Request path (TC-CAL-01/02, p50 ms)</h3>${hs(`<table class="sm"><tr><th></th><th class="r">ping OS</th><th class="r">ping ${esc(P.cs)}</th><th class="r">OS front</th><th class="r">OS engine</th><th class="r">${esc(P.cs)} front</th><th class="r">${esc(P.cs)} engine</th><th class="r">OS pull</th><th class="r">${esc(P.cs)} pull</th></tr>${cal}</table>`)}`
     + `<p class="xs mut">ping: the lightest request (TC-CAL-01). front / engine: a trivial query answered at the front end and by the query engine; their gap is the engine\u2019s fixed entry cost. pull: fetching 100 rows by id (TC-CAL-02).</p></div>`
-    + `<div class="card vcard"><h3>Answer check (TC-VAL-01)</h3>${hs(`<table class="sm"><tr><th></th><th class="r">checked</th><th class="r">match</th><th class="r">approx</th><th class="r">error</th><th class="r">mismatch</th><th class="r">scored</th></tr>${vrows}</table>`)}`
+    + `<div class="card vcard"><h3>Answer check (TC-VAL-01)</h3>${hs(`<table class="sm"><tr><th></th><th class="r">checked</th><th class="r">match</th><th class="r">approx</th><th class="r">error</th><th class="r">mismatch</th><th class="r">scored</th></tr>${vrows}</table>`)}${vmis.length ? `<p class="sm">Mismatched: ${vmis.join("; ")}.</p>` : ""}`
     + `<p class="xs mut">Each checked query is run on both systems with each of its literal sets and the answers compared; one outcome per query, and the four outcomes add up to the queries checked. match: every set answered exactly the same. approx: every set the same or within the query\u2019s tolerance, at least one only within it. error: at least one set returned an error on a system, and no set answered differently. mismatch: at least one set answered differently (with or without errors). scored: the queries the answer gate kept (match or approx, within the result limits).</p></div>`
     + `<div class="card"><h3>Failed executions in timed units (left out of the score)</h3>${fl ? hs(`<table class="sm"><tr><th></th><th>Query</th><th>Test</th><th class="r">Failed</th><th>HTTP</th><th>First error</th></tr>${fl}</table>`) : '<p class="sm mut">No failed executions.</p>'}</div>`
     + `<div class="card span2 setup"><h3>Setup and where each value comes from</h3>${hs(`<table class="sm"><tr><th></th><th>Item</th><th>Value</th><th>Where it comes from</th></tr>${idt}</table>`)}`
@@ -782,6 +783,7 @@ export function queryPanel(model, ti, qid) {
   let h = '<button type="button" class="x" data-close="1" aria-label="Close">\u00d7</button>'
     + `<div class="tag">${esc(P.labels[r.level] || r.level || "")}</div><h2>${esc(r.id)} \u00b7 ${esc(r.title)}</h2>`
     + `<div class="hs"><table class="ptab"><tr class="hdr"><th></th><th class="r">OS p50</th><th class="r">OS tail</th><th class="r">n</th><th class="r">err</th><th class="r">${esc(P.cs)} p50</th><th class="r">${esc(P.cs)} tail</th><th class="r">${esc(P.cs)} n</th><th class="r">OS/${esc(P.cs)}</th><th class="r">1st run OS</th><th class="r">1st ${esc(P.cs)}</th></tr>`;
+  const outs = [];
   P.runs.forEach((run, i) => {
     const x = r.f[i];
     const to = tailOf(x, "os"), tc = tailOf(x, "ch");
@@ -789,10 +791,10 @@ export function queryPanel(model, ti, qid) {
       + `<td class="r" data-label="n">${isNum(x.os_n) ? x.os_n : DASH}</td><td class="r" data-label="errors">${isNum(x.os_errors) ? x.os_errors : DASH}</td>`
       + `<td class="r" data-label="${esc(P.cs)} p50">${fmtMs(x.ch)}</td><td class="r nw tl" data-label="${esc(P.cs)} tail">${esc(pos(tc.v) ? `${tc.k} ${fmtMs(tc.v)}` : DASH)}</td><td class="r" data-label="${esc(P.cs)} n">${isNum(x.ch_n) ? x.ch_n : DASH}</td><td class="r" data-label="OS/${esc(P.cs)}">${fx(x.ratio)}</td>`
       + `<td class="r" data-label="1st run OS">${fmtMs(x.os_first)}</td><td class="r" data-label="1st run ${esc(P.cs)}">${fmtMs(x.ch_first)}</td></tr>`;
-    if (x.left_out || x.why) h += `<tr><td></td><td colspan="10" class="sm bad">${esc(x.left_out || x.why)}${x.left_out && x.why && !x.left_out.includes("serial") ? "" : ""}</td></tr>`;
+    if (x.left_out || x.why) outs.push(`<li><b>${key(run)} ${esc(run.short)}:</b> ${esc(x.left_out || x.why)}</li>`);
   });
   const missing = P.runs.filter((_, i) => !r.f[i].os_exec && !r.f[i].ch_exec);
-  h += `</table></div><p class="sm mut">All times in ms. OS p50 and tail: TC-SER-01, the timed executions after warm-up; the tail is the p99 from 100 executions, the p90 from 10, else the largest of the n (D-201). 1st run: TC-SER-02, the first execution on the loaded data. ${esc(P.cs)} = ${esc(P.csName)} on the same stack (the control).</p>`
+  h += `</table></div>${outs.length ? `<p class="sm b">Left out of the score</p><ul class="sm bad outs">${outs.join("")}</ul>` : ""}<p class="sm mut">All times in ms. OS p50 and tail: TC-SER-01, the timed executions after warm-up; the tail is the p99 from 100 executions, the p90 from 10, else the largest of the n (D-201). 1st run: TC-SER-02, the first execution on the loaded data. ${esc(P.cs)} = ${esc(P.csName)} on the same stack (the control).</p>`
     + `<h3>Every timed execution</h3><p class="xs mut">One point per timed execution (TC-SER-01), long tick p50, short tick the tail, log axis in ms.${missing.length ? ` ${esc(missing.map((x) => x.short).join(", "))}: the report holds the percentiles only (built before D-197, which added the executions to campaign-report.json).` : ""}</p>${stripSvg(P, r)}`;
   if (P.pairs.length) h += `<h3>Between campaigns (OS hot p50)</h3><p class="xs mut">Per query, without an interval; the intervals of the common set are in Result.</p><p>${P.pairs.map((p) => `${esc(p.slash)}: <b>${pos(r.view[p.k]) ? r.view[p.k].toFixed(3) + TIMES : DASH}</b>`).join(" \u00b7 ")}</p>`;
   return h;
