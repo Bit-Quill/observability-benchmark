@@ -132,8 +132,38 @@ test("D-216..D-224: attempt cause, not scored by design, every reason, cluster h
   for (const r of M.runs) assert.equal(r.accounted, r.own.n + r.excluded.length + r.unscored.length);
   const q9 = M.queries.find((q: any) => q.id === "Q9");
   assert.ok(q9.detail[0].why.includes("answers differ") && q9.detail[0].why.includes("SER-02 429 1/1"), q9.detail[0].why);
-  assert.ok(h.includes("node count and roles confirmed by the run\u2019s cluster health") || h.includes("node count and roles confirmed by the run&#x27;s cluster health"));
+  assert.ok(h.includes("node counts confirmed: ") && h.includes("confirmed by the run&#x27;s cluster health"));   // D-227
   assert.ok(h.includes("over-limit probe") && h.includes("instance hours only"));
   assert.ok(h.includes("its run\u2019s first event"));
   assert.ok(!h.includes("OpenSearch answered HTTP 500") && !h.includes("71 not sent"));
+});
+
+test("D-225..D-231: counts, load readings, health counts, untimed rows, answer-check sets, setup sources, halted hosts", () => {
+  const rd = ["S", "M"].flatMap((t) => ["flv1-os37", "flv1-os39-nomgr", "flv1-os39-mgr"].map((c) => `${c}-${t}`));
+  const real = rd.map((n) => fx(`real/${n}`));
+  const m = compare(real, rd);
+  const h = renderCompare(m);
+  check(h, "real D-225");
+  const M = m.tiers[1];
+  const r0 = M.runs[0];
+  assert.equal(r0.checked, r0.own.n + r0.excluded.length + r0.unscored.length);
+  assert.deepEqual(r0.untimed, ["Q25", "Q36"]);
+  assert.equal(r0.timed_n, r0.checked - r0.untimed.length);
+  assert.ok(h.includes("45 queries checked (TC-VAL-01) = 39 scored + 5 left out + 1 not scored by design; 43 of them timed (TC-SER-01), Q25, Q36 run in the answer check only"));
+  assert.ok(h.includes("before the watch began (watch began") && h.includes("after the last write (upper bound)"));
+  assert.ok(!h.includes("node count and roles") && h.includes("6 nodes, 3 data, 3 not data") && h.includes("3 nodes, all data"));
+  for (const q of ["Q25", "Q36"]) {
+    const row = M.queries.find((x: any) => x.id === q);
+    assert.ok(row && row.detail[0].why.startsWith("OpenSearch HTTP 400 in 3 of 3 (TC-VAL-01)"), q);
+    check(queryPanel(m, 1, q), `panel ${q}`);
+    assert.ok(queryPanel(m, 1, q).includes("not timed"));
+  }
+  assert.ok(h.includes("Field [LOG_LEVEL] not found") && h.includes("MATCH_PHRASE"));
+  const q9 = M.queries.find((x: any) => x.id === "Q9");
+  assert.equal(q9.detail[0].why, "answers differ in 1 of 3 sets; OpenSearch HTTP 429 in 2 of 3 (TC-VAL-01); SER-02 429 1/1");
+  assert.ok(h.includes("es-staging.amazonaws.com") && h.includes("a staging environment of the service"));
+  assert.ok(h.includes("Engine mode") && h.includes("OPTIMIZED") && h.includes("Index settings that differ between the campaigns"));
+  assert.ok(M.index_settings_diff.some((x: any) => x.key === "parquet.sparse_leaf"));
+  assert.ok(h.includes("the engine\u2019s job record") || h.includes("the engine&#x27;s job record"));
+  assert.ok(h.includes("hosts wrote host telemetry every 10 s throughout"));
 });

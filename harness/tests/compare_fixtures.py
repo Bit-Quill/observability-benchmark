@@ -96,7 +96,8 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
                           **({"declared": dict({"az": "single AZ (owner's zone name %sa; AZ ID unknown)" % i["region"]},
                                                **({} if i["mgr"] else {"storage": "gp3 1000 GiB / 9000 IOPS / 1000 "
                                                                                   "MiB/s per node"}))}
-                             if i["external"] else {"ebs": {"gb": 1000, "iops": 9000, "throughput": 1000}})}}
+                             if i["external"] else {"ebs": {"gb": 1000, "iops": 9000, "throughput": 1000},
+                                                    "engine_mode": "OPTIMIZED"})}}       # D-230
         vers[rid] = {"os_version_number": i["os_version"], "os_engine_version": "OpenSearch_" + i["os_version"][:3],
                      "ch_versions": ["26.10.5.57"]}
     queries = {}
@@ -140,7 +141,8 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
     if new:
         doc["systems"]["os_identity"] = {rid: {
             "system": "OS 3.9 (external)" if ident["external"] else "OS-OPT", "external": ident["external"],
-            "endpoint": HOST + ident["region"] + ".es.amazonaws.com", "region": ident["region"], "domain_name": "bench-dom",
+            "endpoint": HOST + ident["region"] + (".es-staging.amazonaws.com" if ident["external"] else
+                                                  ".es.amazonaws.com"), "region": ident["region"], "domain_name": "bench-dom",
             "arn": "arn:aws:es:%s:<account>:domain/bench-dom" % ident["region"],
             "arn_source": "given by the operator", "os_version": ident["os_version"],
             "os_engine_version": "OpenSearch_" + ident["os_version"], "data_nodes": "3 x or2.4xlarge.search",
@@ -149,6 +151,10 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
             "az_choice": "the AZ ID of the domain's subnet" if ident["external"] else None, "ch_versions": ["26.10.5.57"]}
             for k, rid in enumerate(r["run_id"] for r in runs)}
         doc["catalog"] = CATALOG
+        st = {"codec": "best_compression", "number_of_shards": "6",                      # D-230: live index settings
+              **({"parquet": {"sparse_leaf": "auto"}} if ident["os_version"].startswith("3.9") else {})}
+        doc["systems"]["os_live"] = {r["run_id"]: {"captured_at": "2026-01-01T01:00:00Z", "indices": {
+            "obench-logs-r1": {"settings": st}, "obench-spans-r1": {"settings": st}}} for r in runs}
     if serial:
         doc["serial_failures"] = list(serial)
     if new:
@@ -260,11 +266,11 @@ def trim(doc: dict) -> dict:
                                "TC-CAL-01": {s: dict(pick(v, ["geomean_p50"]), rounds={r: pick(x, ["p50", "n"]) for r, x
                                                                                        in (v.get("rounds") or {}).items()})
                                              for s, v in (pt.get("TC-CAL-01") or {}).items() if isinstance(v, dict)}}},
-        "systems": {"datasets": {t: pick(v, ["manifest_sha256"]) for t, v in
+        "systems": {"datasets": {t: pick(v, ["manifest_sha256", "rows"]) for t, v in
                                  ((doc.get("systems") or {}).get("datasets") or {}).items()},
                     "hardware": {rid: dict(pick(h, ["region", "az_id", "topology"]),
                                            os=dict(pick(h.get("os") or {}, ["count", "instance_type", "external",
-                                                                            "ebs"]),
+                                                                            "ebs", "engine_mode", "endpoint"]),
                                                    declared=pick((h.get("os") or {}).get("declared") or {},
                                                                  ["az", "storage"]),
                                                    masters=pick((h.get("os") or {}).get("masters") or {},
@@ -274,7 +280,10 @@ def trim(doc: dict) -> dict:
                                  for rid, h in ((doc.get("systems") or {}).get("hardware") or {}).items()},
                     "versions": {rid: pick(v, ["os_version_number", "os_engine_version", "ch_versions"])
                                  for rid, v in ((doc.get("systems") or {}).get("versions") or {}).items()},
-                    "os_identity": (doc.get("systems") or {}).get("os_identity") or {}},
+                    "os_identity": (doc.get("systems") or {}).get("os_identity") or {},
+                    "os_live": {rid: {"captured_at": v.get("captured_at"), "indices": {
+                        n: pick(x, ["settings"]) for n, x in (v.get("indices") or {}).items()}}
+                        for rid, v in ((doc.get("systems") or {}).get("os_live") or {}).items()}},
         "serial_failures": doc.get("serial_failures") or [], "ch_system": doc.get("ch_system"),
         "catalog": doc.get("catalog") or {},
     }
@@ -286,7 +295,8 @@ def scrub(doc: dict, k: int) -> dict:
     txt = json.dumps(doc, sort_keys=True)
     for i in ((doc.get("systems") or {}).get("os_identity") or {}).values():
         for host in re.findall(r"https://([^\"/]+)", i.get("endpoint") or ""):
-            txt = txt.replace(host, HOST[len("https://"):] + str(i.get("region")) + ".es.amazonaws.com")
+            txt = txt.replace(host, HOST[len("https://"):] + str(i.get("region")) + (
+                ".es-staging.amazonaws.com" if ".es-staging." in host else ".es.amazonaws.com"))
         if i.get("domain_name"):
             txt = re.sub(r"\b%s\b" % re.escape(i["domain_name"]), "bench-dom-%d" % k, txt)
     txt = re.sub(r"(?<![0-9.])[0-9]{12}(?![0-9])", "123456789012", txt)
