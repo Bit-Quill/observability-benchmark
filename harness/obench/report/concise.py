@@ -523,6 +523,10 @@ def systems_html(doc: dict) -> str:
             for t, r2 in (lines.get("CH") or {}).items()))))
     if lines.get("Load clients"):
         rows.append(("Load clients", "<br>".join(lines["Load clients"])))
+    from .campaign import attempt_text          # D-202: a round whose job needed more than one attempt
+    att = [(rnd.get(r.get("run_id")), attempt_text(r)) for r in doc.get("runs") or []]
+    if any(t for _, t in att):
+        rows.append(("Attempts", "<br>".join("round %s: %s" % (escape(str(n)), escape(t)) for n, t in att if t)))
     az = {}
     for rid in order:
         az.setdefault((hw.get(rid) or {}).get("az_id") or "n/a", []).append(rnd.get(rid))
