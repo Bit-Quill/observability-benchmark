@@ -228,10 +228,10 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # 05f82294c18e... and c9259b04ce5e..., the pre-D-179 references above).
 # D-200 and D-201 changed the cost note, table heads and bars and the TC-SER-01 tail cells, and added their two
 # explainer entries (before them: c320a9b137ec... and 15b7e48886c2..., D-191's EC2 note)
-# D-222 extended the cost note and added its explainer entry (before it: 71890059a496... and fd588b3264b5...)
-PRE_D179 = {"clean": "8b96c3b297eb81e6bf4e9495d83e1dec1b00beb1d90bea106712eb6cfb90608f",
-            "invalid-without-records": "19877601d61496c41d143ef6a4f3a7b838642f5760"     # split: no 12-digit run
-                                       "27364365e955e89d25957f"}
+# D-222 extended the cost note (before it: 71890059a496... and fd588b3264b5...); D-226 the load note (before it:
+# 8b96c3b297eb... and 19877601d614...)
+PRE_D179 = {"clean": "42bf1b6cb6fe17c4634134764bca1ca34b5e277ed03eb20d356cab43365befb8",   # D-226: the load note
+            "invalid-without-records": "790a6f61d569acdbd4408beff57d0cd98be581b1c74f6b0bd098fbe76138cc9b"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry
