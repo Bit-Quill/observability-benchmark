@@ -130,7 +130,8 @@ body.cmpd-page { margin: 0; background: #fff; }
   .cmpd .cmpd-panel .x { padding: 6px 12px; font-size: 15px; }
   .cmpd .ptab, .cmpd .ptab tbody { display: block; } .cmpd .ptab tr.hdr { display: none; }
   .cmpd .ptab tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px 6px; padding: 6px 0; border-bottom: 1px solid var(--grid); }
-  .cmpd .ptab td { border: 0; padding: 0; text-align: left; } .cmpd .ptab td.fl { grid-column: 1 / -1; } .cmpd .ptab td[colspan] { grid-column: 1 / -1; }
+  .cmpd .ptab td { border: 0; padding: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  .cmpd .ptab td.tl { grid-column: span 2; }   /* "max of 5 30370": the tail cell takes two columns on a phone */ .cmpd .ptab td.fl { grid-column: 1 / -1; } .cmpd .ptab td[colspan] { grid-column: 1 / -1; }
 }
 @media print {
   .cmpd .cmpd-panel { display: none; } .cmpd th { position: static; }

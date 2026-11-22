@@ -231,6 +231,27 @@ function pairTable(t, P) {
   return `<div class="card span3 ptable"><h3>Campaign vs campaign, with 95% intervals</h3><div class="hs"><table class="sm"><tr><th></th><th class="r">OpenSearch, direct</th><th class="r">normalised by ${esc(P.csName)}</th><th class="r">queries</th><th>direct</th></tr>${rows}</table></div>`
     + `<p class="xs mut">Ratio of the geometric means of the OpenSearch hot medians over the common set (below 1: the first-named campaign is faster), with its 95% interval from each query\u2019s bootstrap spread of its median (direct) or of its OS/${esc(P.cs)} ratio (normalised). Within-round sampling only, as the headline CI; not run-to-run spread.${t.spread_note ? " " + esc(t.spread_note) : ""}</p></div>`;
 }
+// a forest value label clear of its row's marks, inside [x0, x1] and never across the 1x line: right of everything
+// the row draws (markers, both whiskers, the grey line from 1x), else left of it; when neither fits, right (else left)
+// of the markers and whiskers only, over the grey line with a halo in the card colour so the line passes behind it
+const textW = (s, fs) => s.length * fs * 0.6;
+function valueLabel(x, y, txt, fs, marks, x0, x1, xref) {
+  const w = textW(txt, fs);
+  const ok = (a) => a >= x0 && a + w <= x1 && !(a - 2 < xref && xref < a + w + 2);
+  const all = [...marks, xref], lo = Math.min(...all), hi = Math.max(...all);
+  const mlo = Math.min(...marks), mhi = Math.max(...marks);
+  const cand = [hi + 5, lo - 5 - w, mhi + 5, mlo - 5 - w].filter(ok);
+  const a = cand.length ? cand[0] : Math.max(x0, Math.min(x1 - w, mhi + 5));
+  return `<text x="${n1(a)}" y="${n1(y)}" font-size="${fs}" fill="var(--muted)" stroke="var(--panel)" stroke-width="3" paint-order="stroke" text-anchor="start" dominant-baseline="middle">${txt}</text>`;
+}
+// the x positions a forest row draws in one column: the markers (with their half width) and both whisker ends
+function rowMarks(v, nv, dci, nci, lo, hi, x0, x1, s) {
+  const X = (q) => logx(q, lo, hi, x0, x1);
+  const m = [X(v) - s * 1.2, X(v) + s * 1.2];
+  if (pos(nv)) m.push(X(nv) - s, X(nv) + s);
+  for (const c of [dci, nci]) if (c && pos(c[0]) && pos(c[1])) m.push(X(c[0]), X(c[1]));
+  return m;
+}
 function forestSvg(P, t, width = 820) {
   const rows = forestRows(P, t);
   const K = P.pairs.length;
@@ -262,7 +283,7 @@ function forestSvg(P, t, width = 820) {
       s.push(ciLine(r.nci[ci], lo, hi, x0, x1, y + 3, run, true) + ciLine(r.dci[ci], lo, hi, x0, x1, y, run, false));
       s.push(glyph(run, xv, y, r.bold ? 4.4 : 3.6));
       if (pos(nv)) s.push(glyph(run, logx(nv, lo, hi, x0, x1), y, 2.4, true));
-      s.push(`<text x="${n1(xv + (v >= 1 ? 6 : -6))}" y="${n1(y)}" font-size="9.5" fill="var(--muted)" text-anchor="${v >= 1 ? "start" : "end"}" dominant-baseline="middle">${v.toFixed(2)}</text>`);
+      s.push(valueLabel(xv, y, v.toFixed(2), 9.5, rowMarks(v, nv, r.dci[ci], r.nci[ci], lo, hi, x0, x1, r.bold ? 4.4 : 3.6), x0, x1, xr));
     });
   });
   s.push("</svg>");
@@ -302,7 +323,7 @@ function forestMobileSvg(P, t, w = 340) {
         s.push(ciLine(r.nci[k], lo, hi, x0, x1, yy + 4, run, true) + ciLine(r.dci[k], lo, hi, x0, x1, yy, run, false));
         if (pos(nv)) s.push(glyph(run, logx(nv, lo, hi, x0, x1), yy, 2.6, true));
         s.push(glyph(run, xv, yy, 4.2));
-        s.push(`<text x="${n1(xv + 7)}" y="${n1(yy)}" font-size="10.5" fill="var(--muted)" text-anchor="start" dominant-baseline="middle">${v.toFixed(2)}</text>`);
+        s.push(valueLabel(xv, yy, v.toFixed(2), 10.5, rowMarks(v, nv, r.dci[k], r.nci[k], lo, hi, x0, x1, 4.2), x0, x1, xr));
       });
     });
     s.push("</svg>");
@@ -735,9 +756,9 @@ export function queryPanel(model, ti, qid) {
   P.runs.forEach((run, i) => {
     const x = r.f[i];
     const to = tailOf(x, "os"), tc = tailOf(x, "ch");
-    h += `<tr><td class="nw b fl">${key(run)} ${esc(run.short)}</td><td class="r b" data-label="OS p50">${fmtMs(x.os)}</td><td class="r nw" data-label="OS tail">${esc(pos(to.v) ? `${to.k} ${fmtMs(to.v)}` : DASH)}</td>`
+    h += `<tr><td class="nw b fl">${key(run)} ${esc(run.short)}</td><td class="r b" data-label="OS p50">${fmtMs(x.os)}</td><td class="r nw tl" data-label="OS tail">${esc(pos(to.v) ? `${to.k} ${fmtMs(to.v)}` : DASH)}</td>`
       + `<td class="r" data-label="n">${isNum(x.os_n) ? x.os_n : DASH}</td><td class="r" data-label="errors">${isNum(x.os_errors) ? x.os_errors : DASH}</td>`
-      + `<td class="r" data-label="${esc(P.cs)} p50">${fmtMs(x.ch)}</td><td class="r nw" data-label="${esc(P.cs)} tail">${esc(pos(tc.v) ? `${tc.k} ${fmtMs(tc.v)}` : DASH)}</td><td class="r" data-label="${esc(P.cs)} n">${isNum(x.ch_n) ? x.ch_n : DASH}</td><td class="r" data-label="OS/${esc(P.cs)}">${fx(x.ratio)}</td>`
+      + `<td class="r" data-label="${esc(P.cs)} p50">${fmtMs(x.ch)}</td><td class="r nw tl" data-label="${esc(P.cs)} tail">${esc(pos(tc.v) ? `${tc.k} ${fmtMs(tc.v)}` : DASH)}</td><td class="r" data-label="${esc(P.cs)} n">${isNum(x.ch_n) ? x.ch_n : DASH}</td><td class="r" data-label="OS/${esc(P.cs)}">${fx(x.ratio)}</td>`
       + `<td class="r" data-label="1st run OS">${fmtMs(x.os_first)}</td><td class="r" data-label="1st run ${esc(P.cs)}">${fmtMs(x.ch_first)}</td></tr>`;
     if (x.left_out || x.why) h += `<tr><td></td><td colspan="10" class="sm bad">${esc(x.left_out || x.why)}${x.left_out && x.why && !x.left_out.includes("serial") ? "" : ""}</td></tr>`;
   });
