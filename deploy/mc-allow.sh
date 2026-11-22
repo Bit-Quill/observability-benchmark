@@ -55,6 +55,45 @@ poll() {   # verify.sh phase: until it passes or the attempts run out
   done
   cat "$log"; rm -f "$log"; return 1
 }
+# The deny proof runs once (D-198): after a change that drops this host's address the old list is still served for
+# a while, so this host first polls with anonymous requests only (verify.sh outside) until MC_GATE_SETTLE_PASSES of
+# them in a row (default 3, one every MC_GATE_POLL_S = 10 s, at most MC_GATE_POLL_N = 18) get the resource policy's
+# 403, and only then sends the deny phase's requests, credentials included. A failed proof is a refusal.
+GATE_S=${MC_GATE_POLL_S:-10}; GATE_N=${MC_GATE_POLL_N:-18}; GATE_K=${MC_GATE_SETTLE_PASSES:-3}
+settle() {   # 0: the new list is served; 3: an anonymous request got content; 1: not served after GATE_N probes
+  local i n=0 rc log; log=$(mktemp)
+  for i in $(seq 1 "$GATE_N"); do
+    sleep "$GATE_S"
+    rc=0
+    mission-control/verify.sh outside --url "$(out Url)" --secret-id "$(out SecretId)" --ssh-key "$KEY" --ssh-host "$HOST" \
+      --known-hosts "$KH" --region "$REGION" > "$log" 2>&1 || rc=$?
+    if [ "$rc" = 0 ]; then
+      n=$((n + 1))
+      if [ "$n" -ge "$GATE_K" ]; then
+        echo "the new allowlist is served: $n anonymous probes in a row got its 403"; rm -f "$log"; return 0
+      fi
+    elif [ "$rc" = 3 ]; then
+      cat "$log"; rm -f "$log"; return 3
+    else
+      n=0
+      echo "the new allowlist is not served yet: anonymous probe $i of $GATE_N got HTTP $(sed -n 's/.*(want 403, got \([0-9]*\).*/\1/p' "$log")"
+    fi
+  done
+  cat "$log"; rm -f "$log"; return 1
+}
+prove_deny() {   # settle, then the deny phase once
+  local rc=0
+  settle || rc=$?
+  case $rc in
+    0) ;;
+    3) echo "MC-ALLOW=refused: an anonymous request from this host got content, the gate is open" >&2; exit 1;;
+    *) echo "MC-ALLOW=refused: this host was still not denied after $GATE_N anonymous probes" >&2; exit 1;;
+  esac
+  mission-control/verify.sh deny --url "$(out Url)" --secret-id "$(out SecretId)" --ssh-key "$KEY" --ssh-host "$HOST" \
+    --known-hosts "$KH" --region "$REGION" ${PROFILE:+--profile "$PROFILE"} || {
+    echo "MC-ALLOW=refused: the gate did not deny as required on its first proof after the new allowlist was served;" \
+      "it is not retried: look at the checks above before running the command again" >&2; exit 1; }
+}
 # The deny check probes from this host, and the allowed checks run from the controller (--ssh-host). This host's
 # address cannot be told reliably (behind a NAT pool each request may leave through another address), so the denial
 # is proven on the controller's entries alone; the other entries are added afterwards. When this host's address
@@ -84,13 +123,13 @@ REST=$(sed -n 1p <<< "$S"); KEEP=$(sed -n 2p <<< "$S")
 if [ -n "$REST" ]; then
   echo "the denial is proven on the controller's entries ($KEEP) first, then $REST are added"
   apply "$KEEP"
-  poll deny || { echo "MC-ALLOW=fail: the gate did not deny as required" >&2; exit 1; }
+  prove_deny
   apply "$JOINED"
   if [ -n "$LISTED" ]; then
     poll listed || { echo "MC-ALLOW=fail: this host ($PROBE_IP) is not allowlisted after the update" >&2; exit 1; }
   fi
 else
   apply "$JOINED"
-  poll deny || { echo "MC-ALLOW=fail: the gate did not deny as required" >&2; exit 1; }
+  prove_deny
 fi
 echo "MC-ALLOW=ok (${#CIDRS[@]} CIDR(s))"
