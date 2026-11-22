@@ -60,13 +60,16 @@ def auth_mod(monkeypatch, sm):
     m = load_fn("AuthFunction", fb)
     monkeypatch.setenv("SECRET_ARN", "arn:secret")
     monkeypatch.setenv("BASIC_USER", "obench")
+    monkeypatch.setenv("ALLOWED_CIDRS", "198.51.100.7/32,192.0.2.0/24")
     return m
 
 
-def ev(header=None):
+def ev(header=None, src="192.0.2.1", extra=None):
     h = {"Authorization": header} if header is not None else {}
+    h.update(extra or {})
+    ident = {"sourceIp": src} if src is not None else {}
     return {"headers": h, "methodArn": "arn:aws:execute-api:us-west-2:123:abc/mc/GET/api/x",
-            "requestContext": {"identity": {"sourceIp": "192.0.2.1"}}, "path": "/api/x"}
+            "requestContext": {"identity": ident}, "path": "/api/x"}
 
 
 def basic(u, p):
@@ -98,6 +101,68 @@ def test_auth_allows_and_scopes_to_the_api_stage(monkeypatch):
     r = m.handler(ev(basic("obench", "x" * 40)), None)
     st = r["policyDocument"]["Statement"][0]
     assert st["Effect"] == "Allow" and st["Resource"] == "arn:aws:execute-api:us-west-2:123:abc/mc/*/*"
+
+
+def _effect(r):
+    return r["policyDocument"]["Statement"][0]["Effect"]
+
+
+@pytest.mark.parametrize("src", ["198.51.100.7", "192.0.2.200"])
+def test_auth_admits_a_listed_address_with_the_right_password(monkeypatch, src):
+    m = auth_mod(monkeypatch, FakeSM())
+    assert _effect(m.handler(ev(basic("obench", "x" * 40), src=src), None)) == "Allow"
+
+
+@pytest.mark.parametrize("src", ["198.51.100.8", "203.0.113.5", "2001:db8::1", "", None, "not-an-address"])
+def test_auth_denies_an_address_outside_the_deployed_allowlist_whatever_its_credentials(monkeypatch, src):
+    """D-198: the second check of the resource policy's list. A Deny (403), and the secret is never read."""
+    sm = FakeSM()
+    m = auth_mod(monkeypatch, sm)
+    r = m.handler(ev(basic("obench", "x" * 40), src=src), None)
+    assert _effect(r) == "Deny" and r["principalId"] == "address-denied" and sm.calls == 0
+    assert r["policyDocument"]["Statement"][0]["Resource"] == "arn:aws:execute-api:us-west-2:123:abc/mc/*/*"
+
+
+@pytest.mark.parametrize("hdr", ["X-Forwarded-For", "x-forwarded-for", "Forwarded", "X-Real-IP", "True-Client-IP"])
+def test_auth_reads_only_the_address_api_gateway_saw_never_a_forwarding_header(monkeypatch, hdr):
+    m = auth_mod(monkeypatch, FakeSM())
+    spoof = {hdr: "198.51.100.7" if hdr != "Forwarded" else "for=198.51.100.7"}
+    r = m.handler(ev(basic("obench", "x" * 40), src="203.0.113.5", extra=spoof), None)
+    assert _effect(r) == "Deny"
+    # and a listed source address with a forwarding header naming an outside one is still admitted
+    r = m.handler(ev(basic("obench", "x" * 40), src="198.51.100.7", extra={hdr: "203.0.113.5"}), None)
+    assert _effect(r) == "Allow"
+
+
+@pytest.mark.parametrize("cidrs", [None, "", "198.51.100.7/32,", "198.51.100.0/16", "0.0.0.0/0",
+                                   "198.51.100.7/32,2001:db8::/64", "198.51.100.7/33", "198.51.100.1/24"])
+def test_auth_fails_closed_on_a_missing_or_malformed_list(monkeypatch, cidrs):
+    m = auth_mod(monkeypatch, FakeSM())
+    if cidrs is None:
+        monkeypatch.delenv("ALLOWED_CIDRS")
+    else:
+        monkeypatch.setenv("ALLOWED_CIDRS", cidrs)
+    r = m.handler(ev(basic("obench", "x" * 40), src="198.51.100.7"), None)
+    assert _effect(r) == "Deny"
+
+
+def test_auth_wrong_password_from_a_listed_address_is_still_401(monkeypatch):
+    m = auth_mod(monkeypatch, FakeSM())
+    with pytest.raises(Exception, match="Unauthorized"):
+        m.handler(ev(basic("obench", "wrong"), src="198.51.100.7"), None)
+
+
+def test_authorizer_gets_the_stack_allowlist_and_caches_per_source_address():
+    """The function checks the list the resource policy is built from, and a cached result is keyed on the source
+    address too, so a result cached for one address never answers a request from another."""
+    env = T["Resources"]["AuthFunction"]["Properties"]["Environment"]["Variables"]
+    assert env["ALLOWED_CIDRS"] == {"Ref": "AllowedCidrs"}
+    pol = T["Resources"]["Api"]["Properties"]["Policy"]["Statement"]
+    assert all(s["Condition"][k]["aws:SourceIp"] == {"Split": [",", {"Ref": "AllowedCidrs"}]}
+               for s in pol for k in s["Condition"])
+    a = T["Resources"]["Authorizer"]["Properties"]
+    assert a["IdentitySource"].split(",") == ["method.request.header.Authorization", "context.identity.sourceIp"]
+    assert a["Type"] == "REQUEST" and a["AuthorizerResultTtlInSeconds"] <= 60
 
 
 class FakeS3:
