@@ -141,4 +141,4 @@ def test_settle_watch_limit_and_four_decimals(tmp_path):
     assert tm["watch_max_s"] == 600.0 and tm["note"] == "not settled after 847 s"
     assert "counted from its last acknowledged write; the settle watch stopped at its 600 s limit" in html
     v = campaign_tests.p50_log_sd([10.0 + j % 7 for j in range(20)])
-    assert v == round(v, 4)
+    assert v == round(v, 6) and campaign_tests.rounded({"x": v})["x"] == round(v, 4)     # D-223: stored at 4
