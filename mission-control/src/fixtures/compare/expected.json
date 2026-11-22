@@ -6,7 +6,7 @@
   "old-m-os37",
   "flv-m-os39"
  ],
- "method": "Common set: the queries every compared campaign of the tier scored. OS/CH: the geometric mean over the set of each query's OpenSearch hot median over ClickHouse's (a campaign with several rounds: the geometric mean over its rounds). 95% CI: normal approximation from each round's spread of the log bootstrap ratios (per_stack_log_sd); it covers the sampling within each round only, not the stack-to-stack spread, which the per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A difference is stated only when its interval excludes 1. Tails (D-201): the p99 from 100 timed executions, the p90 from 10, else the largest of the n. Cost (D-200): list-price estimates; an external OpenSearch domain is not ours and is shown apart.",
+ "method": "Common set: the queries every compared campaign of the tier scored. OS/CH: the geometric mean over the set of each query's OpenSearch hot median over ClickHouse's (a campaign with several rounds: the geometric mean over its rounds). 95% CI: normal approximation from each round's spread of the log bootstrap ratios (per_stack_log_sd); it covers the sampling within each round only, not the stack-to-stack spread, which the per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). ClickStack across campaigns (D-211): the geometric mean of the stacks' ClickStack medians, each campaign's own stack; a query OpenSearch never answered keeps its ClickStack medians and stays out of every score. Tails (D-201): the p99 from 100 timed executions, the p90 from 10, else the largest of the n. Cost (D-200): list-price estimates; an external OpenSearch domain is not ours and is shown apart.",
  "tiers": [
   {
    "categories": [
@@ -1924,6 +1924,104 @@
      ]
     },
     {
+     "ch_spread": 1.02,
+     "common": false,
+     "detail": [
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": null,
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "why": null
+      },
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": null,
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "why": null
+      },
+      {
+       "ch_errors": null,
+       "ch_exec": null,
+       "ch_first": null,
+       "ch_max": null,
+       "ch_n": null,
+       "ch_p90": null,
+       "ch_p99": null,
+       "left_out": null,
+       "os_errors": null,
+       "os_exec": null,
+       "os_first": null,
+       "os_max": null,
+       "os_n": null,
+       "os_p90": null,
+       "os_p99": null,
+       "why": null
+      }
+     ],
+     "id": "Q7",
+     "level": null,
+     "os_spread": null,
+     "per_run": [
+      {
+       "ch_ms": 40.0,
+       "os_ms": null,
+       "ratio": null
+      },
+      {
+       "ch_ms": null,
+       "os_ms": null,
+       "ratio": null
+      },
+      {
+       "ch_ms": 40.8,
+       "os_ms": null,
+       "ratio": null
+      }
+     ],
+     "title": "",
+     "view": [
+      null,
+      null,
+      null
+     ],
+     "vs_ref": [
+      {
+       "ch": null,
+       "normalised": null,
+       "os": null
+      },
+      {
+       "ch": 1.02,
+       "normalised": null,
+       "os": null
+      }
+     ]
+    },
+    {
      "ch_spread": null,
      "common": false,
      "detail": [
@@ -2143,6 +2241,7 @@
      },
      "cost": [
       {
+       "earlier_attempts": [],
        "external_os_usd": null,
        "external_os_usd_per_h": null,
        "hours": 1.25,
@@ -2150,10 +2249,12 @@
        "own_usd": 14.350000000000001,
        "own_usd_per_h": 11.48,
        "round": 1,
+       "scored_attempt_only": false,
        "usd": 14.35,
        "usd_per_h": 11.48
       },
       {
+       "earlier_attempts": [],
        "external_os_usd": null,
        "external_os_usd_per_h": null,
        "hours": 2.5,
@@ -2161,6 +2262,7 @@
        "own_usd": 28.700000000000003,
        "own_usd_per_h": 11.48,
        "round": 2,
+       "scored_attempt_only": false,
        "usd": 28.7,
        "usd_per_h": 11.48
       }
@@ -2211,10 +2313,13 @@
        "arn_source": "given by the operator",
        "az_choice": null,
        "az_id": "usw2-az1",
+       "az_source": "deployed by the stack (its subnet and the domain)",
+       "az_text": "usw2-az1",
        "ch_versions": [
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "declared_az": null,
        "domain_name": "bench-dom",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
        "external": false,
@@ -2225,18 +2330,24 @@
        "region": "us-west-2",
        "round": 1,
        "run": "stk1-flv-s-os37-a",
+       "storage": "1000 GiB / 9000 IOPS / 1000 MiB/s per node",
+       "storage_source": "deployed by the stack",
        "system": "OS-OPT",
-       "topology_source": "deployed by the stack"
+       "topology_source": "deployed by the stack",
+       "version_source": "read from the domain (GET /)"
       },
       {
        "arn": "arn:aws:es:us-west-2:<account>:domain/bench-dom",
        "arn_source": "given by the operator",
        "az_choice": null,
        "az_id": "usw2-az2",
+       "az_source": "deployed by the stack (its subnet and the domain)",
+       "az_text": "usw2-az2",
        "ch_versions": [
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "declared_az": null,
        "domain_name": "bench-dom",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
        "external": false,
@@ -2247,8 +2358,11 @@
        "region": "us-west-2",
        "round": 2,
        "run": "stk2-flv-s-os37-b",
+       "storage": "1000 GiB / 9000 IOPS / 1000 MiB/s per node",
+       "storage_source": "deployed by the stack",
        "system": "OS-OPT",
-       "topology_source": "deployed by the stack"
+       "topology_source": "deployed by the stack",
+       "version_source": "read from the domain (GET /)"
       }
      ],
      "ingest": [
@@ -2259,10 +2373,12 @@
         "seconds": 137.723,
         "targets": {
          "logs": {
+          "note": null,
           "queryable_s": 8.51,
           "settled_s": 12.15
          },
          "spans": {
+          "note": null,
           "queryable_s": 0.87,
           "settled_s": 3.89
          }
@@ -2274,10 +2390,12 @@
         "seconds": 280.406,
         "targets": {
          "logs": {
+          "note": null,
           "queryable_s": 340.4,
           "settled_s": 486.0
          },
          "spans": {
+          "note": null,
           "queryable_s": 34.8,
           "settled_s": 155.6
          }
@@ -2292,10 +2410,12 @@
         "seconds": 137.723,
         "targets": {
          "logs": {
+          "note": null,
           "queryable_s": 8.51,
           "settled_s": 12.15
          },
          "spans": {
+          "note": null,
           "queryable_s": 0.87,
           "settled_s": 3.89
          }
@@ -2307,10 +2427,12 @@
         "seconds": 280.406,
         "targets": {
          "logs": {
+          "note": null,
           "queryable_s": 340.4,
           "settled_s": 486.0
          },
          "spans": {
+          "note": null,
           "queryable_s": 34.8,
           "settled_s": 155.6
          }
@@ -2357,6 +2479,13 @@
      ],
      "rounds": 2,
      "sensitivity": [],
+     "serial": {
+      "max_iter": 20,
+      "max_s": 120,
+      "min_iter": 5,
+      "timeout_s": 60,
+      "warmup": 10
+     },
      "serial_failures": [],
      "shape": "circle",
      "short": "3.7",
@@ -2378,15 +2507,31 @@
      "val01": [
       {
        "approx": 1,
+       "checked": 8,
        "error": 1,
+       "error_ids": [
+        "Q25"
+       ],
        "match": 5,
+       "mismatch": 1,
+       "mismatch_ids": [
+        "Q4"
+       ],
        "round": 1,
        "scored": 7
       },
       {
        "approx": 1,
+       "checked": 8,
        "error": 1,
+       "error_ids": [
+        "Q25"
+       ],
        "match": 5,
+       "mismatch": 1,
+       "mismatch_ids": [
+        "Q4"
+       ],
        "round": 2,
        "scored": 7
       }
@@ -2427,6 +2572,7 @@
      },
      "cost": [
       {
+       "earlier_attempts": [],
        "external_os_usd": 6.725,
        "external_os_usd_per_h": 5.38,
        "hours": 1.25,
@@ -2434,6 +2580,7 @@
        "own_usd": 7.625000000000001,
        "own_usd_per_h": 6.1000000000000005,
        "round": 1,
+       "scored_attempt_only": false,
        "usd": 14.35,
        "usd_per_h": 11.48
       }
@@ -2495,10 +2642,13 @@
        "arn_source": "given by the operator",
        "az_choice": "the AZ ID of the domain's subnet",
        "az_id": "euw1-az2",
+       "az_source": "the AZ ID of our stack's subnet, the AZ ID of the domain's subnet; the domain owner declared single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
+       "az_text": "our stack: euw1-az2 (domain AZ not known)",
        "ch_versions": [
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
@@ -2509,8 +2659,11 @@
        "region": "eu-west-1",
        "round": 1,
        "run": "stk1-flv-s-os39-nomgr-a",
+       "storage": "gp3 1000 GiB / 9000 IOPS / 1000 MiB/s per node",
+       "storage_source": "declared by the domain owner, not verified",
        "system": "OS 3.9 (external)",
-       "topology_source": "declared by the domain owner, not verified"
+       "topology_source": "declared by the domain owner, not verified",
+       "version_source": "read from the domain (GET /)"
       }
      ],
      "ingest": [
@@ -2521,10 +2674,12 @@
         "seconds": 132.214,
         "targets": {
          "logs": {
+          "note": null,
           "queryable_s": 8.51,
           "settled_s": 12.15
          },
          "spans": {
+          "note": null,
           "queryable_s": 0.87,
           "settled_s": 3.89
          }
@@ -2536,12 +2691,14 @@
         "seconds": 560.812,
         "targets": {
          "logs": {
+          "note": null,
           "queryable_s": 170.2,
           "settled_s": 243.0
          },
          "spans": {
+          "note": "not settled after 847 s",
           "queryable_s": 17.4,
-          "settled_s": 77.8
+          "settled_s": null
          }
         }
        },
@@ -2581,6 +2738,13 @@
      ],
      "rounds": 1,
      "sensitivity": [],
+     "serial": {
+      "max_iter": 20,
+      "max_s": 120,
+      "min_iter": 5,
+      "timeout_s": 60,
+      "warmup": 10
+     },
      "serial_failures": [],
      "shape": "tri",
      "short": "3.9 no mgr",
@@ -2603,8 +2767,16 @@
      "val01": [
       {
        "approx": 1,
+       "checked": 8,
        "error": 1,
+       "error_ids": [
+        "Q25"
+       ],
        "match": 5,
+       "mismatch": 1,
+       "mismatch_ids": [
+        "Q4"
+       ],
        "round": 1,
        "scored": 7
       }
@@ -2618,6 +2790,7 @@
         {
          "attempt": 1,
          "auto": false,
+         "cause": "r1-TC-ING-01-os failed at 2026-01-01T23:25:23Z: concurrent load: a client loader failed: os loader, 101 files: 30 failed, 71 not sent after a failure; OpenSearch answered HTTP 500 translog_upload_failed_exception (the error names bulks 902, 905); then G-03 failed (load-check.json missing); the conductor halted at 2026-01-01T23:49:30Z: row identity (G-03) failed after the load",
          "end": "2026-01-01T23:49:30Z",
          "ended_by": "restart by restart-flv-s-os39-mgr@t1 at 2026-01-02T02:13:30Z",
          "outcome": "halted: blocked_answers; row identity (G-03) failed after the load",
@@ -2626,7 +2799,8 @@
        ],
        "of": 2,
        "round": 1,
-       "run": "stk1-flv-s-os39-mgr-a"
+       "run": "stk1-flv-s-os39-mgr-a",
+       "start": "2026-01-02T02:32:35Z"
       }
      ],
      "cal": [
@@ -2662,6 +2836,19 @@
      },
      "cost": [
       {
+       "earlier_attempts": [
+        {
+         "attempt": 1,
+         "end": "2026-01-01T23:49:30Z",
+         "halted_h": 2.7181,
+         "halted_usd": 31.2038,
+         "next_start": "2026-01-02T02:32:35Z",
+         "running_h": 2.4992,
+         "running_usd": 28.6908,
+         "start": "2026-01-01T21:19:33Z",
+         "usd_per_h": 11.48
+        }
+       ],
        "external_os_usd": 6.725,
        "external_os_usd_per_h": 5.38,
        "hours": 1.25,
@@ -2669,6 +2856,7 @@
        "own_usd": 7.625,
        "own_usd_per_h": 6.1,
        "round": 1,
+       "scored_attempt_only": true,
        "usd": 14.35,
        "usd_per_h": 11.48
       }
@@ -2753,10 +2941,13 @@
        "arn_source": "given by the operator",
        "az_choice": "the AZ ID of the domain's subnet",
        "az_id": "euw1-az3",
+       "az_source": "the AZ ID of our stack's subnet, the AZ ID of the domain's subnet; the domain owner declared single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
+       "az_text": "our stack: euw1-az3 (domain AZ not known)",
        "ch_versions": [
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
@@ -2767,8 +2958,11 @@
        "region": "eu-west-1",
        "round": 1,
        "run": "stk1-flv-s-os39-mgr-a",
+       "storage": "not declared by the domain owner",
+       "storage_source": null,
        "system": "OS 3.9 (external)",
-       "topology_source": "declared by the domain owner, not verified"
+       "topology_source": "declared by the domain owner, not verified",
+       "version_source": "read from the domain (GET /)"
       }
      ],
      "ingest": [
@@ -2779,10 +2973,12 @@
         "seconds": 140.478,
         "targets": {
          "logs": {
+          "note": null,
           "queryable_s": 8.51,
           "settled_s": 12.15
          },
          "spans": {
+          "note": null,
           "queryable_s": 0.87,
           "settled_s": 3.89
          }
@@ -2794,12 +2990,14 @@
         "seconds": 623.125,
         "targets": {
          "logs": {
+          "note": null,
           "queryable_s": 153.18,
           "settled_s": 218.70000000000002
          },
          "spans": {
+          "note": "not settled after 847 s",
           "queryable_s": 15.659999999999998,
-          "settled_s": 70.02
+          "settled_s": null
          }
         }
        },
@@ -2849,6 +3047,13 @@
        "round": 1
       }
      ],
+     "serial": {
+      "max_iter": 20,
+      "max_s": 120,
+      "min_iter": 5,
+      "timeout_s": 60,
+      "warmup": 10
+     },
      "serial_failures": [
       {
        "qid": "Q4",
@@ -2880,8 +3085,16 @@
      "val01": [
       {
        "approx": 1,
+       "checked": 8,
        "error": 1,
+       "error_ids": [
+        "Q25"
+       ],
        "match": 5,
+       "mismatch": 1,
+       "mismatch_ids": [
+        "Q4"
+       ],
        "round": 1,
        "scored": 7
       }
@@ -3794,10 +4007,13 @@
        "arn_source": null,
        "az_choice": null,
        "az_id": "usw2-az1",
+       "az_source": "deployed by the stack (its subnet and the domain)",
+       "az_text": "usw2-az1",
        "ch_versions": [
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "declared_az": null,
        "domain_name": null,
        "endpoint": "not recorded (report built before D-188)",
        "external": null,
@@ -3808,8 +4024,11 @@
        "region": "us-west-2",
        "round": 1,
        "run": "stk1-old-m-os37-a",
+       "storage": "1000 GiB / 9000 IOPS / 1000 MiB/s per node",
+       "storage_source": "deployed by the stack",
        "system": null,
-       "topology_source": null
+       "topology_source": "deployed by the stack",
+       "version_source": "read from the domain (GET /)"
       }
      ],
      "ingest": [],
@@ -3849,6 +4068,7 @@
      "plans": [],
      "rounds": 1,
      "sensitivity": [],
+     "serial": {},
      "serial_failures": [],
      "shape": "circle",
      "short": "3.7",
@@ -3904,6 +4124,7 @@
      },
      "cost": [
       {
+       "earlier_attempts": [],
        "external_os_usd": 6.725,
        "external_os_usd_per_h": 5.38,
        "hours": 1.25,
@@ -3911,6 +4132,7 @@
        "own_usd": 7.625000000000001,
        "own_usd_per_h": 6.1000000000000005,
        "round": 1,
+       "scored_attempt_only": false,
        "usd": 14.35,
        "usd_per_h": 11.48
       }
@@ -3972,10 +4194,13 @@
        "arn_source": "given by the operator",
        "az_choice": "the AZ ID of the domain's subnet",
        "az_id": "euw1-az2",
+       "az_source": "the AZ ID of our stack's subnet, the AZ ID of the domain's subnet; the domain owner declared single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
+       "az_text": "our stack: euw1-az2 (domain AZ not known)",
        "ch_versions": [
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
@@ -3986,8 +4211,11 @@
        "region": "eu-west-1",
        "round": 1,
        "run": "stk1-flv-m-os39-a",
+       "storage": "gp3 1000 GiB / 9000 IOPS / 1000 MiB/s per node",
+       "storage_source": "declared by the domain owner, not verified",
        "system": "OS 3.9 (external)",
-       "topology_source": "declared by the domain owner, not verified"
+       "topology_source": "declared by the domain owner, not verified",
+       "version_source": "read from the domain (GET /)"
       }
      ],
      "ingest": [
@@ -3998,10 +4226,12 @@
         "seconds": 136.346,
         "targets": {
          "logs": {
+          "note": null,
           "queryable_s": 8.51,
           "settled_s": 12.15
          },
          "spans": {
+          "note": null,
           "queryable_s": 0.87,
           "settled_s": 3.89
          }
@@ -4013,12 +4243,14 @@
         "seconds": 467.344,
         "targets": {
          "logs": {
+          "note": null,
           "queryable_s": 204.23999999999998,
           "settled_s": 291.59999999999997
          },
          "spans": {
+          "note": "not settled after 847 s",
           "queryable_s": 20.88,
-          "settled_s": 93.36
+          "settled_s": null
          }
         }
        },
@@ -4058,6 +4290,13 @@
      ],
      "rounds": 1,
      "sensitivity": [],
+     "serial": {
+      "max_iter": 20,
+      "max_s": 120,
+      "min_iter": 5,
+      "timeout_s": 60,
+      "warmup": 10
+     },
      "serial_failures": [],
      "shape": "tri",
      "short": "3.9",
@@ -4080,8 +4319,16 @@
      "val01": [
       {
        "approx": 1,
+       "checked": 8,
        "error": 1,
+       "error_ids": [
+        "Q25"
+       ],
        "match": 5,
+       "mismatch": 1,
+       "mismatch_ids": [
+        "Q4"
+       ],
        "round": 1,
        "scored": 7
       }

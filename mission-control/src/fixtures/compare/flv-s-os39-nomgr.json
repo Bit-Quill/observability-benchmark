@@ -302,6 +302,10 @@
     "az_id": "euw1-az2",
     "os": {
      "count": 3,
+     "declared": {
+      "az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
+      "storage": "gp3 1000 GiB / 9000 IOPS / 1000 MiB/s per node"
+     },
      "instance_type": "or2.4xlarge.search",
      "masters": {}
     },
@@ -460,8 +464,9 @@
         "time_to_settled_s": 243.0
        },
        "spans": {
+        "note": "not settled after 847 s",
         "time_to_queryable_s": 17.4,
-        "time_to_settled_s": 77.8
+        "time_to_settled_s": null
        }
       }
      }
@@ -699,14 +704,34 @@
    },
    "TC-VAL-01": {
     "1": {
+     "by_outcome": {
+      "approx": [
+       "Q6"
+      ],
+      "error": [
+       "Q25"
+      ],
+      "mismatch": [
+       "Q4"
+      ]
+     },
+     "checked": 8,
      "counts": {
       "approx": 1,
       "error": 1,
-      "match": 5
+      "match": 5,
+      "mismatch": 1
      },
      "scored": 7
     }
    }
+  },
+  "serial_params": {
+   "max_iter": 20,
+   "max_s": 120,
+   "min_iter": 5,
+   "timeout_s": 60,
+   "warmup": 10
   },
   "tests_ran": [
    "TC-ENV-01",

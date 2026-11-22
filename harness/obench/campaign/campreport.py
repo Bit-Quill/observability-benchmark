@@ -33,6 +33,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -159,7 +160,8 @@ def plan_runs(eng, g=None) -> dict:
         a = eng.acct(js.get("account") or "a")
         return {"job": job.id, "role": role, "run": cr, "stack_run": js.get("run"),
                 "s3": "s3://%s/runs/%s/conductor/%s/" % (a.get("data_bucket") or a.get("bucket"), js.get("run"), cr),
-                "profile": a.get("profile"), **({"attempts": attempts_of(js)} if role == "round" else {})}
+                "profile": a.get("profile"), **({"attempts": attempts_of(js), "attempt_archives": archives_of(js)}
+                                                if role == "round" else {})}
     jobs = sorted(report_jobs(eng, g) + [j for j in eng.spec.jobs
                                          if (j.params or {}).get("report") == "val" and _in(j, g)],
                   key=lambda j: (j.kind in REPRO_KINDS, j.round or 0, j.id))
@@ -220,6 +222,103 @@ def attempts_of(js: dict) -> list:
                 "start": js.get("run_started"), "end": js.get("ended") if js.get("phase") in REPORT_TERMINAL else None,
                 "outcome": js.get("phase"), "ended_by": None, "auto": False, "current": True})
     return out
+
+
+def archives_of(js: dict) -> dict:
+    """D-212: {attempt number: the S3 folder its run was archived to} of a round job's aborted attempts (the restart
+    record's `archive`); the job side reads the attempt's own records there (attempt_records)."""
+    return {str(a.get("n")): a["archive"] for a in js.get("aborted") or []
+            if isinstance(a, dict) and a.get("n") and str(a.get("archive") or "").startswith("s3://")}
+
+
+ATTEMPT_FILES = ("ABORTED.json", "events.jsonl")
+UNIT_FILES = ("manifest.json",)
+ATTEMPT_UNIT_FILES = ("load-errors.json", "gates.json")
+
+
+def attempt_records(uri: str, dest: str, profile=None) -> dict:
+    """D-212: the records of an archived attempt that say why it ended, copied from `uri` into `dest`: its
+    ABORTED.json and events.jsonl, and for each unit that failed its manifest.json and its last attempt's
+    load-errors.json and gates.json (small files; the archive keeps everything). {name: parsed JSON or event list}."""
+    os.makedirs(dest, exist_ok=True)
+
+    def get(rel):
+        p = os.path.join(dest, rel.replace("/", "__"))
+        try:
+            _aws(["s3", "cp", uri.rstrip("/") + "/" + rel, p, "--only-show-errors"], profile, timeout=120)
+        except Exception:       # noqa: BLE001  a record the archive does not hold is left out
+            return None
+        with open(p, encoding="utf-8", errors="replace") as f:
+            txt = f.read()
+        if rel.endswith(".jsonl"):
+            return [json.loads(x) for x in txt.splitlines() if x.strip().startswith("{")]
+        try:
+            return json.loads(txt)
+        except ValueError:
+            return None
+    out = {n: get(n) for n in ATTEMPT_FILES}
+    ab = out.get("ABORTED.json") or {}
+    units = [u for u in ((ab.get("conductor") or {}).get("failed_units") or [])
+             if isinstance(u, str) and re.fullmatch(r"r\d+-[A-Z0-9-]+-(os|ch|cs|both)", u)]
+    for u in units:
+        man = get(u + "/manifest.json") or {}
+        out[u + "/manifest.json"] = man
+        cur = man.get("current") or ((man.get("attempts") or [{}])[-1] or {}).get("attempt") or 1
+        for f in ATTEMPT_UNIT_FILES:
+            out["%s/a%s/%s" % (u, cur, f)] = get("%s/a%s/%s" % (u, cur, f))
+    out["units"] = units
+    return out
+
+
+def _bulks(err: str) -> list:
+    """(status, error type, [bulks]) from a loader's error text, in the order they came."""
+    groups = {}
+    for m in re.finditer(r"items of bulk (\d+) answered (\d{3}) ([a-z_]+)", err or ""):
+        groups.setdefault((m.group(2), m.group(3)), [])
+        if int(m.group(1)) not in groups[(m.group(2), m.group(3))]:
+            groups[(m.group(2), m.group(3))].append(int(m.group(1)))
+    return [(s, t, b) for (s, t), b in groups.items()]
+
+
+def attempt_cause(rec: dict) -> dict:
+    """D-212: why an archived attempt ended, from its own records (attempt_records): each failed unit with when it
+    ended, its error (the first clause, and the HTTP status and error type of the bulks it names), the load-error
+    line and the gates it failed with their detail; then the conductor's halt. {units: [...], halt, text}."""
+    ev = rec.get("events.jsonl") or []
+    ends = {e.get("unit"): e for e in ev if e.get("kind") == "unit_end"}
+    halt = next((e for e in reversed(ev) if e.get("kind") == "halt"), None)
+    units, parts = [], []
+    for u in rec.get("units") or []:
+        man = rec.get(u + "/manifest.json") or {}
+        att = (man.get("attempts") or [{}])[-1] or {}
+        cur = man.get("current") or att.get("attempt") or 1
+        err = re.sub(r"^\w+(Error|Exception): ", "", str(att.get("error") or ""))
+        le = rec.get("%s/a%s/load-errors.json" % (u, cur)) or {}
+        gates = [{"gate": g.get("gate"), "detail": g.get("detail")} for g in rec.get("%s/a%s/gates.json" % (u, cur))
+                 or [] if isinstance(g, dict) and g.get("status") == "fail"]
+        e = ends.get(u) or {}
+        x = {"unit": u, "status": e.get("status") or att.get("status"), "at": e.get("ts") or att.get("ended"),
+             "error": err.split("; ")[0] if err else None, "bulks": [{"status": s, "type": t, "bulks": b}
+                                                                    for s, t, b in _bulks(err)],
+             "load_errors": le.get("mc_line"), "gates_failed": gates}
+        units.append(x)
+        txt = "%s %s at %s" % (u, x["status"] or "ended", x["at"] or "?")
+        if x["error"]:
+            txt += ": " + x["error"]
+        if x["bulks"]:
+            txt += "; OpenSearch answered %s" % ", ".join("HTTP %s %s (the error names bulk%s %s)" % (
+                b["status"], b["type"], "s" if len(b["bulks"]) > 1 else "", ", ".join(str(n) for n in b["bulks"][:8])
+                + (", ..." if len(b["bulks"]) > 8 else "")) for b in x["bulks"])
+        if x["load_errors"]:
+            txt += "; " + str(x["load_errors"])
+        if gates:
+            txt += "; then %s failed (%s)" % (", ".join(g["gate"] for g in gates), "; ".join(
+                str(g["detail"] or "no detail") for g in gates))
+        parts.append(txt)
+    h = {"at": halt.get("ts"), "reason": halt.get("reason")} if halt else None
+    if h:
+        parts.append("the conductor halted at %s: %s" % (h["at"], h["reason"]))
+    return {"units": units, "halt": h, "text": "; ".join(parts) or None}
 
 
 def report_name(eng, g=None) -> str:
@@ -566,6 +665,15 @@ def run(task: dict, prog: Progress) -> None:
                    None)
         if dbk:
             argv += ["--dataset-bucket", dbk]
+        for x in runs["rounds"]:        # D-212: each earlier attempt's cause, from its archived records
+            for a in x.get("attempts") or []:
+                uri = (x.get("attempt_archives") or {}).get(str(a.get("attempt")))
+                if uri and not a.get("current"):
+                    try:
+                        a["cause"] = attempt_cause(attempt_records(uri, os.path.join(
+                            work, "attempts", "%s-%s" % (x["run"], a.get("attempt"))), x.get("profile")))
+                    except Exception as e:      # noqa: BLE001  the attempt shows the engine's halt reason instead
+                        prog.doc.setdefault("attempt_errors", []).append("%s: %s" % (x["run"], type(e).__name__))
         att = {x["run"]: x["attempts"] for x in runs["rounds"] if x.get("attempts")}
         if att:                         # D-202: each round job's attempts, for the run cards and the stack table
             with open(os.path.join(work, "attempts.json"), "w") as f:
