@@ -44,7 +44,7 @@ def setup(tmp_path):
 
 
 def attach(tmp_path, t, b, log, **env):
-    e = dict(MC_GATE_POLL_S="0", MC_UP_PUBLISH_WAIT_S="0", STACK_CIDRS="%s/32,%s" % (H.OTHER, OPERATOR), **env)
+    e = dict(MC_UP_PUBLISH_WAIT_S="0", STACK_CIDRS="%s/32,%s" % (H.OTHER, OPERATOR), **env)
     return H.hub(tmp_path, t, b, log, "attach", "--deployment", "d1", "--app", str(tmp_path / "app.tgz"),
                  *H.CTL_ARGS, **e)
 
