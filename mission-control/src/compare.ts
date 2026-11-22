@@ -251,7 +251,7 @@ function campaignEntry(doc: Doc, name: string, common: string[]): Doc {
     serial_failures: (doc.serial_failures || []).map((s: Doc) => ({ qid: s.query ?? null, text: serialFailureText(s) })),
     identity: identities(doc),
     sensitivity: sensitivity(doc), cost: cost(doc), ingest: ingest(doc), cal: cal(doc), val01: val01(doc),
-    failures: failures(doc),
+    failures: failures(doc), stack_hw: stackHw(doc),
     missing,
   };
 }
@@ -335,6 +335,16 @@ function failures(doc: Doc): Doc[] {
     qid: s.query ?? null, system: s.system ?? null, test: s.test ?? null, round: s.round ?? null, failed: s.failed ?? null,
     total: s.total ?? null, http: [...(s.http || [])], reason: (s.reasons || [null])[0] ?? null,
   }));
+}
+
+function stackHw(doc: Doc): Doc {
+  const hw = isObj((doc.systems || {}).hardware) ? doc.systems.hardware : {};
+  const nx = (d: Doc) => (d.count && d.instance_type ? `${pyStr(d.count)} x ${pyStr(d.instance_type)}` : null);
+  for (const r of doc.runs || []) {
+    const h = isObj(hw[r.run_id]) ? hw[r.run_id] : {};
+    if (nonEmpty(h)) return { ch: nx(isObj(h.ch) ? h.ch : {}), clients: nx(isObj(h.client_spec) ? h.client_spec : {}) };
+  }
+  return { ch: null, clients: null };
 }
 
 export function shortReason(t: string | null): string | null {

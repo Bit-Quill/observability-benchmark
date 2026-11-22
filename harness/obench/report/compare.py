@@ -293,7 +293,7 @@ def campaign_entry(doc: dict, name: str, common: list) -> dict:
         "serial_failures": [{"qid": s.get("query"), "text": serial_failure_text(s)} for s in doc.get("serial_failures") or []],
         "identity": identities(doc),
         "sensitivity": sensitivity(doc), "cost": cost(doc), "ingest": ingest(doc), "cal": cal(doc), "val01": val01(doc),
-        "failures": failures(doc),
+        "failures": failures(doc), "stack_hw": stack_hw(doc),
         "missing": [k for k, ok in (("per-query bootstrap spread (per_stack_log_sd)",
                                      all(isinstance((v or {}).get("per_stack_log_sd"), list) for v in q.values())),
                                     ("catalog categories", bool((doc.get("catalog") or {}).get("categories"))),
@@ -391,6 +391,17 @@ def failures(doc) -> list:
     return [{"qid": s.get("query"), "system": s.get("system"), "test": s.get("test"), "round": s.get("round"),
              "failed": s.get("failed"), "total": s.get("total"), "http": [h for h in s.get("http") or []],
              "reason": (s.get("reasons") or [None])[0]} for s in doc.get("serial_failures") or []]
+
+
+def stack_hw(doc) -> dict:
+    """ClickHouse's nodes and the clients of the campaign's (first) stack, from its hardware record: "3 x r8g.4xlarge"."""
+    hw = _dict((doc.get("systems") or {}).get("hardware"))
+    nx = lambda d: "%s x %s" % (d["count"], d["instance_type"]) if d.get("count") and d.get("instance_type") else None
+    for r in doc.get("runs") or []:
+        h = _dict(hw.get(r.get("run_id")))
+        if h:
+            return {"ch": nx(_dict(h.get("ch"))), "clients": nx(_dict(h.get("client_spec")))}
+    return {"ch": None, "clients": None}
 
 
 def short_reason(reason_text: str | None) -> str | None:

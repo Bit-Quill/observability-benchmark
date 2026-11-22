@@ -219,8 +219,15 @@ def trim(doc: dict) -> dict:
                                              for s, v in (pt.get("TC-CAL-01") or {}).items() if isinstance(v, dict)}}},
         "systems": {"datasets": {t: pick(v, ["manifest_sha256"]) for t, v in
                                  ((doc.get("systems") or {}).get("datasets") or {}).items()},
-                    "hardware": (doc.get("systems") or {}).get("hardware") or {},
-                    "versions": (doc.get("systems") or {}).get("versions") or {},
+                    "hardware": {rid: dict(pick(h, ["region", "az_id", "topology"]),
+                                           os=dict(pick(h.get("os") or {}, ["count", "instance_type", "external"]),
+                                                   masters=pick((h.get("os") or {}).get("masters") or {},
+                                                                ["count", "instance_type"])),
+                                           ch=pick(h.get("ch") or {}, ["count", "instance_type"]),
+                                           client_spec=pick(h.get("client_spec") or {}, ["count", "instance_type"]))
+                                 for rid, h in ((doc.get("systems") or {}).get("hardware") or {}).items()},
+                    "versions": {rid: pick(v, ["os_version_number", "os_engine_version", "ch_versions"])
+                                 for rid, v in ((doc.get("systems") or {}).get("versions") or {}).items()},
                     "os_identity": (doc.get("systems") or {}).get("os_identity") or {}},
         "serial_failures": doc.get("serial_failures") or [], "ch_system": doc.get("ch_system"),
         "catalog": doc.get("catalog") or {},
@@ -233,8 +240,7 @@ def scrub(doc: dict, k: int) -> dict:
     txt = json.dumps(doc, sort_keys=True)
     for i in ((doc.get("systems") or {}).get("os_identity") or {}).values():
         for host in re.findall(r"https://([^\"/]+)", i.get("endpoint") or ""):
-            txt = txt.replace(host, "search-bench-dom-%d-abcdefghijklmnopqrstuvwxyz.%s.es.amazonaws.com" % (
-                k, i.get("region")))
+            txt = txt.replace(host, HOST[len("https://"):] + "%s.es.amazonaws.com" % i.get("region"))
         if i.get("domain_name"):
             txt = re.sub(r"\b%s\b" % re.escape(i["domain_name"]), "bench-dom-%d" % k, txt)
     txt = re.sub(r"(?<![0-9.])[0-9]{12}(?![0-9])", "123456789012", txt)

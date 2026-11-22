@@ -45,10 +45,9 @@ def test_the_real_fixtures_hold_no_account_id_endpoint_or_stack_name():
         with open(os.path.join(CF.REAL_DIR, n + ".json"), encoding="utf-8") as f:
             txt = f.read()
         assert set(re.findall(r"(?<![0-9.])[0-9]{12}(?![0-9])", txt)) == {"123456789012"}, n
-        assert not re.search(r"\bp0[a-z]{2}[0-9]|es-staging", txt), n
-        assert set(re.findall(r"\bi-[0-9a-f]{8,17}\b", txt)) <= {"i-0123456789abcdef0"}, n
+        assert not re.search(r"\bp0[a-z]{2}[0-9]|\bi-[0-9a-f]{8,17}\b|\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b(?<!26\.10\.5\.57)", txt), n
         hosts = set(re.findall(r"https://([^\"/]+)", txt))
-        assert hosts and all(h.startswith("search-bench-dom-") for h in hosts), n
+        assert hosts and all(h.startswith(CF.HOST[len("https://"):]) for h in hosts), n
 
 
 def test_labels_colours_and_shapes_follow_the_flavour_and_the_order(model, real):
@@ -111,6 +110,8 @@ def test_the_per_campaign_context(real):
 def test_tails_and_the_control(real):
     t = real["tiers"][1]
     assert t["ch_name"] == "ClickStack" and t["ch_short"] == "CS"
+    assert {r["stack_hw"]["ch"] for r in t["runs"]} == {"3 x r8g.4xlarge"}
+    assert {r["stack_hw"]["clients"] for r in t["runs"]} == {"2 x c7g.8xlarge"}
     for tl in t["tails"]:
         assert tl["p50"] < tl["p90"] < tl["p99"]
 
