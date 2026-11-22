@@ -571,7 +571,8 @@
        "spans": {
         "note": "not settled after 847 s",
         "time_to_queryable_s": 15.659999999999998,
-        "time_to_settled_s": null
+        "time_to_settled_s": null,
+        "watch_max_s": 600.0
        }
       }
      }

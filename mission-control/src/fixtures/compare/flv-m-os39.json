@@ -95,22 +95,22 @@
    }
   },
   "overall": {
-   "geomean": 9.640388521330205,
+   "geomean": 9.640388521330202,
    "n": 5,
    "n_own": [
     5
    ],
    "per_stack": [
-    9.640388521330205
+    9.640388521330202
    ],
    "per_stack_ci": [
     [
-     9.351176865690299,
-     9.929600176970112
+     9.351176865690295,
+     9.929600176970109
     ]
    ],
    "per_stack_own": [
-    9.640388521330205
+    9.640388521330202
    ],
    "spread": null
   },
@@ -466,7 +466,8 @@
        "spans": {
         "note": "not settled after 847 s",
         "time_to_queryable_s": 20.88,
-        "time_to_settled_s": null
+        "time_to_settled_s": null,
+        "watch_max_s": 600.0
        }
       }
      }
