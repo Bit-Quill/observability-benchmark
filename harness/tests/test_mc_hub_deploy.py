@@ -158,7 +158,7 @@ def tree(tmp_path, real_mc_up=False):
 
 def hub(tmp_path, t, b, log, *args, **env):
     e = dict(os.environ, PATH="%s%s%s" % (b, os.pathsep, os.environ["PATH"]), LOG=str(log), MC_ALLOW_POLL_S="0",
-             OBENCH_PROBE_IP="198.51.100.200", **env)
+             MC_GATE_POLL_S="0", OBENCH_PROBE_IP="198.51.100.200", **env)
     return subprocess.run(["bash", str(t / "deploy" / "mc-hub.sh"), *args], capture_output=True, text=True, env=e,
                           timeout=60)
 
@@ -320,14 +320,14 @@ def test_allow_adds_operator_entries_after_the_proof_on_the_controllers(tmp_path
         "%s/32 # controller d1\n%s/32 # controller d0\n192.0.2.10/32 # operator\n" % (CTL, OTHER))
     r = hub(tmp_path, t, b, log, "allow", "--add", "198.51.100.200/32", "--add", "198.51.100.0/24", "--remove",
             "192.0.2.10/32", "--ssh-key", "k", "--ssh-host", "ubuntu@" + CTL, "--known-hosts", "kh",
-            FAIL_deny="1")
+            FAIL_outside="1")
     assert r.returncode == 0, r.stdout + r.stderr
     lists = [ln.split("ParameterValue='")[1].split("'")[0] for ln in (log / "aws.log").read_text().splitlines()
              if "update-stack" in ln]
     # first the controllers' entries only (the denial proven from here), then everything
     assert set(lists[0].split(",")) == {CTL + "/32", OTHER + "/32"}
     assert set(lists[1].split(",")) == {CTL + "/32", OTHER + "/32", "198.51.100.200/32", "198.51.100.0/24"}
-    assert (log / "verify.log").read_text().split() == ["deny", "deny", "listed"]
+    assert (log / "verify.log").read_text().split() == ["outside"] * 4 + ["deny", "listed"]
     assert "192.0.2.10" not in kept(log) and "198.51.100.0/24 # operator" in kept(log)
 
 
@@ -363,7 +363,7 @@ def test_mc_allow_removed_host_mode(tmp_path):
     cf = tmp_path / "c.txt"
     cf.write_text("%s/32\n" % OTHER)
     e = dict(os.environ, PATH="%s%s%s" % (b, os.pathsep, os.environ["PATH"]), LOG=str(log), MC_ALLOW_POLL_S="0",
-             OBENCH_PROBE_IP="198.51.100.200")
+             MC_GATE_POLL_S="0", OBENCH_PROBE_IP="198.51.100.200")
     base = ["bash", str(t / "deploy" / "mc-allow.sh"), "--campaign-id", "hub", "--cidrs-file", str(cf), "--ssh-key", "k",
             "--known-hosts", "kh"]
     r = subprocess.run(base + ["--removed-host", "u@" + CTL], capture_output=True, text=True, env=e, timeout=60)

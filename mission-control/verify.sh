@@ -5,6 +5,7 @@
 #   mission-control/verify.sh allow --url URL --secret-id ID --ssh-key K --ssh-host USER@IP --known-hosts F [--region R] [--user U]
 #   mission-control/verify.sh listed --url URL --secret-id ID --ssh-key K --ssh-host USER@IP --known-hosts F
 #   mission-control/verify.sh revoked --url URL --secret-id ID --ssh-key K --ssh-host USER@IP --known-hosts F [--region R] [--user U]
+#   mission-control/verify.sh outside --url URL --secret-id ID --ssh-key K --ssh-host USER@IP --known-hosts F
 # deny  (before any content is uploaded):
 #   on the allowlisted host (over SSH): no credentials -> 401 with WWW-Authenticate: Basic; wrong password -> 401;
 #   here (an address outside the allowlist): no credentials -> 403 from the resource policy (its explicit-deny
@@ -12,13 +13,17 @@
 # allow (after the upload): on the allowlisted host, correct credentials -> 200 on / and on /api/campaigns (the campaign list).
 # listed: here, no credentials -> 401 with WWW-Authenticate: Basic, i.e. this host is now in the allowlist (used by
 #   deploy/mc-allow.sh after it added an entry that contains this host's address; the deny phase ran before that).
+# outside: here, no credentials -> 403 from the resource policy, one anonymous request and nothing else. The scripts
+#   poll it after a change that drops this host's address, until the new list is served, before the deny phase sends
+#   its requests with credentials (D-198). Exit 0 on the 403, 3 when the anonymous request got 2xx (content without
+#   credentials: stop at once), else 1 (an address of the old list still gets the authorizer's 401).
 # revoked: on --ssh-host, a controller whose entry was just removed (deploy/mc-hub.sh detach, D-109): no credentials
 #   -> 403 from the resource policy, correct credentials -> the same 403. It proves the denial after a removal.
 # The password is read in-process from Secrets Manager and handed to curl on stdin; it is never printed or put on a
 # command line.
 set -uo pipefail
-PHASE=${1:?deny|allow|listed|revoked}; shift
-case "$PHASE" in deny|allow|listed|revoked) ;; *) echo "phase must be deny, allow, listed or revoked" >&2; exit 2;; esac
+PHASE=${1:?deny|allow|listed|revoked|outside}; shift
+case "$PHASE" in deny|allow|listed|revoked|outside) ;; *) echo "phase must be deny, allow, listed, revoked or outside" >&2; exit 2;; esac
 URL=""; SID=""; KEY=""; HOST=""; KH=""; REGION=${AWS_REGION:-us-west-2}; PROFILE=""; USER_=obench
 while [ $# -gt 0 ]; do
   case $1 in
@@ -66,6 +71,16 @@ if [ "$PHASE" = listed ]; then
   [ "$fails" = 0 ] && echo "VERIFY listed=ok" || echo "VERIFY listed=fail ($fails)"
   [ "$fails" = 0 ]
   exit
+fi
+if [ "$PHASE" = outside ]; then
+  h=$(mktemp); trap 'rm -f "$h"' EXIT
+  c=$(curl -s -m 20 -o "$h" -w '%{http_code}' "${URL}api/campaigns")
+  check "not allowlisted, no credentials -> 403 from the allowlist" 403 "$c" \
+    "$([ "$(grep -c 'explicit deny in a resource-based policy' "$h")" -ge 1 ] && echo 1 || echo 0)"
+  [ "$fails" = 0 ] && { echo "VERIFY outside=ok"; exit 0; }
+  echo "VERIFY outside=fail ($fails)"
+  case $c in 2??) exit 3;; esac
+  exit 1
 fi
 SSH=(ssh -F /dev/null -i "$KEY" ${OBENCH_SSH_PROXY:+-o "ProxyCommand=$OBENCH_SSH_PROXY"} -o ConnectTimeout=10 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$KH" "$HOST")
 out=$("${SSH[@]}" bash -s -- "$PHASE" "$URL" "$SID" "$REGION" "$USER_" <<< "$REMOTE") || { echo "FAIL remote checks did not run"; exit 1; }
