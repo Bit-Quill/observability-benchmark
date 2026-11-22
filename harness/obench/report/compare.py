@@ -980,7 +980,10 @@ METHOD = ("Common set: the queries every compared campaign of the tier scored. O
           "instance hours, from the first unit start to the last unit end of the round, at the on-demand list prices "
           "of the run's env.json (the repository's constants in infra/deploy/topologies.yaml); storage (gp3), data "
           "transfer, S3 and the stack's time outside the units are not in it; an external OpenSearch domain is not "
-          "ours and is shown apart.")
+          "ours and is shown apart. Load times (D-226): time to queryable is polled every second once the unit's whole "
+          "load has ended, so a target already complete at the first poll has an upper bound; time to settled is read "
+          "by a watch that starts when the load unit ends and polls every 5 s, so a target already settled then shows "
+          "only when the watch began.")
 
 
 def _x(v, nd=2):

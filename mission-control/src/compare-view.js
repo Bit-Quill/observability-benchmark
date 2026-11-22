@@ -146,6 +146,7 @@ function prep(t) {
   const labels = Object.fromEntries(cats.map((c) => [c.key, c.label]));
   const rows = (t.queries || []).map((q) => ({
     id: q.id, title: q.title || "", level: q.level, common: q.common, view: q.view || [], unscored: q.unscored || null,
+    untimed: (q.detail || []).length > 0 && (q.detail || []).every((d) => d.timed === false),
     f: runs.map((_, i) => {
       const p = q.per_run[i] || {}, d = (q.detail || [])[i] || {};
       return { os: p.os_ms, ch: p.ch_ms, ratio: p.ratio, ...d };
@@ -203,10 +204,10 @@ function cards(t, P) {
       + sens.filter((x) => (x.added || []).length || (x.other_gate || []).length).map((x) => `<tr class="sens"><td colspan="3" class="xs mut">${sensText(x)}</td></tr>`).join("")
       + `<tr><td>Queries left out</td><td class="r b">${ex.length}</td><td class="mut">${esc(ex.map((x) => x.qid).join(", ")) || "none"}</td></tr>`
       + ((r.unscored || []).length ? `<tr><td>Not scored by design</td><td class="r b">${r.unscored.length}</td><td class="mut">${r.unscored.map((q) => `${esc(q)}: ${esc((t.unscored || {})[q] || "")}`).join("; ")} (D-180)</td></tr>` : "")
-      + (isNum(r.accounted) ? `<tr><td colspan="3" class="xs mut">${r.own.n} scored + ${ex.length} left out${(r.unscored || []).length ? ` + ${r.unscored.length} not scored by design` : ""} = ${r.accounted} queries timed</td></tr>` : "")
+      + (isNum(r.accounted) ? `<tr><td colspan="3" class="xs mut">${isNum(r.checked) ? `${r.checked} queries checked (TC-VAL-01) = ` : ""}${r.own.n} scored + ${ex.length} left out${(r.unscored || []).length ? ` + ${r.unscored.length} not scored by design` : ""}${isNum(r.checked) ? "" : ` = ${r.accounted} queries`}${isNum(r.timed_n) ? `; ${r.timed_n} of them timed (TC-SER-01)${(r.untimed || []).length ? `, ${esc(r.untimed.join(", "))} run in the answer check only` : ""}` : ""}</td></tr>` : "")
       + `<tr><td>Round cost</td><td class="r b">${cost.length ? "$" + usd.toFixed(0) : DASH}</td><td class="mut">${cost.length ? `list-price estimate${cost.some((x) => x.scored_attempt_only) ? ", the scored attempt only" : ""}, ${hrs.toFixed(1)} h \u00b7 ${cost.map((x) => "$" + f2(isNum(x.own_usd_per_h) ? x.own_usd_per_h : x.usd_per_h) + "/h").join(", ")}${ext.length ? ` (${esc(P.csName)} nodes and clients)` : ""}; instance hours only (no storage, no stack time outside the units; prices: infra/deploy/topologies.yaml)` : "not in this report"}</td></tr>`
       + (ext.length ? `<tr><td>External OpenSearch, not ours</td><td class="r">$${extUsd.toFixed(0)}</td><td class="mut">the domain owner\u2019s, at list price (${ext.map((x) => "$" + f2(x.external_os_usd_per_h) + "/h").join(", ")}) for the topology the owner declared</td></tr>` : "")
-      + cost.flatMap((x) => x.earlier_attempts || []).map((e) => `<tr><td>Attempt ${esc(e.attempt)}, not in the round cost</td><td class="r">$${f2((e.running_usd || 0) + (e.halted_usd || 0), 0)}</td><td class="mut">list-price estimate: ${f2(e.running_h, 1)} h running ($${f2(e.running_usd, 0)}) and ${f2(e.halted_h, 1)} h halted until the next attempt ($${f2(e.halted_usd, 0)}) at $${f2(e.usd_per_h)}/h</td></tr>`).join("")
+      + cost.flatMap((x) => x.earlier_attempts || []).map((e) => `<tr><td>Attempt ${esc(e.attempt)}, not in the round cost</td><td class="r">$${f2((e.running_usd || 0) + (e.halted_usd || 0), 0)}</td><td class="mut">list-price estimate: ${f2(e.running_h, 1)} h running ($${f2(e.running_usd, 0)}) and ${f2(e.halted_h, 1)} h halted until the next attempt ($${f2(e.halted_usd, 0)}) at $${f2(e.usd_per_h)}/h; ${e.halted_up ? `while halted ${esc(e.halted_up)}` : "that the stack was up while halted is assumed (no host telemetry)"}</td></tr>`).join("")
       + att.map((a) => `<tr class="att"><td>Attempt</td><td class="r b">${esc(a.attempt)} of ${esc(a.of)}</td><td class="mut">${a.earlier.map((e) => `attempt ${esc(e.attempt)} (${esc(hm(e.start))}${DASH}${esc(hm(e.end))} UTC): ${esc(e.cause || e.outcome || "n/a")}; ${esc(e.ended_by || "")}`).join("; ")}${a.first_event ? `; attempt ${esc(a.attempt)} started ${esc(hm(a.first_event))} UTC (its run\u2019s first event)` : a.start ? `; attempt ${esc(a.attempt)} started ${esc(hm(a.start))} UTC (the engine\u2019s record)` : ""}</td></tr>`).join("")
       + (ing.os ? "" : "") + "</table></div>";
   }).join("");
@@ -553,7 +554,7 @@ function ladderRows(P, LR) {
     }
     const why = whyOf(P, r);
     out.push(`<tr class="q${r.common ? "" : " nc"}" tabindex="0" data-q="${esc(r.id)}"><td class="nw b c-id">${esc(r.id)}</td><td class="c-t">${esc(r.title)}`
-      + (why ? ` <span class="badge" title="${esc(why)}">left out</span>` : "") + (r.unscored ? ` <span class="badge mutb" title="${esc(r.unscored)} (D-180)">not scored by design</span>` : r.common ? "" : ' <span class="badge mutb" title="not scored by every campaign">not common</span>')
+      + (why ? ` <span class="badge" title="${esc(why)}">left out</span>` : "") + (r.unscored ? ` <span class="badge mutb" title="${esc(r.unscored)} (D-180)">not scored by design</span>` : r.untimed ? ' <span class="badge mutb" title="run in the answer check only (TC-VAL-01); no campaign timed it">not timed</span>' : r.common ? "" : ' <span class="badge mutb" title="not scored by every campaign">not common</span>')
       + `</td><td class="c-lad">${ladderSvg(P, r, LR)}</td>`
       + P.pairs.map((p) => ratioCell(r.view[p.k], p.slash)).join("")
       + P.runs.map((run, i) => `<td class="r" data-label="${esc(run.short)} ms">${fmtMs(r.f[i].os)}${nNote(P, r.f[i].os_n)}</td>`).join("")
@@ -618,6 +619,18 @@ function matrixParts(t, P) {
 }
 
 // ------------------------------------------------------------------ 4 Context
+// D-230: the live index settings of one campaign that differ between the campaigns of the tier, "key=value (logs, spans)"
+function diffKeys(t, i) {
+  const by = {};
+  for (const x of t.index_settings_diff || []) {
+    const v = (x.values || [])[i];
+    const k = `${x.key}=${v === null || v === undefined ? "not set" : Array.isArray(v) ? v.join(",") : v}`;
+    (by[k] = by[k] || []).push(x.index);
+  }
+  const parts = Object.entries(by).map(([k, ix]) => `${k} (${ix.join(", ")})`);
+  return parts.length ? parts.join("; ") : null;
+}
+const j0 = (d, r) => d === (r.identity || [])[0];
 function contextBlock(t, P) {
   const rows0 = ((P.runs[0].ingest || [])[0] || {}).os || {};
   const mx = Math.max(1, ...P.runs.map((r) => r.load.os || 0));
@@ -626,11 +639,14 @@ function contextBlock(t, P) {
     const o = g.os || {}, c = g.ch || {};
     const tq = (s, k) => ["logs", "spans"].map((x) => ((s.targets || {})[x] || {})[k]);
     const q = tq(o, "queryable_s"), st = tq(o, "settled_s"), nt = tq(o, "note"), wm = tq(o, "watch_max_s");
+    const wb = tq(o, "watch_began_s"), sm = tq(o, "settled_measured"), qp = tq(o, "queryable_polls");
+    // D-226: a time only where the record holds a reading; else what the record does say
+    const qv = (i) => (isNum(q[i]) && qp[i] === 1 ? `by the first poll, ${fsec(q[i])} after the last write (upper bound)` : fsec(q[i]));
     // D-221: "not settled after N s" counts from the target's last acknowledged write; the watch has a limit of its own
-    const sv = (i) => (isNum(st[i]) ? (st[i] / 60).toFixed(0) + " min" : nt[i] ? String(nt[i]).replace(/^not settled after (\d+) s$/, (m0, n) => `not settled ${n} s after its last write${isNum(wm[i]) ? ` (watch ended at its ${wm[i].toFixed(0)} s limit)` : ""}`) : DASH);
+    const sv = (i) => (isNum(st[i]) && sm[i] === false ? `before the watch began (watch began ${fsec(wb[i])} after the last write)` : isNum(st[i]) ? (st[i] / 60).toFixed(0) + " min" : nt[i] ? String(nt[i]).replace(/^not settled after (\d+) s$/, (m0, n) => `not settled ${n} s after its last write${isNum(wm[i]) ? ` (watch ended at its ${wm[i].toFixed(0)} s limit)` : ""}`) : DASH);
     return `<tr><td class="nw">${key(r)} ${esc(r.short)}</td><td><svg width="166" height="10" aria-hidden="true"><rect width="${n1((r.load.os || 0) / mx * 160)}" height="8" y="1" fill="var(--f${r.colour})"/></svg></td>`
       + `<td class="r b">${fint(r.load.os)}</td><td class="r">${fint(r.load.ch)}</td><td class="r">${fmin(o.seconds)}</td><td class="r">${fmin(c.seconds)}</td>`
-      + `<td class="r">${fsec(q[0])} / ${fsec(q[1])}</td><td class="r">${esc(sv(0))} / ${esc(sv(1))}</td></tr>`;
+      + `<td class="r">${esc(qv(0))} / ${esc(qv(1))}</td><td class="r">${esc(sv(0))} / ${esc(sv(1))}</td></tr>`;
   }).join("");
   const fl = P.runs.flatMap((r) => (r.failures || []).map((f) => `<tr><td class="nw">${key(r)} ${esc(r.short)}</td><td class="b">${esc(f.qid)}</td><td>${esc(f.test)}</td><td class="r">${esc(f.failed)} / ${esc(f.total)}</td><td>${esc((f.http || []).join(",") || "timeout")}</td><td class="sm mut">${esc(String(f.reason || "").slice(0, 110))}</td></tr>`)).join("");
   const vrows = P.runs.flatMap((r) => (r.val01 || []).map((v) => `<tr><td class="nw">${key(r)} ${esc(r.short)}${(r.val01 || []).length > 1 ? ` r${esc(v.round)}` : ""}</td><td class="r b">${isNum(v.checked) ? v.checked : DASH}</td>`
@@ -642,7 +658,8 @@ function contextBlock(t, P) {
     return `<tr><td class="nw">${key(r)} ${esc(r.short)}</td><td class="r">${f2(o.ping)}</td><td class="r">${f2(h.ping)}</td><td class="r">${f2(o.frontend)}</td><td class="r">${f2(o.engine)}</td>`
       + `<td class="r">${f2(h.frontend)}</td><td class="r">${f2(h.engine)}</td><td class="r">${f2(o.pull_unique, 1)}</td><td class="r">${f2(h.pull_unique, 1)}</td></tr>`;
   }).join("");
-  const idt = P.runs.flatMap((r) => (r.identity || []).flatMap((d) => {
+  const idt = P.runs.flatMap((r, ri) => (r.identity || []).flatMap((d) => {
+    const su = r.setup || {};
     const who = `${key(r)} ${esc(r.short)}${(r.identity || []).length > 1 ? ` r${esc(d.round)}` : ""}`;
     const items = [
       ["OpenSearch version", d.os_version, d.version_source || "not recorded"],
@@ -652,7 +669,13 @@ function contextBlock(t, P) {
       ...(d.nodes_read ? [["Nodes the domain reported", d.nodes_read.text, `read from the domain at ${d.nodes_read.read_at} (GET _cat/nodes)`]] : []),
       ["Region / AZ ID", `${d.region || "n/a"}; ${d.az_text || d.az_id || "n/a"}`, d.az_source],
       ["Domain ARN", d.arn || "not known", d.arn_source || "not recorded"],
+      ...(su.endpoint ? [["Endpoint", `${su.endpoint}${su.endpoint_kind ? ` \u2014 ${su.endpoint_kind}` : ""}`, "the run\u2019s env.json (the endpoint every request went to)"]] : []),
+      ["Engine mode", su.engine_mode || "not recorded", su.engine_mode_source],
+      ...(diffKeys(t, ri) ? [["Index settings that differ between the campaigns", diffKeys(t, ri), su.index_settings_source]] : []),
       ["ClickHouse version", (d.ch_versions || []).join(", ") || "n/a", "read from every node (G-01)"],
+      ...(j0(d, r) ? [["ClickHouse nodes / clients", `${(r.stack_hw || {}).ch || "n/a"} / ${(r.stack_hw || {}).clients || "n/a"}`, su.hw_source],
+        ["Dataset", `tier ${su.dataset && su.dataset.tier}, ${fint(su.dataset && su.dataset.rows)} rows per system, manifest ${String((su.dataset && su.dataset.manifest) || "n/a").slice(0, 12)}`, su.dataset && su.dataset.source],
+        ["Code tree", su.code_tree || "n/a", su.code_tree_source]] : []),
     ].filter(([, v]) => v !== null && v !== undefined);
     // the source in its own column; on a phone under the value (the column is hidden there)
     return items.map(([k, v, s], j) => `<tr${j === 0 ? ' class="grp"' : ""}><td class="nw">${j === 0 ? who : ""}</td><td class="it">${esc(k)}</td><td class="brk${k === "Domain ARN" ? " sm" : ""}">${esc(v)}<div class="xs mut mob">${esc(s || "")}</div></td><td class="sm mut dsk">${esc(s || "")}</td></tr>`);
@@ -662,7 +685,7 @@ function contextBlock(t, P) {
   const hwCh = [...new Set(P.runs.map((r) => (r.stack_hw || {}).ch).filter(Boolean))];
   const hwCl = [...new Set(P.runs.map((r) => (r.stack_hw || {}).clients).filter(Boolean))];
   return '<div class="g2">'
-    + `<div class="card"><h3>Load (TC-ING-01): ${fint(rows0.rows)} rows per system</h3>${hs(`<table class="sm"><tr><th></th><th>OS rows/s</th><th class="r">OS</th><th class="r">${esc(P.cs)}</th><th class="r">OS time</th><th class="r">${esc(P.cs)} time</th><th class="r">queryable logs / spans</th><th class="r">settled</th></tr>${lb}</table>`)}</div>`
+    + `<div class="card"><h3>Load (TC-ING-01): ${fint(rows0.rows)} rows per system</h3>${hs(`<table class="sm"><tr><th></th><th>OS rows/s</th><th class="r">OS</th><th class="r">${esc(P.cs)}</th><th class="r">OS time</th><th class="r">${esc(P.cs)} time</th><th class="r">queryable logs / spans</th><th class="r">settled logs / spans</th></tr>${lb}</table>`)}<p class="xs mut">Queryable: polled every second once the unit\u2019s whole load had ended, so a target already complete at the first poll has an upper bound. Settled: a watch that starts when the load unit ends and polls every 5 s; a target already settled then shows when the watch began, not a time to settle (D-226).</p></div>`
     + `<div class="card"><h3>Request path (TC-CAL-01/02, p50 ms)</h3>${hs(`<table class="sm"><tr><th></th><th class="r">ping OS</th><th class="r">ping ${esc(P.cs)}</th><th class="r">OS front</th><th class="r">OS engine</th><th class="r">${esc(P.cs)} front</th><th class="r">${esc(P.cs)} engine</th><th class="r">OS pull</th><th class="r">${esc(P.cs)} pull</th></tr>${cal}</table>`)}`
     + `<p class="xs mut">ping: the lightest request (TC-CAL-01). front / engine: a trivial query answered at the front end and by the query engine; their gap is the engine\u2019s fixed entry cost. pull: fetching 100 rows by id (TC-CAL-02).</p></div>`
     + `<div class="card vcard"><h3>Answer check (TC-VAL-01)</h3>${hs(`<table class="sm"><tr><th></th><th class="r">checked</th><th class="r">match</th><th class="r">approx</th><th class="r">error</th><th class="r">mismatch</th><th class="r">scored</th></tr>${vrows}</table>`)}${vmis.length ? `<p class="sm">Mismatched: ${vmis.join("; ")}.</p>` : ""}`
@@ -687,6 +710,13 @@ function methodBlock(t, P) {
   const lim = [`${rounds.length === 1 ? (rounds[0] === 1 ? "One round per campaign" : `${rounds[0]} rounds per campaign`) : "Rounds per campaign: " + P.runs.map((r) => `${r.short} ${r.rounds}`).join(", ")}.`];
   if (diffs.length > 1) lim.push(`The campaigns differ in ${diffs.slice(0, -1).join(", ")} and ${diffs[diffs.length - 1]}, so a gap between two of them cannot be put down to one of these alone.`);
   else if (diffs.length === 1) lim.push(`The campaigns differ in ${diffs[0]}.`);
+  // D-230: setup differences the campaign names do not show
+  const eps = P.runs.map((r) => `${r.short}: ${(r.setup || {}).endpoint_kind || "endpoint not recorded"}`);
+  if (new Set(P.runs.map((r) => (r.setup || {}).endpoint_kind)).size > 1) lim.push(`The domains are on different environments of the service: ${eps.join("; ")}.`);
+  const em = P.runs.map((r) => `${r.short}: ${(r.setup || {}).engine_mode || "engine mode not recorded"}`);
+  if (new Set(P.runs.map((r) => (r.setup || {}).engine_mode || null)).size > 1) lim.push(`Engine mode: ${em.join("; ")}.`);
+  const ik = [...new Set((t.index_settings_diff || []).map((x) => x.key))];
+  if (ik.length) lim.push(`The live index settings differ in ${ik.join(", ")} (see the setup table).`);
   return `<details class="meth"><summary>How the numbers are made, and what they cannot tell</summary><div class="note sm">`
     + `<p><b>Hot median:</b> the median of ${P.maxIter ? `up to ${P.maxIter} timed executions${P.maxS ? ` within the ${P.maxS} s budget per query and system` : ""}${P.minIter < 1e9 ? ` (at least ${P.minIter})` : ""}` : nexec ? `up to ${nexec} timed executions` : "the timed executions"} of each query after warm-up (TC-SER-01), different literals per execution; a median from fewer executions shows its n beside it. `
     + `<b>${esc(P.cs)} ms:</b> the geometric mean of the stacks\u2019 ${esc(P.csName)} medians (each campaign runs its own); a query OpenSearch never answered keeps its ${esc(P.csName)} medians and stays out of every score. `
@@ -806,6 +836,7 @@ export function queryPanel(model, ti, qid) {
   });
   const missing = P.runs.filter((_, i) => !r.f[i].os_exec && !r.f[i].ch_exec);
   if (r.unscored) outs.push(`<li><b>every campaign:</b> not scored by design: ${esc(r.unscored)} (D-180)</li>`);
+  if (r.untimed) outs.push("<li><b>every campaign:</b> not timed: only the answer check (TC-VAL-01) ran it; no timed test (TC-SER-01, TC-SER-02, TC-SER-04) did</li>");
   h += `</table></div>${outs.length ? `<p class="sm b">Left out of the score</p><ul class="sm bad outs">${outs.join("")}</ul>` : ""}<p class="sm mut">All times in ms. OS p50 and tail: TC-SER-01, the timed executions after warm-up; the tail is the p99 from 100 executions, the p90 from 10, else the largest of the n (D-201). 1st run: TC-SER-02, the first execution on the loaded data. ${esc(P.cs)} = ${esc(P.csName)} on the same stack (the control).</p>`
     + `<h3>Every timed execution</h3><p class="xs mut">One point per timed execution (TC-SER-01), long tick p50, short tick the tail, log axis in ms.${missing.length ? ` ${esc(missing.map((x) => x.short).join(", "))}: the report holds the percentiles only (built before D-197, which added the executions to campaign-report.json).` : ""}</p>${stripSvg(P, r)}`;
   if (P.pairs.length) h += `<h3>Between campaigns (OS hot p50)</h3><p class="xs mut">Per query, without an interval; the intervals of the common set are in Result.</p><p>${P.pairs.map((p) => `${esc(p.slash)}: <b>${pos(r.view[p.k]) ? r.view[p.k].toFixed(3) + TIMES : DASH}</b>`).join(" \u00b7 ")}</p>`;
