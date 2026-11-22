@@ -304,7 +304,7 @@ def attempt_records(uri: str, dest: str, profile=None) -> dict:
     return out
 
 
-def _iso(t) -> str | None:
+def _iso_s(t) -> str | None:
     """An epoch second as ISO UTC ("2026-11-21T22:29:26Z"), or None."""
     import datetime as dt
     try:
@@ -341,7 +341,7 @@ def load_summary(clients: dict, le: dict) -> dict | None:
                     "item_errors": sorted(kinds.values(), key=lambda v: -v["items"]),
                     "partly_loaded": sum(1 for x in aborted if int(x.get("bulk") or 0) > 0),
                     "never_sent": sum(1 for x in aborted if not int(x.get("bulk") or 0)),
-                    "acked": ent.get("acked"), "ended": _iso(w.get("t1")),
+                    "acked": ent.get("acked"), "ended": _iso_s(w.get("t1")),
                     "docs": sum(int(x.get("docs") or 0) for x in pf if not x.get("error") and not x.get("aborted"))})
     reqs = [r for t in ((le or {}).get("targets") or {}).values() for r in (t or {}).get("requests") or []]
     grp = [g for t in ((le or {}).get("targets") or {}).values() for g in (t or {}).get("groups") or []
