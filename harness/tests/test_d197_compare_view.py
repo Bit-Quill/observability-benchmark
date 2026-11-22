@@ -105,7 +105,7 @@ def test_the_per_campaign_context(real):
     q3 = next(q for q in real["tiers"][1]["queries"] if q["id"] == "Q3")
     assert q3["detail"][2]["os_p99"] > q3["detail"][2]["os_p90"] > q3["per_run"][2]["os_ms"]
     assert q3["detail"][2]["os_n"] == 20 and len(q3["detail"][2]["os_exec"][0]) == 20   # D-197's executions
-    assert r["attempts"] == [] and real["tiers"][1]["runs"][1]["attempts"][0]["of"] == 2    # D-202
+    assert r["attempts"][0]["of"] == 1 and real["tiers"][1]["runs"][1]["attempts"][0]["of"] == 2    # D-202
     assert r["cost"][0]["own_usd"] == pytest.approx(38.9045) and r["cost"][0]["external_os_usd"] > 0   # D-200
 
 
