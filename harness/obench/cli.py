@@ -144,6 +144,9 @@ def main(argv=None) -> int:
         cp.add_argument("--dataset-bucket", default=None,
                         help="bucket holding the tiers' manifests, for the data section when a run has no "
                              "dataset-summary.json (env.redacted.json hides the bucket name)")
+        cp.add_argument("--attempts", default=None,
+                        help="JSON {conductor run: [attempt records]}: each round job's attempts from the engine's "
+                             "campaign state (D-202; campreport writes it)")
         ca = cp.parse_args(argv[1:])
         if ca.dataset_bucket:
             os.environ["OBENCH_DATASET_BUCKET"] = ca.dataset_bucket
@@ -151,7 +154,7 @@ def main(argv=None) -> int:
         rc = {"pct": ca.repeat_cache_pct, "source": ca.repeat_cache_source} if ca.repeat_cache_pct is not None else None
         print(build_campaign(ca.campaign, ca.out, ca.rehearsal, ca.name, ca.post, ca.val, ca.secondary,
                              ca.deviation, ca.rerender_rounds, rc, repro_path=ca.repro,
-                             repro_post_path=ca.repro_post))
+                             repro_post_path=ca.repro_post, attempts_path=ca.attempts))
         return 0
     if argv and argv[0] == "experiment":
         from .experiments import main as experiment_main

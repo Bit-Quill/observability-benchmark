@@ -159,7 +159,7 @@ def plan_runs(eng, g=None) -> dict:
         a = eng.acct(js.get("account") or "a")
         return {"job": job.id, "role": role, "run": cr, "stack_run": js.get("run"),
                 "s3": "s3://%s/runs/%s/conductor/%s/" % (a.get("data_bucket") or a.get("bucket"), js.get("run"), cr),
-                "profile": a.get("profile")}
+                "profile": a.get("profile"), **({"attempts": attempts_of(js)} if role == "round" else {})}
     jobs = sorted(report_jobs(eng, g) + [j for j in eng.spec.jobs
                                          if (j.params or {}).get("report") == "val" and _in(j, g)],
                   key=lambda j: (j.kind in REPRO_KINDS, j.round or 0, j.id))
@@ -195,6 +195,30 @@ def plan_runs(eng, g=None) -> dict:
             out["addenda"].append(dict(ent(job, js, "addendum", cr), after=job.after))
         elif js.get("phase") not in (None, "pending"):
             out["skipped"].append("addendum %s %s" % (job.id, js.get("phase")))
+    return out
+
+
+def attempts_of(js: dict) -> list:
+    """D-202: a round job's attempts from its campaign state, oldest first: {attempt, conductor_run, start, end,
+    outcome, ended_by, auto} for each aborted attempt (the restart record: when its conductor started and halted,
+    the state it ended in and why it was restarted), then the current attempt with `current: true` (its run start,
+    its end when the job has ended, its phase). Nothing else of the state (no log tail, no archive path)."""
+    out = []
+    ab = [a for a in js.get("aborted") or [] if isinstance(a, dict)]
+    for a in ab:
+        c = a.get("conductor") if isinstance(a.get("conductor"), dict) else {}
+        h = c.get("halted") if isinstance(c.get("halted"), dict) else {}
+        what = "; ".join(x for x in (c.get("state"), h.get("reason")) if x)
+        out.append({"attempt": a.get("n"), "conductor_run": a.get("conductor_run"), "start": c.get("first_start"),
+                    "end": h.get("at") or c.get("last_step_end"),
+                    "outcome": "%s%s" % (a.get("from_phase") or "ended", (": " + what) if what else ""),
+                    "ended_by": ("automatic restart" if a.get("auto") else "restart by %s" % (
+                        a.get("signal") or "an operator signal")) + (" at %s" % a["requested"] if a.get("requested")
+                                                                    else ""),
+                    "auto": bool(a.get("auto"))})
+    out.append({"attempt": int(js.get("attempt") or len(ab) + 1), "conductor_run": js.get("conductor_run"),
+                "start": js.get("run_started"), "end": js.get("ended") if js.get("phase") in REPORT_TERMINAL else None,
+                "outcome": js.get("phase"), "ended_by": None, "auto": False, "current": True})
     return out
 
 
@@ -511,6 +535,16 @@ def run(task: dict, prog: Progress) -> None:
         for x in all_runs(runs):
             path[x["run"]] = os.path.join(root, x["stack_run"] or "-", "conductor", x["run"])
             s3_sync(x["s3"], path[x["run"]], sync["filters"], x.get("profile"))
+        # D-203: the stack's own env.json (unmasked, beside conductor/ in the data bucket), from which the merged
+        # build fills the values the captures recorded as <account>; deleted with the run folders below
+        for st in sorted({(x["stack_run"], x["s3"], x.get("profile")) for x in all_runs(runs) if x.get("stack_run")}):
+            m = st[1].split("/conductor/", 1)[0] if "/conductor/" in st[1] else None
+            if m:
+                try:
+                    _aws(["s3", "cp", m + "/env.json", os.path.join(root, st[0], "env.json"), "--only-show-errors"],
+                         st[2], timeout=120)
+                except Exception as e:          # a report without the fills is still a report
+                    prog.doc.setdefault("env_copy_errors", []).append("%s: %s" % (st[0], type(e).__name__))
         sync["sync_s"] = round(time.time() - t0)
         prog.doc["sync"] = sync
         prog.step("building")
@@ -532,6 +566,11 @@ def run(task: dict, prog: Progress) -> None:
                    None)
         if dbk:
             argv += ["--dataset-bucket", dbk]
+        att = {x["run"]: x["attempts"] for x in runs["rounds"] if x.get("attempts")}
+        if att:                         # D-202: each round job's attempts, for the run cards and the stack table
+            with open(os.path.join(work, "attempts.json"), "w") as f:
+                json.dump(att, f, indent=1)
+            argv += ["--attempts", os.path.join(work, "attempts.json")]
         argv += ["--name", task["name"], "--out", out]
         prog.doc["argv"] = argv
         t0 = time.time()

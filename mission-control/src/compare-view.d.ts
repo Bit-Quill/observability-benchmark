@@ -5,3 +5,4 @@ export function attachCompare(root: HTMLElement, model: Record<string, any>): ()
 export function queryPanel(model: Record<string, any>, tier: number, qid: string): string;
 export function esc(s: unknown): string;
 export function fmtMs(v: unknown): string;
+export function tailOf(f: Record<string, any>, s: string): { k: string; v: number | null; n: unknown };

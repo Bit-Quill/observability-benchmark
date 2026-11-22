@@ -71,6 +71,34 @@ def external_version(env: dict, root: dict, code: int) -> tuple:
     return cur, problems
 
 
+ROLE_LETTERS = {"c": "cold", "d": "data", "f": "frozen", "h": "hot", "i": "ingest", "l": "ml", "m": "cluster_manager",
+                "r": "remote_cluster_client", "s": "search", "t": "transform", "v": "voting_only", "w": "warm"}
+NODES_PATH = "/_cat/nodes?format=json&h=name,node.role,heap.max,version"
+
+
+def domain_nodes(http, now=None) -> dict:
+    """D-205: an external domain's nodes as it answers `GET _cat/nodes` with the run's own login: per node its
+    name, roles (the letters spelled out), maximum heap and version, with the UTC time read. No address is
+    requested. The owner's declared instance type is kept apart; this is what the domain reports of itself."""
+    import datetime as _dt
+    t = (now or _dt.datetime.now(_dt.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        code, j = http.json("GET", NODES_PATH)
+    except Exception as e:            # the identity block says why instead of failing the gate
+        return {"read_at": t, "status": None, "error": type(e).__name__, "count": None, "nodes": None}
+    if code != 200 or not isinstance(j, list):
+        return {"read_at": t, "status": code, "count": None, "nodes": None}
+    nodes = []
+    for n in j:
+        if not isinstance(n, dict):
+            continue
+        letters = str(n.get("node.role") or "")
+        nodes.append({"name": n.get("name"), "roles": [ROLE_LETTERS.get(c, c) for c in letters if c != "-"],
+                      "heap_max": n.get("heap.max"), "version": n.get("version")})
+    nodes.sort(key=lambda x: str(x.get("name")))
+    return {"read_at": t, "status": code, "count": len(nodes), "nodes": nodes}
+
+
 def g01(env: dict, out_dir: str, lock: dict | None = None, system: str | None = None) -> dict:
     import boto3
 
@@ -116,6 +144,7 @@ def g01(env: dict, out_dir: str, lock: dict | None = None, system: str | None = 
            "os_identity": {"cluster_name": (root or {}).get("cluster_name") if isinstance(root, dict) else None,
                            "arn": ds.get("ARN")}}
     if env["os"].get("external"):
+        rec["os_identity"]["nodes"] = domain_nodes(os_http(env))      # D-205: the topology the domain reports
         rec["note"] = ("external OpenSearch domain (D-171): versions from GET / against pins.os_version; no "
                        "describe-domain (the domain is not in this account), so no service software or update state")
     return _w(out_dir, "g01", rec)

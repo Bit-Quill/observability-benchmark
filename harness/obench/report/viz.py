@@ -458,10 +458,13 @@ def cost(cost_js: dict) -> str:
     usd, qpd = [], []
     for r in _sorted_rounds(cost_js):
         c = cost_js[r]
-        usd.append({"label": "round %s" % r, "s": "neu", "v": c.get("usd"), "k": "cost/%s/usd" % r,
-                    "t": "round %s: $%s (%s h at $%s/h)" % (r, C.fv(c["usd"]) if _r(c.get("usd")) else "-",
-                                                            C.fv(c["hours"]) if _r(c.get("hours")) else "-",
-                                                            C.fv(c["usd_per_h"]) if _r(c.get("usd_per_h")) else "-")})
+        own, own_h = (c.get("own_usd"), c.get("own_usd_per_h")) if "own_usd" in c else (c.get("usd"), c.get("usd_per_h"))
+        usd.append({"label": "round %s" % r, "s": "neu", "v": own, "k": "cost/%s/usd" % r,     # D-200: our own cost
+                    "t": "round %s: $%s (%s h at $%s/h, list-price estimate)%s" % (
+                        r, C.fv(own) if _r(own) else "-", C.fv(c["hours"]) if _r(c.get("hours")) else "-",
+                        C.fv(own_h) if _r(own_h) else "-",
+                        "; external OpenSearch $%s at list price, not ours" % C.fv(c["external_os_usd"])
+                        if _r(c.get("external_os_usd")) else "")})
         for s in SYS:
             v = (c.get("queries_per_usd_at_knee") or {}).get(s)
             qpd.append({"label": "%s round %s" % (NAME[s], r), "s": s, "v": v, "k": "cost/%s/qpd/%s" % (r, s)})
@@ -469,7 +472,8 @@ def cost(cost_js: dict) -> str:
     b = C.hbars("cost-qpd", qpd, "queries per $ at the TC-CON-04 knee")
     out = []
     if a:
-        out.append(C.wrap(a, "Cost per round: hours x $/h of both systems and the clients (list prices)."))
+        out.append(C.wrap(a, "Cost per round, list-price estimate: hours x $/h of both systems and the clients (an "
+                             "external OpenSearch domain left out: not ours, D-200)."))
     if b:
         out.append(C.wrap(b, "Price-performance: TC-CON-04 knee (req/s) x 3,600 / system $/h.", _sys_legend()))
     return '<div class="charts">%s</div>' % "".join(out) if out else ""
