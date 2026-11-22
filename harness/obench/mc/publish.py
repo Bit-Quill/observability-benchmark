@@ -1144,11 +1144,11 @@ class Publisher:
             errs.append("merged reports of %s: campaign home %s not found" % (cid, self.home))
         own, hist = self.report_groups(self.spec(cid))
         dirs = self.merged_dirs(camp, st, own)
-        full = self.superseded_partials([x["dir"] for x in dirs])
+        sup = self.superseded_partials([x["dir"] for x in dirs])
         for x in dirs:
             ent = {"dir": x["dir"], "built": x["built"], "runs": x["runs"], "notes": x["notes"], "source": "built"}
-            if x["dir"] in full:        # D-202: a partial report once the full report of its group exists
-                ent["superseded_by"] = full[x["dir"]]
+            if x["dir"] in sup:        # D-202: a partial report once the full report of its group exists
+                ent["superseded_by"] = sup[x["dir"]]
             hg = self.historical_group(cid, x["dir"], hist)
             if hg:
                 ent["historical"] = hg
