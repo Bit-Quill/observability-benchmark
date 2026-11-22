@@ -141,7 +141,7 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
     if new:
         doc["systems"]["os_identity"] = {rid: {
             "system": "OS 3.9 (external)" if ident["external"] else "OS-OPT", "external": ident["external"],
-            "endpoint": HOST + ident["region"] + (".es-staging.amazonaws.com" if ident["external"] else
+            "endpoint": HOST + ident["region"] + (".es-test.amazonaws.com" if ident["external"] else
                                                   ".es.amazonaws.com"), "region": ident["region"], "domain_name": "bench-dom",
             "arn": "arn:aws:es:%s:<account>:domain/bench-dom" % ident["region"],
             "arn_source": "given by the operator", "os_version": ident["os_version"],
@@ -295,8 +295,10 @@ def scrub(doc: dict, k: int) -> dict:
     txt = json.dumps(doc, sort_keys=True)
     for i in ((doc.get("systems") or {}).get("os_identity") or {}).values():
         for host in re.findall(r"https://([^\"/]+)", i.get("endpoint") or ""):
+            # the endpoint's environment kept as a placeholder label: `es` (production) or `es-test` (any other)
+            svc = host.split(".")[-3] if host.count(".") >= 3 else "es"
             txt = txt.replace(host, HOST[len("https://"):] + str(i.get("region")) + (
-                ".es-staging.amazonaws.com" if ".es-staging." in host else ".es.amazonaws.com"))
+                ".es.amazonaws.com" if svc == "es" else ".es-test.amazonaws.com"))
         if i.get("domain_name"):
             txt = re.sub(r"\b%s\b" % re.escape(i["domain_name"]), "bench-dom-%d" % k, txt)
     txt = re.sub(r"(?<![0-9.])[0-9]{12}(?![0-9])", "123456789012", txt)

@@ -161,7 +161,7 @@ test("D-225..D-231: counts, load readings, health counts, untimed rows, answer-c
   assert.ok(h.includes("Field [LOG_LEVEL] not found") && h.includes("MATCH_PHRASE"));
   const q9 = M.queries.find((x: any) => x.id === "Q9");
   assert.equal(q9.detail[0].why, "answers differ in 1 of 3 sets; OpenSearch HTTP 429 in 2 of 3 (TC-VAL-01); SER-02 429 1/1");
-  assert.ok(h.includes("es-staging.amazonaws.com") && h.includes("a staging environment of the service"));
+  assert.ok(h.includes("a test environment of the service, not its public production endpoint"));   // the fixtures' placeholder label
   assert.ok(h.includes("Engine mode") && h.includes("OPTIMIZED") && h.includes("Index settings that differ between the campaigns"));
   assert.ok(M.index_settings_diff.some((x: any) => x.key === "parquet.sparse_leaf"));
   assert.ok(h.includes("the engine\u2019s job record") || h.includes("the engine&#x27;s job record"));

@@ -93,13 +93,12 @@ def test_setup_sources_and_index_settings_differences():
     t = m["tiers"][0]
     s0, s1 = t["runs"][0]["setup"], t["runs"][1]["setup"]
     assert s0["engine_mode"] == "OPTIMIZED" and s1["engine_mode"] is None and "another account" in s1["engine_mode_source"]
-    assert s1["endpoint_kind"].startswith("a staging environment of the service")
-    assert s0["endpoint_kind"].startswith("the service's production endpoint")
+    assert s1["endpoint_kind"] == "a test environment of the service, not its public production endpoint"
     assert {(x["index"], x["key"]) for x in t["index_settings_diff"]} == {("logs", "parquet.sparse_leaf"),
                                                                          ("spans", "parquet.sparse_leaf")}
     assert s0["code_tree_source"].startswith("the engine's job record") and s0["dataset"]["source"]
-    assert C.endpoint_kind("https://x.eu-west-1.es-staging.amazonaws.com") == \
-        "a staging environment of the service (*.eu-west-1.es-staging.amazonaws.com), not its public production endpoint"
+    assert s0["endpoint_kind"] == "the service's production endpoint"
+    assert C.endpoint_kind("https://x") is None
 
 
 def test_counts_name_what_each_is():
