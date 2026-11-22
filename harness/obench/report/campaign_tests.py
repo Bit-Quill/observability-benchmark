@@ -191,6 +191,8 @@ def _read_run(path: str, built_dir: str | None = None) -> dict:
     return {"id": rid, "path": path, "units": units, "lock": _rj(os.path.join(path, "versions.lock.json"), {}) or {},
             "prices": env.get("prices") or (_rj(os.path.join(path, "run.json"), {}) or {}).get("prices") or {},
             "clients": len(env.get("clients") or []) or 2,
+            # D-200: an external OpenSearch domain is not billed to the benchmark (its owner pays for it)
+            "os_external": bool((env.get("os") or {}).get("external")),
             "superseded": _rj(os.path.join(path, "SUPERSEDED.json")),
             "report": rep if os.path.exists(rep) else None,
             "report_mtime": os.path.getmtime(rep) if os.path.exists(rep) else None}
@@ -230,6 +232,22 @@ def _p99(s):
     n = s.get("n")
     v = _f(s.get("p99"))
     return v if not n or n >= SMALL_N or v == "-" else "%s (n=%d, ~max)" % (v, n)
+
+
+P90_N = 10          # D-201: a p90 of fewer executions is the largest one or close to it
+
+
+def tail_text(s) -> str:
+    """D-201: a query's tail as the executions support it: "p99 X" from 100 executions, "p90 X" from 10, else
+    "max of n X" (the recorded max), with the count n."""
+    n = int(s.get("n") or 0) if _num(s.get("n")) is not None else 0
+    if n >= SMALL_N and _num(s.get("p99")) is not None:
+        return "p99 %s (n=%d)" % (_f(s["p99"]), n)
+    if n >= P90_N and _num(s.get("p90")) is not None:
+        return "p90 %s (n=%d)" % (_f(s["p90"]), n)
+    if n and _num(s.get("max")) is not None:
+        return "max of %d %s" % (n, _f(s["max"]))
+    return "-"
 
 
 def _gb(b):
@@ -338,6 +356,22 @@ def mf_lead(rounds) -> str:
                                              escape(mergefail.TITLE)))
 
 
+BOOT_RESAMPLES, BOOT_SEED = 2000, 199      # D-199: the per-query bootstrap of the median of the timed executions
+
+
+def p50_log_sd(hot) -> float | None:
+    """D-199: the standard deviation of log(median) over a deterministic bootstrap (seed BOOT_SEED, BOOT_RESAMPLES
+    resamples with replacement, each as many executions as the unit timed) of one query's timed executions: the
+    within-round sampling spread of its hot median on one system, rounded to 1e-6. None with fewer than 2."""
+    import numpy as np
+    v = np.asarray([float(x) for x in (hot or []) if _num(x) is not None and x > 0], dtype=float)
+    if v.size < 2:
+        return None
+    rng = np.random.default_rng(BOOT_SEED)
+    med = np.median(v[rng.integers(0, v.size, size=(BOOT_RESAMPLES, v.size))], axis=1)
+    return round(float(np.std(np.log(med), ddof=1)), 6)
+
+
 def exec_ms(hot) -> list | None:
     """D-197: a TC-SER-01 unit's timed executions of one query (its result.json `hot` list: the successful timed
     executions in the order they ran, the samples p50 / p90 / p99 are taken from; each is the latency the client
@@ -361,6 +395,9 @@ def sec_serial(us, rounds, data, mf=None):
                 ms = exec_ms((v or {}).get("hot"))
                 if ms is not None:      # D-197: the timed executions themselves, in order, for the comparison view
                     per[(q, u["system"])][u["round"]]["ms"] = ms
+                    sd = p50_log_sd((v or {}).get("hot"))     # D-199: the median's sampling spread
+                    if sd is not None:
+                        per[(q, u["system"])][u["round"]]["p50_log_sd"] = sd
     rows, js = [], {}
     for (q, s) in sorted(per, key=lambda k: (_qkey(k[0]), k[1])):
         d = per[(q, s)]
@@ -368,16 +405,17 @@ def sec_serial(us, rounds, data, mf=None):
         p50 = [d[r]["p50"] for r in rounds if r in d and r in ok]
         js.setdefault(q, {})[s] = {"rounds": {str(r): d[r] for r in d}, "geomean_p50": geo(p50),
                                    "spread_p50": spread(p50)}
-        rows.append([q, NAME.get(s, s)] + ["%s / %s / %s%s" % (_f(d[r]["p50"]), _f(d[r]["p90"]), _p99(d[r]),
-                                                                _mk(mf, s, r))
+        rows.append([q, NAME.get(s, s)] + ["%s / %s%s" % (_f(d[r]["p50"]), tail_text(d[r]), _mk(mf, s, r))
                                            if r in d else "-" for r in rounds]
                     + [_f(geo(p50)) + _mk_merged(mf, s, [r for r in rounds if r in d and r in ok]),
                        _f(spread(p50), 2), sum(int(d[r].get("errors") or 0) for r in d)])
     data["TC-SER-01"] = js
-    return ('<p class="note">Hot latency per query: p50 / p90 / p99 in ms of each round (one stack each). A p99 of '
-            'fewer than %d samples is close to the largest sample and is labelled with its n. The OS-OPT/CH ratio '
-            'per query and its merge are in <a href="#queries">Latency per query</a>.</p>%s' % (SMALL_N, QLAYOUT_NOTE)
-            + viz.serial(js, rounds, _qkey) + table(["query", "system"] + ["%s p50 / p90 / p99 ms" % c for c in _round_cols(rounds)]
+    return ('<p class="note">Hot latency per query: the p50 and the tail in ms of each round (one stack each), with the '
+            'number of timed executions n (D-201): the p99 from %d executions, the p90 from %d, else the largest of '
+            'the n executions ("max of n"), since a percentile of fewer samples is the largest one or close to it. '
+            'The JSON keeps every percentile. The OS-OPT/CH ratio per query and its merge are in <a href="#queries">'
+            'Latency per query</a>.</p>%s' % (SMALL_N, P90_N, QLAYOUT_NOTE)
+            + viz.serial(js, rounds, _qkey) + table(["query", "system"] + ["%s p50 / tail ms" % c for c in _round_cols(rounds)]
                     + ["geomean p50 ms", "spread p50", "errors"], rows))
 
 
@@ -1161,18 +1199,27 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
                          u["system"] == s and u["main"] == m["id"] and u["status"] == "done"), None)) for s in SYS}
         c = {"hours": h, "usd_per_h": rate, "usd": h * rate if h else None,
              "sut_usd_per_h": {s: p.get(s) for s in SYS},
+             # D-200: list-price estimates; with an external OpenSearch domain (not in the stack, its owner pays for
+             # it) the round's own cost leaves the domain out, and the domain at list price is shown apart
+             "list_price": True, "os_external": bool(m.get("os_external")),
+             "own_usd_per_h": rate - (_num(p.get("os")) or 0) if m.get("os_external") else rate,
+             "own_usd": h * (rate - (_num(p.get("os")) or 0) if m.get("os_external") else rate) if h else None,
+             "external_os_usd_per_h": _num(p.get("os")) if m.get("os_external") else None,
+             "external_os_usd": h * (_num(p.get("os")) or 0) if h and m.get("os_external") else None,
              "ingest_usd_per_1b_rows": {s: (p[s] / 3600 * 1e9 / ing[s]) if _num(p.get(s)) and _num(ing[s]) else None
                                         for s in SYS},
              "queries_per_usd_at_knee": {s: (tput[(rr, s)] * 3600 / p[s]) if _num(tput.get((rr, s))) and
                                          _num(p.get(s)) else None for s in SYS}}
         cost[str(rr)] = c
-        crows.append([rr, escape(m["id"]), _f(h, 2), "$%s" % _f(rate, 2), "$%s" % _f(c["usd"], 0)]
+        crows.append([rr, escape(m["id"]), _f(h, 2), "$%s" % _f(c["own_usd_per_h"], 2), "$%s" % _f(c["own_usd"], 0) + (
+                          " (+ external OpenSearch $%s, not ours)" % _f(c["external_os_usd"], 0)
+                          if m.get("os_external") else "")]
                      + ["$%s" % _f(p.get(s), 3) for s in SYS]
                      + ["$%s" % _f(c["ingest_usd_per_1b_rows"][s], 2) for s in SYS]
                      + [_f(c["queries_per_usd_at_knee"][s], 0) for s in SYS])
     if cost:
         crows.append(["merged", "mean over rounds", _f(mean([c["hours"] for c in cost.values()]), 2), "",
-                      "$%s" % _f(sum(c["usd"] or 0 for c in cost.values()), 0) + " total"]
+                      "$%s" % _f(sum(c["own_usd"] or 0 for c in cost.values()), 0) + " total"]
                      + ["" for _ in SYS]
                      + ["$%s" % _f(mean([c["ingest_usd_per_1b_rows"][s] for c in cost.values()]), 2) for s in SYS]
                      + [_f(mean([c["queries_per_usd_at_knee"][s] for c in cost.values()]), 0) for s in SYS])
@@ -1213,12 +1260,15 @@ def build(run_paths, post_paths=(), val_paths=(), out_dir=None, root=None, metho
          + table(["round", "test", "system", "run", "attempt", "status", "gates failed"], grows)
          + fx_html(fx_units) + fl_html(fl_units) + rc_html(rc_units)
          + conn_html(conns)),
-        ("cost", "Cost and price-performance", '<p class="note">On-demand list prices from each stack\'s environment '
-         'file; hours from the first unit start to the last unit end of the round, its post-plans and validation '
-         'run included; $/h = OS-OPT domain + ClickHouse nodes + clients. Ingest $ per 1B rows = system $/h / 3,600 '
+        ("cost", "Cost and price-performance", '<p class="note">List-price estimates (D-200): on-demand list prices '
+         'from each stack\'s environment file, not a bill; hours from the first unit start to the last unit end of '
+         'the round, its post-plans and validation run included; $/h = OS-OPT domain + ClickHouse nodes + clients. '
+         'A round on an external OpenSearch domain (not in the stack) costs ClickHouse nodes + clients; the '
+         'domain at list price is shown beside it, labelled not ours (its owner pays for it). Ingest $ per 1B rows = system $/h / 3,600 '
          'x 1e9 / ingest rows/s; queries per $ = the TC-CON-04 knee (req/s) x 3,600 / system $/h; both only from units '
          'that ended as done.</p>'
-         + viz.cost(rounded(cost)) + table(["round", "run", "hours", "$/h", "$"] + ["%s $/h" % NAME[s] for s in SYS]
+         + viz.cost(rounded(cost)) + table(["round", "run", "hours", "$/h (list-price estimate)", "$ (list-price estimate)"]
+                 + ["%s $/h" % NAME[s] for s in SYS]
                  + ["%s ingest $/1B rows" % NAME[s] for s in SYS] + ["%s queries per $ at knee" % NAME[s] for s in SYS],
                  crows)),
         ("attempts", "Reruns, attempts and superseded runs", '<p class="note">Every attempt is kept. The numbers '

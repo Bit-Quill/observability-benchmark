@@ -187,7 +187,8 @@ function floors(doc: Doc): Doc {
 }
 
 const IDENT_KEYS = ["system", "external", "endpoint", "region", "domain_name", "arn", "arn_source", "os_version",
-  "os_engine_version", "data_nodes", "masters", "topology_source", "az_id", "az_choice", "ch_versions"];
+  "os_engine_version", "data_nodes", "masters", "topology_source", "az_id", "az_choice", "ch_versions",
+  "nodes_read"];   // D-205
 
 function identities(doc: Doc): Doc[] {
   const sysd = doc.systems || {};
@@ -250,7 +251,8 @@ function campaignEntry(doc: Doc, name: string, common: string[]): Doc {
     excluded: (doc.exclusions || []).map((e: Doc) => ({ qid: e.qid, reason: reason(e.per_run) })),
     serial_failures: (doc.serial_failures || []).map((s: Doc) => ({ qid: s.query ?? null, text: serialFailureText(s) })),
     identity: identities(doc),
-    sensitivity: sensitivity(doc), cost: cost(doc), ingest: ingest(doc), cal: cal(doc), val01: val01(doc),
+    sensitivity: sensitivity(doc), cost: cost(doc, flavour(doc).external), ingest: ingest(doc), cal: cal(doc), val01: val01(doc),
+    attempts: attempts(doc),
     failures: failures(doc), stack_hw: stackHw(doc),
     missing,
   };
@@ -282,9 +284,37 @@ function sensitivity(doc: Doc): Doc[] {
   return out;
 }
 
-function cost(doc: Doc): Doc[] {
+// D-200: list-price estimates; our own cost leaves an external OpenSearch domain out (as compare.py cost())
+function cost(doc: Doc, external = false): Doc[] {
   const c = (doc.tests || {}).cost || {};
-  return rkeys(c).filter((k) => isObj(c[k])).map((k) => ({ round: rk(k), hours: num(c[k].hours), usd: num(c[k].usd), usd_per_h: num(c[k].usd_per_h) }));
+  return rkeys(c).filter((k) => isObj(c[k])).map((k) => {
+    const v = c[k];
+    const h = num(v.hours), rate = num(v.usd_per_h);
+    const osp = num((isObj(v.sut_usd_per_h) ? v.sut_usd_per_h : {}).os);
+    const ext = "os_external" in v ? !!v.os_external : !!external;
+    const ownH = "own_usd_per_h" in v ? num(v.own_usd_per_h) : (ext && rate !== null ? rate - (osp || 0) : rate);
+    return {
+      round: rk(k), hours: h, usd: num(v.usd), usd_per_h: rate, own_usd_per_h: ownH,
+      own_usd: "own_usd" in v ? num(v.own_usd) : (h !== null && ownH !== null ? h * ownH : null),
+      os_external: ext, external_os_usd_per_h: ext ? osp : null,
+      external_os_usd: ext ? (h !== null && osp !== null ? h * osp : null) : null,
+    };
+  });
+}
+
+// D-202: each round run's attempt history (campaign-report.json runs[].attempts), as compare.py attempts()
+function attempts(doc: Doc): Doc[] {
+  const out: Doc[] = [];
+  for (const r of doc.runs || []) {
+    const a = (r.attempts || []).filter(isObj);
+    if (!a.length) continue;
+    const cur = a.find((x: Doc) => x.current) || a[a.length - 1];
+    out.push({
+      run: r.run_id ?? null, round: (r.rounds || [null])[0] ?? null, attempt: cur.attempt ?? null, of: a.length,
+      earlier: a.filter((x: Doc) => x !== cur).map((x: Doc) => Object.fromEntries(["attempt", "start", "end", "outcome", "ended_by", "auto"].map((k) => [k, x[k] ?? null]))),
+    });
+  }
+  return out;
 }
 
 function ingest(doc: Doc): Doc[] {
@@ -407,6 +437,16 @@ function rel(p: any): string | null {
   return pct < 1 ? "about as fast as" : `${pct}% ${p < 1 ? "faster" : "slower"} than`;
 }
 
+// D-199: a difference only when the pair's interval excludes 1 (as compare.py _pair_text)
+function pairText(p: Doc): [string, string] | null {
+  const r = rel((p || {}).os);
+  if (!r) return null;
+  const lo = p.os_lo, hi = p.os_hi;
+  if (lo === null || lo === undefined || hi === null || hi === undefined) return [r, " (no interval: a report built before D-199)"];
+  if (lo <= 1 && 1 <= hi) return ["the same within measurement spread as", ` (95% CI ${lo.toFixed(2)}-${hi.toFixed(2)})`];
+  return [r, ""];
+}
+
 export function takeaway(t: Doc): string {
   const runs: Doc[] = t.runs;
   if (runs.length === 1) {
@@ -416,8 +456,8 @@ export function takeaway(t: Doc): string {
   const parts: string[] = [];
   for (const [x, y] of t.view_pairs) {
     const p = t.pairs.find((q: Doc) => q.x === x && q.y === y);
-    const r = rel((p || {}).os);
-    if (r) parts.push(`${runs[x].label} is ${r} ${runs[y].label}`);
+    const r = pairText(p || {});
+    if (r) parts.push(`${runs[x].label} is ${r[0]} ${runs[y].label}${r[1]}`);
   }
   let s = `On tier ${t.tier}, ${parts.join("; ") || "the campaigns have no common query"}`;
   const fl = runs.filter((r) => r.failures.length);
@@ -441,6 +481,7 @@ function queryView(docs: Doc[], x: string, runs: Doc[]): Doc[] {
       const vals = rkeys(rs).map((k) => ob(rs[k]));
       e[s + "_p90"] = geo(vals.map((v) => v.p90));
       e[s + "_p99"] = geo(vals.map((v) => v.p99));
+      e[s + "_max"] = geo(vals.map((v) => v.max));   // D-201
       e[s + "_n"] = vals.length ? vals.reduce((a, v) => a + Math.trunc(Number(v.n || 0)), 0) : null;
       e[s + "_errors"] = vals.length ? vals.reduce((a, v) => a + Math.trunc(Number(v.errors || 0)), 0) : null;
       e[s + "_exec"] = vals.length && vals.every((v) => Array.isArray(v.ms)) ? vals.map((v) => v.ms) : null;
@@ -498,7 +539,8 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
   const vp = viewPairs(docs.length);
   const pair = (i: number, j: number, ids: string[]) => {
     const a = score(docs[i], ids), b = score(docs[j], ids);
-    return { os: ratio(a.os_ms, b.os_ms), ch: ratio(a.ch_ms, b.ch_ms), normalised: ratio(a.geomean, b.geomean), n: ids.length };
+    const p: Doc = { os: ratio(a.os_ms, b.os_ms), ch: ratio(a.ch_ms, b.ch_ms), normalised: ratio(a.geomean, b.geomean), n: ids.length };
+    return { ...p, ...pairCi(docs[i], docs[j], ids, p) };
   };
   const pairs: Doc[] = [];
   for (let i = 0; i < docs.length; i++) for (let j = 0; j < i; j++) pairs.push({ ...pair(i, j, cm), x: i, y: j });
@@ -530,13 +572,62 @@ function tierCompare(docs: Doc[], names: string[]): Doc {
   });
   const chs = queries.filter((q) => q.common && q.ch_spread).map((q) => q.ch_spread as number);
   const cq = queries.filter((q) => q.common);
-  const tails = docs.map((_, i) => Object.fromEntries(["p50", "p90", "p99"].map((k) => [k, geo(cq.map((q) => (k === "p50" ? q.per_run[i].os_ms : q.detail[i]["os_" + k])))])));
+  const tails = docs.map((_, i) => {
+    const ns = cq.map((q) => q.detail[i].os_n).filter((v: any) => v);
+    return {
+      ...Object.fromEntries(["p50", "p90", "p99"].map((k) => [k, geo(cq.map((q) => (k === "p50" ? q.per_run[i].os_ms : q.detail[i]["os_" + k])))])),
+      max: geo(cq.map((q) => q.detail[i].os_max)), n_min: (ns.length ? Math.min(...ns) : 0) || null, n_max: (ns.length ? Math.max(...ns) : 0) || null,
+    };
+  });
   const out: Doc = {
     tier: tierOf(docs[0]), common: { ids: cm, n: cm.length }, runs, pairs, categories: cats, queries, warnings,
     ch_spread_geomean: geo(chs), ch_spread_max: chs.length ? Math.max(...chs) : null,
     ch_name: chName, ch_short: chName === "ClickStack" ? "CS" : "CH", view_pairs: vp, tails,
   };
   out.takeaway = takeaway(out);
+  const one = runs.filter((r) => r.rounds === 1).map((r) => r.name);
+  out.spread_note = one.length && runs.length > 1
+    ? (one.length === runs.length ? "Run-to-run spread is not measured (one round each): " : `Run-to-run spread is not measured for ${one.join(", ")} (one round): `)
+      + "every interval covers the sampling within a round only."
+    : null;
+  return out;
+}
+
+// D-199: the sampling variance of log(one query's figure), as compare.py _q_var
+function qVar(doc: Doc, x: string, kind: string): number | null {
+  const R = roundsOf(doc);
+  let sds: any[] | null;
+  if (kind === "ratio") {
+    const sd = (queriesOf(doc)[x] || {}).per_stack_log_sd;
+    sds = Array.isArray(sd) && sd.length === R ? sd : null;
+  } else {
+    const ob = (v: any): Doc => (isObj(v) ? v : {});
+    const rs = ob(ob(ob(pt(doc, "TC-SER-01")[x]).os).rounds);
+    sds = rkeys(rs).map((k) => ob(rs[k]).p50_log_sd);
+    if (sds.length !== R) sds = null;
+  }
+  if (!sds || !sds.length || !sds.every((v) => num(v) !== null)) return null;
+  return sds.reduce((a, v) => a + v * v, 0) / (R * R);
+}
+
+// D-199: 95% intervals of a pair's direct and normalised ratios, as compare.py pair_ci
+function pairCi(dx: Doc, dy: Doc, idsIn: string[], p: Doc): Doc {
+  const qx = queriesOf(dx), qy = queriesOf(dy);
+  const ids = idsIn.filter((x) => (qx[x] || {}).geomean && (qy[x] || {}).geomean);
+  const out: Doc = {};
+  for (const [f, kind] of [["os", "os"], ["normalised", "ratio"]]) {
+    const vs = ids.map((x) => [qVar(dx, x, kind), qVar(dy, x, kind)]);
+    let lo: number | null = null, hi: number | null = null;
+    if (ids.length && p[f] && vs.every(([a, b]) => a !== null && b !== null)) {
+      let s = 0;
+      for (const [a, b] of vs) s += (a as number) + (b as number);
+      const se = Math.sqrt(s) / ids.length;
+      lo = p[f] * Math.exp(-Z95 * se);
+      hi = p[f] * Math.exp(Z95 * se);
+    }
+    out[f + "_lo"] = lo;
+    out[f + "_hi"] = hi;
+  }
   return out;
 }
 
@@ -547,7 +638,12 @@ export const METHOD = "Common set: the queries every compared campaign of the ti
   + "per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over "
   + "Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: "
   + "X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same "
-  + "on both, measures.";
+  + "on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, "
+  + "from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH "
+  + "ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A "
+  + "difference is stated only when its interval excludes 1. Tails (D-201): the p99 from 100 timed "
+  + "executions, the p90 from 10, else the largest of the n. Cost (D-200): list-price estimates; an external "
+  + "OpenSearch domain is not ours and is shown apart.";
 
 export function compare(docs: Doc[], names?: string[]): Doc {
   const nm = names || docs.map((d) => campaignName(d));
@@ -561,17 +657,21 @@ export function compare(docs: Doc[], names?: string[]): Doc {
   return { version: 2, campaigns: nm, tiers: [...tiers.values()].map(([d, n]) => tierCompare(d, n)), method: METHOD };
 }
 
-// Unique names, as compare.py's write(): a second campaign of the same name gets " (k)".
-export function uniqueNames(ns: string[]): string[] {
-  const out: string[] = [];
-  for (const n of ns) out.push(out.includes(n) ? `${n} (${out.length + 1})` : n);
-  return out;
+// Unique names, as compare.py unique_names() (D-206): a campaign is named by its name within its tier; only the same
+// campaign and tier given twice gets " (2)", " (3)" by its place among that tier's runs.
+export function uniqueNames(ns: string[], tiers?: string[]): string[] {
+  const seen: Record<string, number> = {};
+  return ns.map((n, i) => {
+    const k = JSON.stringify([n, tiers ? tiers[i] : ""]);
+    seen[k] = (seen[k] || 0) + 1;
+    return seen[k] === 1 ? n : `${n} (${seen[k]})`;
+  });
 }
 
 // ------------------------------------------------------------------ the page (D-197)
 
 export function titleOf(model: Doc): string {
-  return "Comparison: " + model.campaigns.join(", ");
+  return "Comparison: " + [...new Set(model.campaigns)].join(", ");
 }
 
 // JSON inside <script type="application/json">: no "<" at all, so nothing in it can close or open a tag

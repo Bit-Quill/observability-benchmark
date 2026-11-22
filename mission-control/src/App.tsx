@@ -48,7 +48,7 @@ function Picker({ index, cid }: { index: Doc | null; cid: string | null }) {
 function Reports({ c }: { c: Doc }) {
   const m: Doc | null = c.merged_report || null;
   if (!m?.html) return <span className="k" title="built by the engine when every round of the campaign has finished">reports: merged report not built yet</span>;
-  const title = (c.merged_reports || []).map((x: Doc) => `${x.dir}: built ${utc(x.built)}${x.notes?.length ? `, notes ${x.notes.join(" ")}` : ""}`).join("\n");
+  const title = (c.merged_reports || []).map((x: Doc) => `${x.dir}: built ${utc(x.built)}${x.superseded_by ? `, superseded by ${x.superseded_by}` : ""}${x.notes?.length ? `, notes ${x.notes.join(" ")}` : ""}`).join("\n");
   const ext = { target: "_blank", rel: "noreferrer" };
   return (
     <span className="reps" title={title}>
