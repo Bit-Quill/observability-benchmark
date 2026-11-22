@@ -85,7 +85,9 @@ def test_serial_limits_one_system_medians_unsettled_targets_and_three_decimals(m
     assert s["runs"][1]["ingest"][0]["os"]["targets"]["spans"] == {"queryable_s": pytest.approx(17.4),
                                                                    "settled_s": None,
                                                                    "note": "not settled after 847 s",
-                                                                   "watch_max_s": 600.0}        # D-221
+                                                                   "watch_max_s": 600.0,        # D-221
+                                                                   "watch_began_s": None, "settled_measured": None,
+                                                                   "queryable_polls": None}     # D-226
     assert C._pair_text({"os": 1.03, "os_lo": 0.996, "os_hi": 1.078}) == (
         "the same within measurement spread as", " (95% CI 0.996-1.078)")
 

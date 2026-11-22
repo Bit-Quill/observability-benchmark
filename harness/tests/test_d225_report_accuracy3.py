@@ -65,7 +65,7 @@ def test_load_times_say_which_are_readings(tmp_path):
     assert tm["logs"]["settled_measured"] is False and tm["logs"]["watch_began_s"] == 400.0
     assert tm["spans"]["settled_measured"] is True and tm["spans"]["queryable_polls"] == 6
     assert "settled before the watch began (watch began 400 s after the last write)" in html
-    assert "queryable by the first poll, 290.6 s after the last write (upper bound)" in html
+    assert "queryable by the first poll, 291 s after the last write (upper bound)" in html
     assert "two polls 5 s apart; the watch starts when the load unit ends" in html
 
 
@@ -115,20 +115,21 @@ def test_counts_name_what_each_is():
 
 def test_hosts_up_while_halted(monkeypatch):
     lines = []
+    B = 1795300000
     for h in ("ch-1", "cli-a"):
-        for e in range(1000, 1201, 10):
+        for e in range(B + 1000, B + 1201, 10):
             lines.append("2026 1 runs/stk1/hostmon/%s/%s-%d.jsonl" % (h, h, e))
     monkeypatch.setattr(campreport, "_aws", lambda args, profile=None, timeout=0: "\n".join(lines))
     import datetime as dt
     iso = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    r = campreport.hosts_up("s3://b/runs/stk1/hostmon/", iso(1000), iso(1200))
+    r = campreport.hosts_up("s3://b/runs/stk1/hostmon/", iso(B + 1000), iso(B + 1200))
     assert r["hosts"] == 2 and r["files_min"] == 21 and r["max_gap_s"] == 10
-    assert campreport.hosts_up("s3://b/runs/stk1/hostmon/", iso(5000), iso(6000)) is None
+    assert campreport.hosts_up("s3://b/runs/stk1/hostmon/", iso(B + 5000), iso(B + 6000)) is None
     cost = {"1": {"usd_per_h": 1.0}}
     runs = [{"rounds": [1], "attempts": [
-        {"attempt": 1, "start": iso(0), "end": iso(1000), "halted_hosts": r},
-        {"attempt": 2, "start": iso(1200), "current": True}]}]
+        {"attempt": 1, "start": iso(B), "end": iso(B + 1000), "halted_hosts": r},
+        {"attempt": 2, "start": iso(B + 1200), "current": True}]}]
     campaign.earlier_attempt_cost(runs, cost)
     assert cost["1"]["earlier_attempts"][0]["halted_up"] == ("the stack's 2 hosts wrote host telemetry every 10 s "
                                                             "throughout (hostmon, largest gap 10 s)")
-    assert "while halted the stack's 2 hosts" in campaign.earlier_cost_html(cost)
+    assert "while halted the stack&#x27;s 2 hosts" in campaign.earlier_cost_html(cost)
