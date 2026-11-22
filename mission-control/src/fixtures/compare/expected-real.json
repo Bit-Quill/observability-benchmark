@@ -11983,7 +11983,10 @@
       "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
       "dataset": {
        "manifest": "e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd",
-       "rows": null,
+       "rows": {
+        "logs": 100116080,
+        "spans": 99969540
+       },
        "source": "the run's dataset-summary.json and versions.lock.json",
        "tier": "S"
       },
@@ -12400,7 +12403,10 @@
       "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
       "dataset": {
        "manifest": "e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd",
-       "rows": null,
+       "rows": {
+        "logs": 100116080,
+        "spans": 99969540
+       },
        "source": "the run's dataset-summary.json and versions.lock.json",
        "tier": "S"
       },
@@ -12819,7 +12825,10 @@
       "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
       "dataset": {
        "manifest": "e369b49fe3567918f878dbafc9937f843b9f8cab8be3263aeca67379a1e6affd",
-       "rows": null,
+       "rows": {
+        "logs": 100116080,
+        "spans": 99969540
+       },
        "source": "the run's dataset-summary.json and versions.lock.json",
        "tier": "S"
       },
@@ -24921,7 +24930,10 @@
       "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
       "dataset": {
        "manifest": "ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a",
-       "rows": null,
+       "rows": {
+        "logs": 1001747257,
+        "spans": 999936151
+       },
        "source": "the run's dataset-summary.json and versions.lock.json",
        "tier": "M"
       },
@@ -25421,7 +25433,10 @@
       "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
       "dataset": {
        "manifest": "ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a",
-       "rows": null,
+       "rows": {
+        "logs": 1001747257,
+        "spans": 999936151
+       },
        "source": "the run's dataset-summary.json and versions.lock.json",
        "tier": "M"
       },
@@ -25961,7 +25976,10 @@
       "code_tree_source": "the engine's job record (code_hash, as the engine recorded it; not hashed from the run's files)",
       "dataset": {
        "manifest": "ecb5f60131260461489945f8c9ec6ada7d8717b76cefe55c8b7eb53e48b3522a",
-       "rows": null,
+       "rows": {
+        "logs": 1001747257,
+        "spans": 999936151
+       },
        "source": "the run's dataset-summary.json and versions.lock.json",
        "tier": "M"
       },
