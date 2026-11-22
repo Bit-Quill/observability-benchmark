@@ -152,10 +152,38 @@ def identity(run_path, env: dict, vers: dict | None = None) -> dict:
             "az_id": (env or {}).get("az_id"), "az_choice": o.get("az_choice") or (env or {}).get("az_choice"),
             "ch_versions": vers.get("ch_versions") or ([str(c["version"])] if c.get("version") else []),
             "ch_git_hashes": vers.get("ch_git_hashes") or []}
+    hc = health_nodes(run_path)          # D-219: the node counts the run's own cluster health reads gave
+    if hc:
+        out["health"] = hc
     nr = nodes_read(gi.get("nodes"))
     if nr:                    # D-205: only a run that read the domain's nodes (an external domain, from D-205 on)
         out["nodes_read"] = nr
     return out
+
+
+def health_text(h: dict) -> str:
+    """D-219: "6 nodes, 3 of them data (3 not data: dedicated cluster managers), in all 50 health reads (G-04)"."""
+    n, d = h.get("nodes") or [], h.get("data_nodes") or []
+    if len(n) == 1 and len(d) == 1:
+        rest = n[0] - d[0]
+        return "%d nodes, %d of them data%s, in all %d health reads (G-04)" % (
+            n[0], d[0], (" (%d not data: dedicated cluster managers)" % rest) if rest > 0 else ", none other",
+            h.get("reads") or 0)
+    return "nodes %s, data nodes %s over %d health reads (G-04): they changed during the run" % (
+        "/".join(str(x) for x in n), "/".join(str(x) for x in d), h.get("reads") or 0)
+
+
+def health_nodes(run_path) -> dict | None:
+    """D-219: what the run's own OpenSearch cluster health reads (G-04 health-before/after.json of every OS unit)
+    say about the nodes: {reads, nodes, data_nodes} (the distinct values seen), or None without a read."""
+    seen = []
+    for p in sorted(glob.glob(os.path.join(str(run_path or ""), "r*-*-os", "a*", "health-*.json"))):
+        h = ((_rj(p) or {}).get("health") or {})
+        if isinstance(h.get("number_of_nodes"), int) and isinstance(h.get("number_of_data_nodes"), int):
+            seen.append((h["number_of_nodes"], h["number_of_data_nodes"]))
+    if not seen:
+        return None
+    return {"reads": len(seen), "nodes": sorted({a for a, _ in seen}), "data_nodes": sorted({b for _, b in seen})}
 
 
 def nodes_read(rec) -> dict | None:
@@ -200,6 +228,8 @@ def rows(ident: dict) -> list:
             *([["OpenSearch nodes, read from the domain at %s" % escape(str(i["nodes_read"].get("read_at"))),
                 escape(str(i["nodes_read"].get("text"))) + " (GET _cat/nodes; the instance type is as the owner "
                 "declared it)"]] if i.get("nodes_read") else []),
+            *([["OpenSearch nodes in the run's cluster health", escape(health_text(i["health"]))]]
+              if i.get("health") else []),
             ["region / AZ ID of the stack", "%s / %s; %s" % (
                 escape(str(i.get("region") or "n/a")), escape(str(i.get("az_id") or "n/a")),
                 escape(str(i.get("az_choice") or "how it was chosen is not recorded in this run")))],

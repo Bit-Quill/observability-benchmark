@@ -6,7 +6,7 @@
   "old-m-os37",
   "flv-m-os39"
  ],
- "method": "Common set: the queries every compared campaign of the tier scored. OS/CH: the geometric mean over the set of each query's OpenSearch hot median over ClickHouse's (a campaign with several rounds: the geometric mean over its rounds). 95% CI: normal approximation from each round's spread of the log bootstrap ratios (per_stack_log_sd); it covers the sampling within each round only, not the stack-to-stack spread, which the per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). ClickStack across campaigns (D-211): the geometric mean of the stacks' ClickStack medians, each campaign's own stack; a query OpenSearch never answered keeps its ClickStack medians and stays out of every score. Tails (D-201): the p99 from 100 timed executions, the p90 from 10, else the largest of the n. Cost (D-200): list-price estimates; an external OpenSearch domain is not ours and is shown apart.",
+ "method": "Common set: the queries every compared campaign of the tier scored. OS/CH: the geometric mean over the set of each query's OpenSearch hot median over ClickHouse's (a campaign with several rounds: the geometric mean over its rounds). 95% CI: normal approximation from each round's spread of the log bootstrap ratios (per_stack_log_sd); it covers the sampling within each round only, not the stack-to-stack spread, which the per-round figures show. OpenSearch X / OpenSearch Y: the geometric mean of X's OpenSearch hot medians over Y's, the direct comparison of the two OpenSearch flavours on their own stacks. Normalised by ClickHouse: X's OS/CH ratio over Y's, which takes out the difference between the two stacks that ClickHouse, the same on both, measures. Campaign vs campaign, 95% CI (D-199): normal approximation over the queries both scored, from each query's bootstrap spread of its OpenSearch median (p50_log_sd, the direct ratio) or of its OS/CH ratio (per_stack_log_sd, the normalised one); within-round sampling only, not run-to-run spread. A difference is stated only when its interval excludes 1 (bounds to three decimals, D-215). Not scored by design (D-180, D-218): the catalog's request-path reference Q0 and any other `scored: false` query, beside the scored queries and in no score. ClickStack across campaigns (D-211): the geometric mean of the stacks' ClickStack medians, each campaign's own stack; a query OpenSearch never answered keeps its ClickStack medians and stays out of every score. Tails (D-201): the p99 from 100 timed executions, the p90 from 10, else the largest of the n. Cost (D-200, D-222): list-price estimates of instance hours, from the first unit start to the last unit end of the round, at the on-demand list prices of the run's env.json (the repository's constants in infra/deploy/topologies.yaml); storage (gp3), data transfer, S3 and the stack's time outside the units are not in it; an external OpenSearch domain is not ours and is shown apart.",
  "tiers": [
   {
    "categories": [
@@ -735,6 +735,7 @@
       }
      ],
      "title": "Errors per minute",
+     "unscored": null,
      "view": [
       0.483368244522832,
       0.4350314200705488,
@@ -969,6 +970,7 @@
       }
      ],
      "title": "Find a trace id",
+     "unscored": null,
      "view": [
       0.4833682445228317,
       0.4350314200705488,
@@ -1203,6 +1205,7 @@
       }
      ],
      "title": "Top services by errors",
+     "unscored": null,
      "view": [
       0.4833682445228318,
       0.43503142007054835,
@@ -1437,6 +1440,7 @@
       }
      ],
      "title": "Slowest endpoints",
+     "unscored": null,
      "view": [
       0.4833682445228317,
       0.43503142007054835,
@@ -1671,6 +1675,7 @@
       }
      ],
      "title": "Latency percentiles",
+     "unscored": null,
      "view": [
       0.48336824452283167,
       0.4350314200705483,
@@ -1905,6 +1910,7 @@
       }
      ],
      "title": "Dashboard tile",
+     "unscored": null,
      "view": [
       0.4833682445228317,
       0.43503142007054835,
@@ -2003,6 +2009,7 @@
       }
      ],
      "title": "",
+     "unscored": null,
      "view": [
       null,
       null,
@@ -2169,6 +2176,7 @@
       }
      ],
      "title": "Phrase in eval",
+     "unscored": null,
      "view": [
       0.4833682445228317,
       0.4350314200705488,
@@ -2190,6 +2198,7 @@
    ],
    "runs": [
     {
+     "accounted": 7,
      "attempts": [],
      "cal": [
       {
@@ -2276,11 +2285,11 @@
      "failures": [],
      "first_run": {
       "common": {
-       "geomean": 20.497763276817988,
+       "geomean": 20.497763276817995,
        "n": 4
       },
       "own": {
-       "geomean": 21.377394002281136,
+       "geomean": 21.377394002281143,
        "n": 6
       }
      },
@@ -2319,10 +2328,13 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "data_source": "deployed by the stack",
        "declared_az": null,
        "domain_name": "bench-dom",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
        "external": false,
+       "health": null,
+       "managers_source": "deployed by the stack",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.7.0",
@@ -2347,10 +2359,13 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "data_source": "deployed by the stack",
        "declared_az": null,
        "domain_name": "bench-dom",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
        "external": false,
+       "health": null,
+       "managers_source": "deployed by the stack",
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.7.0",
@@ -2375,12 +2390,14 @@
          "logs": {
           "note": null,
           "queryable_s": 8.51,
-          "settled_s": 12.15
+          "settled_s": 12.15,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 0.87,
-          "settled_s": 3.89
+          "settled_s": 3.89,
+          "watch_max_s": null
          }
         }
        },
@@ -2392,12 +2409,14 @@
          "logs": {
           "note": null,
           "queryable_s": 340.4,
-          "settled_s": 486.0
+          "settled_s": 486.0,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 34.8,
-          "settled_s": 155.6
+          "settled_s": 155.6,
+          "watch_max_s": null
          }
         }
        },
@@ -2412,12 +2431,14 @@
          "logs": {
           "note": null,
           "queryable_s": 8.51,
-          "settled_s": 12.15
+          "settled_s": 12.15,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 0.87,
-          "settled_s": 3.89
+          "settled_s": 3.89,
+          "watch_max_s": null
          }
         }
        },
@@ -2429,12 +2450,14 @@
          "logs": {
           "note": null,
           "queryable_s": 340.4,
-          "settled_s": 486.0
+          "settled_s": 486.0,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 34.8,
-          "settled_s": 155.6
+          "settled_s": 155.6,
+          "watch_max_s": null
          }
         }
        },
@@ -2453,26 +2476,26 @@
      "name": "flv-s-os37",
      "own": {
       "ch_ms": 11.610475396192532,
-      "geomean": 16.79652385893518,
-      "hi": 17.105985901339682,
-      "lo": 16.492660251852765,
+      "geomean": 16.796523858935174,
+      "hi": 17.105985901339675,
+      "lo": 16.492660251852758,
       "n": 6,
       "os_ms": 195.0156270057277,
       "per_round": [
-       16.23781250355871,
+       16.237812503558725,
        17.374459378807824
       ],
       "per_round_ci": [
        [
-        15.75067812845195,
-        16.724946878665474
+        15.750678128451963,
+        16.724946878665488
        ],
        [
         16.85322559744359,
         17.89569316017206
        ]
       ],
-      "published": 16.796523858935174
+      "published": 16.79652385893518
      },
      "plans": [
       "p0-S 1a1a1a1a1a1a"
@@ -2504,6 +2527,7 @@
       "TC-SER-04"
      ],
      "tier": "S",
+     "unscored": [],
      "val01": [
       {
        "approx": 1,
@@ -2538,6 +2562,7 @@
      ]
     },
     {
+     "accounted": 7,
      "attempts": [],
      "cal": [
       {
@@ -2602,7 +2627,7 @@
        "n": 4
       },
       "own": {
-       "geomean": 10.562656479971,
+       "geomean": 10.562656479970995,
        "n": 5
       }
      },
@@ -2648,10 +2673,13 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "data_source": "declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
+       "health": null,
+       "managers_source": "declared by the domain owner, not verified",
        "masters": "none: the data nodes are cluster-manager eligible",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
@@ -2676,12 +2704,14 @@
          "logs": {
           "note": null,
           "queryable_s": 8.51,
-          "settled_s": 12.15
+          "settled_s": 12.15,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 0.87,
-          "settled_s": 3.89
+          "settled_s": 3.89,
+          "watch_max_s": null
          }
         }
        },
@@ -2693,12 +2723,14 @@
          "logs": {
           "note": null,
           "queryable_s": 170.2,
-          "settled_s": 243.0
+          "settled_s": 243.0,
+          "watch_max_s": null
          },
          "spans": {
           "note": "not settled after 847 s",
           "queryable_s": 17.4,
-          "settled_s": null
+          "settled_s": null,
+          "watch_max_s": null
          }
         }
        },
@@ -2764,6 +2796,7 @@
       "TC-CAL-02"
      ],
      "tier": "S",
+     "unscored": [],
      "val01": [
       {
        "approx": 1,
@@ -2783,6 +2816,7 @@
      ]
     },
     {
+     "accounted": 7,
      "attempts": [
       {
        "attempt": 2,
@@ -2797,6 +2831,7 @@
          "start": "2026-01-01T21:19:33Z"
         }
        ],
+       "first_event": null,
        "of": 2,
        "round": 1,
        "run": "stk1-flv-s-os39-mgr-a",
@@ -2897,11 +2932,11 @@
      ],
      "first_run": {
       "common": {
-       "geomean": 8.807167023960044,
+       "geomean": 8.807167023960048,
        "n": 4
       },
       "own": {
-       "geomean": 9.037171361582203,
+       "geomean": 9.037171361582207,
        "n": 5
       }
      },
@@ -2947,10 +2982,13 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "data_source": "declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
+       "health": null,
+       "managers_source": "declared by the domain owner, not verified",
        "masters": "3 x m7g.large.search dedicated cluster managers",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
@@ -2975,12 +3013,14 @@
          "logs": {
           "note": null,
           "queryable_s": 8.51,
-          "settled_s": 12.15
+          "settled_s": 12.15,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 0.87,
-          "settled_s": 3.89
+          "settled_s": 3.89,
+          "watch_max_s": null
          }
         }
        },
@@ -2992,12 +3032,14 @@
          "logs": {
           "note": null,
           "queryable_s": 153.18,
-          "settled_s": 218.70000000000002
+          "settled_s": 218.70000000000002,
+          "watch_max_s": null
          },
          "spans": {
           "note": "not settled after 847 s",
           "queryable_s": 15.659999999999998,
-          "settled_s": null
+          "settled_s": null,
+          "watch_max_s": null
          }
         }
        },
@@ -3015,7 +3057,7 @@
      "missing": [],
      "name": "flv-s-os39-mgr",
      "own": {
-      "ch_ms": 11.42315253702474,
+      "ch_ms": 11.423152537024745,
       "geomean": 7.100634641243165,
       "hi": 7.293122282071763,
       "lo": 6.913227333698275,
@@ -3044,7 +3086,9 @@
        ],
        "geomean": 7.4556663733053234,
        "n": 6,
-       "round": 1
+       "other_gate": [],
+       "round": 1,
+       "values": {}
       }
      ],
      "serial": {
@@ -3082,6 +3126,7 @@
       "TC-CAL-02"
      ],
      "tier": "S",
+     "unscored": [],
      "val01": [
       {
        "approx": 1,
@@ -3130,6 +3175,7 @@
    ],
    "takeaway": "On tier S, OS 3.9, no dedicated managers is 2.1\u00d7 faster than OS 3.7 (no interval: a report built before D-199); OS 3.9, dedicated managers is 2.3\u00d7 faster than OS 3.7; OS 3.9, dedicated managers is 11% faster than OS 3.9, no dedicated managers (no interval: a report built before D-199); timed executions failed on OS 3.9, dedicated managers (HTTP 503, timeouts)",
    "tier": "S",
+   "unscored": {},
    "view_pairs": [
     [
      1,
@@ -3457,7 +3503,7 @@
     {
      "ch": 0.9900001017526633,
      "n": 5,
-     "normalised": 0.4848484350155357,
+     "normalised": 0.48484843501553593,
      "normalised_hi": null,
      "normalised_lo": null,
      "os": 0.4799999999999997,
@@ -3525,6 +3571,7 @@
       }
      ],
      "title": "Errors per minute",
+     "unscored": null,
      "view": [
       0.47999999999999987
      ],
@@ -3593,6 +3640,7 @@
       }
      ],
      "title": "Find a trace id",
+     "unscored": null,
      "view": [
       0.4800000000000001
      ],
@@ -3661,6 +3709,7 @@
       }
      ],
      "title": "Top services by errors",
+     "unscored": null,
      "view": [
       0.4800000000000001
      ],
@@ -3729,6 +3778,7 @@
       }
      ],
      "title": "Slowest endpoints",
+     "unscored": null,
      "view": [
       0.4799999999999997
      ],
@@ -3797,6 +3847,7 @@
       }
      ],
      "title": "Latency percentiles",
+     "unscored": null,
      "view": [
       0.4800000000000001
      ],
@@ -3865,6 +3916,7 @@
       }
      ],
      "title": "Dashboard tile",
+     "unscored": null,
      "view": [
       0.47999999999999965
      ],
@@ -3933,6 +3985,7 @@
       }
      ],
      "title": "Phrase in eval",
+     "unscored": null,
      "view": [
       0.4800000000000001
      ],
@@ -3947,6 +4000,7 @@
    ],
    "runs": [
     {
+     "accounted": 7,
      "attempts": [],
      "cal": [],
      "code_trees": [
@@ -3971,7 +4025,7 @@
      "failures": [],
      "first_run": {
       "common": {
-       "geomean": 25.30602246945635,
+       "geomean": 25.306022469456362,
        "n": 5
       },
       "own": {
@@ -4013,10 +4067,13 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "data_source": "deployed by the stack",
        "declared_az": null,
        "domain_name": null,
        "endpoint": "not recorded (report built before D-188)",
        "external": null,
+       "health": null,
+       "managers_source": "deployed by the stack",
        "masters": "3 x m7g.large.search",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.7",
@@ -4087,9 +4144,11 @@
       "TC-SER-04"
      ],
      "tier": "M",
+     "unscored": [],
      "val01": []
     },
     {
+     "accounted": 7,
      "attempts": [],
      "cal": [
       {
@@ -4116,9 +4175,9 @@
      "colour": 1,
      "common": {
       "ch_ms": 10.780309901440518,
-      "geomean": 9.640388521330202,
-      "hi": 9.893875726579594,
-      "lo": 9.393395814799096,
+      "geomean": 9.640388521330205,
+      "hi": 9.893875726579598,
+      "lo": 9.3933958147991,
       "n": 5,
       "os_ms": 103.92637583022949
      },
@@ -4200,10 +4259,13 @@
         "26.10.5.57"
        ],
        "data_nodes": "3 x or2.4xlarge.search",
+       "data_source": "declared by the domain owner, not verified",
        "declared_az": "single AZ (owner's zone name eu-west-1a; AZ ID unknown)",
        "domain_name": "bench-dom",
        "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
+       "health": null,
+       "managers_source": "declared by the domain owner, not verified",
        "masters": "none: the data nodes are cluster-manager eligible",
        "nodes_read": null,
        "os_engine_version": "OpenSearch_3.9.0",
@@ -4228,12 +4290,14 @@
          "logs": {
           "note": null,
           "queryable_s": 8.51,
-          "settled_s": 12.15
+          "settled_s": 12.15,
+          "watch_max_s": null
          },
          "spans": {
           "note": null,
           "queryable_s": 0.87,
-          "settled_s": 3.89
+          "settled_s": 3.89,
+          "watch_max_s": null
          }
         }
        },
@@ -4245,12 +4309,14 @@
          "logs": {
           "note": null,
           "queryable_s": 204.23999999999998,
-          "settled_s": 291.59999999999997
+          "settled_s": 291.59999999999997,
+          "watch_max_s": null
          },
          "spans": {
           "note": "not settled after 847 s",
           "queryable_s": 20.88,
-          "settled_s": null
+          "settled_s": null,
+          "watch_max_s": null
          }
         }
        },
@@ -4269,21 +4335,21 @@
      "name": "flv-m-os39",
      "own": {
       "ch_ms": 10.780309901440518,
-      "geomean": 9.640388521330202,
-      "hi": 9.893875726579594,
-      "lo": 9.393395814799096,
+      "geomean": 9.640388521330205,
+      "hi": 9.893875726579598,
+      "lo": 9.3933958147991,
       "n": 5,
       "os_ms": 103.92637583022949,
       "per_round": [
-       9.640388521330202
+       9.640388521330205
       ],
       "per_round_ci": [
        [
-        9.351176865690295,
-        9.929600176970109
+        9.351176865690299,
+        9.929600176970112
        ]
       ],
-      "published": 9.640388521330202
+      "published": 9.640388521330205
      },
      "plans": [
       "p0-M 2b2b2b2b2b2b"
@@ -4316,6 +4382,7 @@
       "TC-CAL-02"
      ],
      "tier": "M",
+     "unscored": [],
      "val01": [
       {
        "approx": 1,
@@ -4356,6 +4423,7 @@
    ],
    "takeaway": "On tier M, OS 3.9 is 2.1\u00d7 faster than OS 3.7 (no interval: a report built before D-199)",
    "tier": "M",
+   "unscored": {},
    "view_pairs": [
     [
      1,

@@ -163,7 +163,7 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
         if ident["external"]:                         # D-214: a target that did not settle
             for v in pt["TC-ING-01"]["os"]["timings"].values():
                 v["spans"] = {"time_to_queryable_s": v["spans"]["time_to_queryable_s"], "time_to_settled_s": None,
-                              "note": "not settled after 847 s"}
+                              "note": "not settled after 847 s", "watch_max_s": 600.0}
         if ident["external"] and exec_ms:            # D-200: a report built with the own-cost fields
             for v in doc["tests"]["cost"].values():
                 v.update(os_external=True, own_usd_per_h=6.1, own_usd=round(v["hours"] * 6.1, 4),
@@ -239,7 +239,8 @@ def trim(doc: dict) -> dict:
         "runs": [pick(r, ["run_id", "rounds", "plan", "attempts"]) | {"record": pick(r.get("record") or {},
                                                                                   ["code_hash", "name"]),
                                                           "sensitivity": pick(r.get("sensitivity") or {},
-                                                                              ["overall", "added"])}
+                                                                              ["overall", "added", "values",
+                                                                               "other_gate"])}
                  for r in doc.get("runs") or []],
         "merged": {"overall": pick(mg.get("overall") or {}, ["geomean", "per_stack", "per_stack_ci", "n"]),
                    "queries": {q: pick(v, ["geomean", "os_ms", "ch_ms", "per_stack_log_sd", "per_stack"])
