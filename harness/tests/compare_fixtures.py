@@ -59,6 +59,7 @@ def d197(pt, queries, rounds, os_scale, ch_scale, exec_ms):
                                   "max": round(p50 * 1.6, 4), "errors": 1 if (s == "os" and q == "Q3") else 0}
                 if exec_ms:
                     rs[str(r + 1)]["ms"] = _exec(p50, k, r)
+                    rs[str(r + 1)]["p50_log_sd"] = round(0.01 + 0.002 * k + 0.001 * r, 6)    # D-199
             if rs:
                 e[s] = {"rounds": rs}
         pt["TC-SER-01"][q] = e
@@ -146,8 +147,20 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
         doc["serial_failures"] = list(serial)
     if new:
         doc["ch_system"] = "cs"
-        doc["tests"]["cost"] = {str(r): {"hours": 1.25 * r, "usd_per_h": 11.48, "usd": round(14.35 * r, 2)}
+        doc["tests"]["cost"] = {str(r): {"hours": 1.25 * r, "usd_per_h": 11.48, "usd": round(14.35 * r, 2),
+                                         "sut_usd_per_h": {"os": 5.38, "ch": 3.16}}
                                 for r in range(1, rounds + 1)}
+        if ident["external"] and exec_ms:            # D-200: a report built with the own-cost fields
+            for v in doc["tests"]["cost"].values():
+                v.update(os_external=True, own_usd_per_h=6.1, own_usd=round(v["hours"] * 6.1, 4),
+                         external_os_usd_per_h=5.38, external_os_usd=round(v["hours"] * 5.38, 4))
+        if serial:                                    # D-202: a round that needed a second attempt
+            runs[0]["attempts"] = [
+                {"attempt": 1, "conductor_run": runs[0]["run_id"][:-2], "start": "2026-01-01T21:19:33Z",
+                 "end": "2026-01-01T23:49:30Z", "outcome": "halted: blocked_answers; row identity (G-03) failed after "
+                 "the load", "ended_by": "restart by restart-%s@t1 at 2026-01-02T02:13:30Z" % name, "auto": False},
+                {"attempt": 2, "conductor_run": runs[0]["run_id"], "start": "2026-01-02T02:32:35Z",
+                 "end": "2026-01-02T07:53:30Z", "outcome": "done", "ended_by": None, "auto": False, "current": True}]
         if serial:
             runs[0]["sensitivity"] = {"overall": {"geomean": overall["geomean"] * 1.05, "n": len(common) + 1},
                                       "added": [x["query"] for x in serial]}
@@ -200,7 +213,8 @@ def trim(doc: dict) -> dict:
           for s, v in (pt.get("TC-CAL-02") or {}).items() if isinstance(v, dict)}
     mg = doc.get("merged") or {}
     return {
-        "runs": [pick(r, ["run_id", "rounds", "plan"]) | {"record": pick(r.get("record") or {}, ["code_hash", "name"]),
+        "runs": [pick(r, ["run_id", "rounds", "plan", "attempts"]) | {"record": pick(r.get("record") or {},
+                                                                                  ["code_hash", "name"]),
                                                           "sensitivity": pick(r.get("sensitivity") or {},
                                                                               ["overall", "added"])}
                  for r in doc.get("runs") or []],
@@ -210,8 +224,9 @@ def trim(doc: dict) -> dict:
                    "common": pick(mg.get("common") or {}, ["ids", "n"]), "ingest": mg.get("ingest") or {}},
         "exclusions": doc.get("exclusions") or [],
         "tests": {"tests_ran": (doc.get("tests") or {}).get("tests_ran") or [],
-                  "cost": {r: pick(v, ["hours", "usd", "usd_per_h"]) for r, v in ((doc.get("tests") or {}).get("cost")
-                                                                                 or {}).items()},
+                  "cost": {r: pick(v, ["hours", "usd", "usd_per_h", "sut_usd_per_h", "os_external", "own_usd_per_h",
+                                       "own_usd", "external_os_usd_per_h", "external_os_usd"])
+                           for r, v in ((doc.get("tests") or {}).get("cost") or {}).items()},
                   "per_test": {"TC-SER-01": pt.get("TC-SER-01") or {}, "TC-SER-02": pt.get("TC-SER-02") or {},
                                "TC-ING-01": ing, "TC-CAL-02": c2, "TC-VAL-01": pt.get("TC-VAL-01") or {},
                                "TC-CAL-01": {s: dict(pick(v, ["geomean_p50"]), rounds={r: pick(x, ["p50", "n"]) for r, x
