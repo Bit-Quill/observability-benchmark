@@ -1476,7 +1476,7 @@ class Engine:
         return False
 
     # ------------------------------------------------------------------ restart a round (operator signal, D-68)
-    def begin_restart(self, job, js, sig):
+    def begin_restart(self, job, js, sig, reason=None, auto=False):
         run = js["run"]
         if job.kind == "tune":
             js["conductor_run"] = (js.get("current_trial") or {}).get("conductor_run")
@@ -1495,14 +1495,15 @@ class Engine:
             return
         n = len(js.get("aborted") or []) + 1
         last = (js.get("history") or [{}])[-1]
-        reason = "operator signal %s while %s%s" % (sig, js["phase"], (" (%s)" % last.get("note")) if
-                                                    js["phase"] == "halted" and last.get("note") else "")
+        reason = reason or "operator signal %s while %s%s" % (sig, js["phase"], (" (%s)" % last.get("note")) if
+                                                              js["phase"] == "halted" and last.get("note") else "")
         env = self.stack_env(run)
         cr = js.get("conductor_run") or self.conductor_run_id(job, run)
         a = self.acct(js["account"])
         info = {"n": n, "conductor_run": cr, "signal": sig, "reason": reason[:1500], "from_phase": js["phase"],
                 "conductor": js.get("conductor"), "requested": iso(),
-                "archive": "s3://%s/runs/%s/aborted-%d/%s/" % (a["data_bucket"], run, n, cr)}
+                "archive": "s3://%s/runs/%s/aborted-%d/%s/" % (a["data_bucket"], run, n, cr),
+                **({"auto": True} if auto else {})}
         cli_b = env["clients"][1]["private_dns"] if len(env["clients"]) > 1 else ""
         tb, _h, _n = self.code_tarball()
         script = ABORT_SCRIPT.format(job=job.id, n=n, cr=cr, cli_b=cli_b, round=int(job.round or 1), tb=tb.name,
@@ -1521,7 +1522,8 @@ class Engine:
         if r.returncode != 0:
             raise RuntimeError("abort start: " + r.stderr[-300:])
         js["restart"] = info
-        self.set_phase(job.id, "aborting", "restart %d requested (%s)" % (n, sig))
+        self.set_phase(job.id, "aborting", "restart %d requested (%s)" % (n, sig) if not auto else
+                       "automatic restart %d (%s)" % (n, reason[:300]))
         self.event(job.id, "restart", "%s: restart requested by %s; aborting attempt %s (%s)" % (
             run, sig, cr, reason[:300]), "warn")
 
@@ -1752,6 +1754,10 @@ class Engine:
                "ch_tag": env["ch"].get("tag"), "az_id": env.get("az_id"), "loader_setting": frozen,
                "conductor_run": js.get("conductor_run"), "attempt": int(js.get("attempt") or 1),
                "aborted_attempts": js.get("aborted") or [], "written": iso(), **(extra or {})}
+        last = (js.get("aborted") or [None])[-1]
+        if isinstance(last, dict) and last.get("auto"):        # D-196: this attempt follows an automatic restart
+            rec["attempt_note"] = "attempt %d after an automatic restart: %s" % (rec["attempt"],
+                                                                                 str(last.get("reason") or "")[:400])
         name = name or job.id
         p = self.home / "stacks" / env["run_id"] / ("record-%s.json" % name)
         p.write_text(json.dumps(rec, indent=1, default=str))
@@ -2014,6 +2020,8 @@ class Engine:
         h = st.get("halted") or {}
         gate_states = ("qual_failed", "compat_blocked", "blocked_answers", "preflight_failed")
         reason = "%s; state %s; %s" % (why, st.get("state"), h.get("reason"))
+        if isinstance(h.get("load_stop"), dict) and self.load_stop_restart(job, js, h, reason):
+            return
         if st.get("state") in gate_states or "G-01" in str(h.get("reason")):
             self.set_phase(job.id, "halted", reason)
             self.event(job.id, "halted", "%s: gate decision, not resumed: %s" % (js["run"], reason), "alert")
@@ -2040,6 +2048,59 @@ class Engine:
         self.event(job.id, "auto_resume", "%s: one automatic resume after: %s" % (js["run"], reason), "warn")
         self.stop_leftovers(job, env, js.get("conductor_run"))
         self.launch(env, job, resume=True)
+
+    def auto_restart_limit(self, job) -> int:
+        """D-196: automatic restarts per job after a load that stopped on an OS-OPT outcome no client could resolve:
+        the job's `params.auto_restart_load_stops`, else the spec's, else the bindings', default 1; 0 turns them off."""
+        for src in (job.params or {}, self.spec.doc, self.bind):
+            if src.get("auto_restart_load_stops") is not None:
+                return max(0, int(src["auto_restart_load_stops"]))
+        return 1
+
+    def load_stop_restart(self, job, js, h, reason) -> bool:
+        """D-196: a conductor that halted because a load stopped on an OS-OPT outcome no client could resolve (D-195:
+        items or a bulk answered 5xx or without a usable answer) is restarted once, as `restart-<job>@<tag>` does it
+        (the attempt is archived, its targets dropped, attempt n+1 starts). Never for a ClickHouse insert, and never
+        while the job is held. A second such stop, or one past the limit, halts with the reason and the recovery.
+        -> True when this decided the job's phase."""
+        ls = h["load_stop"]
+        if not ls.get("os_side") or job.kind not in ("round", "tuned_round", "repro"):
+            return False
+        done = [a for a in js.get("aborted") or [] if isinstance(a, dict) and a.get("auto")]
+        limit = self.auto_restart_limit(job)
+        hist = "; ".join("attempt %s: %s" % (a.get("n"), str(a.get("reason") or "")[:200])
+                         for a in js.get("aborted") or [] if isinstance(a, dict)) or "none before"
+        if len(done) >= limit:
+            if not limit:
+                return False                     # turned off: the gate decision as before
+            note = "%s; not restarted: the automatic restart was used (%d of %d; attempts: %s); restart-%s@<tag> " \
+                   "restarts it" % (reason, len(done), limit, hist, job.id)
+            self.set_phase(job.id, "halted", note)
+            self.event(job.id, "halted", "%s: the load stopped again after an automatic restart, not restarted: %s "
+                       "(restart-%s@<tag> restarts it)" % (js["run"], ls["text"], job.id), "alert")
+            return True
+        held = self.hold_of(job.id)
+        if held:
+            self.set_phase(job.id, "halted", "%s; not restarted automatically: the job is held (%s)" % (
+                reason, held.get("reason")))
+            self.event(job.id, "halted", "%s: %s; held, so not restarted automatically" % (js["run"], ls["text"]),
+                       "alert")
+            return True
+        n = len(js.get("aborted") or []) + 1
+        sig = "auto-restart-%s@%d" % (job.id, n)
+        why = "automatic restart %d of %d: %s" % (len(done) + 1, limit, ls["text"])
+        self.event(job.id, "auto_restart", "%s: %s; attempt %s (%s) is archived and attempt %d starts; attempts "
+                   "before: %s" % (js["run"], why, js.get("attempt") or 1, js.get("conductor_run"), n + 1, hist),
+                   "alert")
+        try:
+            self.begin_restart(job, js, sig, reason=why, auto=True)
+        except Exception as e:  # noqa: BLE001  the restart could not start: halt with both reasons
+            self.set_phase(job.id, "halted", "%s; the automatic restart could not start: %s" % (reason, str(e)[:300]))
+            self.event(job.id, "halted", "%s: automatic restart failed to start: %s" % (js["run"], str(e)[:300]),
+                       "alert")
+            return True
+        js.setdefault("restarts_done", []).append(sig)
+        return True
 
     def stop_leftovers(self, job, env, cr):
         """Before a resume, end every process on both clients whose arguments name the stopped conductor run `cr`
@@ -2174,8 +2235,8 @@ def round_units_status(st: dict, conductor_run: str | None) -> list:
         rerun_at = {r.get("unit"): r.get("at") for r in s.get("reruns") or [] if isinstance(r, dict)}
         for u in s.get("units") or []:
             r = res.get(u)
-            if r is None or not r.get("status"):
-                continue
+            if r is None or not r.get("status") or r["status"] == "not_run":
+                continue                 # D-195: a unit not run after a load stop is shown as not started
             out.append({"unit": u, "conductor_run": conductor_run, "status": r["status"],
                         "started_at": None if u in rerun_at else s.get("started"),
                         "ended_at": rerun_at.get(u) or s["ended"], "gates_failed": r.get("gates_failed") or [],

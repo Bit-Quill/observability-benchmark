@@ -1794,6 +1794,9 @@ class Publisher:
                 ((js.get("note") or "") if js.get("phase") == "held" else None),
                 "held_since": held.get("since"),
                 "attempt": js.get("attempt"),
+                # D-196: the attempt runs after an automatic restart (shown with the job's attempt)
+                **({"attempt_note": redact_text(str(rec["attempt_note"]))[:500]}
+                   if (rec or {}).get("attempt_note") else {}),
                 **self.failures_view(js),
                 **self.plan_view(sj_spec.get(jid) or {}),
                 "observed_at": (sjobs.get(jid) or {}).get("observed_at") or status.get("checked")
@@ -2894,6 +2897,9 @@ class Publisher:
                         rec["warnings"] = warns
                     rec["cause"] = short_cause(v.get("status"), err, gates, sw, rec.get("d77"))
                     le = d.get("load_errors") if isinstance(d.get("load_errors"), dict) else {}
+                    if isinstance(le.get("load_stop"), dict) and le["load_stop"].get("text"):
+                        # D-195: what stopped the load, from its own records, instead of the first error line
+                        rec["cause"] = "%s: %s" % (v.get("status"), redact_text(str(le["load_stop"]["text"]))[:400])
                     if le.get("mc_line"):           # D-176: the load's error counts in the same line
                         rec["cause"] += "; " + redact_text(str(le["mc_line"]))[:400]
                     if isinstance(res.get("merge_failures"), dict) and res["merge_failures"]:

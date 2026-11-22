@@ -327,6 +327,90 @@ def evidence_name(rnd, system, run) -> str:
     return "evidence-loaderr-r%s-%s-%s.json" % (rnd, system, re.sub(r"[^A-Za-z0-9._-]", "-", str(run))[:30])
 
 
+def _hms(t) -> str | None:
+    u = _utc(t)
+    return u[11:19] + "Z" if u else None
+
+
+def load_stop(ad: str, system: str | None = None, load_dir: str | None = None) -> dict | None:
+    """D-195: why a load unit's load stopped, from its clients' records only, when it stopped on an outcome no client
+    could resolve: OS-OPT bulk items answered with a 5xx (D-176) or a whole bulk or a ClickHouse insert without a
+    usable answer (D-174). None when no record was left unresolved (a load that completed, or one that failed in
+    another way). -> {system, at (UTC), at_t, items, requests, groups, os_side, row_check_ran, text}; `os_side`: the
+    outcome came from the OS-OPT domain (the case the campaign engine restarts once, D-196); `text` is the line the
+    halt, the engine's alert, G-03 and Mission Control show. `load_dir`: the records' folder (default <ad>/load)."""
+    load_dir = load_dir or os.path.join(ad, "load")
+    if not os.path.isdir(load_dir):
+        return None
+    reqs, items = _read(load_dir)
+    if not system:
+        man = {}
+        try:
+            with open(os.path.join(ad, "manifest.json"), encoding="utf-8") as f:
+                man = json.load(f)
+        except (OSError, ValueError):
+            pass
+        system = man.get("system") or ("os" if any(r["_kind"] == "os" for r in reqs) else "ch")
+    by, times, n_items, n_req = {}, [], 0, 0
+    unres = [x for x in items if x.get("action") == "unresolved"]
+    if unres:
+        for x in unres:
+            k = (str(x.get("status")), str(x.get("type") or "unknown"))
+            by[k] = by.get(k, 0) + 1
+            if x.get("t") is not None:
+                times.append(float(x["t"]))
+        n_items = len(unres)
+    else:                    # records before D-176, or a 200 line whose items were not written one by one
+        for r in reqs:
+            if r["_kind"] == "os" and r.get("items_unresolved"):
+                for k, v in split_line(r).items():
+                    if v["unresolved"]:
+                        st, _, typ = k.partition(" ")
+                        by[(st, typ or "unknown")] = by.get((st, typ or "unknown"), 0) + v["unresolved"]
+                        n_items += v["unresolved"]
+                if r.get("t") is not None:
+                    times.append(float(r["t"]))
+    reqby = {}
+    for r in reqs:
+        if r["_kind"] == "os":
+            bad = r.get("code") in (0, 502, 503, 504) and str(r.get("outcome") or "unresolved").startswith(
+                "unresolved") and r.get("outcome") != "re-sent"
+        else:
+            bad = any((a or {}).get("outcome") == "unresolved" for a in r.get("ambiguous") or [])
+        if not bad:
+            continue
+        code = r.get("code") if r["_kind"] == "os" else r.get("status")
+        k = ("insert" if r["_kind"] == "ch" else "bulk", str(code or "no response"),
+             _err_class(r.get("error")) or "-")
+        reqby[k] = reqby.get(k, 0) + 1
+        n_req += 1
+        if r.get("t") is not None:
+            times.append(float(r["t"]))
+    if not n_items and not n_req:
+        return None
+    from .systems import NAME
+    parts = []
+    stat = {}
+    for (st, typ), n in sorted(by.items()):
+        stat.setdefault(st, []).append((typ, n))
+    for st, ts in sorted(stat.items()):
+        parts.append("%s items %s %s" % ("{:,}".format(sum(n for _, n in ts)), st, " / ".join(t for t, _ in ts)))
+    for (kind, code, cls), n in sorted(reqby.items()):
+        parts.append("%s %s%s %s%s" % ("{:,}".format(n), kind, "" if n == 1 else "s", code,
+                                       "" if cls == "-" else " " + cls))
+    rule = "D-176" if n_items else "D-174"
+    ran = os.path.isfile(os.path.join(ad, "load-check.json"))
+    at = max(times) if times else None
+    text = "%s load stopped%s: %s, unresolved (%s)%s" % (
+        NAME.get(system, system), " at %s" % _hms(at) if at is not None else "", ", ".join(parts), rule,
+        "" if ran else "; the row check did not run")
+    return {"system": system, "at": _utc(at), "at_t": at, "items": n_items, "requests": n_req,
+            "groups": [{"status": st, "type": typ, "count": n} for (st, typ), n in sorted(by.items())] +
+                      [{"kind": kind, "status": code, "type": cls, "count": n} for (kind, code, cls), n in
+                       sorted(reqby.items())],
+            "rule": rule, "os_side": system == "os", "row_check_ran": ran, "text": text}
+
+
 def mc_line(summ: dict) -> str:
     """One line of a unit's load errors for Mission Control: per target the item and request error counts."""
     parts = []
