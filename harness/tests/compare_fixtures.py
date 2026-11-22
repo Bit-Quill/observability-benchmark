@@ -72,7 +72,8 @@ def d197(pt, queries, rounds, os_scale, ch_scale, exec_ms):
                        for s, rate, sc in (("os", 178389.09 * os_scale, os_scale), ("ch", 1452811.5 / ch_scale, 0.1))}
     pt["TC-CAL-01"].update({s: dict(pt["TC-CAL-01"][s], rounds={r: {"p50": pt["TC-CAL-01"][s]["geomean_p50"], "n": 1000}
                                                                  for r in rr}) for s in ("os", "ch")})
-    pt["TC-VAL-01"] = {r: {"counts": {"match": 5, "approx": 1, "error": 1}, "scored": 7} for r in rr}
+    pt["TC-VAL-01"] = {r: {"counts": {"match": 5, "approx": 1, "error": 1, "mismatch": 1}, "scored": 7, "checked": 8,
+                           "by_outcome": {"mismatch": ["Q4"], "error": ["Q25"], "approx": ["Q6"]}} for r in rr}   # D-209
 
 
 def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_hash, manifest, *, new=True, cal02=False,
@@ -90,7 +91,12 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
             ids[rid] = i
         hw[rid] = {"region": i["region"], "az_id": i["az_id"], "topology": "headline-v2" + ("-extos" if i["external"] else ""),
                    "os": {"count": 3, "instance_type": "or2.4xlarge.search",
-                          "masters": {"count": 3, "instance_type": "m7g.large.search"} if i["mgr"] else {}}}
+                          "masters": {"count": 3, "instance_type": "m7g.large.search"} if i["mgr"] else {},
+                          # D-207: what an external domain's owner declared; a domain of the stack's own volumes
+                          **({"declared": dict({"az": "single AZ (owner's zone name %sa; AZ ID unknown)" % i["region"]},
+                                               **({} if i["mgr"] else {"storage": "gp3 1000 GiB / 9000 IOPS / 1000 "
+                                                                                  "MiB/s per node"}))}
+                             if i["external"] else {"ebs": {"gb": 1000, "iops": 9000, "throughput": 1000}})}}
         vers[rid] = {"os_version_number": i["os_version"], "os_engine_version": "OpenSearch_" + i["os_version"][:3],
                      "ch_versions": ["26.10.5.57"]}
     queries = {}
@@ -150,6 +156,14 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
         doc["tests"]["cost"] = {str(r): {"hours": 1.25 * r, "usd_per_h": 11.48, "usd": round(14.35 * r, 2),
                                          "sut_usd_per_h": {"os": 5.38, "ch": 3.16}}
                                 for r in range(1, rounds + 1)}
+        doc["tests"]["serial_params"] = {"warmup": 10, "min_iter": 5, "max_iter": 20, "max_s": 120, "timeout_s": 60}
+        if exec_ms:                                   # D-211: a query OpenSearch never answered
+            doc["merged"]["one_system"] = {"Q7": {"os_ms": None, "ch_ms": 40.0 * ch_scale, "per_stack_os_ms":
+                                                  [None] * rounds, "per_stack_ch_ms": [40.0 * ch_scale] * rounds}}
+        if ident["external"]:                         # D-214: a target that did not settle
+            for v in pt["TC-ING-01"]["os"]["timings"].values():
+                v["spans"] = {"time_to_queryable_s": v["spans"]["time_to_queryable_s"], "time_to_settled_s": None,
+                              "note": "not settled after 847 s"}
         if ident["external"] and exec_ms:            # D-200: a report built with the own-cost fields
             for v in doc["tests"]["cost"].values():
                 v.update(os_external=True, own_usd_per_h=6.1, own_usd=round(v["hours"] * 6.1, 4),
@@ -158,9 +172,18 @@ def campaign(name, tier, rounds, os_scale, ch_scale, ident, common, code, plan_h
             runs[0]["attempts"] = [
                 {"attempt": 1, "conductor_run": runs[0]["run_id"][:-2], "start": "2026-01-01T21:19:33Z",
                  "end": "2026-01-01T23:49:30Z", "outcome": "halted: blocked_answers; row identity (G-03) failed after "
-                 "the load", "ended_by": "restart by restart-%s@t1 at 2026-01-02T02:13:30Z" % name, "auto": False},
+                 "the load", "ended_by": "restart by restart-%s@t1 at 2026-01-02T02:13:30Z" % name, "auto": False,
+                 "cause": {"text": "r1-TC-ING-01-os failed at 2026-01-01T23:25:23Z: concurrent load: a client loader "
+                                   "failed: os loader, 101 files: 30 failed, 71 not sent after a failure; OpenSearch "
+                                   "answered HTTP 500 translog_upload_failed_exception (bulks 902, 905); then G-03 "
+                                   "failed (load-check.json missing); the conductor halted at 2026-01-01T23:49:30Z: "
+                                   "row identity (G-03) failed after the load"}},
                 {"attempt": 2, "conductor_run": runs[0]["run_id"], "start": "2026-01-02T02:32:35Z",
                  "end": "2026-01-02T07:53:30Z", "outcome": "done", "ended_by": None, "auto": False, "current": True}]
+            doc["tests"]["cost"]["1"].update(scored_attempt_only=True, earlier_attempts=[{   # D-213
+                "attempt": 1, "start": "2026-01-01T21:19:33Z", "end": "2026-01-01T23:49:30Z",
+                "next_start": "2026-01-02T02:32:35Z", "running_h": 2.4992, "halted_h": 2.7181, "usd_per_h": 11.48,
+                "running_usd": 28.6908, "halted_usd": 31.2038}])
         if serial:
             runs[0]["sensitivity"] = {"overall": {"geomean": overall["geomean"] * 1.05, "n": len(common) + 1},
                                       "added": [x["query"] for x in serial]}
@@ -221,12 +244,16 @@ def trim(doc: dict) -> dict:
         "merged": {"overall": pick(mg.get("overall") or {}, ["geomean", "per_stack", "per_stack_ci", "n"]),
                    "queries": {q: pick(v, ["geomean", "os_ms", "ch_ms", "per_stack_log_sd", "per_stack"])
                                for q, v in (mg.get("queries") or {}).items()},
-                   "common": pick(mg.get("common") or {}, ["ids", "n"]), "ingest": mg.get("ingest") or {}},
+                   "common": pick(mg.get("common") or {}, ["ids", "n"]), "ingest": mg.get("ingest") or {},
+                   **({"one_system": mg["one_system"]} if mg.get("one_system") else {})},
         "exclusions": doc.get("exclusions") or [],
         "tests": {"tests_ran": (doc.get("tests") or {}).get("tests_ran") or [],
                   "cost": {r: pick(v, ["hours", "usd", "usd_per_h", "sut_usd_per_h", "os_external", "own_usd_per_h",
-                                       "own_usd", "external_os_usd_per_h", "external_os_usd"])
+                                       "own_usd", "external_os_usd_per_h", "external_os_usd", "scored_attempt_only",
+                                       "earlier_attempts"])
                            for r, v in ((doc.get("tests") or {}).get("cost") or {}).items()},
+                  **({"serial_params": doc["tests"]["serial_params"]} if (doc.get("tests") or {}).get("serial_params")
+                     else {}),
                   "per_test": {"TC-SER-01": pt.get("TC-SER-01") or {}, "TC-SER-02": pt.get("TC-SER-02") or {},
                                "TC-ING-01": ing, "TC-CAL-02": c2, "TC-VAL-01": pt.get("TC-VAL-01") or {},
                                "TC-CAL-01": {s: dict(pick(v, ["geomean_p50"]), rounds={r: pick(x, ["p50", "n"]) for r, x
@@ -235,7 +262,10 @@ def trim(doc: dict) -> dict:
         "systems": {"datasets": {t: pick(v, ["manifest_sha256"]) for t, v in
                                  ((doc.get("systems") or {}).get("datasets") or {}).items()},
                     "hardware": {rid: dict(pick(h, ["region", "az_id", "topology"]),
-                                           os=dict(pick(h.get("os") or {}, ["count", "instance_type", "external"]),
+                                           os=dict(pick(h.get("os") or {}, ["count", "instance_type", "external",
+                                                                            "ebs"]),
+                                                   declared=pick((h.get("os") or {}).get("declared") or {},
+                                                                 ["az", "storage"]),
                                                    masters=pick((h.get("os") or {}).get("masters") or {},
                                                                 ["count", "instance_type"])),
                                            ch=pick(h.get("ch") or {}, ["count", "instance_type"]),

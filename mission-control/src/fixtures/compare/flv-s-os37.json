@@ -90,21 +90,35 @@
     "mean": 713556.36
    }
   },
+  "one_system": {
+   "Q7": {
+    "ch_ms": 40.0,
+    "os_ms": null,
+    "per_stack_ch_ms": [
+     40.0,
+     40.0
+    ],
+    "per_stack_os_ms": [
+     null,
+     null
+    ]
+   }
+  },
   "overall": {
-   "geomean": 16.796523858935174,
+   "geomean": 16.79652385893518,
    "n": 6,
    "n_own": [
     6,
     6
    ],
    "per_stack": [
-    16.23781250355871,
+    16.237812503558725,
     17.374459378807824
    ],
    "per_stack_ci": [
     [
-     15.75067812845195,
-     16.724946878665474
+     15.750678128451963,
+     16.724946878665488
     ],
     [
      16.85322559744359,
@@ -112,10 +126,10 @@
     ]
    ],
    "per_stack_own": [
-    16.23781250355871,
+    16.237812503558725,
     17.374459378807824
    ],
-   "spread": 1.0700000000000003
+   "spread": 1.0699999999999992
   },
   "queries": {
    "Q1": {
@@ -358,6 +372,11 @@
     "az_id": "usw2-az1",
     "os": {
      "count": 3,
+     "ebs": {
+      "gb": 1000,
+      "iops": 9000,
+      "throughput": 1000
+     },
      "instance_type": "or2.4xlarge.search",
      "masters": {
       "count": 3,
@@ -371,6 +390,11 @@
     "az_id": "usw2-az2",
     "os": {
      "count": 3,
+     "ebs": {
+      "gb": 1000,
+      "iops": 9000,
+      "throughput": 1000
+     },
      "instance_type": "or2.4xlarge.search",
      "masters": {
       "count": 3,
@@ -1498,22 +1522,55 @@
    },
    "TC-VAL-01": {
     "1": {
+     "by_outcome": {
+      "approx": [
+       "Q6"
+      ],
+      "error": [
+       "Q25"
+      ],
+      "mismatch": [
+       "Q4"
+      ]
+     },
+     "checked": 8,
      "counts": {
       "approx": 1,
       "error": 1,
-      "match": 5
+      "match": 5,
+      "mismatch": 1
      },
      "scored": 7
     },
     "2": {
+     "by_outcome": {
+      "approx": [
+       "Q6"
+      ],
+      "error": [
+       "Q25"
+      ],
+      "mismatch": [
+       "Q4"
+      ]
+     },
+     "checked": 8,
      "counts": {
       "approx": 1,
       "error": 1,
-      "match": 5
+      "match": 5,
+      "mismatch": 1
      },
      "scored": 7
     }
    }
+  },
+  "serial_params": {
+   "max_iter": 20,
+   "max_s": 120,
+   "min_iter": 5,
+   "timeout_s": 60,
+   "warmup": 10
   },
   "tests_ran": [
    "TC-ENV-01",
