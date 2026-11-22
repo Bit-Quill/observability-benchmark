@@ -4943,7 +4943,7 @@
        ],
        "data_nodes": "3 x or2.4xlarge.search",
        "domain_name": "bench-dom-1",
-       "endpoint": "https://search-bench-dom-1-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
        "external": false,
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "os_engine_version": "OpenSearch_3.7",
@@ -5026,6 +5026,10 @@
      "serial_failures": [],
      "shape": "circle",
      "short": "3.7",
+     "stack_hw": {
+      "ch": "3 x r8g.4xlarge",
+      "clients": "2 x c7g.8xlarge"
+     },
      "tests_ran": [
       "TC-ENV-01",
       "TC-ENV-02",
@@ -5156,7 +5160,7 @@
        ],
        "data_nodes": "3 x or2.4xlarge.search",
        "domain_name": "bench-dom-2",
-       "endpoint": "https://search-bench-dom-2-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
        "masters": "none: the data nodes are cluster-manager eligible",
        "os_engine_version": "OpenSearch_3.9.0",
@@ -5239,6 +5243,10 @@
      "serial_failures": [],
      "shape": "tri",
      "short": "3.9 no mgr",
+     "stack_hw": {
+      "ch": "3 x r8g.4xlarge",
+      "clients": "2 x c7g.8xlarge"
+     },
      "tests_ran": [
       "TC-ENV-01",
       "TC-ENV-02",
@@ -5369,7 +5377,7 @@
        ],
        "data_nodes": "3 x or2.4xlarge.search",
        "domain_name": "bench-dom-3",
-       "endpoint": "https://search-bench-dom-3-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "os_engine_version": "OpenSearch_3.9.0",
@@ -5452,6 +5460,10 @@
      "serial_failures": [],
      "shape": "sq",
      "short": "3.9 mgr",
+     "stack_hw": {
+      "ch": "3 x r8g.4xlarge",
+      "clients": "2 x c7g.8xlarge"
+     },
      "tests_ran": [
       "TC-ENV-01",
       "TC-ENV-02",
@@ -10480,7 +10492,7 @@
        ],
        "data_nodes": "3 x or2.4xlarge.search",
        "domain_name": "bench-dom-1",
-       "endpoint": "https://search-bench-dom-1-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.us-west-2.es.amazonaws.com",
        "external": false,
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "os_engine_version": "OpenSearch_3.7",
@@ -10585,6 +10597,10 @@
      ],
      "shape": "circle",
      "short": "3.7",
+     "stack_hw": {
+      "ch": "3 x r8g.4xlarge",
+      "clients": "2 x c7g.8xlarge"
+     },
      "tests_ran": [
       "TC-ENV-01",
       "TC-ENV-02",
@@ -10748,7 +10764,7 @@
        ],
        "data_nodes": "3 x or2.4xlarge.search",
        "domain_name": "bench-dom-2",
-       "endpoint": "https://search-bench-dom-2-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
        "masters": "none: the data nodes are cluster-manager eligible",
        "os_engine_version": "OpenSearch_3.9.0",
@@ -10850,6 +10866,10 @@
      ],
      "shape": "tri",
      "short": "3.9 no mgr",
+     "stack_hw": {
+      "ch": "3 x r8g.4xlarge",
+      "clients": "2 x c7g.8xlarge"
+     },
      "tests_ran": [
       "TC-ENV-01",
       "TC-ENV-02",
@@ -11053,7 +11073,7 @@
        ],
        "data_nodes": "3 x or2.4xlarge.search",
        "domain_name": "bench-dom-3",
-       "endpoint": "https://search-bench-dom-3-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
+       "endpoint": "https://search-bench-dom-abcdefghijklmnopqrstuvwxyz.eu-west-1.es.amazonaws.com",
        "external": true,
        "masters": "3 x m7g.large.search dedicated cluster-manager nodes",
        "os_engine_version": "OpenSearch_3.9.0",
@@ -11169,6 +11189,10 @@
      ],
      "shape": "sq",
      "short": "3.9 mgr",
+     "stack_hw": {
+      "ch": "3 x r8g.4xlarge",
+      "clients": "2 x c7g.8xlarge"
+     },
      "tests_ran": [
       "TC-ENV-01",
       "TC-ENV-02",

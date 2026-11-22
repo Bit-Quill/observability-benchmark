@@ -2173,6 +2173,10 @@
      "serial_failures": [],
      "shape": "circle",
      "short": "3.7",
+     "stack_hw": {
+      "ch": null,
+      "clients": null
+     },
      "tests_ran": [
       "TC-ENV-01",
       "TC-CAL-01",
@@ -2386,6 +2390,10 @@
      "serial_failures": [],
      "shape": "tri",
      "short": "3.9 no mgr",
+     "stack_hw": {
+      "ch": null,
+      "clients": null
+     },
      "tests_ran": [
       "TC-ENV-01",
       "TC-CAL-01",
@@ -2635,6 +2643,10 @@
      ],
      "shape": "sq",
      "short": "3.9 mgr",
+     "stack_hw": {
+      "ch": null,
+      "clients": null
+     },
      "tests_ran": [
       "TC-ENV-01",
       "TC-CAL-01",
@@ -3522,6 +3534,10 @@
      "serial_failures": [],
      "shape": "circle",
      "short": "3.7",
+     "stack_hw": {
+      "ch": null,
+      "clients": null
+     },
      "tests_ran": [
       "TC-ENV-01",
       "TC-CAL-01",
@@ -3720,6 +3736,10 @@
      "serial_failures": [],
      "shape": "tri",
      "short": "3.9",
+     "stack_hw": {
+      "ch": null,
+      "clients": null
+     },
      "tests_ran": [
       "TC-ENV-01",
       "TC-CAL-01",
