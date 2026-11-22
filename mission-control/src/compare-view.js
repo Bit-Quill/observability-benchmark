@@ -683,7 +683,7 @@ export function queryPanel(model, ti, qid) {
   if (!r) return "";
   let h = '<button type="button" class="x" data-close="1" aria-label="Close">\u00d7</button>'
     + `<div class="tag">${esc(P.labels[r.level] || r.level || "")}</div><h2>${esc(r.id)} \u00b7 ${esc(r.title)}</h2>`
-    + `<table class="ptab"><tr class="hdr"><th></th><th class="r">OS p50</th><th class="r">p90</th><th class="r">p99</th><th class="r">n</th><th class="r">err</th><th class="r">${esc(P.cs)} p50</th><th class="r">${esc(P.cs)} p99</th><th class="r">OS/${esc(P.cs)}</th><th class="r">1st run OS</th><th class="r">1st ${esc(P.cs)}</th></tr>`;
+    + `<div class="hs"><table class="ptab"><tr class="hdr"><th></th><th class="r">OS p50</th><th class="r">p90</th><th class="r">p99</th><th class="r">n</th><th class="r">err</th><th class="r">${esc(P.cs)} p50</th><th class="r">${esc(P.cs)} p99</th><th class="r">OS/${esc(P.cs)}</th><th class="r">1st run OS</th><th class="r">1st ${esc(P.cs)}</th></tr>`;
   P.runs.forEach((run, i) => {
     const x = r.f[i];
     h += `<tr><td class="nw b fl">${key(run)} ${esc(run.short)}</td><td class="r b" data-label="OS p50">${fmtMs(x.os)}</td><td class="r" data-label="OS p90">${fmtMs(x.os_p90)}</td>`
@@ -693,7 +693,7 @@ export function queryPanel(model, ti, qid) {
     if (x.left_out || x.why) h += `<tr><td></td><td colspan="10" class="sm bad">${esc(x.left_out || x.why)}${x.left_out && x.why && !x.left_out.includes("serial") ? "" : ""}</td></tr>`;
   });
   const missing = P.runs.filter((_, i) => !r.f[i].os_exec && !r.f[i].ch_exec);
-  h += `</table><p class="sm mut">All times in ms. OS p50/p90/p99: TC-SER-01, the timed executions after warm-up. 1st run: TC-SER-02, the first execution on the loaded data. ${esc(P.cs)} = ${esc(P.csName)} on the same stack (the control).</p>`
+  h += `</table></div><p class="sm mut">All times in ms. OS p50/p90/p99: TC-SER-01, the timed executions after warm-up. 1st run: TC-SER-02, the first execution on the loaded data. ${esc(P.cs)} = ${esc(P.csName)} on the same stack (the control).</p>`
     + `<h3>Every timed execution</h3><p class="xs mut">One point per timed execution (TC-SER-01), long tick p50, short ticks p90 and p99, log axis in ms.${missing.length ? ` ${esc(missing.map((x) => x.short).join(", "))}: the report holds the percentiles only (built before D-197, which added the executions to campaign-report.json).` : ""}</p>${stripSvg(P, r)}`;
   if (P.pairs.length) h += `<h3>Between campaigns (OS hot p50)</h3><p>${P.pairs.map((p) => `${esc(p.slash)}: <b>${pos(r.view[p.k]) ? r.view[p.k].toFixed(3) + TIMES : DASH}</b>`).join(" \u00b7 ")}</p>`;
   return h;

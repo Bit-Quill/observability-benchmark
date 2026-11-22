@@ -4,9 +4,10 @@ campaign-report.json files.
 
     obench report --compare <campaign-report.json or report dir>... --out <dir>
 
-writes <dir>/compare.html (self-contained, the concise view's style) and <dir>/compare.json (every number of the
-page). Mission Control's Compare view (mission-control/src/compare.ts) computes the same numbers from the same
-published files; tests/fixtures/compare/ holds the shared fixtures and the expected compare.json that both sides are
+writes <dir>/compare.html (self-contained: the comparison view of D-197, drawn by mission-control/src/compare-view.js,
+the renderer Mission Control's Compare view uses too, inlined with its stylesheet and the model) and
+<dir>/compare.json (every number of the page). Mission Control's Compare view (mission-control/src/compare.ts)
+computes the same numbers from the same published files; tests/fixtures/compare/ holds the shared fixtures and the expected compare.json that both sides are
 tested against.
 
 Runs are grouped by dataset tier. Per tier, with the campaigns in the order given (the first is the reference):

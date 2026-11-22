@@ -615,8 +615,10 @@ local copy on the controller (`/opt/obench-campaign/mirror/<stack-run>/`).
   python -m obench.cli report --compare www/reports/<campaign A>/ www/reports/<campaign B>/ ... --out compare/
   ```
 
-  It writes `compare.html` (self-contained, the concise view's style) and `compare.json`, per dataset tier with the
-  first campaign as the reference: each campaign's flavour, code tree and plan, its OS/CH headline over the queries
+  It writes `compare.html` (self-contained: the comparison view of D-197, its renderer
+  `mission-control/src/compare-view.js` and stylesheet inline, no external file) and `compare.json`, per dataset
+  tier with the first campaign as the reference, the result first, then the patterns, every query (Compact or All
+  numbers, a click opens the query's numbers and its timed executions) and the context: each campaign's flavour, code tree and plan, its OS/CH headline over the queries
   every compared campaign of the tier scored (with a 95% CI) and over its own set, OpenSearch X / OpenSearch Y and
   the same normalised by each campaign's own ClickHouse, overall, per level and use case and per query (with
   ClickHouse's spread across the campaigns as the stack noise), first run, load rates, the driver floors, the queries
