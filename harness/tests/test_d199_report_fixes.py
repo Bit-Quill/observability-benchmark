@@ -74,7 +74,7 @@ def test_pair_interval_is_the_normal_approximation_over_the_common_set():
 def test_title_states_only_a_supported_difference():
     assert C._pair_text({"os": 0.5, "os_lo": 0.45, "os_hi": 0.55}) == ("2.0\u00d7 faster than", "")
     t = C._pair_text({"os": 1.03, "os_lo": 0.99, "os_hi": 1.07})
-    assert t == ("the same within measurement spread as", " (95% CI 0.99-1.07)")
+    assert t == ("the same within measurement spread as", " (95% CI 0.990-1.070)")      # D-215: three decimals
     assert "no interval" in C._pair_text({"os": 1.1})[1]
     m = C.compare([fx(n) for n in ("flv-s-os37", "flv-s-os39-nomgr", "flv-s-os39-mgr")])
     t = m["tiers"][0]
@@ -137,7 +137,8 @@ def test_attempts_reach_the_run_summary_and_the_texts(tmp_path):
     campaign.add_attempts(runs, str(p))
     assert "attempts" not in runs[1]
     t = campaign.attempt_text(runs[0])
-    assert t.startswith("attempt 2 of 2; attempt 1: halted") and campaign.attempt_text(runs[1]) is None
+    assert t.startswith("attempt 2 of 2; attempt 1 (2026-01-01T21:19:33Z to 2026-01-01T23:49:30Z): halted") \
+        and campaign.attempt_text(runs[1]) is None                  # D-212: no archived records here: the halt
     m = C.attempts({"runs": [dict(runs[0], rounds=[1])]})
     assert m[0]["attempt"] == 2 and m[0]["of"] == 2 and m[0]["earlier"][0]["attempt"] == 1
 

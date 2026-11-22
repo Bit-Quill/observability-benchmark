@@ -72,7 +72,7 @@ def test_answer_check_counts_add_up_and_name_the_mismatches(tmp_path, model):
     e = model["tiers"][0]["runs"][0]["val01"][0]
     assert e["checked"] == e["match"] + e["approx"] + e["error"] + e["mismatch"] and e["mismatch_ids"] == ["Q4"]
     old = C.val01({"tests": {"per_test": {"TC-VAL-01": {"1": {"counts": {"match": 3, "error": 1}, "scored": 3}}}}})
-    assert old[0]["checked"] == 4 and old[0]["mismatch"] is None and old[0]["mismatch_ids"] == []
+    assert old[0]["checked"] == 4 and old[0]["mismatch"] == 0 and old[0]["mismatch_ids"] == []   # not counted: 0
 
 
 # ------------------------------------------------------------------ D-210, D-211, D-214, D-215

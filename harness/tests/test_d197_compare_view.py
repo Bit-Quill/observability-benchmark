@@ -96,7 +96,8 @@ def test_the_per_campaign_context(real):
     assert r["ingest"][0]["os"]["rows"] == 2001683408 and r["ingest"][0]["os"]["targets"]["logs"]["settled_s"] > 0
     assert set(r["cal"][0]["os"]) == {"ping", "frontend", "engine", "pull_unique", "pull_same"}
     assert r["cal"][0]["os"]["engine"] > r["cal"][0]["os"]["frontend"]
-    assert r["val01"] == [{"round": 1, "match": 34, "approx": 9, "error": 2, "scored": 43}]
+    assert r["val01"] == [{"round": 1, "match": 34, "approx": 9, "error": 2, "mismatch": 0, "scored": 43,   # D-209
+                           "checked": 45, "mismatch_ids": [], "error_ids": ["Q25", "Q36"]}]
     assert r["cost"][0]["usd"] == pytest.approx(79.1) and r["sensitivity"][0]["n"] == 42
     f = [x for x in r["failures"] if x["qid"] == "Q9"]
     assert f and f[0]["http"] == [503] and f[0]["test"] == "TC-SER-02" and f[0]["reason"]
