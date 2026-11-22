@@ -356,15 +356,16 @@ BOOT_RESAMPLES, BOOT_SEED = 2000, 199      # D-199: the per-query bootstrap of t
 def p50_log_sd(hot) -> float | None:
     """D-199: the standard deviation of log(median) over a deterministic bootstrap (seed BOOT_SEED, BOOT_RESAMPLES
     resamples with replacement, each as many executions as the unit timed) of one query's timed executions: the
-    within-round sampling spread of its hot median on one system, rounded to 4 decimals as every number of
-    tests.per_test (rounded(), D-223). None with fewer than 2."""
+    within-round sampling spread of its hot median on one system, rounded here to 1e-6 and stored in
+    campaign-report.json to 4 decimals, as every number of tests.per_test (rounded(), D-223). None with fewer than
+    2."""
     import numpy as np
     v = np.asarray([float(x) for x in (hot or []) if _num(x) is not None and x > 0], dtype=float)
     if v.size < 2:
         return None
     rng = np.random.default_rng(BOOT_SEED)
     med = np.median(v[rng.integers(0, v.size, size=(BOOT_RESAMPLES, v.size))], axis=1)
-    return round(float(np.std(np.log(med), ddof=1)), 4)
+    return round(float(np.std(np.log(med), ddof=1)), 6)
 
 
 def exec_ms(hot) -> list | None:
