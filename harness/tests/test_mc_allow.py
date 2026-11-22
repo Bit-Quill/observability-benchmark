@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""deploy/mc-allow.sh against a fake `aws` and a fake gate check (no network): the deny check is polled until the
-resource-policy change has taken effect."""
+"""deploy/mc-allow.sh against a fake `aws` and a fake gate check (no network): anonymous probes are polled until the
+new resource policy is served, then the deny check runs once (D-198)."""
 import os
 import shutil
 import stat
@@ -52,7 +52,7 @@ def run_allow(tmp_path, cidrs, **env):
     cf = tmp_path / "cidrs.txt"
     cf.write_text("\n".join(cidrs) + "\n")
     e = dict(os.environ, PATH="%s%s%s" % (bin_, os.pathsep, os.environ["PATH"]), LOG=str(log), MC_ALLOW_POLL_S="0",
-             OBENCH_PROBE_IP="198.51.100.200", **env)
+             MC_GATE_POLL_S="0", OBENCH_PROBE_IP="198.51.100.200", **env)
     r = subprocess.run(["bash", str(tree / "deploy" / "mc-allow.sh"), "--campaign-id", "c1", "--cidrs-file", str(cf),
                         "--ssh-key", "k", "--ssh-host", "u@" + CTL, "--known-hosts", "kh"], capture_output=True, text=True,
                        env=e, timeout=60)
@@ -62,16 +62,26 @@ def run_allow(tmp_path, cidrs, **env):
     return r, calls, lists
 
 
-def test_mc_allow_polls_the_deny_check_until_the_policy_applies(tmp_path):
-    r, calls, lists = run_allow(tmp_path, ["203.0.113.5/32"], FAIL_deny="3")
+SETTLED = ["outside"] * 3          # three anonymous probes in a row got the resource policy's 403
+
+
+def test_mc_allow_waits_with_anonymous_probes_then_proves_the_deny_once(tmp_path):
+    r, calls, lists = run_allow(tmp_path, ["203.0.113.5/32"], FAIL_outside="3")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert calls == ["deny"] * 4 and "attempt 3 of 12" in r.stdout and "MC-ALLOW=ok" in r.stdout
+    assert calls == ["outside"] * 3 + SETTLED + ["deny"] and "MC-ALLOW=ok" in r.stdout
+    assert "anonymous probe 3 of 18" in r.stdout and "is served: 3 anonymous probes" in r.stdout
     assert lists == ["203.0.113.5/32"]
 
 
-def test_mc_allow_fails_when_the_deny_check_never_passes(tmp_path):
-    r, calls, _ = run_allow(tmp_path, ["203.0.113.5/32"], FAIL_deny="99", MC_ALLOW_POLL_N="4")
-    assert r.returncode == 1 and calls == ["deny"] * 4 and "MC-ALLOW=fail" in r.stderr
+def test_mc_allow_refuses_when_the_first_deny_proof_fails(tmp_path):
+    """No retry into success: a deny proof that fails once the new list is served stops the command."""
+    r, calls, _ = run_allow(tmp_path, ["203.0.113.5/32"], FAIL_deny="99")
+    assert r.returncode == 1 and calls == SETTLED + ["deny"] and "MC-ALLOW=refused" in r.stderr
+
+
+def test_mc_allow_refuses_when_the_new_list_is_never_served(tmp_path):
+    r, calls, _ = run_allow(tmp_path, ["203.0.113.5/32"], FAIL_outside="99", MC_GATE_POLL_N="4")
+    assert r.returncode == 1 and calls == ["outside"] * 4 and "MC-ALLOW=refused" in r.stderr
 
 
 def test_allowlist_split_and_check():
@@ -94,10 +104,10 @@ def test_allowlist_split_and_check():
 def test_mc_allow_proves_the_deny_on_the_controllers_entries_before_adding_the_others(tmp_path):
     """The operator's own address is in the new list: the deny check (probing from here) runs on the controller's
     entries alone, then the full list is applied and this host is checked to be allowlisted."""
-    r, calls, lists = run_allow(tmp_path, [CTL + "/32", "198.51.100.200/32"], FAIL_deny="1", FAIL_listed="1")
+    r, calls, lists = run_allow(tmp_path, [CTL + "/32", "198.51.100.200/32"], FAIL_outside="1", FAIL_listed="1")
     assert r.returncode == 0, r.stdout + r.stderr
     assert lists == [CTL + "/32", CTL + "/32,198.51.100.200/32"]
-    assert calls == ["deny", "deny", "listed", "listed"]
+    assert calls == ["outside"] + SETTLED + ["deny", "listed", "listed"]
     assert "proven on the controller's entries (%s/32)" % CTL in r.stdout
 
 
@@ -108,13 +118,13 @@ def test_mc_allow_with_a_nat_pool_proves_the_deny_without_any_pool_address(tmp_p
     r, calls, lists = run_allow(tmp_path, [CTL + "/32"] + pool)
     assert r.returncode == 0, r.stdout + r.stderr
     assert lists == [CTL + "/32", ",".join([CTL + "/32"] + pool)]
-    assert calls == ["deny", "listed"]
+    assert calls == SETTLED + ["deny", "listed"]
 
 
 def test_mc_allow_skips_the_listed_check_when_this_host_is_not_on_the_list(tmp_path):
     r, calls, lists = run_allow(tmp_path, [CTL + "/32", "192.0.2.10/32"])
     assert r.returncode == 0, r.stdout + r.stderr
-    assert lists == [CTL + "/32", CTL + "/32,192.0.2.10/32"] and calls == ["deny"]
+    assert lists == [CTL + "/32", CTL + "/32,192.0.2.10/32"] and calls == SETTLED + ["deny"]
 
 
 def test_mc_allow_refuses_a_list_without_the_controller(tmp_path):

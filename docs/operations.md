@@ -733,7 +733,13 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   one deployment instead (`obench-mc-<id>`, deleted by `down`).
 - **Access.** The URL from `up` (with `#c=<deployment>-<campaign>`). Two checks apply: the source address must be in the allowlist (`AllowedCidrs`, IPv4
   /24 to /32, no default; other addresses get 403) and HTTP Basic credentials (user from `up`, password from the
-  printed `aws secretsmanager get-secret-value ...` command, run by you).
+  printed `aws secretsmanager get-secret-value ...` command, run by you). The allowlist is enforced twice (D-198):
+  by the API's resource policy (403 "explicit deny in a resource-based policy") and by the authorizer function,
+  which gets the same list and answers 403 ("source address not allowed") for any other source address before it
+  reads credentials; it reads only the address API Gateway saw, never `X-Forwarded-For`. The function takes a new
+  list when the stack update completes; the resource policy when the stage is deployed and API Gateway serves it.
+  The authorizer caches a result for 60 s per credentials and source address, so after an entry is added that
+  address can get 403 for up to a minute.
 - **Hub allowlist.** `deploy/mc-hub.sh allow --add <cidr> [--remove <cidr>] --ssh-key K --ssh-host ubuntu@<any
   attached controller> --known-hosts F` changes the operator entries; controllers are added and removed by
   `attach` and `detach`. The kept list, with each entry's kind, is `admin/allowlist.txt` in the hub bucket (read by
@@ -755,8 +761,20 @@ failures, halts, ETA, spend at list price); `/opt/obench-campaign/logs/engine.lo
   longer runs, `aws s3 rm s3://obench-mc-hub-<account>/admin/allowlist.lock` releases it.
 - **Allowlist (a per-deployment stack).** `deploy/mc-allow.sh --campaign-id <id> --cidrs-file <file> --ssh-key <state>/keys/obench-<id>-ctl.pem
   --ssh-host ubuntu@<controller> --known-hosts <state>/known_hosts --profile P` (one CIDR per line, `#` comments)
-  replaces the list, redeploys the API stage and runs the deny checks again, every 15 s for up to about 3 minutes
-  while the policy change takes effect; it fails loudly when a denial still does not hold.
+  replaces the list, redeploys the API stage and proves the denial again (below); it fails loudly when a denial does
+  not hold.
+- **The deny proof runs once (D-198).** After a stack or allowlist change that drops the address of the host running
+  the command (on every `attach` and every `allow` with operator entries, see below), API Gateway keeps serving the
+  old resource policy for a while after the stage deployment, and the old list still admits that host. So
+  `mc-up.sh` and `mc-allow.sh` first send anonymous requests only (`mission-control/verify.sh outside`), every
+  `MC_GATE_POLL_S` (10) s, until `MC_GATE_SETTLE_PASSES` (3) in a row get the resource policy's 403 (at most
+  `MC_GATE_POLL_N` = 18); the log shows `the new allowlist is not served yet: anonymous probe N of 18 got HTTP 401`
+  while the old policy is served and `the new allowlist is served: 3 anonymous probes in a row got its 403`. Then
+  `verify.sh deny` runs once. A failed proof, a list not served after the probes, or content to an anonymous request
+  stops the command (`MC-UP=refused`, `MC-ALLOW=refused`) before anything is uploaded or the next list applied, and
+  is not retried: look at the checks it printed before running it again. After such a refusal the stack keeps the
+  narrower list it was given (the controllers' entries) and `admin/allowlist.txt` is unchanged; the next `attach` or
+  `allow` applies the kept list again.
 - **Your own address on the allowlist.** The deny check ("an address outside the allowlist gets 403") runs from the
   host that runs `up`, `mc-up.sh` or `mc-allow.sh`; the allowed checks run from the controller. When the list holds
   entries other than the controller's, for example your browser address, which your shell may share, or every address
