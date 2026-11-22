@@ -226,8 +226,10 @@ def _with_merges(monkeypatch, failed=True, all_done=True):
 # TC-SER-06 entry (docs/test-purpose.md): those explainer entries are
 # cut too, and the hashes are of the pre-D-184 references with all eight cut (with the three cut they were
 # 05f82294c18e... and c9259b04ce5e..., the pre-D-179 references above).
-PRE_D179 = {"clean": "c320a9b137ece906f3366792e46183e2a53f5e0db531712c4eada6846b000d5f",          # D-191: EC2 note
-            "invalid-without-records": "15b7e48886c2fef2b59f47132f3359ce8c4c51ced6030756e8637b8222ed8df9"}
+# D-200 and D-201 changed the cost note, table heads and bars and the TC-SER-01 tail cells, and added their two
+# explainer entries (before them: c320a9b137ec... and 15b7e48886c2..., D-191's EC2 note)
+PRE_D179 = {"clean": "71890059a4966574b86ff363f1c0e781359bc22ef8ffa864c5132c7735e4f0c3",
+            "invalid-without-records": "fd588b3264b548c2a921c2d852f34d09db4603bbe30524ad4568243230fa594c"}
 CUT = re.compile(r'<section class="xe" id="ex-(?:G-21|D-146|D-179|G-07|D-173|D-184|D-185|TC-SER-06)"[^>]*>'
                  r'.*?</section>', re.S)
 # D-188 added the identity block after the heading "Systems, hardware and data"; its note links D-188, whose entry
@@ -290,7 +292,7 @@ def test_both_views_explain_the_failed_merges_and_mark_the_round_figures(tmp_pat
         assert "yes: settled 1,797 s after the last write; TC-SER-01 started 2,600 s after it" in sec
     # the marker beside the OS-OPT figures of round 1, never round 2 or CH
     blk = _block(full, "TC-SER-01")
-    ser = next(t for t in re.findall(r"<table[^>]*>.*?</table>", blk, re.S) if "p50 / p90 / p99 ms" in t)
+    ser = next(t for t in re.findall(r"<table[^>]*>.*?</table>", blk, re.S) if "p50 / tail ms" in t)    # D-201
     rows = [re.findall(r"<td[^>]*>(.*?)</td>", r, re.S) for r in re.findall(r"<tr[^>]*>(.*?)</tr>", ser, re.S)]
     os_a1 = next(r for r in rows if r[:2] == ["A1", "OS-OPT"])
     ch_a1 = next(r for r in rows if r[:2] == ["A1", "CH"])
