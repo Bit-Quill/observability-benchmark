@@ -596,7 +596,8 @@ def write_load_errors(ad: str) -> dict:
         s = loaderrors.for_unit(ad)
         doc = {"targets": {k: dict(v, requests=(v.get("requests") or [])[:20]) for k, v in s.items()},
                "mc_line": loaderrors.mc_line(s), "with_retries": {k: v["flag"] for k, v in s.items() if v.get("flag")}}
-        stop = loaderrors.load_stop(ad)
+        unres = any(e.get("unresolved") for v in s.values() for e in v.get("groups") or [])
+        stop = loaderrors.load_stop(ad) if unres else None
         if stop:                    # D-195: the load stopped on an outcome no client could resolve
             doc["load_stop"] = stop
         write_json(os.path.join(ad, LOAD_ERRORS), doc)
