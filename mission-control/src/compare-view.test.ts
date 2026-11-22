@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { compare } from "./compare.ts";
-import { queryPanel, renderCompare } from "./compare-view.js";
+import { queryPanel, renderCompare, tailOf } from "./compare-view.js";
 
 const fx = (n: string) => JSON.parse(readFileSync(new URL(`./fixtures/compare/${n}.json`, import.meta.url), "utf-8"));
 const NAMES = ["flv-s-os37", "flv-s-os39-nomgr", "flv-s-os39-mgr", "old-m-os37", "flv-m-os39"];
@@ -49,7 +49,26 @@ test("the real comparison (three flavours, S and M) renders well-formed, with ev
   for (const t of m.tiers) for (const q of t.queries) assert.ok(h.includes(`data-q="${q.id}"`), q.id);
   assert.ok(h.includes(m.tiers[1].takeaway.replace(/'/g, "&#x27;")));
   for (const [ti, t] of m.tiers.entries()) for (const q of t.queries) check(queryPanel(m, ti, q.id), `panel ${t.tier} ${q.id}`);
-  assert.ok(queryPanel(m, 1, "Q3").includes("built before D-197"));
+  // the real fixtures come from reports built with D-197's timed executions: every panel draws them
+  assert.ok(!queryPanel(m, 1, "Q3").includes("built before D-197"));
+});
+
+test("D-199..D-202: pair intervals in the title and the pair table, own cost, attempts, tails by n", () => {
+  const m = compare(docs, ["flv-s-os37", "flv-s-os39-nomgr", "flv-s-os39-mgr", "old-m-os37", "flv-m-os39"]);
+  const s = m.tiers[0];
+  const h = renderCompare(m);
+  check(h, "synthetic");
+  assert.ok(h.includes("Campaign vs campaign, with 95% intervals"));
+  assert.ok(h.includes(s.spread_note.replace(/'/g, "&#x27;")));
+  assert.ok(/\[0\.\d\d\u20130\.\d\d\]/.test(h), "a pair interval is shown");
+  assert.ok(h.includes("list-price estimate"));
+  assert.ok(h.includes("External OpenSearch, not ours"));
+  assert.ok(h.includes("2 of 2") && h.includes("attempt 1: halted"));
+  assert.ok(h.includes(" p90 n20"), "a tail of 20 executions is the p90");
+  assert.ok(!/>p99 [0-9]/.test(h), "no p99 from 20 executions");
+  assert.deepEqual(tailOf({ os_n: 150, os_p99: 9, os_p90: 8, os_max: 10 }, "os"), { k: "p99", v: 9, n: 150 });
+  assert.deepEqual(tailOf({ os_n: 20, os_p99: 9, os_p90: 8, os_max: 10 }, "os"), { k: "p90", v: 8, n: 20 });
+  assert.deepEqual(tailOf({ os_n: 5, os_p99: 9, os_p90: 8, os_max: 10 }, "os"), { k: "max of 5", v: 10, n: 5 });
 });
 
 test("1, 2 and 4 campaigns, and a report without the D-188/D-189/D-197 fields", () => {
